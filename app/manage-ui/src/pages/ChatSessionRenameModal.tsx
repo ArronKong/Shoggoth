@@ -33,7 +33,7 @@ export default function ChatSessionRenameModal({ target, onClose, onSubmit }: {
   return <Modal open title={t("chat.renameSession")} width={480}
     dismissible={!saving} onClose={() => { if (!submittingRef.current) onClose(); }}
     footer={<>
-      <button type="button" className="btn" disabled={saving} onClick={onClose}>{t("common.cancel")}</button>
+      <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>{t("common.cancel")}</button>
       <button type="submit" form="chat-session-rename" className="btn-primary" disabled={saving || !label.trim()}>
         {t(saving ? "common.saving" : "common.save")}
       </button>

@@ -607,7 +607,7 @@ test("borrowed output preserves message, phase, reasoning-part and status bounda
 });
 
 for (const limit of ["events", "bytes"]) {
-  test(`borrowed output retains the ${limit} limit and reports output capacity`, { timeout: 30000 }, async () => {
+  test(`borrowed output sheds the live preview at its ${limit} limit and verifies the final once`, { timeout: 30000 }, async () => {
     const f = await fixture(); let release;
     try {
       const session = f.createSession(), coordinator = f.service.workRunCoordinator;
@@ -620,10 +620,29 @@ for (const limit of ["events", "bytes"]) {
       if (limit === "events") {
         for (let index = 0; index < 257; index++) host.emit({ ...common, type: "status", status: `distinct-${index}` });
       } else host.emit({ ...common, type: "text_delta", itemId: "oversized", delta: "x".repeat(16 * 1024 * 1024) });
+      const answer = "Verified final after a slow preview";
+      let finishing;
+      if (limit === "bytes") {
+        const thread = host.threads.find(item => item.id === common.threadId);
+        const turn = thread.turns.find(item => item.id === common.turnId);
+        turn.status = "completed";
+        turn.items.push({ type: "agentMessage", id: "oversized", phase: "final_answer", text: answer });
+        // The last live answer event was lost. Only the bound native history
+        // can supply an authoritative replacement under the terminal proof.
+        host.emit({ ...common, type: "complete" });
+        finishing = coordinator.waitForIdle(run.id);
+      } else finishing = f.complete(run, answer);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(coordinator.getRun(run.id).status, "running");
+      assert.equal(f.service.transcriptStore.listEvents(f.profile.id, session.id).some(entry =>
+        entry.kind === "assistant" && entry.content?.text?.includes("Verified final")), false);
       release();
-      await waitUntil(() => coordinator.getRun(run.id).status === "interrupted", 5000, "buffer capacity interrupts output");
-      assert.equal(coordinator.getRun(run.id).errorCode, "RUNTIME_OUTPUT_LIMIT_EXCEEDED");
-      await waitUntil(() => !coordinator.borrowedOutput.has(run.id), 5000, "stopped output is released");
+      await finishing;
+      assert.equal(coordinator.getRun(run.id).status, "completed");
+      assert.equal(coordinator.getRun(run.id).errorCode, null);
+      assert.equal(f.service.transcriptStore.listEvents(f.profile.id, session.id).filter(entry =>
+        entry.kind === "assistant" && entry.content?.text?.includes("Verified final")).length, 1);
+      await waitUntil(() => !coordinator.borrowedOutput.has(run.id), 5000, "verified output is released");
       assert.equal(coordinator.borrowedOutputBytes, 0);
     } finally { release?.(); await f.close(); }
   });

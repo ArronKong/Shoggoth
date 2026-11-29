@@ -103,7 +103,7 @@ function NumberSelect({ values, value, onChange, pad = false, className = "cron-
 }) {
   return (
     <div className={className}>
-      <Select value={String(value)} onChange={(next) => onChange(Number(next))} popupClassName="cron-time-select-popup">
+      <Select value={String(value)} onChange={(next) => onChange(Number(next))} popupClassName="cron-time-select-popup ui-floating-surface">
         {values.map((option) => (
           <Option key={option} value={String(option)}>{pad ? String(option).padStart(2, "0") : option}</Option>
         ))}
@@ -124,7 +124,7 @@ export function CronExpressionPicker({ value, onChange }: { value: string; onCha
       <div className="cron-pattern-select">
         <Select
           value={pattern.mode}
-          popupClassName="cron-time-select-popup cron-pattern-select-popup"
+          popupClassName="cron-time-select-popup cron-pattern-select-popup ui-floating-surface"
           onChange={(mode) => {
             if (mode === "custom") return;
             onChange(cronExpressionFromPattern(nextPattern(mode as Exclude<CronPatternMode, "custom">, pattern)));
@@ -154,7 +154,8 @@ export function CronExpressionPicker({ value, onChange }: { value: string; onCha
         <>
           {pattern.mode === "weekly" && (
             <div className="cron-weekday-select">
-              <Select value={String(pattern.weekday)} onChange={(weekday) => update({ weekday: Number(weekday) })}>
+              <Select value={String(pattern.weekday)} onChange={(weekday) => update({ weekday: Number(weekday) })}
+                popupClassName="cron-time-select-popup ui-floating-surface">
                 {WEEKDAY_KEYS.map((key, weekday) => <Option key={key} value={String(weekday)}>{t(key)}</Option>)}
               </Select>
             </div>
@@ -181,7 +182,7 @@ export function IntervalPicker({ value, onChange, minMinutes = 1 }: {
   const known = standard.some((option) => option === value);
   return (
     <div className="cron-interval-select">
-      <Select value={String(value)} onChange={(next) => onChange(Number(next))}>
+      <Select value={String(value)} onChange={(next) => onChange(Number(next))} popupClassName="cron-time-select-popup ui-floating-surface">
         {!known && Number.isFinite(value) && value > 0 && (
           <Option value={String(value)}>{t("cronForm.intervalCurrentCustom", { value: intervalLabel(value, t) })}</Option>
         )}
@@ -206,7 +207,7 @@ export function SecondsPicker({ value, onChange, label }: {
   };
   return (
     <div className="cron-seconds-select">
-      <Select value={String(value)} onChange={(next) => onChange(Number(next))}>
+      <Select value={String(value)} onChange={(next) => onChange(Number(next))} popupClassName="cron-time-select-popup ui-floating-surface">
         {!known && Number.isFinite(value) && value >= 0 && (
           <Option value={String(value)}>{t("cronForm.intervalCurrentCustom", { value: optionLabel(value) })}</Option>
         )}
@@ -271,7 +272,7 @@ export function TimeZonePicker({ value, onChange, allowDefault = false }: {
   const options = TIME_ZONES.includes(value) || !value ? TIME_ZONES : [value, ...TIME_ZONES];
   return (
     <div className="cron-timezone-select">
-      <Select value={value} onChange={onChange}>
+      <Select value={value} onChange={onChange} popupClassName="cron-time-select-popup ui-floating-surface">
         {allowDefault && <Option value="">{t("cronForm.timeZoneDefault")}</Option>}
         {options.map((zone) => <Option key={zone} value={zone}>{zone}</Option>)}
       </Select>

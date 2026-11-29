@@ -340,7 +340,6 @@ function createFederationHostServer(options = {}) {
     }
     if (method === "mcp.connection.status") return mcpConnections().status(params);
     if (method === "mcp.connection.ack") return mcpConnections().ack(params);
-    if (method === "chat.ui.click.verify") return options.verifyChatUiClick?.(params) || { approved: false };
     if (method === "app.state.read") return appStateReader.read(params);
     if (method === "notification.context") return { focused: options.getNotificationContext?.().focused === true };
     if (method === "inspiration.executor.ready") {

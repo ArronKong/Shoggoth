@@ -43,8 +43,14 @@ test("the default heartbeat explanation is English and still causes no model che
 });
 
 test("shared native and external product instructions use English", () => {
-  noFixedChinese(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS, "native product instructions");
-  noFixedChinese(SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS, "external product instructions");
+  const localizedFileActions = 'In Simplified Chinese, use "在 Finder 中打开" for local files and "下载" for downloads.';
+  for (const [label, instructions] of [
+    ["native product instructions", SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS],
+    ["external product instructions", SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS],
+  ]) {
+    assert.ok(instructions.includes(localizedFileActions), `${label} should provide the Simplified Chinese file action labels`);
+    noFixedChinese(instructions.replace(localizedFileActions, ""), label);
+  }
 });
 
 test("model-visible product tool descriptions and schema guidance use English", () => {

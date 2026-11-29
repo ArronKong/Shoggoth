@@ -17,7 +17,8 @@ const NATIVE_BACKEND_ID = "shoggoth";
 const EXTERNAL_BACKEND_IDS = new Set(["hermes", "openclaw"]);
 
 function publicMessage(message, preview = false) {
-  const { originKey: _originKey, requestedMentions: _requestedMentions, requestedTaskId: _requestedTaskId, ...rest } = message;
+  const { originKey: _originKey, requestedMentions: _requestedMentions, requestedTaskId: _requestedTaskId,
+    localAttachmentReaders: _localAttachmentReaders, ...rest } = message;
   if (message.author.kind !== "system") {
     rest.body = resultPage(message.body).text;
     if (preview) rest.body = Array.from(rest.body).slice(0, 256).join("");
@@ -351,15 +352,19 @@ class GroupChatService {
       return this.#view(params.groupId);
     }
     if (method === "group.send") {
+      const media = params.attachments.length ? this.getMediaStore() : null;
       if (params.attachments.length) {
         // 附件必须已经完整存进媒体库，名称、类型与大小要和上传时一致。
-        try { this.getMediaStore().assertAvailable(params.attachments); }
+        try { media.assertAvailable(params.attachments); }
         catch { fail("GROUP_CHAT_ATTACHMENT_INVALID"); }
       }
       const result = this.store.appendUserMessage({ groupId: params.groupId, clientMessageId: params.clientMessageId,
         ownerScope: params.ownerScope ?? null, expectedPolicyVersion: params.expectedPolicyVersion ?? null,
         body: params.body, mentionMemberIds: params.mentions, replyToSeq: params.replyTo, taskId: params.taskId ?? null, attachments: params.attachments,
-        requestMode: params.requestMode ?? "auto", discussionId: params.discussionId ?? null, summaryMemberId: params.summaryMemberId ?? null });
+        requestMode: params.requestMode ?? "auto", discussionId: params.discussionId ?? null, summaryMemberId: params.summaryMemberId ?? null,
+        verifyLocalAttachments: attachments => {
+          for (const attachment of attachments) media.localPath(attachment);
+        } });
       if (!result.duplicate) {
         this.#changed(params.groupId);
         this.driver.wake(params.groupId);

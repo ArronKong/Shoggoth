@@ -229,13 +229,16 @@ class SecretExecutionBroker {
     return processOrOriginal(() => this.media ? this.media.projectResult(scope, value, options)
       : this.secrets.project(scope, value, { ...options, model: true }), value, options);
   }
-  async execute({ scope: scopeInput, callId, tool, args, assertCurrent, invoke, resolve = true, resultSecrets = () => [] }) {
+  async execute({ scope: scopeInput, callId, tool, args: inputArgs, assertCurrent, invoke, assertArguments, resolve = true, resultSecrets = () => [] }) {
     this._assert(); const scope = scopeOf(scopeInput);
     if (typeof assertCurrent !== "function" || typeof invoke !== "function"
+      || assertArguments !== undefined && typeof assertArguments !== "function"
       || typeof callId !== "string" || !callId || callId.length > 2048
       || typeof tool !== "string" || !tool || tool.length > 2048) fail("SECRET_INPUT_INVALID");
     const id = hash(stable([scope, callId]));
-    const fingerprint = crypto.createHmac("sha256", this.identity).update(stable([tool, clone(args)])).digest("hex");
+    const snapshot = clone(inputArgs);
+    const fingerprint = crypto.createHmac("sha256", this.identity).update(stable([tool, snapshot])).digest("hex");
+    const args = assertArguments ? snapshot : inputArgs;
     assertCurrent();
     const existing = this.state.receipts[id];
     if (existing) {
@@ -254,9 +257,13 @@ class SecretExecutionBroker {
       return { receiptId: id, result: existing.modelResult ?? completedNotice, recovered: true };
     }
     if (Object.keys(this.state.receipts).length >= MAX_RECEIPTS) fail("SECRET_PROCESSING_UNAVAILABLE");
-    // Validate every reference before persisting dispatch intent. Inject again
-    // immediately before invocation so cancellation/expiry cannot race a wait.
-    if (resolve) this.resolveValues(scope, args, assertCurrent);
+    // Validate the resolved arguments before persisting dispatch intent. A
+    // reference's value is fixed while live. Resolve again at invocation to
+    // recheck authority and expiration.
+    if (resolve || assertArguments) {
+      const resolvedArgs = resolve ? this.resolveValues(scope, args, assertCurrent) : args;
+      assertArguments?.(resolvedArgs);
+    }
     const used = [...new Set(secretReferences(JSON.stringify(args)).map(ref => ref.reference))]
       .map(reference => ({ reference, bytes: Buffer.from(this.secrets.resolve(scope, reference, assertCurrent)) }));
     const row = { scope, callId, tool, fingerprint, at: this._time(), expiresAt: endOfLocalDay(this._time()), status: "dispatching" };

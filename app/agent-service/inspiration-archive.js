@@ -3,7 +3,7 @@
 const { createHash } = require("node:crypto");
 const { crc32 } = require("node:zlib");
 const { unzipSync } = require("fflate");
-const { MAX_ARCHIVE_BYTES, validAttachments, validAttachment, mediaId, matchesMediaType, ARCHIVE_MIME } = require("./inspiration-media");
+const { MAX_ARCHIVE_BYTES, validInspirationAttachments, validAttachment, mediaId, matchesMediaType, ARCHIVE_MIME } = require("./inspiration-media");
 const { serviceError } = require("./security");
 const FORMAT = "shoggoth.inspirations";
 const MAX_NOTES = 1000;
@@ -87,7 +87,7 @@ function readInspirationArchive(input) {
     const noteIds = new Set(), used = new Set();
     for (const note of manifest.notes) {
       if (!exact(note, ["id", "body", "title", "favorite", "archivedAt", "acceptedAt", "createdAt", "updatedAt", "paperTone", "attachments"])
-        || !mediaId(note.id) || noteIds.has(note.id) || !validAttachments(note.attachments)
+        || !mediaId(note.id) || noteIds.has(note.id) || !validInspirationAttachments(note.attachments)
         || !text(note.body, 16 * 1024, Boolean(note.attachments.length))
         || (note.title !== null && !text(note.title, 512)) || typeof note.favorite !== "boolean"
         || !time(note.createdAt) || !time(note.updatedAt) || note.updatedAt < note.createdAt

@@ -38,13 +38,36 @@ const chatAttachmentPath = "/tmp/single-chat-attachment.txt";
 const publishedId = "a".repeat(64);
 const publishedHref = `/__api/agents/files/managed-files/${publishedId}/content?backend=shoggoth`;
 const downloadedPdf = "/Users/example/Downloads/作品集.pdf";
+const imageIds = { first: "b".repeat(64), second: "c".repeat(64), missing: "d".repeat(64), corrupt: "e".repeat(64),
+  remote: "f".repeat(64), user: "1".repeat(64), code: "2".repeat(64), live: "3".repeat(64) };
+const videoIds = { history: "4".repeat(64), corrupt: "5".repeat(64), live: "6".repeat(64) };
+const publishedFileHref = (id: string) => publishedHref.replace(publishedId, id);
+const publishedFiles = new Map([
+  [imageIds.first, { name: "草地与薄云-1x1.png", mimeType: "image/png", status: "available" }],
+  [imageIds.second, { name: "另一张图.PNG", mimeType: null, status: "available" }],
+  [imageIds.missing, { name: "已移动.png", mimeType: "image/png", status: "missing" }],
+  [imageIds.corrupt, { name: "损坏.png", mimeType: "image/png", status: "available" }],
+  [imageIds.live, { name: "新回复.png", mimeType: "image/png", status: "available" }],
+  [videoIds.history, { name: "历史动画.mp4", mimeType: "video/mp4", status: "available" }],
+  [videoIds.corrupt, { name: "损坏.mp4", mimeType: "video/mp4", status: "available" }],
+  [videoIds.live, { name: "新回复.MP4", mimeType: null, status: "available" }],
+]);
+const historyImages = [
+  "图片已生成。",
+  `[下载 PNG 原图](${publishedFileHref(imageIds.first)})、[另一张图](${publishedFileHref(imageIds.second)})`,
+  `[同一张原图](${location.origin}${publishedFileHref(imageIds.first)}&preview=1)`,
+  `[文件已移动](${publishedFileHref(imageIds.missing)})、[图片已损坏](${publishedFileHref(imageIds.corrupt)})`,
+  `\`[示例](${publishedFileHref(imageIds.code)})\``,
+  `\`\`\`md\n[示例](${publishedFileHref(imageIds.code)})\n\`\`\``,
+  `[外部地址](https://example.com${publishedFileHref(imageIds.remote)})`,
+].join("\n\n");
 const ideaId = "file-idea";
 const resultPath = `/inspirations?id=${ideaId}&filter=result`;
 const webGuideHref = "https://example.com/guide";
 const webInspirationHref = `https://example.com${resultPath}`;
 const sessions = [{ key, agentId: "files", agentName: "文件助手", updatedAt: Date.now() }];
 const messages = [
-  { id: "user-files", role: "user", content: `请整理 ${paths[0]}，完成后把报告和数据文件发给我。` },
+  { id: "user-files", role: "user", content: `请整理 ${paths[0]}，完成后把报告和数据文件发给我。\n\n[用户消息中的链接](${publishedFileHref(imageIds.user)})` },
   { id: "assistant-files", role: "assistant", content: [
     "已经整理好了，点击路径即可在 Finder 中定位对应文件。",
     `- 报告：${paths[1]}`,
@@ -65,6 +88,8 @@ const messages = [
   ].join("\n\n") },
   { id: "assistant-auth-error", role: "assistant", content: authError },
   { id: "user-attachment", role: "user", content: `已上传附件。\n\n--- Attached Context ---\n@file:${chatAttachmentPath}` },
+  { id: "assistant-images", role: "assistant", content: historyImages },
+  { id: "assistant-video", role: "assistant", content: `[历史动画](${publishedFileHref(videoIds.history)})、[同一视频](${publishedFileHref(videoIds.history)}&preview=1)\n\n[损坏的视频](${publishedFileHref(videoIds.corrupt)})` },
 ];
 const originalMessages = JSON.stringify(messages);
 const completedAt = Date.now() - 60_000;
@@ -87,7 +112,7 @@ const groupHistory = [
     body: `文件已交付：${paths[6]}\n\n[原文件](<${paths[6]}>)`,
     attachments: [groupAttachment] },
   { id: "summary-file", seq: 2, author: { kind: "member", memberId: "shoggoth" },
-    body: `正式文件和评审均已完成。\n\n原成果入口：[reminder-plan.md](<${paths[6]}>)` },
+    body: `正式文件和评审均已完成。\n\n原成果入口：[reminder-plan.md](<${paths[6]}>)\n\n[查看图](${publishedFileHref(imageIds.first)})、[历史动画](${publishedFileHref(videoIds.history)})` },
   { id: "attachment-only", seq: 3, author: { kind: "member", memberId: "codex" }, body: "", attachments: [groupAttachment] },
   { id: "not-files", seq: 4, author: { kind: "member", memberId: "shoggoth" },
     body: 'https://example.com/Users/example/report.md\n\n```text\n/tmp/not-a-button.md\n```\n\n<a data-local-path="%2Ftmp%2Finjected.md">literal HTML</a>' },
@@ -111,6 +136,7 @@ state.revealCalls = [];
 state.directOpens = [];
 state.attachmentReveals = [];
 state.groupWrites = [];
+state.previewLookups = [];
 class FixtureSocket {
   static OPEN = 1;
   readyState = 1;
@@ -123,7 +149,8 @@ class FixtureSocket {
     const request = JSON.parse(data);
     const payload = request.method === "sessions.list" ? { sessions, hasMore: false }
       : request.method === "agents.list" ? { agents: [{ id: "files", name: "文件助手" }] }
-      : request.method === "chat.history" ? { messages, hasMore: false, nextCursor: null, sourceId: "fixture-file-links" } : {};
+      : request.method === "chat.history" ? { messages: state.liveMessage ? [...messages, state.liveMessage] : messages,
+        hasMore: false, nextCursor: null, sourceId: "fixture-file-links" } : {};
     setTimeout(() => this.emit({ type: "res", id: request.id, ok: true, payload }), 0);
   }
   close() { this.readyState = 3; }
@@ -134,6 +161,17 @@ state.fetch = async (url: unknown, init?: RequestInit) => {
   if (pathname.includes(`/managed-files/${publishedId}/locate?`)) {
     check(init?.method === "POST", "published file lookup uses the protected route");
     return json({ path: downloadedPdf });
+  }
+  const fileRoute = /^\/__api\/agents\/files\/managed-files\/([a-f0-9]{64})(\/locate)?\?backend=shoggoth$/.exec(pathname);
+  if (fileRoute) {
+    const [, id, locate] = fileRoute;
+    const file = publishedFiles.get(id);
+    if (locate) {
+      check(init?.method === "POST", "image Finder action uses the protected route");
+      return json({ path: `/tmp/${file?.name}` });
+    }
+    state.previewLookups.push(id);
+    return json({ file: { fileId: id, ...file }, path: null });
   }
   if (pathname.startsWith("/__api/agents/files/artifacts?")) return json({ artifacts: { supported: true, total: 1,
     items: [{ fileId: publishedId, path: "/tmp/original/作品集.pdf", name: "作品集.pdf", missing: true, kind: "doc", mtimeMs: completedAt }] } });
@@ -196,6 +234,8 @@ const check = (value: unknown, label: string) => { if (!value) throw Error(label
 const links = (scope = ".chat-thread") => Array.from(document.querySelectorAll<HTMLAnchorElement>(`${scope} a[data-local-path]`));
 const fileButtons = (scope = ".chat-thread") => Array.from(document.querySelectorAll<HTMLButtonElement>(`${scope} [data-chat-file-buttons] button`));
 const attachments = (scope = ".chat-thread") => Array.from(document.querySelectorAll<HTMLButtonElement>(`${scope} .chat-file-button`));
+const imagePreviews = (scope: string) => Array.from(document.querySelectorAll<HTMLImageElement>(`${scope} [data-chat-published-image]:not([hidden]) img`));
+const imageId = (image: HTMLImageElement) => new URL(image.src).pathname.split("/").at(-2);
 const root = createRoot(document.getElementById("root")!);
 const render = (content: React.ReactNode) => root.render(<HashRouter><NavigationGuardProvider><UiProvider>
   <LocalFileLinks /><ScrollbarProvider />
@@ -203,8 +243,107 @@ const render = (content: React.ReactNode) => root.render(<HashRouter><Navigation
 </UiProvider></NavigationGuardProvider></HashRouter>);
 render(<ChatPage />);
 
+function lightboxCloseButton() {
+  const close = document.querySelector<HTMLButtonElement>(".chat-lightbox__close")!;
+  check(close?.getAttribute("aria-label"), "the lightbox has a labeled close button");
+  const position = close.getBoundingClientRect();
+  check(position.top <= 24 && innerWidth - position.right <= 24, "the close button is in the top-right corner");
+  return close;
+}
+
+async function checkImagePreviews(scope: string, ids: string[], open = false) {
+  const bodyLink = `${scope} a[href="${publishedFileHref(ids[0])}"]:not([download])`;
+  await wait(() => document.querySelector(bodyLink), `image ${ids[0][0]} link in ${scope}`);
+  document.querySelector(bodyLink)!.scrollIntoView({ block: "center" });
+  await wait(() => ids.every(id => imagePreviews(scope).some(image => imageId(image) === id)), `image ${ids[0][0]} previews in ${scope}`);
+  const images = imagePreviews(scope).filter(image => ids.includes(imageId(image)!));
+  check(images.map(imageId).join() === ids.join(), "previews keep image order and deduplicate identical file IDs");
+  for (const image of images) {
+    const fileUrl = publishedFileHref(imageId(image)!);
+    const box = image.getBoundingClientRect();
+    check(image.complete && image.naturalWidth > box.width && box.width > 0 && box.height <= 220,
+      "a loaded thumbnail scales the original to fit the conversation");
+    check(box.right <= document.querySelector(scope)!.getBoundingClientRect().right + 1, "thumbnail fits the conversation width");
+    check(image.src === location.origin + fileUrl + "&preview=1", "thumbnail uses the canonical preview URL");
+    check(!image.closest("[data-chat-published-image]")?.querySelector("a, time"), "image thumbnails have no text actions or duration");
+  }
+  if (open) {
+    images[0].closest("button")!.click();
+    const original = () => document.querySelector<HTMLImageElement>(".chat-lightbox__img");
+    await wait(() => original()?.complete && original()!.naturalWidth > 0, "original image in chat lightbox");
+    check(original()!.src === images[0].src && original()!.naturalWidth === images[0].naturalWidth, "lightbox shows the original resolution");
+    original()!.click();
+    check(original(), "clicking inside the image leaves the viewer open");
+    lightboxCloseButton().click();
+    await wait(() => !original(), "top-right button closes the original image viewer");
+    images[0].closest("button")!.click();
+    await wait(original, "reopen the image viewer");
+    document.querySelector<HTMLElement>(".chat-lightbox")!.click();
+    await wait(() => !original(), "clicking outside the image closes the viewer");
+  }
+}
+
+async function checkVideoPreview(scope: string, id: string, play = false) {
+  const href = publishedFileHref(id);
+  const bodyLink = `${scope} a[href="${href}"]:not([download])`;
+  await wait(() => document.querySelector(bodyLink), "published video link");
+  document.querySelector(bodyLink)!.scrollIntoView({ block: "center" });
+  const select = () => document.querySelectorAll<HTMLImageElement>(
+    `${scope} [data-chat-published-video]:not([hidden]) img[alt="${publishedFiles.get(id)!.name}"]`);
+  await wait(() => select().length === 1, `decoded video cover in ${scope}`);
+  const cover = select()[0];
+  const tile = cover.closest("[data-chat-published-video]")!;
+  const playIcon = tile.querySelector(".chat-att-play")!.getBoundingClientRect();
+  const box = cover.getBoundingClientRect();
+  check(cover.complete && cover.naturalWidth === 320 && cover.naturalHeight === 180 && !tile.querySelector("video"),
+    "a frame near the start of the video is shown as a still image");
+  const pixels = document.createElement("canvas").getContext("2d")!;
+  pixels.drawImage(cover, 0, 0, 1, 1);
+  check(pixels.getImageData(0, 0, 1, 1).data[0] > 32, "the source has color and the decoded cover shows it");
+  check(box.width > 0 && box.height <= 220, "cover fits the thumbnail row");
+  check(Math.abs(box.x + box.width / 2 - playIcon.x - playIcon.width / 2) < 1,
+    "the play button is centered over the video frame");
+  const duration = tile.querySelector("time")!;
+  check(duration?.textContent === "0:02" && !tile.querySelector("a"), "the video cover shows its real duration and has no text actions");
+  const badge = duration.getBoundingClientRect();
+  check(Math.abs(box.right - badge.right - 8) < 1 && Math.abs(box.bottom - badge.bottom - 8) < 1,
+    "the duration is inset from the lower-right corner");
+  if (!play) return;
+  cover.closest("button")!.click();
+  const player = () => document.querySelector<HTMLVideoElement>(".chat-lightbox__video");
+  await wait(() => player()?.controls && !player()!.paused && player()!.currentTime > 0.05, "clicking the cover starts playback");
+  const video = player()!;
+  video.pause();
+  const position = video.duration * 0.75;
+  video.currentTime = position;
+  await wait(() => !video.seeking && Math.abs(video.currentTime - position) < 0.1, "video controls support seeking");
+  lightboxCloseButton().click();
+  await wait(() => !player(), "top-right button closes the video player");
+  cover.closest("button")!.click();
+  await wait(player, "reopen the video player");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await wait(() => !player(), "Escape closes the video player");
+  check(!tile.querySelector("video") && cover.isConnected, "closing the player returns to a still cover");
+}
+
 state.runFixture = async () => {
   await wait(() => links().length === paths.length, "user and assistant paths");
+  await wait(() => imagePreviews(".chat-thread").length === 2, "initial history images displayed automatically");
+  const latestPreview = imagePreviews(".chat-thread").at(-1)!;
+  await wait(() => latestPreview.getBoundingClientRect().bottom <= document.querySelector(".chat-composer")!.getBoundingClientRect().top,
+    "the latest history thumbnail clears the composer without scrolling");
+  await checkImagePreviews(".chat-thread", [imageIds.first, imageIds.second], true);
+  await checkVideoPreview(".chat-thread", videoIds.history, true);
+  await wait(() => state.previewLookups.includes(videoIds.corrupt), "corrupt video checked");
+  check(document.querySelectorAll(".chat-thread [data-chat-published-video]:not([hidden])").length === 1
+    && document.querySelector(`.chat-thread .chat-bubble a[href="${publishedFileHref(videoIds.corrupt)}"]`), "bad video keeps the original link");
+  await wait(() => state.previewLookups.includes(imageIds.missing) && state.previewLookups.includes(imageIds.corrupt), "unavailable images checked");
+  check(imagePreviews(".chat-thread").length === 2, "unavailable images do not render broken thumbnails");
+  for (const id of [imageIds.missing, imageIds.corrupt]) {
+    check(document.querySelector(`.chat-thread .chat-bubble a[href="${publishedFileHref(id)}"]`), "original link survives preview failure");
+  }
+  check(![imageIds.remote, imageIds.user, imageIds.code].some(id => state.previewLookups.includes(id)),
+    "remote URLs, user messages and code examples do not request a managed image preview");
   check(fileButtons().length === 0, "body file links do not create duplicate buttons below single-chat bubbles");
   check(attachments().length === 1 && attachments()[0].textContent === "single-chat-attachment.txt", "single-chat uploaded attachment remains visible");
   const initialHash = window.location.hash;
@@ -221,6 +360,9 @@ state.runFixture = async () => {
   check(publishedLink && !publishedLink.target, "published PDF is handled in the App");
   publishedLink.click();
   await wait(() => state.revealCalls.includes(downloadedPdf), "published link selects the exact PDF in Downloads");
+  const imageControl = document.querySelector<HTMLAnchorElement>(`.chat-thread .chat-bubble a[href="${publishedFileHref(imageIds.first)}"]`)!;
+  imageControl.click();
+  await wait(() => state.revealCalls.at(-1) === `/tmp/${publishedFiles.get(imageIds.first)!.name}`, "image Finder action");
   check(window.location.hash === initialHash, "revealing files must not navigate the chat");
   const beforeChatAttachment = state.revealCalls.length;
   attachments()[0].click();
@@ -251,6 +393,8 @@ state.runFixture = async () => {
     }
   };
   await checkInspirationLinks(".chat-thread");
+  await checkImagePreviews(".chat-thread", [imageIds.first, imageIds.second]);
+  await checkVideoPreview(".chat-thread", videoIds.history);
 
   state.failReveal = true;
   links()[0].click();
@@ -265,13 +409,19 @@ state.runFixture = async () => {
   check(fileButtons().length === 0, "streaming file links do not create duplicate buttons");
   links().find((anchor) => anchor.title === streamingPath)!.click();
   await wait(() => state.revealCalls.at(-1) === streamingPath, "streaming path reveals");
-  state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: key, state: "final", message: { role: "assistant", content: "完成" } } });
+  state.liveMessage = { id: "assistant-live-media", role: "assistant",
+    content: `完成\n\n[新回复的原图](${publishedFileHref(imageIds.live)})、[新回复的视频](${publishedFileHref(videoIds.live)})` };
+  state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: key, state: "final", message: state.liveMessage } });
   await wait(() => !document.querySelector(".chat-cursor"), "stream complete");
+  await checkImagePreviews(".chat-thread", [imageIds.live], true);
+  await checkVideoPreview(".chat-thread", videoIds.live, true);
 
   Array.from(document.querySelectorAll<HTMLButtonElement>(".chat-headbtn"))
     .find((button) => button.title === i18n.t("chat.immersiveEnter"))!.click();
   const immersive = '[data-testid="immersive-chat"]';
   await wait(() => links(immersive).length >= paths.length, "immersive paths");
+  await checkImagePreviews(immersive, [imageIds.first, imageIds.second], true);
+  await checkVideoPreview(immersive, videoIds.history, true);
   check(fileButtons(immersive).length === 0, "immersive file links do not create duplicate buttons");
   check(attachments(immersive).length === 1 && attachments(immersive)[0].textContent === "single-chat-attachment.txt", "immersive uploaded attachment remains visible");
   check(links(immersive).slice(0, paths.length).every((anchor, index) =>
@@ -353,6 +503,8 @@ state.runFixture = async () => {
   </div>);
   const groupRow = (seq: number) => document.querySelector<HTMLElement>(`[data-group-timeline] [data-seq="${seq}"]`)!;
   await wait(() => groupRow(6), "real group message timeline");
+  await checkImagePreviews('[data-seq="2"]', [imageIds.first], true);
+  await checkVideoPreview('[data-seq="2"]', videoIds.history, true);
   check(fileButtons("[data-group-timeline]").length === 0, "group messages do not create duplicate body file buttons");
   check(attachments('[data-seq="1"]').length === 1, "body links do not hide a separately uploaded group attachment");
   check(attachments('[data-seq="2"]').length === 0, "summary file path remains only inside the bubble");
@@ -388,5 +540,5 @@ state.runFixture = async () => {
   check(JSON.stringify(messages) === originalMessages, "filename labels do not rewrite message history");
   return { passed: true, width: innerWidth, paths: paths.length, hostReveals: state.revealCalls.length, attachmentReveals: state.attachmentReveals.length,
     inspirationLinks: { standard: true, immersive: true }, externalLinks,
-    checks: "filename labels, no duplicate body file buttons, exact paths, no navigation, errors, streaming, immersive, details, group plain and decorated Markdown, uploaded attachments preserved, auth-error example, summary body link, no group writes" };
+    checks: "image and video links in history and live replies, still covers and duration, playback and seeking, corner, backdrop and Escape dismissal, no text actions beneath thumbnails, Finder, immersive and group views" };
 };

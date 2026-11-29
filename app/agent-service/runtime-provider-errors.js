@@ -43,4 +43,14 @@ function classifyProviderFailureDetail(detail, ...texts) {
   return classifyProviderFailure(...texts, detail?.message, detail?.upstreamCode, status);
 }
 
-module.exports = { classifyProviderFailure, classifyProviderFailureDetail, classifyProviderLimit };
+function providerRetryAfterMs(value, now = Date.now()) {
+  if (typeof value !== "string" || value.length > 128) return null;
+  const raw = value.trim();
+  const date = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/u;
+  const delay = /^\d+(?:\.\d+)?$/u.test(raw) ? Number(raw) * 1_000
+    : date.test(raw) ? Date.parse(raw) - now : NaN;
+  const milliseconds = Math.max(0, Math.ceil(delay));
+  return Number.isSafeInteger(milliseconds) ? milliseconds : null;
+}
+
+module.exports = { classifyProviderFailure, classifyProviderFailureDetail, classifyProviderLimit, providerRetryAfterMs };

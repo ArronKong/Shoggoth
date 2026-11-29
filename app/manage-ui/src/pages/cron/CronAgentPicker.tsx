@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Popover } from "@base-ui/react/popover";
 import { Tabs } from "@base-ui/react/tabs";
 import BackendTabIcon, { sortBackendTabs } from "../../components/BackendTabIcon";
+import { useScrollFade } from "../../lib/useScrollFade";
 import type { BackendDescriptor, UnifiedAgent } from "../../types";
 import { cronAgentAvailable } from "./cronCreateDraft";
 import styles from "./CronAgentPicker.module.css";
@@ -55,6 +56,7 @@ export default function CronAgentPicker({ value, onChange, backends, agents, loa
   const [backend, setBackend] = useState("");
   const runtimes = sortBackendTabs(backends);
   const activeBackend = runtimes.some((item) => item.id === backend) ? backend : runtimes[0]?.id || "";
+  const scrollFade = useScrollFade(open && !disabled, agents[activeBackend]?.length, activeBackend);
   const selected = backends.some((item) => item.id === value.backendId)
     ? agents[value.backendId]?.find((agent) => agent.id === value.agentId) : undefined;
   const backendName = (id: string) => backends.find((item) => item.id === id)?.name || id;
@@ -75,16 +77,17 @@ export default function CronAgentPicker({ value, onChange, backends, agents, loa
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className={styles.positioner} side="bottom" sideOffset={8} align="start" collisionPadding={12}>
-          <Popover.Popup className={styles.popup} aria-labelledby={labelId}>
-            <Tabs.Root value={activeBackend} onValueChange={(next) => setBackend(String(next))}>
+          <Popover.Popup className={`${styles.popup} ui-floating-surface`} aria-labelledby={labelId}>
+            <Tabs.Root className={styles.tabs} value={activeBackend} onValueChange={(next) => setBackend(String(next))}>
               {runtimes.length > 1 && <Tabs.List className={styles.runtimes} aria-label={t("inspiration.growth.filterBackend")}>
                 {runtimes.map((runtime) => <Tabs.Tab key={runtime.id} value={runtime.id}
                   className={styles.runtime} aria-label={runtime.name} title={runtime.name}>
                   <BackendTabIcon backend={runtime.id} label={runtime.name} />
                 </Tabs.Tab>)}
               </Tabs.List>}
-              {runtimes.map((runtime) => <Tabs.Panel key={runtime.id} value={runtime.id}>
-                <div className={styles.agents} role="group" aria-label={t("cronForm.agentRequiredLabel")}>
+              {runtimes.map((runtime) => <Tabs.Panel key={runtime.id} value={runtime.id} className={styles.tabPanel}>
+                <div className={styles.agents} role="group" aria-label={t("cronForm.agentRequiredLabel")}
+                  {...(runtime.id === activeBackend ? scrollFade : {})}>
                   {(agents[runtime.id] || []).map((agent) => {
                     const checked = value.backendId === runtime.id && value.agentId === agent.id;
                     const available = cronAgentAvailable(agent);
@@ -95,7 +98,6 @@ export default function CronAgentPicker({ value, onChange, backends, agents, loa
                       onClick={() => { onChange({ backendId: runtime.id, agentId: agent.id }); setOpen(false); }}>
                       <AgentAvatar agent={agent} />
                       <span className={styles.agentName}>{name}</span>
-                      {checked && <span className={styles.check} aria-hidden="true" />}
                     </button>;
                   })}
                   {failedBackends.includes(runtime.id) ? <div className={styles.empty} role="status">

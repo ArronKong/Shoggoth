@@ -23,10 +23,19 @@ function inputTokenLimit(budget, limits = {}) {
     validWindow(limits.inputTokens) ? limits.inputTokens : Infinity));
 }
 
+function catalogModelTokenLimits(model, runtime) {
+  return {
+    windowKind: ["input", "total", "effective"].includes(model.contextWindowKind) ? model.contextWindowKind
+      : runtime === "codex" ? "effective" : runtime === "antigravity" ? "input" : "total",
+    inputTokens: validWindow(model.inputTokenLimit) ? model.inputTokenLimit : null,
+    outputTokens: validWindow(model.configuredOutputTokens) ? model.configuredOutputTokens : null,
+  };
+}
+
 function attachmentTokens(attachments = []) {
   return attachments.reduce((total, item) => total + estimateContextTokens(JSON.stringify({
     name: item.name, mimeType: item.mimeType, id: item.id,
-  })) + 256 + (item.mimeType?.startsWith("image/") ? 8192 : 0), 0);
+  })) + 256 + (!item.local && item.mimeType?.startsWith("image/") ? 8192 : 0), 0);
 }
 
 function requestBudget({ budget, limits = {}, developerInstructions = "", context = "", prompt = "",
@@ -42,7 +51,7 @@ function requestBudget({ budget, limits = {}, developerInstructions = "", contex
   const limitTokens = inputTokenLimit(budget, limits);
   return Object.freeze({ estimatedTokens, limitTokens, fixedTokens: instructions + toolTokens
     + estimateContextTokens(prompt) + attachmentTokens(attachments),
-    quality: "estimated", attachmentsEstimated: attachments.some(item => item.mimeType?.startsWith("image/")),
+    quality: "estimated", attachmentsEstimated: attachments.some(item => !item.local && item.mimeType?.startsWith("image/")),
     exceedsBudget: estimatedTokens > limitTokens });
 }
 
@@ -75,4 +84,4 @@ function rejectedContextCapacity(error) {
   return null;
 }
 
-module.exports = { contextTransportLimits, inputTokenLimit, attachmentTokens, requestBudget, assertContextTransport, rejectedContextCapacity };
+module.exports = { contextTransportLimits, inputTokenLimit, catalogModelTokenLimits, attachmentTokens, requestBudget, assertContextTransport, rejectedContextCapacity };

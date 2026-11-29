@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { sessionContextMeter, contextParts, latestContextReply, meterPercentLabel } from "../app/manage-ui/src/lib/chatContextMeter.ts";
+import { contextParts, contextRepliesSinceBoundary, latestContextReply, meterPercentLabel, replyContextMeter,
+  sessionContextMeter } from "../app/manage-ui/src/lib/chatContextMeter.ts";
 
 const contextUsage = { usedTokens: 85_000, contextWindow: 100_000, quality: "exact" };
 const flat = { totalTokens: 85_000, contextTokens: 100_000, totalTokensFresh: true };
@@ -38,11 +39,22 @@ const usage = sessionContextMeter({ contextUsage }, true);
 const context = { usedTokens: 85_000, windowTokens: 100_000, quality: "exact" };
 const reply = { role: "assistant", nativeRunId: "turn-b", responseMetadata: { context } };
 assert.deepEqual(latestContextReply([{ role: "user" }, reply, { role: "system", local: true }]), { runId: "turn-b", context });
-for (const boundary of [{ role: "user" }, { ...reply, pending: true }, { ...reply, isError: true }, { ...reply, stopReason: "error" }, { role: "system", divider: {} },
-  ...["modelSwitch", "contextRenewed", "contextCompacted", "runInterrupted"].map(notice => ({ role: "assistant", notice }))]) {
+const contextBoundaries = [{ role: "system", divider: {} },
+  ...["modelSwitch", "contextRenewed", "contextCompacted", "runInterrupted"].map(notice => ({ role: "assistant", notice }))];
+for (const boundary of [{ role: "user" }, { ...reply, pending: true }, { ...reply, settledPending: true },
+  { ...reply, finalReplyStreaming: true }, { ...reply, isError: true }, { ...reply, stopReason: "error" }, ...contextBoundaries]) {
   assert.equal(latestContextReply([reply, boundary]), null, "never attribute an earlier turn across a boundary");
 }
 assert.equal(latestContextReply([reply, { role: "assistant" }]), null, "an unowned reply cannot borrow earlier data");
+const nextReply = { ...reply, nativeRunId: "turn-c" };
+const turnInput = { role: "user", nativeRunId: "turn-c" };
+assert.deepEqual([...contextRepliesSinceBoundary([reply, turnInput, nextReply], "turn-c").keys()], ["turn-b"]);
+assert.deepEqual([...contextRepliesSinceBoundary([reply, turnInput, nextReply, { ...nextReply, errorCode: "TURN_FAILED" }]).keys()], ["turn-b"]);
+assert.deepEqual([...contextRepliesSinceBoundary([reply, turnInput, nextReply]).keys()], ["turn-c", "turn-b"]);
+for (const boundary of contextBoundaries) {
+  assert.deepEqual([...contextRepliesSinceBoundary([reply, boundary, turnInput, nextReply], "turn-c").keys()], []);
+}
+assert.deepEqual(replyContextMeter(context), usage);
 
 const composition = { historyDelivered: false, toolExposure: "all", toolCount: 48, messageTokens: 400, historyTokens: 0,
   definitionTokens: 1100, rulesTokens: 3000, toolTokens: 21000, memoryTokens: 700, skillTokens: 200 };

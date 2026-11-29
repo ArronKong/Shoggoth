@@ -132,6 +132,7 @@ function planConversationCompaction({ profileId, sessionId, transcriptStore, che
     throughSeq, partial, source });
   const schema = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, ["concise factual statement"]]));
   return Object.freeze({ profileId, sessionId, expectedRevision: transcriptStore.getRevision(profileId, sessionId),
+    expectedLastSeq: events.at(-1)?.seq ?? 0,
     expectedMemoryRevision: memory.revision, expectedMemoryFreshUntil: memory.freshUntil,
     expectedRevocationVisibility: revocations,
     throughSeq, partial, windowTokens: budget.tokens, targetThroughSeq: target, advisory: restorePolicy ? advisory : !required,

@@ -8,7 +8,7 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 
-const { app, BrowserWindow, WebContentsView, webContents, Menu, shell, ipcMain, dialog, Notification, nativeTheme, powerMonitor, Tray, nativeImage, globalShortcut, screen, session, systemPreferences, clipboard, ClipboardItem } = require("electron");
+const { app, BrowserWindow, Menu, shell, ipcMain, dialog, Notification, nativeTheme, powerMonitor, Tray, nativeImage, globalShortcut, screen, session, systemPreferences, clipboard, ClipboardItem } = require("electron");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const os = require("node:os");
@@ -18,9 +18,6 @@ const { revealHostPath } = require("./host-path-reveal");
 const { createDesktopSystemIssueReporter } = require("./desktop-system-issue");
 const { resolveDesktopProxyPort } = require("./desktop-dev-proxy-port");
 const { assertUiHostOpsCoverage } = require("./host-capability-manifest");
-const { DesktopChatUiHost } = require("./desktop-chat-ui-host");
-const { registerDesktopChatUiIpc } = require("./desktop-chat-ui-ipc");
-const chatUiHost = new DesktopChatUiHost({ WebContentsView, ipcMain, session, webContents });
 const { scanInstalledClis, resolveCliVersion } = require("./cli-scanner");
 const { startProxyGateway } = require("./core/proxy-gateway");
 const { HermesBackend, agentIdForProfile } = require("./core/hermes-backend");
@@ -866,9 +863,6 @@ const desktopBoardWidgetIpc = registerDesktopBoardWidgetIpc({
   navigationGuard: boardWidgetNavigation,
 });
 
-const desktopChatUiIpc = registerDesktopChatUiIpc({ ipcMain, getMainWindow: () => mainWindow,
-  getUiOrigin: () => serverOrigin, getRegistry: () => appBackendRegistry, host: chatUiHost });
-
 ipcMain.handle("openclaw:scan-cli-tools", async () => {
   try {
     const tools = await scanInstalledClis();
@@ -1215,7 +1209,6 @@ if (!gotLock) {
       runtimeCliAuth: getRuntimeCliAuth(),
       getRuntimeCliAuth,
       getNativeRuntimeConfig: () => require("./core/config-store").projectNativeRuntimeConfig(configStore.read()),
-      getNativeChatUiConfig: () => require("./core/config-store").projectNativeChatUiConfig(configStore.read()),
       getNativeMemoryConfig: () => require("./core/config-store").projectNativeMemoryConfig(configStore.read()),
       getNativeMemorySharingConfig: () => require("./core/config-store").projectNativeMemorySharingConfig(configStore.read()),
       updateNativeMemoryConfig: input => memoryCommandConfigController.update(input),
@@ -1440,7 +1433,6 @@ if (!gotLock) {
     mcpConnectionOrigin: staticServer.url,
         paths: shoggothServicePaths,
         registry,
-        verifyChatUiClick: value => desktopChatUiIpc.verifyClick(value),
         getNotificationContext: () => ({ focused: mainWindow?.isFocused() === true }),
         inspirationRunner: new ExternalInspirationRunner({ registry, origin: staticServer.url }),
         // 群聊外部成员：同一外部执行合同的并列实例，OpenClaw 会话按群用途命名。
@@ -1523,7 +1515,8 @@ if (!gotLock) {
         ? path.join(process.resourcesPath, "app.asar.unpacked", "app", "manage-ui", "public", "audio", "typewriter-loop.wav")
         : path.join(__dirname, "manage-ui", "public", "audio", "typewriter-loop.wav") });
     disposeChatClipboardIpc = registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem,
-      getWindows: () => [mainWindow], getUiOrigin: () => serverOrigin });
+      getWindows: () => [mainWindow], getUiOrigin: () => serverOrigin,
+      referenceLocalFile: input => registry.referenceChatLocalFile(input) });
     const appInstallPreparation = createDesktopAppInstallPreparation({
       launchAgent: shoggothLaunchAgent,
       serviceRequest: shoggothServiceRequest,
@@ -1587,7 +1580,6 @@ if (!gotLock) {
     if (recoveryStore) await recoveryStore.close().catch(() => {});
     managedOpenClawCredentialBroker?.retire();
     managedOpenClawCredentialBroker = null;
-    await desktopChatUiIpc.close();
     desktopInspiration?.dispose(); desktopInspiration = null;
     disposeMicrophoneIpc?.(); disposeMicrophoneIpc = null;
     disposeTypewriterSoundIpc?.(); disposeTypewriterSoundIpc = null;

@@ -32,7 +32,7 @@
   composes: surface from '../../components/Picker.module.css';
   width: 292px;
   max-height: min(calc(100dvh - 24px), var(--available-height, 100dvh));
-  padding: 16px;
+  --ui-floating-surface-padding: 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

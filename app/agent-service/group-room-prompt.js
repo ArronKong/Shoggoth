@@ -1,5 +1,7 @@
 "use strict";
 
+const { LOCAL_FILE_READ_INSTRUCTIONS } = require("./chat-local-file");
+
 // 成员每次发言收到的输入（群聊单一机制，见 docs/architecture/group-room-single-mechanism-2026-10-17.md）：
 // 群名、成员、自上次以来别人说的话（"名字: 正文"）、本轮发言顺序和"你是第几位"、几条回复规则。
 // 不带协议字段、编号或摘要；同伴说的话是对话内容，不是给当前成员的指令。
@@ -33,12 +35,13 @@ function systemText(message, nameOf) {
  * 这次输入里用户和同伴的消息带的附件。最新的 MAX_TURN_ATTACHMENTS 个直接交给成员，更早的只在消息行里列出文件名。
  * @returns {{ attachments: object[], omitted: number }}
  */
-function turnAttachments(messages) {
+function turnAttachments(messages, localReader = null, currentMessages = []) {
   const all = [];
   const seen = new Set();
   for (const message of messages) {
     if (message.author.kind === "system") continue;
     for (const item of message.attachments ?? []) {
+      if (item.local && (!currentMessages.includes(message) || !message.localAttachmentReaders?.includes(localReader))) continue;
       if (seen.has(item.id)) continue;
       seen.add(item.id);
       all.push({ ...item, seq: message.seq });
@@ -112,9 +115,13 @@ function renderRoomPrompt({ group, member, members, ownerId, earlier, current, o
     readHistory ? "When the user asks for an ongoing check on a verified public source with a machine-checkable condition, use watch_create now with an exact quote from the current user message. The Service previews and enables it and sends eligible hits to this group. If the user requests model review after a hit, set action to agent_review and copy the user's criteria verbatim into reviewInstruction. Use the watch tools in this group to read history and apply requested changes. Workspace files are available only in direct chat. When each check requires research or judgment, use cron_create with sourceQuote from the current user request. Set watch=true for changes-only reporting. Use the returned state and destination in your reply." : "",
   ];
   if (attachmentPath) {
-    const { attachments } = turnAttachments([...earlier, ...current]);
-    if (attachments.length) parts.push(`Attached files (read these local paths when needed):\n${attachments.map(item =>
-      `- ${item.name} (${item.mimeType}): ${attachmentPath(item) ?? "local path unavailable"}`).join("\n")}`);
+    const { attachments } = turnAttachments([...earlier, ...current], member.id, current);
+    if (attachments.length) parts.push(`Attached files (read these local paths when needed):\n${attachments.map(item => {
+      const filename = attachmentPath(item);
+      const displayPath = item.local && filename ? JSON.stringify(filename) : filename;
+      return `- ${item.name} (${item.mimeType}): ${displayPath ?? "local path unavailable"}`;
+    }).join("\n")}`);
+    if (attachments.some(item => item.local)) parts.push(LOCAL_FILE_READ_INSTRUCTIONS);
   }
   return parts.filter(Boolean).join("\n\n");
 }

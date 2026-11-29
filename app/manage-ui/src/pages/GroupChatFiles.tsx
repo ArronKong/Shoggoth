@@ -97,7 +97,7 @@ export default function GroupChatFiles({ view, onClose }: { view: GroupChatView;
         setState({ scope, items: [], loading: false, error: 'changed' });
         return;
       }
-      await revealAttachment(item.attachment.name, inspirationMediaUrl(item.attachment.id));
+      await revealAttachment(item.attachment.name, inspirationMediaUrl(item.attachment.id, false, item.attachment.local));
     } catch {
       if (liveScope.current === scope && generation.current === token) setRevealError({ scope, error: t('groupChat.files.revealFailed') });
     }

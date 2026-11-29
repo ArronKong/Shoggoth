@@ -66,11 +66,13 @@
 .chat-mention-menu.chat-composer-menu-surface {
   width: min(424px, 84vw);
   height: min(84vh, 440px);
+  color: var(--model-menu-text);
+}
+.chat-composer-menu-surface:not(.ui-floating-surface) {
   padding: 24px;
   border-radius: var(--ui-radius-card, 24px);
   border: 0;
   background: light-dark(rgba(255, 255, 255, 0.8), rgba(31, 31, 35, 0.94));
-  color: var(--model-menu-text);
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
   box-shadow: 0 25px 50px -12px light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.4));

@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatPlanEntry } from "../lib/chatPlan";
 import ChatMarkdown from "./ChatMarkdown";
+import FusionLoader from "./FusionLoader";
 import "./ChatPlanDock.css";
 
 export default function ChatPlanDock({ entries, expanded, onToggle, onDismiss }: {
@@ -50,9 +51,12 @@ export default function ChatPlanDock({ entries, expanded, onToggle, onDismiss }:
         {markdown && <ChatMarkdown className="chat-plan-dock__markdown chat-md" text={markdown} />}
         {steps.length > 0 && <ol className="chat-plan-dock__steps">
           {steps.map((entry, index) => <li key={index} className={`chat-plan-dock__step is-${entry.status}`}>
-            <span className="chat-plan-dock__mark" aria-label={t(`chat.planStatus.${entry.status}`, {
+            <span className="chat-plan-dock__mark" role={entry.status === "in_progress" ? "status" : "img"} aria-label={t(`chat.planStatus.${entry.status}`, {
               defaultValue: t("chat.planStatus.pending"),
-            })}>{entry.status === "completed" ? "✓" : entry.status === "in_progress" ? "▸" : "○"}</span>
+            })}>
+              {entry.status === "in_progress" ? <FusionLoader size="sm" className="chat-plan-dock__loader" preserveBallEdges />
+                : entry.status === "completed" ? "✓" : "○"}
+            </span>
             <span>{entry.content}</span>
           </li>)}
         </ol>}

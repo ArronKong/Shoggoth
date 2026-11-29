@@ -598,6 +598,24 @@ test("same-value credentials in different roles retain different references", as
   const b = await store.prepare({ scope: SCOPE, operationId: "api", text: 'api_key: "same-value"' });
   assert.notEqual(a.references[0].reference, b.references[0].reference);
 }));
+test("a resolved argument rejected by local validation leaves no dispatch receipt", async () => fixture(async ({ store, paths, broker, now }) => {
+  const engine = new SecretExecutionBroker({ paths, cryptoBroker: broker, secrets: store, now });
+  await engine.open();
+  try {
+    const prepared = await store.prepare({ scope: SCOPE, operationId: "validate-secret", text: 'password: "short-secret"' });
+    const reference = prepared.references[0].reference;
+    const rejection = Object.assign(new Error("Value is too short"), { code: "MCP_TOOL_INVALID_ARGUMENTS" });
+    const request = { scope: SCOPE, callId: "validate-secret", tool: "fixture", args: { value: reference },
+      assertCurrent() {}, assertArguments({ value }) { if (value.length < 20) throw rejection; },
+      invoke: () => assert.fail("Invalid arguments must not reach the connector") };
+    assert.ok(reference.length >= 20);
+    await assert.rejects(engine.execute(request), error => error === rejection);
+    assert.deepEqual(engine.list(SCOPE), []);
+    const result = await engine.execute({ ...request, args: { value: "fixture-corrected-value" }, invoke: args => ({ length: args.value.length }) });
+    assert.deepEqual(result.result, { length: "fixture-corrected-value".length });
+    assert.equal(engine.list(SCOPE)[0].status, "completed");
+  } finally { await engine.close(); }
+}));
 test("revocation removes only the selected credential from stored results and preserves other facts", async () => fixture(async ({ store, paths, broker, now }) => {
   const engine = new SecretExecutionBroker({ paths, cryptoBroker: broker, secrets: store, now }); await engine.open();
   try {

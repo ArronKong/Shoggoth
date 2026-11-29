@@ -21,7 +21,6 @@ const {
   isNativeOnlyMcpTool,
   validateMcpProductToolArguments,
 } = require("./agent-service/mcp-product-tool-controller");
-const { MESSAGES: CHAT_UI_PUBLIC_MESSAGES } = require("./agent-service/chat-ui-messages");
 const { SECRET_MESSAGES: SECRET_PUBLIC_MESSAGES } = require("./core/chat-secret-contract");
 const { groupManagementRequest } = require("./agent-service/group-chat-agent-tools");
 const { PRODUCT_CONFIRMATION_META, productConfirmationIdentity } = require("./agent-service/cron-approval-policy");
@@ -38,6 +37,7 @@ const {
   resolveCanonicalServicePaths,
 } = require("./agent-service/paths");
 const { ensurePrivateDirectoryTree, serviceError } = require("./agent-service/security");
+const { mcpCallFailure, mcpCallFailureResult } = require("./agent-service/mcp-argument-error");
 const { AUTHENTICATION_MESSAGES, mcpAuthStorageFailure, markMcpFailureStage } = require("./agent-service/mcp-helper-diagnostics");
 const { encodeInputChoicesDescription } = require("./core/shoggoth-interaction-contract");
 const {
@@ -443,8 +443,9 @@ function publicServiceErrorCode(error) {
   const code = dataErrorCode(error);
   return /^[A-Z][A-Z0-9_]{2,63}$/u.test(code)
     && (PUBLIC_SERVICE_ERROR_PREFIXES.some((prefix) => code.startsWith(prefix))
-      || Object.hasOwn(CHAT_UI_PUBLIC_MESSAGES, code)
       || Object.hasOwn(SECRET_PUBLIC_MESSAGES, code)
+      || code === "PAGE_LIMIT_EXCEEDED"
+      || code.startsWith("PAGE_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("WEB_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("PROACTIVE_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("APPLE_DEVICE_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
@@ -457,9 +458,12 @@ function publicServiceErrorCode(error) {
 // A stale revision or supersedes target reaches a memory write as a plain
 // state conflict; say how to recover without exposing the Service's message.
 const MEMORY_WRITE_CONFLICT_HINT = "Memory changed since your last memory_search, or the memory you named is no longer active or has a different scope. Run memory_search again, then retry with the current memory id and the returned expectedRevision; when correcting with supersedes, use that memory's own scope.";
+const MCP_ARGUMENTS_NOT_SENT = "Connector request blocked before dispatch.";
 
 function toolFailureResponse(id, error, name = null) {
   const code = publicServiceErrorCode(error);
+  const failure = name === "mcp_server_call" ? mcpCallFailure(error, code) : null;
+  if (failure) return jsonRpcResult(id, mcpCallFailureResult(failure));
   const message = MCP_PRODUCT_PUBLIC_MESSAGES[code] || SECRET_PUBLIC_MESSAGES[code]
     || AUTHENTICATION_MESSAGES[code] || "Shoggoth Service request failed";
   const hint = code === "MCP_TOOL_STATE_CONFLICT" && ["memory_save", "memory_forget"].includes(name)
@@ -478,9 +482,10 @@ function invalidToolArgumentsResponse(id, name, args) {
   const { problems, hints } = explainMcpProductToolArguments(name, args);
   const details = [...problems, ...hints];
   const reason = details.length > 0 ? details.join("；") : "参数组合不满足该工具的要求，请对照工具说明";
+  const connector = name === "mcp_server_call";
   return jsonRpcResult(id, {
-    content: [{ type: "text", text: `${MCP_PRODUCT_PUBLIC_MESSAGES[code]}（${name}）：${reason} (${code})` }],
-    structuredContent: { error: { code, problems } },
+    content: [{ type: "text", text: `${MCP_PRODUCT_PUBLIC_MESSAGES[code]}（${name}）：${reason}${connector ? `。${MCP_ARGUMENTS_NOT_SENT}` : ""} (${code})` }],
+    structuredContent: { error: { code, problems, ...(connector ? { reason, outcome: "not_sent", requestSent: false } : {}) } },
     isError: true,
   });
 }

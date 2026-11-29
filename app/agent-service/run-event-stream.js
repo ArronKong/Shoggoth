@@ -277,6 +277,36 @@ function createRunEventStream(options = {}) {
     if (closed) throw streamError("RUN_EVENT_STREAM_CLOSED", "RunEventStream 已关闭");
   }
 
+  function deliver(subscriber, event, replay = false) {
+    if (subscriber.pending || (subscriber.draining && !replay)) {
+      if (subscriber.seq < baseSeq || event.seq - subscriber.seq > 256) {
+        subscribers.delete(subscriber);
+        reportSubscriberError(streamError("RUN_EVENT_SUBSCRIBER_LAGGED", "实时订阅积压，可按游标重新订阅"), event);
+      }
+      return;
+    }
+    subscriber.seq = event.seq;
+    try {
+      const result = subscriber.listener(event);
+      if (result && typeof result.then === "function") {
+        subscriber.pending = true;
+        Promise.resolve(result).catch(error => reportSubscriberError(error, event)).then(() => {
+          subscriber.pending = false;
+          // The shared bounded replay ring is the only backlog for a slow
+          // listener. A gap requires the same snapshot as a reconnect.
+          subscriber.draining = true;
+          try {
+            while (subscribers.has(subscriber) && !subscriber.pending && subscriber.seq < sequence) {
+              const next = items[subscriber.seq - baseSeq];
+              if (!next) break;
+              deliver(subscriber, next.event, true);
+            }
+          } finally { subscriber.draining = false; }
+        });
+      }
+    } catch (error) { reportSubscriberError(error, event); }
+  }
+
   function notifySubscribers(event) {
     pendingNotifications.push(event);
     if (notifying) return;
@@ -286,12 +316,7 @@ function createRunEventStream(options = {}) {
         const pending = pendingNotifications.shift();
         for (const subscriber of [...subscribers]) {
           if (!subscribers.has(subscriber)) continue;
-          try {
-            const result = subscriber.listener(pending);
-            consumeThenable(result, (error) => reportSubscriberError(error, pending));
-          } catch (error) {
-            reportSubscriberError(error, pending);
-          }
+          if (pending.seq > subscriber.seq) deliver(subscriber, pending);
         }
       }
     } finally {
@@ -398,7 +423,7 @@ function createRunEventStream(options = {}) {
       const events = gap
         ? []
         : items.filter((item) => item.event.seq > cursor.afterSeq).map((item) => item.event);
-      const subscriber = { listener };
+      const subscriber = { listener, seq: sequence, pending: false, draining: false };
       subscribers.add(subscriber);
       let subscribed = true;
       const unsubscribe = () => {

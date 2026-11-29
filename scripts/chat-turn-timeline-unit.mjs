@@ -16,7 +16,8 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("../app/manage-ui/
 const source = fs.readFileSync(new URL("../app/manage-ui/src/pages/ChatPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("ChatPage.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const functions = new Set(["absorbTurnTimelines", "normalize", "contentToText", "isToolResultBlock",
-  "toolResultBlockText", "toolResultBlockDuration", "toolResultBlockArgs", "planEntriesFromBlock", "groupMessages", "activityOwnerOf"]);
+  "toolResultBlockText", "toolResultBlockDuration", "toolResultBlockArgs", "planEntriesFromBlock", "groupMessages",
+  "isContextMaintenanceNotice", "activityOwnerOf", "knownInputEstimate", "latestPageRevisions"]);
 const constants = new Set(["TURN_GAP_MS", "STREAM_ERROR_FALLBACK_TEXT"]);
 const helpers = ast.statements.filter(node => (ts.isFunctionDeclaration(node) && functions.has(node.name?.text))
   || (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => constants.has(d.name.getText(ast)))));
@@ -27,12 +28,37 @@ const context = { ...preambles, turnElapsedMs: exports.turnElapsedMs, stepsFromP
   activityOnlyProgress: exports.activityOnlyProgress,
   mergeObservedTurnSteps: exports.mergeNativeTurnSteps, withoutPlanSteps: steps => steps.filter(s => s.kind !== "plan"),
   normalizeOpenClawMediaFacts: () => [], nativeChatMedia: () => ({ attachments: [], images: [], files: [] }),
-  normalizeNativeUiPart: () => null, interruptedApprovalEntry: () => null, validPluginAppCallId: exports.validPluginAppCallId };
+  normalizeNativePagePart: () => null, legacyUiFallbackText: () => null,
+  interruptedApprovalEntry: () => null, validPluginAppCallId: exports.validPluginAppCallId };
 vm.runInNewContext(ts.transpileModule(helpers.map(node => node.getText(ast)).join("\n"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText, context);
 const { absorbTurnTimelines, normalize } = context;
 const timelines = messages => absorbTurnTimelines(messages).flatMap(m => m.parts).filter(p => p.type === "timeline");
+{
+  const page = (pageId, revision) => ({
+    type: "page_artifact", pageArtifact: { pageId, revision, title: revision === 1 ? pageId : "报告的最终标题" },
+  });
+  const message = (nativeRunId, ...parts) => ({ role: "assistant", nativeRunId, parts });
+  const visiblePages = messages => Array.from(context.groupMessages(messages)
+    .flatMap(group => group.msgs.flatMap(item => item.parts))
+    .flatMap(part => part.pageArtifact ? [part.pageArtifact] : []));
+  const initial = page("report", 1);
+  const revised = page("report", 2);
+  const other = page("another-report", 2);
+  assert.deepEqual(visiblePages([message("run-one", initial, revised)]), [revised.pageArtifact],
+    "two revisions in a live snapshot display one updated card");
+  const messages = [
+    message("run-one", initial, other),
+    { role: "user", nativeRunId: "run-one", parts: [{ type: "text", text: "补充说明" }] },
+    message("run-one", revised, revised, initial),
+    message("run-two", initial),
+  ];
+  const original = JSON.stringify(messages);
+  assert.deepEqual(visiblePages(messages), [other.pageArtifact, revised.pageArtifact, initial.pageArtifact],
+    "history and live overlap across a steering message keep only the latest revision per Page and Run");
+  assert.equal(JSON.stringify(messages), original, "display projection preserves original messages and Page revisions");
+}
 const turn = (run, start = 1000, delay = 180000, id = "call") => [
   { role: "assistant", nativeRunId: run, ts: start, parts: [{ type: "toolCall", toolCallId: id, toolName: "run_command", toolArgs: { command: "python3 report.py" } }] },
   { role: "toolResult", nativeRunId: run, ts: start + delay, parts: [{ type: "toolResult", toolCallId: id, toolName: "run_command", text: "failed", isError: true, durationS: delay / 1000 }] },

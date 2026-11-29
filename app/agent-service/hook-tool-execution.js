@@ -1,7 +1,7 @@
 "use strict";
 const { digest, fail, object } = require("./hook-contract");
 const FACT_KEYS = new Set(["status", "success", "isError", "exitCode", "code", "id", "operationId", "artifactId", "callId",
-  "phase", "outcome", "executionId", "retryAllowed", "connectionId", "actionId"]);
+  "phase", "outcome", "requestSent", "executionId", "retryAllowed", "connectionId", "actionId"]);
 function businessStatus(result, depth = 0) {
   if (result?.isError === true || result?.success === false || ["failed", "error", "canceled", "cancelled", "interrupted", "skipped"].includes(result?.status)
     || typeof result?.exitCode === "number" && result.exitCode !== 0) return "failed";

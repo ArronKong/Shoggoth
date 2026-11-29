@@ -2,9 +2,10 @@
 
 // Destinations and payload were explicitly authorized by the user for this
 // integration: protected content, or the original request if local masking fails,
-// plus that request's existing auth headers, to the original endpoints below.
-// This component never reads
-// credential files, chooses an endpoint from a request, or follows redirects.
+// plus provider authentication, to the original endpoints below. Grok's local
+// Imagine alias is resolved only from a first-party sign-in verified within that
+// same runtime session. This component never reads credential files, chooses
+// an endpoint from a request, or follows redirects.
 const http = require("node:http");
 const { createModelSecretTransport } = require("./model-secret-transport");
 const crypto = require("node:crypto");
@@ -13,6 +14,7 @@ const { pipeline } = require("node:stream/promises");
 const { Transform } = require("node:stream");
 const { StringDecoder } = require("node:string_decoder");
 const { serviceError } = require("./security");
+const { classifyProviderLimit, providerRetryAfterMs } = require("./runtime-provider-errors");
 const { processOrOriginal } = require("../core/chat-secret-fallback");
 const TARGETS = Object.freeze({
   chatgpt: "https://chatgpt.com/backend-api/codex/",
@@ -29,25 +31,70 @@ const HEADERS = new Set(["authorization", "chatgpt-account-id", "openai-organiza
   "x-codex-beta-features", "x-openai-client-user-agent", "x-client-request-id"]);
 const TURN_STATE_HEADER = "x-codex-turn-state";
 const TURN_STATE = /^[\x21-\x7e]{1,1024}$/u;
+const IMAGE_TURN_HEADER = "x-codex-image-turn-id";
+const IMAGE_REQUEST_ID_HEADER = "x-codex-imagegen-request-id";
 const GROK_HEADERS = new Set(["authorization", "accept", "user-agent", "x-grok-client-mode", "x-xai-token-auth",
   "x-authenticateresponse", "x-grok-client-version", "x-grok-client-identifier", "x-grok-conv-group-id", "x-grok-conv-id",
   "x-grok-req-id", "x-grok-model-override", "x-grok-session-id", "x-grok-agent-id", "x-grok-turn-idx", "traceparent",
   "x-compactions-remaining", "x-compaction-at", "x-grok-doom-loop-check", "x-grok-exact-repetition-check"]);
 const MAX_BODY = 64 * 1024 * 1024;
 const MAX_SEARCH_RESPONSE = 4 * 1024 * 1024;
+const VIDEO_REQUEST_ID = /^(?!generations$)[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+const MAX_VIDEO_RECEIPTS = 256;
 const RESPONSE_PRELUDE = new Set(["response.created", "response.in_progress", "response.queued"]);
 const RESPONSE_TERMINAL = new Set(["response.completed", "response.failed", "response.incomplete", "error"]);
 const PROJECTION_UNAVAILABLE = "SECRET_MODEL_PROJECTION_UNAVAILABLE";
 const fail = code => { throw serviceError(code, "模型请求的本地凭据处理未完成，内容未发送"); };
 
-function writeError(res, status, code, message) {
-  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+function writeError(res, status, code, message, retryHeaders = {}) {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", ...retryHeaders });
   res.end(JSON.stringify({ error: { code, message } }));
+}
+
+function grokLoginExpiry(authorization) {
+  const parts = typeof authorization === "string" && /^Bearer [\w-]+\.([\w-]+)\.[\w-]+$/u.exec(authorization);
+  if (!parts) return 0;
+  try {
+    const { iss, exp } = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return ["https://auth.x.ai", "https://auth.x.ai/"].includes(iss) && Number.isSafeInteger(exp)
+      ? exp : 0;
+  } catch { return 0; }
+}
+
+function sameScope(left, right) {
+  return left && right && left.profileId === right.profileId && left.sessionId === right.sessionId;
+}
+
+async function readJson(stream, limit, errorCode) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > limit) fail(errorCode);
+    chunks.push(chunk);
+  }
+  const body = Buffer.concat(chunks);
+  try { return { body, value: JSON.parse(body.toString("utf8")) }; }
+  catch { fail(errorCode); }
+}
+
+async function providerErrorText(body) {
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for await (const chunk of body) {
+      bytes += chunk.length;
+      if (bytes > 8192) return "";
+      chunks.push(chunk);
+    }
+  } catch { return ""; }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 class ModelSecretGateway {
   constructor({ projection, provenance = null, disclosures = null, request, env = process.env,
-    onDiagnostic = () => {} }) {
+    onDiagnostic = () => {}, getSearchResultWindow = () => undefined }) {
+    this.getSearchResultWindow = getSearchResultWindow;
     this.projection = projection; this.provenance = provenance; this.request = request;
     this.env = env; this.transport = null;
     this.disclosures = disclosures; this.onDiagnostic = onDiagnostic;
@@ -97,7 +144,16 @@ class ModelSecretGateway {
     if (!["grok-cli", "grok-api-key"].includes(providerKind) || typeof resolveScope !== "function") fail("SECRET_MODEL_ROUTE_UNSUPPORTED");
     return this.bind({ providerKind, resolveScope, assertCurrent });
   }
-  async bind({ scope, providerKind, resolveScope = null, assertCurrent = () => {}, validateRequest = async () => {} }) {
+  async bindGrokMediaSession({ resolveScope, credentialFingerprint, assertCurrent }) {
+    const localKey = `xai-${crypto.randomBytes(32).toString("hex")}`;
+    const grokMedia = { alias: `Bearer ${localKey}`, credentialFingerprint, current: null };
+    const cli = await this.bind({ providerKind: "grok-cli", resolveScope, assertCurrent, grokMedia });
+    try {
+      const api = await this.bind({ providerKind: "grok-api-key", resolveScope, assertCurrent, grokMedia });
+      return { routes: [cli, api], localKey };
+    } catch (error) { cli.close(); throw error; }
+  }
+  async bind({ scope, providerKind, resolveScope = null, assertCurrent = () => {}, validateRequest = async () => {}, grokMedia = null }) {
     if ((!TARGETS[providerKind] && providerKind !== "local-projection")
       || resolveScope && !["local-projection", "grok-cli", "grok-api-key"].includes(providerKind)
       || !resolveScope && (!scope?.profileId || !scope?.sessionId)) fail("SECRET_MODEL_ROUTE_UNSUPPORTED");
@@ -106,28 +162,67 @@ class ModelSecretGateway {
     const token = crypto.randomBytes(32).toString("hex"), route = {
       scope: scope ? Object.freeze({ profileId: scope.profileId, sessionId: scope.sessionId }) : null, resolveScope,
       target: TARGETS[providerKind] || null, grok: providerKind.startsWith("grok-"), assertCurrent, validateRequest, active: true, requests: new Set(), ready: false,
+      grokMedia, videoJobs: providerKind === "grok-api-key" ? new Map() : null,
     };
     this.routes.set(token, route);
     return Object.freeze({ baseUrl: `http://127.0.0.1:${this.server.address().port}/${token}`,
       ready: () => route.active && route.ready,
-      close: () => { route.active = false; this.routes.delete(token); for (const controller of route.requests) controller.abort(); } });
+      close: () => {
+        route.active = false; this.routes.delete(token);
+        if (grokMedia) grokMedia.current = null;
+        for (const controller of route.requests) controller.abort();
+      } });
   }
+
+  observeGrokLogin(media, scope, authorization) {
+    const current = media.current;
+    const expires = grokLoginExpiry(authorization);
+    if (expires <= Date.now() / 1000) {
+      media.current = null;
+      return null;
+    }
+    if (current?.authorization === authorization && sameScope(current.scope, scope)
+      && current.fingerprint === media.credentialFingerprint()) return current;
+    const fingerprint = media.credentialFingerprint(authorization);
+    if (!fingerprint) {
+      media.current = null;
+      return null;
+    }
+    const login = { authorization, scope, fingerprint, expires, accepted: false };
+    media.current = login;
+    return login;
+  }
+
   async handle(req, res) {
     if (this.closed || !["POST", "GET"].includes(req.method) || req.headers.origin || req.headers["sec-fetch-site"]
       || req.headers.host !== `127.0.0.1:${this.server.address().port}`
       || req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity"
       || req.method === "POST" && !/^application\/json(?:\s*;|$)/iu.test(req.headers["content-type"] || "")) fail("SECRET_MODEL_REQUEST_INVALID");
-    const match = /^\/([a-f0-9]{64})\/(responses(?:\/(?:compact|input_tokens))?|alpha\/search|project|ready|models|api-key|billing(?:\?format=credits)?)$/u.exec(req.url || "");
+    const match = /^\/([a-f0-9]{64})\/(responses(?:\/(?:compact|input_tokens))?|images\/(?:generations|edits)|videos\/([^/?#]+)|alpha\/search|project|ready|models|api-key|billing(?:\?format=credits)?)$/u.exec(req.url || "");
     const route = match && this.routes.get(match[1]);
     // The Grok ACP billing extension uses the same base URL as inference.
     const billing = match?.[2].startsWith("billing");
     const accountRead = billing || match && ["models", "api-key"].includes(match[2]);
     const search = match?.[2] === "alpha/search";
+    const image = match?.[2].startsWith("images/");
+    const video = !!match?.[3];
+    const videoStart = match?.[2] === "videos/generations";
+    const videoPoll = video && !videoStart;
     if (!route || (["project", "ready"].includes(match[2])) !== (route.target === null)
       || match[2] === "ready" && !route.resolveScope
       || search && route.target !== TARGETS.chatgpt
+      || image && route.target === TARGETS["grok-cli"]
+      || video && !route.videoJobs
+      || videoPoll && !VIDEO_REQUEST_ID.test(match[3])
       || billing && route.target !== TARGETS["grok-cli"]
-      || accountRead && (!route.grok || req.method !== "GET") || !accountRead && req.method !== "POST") fail("SECRET_MODEL_ROUTE_INVALID");
+      || accountRead && !route.grok
+      || req.method !== (accountRead || videoPoll ? "GET" : "POST")) fail("SECRET_MODEL_ROUTE_INVALID");
+    const grokMedia = route.grokMedia;
+    const grokMediaAlias = grokMedia && req.headers.authorization === grokMedia.alias;
+    if (grokMediaAlias && !image && !video) {
+      writeError(res, 401, "GROK_IMAGE_AUTH_UNAVAILABLE", "The local Grok Imagine credential only authorizes media requests.");
+      return;
+    }
     const controller = new AbortController(); route.requests.add(controller); this.inflight.add(controller);
     const assertCurrent = () => {
       if (this.closed || !route.active || controller.signal.aborted) fail("SECRET_MODEL_CANCELED");
@@ -135,27 +230,23 @@ class ModelSecretGateway {
     };
     const aborted = () => controller.abort();
     req.on("aborted", aborted); res.on("close", aborted);
-    let started, bytes = 0, sse = false, disclosed = false, reason = "local_rejection";
+    let started, bytes = 0, sse = false, disclosed = false, reason = "local_rejection", retryHeaders = {};
     try {
       assertCurrent();
       await route.validateRequest(); assertCurrent();
+      if (req.method === "GET" && (req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) !== 0)) fail("SECRET_MODEL_REQUEST_INVALID");
       if (accountRead) {
-        if (req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) !== 0) fail("SECRET_MODEL_REQUEST_INVALID");
         const headers = {};
         for (const [name, value] of Object.entries(req.headers)) if (GROK_HEADERS.has(name) && typeof value === "string") headers[name] = value;
         const { statusCode, body: upstream } = await this.dispatch(new URL(match[2], route.target),
           { method: "GET", headers, signal: controller.signal }, undefined, 15_000);
         assertCurrent();
         if (statusCode < 200 || statusCode >= 300) { upstream.destroy(); fail("SECRET_MODEL_UPSTREAM_UNAVAILABLE"); }
-        let size = 0; const chunks = [];
-        for await (const chunk of upstream) { size += chunk.length; if (size > 1024 * 1024) fail("SECRET_MODEL_RESPONSE_INVALID"); chunks.push(chunk); }
-        assertCurrent(); const body = Buffer.concat(chunks); JSON.parse(body.toString("utf8"));
+        const { body } = await readJson(upstream, 1024 * 1024, "SECRET_MODEL_RESPONSE_INVALID");
+        assertCurrent();
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(body); return;
       }
-      let size = 0; const parts = [];
-      for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) fail("SECRET_MODEL_INPUT_INVALID"); parts.push(chunk); }
-      const body = Buffer.concat(parts).toString("utf8");
-      let input; try { input = JSON.parse(body); } catch { fail("SECRET_MODEL_INPUT_INVALID"); }
+      let input = videoPoll ? null : (await readJson(req, MAX_BODY, "SECRET_MODEL_INPUT_INVALID")).value;
       if (match[2] === "ready") {
         if (JSON.stringify(input) !== '{"protocol":1}') fail("SECRET_MODEL_INPUT_INVALID");
         assertCurrent(); route.ready = true;
@@ -175,7 +266,12 @@ class ModelSecretGateway {
         if (!requestScope?.profileId || !requestScope?.sessionId) fail("SECRET_MODEL_IDENTITY_UNAVAILABLE");
         requestScope = { ...requestScope };
       }
-      if (!input || typeof input !== "object" || input.previous_response_id || input.conversation) fail("SECRET_MODEL_REMOTE_CONTEXT_UNVERIFIED");
+      if (videoPoll && !sameScope(route.videoJobs.get(match[3]), requestScope)) {
+        writeError(res, 404, "GROK_VIDEO_JOB_UNKNOWN", "No video with this request ID was submitted by this session.");
+        return;
+      }
+      if (!videoPoll && (!input || typeof input !== "object" || input.previous_response_id || input.conversation)) fail("SECRET_MODEL_REMOTE_CONTEXT_UNVERIFIED");
+      if (image && (typeof input.prompt !== "string" || !input.prompt.trim())) fail("SECRET_MODEL_INPUT_INVALID");
       const assertScopeCurrent = () => {
         assertCurrent();
         if (route.resolveScope) {
@@ -183,61 +279,114 @@ class ModelSecretGateway {
           if (current?.profileId !== requestScope.profileId || current?.sessionId !== requestScope.sessionId) fail("SECRET_MODEL_IDENTITY_UNAVAILABLE");
         }
       };
-      let verifyProjection;
-      const project = async () => this.projection.project(requestScope, input,
-        { signal: controller.signal, assertCurrent: assertScopeCurrent,
-          onVerified: verify => { verifyProjection = verify; },
-          ...(this.provenance ? { isTrustedOpaque: await this.provenance.verifier(requestScope) } : {}) });
-      // Codex includes recent conversation items in its search request. An
-      // auxiliary endpoint only receives them if local protection succeeds.
-      let projected;
-      for (let attempt = 0; ; attempt++) {
-        projected = search ? await project() : await processOrOriginal(project, input,
-          { signal: controller.signal, assertCurrent: assertScopeCurrent, onFallback: () => { disclosed = true; } });
-        assertScopeCurrent();
-        await route.validateRequest(); assertScopeCurrent();
-        try { verifyProjection?.(); break; }
-        catch (error) {
-          if (attempt || error.code !== "SECRET_MODEL_PROJECTION_STALE") throw error;
-        } finally { verifyProjection = undefined; }
+      let projected, data;
+      if (!videoPoll) {
+        let verifyProjection;
+        const project = async () => this.projection.project(requestScope, input,
+          { signal: controller.signal, assertCurrent: assertScopeCurrent,
+            onVerified: verify => { verifyProjection = verify; },
+            ...(match[2] === "images/edits" || videoStart ? { imageReferenceField: route.grok ? "url" : "image_url" } : {}),
+            grokVideo: videoStart,
+            ...(this.provenance ? { isTrustedOpaque: await this.provenance.verifier(requestScope) } : {}) });
+        // Codex search receives recent conversation items only after successful projection.
+        for (let attempt = 0; ; attempt++) {
+          projected = search ? await project() : await processOrOriginal(project, input,
+            { signal: controller.signal, assertCurrent: assertScopeCurrent, onFallback: () => { disclosed = true; } });
+          assertScopeCurrent();
+          await route.validateRequest(); assertScopeCurrent();
+          try { verifyProjection?.(); break; }
+          catch (error) {
+            if (attempt || error.code !== "SECRET_MODEL_PROJECTION_STALE") throw error;
+          } finally { verifyProjection = undefined; }
+        }
+        const windowTokens = image || video ? undefined : this.getSearchResultWindow(requestScope);
+        const modelInput = windowTokens === undefined ? projected
+          : require("./search-result-budget").projectSearchResults(projected, windowTokens);
+        data = Buffer.from(JSON.stringify(modelInput));
+        if ((image || video) && data.length > MAX_BODY) fail("SECRET_MODEL_INPUT_INVALID");
       }
-      const data = Buffer.from(JSON.stringify(projected));
       // This endpoint only returns a projection to its bound local Runtime.
       // Provider authentication and HTTP routing remain inside that Runtime.
       if (route.target === null) {
         res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
         res.end(data); return;
       }
-      const headers = { "content-type": "application/json", "content-length": String(data.length) };
+      const headers = videoPoll ? {} : { "content-type": "application/json", "content-length": String(data.length) };
       for (const [name, value] of Object.entries(req.headers)) if ((route.grok ? GROK_HEADERS : HEADERS).has(name) && typeof value === "string") headers[name] = value;
+      const login = grokMedia && route.target === TARGETS["grok-cli"] && match[2] === "responses"
+        ? this.observeGrokLogin(grokMedia, requestScope, headers.authorization) : null;
+      const credential = grokMediaAlias ? grokMedia.current : null;
+      if (grokMediaAlias) {
+        if (!credential?.accepted || credential.expires <= Date.now() / 1000 || !sameScope(credential.scope, requestScope)
+          || credential.fingerprint !== grokMedia.credentialFingerprint()) {
+          writeError(res, 401, video ? "GROK_VIDEO_AUTH_UNAVAILABLE" : "GROK_IMAGE_AUTH_UNAVAILABLE", "Grok Imagine needs an active xAI sign-in for this session.");
+          return;
+        }
+        headers.authorization = credential.authorization;
+      }
+      const imageTurnId = req.headers[IMAGE_TURN_HEADER];
+      if (image && !route.grok && typeof imageTurnId === "string" && TURN_STATE.test(imageTurnId)) headers[IMAGE_TURN_HEADER] = imageTurnId;
       started = performance.now(); reason = "upstream_unavailable";
       const { statusCode, headers: responseHeaders, body: upstream } = await this.dispatch(new URL(match[2], route.target),
-        { method: "POST", headers, signal: controller.signal }, data, search ? 60_000 : 300_000);
+        { method: req.method, headers, signal: controller.signal }, data, search ? 60_000 : 300_000);
       reason = "local_rejection";
       assertCurrent();
+      if (login && grokMedia.current === login) {
+        if (statusCode >= 200 && statusCode < 300) login.accepted = true;
+        else if (statusCode === 401 || statusCode === 403) grokMedia.current = null;
+      }
+      if (credential && grokMedia.current === credential && (statusCode === 401 || statusCode === 403)) grokMedia.current = null;
+      const imageRequestId = responseHeaders[IMAGE_REQUEST_ID_HEADER];
+      const imageHeaders = image && !route.grok && typeof imageRequestId === "string" && TURN_STATE.test(imageRequestId)
+        ? { [IMAGE_REQUEST_ID_HEADER]: imageRequestId } : {};
       if (statusCode < 200 || statusCode >= 300) {
+        if (!route.grok && !disclosed && (statusCode === 429 || statusCode >= 500)) {
+          const retryAfter = providerRetryAfterMs(responseHeaders["retry-after"]);
+          if (retryAfter !== null) retryHeaders = { "Retry-After": String(Math.ceil(retryAfter / 1_000)) };
+        }
+        if (!route.grok && statusCode === 429) {
+          const exhausted = classifyProviderLimit(await providerErrorText(upstream)) === "RUNTIME_QUOTA_EXHAUSTED";
+          assertCurrent();
+          writeError(res, 429, exhausted ? "insufficient_quota" : "rate_limit_exceeded",
+            exhausted ? "Model quota exhausted." : "Model rate limit reached.", { ...imageHeaders, ...(exhausted ? {} : retryHeaders) });
+          return;
+        }
+        if (video && statusCode === 400) {
+          const detail = await providerErrorText(upstream);
+          assertScopeCurrent();
+          if (detail.toLowerCase().includes("must provide output.upload_url")) {
+            // The native CLI recognizes this phrase and displays its own ZDR
+            // storage instructions. Do not reflect signed URLs or upstream diagnostics.
+            writeError(res, 400, "zdr_output_storage_required", "Zero Data Retention teams must provide output.upload_url for video generation.");
+            return;
+          }
+        }
         upstream.destroy();
         if ([401, 403, 429].includes(statusCode)) {
           writeError(res, statusCode, statusCode === 429 ? "rate_limit_exceeded" : "authentication_error",
-            statusCode === 429 ? "Model rate limit reached." : "Model authentication was rejected.");
+            statusCode === 429 ? "Model rate limit reached." : "Model authentication was rejected.", imageHeaders);
+          return;
+        }
+        if ((image || video) && statusCode >= 400 && statusCode < 500) {
+          if (video) writeError(res, statusCode, "video_request_rejected", "The xAI video service rejected the request.");
+          else writeError(res, statusCode, "image_request_rejected", "Image service rejected the request.", imageHeaders);
           return;
         }
         if (statusCode >= 500) reason = "upstream_unavailable";
         fail("SECRET_MODEL_UPSTREAM_UNAVAILABLE");
       }
-      if (search) {
-        const chunks = []; let size = 0;
-        for await (const chunk of upstream) {
-          size += chunk.length;
-          if (size > MAX_SEARCH_RESPONSE) fail("SECRET_MODEL_RESPONSE_INVALID");
-          chunks.push(chunk);
-        }
-        const body = Buffer.concat(chunks);
-        const result = JSON.parse(body.toString("utf8"));
-        if (typeof result?.output !== "string"
-          || result.results != null && !Array.isArray(result.results)) fail("SECRET_MODEL_RESPONSE_INVALID");
+      if (search || image || video) {
+        const { body, value: result } = await readJson(upstream, image ? MAX_BODY : MAX_SEARCH_RESPONSE, "SECRET_MODEL_RESPONSE_INVALID");
         assertScopeCurrent();
-        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        if (image && !Array.isArray(result?.data)
+          || search && (typeof result?.output !== "string" || result.results != null && !Array.isArray(result.results))
+          || videoPoll && typeof result?.status !== "string") fail("SECRET_MODEL_RESPONSE_INVALID");
+        if (videoStart) {
+          if (typeof result?.request_id !== "string" || !VIDEO_REQUEST_ID.test(result.request_id)) fail("SECRET_MODEL_RESPONSE_INVALID");
+          route.videoJobs.set(result.request_id, requestScope);
+          if (route.videoJobs.size > MAX_VIDEO_RECEIPTS) route.videoJobs.delete(route.videoJobs.keys().next().value);
+        }
+        res.writeHead(video ? statusCode : 200, { "Content-Type": "application/json", "Cache-Control": "no-store", ...imageHeaders });
         res.end(body);
         return;
       }
@@ -296,7 +445,8 @@ class ModelSecretGateway {
           id: "shoggoth-local-failure", status: "failed", error: { code: "invalid_prompt", message },
         } })}\n\n`);
       } else if (res.headersSent) res.destroy();
-      else if (upstreamFailed) writeError(res, retryable ? 502 : 400, "upstream_unavailable", "Model service temporarily unavailable.");
+      else if (upstreamFailed) writeError(res, retryable ? 502 : 400, "upstream_unavailable", "Model service temporarily unavailable.",
+        retryable ? retryHeaders : {});
       else if (route.grok) writeError(res, 400, PROJECTION_UNAVAILABLE, PROJECTION_UNAVAILABLE);
       else throw error;
     } finally {
@@ -378,7 +528,10 @@ class ModelSecretGateway {
   async close() {
     this.closed = true;
     this.disclosures?.close();
-    for (const route of this.routes.values()) route.active = false;
+    for (const route of this.routes.values()) {
+      route.active = false;
+      if (route.grokMedia) route.grokMedia.current = null;
+    }
     this.routes.clear(); for (const controller of this.inflight) controller.abort();
     if (this.starting) await this.starting.catch(() => {});
     if (this.server?.listening) { this.server.closeAllConnections(); await new Promise(resolve => this.server.close(resolve)); }

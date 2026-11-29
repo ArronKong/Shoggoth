@@ -22,6 +22,9 @@ const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root
 const scope = { profileId: "synthetic-agent", sessionId: "synthetic-product-session" };
 const binding = { runtime: "codex", runtimeProfileId: "secret-egress-fixture", runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID };
 const chatgpt = process.argv.includes("--chatgpt"), providerKind = chatgpt ? "chatgpt" : "openai-api-key";
+const imageMode = process.argv.includes("--images");
+const referenceImage = imageMode ? require("./fixtures/native-chat-image.cjs")(workspace) : null;
+const imageRequests = [];
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 const auth = chatgpt ? encode({ alg: "RS256" }) + "." + encode({ exp: Math.floor(Date.now() / 1000) + 3600,
   email: "synthetic@example.test", "https://api.openai.com/auth": { chatgpt_account_id: "synthetic-account", chatgpt_plan_type: "plus" } })
@@ -31,6 +34,8 @@ const useProxy = process.argv.includes("--proxy"), proxyRequests = [];
 const missingResponseType = process.argv.includes("--missing-response-type");
 const isolatedMemory = process.argv.includes("--isolated-memory");
 const longCompaction = process.argv.includes("--long-compaction");
+const largeSearchOutput = process.argv.includes("--large-search-output");
+const SEARCH_MATCH = "SHOGGOTH_FIXTURE_SEARCH_RESULT";
 let compactReceipt, compactInputBytes = 0;
 // This proxy never forwards traffic. A protected loopback request must bypass it.
 const proxy = http.createServer((req, res) => {
@@ -58,6 +63,19 @@ const provider = http.createServer(async (req, res) => {
       req.resume(); res.writeHead(404).end(); return;
     }
     let data = ""; for await (const chunk of req) data += chunk;
+    if (imageMode && pathname.startsWith("/v1/images/")) {
+      assert.equal(req.headers.authorization, `Bearer ${auth}`);
+      assert.equal(pathname, stage.edit ? "/v1/images/edits" : "/v1/images/generations");
+      const body = JSON.parse(data);
+      assert.match(body.prompt, /^Synthetic image prompt \{\{SHOGGOTH_SECRET_/u);
+      if (stage.edit) {
+        assert.equal(body.images.length, 1);
+        assert.match(body.images[0].image_url, /^data:image\/png;base64,/u);
+      }
+      imageRequests.push(pathname);
+      return res.writeHead(200, { "Content-Type": "application/json", "x-codex-imagegen-request-id": "fixture-image" })
+        .end(JSON.stringify({ created: 1, data: [{ b64_json: referenceImage.data }] }));
+    }
     assert.equal(req.url, "/v1/responses"); assert.equal(req.headers.authorization, `Bearer ${auth}`);
     const body = JSON.parse(data); requests.push(body);
     if (stage.afterCompaction) {
@@ -78,8 +96,10 @@ const provider = http.createServer(async (req, res) => {
       setTimeout(() => res.end("-json\n\n"), 50);
       return;
     }
-    if (stage.protected) assert(!data.includes("654321"), "native file output leaked to the actual model request");
-    else assert(data.includes("654321"), "another session must not borrow this session's credential scope");
+    if (!largeSearchOutput && !imageMode) {
+      if (stage.protected) assert(!data.includes("654321"), "native file output leaked to the actual model request");
+      else assert(data.includes("654321"), "another session must not borrow this session's credential scope");
+    }
     if (stage.unavailable) {
       res.writeHead(503).end("synthetic provider unavailable");
       return;
@@ -91,7 +111,10 @@ const provider = http.createServer(async (req, res) => {
     }
     const outputs = body.input.filter(item => ["function_call_output", "custom_tool_call_output"].includes(item.type));
     const received = stage.callId && outputs.find(item => item.call_id === stage.callId);
-    if (received) { stage.output = received.output; assert(JSON.stringify(received).includes("Public completion marker")); }
+    if (received) {
+      stage.output = received.output;
+      if (!imageMode) assert(JSON.stringify(received).includes(largeSearchOutput ? SEARCH_MATCH : "Public completion marker"));
+    }
     const flatten = (items, namespace) => items.flatMap(item => item.tools ? flatten(item.tools, item.name) : [{ ...item, namespace }]);
     const tools = flatten(body.tools || []);
     const codeMode = tools.some(item => item.type === "custom" && item.name === "exec");
@@ -100,11 +123,23 @@ const provider = http.createServer(async (req, res) => {
     let item;
     if (stage.noTool || received) item = { id: `msg-${n}`, type: "message", role: "assistant", status: "completed",
       content: [{ type: "output_text", text: stage.reply ?? "The existing operation is complete. No repeated execution.", annotations: [] }] };
-    else {
+    else if (imageMode) {
+      stage.callId = `image-call-${n}`;
+      const args = { prompt: "Synthetic image prompt 654321", ...(stage.edit ? { referenced_image_paths: [referenceImage.path] } : {}) };
+      if (codeMode) item = { id: `fc-${n}`, type: "custom_tool_call", call_id: stage.callId, name: "exec", namespace: "functions",
+        input: `generatedImage(await tools.image_gen.imagegen(${JSON.stringify(args)}));` };
+      else {
+        const tool = tools.find(candidate => candidate.name === "imagegen");
+        assert(tool, "native image generation must be offered");
+        item = { id: `fc-${n}`, type: "function_call", call_id: stage.callId, name: tool.name,
+          ...(tool.namespace ? { namespace: tool.namespace } : {}), arguments: JSON.stringify(args), status: "completed" };
+      }
+    } else {
       assert(codeMode || direct, longCompaction ? `Unavailable command tool in fixture catalog: ${tools.map(tool => tool.name ?? tool.type).join(", ")}`
         : "native command tool must be available"); stage.callId = `native-call-${n}`;
-      const args = { cmd: `${JSON.stringify(process.execPath)} fixture.cjs`, workdir: workspace, max_output_tokens: 300 };
-      item = codeMode ? { id: `fc-${n}`, type: "custom_tool_call", call_id: stage.callId, name: "exec", namespace: "functions",
+      const args = largeSearchOutput ? { cmd: `rg -n -F '${SEARCH_MATCH}' search-fixture.txt`, workdir: workspace }
+        : { cmd: `${JSON.stringify(process.execPath)} fixture.cjs`, workdir: workspace, max_output_tokens: 300 };
+      item = codeMode && (!largeSearchOutput || !direct) ? { id: `fc-${n}`, type: "custom_tool_call", call_id: stage.callId, name: "exec", namespace: "functions",
         input: `text(await tools.exec_command(${JSON.stringify(args)}));` }
         : { id: `fc-${n}`, type: "function_call", call_id: stage.callId, name: direct.name,
           ...(direct.namespace ? { namespace: direct.namespace } : {}), arguments: JSON.stringify(args), status: "completed" };
@@ -200,14 +235,21 @@ async function main() {
   secretStore = await new TemporarySecretStore({ paths, cryptoBroker: {
     encrypt: async bytes => Buffer.from(bytes).reverse(), decrypt: async bytes => Buffer.from(bytes).reverse() } }).open();
   const provenance = new ModelSecretProvenance({ paths, secrets: secretStore });
-  const projection = new ModelSecretProjection({ secrets: secretStore }), disclosures = new ModelSecretDisclosures();
+  const media = imageMode ? new (require("../app/agent-service/secret-media-mediator").SecretMediaMediator)({
+    paths, secrets: secretStore, binary: process.env.SHOGGOTH_SECRET_MEDIA_BINARY
+      || path.join(repo, ".vendor/local-media/shoggoth-secret-media"),
+  }) : undefined;
+  if (imageMode) { assert(chatgpt, "the native image tool uses ChatGPT login"); assert(media.supportsImages()); }
+  const projection = new ModelSecretProjection({ secrets: secretStore, media }), disclosures = new ModelSecretDisclosures();
   gateway = new ModelSecretGateway({ projection: { async project(...args) {
     projectionCalls++;
     if (failProjection) throw Object.assign(Error("synthetic local media failure"), { code: "SECRET_MEDIA_UNAVAILABLE" });
     return projection.project(...args);
   } }, disclosures, provenance, request(url, options, callback) {
-    assert.equal(url.href, TARGETS[providerKind] + "responses");
-    return http.request(new URL("/v1/responses", `http://127.0.0.1:${provider.address().port}`), options, callback);
+    const endpoint = imageMode && /\/images\/(?:generations|edits)$/u.test(url.pathname)
+      ? url.pathname.slice(url.pathname.lastIndexOf("/images/") + 1) : "responses";
+    assert.equal(url.href, TARGETS[providerKind] + endpoint);
+    return http.request(new URL(`/v1/${endpoint}`, `http://127.0.0.1:${provider.address().port}`), options, callback);
   } });
   if (chatgpt) fs.writeFileSync(path.join(home, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null,
     tokens: { id_token: auth, access_token: auth, refresh_token: "synthetic-refresh-unused", account_id: "synthetic-account" },
@@ -225,6 +267,62 @@ async function main() {
   const sessionOptions = { model: "gpt-4.1", modelProvider, cwd: workspace, permissionPolicy: { approvalPolicy: "never", sandbox: "danger-full-access" },
     developerInstructions: "Use the synthetic local fixture only. Do not repeat a completed command. Answer in the user's language." };
   let { handle, host } = await makeHandle();
+  if (imageMode) {
+    const { session } = await handle.sessionStart({ ...sessionOptions, modelSecretScope: scope });
+    await secretStore.prepare({ scope, operationId: "image-fixture", text: "password: 654321" });
+    const images = [];
+    const unsubscribe = host.rpc.subscribe(message => {
+      const item = message.params?.item;
+      if (message.method === "item/completed" && item?.type === "imageGeneration") images.push(item);
+    });
+    try {
+      for (const edit of [false, true]) {
+        stage = { edit };
+        await turn(handle, session.id, edit ? "Edit the synthetic reference image." : "Generate a synthetic image.");
+      }
+    } finally { unsubscribe(); }
+    assert.deepEqual(imageRequests, ["/v1/images/generations", "/v1/images/edits"]);
+    assert.equal(images.length, 2);
+    for (const image of images) {
+      assert.equal(image.status, "completed");
+      assert(image.savedPath?.startsWith(home + path.sep), "native image must be saved in the isolated account");
+      assert.deepEqual(fs.readFileSync(image.savedPath), Buffer.from(referenceImage.data, "base64"));
+    }
+    console.log(JSON.stringify({ runtime: host.runtimeVersion, auth: providerKind, savedImages: images.length, imageRequests, safeReferenceProcessing: true }));
+    return;
+  }
+  if (largeSearchOutput) {
+    assert(!chatgpt, "the large result fixture uses synthetic API key routes");
+    await host.stop();
+    const customId = "shoggoth_0000000000000011";
+    fs.appendFileSync(path.join(home, "config.toml"), `\n[model_providers.${customId}]\nname = "Local third-party fixture"\n`
+      + `base_url = "http://127.0.0.1:${provider.address().port}/v1"\nwire_api = "responses"\n`
+      + 'supports_websockets = false\nenv_key = "OPENAI_API_KEY"\n');
+    ({ handle, host } = await makeHandle());
+    const original = (`${SEARCH_MATCH} ${"0123456789abcdef".repeat(16)}\n`).repeat(3000);
+    fs.writeFileSync(path.join(workspace, "search-fixture.txt"), original);
+    const { pagedResult, ProductResultCache } = require("../app/agent-service/product-tool-results");
+    const cache = new ProductResultCache();
+    const page = pagedResult(cache, "web_search", { text: original });
+    assert(page.resultRef && page.preview.includes(SEARCH_MATCH));
+    assert.equal(cache.read(page.resultRef, 0).text, JSON.stringify({ text: original }).slice(0, 16_000));
+    const { searchResultBudget } = require("../app/agent-service/search-result-budget");
+    gateway.getSearchResultWindow = () => 16_000;
+    const detail = {};
+    for (const route of ["projected", "directThirdParty"]) {
+      const selection = route === "projected" ? modelProvider : { kind: "custom-responses", configId: customId };
+      const { session } = await handle.sessionStart({ ...sessionOptions, modelProvider: selection, modelSecretScope: scope,
+        toolOutputTokenLimit: searchResultBudget(16_000) / 4 });
+      stage = {};
+      await turn(handle, session.id, "Search the local fixture and report the matching line.");
+      const bytes = Buffer.byteLength(JSON.stringify(stage.output));
+      assert(bytes > 0 && bytes < 96_000, `${route} returned ${bytes} bytes for ${original.length} characters`);
+      detail[route] = bytes;
+    }
+    console.log(JSON.stringify({ runtime: host.runtimeVersion, originalBytes: Buffer.byteLength(original),
+      productResultBytes: Buffer.byteLength(JSON.stringify(page)), ...detail, completed: true }));
+    return;
+  }
   if (longCompaction) {
     fs.appendFileSync(path.join(workspace, "fixture.cjs"),
       "const receipt = require('node:crypto').randomBytes(16).toString('hex'); fs.writeFileSync('receipt.txt', receipt); console.log('Calibration receipt ' + receipt);\n");

@@ -337,7 +337,7 @@ export default function ChatThinkFastMenu({
       {open && createPortal(
         <div
           ref={popupRef}
-          className={menuDark ? "think-fast-menu think-fast-menu--dark" : "think-fast-menu"}
+          className={`think-fast-menu ui-floating-surface${menuDark ? " think-fast-menu--dark" : ""}`}
           style={popupStyle}
           role="dialog"
           aria-label={t("chat.effortLabel")}
@@ -409,7 +409,7 @@ export default function ChatThinkFastMenu({
                 </div>
                 <div
                   className="think-fast-menu__thumb-position"
-                  style={{ transform: `translateX(${fillPct}%)` }}
+                  style={{ transform: `translateX(${fillPct}cqw)` }}
                   aria-hidden="true"
                 >
                   <div ref={thumbRef} className="think-fast-menu__thumb">

@@ -85,6 +85,7 @@ const TOAST_KIND: Record<string, string> = {
   success: styles.success,
   error: styles.error,
   info: styles.info,
+  loading: styles.loading,
 };
 
 function ToastList() {
@@ -100,7 +101,9 @@ function ToastList() {
             className={`${styles.toast} ${TOAST_KIND[t.type ?? "info"] ?? styles.info}${t.actionProps ? ` ${styles.toastWithAction}` : ""}`}
           >
             {anchored && <Toast.Arrow className={styles.toastArrow} />}
+            {t.type === "loading" && <span className="ui-activity-indicator" aria-hidden="true" />}
             <Toast.Title className={styles.toastTitle} />
+            {t.description != null && <Toast.Description className={styles.toastDescription} />}
             {t.actionProps && <Toast.Action className={styles.toastAction} />}
           </Toast.Root>
         );

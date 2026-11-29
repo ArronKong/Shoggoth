@@ -23,6 +23,57 @@ test("run-event-stream 模块可用", () => {
   assert.equal(typeof createRunEventStream, "function");
 });
 
+test("only a stalled subscriber detaches and its cursor recovers the final snapshot", async () => {
+  const errors = [], fast = [], slow = [];
+  const stream = createRunEventStream({ runId: "slow-client", maxEvents: 4,
+    getSnapshot: () => ({ status: "completed" }), assertSecretSafe: () => true,
+    onSubscriberError: error => errors.push(error.code) });
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const cursor = { streamId: null, afterSeq: 0 };
+  stream.subscribe(cursor, event => { slow.push(event.seq); return blocked; });
+  stream.subscribe(cursor, event => { fast.push(event.seq); });
+  for (let i = 0; i < 8; i++) stream.append(i === 7 ? "terminal" : "status", { i });
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(slow, [1]); assert.equal(fast.length, 8);
+  assert.deepEqual(errors, ["RUN_EVENT_SUBSCRIBER_LAGGED"]);
+  const replay = stream.subscribe({ streamId: stream.streamId, afterSeq: 1 }, () => {});
+  assert.equal(replay.gap.code, "CURSOR_GAP"); assert.equal(replay.snapshot.status, "completed");
+  stream.close();
+});
+
+test("a stalled WebSocket disconnects independently of other chat subscribers", () => {
+  const send = require("../app/core/proxy-gateway").createClientFrameSender();
+  const makeClient = stalled => ({ readyState: 1, sent: 0, closed: null,
+    send(_frame, flushed) { this.sent++; if (!stalled) flushed(); }, close(code) { this.closed = code; } });
+  const slow = makeClient(true), fast = makeClient(false);
+  for (let index = 0; index < 300; index++) { send(slow, "preview"); send(fast, "preview"); }
+  assert.equal(slow.sent, 256); assert.equal(slow.closed, 1013);
+  assert.equal(fast.sent, 300); assert.equal(fast.closed, null);
+});
+
+test("preview overflow affects one session on a shared socket and preserves complete native fragments", () => {
+  const send = require("../app/core/proxy-gateway").createClientFrameSender();
+  const sent = [], flush = [];
+  const socket = { readyState: 1, closed: null, close(code) { this.closed = code; },
+    send(frame, callback) { sent.push(frame); if (callback) flush.push(callback); } };
+  for (let i = 0; i < 63; i++) send(socket, "text", "busy");
+  send(socket, ["fragment-one", "fragment-two"], "busy");
+  for (let i = 0; i < 300; i++) send(socket, "skipped", "busy");
+  send(socket, "another chat", "quiet");
+  send(socket, "approval");
+  send(socket, ["final-one", "final-two"]);
+  assert.equal(socket.closed, null);
+  assert.deepEqual(sent.slice(63), ["another chat", "approval", "final-one", "final-two"]);
+  while (flush.length) flush.shift()();
+  assert.deepEqual(JSON.parse(sent.at(-1)), { type: "event", event: "session.message", payload: { sessionKey: "busy" } });
+  assert.equal(sent.length, 68);
+  send(socket, ["new-fragment-one", "new-fragment-two"], "busy");
+  assert.deepEqual(sent.slice(-2), ["new-fragment-one", "new-fragment-two"]);
+  assert.equal(socket.closed, null);
+});
+
 test("每个 RunEventStream 有独立 streamId、单调 seq 与 canonical secret-safe payload", () => {
   const checked = [];
   const options = {

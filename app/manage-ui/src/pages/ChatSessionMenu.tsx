@@ -142,7 +142,7 @@ export default function ChatSessionMenu({
       </button>
       {open && (
         <div
-          className="model-menu model-menu--catalog chat-composer-menu-surface session-menu"
+          className="model-menu model-menu--catalog chat-composer-menu-surface session-menu ui-floating-surface"
           ref={popupRef}
           style={popupStyle}
           role="listbox"

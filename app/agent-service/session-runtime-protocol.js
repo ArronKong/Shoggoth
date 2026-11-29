@@ -17,6 +17,7 @@ const SESSION_RUNTIME_PUBLIC_MESSAGES = Object.freeze({
   SESSION_MODEL_PROVIDER_UNAVAILABLE: "此会话选择的模型来源已不可用，请在模型菜单重新选择模型",
   SESSION_MODEL_PROVIDER_INVALID: "模型来源选择无效",
   CONTEXT_INPUT_TOO_LARGE: "目标窗口无法容纳必需的指令、当前消息或附件，原会话已保留",
+  CONTEXT_INPUT_TRANSPORT_TOO_LARGE: "本轮输入超过目标运行时的单次传输上限。请缩短、分段发送或移除较大的附件。",
   CONTEXT_COMPACTION_REQUIRED: "目标窗口需要先摘要，请启用自动摘要并配置摘要 Runtime",
   CONTEXT_RECORD_TOO_LARGE: "单条历史超过摘要 Runtime 容量，原文已保留",
   CONTEXT_TRANSPORT_EXCEEDED: "目标 Runtime 的输入传输容量不足，请先压缩历史",

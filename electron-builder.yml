@@ -109,6 +109,27 @@ asarUnpack:
 
 # 每个 App 只携带与 Electron 相同架构的官方完整 Codex package。
 extraResources:
+  # Page worker inputs are offline, locked, and limited to the compiler and declarations.
+  - from: app/manage-ui/node_modules/typescript
+    to: page-compiler/typescript
+    filter:
+      - package.json
+      - LICENSE.txt
+      - ThirdPartyNoticeText.txt
+      - lib/typescript.js
+      - lib/lib*.d.ts
+  - from: app/manage-ui/node_modules/@types/react
+    to: page-compiler/@types/react
+    filter:
+      - package.json
+      - LICENSE
+      - "*.d.ts"
+  - from: app/manage-ui/node_modules/csstype
+    to: page-compiler/csstype
+    filter:
+      - package.json
+      - LICENSE
+      - index.d.ts
   - from: .vendor/local-media
     to: local-media
   - from: .vendor/antigravity-mcp-timeout

@@ -140,6 +140,19 @@ export function createChatHistoryPager<T>(deps: {
     sourceOf(messages: T[]) { return candidates.get(messages)?.sourceId; },
     latestWindow(messages: T[]) { return latestWindows.get(messages) ?? messages; },
     get hasMore() { return !!committed && (committed.buffer.length > 0 || !committed.exhausted); },
+    async findEarlier(key: string, matches: (message: T) => boolean): Promise<T | undefined> {
+      if (!committed || key !== activeKey || committed.key !== key) return;
+      // A recovery action needs one original. Preserve the visible window and
+      // discard each unneeded page while applying the usual source and byte limits.
+      const state = { ...committed, messages: [], buffer: committed.buffer };
+      const read = context();
+      while (true) {
+        const original = state.buffer.find(matches);
+        if (original !== undefined || state.exhausted) return original;
+        state.buffer = [];
+        await fetchOlder(state, read);
+      }
+    },
     refresh(key: string) { return serial(key, async () => {
       const token = ++operation, old = committed?.key === key ? committed : null, read = context();
       const state = await first(key, read);

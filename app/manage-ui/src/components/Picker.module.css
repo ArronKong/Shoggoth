@@ -3,16 +3,19 @@
   position: relative;
   box-sizing: border-box;
   max-width: calc(100vw - 28px);
-  border: 0;
-  border-radius: 24px;
-  background: linear-gradient(180deg, light-dark(#f9f9f9, #29292c), light-dark(#fff, #222225));
   color: light-dark(#000, #fff);
-  box-shadow: 2px 6px 20px light-dark(#0000000d, #00000040);
   font-size: 14px;
   font-weight: 300;
   line-height: 20px;
   letter-spacing: -.3125px;
   transform-origin: var(--transform-origin);
+}
+
+.surface:where(:not(:global(.ui-floating-surface))) {
+  border: 0;
+  border-radius: 24px;
+  background: linear-gradient(180deg, light-dark(#f9f9f9, #29292c), light-dark(#fff, #222225));
+  box-shadow: 2px 6px 20px light-dark(#0000000d, #00000040);
 }
 
 .backendTabs {

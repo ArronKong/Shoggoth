@@ -100,6 +100,43 @@ async function checkHistoryBoundary(label: string, element: HTMLElement = thread
   }
 }
 const stats = async () => (await fetch("/fixture/stats")).json();
+state.runSearchJumpFixture = async () => {
+  const row = cases[2], initial = cases[3];
+  select(initial.key);
+  await wait(() => count(initial.id) === 50 && thread().dataset.historyLoaded === "true", "search starts in a different session");
+  const marker = (number: string) => `HIST_${row.id}_${number}`;
+  const bubble = (number: string) => Array.from(thread().querySelectorAll<HTMLElement>(".chat-bubble"))
+    .find(node => node.textContent?.startsWith(marker(number)));
+  const search = async (number: string) => {
+    document.querySelector<HTMLButtonElement>(".chat-aside__search")!.click();
+    await wait(() => !!document.querySelector(".chat-global-search input"), "global chat search opened");
+    const input = document.querySelector<HTMLInputElement>(".chat-global-search input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, marker(number));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(() => !!document.querySelector(".chat-global-search__item"), `search hit ${number}`);
+    document.querySelector<HTMLButtonElement>(".chat-global-search__item")!.click();
+    await wait(() => !!bubble(number) && !document.querySelector(".chat-global-search input"), `message ${number} is loaded`);
+    await pause(650);
+    await frame();
+    const target = bubble(number)!.getBoundingClientRect();
+    const top = document.querySelector(".chat-topdock")!.getBoundingClientRect().bottom;
+    const bottom = document.querySelector(".chat-botdock")!.getBoundingClientRect().top;
+    check(target.top >= top - 2 && target.top < bottom,
+      `search ${number}: message top ${Math.round(target.top)} outside visible chat ${Math.round(top)}–${Math.round(bottom)}`);
+    check(bubble(number)!.parentElement?.hasAttribute("data-chat-message-located"), `search ${number}: highlights the hit`);
+  };
+  await search("175"); // Open the native session from another agent.
+  const reads = async () => (await stats()).requests.filter((request: any) => request.key === row.key).length;
+  const before = await reads();
+  await search("166"); // An already loaded user message in the same session.
+  check(await reads() === before, "same-session search reuses visible history");
+  check(!bubble("073"), "older search target starts outside the loaded window");
+  await search("073"); // An older assistant reply with a large Markdown layout.
+  await search("166"); // Both hits are now loaded in the same history window.
+  document.querySelector<HTMLButtonElement>(".chat-jump")!.click();
+  await wait(() => count(row.id) === 50 && thread().dataset.historyLoaded === "true", "return from the search window to recent history");
+  return { crossSession: true, sameSession: true, olderReply: true };
+};
 state.runColdHistoryFixture = async () => {
   const row = cases[0];
   let unavailableReads = 0;

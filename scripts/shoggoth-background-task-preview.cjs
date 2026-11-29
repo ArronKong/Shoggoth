@@ -27,6 +27,19 @@ const tool = (f, run, name, args) => {
     scope => f.service.mcpProductToolController.handle(name, args, { profileId: run.profileId, callId: crypto.randomUUID() }, scope));
 };
 
+async function publishPage(f, run, pageId, title) {
+  const result = await tool(f, run, "page_write", { pageId, source: `
+    import { Page, Section, Text } from "shoggoth/page";
+    export default function Report() {
+      return <Page title=${JSON.stringify(title)} width="wide" lang="zh-Hans">
+        <Section heading="对比结果"><Text>这份报告使用本地示例数据。</Text></Section>
+      </Page>;
+    }
+  ` });
+  if (!result.ok || !result.publishedInChat) throw new Error(`Fixture could not publish its Page: ${JSON.stringify(result)}`);
+  return result.part;
+}
+
 async function childRun(f, taskId) {
   await waitUntil(() => f.service.backgroundTaskStore.get(taskId)?.generations.at(-1).runId, "child accepted", 8000);
   const id = f.service.backgroundTaskStore.get(taskId).generations.at(-1).runId;
@@ -58,6 +71,7 @@ async function startPreview(port) {
   fs.writeFileSync(path.join(child.workspace, "pricing.csv"), "产品,基础版,专业版\nA,10,30\nB,8,28\nC,12,35\n");
   const published = await tool(f, pricingRun, "artifact_publish", { runId: pricingRun.id, name: "pricing.csv", kind: "report",
     mimeType: "text/csv", relativePath: "pricing.csv" });
+  const pricingPage = await publishPage(f, pricingRun, "background-pricing-report", "后台定价对比");
   await f.complete(pricingRun, `结论：B 最便宜，基础版每月 8 元，专业版 28 元。\n\n| 产品 | 基础版 | 专业版 |\n| --- | --- | --- |\n| A | 10 | 30 |\n| B | 8 | 28 |\n| C | 12 | 35 |\n\n完整表格：[pricing.csv](${published.file.url})`);
   await waitUntil(() => f.service.backgroundTaskStore.get(pricing.taskId).generations[0].report.state === "delivered", "report", 8000);
 
@@ -88,10 +102,12 @@ async function startPreview(port) {
     authResolver: { resolveConnectAuth: () => ({ ...identity, token: "background-preview", scopes: DEFAULT_OPERATOR_SCOPES }), storeDeviceToken() {} } });
 
   const researchRun = await childRun(f, research.taskId);
+  const publishResearchPage = title => publishPage(f, researchRun, "background-research-report", title);
   const completeResearch = () => f.complete(researchRun,
     "三家竞品上季度各有两次主要发布：A 在 7 月和 9 月，B 在 8 月和 9 月，C 在 7 月和 8 月。");
   const url = `${staticServer.url}/#/chat`;
-  return { url, base: staticServer.url, fixture: f, tasks: { pricing: pricing.taskId, research: research.taskId }, researchTitle, completeResearch,
+  return { url, base: staticServer.url, fixture: f, tasks: { pricing: pricing.taskId, research: research.taskId }, researchTitle,
+    pricingPage, publishResearchPage, completeResearch,
     sessionKey: `agent:${f.profile.agentId}:${source.sessionKey}`, close: async () => {
     await staticServer.close(); await proxy.close(); await backend.stop();
     for (const socket of wss.clients) socket.terminate();

@@ -4,7 +4,7 @@ const { pathToFileURL } = require("node:url");
 const { IMAGE_TYPES, MAX_TEXT_BYTES, isText, utf8, attachmentText } = require("./chat-attachment-text");
 
 function nativeAttachmentParts(attachments) {
-  return attachments.filter(item => IMAGE_TYPES.has(item.mimeType)).map(item => ({
+  return attachments.filter(item => !item.local && IMAGE_TYPES.has(item.mimeType)).map(item => ({
     type: "file", url: pathToFileURL(item.path).href, mime: item.mimeType, filename: item.name,
   }));
 }

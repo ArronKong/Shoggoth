@@ -17,7 +17,7 @@
 }
 
 .button[data-phase="downloading"] { border-color: transparent; }
-.button[data-phase="ready"] {
+.button:is([data-phase="ready"], [data-phase="installing"]) {
   --button-bg: light-dark(#e2f3e7, #1d3729);
   border-color: light-dark(#a4d1b0, #437a58);
   color: light-dark(#246644, #92dfb0);

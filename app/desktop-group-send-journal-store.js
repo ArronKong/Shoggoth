@@ -49,9 +49,10 @@ function safeTree(value, depth = 0) {
   return result;
 }
 function attachment(value) {
-  const row = closed(value, ["id", "name", "mimeType", "size"], ["textOffset"]);
+  const row = closed(value, ["id", "name", "mimeType", "size"], ["textOffset", "local"]);
   if (!part(row.id) || typeof row.name !== "string" || typeof row.mimeType !== "string" || !number(row.size) || row.size === 0
-    || Object.hasOwn(row, "textOffset") && !number(row.textOffset)) throw failure("GROUP_JOURNAL_INVALID");
+    || Object.hasOwn(row, "textOffset") && (!number(row.textOffset) || row.local === true)
+    || Object.hasOwn(row, "local") && row.local !== true) throw failure("GROUP_JOURNAL_INVALID");
   return safeTree(row);
 }
 function composer(value) {

@@ -31,7 +31,7 @@ function setup() {
 const scope={runId:RUN_ID,assertCurrent(){}};
 const caller=(n=1,extra={})=>authority({callId:`a0000000-0000-4000-8000-${String(n).padStart(12,"0")}`,confirmation:true,...extra});
 test("new MCP setup tools have strict credential-free schemas and are non-resident",()=>{
-  assert.equal(MCP_PRODUCT_TOOL_NAMES.length,183);
+  assert.equal(MCP_PRODUCT_TOOL_NAMES.length,184);
   for (const name of ["list_actions", "describe_action", "run_action"]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name), false);
   for(const name of RETIRED_CONNECTOR_TOOLS)assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name),false);
   for(const name of MCP_CONNECTOR_TOOL_NAMES){assert.ok(MCP_PRODUCT_TOOL_NAMES.includes(name));assert.equal(RESIDENT_PRODUCT_TOOLS.has(name),false);}
@@ -145,11 +145,18 @@ test("trusted external Host turns share MCP proxy with final-argument approval a
     await service.handle("mcp.external.tool",callParams);assert.equal(s.calls.length,1,"same Host tool identity does not replay");
     const dispatch=s.manager.callTool;let unknownDispatches=0;s.manager.callTool=async()=>{unknownDispatches++;throw Object.assign(Error("unknown"),{code:"MCP_SERVER_RESULT_UNKNOWN"});};
     const unknownParams=params("mcp_server_call",{serverId:"echo",toolName:"echo",arguments:{}},{...identity,toolCallId:"unknown-1"});
-    const unknown=assert.rejects(service.handle("mcp.external.tool",unknownParams),error=>error.code==="MCP_SERVER_RESULT_UNKNOWN");
+    const unknown=service.handle("mcp.external.tool",unknownParams);
     await new Promise(setImmediate);
     for(let i=0;i<2;i++){const approval=broker.list().items[0];assert.ok(approval);broker.resolve({requestId:approval.requestId,argumentDigest:approval.argumentDigest,approved:true});await new Promise(setImmediate);}
-    await unknown;assert.equal(hooksFailed,1);assert.equal(hooksAfter,1);assert.equal(unknownDispatches,1);
-    await assert.rejects(service.handle("mcp.external.tool",unknownParams),error=>error.code==="MCP_SERVER_RESULT_UNKNOWN");assert.equal(unknownDispatches,1);s.manager.callTool=dispatch;
+    const unknownResult=await unknown;
+    assert.equal(unknownResult.isError,true);
+    const { code, outcome, requestSent, retryAllowed }=unknownResult.error;
+    assert.deepEqual({ code, outcome, requestSent, retryAllowed }, {
+      code:"MCP_SERVER_RESULT_UNKNOWN", outcome:"unknown", requestSent:null, retryAllowed:false,
+    });
+    assert.equal(hooksFailed,1);assert.equal(hooksAfter,1);assert.equal(unknownDispatches,1);
+    assert.deepEqual(await service.handle("mcp.external.tool",unknownParams),unknownResult);
+    assert.equal(unknownDispatches,1);s.manager.callTool=dispatch;
     const removedAgent=assert.rejects(service.handle("mcp.external.tool",params("mcp_server_call",{serverId:"echo",toolName:"echo",arguments:{}},{...identity,toolCallId:"agent-removed"})),error=>error.code==="MCP_EXTERNAL_AUTH_FAILED");
     await new Promise(setImmediate);externalAgentEnabled=false;const removing=broker.list().items[0];assert.ok(removing);broker.resolve({requestId:removing.requestId,argumentDigest:removing.argumentDigest,approved:true});await removedAgent;externalAgentEnabled=true;assert.equal(s.calls.length,1);
     const denied=service.handle("mcp.external.tool",params("mcp_server_call",{serverId:"echo",toolName:"echo",arguments:{}},{...identity,toolCallId:"write-2"}));

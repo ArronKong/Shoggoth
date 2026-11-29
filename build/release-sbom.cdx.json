@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Shoggoth",
-      "version": "0.8.387",
+      "version": "0.8.394",
       "licenses": [
         {
           "license": {
@@ -14,8 +14,8 @@
           }
         }
       ],
-      "bom-ref": "pkg:generic/shoggoth@0.8.387",
-      "purl": "pkg:generic/shoggoth@0.8.387",
+      "bom-ref": "pkg:generic/shoggoth@0.8.394",
+      "purl": "pkg:generic/shoggoth@0.8.394",
       "properties": [
         {
           "name": "shoggoth:release-metadata",
@@ -3559,7 +3559,7 @@
         },
         {
           "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
+          "value": "macos-production-input"
         }
       ]
     },
@@ -5871,7 +5871,7 @@
         },
         {
           "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
+          "value": "macos-production-input"
         }
       ]
     },
@@ -14545,7 +14545,7 @@
         },
         {
           "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
+          "value": "macos-production-input"
         }
       ]
     },
@@ -15532,25 +15532,6 @@
     },
     {
       "type": "library",
-      "name": "Codex inline visualization stylesheet",
-      "version": "rust-v0.162.0; stylesheet SHA-256 4b1d492f1e67394f80dc83fe7e9d3a508648dbeffe7a5152b27a567da972c50f",
-      "bom-ref": "source:Codex inline visualization stylesheet",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "shoggoth:local-files",
-          "value": "app/native-chat-ui-resources/visualize.css,app/native-chat-ui-resources/manifest.json"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "Codex native voice libraries",
       "version": "Codex 0.170.0; library versions and source archive hashes in codex-voice/sources.json",
       "bom-ref": "source:Codex native voice libraries",
@@ -15882,7 +15863,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/shoggoth@0.8.387",
+      "ref": "pkg:generic/shoggoth@0.8.394",
       "dependsOn": [
         "pkg:generic/cua-driver@0.22.0",
         "pkg:generic/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
@@ -16398,7 +16379,6 @@
         "pkg:npm/zod-to-json-schema@3.25.2",
         "pkg:npm/zod@4.6.7",
         "source:ChillKai",
-        "source:Codex inline visualization stylesheet",
         "source:Codex native voice libraries",
         "source:Courier Prime",
         "source:Hermes Agent model settings",

@@ -106,7 +106,8 @@ export default function ChatPermissionMenu({
         <span className="chat-pill--permission__label">{active.label}</span>
       </button>
       {open && createPortal(
-        <div ref={popupRef} className={appearance === "dark" ? "permission-menu permission-menu--dark" : "permission-menu"} style={popupStyle} role="menu" aria-label={t("chat.permissionMode")}>
+        <div ref={popupRef} className={`permission-menu ui-floating-surface${appearance === "dark" ? " permission-menu--dark" : ""}`}
+          style={popupStyle} role="menu" aria-label={t("chat.permissionMode")}>
           <div className="permission-menu__title">{t("chat.permissionMode")}</div>
           {options.map((option) => (
             <button
@@ -126,7 +127,6 @@ export default function ChatPermissionMenu({
                 <span className="permission-menu__name">{option.label}</span>
                 {option.description && <span className="permission-menu__description">{option.description}</span>}
               </span>
-              {option.id === active.id && <span className="permission-menu__check">✓</span>}
             </button>
           ))}
           <div className="permission-menu__foot">

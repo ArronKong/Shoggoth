@@ -655,22 +655,23 @@ test("runtime catalog/provider stays bound to each visible Agent", async () => {
     { id: "shoggoth-codex-other", provider: "codex" },
     { id: "shoggoth-grok", provider: "grok-build" },
   ]);
+  const attachments = { image: { maxBytes: 26214400 }, pdf: { maxBytes: 52428800 }, file: { maxBytes: 52428800, maxAudioBytes: 26214400 } };
   const codexCaps = backend.getChatCapabilities(codex.agentId);
   assert.deepEqual({ ...codexCaps, permissions: undefined }, {
-    attachments: { image: { maxBytes: 10485760 }, pdf: { maxBytes: 52428800 }, file: { maxBytes: 52428800 } },
-    nativeUiArtifactsV1: false, backgroundTasks: true, prewarm: true,
+    attachments,
+    backgroundTasks: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codex.id, permissions: undefined,
   });
   const codexOtherCaps = backend.getChatCapabilities(codexOther.agentId);
   assert.deepEqual({ ...codexOtherCaps, permissions: undefined }, {
-    attachments: { image: { maxBytes: 10485760 }, pdf: { maxBytes: 52428800 }, file: { maxBytes: 52428800 } },
-    nativeUiArtifactsV1: false, backgroundTasks: true, prewarm: true,
+    attachments,
+    backgroundTasks: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codexOther.id, permissions: undefined,
   });
   const grokCaps = backend.getChatCapabilities(grok.agentId);
   assert.deepEqual({ ...grokCaps, permissions: undefined }, {
-    attachments: { image: { maxBytes: 10485760 }, pdf: { maxBytes: 52428800 }, file: { maxBytes: 52428800 } },
-    nativeUiArtifactsV1: false, backgroundTasks: true, prewarm: true,
+    attachments,
+    backgroundTasks: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: false, modelProvider: "grok-build", modelScope: grok.id, permissions: undefined,
   });
   assert.deepEqual(codexCaps.permissions.options.map((option) => option.id), ["request-approval", "auto-review", "full-access"]);
@@ -2534,6 +2535,106 @@ test("context updates refresh only the owning profile and publish a content-free
     await backend._pollServiceEvents(backend._generation);
     assert.deepEqual(calls.map(({ request }) => request.method), ["events.subscribe"]);
   } finally { await backend.stop(); }
+});
+
+test("chat session edits preserve the context reading for the same runtime configuration", async (t) => {
+  const { runtimeContextCapabilities } = require("../app/agent-service/runtime-context-usage");
+  const contextUsage = { runtimeSessionId: "thread-1", usedTokens: 283970, contextWindow: 475000,
+    quality: "exact", source: "runtime_event", observedAt: 200 };
+  let current = session(SESSION_A, { status: "ready", runtimeSessionId: "thread-1",
+    modelOverride: "gpt-6.2-sol", modelSettings: { thinkingLevel: "xhigh", serviceTier: null } });
+  const context = { contextUsage, contextCapabilities: runtimeContextCapabilities("codex") };
+  const { backend } = fakeBackend((request) => {
+    if (request.method === "profile.list") return page("profiles", [profile()]);
+    if (request.method === "chat.session.list") return page("sessions", [{ ...current, ...context }, session(SESSION_B)]);
+    if (request.method === "chat.session.settings.set") {
+      current = { ...current, updatedAt: current.updatedAt + 1,
+        modelSettings: { ...current.modelSettings, ...request.params.patch } };
+      return { session: current };
+    }
+    if (request.method === "chat.session.permission.set") {
+      current = { ...current, permissionMode: request.params.mode, updatedAt: current.updatedAt + 1 };
+      return { session: current };
+    }
+    if (request.method === "chat.session.model.set") {
+      current = { ...current, modelOverride: request.params.model, updatedAt: current.updatedAt + 1 };
+      return { session: current };
+    }
+    if (request.method === "chat.session.rename") {
+      current = { ...current, title: request.params.title, updatedAt: current.updatedAt + 1 };
+      return { session: current, operation: { operationId: request.params.operationId, sessionKey: SESSION_A,
+        kind: "rename", title: current.title, state: "completed", createdAt: 1234, updatedAt: 1234, finishedAt: 1234 } };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  });
+  t.after(() => backend.stop());
+  assert.equal(await backend.start(), true);
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+  const row = () => backend.getSessionRowsSnapshot().rows.find(entry => entry.key === key);
+  assert.deepEqual(row().contextUsage, contextUsage);
+  await backend.setSessionThinking(key, { level: "xhigh" });
+  assert.deepEqual(row().contextUsage, contextUsage, "saving the same effort keeps the authoritative reading");
+  await backend.setSessionPermission(key, { mode: "full-access" });
+  assert.deepEqual(row().contextUsage, contextUsage, "changing approval mode keeps the same runtime context");
+  assert.equal(row().permissionMode, "full-access");
+  await backend.renameSession(key, "Renamed chat");
+  assert.deepEqual(row().contextUsage, contextUsage);
+  assert.equal(row().label, "Renamed chat");
+  assert.equal(backend.getSessionRows().find(entry => entry.sessionId === SESSION_B).contextUsage, undefined);
+  await backend.setSessionModel(key, { model: "gpt-6.1-terra" });
+  assert.equal(row().contextUsage, undefined, "a new model may use a different window");
+});
+
+test("opening a chat re-reads a known context measurement missing from the gateway row", async (t) => {
+  const { runtimeContextCapabilities, unknownRuntimeContextUsage } = require("../app/agent-service/runtime-context-usage");
+  let current = session(SESSION_A, { status: "ready", runtimeSessionId: "thread-1" });
+  const contextUsage = { runtimeSessionId: "thread-1", usedTokens: 283970, contextWindow: 475000,
+    quality: "exact", source: "runtime_event", observedAt: 200 };
+  const notices = [];
+  let blockList;
+  const { backend, calls } = fakeBackend(async (request) => {
+    if (request.method === "profile.list") return page("profiles", [profile()]);
+    if (request.method === "chat.session.list") {
+      const response = page("sessions", [current, session(SESSION_B)]);
+      if (blockList) await blockList;
+      return response;
+    }
+    throw new Error(`unexpected ${request.method}`);
+  });
+  t.after(() => backend.stop());
+  const requestService = backend.requestService;
+  backend.requestService = (paths, request, options) => request.method === "chat.session.runtime.state"
+    ? Promise.resolve({ ...runtimeGate(request), contextUsage })
+    : requestService(paths, request, options);
+  backend._agentRuntimeModelGroups = async () => [];
+  assert.equal(await backend.start({ onSessionActivity: (notice) => notices.push(notice) }), true);
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+  const row = () => backend.getSessionRows().find(entry => entry.key === key);
+  assert.equal(row().contextUsage, undefined);
+  const measured = { ...current, contextCapabilities: runtimeContextCapabilities("codex"), contextUsage };
+  current = measured;
+  calls.length = 0;
+  await backend.getSessionRuntimeModels("shoggoth-default", key);
+  await new Promise(setImmediate);
+  assert.deepEqual(row().contextUsage, contextUsage);
+  assert.deepEqual(notices, [{ kind: "sessions.changed", sessionKey: key }]);
+  assert.deepEqual(calls.filter(({ request }) => request.method !== "events.subscribe")
+    .map(({ request }) => request.method), ["chat.session.list"]);
+
+  // A delayed repair may have captured the old measurement just before an
+  // authoritative invalidation. It must never restore the older reading.
+  const owner = backend._profilesById.get(current.profileId);
+  const { contextUsage: _usage, contextCapabilities: _capabilities, ...metadata } = measured;
+  backend._upsertSession(owner, metadata);
+  let releaseList;
+  blockList = new Promise(resolve => { releaseList = resolve; });
+  await backend.getSessionRuntimeModels("shoggoth-default", key);
+  const unknown = unknownRuntimeContextUsage("thread-1", { observedAt: 300 });
+  backend._upsertSession(owner, { ...measured, contextUsage: unknown });
+  releaseList();
+  await new Promise(setImmediate);
+  assert.deepEqual(row().contextUsage, unknown);
+  assert.equal(notices.length, 1);
 });
 
 test("native profile changes refresh name, workspace and archived roster while retaining current chat", async () => {
@@ -5515,21 +5616,20 @@ test("history watchers replay tools but do not reopen rendered paragraphs or res
   assert.deepEqual(paragraphs, [text, text], "history from another Run cannot suppress this Run's text");
 });
 
-test("a history-seeded observer keeps the prefix when a later UI publication arrives", async () => {
+test("a history-seeded observer keeps the prefix when a later Page publication arrives", async () => {
   const backend = new ShoggothBackend({ requestService: async () => { throw Error("offline fixture"); } });
-  backend._nativeUiAvailable = true;
   const history = { messages: [{ role: "assistant", shoggoth: { runId: "run-1" }, content: [
-    { type: "text", text: "Before the card.", segmentId: "note-segment", sourceEventId: "source-note" },
+    { type: "text", text: "Before the page.", segmentId: "note-segment", sourceEventId: "source-note" },
   ] }] };
-  const card = { type: "ui_artifact", schemaVersion: 1, artifactId: "card-1", revision: 1,
-    sourceEventId: "source-card", segmentId: "card-segment", title: "Browser result", summary: "Result" };
+  const page = { type: "page_artifact", schemaVersion: 1, pageId: "page-1", revision: 1,
+    sourceEventId: "source-page", segmentId: "page-segment", title: "Browser result", summary: "Result", width: "wide", lang: "en" };
   const events = [
-    event(1, "text.delta", { segmentId: "note-segment", delta: "Before the card." }),
-    event(2, "text", { segmentId: "note-segment", text: "Before the card.", phase: "commentary" }),
-    event(3, "ui_artifact", { part: card, sourceEventId: card.sourceEventId, segmentId: card.segmentId, transcriptSeq: 2 }),
-    event(4, "text.delta", { segmentId: "answer-segment", delta: "After the card." }),
-    event(5, "text", { segmentId: "answer-segment", text: "After the card.", phase: "final_answer" }),
-    event(6, "terminal", { status: "completed", resultSummary: "After the card.", errorCode: null }),
+    event(1, "text.delta", { segmentId: "note-segment", delta: "Before the page." }),
+    event(2, "text", { segmentId: "note-segment", text: "Before the page.", phase: "commentary" }),
+    event(3, "page_artifact", { part: page, sourceEventId: page.sourceEventId, segmentId: page.segmentId, transcriptSeq: 2 }),
+    event(4, "text.delta", { segmentId: "answer-segment", delta: "After the page." }),
+    event(5, "text", { segmentId: "answer-segment", text: "After the page.", phase: "final_answer" }),
+    event(6, "terminal", { status: "completed", resultSummary: "After the page.", errorCode: null }),
   ];
   backend._sessionTarget = () => ({ sessionKey: SESSION_A, profile: profile() });
   backend._findActiveRun = async () => run("running", { eventSeq: 2 });
@@ -5542,9 +5642,9 @@ test("a history-seeded observer keeps the prefix when a later UI publication arr
     interim: text => paragraphs.push(text), nativeContent: (mode, parts) => views.push({ mode, parts }),
   }, { history });
   assert.deepEqual(paragraphs, [], "a canonical prefix must not create another standalone bubble");
-  assert.deepEqual(views.at(-1), { mode: "final", parts: [history.messages[0].content[0], card,
-    { type: "text", segmentId: "answer-segment", text: "After the card." }] },
-  "the full native snapshot must retain the prefix on its original side of the card");
+  assert.deepEqual(views.at(-1), { mode: "final", parts: [history.messages[0].content[0], page,
+    { type: "text", segmentId: "answer-segment", text: "After the page." }] },
+  "the full native snapshot must retain the prefix on its original side of the page");
 });
 
 test("a stream reset retires the historical prompt filter before new low-sequence requests", async () => {
@@ -6246,7 +6346,7 @@ test("Runtime 启动阶段错误显示可操作信息而不是通用失败", asy
     ["PI_TOOL_DESCRIPTION_TOO_LARGE", "Pi 无法加载 Shoggoth 工具，因为工具说明超出大小限制。本次消息未发送。请更新 Shoggoth 后重试。"],
     ["PI_TOOL_CATALOG_TOO_LARGE", "Pi 无法加载 Shoggoth 工具，因为工具目录超出传输容量。本次消息未发送。"],
     ["CODEX_NATIVE_AUTH_READ_FAILED", "暂时无法读取本机 Codex 登录状态，请稍后重试"],
-    ["CODEX_RUNTIME_CLEANUP_INCOMPLETE", "Codex 登录检查进程未能完成清理，请重启 Shoggoth 后台服务后重试"],
+    ["CODEX_RUNTIME_CLEANUP_INCOMPLETE", "尚未确认上一次 Codex 进程已退出。请重启 Shoggoth 后台，再重新发送消息。"],
     ["RUNTIME_PERMISSION_REQUIRED", "当前权限不允许 Agent 执行所需操作，请检查会话的工作区和权限设置后重试"],
     ["RUNTIME_WORKSPACE_UNAVAILABLE", "会话工作目录不存在或不可访问；请恢复该目录或使用默认工作区新建会话，本次任务未发送"],
     ["RUNTIME_APPROVAL_UNAVAILABLE", "Antigravity 的非交互模式无法弹出原生工具授权，本次操作已被拒绝；请检查权限设置，调整后可在当前会话重新发送"],

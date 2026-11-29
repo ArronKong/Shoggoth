@@ -7,7 +7,8 @@ const exact = (value, fields) => value && Object.getPrototypeOf(value) === Objec
 const nullableText = value => value === null || (typeof value === "string" && value.length > 0
   && value.length <= 512 && value.isWellFormed() && !value.includes("\0"));
 const BREAKDOWN_METHOD = "chat.context.breakdown";
-const METHODS = ["chat.context.compact", BREAKDOWN_METHOD];
+const RESUME_METHOD = "chat.context.resume";
+const METHODS = ["chat.context.compact", BREAKDOWN_METHOD, RESUME_METHOD];
 const MESSAGES = Object.freeze(require("./chat-error-messages.json").productContext);
 function compactionErrorCode(error) {
   const code = error?.code;
@@ -24,12 +25,18 @@ function compactionErrorCode(error) {
   if (["MODEL_ONLY_ACCEPTANCE_UNKNOWN", "COMPACTION_RECOVERY_UNAVAILABLE"].includes(code)) return "PRODUCT_COMPACTION_OUTCOME_UNKNOWN";
   return "PRODUCT_COMPACTION_FAILED";
 }
-// Retry a known model failure. Cancellation, changed source data and an
-// unconfirmed provider outcome never authorize a second generation.
+// Only a classified temporary failure may authorize a second generation.
+const TRANSIENT_SUMMARY_FAILURES = new Set([
+  "PRODUCT_COMPACTION_CONNECTION_LOST", "PRODUCT_COMPACTION_UPSTREAM_UNAVAILABLE", "PRODUCT_COMPACTION_RATE_LIMITED",
+]);
 function retryableSummaryFailure(code) {
-  if (["PRODUCT_COMPACTION_FAILED", "OPENCODE_TURN_FAILED", "MODEL_ONLY_FAILED"].includes(code)) return true;
-  const reason = compactionErrorCode({ code });
-  return reason !== "PRODUCT_COMPACTION_FAILED" && reason !== "PRODUCT_COMPACTION_OUTCOME_UNKNOWN";
+  return TRANSIENT_SUMMARY_FAILURES.has(compactionErrorCode({ code }));
+}
+function summaryRetryDelay(error, code, remainingMs, now = Date.now()) {
+  if (!retryableSummaryFailure(code) || error?.acceptance === "unknown") return null;
+  const delay = Number.isSafeInteger(error?.retryAt) ? Math.max(0, error.retryAt - now)
+    : Number.isSafeInteger(error?.retryAfterMs) && error.retryAfterMs >= 0 ? error.retryAfterMs : 500;
+  return delay < remainingMs ? delay : null;
 }
 function invalid() { throw serviceError("PRODUCT_CONTEXT_INVALID", MESSAGES.PRODUCT_CONTEXT_INVALID); }
 function validateProductContext(value) {
@@ -56,7 +63,7 @@ function validateProductContext(value) {
   return structuredClone(value);
 }
 function validateParams(method, value) {
-  const fields = ["profileId", "sessionKey", method === BREAKDOWN_METHOD ? "runId" : "operationId"];
+  const fields = ["profileId", "sessionKey", method === "chat.context.compact" ? "operationId" : "runId"];
   if (!METHODS.includes(method) || !exact(value, fields)
     || !fields.every(key => typeof value[key] === "string"
       && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value[key]))) invalid();
@@ -89,5 +96,5 @@ function validateBreakdown(value) {
 function validateMethodResult(method, value) {
   return method === BREAKDOWN_METHOD ? validateBreakdown(value) : validateResult(value);
 }
-module.exports = { METHODS, BREAKDOWN_METHOD, MESSAGES, COMPOSITION_FIELDS, compactionErrorCode, retryableSummaryFailure, validateProductContext,
+module.exports = { METHODS, BREAKDOWN_METHOD, RESUME_METHOD, MESSAGES, COMPOSITION_FIELDS, compactionErrorCode, retryableSummaryFailure, summaryRetryDelay, validateProductContext,
   validateParams, validateResult, validComposition, validateBreakdown, validateMethodResult };

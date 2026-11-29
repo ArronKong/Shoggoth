@@ -36,6 +36,7 @@ const {
 } = require("./runtime-commands");
 const { mergeNativeCommands, requireRuntimeCommand } = require("./native-cli-commands");
 const { validateResolvedEnvironment } = require("./runtime-account-resolver");
+const { readPrivateFile } = require("./private-file");
 const { classifyProviderFailure, classifyProviderLimit } = require("./runtime-provider-errors");
 const { unknownRuntimeContextUsage } = require("./runtime-context-usage");
 const { serviceError } = require("./security");
@@ -187,7 +188,7 @@ function fingerprintAttachments(attachments) {
   return canonicalAttachmentValue(attachments);
 }
 
-function inputFingerprint(input, attachments, images) {
+function inputFingerprint(input, attachments) {
   const fields = [
     input.sessionId,
     input.operationId,
@@ -198,11 +199,20 @@ function inputFingerprint(input, attachments, images) {
     input.permissionPolicy ?? null,
     input.permissionMode ?? null,
   ];
-  fields.push(attachments, images);
-  if (input.turnDeveloperInstructions != null) fields.push(
-    require("./native-instruction-delivery").turnInstructionFingerprint(input));
-  if (input.thinkingLevel != null) fields.push({ thinkingLevel: input.thinkingLevel });
-  return crypto.createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  fields.push(attachments);
+  // Keep the v2 fingerprint byte-for-byte for existing turns without holding
+  // the base64 representation of every group image in memory at once.
+  const hash = crypto.createHash("sha256").update(JSON.stringify(fields).slice(0, -1)).update(",[");
+  let separator = "";
+  for (const image of require("./chat-attachments").inlineImageAttachments(attachments)) {
+    hash.update(separator).update(JSON.stringify(image));
+    separator = ",";
+  }
+  hash.update("]");
+  if (input.turnDeveloperInstructions != null) hash.update(",").update(JSON.stringify(
+    require("./native-instruction-delivery").turnInstructionFingerprint(input)));
+  if (input.thinkingLevel != null) hash.update(",").update(JSON.stringify({ thinkingLevel: input.thinkingLevel }));
+  return hash.update("]").digest("hex");
 }
 
 function normalizePermissionMode(value) {
@@ -880,9 +890,21 @@ class GrokBuildRuntimeHost {
       const assertCurrent = () => {
         if (!["starting", "ready"].includes(this.state)) throw hostError("SECRET_MODEL_PROJECTION_UNAVAILABLE", "Local credential processing is unavailable");
       };
-      for (const providerKind of ["grok-cli", "grok-api-key"]) this.modelSecretRoutes.push(await this.secretGateway.bindGrokSession({
-        providerKind, assertCurrent, resolveScope: () => this.modelSecretScope,
-      }));
+      const resolveScope = () => this.modelSecretScope;
+      const credentialFingerprint = this._nativeImagineLogin(env);
+      if (credentialFingerprint) {
+        // Grok treats the loopback Imagine address as custom and needs a key
+        // for it. An active xAI sign-in still independently owns chat auth.
+        const { routes, localKey } = await this.secretGateway.bindGrokMediaSession({ assertCurrent, resolveScope, credentialFingerprint });
+        this.modelSecretRoutes.push(...routes);
+        this.baseRegisteredSecrets = validateRegisteredSecrets([...this.baseRegisteredSecrets, localKey]);
+        this.registeredSecrets = [...this.baseRegisteredSecrets];
+        env = { ...env, XAI_API_KEY: localKey };
+      } else {
+        for (const providerKind of ["grok-cli", "grok-api-key"]) this.modelSecretRoutes.push(await this.secretGateway.bindGrokSession({
+          providerKind, assertCurrent, resolveScope,
+        }));
+      }
       env = Object.freeze({ ...env, GROK_CLI_CHAT_PROXY_BASE_URL: this.modelSecretRoutes[0].baseUrl,
         GROK_XAI_API_BASE_URL: this.modelSecretRoutes[1].baseUrl });
     }
@@ -1029,6 +1051,29 @@ class GrokBuildRuntimeHost {
     } catch {
       return null;
     }
+  }
+
+  _nativeImagineLogin(env) {
+    const authFile = path.join(this.runtimeHome, "auth.json");
+    if (this.controlInstance || this.modelOnlyInstance || env.XAI_API_KEY || env.GROK_CODE_XAI_API_KEY || env.GROK_AUTH
+      || env.GROK_AUTH_PATH && env.GROK_AUTH_PATH !== authFile) return null;
+    const readFingerprint = (authorization) => {
+      const credential = this._secureCachedAuth();
+      if (!credential) return null;
+      try {
+        const store = JSON.parse(readPrivateFile(authFile, { fs: this.fs, maxBytes: 128 * 1024 }));
+        const methods = Object.values(store);
+        // An explicit or cached API key must retain Grok's original selection.
+        const firstParty = methods.every(info => info?.auth_mode === "oidc"
+          && ["https://auth.x.ai", "https://auth.x.ai/"].includes(info.oidc_issuer));
+        const active = firstParty && methods.some(info => typeof info.key === "string" && info.key.length > 0
+          && Date.parse(info.expires_at) > this.now() && (!authorization || authorization === `Bearer ${info.key}`));
+        return active && this._secureCachedAuth()?.fingerprint === credential.fingerprint ? credential.fingerprint : null;
+      } catch { return null; }
+    };
+    if (!readFingerprint()) return null;
+    // Recheck a new bearer against the native login after a token refresh.
+    return authorization => authorization ? readFingerprint(authorization) : this._secureCachedAuth()?.fingerprint ?? null;
   }
 
   _captureRuntimeAuthFingerprint() {
@@ -1861,8 +1906,7 @@ class GrokBuildRuntimeHost {
     }
     const fingerprintVersion = 2;
     const attachments = fingerprintAttachments(input.attachments);
-    const images = imageAttachments(attachments);
-    const fingerprint = inputFingerprint(input, attachments, images);
+    const fingerprint = inputFingerprint(input, attachments);
     if (existing) {
       if (existing.fingerprint !== fingerprint) {
         throw hostError("RUNTIME_OPERATION_CONFLICT", "Grok Build operationId was reused with different input");
@@ -1884,11 +1928,10 @@ class GrokBuildRuntimeHost {
     // receipt. Text limits alone do not cover base64 expansion or JSON overhead.
     const promptParts = this._promptParts(session.id, input);
     const prompt = promptParts.text;
-    const params = {
-      sessionId: session.id,
-      prompt: [{ type: "text", text: prompt }, ...images
-        .map(image => ({ type: "image", ...image }))],
-    };
+    const params = { sessionId: session.id, prompt: [{ type: "text", text: prompt }] };
+    const envelope = this.rpc.preflightRequest("session/prompt", params);
+    params.prompt.push(...imageAttachments(attachments, { frameBytes: envelope.maxFrameBytes - envelope.frameBytes, prompt })
+      .map(image => ({ type: "image", ...image })));
     this.rpc.preflightRequest("session/prompt", params);
     const turnId = `grok-turn-${this.randomUUID()}`;
     if (!safeString(turnId, 512)) throw hostError("RUNTIME_TURN_ID_INVALID", "Grok Build turn id is invalid");

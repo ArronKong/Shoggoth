@@ -46,7 +46,6 @@
 }
 
 .management-page.settings-page .settings-app-update-copy > :last-child:not(.settings-switch-list) { margin-bottom: 16px; }
-.management-page.settings-page .settings-app-update-copy progress { width: min(100%, 360px); }
 .management-page.settings-page .settings-project-repository a {
   color: var(--ui-text-1);
   overflow-wrap: anywhere;

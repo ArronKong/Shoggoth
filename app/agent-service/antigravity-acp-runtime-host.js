@@ -1181,7 +1181,6 @@ class AntigravityAcpRuntimeHost {
     if (this._assertCwd(input.cwd) !== session.cwd) {
       throw hostError("RUNTIME_SESSION_NOT_FOUND", "Antigravity turn workspace does not match");
     }
-    const images = imageAttachments(input.attachments);
     const fingerprint = crypto.createHash("sha256").update(JSON.stringify([
       input.sessionId, input.operationId, input.prompt, input.context ?? null, model, input.cwd ?? null,
       input.permissionPolicy ?? null, permissionMode, (input.attachments || []).map((item) => [item.id ?? null, item.name ?? null]),
@@ -1212,11 +1211,11 @@ class AntigravityAcpRuntimeHost {
     // Configuration is applied before any receipt exists: its failure is not a send.
     await this._applyConfig(session.id, { model, mode, thinkingLevel });
     const promptParts = this._promptParts(session.id, input);
-    const params = {
-      sessionId: session.id,
-      prompt: [{ type: "text", text: promptParts.text },
-        ...images.map((image) => ({ type: "image", mimeType: image.mimeType, data: image.data }))],
-    };
+    const params = { sessionId: session.id, prompt: [{ type: "text", text: promptParts.text }] };
+    const envelope = this.rpc.preflightRequest("session/prompt", params);
+    params.prompt.push(...imageAttachments(input.attachments, {
+      frameBytes: envelope.maxFrameBytes - envelope.frameBytes, prompt: promptParts.text,
+    }).map(image => ({ type: "image", ...image })));
     this.rpc.preflightRequest("session/prompt", params);
     const turnId = `antigravity-turn-${this.randomUUID()}`;
     const createdAt = this.now();

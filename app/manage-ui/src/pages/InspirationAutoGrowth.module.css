@@ -11,13 +11,15 @@
   composes: surface from '../components/Picker.module.css';
   width: var(--picker-agent-width);
   max-height: min(440px, calc(100dvh - 28px), var(--available-height, 440px)); overflow: hidden;
-  padding: 0;
   transition: height 240ms linear, opacity 160ms ease, transform 160ms cubic-bezier(.22, 1, .36, 1);
 }
+.popup:where(:not(:global(.ui-floating-surface))) { padding: 0; }
+/* Each measured page includes the shared inset in its animated height. */
+.popup[data-view] { padding: 0; }
 .popup[data-starting-style], .popup[data-ending-style] { opacity: 0; transform: translateX(4px); }
 .panel {
   box-sizing: border-box; display: flex; flex-direction: column; width: 100%; max-height: inherit;
-  padding: 24px 32px 32px; overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--ui-floating-surface-padding); overflow-y: auto; overscroll-behavior: contain;
   visibility: visible; transition: visibility 0ms;
 }
 .panel[data-active=false] {
@@ -29,7 +31,7 @@
 .panel[data-active=false] > * { opacity: 0; }
 .panel > :where(.heading, .pickerHeading) { transition: opacity 120ms linear 40ms; }
 .panel[data-active=false] > :where(.heading, .pickerHeading) { transition: opacity 60ms linear; }
-.panel[data-page=picker] { height: 440px; padding-top: 20px; }
+.panel[data-page=picker] { height: 440px; }
 .panel[data-layout] { height: auto; }
 .panel[data-layout] .agents { flex: 0 1 auto; }
 /* Figma 208:1194 gives the single row 27px above and below. */
@@ -90,9 +92,6 @@
   outline: none; border-color: light-dark(#fff, #ffffff14); box-shadow: 0 8px 10px #00000005;
 }
 .trigger[data-popup-open]:is(:focus, :focus-visible, :focus-within) { border-color: transparent; box-shadow: none; }
-@media (max-width: 420px) {
-  .panel { padding-inline: 24px; }
-}
 @media (prefers-reduced-motion: reduce) {
   .popup, .panel, .panel[data-active=false], .panel[data-active] > * { transition: none; }
 }

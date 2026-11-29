@@ -16,7 +16,10 @@ try {
   execFileSync(path.join(root, "app/manage-ui/node_modules/.bin/esbuild"), [
     helper, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`,
   ], { stdio: "pipe" });
-  const { findChatSearchGroupKey, keyedChatGroups, keyedChatMessages } = createRequire(import.meta.url)(outfile);
+  const { findChatSearchMessage, keyedChatGroups, keyedChatMessages } = createRequire(import.meta.url)(outfile);
+  const chatPage = fs.readFileSync(path.join(root, "app/manage-ui/src/pages/ChatPage.tsx"), "utf8");
+  assert.match(chatPage, /findChatSearchMessage\(keyedThreadGroups,\s*pendingSearchJump\)/,
+    "搜索跳转必须把 messageId 或 Hermes 摘要解析为组内真实消息");
   const slashPending = { localSlashId: "command-1", role: "system", ts: 100, parts: [{ type: "text", text: "Running" }] };
   const slashDone = { ...slashPending, ts: 200, parts: [{ type: "text", text: "Done" }] };
   assert.equal(keyedChatMessages([slashPending])[0].key, keyedChatMessages([slashDone])[0].key,
@@ -38,37 +41,35 @@ try {
     {
       msgs: [
         { id: "message-assistant", role: "assistant", parts: [{ type: "text", text: "部署已经完成，服务运行正常。" }] },
+        { id: "message-later", sourceEventIds: ["earlier-progress"], role: "assistant", parts: [{ type: "text", text: "另一个完全不同的回复" }] },
       ],
     },
-    {
-      msgs: [
-        { id: "message-later", role: "assistant", parts: [{ type: "text", text: "另一个完全不同的回复" }] },
-      ],
-    },
-  ]);
+  ]).map(({ key, item }) => ({ key, messages: keyedChatMessages(item.msgs) }));
 
-  assert.equal(
-    findChatSearchGroupKey(groups, {
+  assert.deepEqual(
+    findChatSearchMessage(groups, {
       query: "ignored",
       snippet: "ignored",
       messageId: "message-later",
     }),
-    groups[2].key,
-    "OpenClaw messageId must select the exact visual group",
+    { groupKey: groups[1].key, messageKey: groups[1].messages[1].key, message: groups[1].messages[1].item },
+    "an exact ID selects the target bubble inside a shared visual group",
   );
+  assert.equal(findChatSearchMessage(groups, { query: "", snippet: "", messageId: "earlier-progress" })?.messageKey,
+    groups[1].messages[1].key, "folded progress selects its rendered owner");
 
   assert.equal(
-    findChatSearchGroupKey(groups, {
+    findChatSearchMessage(groups, {
       query: "部署",
       snippet: "...部署已经>>>完成<<<，服务运行正常。...",
       role: "assistant",
-    }),
-    groups[1].key,
+    })?.messageKey,
+    groups[1].messages[0].key,
     "Hermes FTS markers and edge ellipses must resolve against full message text",
   );
 
   assert.equal(
-    findChatSearchGroupKey(groups, {
+    findChatSearchMessage(groups, {
       query: "重复关键词",
       snippet: "短",
       role: "assistant",

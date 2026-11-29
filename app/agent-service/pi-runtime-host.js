@@ -4,6 +4,7 @@ const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-l
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
 
 const { imageAttachments } = require("./chat-attachments");
+const { DEFAULT_MAX_FRAME_BYTES } = require("./pi-rpc-jsonl");
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -16,7 +17,7 @@ const { validateResolvedEnvironment } = require("./runtime-account-resolver");
 const { getModelCatalogCache, modelCatalogIdentity } = require("./model-catalog-cache");
 const { piRuntimeContextUsage, unknownRuntimeContextUsage } = require("./runtime-context-usage");
 const { safeSnapshot } = require("./codex-event-snapshot");
-const { PiRpcProcess } = require("./pi-rpc-process");
+const { PiRpcProcess, createPiRpcRequestId } = require("./pi-rpc-process");
 const { guardRuntimeTurnSubmission } = require("./runtime-turn-send-guard");
 const { executionTimeoutMs, isExecutionTimeoutMs } = require("../execution-timeout");
 const { PiRuntimeLedger, emptyPiUsage } = require("./pi-runtime-ledger");
@@ -723,6 +724,13 @@ class PiRuntimeHost {
     if (this.activeTurns.has(session.id) || [...this.turnProcesses.values()].some((marker) => (
       marker.active?.sessionId === session.id && marker.active.failed && !marker.active.process.closed
     ))) throw hostError("RUNTIME_SESSION_BUSY", "Pi session is active");
+    const promptParts = this._promptParts(session.id, input);
+    const command = parseRuntimeCommand(input.prompt, this.commandCatalog || PI_RPC_COMMANDS);
+    const promptRequestId = command ? null : createPiRpcRequestId(this.randomUUID);
+    const envelope = `${JSON.stringify({ id: promptRequestId, type: "prompt", message: promptParts.text, images: [] })}\n`;
+    // The first element of Pi's dedicated image array needs no comma.
+    const images = command ? [] : imageAttachments(input.attachments, { frameBytes: DEFAULT_MAX_FRAME_BYTES - Buffer.byteLength(envelope) + 1,
+      prompt: promptParts.text }).map(image => ({ type: "image", ...image }));
     const turnId = `pi-turn-${this.randomUUID()}`;
     const createdAt = this.now();
     this.ledger.update((data) => {
@@ -745,10 +753,8 @@ class PiRuntimeHost {
       });
       current.updatedAt = Math.max(current.updatedAt, createdAt);
     });
-    const promptParts = this._promptParts(session.id, input);
     const delivery = require("./native-instruction-delivery");
     const turn = delivery.splitTurnInstructions(delivery.turnInstructions(input));
-    const command = parseRuntimeCommand(input.prompt, this.commandCatalog || PI_RPC_COMMANDS);
     const active = {
       sessionId: session.id,
       remoteSessionId: session.remoteSessionId,
@@ -759,8 +765,9 @@ class PiRuntimeHost {
       observeContextUsage: input.observeContextUsage === true,
       title: session.title,
       prompt: promptParts.text,
+      promptRequestId,
       promptCommit: promptParts.commit,
-      images: imageAttachments(input.attachments).map(image => ({ type: "image", ...image })),
+      images,
       thinkingLevel: input.thinkingLevel,
       nativeCommand: command,
       withTurnSendGuard: input.withTurnSendGuard,
@@ -1186,7 +1193,7 @@ class PiRuntimeHost {
     }
     await submit(() => active.process.request("prompt", { message: active.prompt,
       ...(active.images?.length ? { images: active.images } : {}) }, {
-      timeoutMs: this.acceptanceTimeoutMs,
+      timeoutMs: this.acceptanceTimeoutMs, requestId: active.promptRequestId,
     }));
     this._acceptActive(active);
     if (active.agentSettled) void this._finishSettled(active);
@@ -1882,11 +1889,13 @@ class PiRuntimeHost {
               streamedText = ""; input.onText?.(streamedText);
             }
             const update = event.type === "message_update" && event.assistantMessageEvent;
+            if (update?.type === "thinking_delta" && typeof update.delta === "string" && update.delta.length) input.onProgress?.();
             if (update?.type === "text_delta") {
               if (!safeString(update.delta, 32 * 1024, { empty: true })
                 || Buffer.byteLength(streamedText) + Buffer.byteLength(update.delta) > 32 * 1024) {
                 throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
               }
+              if (update.delta.length) input.onProgress?.();
               streamedText += update.delta; input.onText?.(streamedText);
             }
             if (event.type === "message_end" && event.message?.role === "assistant") {

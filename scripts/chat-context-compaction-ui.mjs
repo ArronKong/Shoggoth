@@ -24,8 +24,12 @@ const meters = [
   ...["hermes", "openclaw"].map(backend => ({ backend, runtime: "gateway", meterCase: "total", language: "zh-CN", theme: "light", width: 700 })),
   ...["shoggoth", "openclaw", "hermes"].map(backend => ({ backend, runtime: backend === "shoggoth" ? "codex" : "gateway",
     meterCase: backend === "shoggoth" ? "full" : "total", immersive: "1", language: "zh-CN", theme: "dark", width: 900 })),
+  { backend: "shoggoth", runtime: "codex", meterCase: "live", language: "zh-CN", theme: "light", width: 1100 },
+  { backend: "shoggoth", runtime: "codex", meterCase: "live-cold", immersive: "1", language: "en", theme: "dark", width: 900 },
 ];
-const terminals = process.argv.includes("--meter-only") ? [] : scenes;
+const streamingOnly = process.argv.includes("--streaming-only");
+const meterScenes = streamingOnly ? meters.filter(scene => scene.meterCase.startsWith("live")) : meters;
+const terminals = streamingOnly || process.argv.includes("--meter-only") ? [] : scenes;
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-tool-activity.tsx")], bundle: true, format: "esm",
     define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
@@ -46,16 +50,29 @@ if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/"+scene.backe
 }
 const mouse=(x,y)=>w.webContents.debugger.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
 const key=async(name,code)=>{for(const type of ["keyDown","keyUp"])await w.webContents.debugger.sendCommand("Input.dispatchKeyEvent",{type,key:name,code:name,windowsVirtualKeyCode:code,...(name==="Enter"&&type==="keyDown"?{text:String.fromCharCode(13)}:{})});};
-for(const scene of ${JSON.stringify(meters)}){
+for(const scene of ${JSON.stringify(meterScenes)}){
   w.setContentSize(scene.width,800);await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{...scene,scenario:"context-meter"},hash:"/chat"});
   if(!w.webContents.debugger.isAttached())w.webContents.debugger.attach();
   await w.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
   const evaluate=expr=>w.webContents.executeJavaScript(expr);
   const point=await evaluate("window.prepareContextMeter()");
+  if(scene.meterCase==="live-cold")await evaluate("window.startMeterTurn()");
   await mouse(1,1);await mouse(point.x,point.y);
   if(scene.meterCase==="switch"){
     const other=await evaluate("window.switchMeterSession()");await mouse(1,1);await mouse(other.x,other.y);
     results.push(await evaluate("window.checkLateMeterSnapshot()"));console.log(JSON.stringify({...scene,passed:true}));continue;
+  }
+  if(scene.meterCase.startsWith("live")){
+    if(scene.meterCase==="live"){
+      await evaluate('window.inspectContextMeter("pointer")');
+      await evaluate("window.startMeterTurn()");
+      await mouse(1,1);await mouse(point.x,point.y);
+    }
+    const bounds=await evaluate("window.checkLiveMeter()");
+    if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/"+scene.meterCase+"-streaming.png",(await w.webContents.capturePage(bounds)).toPNG());
+    results.push(await evaluate("window.finishMeterTurn()"));
+    if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/"+scene.meterCase+"-finished.png",(await w.webContents.capturePage(bounds)).toPNG());
+    console.log(JSON.stringify({...scene,passed:true}));continue;
   }
   const bounds=await evaluate('window.inspectContextMeter("pointer")');
   const center=await evaluate('(()=>{const p=document.querySelector("[data-chat-context-details]"),b=p.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
@@ -78,5 +95,5 @@ if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/failure.png",
   process.stdout.write(result.stdout || "");
   if (result.status !== 0) process.stderr.write(result.stderr || String(result.error));
   assert.equal(result.status, 0, "ChatPage context compaction fixture failed");
-  assert.ok(result.stdout.includes(JSON.stringify({ passed: true, scenes: terminals.length + meters.length, providerCalls: 0, floatingToast: false })));
+  assert.ok(result.stdout.includes(JSON.stringify({ passed: true, scenes: terminals.length + meterScenes.length, providerCalls: 0, floatingToast: false })));
 } finally { fs.rmSync(temp, { recursive: true, force: true }); }

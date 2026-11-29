@@ -40,6 +40,7 @@ const {
 const { CodexRuntimeAdapter } = require("./codex-runtime-adapter");
 const { isDesktopBinding } = require("./codex-desktop-session-store");
 const { RuntimeMcpCallBindings, parseBindingElicitation } = require("./runtime-mcp-call-binding");
+const { USAGE_FIELDS } = require("./token-usage-store");
 const { runtimeCommandUsesReservedHostCapability } = require("./runtime-host-command-policy");
 const { classifyProviderFailureDetail } = require("./runtime-provider-errors");
 const { runtimeFailureDetail, runtimeFailureFromError } = require("./runtime-failure-detail");
@@ -125,8 +126,8 @@ const LEARNING_MODEL_INSTRUCTIONS = "Review only the supplied completed-task evi
 const WATCH_REVIEW_PURPOSE = "condition_watch_review";
 // Model-only use for product conversation summaries (canGenerateModelOnly).
 const CONVERSATION_COMPACTION_PURPOSE = "conversation_compaction";
-// Codex summaries run in an isolated thread with no host-side turn timeout.
-const CODEX_SUMMARY_TIMEOUT_MS = 180_000;
+const { startSummaryDeadline, waitForMaintenance } = require("./summary-deadline");
+const { effectiveSearchWindow, searchResultBudget } = require("./search-result-budget");
 const CODEX_SUMMARY_ERROR_CODES = Object.freeze({ MEMORY_IMPORT_MODEL_FAILED: "MODEL_ONLY_FAILED",
   MEMORY_IMPORT_RUNTIME_UNISOLATED: "MODEL_ONLY_FAILED", MEMORY_IMPORT_OUTPUT_INVALID: "MODEL_ONLY_OUTPUT_INVALID",
   LEARNING_UNSUPPORTED: "MODEL_ONLY_UNSUPPORTED" });
@@ -174,6 +175,7 @@ const CODEX_SETUP_ERROR_CODES = new Set([
   "CODEX_SYSTEM_BINARY_NOT_FOUND",
   "CODEX_RUNTIME_VERSION_MISMATCH",
   "CODEX_RUNTIME_VERSION_PROBE_FAILED",
+  "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
   "CODEX_SCHEMA_ERROR",
 ]);
 const RUNTIME_PREPARATION_CONFLICT_CODES = new Set([
@@ -308,6 +310,18 @@ function coordinatorError(code, message) {
   return error;
 }
 
+function contextInputCapacityError(request) {
+  if (request.fixedTransportExceeded) {
+    return coordinatorError("CONTEXT_INPUT_TRANSPORT_TOO_LARGE", "当前输入超过运行时的单次传输上限");
+  }
+  if (request.fixedTokens > request.limitTokens) {
+    const error = coordinatorError("CONTEXT_INPUT_TOO_LARGE", "当前输入超过模型的上下文窗口");
+    if (request.windowSource !== "fallback") error.requiredInputTokens = request.fixedTokens;
+    return error;
+  }
+  return null;
+}
+
 function ownDataErrorCode(error) {
   if (!error || (typeof error !== "object" && typeof error !== "function")) return null;
   try {
@@ -363,7 +377,7 @@ function publicStartErrorCode(error) {
   const operationalCode = publicRuntimeOperationalErrorCode(error);
   if (operationalCode) return operationalCode;
   const code = ownDataErrorCode(error);
-  if (["CONTEXT_SOURCE_STALE", "CONTEXT_MEMORY_READ_UNAVAILABLE", "CONTEXT_COMPACTION_REQUIRED", "RUNTIME_COMPACTION_UNSUPPORTED"].includes(code)) return code;
+  if (["CONTEXT_SOURCE_STALE", "CONTEXT_MEMORY_READ_UNAVAILABLE", "CONTEXT_COMPACTION_REQUIRED", "RUNTIME_COMPACTION_UNSUPPORTED", "CHAT_LOCAL_FILE_UNREADABLE"].includes(code)) return code;
   return runtimeStageFromError(error) ? code : "RUNTIME_START_FAILED";
 }
 
@@ -423,7 +437,8 @@ function chatPreparationRejection(error, preflight) {
   if (START_OPERATIONAL_ERROR_CODES.has(code)) return publicStartErrorCode(error);
   if (preflight && (code === "POLICY_REJECTED" || code === "CHAT_SESSION_REVISION_CONFLICT"
     || code === "RUNTIME_SELECTION_UNAVAILABLE" || code === "RUNTIME_SELECTION_POLICY_STALE"
-    || code === "CONTEXT_INPUT_TOO_LARGE" || code === "CONTEXT_HANDOFF_INTERRUPTED")) return code;
+    || code === "CONTEXT_INPUT_TOO_LARGE" || code === "CONTEXT_INPUT_TRANSPORT_TOO_LARGE"
+    || code === "CONTEXT_HANDOFF_INTERRUPTED")) return code;
   if (preflight && HANDOFF_SUMMARY_FAILURES.has(code)) {
     return require("./product-context-protocol").compactionErrorCode({ code });
   }
@@ -1229,6 +1244,10 @@ class WorkRunCoordinator {
     this.queueArrivalTimes = options.queueClock || new Map();
     this.telemetry = options.telemetry || new (require("./runtime-telemetry").RuntimeTelemetry)({ now: this.now });
     this.compactionBarriers = new Map();
+    this.summaryDeadlineOptions = options.summaryDeadlineOptions;
+    this.summaryTurnHoldMs = options.summaryTurnHoldMs ?? 60_000;
+    this.automaticSummaries = new Map();
+    this.summaryWaits = new Map();
     // Sessions whose early (advisory) summary failed; see #admit.
     this.advisoryCompactionPaused = new Set();
     this.workingContextBarriers = new Map();
@@ -1389,8 +1408,13 @@ class WorkRunCoordinator {
     this.runtimeContextUsage.clear();
     this.runtimeContextWindows.clear();
     this.compactionTargets.clear();
+    for (const entry of this.summaryWaits.values()) clearTimeout(entry.timer);
+    this.summaryWaits.clear();
+    for (const entry of this.automaticSummaries.values()) entry.controller.abort();
+    this.automaticSummaries.clear();
     this.contextRecoveryLimits.clear();
     this.contextHandoffs.clear();
+    for (const barrier of this.workingContextBarriers.values()) barrier.yieldController?.abort();
     this.workingContextBarriers.clear();
     for (const { controller } of this.chatPreparations.values()) controller.abort();
     for (const controller of this.startupControllers.values()) controller.abort();
@@ -1732,6 +1756,11 @@ class WorkRunCoordinator {
         runtimeBindingId: summaryProfile.selectedBindingId ?? summaryProfile.defaultBindingId } : session;
     const summaryState = summaryProfile ? this.#conversationContextState(summarySession, summaryProfile) : { budget, limits: {} };
     const previous = this.conversationCheckpointStore?.compatible(session.profileId, session.id);
+    // Idle compaction can keep its chunk target. A foreground request which
+    // already carries the verified checkpoint and its complete tail can run now.
+    if (!force && !restorePolicy && previous && !previous.partial && requestPlan?.coverage === previous.coveredThroughSeq
+      && requestPlan.completeness === "available" && !requestPlan.historyTruncated
+      && !requestPlan.exceedsBudget && !requestPlan.transportExceeded) return null;
     const summaryOverhead = 2048 + require("./conversation-context-budget").estimateContextTokens(JSON.stringify(previous?.summary ?? {}));
     const plan = require("./conversation-compaction").planConversationCompaction({ profileId: session.profileId,
       sessionId: session.id, transcriptStore: this.transcriptStore, checkpointStore: this.conversationCheckpointStore,
@@ -1782,8 +1811,10 @@ class WorkRunCoordinator {
 
   #renewFromCheckpoint(session, checkpoint, excludingRunId = null) {
     // A handoff or working-context renewal still needs to validate its source
-    // revision after writing intermediate checkpoints.
-    if (this.contextHandoffs.has(session.sessionKey) || this.workingContextBarriers.has(session.sessionKey)) return session;
+    // revision after writing intermediate checkpoints. A staged model/source
+    // owns the next renewal even before its waiting input starts preparation.
+    if (session.nextRuntimeSelection || this.contextHandoffs.has(session.sessionKey)
+      || this.workingContextBarriers.has(session.sessionKey)) return session;
     if (isDesktopBinding(this.chatSessionStore.getBinding(session.sessionKey))) return session;
     if (checkpoint?.partial) return session;
     const provenance = checkpoint?.provenance;
@@ -1931,6 +1962,84 @@ class WorkRunCoordinator {
     const run = await this.#prepareConversationCompaction(session, { force: true, operationId });
     return { runId: run?.id ?? null, status: !run ? "unchanged" : run.status === "starting" ? "running"
       : ["queued", "running", "completed"].includes(run.status) ? run.status : "failed" };
+  }
+
+  #summaryTimeoutReceipt(session, runId) {
+    return session && this.transcriptStore?.getEvent?.(session.profileId, session.id,
+      transcriptEventId("chat-summary-timeout", runId))?.content;
+  }
+
+  #summaryRecoveryScope(session) {
+    const route = this.#chatRouteFingerprint(session);
+    if (!route) return null;
+    const profile = this.productStore.resolveAgentRuntimeProfile?.(session.profileId, session.runtimeBindingId)
+      ?? this.productStore.getAgentProfile(session.profileId);
+    return crypto.createHash("sha256").update(JSON.stringify([route, runtimeSessionIdOf(session),
+      session.modelOverride ?? profile?.defaultModel ?? null, session.modelSettings ?? null])).digest("hex");
+  }
+
+  #summaryRecoveryAvailable(session, receipt) {
+    if (!this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 || !sendableSession(session)
+      || session.nextRuntimeSelection || !runtimeSessionIdOf(session)
+      || !receipt?.scope || receipt.scope !== this.#summaryRecoveryScope(session)) return false;
+    const profile = this.productStore.resolveAgentRuntimeProfile?.(session.profileId, session.runtimeBindingId)
+      ?? this.productStore.getAgentProfile(session.profileId);
+    return this.#nativeCompactionRoute(session, profile) === "compact";
+  }
+
+  summaryRecoveryRunId(session) {
+    if (!this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 || !sendableSession(session)) return null;
+    const run = this.dispatcher.listRuns({ source: "chat", sourceId: session.sessionKey }).at(-1);
+    if (run?.status !== "failed" || run.errorCode !== "PRODUCT_COMPACTION_TIMEOUT" || run.retryOf
+      || run.runtimeSessionRef || run.runtimeTurnRef || run.runtimeAttemptRef) return null;
+    if (!this.transcriptStore?.getEvent?.(session.profileId, session.id,
+      transcriptEventId("chat-summary-retry-available", run.id))) return null;
+    return this.#summaryRecoveryAvailable(session, this.#summaryTimeoutReceipt(session, run.id)) ? run.id : null;
+  }
+
+  async resumeChatAfterSummaryTimeout({ sessionKey, runId }) {
+    return this.#serializeSessionSend(sessionKey, async () => {
+      this.#assertOpen();
+      this.#assertInboxAvailable();
+      const unavailable = () => coordinatorError("PRODUCT_CONTEXT_RECOVERY_UNAVAILABLE", "这条消息当前无法通过原生压缩接续");
+      let session = this.chatSessionStore.getSession(sessionKey);
+      const failed = this.dispatcher.getRun(runId);
+      if (!session || failed?.source !== "chat" || failed.sourceId !== sessionKey || failed.profileId !== session.profileId) {
+        throw unavailable();
+      }
+      // The error event can arrive while the failed Run's Inbox tombstone
+      // is still being committed. Let that write finish before continuing.
+      if (this.terminalizingRuns.has(runId)) {
+        await this.waitForIdle(runId);
+        session = this.chatSessionStore.getSession(sessionKey);
+      }
+      // Repeated clicks or a lost HTTP response refer to the same durable retry.
+      const operationId = `chat-context-resume-${crypto.createHash("sha256").update(runId).digest("hex")}`;
+      const reply = run => ({ runId: run.id, status: run.status === "queued" ? "queued"
+        : ACTIVE_RUN_STATES.has(run.status) ? "running" : run.status === "completed" ? "completed" : "failed" });
+      const existing = this.#findRunByIdempotencyKey(runIdempotencyKey(operationId));
+      if (existing?.retryOf === runId) return reply(existing);
+      if (this.summaryRecoveryRunId(session) !== runId) throw unavailable();
+      if (this.terminalizingRuns.has(runId) || this.listSessionRuns(sessionKey).some(candidate =>
+        candidate.status === "queued" || ACTIVE_RUN_STATES.has(candidate.status))
+        || this.inbox.list({ state: "pending" }).some(command => command.sessionKey === sessionKey
+          && command.operationId !== operationId)) {
+        throw coordinatorError("SESSION_BUSY", "会话仍有任务，请完成后再压缩");
+      }
+      const originalOperationId = this.#operationIdForRun(failed);
+      const saved = this.#acceptedChatUserEvent(failed, session, originalOperationId);
+      if (!saved || saved.contextExcluded || saved.content?.transcriptType) throw unavailable();
+      const original = this.transcriptStore.contextEvent?.(session.profileId, session.id, saved) ?? saved;
+      if (!this.#isDirectChatCommand(failed, { operationId: originalOperationId })
+        || typeof original.content.text !== "string" || original.content.text.trim().startsWith("/")
+        || parseActionableContinuation(original.content.text) || session.workspace !== failed.workspace) throw unavailable();
+      const { text: prompt, attachments } = original.content;
+      const expectedModel = this.#summaryTimeoutReceipt(session, runId).expectedModel;
+      try { this.onSessionSend?.(sessionKey); } catch {}
+      const result = await this.#send({ operationId, sessionKey, prompt, ...(attachments?.length ? { attachments } : {}),
+        ...(expectedModel ? { expectedModel } : {}) }, { enqueued: false }, false, runId);
+      return reply(result.run);
+    });
   }
 
   extractMemoryCandidatesModelOnly(input) {
@@ -2458,7 +2567,7 @@ class WorkRunCoordinator {
   // Codex cannot read an ephemeral thread back, so the answer is the turn's
   // final agent message, joined from its streamed deltas because a completed
   // item event keeps at most 8 KiB of text. Any tool event voids the answer.
-  async #generateIsolatedCodexText(host, { prompt, model, expectedResolvedModel, execution, modelSecretScope, modelProvider, operationId, signal, fence, onText,
+  async #generateIsolatedCodexText(host, { prompt, model, expectedResolvedModel, execution, modelSecretScope, modelProvider, operationId, signal, fence, onText, onProgress,
     instructions = MEMORY_MODEL_INSTRUCTIONS, requireConfirmedStop = false, recordModel = null }) {
     if (requireConfirmedStop && typeof host.releaseModelOnlySession !== "function") {
       throw coordinatorError("LEARNING_UNSUPPORTED", "当前 Runtime 无法确认复盘会话释放");
@@ -2481,6 +2590,8 @@ class WorkRunCoordinator {
     const completed = new Promise((resolve) => { settle = resolve; });
     const unsubscribe = host.subscribe((event) => {
       if ((event.sessionId ?? event.threadId) !== sessionId) return;
+      if ((event.type === "reasoning_delta" || event.type === "text_delta")
+        && typeof event.delta === "string" && event.delta.length) onProgress?.();
       if (["tool_start", "tool_update", "tool_result"].includes(event.type)) { toolUsed = true; onText?.(""); }
       if (event.type === "usage" && event.usage) usage.set(event.responseId ?? usage.size, event.usage);
       if (event.type === "text_delta" && typeof event.itemId === "string") {
@@ -2505,6 +2616,7 @@ class WorkRunCoordinator {
     const onAbort = () => settle(null);
     signal.addEventListener("abort", onAbort, { once: true });
     try {
+      signal.throwIfAborted();
       fence();
       if (expectedResolvedModel && started.model !== expectedResolvedModel) {
         throw coordinatorError("RUNTIME_MODEL_UNAVAILABLE", "Codex 启动模型与已确认的召回模型不同");
@@ -2552,11 +2664,17 @@ class WorkRunCoordinator {
       const answer = answers.filter((item) => item.phase === "final_answer").at(-1) ?? answers.at(-1);
       if (!answer) throw coordinatorError("MEMORY_IMPORT_OUTPUT_INVALID", "记忆导入回合没有回答");
       const joined = streamed.get(answer.itemId);
-      const sum = (field) => [...usage.values()].every(value => Number.isSafeInteger(value[field]) && value[field] >= 0)
-        ? [...usage.values()].reduce((total, value) => total + value[field], 0) : null;
+      const sum = field => {
+        let total = 0;
+        for (const response of usage.values()) {
+          const count = response[field];
+          if (!Number.isSafeInteger(count) || count < 0) return null;
+          total += count;
+        }
+        return Number.isSafeInteger(total) ? total : null;
+      };
       return { text: joined && joined.length >= answer.text.length ? joined : answer.text, model: started.model ?? model,
-        usage: usage.size ? { inputTokens: sum("inputTokens"),
-        outputTokens: sum("outputTokens") } : null };
+        usage: usage.size ? Object.fromEntries(USAGE_FIELDS.map(field => [field, sum(field)])) : null };
     } catch (error) {
       if (requireConfirmedStop && callIssued && turnId === null && error?.admissionAccepted !== false)
         throw coordinatorError("RUNTIME_STOP_UNCONFIRMED", "后台复盘派发结果无法确认");
@@ -2822,41 +2940,6 @@ class WorkRunCoordinator {
     }).then(response => { assertCurrent(); return response; });
   }
 
-  // Service-only UI publication authority. JSON RPC never accepts this scope.
-  getNativeUiPublicationContext(profileId, scope) {
-    this.#assertOpen(); scope?.assertCurrent?.();
-    const runId = scope?.runId, run = this.dispatcher.getRun(runId);
-    const identity = this.hostCapabilityIssuer.assert(this.runCapabilityLeases.get(runId), {
-      kind: "mcp", identity: { runId, profileId } });
-    const sessionKey = this.getRunSessionKey(run), session = sessionKey && this.chatSessionStore.getSession(sessionKey);
-    if (!session || session.profileId !== profileId) throw coordinatorError("UI_SCOPE_MISMATCH", "交互卡片归属无效");
-    const borrowedMemoryRefs = mergeBorrowedMemoryRefs(this.contextCompiler?.memoryEngine?.sharing?.borrowedRefsForRun(runId) || [],
-      this.runExecutionContracts.get(runId)?.borrowedMemoryRefs || []);
-    const events = this.transcriptStore ? readEvents(this.transcriptStore, profileId, session.id) : [];
-    const borrowedMemoryDerived = borrowedMemoryRefs.length > 0 || events.some(event => event.content?.borrowedMemoryDerived === true);
-    return { run, identity, session, owner: { profileId, sessionKey, transcriptSessionId: session.id },
-      provenance: { origin: "assistant_generated_ui", borrowedMemoryRefs,
-        ...(borrowedMemoryDerived ? { borrowedMemoryDerived: true } : {}) } };
-  }
-
-  flushNativeUiText(owner, publication) {
-    const run = this.dispatcher.getRun(publication.creatorRunId);
-    if (!run || run.profileId !== owner.profileId || this.getRunSessionKey(run) !== owner.sessionKey) {
-      throw coordinatorError("UI_SCOPE_MISMATCH", "交互卡片归属无效");
-    }
-    this.nativeUiTextProjection?.flush(run.id, publication.publicationId, part => {
-      const event = this.#appendTranscript(run.id, {
-        id: transcriptEventId("native-ui-prefix", run.id, publication.publicationId, part.segmentId),
-        kind: "assistant", content: { transcriptType: "ui.text.boundary", ...part },
-        runtimeRef: null, contextExcluded: true, occurredAt: this.now(),
-      });
-      if (event) require("./chat-text-fragments").appendChatText(this.#streamFor(run.id), "text", {
-        ...part, sourceEventId: event.id, transcriptSeq: event.seq, phase: "ui_boundary",
-      });
-      return event;
-    });
-  }
-
   #flushNativePublicProgress(runId, boundaryId, { publish = true } = {}) {
     // A tool/request boundary proves that already-public text is an interim
     // segment. Do not infer progress from reasoning, titles or missing text.
@@ -2874,18 +2957,43 @@ class WorkRunCoordinator {
     });
   }
 
-  publishNativeUiArtifact(owner, revision, event) {
-    const run = this.dispatcher.getRun(revision.creatorRunId);
+  flushNativePageText(owner, runId, boundaryId) {
+    const run = this.dispatcher.getRun(runId);
+    if (!run || run.profileId !== owner.profileId || this.getRunSessionKey(run) !== owner.sessionKey) {
+      throw coordinatorError("PAGE_SCOPE_MISMATCH", "页面组件归属无效");
+    }
+    this.nativeUiTextProjection?.flush(run.id, boundaryId, part => {
+      const event = this.#appendTranscript(run.id, {
+        id: transcriptEventId("native-page-prefix", run.id, boundaryId, part.segmentId),
+        kind: "assistant", content: { transcriptType: "ui.text.boundary", ...part },
+        runtimeRef: null, contextExcluded: true, occurredAt: this.now(),
+      });
+      if (event) require("./chat-text-fragments").appendChatText(this.#streamFor(run.id), "text", {
+        ...part, sourceEventId: event.id, transcriptSeq: event.seq, phase: "ui_boundary",
+      });
+      return event;
+    });
+  }
+
+  publishNativePageArtifact(owner, runId, part, event) {
+    const run = this.dispatcher.getRun(runId);
     const key = run && this.getRunSessionKey(run), session = key && this.chatSessionStore.getSession(key);
     if (!session || session.profileId !== owner.profileId || session.id !== owner.transcriptSessionId
-      || event.id !== revision.sourceEventId || event.kind !== "artifact") throw coordinatorError("UI_SCOPE_MISMATCH", "交互卡片归属无效");
+      || event.id !== part.sourceEventId || event.kind !== "artifact") {
+      throw coordinatorError("PAGE_SCOPE_MISMATCH", "页面组件归属无效");
+    }
     const stream = this.#streamFor(run.id);
     this.nativeUiNotifications ||= new WeakMap();
     const sent = this.nativeUiNotifications.get(stream) || new Set();
     if (!sent.has(event.id)) {
-      stream.append("ui_artifact", { sourceEventId: event.id, transcriptSeq: event.seq,
-        segmentId: revision.segmentId, part: event.content.uiArtifact });
-      sent.add(event.id); this.nativeUiNotifications.set(stream, sent);
+      stream.append("page_artifact", {
+        sourceEventId: event.id,
+        transcriptSeq: event.seq,
+        segmentId: part.segmentId,
+        part,
+      });
+      sent.add(event.id);
+      this.nativeUiNotifications.set(stream, sent);
     }
   }
 
@@ -3549,7 +3657,7 @@ class WorkRunCoordinator {
         if (command.acceptance) continue;
         const admission = await this.#admitPrepared(run.id, session.profileId);
         if (admission.disposition === "rejected") {
-          await this.#rejectAccountAdmission(run, admission.reason, lifecycle);
+          await this.#rejectAccountAdmission(run, admission.reason, lifecycle, admission.requiredInputTokens);
           continue;
         }
         run = admission.run;
@@ -3916,7 +4024,7 @@ class WorkRunCoordinator {
 
   async prepareRuntimeHandoff(session, target, { model, modelProviderRef, clearModelOverride = false,
     permissionMode = null, excludingRunId = null, beforeSend = false, originalOnly = false, pendingOperationId = null,
-    restorePolicy = null, advisory = false, memoryPrepared = false, signal } = {}) {
+    restorePolicy = null, advisory = false, memoryPrepared = false, signal, maintenanceController } = {}) {
     signal?.throwIfAborted();
     if (!this.contextCompiler || !this.transcriptStore) return null;
     const lifecycle = this.lifecycleGeneration;
@@ -3964,20 +4072,28 @@ class WorkRunCoordinator {
         }
       };
       const operationId = pendingOperationId ?? `handoff-preview-${session.revision}`;
-      const waitingCommand = restorePolicy && excludingRunId ? this.#commandForRun(this.dispatcher.getRun(excludingRunId))?.command : null;
+      const waitingRun = excludingRunId ? this.dispatcher.getRun(excludingRunId) : null;
+      const waitingCommand = (restorePolicy || pendingOperationId) && waitingRun ? this.#commandForRun(waitingRun)?.command : null;
       const currentAttachments = waitingCommand?.attachments?.length
         ? prepareChatAttachments(this.getMediaStore(), waitingCommand.attachments, key, session.profileId) : [];
       const currentPrompt = attachmentPrompt(waitingCommand?.prompt ?? "", currentAttachments);
       let previousCoverage = null;
       let transportLimited = false;
+      let afterTimeout = false;
       for (let step = 0; step < 512; step++) {
         assertCurrent();
         const state = this.#conversationContextState(shadow, profile);
+        const priorCheckpoint = afterTimeout && this.conversationCheckpointStore?.compatible(session.profileId, session.id);
+        const budget = afterTimeout && state.budget.source !== "fallback"
+          ? { ...state.budget, triggerTokens: state.budget.tokens } : state.budget;
         const input = { profile,
-          run: { id: operationId, source: "chat", sourceId: key, workspace: session.workspace },
+          run: { id: waitingRun?.id ?? operationId, source: "chat", sourceId: key, workspace: session.workspace },
           transcriptSessionId: session.id, query: "", contextLifecycleV1: true,
           currentOperationId: operationId, currentPrompt, currentAttachments, restorePolicy,
-          requestBudget: state.budget, contextLimits: state.limits, transcriptTokenBudget: state.budget.triggerTokens,
+          allowRecentHistoryRestore: afterTimeout && target.id === session.runtimeBindingId
+            && !!runtimeSessionIdOf(session) && (!priorCheckpoint || !!priorCheckpoint.partial),
+          requestBudget: budget, contextLimits: state.limits, transcriptTokenBudget: budget.triggerTokens,
+          checkPhysicalInput: beforeSend && this.#isDirectChatCommand(waitingRun, waitingCommand),
           freshSession: true, preview: true,
           resolveAttachments: attachments => this.#contextAttachmentReferences(attachments, key),
           handoffSeed: require("./runtime-handoff-seed").runtimeHandoffSeed(shadow, profile),
@@ -3989,23 +4105,35 @@ class WorkRunCoordinator {
             throw coordinatorError("CONTEXT_COMPACTION_REQUIRED", "完整上下文不可续接，原会话已保留");
           }
           transportLimited ||= request.transportLimited || request.transportExceeded;
-          if (request.fixedTokens > request.limitTokens || request.fixedTransportExceeded) throw coordinatorError("CONTEXT_INPUT_TOO_LARGE", "目标窗口无法容纳必需的指令与摘要");
+          const inputError = contextInputCapacityError(request);
+          if (inputError) throw inputError;
           const canSummarize = this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 && this.#summaryProfile(shadow);
-          const remaining = canSummarize && !originalOnly ? this.#planConversationCompaction(shadow, {
+          const remaining = canSummarize && !originalOnly && !afterTimeout ? this.#planConversationCompaction(shadow, {
             requestPlan: request, currentOperationId: operationId, advisory, restorePolicy,
             force: !!restorePolicy && request.coverage === 0 }) : null;
           const checkpoint = this.conversationCheckpointStore?.compatible(session.profileId, session.id);
           const completeCheckpoint = !restorePolicy || (request.coverage > 0 && !checkpoint?.partial);
           view?.assertFilesCurrent?.();
-          if (!request.historyTruncated && !request.exceedsBudget && !request.transportExceeded && !remaining
+          if ((!request.historyTruncated || (afterTimeout && request.recentHistoryOnly)) && !request.exceedsBudget && !request.transportExceeded && !remaining
             && completeCheckpoint) {
             require("./context-request-budget").assertContextTransport({ runtime: profile.runtime, context: snapshot.dynamicContext });
             // Persist prepared material before the controller's revision-checked
             // binding commit. A crash before that commit leaves the old binding.
             const saved = this.contextCompiler.snapshotStore.create(snapshot);
+            if (afterTimeout) {
+              clearTimeout(this.summaryWaits.get(waitingRun.id)?.timer);
+              this.summaryWaits.set(waitingRun.id, { expired: true, timer: null });
+            }
             record({ state: "ready", snapshotId: saved.id, mode: request.completeness === "partial" ? "partial"
               : request.coverage > 0 ? transportLimited ? "transport_summary" : "summary" : "original" });
             return { saved };
+          }
+          if (afterTimeout) {
+            const error = coordinatorError("PRODUCT_COMPACTION_TIMEOUT", "摘要超时，可用历史无法放入目标模型");
+            if (request.exceedsBudget && !request.transportExceeded && !request.historyTruncated && request.windowSource !== "fallback") {
+              error.requiredInputTokens = request.estimatedTokens;
+            }
+            throw error;
           }
           if (!canSummarize || originalOnly) {
             throw coordinatorError("CONTEXT_COMPACTION_REQUIRED", "目标窗口需要先摘要，但自动摘要不可用");
@@ -4022,15 +4150,23 @@ class WorkRunCoordinator {
         if (coverage === previousCoverage) throw coordinatorError("PRODUCT_COMPACTION_FAILED", "摘要未能缩小目标输入，原会话已保留");
         previousCoverage = coverage;
         const summary = await this.#prepareConversationCompaction(shadow, { requestPlan: request,
-          currentOperationId: operationId, advisory, restorePolicy, memoryPrepared,
+          currentOperationId: operationId, advisory, restorePolicy, memoryPrepared, maintenanceController,
           waitingRunId: pendingOperationId ? excludingRunId : null,
           force: !!restorePolicy && request.coverage === 0, assertHandoffCurrent: assertCurrent });
         if (!summary) throw coordinatorError("CONTEXT_COMPACTION_REQUIRED", "无法生成足够的迁移摘要");
-        await this.waitForIdle(summary.id);
+        await waitForMaintenance(this.waitForIdle(summary.id), maintenanceController?.signal);
         assertCurrent();
         const completed = this.dispatcher.getRun(summary.id);
         if (completed?.status !== "completed") {
           const code = completed?.errorCode;
+          // This ordinary user turn is still queued. Recompile the exact input
+          // for the selected target once, using the normal source/authority checks.
+          if (code === "PRODUCT_COMPACTION_TIMEOUT" && !afterTimeout && beforeSend && !restorePolicy && !advisory
+            && this.#isDirectChatCommand(waitingRun, waitingCommand) && waitingCommand.operationId === pendingOperationId
+            && waitingCommand.prompt !== "/compact" && !parseActionableContinuation(waitingCommand.prompt)) {
+            afterTimeout = true;
+            continue;
+          }
           throw coordinatorError(["MODEL_ONLY_ACCEPTANCE_UNKNOWN", "COMPACTION_RECOVERY_UNAVAILABLE"].includes(code)
             ? "PRODUCT_COMPACTION_OUTCOME_UNKNOWN" : code || "PRODUCT_COMPACTION_FAILED", "迁移摘要未完成，原会话已保留");
         }
@@ -4128,19 +4264,21 @@ class WorkRunCoordinator {
   }
 
   async #prepareConversationCompaction(session, { force = false, operationId = null, requestPlan = null, currentOperationId = null,
-    advisory = false, restorePolicy = null, memoryPrepared = false, waitingRunId = null, assertHandoffCurrent } = {}) {
+    advisory = false, restorePolicy = null, memoryPrepared = false, waitingRunId = null, assertHandoffCurrent, maintenanceController } = {}) {
     if (!this.conversationCheckpointStore || !this.transcriptStore
       || !this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 || !sendableSession(session)) return null;
     const lifecycle = this.lifecycleGeneration;
     const planInput = { force, requestPlan, currentOperationId, advisory, restorePolicy };
     const borrowedOwners = () => this.#checkpointBorrowedOwners(session);
+    // Completion schedules idle work even after a summary. A pending send
+    // owns the next admission and can request another chunk if it still needs one.
+    const deferMaintenance = () => !operationId && !requestPlan && (this.contextHandoffs.has(session.sessionKey)
+      || this.workingContextBarriers.has(session.sessionKey) || (!waitingRunId && (this.isSessionBusy(session.sessionKey)
+        || this.inbox.hasPendingSession?.(session.sessionKey))));
     const initialReading = this.#withCheckpointMemory(session.profileId, view => {
       this.#fenceLifecycle(lifecycle);
       assertHandoffCurrent?.();
-      // Post-turn maintenance must not reset the compaction target selected
-      // for a narrower destination while handoff owns the session.
-      if (!operationId && !requestPlan && (this.contextHandoffs.has(session.sessionKey)
-        || this.workingContextBarriers.has(session.sessionKey))) return {};
+      if (deferMaintenance()) return {};
       const stored = this.chatSessionStore.getSession(session.sessionKey);
       if (!stored || stored.revision !== session.revision) {
         throw coordinatorError("CONTEXT_SOURCE_STALE", "压缩准备期间会话已变化");
@@ -4177,6 +4315,7 @@ class WorkRunCoordinator {
       const planned = this.#withCheckpointMemory(session.profileId, view => {
         this.#fenceLifecycle(lifecycle);
         assertHandoffCurrent?.();
+        if (deferMaintenance()) return null;
         if (this.chatSessionStore.getSession(session.sessionKey)?.revision !== revision
           || JSON.stringify(this.#summaryIdentity(session)) !== summaryRoute) {
           throw coordinatorError("CONTEXT_SOURCE_STALE", "压缩准备期间摘要来源已变化");
@@ -4190,8 +4329,21 @@ class WorkRunCoordinator {
     }
     this.#fenceLifecycle(lifecycle);
     assertHandoffCurrent?.();
+    if (deferMaintenance()) return null;
     const waiting = waitingRunId ? this.dispatcher.getRun(waitingRunId) : null;
     if (waitingRunId && (waiting?.status !== "queued" || this.#chatCancellationPending(waiting))) return null;
+    let yieldable = !force && !operationId && !restorePolicy && !assertHandoffCurrent;
+    if (waiting && !requestPlan && !plan.advisory) yieldable = false;
+    if (yieldable && waiting && requestPlan) {
+      const { budget, limits } = this.#conversationContextState(session);
+      const physical = budget.source === "fallback" ? budget : { ...budget, triggerTokens: budget.tokens };
+      const limit = require("./context-request-budget").inputTokenLimit(physical, limits);
+      yieldable = !requestPlan.transportExceeded && requestPlan.estimatedTokens <= limit
+        && !(runtimeSessionIdOf(session) === null && requestPlan.historyTruncated && !requestPlan.recentHistoryOnly);
+      // A slow pre-summary memory flush may have used the entire foreground
+      // wait. Do not enqueue a fresh optional job ahead of the same message.
+      if (yieldable && this.summaryWaits.get(waitingRunId)?.expired) return null;
+    }
     const legacyIdentity = [profile.id, session.id, plan.previousId, plan.throughSeq, plan.coveredHash, operationId];
     const hash = identity => `compaction-${crypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex")}`;
     const legacyId = hash(legacyIdentity);
@@ -4213,16 +4365,24 @@ class WorkRunCoordinator {
       sessionKey: session.sessionKey, bindingId: profile.selectedBindingId ?? session.runtimeBindingId,
       summaryModel: this.#summaryModel(session, profile),
       ...(retrySummary ? { retrySummary: !previous, sourceSessionRevision: session.revision, waitingRunId } : {}),
-      // The chat input this maintenance serves. Display only: unlike
-      // waitingRunId it never cancels the summary.
+      // The chat input this maintenance serves. Its own transcript append
+      // can arrive after planning. Only waitingRunId participates in cancellation.
       ...(waitingRunId ? { ownerRunId: waitingRunId } : {}),
       sourceNativeSessionId: runtimeSessionIdOf(session), sourceBindingId: session.runtimeBindingId,
       createdAt: this.now(), plan });
     this.domainCommands.set(id, command);
+    // Only an isolated product summary may yield. A manual compact or a
+    // handoff owns its session until its mutation has been confirmed.
+    if (yieldable || maintenanceController) {
+      this.automaticSummaries.set(id, { sessionKey: session.sessionKey, controller: maintenanceController ?? new AbortController() });
+      for (const chat of this.dispatcher.listRuns({ source: "chat", sourceId: session.sessionKey, status: "queued" })) {
+        this.#observeSummaryWait(chat, id);
+      }
+    }
     this.#streamFor(id);
     const admission = await this.#admitPrepared(id, profile.id);
     if (admission.disposition === "started" && admission.run.status === "starting") this.#schedule(id);
-    else if (admission.disposition === "rejected") await this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration);
+    else if (admission.disposition === "rejected") await this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration, admission.requiredInputTokens);
     return this.dispatcher.getRun(id);
   }
 
@@ -4286,7 +4446,7 @@ class WorkRunCoordinator {
     this.#streamFor(id);
     const admission = await this.#admitPrepared(id, session.profileId);
     if (admission.disposition === "started" && admission.run.status === "starting") this.#schedule(id);
-    else if (admission.disposition === "rejected") await this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration);
+    else if (admission.disposition === "rejected") await this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration, admission.requiredInputTokens);
     return this.dispatcher.getRun(id);
   }
 
@@ -4413,10 +4573,22 @@ class WorkRunCoordinator {
       session.id, runtimeSessionIdOf(session), run.id])).digest("hex")}`;
     const intent = this.#maintenanceIntent(session, contract, run.id, id, "session_renewal");
     const lifecycle = this.lifecycleGeneration;
-    const barrier = { error: null };
+    const { budget, limits } = this.#conversationContextState(session);
+    const hardLimit = require("./context-request-budget").inputTokenLimit(
+      budget.source === "fallback" ? budget : { ...budget, triggerTokens: budget.tokens }, limits);
+    const yieldController = run.source === "chat" && contract.contextRequest.estimatedTokens <= hardLimit
+      ? new AbortController() : null;
+    const barrier = { error: null, yieldController };
     this.workingContextBarriers.set(session.sessionKey, barrier);
+    if (yieldController) this.#observeSummaryWait(run, null, true);
     const action = async () => {
-      await this.#flushMemoryBeforeCompaction(session);
+      const flushing = this.#flushMemoryBeforeCompaction(session);
+      if (yieldController) flushing.catch(error => {
+        if (yieldController.signal.aborted && lifecycle === this.lifecycleGeneration && this.state === "open"
+          && workingContextFailureBlocks(error)) this.#poison(error);
+      });
+      await waitForMaintenance(flushing, yieldController?.signal);
+      yieldController?.signal.throwIfAborted();
       this.#fenceLifecycle(lifecycle);
       const current = this.chatSessionStore.getSession(session.sessionKey);
       if (current?.revision !== session.revision || this.dispatcher.getRun(run.id)?.status !== "queued") {
@@ -4431,8 +4603,9 @@ class WorkRunCoordinator {
       const restorePolicy = { kind: "working_target", retainedTokens: require("./conversation-context-budget").RETAINED_TAIL_TOKENS };
       const prepared = await this.prepareRuntimeHandoff(session, target, { permissionMode: session.permissionMode ?? null,
         beforeSend: true, excludingRunId: run.id, pendingOperationId: this.#commandForRun(run)?.operationId ?? null,
-        restorePolicy, advisory: true, memoryPrepared: true });
+        restorePolicy, advisory: true, memoryPrepared: true, maintenanceController: yieldController, signal: yieldController?.signal });
       await this.#withCheckpointMemory(session.profileId, view => {
+        yieldController?.signal.throwIfAborted();
         this.#fenceLifecycle(lifecycle);
         this.#assertCheckpointSessionCurrent(session);
         const waiting = this.dispatcher.getRun(run.id);
@@ -4485,11 +4658,11 @@ class WorkRunCoordinator {
     });
   }
 
-  async #send(input, receipt, acceptanceOnly) {
+  async #send(input, receipt, acceptanceOnly, retryOf = null) {
     setChatSendDiagnosticPhase("send_validation");
     this.#assertOpen();
     this.#assertInboxAvailable();
-    if (this.contextHandoffs.has(input?.sessionKey) || this.sessionBindingReconciliations.has(input?.sessionKey)) {
+    if (this.#handoffBlocksChat(input?.sessionKey) || this.sessionBindingReconciliations.has(input?.sessionKey)) {
       throw coordinatorError("SESSION_BUSY", "正在准备或恢复会话上下文");
     }
     if (input && Object.hasOwn(input, "pluginSelection")) throw coordinatorError("PLUGIN_PLATFORM_RETIRED", "旧插件选择已停用，请重新选择连接器账号");
@@ -4518,6 +4691,11 @@ class WorkRunCoordinator {
     const key = runIdempotencyKey(input.operationId);
     let run = this.#findRunByIdempotencyKey(key);
     const existingCommand = this.inbox.get(input.operationId);
+    if ((!retryOf && typeof input.operationId === "string" && input.operationId.startsWith("chat-context-resume-"))
+      || (run && (run.retryOf ?? null) !== retryOf) || (existingCommand && ACTIVE_COMMAND_STATES.has(existingCommand.state)
+      && (existingCommand.retryOf ?? null) !== retryOf)) {
+      throw coordinatorError("WORK_RUN_OPERATION_CONFLICT", "operationId 已对应不同的聊天操作");
+    }
     if (this.inbox.isUnadmittedRejection?.(input.operationId, input.sessionKey)) {
       const error = coordinatorError("WORK_RUN_SEND_REJECTED", "原发送已确认未受理，请使用新的发送请求");
       error.admissionAccepted = false;
@@ -4574,7 +4752,9 @@ class WorkRunCoordinator {
       try {
         setChatSendDiagnosticPhase("ui_validation");
         this.validateUiAction(input);
-        if (!this.durableChatAcceptance && !acceptanceOnly) await this.beforeSessionSend(input);
+        if (!this.durableChatAcceptance && !acceptanceOnly) {
+          await this.beforeSessionSend(retryOf ? { ...input, preserveRuntimeSelection: true } : input);
+        }
         setChatSendDiagnosticPhase("send_validation");
       } catch (error) {
         // This request has not reached inbox.enqueue. A preparation failure is
@@ -4599,8 +4779,8 @@ class WorkRunCoordinator {
       if (sendLifecycle !== this.lifecycleGeneration) throw coordinatorError("WORK_RUN_SEND_CANCELED", "发送准备期间会话代次已关闭");
       session = this.chatSessionStore.getSession(input.sessionKey);
       if (!session || !sendableSession(session)) throw coordinatorError("CHAT_SESSION_NOT_READY", "发送准备期间会话已不可发送");
-      if (this.contextHandoffs.has(input.sessionKey)) throw coordinatorError("SESSION_BUSY", "正在准备会话上下文");
-      session = this.adoptIdleChatWorkspace(session, true);
+      if (this.#handoffBlocksChat(input.sessionKey)) throw coordinatorError("SESSION_BUSY", "正在准备会话上下文");
+      if (!retryOf) session = this.adoptIdleChatWorkspace(session, true);
       if (input.attachments?.length) {
         prepareChatAttachments(this.getMediaStore(), input.attachments, session.sessionKey, session.profileId);
       }
@@ -4611,7 +4791,7 @@ class WorkRunCoordinator {
     const createdAt = existingCommand?.createdAt ?? this.now();
     const useReceipt = this.durableChatAcceptance || acceptanceOnly;
     const runInput = run ? null : this.#chatRunInput({ runId, operationId: input.operationId,
-      acceptance: existingCommand?.acceptance }, session);
+      acceptance: existingCommand?.acceptance, retryOf }, session);
     const acceptance = useReceipt && !existingCommand && !run ? {
       profileId: session.profileId, sessionId: session.id, workspace: canonicalWorkspace(runInput.workspace),
       selectionFingerprint: (!uiSource && !input.operationId.startsWith("ui-operation-")
@@ -4627,6 +4807,7 @@ class WorkRunCoordinator {
         sessionKey: input.sessionKey,
         prompt: input.prompt,
         ...(input.expectedModel ? { expectedModel: input.expectedModel } : {}),
+        ...(retryOf ? { retryOf } : {}),
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(connectorSelection ? { connectorSelection } : {}),
         ...(acceptance || existingCommand?.acceptance ? { acceptance: acceptance || existingCommand.acceptance } : {}),
@@ -4737,7 +4918,7 @@ class WorkRunCoordinator {
     if (run.status === "queued") {
       const admission = await this.#admitPrepared(run.id, session.profileId);
       if (admission.disposition === "rejected") {
-        return this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration);
+        return this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration, admission.requiredInputTokens);
       }
       run = admission.run;
       disposition = admission.disposition;
@@ -4890,7 +5071,7 @@ class WorkRunCoordinator {
     if (run.status === "queued") {
       const admission = await this.#admitPrepared(run.id, run.profileId);
       if (admission.disposition === "rejected") {
-        return this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration);
+        return this.#rejectAccountAdmission(run, admission.reason, this.lifecycleGeneration, admission.requiredInputTokens);
       }
       run = admission.run;
       disposition = admission.disposition;
@@ -5115,10 +5296,10 @@ class WorkRunCoordinator {
   }
 
   #chatRunInput(command, session) {
-    if (!command.acceptance) return this.#runInput(command.runId, command.operationId, session);
-    this.#assertChatAcceptanceScope(command, session);
-    return this.#runInput(command.runId, command.operationId, { ...session, workspace: command.acceptance.workspace },
-      { frozenWorkspace: true });
+    if (command.acceptance) this.#assertChatAcceptanceScope(command, session);
+    const target = command.acceptance ? { ...session, workspace: command.acceptance.workspace } : session;
+    return { ...this.#runInput(command.runId, command.operationId, target, { frozenWorkspace: !!command.acceptance }),
+      retryOf: command.retryOf ?? null };
   }
 
   #assertChatAcceptanceScope(command, session) {
@@ -5165,11 +5346,17 @@ class WorkRunCoordinator {
       && this.#chatRouteFingerprint({ ...session, nextRuntimeSelection: undefined }) === accepted);
   }
 
+  #isDirectChatCommand(run, command) {
+    return run?.source === "chat" && typeof command?.operationId === "string" && !command.operationId.startsWith("ui-operation-")
+      && !this.isInternalChatSession(run.sourceId)
+      && !/^shoggoth:chat-send:(?:federation-(?:send|message)|group-(?:turn|task))-/u.test(run.idempotencyKey ?? "");
+  }
+
   #assertAcceptedChatRun(run, command, session) {
     this.#assertChatAcceptanceScope(command, session);
     if (run.id !== command.runId || run.source !== "chat" || run.sourceId !== command.sessionKey
       || run.sourceId !== session.sessionKey || run.profileId !== session.profileId
-      || run.workspace !== command.acceptance.workspace
+      || run.workspace !== command.acceptance.workspace || (run.retryOf ?? null) !== (command.retryOf ?? null)
       || run.idempotencyKey !== runIdempotencyKey(command.operationId)) {
       throw coordinatorError("WORK_RUN_COMMAND_SOURCE_CONFLICT", "WorkRun 接收归属不一致");
     }
@@ -5192,17 +5379,69 @@ class WorkRunCoordinator {
   }
 
   #projectChatUser(run, command, uiSource, selectionSnapshot) {
+    this.#observeSummaryWait(run);
     return this.#appendTranscript(run.id, {
       id: transcriptEventId("chat-user", command.operationId),
       kind: "user",
       content: { text: command.prompt, operationId: command.operationId, ...(uiSource || {}),
+        ...(run.retryOf ? { transcriptType: "chat.context.resumed", retryOf: run.retryOf } : {}),
         ...(command.attachments?.length ? { attachments: command.attachments } : {}),
         ...(command.connectorSelection ? { connectorSelection: command.connectorSelection } : {}),
         ...(selectionSnapshot?.length ? { connectorSelectionSnapshot: selectionSnapshot } : {}) },
       runtimeRef: null,
-      contextExcluded: false,
+      contextExcluded: Boolean(run.retryOf),
       occurredAt: command.createdAt,
     });
+  }
+
+  #handoffBlocksChat(sessionKey) {
+    return this.contextHandoffs.has(sessionKey) && !this.workingContextBarriers.get(sessionKey)?.yieldController;
+  }
+
+  #observeSummaryWait(run, summaryId, preparing = false) {
+    if (run?.source !== "chat" || run.status !== "queued") return;
+    if (this.#commandForRun(run)?.command?.prompt === "/compact") return;
+    const entry = summaryId ? this.automaticSummaries.get(summaryId)
+      : [...this.automaticSummaries.values()].find(value => value.sessionKey === run.sourceId);
+    const renewal = this.workingContextBarriers.get(run.sourceId)?.yieldController;
+    if (!preparing && !renewal && entry?.sessionKey !== run.sourceId) return;
+    const prior = this.summaryWaits.get(run.id);
+    if (prior) {
+      if (prior.expired && entry?.sessionKey === run.sourceId) entry.controller.abort();
+      return;
+    }
+    const wait = { expired: false, timer: null };
+    this.summaryWaits.set(run.id, wait);
+    const lifecycle = this.lifecycleGeneration;
+    wait.timer = setTimeout(() => {
+      if (this.dispatcher.getRun(run.id)?.status !== "queued" || this.lifecycleGeneration !== lifecycle
+        || this.#chatCancellationPending(run)) return;
+      const stillPreparing = this.compactionBarriers.get(run.sourceId)?.waiting;
+      const working = this.workingContextBarriers.get(run.sourceId)?.yieldController;
+      if (!stillPreparing && !working && ![...this.automaticSummaries.values()].some(value => value.sessionKey === run.sourceId)) {
+        this.summaryWaits.delete(run.id);
+        return;
+      }
+      wait.expired = true;
+      this.telemetry.record("runtime.stage", { runId: run.id, stage: "summary_foreground_wait_elapsed",
+        durationMs: this.summaryTurnHoldMs, outcome: "degraded" });
+      working?.abort(coordinatorError("CONTEXT_HANDOFF_INTERRUPTED", "后台整理已为当前消息让行"));
+      for (const summary of this.automaticSummaries.values()) {
+        if (summary.sessionKey === run.sourceId) summary.controller.abort();
+      }
+      this.parkedAdmissions.delete(run.id);
+      this.#wakeChatPreparation(lifecycle);
+      this.#drainQueuedRuns(lifecycle).catch(error => {
+        if (lifecycle === this.lifecycleGeneration && this.state === "open") this.#poison(error);
+      });
+    }, this.summaryTurnHoldMs);
+    wait.timer.unref();
+  }
+
+  #admissionSessionRuns(sessionKey, run) {
+    const runs = this.listSessionRuns(sessionKey);
+    return this.summaryWaits.get(run.id)?.expired
+      ? runs.filter(candidate => !this.automaticSummaries.get(candidate.id)?.controller.signal.aborted) : runs;
   }
 
   #findRunByIdempotencyKey(key) {
@@ -5753,6 +5992,10 @@ class WorkRunCoordinator {
               terminalPayload.failure = content.failure;
               payload.failure = savedFailure;
             }
+            if (Number.isSafeInteger(content.requiredInputTokens) && content.requiredInputTokens > 0) {
+              terminalPayload.requiredInputTokens = content.requiredInputTokens;
+              payload.requiredInputTokens = content.requiredInputTokens;
+            }
             // The original terminal may predate its usage records. Replaying
             // it must preserve the absence of metadata as well as its value.
             responseMetadata = validResponseMetadata(content.responseMetadata) ? content.responseMetadata : null;
@@ -5829,6 +6072,9 @@ class WorkRunCoordinator {
   }
 
   #releaseTerminalRun(runId) {
+    clearTimeout(this.summaryWaits.get(runId)?.timer);
+    this.summaryWaits.delete(runId);
+    this.automaticSummaries.delete(runId);
     this.chatPreparations.get(runId)?.controller.abort();
     this.borrowedOutput.get(runId)?.controller.abort();
     this.runtimeMcpCallBindings.releaseRun(runId);
@@ -6882,10 +7128,63 @@ class WorkRunCoordinator {
     });
   }
 
+  async #recoverCapacityAnswer(run, context, token) {
+    const contract = this.runExecutionContracts.get(run.id);
+    const binding = this.runHostAssignments.get(run.id)?.runtimeBinding;
+    if (!contract || !binding) return null;
+    // The deadline covers observations only. A late read has no publication or
+    // dispatch authority. Native history can briefly lag a completed turn.
+    const signal = AbortSignal.timeout(5_000);
+    let reader;
+    for (const delay of [0, 250, 750, 1500]) {
+      let history;
+      try {
+        if (delay) await waitForMaintenance(this.#waitForTerminalRetry(delay), signal);
+        this.#fenceRuntimeAccount(token);
+        this.#assertRuntimeSessionOwned(token, context.threadId);
+        if (context.cancelRequested || this.#chatCancellationPending(this.dispatcher.getRun(run.id))) return null;
+        this.assertExecutionProviderRouteCurrent?.(contract);
+        reader ??= await waitForMaintenance(this.runtimeManager.acquire(binding, this.#chatHostOptions(contract)), signal);
+        this.#fenceRuntimeAccount(token);
+        reader.assertExecutionProviderCurrent?.();
+        history = await waitForMaintenance(this.#readThread(reader, context.threadId, token, { turnId: context.turnId }), signal);
+        this.assertExecutionProviderRouteCurrent?.(contract);
+        reader.assertExecutionProviderCurrent?.();
+      } catch (error) {
+        this.#fence(token);
+        if (error?.code === "STORE_COMMIT_UNCERTAIN" || this.poisonError) throw error;
+        return null;
+      }
+      if (this.borrowedMemoryStops.has(run.id)) return this.dispatcher.getRun(run.id);
+      if (!history || context.cancelRequested || this.#chatCancellationPending(this.dispatcher.getRun(run.id))) return null;
+      try {
+        const result = await this.#reconcileTerminal(run.id, context, { capacityHistory: history });
+        if (TERMINAL_RUN_STATES.has(result?.status) || this.borrowedMemoryStops.has(run.id)) return result;
+      } catch (error) {
+        if (!["CODEX_TERMINAL_TURN_NOT_FOUND", "CODEX_TERMINAL_TURN_CONFLICT", "CODEX_THREAD_HISTORY_INCOMPLETE",
+          "CODEX_TERMINAL_OPERATION_MISMATCH", "RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "TRANSCRIPT_EVENT_TOO_LARGE",
+          "TRANSCRIPT_SECRET_REJECTED", "RUN_EVENT_TOO_LARGE"].includes(error?.code)) throw error;
+        return null;
+      }
+      if (!history.turns?.some(turn => turn.id === context.turnId && turn.status === "inProgress")) return null;
+    }
+    return null;
+  }
+
   async #interruptForHostTermination(runId, token, errorCode = "CODEX_HOST_TERMINATED") {
     this.#fence(token);
     const run = this.dispatcher.getRun(runId);
     if (!run || !ACTIVE_RUN_STATES.has(run.status)) return run;
+    const context = this.#executionContext(runId);
+    if (errorCode === "RUNTIME_OUTPUT_LIMIT_EXCEEDED" && this.#isDirectChatCommand(run, this.#commandForRun(run)?.command) && context?.turnId
+      && contextOwnsRun(run, context) && !context.capacityHistoryChecked && !this.#chatCancellationPending(run)) {
+      context.capacityHistoryChecked = true;
+      const recovered = await this.#recoverCapacityAnswer(run, context, token);
+      if (recovered) return recovered;
+      this.#fence(token);
+      const current = this.dispatcher.getRun(runId);
+      if (!ACTIVE_RUN_STATES.has(current?.status) || this.borrowedMemoryStops.has(runId)) return current;
+    }
     return this.#withTerminalizing(runId, async () => {
       let terminal;
       try {
@@ -7207,6 +7506,20 @@ class WorkRunCoordinator {
 
   #queueBorrowedOutput(runId, context, event) {
     if (this.borrowedMemoryStops.has(runId)) return;
+    // Completion schedules reconciliation with the bound native turn. That path
+    // waits for the output queue and obtains a fresh read proof before commit.
+    if (event.type === "complete") {
+      this.#publishHostEvent(this.dispatcher.getRun(runId), context, event, false);
+      return;
+    }
+    const durable = value => value.type === "usage" || (value.type === "text" && value.phase !== "commentary"
+      && value.delivery !== "async" && (value.contextText || value.text));
+    const omit = value => {
+      if (value.type === "text_delta" && value.delta && value.phase !== "commentary" && value.delivery !== "async") {
+        context.borrowedFinalNeedsHistory = true;
+      }
+    };
+    if (context.borrowedPreviewDetached && !durable(event)) { omit(event); return; }
     const prior = this.borrowedOutput.get(runId);
     let size;
     try { size = Buffer.byteLength(JSON.stringify(event)); }
@@ -7222,12 +7535,32 @@ class WorkRunCoordinator {
       && Object.keys(event).length === Object.keys(tail.event).length
       && Object.keys(event).every(key => Object.hasOwn(tail.event, key)
         && (key === "delta" || tail.event[key] === event[key]));
-    if ((!coalesce && (prior?.retainedEvents ?? 0) >= BORROWED_OUTPUT_MAX_EVENTS)
-      || (prior?.retainedBytes ?? 0) + size > BORROWED_OUTPUT_MAX_RUN_BYTES
-      || this.borrowedOutputBytes + size > BORROWED_OUTPUT_MAX_TOTAL_BYTES) {
-      void this.stopBorrowedMemoryRun(runId, "RUNTIME_OUTPUT_LIMIT_EXCEEDED").catch(() => {});
-      return;
+    const pressure = () => (!coalesce && (prior?.retainedEvents ?? 0) >= BORROWED_OUTPUT_MAX_EVENTS ? "event_count"
+      : (prior?.retainedBytes ?? 0) + size > BORROWED_OUTPUT_MAX_RUN_BYTES ? "run_bytes"
+      : this.borrowedOutputBytes + size > BORROWED_OUTPUT_MAX_TOTAL_BYTES ? "total_bytes" : null);
+    const reason = pressure();
+    if (reason) {
+      if (!context.borrowedPreviewDetached) {
+        context.borrowedPreviewDetached = true;
+        this.telemetry.record("runtime.stage", { runId, stage: "borrowed_preview_detached", reason, outcome: "degraded" });
+        if (prior) prior.events = prior.events.filter(entry => {
+          if (durable(entry.event)) return true;
+          omit(entry.event);
+          prior.retainedEvents--;
+          prior.retainedBytes -= entry.size;
+          this.borrowedOutputBytes -= entry.size;
+          return false;
+        });
+      }
+      if (!durable(event)) { omit(event); return; }
+      if (pressure()) {
+        // The transcript can recover the complete answer from the matched
+        // native turn without holding a second oversized copy in this queue.
+        if (event.type === "text") context.borrowedFinalNeedsHistory = true;
+        return;
+      }
     }
+    if (event.type === "text" && durable(event)) context.borrowedFinalNeedsHistory = false;
     const output = prior ?? { controller: new AbortController(), events: [], retainedEvents: 0, retainedBytes: 0 };
     if (coalesce) {
       tail.event = { ...tail.event, delta: tail.event.delta + event.delta };
@@ -7592,6 +7925,11 @@ class WorkRunCoordinator {
       }
     }
     if (run.source !== "proactive") require("./chat-text-fragments").appendChatText(this.#streamFor(runId), type, publicPayload);
+    if (type === "text" && event.method !== "item/started" && event.phase !== "commentary" && event.delivery !== "async") {
+      context.lastPublishedAnswer = { id: event.itemId, phase: event.phase, text: originalText };
+    } else if (type === "text.delta" && context.lastPublishedAnswer?.id === event.itemId) {
+      context.lastPublishedAnswer = null;
+    }
   }
 
   #flushPendingHostEvents(host, context) {
@@ -7663,7 +8001,7 @@ class WorkRunCoordinator {
     return { disposition: "queued", reason, run };
   }
 
-  async #rejectAccountAdmission(run, errorCode, lifecycle) {
+  async #rejectAccountAdmission(run, errorCode, lifecycle, requiredInputTokens) {
     // Quota exhaustion is terminal, not a scheduled future send. Preserve the
     // same durable terminal -> event -> Inbox tombstone order as runtime failure.
     return this.#withTerminalizing(run.id, async () => {
@@ -7671,7 +8009,8 @@ class WorkRunCoordinator {
         this.#fenceLifecycle(lifecycle);
         const terminal = this.dispatcher.transition(run.id, "failed", { errorCode });
         this.runQueueStates.delete(run.id);
-        this.#appendTerminal(run.id, { status: "failed", resultSummary: null, errorCode });
+        this.#appendTerminal(run.id, { status: "failed", resultSummary: null, errorCode,
+          ...(Number.isSafeInteger(requiredInputTokens) && requiredInputTokens > 0 ? { requiredInputTokens } : {}) });
         this.#fenceLifecycle(lifecycle);
         await this.#completeCommandForRun(terminal, () => this.#fenceLifecycle(lifecycle));
         this.#fenceLifecycle(lifecycle);
@@ -7781,6 +8120,7 @@ class WorkRunCoordinator {
       if (queued[0] && queued[0].id !== run.id) return this.#queuedAdmission(run, "CHAT_SESSION_BUSY");
     }
     const command = run?.source === "chat" && this.#commandForRun(run)?.command;
+    if (command) this.#observeSummaryWait(run);
     if (command?.acceptance && !this.#acceptedChatUserEvent(run, this.chatSessionStore.getSession(run.sourceId), command.operationId)) {
       this.#wakeChatPreparation(lifecycle);
       return { disposition: "queued", reason: "CONTEXT_PREPARING", run };
@@ -8130,7 +8470,7 @@ class WorkRunCoordinator {
     const sessionKey = this.getRunSessionKey(run);
     const quotaRejection = sessionKey && this.#chatQuotaRejection(run, this.chatSessionStore.getSession(sessionKey));
     if (quotaRejection) return { disposition: "rejected", reason: quotaRejection, run };
-    let sessionRuns = sessionKey ? this.listSessionRuns(sessionKey) : [];
+    let sessionRuns = sessionKey ? this.#admissionSessionRuns(sessionKey, run) : [];
     const workingBarrier = this.workingContextBarriers.get(sessionKey);
     if (run.source !== "compaction" && workingBarrier) {
       if (workingBarrier.error) throw workingBarrier.error;
@@ -8221,7 +8561,7 @@ class WorkRunCoordinator {
       if (preparing.error) throw preparing.error;
       return this.#queuedAdmission(run, "CONTEXT_COMPACTING");
     }
-    sessionRuns = sessionKey ? this.listSessionRuns(sessionKey) : [];
+    sessionRuns = sessionKey ? this.#admissionSessionRuns(sessionKey, run) : [];
     if (sessionRuns.some(candidate => candidate.id !== run.id && ACTIVE_RUN_STATES.has(candidate.status))) {
       return this.#queuedAdmission(run, sessionRuns.some(candidate => candidate.id !== run.id
         && ACTIVE_RUN_STATES.has(candidate.status) && candidate.source !== "compaction")
@@ -8232,14 +8572,17 @@ class WorkRunCoordinator {
     }
     const requestPlan = executionContract.contextRequest;
     const command = this.#commandForRun(run)?.command;
-    // Runtimes whose own compaction Shoggoth requests at the budget (Codex,
-    // OpenCode, Grok Build). Pi keeps its product summary path unchanged.
+    const recoverySession = run.source === "chat" && sessionKey ? this.chatSessionStore.getSession(sessionKey) : null;
+    const resuming = Boolean(run.source === "chat" && run.retryOf);
+    let summaryTimeout = recoverySession && this.#summaryTimeoutReceipt(recoverySession, run.retryOf ?? run.id);
+    // Runtimes whose own compaction Shoggoth requests at the budget, even
+    // without a product summary. Summary-timeout recovery is checked below.
     const automaticNative = nativeCompaction(executionContract.runtime)?.automatic === true;
     // An explicit /compact is admitted for every Runtime: #drive compacts the
     // thread natively or renews it (Antigravity has no native command).
     const manualNativeCompact = run.source === "chat"
       && command?.prompt === "/compact" && !command.attachments?.length;
-    if (run.source !== "compaction" && !manualNativeCompact && automaticNative) {
+    if (run.source !== "compaction" && !manualNativeCompact && automaticNative && !summaryTimeout && !resuming) {
       const session = sessionKey && this.chatSessionStore.getSession(sessionKey);
       const advisoryRecords = session ? this.#maintenanceState(session, executionContract, "native_compaction").records : new Map();
       // The durable WorkRun is also the restart barrier. A failed native compact
@@ -8284,11 +8627,12 @@ class WorkRunCoordinator {
         return this.#queuedAdmission(run, "CONTEXT_COMPACTING");
       }
     }
-    if (requestPlan && (requestPlan.fixedTokens > requestPlan.limitTokens || requestPlan.fixedTransportExceeded)) {
-      return { disposition: "rejected", reason: "CONTEXT_INPUT_TOO_LARGE", run };
+    const inputError = requestPlan && contextInputCapacityError(requestPlan);
+    if (inputError) {
+      return { disposition: "rejected", reason: inputError.code, run, requiredInputTokens: inputError.requiredInputTokens };
     }
     let summaryFailed = false;
-    if (run.source !== "compaction" && !manualNativeCompact && sessionKey && this.conversationCheckpointStore
+    if (run.source !== "compaction" && !manualNativeCompact && !summaryTimeout && !resuming && sessionKey && this.conversationCheckpointStore
       && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1
       && !(selfManagedCompaction(executionContract.runtime) && !executionContract.contextFresh)) {
       const storedSession = this.chatSessionStore.getSession(sessionKey);
@@ -8311,7 +8655,7 @@ class WorkRunCoordinator {
           const admission = this.#admissionAfterCheckpointWait(run, generation);
           if (admission || prepared.admission) return admission || prepared.admission;
           this.#assertCheckpointSessionCurrent(prepared.value.session);
-          sessionRuns = this.listSessionRuns(sessionKey);
+          sessionRuns = this.#admissionSessionRuns(sessionKey, run);
           if (sessionRuns.some(candidate => candidate.id !== run.id && ACTIVE_RUN_STATES.has(candidate.status))) {
             return this.#queuedAdmission(run, sessionRuns.some(candidate => candidate.id !== run.id
               && ACTIVE_RUN_STATES.has(candidate.status) && candidate.source !== "compaction") ? "CHAT_SESSION_BUSY" : "CONTEXT_COMPACTING", null, true);
@@ -8324,15 +8668,19 @@ class WorkRunCoordinator {
       if (prepared?.value?.summarizable) {
         const { session, advisory, currentOperationId } = prepared.value;
         let { plan } = prepared.value;
-        if (plan?.advisory && !advisory) plan = null;
+        const blocked = this.compactionBarriers.get(sessionKey);
+        if (blocked?.blocked && blocked.waitingRunId === run.id) {
+          return { disposition: "rejected", reason: blocked.blocked, run };
+        }
+        const foreground = this.summaryWaits.get(run.id)?.expired;
+        if (plan?.advisory && (!advisory || foreground)) plan = null;
+        if (foreground && requestPlan && !requestPlan.exceedsBudget && !requestPlan.transportExceeded
+          && !(executionContract.contextFresh && requestPlan.historyTruncated && !requestPlan.recentHistoryOnly)) plan = null;
         if (plan) {
           const identity = JSON.stringify([plan.previousId, plan.throughSeq, plan.coveredHash, this.#summaryIdentity(session)]);
           let barrier = this.compactionBarriers.get(sessionKey);
           if (!barrier || barrier.identity !== identity) {
             barrier = { identity, error: null, waiting: false }; this.compactionBarriers.set(sessionKey, barrier);
-          }
-          if (barrier.blocked && barrier.waitingRunId === run.id) {
-            return { disposition: "rejected", reason: barrier.blocked, run };
           }
           if (barrier.error && plan.advisory) {
             // The request fits without it: record the pause and admit the turn.
@@ -8352,11 +8700,20 @@ class WorkRunCoordinator {
               && (!summaryProfile || summaryProfile.selectedBindingId === session.runtimeBindingId)) {
               return { disposition: "rejected", reason: barrier.error, run };
             }
+            if (barrier.error === "PRODUCT_COMPACTION_TIMEOUT" && this.#isDirectChatCommand(run, command)
+              && !command.prompt.trim().startsWith("/") && !parseActionableContinuation(command.prompt)) {
+              const content = { transcriptType: "context.summary.timeout", scope: this.#summaryRecoveryScope(session),
+                ...(command.expectedModel ? { expectedModel: command.expectedModel } : {}) };
+              this.#appendTranscript(run.id, { id: transcriptEventId("chat-summary-timeout", run.id),
+                kind: "status", contextExcluded: true, content });
+              summaryTimeout = content;
+            }
             summaryFailed = true; plan = null;
           }
           else if (!barrier.waiting) {
             barrier.waiting = true;
             barrier.waitingRunId = run.id;
+            this.#observeSummaryWait(run, null, true);
             void this.#prepareConversationCompaction(session, { requestPlan, currentOperationId, advisory, waitingRunId: run.id }).then(summary => {
               if (summary && ["failed", "interrupted", "canceled"].includes(summary.status)) {
                 barrier.error = require("./product-context-protocol").compactionErrorCode({ code: summary.errorCode });
@@ -8377,9 +8734,49 @@ class WorkRunCoordinator {
         if (!summaryFailed) this.compactionBarriers.delete(sessionKey);
       }
     }
+    const needsContextReduction = requestPlan && (requestPlan.exceedsBudget || requestPlan.transportExceeded
+      || (executionContract.contextFresh && requestPlan.historyTruncated && !requestPlan.recentHistoryOnly
+        && !requestPlan.cronCheckpointRecovery));
+    if (resuming && !this.#summaryRecoveryAvailable(recoverySession, summaryTimeout)) {
+      return { disposition: "rejected", reason: "PRODUCT_CONTEXT_RECOVERY_UNAVAILABLE", run };
+    }
+    if ((resuming || (summaryTimeout && needsContextReduction)) && !executionContract.contextFresh
+      && requestPlan && !requestPlan.transportExceeded
+      && this.#nativeCompactionRoute(recoverySession, executionContract) === "compact") {
+      if (this.state === "opening" && this.beforeMemoryCompaction) return this.#queuedAdmission(run, "CONTEXT_COMPACTING");
+      this.#admissionPreparation(run, "CONTEXT_COMPACTING");
+      const compact = await this.#prepareNativeConversationCompaction(recoverySession, executionContract, run.id);
+      if (lifecycle !== null) this.#fenceLifecycle(lifecycle);
+      const settled = this.#existingAdmission(runId);
+      if (settled) return settled;
+      if (this.#chatCancellationPending(run)) return { disposition: "queued", reason: "CHAT_SESSION_BUSY", run };
+      if (!TERMINAL_RUN_STATES.has(compact.status)) return this.#queuedAdmission(run, "CONTEXT_COMPACTING");
+      if (compact.status !== "completed") {
+        const reason = nativeCompactionRejection(compact);
+        // A definitive, recoverable failure leaves the same thread available
+        // for an explicit attempt. Unknown outcomes keep the existing recovery.
+        if (!resuming && ["RUNTIME_COMPACTION_FAILED", "RUNTIME_COMPACTION_TIMEOUT", "RUNTIME_TURN_FAILED"].includes(compact.errorCode)) {
+          this.#appendTranscript(run.id, { id: transcriptEventId("chat-summary-retry-available", run.id),
+            kind: "status", contextExcluded: true, content: { transcriptType: "context.summary.retry_available" } });
+          return { disposition: "rejected", reason: "PRODUCT_COMPACTION_TIMEOUT", run };
+        }
+        if (resuming || !renewableCompactionFailure(compact)) return { disposition: "rejected", reason, run };
+      } else if (resuming && compact.resultSummary !== "Conversation context compacted."
+        && !readEvents(this.transcriptStore, recoverySession.profileId, recoverySession.id).some(event =>
+          event.runId === compact.id && event.content?.transcriptType === "context.native.compacted"
+          && event.content.runtimeSessionId === runtimeSessionIdOf(recoverySession))) {
+        return { disposition: "rejected", reason: "RUNTIME_COMPACTION_ACCEPTANCE_UNKNOWN", run };
+      }
+    }
+    if (resuming && (needsContextReduction || executionContract.contextFresh || !requestPlan)) {
+      if (requestPlan?.transportExceeded) return { disposition: "rejected", reason: "CONTEXT_INPUT_TRANSPORT_TOO_LARGE", run };
+      return { disposition: "rejected", reason: "CONTEXT_COMPACTION_REQUIRED", run,
+        ...(requestPlan?.exceedsBudget && !requestPlan.historyTruncated && requestPlan.windowSource !== "fallback"
+          ? { requiredInputTokens: requestPlan.estimatedTokens } : {}) };
+    }
     const workingTarget = requestPlan?.limitTokens;
-    if (run.source !== "compaction" && !manualNativeCompact && sessionKey && requestPlan
-      && !executionContract.contextFresh && !requestPlan.transportExceeded
+    if (run.source !== "compaction" && !manualNativeCompact && !summaryTimeout && !resuming && sessionKey && requestPlan
+      && !this.summaryWaits.get(run.id)?.expired && !executionContract.contextFresh && !requestPlan.transportExceeded
       && this.transcriptStore && this.conversationCheckpointStore
       && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1) {
       const session = this.chatSessionStore.getSession(sessionKey);
@@ -8446,9 +8843,7 @@ class WorkRunCoordinator {
     // a fresh session that cannot carry its history still are.
     const selfManaged = run.source !== "compaction" && selfManagedCompaction(executionContract.runtime)
       && requestPlan && !requestPlan.transportExceeded && !(executionContract.contextFresh && requestPlan.historyTruncated);
-    if (!manualNativeCompact && !selfManaged && requestPlan && (requestPlan.exceedsBudget || requestPlan.transportExceeded
-      || (executionContract.contextFresh && requestPlan.historyTruncated && !requestPlan.recentHistoryOnly
-        && !requestPlan.cronCheckpointRecovery))) {
+    if (!manualNativeCompact && !selfManaged && needsContextReduction) {
       const session = sessionKey && this.chatSessionStore.getSession(sessionKey);
       // Not being able to compact is no reason to refuse: a fresh thread on the
       // same binding carries the summary or the bounded recent originals.
@@ -8461,7 +8856,7 @@ class WorkRunCoordinator {
       // Native compaction operates on an existing CLI session, after a failed
       // product summary or when none exists. It cannot restore a fresh thread,
       // and it needs a thread that holds no historical memory source verbatim.
-      if (run.source !== "compaction" && automaticNative
+      if (run.source !== "compaction" && automaticNative && !summaryTimeout
         && !executionContract.contextFresh && requestPlan.exceedsBudget && !requestPlan.transportExceeded
         && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 && session
         && (!this.#summaryProfile(session) || summaryFailed)
@@ -8484,7 +8879,8 @@ class WorkRunCoordinator {
         }
         return this.#queuedAdmission(run, "CONTEXT_COMPACTING");
       }
-      return renewed() ?? { disposition: "rejected", reason: "CONTEXT_COMPACTION_REQUIRED", run };
+      return renewed() ?? { disposition: "rejected",
+        reason: summaryTimeout ? "PRODUCT_COMPACTION_TIMEOUT" : "CONTEXT_COMPACTION_REQUIRED", run };
     }
     const sessionBusy = sessionRuns.some((candidate) => candidate.id !== run.id
       && ACTIVE_RUN_STATES.has(candidate.status))
@@ -8713,9 +9109,7 @@ class WorkRunCoordinator {
     // A previously seeded partial native thread may contain evidence whose
     // authority changed. Prove the new request before retiring that thread,
     // then prepare its new native context from only this operation's evidence.
-    const directChat = run.source === "chat" && boundSession && command && !command.operationId.startsWith("ui-operation-")
-      && !this.isInternalChatSession(boundSession.sessionKey)
-      && !/^shoggoth:chat-send:(?:federation-(?:send|message)|group-(?:turn|task))-/u.test(run.idempotencyKey || "");
+    const directChat = boundSession && this.#isDirectChatCommand(run, command);
     const continuationRequest = directChat ? parseActionableContinuation(command.prompt) : null;
     const nativePartialHistory = this.#sessionHasPartialNativeHistory(boundSession, profile);
     let verifiedContinuation = null;
@@ -8768,6 +9162,8 @@ class WorkRunCoordinator {
       runtimeBindingId: profile.selectedBindingId ?? profile.defaultBindingId ?? null, modelOverride: defaultModel,
       modelSettings };
     const contextState = this.#conversationContextState(budgetSession, profile);
+    const foregroundBudget = this.summaryWaits.get(run.id)?.expired && contextState.budget.source !== "fallback"
+      ? { ...contextState.budget, triggerTokens: contextState.budget.tokens } : contextState.budget;
     // Use the same saved-copy paths and prompt wrapper as turnStart. Their
     // metadata and instructions also consume input and transport capacity.
     const mediaAttachments = run.source === "inspiration" ? (() => {
@@ -8817,19 +9213,21 @@ class WorkRunCoordinator {
         restorePolicy,
         cronCheckpointRecovery,
         allowRecentHistoryRestore,
+        checkPhysicalInput: !!directChat,
         nativePartialHistory: nativePartialHistory && run.source !== "compaction",
         verifiedContinuation,
         currentOperationId: command?.operationId ?? null,
         mcpConnectors,
         nativeSessionId: runtimeSessionIdOf(boundSession),
         ...(boundSession ? { resolveAttachments: attachments => this.#contextAttachmentReferences(attachments, boundSession.sessionKey) } : {}),
-        ...(contextState ? { requestBudget: contextState.budget, contextLimits: contextState.limits, nativeUsage: contextState.usage,
+        ...(contextState ? { requestBudget: foregroundBudget,
+          contextLimits: contextState.limits, nativeUsage: contextState.usage,
           currentPrompt, currentAttachments,
           freshSession: !boundSession || runtimeSessionIdOf(boundSession) === null } : {}),
         ...(contextLifecycleV1 && boundSession && runtimeSessionIdOf(boundSession) === null ? {
           // A handoff below the trigger keeps all unsummarized history that fits.
           // The 50% target applies after compaction, not to every new session.
-          transcriptTokenBudget: this.#conversationContextState(boundSession, profile).budget.triggerTokens,
+          transcriptTokenBudget: foregroundBudget.triggerTokens,
         } : {}),
         ...(handoff && !verifiedContinuation ? { handoffSeed } : {}),
         assertCurrent: () => {
@@ -8894,6 +9292,7 @@ class WorkRunCoordinator {
       contextSnapshotId: snapshot?.id ?? null,
       contextRevisions: snapshot?.revisions ? Object.freeze({ ...snapshot.revisions }) : null,
       contextRequest: snapshot?.report?.request ?? null,
+      ...(profile.runtime === "codex" ? { toolOutputTokenLimit: Math.max(1, Math.floor(searchResultBudget(effectiveSearchWindow(contextState)) / 4)) } : {}),
       ...(verifiedContinuation ? { continuationEvidence: verifiedContinuation.content } : {}),
       contextFresh: boundSession ? runtimeSessionIdOf(boundSession) === null : true,
       nativeMemoryVersion,
@@ -9514,19 +9913,45 @@ class WorkRunCoordinator {
     this.startupGate?.release(run.id);
     this.#streamFor(run.id).append("status", { status: "running" });
     let errorCode = null, failure = null;
+    const maintenance = this.automaticSummaries.get(run.id);
+    const parent = maintenance ? AbortSignal.any([token.controller.signal, maintenance.controller.signal]) : token.controller.signal;
+    const deadline = startSummaryDeadline(parent, this.summaryDeadlineOptions);
     try {
       // The prompt was frozen when the compaction Run was planned. A forget,
       // correction or newly appended source may have landed while it waited
       // for a model-only Runtime; reject before sending old source text.
       const sourceStale = () => coordinatorError("CHECKPOINT_STALE", "摘要原文或记忆状态已变化");
+      const transcriptCurrent = () => {
+        const { sessionId, expectedRevision, expectedLastSeq } = command.plan;
+        const revision = this.transcriptStore.getRevision(run.profileId, sessionId);
+        if (revision === expectedRevision) return true;
+        // The queued user's durable append may follow planning, even when
+        // a post-turn summary was planned before the foreground Run existed.
+        // Only its one verified append outside the frozen source is harmless.
+        if (revision !== expectedRevision + 1 || !Number.isSafeInteger(expectedLastSeq)) return false;
+        const event = this.transcriptStore.listEventsPage?.(run.profileId, sessionId, expectedLastSeq, 1)?.[0];
+        if (event?.kind !== "user" || event.contextExcluded || event.seq !== expectedLastSeq + 1 || !event.runId) return false;
+        const owner = this.dispatcher.getRun(event.runId);
+        if (owner?.source !== "chat" || owner.status !== "queued" || owner.profileId !== run.profileId
+          || owner.sourceId !== command.sessionKey) return false;
+        if (command.ownerRunId) {
+          if (owner.id !== command.ownerRunId) return false;
+        } else {
+          // Manual compaction also waits for post-turn maintenance, without a foreground yield timer.
+          if (!maintenance || (!this.summaryWaits.has(owner.id) && this.#commandForRun(owner)?.command?.prompt !== "/compact")) return false;
+        }
+        const operationId = this.#operationIdForRun(owner);
+        return event.content?.operationId === operationId && event.id === transcriptEventId("chat-user", operationId);
+      };
       const checkSource = view => {
+        deadline.signal.throwIfAborted();
         this.#fenceRuntimeAccount(token);
         const currentMemory = this.conversationCheckpointStore.memoryState(run.profileId);
         const revocations = require("./conversation-checkpoint-store").revocationVisibility(this.conversationCheckpointStore, run.profileId);
         if (revocations === false || revocations !== (command.plan.expectedRevocationVisibility ?? null)
           || currentMemory.revision !== command.plan.expectedMemoryRevision
           || currentMemory.freshUntil !== command.plan.expectedMemoryFreshUntil
-          || this.transcriptStore.getRevision(run.profileId, command.plan.sessionId) !== command.plan.expectedRevision) throw sourceStale();
+          || !transcriptCurrent()) throw sourceStale();
         this.conversationCheckpointStore.assertSourceProjectionCurrent?.(command.plan);
         view?.assertFilesCurrent?.();
       };
@@ -9539,13 +9964,15 @@ class WorkRunCoordinator {
         return session && this.#checkpointBorrowedOwners(session);
       };
       const withFreshSource = read => {
-        const owners = sourceOwners(), signal = token.controller.signal;
+        const owners = sourceOwners(), signal = deadline.signal;
         const sharing = this.contextCompiler?.memoryEngine?.sharing;
         if (owners && sharing?.withDependencyReadViews) return sharing.withDependencyReadViews(run.profileId, owners, signal, read);
         const store = this.conversationCheckpointStore;
         return store.withFreshMemory ? store.withFreshMemory(run.profileId, read, signal) : read();
       };
       const generate = async operationId => {
+        deadline.signal.throwIfAborted();
+        deadline.beginAttempt();
         const authentication = await readRuntimeAuthenticationState(host, { allowDeferred: true });
         this.#fenceRuntimeAccount(token);
         // A Codex route to another model source (API key, OpenRouter, local
@@ -9567,32 +9994,49 @@ class WorkRunCoordinator {
         assertCurrent();
         const modelSecretScope = { profileId: run.profileId, sessionId: this.getRunSessionKey(run) || command.plan.sessionId };
         const prompt = this.temporarySecrets ? projectTextOrOriginal(this.temporarySecrets, modelSecretScope, command.prompt) : command.prompt;
-        const output = codex ? await this.#generateCodexSummary(host, { prompt, contract, modelSecretScope,
-          operationId, signal: token.controller.signal, assertCurrent })
-          : await host.generateModelOnly({ prompt, model: contract.defaultModel, modelSecretScope,
-            operationId, signal: token.controller.signal, assertCurrent });
+        const input = { prompt, model: contract.defaultModel, modelSecretScope, operationId,
+          signal: deadline.signal, onText: deadline.observeText, onProgress: deadline.progress };
+        const output = codex ? await this.#generateIsolatedCodexText(host, { ...input,
+          instructions: "Summarize conversation data without tools or side effects.",
+          requireConfirmedStop: host.capabilities?.["model.session.release"] === true,
+          modelProvider: this.#routeModelProvider(contract), fence: assertCurrent })
+          : await host.generateModelOnly({ ...input, assertCurrent });
+        deadline.signal.throwIfAborted();
         this.#fenceRuntimeAccount(token);
         const profile = this.productStore.getAgentProfile(run.profileId);
-        if (output.usage && this.usageStore) this.usageStore.record({ profileId: run.profileId,
-          agentId: profile.agentId || profile.id, agentName: profile.name || profile.id,
-          runId: run.id, source: "compaction", sourceId: run.sourceId,
-          runtime: contract.runtime, runtimeAccountId: contract.runtimeAccountId,
-          threadId: `model-only:${run.id}`, turnId: operationId, responseId: operationId,
-          model: output.model || contract.defaultModel, provider: output.provider || null,
-          usage: output.usage, createdAt: this.now() });
+        if (output.usage && this.usageStore) {
+          try {
+            this.usageStore.record({ profileId: run.profileId,
+              agentId: profile.agentId || profile.id, agentName: profile.name || profile.id,
+              runId: run.id, source: "compaction", sourceId: run.sourceId,
+              runtime: contract.runtime, runtimeAccountId: contract.runtimeAccountId,
+              threadId: `model-only:${run.id}`, turnId: operationId, responseId: operationId,
+              model: output.model || contract.defaultModel, provider: output.provider || null,
+              usage: output.usage, createdAt: this.now() });
+          } catch (error) {
+            // Usage is observational. The summary still has to pass parsing and source validation.
+            this.telemetry.record("runtime.stage", { runId: run.id, stage: "summary_usage", outcome: "error",
+              code: ownDataErrorCode(error) ?? "TOKEN_USAGE_WRITE_FAILED" });
+          }
+        }
         return { summary: require("./conversation-compaction").parseConversationSummary(output.text), model: output.model };
       };
       let generated;
       try { generated = await generate(command.operationId); } catch (firstError) {
-        if (!command.retrySummary || !require("./product-context-protocol").retryableSummaryFailure(ownDataErrorCode(firstError))) throw firstError;
+        if (firstError?.code === "RUNTIME_STOP_UNCONFIRMED") throw firstError;
+        deadline.signal.throwIfAborted();
+        const delay = command.retrySummary ? require("./product-context-protocol").summaryRetryDelay(firstError,
+          ownDataErrorCode(firstError), deadline.remainingMs()) : null;
+        if (delay === null) throw firstError;
         // Keep the same running WorkRun while retrying the model call. Chat,
         // history and the waiting business operation observe only its final result.
-        await require("node:timers/promises").setTimeout(500, undefined, { signal: token.controller.signal });
+        await require("node:timers/promises").setTimeout(delay, undefined, { signal: deadline.signal });
         this.#fenceRuntimeAccount(token);
         generated = await generate(`${command.operationId}-retry`);
       }
       const { prompt: _prompt, targetThroughSeq: _target, windowTokens, ...coverage } = command.plan;
       const publish = view => {
+        deadline.signal.throwIfAborted();
         this.#fenceRuntimeAccount(token);
         const session = this.chatSessionStore.getSession(command.sessionKey);
         this.hookService?.observeSession(session, "context.checkpoint.before", command.operationId, { checkpointOperationId: command.operationId });
@@ -9611,42 +10055,34 @@ class WorkRunCoordinator {
     } catch (error) {
       this.#fence(token);
       if (error?.code === "RUNTIME_STOP_UNCONFIRMED") { this.#poison(error); throw error; }
-      const code = ownDataErrorCode(error);
+      const cause = deadline.signal.aborted ? deadline.signal.reason : error;
+      const rawCode = ownDataErrorCode(cause) ?? ownDataErrorCode(error);
+      const code = codex ? CODEX_SUMMARY_ERROR_CODES[rawCode] ?? rawCode : rawCode;
       errorCode = ["CHECKPOINT_STALE", "CHECKPOINT_INVALID", "CHECKPOINT_SUMMARY_TOO_LARGE", "MODEL_ONLY_CANCELED", "MODEL_ONLY_ACCEPTANCE_UNKNOWN"].includes(code)
         ? code : ["MEMORY_REVISION_CONFLICT", "MEMORY_READ_VIEW_STALE"].includes(code)
-          ? "CHECKPOINT_STALE" : require("./product-context-protocol").compactionErrorCode(error);
+          ? "CHECKPOINT_STALE" : require("./product-context-protocol").compactionErrorCode({ code });
       // The public code is generic; keep the Runtime's own code for diagnosis.
       if (code && code !== errorCode) failure = { message: `Summary runtime failed with ${code}`, upstreamCode: code };
-    }
+      if (code === "MODEL_ONLY_TIMEOUT" && ["idle", "total"].includes(cause.timeoutKind)) {
+        this.telemetry.record("runtime.stage", { runId: run.id, stage: "summary_timeout", reason: cause.timeoutKind,
+          durationMs: cause.budgetMs, outcome: "error", code });
+        const seconds = cause.budgetMs / 1000;
+        failure = { upstreamCode: code, message: cause.timeoutKind === "idle" ? `No summary progress for ${seconds}s`
+          : `Summary reached its total time budget of ${seconds}s` };
+      }
+    } finally { deadline.close(); }
     this.#fence(token);
-    const status = errorCode ? "failed" : "completed";
+    const yielded = maintenance?.controller.signal.aborted && !token.controller.signal.aborted;
+    if (yielded) { errorCode = null; failure = null; }
+    const barrier = this.compactionBarriers.get(command.sessionKey);
+    if (errorCode === "PRODUCT_COMPACTION_TIMEOUT" && command.ownerRunId && barrier?.waitingRunId === command.ownerRunId) {
+      barrier.error = errorCode;
+    }
+    const status = yielded ? "canceled" : errorCode ? "failed" : "completed";
     this.dispatcher.transition(run.id, status, { errorCode });
     this.#appendTerminal(run.id, { status, resultSummary: null, errorCode, ...(failure ? { failure } : {}) });
     this.#releaseTerminalRun(run.id);
     await this.#drainQueuedRuns(token.lifecycle);
-  }
-
-  // Codex has no generateModelOnly: the memory path's isolated thread writes
-  // the summary. Bounded in time, with errors in the model-only vocabulary.
-  async #generateCodexSummary(host, { prompt, contract, modelSecretScope, operationId, signal, assertCurrent }) {
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, CODEX_SUMMARY_TIMEOUT_MS);
-    const onAbort = () => controller.abort();
-    signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      return await this.#generateIsolatedCodexText(host, { prompt, model: contract.defaultModel,
-        instructions: "Summarize conversation data without tools or side effects.",
-        modelSecretScope, modelProvider: this.#routeModelProvider(contract), operationId,
-        signal: controller.signal, fence: assertCurrent });
-    } catch (error) {
-      if (timedOut && !signal.aborted) throw coordinatorError("MODEL_ONLY_TIMEOUT", "Codex 摘要超时");
-      const mapped = CODEX_SUMMARY_ERROR_CODES[error?.code];
-      throw mapped ? coordinatorError(mapped, error.message) : error;
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-    }
   }
 
   async #recoverPreparedAcpRun(run, host, contract, session, token) {
@@ -9719,7 +10155,7 @@ class WorkRunCoordinator {
       }
       const admission = await this.#admitPrepared(run.id, run.profileId);
       if (admission.disposition === "rejected") {
-        await this.#rejectAccountAdmission(run, admission.reason, token.lifecycle);
+        await this.#rejectAccountAdmission(run, admission.reason, token.lifecycle, admission.requiredInputTokens);
         return;
       }
       run = admission.run;
@@ -9798,18 +10234,7 @@ class WorkRunCoordinator {
         token,
         async () => {
           try {
-            const acquireOptions = {
-              // These pools isolate execution processes by runId. Codex uses
-              // a shared app-server and applies policy on thread/turn instead.
-              permissionPolicy: isUnifiedPermissionMode(executionContract.permissionMode)
-                && executionContract.runtime !== "codex"
-                ? executionContract.permissionPolicy : executionContract.runtimeHostPermissionPolicy,
-              workspace: executionContract.workspace,
-              executionContract,
-              ...codexSessionProvider.codexHostAcquireOptions({ productStore: this.productStore,
-                temporarySecrets: this.temporarySecrets, contract: executionContract }),
-              ...(this.hookService ? { nativeHookScope: this.hookService.nativeRunScope?.(runId) ?? null } : {}),
-            };
+            const acquireOptions = this.#chatHostOptions(executionContract);
             const observed = this.runtimeManager.acquireObserved
               ? await this.runtimeManager.acquireObserved(binding, acquireOptions)
               : { handle: await this.runtimeManager.acquire(binding, acquireOptions), hostState: "unknown" };
@@ -10123,7 +10548,18 @@ class WorkRunCoordinator {
     });
   }
 
-  async #reconcileTerminal(runId, context, { useNativeTerminal = false } = {}) {
+  #chatHostOptions(executionContract) {
+    return {
+      permissionPolicy: isUnifiedPermissionMode(executionContract.permissionMode) && executionContract.runtime !== "codex"
+        ? executionContract.permissionPolicy : executionContract.runtimeHostPermissionPolicy,
+      workspace: executionContract.workspace, executionContract,
+      ...codexSessionProvider.codexHostAcquireOptions({ productStore: this.productStore,
+        temporarySecrets: this.temporarySecrets, contract: executionContract }),
+      ...(this.hookService ? { nativeHookScope: this.hookService.nativeRunScope?.(executionContract.runId) ?? null } : {}),
+    };
+  }
+
+  async #reconcileTerminal(runId, context, { useNativeTerminal = false, capacityHistory = null } = {}) {
     const token = {
       lifecycle: this.lifecycleGeneration,
       run: context.generation,
@@ -10153,7 +10589,7 @@ class WorkRunCoordinator {
       }
       turn = { ...context.nativeTerminal, error: { ...context.failure, ...context.nativeTerminal.error } };
     } else {
-      const thread = await this.#readThread(context.host, context.threadId, token, { turnId: context.turnId });
+      const thread = capacityHistory ?? await this.#readThread(context.host, context.threadId, token, { turnId: context.turnId });
       const turns = thread?.turns;
       if (!Array.isArray(turns)) {
         throw coordinatorError("CODEX_THREAD_HISTORY_INCOMPLETE", "terminal thread/read 缺少 turns");
@@ -10204,6 +10640,15 @@ class WorkRunCoordinator {
     if (!mapping) return run;
     // Native proof carries status, not answer text. Streamed answers remain in
     // the product Transcript; do not invent a summary from a status-only signal.
+    if (capacityHistory && mapping.status !== "completed") return run;
+    const capacityRecovery = !!capacityHistory || context.hostTerminationCode === "RUNTIME_OUTPUT_LIMIT_EXCEEDED";
+    const needsFinal = capacityRecovery || context.borrowedFinalNeedsHistory;
+    const recoveredFinal = needsFinal && !useNativeTerminal && mapping.status === "completed"
+      ? this.#finalNativeMessage(turn) : null;
+    if (needsFinal && mapping.status === "completed" && !recoveredFinal?.text.trim()) {
+      mapping.status = "interrupted";
+      mapping.errorCode = "RUNTIME_OUTPUT_LIMIT_EXCEEDED";
+    }
     let resultSummary = mapping.status === "completed" && !useNativeTerminal
       ? this.#resultSummary(turn, runId) : null;
     if (mapping.status === "completed") {
@@ -10218,7 +10663,7 @@ class WorkRunCoordinator {
     const patch = definedProperties({ resultSummary, errorCode: mapping.errorCode });
     const failure = mapping.errorCode && ["failed", "interrupted"].includes(turn.status)
       ? runtimeFailureDetail(context.failure ?? turn.error, context.host.registeredSecrets || []) : null;
-    const commit = () => this.#withTerminalizing(runId, async () => {
+    const publishTerminal = async () => {
       let terminal;
       try {
         this.#fence(token);
@@ -10234,6 +10679,13 @@ class WorkRunCoordinator {
           this.#interactiveTransition(runId, "running", { waitingRequestId: null });
         }
         this.#fence(token);
+        if (recoveredFinal && mapping.status === "completed") {
+          const prior = context.lastPublishedAnswer;
+          if (!prior || prior.id !== recoveredFinal.id || (prior.phase ?? null) !== (recoveredFinal.phase ?? null) || prior.text !== recoveredFinal.text) {
+            this.#publishHostEvent(run, context, { type: "text", method: "item/completed",
+              itemId: recoveredFinal.id, phase: recoveredFinal.phase, text: recoveredFinal.text }, false);
+          }
+        }
         if (mapping.errorCode === "RUNTIME_REFUSED") {
           // ACP excludes a refused prompt and all its output from future input.
           // Preserve readable history, using the existing durable context flag.
@@ -10274,7 +10726,26 @@ class WorkRunCoordinator {
       this.#releaseTerminalRun(runId);
       await this.#drainQueuedRuns(token.lifecycle);
       return terminal;
-    });
+    };
+    const commit = async () => {
+      if (capacityRecovery && mapping.status === "completed") {
+        // Borrowed-memory verification may await after the original read.
+        // Check cancellation and the selected route before taking the terminal lock.
+        const current = this.dispatcher.getRun(runId), contract = this.runExecutionContracts.get(runId);
+        if (!contract || context.cancelRequested || this.#chatCancellationPending(current)
+          || this.#executionContext(runId) !== context || !contextOwnsRun(current, context)) return current;
+        try {
+          this.#fenceRuntimeAccount(token);
+          this.#assertRuntimeSessionOwned(token, context.threadId);
+          this.assertExecutionProviderRouteCurrent?.(contract);
+        } catch (error) {
+          this.#fence(token);
+          if (this.poisonError || error?.code === "STORE_COMMIT_UNCERTAIN") throw error;
+          return current;
+        }
+      }
+      return this.#withTerminalizing(runId, publishTerminal);
+    };
     const sharing = this.contextCompiler?.memoryEngine?.sharing;
     if (!sharing?.hasRunDependencies?.(runId)) return commit();
     const deadline = AbortSignal.timeout(BORROWED_OUTPUT_PROOF_TIMEOUT_MS * BORROWED_OUTPUT_PROOF_ATTEMPTS);
@@ -10318,6 +10789,9 @@ class WorkRunCoordinator {
       }
       if (attempt >= this.terminalRetryDelaysMs.length) {
         this.#fence(token);
+        if (context.hostTerminationCode === "RUNTIME_OUTPUT_LIMIT_EXCEEDED") {
+          return this.#interruptForHostTermination(runId, token, context.hostTerminationCode);
+        }
         if (context.nativeTerminal) {
           const terminal = await this.#reconcileTerminal(runId, context, { useNativeTerminal: true });
           if (!terminal || TERMINAL_RUN_STATES.has(terminal.status) || this.borrowedMemoryStops.has(runId)) return terminal;
@@ -10454,7 +10928,7 @@ class WorkRunCoordinator {
       if (admission.disposition === "rejected") {
         // Concurrent drains share one admission; only the first settles its rejection.
         if (this.terminalizingRuns.has(candidate.id) || this.dispatcher.getRun(candidate.id)?.status !== "queued") continue;
-        await this.#rejectAccountAdmission(candidate, admission.reason, lifecycle);
+        await this.#rejectAccountAdmission(candidate, admission.reason, lifecycle, admission.requiredInputTokens);
         continue;
       }
       this.#fenceLifecycle(lifecycle);
@@ -10489,7 +10963,8 @@ class WorkRunCoordinator {
     const incompleteProjection = this.#projectAcceptedChats(lifecycle);
     if (this.chatPreparations.size >= limit) return;
     const runs = this.dispatcher.listRuns();
-    const busy = new Set(runs.filter(run => ACTIVE_RUN_STATES.has(run.status) || this.terminalizingRuns.has(run.id))
+    const busy = new Set(runs.filter(run => (ACTIVE_RUN_STATES.has(run.status) || this.terminalizingRuns.has(run.id))
+      && !this.automaticSummaries.get(run.id)?.controller.signal.aborted)
       .map(run => this.getRunSessionKey(run)).filter(Boolean));
     for (const sessionKey of incompleteProjection) busy.add(sessionKey);
     const activeProfiles = new Set([...this.chatPreparations.values()].map(task => task.profileId));
@@ -10612,6 +11087,7 @@ class WorkRunCoordinator {
           }
           await this.beforeSessionSend({ operationId: command.operationId, sessionKey: command.sessionKey,
             prompt: command.prompt, ...(command.attachments?.length ? { attachments: command.attachments } : {}),
+            ...(run.retryOf ? { preserveRuntimeSelection: true } : {}),
             queuedRunId: run.id, signal, assertCurrent: () => {
               signal.throwIfAborted();
               this.#fenceLifecycle(lifecycle);
@@ -10628,7 +11104,7 @@ class WorkRunCoordinator {
           if (this.dispatcher.getRun(run.id)?.status !== "queued" || this.#chatCancellationPending(run)) return;
           const rejection = chatPreparationRejection(error, true);
           if (!rejection) throw error;
-          await this.#rejectAccountAdmission(run, rejection, lifecycle);
+          await this.#rejectAccountAdmission(run, rejection, lifecycle, error.requiredInputTokens);
           return;
         }
       }
@@ -10645,7 +11121,7 @@ class WorkRunCoordinator {
       this.#fenceLifecycle(lifecycle);
       if (admission.disposition === "rejected") {
         if (!this.terminalizingRuns.has(run.id) && this.dispatcher.getRun(run.id)?.status === "queued") {
-          await this.#rejectAccountAdmission(run, admission.reason, lifecycle);
+          await this.#rejectAccountAdmission(run, admission.reason, lifecycle, admission.requiredInputTokens);
         }
       } else if (admission.disposition === "started" && admission.run.status === "starting") {
         this.#schedule(run.id);
@@ -10664,13 +11140,17 @@ class WorkRunCoordinator {
     this.chatPreparations.set(run.id, task);
   }
 
-  #resultSummary(turn, runId) {
+  #finalNativeMessage(turn) {
     const messages = turn.items.filter((item) => item?.type === "agentMessage"
       && item.delivery !== "async"
       && typeof item.text === "string"
       && item.text.length > 0);
-    const selected = [...messages].reverse().find((item) => item.phase === "final_answer")
+    return [...messages].reverse().find((item) => item.phase === "final_answer")
       || [...messages].reverse().find((item) => item.phase === null || item.phase === undefined);
+  }
+
+  #resultSummary(turn, runId) {
+    const selected = this.#finalNativeMessage(turn);
     if (!selected) return null;
     try {
       const sanitized = this.sanitizeSummary(selected.text, Object.freeze({ runId }));
@@ -11110,7 +11590,10 @@ class WorkRunCoordinator {
     if (!session || !contract?.contextFresh || run.source === "compaction") return;
     const actionable = contract.contextRequest?.partialContinuation?.version === 1;
     const partial = contract.contextRequest?.recentHistoryOnly || actionable;
-    if (state === "accepted" && (contract.contextRequest?.restorePolicy || contract.contextRequest?.cronCheckpointRecovery || partial)) {
+    // The new native thread received the checkpoint and its projected tail.
+    // Until a native usage report arrives, count from that accepted input.
+    if (state === "accepted" && (contract.contextRequest?.coverage > 0 || contract.contextRequest?.restorePolicy
+      || contract.contextRequest?.cronCheckpointRecovery || partial)) {
       this.#appendTranscript(runId, { id: transcriptEventId("native-context-seeded", runId), kind: "status", contextExcluded: true,
         content: { transcriptType: "context.native.seeded",
           scope: require("./context-transfer").maintenanceScope(session, contract), baseline: contract.contextRequest.nativeSeed,
@@ -11587,6 +12070,13 @@ class WorkRunCoordinator {
     return { profileId: profile.profileId, sessionId: session.sessionKey || profile.sourceId || profile.runId };
   }
 
+  getSearchResultWindow(scope) {
+    if (typeof scope?.sessionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(scope.sessionId)) return undefined;
+    const session = this.chatSessionStore?.getSession(scope.sessionId);
+    if (!session || session.profileId !== scope.profileId) return undefined;
+    return effectiveSearchWindow(this.#conversationContextState(session));
+  }
+
   // Remembers which source the conversation's native thread runs on. Advisory:
   // a failed write only loses the source-change renewal for this thread.
   #recordSessionModelSource(sessionKey, threadId, contract) {
@@ -11615,6 +12105,7 @@ class WorkRunCoordinator {
 
   #sessionStartParams(threadSource, profile, session) {
     return definedProperties({
+      ...(profile.runtime === "codex" ? { toolOutputTokenLimit: profile.toolOutputTokenLimit } : {}),
       ...(profile.runtime === "codex" && profile.agentWorkspace ? { agentWorkspace: profile.agentWorkspace } : {}),
       modelProvider: this.#routeModelProvider(profile),
       ...(this.temporarySecrets && ["codex", "pi", "opencode", "deepseek-harness", "grok-build"].includes(profile.runtime)
@@ -11631,6 +12122,7 @@ class WorkRunCoordinator {
 
   #sessionResumeParams(threadId, profile, session) {
     return definedProperties({
+      ...(profile.runtime === "codex" ? { toolOutputTokenLimit: profile.toolOutputTokenLimit } : {}),
       ...(profile.runtime === "codex" && profile.agentWorkspace ? { agentWorkspace: profile.agentWorkspace } : {}),
       modelProvider: this.#routeModelProvider(profile),
       ...(this.temporarySecrets && ["codex", "pi", "opencode", "deepseek-harness", "grok-build"].includes(profile.runtime)

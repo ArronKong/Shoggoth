@@ -199,6 +199,15 @@ class AsyncChatBackend extends AgentBackend {
       expectedModel: opts.expectedModel,
     };
     shoggothSendRecords.push(record);
+    if (message === "capacity-error" || message === "capacity-with-partial") {
+      record.settled = true;
+      const code = "RUNTIME_OUTPUT_LIMIT_EXCEEDED", detail = "CLI output exceeded capacity";
+      if (message === "capacity-with-partial") {
+        hooks.nativeContent("final", [{ type: "text", text: "partial result" }], { runId: record.actualRunId,
+          displayId: `native-run:${record.actualRunId}`, errorCode: code, errorMessage: detail });
+      } else hooks.error(detail, { runId: record.actualRunId, code });
+      return;
+    }
     if (message === "thrown-preparation" || message === "thrown-uncertain") {
       record.settled = true;
       throw Object.assign(new Error("Service preparation failed"), { code: "SERVICE_UNAVAILABLE", admissionAccepted: false,
@@ -1490,6 +1499,19 @@ try {
     check(`${message} retains partial reply`, terminal.payload.message.content[0].text === "partial reply");
     check(`${message} has no error or successful-final event`, !clientFrames.some(frame => frame.type === "event" && frame.event === "chat"
       && frame.payload?.runId === id && ["error", "final"].includes(frame.payload.state)));
+  }
+
+  for (const message of ["capacity-error", "capacity-with-partial"]) {
+    const runId = `request-${message}`, sessionKey = "agent:shoggoth-default:real-default";
+    send({ type: "req", id: runId, method: "chat.send", params: { sessionKey, message, idempotencyKey: runId } });
+    const state = message === "capacity-error" ? "error" : "final";
+    const { payload } = await waitFor(frame => frame.type === "event" && frame.event === "chat"
+      && frame.payload?.runId === runId && frame.payload.state === state, message);
+    const detail = state === "error" ? payload : payload.message;
+    check(`${message} identifies the exact native turn and actionable code`, payload.sessionKey === sessionKey
+      && (state === "error" ? payload.nativeRunId : detail.shoggoth.runId) === `service-${runId}`
+      && detail.errorCode === "RUNTIME_OUTPUT_LIMIT_EXCEEDED" && detail.errorMessage === "CLI output exceeded capacity"
+      && (state === "error" || detail.content[0].text === "partial result"));
   }
 
   for (const message of ["rejected-preparation", "uncertain-preparation", "thrown-preparation", "thrown-uncertain"]) {

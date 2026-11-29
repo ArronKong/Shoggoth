@@ -166,8 +166,8 @@ class GroupChatDriver {
         || !ready || !["running", "waiting"].includes(ready.state)) return;
       if (ready.abortReason) { this.#complete(ready.id, { status: "canceled" }); return; }
       // 这次输入里用户与同伴新发的附件随本回合一起交给运行时（各会话拿到的是同一份数据的克隆）。
-      const attachments = turnAttachments([...claim.earlier, ...claim.current]).attachments
-        .map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }));
+      const attachments = turnAttachments([...claim.earlier, ...claim.current], claim.member.id, claim.current).attachments
+        .map(require("./inspiration-media").attachmentDescriptor);
       const run = await this.executor.start({ sessionKey, operationId: opportunity.operationId, prompt: this.#prompt(claim),
         ...(attachments.length ? { attachments } : {}) });
       await this.#track(opportunity.id, run, sessionKey);

@@ -95,7 +95,7 @@ async function harness(t, detail, messages = id => page(id), options = {}) {
       if (name === './GroupChatActivity') return importModule('src/pages/GroupChatActivity.tsx');
       if (['./GroupChatComposerInput', './GroupChatMention', './GroupMemberAvatar'].includes(name)) return importModule('src/pages/' + name.slice(2) + '.tsx');
       if (name === './ChatPromptCard') return { __esModule: true, default: props => React.createElement('section', { 'data-approval': props.entry.id }) };
-      if (name === './inspiration-media') return { MAX_INSPIRATION_ATTACHMENTS: 8, inspirationMediaLimit: () => 0 };
+      if (name === './inspiration-media') return { MAX_INSPIRATION_ATTACHMENTS: 8, chatMediaLimit: () => 0 };
       return stubs;
   };
   const realJournal = importModule('src/lib/groupSendJournal.ts');

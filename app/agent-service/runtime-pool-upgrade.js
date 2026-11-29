@@ -74,6 +74,7 @@ async function reusePoolHost(pool, entry, options, reacquire) {
     // Keep the failed entry as a fence even if a termination listener removed it.
     entry.upgradeCleanupFailed = true;
     if (!pool.entries.has(entry.key)) pool.entries.set(entry.key, entry);
+    if (pool.recordIncompleteCleanup) throw pool.recordIncompleteCleanup(entry);
     throw changed();
   });
   entry.retiring = retiring;
@@ -87,7 +88,8 @@ async function cleanupFailedPoolHost(pool, entry, profileId) {
   if (!confirmed || entry.host.cleanupIncomplete) {
     // Retain the handle for Service shutdown/reconciliation as well as the
     // existing profile cleanup barrier. An exception is not an exit receipt.
-    pool.blockedProfiles.add(profileId);
+    if (pool.recordIncompleteCleanup) pool.recordIncompleteCleanup(entry);
+    else pool.blockedProfiles.add(profileId);
   } else if (pool.entries.get(entry.key) === entry) pool.entries.delete(entry.key);
 }
 

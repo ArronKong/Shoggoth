@@ -12,6 +12,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pipeline } = require("node:stream/promises");
 const { UI_CONTENT_SECURITY_POLICY } = require("./ui-content-security");
 const { randomUUID } = require("node:crypto");
 const { SYSTEM_ISSUE_CODES, storageIssueCode } = require("./system-issue");
@@ -800,11 +801,19 @@ function readRawBody(req, maxBytes) {
 }
 
 const AGENT_FILE_PREVIEWS = new Map([
-  [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"],
-  [".gif", "image/gif"], [".webp", "image/webp"], [".txt", "text/plain; charset=utf-8"],
+  ...Object.entries(require("./managed-agent-file-media-types.json")),
+  [".txt", "text/plain; charset=utf-8"],
   [".md", "text/plain; charset=utf-8"], [".csv", "text/plain; charset=utf-8"],
   [".tsv", "text/plain; charset=utf-8"], [".json", "text/plain; charset=utf-8"],
 ]);
+
+function parseSingleByteRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header);
+  if (!match || (!match[1] && !match[2])) return null;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  return Number.isSafeInteger(start) && start >= 0 && start <= end ? { start, end } : null;
+}
 
 async function handleManagedAgentFiles(req, res, backend, agentId, segments, query) {
   const method = req.method || "GET";
@@ -827,17 +836,28 @@ async function handleManagedAgentFiles(req, res, backend, agentId, segments, que
     if (fileId && subresource === "content" && method === "GET") {
       const { file, bytes } = await backend.agentFiles(agentId, "content", { fileId });
       const mime = query.get("preview") === "1" ? AGENT_FILE_PREVIEWS.get(path.extname(file.name).toLowerCase()) : null;
+      const video = mime?.startsWith("video/");
+      const rangeHeader = video ? req.headers.range : null;
+      const range = rangeHeader ? parseSingleByteRange(rangeHeader, bytes.length) : null;
       const encoded = encodeURIComponent(file.name).replace(/['()*]/gu, character => "%" + character.charCodeAt(0).toString(16));
-      res.writeHead(200, {
+      const headers = {
         "Content-Type": mime || "application/octet-stream",
-        "Content-Length": bytes.length,
         "Content-Disposition": `${mime ? "inline" : "attachment"}; filename*=UTF-8''${encoded}`,
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "Cross-Origin-Resource-Policy": "same-origin",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        ...(video ? { "Accept-Ranges": "bytes" } : {}),
+      };
+      if (rangeHeader && !range) {
+        res.writeHead(416, { ...headers, "Content-Range": `bytes */${bytes.length}`, "Content-Length": 0 });
+        return res.end();
+      }
+      const content = range ? bytes.subarray(range.start, range.end + 1) : bytes;
+      res.writeHead(range ? 206 : 200, { ...headers, "Content-Length": content.length,
+        ...(range ? { "Content-Range": `bytes ${range.start}-${range.end}/${bytes.length}` } : {}),
       });
-      return res.end(bytes);
+      return res.end(content);
     }
     if (fileId && !subresource && method === "GET") {
       res.setHeader("Cache-Control", "no-store");
@@ -1107,6 +1127,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     chatReadStateStore,
     oauthAccountQuotaCache,
     googleWorkspaceSetup,
+    getPageApi,
   } = deps;
   const method = req.method || "GET";
   let rawPath = pathname;
@@ -1257,6 +1278,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           await registry.importInspirations(await readJsonBody(req)));
         if (segs.length === 2 && segs[1] === "media" && method === "POST") return sendJson(res, 200,
           await registry.writeInspirationMedia(await readJsonBody(req)));
+        if (segs.length === 3 && segs[1] === "media" && segs[2] === "reveal" && method === "POST") {
+          if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+          if (!hostOps?.reveal) return sendJson(res, 501, { error: "File manager unavailable" });
+          const filename = await registry.chatLocalFilePath(id);
+          return sendJson(res, 200, { ok: await hostOps.reveal(filename) });
+        }
         if (segs.length === 2 && segs[1] === "media" && method === "GET") {
           const preview = requestUrl?.searchParams.get("preview") === "1" ? { preview: true } : {};
           const first = await registry.readInspirationMedia({ id, offset: 0, ...preview });
@@ -1264,26 +1291,31 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           let start = 0, end = attachment.size - 1;
           const range = req.headers.range;
           if (range) {
-            const match = /^bytes=(\d*)-(\d*)$/u.exec(range);
-            if (!match || (!match[1] && !match[2])) {
+            const bounds = parseSingleByteRange(range, attachment.size);
+            if (!bounds) {
               res.writeHead(416, { "Content-Range": `bytes */${attachment.size}` }); return res.end();
             }
-            start = match[1] ? Number(match[1]) : Math.max(0, attachment.size - Number(match[2]));
-            end = match[1] && match[2] ? Math.min(end, Number(match[2])) : end;
-            if (!Number.isSafeInteger(start) || start < 0 || start > end) {
-              res.writeHead(416, { "Content-Range": `bytes */${attachment.size}` }); return res.end();
-            }
+            ({ start, end } = bounds);
           }
           const { CHUNK_BYTES } = require("./agent-service/inspiration-media");
-          const chunks = [];
-          for (let offset = Math.floor(start / CHUNK_BYTES) * CHUNK_BYTES; offset <= end; offset += CHUNK_BYTES) {
-            const chunk = offset === 0 ? first : await registry.readInspirationMedia({ id, offset, ...preview });
-            chunks.push(Buffer.from(chunk.content, "base64").subarray(Math.max(0, start - offset), end - offset + 1));
-          }
-          res.writeHead(range ? 206 : 200, { "Content-Type": attachment.mimeType, "Content-Length": end - start + 1,
+          const headers = { "Content-Type": attachment.mimeType, "Content-Length": end - start + 1,
             ...(!/^(image|video|audio)\//u.test(attachment.mimeType) ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, c => '%' + c.charCodeAt(0).toString(16))}` } : {}),
-            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable", "Accept-Ranges": "bytes",
-            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}) });
+            "X-Content-Type-Options": "nosniff", "Cache-Control": attachment.local ? "no-store" : "private, max-age=31536000, immutable", "Accept-Ranges": "bytes",
+            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}) };
+          async function* mediaChunks() {
+            for (let offset = Math.floor(start / CHUNK_BYTES) * CHUNK_BYTES; !res.destroyed && offset <= end; offset += CHUNK_BYTES) {
+              const chunk = offset === 0 ? first : await registry.readInspirationMedia({ id, offset, ...preview });
+              yield Buffer.from(chunk.content, "base64").subarray(Math.max(0, start - offset), end - offset + 1);
+            }
+          }
+          if (attachment.local) {
+            res.writeHead(range ? 206 : 200, headers);
+            await pipeline(mediaChunks(), res);
+            return;
+          }
+          const chunks = [];
+          for await (const chunk of mediaChunks()) chunks.push(chunk);
+          res.writeHead(range ? 206 : 200, headers);
           return res.end(Buffer.concat(chunks));
         }
         if (segs.length === 1 && method === "GET") return sendJson(res, 200, await registry.listInspirations({
@@ -1324,7 +1356,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         return sendJson(res, 404, { error: "Unknown Inspiration endpoint" });
       } catch (error) {
-        const code = /^INSPIRATION_[A-Z_]+$/u.test(error?.code || "") ? error.code : "INSPIRATION_UNAVAILABLE";
+        if (res.headersSent || res.destroyed) return res.destroy();
+        const code = /^INSPIRATION_[A-Z_]+$/u.test(error?.code || "") || error?.code === "CHAT_LOCAL_FILE_UNREADABLE"
+          ? error.code : "INSPIRATION_UNAVAILABLE";
         const status = code === "INSPIRATION_NOT_FOUND" ? 404
           : /CONFLICT|BUSY|EXPIRED|ARCHIVED|NOT_COMPLETED/u.test(code) ? 409
             : /UNAVAILABLE|CORRUPT|UNCERTAIN/u.test(code) ? 503 : 400;
@@ -3588,7 +3622,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         const protocol = require("./agent-service/product-context-protocol");
         try {
           const key = url.searchParams.get("sessionKey"), body = await readJsonBody(req);
-          if (!body || Object.keys(body).join() !== "operationId" || typeof key !== "string" || key.length > 1024) throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
+          if (typeof key !== "string" || !key || key.length > 1024 || !body) throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
+          if (Object.keys(body).join() === "runId") {
+            protocol.validateParams(protocol.RESUME_METHOD, { profileId: "rest", sessionKey: key.split(":").at(-1), runId: body.runId });
+            const result = await withWorkAdmission(workAdmissionGate, backendId, "chat.send",
+              () => backend.resumeChatAfterSummaryTimeout(id, key, body.runId));
+            return sendJson(res, 200, protocol.validateResult(result));
+          }
+          if (Object.keys(body).join() !== "operationId") throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
           protocol.validateParams("chat.context.compact", { profileId: "rest", sessionKey: key.split(":").at(-1), operationId: body.operationId });
           return sendJson(res, 200, await backend.compactConversation(id, key, body.operationId));
         } catch (error) {
@@ -3817,22 +3858,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!isBoundedApiString(backendId, 64)) return sendJson(res, 400, { error: "missing or invalid ?backend=" });
       return sendJson(res, 200, await registry.listEnvironments(backendId));
     }
-    if (segs[0] === "chat-ui" && segs.length === 2) {
-      const management = require("./core/chat-ui-management"), operation = management.REST_METHODS[segs[1]];
-      if (!operation) return sendJson(res, 404, { error: "unknown card operation" });
-      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
-      const body = await readJsonBody(req);
-      try {
-        if (!body || !hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "spec"])
-          || !isBoundedApiString(body.backend, 64) || !isBoundedApiString(body.agentId, 256)
-          || !isBoundedApiString(body.sessionKey, 4096)) return sendJson(res, 400, { error: "交互卡片请求无效", code: "UI_REQUEST_INVALID" });
-        return sendJson(res, 200, await registry[operation](body.backend, body.agentId, body.sessionKey, body.spec));
-      } catch (error) {
-        const messages = require("./agent-service/chat-ui-messages").MESSAGES;
-        const code = Object.hasOwn(messages, error?.code || "") ? error.code : "UI_REQUEST_INVALID";
-        return sendJson(res, 409, { error: messages[code], code,
-          ...(error.state ? { state: error.state } : {}) });
-      }
+    if (segs[0] === "pages" && segs.length <= 2 && typeof getPageApi === "function") {
+      return getPageApi().handle(req, res, segs, sendJson);
     }
     if (segs[0] === "background-tasks" && segs.length <= 2) {
       // Details and controls are scoped to the chat that dispatched the task.
@@ -4426,6 +4453,14 @@ function startStaticServer(
       if (pending) await backend.connectorRequest("connector.mcp.verify", { id: pending.id });
     },
   });
+  let pageApiInstance = null;
+  const getPageApi = () => {
+    if (!pageApiInstance) {
+      const { createPageApiHandler } = require("./page-api-handler");
+      pageApiInstance = createPageApiHandler({ registry });
+    }
+    return pageApiInstance;
+  };
   const apiDeps = {
     onSystemIssue,
     configStore,
@@ -4434,6 +4469,7 @@ function startStaticServer(
     chatReadStateStore,
     oauthAccountQuotaCache,
     googleWorkspaceSetup,
+    getPageApi,
     productHost,
     managedOpenClawHost,
     managedHermesHost,
@@ -4708,6 +4744,10 @@ function startStaticServer(
       const close = () => {
         if (closePromise) return closePromise;
         googleWorkspaceSetup.close();
+        if (pageApiInstance) {
+          void pageApiInstance.store.compiler.close().catch(() => {});
+          pageApiInstance = null;
+        }
         closePromise = (async () => {
           const httpClosed = new Promise((resolveClose) => {
             if (!server.listening) {

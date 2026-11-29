@@ -7,7 +7,7 @@ test("only large results of pageable tools become a preview with a ref", () => {
   const cache = new results.ProductResultCache();
   assert.equal(results.pagedResult(cache, "web_fetch", { text: "small" }), null);
   const big = { content: "x".repeat(results.LARGE_RESULT_BYTES + 10) };
-  for (const whole of ["browser_tool_call", "computer_snapshot", "group_messages_read", "render_ui", "workspace_execute",
+  for (const whole of ["browser_tool_call", "computer_snapshot", "group_messages_read", "workspace_execute",
     "request_user_input"]) assert.equal(results.pagedResult(cache, whole, big), null, whole);
   const paged = results.pagedResult(cache, "web_fetch", big);
   assert.equal(paged.truncated, true);
@@ -42,4 +42,15 @@ test("read arguments are strict", () => {
     { resultRef: "res-0123456789abcdef01234567", offset: 0, extra: 1 }]) {
     assert.equal(results.validReadArguments(bad), false, JSON.stringify(bad));
   }
+});
+
+test("one oversized search does not evict earlier pages or return an unreadable reference", () => {
+  const cache = new results.ProductResultCache();
+  const existing = cache.put("available earlier page");
+  const result = results.pagedResult(cache, "web_search", { content: "a".repeat(4 * 1024 * 1024) });
+  assert.equal(result.truncated, true);
+  assert.equal(result.resultRef, undefined);
+  assert.equal(result.nextOffset, null);
+  assert.match(result.note, /original source/u);
+  assert.equal(cache.read(existing, 0).text, "available earlier page");
 });

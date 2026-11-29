@@ -4,7 +4,8 @@ const { serviceError } = require("./security");
 const { authorizeAdapter } = require("./external-host-pairing");
 const { validIdentity } = require("./external-host-identity");
 const { mcpConnectorSubjectId } = require("./mcp-connector-controller");
-const { validateMcpProductToolArguments } = require("./mcp-product-tool-controller");
+const { validateMcpProductToolArguments, explainMcpProductToolArguments } = require("./mcp-product-tool-controller");
+const { mcpCallFailure } = require("./mcp-argument-error");
 const { isAppleDeviceTool, TOOL_DEFINITIONS: APPLE_DEVICE_TOOL_DEFINITIONS } = require("./apple-device-tools");
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const fail=code=>{throw serviceError(code,"外部助理 MCP 调用身份或权限不可用");};
@@ -32,8 +33,16 @@ class McpExternalToolService {
       if(!exact(params,["credentialToken","identity"]))fail("MCP_EXTERNAL_REQUEST_INVALID");
       const key=this._runKey(params.identity),entry=this.runs.get(key);this.closedRuns.add(key);if(entry){entry.controller.abort();this.connector.releaseRun(key);this.hookService?.releaseRun(key);this.runs.delete(key);this.closedRuns.add(key);}return {cancelled:true};
     }
-    if(method!=="mcp.external.tool"||!exact(params,["credentialToken","identity","name","arguments"])||!(MCP_NAMES.has(params.name)?validateMcpProductToolArguments(params.name,params.arguments):SHARED_SKILL_NAMES.has(params.name)&&validSkillArgs(params.name,params.arguments)))fail("MCP_EXTERNAL_REQUEST_INVALID");
+    if(method!=="mcp.external.tool"||!exact(params,["credentialToken","identity","name","arguments"]))fail("MCP_EXTERNAL_REQUEST_INVALID");
+    const valid = MCP_NAMES.has(params.name) ? validateMcpProductToolArguments(params.name,params.arguments)
+      : SHARED_SKILL_NAMES.has(params.name) && validSkillArgs(params.name,params.arguments);
+    if (!valid && params.name !== "mcp_server_call") fail("MCP_EXTERNAL_REQUEST_INVALID");
     this.assertSecretSafe(JSON.stringify(params.arguments));
+    if (!valid) {
+      const { problems } = explainMcpProductToolArguments(params.name, params.arguments);
+      return { isError: true, error: { code: "MCP_TOOL_INVALID_ARGUMENTS", outcome: "not_sent", requestSent: false,
+        reason: problems.join(" ") || "Connector call arguments do not match the tool schema." } };
+    }
     const directory=await this.getSubjects();const subject=directory.items.find(item=>item.backendId===params.identity.backendId&&item.agentId===params.identity.agentId);
     if(!subject||subject.enabled===false||subject.connected===false||directory.unavailableBackends?.includes(params.identity.backendId))fail("MCP_EXTERNAL_AUTH_FAILED");
     const permissionProfile=await this.getPermissionProfile();if(!permissionProfile?.enabled)fail("MCP_EXTERNAL_AUTH_FAILED");
@@ -80,7 +89,12 @@ class McpExternalToolService {
       if(["mcp_server_call","mcp_server_register","mcp_server_remove"].includes(params.name)){
         await this.approvalBroker.request({identity,name:params.name,arguments:params.arguments,assertCurrent,signal:combined});assertCurrent();
         await revalidateSubject();
-        return this.toolController.handle(params.name,params.arguments,{...authority,confirmation:true},scope);
+        try { return await this.toolController.handle(params.name,params.arguments,{...authority,confirmation:true},scope); }
+        catch (error) {
+          const failure = params.name === "mcp_server_call" ? mcpCallFailure(error) : null;
+          if (!failure) throw error;
+          return { isError: true, error: failure };
+        }
       }
       if(isAppleDeviceTool(params.name))await revalidateSubject();
       const result=await this.toolController.handle(params.name,params.arguments,authority,scope);

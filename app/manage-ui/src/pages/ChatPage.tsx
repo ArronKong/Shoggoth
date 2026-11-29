@@ -1,6 +1,6 @@
 import { backendTelemetryType, measureTelemetry, restoreChatTelemetryOperation, retainTelemetryOperation, runtimeTelemetryType, startTelemetryOperation,
   telemetryCount, telemetryList, telemetryModel, useTelemetryOperations, useTelemetrySnapshot, type TelemetryOperation } from "../lib/productTelemetry";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { formatChatTime as absTime } from "../lib/chatTime";
@@ -12,14 +12,15 @@ import { ChatRunWait, updateChatRunWait, type ChatRunWaitState } from "../compon
 import { chatRunWaitActivity, withStartupWait } from "../lib/chatRunWait";
 import ChatContextUsage from "../components/ChatContextUsage";
 import ChatContextMeter from "../components/ChatContextMeter";
-import { fmtTokens, latestContextReply, sessionContextMeter } from "../lib/chatContextMeter";
+import { contextRepliesSinceBoundary, fmtTokens, latestContextReply, sessionContextMeter } from "../lib/chatContextMeter";
 import ChatServiceRecoveryNotice from "../components/ChatServiceRecoveryNotice";
 import ChatStatusNotice from "../components/ChatStatusNotice";
+import ChatToast, { type ChatToastNotice } from "../components/ChatToast";
 import { useSessionRuntimeModels } from "../lib/useSessionRuntimeModels";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
 import type { RuntimeContextUsage, RuntimeContextCapabilities, ProductContextState, ChatResponseMetadata as ResponseMetadata } from "../types";
 import ChatResponseMetadata from "./ChatResponseMetadata";
-import { compactConversation, runShoggothBackgroundAction, getShoggothProductStatus } from "../api/client";
+import { compactConversation, resumeChatAfterSummaryTimeout, runShoggothBackgroundAction, getShoggothProductStatus } from "../api/client";
 import { prepareChatInputForSend, prewarmChatSession } from "../api/client";
 import { listBackgroundTaskApprovals, listBackgroundTasks } from "../api/client";
 import type { BackgroundTask, BackgroundTaskReportMeta, BackgroundTaskStatus } from "../types";
@@ -31,20 +32,22 @@ import { publishSystemIssue } from "../lib/system-issues";
 import { setInspirationChatSession } from "../lib/inspiration-navigation";
 import { toSanitizedMarkdownHtml, formatReasoningMarkdown } from "../lib/markdown";
 import ChatMarkdown from "../components/ChatMarkdown";
+import ChatPublishedMedia from "../components/ChatPublishedMedia";
+import ChatMediaLightbox, { type ChatLightboxMedia } from "../components/ChatMediaLightbox";
 import ChatPlanDock from "../components/ChatPlanDock";
 import { chatMessagesWithoutPlans, latestChatPlan, withoutPlanSteps, type ChatPlanEntry as PlanEntry } from "../lib/chatPlan";
-import ChatUiArtifact from "../components/ChatUiArtifact";
+const ChatPageArtifact = lazy(() => import("../components/ChatPageArtifact"));
 import McpApprovalTarget from "../components/McpApprovalTarget";
-import LegacyChatUi from "../components/LegacyChatUi";
-import { revokeNativeUiEntries } from "../lib/chatUiDesktop";
-import { normalizeNativeUiPart, nativeUiSummary, groupNativeUiHistory, nativeUiLegacySources, type NativeUiArtifactPart } from "../lib/chatUiContent";
+import { normalizeNativePagePart, nativePageSummary, legacyUiFallbackText, groupNativeUiHistory, type NativePageArtifactPart } from "../lib/chatUiContent";
 import { createNativeChatFrameAssembler } from "../lib/nativeChatUiFrames";
 import { ChatMediaContext } from "../components/ChatMediaContext";
 import { installHtmlArtifacts, setSendPromptHandler, setHtmlArtifactScope } from "../lib/htmlArtifacts";
 import { readXHighCache, writeXHighCache, probeXHigh } from "../lib/thinkingCapability";
 import AgentAvatarView from "../components/AgentAvatar";
 import { imgCacheKey, putImages, getImages, fileCacheKey, putFiles, getFiles, getOperationAttachments, putOperationAttachments } from "../lib/imageCache";
-import { clipboardFile, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
+import { pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
+import type { InspirationAttachment } from "../types";
+import { normalizeMediaType } from "./inspiration-media";
 import {
   clearCachedChatHistoryExcept,
   deleteCachedChatHistory,
@@ -83,14 +86,16 @@ import {
   buildChatSendParams,
   runtimeComposerChoice, type ComposerModelSelection,
   nativeChatMedia,
+  uploadedAttachmentBytes,
   buildCompactParams,
   clearLiveTurnState,
   createLatestRequestGuard,
-  findChatSearchGroupKey,
+  findChatSearchMessage,
   keyedChatChildren,
   keyedChatGroups,
   keyedChatMessages,
   gatewayRequestPayloadBudget,
+  PAGE_QUOTE_MIME_TYPE,
   parseQuoteFromText,
   rejectPendingRpcForSocket,
   retryChatAttachments,
@@ -105,11 +110,13 @@ import {
   normalizeChatCanvasWidgetParts,
 } from "../lib/chatWidget";
 import ChatModelMenu from "./ChatModelMenu";
+import ChatRecoveryActions, { chatRecoveryCode, chatRecoveryCopy, type ChatRecoveryAction } from "../components/ChatRecoveryActions";
 import ChatSessionMenu from "./ChatSessionMenu";
 import ChatMessageNavigator, { type ChatMessageNavigationEntry } from "./ChatMessageNavigator";
 import { sessionReadAt, hasUnreadReply,
   observeSessionReply, readSessionThrough, supportsSessionUnread, anchorUnreadMessage } from "../lib/chatUnread";
 import { useChatUnread } from "../lib/useChatUnread";
+import { CHAT_MEDIA_READY_EVENT, ChatReplyScroll, chatContentTop } from "../lib/chatReplyScroll";
 import ChatAgentPanel, { type ChatAgentPanelKind } from "./ChatAgentPanel";
 import headerPanelCloseIcon from "../assets/figma/group-chat/group-details-close.svg";
 import headerFilesIcon from "../assets/figma/group-chat/group-files-trigger.svg";
@@ -191,7 +198,8 @@ import ChatThinkFastMenu from "./ChatThinkFastMenu";
 import { localizePermissionMode } from "../lib/permissionModeText";
 import type { ImmersivePhase } from "./immersive/immersiveBg";
 import type { ImmersiveLiveStatus, ImmersiveLiveTool } from "./immersive/ImmersiveStatusLine";
-import { IconSend, IconClip, IconSearch, IconStop } from "./chatIcons";
+import { IconSend, IconClip, IconRemoveAttachment, IconSearch, IconStop } from "./chatIcons";
+import ChatComposerTextarea from "./ChatComposerTextarea";
 import ChatFileButton, { ChatFileLabel } from "../components/ChatFileButton";
 import "./ChatPage.css";
 import GroupChatPanel, { GroupChatAvatar } from "./GroupChatPanel";
@@ -361,7 +369,7 @@ function globalSearchHitIdentity(hit: GlobalChatSearchHit | GlobalGroupChatSearc
   ].join("\u0000");
 }
 
-type PartType = "text" | "thinking" | "toolCall" | "toolResult" | "plan" | "prompt" | "timeline" | "canvas" | "ui_artifact";
+type PartType = "text" | "thinking" | "toolCall" | "toolResult" | "plan" | "prompt" | "timeline" | "canvas" | "page_artifact";
 
 interface GatewayContractSnapshot {
   protocol: number;
@@ -595,7 +603,7 @@ function normalizeOpenClawProgressCard(raw: unknown, expectedSessionKey: string)
 interface Part {
   type: PartType;
   activity?: boolean; // explicit public progress, distinct from answer text
-  uiArtifact?: NativeUiArtifactPart;
+  pageArtifact?: NativePageArtifactPart;
   segmentId?: string;
   sourceEventId?: string;
   preview?: ChatCanvasWidgetPreview;
@@ -667,6 +675,11 @@ interface ChatMsg {
   stopReason?: string;
   errorMessage?: string;
   errorCode?: string;
+  recoveryDraftRestored?: boolean;
+  canCompactAndContinue?: boolean;
+  contextRecoverySourceRunId?: string;
+  requiredInputTokens?: number;
+  summaryOnly?: boolean;
   toolName?: string;
   isError?: boolean;
   images?: string[];
@@ -966,11 +979,16 @@ const INTERRUPT_MARKERS = new Set(["[Request interrupted by user]", "[Request in
 function isInterruptMarker(m: ChatMsg): boolean {
   return m.role === "user" && !m.local && INTERRUPT_MARKERS.has(msgText(m));
 }
+function isContextMaintenanceNotice(m: ChatMsg): boolean {
+  return m.notice === "contextCompacted" || m.notice === "contextRenewed";
+}
 // Everything previews / row-times should skip: gateway heartbeat noise, hidden
 // inter-session inputs, and the injected automation prompts above. Other injected
 // prompts stay visible in the thread as compact rows.
 function isNoiseForPreview(m: ChatMsg): boolean {
   return isHeartbeatNoise(m)
+    || m.summaryOnly === true
+    || isContextMaintenanceNotice(m)
     || isScheduledCronUserMessage(m, msgText(m))
     || m.automation === "continuation"
     || isInterSessionUserMessage(m, msgText(m))
@@ -989,7 +1007,7 @@ export function chatHistoryWindow(raw: unknown[], size: number, key: string) {
   const visible = projected.filter(({ message: m }, index) =>
     (m.role === "user" || m.role === "assistant") && !m.notice && !isNoiseForPreview(m)
     && !hidden.has(actionIds[index])
-    && (m.parts.some(part => (part.type === "text" && !part.activity && !!part.text?.trim()) || part.type === "ui_artifact" || part.type === "canvas")
+    && (m.parts.some(part => (part.type === "text" && !part.activity && !!part.text?.trim()) || part.type === "page_artifact" || part.type === "canvas")
       || !!m.images?.length || !!m.files?.length || !!m.errorMessage));
   const first = visible[Math.max(0, visible.length - size)];
   if (!first) return { start: 0, count: 0, needsEarlier: true };
@@ -1171,7 +1189,7 @@ function recordActivity(key: string, at: number): void {
 function isUnreadReply(key: string, m: ChatMsg): boolean {
   return (m.role === "assistant" || sessionKindOf(key) === "channel" && m.role === "user" && !m.local)
     && !m.pending && !isNoiseForPreview(m)
-    && !!(!isHeartbeatAckText(lastText(m.parts)) || m.parts.some(p => p.type === "canvas" || p.type === "ui_artifact") || m.images?.length || m.files?.length);
+    && !!(!isHeartbeatAckText(lastText(m.parts)) || m.parts.some(p => p.type === "canvas" || p.type === "page_artifact") || m.images?.length || m.files?.length);
 }
 function latestUnreadReplyTime(key: string, messages: ChatMsg[]): number {
   return messages.reduce((latest, m) => isUnreadReply(key, m) ? Math.max(latest, m.ts ?? 0) : latest, 0);
@@ -1214,8 +1232,9 @@ function contentToText(content: unknown): string {
     return content
       .map((c) => {
         const cc = c as { type?: string; text?: string; thinking?: string };
-        const ui = normalizeNativeUiPart(c);
-        return ui ? nativeUiSummary(ui) : cc?.text ?? cc?.thinking ?? "";
+        const page = normalizeNativePagePart(c);
+        if (page) return nativePageSummary(page);
+        return legacyUiFallbackText(c) ?? cc?.text ?? cc?.thinking ?? "";
       })
       .join("");
   }
@@ -1275,6 +1294,10 @@ function planEntriesFromBlock(b: unknown): PlanEntry[] {
 // errorMessage swap below surfaces the actual error instead of this opaque text.
 const STREAM_ERROR_FALLBACK_TEXT = "[assistant turn failed before producing content]";
 
+function knownInputEstimate(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
 function normalize(raw: any): ChatMsg {
   if (raw?.__archiveDivider) return { role: "system", parts: [], divider: raw.__archiveDivider };
   // Custom display records belong to the assistant's output. In particular,
@@ -1309,12 +1332,18 @@ function normalize(raw: any): ChatMsg {
   const base: ChatMsg = {
     role,
     errorCode: typeof raw?.errorCode === "string" ? raw.errorCode : undefined,
+    canCompactAndContinue: raw?.shoggoth?.canCompactAndContinue === true || undefined,
+    contextRecoverySourceRunId: typeof raw?.shoggoth?.contextRecoverySourceRunId === "string"
+      ? raw.shoggoth.contextRecoverySourceRunId : undefined,
+    requiredInputTokens: knownInputEstimate(raw?.shoggoth?.requiredInputTokens),
+    summaryOnly: role === "system" && (raw?.shoggoth?.source === "compaction"
+      || /^(?:native-compaction-(?:advisory-)?|compaction-)[0-9a-f]{64}$/u.test(raw?.shoggoth?.runId ?? "")) || undefined,
     openclawPreambleIds: preambleIds.length ? preambleIds : undefined,
     openclawPreambleKey: preambleIds.length === 1 ? openClawPreambleKey(raw.__openclaw.runId, preambleIds[0]) : undefined,
     parts: [],
     historySource: raw?.historySource === "hermes" ? "hermes" : undefined,
     automation: raw?.automation === "continuation" ? "continuation"
-      : raw?.automation === "cron" || role === "user" && raw?.shoggoth?.source === "cron" ? "cron" : undefined,
+      : raw?.automation === "cron" || (role === "user" || role === "system") && raw?.shoggoth?.source === "cron" ? "cron" : undefined,
     proactiveNoticeId: typeof raw?.shoggoth?.proactiveNotice?.id === "string" ? raw.shoggoth.proactiveNotice.id : undefined,
     backgroundReport: role === "assistant" && typeof raw?.shoggoth?.backgroundTaskReport?.taskId === "string"
       ? raw.shoggoth.backgroundTaskReport as BackgroundTaskReportMeta : undefined,
@@ -1410,8 +1439,12 @@ function normalize(raw: any): ChatMsg {
   if (Array.isArray(content)) {
     for (const c of content) {
       const cc = c as { type?: string; id?: unknown; toolCallId?: unknown; text?: string; thinking?: string; toolName?: string; name?: string; arguments?: unknown; args?: unknown; input?: unknown; is_error?: boolean; durationS?: unknown; planEntries?: unknown; pluginAppCallId?: unknown };
-      const uiArtifact = normalizeNativeUiPart(cc);
-      if (uiArtifact) base.parts.push({ type: "ui_artifact", uiArtifact, segmentId: uiArtifact.segmentId, sourceEventId: uiArtifact.sourceEventId });
+      const pageArtifact = normalizeNativePagePart(cc);
+      const legacyUiText = pageArtifact ? null : legacyUiFallbackText(cc);
+      if (pageArtifact) base.parts.push({ type: "page_artifact", pageArtifact, segmentId: pageArtifact.segmentId, sourceEventId: pageArtifact.sourceEventId });
+      else if (legacyUiText) base.parts.push({ type: "text", text: legacyUiText,
+        ...(typeof (cc as any).segmentId === "string" ? { segmentId: (cc as any).segmentId } : {}),
+        ...(typeof (cc as any).sourceEventId === "string" ? { sourceEventId: (cc as any).sourceEventId } : {}) });
       else if (cc?.type === "thinking") base.parts.push({ type: "thinking", text: cc.thinking ?? "" });
       else if (cc?.type === "plan") {
         const planEntries = planEntriesFromBlock(cc);
@@ -1461,10 +1494,10 @@ function normalize(raw: any): ChatMsg {
       p.type === "toolCall" ||
       p.type === "toolResult" ||
       (p.type === "plan" && !!p.planEntries?.length) ||
-      p.type === "canvas" || p.type === "ui_artifact" ||
+      p.type === "canvas" || p.type === "page_artifact" ||
       (!!p.text?.trim() && p.text.trim() !== STREAM_ERROR_FALLBACK_TEXT),
   );
-  if (base.parts.some(part => part.type === "ui_artifact") && typeof raw?.errorMessage === "string") {
+  if (base.parts.some(part => part.type === "page_artifact") && typeof raw?.errorMessage === "string") {
     base.parts.push({ type: "text", text: `⚠ ${raw.errorMessage}`, segmentId: `${base.nativeDisplayId}:terminal-error` });
   }
   if (!hasRenderable && raw?.errorMessage) {
@@ -1627,11 +1660,11 @@ function applyToolStream(prev: ChatMsg[], tools: ToolEntry[], thinking = "", pla
   const out = prev.slice();
   for (let i = out.length - 1; i >= 0; i -= 1) {
     if (out[i].role === "assistant" && out[i].pending) {
-      const native = out[i].parts.some(part => part.type === "ui_artifact");
+      const native = out[i].parts.some(part => part.type === "page_artifact");
       const canvas = out[i].parts.filter((part) => part.type === "canvas");
       out[i] = { ...out[i], parts: native
         ? [...composePendingParts(tools, "", thinking, plan, prompts).filter(part => part.type !== "text"),
-          ...out[i].parts.filter(part => part.type === "text" || part.type === "ui_artifact")]
+          ...out[i].parts.filter(part => part.type === "text" || part.type === "page_artifact")]
         : composePendingParts(tools, lastText(out[i].parts), thinking, plan, prompts, canvas) };
       return out;
     }
@@ -1865,7 +1898,7 @@ function isRealActivity(m: ChatMsg): boolean {
   // 但工具段不含心跳记号、单看无法识别，每 30 分钟把 agent 顶成「刚刚」。锚定正文后它自然不算；
   // 真实轮次最终都会落一条正文回复，时间锚到那条，分钟级无差。
   if (m.role === "assistant") {
-    return m.parts.some((p) => p.type === "canvas" || p.type === "ui_artifact" || (p.type === "text" && !!p.text?.trim()));
+    return m.parts.some((p) => p.type === "canvas" || p.type === "page_artifact" || (p.type === "text" && !!p.text?.trim()));
   }
   return true;
 }
@@ -1890,12 +1923,42 @@ function collapseErrorRuns(msgs: ChatMsg[]): ChatMsg[] {
   return out;
 }
 
+function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
+  // A Page can be revised while the same Run is still streaming. History and
+  // live output can both contain its publication events, even across a user
+  // input boundary. Select one revision per Run and Page for display.
+  const latest = new Map<string, { revision: number; messageIndex: number; partIndex: number }>();
+  let hasRevisions = false;
+  for (const [messageIndex, message] of messages.entries()) {
+    if (message.role !== "assistant" || !message.nativeRunId) continue;
+    for (const [partIndex, { pageArtifact }] of message.parts.entries()) {
+      if (!pageArtifact) continue;
+      const key = `${message.nativeRunId}\0${pageArtifact.pageId}`;
+      const previous = latest.get(key);
+      if (previous) hasRevisions = true;
+      if (!previous || pageArtifact.revision >= previous.revision) {
+        latest.set(key, { revision: pageArtifact.revision, messageIndex, partIndex });
+      }
+    }
+  }
+  if (!hasRevisions) return messages;
+  return messages.map((message, messageIndex) => {
+    if (message.role !== "assistant" || !message.nativeRunId) return message;
+    const parts = message.parts.filter(({ pageArtifact }, partIndex) => {
+      const publication = pageArtifact && latest.get(`${message.nativeRunId}\0${pageArtifact.pageId}`);
+      return !publication || (publication.messageIndex === messageIndex && publication.partIndex === partIndex);
+    });
+    return parts.length === message.parts.length ? message : { ...message, parts };
+  });
+}
+
 function groupMessages(msgs: ChatMsg[]): Group[] {
   const groups: Group[] = [];
   // Published reminders are assistant bubbles with their own timestamp and actions.
   const standalone = (m: ChatMsg) => !!(m.divider || m.notice || m.proactiveNoticeId || m.backgroundReport
     || (m.role === "user" && (m.images?.length || m.files?.length)));
-  for (const m of msgs) {
+  for (const m of latestPageRevisions(msgs)) {
+    if (isContextMaintenanceNotice(m)) continue;
     const last = groups[groups.length - 1];
     // Group consecutive same-role messages into one visual block — INCLUDING
     // toolResults (was excluded), so a turn's tool-output cards stack tightly in
@@ -1931,6 +1994,7 @@ function groupMessages(msgs: ChatMsg[]): Group[] {
 const TURN_GAP_MS = 90_000;
 type NativeTurnTimeline = TurnTimelineState & { nativeRunId?: string; timing?: TurnTiming; activityId?: number };
 function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], nativeTimeline?: NativeTurnTimeline): ChatMsg[] {
+  msgs = msgs.filter(message => !message.summaryOnly);
   const observedRun = nativeTimeline?.nativeRunId;
   if (observedRun) {
     for (let index = msgs.length - 1; index >= 0; index -= 1) {
@@ -2064,7 +2128,7 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
     const startedAt = input?.role === "user" && (!inputRunId || inputRunId === runId) ? input.ts : undefined;
     const finishedAt = reply?.role === "assistant" && !reply.pending && !reply.settledPending
       && !reply.openclawPreambleKey && !msgs[i]?.pending
-      && reply.parts.some(part => part.type === "canvas" || part.type === "ui_artifact"
+      && reply.parts.some(part => part.type === "canvas" || part.type === "page_artifact"
         || (part.type === "text" && !part.activity && part.text?.trim())) ? reply.ts : undefined;
     const timing = snapshot?.timing ?? seg.find(message => message.turnTiming)?.turnTiming ?? settledSnapshot?.turnTiming
       ?? (startedAt != null && finishedAt != null && turnElapsedMs(startedAt, finishedAt) != null
@@ -2111,40 +2175,6 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
     }
   }
   return out;
-}
-
-// Size the send-anchor stream spacer so the thread's MAX scroll position puts the
-// anchored user bubble at the top of the viewport (same rest offset as the inner
-// padding-top under the floating header) — i.e. reserve exactly one viewport of
-// standing room below the bubble, minus whatever the growing reply already fills.
-// Returns the anchor's target scrollTop. Runs pre-paint per message pass: as the
-// reply streams in the spacer shrinks 1:1, so scrollHeight — and therefore the
-// user's viewport — holds perfectly still; once the reply overflows, the spacer
-// stays 0 and growth simply extends below the fold (no scrolling).
-// ≈4 条上文气泡的高度：发送后自己的消息不顶死在头部下沿，上方保留一段刚读过的
-// 上下文再锚定（R280 用户校准——"留出4个气泡的高度，不直接顶到最上面"）。
-const SEND_ANCHOR_CONTEXT_PX = 280;
-
-function sizeStreamSpacer(thread: HTMLDivElement, spacer: HTMLDivElement, anchorTop: number, anchorHeight: number, minimumScrollTop = 0): number {
-  const inner = spacer.parentElement;
-  const padTop = inner ? parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
-  const style = getComputedStyle(thread);
-  const bottomClearance = (parseFloat(style.getPropertyValue("--chat-fade-bottom")) || 0)
-    + (parseFloat(style.getPropertyValue("--chat-fade")) || 0);
-  // Keep the requested context above a new send where space permits. Short
-  // windows still need room for its first response below the sent bubble.
-  // For a tall user group, let its older content move above the viewport so
-  // the latest send, activity row and reply loader remain visible together.
-  const context = Math.min(SEND_ANCHOR_CONTEXT_PX,
-    thread.clientHeight - padTop - bottomClearance - anchorHeight - (140 + 68 + 6));
-  const target = Math.max(0, anchorTop - padTop - context);
-  const heightSansSpacer = thread.scrollHeight - spacer.offsetHeight;
-  // never reserve more than one viewport: standing room is at most "bubble at top,
-  // rest blank" — the cap bounds the damage if a measurement ever goes off the rails
-  // A shorter startup row must not clamp a viewport that is already below target.
-  const h = Math.min(thread.clientHeight, Math.max(0, Math.max(target, minimumScrollTop) + thread.clientHeight - heightSansSpacer));
-  spacer.style.height = `${h}px`;
-  return target;
 }
 
 // One-line plain-text snippet of a group (visible text parts, whitespace collapsed,
@@ -2530,13 +2560,25 @@ function keyThreadGroups(groups: ReturnType<typeof keyedChatGroups<Group>>) {
       images: message.item.images?.length ? keyedChatChildren(message.item, "image", message.item.images) : [],
       files: message.item.files?.length ? keyedChatChildren(message.item, "file", message.item.files) : [],
       parts: keyedChatChildren(message.item, "part", message.item.parts),
+      publishedFileParts: message.item.role === "assistant" && !message.item.pending && !message.item.local
+        && !message.item.isError && message.item.stopReason !== "error"
+        ? message.item.parts.flatMap(part => part.type === "text" && part.text?.includes("/managed-files/") ? [part.text] : []) : [],
     })),
   }));
+}
+
+function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, nestedBackdrop?: boolean) {
+  return parts.flatMap(({ item, key }) => item.type === "page_artifact" && item.pageArtifact
+    ? [<Suspense key={key} fallback={null}>
+      <ChatPageArtifact part={item.pageArtifact} previewScope={previewScope} nestedBackdrop={nestedBackdrop} />
+    </Suspense>]
+    : []);
 }
 
 interface ChatThreadViewProps {
   keyedThreadGroups: ReturnType<typeof keyThreadGroups>;
   t: TFn;
+  nestedPageReader?: boolean;
   standaloneActivityFor(message: ChatMsg): ChatTurnActivity | undefined;
   footerActivityFor(group: Group, message: ChatMsg): ChatTurnActivity | undefined;
   openTimelineModal(activity: ChatTurnActivity): void;
@@ -2547,16 +2589,11 @@ interface ChatThreadViewProps {
   agentName?: string;
   groupRefs?: { current: Map<string, HTMLDivElement> };
   openMenu?: (event: ReactMouseEvent, group: Group, text?: string, attachment?: MessageAttachment) => void;
-  searchTargetGroupKey?: string | null;
-  setLightbox?: (value: { src: string; kind: "image" | "video" }) => void;
+  setLightbox?: (value: ChatLightboxMedia) => void;
   revealAttachmentFile?: (file: ChatFile) => Promise<void>;
   activeBackend?: string;
   activeKey?: string | null;
-  activeBackendDescriptor?: { surfaces: { agentHarness?: boolean } };
   activeLegacyHtmlPolicy?: Parameters<typeof ChatMarkdown>[0]["htmlArtifactPolicy"];
-  immersive?: boolean;
-  latestNativeUiSourceEventId?: string;
-  send?: (method: string, params: unknown) => Promise<unknown>;
   sendCanvasWidgetPrompt?: (ownerSessionKey: string, text: string) => void;
   canPinActiveCanvas?: boolean;
   pinnedSessionBoardWidgets?: Set<string>;
@@ -2565,12 +2602,14 @@ interface ChatThreadViewProps {
   jumpToQuoted?: (snippet: string) => void;
   latestUserMessageKey?: string;
   latestAssistantMessageKeys?: Set<string>;
+  latestReplyMessages?: ReadonlySet<ChatMsg>;
   imageContext?: { backendId: string; sessionKey: string };
   renderGroupContinuation?: (message: ChatMsg) => ReactNode;
   renderBackgroundTasks?: (message: ChatMsg) => ReactNode;
   openTaskDetails?: (taskId: string) => void;
   sending?: boolean;
   retryErrorGroup?: (group: Group) => void;
+  renderErrorRecovery?: (group: Group, message: ChatMsg) => ReactNode;
   compactContext?: () => void;
   copyText?: (text: string, media: MessageAttachment[]) => void;
   quoteGroup?: (group: Group, msgIndex?: number, partIndex?: number) => void;
@@ -2580,14 +2619,16 @@ interface ChatThreadViewProps {
 }
 
 function ChatThreadView({
-  keyedThreadGroups, t, standaloneActivityFor, footerActivityFor, openTimelineModal, respondPrompt, liveTurn, liveBubble,
-  runWait, agentName, groupRefs, openMenu, searchTargetGroupKey, setLightbox, revealAttachmentFile,
-  activeBackend = "shoggoth", activeKey, activeBackendDescriptor, activeLegacyHtmlPolicy, immersive, latestNativeUiSourceEventId,
-  send, sendCanvasWidgetPrompt, canPinActiveCanvas, pinnedSessionBoardWidgets, sessionBoardMutating, pinCanvasWidget,
-  jumpToQuoted, latestUserMessageKey, latestAssistantMessageKeys, imageContext, renderGroupContinuation,
-  renderBackgroundTasks, openTaskDetails, sending, retryErrorGroup, compactContext, copyText, quoteGroup, pinnedIds, pinGroup, deleteGroup,
+  keyedThreadGroups, t, nestedPageReader, standaloneActivityFor, footerActivityFor, openTimelineModal, respondPrompt, liveTurn, liveBubble,
+  runWait, agentName, groupRefs, openMenu, setLightbox, revealAttachmentFile,
+  activeBackend = "shoggoth", activeKey, activeLegacyHtmlPolicy,
+  sendCanvasWidgetPrompt, canPinActiveCanvas, pinnedSessionBoardWidgets, sessionBoardMutating, pinCanvasWidget,
+  jumpToQuoted, latestUserMessageKey, latestAssistantMessageKeys, latestReplyMessages, imageContext, renderGroupContinuation,
+  renderBackgroundTasks, openTaskDetails, sending, retryErrorGroup, renderErrorRecovery, compactContext, copyText, quoteGroup, pinnedIds, pinGroup, deleteGroup,
 }: ChatThreadViewProps) {
   const livePending = liveTurn?.pending;
+  const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
+  const openPublishedMedia = useCallback((src: string, kind: ChatLightboxMedia["kind"]) => setLightbox?.({ src, kind }), [setLightbox]);
   return keyedThreadGroups.map(({ item: g, key: groupRenderKey, messages: keyedMessages }) => {
     if (g.msgs.length === 1 && g.msgs[0].divider) {
       const d = g.msgs[0].divider;
@@ -2609,9 +2650,7 @@ function ChatThreadView({
       return (
         <div key={groupRenderKey} className="chat-reset-divider">
           <span className="chat-reset-divider__label" title={n.parts.find((p) => p.text)?.text || undefined}>
-            {t(n.notice === "contextCompacted" ? "chat.compactedCtx"
-              : n.notice === "contextRenewed" ? "chat.renewedCtx"
-              : n.notice === "runInterrupted" ? "chat.runInterruptedNotice"
+            {t(n.notice === "runInterrupted" ? "chat.runInterruptedNotice"
               : n.notice === "processComplete" ? "chat.processCompleteNotice" : "chat.modelSwitchedNotice")}
             {n.notice === "modelSwitch" && n.model ? ` · ${n.model}` : ""}
           </span>
@@ -2619,6 +2658,7 @@ function ChatThreadView({
       );
     }
     const last = g.msgs[g.msgs.length - 1];
+    const recovery = renderErrorRecovery?.(g, last);
     const reportTaskId = last.backgroundReport?.taskId;
     const cls = g.role === "user" ? "is-user" : g.role === "toolResult" ? "is-tool" : "is-assistant";
     // A saved pin can belong to any message after groups merge.
@@ -2630,7 +2670,7 @@ function ChatThreadView({
       (m.images?.length ?? 0) > 0 ||
       (m.files?.length ?? 0) > 0 ||
       m.parts.some((p) =>
-        p.type === "canvas" || p.type === "ui_artifact"
+        p.type === "canvas" || p.type === "page_artifact"
           ? true
           : p.type === "prompt"
           ? !!p.promptEntry
@@ -2670,12 +2710,13 @@ function ChatThreadView({
         }}
         onContextMenu={(e) => openMenu?.(e, g)}
       >
-        <div className={`chat-group ${cls}${searchTargetGroupKey === groupRenderKey ? " is-search-target" : ""}`}>
+        <div className={`chat-group ${cls}`}>
           <div className="chat-group__stack">
             {/* display:contents 包装不产生盒子（stack 的 flex/gap 不受影响），
                 只为右键菜单提供 data-mi 落点定位（R154 按气泡引用） */}
-            {keyedMessages.map(({ item: m, key: messageRenderKey, images: keyedImages, files: keyedFiles, parts: keyedParts }, mi) => (
-              <div key={messageRenderKey} data-mi={mi} data-message-key={messageRenderKey} data-chat-message-id={m.actionId} style={{ display: "contents" }}>
+            {keyedMessages.map(({ item: m, key: messageRenderKey, images: keyedImages, files: keyedFiles, parts: keyedParts, publishedFileParts }, mi) => (
+              <div key={messageRenderKey} data-mi={mi} data-message-key={messageRenderKey} data-chat-message-id={m.actionId}
+                data-chat-reply-message={latestReplyMessages?.has(m) || undefined} style={{ display: "contents" }}>
                 {m.images?.length ? (
                   <div className="chat-att-row">
                     {keyedImages.map(({ item: src, key: imageRenderKey }, imageIndex) => (
@@ -2745,10 +2786,7 @@ function ChatThreadView({
                     ? renderActivityBubble(standaloneActivityFor(m), openTimelineModal) : null;
                   return preview ? <div key={k} className="chat-bubble is-activity-loading">{preview}</div> : null;
                 }
-                if (p.type === "ui_artifact" && p.uiArtifact) {
-                  return <ChatUiArtifact key={k} part={p.uiArtifact} backend={activeBackend}
-                  agentId={agentOf(activeKey || "")} sessionKey={activeKey || ""} visible={!immersive} autoActivate={p.uiArtifact.sourceEventId === latestNativeUiSourceEventId} onCancel={send && (runId => send("chat.abort", { sessionKey: activeKey, runId }))} />;
-                }
+                if (p.type === "page_artifact") return null;
                 if (p.type === "canvas") {
                   if (!sendCanvasWidgetPrompt) return null;
                   return (
@@ -2871,9 +2909,10 @@ function ChatThreadView({
                   const rawErr = p.text ?? "";
                   const translated = rawErr ? translateGatewayError(rawErr, t) : "";
                   const shownErr = m.errPrefix ? t(m.errPrefix, { msg: translated || t("chat.unknown") }) : translated;
+                  const guided = pi === m.parts.length - 1 && (m === last ? recovery : renderErrorRecovery?.(g, m));
                   return (
                     <div key={k} className="chat-bubble is-error" data-qp={pi} data-selectable-text title={translated !== rawErr && rawErr ? rawErr : undefined}>
-                      {shownErr}
+                      {guided || shownErr}
                       {pi === m.parts.length - 1 && (m.repeat ?? 1) > 1 ? (
                         <span
                           className="chat-bubble__repeat"
@@ -2953,17 +2992,22 @@ function ChatThreadView({
                         htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
                       />
                     ) : null}
-                    {activeBackendDescriptor?.surfaces.agentHarness === true && pi === m.parts.map(part => part.type).lastIndexOf("text")
-                      ? nativeUiLegacySources(m).map(({ text, sourceEventId }) => <LegacyChatUi key={`legacy:${sourceEventId}`} text={text}
-                        sourceEventId={sourceEventId} backend={activeBackend} agentId={agentOf(activeKey || "")} sessionKey={activeKey || ""} visible={!immersive} />) : null}
                   </Fragment>
                 );
                 })}
+                {setLightbox && publishedFileParts.length > 0 && (
+                  <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openPublishedMedia} />
+                )}
                 {renderGroupContinuation?.(m)}
                 {renderBackgroundTasks?.(m)}
               </div>
             ))}
             {g === liveTurn?.group && liveBubble && <ChatLiveActivityBubble className="chat-bubble" {...liveBubble} />}
+            {/* The publication event can precede the final answer in the transcript. */}
+            {keyedMessages.map(({ key, parts }, mi) => {
+              const cards = renderPageArtifactCards(parts, pagePreviewScope, nestedPageReader);
+              return cards.length ? <div key={key} data-mi={mi} style={{ display: "contents" }}>{cards}</div> : null;
+            })}
           </div>
           {g.role !== "toolResult" && (
           <div className="chat-group__footer">
@@ -2974,7 +3018,7 @@ function ChatThreadView({
               </>
             ) : null}
             <ChatResponseMetadata metadata={metadata} fallbackModel={last.model} />
-            {!last.pending && last.automation !== "cron" && !last.errorCode?.startsWith("PRODUCT_COMPACTION_") && isErrorTurn(last) && retryErrorGroup && (
+            {!recovery && !last.pending && last.automation !== "cron" && !last.errorCode?.startsWith("PRODUCT_COMPACTION_") && isErrorTurn(last) && retryErrorGroup && (
               <button
                 type="button"
                 className="chat-copybtn chat-retrybtn"
@@ -2985,7 +3029,7 @@ function ChatThreadView({
                 <IconRetry />
               </button>
             )}
-            {!last.pending && isErrorTurn(last) && offersCompactContext(last) && compactContext && (
+            {!recovery && !last.pending && isErrorTurn(last) && offersCompactContext(last) && compactContext && (
               <button type="button" className="chat-compactbtn" disabled={sending} onClick={compactContext}>
                 {t("chat.compactContext")}
               </button>
@@ -3062,6 +3106,7 @@ type BackgroundChatRun = {
   active: boolean | null;
   timeline: TurnTimelineState;
   text: string;
+  nativeReply?: ChatMsg;
   finalReply?: boolean;
   recent: ChatMsg[];
   wait?: ChatRunWaitState;
@@ -3073,12 +3118,18 @@ const emptyBackgroundRun = (id?: string): BackgroundChatRun => ({
 });
 
 function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: BackgroundChatEvent) {
-  const id = typeof payload.nativeRunId === "string" ? payload.nativeRunId : previous.id;
+  const message = payload.message as { content?: unknown; shoggoth?: { runId?: unknown; nativeUiVersion?: unknown } } | undefined;
+  const id = typeof payload.nativeRunId === "string" ? payload.nativeRunId
+    : typeof message?.shoggoth?.runId === "string" ? message.shoggoth.runId : previous.id;
   const state = id !== previous.id ? emptyBackgroundRun(id) : previous;
   let live = { ...state };
   const kind = typeof payload.state === "string" ? payload.state : "";
-  const message = payload.message as { content?: unknown } | undefined;
-  const text = contentToText(message?.content) || contentToText(message);
+  const nativeReply = ["delta", "final", "aborted"].includes(kind) && message?.shoggoth?.nativeUiVersion === 1
+    && Array.isArray(message.content) && message.content.some(part => normalizeNativePagePart(part))
+    ? normalize(message) : undefined;
+  const text = nativeReply
+    ? nativeReply.parts.filter(part => part.type === "text" && !part.activity).map(part => part.text ?? "").join("")
+    : contentToText(message?.content) || contentToText(message);
   let step: TurnEvent | undefined;
   if (event === "session.tool") {
     const tool = payload.data as { toolCallId?: string; id?: string; name?: string; phase?: string; args?: unknown; result?: unknown;
@@ -3104,13 +3155,20 @@ function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: Ba
   } else if (kind === "delta") {
     live.active = true;
     live.finalReply = payload.replyPhase === "final_answer" ? true : payload.replyPhase === "commentary" ? false : live.finalReply;
-    live.text = mergeLiveText(live.text, text);
+    live.nativeReply = nativeReply;
+    live.text = nativeReply ? text : mergeLiveText(live.text, text);
+    for (const part of nativeReply?.parts ?? []) {
+      if (part.type === "text" && part.activity && part.segmentId && part.text) {
+        live.timeline = reduceTimeline(live.timeline, { kind: "progress", text: part.text, activityId: part.segmentId }, Date.now());
+      }
+    }
     step = { kind: "delta", text };
   } else if (kind === "interim" && message) {
     const canonical = normalize(message);
     const progress = canonical.parts.find(part => part.type === "text" && part.activity);
     live.active = true;
     live.text = "";
+    live.nativeReply = undefined;
     live.finalReply = undefined;
     if (!state.recent.some(item => item.nativeRunId === id && msgText(item) === text)) {
       live.recent = [...state.recent.slice(-49), { ...canonical, nativeRunId: canonical.nativeRunId ?? id }];
@@ -3119,11 +3177,12 @@ function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: Ba
   } else if (kind === "final" || kind === "aborted" || kind === "error") {
     live.active = false;
     const finalText = text || (kind === "error" && typeof payload.errorMessage === "string" ? payload.errorMessage : "");
-    if (finalText) live.recent = [...state.recent, {
-      ...normalize(message ?? { role: kind === "error" ? "system" : "assistant", content: finalText, timestamp: Date.now() }),
+    if (nativeReply || finalText) live.recent = [...state.recent, {
+      ...(nativeReply ?? normalize(message ?? { role: kind === "error" ? "system" : "assistant", content: finalText, timestamp: Date.now() })),
       nativeRunId: id,
     }];
     live.text = "";
+    live.nativeReply = undefined;
     step = kind === "error" ? { kind: "error", message: finalText }
       : kind === "aborted" ? { kind: "aborted" } : { kind: "final", text: finalText };
   } else if (kind === "prompt") {
@@ -3134,7 +3193,7 @@ function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: Ba
     step = { kind: "promptExpire", requestId: payload.requestId };
   }
   if (step) live.timeline = reduceTimeline(live.timeline, step, Date.now());
-  const hasOutput = !!live.text || live.timeline.steps.length > 0;
+  const hasOutput = !!live.text || !!live.nativeReply || live.timeline.steps.length > 0;
   live.wait = updateChatRunWait(live.wait, { ...payload, state: kind }, hasOutput);
   return live;
 }
@@ -3148,7 +3207,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
   const [earlier, setEarlier] = useState(false);
   const [run, setRun] = useState(() => emptyBackgroundRun());
   const [process, setProcess] = useState<ChatTurnActivity | null>(null);
-  const [lightbox, setLightbox] = useState<{ src: string; kind: "image" | "video" } | null>(null);
+  const [lightbox, setLightbox] = useState<ChatLightboxMedia | null>(null);
   const [planExpanded, setPlanExpanded] = useState(false);
   const [dismissedPlan, setDismissedPlan] = useState<string | null>(null);
   const connectionRef = useRef<BackgroundChatConnection | null>(null);
@@ -3213,18 +3272,42 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       shoggoth: { nativeUiVersion: 1, runId: item.runId, sourceEventId: item.id },
     })) ?? [];
     const saved = groupNativeUiHistory(raw).map(normalize);
-    const savedText = new Set(saved.filter(item => item.role !== "user").map(item => `${item.nativeRunId ?? ""}:\0${msgText(item)}`));
-    const recent = run.recent.filter(item => !savedText.has(`${item.nativeRunId ?? ""}:\0${msgText(item)}`));
+    const textKey = (item: ChatMsg, text: string) => `${item.nativeRunId ?? ""}:\0${text.trim()}`;
+    const savedText = new Set<string>();
+    const savedSourceIds = new Set<string>();
+    for (const item of saved) {
+      if (item.role === "user") continue;
+      savedText.add(textKey(item, msgText(item)));
+      if (item.role !== "assistant") continue;
+      for (const part of item.parts) {
+        if (part.type === "text") savedText.add(textKey(item, part.text ?? ""));
+        if (part.sourceEventId) savedSourceIds.add(part.sourceEventId);
+      }
+    }
+    const nativeReplyParts = (item: ChatMsg) => item.parts.filter(part => {
+      // The shared turn projection coalesces Page revisions. Leave the live
+      // card as the last occurrence until the canonical history takes over.
+      if (part.pageArtifact) return true;
+      if (part.sourceEventId) return !savedSourceIds.has(part.sourceEventId);
+      return part.type !== "text" || !savedText.has(textKey(item, part.text ?? ""));
+    });
+    const recent = run.recent.flatMap(item => item.parts.some(part => part.pageArtifact)
+      ? [{ ...item, parts: nativeReplyParts(item) }]
+      : savedText.has(textKey(item, msgText(item))) ? [] : [item]);
     // Give the original instruction to the normal turn reducer, then keep its
     // one presentation in the task brief above this conversation.
     const sequence = [...saved, ...recent];
     const active = run.active ?? ["starting", "queued", "running", "stopping", "waiting_input", "waiting_approval"].includes(detail.task.status);
-    if (active || prompt) {
-      sequence.push({ role: "assistant", nativeRunId: run.id ?? detail.interaction?.runId ?? saved.at(-1)?.nativeRunId,
-        pending: true, finalReplyStreaming: run.finalReply, parts: composePendingParts([], run.text, "", [], prompt ? [prompt] : []) });
+    if (active || prompt || run.nativeReply) {
+      sequence.push({ ...run.nativeReply, role: "assistant", nativeRunId: run.id ?? detail.interaction?.runId ?? saved.at(-1)?.nativeRunId,
+        pending: active || !!prompt, finalReplyStreaming: run.finalReply,
+        parts: run.nativeReply
+          ? [...(prompt ? [{ type: "prompt", promptEntry: prompt } as Part] : []), ...nativeReplyParts(run.nativeReply)]
+          : composePendingParts([], run.text, "", [], prompt ? [prompt] : []) });
     }
     return { sequence, active };
-  }, [fallbackMessages, detail.task.status, detail.interaction?.runId, history, prompt, run.active, run.finalReply, run.id, run.recent, run.text]);
+  }, [fallbackMessages, detail.task.status, detail.interaction?.runId, history, prompt,
+    run.active, run.finalReply, run.id, run.nativeReply, run.recent, run.text]);
 
   const projection = useMemo(() => {
     const pending = messages.sequence.at(-1)?.pending ? messages.sequence.at(-1) : undefined;
@@ -3247,7 +3330,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
         footerGroups.set(owner, group);
     }
     const runId = livePending?.nativeRunId;
-    const maintenanceWait = run.wait?.kind === "queued" || run.wait?.stage === "reconnecting"
+    const maintenanceWait = run.wait?.kind === "queued" || run.wait?.stage === "compacting" || run.wait?.stage === "reconnecting"
       ? chatRunWaitActivity(run.wait) : undefined;
     const activity = livePending && !livePending.finalReplyStreaming ? {
       steps: withStartupWait(owners.get(activityOwnerOf(livePending))?.steps
@@ -3288,7 +3371,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       onClick={() => void load(true)}>{t(earlier ? "chat.historyLoadingEarlier" : "chat.messageNavigatorEarlier")}</button>}
     {historyError && <button className="chat-archive-bar is-retry" type="button" onClick={() => void load()}>
       {t("chat.historyRetry")}</button>}
-    <ChatThreadView keyedThreadGroups={projection.keyed} t={t} agentName={agentName} respondPrompt={respond}
+    <ChatThreadView keyedThreadGroups={projection.keyed} t={t} agentName={agentName} respondPrompt={respond} activeKey={sessionKey} nestedPageReader
       liveTurn={projection.liveTurn} liveBubble={projection.liveTurn && (preview || !prompt && !run.text.trim())
         ? { preview, onOpen: projection.activity?.steps.length ? () => openProcess(projection.activity!) : undefined } : undefined}
       runWait={run.wait} openTimelineModal={openProcess}
@@ -3311,10 +3394,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       onDismiss={() => setDismissedPlan(run.id ?? scope)} /> : null}
     <ChatProcessDialog open={!!openActivity} steps={openActivity?.steps ?? []} timing={openActivity?.timing} nestedBackdrop
       status={openActivity?.live && messages.active ? "running" : "done"} onClose={() => setProcess(null)} />
-    {lightbox && <div className="chat-lightbox" role="dialog" aria-modal="true" onClick={() => setLightbox(null)}>
-      {lightbox.kind === "video" ? <video className="chat-lightbox__video" src={lightbox.src} controls autoPlay />
-        : <img className="chat-lightbox__img" src={lightbox.src} alt="" />}
-    </div>}
+    {lightbox && <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />}
   </>;
 }
 
@@ -3322,7 +3402,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
 
 function ChatPageApp() {
   const routerLocation = useLocation();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const confirm = useConfirm();
   const appToast = useToast();
   const chatBackendCatalog = useBackendCatalog("chat");
@@ -3488,8 +3568,8 @@ function ChatPageApp() {
   // 沉浸 composer 的 textarea + 沉浸态镜像 ref：focusComposer / type-anywhere 在沉浸打开时
   // 必须落焦沉浸层的输入框——普通 composer 被覆盖层盖住，聚焦它等于把键击打进看不见的框。
   const immersiveInputRef = useRef<HTMLTextAreaElement | null>(null);
-  // 本地发送单调计数：沉浸层 R280 mirror 的「发送即锚定」触发信号（见 sendChatMessage）。
-  const [immersiveSendSeq, setImmersiveSendSeq] = useState(0);
+  const [latestSend, setLatestSend] = useState<{ key: string; sequence: number }>();
+  const sendSeq = latestSend?.sequence ?? 0;
   const immersiveRef = useRef(immersive);
   immersiveRef.current = immersive;
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -3518,7 +3598,7 @@ function ChatPageApp() {
   // Click-to-zoom overlay for chat media (agent MEDIA: images + user-sent images
   // and videos). Holds what to show full-size, null = closed. Videos play with
   // native controls; images render as before.
-  const [lightbox, setLightbox] = useState<{ src: string; kind: "image" | "video" } | null>(null);
+  const [lightbox, setLightbox] = useState<ChatLightboxMedia | null>(null);
   // The expanded view follows the selected reducer instance through its terminal
   // event. A new turn may reuse step IDs, but must not replace the selected turn.
   const [timelineModal, setTimelineModal] = useState<(ChatTurnActivity & { sessionKey: string; timeline?: NativeTurnTimeline;
@@ -3539,14 +3619,7 @@ function ChatPageApp() {
     if (tl?.nativeRunId) return [];
     return visibleTimelineSteps(tl?.steps ?? []);
   };
-  useEffect(() => {
-    if (!lightbox) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLightbox(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [lightbox]);
+  useEffect(() => { setLightbox(null); }, [activeKey, activeGroupId, routerLocation.pathname]);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const messagesRef = useRef<ChatMsg[]>(messages);
   messagesRef.current = messages;
@@ -3672,6 +3745,11 @@ function ChatPageApp() {
   const archivePrefixRef = useRef<{ key: string; msgs: ChatMsg[] }>({ key: "", msgs: [] });
   const archivePagesRef = useRef<{ key: string; raw: any[]; start: number } | null>(null);
   const [input, setInput] = useState("");
+  const restoredRecoveryRef = useRef<{ key: string; source: string | ChatMsg } | null>(null);
+  const [startingContextRecoveries, setStartingContextRecoveries] = useState<Set<string>>(() => new Set());
+  const [modelRecovery, setModelRecovery] = useState<{ key: string; tokens: number } | null>(null);
+  const dismissModelRecovery = useCallback(() => setModelRecovery(null), []);
+  const recoveryRequiredTokens = modelRecovery?.key === activeKey ? modelRecovery?.tokens : undefined;
   const [sending, setSending] = useState(false);
   // 待发队列（per-session，R357）：ref 为唯一真相（事件回调同步读写），queueTick 只负责
   // 触发渲染——liveToolsRef 同款模式。刷新即丢，与输入框草稿同命（有意不持久化：
@@ -3958,12 +4036,7 @@ function ChatPageApp() {
   // （广播早于切换），只能自己退避重试。每 agent 最多 3 次，成功即停。
   const capsRetryRef = useRef<Record<string, number>>({});
   const [listening, setListening] = useState(false);
-  const [toast, setToast] = useState<{
-    text: string;
-    kind: "pending" | "success" | "error";
-    // Optional inline action (e.g. 撤销 after a local hide).
-    action?: { label: string; run: () => void };
-  } | null>(null);
+  const [toast, setToast] = useState<ChatToastNotice | null>(null);
   useEffect(() => {
     if (toast?.kind !== "error") return;
     // Some failure paths have no local timer. Every error still expires, while
@@ -3981,8 +4054,9 @@ function ChatPageApp() {
     status: "idle",
     result: null,
   });
-  const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+  const immersiveModelButtonRef = useRef<HTMLButtonElement>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const preparingSecretInputRef = useRef(new Set<string>());
   // Always points at the latest sendChatMessage, so a widget's sendPrompt (wired
@@ -4121,13 +4195,12 @@ function ChatPageApp() {
   const globalSearchMoreAbortRef = useRef<AbortController | null>(null);
   const globalSearchTokenRef = useRef(0);
   const [pendingSearchJump, setPendingSearchJump] = useState<PendingSearchJump | null>(null);
+  const searchJumpInActiveSession = pendingSearchJump?.key === activeKey;
   const pendingSearchJumpKeyRef = useRef<string | null>(null);
   const searchJumpTokenRef = useRef(0);
   const searchJumpRequestTokenRef = useRef<number | null>(null);
   const searchHistoryWindowKeyRef = useRef<string | null>(null);
-  const [searchTargetGroupKey, setSearchTargetGroupKey] = useState<string | null>(null);
-  const searchTargetClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearMessageNavigationTargetRef = useRef<(() => void) | null>(null);
+  const clearLocatedMessageRef = useRef<(() => void) | null>(null);
   // Auto-stick depends on proximity to the bottom; the jump pill independently
   // depends on whether any part of the latest rendered message is visible.
   const [showJump, setShowJump] = useState(false);
@@ -4136,24 +4209,8 @@ function ChatPageApp() {
   const threadRef = useRef<HTMLDivElement | null>(null);
   const settledKeyRef = useRef<string | null>(null);
   const latestMessagePartsRef = useRef<Element[]>([]);
-  // Send-anchor (R280): on my own send, park the sent user bubble at the TOP of the
-  // viewport in ONE deliberate reposition and open a spacer below it, so the reply
-  // streams into standing room instead of stick-to-bottom yanking the thread up
-  // under whoever is still reading. sendAnchorRef = one-shot request armed by
-  // sendChatMessage, consumed by the scroll layout-effect. anchoredRef = anchored
-  // mode: no auto-stick until the next send / session switch (the jump pill covers
-  // "take me down"). The anchor element/document coordinate is NOT stored — every pass re-resolves the
-  // last `.chat-group.is-user` element and measures it fresh, because the thread is
-  // rebuilt under us mid-turn (reload-on-final + archive re-paste) and any stored
-  // coordinate/element goes stale there (live-tested: a stored content-y drifted by
-  // a whole archive prepend and blew the spacer up to 15k px of blank). streamSpacerRef
-  // = the spacer div at the end of the thread, sized imperatively pre-paint (no
-  // state, no re-render per delta).
-  const sendAnchorRef = useRef(false);
-  const anchoredRef = useRef(false);
-  // Viewport-relative only; document coordinates are remeasured after every update.
-  const anchoredUserOffsetRef = useRef<number | null>(null);
-  const streamSpacerRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledSendSeqRef = useRef(sendSeq);
+  const replyScroll = useRef(new ChatReplyScroll()).current;
   // Per-session composer drafts: switching agents preserves the half-typed message.
   const inputRef = useRef("");
   const draftsRef = useRef<Map<string, string>>(new Map());
@@ -4179,6 +4236,7 @@ function ChatPageApp() {
   const [quote, setQuote] = useState<{ key: string; text: string; media?: MessageAttachment[] } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; group: Group; copyText: string; media: MessageAttachment[];
     attachmentTarget?: MessageAttachment; msgIndex?: number; partIndex?: number;
+    pageTarget?: { key: string; part: NativePageArtifactPart };
     backgroundTask?: { key: string; taskId: string };
     continuation?: { sessionKey: string; reference: ContinuationReference } } | null>(null);
   const [advancedProbe, setAdvancedProbe] = useState<{
@@ -4418,7 +4476,8 @@ function ChatPageApp() {
     // Reselecting the current session is an explicit latest-message request.
     // Running sessions also need their live tail: a local snapshot deliberately
     // suppresses canonical commits, so waiting for historyLoaded would never land.
-    const landOnUnread = prevKey !== key && !inFlightRef.current.has(key) && !isSessionReplyPending(session);
+    const landOnUnread = prevKey !== key && pendingSearchJumpKeyRef.current !== key
+      && !inFlightRef.current.has(key) && !isSessionReplyPending(session);
     unreadLandingRef.current = landOnUnread
       ? { key, after: sessionReadAt(unreadStateRef.current, key), pending: true, confirmed: unreadReadyRef.current }
       : null;
@@ -4449,6 +4508,7 @@ function ChatPageApp() {
     // selected Agent. Its new DOM needs an initial landing even for the same key.
     settledKeyRef.current = null;
     atBottomRef.current = true;
+    replyScroll.reset();
     activeKeyRef.current = key;
     stoppedScrollKeyRef.current = null;
     setActiveKey(key);
@@ -4474,7 +4534,7 @@ function ChatPageApp() {
     writeLastActive(key);
     rememberChosen(key);
     setSending(inFlightRef.current.has(key));
-  }, [decorateHistoryWithLiveState, historyPager, rememberChosen]);
+  }, [decorateHistoryWithLiveState, historyPager, rememberChosen, replyScroll]);
 
   const chatHistoryController = useMemo(() => createHistoryController<ChatMsg>({
     backendOfSession,
@@ -5386,19 +5446,6 @@ function ChatPageApp() {
         setBackgroundApprovalRevision(value => value + 1);
         return;
       }
-      if (f.type === "event" && f.event === "chat.ui.revoked") {
-        const payload = f.payload;
-        if (typeof payload?.sessionKey === "string") revokeNativeUiEntries(payload.sessionKey, payload.artifactId, payload.revision, payload.reason);
-        return;
-      }
-      if (f.type === "event" && f.event === "chat.ui.operation") {
-        const key = f.payload?.sessionKey;
-        if (typeof key === "string" && f.payload?.operation?.runId) {
-          bumpSession(key, Date.now());
-          if (key === activeKeyRef.current) void loadHistory(key, { refresh: true });
-        }
-        return;
-      }
       if (f.type === "event" && f.event === "agents.changed") {
         // Service 恢复不一定重连 Proxy，也不一定产生 group.changed。
         if (activeGroupIdRef.current) emitGroupChanged(activeGroupIdRef.current);
@@ -5451,7 +5498,7 @@ function ChatPageApp() {
         }
         const nativeRunId = p.message?.shoggoth?.nativeUiVersion === 1
           && typeof p.message.shoggoth.runId === "string" ? p.message.shoggoth.runId
-          : sk && p.state === "status" && typeof p.nativeRunId === "string"
+          : sk && (p.state === "status" || p.state === "error") && typeof p.nativeRunId === "string"
             && (sessionSupportsDurableStop(sk) || typeof p.steer === "boolean")
             ? p.nativeRunId : undefined;
         const isActive = sk === activeKeyRef.current;
@@ -5473,6 +5520,7 @@ function ChatPageApp() {
           && ["accepted", "delta", "interim", "thinking", "plan", "prompt"].includes(p.state)) {
           observedRunBySessionRef.current.set(sk, p.runId);
         }
+        let recoveryDraftRestored = false;
         const trackedEvent = sk && typeof p.runId === "string"
           ? readPendingTrackedSends().find(entry => entry.key === sk && entry.idem === p.runId) : undefined;
         // An exact operation id cannot let another backend/Agent consume its
@@ -5537,7 +5585,7 @@ function ChatPageApp() {
             const pendingStop = nativeStopsRef.current.get(sk);
             if (pendingStop?.idempotencyKey === tracked.idem && pendingStop.backendId === backendOfSession(sk)) clearNativeStop(pendingStop);
             forgetPendingTrackedSend(sk, tracked.idem);
-            restoreRejectedSend(tracked.idem, sk);
+            recoveryDraftRestored = restoreRejectedSend(tracked.idem, sk);
           } // Accepted execution errors still require the original durable operation lookup.
           if (hasPendingTrackedSend(sk)) {
             setVerificationKeys(previous => new Set(previous).add(sk));
@@ -5631,7 +5679,7 @@ function ChatPageApp() {
           const finalReply = p.replyPhase === "final_answer" && full.trim() ? true
             : p.replyPhase === "commentary" ? false : undefined;
           const nativeUi = p.message?.shoggoth?.nativeUiVersion === 1
-            && p.message?.content?.some?.((part: unknown) => normalizeNativeUiPart(part));
+            && p.message?.content?.some?.((part: unknown) => normalizeNativePagePart(part));
           if (nativeUi) {
             for (const part of p.message.content) {
               if (sk && part?.type === "text" && part.activity === true && typeof part.segmentId === "string" && typeof part.text === "string")
@@ -5822,14 +5870,15 @@ function ChatPageApp() {
             liveTextRef.current.delete(sk);
             steerTextBaselineRef.current.delete(sk);
           }
-          if (sk) updateSessionMessages(sk, (prev) => finalizeAssistant(
-            prev,
-            p.message,
-            wasSteered ? projectedFinal.visible : undefined,
-            true,
-            true,
-            { timing: liveTimelinesRef.current.get(sk)?.timing },
-          ));
+          if (sk) updateSessionMessages(sk, (prev) => {
+            const code = nativeRunId && chatRecoveryCode(p.message?.errorCode);
+            const guided = code && typeof p.message.errorMessage === "string";
+            const finished = finalizeAssistant(prev, guided ? { ...p.message, errorMessage: undefined } : p.message,
+              wasSteered ? projectedFinal.visible : undefined, true, true, { timing: liveTimelinesRef.current.get(sk)?.timing });
+            if (!guided || finished.some(item => item.role === "system" && item.nativeRunId === nativeRunId && item.errorCode === code)) return finished;
+            return [...finished, { role: "system", nativeRunId, idempotencyKey: p.runId, errorCode: code,
+              errPrefix: "chat.errorPrefix", parts: [{ type: "text", text: p.message.errorMessage }] }];
+          });
           if (isActive) {
             // Preserve the current reading position while the sealed bubbles
             // are replaced by canonical history. The next turn resumes follow.
@@ -5866,11 +5915,15 @@ function ChatPageApp() {
           // translateGatewayError so the bubble follows live language switches.
           if (sk) updateSessionMessages(sk, (prev) => [
             ...settlePendingAssistant(prev, p.errorCode?.startsWith("PRODUCT_COMPACTION_") ? undefined : liveTimelinesRef.current.get(sk)?.steps),
-            { role: "system", parts: [{ type: "text", text: p.errorMessage || "" }], errorCode: p.errorCode, errPrefix: "chat.errorPrefix" },
+            { role: "system", nativeRunId, idempotencyKey: p.runId, recoveryDraftRestored, parts: [{ type: "text", text: p.errorMessage || "" }],
+              errorCode: p.errorCode, requiredInputTokens: knownInputEstimate(p.requiredInputTokens), errPrefix: "chat.errorPrefix" },
           ]);
           if (isActive) {
             if (sk && progressCardsRef.current.has(sk)) renderLiveStateForSession(sk);
             setSending(false);
+            if (sk && (p.errorCode === "PRODUCT_COMPACTION_TIMEOUT" || chatRecoveryCode(p.errorCode, true))) {
+              void loadHistory(sk, { refresh: true });
+            }
           }
         } else if (p.state === "aborted") {
           // R339/S3:此前 aborted 整帧被丢弃,pending 气泡悬空等 session.message 兜底。
@@ -6152,13 +6205,6 @@ function ChatPageApp() {
     inputRef.current = input;
   }, [input]);
 
-  // Scroll orchestration. Session switch → jump instantly to the bottom before
-  // paint (no top→bottom slide). My own send → ONE deliberate reposition: park the
-  // sent bubble at the top and open the stream spacer below (see sizeStreamSpacer),
-  // then stay anchored — streaming deltas never move the viewport; the user scrolls
-  // the overflow themselves (R280, was: stick-to-bottom on every delta, which kept
-  // yanking unread content up). Otherwise (no anchor) keep the messenger behavior:
-  // auto-stick only when already near the bottom.
   const updateJumpVisibility = useCallback(() => {
     const thread = threadRef.current;
     // Portal approvals arrive independently of the message list. Their actions
@@ -6171,10 +6217,9 @@ function ChatPageApp() {
     }
     const viewport = thread.getBoundingClientRect();
     const style = getComputedStyle(thread);
-    const header = thread.parentElement?.querySelector(".chat-topdock")?.getBoundingClientRect();
     // The thread extends behind the floating docks. Fully masked/covered
     // content does not count, but even one visible pixel of a long reply does.
-    const top = Math.max(viewport.top + (parseFloat(style.getPropertyValue("--chat-fade-top")) || 0), header?.bottom ?? viewport.top);
+    const top = chatContentTop(thread);
     const bottom = viewport.bottom - (parseFloat(style.getPropertyValue("--chat-fade-bottom")) || 0);
     const visible = parts.some((part) => {
       const rect = part.getBoundingClientRect();
@@ -6183,8 +6228,9 @@ function ChatPageApp() {
         && rect.right > viewport.left && rect.left < viewport.right;
     });
     // An older search window does not contain the actual latest message.
-    setShowJump(!visible || searchHistoryWindowKeyRef.current === activeKeyRef.current);
-  }, []);
+    const replyContinuesBelow = replyScroll.limited && thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 80;
+    setShowJump(!visible || replyContinuesBelow || searchHistoryWindowKeyRef.current === activeKeyRef.current);
+  }, [replyScroll]);
   const initialScrollFrameRef = useRef<number | null>(null);
   const cancelInitialScroll = useCallback(() => {
     unreadScrollCleanupRef.current?.(); unreadScrollCleanupRef.current = null;
@@ -6201,7 +6247,7 @@ function ChatPageApp() {
     // A smooth scroll fixes its destination before skipped history bubbles
     // have their real heights. Jump directly, then settle the newly laid-out
     // tail without traversing (and expanding) all the intervening history.
-    el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+    replyScroll.follow(el);
     atBottomRef.current = true;
     let height = el.scrollHeight;
     let viewport = el.clientHeight;
@@ -6210,18 +6256,25 @@ function ChatPageApp() {
     const settle = () => {
       initialScrollFrameRef.current = null;
       if (activeKeyRef.current !== key || !el.isConnected || !el.clientHeight) return;
-      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-      stableFrames = Math.abs(gap) <= 1 && el.scrollHeight === height && el.clientHeight === viewport
+      const moved = replyScroll.follow(el);
+      stableFrames = !moved && el.scrollHeight === height && el.clientHeight === viewport
         ? stableFrames + 1 : 0;
       height = el.scrollHeight;
       viewport = el.clientHeight;
-      if (Math.abs(gap) > 1) el.scrollTo({ top: height, behavior: "instant" });
       atBottomRef.current = true;
       if (++attempts < 8 && stableFrames < 2) initialScrollFrameRef.current = requestAnimationFrame(settle);
       else updateJumpVisibility();
     };
     initialScrollFrameRef.current = requestAnimationFrame(settle);
-  }, [cancelInitialScroll, updateJumpVisibility]);
+  }, [cancelInitialScroll, replyScroll, updateJumpVisibility]);
+
+  const followNewContent = useCallback(() => {
+    const thread = threadRef.current;
+    if (thread?.clientHeight && atBottomRef.current && stoppedScrollKeyRef.current !== activeKeyRef.current
+      && initialScrollFrameRef.current == null) {
+      replyScroll.follow(thread);
+    }
+  }, [replyScroll]);
 
   const capturePrependAnchor = useCallback(() => {
     const thread = threadRef.current;
@@ -6266,7 +6319,7 @@ function ChatPageApp() {
       const prepared = await prepareHistoryMessages(key, index >= 0 ? raw.slice(0, index) : raw);
       if (activeKeyRef.current !== key || earlierHistoryRef.current !== loading || !historyPager.commit(raw)) return;
       if (!unreadLandingRef.current?.pending) preserveAnchor?.();
-      cancelInitialScroll(); atBottomRef.current = false;
+      cancelInitialScroll(); atBottomRef.current = false; replyScroll.reset();
       if (!sameSource) clearArchiveForSource(key);
       if (index < 0) commitCanonicalHistory(key, prepared);
       else {
@@ -6291,9 +6344,10 @@ function ChatPageApp() {
         earlierHistoryRef.current = settled; setEarlierHistory(settled);
       }
     }
-  }, [cancelInitialScroll, capturePrependAnchor, clearArchiveForSource, commitCanonicalHistory, historyPager, prepareHistoryMessages]);
+  }, [cancelInitialScroll, capturePrependAnchor, clearArchiveForSource, commitCanonicalHistory, historyPager, prepareHistoryMessages, replyScroll]);
 
   useLayoutEffect(() => {
+    if (searchJumpInActiveSession && historyLoaded) return;
     const el = threadRef.current;
     const landing = unreadLandingRef.current;
     if (landing?.key === activeKey && landing.pending) {
@@ -6324,8 +6378,8 @@ function ChatPageApp() {
       setUnreadAnchor({ key: activeKey, messageId: id, pending: false });
       if (id) {
         cancelInitialScroll();
-        sendAnchorRef.current = false; anchoredRef.current = false; atBottomRef.current = false;
-        if (streamSpacerRef.current) streamSpacerRef.current.style.height = "0px";
+        atBottomRef.current = false;
+        replyScroll.reset();
         settledKeyRef.current = activeKey;
         const owner = el?.querySelector(`[data-chat-message-id="${CSS.escape(id)}"]`);
         const node = owner?.querySelector<HTMLElement>(".chat-bubble, .chat-att-row");
@@ -6370,67 +6424,15 @@ function ChatPageApp() {
     }
     const initialLoad = settledKeyRef.current !== activeKey;
     if (initialLoad && messages.length > 0) settledKeyRef.current = activeKey;
-    const spacer = streamSpacerRef.current;
-    // fresh measure every pass — the thread gets rebuilt mid-turn (reload-on-final,
-    // archive re-paste), so nothing about the anchor is cached across passes
-    const lastUserBubble = () => {
-      const bubbles = el ? el.querySelectorAll<HTMLElement>(".chat-group.is-user") : [];
-      return bubbles[bubbles.length - 1];
-    };
-    const topOf = (bubble: HTMLElement) =>
-      bubble.getBoundingClientRect().top - el!.getBoundingClientRect().top + el!.scrollTop;
-    if (initialLoad) {
-      cancelInitialScroll();
-      // the anchor belongs to the previous thread — drop it with its spacer
-      sendAnchorRef.current = false;
-      anchoredRef.current = false;
-      anchoredUserOffsetRef.current = null;
-      if (spacer) spacer.style.height = "0px";
-    } else if (sendAnchorRef.current && el && spacer) {
-      cancelInitialScroll();
-      sendAnchorRef.current = false;
-      const sent = lastUserBubble();
-      if (sent) {
-        anchoredRef.current = true;
-        el.scrollTop = sizeStreamSpacer(el, spacer, topOf(sent), sent.offsetHeight);
-        anchoredUserOffsetRef.current = sent.getBoundingClientRect().top - el.getBoundingClientRect().top;
-        atBottomRef.current = true; // the anchor IS the (spacer-extended) max scroll
-        return;
-      }
-      // filtered thread (search/pinned-only) may hide the sent bubble — fall back
-      // to the pre-R280 "my send reveals itself" stick below
-      atBottomRef.current = true;
+    const sent = lastScrolledSendSeqRef.current !== sendSeq;
+    lastScrolledSendSeqRef.current = sendSeq;
+    if (sent && latestSend?.key === activeKey) replyScroll.start();
+    if (initialLoad || sent) {
+      scrollThreadToBottom();
+    } else {
+      followNewContent();
     }
-    // Anchored mode: keep the spacer absorbing the growing reply (scrollHeight
-    // holds still → zero viewport motion) and never auto-stick; late messages eat
-    // the reserved blank first.
-    // If a shorter startup row clamps scrollTop before this effect, restore the
-    // user's viewport offset after adding standing room. Explicit scrolls update
-    // the saved offset below, so later output preserves the user's chosen place.
-    if (anchoredRef.current && el && spacer) {
-      const sent = lastUserBubble();
-      if (sent) {
-        const offset = sent.getBoundingClientRect().top - el.getBoundingClientRect().top;
-        const targetScroll = el.scrollTop + (offset - (anchoredUserOffsetRef.current ?? offset));
-        sizeStreamSpacer(el, spacer, topOf(sent), sent.offsetHeight, targetScroll);
-        el.scrollTop = targetScroll;
-        anchoredUserOffsetRef.current = sent.getBoundingClientRect().top - el.getBoundingClientRect().top;
-        const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        atBottomRef.current = near;
-        return;
-      }
-      // anchor bubble gone (filtered/cleared) → leave anchored mode
-      anchoredRef.current = false;
-      anchoredUserOffsetRef.current = null;
-      spacer.style.height = "0px";
-    }
-    if (!initialLoad && stoppedScrollKeyRef.current === activeKey) return;
-    if (initialLoad || atBottomRef.current) {
-      if (initialLoad) scrollThreadToBottom();
-      else if (initialScrollFrameRef.current == null) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-      atBottomRef.current = true;
-    }
-  }, [messages, activeKey, historyLoaded, historyVisible, unreadReady, unreadLoading, unreadState.installationId, earlierHistory, hiddenIds, loadEarlierHistory, cancelInitialScroll, scrollThreadToBottom, runWaitBySession]);
+  }, [messages, latestSend, sendSeq, activeKey, historyLoaded, historyVisible, unreadReady, unreadLoading, unreadState.installationId, earlierHistory, hiddenIds, loadEarlierHistory, cancelInitialScroll, scrollThreadToBottom, followNewContent, replyScroll, runWaitBySession, searchJumpInActiveSession]);
 
   const maybeLoadArchive = () => {
     const key = activeKeyRef.current;
@@ -6448,20 +6450,17 @@ function ChatPageApp() {
   const onThreadScroll = () => {
     const el = threadRef.current;
     if (!el) return;
-    if (anchoredRef.current) {
-      const groups = el.querySelectorAll<HTMLElement>(".chat-group.is-user");
-      const sent = groups[groups.length - 1];
-      if (sent) anchoredUserOffsetRef.current = sent.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    }
     if (!immersive && el.scrollTop > 1) setHistoryBoundaryKey(null);
+    if (initialScrollFrameRef.current == null) atBottomRef.current = replyScroll.onScroll(el);
     updateJumpVisibility();
-    if (initialScrollFrameRef.current != null) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    atBottomRef.current = near;
   };
   // A short thread can already be at the top when opened, with no room to scroll.
   // Use the input itself to distinguish browsing from a layout or navigation scroll.
-  const onThreadHistoryInput = (event: WheelEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>, captureAnchor?: () => void) => {
+  const onThreadHistoryInput = (
+    event: WheelEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>,
+    captureAnchor?: () => void,
+    onScrollIntent?: (upward: boolean) => void,
+  ) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     let upward: boolean;
     if ("deltaY" in event) {
@@ -6473,6 +6472,8 @@ function ChatPageApp() {
       else if (["ArrowDown", "PageDown", "End"].includes(event.key)) upward = false;
       else return;
     }
+    if (onScrollIntent) onScrollIntent(upward);
+    else if (replyScroll.cancelForScroll(upward)) atBottomRef.current = false;
     cancelInitialScroll();
     stoppedScrollKeyRef.current = null;
     const { scrollTop } = event.currentTarget;
@@ -6495,12 +6496,7 @@ function ChatPageApp() {
     setHistoryBoundaryKey(null);
     cancelInitialScroll();
     stoppedScrollKeyRef.current = null;
-    // explicit "take me down" = opt back OUT of the send-anchor mode: close the
-    // standing room first so the jump lands on real content, not reserved blank,
-    // and let the classic stick-to-bottom resume for whatever streams next (R280)
-    anchoredRef.current = false;
-    anchoredUserOffsetRef.current = null;
-    if (streamSpacerRef.current) streamSpacerRef.current.style.height = "0px";
+    replyScroll.reset();
     atBottomRef.current = true;
     setShowJump(false);
     const key = activeKeyRef.current;
@@ -6710,6 +6706,7 @@ function ChatPageApp() {
   }, [activeModelsAgentId, activeModelsBackend, usesRuntimeModelPicker, connected, agentModelCatalog.refresh]);
 
   const sessionOpenIntentRef = useRef(0);
+  const openingSessionRef = useRef<Promise<void> | null>(null);
   const openSession = useCallback((key: string) => {
     sessionOpenIntentRef.current += 1;
     if (!isVisibleSession(sessionsRef.current.find(row => row.key === key) || { key })) return Promise.resolve();
@@ -6720,14 +6717,18 @@ function ChatPageApp() {
       pendingSearchJumpKeyRef.current = null;
       searchJumpRequestTokenRef.current = null;
       setPendingSearchJump(null);
-      setSearchTargetGroupKey(null);
     }
     if (searchHistoryWindowKeyRef.current && searchHistoryWindowKeyRef.current !== key) {
       searchHistoryWindowKeyRef.current = null;
     }
     // Hermes 手动切换先保持旧线程稳定，等目标缓存读取完成后再一次性提交 active+messages。
     const opening = chatHistoryController.open(key);
+    openingSessionRef.current = opening;
+    const clearOpening = () => {
+      if (openingSessionRef.current === opening) openingSessionRef.current = null;
+    };
     void opening.then(() => {
+      clearOpening();
       if (activeKeyRef.current === key && inFlightRef.current.has(key)) {
         setMessages((prev) =>
           prev.some((m) => m.pending)
@@ -6735,7 +6736,7 @@ function ChatPageApp() {
             : [...prev, { role: "assistant", parts: [{ type: "text", text: "" }], pending: true }],
         );
       }
-    });
+    }, clearOpening);
     return opening;
   }, [chatHistoryController, cancelInitialScroll]);
 
@@ -7131,7 +7132,7 @@ function ChatPageApp() {
 
     // 本地气泡缩略/缓存只针对图片；PDF/文件走 files chip。
     const imgs = atts.filter((a) => !a.kind || a.kind === "image").map((a) => a.dataUrl);
-    const nonImageAtts = atts.filter((a) => a.kind && a.kind !== "image");
+    const nonImageAtts = atts.filter((a) => a.kind && a.kind !== "image" && a.mimeType !== PAGE_QUOTE_MIME_TYPE);
     const previousMessages = settlePendingAssistant(messagesRef.current, liveTimelinesRef.current.get(key)?.steps);
     interactiveRunsRef.current.add(key);
     runStatusBySessionRef.current.set(key, "starting");
@@ -7154,8 +7155,8 @@ function ChatPageApp() {
     // finishes. updatedAt alone cannot override an already learned realTimes entry.
     advanceRealActivity(key, nowTs);
     stoppedScrollKeyRef.current = null;
-    sendAnchorRef.current = true; // my own send repositions ONCE: park the sent bubble at the top, reply streams into the space below (no continuous auto-follow — R280)
-    setImmersiveSendSeq((s) => s + 1); // 沉浸层的 R280 mirror 用这个单调计数当「本次发送要锚定」信号
+    setLatestSend(previous => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+    restoredRecoveryRef.current = null;
     const nextMessages: ChatMsg[] = [
       ...previousMessages.map((message) => message.keepLiveLayout || message.settledPending
         ? { ...message, keepLiveLayout: false, settledPending: false } : message),
@@ -7248,7 +7249,7 @@ function ChatPageApp() {
       if (pendingStop?.idempotencyKey === idem && pendingStop.backendId === originalBackend
         && isExplicitChatSendRejection(e)) clearNativeStop(pendingStop);
       if (trackedSend) forgetPendingTrackedSend(key, idem);
-      restoreRejectedSend(idem, key);
+      const recoveryDraftRestored = restoreRejectedSend(idem, key);
       // A send can fail on the conversation's queued model pick, which the Service then drops.
       if (activeKeyRef.current === key && usesRuntimeModelPicker) void runtimeModels.refresh();
       markInFlight(key, false);
@@ -7262,7 +7263,8 @@ function ChatPageApp() {
         setMessages((prev) => [
           ...prev.filter((m) => !m.pending),
           // raw error + errPrefix — translated at render time (follows language switches)
-          { role: "system", parts: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], errPrefix: "chat.sendFailed" },
+          { role: "system", idempotencyKey: idem, recoveryDraftRestored, errorCode: e && typeof e === "object" && "code" in e && typeof e.code === "string" ? e.code : undefined,
+            parts: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], errPrefix: "chat.sendFailed" },
         ]);
       }
     }
@@ -7298,7 +7300,7 @@ function ChatPageApp() {
       const nextMessages = appendSteeringMessage(messagesRef.current, text, nativeRunId);
       messagesRef.current = nextMessages;
       setMessages(nextMessages);
-      setImmersiveSendSeq((sequence) => sequence + 1);
+      setLatestSend(previous => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
     } catch (error) {
       if (activeKeyRef.current === key) {
         setInput((current) => current.trim() ? `${text}\n${current}` : text);
@@ -7931,8 +7933,12 @@ function ChatPageApp() {
   };
 
   const quotedAttachmentsForSession = (key: string, caps: ChatCapabilities | undefined) => {
-    if (quote?.key !== key || !supportsBackendAttachments(backendOfSession(key), caps)) return [];
+    if (quote?.key !== key) return [];
+    const backendId = backendOfSession(key);
+    const supportsAttachments = supportsBackendAttachments(backendId, caps);
     return (quote.media?.flatMap(quotedChatAttachment) ?? []).filter(item => {
+      if (item.pageQuote) return backendId === "shoggoth";
+      if (!supportsAttachments) return false;
       const kind = !item.kind || item.kind === "image" ? "image" : item.kind === "pdf" ? "pdf" : "file";
       if (!caps) return kind === "image";
       const supported = caps.attachments[kind];
@@ -8061,7 +8067,7 @@ function ChatPageApp() {
     const quoted = q ? quotedAttachmentsForSession(key, caps) : [];
     const atts = [...attachments, ...quoted];
     if (quoted.length && ((caps?.maxAttachments && atts.length > caps.maxAttachments)
-      || (caps?.maxAttachmentBytes && atts.reduce((sum, item) => sum + (item.sizeBytes || 0), 0) > caps.maxAttachmentBytes))) {
+      || (caps?.maxAttachmentBytes && uploadedAttachmentBytes(atts) > caps.maxAttachmentBytes))) {
       const notice = { text: t("chat.attachBatchLimit", { count: caps.maxAttachments,
         limit: Math.round((caps.maxAttachmentBytes || 0) / 1024 / 1024) }), kind: "error" as const };
       setToast(notice);
@@ -8488,6 +8494,92 @@ function ChatPageApp() {
     setToast({ text: t("chat.retryNoSource"), kind: "error" });
     setTimeout(() => setToast(null), 2200);
   };
+  const renderErrorRecovery = (group: Group, message: ChatMsg) => {
+    const code = chatRecoveryCode(message.errorCode, !!message.contextRecoverySourceRunId);
+    if (!code || activeBackendDescriptor?.surfaces.agentHarness !== true || message.pending || message.automation === "cron"
+      || (message.role !== "system" && !isErrorTurn(message))) return null;
+    const activity = footerActivityFor(group, message) ?? activityByOwner.get(activityOwnerOf(message));
+    const runId = message.nativeRunId ?? message.activityRunId ?? activity?.runId;
+    const canCompact = !!message.canCompactAndContinue && !!runId && !!activeAgentId && activeBackend === "shoggoth";
+    const compactPending = !!runId && startingContextRecoveries.has(runId);
+    const act = async (action: ChatRecoveryAction) => {
+      if (!activeKey || activeKeyRef.current !== activeKey) return;
+      if (action === "compact") {
+        if (!canCompact || !runId || !activeAgentId || compactPending) return;
+        setStartingContextRecoveries(current => new Set(current).add(runId));
+        try {
+          await resumeChatAfterSummaryTimeout(activeBackend, activeAgentId, activeKey, runId);
+        } catch (error) {
+          if (activeKeyRef.current === activeKey) {
+            const copy = chatRecoveryCopy(i18n.language);
+            const reason = (error as { code?: string } | null)?.code;
+            setToast({ text: reason === "SESSION_BUSY" ? copy.compactBusy : copy.compactUnavailable, kind: "error" });
+            setTimeout(() => setToast(null), 3200);
+          }
+        } finally {
+          if (activeKeyRef.current === activeKey) await loadHistory(activeKey, { refresh: true });
+          setStartingContextRecoveries(current => {
+            const next = new Set(current);
+            next.delete(runId);
+            return next;
+          });
+        }
+        return;
+      }
+      const ordinaryUser = (item: ChatMsg) => item.role === "user" && !item.promptResponse && !isScheduledCronUserMessage(item, msgText(item));
+      const operation = message.idempotencyKey;
+      const originalRunId = message.contextRecoverySourceRunId ?? runId;
+      const matchesOriginal = (item: ChatMsg) => ordinaryUser(item) && ((originalRunId && item.nativeRunId === originalRunId)
+        || (operation && (item.localSendId === operation || item.idempotencyKey === operation)));
+      let source = messagesRef.current.find(matchesOriginal);
+      let historyUnavailable = false;
+      if (!source && (runId || operation) && !message.recoveryDraftRestored && historyPager.hasMore) {
+        try {
+          const original = await historyPager.findEarlier(activeKey, row => Boolean(matchesOriginal(normalize(row))));
+          if (original && activeKeyRef.current === activeKey) {
+            [source] = await prepareHistoryMessages(activeKey, [original]);
+          }
+        } catch { historyUnavailable = true; }
+        if (activeKeyRef.current !== activeKey) return;
+      }
+      if (!runId && !operation) {
+        const index = messages.findIndex(item => item === message || (message.id && item.id === message.id)
+          || (message.actionId && item.actionId === message.actionId));
+        if (index >= 0) source = messages.slice(0, index).reverse().find(ordinaryUser);
+      }
+      if (source) {
+        const original = msgText(source);
+        const draft = inputRef.current;
+        const identity = runId || operation || source.id || source.actionId || source;
+        const alreadyEditing = restoredRecoveryRef.current?.key === activeKey && restoredRecoveryRef.current.source === identity;
+        if (original && !alreadyEditing && draft !== original && !draft.endsWith("\n\n" + original)) {
+          const next = draft.trim() ? draft + "\n\n" + original : original;
+          inputRef.current = next;
+          setInput(next);
+        }
+        const attachments = source.retryAttachments?.length ? source.retryAttachments
+          : source.nativeAttachments?.length ? source.nativeAttachments : retryChatAttachments(source.images ?? []);
+        if (!alreadyEditing && attachments.length) setComposerAttachments(current => [...current, ...attachments.filter(item =>
+          !current.some(existing => existing.id === item.id || (item.nativeRef && existing.nativeRef?.id === item.nativeRef.id)
+            || (item.dataUrl && existing.dataUrl === item.dataUrl && existing.name === item.name)))]);
+        restoredRecoveryRef.current = { key: activeKey, source: identity };
+      } else if (!message.recoveryDraftRestored) {
+        const copy = chatRecoveryCopy(i18n.language);
+        setToast({ text: historyUnavailable ? copy.readFailed : copy.missing, kind: "error" });
+        setTimeout(() => setToast(null), 3200);
+      }
+      if (action === "model") {
+        const button = (immersive ? immersiveModelButtonRef : modelButtonRef).current;
+        if (button && !button.disabled) {
+          setModelRecovery(message.requiredInputTokens === undefined ? null : { key: activeKey, tokens: message.requiredInputTokens });
+          if (button.getAttribute("aria-expanded") !== "true") button.click();
+        }
+      } else focusComposer(inputRef.current.length);
+    };
+    return <ChatRecoveryActions code={code} detail={message.errorMessage ?? msgText(message)} technicalCode={message.errorCode}
+      onAction={act} canCompactAndContinue={canCompact} compactPending={compactPending}
+      canPickModel={!nativeModelSelectionDisabled && usesRuntimeModelPicker} modelLimitKnown={message.requiredInputTokens !== undefined} />;
+  };
   const compactContext = () => {
     const key = activeKeyRef.current;
     if (!key || !canDispatchComposerMessage(key)) return;
@@ -8544,6 +8636,16 @@ function ChatPageApp() {
     setQuote({ key, text: s || attachmentQuoteText(media), media });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
   };
+  const quotePage = ({ key, part }: { key: string; part: NativePageArtifactPart }) => {
+    setMenu(null);
+    if (activeKeyRef.current !== key || backendOfSession(key) !== "shoggoth") return;
+    const attachment: ChatAttachment = {
+      id: crypto.randomUUID(), name: part.title, mimeType: PAGE_QUOTE_MIME_TYPE,
+      kind: "file", dataUrl: "", pageQuote: part.pageId,
+    };
+    setQuote({ key, text: part.title, media: [{ kind: "file", name: part.title, original: attachment }] });
+    requestAnimationFrame(() => visibleComposerEl()?.focus());
+  };
   // Scroll a pinned message into view (the carousel thumbnail click).
   const scrollToMessage = (id: string) => {
     cancelInitialScroll();
@@ -8585,6 +8687,9 @@ function ChatPageApp() {
     const reference = attachmentTarget ? attachmentTarget.continuationReference : Number.isNaN(pi)
       ? continuationMessageReference(singleSegmentMessage) : continuationMessageReference(g.msgs[mi], pi);
     const sessionKey = activeKeyRef.current;
+    const pageSegment = el?.closest<HTMLElement>("[data-page-segment]")?.dataset.pageSegment;
+    const pagePart = pageSegment ? g.msgs.flatMap(message => message.parts)
+      .find(part => part.pageArtifact?.segmentId === pageSegment)?.pageArtifact : undefined;
     const reportTaskId = (singleSegmentMessage ?? g.msgs[mi] ?? (g.msgs.length === 1 ? g.msgs[0] : undefined))?.backgroundReport?.taskId;
     setMenu({
       x: e.clientX,
@@ -8596,6 +8701,7 @@ function ChatPageApp() {
       attachmentTarget,
       msgIndex: Number.isNaN(mi) ? undefined : mi,
       partIndex: Number.isNaN(pi) ? undefined : pi,
+      pageTarget: pagePart && sessionKey && backendOfSession(sessionKey) === "shoggoth" ? { key: sessionKey, part: pagePart } : undefined,
       backgroundTask: reportTaskId && sessionKey ? { key: sessionKey, taskId: reportTaskId } : undefined,
       continuation: reference && sessionKey && backendOfSession(sessionKey) === "shoggoth" && !activeGroupIdRef.current
         && active?.kind === "direct" && !active.inspirationId && active.source !== "codex-desktop"
@@ -8755,18 +8861,40 @@ function ChatPageApp() {
     ? undefined // 任意文件
     : [activeCaps?.attachments.image ? "image/*" : "", activeCaps?.attachments.pdf ? ".pdf,application/pdf" : ""]
       .filter(Boolean).join(",");
-  const addFile = (file: File) => {
+  const addFile = (picked: File | InspirationAttachment) => {
     const targetKey = activeKeyRef.current;
-    const caps = activeKeyRef.current ? capabilitiesForSession(activeKeyRef.current) : undefined;
-    const backend = activeKeyRef.current ? backendOfSession(activeKeyRef.current) : "openclaw";
-    const atts = caps?.attachments ?? (supportsBackendAttachments(backend, undefined) ? { image: {} } : {});
-    const kind: ChatAttachment["kind"] = file.type.startsWith("image/")
+    if (!targetKey) return;
+    const caps = capabilitiesForSession(targetKey);
+    const backend = backendOfSession(targetKey);
+    const showBatchLimit = () => setToast({ text: t("chat.attachBatchLimit", { count: caps?.maxAttachments,
+      limit: Math.round((caps?.maxAttachmentBytes || 0) / 1024 / 1024) }), kind: "error" });
+    const full = () => Boolean(caps?.maxAttachments && attachmentsRef.current.length >= caps.maxAttachments);
+    const exceedsBatch = (size: number) => Boolean(caps?.maxAttachmentBytes
+      && uploadedAttachmentBytes(attachmentsRef.current, size) > caps.maxAttachmentBytes);
+    const append = (attachment: ChatAttachment) => {
+      if (activeKeyRef.current !== targetKey) return;
+      if (full()) { showBatchLimit(); return; }
+      const next = [...attachmentsRef.current, attachment];
+      const budget = inspectChatSendPayload(targetKey, inputRef.current.trim(), next);
+      if (!budget.allowed) { showPayloadLimit("chat.attachPayloadTooLarge", budget.payloadBytes, budget.maxPayload); return; }
+      setComposerAttachments(next);
+    };
+    const appendReference = (reference: InspirationAttachment) => {
+      const [attachment] = nativeChatMedia([reference]).attachments;
+      if (attachment?.nativeRef?.local && backend === "shoggoth") append(attachment);
+    };
+    if ("id" in picked) { appendReference(picked); return; }
+    const file = picked;
+    const atts: ChatCapabilities["attachments"] = caps?.attachments ?? (supportsBackendAttachments(backend, undefined) ? { image: {} } : {});
+    const normalizedType = backend === "shoggoth" ? normalizeMediaType(file.type, file.name) : "application/octet-stream";
+    const mimeType = normalizedType !== "application/octet-stream" ? normalizedType : file.type || normalizedType;
+    const kind: ChatAttachment["kind"] = mimeType.startsWith("image/")
       ? "image"
-      : file.type === "application/pdf" || /\.pdf$/i.test(file.name)
+      : mimeType === "application/pdf" || /\.pdf$/i.test(file.name)
         ? "pdf"
-        : file.type.startsWith("audio/")
+        : mimeType.startsWith("audio/")
           ? "audio"
-        : file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(file.name)
+        : mimeType.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(file.name)
           ? "video"
           : "file";
     if (kind === "image" && !atts.image) {
@@ -8779,17 +8907,33 @@ function ChatPageApp() {
       setTimeout(() => setToast(null), 2600);
       return;
     }
-    // video 走的是 file 通道（后端没有独立的视频上传），只是 UI 侧给它可播放的
-    // 预览窗——所以能力与上限都按 file 判定。
+    // Audio and video use the file transport. A backend can set a lower audio limit.
     if ((kind === "file" || kind === "audio" || kind === "video") && !atts.file) {
       setToast({ text: t("chat.attachKindUnsupported", { name: file.name }), kind: "error" });
       setTimeout(() => setToast(null), 2600);
       return;
     }
-    const limit = kind === "image" ? atts.image?.maxBytes : kind === "pdf" ? atts.pdf?.maxBytes : atts.file?.maxBytes;
-    if (limit && file.size > limit) {
-      setToast({ text: t("chat.attachTooLarge", { name: file.name, limit: `${Math.round(limit / 1024 / 1024)}MB` }), kind: "error" });
+    const limit = kind === "image" ? atts.image?.maxBytes : kind === "pdf" ? atts.pdf?.maxBytes
+      : (kind === "audio" ? atts.file?.maxAudioBytes : undefined) ?? atts.file?.maxBytes;
+    const showSizeLimit = () => {
+      setToast({ text: t("chat.attachTooLarge", { name: file.name, limit: `${Math.round((limit ?? 0) / 1024 / 1024)}MB` }), kind: "error" });
       setTimeout(() => setToast(null), 2600);
+    };
+    const referenceInstead = (showLimit: () => void) => {
+      const reference = backend === "shoggoth" ? desktopChatClipboard()?.referenceChatLocalFile : undefined;
+      const pending = reference?.(file, mimeType);
+      if (!pending) { showLimit(); return; }
+      void pending.then(appendReference, () => {
+        if (activeKeyRef.current === targetKey) setToast({ text: t("chat.localAttachmentUnavailable", { name: file.name }), kind: "error" });
+      });
+    };
+    if (full()) { showBatchLimit(); return; }
+    if (limit && file.size > limit) {
+      referenceInstead(showSizeLimit);
+      return;
+    }
+    if (exceedsBatch(file.size)) {
+      referenceInstead(showBatchLimit);
       return;
     }
     const reader = new FileReader();
@@ -8798,31 +8942,11 @@ function ChatPageApp() {
       if (dataUrl) {
         const mediaMetadata = await readBrowserMediaMetadata(file, kind);
         if (activeKeyRef.current !== targetKey) return;
-        if ((caps?.maxAttachments && attachmentsRef.current.length >= caps.maxAttachments)
-          || (caps?.maxAttachmentBytes && attachmentsRef.current.reduce((sum, item) => sum + (item.sizeBytes || 0), file.size) > caps.maxAttachmentBytes)) {
-          setToast({ text: t("chat.attachBatchLimit", { count: caps.maxAttachments,
-            limit: Math.round((caps.maxAttachmentBytes || 0) / 1024 / 1024) }), kind: "error" });
+        if (exceedsBatch(file.size)) {
+          referenceInstead(showBatchLimit);
           return;
         }
-        const next = [
-          ...attachmentsRef.current,
-          {
-            id: crypto.randomUUID(),
-            dataUrl,
-            mimeType: file.type || "application/octet-stream",
-            name: file.name,
-            kind,
-            sizeBytes: file.size,
-            ...mediaMetadata,
-          } satisfies ChatAttachment,
-        ];
-        const key = activeKeyRef.current;
-        const payloadBudget = key ? inspectChatSendPayload(key, inputRef.current.trim(), next) : null;
-        if (payloadBudget && !payloadBudget.allowed) {
-          showPayloadLimit("chat.attachPayloadTooLarge", payloadBudget.payloadBytes, payloadBudget.maxPayload);
-          return;
-        }
-        setComposerAttachments(next);
+        append({ id: crypto.randomUUID(), dataUrl, mimeType, name: file.name, kind, sizeBytes: file.size, ...mediaMetadata });
       }
     };
     reader.readAsDataURL(file);
@@ -8932,7 +9056,7 @@ function ChatPageApp() {
       const withText = before.slice(0, start) + pastedText + before.slice(end);
       if (files.length || !pastedText) e.preventDefault();
       const key = activeKeyRef.current;
-      const read = desktop.readChatClipboard ? desktop.readChatClipboard(files.length > 0)
+      const read = desktop.readChatClipboard ? desktop.readChatClipboard(files.length > 0, Boolean(key && backendOfSession(key) === "shoggoth"))
         : desktop.readClipboardFiles!().then(items => ({ files: items, caption: undefined }));
       void read.then(({ files: items, caption }) => {
         if (activeKeyRef.current !== key) return;
@@ -8943,7 +9067,7 @@ function ChatPageApp() {
         } else if (!files.length && items.length && pastedText && inputRef.current === withText) {
           setInput(before);
         }
-        (items.length ? items.map(clipboardFile) : files).forEach(addFile);
+        (items.length ? items.map(pastedChatAttachment) : files).forEach(addFile);
       }).catch(error => {
         if (activeKeyRef.current !== key) return;
         if (files.length) { files.forEach(addFile); return; }
@@ -9704,8 +9828,7 @@ function ChatPageApp() {
       if (thread.style.getPropertyValue("--chat-fade-bottom") === value) return;
       const wasAtBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32;
       thread.style.setProperty("--chat-fade-bottom", value);
-      thread.style.setProperty("--chat-thread-bottom", `calc(${clearance}px + var(--chat-thread-tail-gap, 44px))`);
-      if (wasAtBottom && !sendAnchorRef.current) thread.scrollTop = thread.scrollHeight;
+      if (wasAtBottom || (atBottomRef.current && replyScroll.limited)) replyScroll.follow(thread);
       updateJumpVisibility();
     };
     measure();
@@ -9718,7 +9841,7 @@ function ChatPageApp() {
     observer.observe(thread);
     if (headerRow) observer.observe(headerRow);
     return () => { observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame); };
-  }, [activeKey, immersive, sessionBoardViewMode, updateJumpVisibility]);
+  }, [activeKey, immersive, sessionBoardViewMode, replyScroll, updateJumpVisibility]);
   const groups = useMemo(
     () => {
       const grouped = groupMessages(
@@ -9819,7 +9942,7 @@ function ChatPageApp() {
   const livePending = liveTurn?.pending;
   const startupWait = activeKey && activeRunInFlight ? runWaitBySession[activeKey] : undefined;
   // Routine startup phases keep the loader compact until live activity arrives.
-  const maintenanceWait = startupWait?.kind === "queued" || startupWait?.stage === "reconnecting"
+  const maintenanceWait = startupWait?.kind === "queued" || startupWait?.stage === "compacting" || startupWait?.stage === "reconnecting"
     ? chatRunWaitActivity(startupWait) : undefined;
   const activeTurnActivity = livePending?.finalReplyStreaming ? undefined : maintenanceWait
     ? { ...liveTurn?.activity, live: true, steps: withStartupWait(liveTurn?.activity?.steps ?? [], maintenanceWait) }
@@ -9857,27 +9980,26 @@ function ChatPageApp() {
         ? runWaitBySession[modalTimeline.sessionKey] : undefined) : visibleTimelineSteps(modalTimeline.steps, true), modalTimeline.runId) : [];
   const modalStatus = modalTimeline?.timeline?.status ?? "done";
   const modalTiming = modalTimeline?.timeline?.timing ?? modalTimeline?.timing;
-  // The native host shows one document per window. Restore the newest card
-  // directly instead of letting older history mounts replace it asynchronously.
-  const latestNativeUiSourceEventId = useMemo(() => {
-    for (let gi = shownGroups.length - 1; gi >= 0; gi--) {
-      const messages = shownGroups[gi].msgs;
-      for (let mi = messages.length - 1; mi >= 0; mi--) {
-        const parts = messages[mi].parts;
-        for (let pi = parts.length - 1; pi >= 0; pi--) {
-          const part = parts[pi];
-          if (part.type === "ui_artifact" && part.uiArtifact) return part.uiArtifact.sourceEventId;
-        }
-      }
-    }
-    return undefined;
-  }, [shownGroups]);
   // A part key hashes its complete structured payload, including hidden tool
   // timelines. Composer and toolbar state must not repeatedly serialize the
   // settled transcript. Rebuild only when its projection changes; keep the same
   // key helpers so streaming slots, duplicate ids and archive prepends retain
   // their existing identity rules.
   const keyedThreadGroups = useMemo(() => keyThreadGroups(keyedShownGroups), [keyedShownGroups]);
+  const latestReplyMessages = useMemo(() => {
+    const replies = new Set<ChatMsg>();
+    if (latestSend?.key !== activeKey) return replies;
+    for (let index = keyedShownGroups.length - 1; index >= 0; index--) {
+      const { item: group } = keyedShownGroups[index];
+      if (group.role === "user" && group.msgs.some(message => !isInjectedPrompt(message))) return replies;
+      if (group.role === "assistant") {
+        for (const message of group.msgs) {
+          if (!message.local && !message.automation && !message.proactiveNoticeId && !message.backgroundReport) replies.add(message);
+        }
+      }
+    }
+    return new Set<ChatMsg>();
+  }, [activeKey, keyedShownGroups, latestSend]);
   const showMessageNavigator = !!(activeKey && historyVisible && !activeGroupId && !immersive && !activeAgentHeaderPanel
     && (!showSessionBoard || sessionBoardViewMode === "chat"));
   const messageNavigation = useMemo(() => {
@@ -9911,38 +10033,41 @@ function ChatPageApp() {
     return entries;
   }, [keyedThreadGroups, showMessageNavigator, t]);
 
-  useEffect(() => () => clearMessageNavigationTargetRef.current?.(), [activeKey]);
-  const jumpFromMessageNavigator = ({ groupKey, messageKey }: ChatMessageNavigationEntry) => {
+  useLayoutEffect(() => () => clearLocatedMessageRef.current?.(), [activeKey]);
+  const locateChatMessage = useCallback((
+    { groupKey, messageKey }: Pick<ChatMessageNavigationEntry, "groupKey" | "messageKey">,
+    allowGroupFallback = false,
+  ) => {
     const thread = threadRef.current;
-    const owner = groupRefs.current.get(groupKey)?.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(messageKey)}"]`);
-    const target = owner?.querySelector<HTMLElement>(":scope > :is(.chat-bubble, .chat-att-row)");
-    if (!activeKey || !thread || !owner || !target || !thread.contains(target)) return false;
+    const group = groupRefs.current.get(groupKey);
+    const owner = group?.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(messageKey)}"]`);
+    const bubble = owner?.querySelector<HTMLElement>(":scope > :is(.chat-bubble, .chat-att-row)");
+    const target = bubble ?? (allowGroupFallback ? group : undefined);
+    if (!activeKey || !thread?.clientHeight || !target || !thread.contains(target)) return false;
     cancelInitialScroll();
+    prependAnchorRef.current = null;
     const landing = unreadLandingRef.current;
     if (landing?.key === activeKey && landing.pending) {
       landing.pending = false;
       setUnreadAnchor({ key: activeKey, messageId: null, pending: false });
     }
-    sendAnchorRef.current = false;
-    anchoredRef.current = false;
-    anchoredUserOffsetRef.current = null;
     atBottomRef.current = false;
+    replyScroll.reset();
     settledKeyRef.current = activeKey;
-    if (streamSpacerRef.current) streamSpacerRef.current.style.height = "0px";
     unreadScrollCleanupRef.current = anchorUnreadMessage(thread, target);
     updateJumpVisibility();
 
-    clearMessageNavigationTargetRef.current?.();
-    owner.setAttribute("data-chat-message-located", "");
+    clearLocatedMessageRef.current?.();
+    owner?.setAttribute("data-chat-message-located", "");
     const clear = () => {
       clearTimeout(timer);
-      owner.removeAttribute("data-chat-message-located");
-      clearMessageNavigationTargetRef.current = null;
+      owner?.removeAttribute("data-chat-message-located");
+      clearLocatedMessageRef.current = null;
     };
     const timer = setTimeout(clear, 1600);
-    clearMessageNavigationTargetRef.current = clear;
+    clearLocatedMessageRef.current = clear;
     return true;
-  };
+  }, [activeKey, cancelInitialScroll, replyScroll, updateJumpVisibility]);
   // Keep the previous reply laid out when the loading bubble becomes the newest reply.
   const latestAssistantMessageKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -9964,35 +10089,26 @@ function ChatPageApp() {
     }
     return undefined;
   }, [keyedThreadGroups]);
-  const matchedSearchTargetGroupKey = useMemo(() => {
+  const matchedSearchMessage = useMemo(() => {
     if (!pendingSearchJump || activeKey !== pendingSearchJump.key) return undefined;
-    return findChatSearchGroupKey(keyedShownGroups, pendingSearchJump);
-  }, [activeKey, keyedShownGroups, pendingSearchJump]);
+    return findChatSearchMessage(keyedThreadGroups, pendingSearchJump);
+  }, [activeKey, keyedThreadGroups, pendingSearchJump]);
 
   // Consume a search jump only after canonical history has rendered. Ref
-  // callbacks are committed before layout effects, so this lands on the exact
-  // group without a visible bottom-to-target flash.
+  // callbacks are committed before layout effects. Keep the selected message
+  // in view as nearby history bubbles finish laying out.
   useLayoutEffect(() => {
-    if (!pendingSearchJump || !historyLoaded || activeKey !== pendingSearchJump.key
-      || !matchedSearchTargetGroupKey) return;
-    const target = groupRefs.current.get(matchedSearchTargetGroupKey);
-    if (!target) return;
-    cancelInitialScroll();
-    if (searchTargetClearTimerRef.current) clearTimeout(searchTargetClearTimerRef.current);
-    setSearchTargetGroupKey(matchedSearchTargetGroupKey);
-    target.scrollIntoView({ block: "center", behavior: "auto" });
+    if (!pendingSearchJump || !historyLoaded || openingSessionRef.current || !matchedSearchMessage
+      || !locateChatMessage(matchedSearchMessage, true)) return;
     const targetId = pendingSearchJump.messageId;
-    const foldedOwner = targetId && keyedShownGroups.find(group => group.key === matchedSearchTargetGroupKey)?.item.msgs
-      .find(message => message.id !== targetId && message.sourceEventIds?.includes(targetId)
-        && message.parts.some(part => part.type === "timeline"));
-    const activity = foldedOwner && activityByOwner.get(activityOwnerOf(foldedOwner));
+    const { message } = matchedSearchMessage;
+    const activity = targetId && message.id !== targetId && message.parts.some(part => part.type === "timeline")
+      ? activityByOwner.get(activityOwnerOf(message)) : undefined;
     if (activity) openTimelineModal(activity);
-    atBottomRef.current = false;
     pendingSearchJumpKeyRef.current = null;
     searchJumpRequestTokenRef.current = null;
     setPendingSearchJump(null);
-    searchTargetClearTimerRef.current = setTimeout(() => setSearchTargetGroupKey(null), 1600);
-  }, [activeKey, activityByOwner, historyLoaded, keyedShownGroups, matchedSearchTargetGroupKey, openTimelineModal, pendingSearchJump]);
+  }, [activityByOwner, historyLoaded, locateChatMessage, matchedSearchMessage, openTimelineModal, pendingSearchJump]);
 
   useLayoutEffect(() => {
     const thread = threadRef.current;
@@ -10012,30 +10128,30 @@ function ChatPageApp() {
     let frame: number | null = null;
     const observer = new ResizeObserver(() => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(() => { frame = null; updateJumpVisibility(); });
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (replyScroll.active) followNewContent();
+        updateJumpVisibility();
+      });
     });
+    thread.addEventListener(CHAT_MEDIA_READY_EVENT, followNewContent);
     const targets = [thread, thread.firstElementChild,
       thread.parentElement?.querySelector(".chat-topdock"),
       thread.parentElement?.querySelector(".chat-botdock")];
     for (const target of targets) if (target) observer.observe(target);
     return () => {
       observer.disconnect();
+      thread.removeEventListener(CHAT_MEDIA_READY_EVENT, followNewContent);
       if (frame !== null) cancelAnimationFrame(frame);
       latestMessagePartsRef.current = [];
     };
-  }, [activeKey, keyedThreadGroups, immersive, sessionBoardViewMode, updateJumpVisibility]);
+  }, [activeKey, keyedThreadGroups, immersive, sessionBoardViewMode, followNewContent, replyScroll, updateJumpVisibility]);
 
-  useEffect(() => () => {
-    if (searchTargetClearTimerRef.current) clearTimeout(searchTargetClearTimerRef.current);
-  }, []);
-
-  // A normal tail page may not contain an older OpenClaw hit. Backends that
-  // return physical session/message ids can use the same chat.history RPC to
-  // request a bounded window around that exact message. Backends without those
-  // ids rely on the snippet matcher above after their full history loads.
+  // Older hits can fall outside the current history page. Exact search IDs
+  // allow the legacy history lookup to recover the message.
   useEffect(() => {
-    if (!pendingSearchJump || !historyLoaded || activeKey !== pendingSearchJump.key
-      || matchedSearchTargetGroupKey) return;
+    if (!pendingSearchJump || !historyLoaded || openingSessionRef.current || activeKey !== pendingSearchJump.key
+      || matchedSearchMessage) return;
     const target = pendingSearchJump;
     if (!target.sessionId || !target.messageId) {
       pendingSearchJumpKeyRef.current = null;
@@ -10087,7 +10203,7 @@ function ChatPageApp() {
         setTimeout(() => setToast(null), 2600);
       }
     })();
-  }, [activeKey, decorateHistoryWithLiveState, historyLoaded, matchedSearchTargetGroupKey,
+  }, [activeKey, decorateHistoryWithLiveState, historyLoaded, matchedSearchMessage,
     historyPager, pendingSearchJump, prepareHistoryMessages, send, t]);
   // 沉浸模式消息流：把 shownGroups 预渲染成简单判别联合（ImmersiveMessage），避免 ImmersiveChat
   // 耦合 ChatPage 内部 Group/ChatMsg 类型。正文/图片/非图附件之外，错误泡（×N/hover 原文/重试）、
@@ -10161,6 +10277,7 @@ function ChatPageApp() {
   const immersiveMessages = useMemo(() => {
     if (!immersive) return [];
     const out: ImmersiveMessage[] = [];
+    const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
     for (const { item: g, key: groupRenderKey } of keyedShownGroups) {
       // 封存分隔线 / 模型切换提示行（parts 为空，旧版被「有正文才保留」过滤吃掉）
       if (g.msgs.length === 1 && (g.msgs[0].divider || g.msgs[0].notice)) {
@@ -10176,9 +10293,7 @@ function ChatPageApp() {
           footer: "",
           dividerLabel: d
             ? `${d.fromReset ? t("chat.archiveResetAt", { time: when }) : t("chat.archiveEarlierAt", { time: when })}${d.truncated ? ` · ${t("chat.archiveTruncated")}` : ""}`
-            : n.notice === "contextCompacted" ? t("chat.compactedCtx")
-              : n.notice === "contextRenewed" ? t("chat.renewedCtx")
-              : n.notice === "runInterrupted" ? t("chat.runInterruptedNotice")
+            : n.notice === "runInterrupted" ? t("chat.runInterruptedNotice")
               : n.notice === "processComplete" ? t("chat.processCompleteNotice")
               : `${t("chat.modelSwitchedNotice")}${n.model ? ` · ${n.model}` : ""}`,
           dividerTitle: d ? undefined : n.parts.find((p) => p.text)?.text || undefined,
@@ -10212,6 +10327,10 @@ function ChatPageApp() {
         ? <ChatResponseMetadata metadata={metadata} fallbackModel={model} /> : undefined;
 
       const entries: ImmersiveMessage[] = [];
+      const pageCards = g.msgs.flatMap(message => message.parts.some(part => part.type === "page_artifact")
+        ? renderPageArtifactCards(keyedChatChildren(message, "part", message.parts), pagePreviewScope)
+        : []);
+      const lastChatSegment = segs.filter(seg => seg.cls === "chat" || seg.cls === "local").at(-1);
       segs.forEach((seg, si) => {
         const isLiveSegment = liveTurn?.group === g && seg.msgs.includes(liveTurn.pending);
         const segId = isLiveSegment ? `${groupRenderKey}:activity`
@@ -10240,6 +10359,7 @@ function ChatPageApp() {
           // 与普通模式同一套渲染时翻译：已知网关错误串 i18n 化，英文原文留 hover
           const translated = segText ? translateGatewayError(segText, t) : "";
           const activity = footerActivityFor(g, m0);
+          const recovery = renderErrorRecovery(g, m0);
           entries.push({
             id: segId,
             role: String(m0.role),
@@ -10251,8 +10371,9 @@ function ChatPageApp() {
             errorText: m0.errPrefix ? t(m0.errPrefix, { msg: translated || t("chat.unknown") }) : translated,
             errorRaw: translated !== segText && segText ? segText : undefined,
             errorRepeat: m0.repeat,
-            onRetry: m0.automation === "cron" || m0.errorCode?.startsWith("PRODUCT_COMPACTION_") ? undefined : () => retryErrorGroup(g),
-            onCompact: offersCompactContext(m0) ? compactContext : undefined,
+            recovery,
+            onRetry: recovery || m0.automation === "cron" || m0.errorCode?.startsWith("PRODUCT_COMPACTION_") ? undefined : () => retryErrorGroup(g),
+            onCompact: !recovery && offersCompactContext(m0) ? compactContext : undefined,
             onCopy: segText ? () => copyText(segText) : undefined,
             onQuote: segText ? () => quoteGroup(g) : undefined,
             onOpenActivity: activity && !activity.live ? () => openTimelineModal(activity) : undefined,
@@ -10288,6 +10409,7 @@ function ChatPageApp() {
           id: segId,
           role: String(g.role),
           kind: seg.cls === "local" ? "local" : "chat",
+          replyInLatestTurn: seg.msgs.some(message => latestReplyMessages.has(message)),
           unreadStart: seg.msgs.some(m => m.actionId === unreadAnchor?.messageId),
           loadingReply,
           hideLiveStatus: (isLiveSegment && !!livePreview) || liveMessage?.finalReplyStreaming,
@@ -10295,6 +10417,8 @@ function ChatPageApp() {
           activityBubble,
           html: media.text.trim() ? toSanitizedMarkdownHtml(media.text, true, imageContext,
             g.role === "assistant" && seg.cls === "chat" ? activeLegacyHtmlPolicy : "source") : "",
+          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && media.text.includes("/managed-files/")
+            ? [media.text] : undefined,
           images: [...segImages, ...media.srcs],
           files: segFiles.length ? segFiles : undefined,
           connectorSelectionLabel: seg.msgs.some(m => m.connectorSelection?.length)
@@ -10304,19 +10428,14 @@ function ChatPageApp() {
             : seg.msgs.some(m => m.legacyPluginSelection?.length) ? t("chat.legacyPluginChosen") : undefined,
           connectorSelectionHint: seg.msgs.some(m => m.legacyPluginSelection?.length) ? t("chat.legacyPluginChosenHint") : t("chat.connectorChosenHint"),
           footer: "",
-          content: seg.msgs.some(m => m.parts.some(p => p.type === "ui_artifact"))
-            || (activeBackendDescriptor?.surfaces.agentHarness === true && g.role === "assistant" && seg.cls === "chat")
+          content: seg.msgs.some(m => m.parts.some(p => p.type === "page_artifact"))
             ? seg.msgs.flatMap(m => [
               ...keyedChatChildren(m, "part", m.parts).flatMap(({ item: p, key }) =>
-                p.type === "ui_artifact" && p.uiArtifact
-                  ? [<ChatUiArtifact key={key} part={p.uiArtifact} backend={activeBackend} agentId={agentOf(activeKey || "")} sessionKey={activeKey || ""} visible autoActivate={p.uiArtifact.sourceEventId === latestNativeUiSourceEventId} onCancel={runId => send("chat.abort", { sessionKey: activeKey, runId })} />]
-                  : p.type === "text" && p.text ? [<ChatMarkdown key={key} text={p.text} htmlArtifactPolicy="source" className="chat-md" />] : []),
-              ...(activeBackendDescriptor?.surfaces.agentHarness === true
-                ? nativeUiLegacySources(m).map(({ text, sourceEventId }) => <LegacyChatUi key={`legacy:${sourceEventId}`} text={text}
-                  sourceEventId={sourceEventId} backend={activeBackend} agentId={agentOf(activeKey || "")} sessionKey={activeKey || ""} visible />) : []),
+                p.type === "text" && p.text ? [<ChatMarkdown key={key} text={p.text} htmlArtifactPolicy="source" className="chat-md" />] : []),
               renderGroupContinuation(m),
               renderBackgroundTasks(m),
             ]) : undefined,
+          pageCards: seg === lastChatSegment ? pageCards : undefined,
           pending: (!!liveMessage && !awaitingPrompt && !loadingReply) || undefined,
           prompts: prompts.length ? prompts : undefined,
           // 悬浮操作/右键：无参闭包捕获 Group，动作与普通模式同一套 handler
@@ -10338,13 +10457,14 @@ function ChatPageApp() {
       const kept = entries.filter((e) =>
         e.kind !== "chat" && e.kind !== "local"
           ? true
-          : !!e.activityBubble || !!e.liveActivity || !!e.loadingReply || !!e.html || (Array.isArray(e.content) ? e.content.some(Boolean) : !!e.content) || e.images.length > 0 || (e.files?.length ?? 0) > 0 || (e.prompts?.length ?? 0) > 0,
+          : !!e.activityBubble || !!e.liveActivity || !!e.loadingReply || !!e.html || e.content?.some(Boolean) || !!e.pageCards?.length
+            || e.images.length > 0 || (e.files?.length ?? 0) > 0 || (e.prompts?.length ?? 0) > 0,
       );
       if (kept.length && (footer || footerModel)) kept[kept.length - 1] = { ...kept[kept.length - 1], footer, footerModel };
       out.push(...kept);
     }
     return out;
-  }, [immersive, keyedShownGroups, unreadAnchor, latestNativeUiSourceEventId, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
+  }, [immersive, keyedShownGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
   // 沉浸模式的 agent 状态相位（背景媒体层 + 轻量状态行共用）。判据全部是「事件到没到」，
   // 零后端特判（铁律 1）：OpenClaw 不发 thinking/prompt 事件 → 对应相位自然不出现，由
   // 素材回退链兜退化。这是未滞回的原始相位——防抖/最短展示在 ImmersiveBackdrop 内做
@@ -10791,12 +10911,20 @@ function ChatPageApp() {
   // can be a generic 200k fallback or belong to another model/backend.
   const nativeMeter = activeBackendDescriptor?.surfaces.agentHarness === true;
   const contextMeter = sessionContextMeter(active, nativeMeter);
-  const contextIndicator = active && contextMeter && viewedSessionKey === active.key && !activeAgentHeaderPanel && (
+  const contextRunInFlight = activeRunInFlight || isSessionReplyPending(active ?? undefined);
+  const contextRunId = contextRunInFlight && active ? observedNativeRunBySessionRef.current.get(active.key) : undefined;
+  const hasContextHistory = !!active && activeBackendDescriptor?.surfaces.runtimeBindings && historyLoaded
+    && earlierHistory.key === active.key && searchHistoryWindowKeyRef.current !== active.key;
+  const contextReplies = useMemo(() => hasContextHistory ? contextRepliesSinceBoundary(messages, contextRunId) : null,
+    [hasContextHistory, messages, contextRunId]);
+  const contextReply = !contextReplies ? null : contextRunInFlight
+    ? Array.from(contextReplies.values()).find(reply => reply.context) ?? null
+    : latestContextReply(messages);
+  const contextIndicator = active && (contextMeter || nativeMeter) && viewedSessionKey === active.key && !activeAgentHeaderPanel && (
     <ChatContextMeter key={JSON.stringify([activeBackend, active.key])} meter={contextMeter} native={nativeMeter}
       backend={activeBackend} agentId={agentOf(active.key)} sessionKey={active.key} product={active.productContext}
-      reply={activeBackendDescriptor?.surfaces.runtimeBindings && historyLoaded && earlierHistory.key === active.key
-        && searchHistoryWindowKeyRef.current !== active.key && !activeRunInFlight ? latestContextReply(messages) : null}
-      busy={!canDispatchComposerMessage(active.key) || activeRunInFlight || isSessionReplyPending(active)}
+      reply={contextReply} contextReplies={contextReplies} usageObservedAt={active.contextUsage?.observedAt} runInFlight={contextRunInFlight}
+      busy={!canDispatchComposerMessage(active.key) || contextRunInFlight}
       compacting={gatewayCompactions.current.has(active.key) || !!active.productContext?.pendingRunId
         || runWaitBySession[active.key]?.stage === "compacting"}
       onCompact={nativeMeter ? compactContext : supportsBackendSlash(activeBackend, activeCaps) ? () => {
@@ -10961,7 +11089,7 @@ function ChatPageApp() {
     <>
       {slashOpen && slashMode === "command" && (
         <div
-          className="slash-menu"
+          className="slash-menu ui-floating-surface"
           role="listbox"
           aria-label={t("chat.slashCommands")}
           onMouseDown={(e) => e.preventDefault()} /* keep focus in the textarea on item click */
@@ -11022,7 +11150,7 @@ function ChatPageApp() {
       )}
       {slashOpen && slashMode === "args" && slashArgItems.length > 0 && (
         <div
-          className="slash-menu"
+          className="slash-menu ui-floating-surface"
           role="listbox"
           aria-label={t("chat.argOptions")}
           onMouseDown={(e) => e.preventDefault()}
@@ -11121,10 +11249,6 @@ function ChatPageApp() {
 
   const queuedMessages = activeQueue.length > 0 && (
     <div className="chat-queue">
-      {/* 连不上时说明队列为什么不动——否则「排了一堆没反应」看着像卡死。 */}
-      {activeKey && !queueSendable(activeKey) && (
-        <span className="chat-queue__pending">{t("chat.queuePendingReconnect")}</span>
-      )}
       {activeQueue.map((m, i) => (
         <div key={m.id} className="chat-queue__chip">
           <span className="chat-queue__idx">{i + 1}</span>
@@ -11140,11 +11264,14 @@ function ChatPageApp() {
           {activeKey && canSteerQueued(activeKey, m) && (
             <button type="button" className="chat-queue__steer" onClick={() => steerQueued(activeKey, m)}>{t("chat.queueSteer")}</button>
           )}
-          <button type="button" className="chat-queue__x" title={t("common.remove")} onClick={() => removeQueued(m.id)}>
-            ×
+          <button type="button" className="chat-queue__x" title={t("common.remove")} aria-label={t("common.remove")} onClick={() => removeQueued(m.id)}>
+            <IconRemoveAttachment />
           </button>
         </div>
       ))}
+      {activeKey && !queueSendable(activeKey) && (
+        <span className="chat-queue__pending">{t("chat.queuePendingReconnect")}</span>
+      )}
       {activeQueue.length >= 2 && (
         <button type="button" className="chat-queue__clear" onClick={clearQueue}>
           {t("chat.queueClearAll")}
@@ -11257,18 +11384,22 @@ function ChatPageApp() {
                           return;
                         }
                         setOpenGroup(null);
+                        setAgentHeaderPanel(null);
+                        setSessionBoardViewMode("chat");
+                        setPinnedOnly(false);
+                        cancelInitialScroll();
                         const token = ++searchJumpTokenRef.current;
                         pendingSearchJumpKeyRef.current = hit.key;
                         searchJumpRequestTokenRef.current = null;
-                        searchHistoryWindowKeyRef.current = null;
-                        setSearchTargetGroupKey(null);
                         setPendingSearchJump({ ...hit, query: data.query, token });
                         ensureSessionRow(hit.key, hit.ts, {
                           backendId: hit.backendId,
                           agentId: hit.agentId,
                           agentName: hit.agentName,
                         });
-                        openSession(hit.key);
+                        // Reopening the active session replaces the messages and lands at its tail.
+                        if (activeKeyRef.current !== hit.key || openingSessionRef.current || historyError) void openSession(hit.key);
+                        else sessionOpenIntentRef.current += 1;
                         closeGlobalSearch();
                       }}
                     >
@@ -11306,31 +11437,7 @@ function ChatPageApp() {
     <ChatProcessDialog open={!!modalTimeline} steps={modalSteps} timing={modalTiming} status={modalStatus}
       notice={modalTimeline?.noticeState ? <p role="status">{t(`turnLab.proactiveActivity.${modalTimeline.noticeState}`)}</p> : undefined}
       pluginConversation={activePluginConversation} onClose={() => setTimelineModal(null)} />
-    {lightbox ? (
-      <div
-        className="chat-lightbox"
-        role="dialog"
-        aria-modal="true"
-        onClick={() => setLightbox(null)}
-      >
-        {lightbox.kind === "video" ? (
-          <video
-            className="chat-lightbox__video"
-            src={lightbox.src}
-            controls
-            autoPlay
-            onClick={(e) => e.stopPropagation()}
-          />
-        ) : (
-          <img
-            className="chat-lightbox__img"
-            src={lightbox.src}
-            alt=""
-            onClick={(e) => e.stopPropagation()}
-          />
-        )}
-      </div>
-    ) : null}
+    {lightbox && <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />}
     <GroupMemberConnectionContext.Provider value={groupMemberConnection}>
     <div className="chat-shell">
       <aside className="chat-aside">
@@ -11456,36 +11563,7 @@ function ChatPageApp() {
       )}
       <section className={`chat-conv is-board-${showSessionBoard ? sessionBoardViewMode : "chat"}`} data-native-ui-surface
         style={activeGroupId ? { display: "none" } : undefined}>
-        {toast && (
-          <div className={`chat-toast chat-toast--${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
-            <span className="chat-toast__text" title={toast.text}>{toast.text}</span>
-            {toast.action && (
-              <button
-                type="button"
-                className="chat-toast__act"
-                onClick={() => {
-                  toast.action?.run();
-                  setToast(null);
-                }}
-              >
-                {toast.action.label}
-              </button>
-            )}
-            {toast.kind === "error" && (
-              <button
-                type="button"
-                className="chat-toast__dismiss"
-                aria-label={t("common.close")}
-                title={t("common.close")}
-                onClick={() => setToast(null)}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <path d="m6 6 12 12M18 6 6 18" />
-                </svg>
-              </button>
-            )}
-          </div>
-        )}
+        {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
         {!active ? (
           <div className="chat-empty">{t("chat.emptySelect")}</div>
         ) : (
@@ -11662,7 +11740,7 @@ function ChatPageApp() {
               onJump={scrollToMessage} onUnpin={unpinId} pinnedOnly={pinnedOnly} onToggle={() => setPinnedOnly(value => !value)} />
             </div>
 
-            <div className="chat-thread" ref={threadRef} data-history-loaded={historyLoaded}
+            <div className="chat-thread" ref={threadRef} data-history-loaded={historyLoaded} data-chat-media-viewport
               tabIndex={0} role="region" aria-label={t("chat.historyLabel")}
               {...(activeAgentHeaderPanel ? { inert: "", "aria-hidden": true } : {})}
               onScroll={onThreadScroll} onWheel={onThreadHistoryInput} onKeyDown={onThreadHistoryInput}
@@ -11678,30 +11756,27 @@ function ChatPageApp() {
                   footerActivityFor={footerActivityFor} openTimelineModal={openTimelineModal} respondPrompt={respondPrompt}
                   liveTurn={liveTurn} liveBubble={liveBubble} runWait={activeRunInFlight && activeKey ? runWaitBySession[activeKey] : undefined}
                   agentName={active ? sessionName(active) : undefined} groupRefs={groupRefs} openMenu={openMenu}
-                  searchTargetGroupKey={searchTargetGroupKey} setLightbox={setLightbox} revealAttachmentFile={revealAttachmentFile}
-                  activeBackend={activeBackend} activeKey={activeKey} activeBackendDescriptor={activeBackendDescriptor}
-                  activeLegacyHtmlPolicy={activeLegacyHtmlPolicy} immersive={immersive} latestNativeUiSourceEventId={latestNativeUiSourceEventId}
-                  send={send} sendCanvasWidgetPrompt={sendCanvasWidgetPrompt} canPinActiveCanvas={canPinActiveCanvas}
+                  setLightbox={setLightbox} revealAttachmentFile={revealAttachmentFile}
+                  activeBackend={activeBackend} activeKey={activeKey}
+                  activeLegacyHtmlPolicy={activeLegacyHtmlPolicy}
+                  sendCanvasWidgetPrompt={sendCanvasWidgetPrompt} canPinActiveCanvas={canPinActiveCanvas}
                   pinnedSessionBoardWidgets={pinnedSessionBoardWidgets} sessionBoardMutating={sessionBoardMutating} pinCanvasWidget={pinCanvasWidget}
                   jumpToQuoted={jumpToQuoted} latestUserMessageKey={latestUserMessageKey}
-                  latestAssistantMessageKeys={latestAssistantMessageKeys} imageContext={imageContext}
+                  latestAssistantMessageKeys={latestAssistantMessageKeys} latestReplyMessages={latestReplyMessages} imageContext={imageContext}
                   renderGroupContinuation={renderGroupContinuation} renderBackgroundTasks={renderBackgroundTasks} openTaskDetails={openTaskDetails}
-                  sending={sending} retryErrorGroup={retryErrorGroup} compactContext={compactContext} copyText={copyText} quoteGroup={quoteGroup}
+                  sending={sending} retryErrorGroup={retryErrorGroup} renderErrorRecovery={renderErrorRecovery} compactContext={compactContext} copyText={copyText} quoteGroup={quoteGroup}
                   pinnedIds={pinnedIds} pinGroup={pinGroup} deleteGroup={deleteGroup}
                 />
                 {activePluginConversation && <McpApprovalTarget conversation={activePluginConversation}
                   agentName={active ? sessionName(active) : undefined}
                   enabled={routerLocation.pathname === "/chat" && !activeGroupId && !immersive && historyVisible
                     && (!showSessionBoard || sessionBoardViewMode === "chat")} />}
-                {/* send-anchor standing room — height driven imperatively by sizeStreamSpacer */}
-                <div ref={streamSpacerRef} className="chat-stream-spacer" aria-hidden="true" />
-                <div ref={bottomRef} />
               </div>
             </div>
 
             {messageNavigation.length >= 7 && <ChatMessageNavigator
               key={JSON.stringify([activeKey, historyPager.current?.sourceId])} threadRef={threadRef}
-              entries={messageNavigation} onSelect={jumpFromMessageNavigator}
+              entries={messageNavigation} onSelect={locateChatMessage}
               loadEarlier={earlierHistory.key === activeKey && earlierHistory.cursor && searchHistoryWindowKeyRef.current !== activeKey
                 ? loadEarlierHistory : undefined}
               loadingEarlier={earlierHistory.loading} earlierFailed={earlierHistory.error} />}
@@ -11756,8 +11831,8 @@ function ChatPageApp() {
                   >
                     {quote.text.length > 300 ? `${quote.text.slice(0, 300)}…` : quote.text}
                   </span>
-                  <button type="button" className="chat-quote-bar__x" title={t("chat.removeQuote")} onClick={() => setQuote(null)}>
-                    ×
+                  <button type="button" className="chat-quote-bar__x" title={t("chat.removeQuote")} aria-label={t("chat.removeQuote")} onClick={() => setQuote(null)}>
+                    <IconRemoveAttachment />
                   </button>
                 </div>
               )}
@@ -11773,7 +11848,7 @@ function ChatPageApp() {
                       }
                     >
                       {!a.kind || a.kind === "image" ? (
-                        <img src={a.dataUrl} alt={a.name} />
+                        <img src={a.nativeRef?.local ? `${a.dataUrl}&preview=1` : a.dataUrl} alt={a.name} />
                       ) : a.kind === "video" ? (
                         // 待发区也给视频真预览（首帧），而不是一个看不出内容的文件名。
                         <video src={a.dataUrl} title={a.name} preload="metadata" muted playsInline />
@@ -11785,15 +11860,14 @@ function ChatPageApp() {
                       )}
                       <button type="button" className="chat-att-x" onClick={() => removeAttachment(a.id)}
                         title={t("common.remove")} aria-label={`${t("common.remove")} ${a.name}`}>
-                        <span aria-hidden="true">{a.kind && a.kind !== "image" && a.kind !== "video" ? "✕" : "×"}</span>
+                        {a.kind && a.kind !== "image" && a.kind !== "video" ? <span aria-hidden="true">✕</span> : <IconRemoveAttachment />}
                       </button>
                     </div>
                   ))}
                 </div>
               )}
-              <textarea
+              <ChatComposerTextarea
                 ref={composerRef}
-                className="chat-composer__input"
                 value={input}
                 placeholder={activeWriterHint || turnPlaceholder || t("chat.composerPlaceholder", { name: sessionName(active) })}
                 aria-describedby={activeWriterHint ? "chat-codex-writer-status" : undefined}
@@ -11819,6 +11893,7 @@ function ChatPageApp() {
 
                     <span className={listLive ? undefined : "is-stale"}>
                       <ChatModelMenu
+                        buttonRef={modelButtonRef}
                         models={usesRuntimeModelPicker ? selectableModels.map(model => ({ ...model, disabled: !!runtimeModels.data && !runtimeModels.data.selection.canSwitch
                           && (model as import("../types").SessionRuntimeModel).bindingId !== runtimeModels.data?.selection.bindingId })) : selectableModels}
                         activeModel={displayModel}
@@ -11831,6 +11906,8 @@ function ChatPageApp() {
                         loadError={usesRuntimeModelPicker ? runtimeModels.error : modelsError}
                         onRefresh={refreshModelMenu}
                         disabled={nativeModelSelectionDisabled}
+                        recoveryRequiredTokens={immersive ? undefined : recoveryRequiredTokens}
+                        onDismissRecovery={dismissModelRecovery}
                       />
                     </span>
                   </div>
@@ -11894,8 +11971,10 @@ function ChatPageApp() {
       <>
         <div className="chat-ctxmenu__backdrop" onClick={() => setAgentMenu(null)} onWheel={() => setAgentMenu(null)}
           onContextMenu={(e) => { e.preventDefault(); setAgentMenu(null); }} />
-        <div className="chat-ctxmenu" style={{ left: Math.min(agentMenu.x, window.innerWidth - 184),
-          top: Math.min(agentMenu.y, window.innerHeight - 80) }}>
+        <div className="chat-ctxmenu chat-ctxmenu--agent ui-floating-surface" style={{
+          "--chat-ctxmenu-x": `${agentMenu.x}px`,
+          top: Math.min(agentMenu.y, window.innerHeight - 80),
+        } as CSSProperties}>
           <button type="button" className="chat-ctxmenu__item"
             disabled={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)}
             title={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId) ? t("groupChat.unsupportedBackend") : undefined}
@@ -11921,7 +12000,8 @@ function ChatPageApp() {
         const source = menu.continuation;
         if (source && source.sessionKey === activeKeyRef.current && !activeGroupIdRef.current) copyText(JSON.stringify(source.reference));
       } : undefined}
-      onQuote={menu.media.length || groupSnippet(menu.group) ? () => quoteGroup(menu.group, menu.msgIndex, menu.partIndex, menu.attachmentTarget) : undefined}
+      onQuote={menu.pageTarget ? () => quotePage(menu.pageTarget!)
+        : menu.media.length || groupSnippet(menu.group) ? () => quoteGroup(menu.group, menu.msgIndex, menu.partIndex, menu.attachmentTarget) : undefined}
       onOpenTaskDetails={menuBackgroundTask && menuBackgroundTask.key === activeKey
         ? () => openTaskDetails(menuBackgroundTask.taskId) : undefined}
       onPin={menu.group.msgs.some(message => message.actionId) ? () => pinGroup(menu.group) : undefined}
@@ -11938,7 +12018,7 @@ function ChatPageApp() {
           onExit={() => setImmersive(false)}
           phase={immersivePhase}
           live={immersiveLive}
-          sendSeq={immersiveSendSeq}
+          sendSeq={sendSeq}
           onHistoryInput={onThreadHistoryInput}
           onLeaveHistoryTop={() => setHistoryBoundaryKey(null)}
           historyControl={historyControl}
@@ -12001,6 +12081,9 @@ function ChatPageApp() {
           modelsError={usesRuntimeModelPicker ? runtimeModels.error : modelsError}
           refreshModels={refreshModelMenu}
           modelSelectionDisabled={nativeModelSelectionDisabled}
+          modelButtonRef={immersiveModelButtonRef}
+          recoveryRequiredTokens={recoveryRequiredTokens}
+          onDismissModelRecovery={dismissModelRecovery}
           permissionOptions={permissionOptions}
           permissionMode={activePermissionMode}
           changePermissionMode={(option) => { void changePermissionMode(option); }}

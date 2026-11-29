@@ -29,6 +29,12 @@ results.push(await w.webContents.executeJavaScript('window.runFailedTurnFixture(
 const point=await w.webContents.executeJavaScript('(()=>{const surface=document.querySelector("[data-testid=immersive-chat]")??document.querySelector(".chat-thread");const rect=surface.querySelector("[data-chat-footer-icon][aria-haspopup=dialog]").getBoundingClientRect();return {x:Math.round(rect.x+rect.width/2),y:Math.round(rect.y+rect.height/2)}})()');
 w.webContents.sendInputEvent({type:"mouseMove",...point});await new Promise(resolve=>setTimeout(resolve,200));
 if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/"+language+"-"+immersive+".png",(await w.webContents.capturePage()).toPNG());}
+for (const immersive of ["0","1"]) for (const testCase of ["PRODUCT_COMPACTION_TIMEOUT","CONTEXT_INPUT_TOO_LARGE","CONTEXT_INPUT_TRANSPORT_TOO_LARGE","CONTEXT_BORROWED_MEMORY_REVOKED","RUNTIME_OUTPUT_LIMIT_EXCEEDED","CODEX_RUNTIME_CLEANUP_INCOMPLETE","cleanup-web","standalone"]) {
+  const language=immersive==="0"?"zh-CN":"en";
+  const code=testCase==="standalone"?"PRODUCT_COMPACTION_TIMEOUT":testCase==="cleanup-web"?"CODEX_RUNTIME_CLEANUP_INCOMPLETE":testCase;
+  await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{backend:"shoggoth",language,immersive,scenario:"error-recovery",code,testCase},hash:"/chat"});
+  results.push(await w.webContents.executeJavaScript("window.runRecoveryFixture()"));
+}
 if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/result.json",JSON.stringify({passed:true,results},null,2));
 console.log(JSON.stringify({passed:true,scenes:results.length,providerCalls:0}));passed=true;
 }catch(error){console.error(error.stack||error);console.error(JSON.stringify(await w.webContents.executeJavaScript('({error:window.fixtureError,text:document.body.innerText.slice(-2500)})')));
@@ -40,7 +46,7 @@ if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/failure.png",
   process.stdout.write(result.stdout || "");
   if (result.status !== 0) process.stderr.write(result.stderr || String(result.error));
   assert.equal(result.status, 0, "Failed-turn activity UI regression failed");
-  assert.match(result.stdout, /"passed":true,"scenes":4/u);
+  assert.match(result.stdout, /"passed":true,"scenes":20/u);
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }

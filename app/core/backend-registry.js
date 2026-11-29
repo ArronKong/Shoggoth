@@ -204,6 +204,8 @@ class BackendRegistry extends EventEmitter {
   createInspiration(input) { return this._requireInspirationOwner().createInspiration(input); }
   importInspirations(input) { return this._requireInspirationOwner().importInspirations(input); }
   writeInspirationMedia(input) { return this._requireInspirationOwner().writeInspirationMedia(input); }
+  referenceChatLocalFile(input) { return this._requireInspirationOwner().referenceChatLocalFile(input); }
+  chatLocalFilePath(id) { return this._requireInspirationOwner().chatLocalFilePath(id); }
   readInspirationMedia(input) { return this._requireInspirationOwner().readInspirationMedia(input); }
   updateInspiration(id, input) { return this._requireInspirationOwner().updateInspiration(id, input); }
   deleteInspiration(id, input) { return this._requireInspirationOwner().deleteInspiration(id, input); }
@@ -842,24 +844,53 @@ class BackendRegistry extends EventEmitter {
     }
   }
 
-  async _chatUiRequest(method, backendId, agentId, sessionKey, spec) {
-    const backend = this._activeGet(backendId), management = require("./chat-ui-management");
-    const checked = management.normalizeSpec(method, spec);
-    const owner = normalizeSessionBoardAgentId(agentId), key = normalizeSessionBoardSessionKey(sessionKey);
-    if (!owner || !key) throw Object.assign(new Error("交互卡片归属无效"), { code: "UI_SCOPE_MISMATCH" });
-    if (!backend || backend.getBackendDescriptor?.().surfaces?.agentHarness !== true) return { supported: false };
-    return management.projectResult(method, await backend[method](owner, key, checked));
+  _pageOwner() {
+    if (this._inspirationOwner && typeof this._inspirationOwner.listPages === "function"
+      && this._inspirationOwner.getBackendDescriptor?.().surfaces?.agentHarness === true) {
+      return this._inspirationOwner;
+    }
+    for (const backend of this._activeBackends()) {
+      if (backend?.getBackendDescriptor?.().surfaces?.agentHarness === true && typeof backend.listPages === "function") {
+        return backend;
+      }
+    }
+    return null;
   }
-  async describeChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("describeChatUi", backendId, agentId, sessionKey, spec); }
-  async openChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("openChatUi", backendId, agentId, sessionKey, spec); }
-  async readChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("readChatUi", backendId, agentId, sessionKey, spec); }
-  async saveChatUiState(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("saveChatUiState", backendId, agentId, sessionKey, spec); }
-  async renewChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("renewChatUi", backendId, agentId, sessionKey, spec); }
-  async closeChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("closeChatUi", backendId, agentId, sessionKey, spec); }
-  async importChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("importChatUi", backendId, agentId, sessionKey, spec); }
-  async exportChatUi(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("exportChatUi", backendId, agentId, sessionKey, spec); }
-  async getChatUiOperation(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("getChatUiOperation", backendId, agentId, sessionKey, spec); }
-  async submitChatUiAction(backendId, agentId, sessionKey, spec) { return this._chatUiRequest("submitChatUiAction", backendId, agentId, sessionKey, spec); }
+  async listPages(opts = {}) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.listPages(opts);
+  }
+  async getPage(id, opts = {}) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.getPage(id, opts);
+  }
+  async compilePage(source) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.compilePage(source);
+  }
+  async savePage(spec) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.savePage(spec);
+  }
+  async renderPage(spec) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.renderPage(spec);
+  }
+  async getPageSdk(topic) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.getPageSdk(topic);
+  }
+  async deletePage(id) {
+    const owner = this._pageOwner();
+    if (!owner) return { supported: false };
+    return owner.deletePage(id);
+  }
 
   async listSessionArtifacts(backendId, agentId, sessionKey, opts = {}) {
     const backend = this._activeGet(backendId);

@@ -85,6 +85,17 @@ test("append invalidates a cursor: rebase at loaded oldest message, then add exa
   assert.equal(rebased.at(-1).id, "new");
   assert.equal(new Set(rebased.map(row => row.id)).size, rebased.length);
 });
+test("error actions can read an exact original several pages earlier without changing the visible history", async () => {
+  const f = pagerFixture();
+  await f.refresh();
+  const visible = f.pager.current;
+  assert.equal((await f.pager.findEarlier(key, row => row.id === "3"))?.id, "3");
+  assert.equal(f.pager.current, visible);
+  assert.equal(await f.pager.findEarlier("agent:other:main", () => true), undefined);
+  assert.equal(await f.pager.findEarlier(key, row => row.id === "missing"), undefined);
+  assert.equal(f.pager.current, visible);
+});
+
 test("failed older read retains the exact committed window and can retry", async () => {
   const f = pagerFixture(); await f.refresh(); await f.earlier();
   const before = f.pager.current;
@@ -361,6 +372,100 @@ test("native history resolves a bounded page from the verified journal view", as
     const next = await f.backend.getHistoryPage(key, { limit: 20, cursor: older.nextCursor });
     assert.deepEqual([...next.messages, ...older.messages, ...tail.messages].map(row => row.id),
       events.slice(-(next.messages.length + older.messages.length + tail.messages.length)).map(row => row.id));
+  } finally {
+    await controller.close();
+  }
+});
+
+test("completed Ark DeepSeek Flash tool preambles use chat activity across history pages", async () => {
+  const { backend } = nativeFixture([]);
+  const profile = { id: "fixture-profile" };
+  const sessionKey = "22222222-2222-4222-8222-222222222222";
+  const session = { id: "fixture-session", profileId: profile.id, sessionKey, status: "draft" };
+  const events = [], usage = new Map();
+  const scenarios = [
+    { id: "ark-flash" },
+    { id: "another-model", model: "deepseek-v4-pro" },
+    { id: "another-provider", provider: "other" },
+    { id: "explicit-phase", phase: "commentary" },
+    { id: "unverified", missingUsage: true },
+    { id: "wrong-turn", wrongTurn: true },
+    { id: "stopped", status: "canceled" },
+    { id: "steered", steered: true },
+    { id: "no-final", noFinal: true },
+    { id: "short", notes: 2 },
+  ];
+  for (const scenario of scenarios) {
+    const { id, model = "deepseek-v4.1-flash", provider = "volcengine", notes = 4 } = scenario;
+    const runtimeRef = { runtime: "codex", sessionId: "native-session", turnId: `native-${id}`,
+      runtimeAccountId: "native-account" };
+    const add = (kind, suffix, content) => {
+      const seq = events.length + 1;
+      events.push(Object.freeze({ id: `${id}-${suffix}`, seq, occurredAt: seq, kind, runId: id,
+        contextExcluded: false, runtimeRef, content: Object.freeze(content) }));
+    };
+    add("user", "input", { text: "Find the sources and write a report." });
+    for (let index = 1; index <= notes; index++) {
+      const item = { transcriptType: "text", itemId: `message-${index}`, segmentId: `${id}-segment-${index}` };
+      add("assistant", `start-${index}`, { ...item, method: "item/started", text: "" });
+      add("assistant", `note-${index}`, { ...item, method: "item/completed", text: `Searching source ${index}…`,
+        ...(index === 1 && scenario.phase ? { phase: scenario.phase } : {}) });
+      add("tool_call", `call-${index}`, { transcriptType: "tool.start", toolCallId: `call-${index}`, tool: { name: "web_search" } });
+      add("tool_result", `result-${index}`, { transcriptType: "tool.result", toolCallId: `call-${index}`,
+        tool: { name: "web_search", status: "completed", resultSummary: "Found a source" } });
+    }
+    if (scenario.steered) add("user", "steer", { text: "Check the date, too." });
+    const sourceEventId = `${id}-page`;
+    add("artifact", "page", { pageArtifact: { type: "page_artifact", schemaVersion: 1, pageId: `report-${id}`,
+      revision: 1, sourceEventId, segmentId: sourceEventId, title: "Report", summary: "", width: "column", lang: "en" } });
+    if (!scenario.noFinal) add("assistant", "final", { transcriptType: "text", method: "item/completed",
+      itemId: "message-final", segmentId: `${id}-segment-final`, text: "The complete report is ready." });
+    add("status", "terminal", { transcriptType: "terminal", status: scenario.status ?? "completed",
+      responseMetadata: { models: [model], modelSource: "reported" } });
+    if (!scenario.missingUsage) usage.set(id, [{ runtime: runtimeRef.runtime, runtimeAccountId: runtimeRef.runtimeAccountId,
+      source: "chat", threadId: runtimeRef.sessionId, turnId: scenario.wrongTurn ? "another-turn" : runtimeRef.turnId,
+      model, provider }]);
+  }
+  const controller = createChatServiceController({
+    paths: { trustedRoot: temp, defaultWorkspaceDir: temp }, cursorSecret: Buffer.alloc(32, 1),
+    productStore: { listAgentProfiles: () => [], getAgentProfile: () => profile },
+    chatSessionStore: { listSessions: () => [session], listPendingRemoteOperations: () => [], getSession: () => session,
+      createSession: () => assert.fail("history must stay read-only") },
+    coordinator: { listRuns: () => [], getRun: () => null, send() {}, subscribeRun() {} },
+    transcriptStore: { ensureSession() {}, listEvents: () => events, importHistoryItems() {}, getSessionDerivedTitle() {},
+      displayEvent: (_profileId, _sessionId, event) => event },
+    getRunUsage: (profileId, runId) => {
+      assert.equal(profileId, profile.id);
+      return usage.get(runId) ?? [];
+    },
+  });
+  await controller.open();
+  backend._sessionTarget = () => ({ profile, sessionKey, session });
+  backend._call = (method, params) => controller.handle(method, params, "test-history");
+  try {
+    const history = [];
+    let cursor;
+    do {
+      const page = await backend.getHistoryPage(key, { limit: 10, cursor });
+      history.unshift(...page.messages);
+      cursor = page.nextCursor;
+    } while (cursor);
+    const byId = new Map(history.map(item => [item.id, item]));
+    for (const { id, phase, notes = 4, noFinal } of scenarios) {
+      for (let index = 1; index <= notes; index++) {
+        const row = byId.get(`${id}-note-${index}`);
+        assert.equal(row.content[0].text, `Searching source ${index}…`);
+        assert.equal(row.content[0].activity === true, id === "ark-flash" || (index === 1 && phase === "commentary"), row.id);
+        assert.equal(row.content[0].sourceEventId, row.id);
+      }
+      assert.equal(byId.get(`${id}-page`).content[0].type, "page_artifact");
+      if (!noFinal) {
+        const final = byId.get(`${id}-final`);
+        assert.equal(final.content[0].text, "The complete report is ready.");
+        assert.equal(final.content[0].activity, undefined);
+      }
+    }
+    assert.equal(events.find(event => event.id === "ark-flash-note-1").content.phase, undefined);
   } finally {
     await controller.close();
   }

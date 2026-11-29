@@ -8,6 +8,8 @@ import GroupMemberAvatar from "./GroupMemberAvatar";
 import { GroupMentionAvatarStack } from "./GroupChatMention";
 import GroupChatComposerInput, { type GroupComposerInputHandle, type GroupComposerSelection } from "./GroupChatComposerInput";
 import ChatFileButton, { ChatFileLabel } from "../components/ChatFileButton";
+import ChatPublishedMedia from "../components/ChatPublishedMedia";
+import ChatMediaLightbox, { type ChatLightboxMedia } from "../components/ChatMediaLightbox";
 import GroupChatMarkdown, { groupAttachmentsOutsideMarkdown } from "./GroupChatMarkdown";
 import FusionLoader from "../components/FusionLoader";
 import ChatLiveActivityBubble from "../components/ChatLiveActivityBubble";
@@ -19,10 +21,10 @@ import {
   sendGroupChatMessage, stopGroupChatDiscussion, updateGroupChat, deleteGroupChat, updateGroupChatMembers,
 } from "../api/client";
 import ChatPromptCard, { type ChatPromptResponse } from "./ChatPromptCard";
-import { IconClip, IconSend, IconStop } from "./chatIcons";
+import { IconClip, IconRemoveAttachment, IconSend, IconStop } from "./chatIcons";
 import groupFilesTrigger from "../assets/figma/group-chat/group-files-trigger.svg";
 import {
-  inspirationMediaLimit, inspirationMediaUrl, MAX_INSPIRATION_ATTACHMENTS, normalizeMediaType, uploadInspirationMedia,
+  chatMediaLimit, inspirationMediaUrl, MAX_INSPIRATION_ATTACHMENTS, normalizeMediaType, uploadInspirationMedia,
 } from "./inspiration-media";
 import { onGroupChanged, GROUP_MIN_MEMBERS, type GroupCandidateAgent } from "../lib/groupChat";
 import { createGroupPanelObserver } from "../lib/groupPanelObserver";
@@ -46,7 +48,7 @@ import { groupReplyBody, groupReplyBubbles } from "../lib/groupReply";
 import { formatChatTime } from "../lib/chatTime";
 import { orderGroupTimeline } from "../lib/groupTimeline";
 import { ChatMessageContextMenu, ChatPinnedMessages, IconCopy, IconPin, IconQuote, IconTrash, MESSAGE_DELETION_ENABLED, MESSAGE_PINNING_ENABLED } from "./ChatMessageActions";
-import { clipboardFile, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
+import { pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
 import ChatResponseMetadata from "./ChatResponseMetadata";
 import { useGroupMessagePresentation } from "../lib/groupMessagePresentation";
 import "./ChatModelMenu.css";
@@ -63,6 +65,7 @@ const TURN_FAILURE_KEYS: Record<string, string> = {
   GROUP_TURN_NO_ANSWER: "groupChat.event.noAnswer",
   GROUP_TURN_TIMEOUT: "groupChat.event.timeout",
   RUNTIME_ATTACHMENT_UNSUPPORTED: "groupChat.event.attachmentUnsupported",
+  CHAT_LOCAL_FILE_UNREADABLE: "groupChat.event.localAttachmentUnreadable",
   RUNTIME_ATTACHMENT_RECOVERY_REQUIRED: "groupChat.event.attachmentRecoveryRequired",
   GROUP_EXTERNAL_START_UNCONFIRMED: "groupChat.event.unconfirmed",
   GROUP_EXTERNAL_RUN_LOST: "groupChat.event.runLost",
@@ -181,7 +184,8 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const [files, setFiles] = useState<PendingFile[]>([]);
   const filesRef = useRef(files);
   filesRef.current = files;
-  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<ChatLightboxMedia | null>(null);
+  const openLightbox = (src: string, kind: ChatLightboxMedia["kind"]) => setLightbox({ src, kind });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const respondOps = useRef(new Map<string, { input: string; id: string }>());
   const lastSeqRef = useRef(0);
@@ -674,36 +678,38 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     if (file?.preview) URL.revokeObjectURL(file.preview);
     return prev.filter((item) => item.id !== id);
   });
-  const addFiles = (picked: File[]) => {
+  const addFiles = (picked: (File | InspirationAttachment)[]) => {
     const generation = generationRef.current;
     const draftId = draftSessionRef.current?.draftId;
-    for (const file of picked) {
+    for (const input of picked) {
       if (filesRef.current.length >= MAX_INSPIRATION_ATTACHMENTS) {
         toast.error(t("groupChat.attach.tooMany", { count: MAX_INSPIRATION_ATTACHMENTS }));
         break;
       }
-      const mimeType = normalizeMediaType(file.type, file.name);
-      const limit = inspirationMediaLimit(mimeType);
-      if (file.size === 0 || file.size > limit) {
-        toast.error(file.size === 0 ? t("groupChat.attach.empty", { name: file.name })
-          : t("chat.attachTooLarge", { name: file.name, limit: `${Math.round(limit / 1024 / 1024)}MB` }));
-        continue;
-      }
+      const reference = "id" in input ? input : null;
+      const file = "id" in input ? null : input;
+      const mimeType = reference?.mimeType ?? normalizeMediaType(file!.type, input.name);
+      const limit = chatMediaLimit(mimeType);
+      const tooLarge = () => toast.error(t("chat.attachTooLarge", { name: input.name, limit: `${Math.round(limit / 1024 / 1024)}MB` }));
+      if (input.size === 0) { toast.error(t("groupChat.attach.empty", { name: input.name })); continue; }
+      const local = file && file.size > limit ? desktopChatClipboard()?.referenceChatLocalFile?.(file, mimeType) : null;
+      if (file && file.size > limit && !local) { tooLarge(); continue; }
       const id = crypto.randomUUID();
-      const pending: PendingFile = { id, name: file.name, status: "uploading", attachment: null,
-        preview: mimeType.startsWith("image/") ? URL.createObjectURL(file) : null };
+      const pending: PendingFile = { id, name: input.name, status: "uploading", attachment: null,
+        preview: mimeType.startsWith("image/") ? file ? URL.createObjectURL(file) : inspirationMediaUrl(reference!.id, true) : null };
       holdTarget();
       filesRef.current = [...filesRef.current, pending];
       setFiles(filesRef.current);
       // 换了群或移除了这个文件就停止上传。
       const alive = () => currentScope() && generation === generationRef.current && draftSessionRef.current?.draftId === draftId
         && filesRef.current.some((item) => item.id === id);
-      void uploadInspirationMedia(file, id, alive, mimeType).then((attachment) => {
+      const upload = reference ? Promise.resolve(reference) : local ?? uploadInspirationMedia(file!, id, alive, mimeType);
+      void upload.then((attachment) => {
         if (attachment && alive()) setFiles((prev) => prev.map((item) => item.id === id ? { ...item, status: "ready", attachment } : item));
       }, (cause) => {
         if (!alive()) return;
         setFiles((prev) => prev.map((item) => item.id === id ? { ...item, status: "error" } : item));
-        toast.error(cause instanceof Error ? cause.message : String(cause));
+        toast.error(local ? t("chat.localAttachmentUnavailable", { name: input.name }) : cause instanceof Error ? cause.message : String(cause));
       });
     }
   };
@@ -729,14 +735,14 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       focusComposerAt(caret);
       return true;
     };
-    if (desktop?.readChatClipboard && (pasted.length || !text || clipboard.types.includes("Files"))) {
+    if (desktop?.readChatClipboard && (pasted.length || !text || clipboard.types.includes("Files") || clipboard.types.includes("text/uri-list"))) {
       event.preventDefault();
       const session = draftSessionRef.current, id = session?.draftId, revision = session?.revision;
       const current = () => currentScope() && draftSessionRef.current === session && session?.draftId === id;
-      void desktop.readChatClipboard(pasted.length > 0).then(({ files, caption }) => {
+      void desktop.readChatClipboard(pasted.length > 0, true).then(({ files, caption }) => {
         if (!current()) return;
         if (session?.revision === revision) insertText(caption ?? (!files.length && !pasted.length ? text : ""), true);
-        addFiles(files.length ? files.map(clipboardFile) : pasted);
+        addFiles(files.length ? files.map(pastedChatAttachment) : pasted);
       }).catch(() => { if (current()) addFiles(pasted); });
       return;
     }
@@ -807,7 +813,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         await acceptRecord(submitting, result.message, result.discussionId, session, generation);
       } catch (cause) {
         const code = (cause as { code?: string })?.code;
-        const refused = ["GROUP_CHAT_INVALID", "GROUP_CHAT_NOT_FOUND", "GROUP_CHAT_ARCHIVED", "GROUP_CHAT_MESSAGE_CONFLICT",
+        const refused = ["GROUP_CHAT_INVALID", "GROUP_CHAT_NOT_FOUND", "GROUP_CHAT_ARCHIVED", "GROUP_CHAT_MESSAGE_CONFLICT", "CHAT_LOCAL_FILE_UNREADABLE",
           "GROUP_CHAT_POLICY_CONFLICT", "GROUP_CHAT_POLICY_CHANGED", "GROUP_CHAT_OWNER_CHANGED", "GROUP_CHAT_REPLY_NOT_FOUND",
           "GROUP_CHAT_MEMBER_NOT_FOUND"].includes(code ?? "");
         if (refused) {
@@ -1262,12 +1268,12 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       {messageAttachments.get(message.id)!.map((item) => item.mimeType.startsWith("image/") ? (
         <img key={item.id} className="chat-att-thumb" src={inspirationMediaUrl(item.id, true)} alt={item.name}
           data-chat-attachment={item.id}
-          onClick={() => setLightbox(inspirationMediaUrl(item.id, true))} />
+          onClick={() => openLightbox(inspirationMediaUrl(item.id, true), "image")} />
       ) : (
         <ChatFileButton key={item.id} name={item.name}
           data-chat-attachment={item.id}
           title={`${t("chat.artifactsRevealInFolder")} · ${item.name}`}
-          onClick={() => void revealAttachment(item.name, inspirationMediaUrl(item.id))
+          onClick={() => void revealAttachment(item.name, inspirationMediaUrl(item.id, false, item.local))
             .catch((cause) => toast.error(t("chat.artifactsRevealFailed", { msg: cause instanceof Error ? cause.message : String(cause) })))} />
       ))}
     </div>
@@ -1404,7 +1410,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         if (next === null) { toast.error(t("groupChat.reference.tooLarge")); return false; }
         setDraft(next); holdTarget(); composerInput.current?.focus(); return true;
       }} />}
-      <div className={`chat-group-thread ${styles.timeline}`} data-group-timeline ref={listRef} onWheel={(event) => {
+      <div className={`chat-group-thread ${styles.timeline}`} data-group-timeline data-chat-media-viewport ref={listRef} onWheel={(event) => {
         if (event.deltaY < 0 && event.currentTarget.scrollTop < 60) void loadOlder();
       }} onScroll={(event) => {
         if (expandedPanel !== null || !event.currentTarget.clientHeight) return;
@@ -1543,6 +1549,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           const streaming = Boolean(message.origin?.streaming && !view.activeTurns.some(turn =>
             turn.opportunityId === message.origin?.opportunityId
               && (stoppedSpeech(turn) || turn.stopping || turn.recovery?.cancelRequested)));
+          const publishedFileParts = streaming ? [] : bubbles.flatMap(item => item.text.includes("/managed-files/") ? [item.text] : []);
           return (
             <div key={message.seq} data-seq={message.seq} className={`chat-group is-assistant ${styles.msg}`}
               onContextMenu={event => openMessageMenu(event, message)}>
@@ -1552,6 +1559,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
                 {bubbles.map(item => <GroupChatMarkdown key={item.id} text={item.text}
                   className={`chat-bubble chat-md${streaming ? " is-streaming" : ""}`}
                   members={view.members} broadcast={message.mentions.broadcast} streamingCursor={streaming} />)}
+                {publishedFileParts.length > 0 && <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openLightbox} />}
                 {attachmentRow(message)}
                 {fullResultNote}
                 {messageFooter(message)}
@@ -1575,7 +1583,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           event.preventDefault(); addFiles(Array.from(event.dataTransfer.files));
         }}>
         {activeMentionId && (
-          <div className={`chat-composer-menu-surface chat-mention-menu ${styles.mentionMenu}`} id={mentionMenuId} role="listbox"
+          <div className={`chat-composer-menu-surface chat-mention-menu ui-floating-surface ${styles.mentionMenu}`} id={mentionMenuId} role="listbox"
             aria-label={t("groupChat.composer.mention")}>
             <div className="model-menu__list" ref={mentionList}>
               {candidates.map((member, index) => (
@@ -1592,14 +1600,14 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           </div>
         )}
         {replyTo && (
-          <div className={`chat-quote-bar ${styles.replyChip}`}>
+          <div className="chat-quote-bar">
             <IconQuote className="chat-quote-icon" />
             <span className={`chat-quote-bar__text ${styles.replyPreview}`} title={excerptOf(replyTo.body, 600)}>
               <strong>{t("groupChat.reply.to", { name: authorName(replyTo.author) })}</strong>
               {quotePreview(replyTo.body, replyAttachments)}
             </span>
             <button type="button" className="chat-quote-bar__x" title={t("groupChat.reply.cancel")}
-              aria-label={t("groupChat.reply.cancel")} onClick={() => setReplyTo(null)}>×</button>
+              aria-label={t("groupChat.reply.cancel")} onClick={() => setReplyTo(null)}><IconRemoveAttachment /></button>
           </div>
         )}
         {files.length > 0 && (
@@ -1613,7 +1621,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
                   : <span className="chat-att-chip__open"><ChatFileLabel name={file.name} /></span>}
                 <button type="button" className="chat-att-x" onClick={() => removeFile(file.id)}
                   title={t("common.remove")} aria-label={`${t("common.remove")} ${file.name}`}>
-                  <span aria-hidden="true">×</span>
+                  {file.preview ? <IconRemoveAttachment /> : <span aria-hidden="true">×</span>}
                 </button>
               </div>
             ))}
@@ -1667,11 +1675,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         onPin={() => pinMessage(messageMenu.message)} pinned={presentation.pins.some(pin => pin.id === messageMenu.message.id)}
         onDelete={() => hideMessage(messageMenu.message)} />}
       </div>
-      {lightbox && (
-        <div className="chat-lightbox" role="dialog" aria-modal="true" onClick={() => setLightbox(null)}>
-          <img className="chat-lightbox__img" src={lightbox} alt="" onClick={(event) => event.stopPropagation()} />
-        </div>
-      )}
+      {lightbox && <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );
 }

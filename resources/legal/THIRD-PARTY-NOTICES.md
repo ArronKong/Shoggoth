@@ -25,6 +25,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | @trycua/cua-driver-darwin-arm64 | 0.22.0 | MIT AND MPL-2.0 | [CUA-LICENSE.md](CUA-LICENSE.md), [CUA-NOTICE.md](CUA-NOTICE.md), [MPL-2.0.txt](MPL-2.0.txt) |
 | @trycua/cua-driver-darwin-x64 | 0.22.0 | MIT AND MPL-2.0 | [CUA-LICENSE.md](CUA-LICENSE.md), [CUA-NOTICE.md](CUA-NOTICE.md), [MPL-2.0.txt](MPL-2.0.txt) |
 | @trycua/cua-driver | 0.22.0 | MIT | [CUA-LICENSE.md](CUA-LICENSE.md), [CUA-NOTICE.md](CUA-NOTICE.md), [MPL-2.0.txt](MPL-2.0.txt) |
+| @types/react | 18.3.29 | MIT | [LICENSE](licenses/npm/_types_react@18.3.29/LICENSE) |
 | @ubjs/core | 0.31.0-3 | MPL-2.0 | [MPL-2.0.txt](MPL-2.0.txt), [CUA-NOTICE.md](CUA-NOTICE.md), [RUNTIME-LICENSE-SOURCES.md](RUNTIME-LICENSE-SOURCES.md) |
 | @ubjs/node-darwin-arm64 | 0.31.0-3 | MPL-2.0 | [MPL-2.0.txt](MPL-2.0.txt), [CUA-NOTICE.md](CUA-NOTICE.md), [RUNTIME-LICENSE-SOURCES.md](RUNTIME-LICENSE-SOURCES.md) |
 | @ubjs/node-darwin-x64 | 0.31.0-3 | MPL-2.0 | [MPL-2.0.txt](MPL-2.0.txt), [CUA-NOTICE.md](CUA-NOTICE.md), [RUNTIME-LICENSE-SOURCES.md](RUNTIME-LICENSE-SOURCES.md) |
@@ -40,6 +41,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | cookie | 1.1.1 | MIT | [LICENSE](licenses/npm/cookie@1.1.1/LICENSE) |
 | cron-parser | 5.4.0 | MIT | [LICENSE](licenses/npm/cron-parser@5.4.0/LICENSE) |
 | cross-spawn | 7.0.6 | MIT | [LICENSE](licenses/npm/cross-spawn@7.0.6/LICENSE) |
+| csstype | 3.2.3 | MIT | [LICENSE](licenses/npm/csstype@3.2.3/LICENSE) |
 | debug | 4.4.3 | MIT | [LICENSE](licenses/npm/debug@4.4.3/LICENSE) |
 | define-data-property | 1.1.4 | MIT | [LICENSE](licenses/npm/define-data-property@1.1.4/LICENSE) |
 | define-properties | 1.2.1 | MIT | [LICENSE](licenses/npm/define-properties@1.2.1/LICENSE) |
@@ -121,6 +123,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | tiny-typed-emitter | 2.1.0 | MIT | [LICENSE](licenses/npm/tiny-typed-emitter@2.1.0/LICENSE) |
 | tslib | 2.8.1 | 0BSD | [LICENSE.txt](licenses/npm/tslib@2.8.1/LICENSE.txt) |
 | type-fest | 0.13.1 | (MIT OR CC0-1.0) | [license](licenses/npm/type-fest@0.13.1/license) |
+| typescript | 5.9.3 | Apache-2.0 | [LICENSE.txt](licenses/npm/typescript@5.9.3/LICENSE.txt) |
 | uc.micro | 2.1.0 | MIT | [LICENSE.txt](licenses/npm/uc.micro@2.1.0/LICENSE.txt) |
 | undici | 7.30.1 | MIT | [LICENSE](licenses/npm/undici@7.30.1/LICENSE) |
 | universalify | 2.0.1 | MIT | [LICENSE](licenses/npm/universalify@2.0.1/LICENSE) |
@@ -284,15 +287,6 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 - Local files: `build/codex-runtime-manifest.json`.
 - Full text: [PCRE2.txt](licenses/source/PCRE2.txt).
 - Changes / provenance: Bundled through ripgrep; full upstream notice includes the contributed-file notices.
-
-### Codex inline visualization stylesheet
-
-- License: Apache-2.0.
-- Source: https://github.com/openai/codex/tree/rust-v0.162.0/codex-rs/tui/assets/inline_visualization
-- Revision / evidence: rust-v0.162.0; stylesheet SHA-256 4b1d492f1e67394f80dc83fe7e9d3a508648dbeffe7a5152b27a567da972c50f.
-- Local files: `app/native-chat-ui-resources/visualize.css`, `app/native-chat-ui-resources/manifest.json`.
-- Full text: [CODEX-LICENSE.txt](CODEX-LICENSE.txt), [CODEX-NOTICE.txt](CODEX-NOTICE.txt).
-- Changes / provenance: The upstream stylesheet is vendored without changes. Shoggoth supplies its own isolated HTML host, state SDK and trusted action controls. The copied style does not upgrade the bundled Codex Runtime.
 
 ### Undici bundled in the memory core
 

@@ -3328,6 +3328,14 @@ test("oversized images and combined prompt frames fail before creating a turn an
     await waitFor(() => runtime.host.activeTurns.size === 0, "small prompt completion");
     assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 1);
     assert.equal(runtime.host.ledger.snapshot().sessions[0].turns[0].dispatchState, "write_attempted");
+    const mediumPath = fs.realpathSync(mediumImage);
+    const attachments = Array.from({ length: 2 }, () => ({ path: mediumImage, workspacePath: mediumPath, mimeType: "image/png" }));
+    const prompt = require("../app/agent-service/chat-attachments").attachmentPrompt("inspect", attachments);
+    await runtime.turnStart({ ...input, operationId: "path-when-frame-is-full", prompt, attachments });
+    await waitFor(() => runtime.host.activeTurns.size === 0, "path fallback completion");
+    const request = fixture.children[0].messages.filter(message => message.method === "session/prompt").at(-1);
+    assert.equal(request.params.prompt.filter(part => part.type === "image").length, 1);
+    assert.ok(request.params.prompt[0].text.includes(mediumPath));
     await fixture.adapter.stopAll();
   } finally { fixture.cleanup(); }
 });

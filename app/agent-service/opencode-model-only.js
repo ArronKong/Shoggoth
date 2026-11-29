@@ -5,6 +5,7 @@ const path = require("node:path");
 const { serviceError } = require("./security");
 const { runBoundedModelOnly } = require("./runtime-model-only");
 const { effortId } = require("./model-reasoning-catalog");
+const { providerRetryAfterMs } = require("./runtime-provider-errors");
 
 const AGENT = "shoggoth-model-only";
 const PERMISSION = Object.freeze([{ permission: "*", pattern: "*", action: "deny" }]);
@@ -25,7 +26,12 @@ function watchProviderRetry(worker, sessionId, signal, deadline) {
         const status = statuses?.[sessionId];
         if (status?.type === "retry") {
           const limit = openCodeRetryLimit(status, Date.now(), deadline);
-          if (limit.giveUp) { reject(fail(limit.code || "RUNTIME_UPSTREAM_UNAVAILABLE")); return; }
+          if (limit.giveUp) {
+            const error = fail(limit.code || "RUNTIME_UPSTREAM_UNAVAILABLE");
+            if (Number.isSafeInteger(status.next)) error.retryAt = status.next;
+            reject(error);
+            return;
+          }
         }
       } catch { /* The message request reports a stopped or lost server. */ }
       if (!stopped) { timer = setTimeout(poll, RETRY_POLL_MS); timer.unref?.(); }
@@ -154,6 +160,15 @@ async function generateOpenCodeModelOnly(host, input) {
       }
       fence();
       const messageId = `msg_${crypto.randomBytes(16).toString("hex")}`;
+      if (input.onProgress && worker.client.observeEvents) {
+        await worker.client.observeEvents(event => {
+          const data = event?.payload ?? event;
+          const part = data?.properties;
+          if (data?.type === "message.part.delta" && part?.sessionID === sessionId && part.field === "text"
+            && typeof part.delta === "string" && part.delta.length) input.onProgress();
+        }, signal);
+        fence();
+      }
       const timeoutMs = input.timeoutMs ?? 600_000;
       const retry = watchProviderRetry(worker, sessionId, signal, Date.now() + timeoutMs);
       const posting = worker.client.request("POST", `${route}/message`, {
@@ -179,7 +194,14 @@ async function generateOpenCodeModelOnly(host, input) {
         throw fail("MODEL_ONLY_TOOLS_FORBIDDEN");
       }
       const info = response?.info;
-      if (info?.error) throw fail(openCodeFailureCode(info.error));
+      if (info?.error) {
+        const error = fail(openCodeFailureCode(info.error));
+        const headers = info.error.data?.responseHeaders;
+        const now = Date.now();
+        const retryAfter = providerRetryAfterMs(headers?.["retry-after"] ?? headers?.["Retry-After"], now);
+        if (retryAfter !== null && Number.isSafeInteger(now + retryAfter)) error.retryAt = now + retryAfter;
+        throw error;
+      }
       if (settings.variant !== undefined && (messages.find(message => message.info?.id === messageId)?.info?.model?.variant !== settings.variant
         || info?.variant !== settings.variant)) throw fail("MODEL_ONLY_SETTINGS_UNAVAILABLE");
       if (info?.role !== "assistant" || info.parentID !== messageId || info.sessionID !== sessionId

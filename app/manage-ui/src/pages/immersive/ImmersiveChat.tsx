@@ -1,7 +1,9 @@
 import { anchorUnreadMessage } from "../../lib/chatUnread";
+import { CHAT_MEDIA_READY_EVENT, ChatReplyScroll } from "../../lib/chatReplyScroll";
 import AgentAvatarView from "../../components/AgentAvatar";
 import { ChatRunWait } from "../../components/ChatRunWait";
 import ChatFileButton from "../../components/ChatFileButton";
+import ChatPublishedMedia from "../../components/ChatPublishedMedia";
 import FusionLoader from "../../components/FusionLoader";
 import ChatLiveActivityBubble, { type ChatLiveActivityBubbleProps } from "../../components/ChatLiveActivityBubble";
 import { IconTrajectory } from "../../components/TurnTimeline/trajectoryIcons";
@@ -26,7 +28,8 @@ import ImmersiveKanbanPanel from "./ImmersiveKanbanPanel";
 import ImmersiveProfilePanel from "./ImmersiveProfilePanel";
 import { type ImmersivePhase } from "./immersiveBg";
 import type { MediaSource } from "../glass/scene";
-import { IconSend, IconClip, IconClock, IconArchive, IconMic, IconStop, IconPencil, IconActivity, IconBoard, IconUser, IconImmersiveExit } from "../chatIcons";
+import { IconSend, IconClip, IconRemoveAttachment, IconClock, IconArchive, IconMic, IconStop, IconPencil, IconActivity, IconBoard, IconUser, IconImmersiveExit } from "../chatIcons";
+import ChatComposerTextarea from "../ChatComposerTextarea";
 import styles from "./ImmersiveChat.module.css";
 import type { CodexDesktopWriterState } from "../../lib/codexDesktopWriter";
 
@@ -53,11 +56,14 @@ export interface ImmersiveMessage {
   role: string; // "user" → 右侧气泡；其余 → 左侧折射玻璃卡
   kind?: "chat" | "injected" | "divider" | "error" | "local";
   content?: ReactNode[];
+  pageCards?: ReactNode[];
   loadingReply?: boolean;
+  replyInLatestTurn?: boolean;
   liveActivity?: Pick<ChatLiveActivityBubbleProps, "preview" | "onOpen">;
   activityBubble?: ReactNode;
   hideLiveStatus?: boolean;
   html: string; // 已 sanitize 的 markdown（injected = 展开后的全文；divider/error 不用）
+  publishedFileParts?: readonly string[];
   images: string[]; // user 自发图（base64）/ agent MEDIA 图（/__media 或 URL）
   // 非图附件（视频/PDF/文件）。带 src 的视频渲染成可点开灯箱的预览窗，其余是文件 chip。
   files?: { name: string; kind: string; src?: string; path?: string }[];
@@ -74,6 +80,7 @@ export interface ImmersiveMessage {
   errorRepeat?: number; // kind=error：连续相同失败 ×N
   onRetry?: () => void; // kind=error：重发上一条用户消息
   onCompact?: () => void; // kind=error：上下文整理失败时发 /compact
+  recovery?: ReactNode;
   dividerLabel?: string; // kind=divider：分隔线文案
   dividerTitle?: string; // kind=divider：hover 原文（模型切换标记）
   // 悬浮操作 / 右键（无参闭包捕获 Group，动作与普通模式同一套 handler）
@@ -98,9 +105,13 @@ export interface ImmersiveBundle {
   phase: ImmersivePhase;
   /** 本轮流式过程（工具/思考）——轻量状态行的原料；无过程信息时 null。 */
   live: ImmersiveLiveStatus | null;
-  /** 本地发送单调计数：变化一次 = 触发一次「发送即锚定」（R280 mirror）。 */
+  /** Changes when a local send should reveal the latest message. */
   sendSeq: number;
-  onHistoryInput?: (event: WheelEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>, captureAnchor: () => void) => void;
+  onHistoryInput?: (
+    event: WheelEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>,
+    captureAnchor: () => void,
+    onScrollIntent: (upward: boolean) => void,
+  ) => void;
   onLeaveHistoryTop?: () => void;
   historyControl?: ReactNode;
   unreadAnchor?: { key: string; messageId: string | null; pending: boolean };
@@ -142,6 +153,9 @@ export interface ImmersiveBundle {
   modelsError?: boolean;
   refreshModels?: () => void;
   modelSelectionDisabled: boolean;
+  modelButtonRef?: RefObject<HTMLButtonElement>;
+  recoveryRequiredTokens?: number;
+  onDismissModelRecovery?: () => void;
   permissionOptions?: ChatPermissionModeOption[];
   permissionMode?: string;
   changePermissionMode?: (option: ChatPermissionModeOption) => void;
@@ -267,15 +281,10 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
   // 只有用户本来就贴在底部（<80px）时新消息才自动滚底——
   // 往上翻历史时流式输出不再把人拽回底部。
   const stickRef = useRef(true);
+  const replyScroll = useRef(new ChatReplyScroll()).current;
   const landedUnreadRef = useRef<string | null>(null);
   const unreadCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => unreadCleanupRef.current?.(), []);
-  // ── R280 mirror — keep in sync with ChatPage 普通线程的锚定编排（sizeStreamSpacer +
-  //    useLayoutEffect 分支）。发送即锚定：自己的消息停在视口上方（留 ~280px 上文），
-  //    末尾 spacer 预留一屏站位，回复流入时 1:1 收缩 → scrollHeight 不变视口不动；
-  //    锚定态永不自动吸底，「跳到最新」胶囊或手动滚到底解除。 ──
-  const anchoredRef = useRef(false);
-  const spacerRef = useRef<HTMLDivElement | null>(null);
   const lastSendSeqRef = useRef(sendSeq);
   const lastScrollHeightRef = useRef(0);
   const previousFirstRef = useRef<string>();
@@ -289,36 +298,53 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       return rect.bottom > bounds.top && rect.top < bounds.bottom;
     });
     prependAnchorRef.current = node ? { id: node.dataset.immersiveMessage!, top: node.getBoundingClientRect().top } : null;
-    if (node) { stickRef.current = false; anchoredRef.current = false; }
+    if (node) {
+      stickRef.current = false;
+      replyScroll.reset();
+    }
   };
   const [showJump, setShowJump] = useState(false);
-  const clearAnchor = () => {
+  const cancelUnreadScroll = () => {
     unreadCleanupRef.current?.(); unreadCleanupRef.current = null;
-    anchoredRef.current = false;
-    if (spacerRef.current) spacerRef.current.style.height = "0px";
-    setShowJump(false);
   };
   const jumpToLatest = () => {
     onLeaveHistoryTop?.();
-    clearAnchor();
+    cancelUnreadScroll();
+    replyScroll.reset();
     stickRef.current = true;
+    setShowJump(false);
     const el = threadRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
   const onThreadScroll = () => {
     const el = threadRef.current;
-    if (el) {
-      if (el.scrollTop > 1) onLeaveHistoryTop?.();
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      if (nearBottom && anchoredRef.current) {
-        // 用户自己滚过预留区到底 = 解除锚定，回到贴底跟随
-        clearAnchor();
-        stickRef.current = true;
-      } else {
-        stickRef.current = nearBottom && !anchoredRef.current;
-      }
-    }
+    if (!el) return;
+    if (el.scrollTop > 1) onLeaveHistoryTop?.();
+    stickRef.current = replyScroll.onScroll(el);
+    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
   };
+  const onScrollIntent = (upward: boolean) => {
+    if (replyScroll.cancelForScroll(upward)) stickRef.current = false;
+  };
+  useLayoutEffect(() => {
+    const thread = threadRef.current;
+    if (!thread) return;
+    const followContent = () => {
+      if (stickRef.current) replyScroll.follow(thread);
+      setShowJump(thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 80);
+    };
+    // The activity bubble can grow after React's commit while its contents animate in.
+    const lastRow = thread.querySelector(":scope > :nth-last-child(1 of [data-immersive-message])");
+    const observer = new ResizeObserver(followContent);
+    observer.observe(thread);
+    if (lastRow) observer.observe(lastRow);
+    if (thread.lastElementChild && thread.lastElementChild !== lastRow) observer.observe(thread.lastElementChild);
+    thread.addEventListener(CHAT_MEDIA_READY_EVENT, followContent);
+    return () => {
+      observer.disconnect();
+      thread.removeEventListener(CHAT_MEDIA_READY_EVENT, followContent);
+    };
+  }, [messages, view, replyScroll]);
   useLayoutEffect(() => {
     const dock = composerDockRef.current;
     const root = dock?.parentElement;
@@ -332,12 +358,12 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
         const requestsHeight = requests ? inputTop - requests.getBoundingClientRect().top : 0;
         dock.style.setProperty("--chat-plan-body-max", `${Math.max(24, Math.floor(space - 54 - requestsHeight - Math.min(220, space * .7)))}px`);
       }
-      const clearance = Math.ceil(root.getBoundingClientRect().bottom - dock.getBoundingClientRect().top + 12);
+      const clearance = Math.ceil(root.getBoundingClientRect().bottom - dock.getBoundingClientRect().top + 3);
       const value = `${clearance}px`;
       if (root.style.getPropertyValue("--imm-dock-clearance") === value) return;
       root.style.setProperty("--imm-dock-clearance", value);
-      if (stickRef.current && !anchoredRef.current && threadRef.current) {
-        threadRef.current.scrollTop = threadRef.current.scrollHeight;
+      if (stickRef.current && threadRef.current) {
+        replyScroll.follow(threadRef.current);
       }
     };
     measure();
@@ -349,7 +375,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     observer.observe(dock);
     observer.observe(root);
     return () => { observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame); };
-  }, [view]);
+  }, [view, replyScroll]);
   useGlassRenderer({
     getSource: () => bgSourceRef.current,
     canvasRef,
@@ -383,25 +409,25 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     landedUnreadRef.current = null;
     prependAnchorRef.current = null;
     previousFirstRef.current = messages[0]?.id;
-    clearAnchor();
+    cancelUnreadScroll();
+    replyScroll.reset();
+    setShowJump(false);
     const el = threadRef.current;
     if (el && (stickRef.current || unreadAnchor?.pending)) el.scrollTop = el.scrollHeight;
     lastScrollHeightRef.current = el?.scrollHeight ?? 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessKey]);
-  // 消息变化的滚动编排（R280 mirror）：发送锚定 / 锚定态维持 spacer / 贴底跟随 /
-  // 顶部前插补偿（封存历史 prepend 时视口不跳）。
+  // 发送后显示最新消息，浏览历史时保留阅读位置。
   useLayoutEffect(() => {
     const el = threadRef.current;
-    const spacer = spacerRef.current;
-    if (!el || !spacer || !el.clientHeight) return;
+    if (!el?.clientHeight) return;
     if (unreadAnchor?.key === activeSessKey) {
       if (unreadAnchor.pending) { stickRef.current = false; return; }
       const anchorId = `${activeSessKey}:${unreadAnchor.messageId}`;
       if (unreadAnchor.messageId && landedUnreadRef.current !== anchorId) {
         const node = el.querySelector<HTMLElement>("[data-unread-start]");
         if (node) {
-          clearAnchor(); stickRef.current = false;
+          cancelUnreadScroll(); stickRef.current = false; replyScroll.reset();
           landedUnreadRef.current = anchorId;
           unreadCleanupRef.current = anchorUnreadMessage(el, node);
           previousFirstRef.current = messages[0]?.id;
@@ -412,22 +438,6 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
         stickRef.current = true; landedUnreadRef.current = anchorId;
       }
     }
-    const lastUserRow = (): HTMLElement | null => {
-      const rows = el.querySelectorAll<HTMLElement>("[data-user-row]");
-      return rows.length ? rows[rows.length - 1] : null;
-    };
-    const anchorTopOf = (anchor: HTMLElement): number =>
-      anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
-    const SEND_ANCHOR_CONTEXT_PX = 280; // 与普通模式同一校准值（留 ~4 条上文气泡）
-    const sizeSpacer = (anchorTop: number): number => {
-      const padTop = parseFloat(getComputedStyle(el).paddingTop) || 0;
-      const target = Math.max(0, anchorTop - padTop - SEND_ANCHOR_CONTEXT_PX);
-      const heightSansSpacer = el.scrollHeight - spacer.offsetHeight;
-      // 预留至多一屏：站位 = 「气泡在顶、其余留白」，上限兜住量算失手
-      const h = Math.min(el.clientHeight, Math.max(0, target + el.clientHeight - heightSansSpacer));
-      spacer.style.height = `${h}px`;
-      return target;
-    };
     // 顶部前插（封存历史）补偿：视口在上方且非贴底时，把高度差原样加回 scrollTop
     const anchor = prependAnchorRef.current;
     const anchorNode = anchor && el.querySelector<HTMLElement>(`[data-immersive-message="${CSS.escape(anchor.id)}"]`);
@@ -437,8 +447,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     if (prepended && anchor && anchorNode) {
       el.scrollTop += anchorNode.getBoundingClientRect().top - anchor.top;
       stickRef.current = false;
-      anchoredRef.current = false;
-    } else if (prepended && grown > 0 && !stickRef.current && !anchoredRef.current && el.scrollTop < 400) {
+    } else if (prepended && grown > 0 && !stickRef.current && el.scrollTop < 400) {
       el.scrollTop += grown;
     }
     previousFirstRef.current = messages[0]?.id;
@@ -447,21 +456,14 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     if (prepended) prependAnchorRef.current = null;
     if (sendSeq !== lastSendSeqRef.current) {
       lastSendSeqRef.current = sendSeq;
-      const anchor = lastUserRow();
-      if (anchor) {
-        el.scrollTop = sizeSpacer(anchorTopOf(anchor));
-        anchoredRef.current = true;
-        stickRef.current = false;
-        setShowJump(true);
-      }
-    } else if (anchoredRef.current) {
-      const anchor = lastUserRow();
-      if (anchor) sizeSpacer(anchorTopOf(anchor)); // 回复流入 → spacer 1:1 收缩，视口纹丝不动
-    } else if (stickRef.current) {
-      el.scrollTop = el.scrollHeight;
+      cancelUnreadScroll();
+      replyScroll.start();
+      stickRef.current = true;
     }
+    if (stickRef.current) replyScroll.follow(el);
+    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
     lastScrollHeightRef.current = el.scrollHeight;
-  }, [messages, sendSeq, activeSessKey, unreadAnchor]);
+  }, [messages, sendSeq, activeSessKey, unreadAnchor, replyScroll]);
 
   // Esc：优先关内部浮层（灯箱由 ChatPage 自己关、slash 菜单由 composer 键盘处理关、
   // 状态行详情浮层在 capture 阶段自拦），再退动态视图回聊天，都没有才退出沉浸模式。
@@ -469,7 +471,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-modal-variant="activity"]')) return;
       if (lightboxOpen || slashOpen || document.querySelector(".model-menu, [data-chat-context-details]")) return;
       if (overlay) { setOverlay(null); return; }
       if (pickerOpen) { setPickerOpen(false); return; }
@@ -545,6 +547,14 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     ) : null;
   };
 
+  const footerWithActions = (message: ImmersiveMessage) => {
+    const footer = footerFor(message);
+    const actions = actionsFor(message);
+    return message === lastMsg && footer && actions
+      ? <div className={styles.lastMessageFooter}>{footer}{actions}</div>
+      : <>{footer}{actions}</>;
+  };
+
   return (
     <div data-testid="immersive-chat" data-native-ui-surface className={styles.root} style={colW != null ? ({ "--imm-col": `${colW}px` } as CSSProperties) : undefined}>
       <ImmersiveBackdrop phase={phase} sourceRef={bgSourceRef} />
@@ -576,7 +586,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
         {pickerOpen && sessions.length > 0 && (
           <>
             <div className={styles.backdrop} onMouseDown={() => setPickerOpen(false)} />
-            <div className={styles.picker}>
+            <div className={`${styles.picker} ui-floating-surface`}>
               <input className={styles.pickerSearch} placeholder={t("chat.sessionSearchPlaceholder")}
                 value={pickerQuery} onChange={e => setPickerQuery(e.target.value)} autoFocus />
               {pickerKinds.length > 1 && (
@@ -756,12 +766,13 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       <div
         className={styles.thread}
         ref={threadRef}
+        data-chat-media-viewport
         tabIndex={0}
         role="region"
         aria-label={t("chat.historyLabel")}
         onScroll={onThreadScroll}
-        onWheel={event => onHistoryInput?.(event, captureHistoryAnchor)}
-        onKeyDown={event => onHistoryInput?.(event, captureHistoryAnchor)}
+        onWheel={event => onHistoryInput?.(event, captureHistoryAnchor, onScrollIntent)}
+        onKeyDown={event => onHistoryInput?.(event, captureHistoryAnchor, onScrollIntent)}
         data-glass-clip
       >
         {historyControl && <div onClickCapture={captureHistoryAnchor}>{historyControl}</div>}
@@ -810,7 +821,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             return (
               <div key={m.id} className={styles.asstRow} data-immersive-message={m.id} data-unread-start={m.unreadStart || undefined} onContextMenu={m.onCtx}>
                 <div className={styles.errCard} title={m.errorRaw}>
-                  <span className={styles.errText}>{m.errorText}</span>
+                  {m.recovery || <span className={styles.errText}>{m.errorText}</span>}
                   {(m.errorRepeat ?? 1) > 1 && (
                     <span className={styles.errRepeat} title={t("chat.repeatedErrors", { count: m.errorRepeat })}>
                       ×{m.errorRepeat}
@@ -827,8 +838,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                     </button>
                   )}
                 </div>
-                {footerFor(m)}
-                {actionsFor(m)}
+                {footerWithActions(m)}
               </div>
             );
           }
@@ -837,7 +847,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
           const prompts = m.prompts ?? [];
           const attRow =
             m.images.length > 0 || files.length > 0 ? (
-              <div className={styles.attRow}>
+              <div className={styles.attRow} data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                 {m.images.map((src, i) => (
                   <img key={`i${i}`} className={styles.attThumb} src={src} alt="" onClick={() => openLightbox(src)}
                     onContextMenu={event => m.onAttachmentContextMenu?.(event, "image", i)} />
@@ -869,8 +879,8 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                     <div className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
                   </div>
                 )}
-                {footerFor(m)}
-                {actionsFor(m)}
+                {m.pageCards?.length ? <div className={styles.pageCards}>{m.pageCards}</div> : null}
+                {footerWithActions(m)}
               </div>
             );
           }
@@ -881,13 +891,17 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 {m.activityBubble ?? <FusionLoader size="sm" ariaLabel={t("chat.liveStatus.running")} />}
               </div>}
               {m.content?.length ? (
-                <div className={`${styles.asstCard} ${styles.contentCard}`} data-glass-panel><div className={styles.md}>{m.content}</div></div>
+                <div className={`${styles.asstCard} ${styles.contentCard}`} data-glass-panel data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
+                  <div className={styles.md}>{m.content}</div>
+                </div>
               ) : m.html && (
-                <div className={kind === "local" ? `${styles.asstCard} ${styles.localCard}` : styles.asstCard} data-glass-panel>
+                <div className={kind === "local" ? `${styles.asstCard} ${styles.localCard}` : styles.asstCard} data-glass-panel
+                  data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                   <div className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
                   {m.pending && <span className={styles.cursor} aria-hidden="true" />}
                 </div>
               )}
+              {m.publishedFileParts && <ChatPublishedMedia markdownParts={m.publishedFileParts} onOpen={openLightbox} />}
               {prompts.length > 0 && (
                 <div className={`${styles.asstCard} ${styles.promptCard}`} data-glass-panel>
                   {prompts.map((p) => (
@@ -896,8 +910,8 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 </div>
               )}
               {m.liveActivity && <ChatLiveActivityBubble className={styles.asstCard} glass {...m.liveActivity} />}
-              {footerFor(m)}
-              {actionsFor(m)}
+              {m.pageCards?.length ? <div className={styles.pageCards}>{m.pageCards}</div> : null}
+              {footerWithActions(m)}
             </div>
           );
         })}
@@ -917,11 +931,8 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             </div>
           </div>
         )}
-        {/* R280 mirror：发送锚定的站位块（高度命令式写入，不进 state） */}
-        <div ref={spacerRef} className={styles.spacer} aria-hidden="true" />
       </div>
       )}
-      {/* 锚定态的「跳到最新」胶囊 */}
       {/* 聊天列宽拖拽把手：悬停在列右缘浮现细条，拖动改宽（400px ~ 半窗），双击复位默认 */}
       {view === "chat" && (
         <div
@@ -1008,8 +1019,8 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             >
               {quoteText.length > 300 ? `${quoteText.slice(0, 300)}…` : quoteText}
             </span>
-            <button type="button" className={styles.quoteX} title={t("chat.removeQuote")} onClick={clearQuote}>
-              ×
+            <button type="button" className={`chat-quote-bar__x ${styles.quoteX}`} title={t("chat.removeQuote")} aria-label={t("chat.removeQuote")} onClick={clearQuote}>
+              <IconRemoveAttachment />
             </button>
           </div>
         )}
@@ -1024,15 +1035,15 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 ) : a.kind === "video" ? (
                   <video src={a.dataUrl} title={a.name} preload="metadata" muted playsInline />
                 ) : <img src={a.dataUrl} alt={a.name} />}
-                <button type="button" className={a.kind && a.kind !== "image" && a.kind !== "video" ? "chat-att-x" : styles.pendX} onClick={() => removeAttachment(a.id)}
+                <button type="button" className="chat-att-x" onClick={() => removeAttachment(a.id)}
                   title={t("common.remove")} aria-label={`${t("common.remove")} ${a.name}`}>
-                  <span aria-hidden="true">{a.kind && a.kind !== "image" && a.kind !== "video" ? "✕" : "×"}</span>
+                  {a.kind && a.kind !== "image" && a.kind !== "video" ? <span aria-hidden="true">✕</span> : <IconRemoveAttachment />}
                 </button>
               </div>
             ))}
           </div>
         )}
-        <textarea
+        <ChatComposerTextarea
           ref={inputElRef}
           className={styles.input}
           value={input}
@@ -1049,6 +1060,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               {hasActiveSession && (
                 <span className={listLive ? styles.modelWrap : `${styles.modelWrap} ${styles.stale}`}>
                   <ChatModelMenu
+                    buttonRef={props.modelButtonRef}
                     models={models}
                     activeModel={displayModel}
                     activeProvider={activeModelProvider}
@@ -1060,6 +1072,8 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                     loadError={modelsError}
                     onRefresh={refreshModels}
                     disabled={modelSelectionDisabled}
+                    recoveryRequiredTokens={props.recoveryRequiredTokens}
+                    onDismissRecovery={props.onDismissModelRecovery}
                   />
                 </span>
               )}

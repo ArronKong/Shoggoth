@@ -2,11 +2,19 @@
 
 const crypto = require("node:crypto");
 const { buildProviderPreset, normalizedApiRoot } = require("./codex-provider-service");
+const { OPENAI_RESPONSES_BASE_URL } = require("./codex-runtime-config");
 const { discoverCustomResponseModels } = require("./custom-response-models");
 const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
 
+const OPENAI_API_ORIGIN = new URL(OPENAI_RESPONSES_BASE_URL).origin;
 const error = (message) => Object.assign(new Error(message), { code: "CUSTOM_ENDPOINT_REJECTED" });
 const modelsOf = (provider) => provider.models ?? (provider.model ? [provider.model] : []);
+
+function canDiscoverWithSavedKey(previousUrl, nextUrl) {
+  // Correcting the official OpenAI root stays within the same API's credential scope.
+  return nextUrl === previousUrl
+    || (previousUrl === OPENAI_API_ORIGIN && nextUrl === OPENAI_RESPONSES_BASE_URL);
+}
 
 // Endpoint configuration and credentials remain owned by the native Service.
 // The desktop adapter receives only the same public snapshot used by other backends.
@@ -84,9 +92,6 @@ class CustomEndpointService {
       if (key && (Buffer.byteLength(key, "utf8") < 4 || key.length > 64 * 1024 || /[\u0000-\u001f\u007f]/u.test(key))) {
         throw error("API Key 格式无效。");
       }
-      if (existing?.credentialRef && draft.baseUrl !== existing.baseUrl && !key) {
-        throw error("端点 URL 已更改，请重新填写 API Key。");
-      }
       const owners = this.profiles().filter((item) => item.providerRef === id);
       if (owners.some((item) => item.id !== profile.id && !models.includes(item.defaultModel))) {
         throw error("请保留其他助理正在使用的默认模型，或先为这些助理切换模型。");
@@ -129,16 +134,20 @@ class CustomEndpointService {
     this.target(profileId);
     let key = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
     try {
-      // Never forward a stored key automatically after the user changes the URL.
+      let catalogAfterSave = false;
       if (!key && input?.id) {
         const provider = this.productStore.getModelProvider(input.id);
-        if (provider?.kind === "custom-responses"
-          && normalizedApiRoot(input.baseUrl) === provider.baseUrl && provider.credentialRef) {
+        if (provider?.kind === "custom-responses" && provider.credentialRef) {
           this.provider(provider.id);
-          key = await this.secretStore.get(provider.credentialRef) || "";
+          catalogAfterSave = !canDiscoverWithSavedKey(provider.baseUrl, normalizedApiRoot(input.baseUrl));
+          if (!catalogAfterSave) key = await this.secretStore.get(provider.credentialRef) || "";
         }
       }
-      return await discoverCustomResponseModels({ baseUrl: input?.baseUrl, apiKey: key });
+      const result = await discoverCustomResponseModels({ baseUrl: input?.baseUrl, apiKey: key });
+      if (catalogAfterSave && result.code === "authentication_failed") {
+        return { ...result, code: "catalog_after_save", message: "Save the endpoint to load models with its saved API key." };
+      }
+      return result;
     } finally { key = null; }
   }
 }

@@ -36,6 +36,23 @@ test("input-only and effective windows never deduct the model's maximum output a
   assert.equal(inputTokenLimit(budget(100000), { inputTokens: 32000 }), 32000);
 });
 
+test("an ordinary input above the 80% trigger uses a verified window and still respects output reserves and fallback limits", () => {
+  const f = boundedBudgetFixture();
+  try {
+    const input = { currentPrompt: "a".repeat(36000), checkPhysicalInput: true };
+    const base = compile(f, 1000000, input).report.request;
+    const window = Math.ceil(Math.max(base.fixedTokens, base.estimatedTokens) * 1.1);
+    const direct = compile(f, window, input).report.request;
+    assert.ok(direct.fixedTokens > budget(window).triggerTokens);
+    assert.equal(direct.limitTokens, window);
+    assert.equal(direct.exceedsBudget, false);
+    const reserved = compile(f, window, { ...input, contextLimits: { windowKind: "total", outputTokens: window - base.fixedTokens + 100 } }).report.request;
+    assert.ok(reserved.fixedTokens > reserved.limitTokens);
+    const unknown = compile(f, window, { ...input, requestBudget: { ...budget(window), source: "fallback" } }).report.request;
+    assert.equal(unknown.limitTokens, budget(window).triggerTokens);
+  } finally { f.cleanup(); }
+});
+
 test("whole-request accounting includes instructions, tools, current input and image allowance", () => {
   const base = { budget: budget(64000), developerInstructions: "rules ".repeat(1000),
     context: "history ".repeat(1000), tools: [{ name: "lookup", inputSchema: { type: "object" } }] };

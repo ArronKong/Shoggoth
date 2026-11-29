@@ -18,7 +18,7 @@
 //    switch (Gateway settings dialog / menu) drives the official UI's strings,
 //    our skin scripts, and the Electron menus from a single source.
 
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const SETTINGS_LEGACY_KEY = "openclaw.control.settings.v1";
 const SETTINGS_KEY_PREFIX = "openclaw.control.settings.v1:";
@@ -134,18 +134,6 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
       return () => ipcRenderer.removeListener("shoggoth:group-send-journal:changed", handler);
     },
   }),
-  chatUi: Object.freeze({
-    mount: value => ipcRenderer.invoke("shoggoth:chat-ui:mount", value),
-    layout: value => ipcRenderer.invoke("shoggoth:chat-ui:layout", value),
-    theme: value => ipcRenderer.invoke("shoggoth:chat-ui:theme", value),
-    release: value => ipcRenderer.invoke("shoggoth:chat-ui:release", value),
-    action: value => ipcRenderer.invoke("shoggoth:chat-ui:action", value),
-    operation: value => ipcRenderer.invoke("shoggoth:chat-ui:operation", value),
-    subscribe: listener => { const handler = (_event, value) => listener(value);
-      ipcRenderer.on("shoggoth:chat-ui:event", handler);
-      return () => ipcRenderer.removeListener("shoggoth:chat-ui:event", handler);
-    },
-  }),
   onSystemIssue: (cb) => {
     const handler = (_event, notice) => {
       if (!notice || !["STORAGE_FULL", "UI_RESOURCE_UNAVAILABLE"].includes(notice.code)) return;
@@ -164,7 +152,11 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   },
   getRuntimeCliLocations: () => ipcRenderer.invoke("shoggoth:runtime-cli:locations"),
   readClipboardFiles: () => ipcRenderer.invoke("shoggoth:chat:clipboard-files"),
-  readChatClipboard: chatOnly => ipcRenderer.invoke("shoggoth:chat:clipboard-files", { withCaption: true, chatOnly }),
+  readChatClipboard: (chatOnly, allowLocalReferences) => ipcRenderer.invoke("shoggoth:chat:clipboard-files", { withCaption: true, chatOnly, allowLocalReferences }),
+  referenceChatLocalFile: (file, mimeType) => {
+    const filename = webUtils.getPathForFile(file);
+    return filename ? ipcRenderer.invoke("shoggoth:chat:reference-local-file", { path: filename, name: file.name, mimeType, size: file.size }) : null;
+  },
   writeChatClipboard: value => ipcRenderer.invoke("shoggoth:chat:write-clipboard", value),
   requestMicrophoneAccess: () => ipcRenderer.invoke("shoggoth:microphone:request"),
   getMicrophoneAccessStatus: () => ipcRenderer.invoke("shoggoth:microphone:status"),

@@ -409,13 +409,12 @@ export interface ChatCapabilities {
   observeAfterSend?: boolean;
   prewarm?: boolean;
   runtimeFeatures?: RuntimeFeatures;
-  nativeUiArtifactsV1?: boolean;
   /** Cards and reports for background tasks dispatched from this chat. */
   backgroundTasks?: boolean;
   attachments: {
     image?: { maxBytes?: number };
     pdf?: { maxBytes?: number; maxPages?: number };
-    file?: { maxBytes?: number };
+    file?: { maxBytes?: number; maxAudioBytes?: number };
   };
   // Negotiated limit for the complete gateway request JSON frame, including
   // UTF-8 text, base64 expansion, attachment metadata, and the RPC envelope.
@@ -3336,6 +3335,7 @@ export interface SessionRuntimeSnapshot {
 
 export interface SessionRuntimeModel extends UnifiedModel {
   bindingId: string;
+  inputTokenLimit?: number;
   runtime: string;
   runtimeName: string;
   isDefault: boolean;
@@ -3715,6 +3715,7 @@ export interface InspirationExecution {
 }
 export interface InspirationAttachment {
   id: string; name: string; mimeType: string; size: number;
+  local?: true;
   /** UTF-16 position in the note body; omitted on legacy attachments. */
   textOffset?: number;
 }

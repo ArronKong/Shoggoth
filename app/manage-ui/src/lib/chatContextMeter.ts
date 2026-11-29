@@ -20,14 +20,20 @@ export function sessionContextMeter(session: { totalTokens?: number; totalTokens
   if (!session) return null;
   const usage = session.contextUsage;
   if (native ? usage?.quality !== "exact" && usage?.quality !== "estimated" : session.totalTokensFresh === false) return null;
-  const usedTokens = native ? usage?.usedTokens : session.totalTokens;
-  const contextWindow = native ? usage?.contextWindow : session.contextTokens;
+  return contextMeterFromUsage(native ? usage?.usedTokens : session.totalTokens,
+    native ? usage?.contextWindow : session.contextTokens, native && usage?.quality === "estimated");
+}
+
+export function replyContextMeter(context?: ContextReply["context"]) {
+  return contextMeterFromUsage(context?.usedTokens, context?.windowTokens, context?.quality === "estimated");
+}
+
+function contextMeterFromUsage(usedTokens: number | null | undefined, contextWindow: number | null | undefined, estimated: boolean): ContextMeter | null {
   if (usedTokens == null || !Number.isSafeInteger(usedTokens) || usedTokens < 0
     || contextWindow == null || !Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
   const fraction = usedTokens / contextWindow;
   return { usedTokens, contextWindow, percent: Math.min(100, fraction * 100),
-    level: fraction > 0.8 ? "high" : fraction >= 0.7 ? "warning" : "normal",
-    estimated: native && usage?.quality === "estimated" };
+    level: fraction > 0.8 ? "high" : fraction >= 0.7 ? "warning" : "normal", estimated };
 }
 
 export function meterPercentLabel(meter: ContextMeter) {
@@ -37,17 +43,47 @@ export function meterPercentLabel(meter: ContextMeter) {
   return rounded + "%";
 }
 
-/** A reset, compaction, new input or incomplete turn invalidates the previous input snapshot. */
-export function latestContextReply(messages: readonly { role: string; nativeRunId?: string; responseMetadata?: ChatResponseMetadata;
-  pending?: boolean; notice?: string; divider?: object; local?: boolean; isError?: boolean; errorCode?: string; stopReason?: string }[]) {
+export interface ContextReply {
+  runId: string;
+  context?: ChatResponseMetadata["context"];
+}
+
+type ContextMessage = { role: string; nativeRunId?: string; responseMetadata?: ChatResponseMetadata;
+  pending?: boolean; settledPending?: boolean; finalReplyStreaming?: boolean; notice?: string; divider?: object;
+  local?: boolean; isError?: boolean; errorCode?: string; stopReason?: string };
+
+const contextBoundary = (m: ContextMessage) => m.divider || m.notice === "modelSwitch"
+  || m.notice === "contextCompacted" || m.notice === "contextRenewed" || m.notice === "runInterrupted";
+const incompleteContext = (m: ContextMessage) => m.pending || m.settledPending || m.finalReplyStreaming
+  || m.isError || m.errorCode || m.stopReason === "error";
+
+/** The current observation belongs to the latest settled reply only. */
+export function latestContextReply(messages: readonly ContextMessage[]): ContextReply | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.divider || m.pending || m.isError || m.errorCode || m.stopReason === "error" || m.role === "user"
-      || m.notice === "modelSwitch" || m.notice === "contextCompacted" || m.notice === "contextRenewed" || m.notice === "runInterrupted") return null;
+    if (contextBoundary(m) || incompleteContext(m) || m.role === "user") return null;
     if (m.local || m.notice || m.role !== "assistant") continue;
     return m.nativeRunId ? { runId: m.nativeRunId, context: m.responseMetadata?.context } : null;
   }
   return null;
+}
+
+/** An earlier snapshot can stay visible until a fresh one arrives within the same context. */
+export function contextRepliesSinceBoundary(messages: readonly ContextMessage[], activeRunId?: string) {
+  const replies = new Map<string, ContextReply>();
+  const incompleteRuns = new Set<string>();
+  if (activeRunId) incompleteRuns.add(activeRunId);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (contextBoundary(m)) break;
+    const runId = m.nativeRunId;
+    if (!runId) continue;
+    if (incompleteContext(m)) incompleteRuns.add(runId);
+    if (m.role !== "assistant" || m.local || m.notice || incompleteRuns.has(runId)) continue;
+    const context = m.responseMetadata?.context;
+    if (!replies.has(runId) || (context && !replies.get(runId)?.context)) replies.set(runId, { runId, context });
+  }
+  return replies;
 }
 
 export function contextParts(c: ContextComposition, meter: ContextMeter, replyContext?: ChatResponseMetadata["context"]) {

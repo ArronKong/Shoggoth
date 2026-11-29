@@ -179,16 +179,8 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
         const standaloneMcpClient = require(${JSON.stringify(standaloneMcpClientPath)});
         const { resolveServicePaths } = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/agent-service/paths.js"))});
         const { createRuntimeCliAuth } = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/runtime-cli-auth.js"))});
-        const { normalizeConfig, projectNativeRuntimeConfig, projectNativeChatUiConfig } = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/core/config-store.js"))});
+        const { normalizeConfig, projectNativeRuntimeConfig } = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/core/config-store.js"))});
         const { lexicalTerms } = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/agent-service/conversation-recall-index.js"))});
-        const nativeUi = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/native-chat-ui-renderer.js"))});
-        const nativeUiResources = require(${JSON.stringify(path.join(resourcesPath, "app.asar/app/native-chat-ui-resources.js"))}).loadChatUiResources();
-        assert.equal(nativeUiResources.bundleId, nativeUi.RESOURCE_BUNDLE_ID);
-        assert.equal(nativeUiResources.manifest.bridgeApiVersion, nativeUi.BRIDGE_API_VERSION);
-        const sdk = nativeUi.bridgeSdk(); new (require("node:vm").Script)(sdk);
-        const uiDocument = nativeUi.wrapperHtml("<!doctype html><h1>offline-native-ui-smoke</h1>");
-        assert(uiDocument.includes('sandbox="allow-scripts"')); assert(uiDocument.includes("offline-native-ui-smoke"));
-        assert(sdk.includes("shoggothUi"));
         const { DatabaseSync } = require("node:sqlite");
         const sqlitePath = path.join(${JSON.stringify(scratchPath)}, "recall-fts-smoke.sqlite");
         const terms = lexicalTerms("蓝色番茄");
@@ -232,9 +224,6 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
           processArch: process.arch,
           electronVersion: process.versions.electron,
           sqliteFtsChineseBigram: Boolean(match),
-          nativeChatUi: { resourceBundleId: nativeUiResources.bundleId, bridgeApiVersion: nativeUi.BRIDGE_API_VERSION,
-            cssBytes: Buffer.byteLength(nativeUiResources.stylesheet), cssSha256: nativeUiResources.manifest.files["visualize.css"],
-            sdkBytes: Buffer.byteLength(sdk), source: "packaged-asar", initialConfig: projectNativeChatUiConfig(normalizeConfig({})) },
           bootstrapResolved: require.resolve(${JSON.stringify(bootstrapPath)}),
           relayResolved: require.resolve(${JSON.stringify(relayPath)}),
           relayStartType: typeof relay.startRuntimeMcpRelay,
@@ -279,13 +268,6 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
     assert.equal(result.sqliteFtsChineseBigram, true,
       "packaged Electron node:sqlite must persist and query Chinese FTS5 bigrams");
     assert(["arm64", "x64"].includes(result.processArch));
-    assert.equal(result.nativeChatUi.resourceBundleId, "native-chat-ui-v1");
-    assert.equal(result.nativeChatUi.bridgeApiVersion, 1);
-    assert(result.nativeChatUi.cssBytes > 0 && result.nativeChatUi.sdkBytes > 0);
-    assert.match(result.nativeChatUi.cssSha256, /^[a-f0-9]{64}$/u);
-    assert.equal(result.nativeChatUi.source, "packaged-asar");
-    assert.deepEqual(result.nativeChatUi.initialConfig, { revision: 1, config: { nativeChatUiV1: false } },
-      "fresh packaged App must leave native UI disabled until the separate device acceptance gate is met");
     assert.equal(result.bootstrapResolved, bootstrapPath);
     assert.equal(result.relayResolved, relayPath);
     assert.equal(result.relayStartType, "function");
@@ -310,7 +292,6 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
     assert.deepEqual(await readdir(scratchPath), [], "desktop auth catalog must not create Runtime Homes");
     assert.deepEqual(result.forbiddenDescendants, [],
       "RunAsNode must not start GPU or Network Service child processes");
-    console.log("[shoggoth-packaged-runtime-smoke] native-chat-ui " + JSON.stringify({ architecture: result.processArch, ...result.nativeChatUi }));
   } finally {
     await rm(scratchPath, { recursive: true, force: true });
   }
@@ -1034,6 +1015,42 @@ async function verifyPackagedPiExtension(appPath, electronExecutable) {
   assert.equal(probe.stdout, "function");
 }
 
+async function verifyPackagedPageCompiler(archivePath, electronExecutable) {
+  const worker = path.join(archivePath, "app/agent-service/page-compiler.js");
+  const valid = 'import { Page, Text } from "shoggoth/page";'
+    + 'export default function Report() { return <Page title="Offline Page"><Text>Local report</Text></Page>; }';
+  const invalid = valid.replace('title="Offline Page"', 'title={42}');
+  const program = [
+    'const assert = require("node:assert/strict");',
+    'const { PageCompiler } = require(process.argv[1]);',
+    '(async () => {',
+    '  const compiler = new PageCompiler();',
+    '  try {',
+    '    const page = await compiler.compile(process.argv[2]);',
+    '    assert.ok(page.ok, JSON.stringify(page.diagnostics));',
+    '    assert.equal(page.metadata.title, "Offline Page");',
+    '    assert.equal((await compiler.compile(process.argv[3])).ok, false);',
+    '    console.log("PASS packaged Page compiler and type diagnostics");',
+    '  } finally { await compiler.close(); }',
+    '})().catch(error => { console.error(error); process.exitCode = 1; });',
+  ].join("\n");
+  const scratch = await mkdtemp(path.join(tmpdir(), "shoggoth-page-compiler-"));
+  await chmod(scratch, 0o700);
+  try {
+    const probe = await runCaptured(electronExecutable, ["-e", program, worker, valid, invalid], {
+      timeoutMs: TIMEOUT_MS,
+      env: { ELECTRON_RUN_AS_NODE: "1", HOME: scratch, PATH: "/usr/bin:/bin", TMPDIR: scratch },
+    });
+    assert.equal(probe.code, 0, "packaged Page compiler failed: " + probe.stderr);
+    assert.match(probe.stdout, /PASS packaged Page compiler/u);
+    assert.ok(extractAsarFile(archivePath, "app/page-kit/dist/page-runtime.js").length);
+    assert.ok(extractAsarFile(archivePath, "app/page-kit/dist/page-runtime.css").length);
+    console.log(probe.stdout.trim());
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 async function verifyPackagedDeepSeekHarnessBridge(appPath, electronExecutable) {
   const bridgePath = path.join(
     appPath, "Contents", "Resources", "deepseek-harness", "shoggoth-dsh-bridge.mjs",
@@ -1465,6 +1482,7 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   await verifyPackagedPiExtension(appPath, electronExecutable);
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: deepseek-harness-bridge`);
   await verifyPackagedDeepSeekHarnessBridge(appPath, electronExecutable);
+  await verifyPackagedPageCompiler(archivePath, electronExecutable);
   const packageRoot = path.join(appPath, "Contents", "Resources", "codex", "package");
   await verifyPackage(packageRoot, expected);
   const runtimePath = path.join(packageRoot, "bin", "codex");

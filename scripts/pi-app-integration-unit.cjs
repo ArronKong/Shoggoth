@@ -350,7 +350,6 @@ async function main() {
       dashboardRuns: true,
       agentHarness: true,
       nativeCapacity: true,
-      nativeChatUi: false,
       nativeMemoryConfig: true,
       nativeMemorySharingConfig: true,
       runtimeBindings: true,
@@ -365,12 +364,13 @@ async function main() {
       [piSpec.agentId, "codex"].sort());
     const chatCapabilities = backend.getChatCapabilities(piSpec.agentId);
     assert.deepEqual({ ...chatCapabilities, permissions: undefined }, {
-      nativeUiArtifactsV1: false,
       attachments: {
-        image: { maxBytes: 10 * 1024 * 1024 },
+        image: { maxBytes: 25 * 1024 * 1024 },
         pdf: { maxBytes: 50 * 1024 * 1024 },
-        file: { maxBytes: 50 * 1024 * 1024 },
+        file: { maxBytes: 50 * 1024 * 1024, maxAudioBytes: 25 * 1024 * 1024 },
       },
+      backgroundTasks: true,
+      prewarm: true,
       maxPromptBytes: 60 * 1024,
       maxAttachmentBytes: 50 * 1024 * 1024,
       maxAttachments: 8,

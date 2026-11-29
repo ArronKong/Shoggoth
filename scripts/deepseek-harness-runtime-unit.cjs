@@ -631,6 +631,27 @@ async function main() {
     fs.rmSync(startupRoot, { recursive: true, force: true });
   }
   const bridge = new BridgeRuntime({});
+  const rawSearchText = "very long source line ".repeat(400_000);
+  const [preview] = bridge.mapEvent({ sessionId: "session", turnId: "turn",
+    toolCalls: new Map([["large-search", { name: "grep" }]]) }, { type: "tool/result", data: {
+    message: { source: { callId: "large-search" }, content: [
+      { type: "tool-result", content: [{ type: "text", text: rawSearchText }] }] } } });
+  assert.equal(preview.contextIncomplete, true);
+  assert.equal(preview.tool.status, "completed");
+  assert.ok(Buffer.byteLength(JSON.stringify(preview)) < 70_000);
+  assert.match(preview.tool.output, /Live preview shortened/u);
+  const summaryBridge = new BridgeRuntime({ llm: { async *stream() {
+    yield { type: "reasoning-delta", text: "private reasoning" };
+    yield { type: "text-delta", text: "summary" };
+    yield { type: "finish", reason: { kind: "stop" } };
+  } } });
+  const progress = [];
+  summaryBridge.write = async frame => { progress.push(frame.event); };
+  const summaryResult = await summaryBridge.generateModelOnly({ operationId: "summarize", prompt: "summarize",
+    model: "fixture/model", streamProgress: true, streamText: true });
+  assert.equal(summaryResult.text, "summary");
+  assert.deepEqual(progress.map(evt => evt.type), ["model_progress", "model_text"]);
+  assert.doesNotMatch(JSON.stringify(progress), /private reasoning/u);
   const nativeAuthFailure = {
     type: "turn/end",
     data: { reason: { kind: "error", error: {

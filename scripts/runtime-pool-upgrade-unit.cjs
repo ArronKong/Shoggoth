@@ -81,8 +81,9 @@ for (const [runtime, className] of pools) {
     await assert.rejects(f.get("first"), { code: "RUNTIME_EXECUTABLE_CHANGED" });
     assert.equal(first.stopped, 0);
     f.setAuthorityIdle(true); first.failStop = true;
-    await assert.rejects(f.get("first"), { code: "RUNTIME_EXECUTABLE_CHANGED" });
-    await assert.rejects(f.get("first"), { code: "RUNTIME_EXECUTABLE_CHANGED" });
+    const blocked = { code: runtime === "codex" ? "CODEX_RUNTIME_CLEANUP_INCOMPLETE" : "RUNTIME_EXECUTABLE_CHANGED" };
+    await assert.rejects(f.get("first"), blocked);
+    await assert.rejects(f.get("first"), blocked);
     assert.equal(f.hosts.length, 1); assert.equal(first.stopped, 1);
     first.failStop = false;
   });
@@ -128,6 +129,23 @@ for (const [runtime, className] of pools) {
     assert.equal(f.hosts[0].state, "stopped");
   });
 }
+
+test("Codex binary replacement resumes only after the retiring host confirms physical cleanup", async t => {
+  const f = fixture(t, "codex", "CodexRuntimePool");
+  const first = await f.get("first");
+  let groupGone = false;
+  first.stop = async () => { first.stopped++; first.cleanupIncomplete = true; throw Error("old group still present"); };
+  first.checkStoppedCleanup = () => groupGone;
+  f.upgrade();
+  const blocked = { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" };
+  await assert.rejects(f.get("first"), blocked);
+  await assert.rejects(f.get("first"), blocked);
+  groupGone = true;
+  const [replacement, shared] = await Promise.all([f.get("first"), f.get("first")]);
+  assert.notEqual(replacement, first);
+  assert.equal(replacement, shared);
+  assert.equal(first.stopped, 1);
+});
 
 test("OpenCode model-only acquisition cannot reuse an ordinary execution host or loosen its policy", async t => {
   const f = fixture(t, "opencode", "OpenCodeRuntimePool"), binding = f.binding("model-only");

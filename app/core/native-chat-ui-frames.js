@@ -8,7 +8,10 @@ function nativeChatFrame(frame) {
 function readableFrame(frame) {
   const messages = frame.payload.message ? [frame.payload.message] : frame.payload.messages || [];
   for (const message of messages) message.content = message.content.map(part => part.type === "ui_artifact"
-    ? { type: "text", text: `[交互卡片：${part.title}] ${part.summary}` } : part);
+    ? { type: "text", text: `[交互卡片：${part.title}] ${part.summary}` }
+    : part.type === "page_artifact"
+      ? { type: "text", text: part.summary ? `[页面：${part.title}] ${part.summary}` : `[页面：${part.title}]` }
+      : part);
   return frame;
 }
 function encodeNativeChatFrames(raw, supported = true) {

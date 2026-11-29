@@ -53,13 +53,6 @@ const { validateNativeMemoryConfigProjection, nativeMemoryConfigError } = requir
 const { defaultNativeMemoryProjection } = require("../agent-service/active-memory-defaults");
 const { nativeMemorySharingError } = require("../agent-service/native-memory-sharing-protocol");
 
-const { validateChatUiConfig } = require("../agent-service/chat-ui-protocol");
-function projectNativeChatUiConfig(config) { return validateChatUiConfig(config.nativeChatUi); }
-function normalizeNativeChatUiConfig(value) {
-  if (value === undefined) return { revision: 1, config: { nativeChatUiV1: false } };
-  try { return validateChatUiConfig(value); } catch { return null; }
-}
-
 const SUPPORTED_LOCALES = new Set(["", "zh-CN", "en"]);
 const APP_ICON_IDS = Object.freeze(["shoggoth-ip", "shoggoth-logo"]);
 const DEFAULT_APP_ICON = "shoggoth-ip";
@@ -318,7 +311,6 @@ function normalizeConfig(parsed) {
     nativeConcurrency: { maxActive: native.maxActive, startupConcurrency: native.startupConcurrency, revision: native.revision },
     runtimeFrameworkFlags: { ...native.flags },
     browserUse: normalizeBrowserUse(p.browserUse),
-    nativeChatUi: normalizeNativeChatUiConfig(p.nativeChatUi),
     nativeMemory: normalizeNativeMemoryConfig(p.nativeMemory),
     nativeMemorySharing: normalizeNativeMemorySharingConfig(p.nativeMemorySharing),
   };
@@ -343,7 +335,6 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
       return { config: normalizeConfig(missing ? {} : {
         runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS,
         browserUse: null,
-        nativeChatUi: null,
         nativeMemory: null,
         nativeMemorySharing: null,
       }), corrupt: !missing };
@@ -353,7 +344,7 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
       return { config: normalizeConfig(parsed), telemetry: parsed.telemetry, corrupt: false };
     } catch {
-      return { config: normalizeConfig({ runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS, browserUse: null, nativeChatUi: null, nativeMemory: null, nativeMemorySharing: null }), corrupt: true };
+      return { config: normalizeConfig({ runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS, browserUse: null, nativeMemory: null, nativeMemorySharing: null }), corrupt: true };
     }
   }
 
@@ -542,7 +533,6 @@ module.exports = {
   DEFAULT_NATIVE_CONCURRENCY,
   projectNativeRuntimeConfig,
   projectNativeMemoryConfig,
-  projectNativeChatUiConfig,
   projectNativeMemorySharingConfig, validateNativeMemorySharingProjection, defaultNativeMemorySharingProjection,
   DEFAULT_BROWSER_USE,
   normalizeBrowserUse,

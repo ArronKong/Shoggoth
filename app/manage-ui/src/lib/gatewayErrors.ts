@@ -33,7 +33,7 @@ function productErrorMessage(raw: string, t: TFn): string | null {
   if (!fallback) return null;
   // Older live events and cached errors carried only this fallback envelope.
   // Present the recovery action without rewriting the saved transcript.
-  if ((fallback[2].startsWith("RUNTIME_COMPACTION_") || ["CONTEXT_COMPACTION_REQUIRED", "CONTEXT_INPUT_TOO_LARGE"].includes(fallback[2]))
+  if ((fallback[2].startsWith("RUNTIME_COMPACTION_") || ["CONTEXT_COMPACTION_REQUIRED", "CONTEXT_INPUT_TOO_LARGE", "CONTEXT_INPUT_TRANSPORT_TOO_LARGE"].includes(fallback[2]))
     && Object.hasOwn(publicErrors.runtime, fallback[2])) {
     return t(`chatErrors:runtime.${fallback[2]}`);
   }

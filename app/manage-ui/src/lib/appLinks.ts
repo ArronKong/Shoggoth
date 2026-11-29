@@ -1,4 +1,23 @@
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/u;
+const RETIRED_PAGE_STUDIO_PATH = /^\/pages\/?(?:[?#]|$)/iu;
+const LOCAL_APP_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+export function isRetiredPageStudioHref(href: string, currentHref?: string): boolean {
+  const raw = href.trim();
+  if (RETIRED_PAGE_STUDIO_PATH.test(raw.replace(/^#/, ""))) return true;
+  try {
+    const target = new URL(raw, currentHref);
+    const retiredHash = RETIRED_PAGE_STUDIO_PATH.test(target.hash.slice(1));
+    const retiredPath = RETIRED_PAGE_STUDIO_PATH.test(target.pathname);
+    if (!retiredHash && !retiredPath) return false;
+    if (currentHref && target.origin === new URL(currentHref).origin) return true;
+    // Historical Page receipts can contain an absolute URL on the App's old port.
+    return retiredHash && target.pathname === "/" && target.hash.includes("?id=")
+      && target.protocol === "http:" && LOCAL_APP_HOSTS.has(target.hostname);
+  } catch {
+    return false;
+  }
+}
 
 export function managedAgentFileFromHref(href: string, currentHref: string) {
   try {

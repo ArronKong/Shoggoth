@@ -26,17 +26,18 @@
   box-sizing: border-box;
   width: min(358px, var(--available-width));
   max-height: min(560px, var(--available-height));
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding: 16px 18px 0;
-  background: var(--card);
-  border: 0;
-  border-radius: 16px;
-  box-shadow: 0 10px 36px var(--skin-shadow-strong);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   font-size: 13px;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
+}
+.content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .header, .summary, .footer { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .header { margin-bottom: 12px; }
@@ -68,12 +69,10 @@
 .panel [data-part="catalog"] { --part-color: transparent; }
 .panel [data-part="catalog"] .dot { box-sizing: border-box; border: 1px dashed var(--muted); }
 .footer {
-  position: sticky;
-  bottom: 0;
+  flex: none;
   align-items: center;
-  padding: 9px 0 11px;
+  padding-top: 9px;
   border-top: 1px solid var(--border);
-  background: var(--card);
 }
 .compact {
   flex: none;

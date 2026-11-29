@@ -146,6 +146,37 @@
   font-weight: inherit;
 }
 
+.loading {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: start;
+  width: 296px;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-compact);
+  background: var(--ui-surface-1);
+  color: var(--ui-text-1);
+}
+
+.loading > :global(.ui-activity-indicator) {
+  margin-top: 3px;
+  color: var(--ui-success);
+}
+
+.loading .toastTitle {
+  grid-column: 2;
+  font-weight: 600;
+}
+
+.toastDescription {
+  grid-column: 2;
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .toastPositioner {
   width: max-content;
   max-width: min(420px, var(--available-width, calc(100vw - 84px)));
@@ -179,6 +210,10 @@
 }
 
 .toastArrow[data-side="right"] { left: -4px; }
+.loading .toastArrow[data-side="right"] {
+  border-bottom: 1px solid var(--ui-hairline);
+  border-left: 1px solid var(--ui-hairline);
+}
 
 .toastWithAction {
   display: flex;

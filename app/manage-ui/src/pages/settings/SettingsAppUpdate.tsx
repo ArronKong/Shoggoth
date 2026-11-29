@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Switch } from "../../components/Field";
-import { APP_UPDATE_SECTION_ID, appUpdateBridge, observeAppUpdateState, type AppUpdateState } from "../../lib/appUpdate";
+import { APP_UPDATE_SECTION_ID, appUpdateBridge, getAppUpdateInstallPhase, observeAppUpdateState, type AppUpdateState } from "../../lib/appUpdate";
 import { SettingsIcon } from "./SettingsIcons";
 
 const fallbackState: AppUpdateState = {
@@ -17,6 +17,7 @@ const fallbackState: AppUpdateState = {
   progress: null,
   canCheck: false,
   canInstall: false,
+  installPhase: null,
   installBlockReason: null,
 };
 
@@ -25,7 +26,7 @@ export default function SettingsAppUpdate() {
   const { hash, key } = useLocation();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [state, setState] = useState<AppUpdateState | null>(null);
-  const [actionPending, setActionPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"check" | "install" | null>(null);
   const [preferencePending, setPreferencePending] = useState(false);
   const [preferenceError, setPreferenceError] = useState(false);
 
@@ -48,7 +49,9 @@ export default function SettingsAppUpdate() {
     heading?.scrollIntoView({ block: "center" });
   }, [hash, key]);
 
+  const installPhase = getAppUpdateInstallPhase(state, pendingAction === "install");
   const statusText = useMemo(() => {
+    if (installPhase) return t(`settings.appUpdate.installProgress.${installPhase}.title`);
     if (!state) return t("settings.appUpdate.loading");
     if (!state.supported && state.reason === "desktop-only") return null;
     if (!state.supported) return t(`settings.appUpdate.unsupported.${state.reason || "unknown"}`, {
@@ -65,14 +68,11 @@ export default function SettingsAppUpdate() {
           defaultValue: t("settings.appUpdate.installBlocked.unknown"),
         })
         : t("settings.appUpdate.downloaded", { version: state.availableVersion || "" });
-      case "preparing": return t("settings.appUpdate.preparing");
-      case "recovering": return t("settings.appUpdate.recovering");
       case "up-to-date": return t("settings.appUpdate.upToDate");
       case "error": return t("settings.appUpdate.error");
-      case "installing": return t("settings.appUpdate.installing");
       default: return null;
     }
-  }, [state, t]);
+  }, [state, installPhase, t]);
 
   const setAutomatic = async (enabled: boolean) => {
     const bridge = appUpdateBridge();
@@ -90,27 +90,26 @@ export default function SettingsAppUpdate() {
   const runCheck = async () => {
     const bridge = appUpdateBridge();
     if (!bridge) return;
-    setActionPending(true);
+    setPendingAction("check");
     try { setState(await bridge.check()); }
     catch { setState((previous) => previous ? { ...previous, status: "error", canCheck: true } : fallbackState); }
-    finally { setActionPending(false); }
+    finally { setPendingAction(null); }
   };
 
   const install = async () => {
     const bridge = appUpdateBridge();
     if (!bridge) return;
-    setActionPending(true);
+    setPendingAction("install");
     try { await bridge.install(); }
     catch { setState((previous) => previous ? {
       ...previous, status: "downloaded", canInstall: true, installBlockReason: "unknown",
     } : fallbackState); }
-    finally { setActionPending(false); }
+    finally { setPendingAction(null); }
   };
 
-  const progress = state?.status === "downloading" || state?.status === "downloaded"
+  const progress = !installPhase && (state?.status === "downloading" || state?.status === "downloaded")
     ? Math.round(state.progress || 0)
     : null;
-  const installationBusy = state && ["preparing", "installing", "recovering"].includes(state.status);
   const canDownload = state?.status === "available" && state.canCheck;
 
   return (
@@ -124,22 +123,37 @@ export default function SettingsAppUpdate() {
           </h4>
         </div>
         <div className="settings-app-update-actions">
-          {state?.canInstall && (
-            <button type="button" className="btn-dark btn-sm" disabled={actionPending} onClick={() => void install()}>
+          {(state?.canInstall || installPhase) && (
+            <button type="button" className="btn-dark btn-sm" disabled={Boolean(pendingAction || installPhase)} onClick={() => void install()}>
               {t("settings.appUpdate.restart")}
             </button>
           )}
-          <button type="button" className="btn-secondary btn-sm" disabled={actionPending || !state?.canCheck} onClick={() => void runCheck()}>
+          <button type="button" className="btn-secondary btn-sm" disabled={Boolean(pendingAction) || !state?.canCheck} onClick={() => void runCheck()}>
             {t(canDownload ? "settings.appUpdate.download" : "settings.appUpdate.check")}
           </button>
         </div>
       </div>
+      {statusText && (
+        <div className="settings-app-update-status" role="status" aria-live="polite" aria-atomic="true"
+          data-installing={installPhase ? "" : undefined}>
+          {installPhase ? (
+            <>
+              <span className="ui-activity-indicator" aria-hidden="true" />
+              <strong>{statusText}</strong>
+              <span className="settings-app-update-detail">{t(`settings.appUpdate.installProgress.${installPhase}.detail`)}</span>
+            </>
+          ) : statusText}
+        </div>
+      )}
+      {progress !== null && (
+        <progress className="settings-app-update-progress" value={progress} max={100} aria-label={t("settings.appUpdate.downloadProgress")} />
+      )}
       <div className="settings-app-update-copy">
         <div className="settings-switch-list">
           <div className="settings-switch-row">
             <Switch
               checked={state?.automaticUpdates === true}
-              disabled={!state?.supported || preferencePending || Boolean(installationBusy)}
+              disabled={!state?.supported || preferencePending || Boolean(installPhase)}
               onChange={(enabled) => void setAutomatic(enabled)}
               label={<span className="settings-switch-label">
                 <SettingsIcon name="schedule" />
@@ -152,10 +166,6 @@ export default function SettingsAppUpdate() {
           </div>
         </div>
         {preferenceError && <p role="alert">{t("settings.appUpdate.preferenceError")}</p>}
-        {statusText && <p className="ui-hint" role="status" aria-live="polite">{statusText}</p>}
-        {progress !== null && (
-          <progress value={progress} max={100} aria-label={t("settings.appUpdate.downloadProgress")} />
-        )}
       </div>
     </div>
   );

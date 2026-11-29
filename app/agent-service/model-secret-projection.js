@@ -18,6 +18,8 @@ const CONTENT_FIELDS = new Set(["input", "messages", "contents", "system", "syst
 const DATA_FIELDS = new Set(["arguments", "args", "output", "response", "metadata", "extra_body"]);
 for (const key of ["metadata", "extra_body", "response_format"]) CONTENT_FIELDS.add(key);
 const MEDIA_TYPES = new Set(["image_url", "input_image", "image", "input_audio", "audio", "input_file", "document", "file"]);
+const IMAGE_REFERENCE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/u;
+const GROK_REFERENCE_MAX_BYTES = 400 * 1024;
 const MESSAGE_LIST_FIELDS = new Set(["input", "messages", "contents"]);
 const ATTACHMENT_ROLES = new Set(["user", "assistant", "model"]);
 
@@ -33,7 +35,9 @@ class ModelSecretProjection {
       }
     }
   }
-  async projectWithCurrentCredentials(scope, input, { signal, assertCurrent = () => {}, isTrustedOpaque = () => false, onVerified } = {}) {
+  async projectWithCurrentCredentials(scope, input, {
+    signal, assertCurrent = () => {}, isTrustedOpaque = () => false, onVerified, imageReferenceField, grokVideo = false,
+  } = {}) {
     assertCurrent(); signal?.throwIfAborted();
     const matcher = await this.secrets.prepareProjectionMatcher?.(scope);
     let yieldAt = performance.now() + 8;
@@ -111,6 +115,15 @@ class ModelSecretProjection {
       // and results cannot opt out by declaring a message role or media type.
       const attachmentMessage = depth === 2 && MESSAGE_LIST_FIELDS.has(field) && ATTACHMENT_ROLES.has(value.role);
       for (const [key, child] of Object.entries(value)) {
+        // Imagine uses the same URL envelope for first/last frames, reference
+        // images and the image nested inside each timestamped keyframe.
+        const videoFrame = grokVideo && (depth === 0 && ["last_frame", "reference_images"].includes(key)
+          || depth === 2 && field === "keyframes" && key === "image");
+        if (imageReferenceField && (videoFrame || depth === 0 && ["image", "images"].includes(key))) {
+          result[key] = await this.imageReferences(scope, child, imageReferenceField,
+            { signal, assertCurrent, projectUrl: grokVideo ? projectText : null });
+          continue;
+        }
         const fixed = typeof child === "string"
           && (FIXED_STRING.has(key) || (key === "$schema" && JSON_SCHEMA_DIALECT.test(child)));
         const selected = !fixed && (business || CONTENT_FIELDS.has(key));
@@ -132,6 +145,26 @@ class ModelSecretProjection {
     verify();
     onVerified?.(verify);
     assertCurrent(); if (signal?.aborted) fail("SECRET_MODEL_CANCELED");
+    return result;
+  }
+  async imageReferences(scope, sources, urlField, { signal, assertCurrent, projectUrl }) {
+    const maxImageBytes = urlField === "url" ? GROK_REFERENCE_MAX_BYTES : undefined;
+    const project = async source => {
+      if (!plain(source) || Object.keys(source).some(key => key !== urlField)
+        || typeof source[urlField] !== "string") fail("SECRET_MEDIA_INVALID");
+      // For a hosted video reference the CLI gives xAI the URL itself.
+      // Project that text without fetching the remote image on this machine.
+      if (projectUrl && source[urlField].startsWith("https://")) return { [urlField]: await projectUrl(source[urlField]) };
+      const data = IMAGE_REFERENCE.exec(source[urlField]);
+      if (!data) fail("SECRET_MEDIA_INVALID");
+      const safe = await this.media?.projectInline(scope, { mimeType: data[1], data: data[2] }, { signal, maxImageBytes });
+      assertCurrent();
+      if (!(safe?.mimeType === "image/png" || maxImageBytes && safe?.mimeType === "image/jpeg")) fail("SECRET_MEDIA_UNAVAILABLE");
+      return { [urlField]: `data:${safe.mimeType};base64,${safe.data.toString("base64")}` };
+    };
+    if (!Array.isArray(sources)) return project(sources);
+    const result = [];
+    for (const source of sources) result.push(await project(source));
     return result;
   }
   async mediaBlock(scope, value, { signal, assertCurrent, projectText }) {

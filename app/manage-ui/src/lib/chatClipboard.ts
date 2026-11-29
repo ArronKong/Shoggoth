@@ -1,3 +1,5 @@
+import type { InspirationAttachment } from "../types";
+
 export type ChatClipboardAttachment = {
   name: string;
   kind: "image" | "file";
@@ -7,10 +9,12 @@ export type ChatClipboardAttachment = {
 };
 
 type ClipboardFile = { fileName: string; mimeType: string; content: string };
+type ClipboardAttachment = ClipboardFile | { fileName: string; mimeType: string; nativeRef: InspirationAttachment };
 type DesktopChatClipboard = {
   writeChatClipboard?: (value: { text: string; files: { name: string; bytes?: ArrayBuffer; path?: string }[]; png?: ArrayBuffer }) => Promise<void>;
-  readChatClipboard?: (chatOnly: boolean) => Promise<{ files: ClipboardFile[]; caption?: string }>;
+  readChatClipboard?: (chatOnly: boolean, allowLocalReferences?: boolean) => Promise<{ files: ClipboardAttachment[]; caption?: string }>;
   readClipboardFiles?: () => Promise<ClipboardFile[]>;
+  referenceChatLocalFile?: (file: File, mimeType: string) => Promise<InspirationAttachment> | null;
 };
 
 const MAX_CLIPBOARD_BYTES = 50 * 1024 * 1024;
@@ -23,6 +27,10 @@ export function desktopChatClipboard() {
 export function clipboardFile(item: ClipboardFile): File {
   const bytes = Uint8Array.from(atob(item.content), value => value.charCodeAt(0));
   return new File([bytes], item.fileName, { type: item.mimeType });
+}
+
+export function pastedChatAttachment(item: ClipboardAttachment): File | InspirationAttachment {
+  return "nativeRef" in item ? item.nativeRef : clipboardFile(item);
 }
 
 async function attachmentBlob(src: string, limit = MAX_CLIPBOARD_BYTES): Promise<Blob> {

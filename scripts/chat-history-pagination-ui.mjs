@@ -90,6 +90,15 @@ const server = createServer(async (request, response) => {
   if (url.pathname.startsWith("/__api/")) {
     const p = url.pathname;
     const key = url.searchParams.get("key");
+    if (p === "/__api/chat/search") {
+      const query = url.searchParams.get("q");
+      const results = fixture.cases.flatMap(({ key, agentId, name, backendId }) => fixture.histories.get(key)
+        .filter(message => message.content.some(part => part.type === "text" && part.text.startsWith(`${query} `)))
+        .map(message => ({ key, agentId, agentName: name, backendId, sessionId: key, messageId: message.id,
+          role: message.role, ts: message.timestamp, snippet: message.content[0].text.slice(0, 160) })));
+      return json(response, { search: { query, results, offset: 0, hasMore: false, truncated: false,
+        searchedAgents: fixture.cases.length, unsupportedAgents: 0, failedAgents: 0 } });
+    }
     if (p === "/__api/sessions/archive") {
       archiveRequests++;
       if (key === archiveRetryKey) {
@@ -106,7 +115,7 @@ const server = createServer(async (request, response) => {
       ? fixture.registry.getChatCacheScope(backend, url.searchParams.get("sessionKey"))
       : { backendId: backend, cacheScope: "isolated-history" })
       : p.includes("runtime-models") ? { selection: { bindingId: "fixture-binding", runtime: "codex", model: null, canSwitch: false, candidates: [] },
-        capabilities: { nativeUiArtifactsV1: true, attachments: {}, slash: false, steer: false }, models: [], runtimes: [] }
+        capabilities: { attachments: {}, slash: false, steer: false }, models: [], runtimes: [] }
       : p === "/__api/status" ? { backends: ["openclaw", "hermes", "shoggoth"].map(id => ({ id, connected: true,
         info: { readyAgentIds: fixture.cases.filter(row => row.backendId === id).map(row => row.agentId) } })) }
       : p === "/__api/backends" ? { backends: [] }
@@ -222,7 +231,8 @@ const fresh=await w.webContents.executeJavaScript("window.runNewSessionHistoryFi
 const result=await w.webContents.executeJavaScript("window.runHistoryFixture()");
 if(${!!output})fs.writeFileSync(${JSON.stringify(output ? path.join(output, "history-final.png") : "")},(await w.webContents.capturePage()).toPNG());
 const navigation=await w.webContents.executeJavaScript("window.runMessageNavigationFixture()");
-console.log(JSON.stringify({cold,fresh,...result,navigation}));ok=true;}catch(error){console.error(error.stack||error);}finally{w.destroy();app.exit(ok?0:1);}});`);
+const search=await w.webContents.executeJavaScript("window.runSearchJumpFixture()");
+console.log(JSON.stringify({cold,search,fresh,...result,navigation}));ok=true;}catch(error){console.error(error.stack||error);}finally{w.destroy();app.exit(ok?0:1);}});`);
     const child = spawn(path.join(root, "node_modules/.bin/electron"), [path.join(temp, "electron.cjs")],
       { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill(), 120000);

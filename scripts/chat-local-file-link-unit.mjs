@@ -30,7 +30,7 @@ try {
   });
   const { localFilePathFromHref, findLocalFileLinks } = createRequire(import.meta.url)(outfile);
   const { md } = createRequire(import.meta.url)(markdownOutfile);
-  const { internalAppHashFromHref } = createRequire(import.meta.url)(appLinksOutfile);
+  const { internalAppHashFromHref, isRetiredPageStudioHref } = createRequire(import.meta.url)(appLinksOutfile);
 
   const productImage = md.render(String.raw`![Canvas \[blue\] & "large"](<https://catalog.example.test/photo/blue(bag)?size=640&variant=blue>)`);
   assert.ok(productImage.includes('alt="Canvas [blue] &amp; &quot;large&quot;"'),
@@ -125,6 +125,14 @@ try {
   assert.doesNotMatch(md.render("/Users/example/a.txt `~/Desktop/b.txt`"), /data-local-path/);
 
   const currentHref = "http://127.0.0.1:18799/#/chat";
+  for (const oldPageHref of ["#/pages?id=report", "/pages?id=report", "http://127.0.0.1:18800/#/pages?id=report"]) {
+    assert.equal(isRetiredPageStudioHref(oldPageHref, currentHref), true);
+    assert.match(md.render("[**打开完整报告**](" + oldPageHref + ")"), /<span><strong>打开完整报告<\/strong><\/span>/);
+    assert.doesNotMatch(md.render("[打开完整报告](" + oldPageHref + ")"), /<a\b/);
+  }
+  assert.equal(isRetiredPageStudioHref("https://example.com/#/pages?id=report", currentHref), false);
+  assert.equal(isRetiredPageStudioHref("http://127.0.0.1:18800/pages?id=report", currentHref), false);
+  assert.equal(isRetiredPageStudioHref("#/pages-archive", currentHref), false);
   const taskRoute = "#/tasks?backend=pi&board=board-1&task=task-1";
   assert.equal(internalAppHashFromHref(taskRoute, currentHref), taskRoute);
   assert.equal(internalAppHashFromHref(`http://127.0.0.1:18799/${taskRoute}`, currentHref), taskRoute);

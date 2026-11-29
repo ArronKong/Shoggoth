@@ -22,7 +22,7 @@ async function main() {
     fs.mkdirSync(path.dirname(target), { recursive: true }); fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
     files.push({ path: relative, bytes: bytes.length, sha256: sha(bytes) });
   };
-  for (const relative of ["app/core", "app/agent-service", "app/assets", "app/cli-runtime", "app/native-chat-ui-resources", "app/manage-ui/dist", "schemas", "package.json",
+  for (const relative of ["app/core", "app/agent-service", "app/assets", "app/cli-runtime", "app/manage-ui/dist", "schemas", "package.json",
     ...packagedTests.map(name => `scripts/${name}`)]) copy(relative);
   for (const name of fs.readdirSync(path.join(repo, "app")).filter(name => /\.(js|json)$/u.test(name))) copy(`app/${name}`);
   // Node's --test file discovery bypasses Electron's ASAR virtual filesystem.

@@ -19,7 +19,7 @@ const FEDERATION_MAX_FRAME_BYTES = 64 * 1024;
 const FEDERATION_METHODS = Object.freeze([
   "apple.device.invoke",
   "backend.status", "backend.require", "app.state.read", "app.manage",
-  "notification.context", "chat.ui.click.verify", "model.projection.owner", "mcp.connection.owner", "mcp.connection.status", "mcp.connection.ack",
+  "notification.context", "model.projection.owner", "mcp.connection.owner", "mcp.connection.status", "mcp.connection.ack",
   "group.hosts.list", "group.host.test", "group.external.member", "group.external.role", "group.external.models",
   "inspiration.executor.ready",
   "cron.list",
@@ -198,8 +198,6 @@ function validateFederationParams(method, params) {
   if (method === "app.state.read") return validAppStateArguments(params, APP_STATE_HOST_SECTIONS);
   if (method === "backend.status") return exactObject(params, []);
   if (method === "notification.context") return exactObject(params, []);
-  if (method === "chat.ui.click.verify") return exactObject(params, ["proofId", "fingerprint"])
-    && validAgentId(params.proofId) && typeof params.fingerprint === "string" && /^[a-f0-9]{64}$/u.test(params.fingerprint);
   // Read-only readiness includes native backends. Federation mutations retain
   // their existing external-backend allowlist below.
   if (method === "inspiration.executor.ready") return exactObject(params, ["backendId", "agentId"])
@@ -351,7 +349,6 @@ function validateFederationResult(method, result, params) {
     && (result.revision === null || /^[a-f0-9]{64}$/u.test(result.revision));
   if (method === "app.state.read") return validateAppStateHostResult(result, params);
   if (method === "notification.context") return exactObject(result, ["focused"]) && typeof result.focused === "boolean";
-  if (method === "chat.ui.click.verify") return exactObject(result, ["approved"]) && typeof result.approved === "boolean";
   if (["backend.status", "backend.require"].includes(method)) {
     return exactObject(result, method === "backend.status" ? ["backends"] : ["backend"])
       && (method === "backend.status" ? Array.isArray(result.backends) : !!result.backend);

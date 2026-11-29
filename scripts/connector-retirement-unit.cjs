@@ -170,22 +170,47 @@ test("authority restore preserves an opaque retired catalog and never opens or r
   assert.deepEqual(fs.readFileSync(catalog), bytes);
   assert.equal(Object.keys(require.cache).some(file => /\/(?:plugin-store|plugin-database|plugin-catalog-restorer)\.js$/u.test(file)), false);
 });
-test("an old frozen chat UI operation survives Service restart as unknown and creates no Inbox or Run", async () => {
-  const { actionFixture } = require("./native-chat-ui-action-unit.cjs"), c = require("../app/agent-service/chat-ui-contract");
-  const f = await actionFixture();
+test("a stored unknown chat UI operation survives Service restart and creates no Inbox or Run", async t => {
+  const { openHandoffFixture } = require("./fixtures/runtime-handoff-service.cjs");
+  const c = require("../app/agent-service/chat-ui-contract");
+  const root = scratch(t);
+  const start = () => openHandoffFixture({ root, serviceOptions: { memoryCore: false } });
+  let f = await start();
   try {
-    f.service.workRunCoordinator.send = async () => { throw Object.assign(Error("cut before send"), { code: "EIO" }); };
-    const params = f.spec(), result = await f.send(params); assert.equal(result.status, "unknown");
-    const owner = { ...f.owner, transcriptSessionId: f.service.chatSessionStore.getSession(f.owner.sessionKey).id };
-    const stored = f.service.chatUiStore.getOperation(owner, { actionRequestId: params.actionRequestId });
-    const files = f.service.chatUiStore._paths(owner.profileId, owner.transcriptSessionId);
-    await f.close();
+    const session = f.createSession();
+    const owner = { profileId: f.profile.id, transcriptSessionId: session.id, sessionKey: session.sessionKey };
+    const store = f.service.chatUiStore;
+    const action = { actionId: "continue", kind: "continue_agent", label: "Continue",
+      instruction: "Continue using the current selection", stateFields: ["selected"] };
+    const declaration = { sourceFile: "fixture.html", title: "Retired widget", summary: "Recorded selection",
+      stateSchemaVersion: 1,
+      stateSchema: { type: "object", properties: { selected: { type: "string", enum: ["A", "B"] } },
+        required: ["selected"], additionalProperties: false },
+      initialState: { selected: "A" }, actions: [action] };
+    const publication = store.preparePublication({ owner, callId: "old-render", fingerprint: c.hash(declaration),
+      tool: "render_ui", declaration, html: "<!doctype html><p>Fixture</p>",
+      creatorRunId: "old-run", creatorAttemptId: "old-attempt", provenance: {} });
+    store.markPublicationReady(owner, publication.publicationId, 1);
+    const actionRequestId = crypto.randomUUID(), operationId = crypto.randomUUID();
+    const sendEnvelope = { operationId, sessionKey: session.sessionKey, prompt: "Continue with selection B" };
+    const operation = { actionRequestId, operationId, artifactId: publication.artifactId,
+      revision: publication.revision, sourceEventId: publication.sourceEventId, actionId: action.actionId, action,
+      baseStateRevision: 0, snapshot: { selected: "B" }, fingerprint: c.hash(sendEnvelope), createdAt: Date.now(),
+      sendEnvelope, sendFingerprint: c.hash(sendEnvelope) };
+    const pluginSelection = [{ installationId: "retired-installation", revision: 1 }];
+    assert.throws(() => store.prepareOperation(owner, { ...operation, sendEnvelope: { ...sendEnvelope, pluginSelection } }),
+      { code: "UI_PLUGIN_PLATFORM_RETIRED" });
+    store.prepareOperation(owner, operation);
+    store.receipt(owner, actionRequestId, "unknown", null, "UI_PLUGIN_PLATFORM_RETIRED");
+    const files = store._paths(owner.profileId, owner.transcriptSessionId);
+    await f.close({ remove: false });
+    f = null;
+    // Model the v1 journal emitted before plugin-backed UI actions were retired.
     const records = fs.readFileSync(files.log, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
     let previous = c.hash("shoggoth-chat-ui-journal-v1");
     for (const record of records) {
       if (record.type === "operation.prepare") {
-        delete record.payload.sendEnvelope.connectorSelection;
-        record.payload.sendEnvelope.pluginSelection = [{ installationId: "retired-installation", revision: 1 }];
+        record.payload.sendEnvelope.pluginSelection = pluginSelection;
         record.payload.sendFingerprint = c.hash(record.payload.sendEnvelope);
       }
       record.previous = previous; delete record.checksum; record.checksum = c.hash(record); previous = record.checksum;
@@ -193,10 +218,13 @@ test("an old frozen chat UI operation survives Service restart as unknown and cr
     fs.writeFileSync(files.log, records.map(record => JSON.stringify(record)).join("\n") + "\n");
     const manifest = JSON.parse(fs.readFileSync(files.manifest, "utf8")); manifest.checksum = previous;
     fs.writeFileSync(files.manifest, JSON.stringify(manifest) + "\n");
-    await f.open();
-    const receipt = await f.ipc("chat.ui.operation.get", { ...f.owner, actionRequestId: params.actionRequestId });
-    assert.equal(receipt.status, "unknown"); assert.equal(receipt.errorCode, "UI_PLUGIN_PLATFORM_RETIRED"); assert.equal(receipt.runId, null);
-    assert.equal(f.service.workRunCoordinator.inbox.get(stored.operationId), null);
-    assert.equal(f.service.productStore.listWorkRuns().some(run => run.idempotencyKey === `shoggoth:chat-send:${stored.operationId}`), false);
-  } finally { await f.remove(); }
+    f = await start();
+    const recovered = f.service.chatUiStore.getOperation(owner, { actionRequestId });
+    assert.equal(recovered.status, "unknown");
+    assert.equal(recovered.publicCode, "UI_PLUGIN_PLATFORM_RETIRED");
+    assert.equal(recovered.receipt, null);
+    assert.deepEqual(recovered.sendEnvelope.pluginSelection, pluginSelection);
+    assert.equal(f.service.workRunCoordinator.inbox.get(operationId), null);
+    assert.equal(f.service.productStore.listWorkRuns().some(run => run.idempotencyKey === `shoggoth:chat-send:${operationId}`), false);
+  } finally { await f?.close({ remove: false }); }
 });

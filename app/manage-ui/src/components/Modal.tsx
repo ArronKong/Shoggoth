@@ -45,7 +45,7 @@ export default function Modal({
   nestedBackdrop?: boolean;
   className?: string;
   // report = 运行结果弹窗（设计稿 246:1193）：渐变底、24px 标题、右上角图标按钮。
-  variant?: "connector" | "report" | "activity";
+  variant?: "connector" | "report" | "activity" | "reader";
   // 标题行关闭键左侧的图标按钮。
   actions?: ReactNode;
   // report 变体出错时的红色渐变（设计稿 426:1071）。
@@ -110,7 +110,7 @@ export default function Modal({
           className={[styles.panel, variant && styles[variant], nestedBackdrop && styles.nested, className].filter(Boolean).join(' ')}
           data-modal-variant={variant}
           data-tone={visibleContent.tone}
-          style={{ width }}
+          style={variant === "reader" ? undefined : { width }}
         >
           <header className={styles.head}>
             <div className={styles.titles}>
@@ -127,9 +127,10 @@ export default function Modal({
             <Dialog.Close
               className={styles.close}
               aria-label={t("common.close")}
+              title={variant === "reader" ? t("common.close") : undefined}
               disabled={!dismissible}
             >
-              {variant === "report" ? (
+              {variant === "report" || variant === "reader" ? (
                 // 设计稿的细线 X，与同一行的图标按钮同一描边。
                 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
                   <path d="M10.85 10.85L22.15 22.15M22.15 10.85L10.85 22.15" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />

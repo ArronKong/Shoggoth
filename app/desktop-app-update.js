@@ -102,6 +102,7 @@ function createDesktopAppUpdateController(options = {}) {
     progress: null,
     canCheck: support.supported,
     canInstall: false,
+    installPhase: null,
     installBlockReason: null,
   };
   let updater = null;
@@ -128,6 +129,7 @@ function createDesktopAppUpdateController(options = {}) {
   };
   const updateState = (patch) => {
     state = { ...state, ...patch };
+    if (!["preparing", "installing"].includes(state.status)) state.installPhase = null;
     broadcast();
   };
   const resumeQuit = () => {
@@ -159,6 +161,10 @@ function createDesktopAppUpdateController(options = {}) {
   const bind = (name, handler, target = updater) => {
     target.on(name, handler);
     updaterListeners.push([target, name, handler]);
+  };
+  const quitAndInstall = () => {
+    if (updater.autoRunAppAfterInstall) updateState({ installPhase: "restarting" });
+    updater.quitAndInstall();
   };
 
   const check = ({ manual = true } = {}) => {
@@ -221,7 +227,8 @@ function createDesktopAppUpdateController(options = {}) {
   });
   const install = async ({ automatic = false } = {}) => {
     if (disposed || !updater || !state.canInstall) return false;
-    updateState({ status: "preparing", canCheck: false, canInstall: false, installBlockReason: null });
+    updateState({ status: "preparing", canCheck: false, canInstall: false,
+      installPhase: "checkingSpace", installBlockReason: null });
     let storage;
     let preflightError;
     try { storage = await checkInstallSpace(downloadedFile); }
@@ -236,6 +243,7 @@ function createDesktopAppUpdateController(options = {}) {
       updateState({ status: "downloaded", canCheck: false, canInstall: true, installBlockReason: storage.blockReason });
       return false;
     }
+    updateState({ installPhase: "stoppingBackground" });
     let blockReason;
     try { blockReason = await prepareInstall({ automatic }); }
     catch { blockReason = "background-stop-failed"; }
@@ -249,7 +257,7 @@ function createDesktopAppUpdateController(options = {}) {
         installBlockReason: blockReason });
       return false;
     }
-    updateState({ status: "installing", canCheck: false, canInstall: false });
+    updateState({ status: "installing", canCheck: false, canInstall: false, installPhase: "preparingPackage" });
     defer(() => {
       if (disposed) {
         void Promise.resolve().then(restoreAfterInstallFailure).catch(() => {});
@@ -265,7 +273,7 @@ function createDesktopAppUpdateController(options = {}) {
           // callbacks that later quit or install more than once.
           nativeInstallPending = true;
           nativeUpdater.checkForUpdates();
-        } else updater.quitAndInstall();
+        } else quitAndInstall();
       }
       catch (error) { void recoverInstall(error); }
     });
@@ -281,7 +289,7 @@ function createDesktopAppUpdateController(options = {}) {
         nativeUpdateReady = true;
         if (!nativeInstallPending || disposed) return;
         nativeInstallPending = false;
-        try { updater.quitAndInstall(); }
+        try { quitAndInstall(); }
         catch (error) { void recoverInstall(error); }
       }, nativeUpdater);
       updater.autoDownload = state.automaticUpdates;

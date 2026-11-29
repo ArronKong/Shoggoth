@@ -5,7 +5,7 @@ const { HookStore } = require("../app/agent-service/hook-store");
 const { HookRunner } = require("../app/agent-service/hook-runner");
 const { HookProcessHost } = require("../app/agent-service/hook-process-host");
 const { HookService } = require("../app/agent-service/hook-service");
-const { HookToolExecution } = require("../app/agent-service/hook-tool-execution");
+const { HookToolExecution, assertHookResultFacts } = require("../app/agent-service/hook-tool-execution");
 const { HookWorkspaceWriters } = require("../app/agent-service/hook-workspace-writers");
 const { validateDefinition, validateOutput, digest } = require("../app/agent-service/hook-contract");
 const { HOOK_TOOL_NAMES, validateHookArguments, HOOK_AGENT_INSTRUCTIONS } = require("../app/agent-service/hook-service-protocol");
@@ -198,6 +198,14 @@ test("result redaction reaches caller and retains authoritative status and IDs",
     args: {}, scope: f.scope(run), callId: uuid(), validateArguments: () => true }, async () => original);
   assert.equal(result.status, "completed"); assert.equal(result.id, "order-1");
   assert.doesNotMatch(result.text, /13800138000|a@example.com/); assert.match(original.text, /13800138000/);
+});
+test("result transforms must preserve connector dispatch facts", () => {
+  const result = error => ({ isError: true, structuredContent: { error } });
+  const original = result({ outcome: "remote_rejected", requestSent: true, reason: "Rejected" });
+  assert.doesNotThrow(() => assertHookResultFacts(original, result({ outcome: "remote_rejected", requestSent: true, reason: "Redacted" })));
+  for (const error of [{ outcome: "remote_rejected", requestSent: false }, { outcome: "remote_rejected" }]) {
+    assert.throws(() => assertHookResultFacts(original, result(error)), { code: "HOOK_RESULT_FACT_CHANGED" });
+  }
 });
 test("failed or uncertain business results never dispatch after-tool actions", async t => {
   const f = await fixture(t, { sandbox: true });

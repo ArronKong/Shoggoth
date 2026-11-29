@@ -211,7 +211,7 @@ export default function ChatMessageNavigator({ entries, threadRef, onSelect, loa
           <Popover.Positioner className={styles.positioner} side={layout.compact ? "bottom" : "left"}
             align={layout.compact ? "end" : "center"} sideOffset={layout.compact ? 6 : 0}
             collisionBoundary={regionRef.current ?? undefined} collisionPadding={8}>
-            <Popover.Popup ref={setPopup} className={styles.popup} aria-label={t("chat.messageNavigator")}
+            <Popover.Popup ref={setPopup} className={`${styles.popup} ui-floating-surface`} aria-label={t("chat.messageNavigator")}
               initialFocus={type => !extendedHover.current && type !== "mouse"} data-chat-nav-list>
               {hasMore && <button type="button" className={styles.more} onClick={showEarlier}
                 disabled={first === 0 && loadingEarlier} data-chat-nav-more>

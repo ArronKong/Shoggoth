@@ -873,6 +873,8 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
           if (dialog) closeDelivery();
           navigate(cronGroupChatPath(groupChat));
         } : undefined}
+        rerun={!dialog && deliveryJob && deliveryJob.actions?.run !== false
+          ? { jobId: deliveryJob.id, onTriggered: refresh } : undefined}
         editDisabled={deliveryJob?.actions?.edit === false}
         onEdit={() => {
           const job = deliveryJob;

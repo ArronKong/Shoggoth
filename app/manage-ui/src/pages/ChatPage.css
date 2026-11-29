@@ -53,7 +53,6 @@
   --skin-shadow-soft: rgba(43, 52, 55, 0.06);
   --skin-shadow-strong: rgba(43, 52, 55, 0.12);
   --skin-shadow-header: 0px 15px 30px -12px rgba(0, 0, 0, 0.03);
-  --skin-shadow-composer: 0px 25px 50px -12px rgba(0, 0, 0, 0.05);
   --skin-glass: rgba(255, 255, 255, 0.8);
   --skin-glass-strong: rgba(255, 255, 255, 0.8);
   --skin-glass-pill: rgba(255, 255, 255, 0.55);
@@ -86,7 +85,9 @@
 }
 
 /* dark theme (driven by data-theme, was prefers-color-scheme) */
-:root[data-theme="dark"] :is(.chat-shell, .chat-surface) {
+:root[data-theme="dark"] :is(.chat-shell, .chat-surface),
+body[data-immersive] .chat-surface[data-chat-context-positioner] {
+    color-scheme: dark;
     --bg: #0f1115;
     --bg-accent: #1a1d23;
     --bg-elevated: #22252b;
@@ -472,6 +473,11 @@
   min-height: 0;
   background: transparent;
 }
+.chat-conv:not(.is-board-split, .is-board-dashboard) {
+  container-type: inline-size;
+  --chat-content-max-width: 1400px;
+  --chat-content-gutter: calc((100cqi - var(--chat-content-max-width)) / 2);
+}
 .chat-empty {
   flex: 1;
   display: grid;
@@ -553,19 +559,19 @@
 .chat-topdock,
 .chat-botdock {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: max(0px, calc(var(--chat-content-gutter, 0px) - var(--skin-gutter)));
+  right: max(0px, calc(var(--chat-content-gutter, 0px) - var(--page-inset-right)));
   z-index: 5;
   display: flex;
   flex-direction: column;
   pointer-events: none;
 }
 .chat-topdock { top: 0; }
-/* Float over the full-width toolbar, aligned with its top and right edges. */
+/* Float over the toolbar, aligned with its top and right edges. */
 .chat-status-notices {
   position: absolute;
   top: 36px;
-  right: var(--page-inset-right);
+  right: max(var(--page-inset-right), var(--chat-content-gutter, 0px));
   z-index: 12;
   display: flex;
   flex-direction: column;
@@ -945,19 +951,17 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
   /* Fade the stream out at BOTH ends so messages dissolve into the backdrop
-     instead of hard-cutting at the floating bars (symmetric top + bottom). Alpha
+     instead of hard-cutting at the floating bars. Alpha
      mask → theme-agnostic (no backdrop colour to match). --chat-fade-top / -bottom
      are the header-bottom / input dock's content-top edges (measured from the conv top / bottom)
      where content is ~fully gone; --chat-fade = the fade-band height at each end.
-     The bottom band tucks inside the last message's clearance gap (the 200px inner
-     padding-bottom parks the latest turn above it → it stays crisp at rest; only
-     older content scrolling into the gap dissolves). */
+     Bottom padding keeps the latest message and its footer above the fade at rest. */
   --chat-fade: 36px;
   --chat-fade-top: 102px;
   --chat-fade-bottom: 179px;
   /* The opaque right-hand strip keeps the native scrollbar outside the fade. */
-  -webkit-mask-image: linear-gradient(to bottom, transparent var(--chat-fade-top), #000 calc(var(--chat-fade-top) + var(--chat-fade)), #000 calc(100% - var(--chat-fade-bottom) - var(--chat-fade)), transparent calc(100% - var(--chat-fade-bottom))), linear-gradient(#000, #000);
-          mask-image: linear-gradient(to bottom, transparent var(--chat-fade-top), #000 calc(var(--chat-fade-top) + var(--chat-fade)), #000 calc(100% - var(--chat-fade-bottom) - var(--chat-fade)), transparent calc(100% - var(--chat-fade-bottom))), linear-gradient(#000, #000);
+  -webkit-mask-image: linear-gradient(to bottom, transparent var(--chat-fade-top), #000 calc(var(--chat-fade-top) + var(--chat-fade)), #000 calc(100% - var(--chat-fade-bottom) - var(--chat-bottom-fade, var(--chat-fade))), transparent calc(100% - var(--chat-fade-bottom))), linear-gradient(#000, #000);
+          mask-image: linear-gradient(to bottom, transparent var(--chat-fade-top), #000 calc(var(--chat-fade-top) + var(--chat-fade)), #000 calc(100% - var(--chat-fade-bottom) - var(--chat-bottom-fade, var(--chat-fade))), transparent calc(100% - var(--chat-fade-bottom))), linear-gradient(#000, #000);
   -webkit-mask-size: 100% 100%, var(--ui-scrollbar-track-size) 100%;
           mask-size: 100% 100%, var(--ui-scrollbar-track-size) 100%;
   -webkit-mask-position: left top, right top;
@@ -965,13 +969,22 @@
   -webkit-mask-repeat: no-repeat;
           mask-repeat: no-repeat;
 }
+.chat-thread {
+  --chat-thread-tail-gap: 40px;
+  --chat-bottom-fade: 16px;
+  --chat-thread-bottom: calc(var(--chat-fade-bottom) + var(--chat-thread-tail-gap));
+}
+@media (max-width: 640px) {
+  .chat-thread { --chat-fade-top: 86px; }
+}
 .chat-thread__inner {
   display: flex;
   flex-direction: column;
-  /* top/bottom padding clears the floating header (~108px) + composer (~182px) docks
-     so the first/last messages rest in the open, then scroll under the glass. */
+  /* Top and bottom padding clear the floating header and composer. */
   /* 消息区自己的滚动槽计入右距，与悬浮栏的右缘对齐。 */
-  padding: 116px calc(var(--page-inset-right) - var(--ui-scrollbar-track-size, 12px)) var(--chat-thread-bottom, 200px) var(--skin-gutter);
+  padding-block: 116px var(--chat-thread-bottom, 200px);
+  padding-left: max(var(--skin-gutter), var(--chat-content-gutter, 0px));
+  padding-right: calc(max(var(--page-inset-right), var(--chat-content-gutter, 0px)) - var(--ui-scrollbar-track-size, 12px));
 }
 
 .chat-board-pane {
@@ -1020,11 +1033,8 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-/* Send-anchor standing room (R280): sized imperatively (ChatPage.tsx sizeStreamSpacer)
-   so a just-sent user bubble parks at the top of the viewport with room below for the
-   streaming reply; shrinks 1:1 as the reply grows so the viewport holds still. */
-.chat-stream-spacer { flex: none; height: 0; }
 .chat-group { display: flex; flex-direction: column; margin: 20px 0; max-width: 100%; }
+.chat-thread > .chat-thread__inner > :nth-last-child(1 of :has(> .chat-group)) > .chat-group { margin-bottom: 0; }
 .chat-group.is-user { align-items: flex-end; }
 .chat-group.is-assistant, .chat-group.is-tool { align-items: flex-start; }
 /* Stacks fill the column width (capped) so tool cards span the full width uniformly
@@ -1033,23 +1043,6 @@
    is-tool inherits the default 794 cap so output/error cards line up with call cards. */
 .chat-group__stack { position: relative; display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: min(794px, calc(100% - 48px)); }
 .chat-group.is-user .chat-group__stack { max-width: min(560px, calc(100% - 80px)); }
-.chat-group.is-search-target .chat-group__stack::after {
-  content: "";
-  position: absolute;
-  inset: -8px;
-  border: 2px solid var(--accent);
-  border-radius: 22px;
-  pointer-events: none;
-  animation: chat-search-target 1600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-@keyframes chat-search-target {
-  0%, 28% { opacity: 0.9; }
-  100% { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-group.is-search-target .chat-group__stack::after { animation: none; opacity: 0.9; }
-}
-
 .chat-thread [data-chat-message-located] > :is(.chat-bubble, .chat-att-row) {
   outline: 2px solid #000;
   outline-offset: 3px;
@@ -1081,7 +1074,7 @@
    bubbles use a nested .chat-md and deliberately stay fully laid out. The latest
    send, replies and this turn's streamed progress retain that layout through
    settlement and history replacement, avoiding the offscreen 400px estimate on new nodes. */
-.chat-thread .chat-bubble.chat-md:not(.is-latest-send):not(.is-latest-reply):not(.is-streamed-reply) {
+.chat-thread .chat-bubble.chat-md:not(.is-latest-send):not(.is-latest-reply):not(.is-streamed-reply):not([data-chat-reply-message] > .chat-bubble) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 400px;
 }
@@ -1251,6 +1244,7 @@
 
 /* ============================ composer (floating glass pill) ============================ */
 .chat-composer {
+  --chat-composer-input-inset-start: 10px;
   position: relative; /* anchors the slash-command palette above the bar */
   min-height: 144px;
   margin: 10px var(--page-inset-right) 28px var(--skin-gutter);
@@ -1263,6 +1257,10 @@
     #fff;
   box-shadow: var(--skin-shadow-card);
 }
+.chat-composer:has(> :is(.chat-quote-bar, .chat-queue, .chat-att-row--pending)) { padding-top: 20px; }
+[data-chat-composer] > :is(.chat-quote-bar, .chat-queue, .chat-att-row--pending, .runtime-resume-notice) {
+  margin-inline: var(--chat-composer-input-inset-start, 0px) var(--chat-composer-input-inset-end, 0px);
+}
 /* dark theme (driven by data-theme, was prefers-color-scheme) */
 :root[data-theme="dark"] .chat-composer { background: var(--skin-card-fg); } /* keep dark solid (light spec is white-based) */
 
@@ -1272,7 +1270,8 @@
      ~84px, so textarea 60→156px maps the composer 144→240px), then it scrolls. */
   display: block; width: 100%; resize: none; field-sizing: content;
   min-height: 60px; max-height: 156px; overflow-y: auto;
-  padding: 2px 0 2px 10px; border: 0; background: transparent; color: var(--chat-text);
+  padding-block: 2px; padding-inline: var(--chat-composer-input-inset-start) 0;
+  border: 0; background: transparent; color: var(--chat-text);
   font-family: var(--font-body); font-size: 14px; font-weight: 400; line-height: 20px; outline: none;
 }
 .chat-composer__input::placeholder { color: var(--muted-fg); }
@@ -1347,12 +1346,6 @@
   z-index: 20;
   width: min(520px, calc(100vw - 36px));
   max-height: min(620px, 72vh);
-  padding: 32px;
-  border: 0;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 24px 56px -28px rgba(15, 23, 42, 0.42);
-  backdrop-filter: blur(18px);
   display: grid;
   gap: 10px;
 }
@@ -1514,7 +1507,7 @@
 .chat-composer__bar .chat-pill--ghost.is-active,
 .chat-composer__bar .chat-pill--ghost.is-active:hover { background: #000; color: #fff; }
 
-/* composer model picker popover (shares the slash-menu glass look) */
+/* Composer model picker layout. */
 .chat-model-menu { position: relative; display: inline-flex; }
 .model-menu {
   position: absolute;
@@ -1535,13 +1528,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   overflow: hidden;
-  padding: 32px;
-  border-radius: 16px;
-  border: 0;
-  background: var(--skin-glass-strong);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-  box-shadow: var(--skin-shadow-composer);
 }
 .model-menu__search {
   width: 100%;
@@ -1627,13 +1613,6 @@
   z-index: 30;
   max-height: min(52vh, 440px);
   overflow-y: auto;
-  padding: 32px;
-  border-radius: 20px;
-  border: 0;
-  background: var(--skin-glass-strong);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-  box-shadow: var(--skin-shadow-composer);
 }
 .slash-menu__label {
   padding: 10px 12px 4px;
@@ -1833,65 +1812,64 @@
 .chat-pinbar__toggle svg { width: 14px; height: 14px; }
 .chat-pinbar__toggle.is-active { background: var(--accent); color: var(--accent-fg); }
 
-/* composer quote bar — one-line preview of the message being quoted */
-.chat-quote-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-  padding: 6px 10px;
-  border-radius: 20px;
-  background-color: light-dark(#ebebeb, var(--bg-muted));
-  color: var(--muted-strong);
-  font-size: 12px;
-}
-.chat-quote-icon { flex: none; width: 14px; height: 14px; color: var(--muted-fg); }
-.chat-quote-icon path { vector-effect: non-scaling-stroke; stroke-width: 1; }
-.chat-quote-bar__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-quote-images { display: inline-flex; flex: 0 1 auto; gap: 4px; min-width: 0; overflow: hidden; }
-.chat-quote-image { display: block; width: 36px; height: 28px; object-fit: contain; border-radius: 4px; }
-.chat-quote-bar__x {
-  flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px;
-  background: transparent; color: var(--muted-strong); font-size: 15px; line-height: 1; cursor: pointer;
-}
-.chat-quote-bar__x:hover { background: var(--bg-hover); }
-
-/* 待发队列（R357）：生成中排队的消息，chip 风格贴 quote-bar；主体可点（取回编辑）。 */
-.chat-queue { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
+/* Composer quote and queue rows use the same surface and controls. */
+.chat-quote-bar,
 .chat-queue__chip {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: var(--bg-muted);
-  color: var(--muted-strong);
+  padding: 6px 10px;
+  background-color: var(--chat-composer-preview-bg, light-dark(#ebebeb, var(--bg-muted)));
+  color: var(--chat-composer-preview-fg, var(--muted-strong));
   font-size: 12px;
+  line-height: 18px;
 }
-.chat-queue__idx { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chat-quote-bar, .chat-queue { margin-block: 0 var(--chat-composer-preview-gap, 8px); }
+.chat-quote-bar { border-radius: 20px; }
+.chat-queue__chip { border-radius: 999px; }
+.chat-quote-icon { flex: none; width: 14px; height: 14px; color: var(--muted-fg); }
+.chat-quote-icon path { vector-effect: non-scaling-stroke; stroke-width: 1; }
+/* The arrow drawing is centered at y=11 in a 24-unit viewBox. */
+[data-chat-composer] .chat-quote-icon path { transform: translateY(1px); }
+.chat-quote-bar__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-quote-images { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.chat-quote-image { display: block; width: 36px; height: 28px; object-fit: contain; border-radius: 4px; }
+.chat-quote-bar__x, .chat-queue__x {
+  display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--chat-composer-preview-remove-bg, transparent);
+  color: var(--chat-composer-preview-remove-fg, var(--muted-strong)); cursor: pointer;
+}
+:is(.chat-quote-bar__x, .chat-queue__x):is(:hover, :focus-visible) {
+  background: var(--chat-composer-preview-remove-hover, var(--bg-hover));
+}
+
+.chat-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  --chat-queue-muted: var(--chat-composer-preview-muted, var(--muted));
+  --chat-queue-action: var(--chat-composer-preview-action, var(--fg));
+}
+.chat-queue__idx { flex: none; color: var(--chat-queue-muted); font-variant-numeric: tabular-nums; }
 .chat-queue__text {
   flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   text-align: left; background: transparent; border: 0; padding: 0;
   color: inherit; font: inherit; cursor: pointer;
 }
-.chat-queue__text:hover { color: var(--fg); }
-.chat-queue__att { margin-left: 6px; color: var(--muted); }
+.chat-queue__text:hover { color: var(--chat-queue-action); }
+.chat-queue__att { margin-left: 6px; color: var(--chat-queue-muted); }
 .chat-queue__steer {
-  flex: 0 0 auto; border: 0; padding: 2px 4px; background: transparent; color: var(--fg); font: inherit; cursor: pointer;
+  flex: none; min-height: 20px; border: 0; padding: 0 4px; background: transparent;
+  color: var(--chat-queue-action); font: inherit; cursor: pointer;
 }
 .chat-queue__steer:hover { text-decoration: underline; }
-.chat-queue__x {
-  flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px;
-  background: transparent; color: var(--muted-strong); font-size: 15px; line-height: 1; cursor: pointer;
-}
-.chat-queue__x:hover { background: var(--bg-hover); }
 .chat-queue__clear {
-  align-self: flex-end; border: 0; background: transparent; color: var(--muted);
+  align-self: flex-end; border: 0; background: transparent; color: var(--chat-queue-muted);
   font-size: 11px; cursor: pointer; padding: 2px 4px;
 }
-.chat-queue__clear:hover { color: var(--fg); }
+.chat-queue__clear:hover { color: var(--chat-queue-action); }
 /* 断线滞留提示：说明队列为什么不动（「连接恢复后自动发出」），与 clear 同一档次的弱化文字。 */
-.chat-queue__pending { align-self: flex-start; color: var(--muted); font-size: 11px; padding: 2px 4px; }
+.chat-queue__pending { align-self: flex-start; color: var(--chat-queue-muted); font-size: 11px; padding: 2px 4px; }
 
 /* sent-message quote reference — collapsed to one clickable line (jump to the original) */
 .chat-quote-ref {
@@ -1924,15 +1902,25 @@
   position: fixed;
   z-index: 1200;
   min-width: 168px;
-  padding: 4px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--ui-surface-1);
-  box-shadow: 0 12px 32px light-dark(rgba(43, 52, 55, 0.12), rgba(0, 0, 0, 0.6));
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
+.chat-ctxmenu.ui-floating-surface { --ui-floating-surface-padding: 12px; }
+.chat-ctxmenu.ui-floating-surface[data-message-menu] {
+  width: max-content;
+  min-width: min(168px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+}
+.chat-ctxmenu--agent {
+  --chat-ctxmenu-width: min(144px, calc(100vw - 16px));
+  left: min(var(--chat-ctxmenu-x), calc(100vw - var(--chat-ctxmenu-width) - 16px));
+  width: var(--chat-ctxmenu-width);
+  min-width: 0;
+}
+body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 .chat-ctxmenu__item {
   display: flex;
   align-items: center;
@@ -1948,8 +1936,11 @@
   text-align: left;
   cursor: pointer;
 }
+.chat-ctxmenu.ui-floating-surface .chat-ctxmenu__item { border-radius: 999px; }
 .chat-ctxmenu__item svg { width: 16px; height: 16px; flex: 0 0 auto; opacity: 0.75; }
-.chat-ctxmenu__item:hover:not(:disabled) { background: var(--ui-surface-2); }
+.chat-ctxmenu__item:hover:not(:disabled),
+.chat-ctxmenu--agent .chat-ctxmenu__item:focus-visible,
+.chat-ctxmenu.ui-floating-surface[data-keyboard] .chat-ctxmenu__item:focus-visible { background: var(--ui-surface-2); }
 .chat-ctxmenu__item:disabled { cursor: not-allowed; opacity: 0.45; }
 .chat-ctxmenu[data-message-menu]:not([data-keyboard]) .chat-ctxmenu__item:focus-visible { outline: none; }
 .chat-ctxmenu__item.is-danger { color: #e5484d; }
@@ -1973,7 +1964,7 @@
 }
 /* 已发送的图片附件随 user 气泡靠右：user 组靠子元素 align-self 右对齐，图片行原缺这条（默认 stretch 贴左）*/
 .chat-group.is-user .chat-att-row { align-self: flex-end; justify-content: flex-end; }
-.chat-att-row--pending { padding: 0 0 10px; }
+.chat-att-row--pending { align-items: center; padding: 0 0 10px; }
 .chat-att-thumb { max-width: 240px; max-height: 220px; border-radius: 16px; border: 1px solid var(--border); display: block; cursor: zoom-in; }
 /* 已发送的视频预览：与图片缩略图同尺寸/同圆角，中央一个播放角标示意可点开播放
    （video 本身不给 controls——那会把点击吃掉，让人点不进 lightbox）。角标必须
@@ -1987,7 +1978,7 @@
   display: flex; align-items: center; justify-content: center; padding-left: 3px;
 }
 
-/* Click-to-zoom lightbox for chat image thumbnails (agent MEDIA: + user-sent). */
+/* Lightbox for chat image and video thumbnails. */
 .chat-lightbox {
   position: fixed;
   inset: 0;
@@ -1999,6 +1990,26 @@
   background: rgba(0, 0, 0, 0.8);
   cursor: zoom-out;
 }
+.chat-lightbox__close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-lightbox__close:hover { background: rgba(0, 0, 0, 0.85); }
+.chat-lightbox__close:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 /* 视频按**实际尺寸**播放（不主动放大——小片子放大只会糊），大视频由 max-* 收进
    视口。要更大就用原生控件里的全屏按钮，走系统全屏。 */
 .chat-lightbox__video {
@@ -2023,8 +2034,8 @@
 .chat-att-chip > video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .chat-att-x {
   position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0;
-  line-height: 16px; text-align: center; border: 0; border-radius: 999px;
-  background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 13px; cursor: pointer;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55); color: #fff; cursor: pointer;
 }
 
 
@@ -2061,6 +2072,7 @@
   }
   .chat-conv:has(.chat-botdock > [data-mcp-connection-requests]) .chat-thread {
     --chat-fade: 16px;
+    --chat-bottom-fade: 8px;
     --chat-thread-tail-gap: 8px;
   }
 }

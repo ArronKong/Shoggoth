@@ -356,8 +356,7 @@ state.runFixture = async () => {
   if (!state.baseline) check(streamMarkdownCalls >= 20 && streamMarkdownCalls <= 22,
     `streaming must parse the changed reply, not the settled transcript (${streamMarkdownCalls} Markdown calls)`);
 
-  // Reload canonical history, then exercise the real composer against our fake
-  // socket. Sending must preserve the user-bubble anchor as the reply grows.
+  // Reload canonical history, then exercise the real composer's tail following.
   state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: longKey, state: "final", message: { role: "assistant", content: "Done" } } });
   await wait(() => !document.querySelector(".chat-cursor"), "stream final");
   await pause(100);
@@ -374,12 +373,18 @@ state.runFixture = async () => {
   await frame(); await frame();
   const sentBubble = Array.from(bubbles()).find((bubble) => bubble.textContent?.trim() === "Fixture-only send")!;
   check(sentBubble, "optimistic user bubble is rendered");
-  const sentTop = sentBubble.getBoundingClientRect().top;
+  check(!thread().querySelector("[data-chat-stream-spacer]"), "sending does not add blank space below the reply");
+  const bottomGap = () => thread().scrollHeight - thread().scrollTop - thread().clientHeight;
+  await wait(() => bottomGap() < 2, "own send reaches the conversation bottom");
   for (let index = 1; index <= 8; index++) {
     state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: longKey, state: "delta", message: { role: "assistant", content: "A growing reply.\n\n".repeat(index * 20) } } });
     await frame(); await frame();
   }
-  check(Math.abs(sentBubble.getBoundingClientRect().top - sentTop) < 2, "own-send anchor must stay fixed through reply growth");
+  const header = document.querySelector(".chat-header")!;
+  const replyTopGap = () => thread().querySelector(".chat-bubble.is-streaming:has(> .chat-md)")!
+    .getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+  await wait(() => bottomGap() > 80 && Math.abs(replyTopGap() - 24) <= 1,
+    `a long streamed reply stops 24px below the header (initial top gap ${replyTopGap()}, bottom gap ${bottomGap()})`);
   const switchingStarted = performance.now();
   document.querySelector<HTMLButtonElement>('.chat-agent[title="short"]')!.click();
   await wait(() => bubbles().length === 1, "switch back to short history");
@@ -396,6 +401,6 @@ state.runFixture = async () => {
   return {
     opening, interactions, agentSwitchMs, archiveAtTop: Boolean(state.archiveAtTop), withTools: __CHAT_PERF_WITH_TOOLS__, pinningEnabled: MESSAGE_PINNING_ENABLED, streamUpdates: 20, streamMarkdownCalls, bubbleReplacements: replacements,
     assertions: state.baseline ? "baseline measurement (new optimization assertions skipped)"
-      : `bottom landing, ${MESSAGE_PINNING_ENABLED ? "pin jump" : "pin controls hidden and saved pins retained"}, archive prepend, old-message viewport, composer, own-send anchor, session switch, immersive mode, full history retained`,
+      : `bottom landing, ${MESSAGE_PINNING_ENABLED ? "pin jump" : "pin controls hidden and saved pins retained"}, archive prepend, old-message viewport, composer, reply tail following, session switch, immersive mode, full history retained`,
   };
 };

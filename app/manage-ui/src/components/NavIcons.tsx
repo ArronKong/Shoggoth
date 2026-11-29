@@ -187,12 +187,12 @@ function SkillsIcon({ className }: IconProps) {
 function ConnectorsIcon({ className }: IconProps) {
   return (
     <Frame className={className}>
-      <path d="M20 17V13M23 20H27M20 23V27M17 20H13" />
+      <path d="M20 17V14M23 20H26M20 23V26M17 20H14" />
       <rect className="ni-hub-core" x="17" y="17" width="6" height="6" rx="2" />
-      <circle className="ni-hub-port ni-hub-port--top" cx="20" cy="11" r="2" />
-      <circle className="ni-hub-port ni-hub-port--right" cx="29" cy="20" r="2" />
-      <circle className="ni-hub-port ni-hub-port--bottom" cx="20" cy="29" r="2" />
-      <circle className="ni-hub-port ni-hub-port--left" cx="11" cy="20" r="2" />
+      <circle className="ni-hub-port ni-hub-port--top" cx="20" cy="12" r="2" />
+      <circle className="ni-hub-port ni-hub-port--right" cx="28" cy="20" r="2" />
+      <circle className="ni-hub-port ni-hub-port--bottom" cx="20" cy="28" r="2" />
+      <circle className="ni-hub-port ni-hub-port--left" cx="12" cy="20" r="2" />
     </Frame>
   );
 }

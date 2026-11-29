@@ -19,29 +19,49 @@ async function json(base, method, pathname, body) {
   return { status: response.status, body: value };
 }
 
-async function verifyTaskChat(preview) {
-  const { base, sessionKey, tasks, fixture } = preview;
+async function connectTaskChat(base) {
   const socket = new WebSocket(`${base.replace(/^http/u, "ws")}/__chatws`, { origin: base });
   const frames = [];
   socket.on("message", data => { frames.push(JSON.parse(data.toString())); });
+  await once(socket, "open");
+  let sequence = 0;
+  async function request(method, params) {
+    const id = `task-chat-${++sequence}`;
+    socket.send(JSON.stringify({ type: "req", id, method, params }));
+    const response = () => frames.find(frame => frame.type === "res" && frame.id === id);
+    await waitUntil(response, method, 8_000);
+    return response();
+  }
+  return {
+    socket, frames,
+    history: (key, backgroundTaskId) => request("chat.history", { sessionKey: key, page: true, limit: 50, cursor: null,
+      ...(backgroundTaskId ? { backgroundTaskId } : {}) }),
+    async enablePages() {
+      assert.equal((await request("chat.ui.capabilities", { nativeUiArtifactsV1: true })).ok, true);
+    },
+  };
+}
+
+async function verifyTaskChat(preview) {
+  const { base, sessionKey, tasks, fixture, pricingPage } = preview;
+  const { socket, frames, history, enablePages } = await connectTaskChat(base);
   try {
-    await once(socket, "open");
-    let sequence = 0;
-    async function history(key, backgroundTaskId) {
-      const id = `task-history-${++sequence}`;
-      socket.send(JSON.stringify({ type: "req", id, method: "chat.history", params: {
-        sessionKey: key, page: true, limit: 50, cursor: null,
-        ...(backgroundTaskId ? { backgroundTaskId } : {}),
-      } }));
-      const response = () => frames.find(frame => frame.type === "res" && frame.id === id);
-      await waitUntil(response, "background chat page", 8_000);
-      return response();
-    }
+    const legacy = await history(sessionKey, tasks.pricing);
+    assert(legacy.payload.messages.some(message => message.content.some(part => part.type === "text"
+      && part.text === "[页面：后台定价对比]")), "clients without the capability get a readable summary");
+    const legacySource = (await history(sessionKey)).payload.messages.find(message => message.shoggoth?.backgroundTaskReport?.taskId === tasks.pricing);
+    assert.equal(legacySource.content.at(-1).type, "text");
+    assert.equal(legacySource.content.at(-1).text, "[页面：后台定价对比]");
+    await enablePages();
     const page = await history(sessionKey, tasks.pricing);
     assert.equal(page.ok, true, JSON.stringify(page.error));
     assert.match(page.payload.brief.text, /^比较产品 A、B、C 的定价/u);
     assert.match(page.payload.messages[0].content[0].text, /^比较产品 A、B、C 的定价/u);
     assert(!JSON.stringify(page.payload).includes("[Shoggoth background task]"));
+    assert.deepEqual(page.payload.messages.flatMap(message => message.content).filter(part => part.type === "page_artifact"), [pricingPage]);
+    const sourceReport = (await history(sessionKey)).payload.messages.find(message => message.shoggoth?.backgroundTaskReport?.taskId === tasks.pricing);
+    assert.match(sourceReport.content[0].text, /pricing\.csv/u);
+    assert.deepEqual(sourceReport.content.slice(1), [pricingPage], "the Page follows the report and file links");
     const child = fixture.service.backgroundTaskStore.get(tasks.pricing).childSessionKey;
     const childKey = sessionKey.replace(/:[0-9a-f-]{36}$/u, `:${child}`);
     assert.equal((await history(childKey)).ok, false, "child stays off the ordinary session route");
@@ -74,6 +94,16 @@ async function verifyTaskChat(preview) {
     assert(!frames.some(frame => frame.event === "session.tool" && frame.payload.sessionKey === sessionKey
       && frame.payload.data?.toolCallId === common.toolCallId));
     console.log("PASS background chat reuses scoped history and live tool events without entering the foreground");
+    const seesLivePage = part => frames.some(frame => frame.event === "chat" && frame.payload?.sessionKey === viewKey
+      && frame.payload.state === "delta" && frame.payload.message?.content?.some(item => item.sourceEventId === part.sourceEventId));
+    const draft = await preview.publishResearchPage("竞品调研初稿");
+    await waitUntil(() => seesLivePage(draft), "live Page publication", 8_000);
+    const revision = await preview.publishResearchPage("竞品调研报告");
+    await waitUntil(() => seesLivePage(revision), "live Page revision", 8_000);
+    assert.equal(revision.revision, draft.revision + 1);
+    assert(!(await history(sessionKey)).payload.messages.some(message => message.content.some(part => part.pageId === revision.pageId)),
+      "the running child's Page stays in the task view until its report is delivered");
+    return revision;
   } finally {
     socket.terminate();
   }
@@ -151,7 +181,7 @@ async function run() {
     console.log("PASS background-tasks detail returns brief, reply and file links");
 
     await verifySidebarApprovals(preview);
-    await verifyTaskChat(preview);
+    const researchPage = await verifyTaskChat(preview);
 
     const steered = await json(base, "POST", "/__api/background-tasks/control",
       { sessionKey, taskId: tasks.research, operationId: "smoke-send-1", action: "send", message: "每家附上来源。" });
@@ -198,6 +228,19 @@ async function run() {
     await waitUntil(async () => (await json(base, "GET", `/__api/background-tasks?${q({ sessionKey })}`)).body.tasks
       .find(task => task.taskId === tasks.research)?.report === "delivered", "second report delivered", 8000);
     console.log("PASS background-tasks list follows the second report");
+    const completedChat = await connectTaskChat(base);
+    try {
+      await completedChat.enablePages();
+      const source = await completedChat.history(sessionKey);
+      const report = source.payload.messages.find(message => message.shoggoth?.backgroundTaskReport?.taskId === tasks.research);
+      assert.match(report.content[0].text, /三家竞品上季度/u);
+      assert.deepEqual(report.content.slice(1), [researchPage], "the completed report ends with only the latest version");
+      const earlierReport = source.payload.messages.find(message => message.shoggoth?.backgroundTaskReport?.taskId === tasks.pricing);
+      assert.deepEqual(earlierReport.content.slice(1), [preview.pricingPage], "a different task's report keeps its own Page");
+    } finally {
+      completedChat.socket.terminate();
+    }
+    console.log("PASS background Pages in history and live detail, and on the completed report");
 
     const otherKey = sessionKey.replace(/:[0-9a-f-]{36}$/u, ":00000000-0000-4000-8000-000000000000");
     const cases = [

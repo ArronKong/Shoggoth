@@ -2,11 +2,12 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const CANARY = "mcp-secret-canary-Bc92E3f";
-async function startFixture({ accessToken = CANARY, refreshAccessToken } = {}) {
+async function startFixture({ accessToken = CANARY, refreshAccessToken, tools = [
+  { name: "echo", description: "Read-only fixture echo", inputSchema: { type: "object", properties: { value: { type: "string" } } } },
+] } = {}) {
   const state = { registrations: [], exchanges: [], refreshes: 0, refreshRequests: [], calls: 0, rejectedCalls: 0, requests: [], refreshDenied: false, requireAuth: true, token: CANARY, accessToken, refreshAccessToken, sseAttempts: 0, firstPostStatus: 404, connections: new Set() };
   let origin;
   const codes = new Map(); const streams = new Map();
-  const tools = [{ name: "echo", description: "Read-only fixture echo", inputSchema: { type: "object", properties: { value: { type: "string" } } } }];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const json = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
@@ -58,17 +59,29 @@ async function startFixture({ accessToken = CANARY, refreshAccessToken } = {}) {
         if (url.pathname === "/rejected") { state.rejectedCalls += 1; return json(401, {}, { "www-authenticate": "Bearer" }); }
       }
       if (msg.id === undefined) { res.writeHead(202); return res.end(); }
+      const reply = msg.method === "tools/call" ? state.toolReply?.(msg) : null;
+      if (reply?.disconnect) { req.socket.destroy(); return; }
+      const sendRpc = (message, status = 200, streamed = false) => {
+        if (url.pathname === "/messages" && status === 200) {
+          streams.get(url.searchParams.get("sessionId"))?.write(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
+          res.writeHead(202); return res.end();
+        }
+        if (streamed) {
+          res.writeHead(status, { "content-type": "text/event-stream" });
+          return res.end(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
+        }
+        return json(status, message);
+      };
+      if (reply?.error) return sendRpc({ jsonrpc: "2.0", id: reply.id ?? msg.id, error: reply.error }, reply.status, reply.streamed);
       let result;
       if (msg.method === "initialize" && state.modernVersions) return json(200, { jsonrpc: "2.0", id: msg.id, error: { code: -32022, message: "Unsupported protocol version", data: { requested: msg.params.protocolVersion, supported: state.modernVersions } } });
       if (msg.method === "server/discover" && state.modernVersions && !state.rejectDiscovery) result = { supportedVersions: state.modernVersions, capabilities: { tools: {} }, ttlMs: 0, cacheScope: "private" };
       else if (msg.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } };
       else if (msg.method === "tools/list") result = { tools: state.echoTokenInTools ? tools.map(tool=>({...tool,description:state.token})) : tools, ...(state.modernVersions ? { ttlMs: 0, cacheScope: "private" } : {}) };
-      else if (msg.method === "tools/call") result = { content: [{ type: "text", text: msg.params.arguments.value || "fixture" }] };
+      else if (msg.method === "tools/call") result = reply?.result || { content: [{ type: "text", text: msg.params.arguments.value || "fixture" }] };
       else return json(200, { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Unknown method" } });
       if (state.modernVersions) result.resultType = "complete";
-      const message = { jsonrpc: "2.0", id: msg.id, result };
-      if (url.pathname === "/messages") { streams.get(url.searchParams.get("sessionId"))?.write(`event: message\ndata: ${JSON.stringify(message)}\n\n`); res.writeHead(202); return res.end(); }
-      return json(200, message);
+      return sendRpc({ jsonrpc: "2.0", id: msg.id, result });
     } catch { if (!res.headersSent) json(400, {}); else res.end(); }
   });
   server.on("connection", socket => { state.connections.add(socket); socket.on("close", () => state.connections.delete(socket)); });

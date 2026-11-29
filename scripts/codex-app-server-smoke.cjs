@@ -13,7 +13,7 @@ const {
   CodexSchemaContract,
   validateSchemaValue,
 } = require("../app/agent-service/codex-schema-contract");
-const { CodexRuntimeHost } = require("../app/agent-service/codex-runtime-host");
+const { CodexRuntimeHost, defaultProcessGroupExists, defaultKillProcessGroup } = require("../app/agent-service/codex-runtime-host");
 const { CodexRuntimePool } = require("../app/agent-service/codex-runtime-pool");
 const { probeCodexBinaryVersion } = require("../app/agent-service/codex-binary-probe");
 const { resolveServicePaths } = require("../app/agent-service/paths");
@@ -1774,13 +1774,64 @@ async function testUnconfirmedStartupProbeCleanupLeavesPoolTombstone() {
     },
   });
   try {
-    await assert.rejects(pool.get("probe-cleanup-tombstone"), (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
+    await assert.rejects(pool.get("probe-cleanup-tombstone"), { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" });
+    const [entry] = pool.entries.values();
+    await assert.rejects(entry.host.stop(), { code: "CODEX_PROCESS_CLOSE_TIMEOUT" });
     await assert.rejects(
       pool.get("probe-cleanup-tombstone"),
       (error) => error?.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
     );
     assert.equal(factoryCalls, 1);
   } finally {
+    await pool.stopAll().catch(() => {});
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+}
+
+async function testQueuedStartupRecoversAfterOriginalVersionProbeExits() {
+  const fixture = servicePathsFixture();
+  const profile = "late-version-probe";
+  let probeChild, closed, versionChecks = 0, appStarts = 0;
+  const signals = [];
+  const pool = bundledPoolFixture({
+    paths: fixture.paths,
+    hostOptions: {
+      repoRoot: REPO_ROOT,
+      async probeBinary(binary, options) {
+        if (++versionChecks > 1) return;
+        return probeCodexBinaryVersion(binary, { ...options, timeoutMs: 10, killGraceMs: 5, hardSettleMs: 10,
+          spawnImpl(_file, _args, spawnOptions) {
+            // A real isolated group held open until the test releases its pipe.
+            probeChild = spawn(process.execPath, ["-e", "process.stdin.resume()"], { ...spawnOptions, stdio: "pipe" });
+            closed = new Promise(resolve => probeChild.once("close", resolve));
+            return probeChild;
+          },
+          killProcessGroup: (_pid, signal) => signals.push(signal),
+        });
+      },
+      spawnProcess() { appStarts++; return new FakeAppServer(); },
+      killProcessGroup() {}, processGroupExists: () => false,
+    },
+  });
+  try {
+    const blocked = { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" };
+    await Promise.all([
+      assert.rejects(pool.get(profile), blocked),
+      assert.rejects(pool.get(profile, { executionContract: { provider: { providerRef: "queued" } } }), blocked),
+    ]);
+    await assert.rejects(pool.get(profile), blocked);
+    assert.equal(versionChecks, 1);
+    assert.equal(appStarts, 0);
+    probeChild.stdin.end();
+    await closed;
+    const [host, shared] = await Promise.all([pool.get(profile), pool.get(profile)]);
+    assert.equal(host, shared);
+    assert.equal(appStarts, 1);
+    assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+    host.child.close();
+  } finally {
+    probeChild?.stdin.end();
+    await closed;
     await pool.stopAll().catch(() => {});
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -2145,6 +2196,7 @@ async function testFatalCleanupTimeoutLeavesPoolTombstone() {
     paths: fixture.paths,
     hostFactory: (options) => {
       factoryCalls += 1;
+      if (factoryCalls > 1) return { async initialize() {}, async stop() {} };
       return new CodexRuntimeHost({
         ...options,
         repoRoot: REPO_ROOT,
@@ -2153,6 +2205,7 @@ async function testFatalCleanupTimeoutLeavesPoolTombstone() {
         probeBinary: async () => {},
         spawnProcess: () => child,
         killProcessGroup: () => {},
+        processGroupExists: () => false,
         shutdownGraceMs: 5,
         killGraceMs: 5,
       });
@@ -2168,6 +2221,9 @@ async function testFatalCleanupTimeoutLeavesPoolTombstone() {
     await delay(0);
     await assert.rejects(pool.get("fatal-cleanup"), (error) => error.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE");
     assert.equal(factoryCalls, 1, "cleanup timeout must not create a replacement host");
+    child.close();
+    assert.notEqual(await pool.get("fatal-cleanup"), host);
+    assert.equal(factoryCalls, 2);
   } finally {
     child.close();
     await pool.stopAll().catch(() => {});
@@ -2179,13 +2235,16 @@ async function testManualCleanupTimeoutLeavesPoolTombstone() {
   for (const stopMode of ["stop", "stopAll"]) {
     const fixture = servicePathsFixture();
     const children = [];
+    const liveGroups = new Set();
+    const signals = [];
     let factoryCalls = 0;
     const pool = bundledPoolFixture({
       paths: fixture.paths,
       hostFactory: (options) => {
         factoryCalls += 1;
-        const child = new FakeAppServer();
+        const child = new FakeAppServer({ pid: 6000 + factoryCalls });
         children.push(child);
+        liveGroups.add(child.pid);
         return new CodexRuntimeHost({
           ...options,
           repoRoot: REPO_ROOT,
@@ -2193,23 +2252,41 @@ async function testManualCleanupTimeoutLeavesPoolTombstone() {
           schemaContract: new CodexSchemaContract({ repoRoot: REPO_ROOT }),
           probeBinary: async () => {},
           spawnProcess: () => child,
-          killProcessGroup: () => {},
+          killProcessGroup: (pid, signal) => signals.push([pid, signal]),
+          processGroupExists: pid => liveGroups.has(pid),
           shutdownGraceMs: 5,
           killGraceMs: 5,
         });
       },
     });
     try {
-      const host = await pool.get(`manual-${stopMode}`);
-      const stopping = stopMode === "stop" ? pool.stop(`manual-${stopMode}`) : pool.stopAll();
+      const profile = `manual-${stopMode}`;
+      const host = await pool.get(profile);
+      await pool.get(profile, { executionContract: { provider: { providerRef: "fixture-provider" } } });
+      const stopping = stopMode === "stop" ? pool.stop(profile) : pool.stopAll();
       await assert.rejects(stopping);
       assert.equal(host.cleanupIncomplete, true);
-      await assert.rejects(
-        pool.get(`manual-${stopMode}`),
-        (error) => error.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
-      );
-      assert.equal(factoryCalls, 1, `${stopMode} cleanup timeout must leave a tombstone`);
+      const signalCount = signals.length;
+      const blocked = { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" };
+      await assert.rejects(pool.get(profile), blocked);
+      children[0].close();
+      liveGroups.delete(children[0].pid);
+      liveGroups.delete(children[1].pid);
+      await assert.rejects(pool.get(profile), blocked, "each old child must emit close");
+      liveGroups.add(children[1].pid);
+      children[1].close();
+      await assert.rejects(pool.get(profile), blocked, "a surviving descendant still owns the group");
+      assert.equal(factoryCalls, 2);
+      await pool.get("unaffected-profile");
+      liveGroups.delete(children[1].pid);
+      const [replacement, shared] = await Promise.all([pool.get(profile), pool.get(profile)]);
+      assert.equal(replacement, shared);
+      assert.notEqual(replacement, host);
+      assert.equal(factoryCalls, 4);
+      assert.equal(signals.length, signalCount, "rechecking old PIDs must never send a signal");
+      assert.equal((await replacement.threadStart({})).thread.id, "thread-started");
     } finally {
+      liveGroups.clear();
       for (const child of children) child.close();
       await pool.stopAll().catch(() => {});
       fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -2311,26 +2388,35 @@ async function runRealBinarySmoke() {
   });
   assert.equal(version.status, 0, "real Codex --version failed");
   assert.equal(version.stdout.trim(), `codex-cli ${CODEX_VERSION}`);
-  const host = new CodexRuntimeHost({
-    ...codexHostRuntimeOptions({
-      paths: fixture.paths,
-      runtimeProfileId: "real-offline-smoke",
-    }),
-    paths: fixture.paths,
-    repoRoot: REPO_ROOT,
-    packageVersion: "0.8.41",
-    schemaContract: contract,
-    parentEnv: cleanEnv,
-    requestTimeoutMs: 30_000,
-    initializeTimeoutMs: 30_000,
-    shutdownGraceMs: 1_000,
-    killGraceMs: 1_000,
+  const profile = "real-offline-smoke";
+  let probeUnavailable = false;
+  const pool = bundledPoolFixture({
+    paths: fixture.paths, repoRoot: REPO_ROOT, parentEnv: cleanEnv, homedir: fixture.root,
+    hostOptions: {
+      repoRoot: REPO_ROOT, packageVersion: "0.8.41", schemaContract: contract,
+      requestTimeoutMs: 30_000, initializeTimeoutMs: 30_000, shutdownGraceMs: 1_000, killGraceMs: 1_000,
+      processGroupExists(pid) {
+        if (probeUnavailable) throw Error("fixture cannot observe the old group");
+        return defaultProcessGroupExists(pid);
+      },
+      killProcessGroup(pid, signal) {
+        if (defaultProcessGroupExists(pid)) defaultKillProcessGroup(pid, signal);
+      },
+    },
   });
   try {
+    const host = await pool.get(profile);
     const initialized = await host.initialize();
     const account = await host.accountRead({ refreshToken: false });
     assert.deepEqual(account, { account: null, requiresOpenaiAuth: true });
-    const started = await host.threadStart({
+    probeUnavailable = true;
+    await assert.rejects(pool.stop(profile), { code: "CODEX_RUNTIME_STOP_FAILED" });
+    await assert.rejects(pool.get(profile), { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" });
+    probeUnavailable = false;
+    const [replacement, shared] = await Promise.all([pool.get(profile), pool.get(profile)]);
+    assert.notEqual(replacement, host);
+    assert.equal(shared, replacement);
+    const started = await replacement.threadStart({
       cwd: REPO_ROOT,
       approvalPolicy: "never",
       sandbox: "read-only",
@@ -2340,11 +2426,13 @@ async function runRealBinarySmoke() {
       version: version.stdout.trim(),
       userAgent: initialized.userAgent,
       threadStarted: typeof started.thread?.id === "string",
+      cleanupRecovered: true,
       modelTurnExecuted: false,
       authenticated: false,
     };
   } finally {
-    await host.stop();
+    probeUnavailable = false;
+    await pool.stopAll();
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 }
@@ -2379,6 +2467,7 @@ async function main() {
     testProcessGroupProbeFailureFailsClosedAndLeavesTombstone,
     testStopCancelsPendingStartupBeforeSpawnAndGatesPoolReplacement,
     testUnconfirmedStartupProbeCleanupLeavesPoolTombstone,
+    testQueuedStartupRecoversAfterOriginalVersionProbeExits,
     testInvalidCriticalSchemaTerminatesHost,
     testFatalTerminationSettlesAfterProcessCleanup,
     testInvalidServerReplyTerminatesHost,

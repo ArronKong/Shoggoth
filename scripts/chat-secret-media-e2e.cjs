@@ -51,6 +51,20 @@ async function main() {
   const inline = await mediator.projectInline(scope, { mimeType: "image/png", data: fs.readFileSync(path.join(evidence, "fixture.png")).toString("base64") });
   assert.equal(inline.mimeType, "image/png"); assert(!inline.text.includes("123456"));
   const fixtureBytes = fs.readFileSync(path.join(evidence, "fixture.png"));
+  // A detailed reference cannot always fit Grok's byte budget by lowering
+  // JPEG quality alone. Exercise the real masked-pixel resize path.
+  const width = 320, height = 180, pixels = Buffer.alloc(width * height * 4);
+  let noise = 1;
+  for (let i = 0; i < pixels.length; i++) {
+    noise = (Math.imul(noise, 1664525) + 1013904223) >>> 0;
+    pixels[i] = i % 4 === 3 ? 255 : noise >>> 24;
+  }
+  const dense = nativeImage.createFromBitmap(pixels, { width, height }).toPNG();
+  const compact = await mediator.projectInline(scope, { mimeType: "image/png", data: dense.toString("base64") }, { maxImageBytes: 4096 });
+  assert.equal(compact.mimeType, "image/jpeg");
+  assert(compact.data.length <= 4096);
+  const size = nativeImage.createFromBuffer(compact.data).getSize();
+  assert(size.width > 0 && size.width < width && Math.abs(size.height - size.width * height / width) < 2);
   const checkPixels = async (bytes, mimeType = "image/png") => {
     let recognized;
     await inspectMedia({ binary, data: bytes.toString("base64"), mimeType, project: async value => {
