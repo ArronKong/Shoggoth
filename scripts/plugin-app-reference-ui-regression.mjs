@@ -33,9 +33,8 @@ app.whenReady().then(async()=>{
     await Promise.race([(async()=>{
       w.show();w.focus();w.webContents.focus();
       assert.equal((await w.webContents.executeJavaScript("window.preparePluginAppKeyboard()",true)).focused,true);
-      w.webContents.sendInputEvent({type:"keyDown",keyCode:"Return"});
-      w.webContents.sendInputEvent({type:"char",keyCode:"\\r"});
-      w.webContents.sendInputEvent({type:"keyUp",keyCode:"Return"});
+      w.webContents.sendInputEvent({type:"keyDown",keyCode:"Space"});
+      w.webContents.sendInputEvent({type:"keyUp",keyCode:"Space"});
       const result=await w.webContents.executeJavaScript("window.runPluginAppReferenceFixture()",true);
       const geometry=[],screenshots=[];
       for(const width of [900,390]) {
