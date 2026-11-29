@@ -25,7 +25,7 @@ export type ConnectBackgroundChat = (scope: { sessionKey: string; taskId: string
 export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskId }, handlers) => {
   const viewKey = `background-task:${sessionKey}:${taskId}`;
   const pending = new Map<string, {
-    resolve: (page: BackgroundChatHistoryPage) => void;
+    resolve: (result: unknown) => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
@@ -41,13 +41,30 @@ export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskI
     }
     pending.clear();
   };
+  function request<T>(ws: WebSocket, method: string, params: Record<string, unknown>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const id = `background-chat-${++sequence}`;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`Background chat ${method} timed out`));
+      }, 15_000);
+      pending.set(id, { resolve: value => resolve(value as T), reject, timer });
+      try { ws.send(JSON.stringify({ type: "req", id, method, params })); }
+      catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
+    });
+  }
   const open = () => {
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${scheme}//${location.host}/__chatws`);
     socket = ws;
     const frames = createNativeChatFrameAssembler();
     let incoming = Promise.resolve();
-    ws.onopen = () => { if (!closed && socket === ws) handlers.ready(); };
+    ws.onopen = async () => {
+      if (closed || socket !== ws) return;
+      // The first history request also starts the live observer on this socket.
+      await request(ws, "chat.ui.capabilities", { nativeUiArtifactsV1: true }).catch(() => {});
+      if (!closed && socket === ws && ws.readyState === WebSocket.OPEN) handlers.ready();
+    };
     ws.onmessage = message => {
       incoming = incoming.then(async () => {
         const frame = await frames.accept(JSON.parse(message.data));
@@ -75,22 +92,8 @@ export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskI
     history(cursor) {
       const ws = socket;
       if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(disconnected());
-      return new Promise((resolve, reject) => {
-        const id = `background-history-${++sequence}`;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error("Background chat history timed out"));
-        }, 15_000);
-        pending.set(id, { resolve, reject, timer });
-        try {
-          ws.send(JSON.stringify({ type: "req", id, method: "chat.history",
-            params: { sessionKey, backgroundTaskId: taskId, page: true, cursor, limit: 50 } }));
-        } catch (error) {
-          clearTimeout(timer);
-          pending.delete(id);
-          reject(error);
-        }
-      });
+      return request<BackgroundChatHistoryPage>(ws, "chat.history",
+        { sessionKey, backgroundTaskId: taskId, page: true, cursor, limit: 50 });
     },
     close() {
       closed = true;

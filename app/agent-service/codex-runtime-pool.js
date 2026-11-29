@@ -30,6 +30,10 @@ function permissionFingerprint(policy) {
   return JSON.stringify([policy.approvalPolicy, policy.sandbox]);
 }
 
+function cleanupIncompleteError() {
+  return runtimeError("CODEX_RUNTIME_CLEANUP_INCOMPLETE", "Previous Codex process cleanup is unconfirmed");
+}
+
 class CodexRuntimePool {
   constructor(options = {}) {
     this.options = { ...options };
@@ -55,12 +59,38 @@ class CodexRuntimePool {
     this.circuits = new Map();
     this.stoppingProfiles = new Set();
     this.stopPromises = new Map();
-    this.blockedProfiles = new Set();
+    this.blockedProfiles = new Map();
     this.closing = false;
     this.stopAllPromise = null;
   }
 
   runtimeIdentityKey(binding) { return poolRuntimeIdentityKey(this, binding); }
+
+  recordIncompleteCleanup(entry) {
+    let pending = this.blockedProfiles.get(entry.runtimeProfileId);
+    if (!pending) {
+      pending = new Set();
+      this.blockedProfiles.set(entry.runtimeProfileId, pending);
+    }
+    pending.add(entry);
+    return cleanupIncompleteError();
+  }
+
+  _confirmProfileCleanup(profileId) {
+    const pending = this.blockedProfiles.get(profileId);
+    if (!pending) return true;
+    // Check and release synchronously, before get() reserves a replacement.
+    for (const entry of pending) {
+      try {
+        if (entry.host.checkStoppedCleanup?.() !== true) continue;
+      } catch { continue; }
+      pending.delete(entry);
+      if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
+    }
+    if (pending.size) return false;
+    this.blockedProfiles.delete(profileId);
+    return true;
+  }
 
   get(value, options = {}) {
     const binding = typeof value === "string"
@@ -75,15 +105,10 @@ class CodexRuntimePool {
     }
     const { runtimeProfileId, runtimeAccountId } = binding;
     assertRuntimeProfileId(runtimeProfileId);
-    if (this.blockedProfiles.has(runtimeProfileId)) {
-      return Promise.reject(runtimeError(
-        "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
-        "Codex runtime cleanup is incomplete for this profile",
-      ));
-    }
     if (this.closing || this.stoppingProfiles.has(runtimeProfileId)) {
       return Promise.reject(runtimeError("CODEX_POOL_STOPPING", "Codex runtime pool is stopping"));
     }
+    if (!this._confirmProfileCleanup(runtimeProfileId)) return Promise.reject(cleanupIncompleteError());
     const bundled = runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID;
     const providerRef = bundled ? options.executionContract?.provider?.providerRef ?? null : null;
     const modelSecretProviderKind = bundled ? options.modelSecretProviderKind ?? null : null;
@@ -159,6 +184,8 @@ class CodexRuntimePool {
     const previousStartup = home === null ? null : this.startingHomes.get(home);
     entry.promise = Promise.resolve(previousStartup).catch(() => {}).then(async () => {
       await preparePoolHostIdentity(this, entry, binding, options);
+      // A sibling using this Home may have failed while this startup was queued.
+      if (!this._confirmProfileCleanup(runtimeProfileId)) throw cleanupIncompleteError();
       await host.initialize();
       host.assertRuntimeIdentityCurrent?.();
     }).then(() => {
@@ -170,7 +197,7 @@ class CodexRuntimePool {
           },
           (error) => {
             if (this.entries.get(key) !== entry || entry.retiring) return;
-            if (error?.cleanupIncomplete || host.cleanupIncomplete) this.blockedProfiles.add(runtimeProfileId);
+            if (error?.cleanupIncomplete || host.cleanupIncomplete) this.recordIncompleteCleanup(entry);
             this.entries.delete(key);
             this._recordFailure(runtimeProfileId);
           },
@@ -182,10 +209,12 @@ class CodexRuntimePool {
       // detected after initialization. A new writer must not overtake stop().
       await cleanupFailedPoolHost(this, entry, runtimeProfileId);
       const credentialsLocked = error?.code === "credentials_locked";
-      if (!credentialsLocked && !this.closing && !this.stoppingProfiles.has(runtimeProfileId)) {
+      if (!credentialsLocked && error?.code !== "CODEX_RUNTIME_CLEANUP_INCOMPLETE"
+        && !this.closing && !this.stoppingProfiles.has(runtimeProfileId)) {
         this._recordFailure(runtimeProfileId);
       }
-      if (credentialsLocked || runtimeStageFromError(error)) throw error;
+      if (this.blockedProfiles.has(runtimeProfileId)) throw cleanupIncompleteError();
+      if (credentialsLocked || error?.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE" || runtimeStageFromError(error)) throw error;
       throw runtimeStageError(
         host.startupStage === "rpc_initialize" ? "rpc_initialize" : "process_spawn",
         error,
@@ -210,6 +239,15 @@ class CodexRuntimePool {
     this.circuits.set(runtimeProfileId, { failures, openUntil });
   }
 
+  async _stopEntry(entry) {
+    const hostStop = Promise.resolve().then(() => entry.host.stop());
+    const [result] = await Promise.allSettled([hostStop, entry.promise]);
+    if (entry.host.cleanupIncomplete || containsErrorCode(result.reason, "CODEX_PROCESS_CLOSE_TIMEOUT")) {
+      this.recordIncompleteCleanup(entry);
+    }
+    return result;
+  }
+
   async stop(runtimeProfileId) {
     assertRuntimeProfileId(runtimeProfileId);
     const existingStop = this.stopPromises.get(runtimeProfileId);
@@ -223,14 +261,8 @@ class CodexRuntimePool {
     const stopping = (async () => {
       const failures = [];
       await Promise.all(entries.map(async ([, entry]) => {
-        const hostStop = Promise.resolve().then(() => entry.host.stop());
-        const [stopResult] = await Promise.allSettled([hostStop, entry.promise]);
-        if (stopResult.status === "rejected") {
-          if (entry.host.cleanupIncomplete || containsErrorCode(stopResult.reason, "CODEX_PROCESS_CLOSE_TIMEOUT")) {
-            this.blockedProfiles.add(runtimeProfileId);
-          }
-          failures.push(stopResult.reason);
-        }
+        const result = await this._stopEntry(entry);
+        if (result.status === "rejected") failures.push(result.reason);
       }));
       if (failures.length > 0) {
         const aggregate = new AggregateError(failures, "Codex runtime profile stop failed");
@@ -253,17 +285,10 @@ class CodexRuntimePool {
     this.stopAllPromise = (async () => {
       const errors = [];
       await Promise.all(entries.map(async ([, entry]) => {
-          const { runtimeProfileId } = entry;
-          this.stoppingProfiles.add(runtimeProfileId);
-          const hostStop = Promise.resolve().then(() => entry.host.stop());
-          const [stopResult] = await Promise.allSettled([hostStop, entry.promise]);
-          if (stopResult.status === "rejected") {
-            if (entry.host.cleanupIncomplete || containsErrorCode(stopResult.reason, "CODEX_PROCESS_CLOSE_TIMEOUT")) {
-              this.blockedProfiles.add(runtimeProfileId);
-            }
-            errors.push(stopResult.reason);
-          }
-          this.stoppingProfiles.delete(runtimeProfileId);
+        this.stoppingProfiles.add(entry.runtimeProfileId);
+        const result = await this._stopEntry(entry);
+        if (result.status === "rejected") errors.push(result.reason);
+        this.stoppingProfiles.delete(entry.runtimeProfileId);
       }));
       const inFlightStops = await Promise.allSettled([...this.stopPromises.values()]);
       for (const result of inFlightStops) if (result.status === "rejected") errors.push(result.reason);

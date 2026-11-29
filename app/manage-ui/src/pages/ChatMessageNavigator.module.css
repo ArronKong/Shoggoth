@@ -79,14 +79,11 @@
   max-block-size: var(--available-height);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 12px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: 16px;
-  background: var(--skin-card-fg);
-  box-shadow: 0 10px 26px var(--skin-shadow-strong);
   color: var(--chat-text);
   pointer-events: auto;
 }
+
+:global(:root[data-theme="light"]) .popup { --ui-floating-surface-background: #fff; }
 
 .entries { display: grid; gap: 4px; }
 

@@ -1,10 +1,9 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const chatUiProtocol = require("./chat-ui-protocol");
-const { ChatUiConfig } = require("./chat-ui-config");
 const { ChatUiStore } = require("./chat-ui-store");
-const { ChatUiController } = require("./chat-ui-controller");
+const { PageController } = require("./page-controller");
+const { PAGE_RPC_METHODS, PAGE_PUBLIC_MESSAGES } = require("./page-contract");
 const { syncAgentNameLinks } = require("./agent-name-links");
 const { AgentFileStore } = require("./agent-file-store");
 const agentFileProtocol = require("./agent-file-protocol");
@@ -175,6 +174,7 @@ const { McpOAuthClient } = require("./mcp-oauth-client");
 const { markOpenConnectorRetired } = require("./open-connector-retirement");
 const { McpExternalApprovalBroker } = require("./mcp-external-approval-broker");
 const { McpExternalToolService } = require("./mcp-external-tool-service");
+const { mcpArgumentValidation } = require("./mcp-argument-error");
 const { AppleDeviceController } = require("./apple-device-controller");
 const { AppleDeviceApprovalBroker } = require("./apple-device-approval-broker");
 const { APPLE_DEVICE_METHODS, APPLE_DEVICE_PUBLIC_MESSAGES,
@@ -783,7 +783,6 @@ function createAgentService(options) {
   });
   const getNativeRuntimeConfig = () => nativeRuntimeConfig.read();
   const nativeMemoryConfig = new NativeMemoryConfig({ paths });
-  const chatUiConfig = new ChatUiConfig({ paths, onApplied: value => { if (!value.config.nativeChatUiV1) chatUiController?.revokeAll("UI_FEATURE_DISABLED"); } });
   const nativeMemorySharingConfig = new NativeMemorySharingConfig({ paths, featureReady: options.memorySharingFeatureReady !== false });
   const startupGate = new RuntimeStartupGate({ getConfig: getNativeRuntimeConfig });
   const poolCapacityOptions = {
@@ -889,6 +888,7 @@ function createAgentService(options) {
   });
   const modelSecretGateway = options.modelSecretGateway
     || new (require("./model-secret-gateway").ModelSecretGateway)({ projection: modelSecretProjection,
+      getSearchResultWindow: scope => workRunCoordinator?.getSearchResultWindow?.(scope),
       provenance: new (require("./model-secret-provenance").ModelSecretProvenance)({ paths, secrets: temporarySecrets }),
       request: options.modelSecretRequest, env: options.parentEnv || process.env,
       onDiagnostic: ({ reason, elapsedMs, bytes }) => sendLatency.record({
@@ -2247,7 +2247,6 @@ function createAgentService(options) {
         },
         onProfileChanged: (payload) => {
           refreshAgentNameLinks();
-          chatUiController.profileChanged(payload.profileId);
           if (conditionWatchStoreOpened && productStore.getAgentProfile(payload.profileId)?.enabled === false) {
             try { conditionWatchStore.pauseProfile(payload.profileId); conditionWatchService.profilePaused(payload.profileId); }
             catch (error) { logConditionWatchError(error); }
@@ -2646,7 +2645,7 @@ function createAgentService(options) {
       if (!ownActive) await codexDesktopSessionController?.assertSendable(input.sessionKey, [], input.signal);
       input.assertCurrent?.();
       setChatSendDiagnosticPhase("runtime_selection");
-      const selected = await sessionRuntimeController.selectForSend(input);
+      const selected = input.preserveRuntimeSelection ? undefined : await sessionRuntimeController.selectForSend(input);
       input.assertCurrent?.();
       void chatPreparation.prepare(input).catch(() => {});
       if (shoggothMemory && !workRunCoordinator.listSessionRuns(input.sessionKey).some(run =>
@@ -2667,7 +2666,6 @@ function createAgentService(options) {
     },
     durableChatAcceptance: options.durableChatAcceptance === true,
     acceptsChatReceipts: options.durableChatAcceptance !== false,
-    validateUiAction: input => chatUiController.assertOperationCurrent(input),
     onRuntimeMcpRequest: async (profileId, request, scope) => cloneMcpToolResult(await mcpProductToolController.handle(
       request.name, request.arguments, Object.freeze({ profileId, callId: request.callId,
         ...(request.confirmation === true ? { confirmation: true } : {}) }), scope)),
@@ -2700,6 +2698,8 @@ function createAgentService(options) {
     chatSessionStore,
     transcriptStore,
     coordinator,
+    getRunUsage: (profileId, runId) => tokenUsageStore.list({ profileId, runId }),
+    getBackgroundReportPages: (session, event) => backgroundTaskService?.reportPageParts?.(session, event),
     getGroupContinuation(session, answerEventId) {
       if (!["ready", "draft"].includes(session.status) || groupChatStore.isInternalSessionKey(session.sessionKey)) return null;
       const { groupContinuationFromAnswer } = require("./continuation-interaction-evidence");
@@ -2756,43 +2756,17 @@ function createAgentService(options) {
       ? coordinator.withRuntimeContextReadView(profileId, sessions, read) : read(),
   });
   let workRunCoordinator = options.workRunCoordinator || createDefaultWorkRunCoordinator();
-  const chatUiController = new ChatUiController({ store: chatUiStore, productStore, chatSessionStore,
-    transcriptStore, coordinator: workRunCoordinator, memoryEngine, getConfig: () => chatUiConfig.read(), now: options.now, diagnosticSink: options.chatUiDiagnosticSink,
-    verifyClick: async input => {
-      try { return (await federationHostClient.request("chat.ui.click.verify", input)).approved === true; } catch { return false; }
-    },
-    getOrigins: (run, session) => ({ cron: chatSessionStore.getCronSessionOrigin(session.sessionKey),
-      inspiration: inspirationStore.executionForSession(session.sessionKey), proactive: run?.source === "proactive" ? run : null,
-      federation: run && /^shoggoth:chat-send:federation-(?:send|message)-/u.test(run.idempotencyKey || "") ? { runId: run.id } : null,
-      group: null }),
-    assertPublishAllowed: sessionKey => {
-      const session = chatSessionStore.getSession(sessionKey), activeTurns = [];
-      for (const run of workDispatcher.listRuns({ source: "chat", sourceId: sessionKey })) {
-        if (!["running", "waiting_input", "waiting_approval"].includes(run.status)
-          || run.profileId !== session?.profileId || run.runtimeSessionRef?.runtime !== "codex"
-          || run.runtimeSessionRef.sessionId !== session.runtimeSessionId || !run.runtimeTurnRef?.turnId) continue;
-        try {
-          workRunCoordinator.hostCapabilityIssuer.assert(workRunCoordinator.runCapabilityLeases.get(run.id), {
-            kind: "mcp", identity: { runId: run.id, profileId: run.profileId, runtime: "codex",
-              runtimeAccountId: run.runtimeSessionRef.runtimeAccountId },
-            sessionId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId,
-          });
-          activeTurns.push(run.runtimeTurnRef.turnId);
-        } catch { /* Unconfirmed ownership keeps the Desktop writer busy. */ }
-      }
-      return codexDesktopSessionController.assertSendable(sessionKey, activeTurns);
-    },
-  });
-  chatUiController.listeners.add(event => {
-    if (event.type === "revoked") eventBuffer.append("chat.ui.revoked", {
-      profileId: event.profileId, sessionKey: event.sessionKey, artifactId: event.artifactId,
-      revision: event.revision, reason: event.reason,
-    });
+  const pageController = options.pageController || new PageController({
+    storageDir: path.join(paths.stateDir, "pages"),
+    workDispatcher,
+    chatSessionStore,
+    transcriptStore,
+    coordinator: workRunCoordinator,
+    now: options.now,
+    randomUUID: options.randomUUID,
   });
   if (shoggothMemory) {
-    shoggothMemory.sharing.onRevoked = runId => {
-      chatUiController.reconcileSources(); return workRunCoordinator.stopBorrowedMemoryRun?.(runId);
-    };
+    shoggothMemory.sharing.onRevoked = runId => workRunCoordinator.stopBorrowedMemoryRun?.(runId);
     shoggothMemory.sharing.onBorrowed = (runId, refs) => workRunCoordinator.recordBorrowedMemoryDependencies?.(runId, refs);
   }
   const conversationRecallService = options.conversationRecallService || new ConversationRecallService({
@@ -3065,8 +3039,9 @@ function createAgentService(options) {
     onObservation: (opportunityId, observation) => groupChatDriver.onExecutionObservation(opportunityId, observation) });
   // 群消息的附件存在媒体库里（与私聊、灵感同一处）。外部成员没有原生附件通道，拿落盘文件的本机路径自己读。
   const groupAttachmentPath = (attachment) => {
-    const { id, name, mimeType, size } = attachment;
-    return inspirationStore.media.materialize({ id, name, mimeType, size });
+    const file = require("./inspiration-media").attachmentDescriptor(attachment);
+    const media = inspirationStore.media;
+    return file.local ? media.localPath(file) : media.materialize(file);
   };
   // 成员随回复发送自己工作区里的文件：只认工作区内的普通文件，读进媒体库。
   const ingestGroupAttachment = async (rootRef, requested, key) => {
@@ -3528,7 +3503,7 @@ function createAgentService(options) {
       conversationRecallService,
       getGroupChatService: () => groupChatService,
       conditionWatch: conditionWatchService,
-      chatUiController,
+      pageController,
       conversationDefinitionService: new ConversationDefinitionService({
         definitionStore: agentDefinitionStore, productStore, transcriptStore, chatSessionStore,
         memoryDefinitionLinks: memoryEngine.definitionLinks,
@@ -4062,7 +4037,10 @@ function createAgentService(options) {
       PLUGIN_RUNTIME_CAPACITY: "plugin_runtime_capacity",
       ...MCP_TOOL_PUBLIC_MESSAGES,
     };
-    errorResponse(socket, id, code, messages[code] || (code.startsWith("HOOK_") ? code.toLowerCase() : "mcp_auth_failed"));
+    const message = messages[code] || (code.startsWith("HOOK_") ? code.toLowerCase() : "mcp_auth_failed");
+    const argumentValidation = method === "mcp.tool.call" ? mcpArgumentValidation(error) : null;
+    if (argumentValidation) writeResponse(socket, { id: id ?? null, ok: false, error: { code, message, argumentValidation } });
+    else errorResponse(socket, id, code, message);
   }
 
   async function executeAuthorizedMcpRequest(method, params, executionRunId = null, interactionSignal = null) {
@@ -4495,17 +4473,16 @@ function createAgentService(options) {
     }
 
     let result;
-    if (chatUiProtocol.METHODS.includes(request.method)) {
+    if (PAGE_RPC_METHODS.includes(request.method)) {
       try {
-        if (!exactObject(request, [...baseFields, "params"])) throw Object.assign(new Error(), { code: "UI_REQUEST_INVALID" });
-        const params = chatUiProtocol.validateParams(request.method, request.params);
-        if (request.method === "chat.ui.config.apply") result = chatUiConfig.apply(params);
-        else if (request.method === "chat.ui.config.read") result = chatUiConfig.read();
-        else result = await chatUiController.handle(request.method, params);
-        result = chatUiProtocol.validateResult(request.method, result);
+        const hasParams = Object.prototype.hasOwnProperty.call(request, "params");
+        if (!exactObject(request, hasParams ? [...baseFields, "params"] : baseFields)) {
+          throw Object.assign(new Error(), { code: "PAGE_REQUEST_INVALID" });
+        }
+        result = await pageController.handleRpc(request.method, hasParams ? request.params : {});
       } catch (error) {
-        const code = Object.hasOwn(chatUiProtocol.MESSAGES, error?.code) ? error.code : "UI_REQUEST_INVALID";
-        errorResponse(socket, id, code, chatUiProtocol.MESSAGES[code]); return;
+        const code = Object.hasOwn(PAGE_PUBLIC_MESSAGES, error?.code) ? error.code : "PAGE_REQUEST_INVALID";
+        errorResponse(socket, id, code, PAGE_PUBLIC_MESSAGES[code]); return;
       }
     } else     if (externalProviderCredentialRpc.isMethod(request.method) || openClawAuthProfileCredentialRpc.isMethod(request.method)) {
       // A closed ASCII id also bounds worst-case JSON response escaping.
@@ -4908,7 +4885,9 @@ function createAgentService(options) {
           result = protocol.validateBreakdown(contextBreakdownReader.forRun(run));
         } else {
           await chatServiceController.handle("chat.history", { sessionKey: params.sessionKey, cursor: null, limit: 1 }, null);
-          result = protocol.validateResult(await workRunCoordinator.compactConversation(params));
+          result = protocol.validateResult(request.method === protocol.RESUME_METHOD
+            ? await workRunCoordinator.resumeChatAfterSummaryTimeout(params)
+            : await workRunCoordinator.compactConversation(params));
         }
       } catch (error) {
         const code = Object.hasOwn(protocol.MESSAGES, error?.code) ? error.code
@@ -5461,7 +5440,7 @@ function createAgentService(options) {
     workDispatcher,
     nativeRuntimeConfig,
     nativeMemoryConfig,
-    chatUiConfig, chatUiStore, chatUiController,
+    chatUiStore, pageController,
     nativeMemorySharingConfig,
     startupGate,
     nativeKanbanStore,
@@ -5519,7 +5498,7 @@ function createAgentService(options) {
           assertStartGeneration(generation);
           if (defaultCoordinatorRetired && !options.workRunCoordinator) {
             workRunCoordinator = createDefaultWorkRunCoordinator();
-            chatUiController.coordinator = workRunCoordinator;
+            pageController.coordinator = workRunCoordinator;
             defaultCoordinatorRetired = false;
           }
           if (defaultControllerRetired && !options.chatServiceController) {
@@ -5619,7 +5598,6 @@ function createAgentService(options) {
           }
           nativeRuntimeConfig.open();
           nativeMemoryConfig.open();
-          try { chatUiConfig.open(); } catch (error) { chatUiController.storageError = error; }
           nativeMemorySharingConfig.open();
           if (memoryProviderOwnerRpc) memoryProviderOwnerRpc.open(readProcessStartedAt(process.pid));
           assertStartGeneration(generation);
@@ -5826,10 +5804,10 @@ function createAgentService(options) {
           assertStartGeneration(generation);
           transcriptStoreOpened = true;
           await transcriptStore.open();
-          // UI recovery completes canonical references before queued native work
-          // can resume. Card storage failure is isolated from ordinary chat.
-          try { chatUiStore.open(); chatUiStoreOpened = true; chatUiController.storageError = null; await chatUiController.recover(); }
-          catch (error) { chatUiController.storageError = error; chatUiController.revokeAll(); }
+          // Connection-request storage failure is isolated from ordinary chat.
+          try { chatUiStore.open(); chatUiStoreOpened = true; }
+          catch (error) { console.error(`[agent-service] chat UI store unavailable: ${error?.code || "UNKNOWN"}`); }
+          pageController.open();
           assertStartGeneration(generation);
           conversationCheckpointStoreOpened = true;
           await conversationCheckpointStore.open();
@@ -5942,7 +5920,6 @@ function createAgentService(options) {
           proactiveService.activate();
           workRunCoordinatorOpened = true;
           await workRunCoordinator.open();
-          if (!chatUiController.storageError) await chatUiController.recoverOperations();
           workRunCoordinator.recoverCronChatSessions?.();
           workRunCoordinatorReady = true;
           mcpConnectorController.agentSetup.changed();
@@ -6106,7 +6083,6 @@ function createAgentService(options) {
       lifecycleGeneration += 1;
       activeDomainControllerOwnerToken = null;
       activeMcpProductToolControllerOwnerToken = null;
-      if (pendingStart) chatUiController.stopLifecycle();
       const currentStop = (async () => {
         if (pendingStart) await pendingStart.catch(() => {});
         await cleanupService(stopOptions);
@@ -6135,7 +6111,6 @@ function createAgentService(options) {
 
   async function cleanupService(stopOptions = {}) {
     stallMonitor.stop();
-    chatUiController.stopLifecycle();
     const errors = [];
     // Admission is already fenced by stop(). Revoke long-lived MCP channels
     // before awaiting any owned Connector shutdown or unrelated cleanup.
@@ -6372,7 +6347,7 @@ function createAgentService(options) {
       conversationCheckpointStoreOpened = false;
       try { await conversationCheckpointStore.close(); } catch (error) { errors.push(error); }
     }
-    await chatUiController.close();
+    await pageController.close();
     if (chatUiStoreOpened) {
       chatUiStoreOpened = false;
       try { chatUiStore.close(); } catch (error) { errors.push(error); }

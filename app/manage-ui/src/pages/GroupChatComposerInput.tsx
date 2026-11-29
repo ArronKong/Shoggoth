@@ -1,8 +1,10 @@
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { GroupDraftMention, GroupDraftText } from "../lib/groupMentions";
+import { useScrollFade } from "../lib/useScrollFade";
 import type { GroupChatMember } from "../types";
 import GroupChatMention from "./GroupChatMention";
 import styles from "./GroupChatPanel.module.css";
+import "./ChatComposerScroll.css";
 
 type Prefill = { memberId: string | null; text: string };
 export type GroupComposerSelection = { start: number; end: number; includesPrefill: boolean };
@@ -113,11 +115,16 @@ const signature = (value: GroupDraftText, prefill: Prefill | null) => JSON.strin
 const GroupChatComposerInput = forwardRef<GroupComposerInputHandle, Props>(function GroupChatComposerInput(
   { value, prefill, members, mentionableMembers, label, disabled, menuId, activeOption, onChange, onOpenMention, onKeyDown, onPaste, onDismissMenu }, ref,
 ) {
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement | null>(null);
   const composing = useRef(false);
   const nativeSignature = useRef(signature(value, prefill));
   const restoreCaret = useRef<number | null>(null);
   const [surface, setSurface] = useState(() => ({ value, prefill, revision: 0 }));
+  const { ref: observeScroll, ...scrollFade } = useScrollFade(true, value, false);
+  const attachEditor = useCallback((editor: HTMLDivElement | null) => {
+    root.current = editor;
+    observeScroll(editor);
+  }, [observeScroll]);
 
   useLayoutEffect(() => {
     const next = signature(value, prefill);
@@ -196,7 +203,8 @@ const GroupChatComposerInput = forwardRef<GroupComposerInputHandle, Props>(funct
   children.push(surface.value.text.slice(end));
   if (!surface.value.text || surface.value.text.endsWith("\n")) children.push(<br key="tail" data-group-draft-tail />);
 
-  return <div key={surface.revision} ref={root} className={`chat-composer__input ${styles.composerField}`} data-group-composer-input
+  return <div key={surface.revision} ref={attachEditor} {...scrollFade}
+    className={`chat-composer__input chat-composer-scroll-field ${styles.composerField}`} data-group-composer-input
     contentEditable={disabled ? false : "plaintext-only"} suppressContentEditableWarning aria-disabled={disabled} aria-label={label}
     role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={Boolean(activeOption)}
     aria-controls={activeOption ? menuId : undefined} aria-activedescendant={activeOption}

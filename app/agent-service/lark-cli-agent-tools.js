@@ -1,6 +1,7 @@
 "use strict";
 
 const { validateHookToolArguments } = require("./hook-tool-schema");
+const { createMcpArgumentError } = require("./mcp-argument-error");
 const { serviceError } = require("./security");
 const { LARK_CLI_PUBLIC_MESSAGES } = require("../core/lark-cli-contract");
 
@@ -60,13 +61,13 @@ function rejected(code) {
   return result({ code, message: LARK_CLI_PUBLIC_MESSAGES[code], retryAllowed: false }, true);
 }
 
-function larkAgentTool(name, args) {
+function larkAgentTool(name, args, assertFieldSafe = () => {}) {
   const definition = LARK_AGENT_TOOLS.find(item => item.name === name);
   if (!definition) throw serviceError("MCP_TOOL_NOT_FOUND", "Unknown Feishu tool");
-  if (!validateHookToolArguments(definition.inputSchema, args)
-    || Buffer.byteLength(JSON.stringify(args)) > 10 * 1024 || (typeof args.title === "string" && !args.title.trim())) {
-    throw serviceError("MCP_TOOL_INVALID_ARGUMENTS", "Invalid Feishu tool arguments");
-  }
+  const invalid = issue => { throw createMcpArgumentError("MCP_TOOL_INVALID_ARGUMENTS", issue, assertFieldSafe); };
+  validateHookToolArguments(definition.inputSchema, args, { onInvalid: invalid });
+  if (Buffer.byteLength(JSON.stringify(args)) > 10 * 1024) invalid({ keyword: "maxArgumentBytes" });
+  if (typeof args.title === "string" && !args.title.trim()) invalid({ keyword: "blank", instancePath: "/title" });
   return definition;
 }
 

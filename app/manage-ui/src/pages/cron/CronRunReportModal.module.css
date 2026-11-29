@@ -12,8 +12,12 @@
   display: inline-grid;
   place-items: center;
 }
-.iconBtn:disabled {
+.iconBtn:disabled:not([aria-busy="true"]) {
   opacity: 0.35;
+}
+.rerunBtn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 /* 两组「标签 + 值」：左组从 0 起、右组从 400 起（标签 88 / 85 宽），行高 24、行距 8。 */

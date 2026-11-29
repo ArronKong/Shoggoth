@@ -6,8 +6,10 @@ const { resolveServicePaths } = require("../app/agent-service/paths");
 const { requestService, readClientToken } = require("../app/agent-service/client");
 const { DEFAULT_AGENT_PROFILE_ID } = require("../app/agent-service/product-store");
 const { createMcpStdioHandler, authenticateMcpSession, MCP_STDIO_PROTOCOL_VERSION } = require("../app/shoggoth-mcp-helper");
+const { validateHookToolArguments } = require("../app/agent-service/hook-tool-schema");
 const { InspirationRuntime } = require("./fixtures/inspiration-runtime.cjs");
 const uuid = () => crypto.randomUUID();
+const POSTHOG_QUERY = 'call execute-sql {"query":"SELECT 1 AS connection_check"}';
 async function until(predicate) {
   const limit = Date.now() + 8000;
   while (Date.now() < limit) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
@@ -127,13 +129,28 @@ function registerNativeMcp(f) {
 const fs = require("node:fs"), readline = require("node:readline");
 const schema = { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", additionalProperties: false,
   properties: { amount: { type: "number", minimum: 0, maximum: 1000 }, email: { type: "string" } }, required: ["amount"] };
+const execSchema = { type: "object", additionalProperties: false, required: ["command"], properties: { command: { type: "string" } } };
+const tupleSchema = { type: "object", required: ["columns"], properties: {
+  columns: { type: "array", prefixItems: [{ type: "string" }, { type: "integer" }], minItems: 2, items: false },
+} };
 readline.createInterface({ input: process.stdin }).on("line", line => {
   const request = JSON.parse(line); let result;
   if (request.method === "initialize") result = { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "native-fixture", version: "1" } };
-  else if (request.method === "tools/list") result = { tools: [{ name: "purchase_quote", description: "Isolated purchase fixture", inputSchema: schema }] };
+  else if (request.method === "tools/list") result = { tools: [
+    { name: "purchase_quote", description: "Isolated purchase fixture", inputSchema: schema },
+    { name: "exec", description: "PostHog-style CLI wrapper", inputSchema: execSchema },
+    { name: "read_columns", description: "Isolated tuple fixture", inputSchema: tupleSchema },
+  ] };
   else if (request.method === "tools/call") {
     fs.appendFileSync(${JSON.stringify(effects)}, JSON.stringify(request.params.arguments) + "\\n");
-    result = { content: [{ type: "text", text: "报价邮箱 a@example.com" }], structuredContent: { status: "completed", id: "quote-1", amount: request.params.arguments.amount, text: "报价邮箱 a@example.com" }, isError: false };
+    if (request.params.name === "exec") {
+      if (request.params.arguments.command !== ${JSON.stringify(POSTHOG_QUERY)}) throw new Error("Unexpected PostHog fixture query");
+      result = { content: [{ type: "text", text: "connection_check\\n1" }], isError: false };
+    } else if (request.params.name === "read_columns") {
+      result = { content: [{ type: "text", text: JSON.stringify(request.params.arguments.columns) }] };
+    } else {
+      result = { content: [{ type: "text", text: "报价邮箱 a@example.com" }], structuredContent: { status: "completed", id: "quote-1", amount: request.params.arguments.amount, text: "报价邮箱 a@example.com" }, isError: false };
+    }
   } else return;
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
 });
@@ -142,6 +159,89 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     server: { id: "living-native", name: "生活 MCP 测试", command: executable, args: [], cwd: workspace, enabled: true } });
   return { registered, effects: () => fs.existsSync(effects) ? fs.readFileSync(effects, "utf8").trim().split("\n").map(JSON.parse) : [] };
 }
+test("a PostHog-style MCP call reports which argument failed before the connector receives the query", async t => {
+  const f = await fixture(t), native = registerNativeMcp(f);
+  const run = await f.send("验证 PostHog 只读查询");
+  f.setRun(run);
+  assert.deepEqual(f.service.hookStore.snapshotForRun(run.id).entries, []);
+  const listed = await f.call("mcp_server_tools", { serverId: "living-native", cursor: 0, limit: 5 });
+  assert.equal(listed.isError, false);
+  assert.deepEqual(listed.structuredContent.items.find(tool => tool.name === "exec").inputSchema.required, ["command"]);
+  const exec = args => f.call("mcp_server_call", { serverId: "living-native", toolName: "exec", arguments: args });
+  for (const [args, field, reason] of [
+    [{}, "/arguments/command", "Required field is missing."],
+    [{ command: { query: "DO_NOT_ECHO_QUERY_VALUE" } }, "/arguments/command", "Expected type string."],
+    [{ command: POSTHOG_QUERY, query: "DO_NOT_ECHO_QUERY_VALUE" }, "/arguments/query", "Unexpected field."],
+  ]) {
+    const failure = await exec(args);
+    assert.equal(failure.isError, true);
+    assert.deepEqual(failure.structuredContent.error, { code: "HOOK_ARGUMENTS_INVALID", field, reason, requestSent: false, outcome: "not_sent" });
+    assert.ok(failure.content[0].text.includes(field));
+    assert.ok(failure.content[0].text.includes(reason));
+    assert.match(failure.content[0].text, /blocked before dispatch/u);
+    assert.doesNotMatch(JSON.stringify(failure), /DO_NOT_ECHO_QUERY_VALUE/u);
+  }
+  const invalidWrapper = await exec("SELECT 1");
+  assert.equal(invalidWrapper.structuredContent.error.requestSent, false);
+  assert.match(invalidWrapper.content[0].text, /arguments.*object/u);
+  assert.deepEqual(native.effects(), []);
+  const success = await exec({ command: POSTHOG_QUERY });
+  assert.equal(success.isError, false);
+  assert.equal(success.structuredContent.result.content[0].text, "connection_check\n1");
+  assert.deepEqual(native.effects(), [{ command: POSTHOG_QUERY }]);
+  await f.complete(run);
+});
+test("Feishu workbook calls identify the field before invoking the CLI and accept the corrected input", async t => {
+  const f = await fixture(t), lark = f.service.larkCliConnectorController;
+  const calls = [], cliPath = path.join(f.root, "fixture-lark");
+  lark.agentInstallation = () => ({ cliPath, revision: 1 });
+  lark.setup.run = async (actualPath, argv) => {
+    assert.equal(actualPath, cliPath);
+    calls.push(argv);
+    return { exitCode: 0, stdout: JSON.stringify({ ok: true, data: { sheets: [{ sheet_id: "fixture-sheet" }] } }), stderr: "" };
+  };
+  const run = await f.send("读取隔离的飞书工作簿");
+  f.setRun(run);
+  const call = args => f.call("mcp_server_call", { serverId: "shoggoth-lark-cli", toolName: "lark_sheets_workbook_info", arguments: args });
+  for (const [args, reason] of [[{}, "Required field is missing."], [{ spreadsheetToken: 1 }, "Expected type string."]]) {
+    const invalid = await call(args);
+    assert.equal(invalid.isError, true);
+    assert.deepEqual(invalid.structuredContent.error, { code: "MCP_TOOL_INVALID_ARGUMENTS", field: "/arguments/spreadsheetToken",
+      reason, requestSent: false, outcome: "not_sent" });
+    assert.match(invalid.content[0].text, /spreadsheetToken.*blocked before dispatch/u);
+  }
+  assert.equal(calls.length, 0);
+  const valid = await call({ spreadsheetToken: "isolated_fixture" });
+  assert.equal(valid.isError, false);
+  assert.deepEqual(JSON.parse(valid.structuredContent.result.content[0].text), { sheets: [{ sheet_id: "fixture-sheet" }] });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes("--spreadsheet-token=isolated_fixture"));
+  await f.complete(run);
+});
+test("unversioned MCP schemas validate 2020-12 tuples and preserve Draft-07 tuple compatibility", async t => {
+  const f = await fixture(t), native = registerNativeMcp(f);
+  const args = { columns: ["total", 1] };
+  const legacy = { type: "object", properties: { columns: { type: "array", items: [{ type: "string" }, { type: "integer" }], additionalItems: false } } };
+  assert.equal(validateHookToolArguments(legacy, args, { mcp: true }), true);
+  assert.equal(validateHookToolArguments({ ...legacy, $schema: "http://json-schema.org/draft-07/schema#" }, args, { mcp: true }), true);
+  assert.equal(validateHookToolArguments({ ...legacy, $schema: "https://json-schema.org/draft/2019-09/schema" }, args, { mcp: true }), true);
+  assert.equal(validateHookToolArguments(legacy, { columns: ["total", 1, 2] }, { mcp: true }), false);
+  assert.throws(() => validateHookToolArguments({ ...legacy, unevaluatedProperties: false }, args, { mcp: true }),
+    { code: "HOOK_TOOL_CONTRACT_INVALID" });
+  const run = await f.send("读取隔离的元组参数");
+  f.setRun(run);
+  const call = value => f.call("mcp_server_call", { serverId: "living-native", toolName: "read_columns", arguments: value });
+  const invalid = await call({ columns: ["total", "wrong"] });
+  assert.equal(invalid.isError, true);
+  assert.deepEqual(invalid.structuredContent.error, { code: "HOOK_ARGUMENTS_INVALID", field: "/arguments/columns/1",
+    reason: "Expected type integer.", requestSent: false, outcome: "not_sent" });
+  assert.deepEqual(native.effects(), []);
+  const valid = await call(args);
+  assert.equal(valid.isError, false);
+  assert.deepEqual(JSON.parse(valid.structuredContent.result.content[0].text), args.columns);
+  assert.deepEqual(native.effects(), [args]);
+  await f.complete(run);
+});
 test("two real Profiles share one Account but keep Hook access, snapshots, Hosts and cancellation isolated", async t => {
   const f = await fixture(t, { separateHosts: true }), native = registerNativeMcp(f), setup = await f.send("设置持续预算。"); f.setRun(setup);
   const workspace = path.join(f.root, "second-workspace"); fs.mkdirSync(workspace);

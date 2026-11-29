@@ -105,7 +105,8 @@ state.fetch = async (url: unknown, init?: RequestInit) => {
   }
   if (pathname.includes("/slash/exec")) slash.push(String(init?.body));
   const payload = pathname.endsWith("/chat/secrets/prepare") ? { text: JSON.parse(String(init?.body)).text, references: [], version: 1 }
-    : pathname.includes("/chat/capabilities") ? { attachments: { image: { maxBytes: 10485760 }, pdf: { maxBytes: 52428800 }, file: { maxBytes: 52428800 } },
+    : pathname.includes("/chat/capabilities") ? { attachments: { image: { maxBytes: 26214400 }, pdf: { maxBytes: 52428800 },
+      file: { maxBytes: 52428800, maxAudioBytes: 26214400 } },
     slash: true, maxPromptBytes: 61440, maxAttachments: 8, maxAttachmentBytes: 52428800 }
     : pathname.includes("/chat/slash") ? { supported: true, commands: [{ name: "compact", source: "Codex", execution: "runtime", category: "tools", description: "Compact" }] }
     : pathname.includes("/__api/status") ? { backends: [{ id: backendId, connected: true, info: { readyAgentIds: [agentId] } }] }
@@ -195,6 +196,44 @@ const clipboardChecks = async () => {
   } finally {
     state.openclawDesktop.readClipboardFiles = readFiles;
   }
+};
+state.runThumbnailRemoveFixture = async () => {
+  await wait(() => input() && document.querySelector(".chat-retrybtn"), "composer ready");
+  const files = new DataTransfer();
+  const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+  for (const name of ["first.png", "middle.png", "last.png"]) {
+    files.items.add(new File([bytes], name, { type: "image/png" }));
+  }
+  input().dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }));
+  await wait(() => pending() === 3, "three image previews");
+
+  const checkCenters = (scope: Element, names: string[]) => {
+    const buttons = Array.from(scope.querySelectorAll<HTMLButtonElement>(".chat-att-row--pending button"));
+    check(buttons.length === names.length, "expected number of image previews");
+    buttons.forEach((button, index) => {
+      check(button.getAttribute("aria-label") === `${i18n.t("common.remove")} ${names[index]}`, "remove action names its image");
+      const circle = button.getBoundingClientRect();
+      const cross = button.querySelector("path")?.getBoundingClientRect();
+      check(circle.width === 18 && circle.height === 18 && cross && cross.width > 0 && cross.height > 0
+        && Math.abs((cross.left + cross.right - circle.left - circle.right) / 2) < 0.1
+        && Math.abs((cross.top + cross.bottom - circle.top - circle.bottom) / 2) < 0.1,
+        "the visible cross is centered in the circular button");
+    });
+    return buttons;
+  };
+  const normal = input().closest("[data-chat-composer]")!;
+  checkCenters(normal, ["first.png", "middle.png", "last.png"])[1].click();
+  await wait(() => pending() === 2, "remove middle image");
+  checkCenters(normal, ["first.png", "last.png"]);
+  Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .find(button => button.title === i18n.t("chat.immersiveEnter"))!.click();
+  const immersive = '[data-testid="immersive-chat"] [data-chat-composer]';
+  await wait(() => document.querySelector(immersive), "immersive composer");
+  const composer = document.querySelector(immersive)!;
+  checkCenters(composer, ["first.png", "last.png"])[0].click();
+  await wait(() => composer.querySelectorAll(".chat-att-row--pending button").length === 1, "remove first image");
+  checkCenters(composer, ["last.png"]);
+  return { passed: true, checks: ["centered crosses and individual image removal in normal and immersive chat"] };
 };
 state.runFileRevealFixture = async () => {
   await wait(() => input() && document.querySelector(".chat-retrybtn"), "native history");

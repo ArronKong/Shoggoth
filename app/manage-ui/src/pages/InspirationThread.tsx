@@ -20,6 +20,7 @@ import { toSanitizedMarkdownHtml } from '../lib/markdown';
 import { translateGatewayError } from '../lib/gatewayErrors';
 import { rememberInspirationReturn } from '../lib/inspiration-navigation';
 import { useBackendCatalog } from '../lib/backends';
+import { useScrollFade } from '../lib/useScrollFade';
 import { useSessionRuntimeModels } from '../lib/useSessionRuntimeModels';
 import { formatTurnElapsed, stepsFromParts, turnElapsedMs } from '../lib/turnTimeline';
 import { getInspiration, getInspirationAgents, getIdleInspirationAgents, getInspirationExecutions, getInspirationModels, updateInspiration,
@@ -199,7 +200,6 @@ function SeedModelPill({ agent, selection, onSelect, disabled }: {
     onRefresh={() => { void refresh().catch(() => {}); }} disabled={disabled || !agent.capabilities.execute} />;
 }
 
-// Single choice, on the auto-nurture popover's "add an agent" page.
 function AgentPicker({ agents, current, used, busyKeys, disabled, open, onOpenChange, onPick }: {
   agents: InspirationAgent[]; current?: InspirationAgent; used: Set<string>; busyKeys: Set<string>; disabled: boolean;
   open: boolean; onOpenChange: (open: boolean) => void; onPick: (agent: InspirationAgent) => void;
@@ -210,6 +210,7 @@ function AgentPicker({ agents, current, used, busyKeys, disabled, open, onOpenCh
   const activeBackend = runtimes.some(item => item.id === backend) ? backend! : current?.backendId || runtimes[0]?.id;
   const rows = agents.filter(agent => runtimes.length < 2 || agent.backendId === activeBackend)
     .sort((a, b) => Number(used.has(keyOf(b))) - Number(used.has(keyOf(a))));
+  const scrollFade = useScrollFade(open, rows.length, activeBackend);
   return <Popover.Root open={open} onOpenChange={value => { onOpenChange(value); if (value) setBackend(null); }}>
     <Popover.Trigger className={`chat-pill ${styles.mention}`} disabled={disabled}
       aria-label={t('inspiration.thread.mention', { name: current?.name || '' })}>
@@ -220,7 +221,7 @@ function AgentPicker({ agents, current, used, busyKeys, disabled, open, onOpenCh
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className={pickerStyles.positioner} side="top" align="start" sideOffset={10} collisionPadding={14}>
-        <Popover.Popup className={`${pickerStyles.popup} ${styles.pickerPopup}`} aria-labelledby="inspiration-thread-picker">
+        <Popover.Popup className={`${pickerStyles.popup} ${styles.pickerPopup} ui-floating-surface`} aria-labelledby="inspiration-thread-picker">
           <div className={`${pickerStyles.panel} ${styles.pickerPanel}`}>
             <div className={pickerStyles.pickerHeading}>
               <h2 id="inspiration-thread-picker" className={pickerStyles.title}>{t('inspiration.thread.pickerTitle')}</h2>
@@ -234,7 +235,8 @@ function AgentPicker({ agents, current, used, busyKeys, disabled, open, onOpenCh
                 <BackendTabIcon backend={runtime.id} label={runtime.name} />
               </button>)}
             </div>}
-            <div className={`${pickerStyles.agents} ${styles.pickerAgents}`} role="radiogroup" aria-label={t('inspiration.agent')}>
+            <div className={`${pickerStyles.agents} ${pickerStyles.scrollFade} ${styles.pickerAgents}`}
+              role="radiogroup" aria-label={t('inspiration.agent')} {...scrollFade}>
               {rows.map(agent => {
                 const checked = current ? keyOf(agent) === keyOf(current) : false;
                 const label = agent.name + (agent.capabilities.execute ? busyKeys.has(keyOf(agent)) ? ` · ${t('inspiration.thread.busyHint')}` : ''
@@ -244,7 +246,6 @@ function AgentPicker({ agents, current, used, busyKeys, disabled, open, onOpenCh
                   <AgentAvatarView agentId={agent.id} name={agent.name} className={pickerStyles.avatar}
                     fallback={Array.from(agent.name).slice(0, 2).join('').toUpperCase()} />
                   <span className={pickerStyles.agentName}>{agent.name}</span>
-                  {checked && <span className={pickerStyles.check} aria-hidden="true" />}
                 </button>;
               })}
               {rows.length === 0 && <p className={pickerStyles.empty} role="status">{t('inspiration.growth.noBackendAgents')}</p>}

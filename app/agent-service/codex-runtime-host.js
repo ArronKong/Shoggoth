@@ -268,6 +268,7 @@ class CodexRuntimeHost {
       env: probeEnv,
       execFileImpl: this.options.probeExecFile,
       signal: this.startupAbortController.signal,
+      onCleanupIncomplete: confirm => { this.confirmProbeCleanup = confirm; },
     });
     this.runtimeVersion = probe?.version ?? null;
     this._assertStartupCurrent(generation);
@@ -865,7 +866,7 @@ class CodexRuntimeHost {
           "Codex process group cleanup could not be verified",
         );
       }
-      if (!exists) return true;
+      if (exists === false) return true;
       const remaining = deadline - Date.now();
       if (remaining <= 0) return false;
       await delay(Math.min(10, remaining));
@@ -874,11 +875,22 @@ class CodexRuntimeHost {
 
   async confirmStoppedCleanup() {
     if (!this.cleanupIncomplete) return this.child === null && this.rpc === null;
-    if (!this.stopping) return false;
-    await this.stopping.catch(() => {});
+    if (this.stopping) await this.stopping.catch(() => {});
+    return this.checkStoppedCleanup();
+  }
+
+  checkStoppedCleanup() {
+    if (this.state !== "stopped" && this.state !== "failed") return false;
+    if (!this.cleanupIncomplete) return this.child === null && this.rpc === null;
+    if (this.rpc !== null) return false;
     // Only recheck the already-owned process group; never signal a recycled PID.
-    if (!this.childCloseObserved || this.rpc !== null || !Number.isSafeInteger(this.cleanupPid)) return false;
-    try { if (this.processGroupExists(this.cleanupPid)) return false; } catch { return false; }
+    if (this.confirmProbeCleanup) {
+      if (this.confirmProbeCleanup() !== true) return false;
+      this.confirmProbeCleanup = null;
+    } else {
+      if (!this.childCloseObserved || !Number.isSafeInteger(this.cleanupPid) || this.cleanupPid <= 1) return false;
+      try { if (this.processGroupExists(this.cleanupPid) !== false) return false; } catch { return false; }
+    }
     this.cleanupIncomplete = false;
     this.child = null;
     this.cleanupPid = null;
@@ -899,7 +911,9 @@ class CodexRuntimeHost {
       this.state = "stopped";
       this._clearSecretReferences();
       if (!fromFatal && !this.fatalError) this._resolveTerminated();
-      this.stopping = Promise.resolve();
+      this.stopping = this.cleanupIncomplete
+        ? Promise.reject(runtimeError("CODEX_PROCESS_CLOSE_TIMEOUT", "Codex startup process cleanup is unconfirmed"))
+        : Promise.resolve();
       return this.stopping;
     }
     this.state = "stopping";
@@ -910,7 +924,10 @@ class CodexRuntimeHost {
       let processClosed = !child?.pid;
       let groupClosed = !child?.pid && !this.cleanupIncomplete;
       try {
-        if (pendingStartup) await pendingStartup.catch(() => {});
+        if (pendingStartup) {
+          await pendingStartup.catch(() => {});
+          if (this.cleanupIncomplete) errors.push(runtimeError("CODEX_PROCESS_CLOSE_TIMEOUT", "Codex startup process cleanup is unconfirmed"));
+        }
         try { await rpc?.terminate("host stopping"); } catch (error) { errors.push(error); }
         try { child?.stdin?.end(); } catch (error) { errors.push(error); }
         if (child?.pid) {
@@ -926,7 +943,7 @@ class CodexRuntimeHost {
           ]);
           let groupExists = true;
           try {
-            groupExists = this.processGroupExists(child.pid);
+            groupExists = this.processGroupExists(child.pid) !== false;
             groupClosed = !groupExists;
           } catch {
             this.cleanupIncomplete = true;
@@ -970,7 +987,7 @@ class CodexRuntimeHost {
       } finally {
         // Earlier signal/probe failures are still reported, but final positive
         // reaping proof must not permanently poison subsequent auth-only reads.
-        if (processClosed && groupClosed) { this.cleanupIncomplete = false; this.cleanupPid = null; }
+        if (child && processClosed && groupClosed) { this.cleanupIncomplete = false; this.cleanupPid = null; }
         this.child = processClosed ? null : child;
         this.rpc = null;
         this._clearSecretReferences();

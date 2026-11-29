@@ -145,7 +145,7 @@ export default function SessionAdvancedModal({
       onClose={onClose}
       width={760}
       footer={
-        <button type="button" className="ui-cbtn" onClick={() => setReload((value) => value + 1)} disabled={loading}>
+        <button type="button" className="btn-secondary" onClick={() => setReload((value) => value + 1)} disabled={loading}>
           {t("chat.advanced.refresh")}
         </button>
       }

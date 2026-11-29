@@ -89,6 +89,86 @@ const OPENCLAW_START_RPC_METHODS = Object.freeze([
 const OPENCLAW_START_RPC_METHOD_SET = new Set(OPENCLAW_START_RPC_METHODS);
 const MAX_CLIENT_HISTORY_WATCHES = 64;
 const MAX_CLIENT_TERMINAL_DELIVERIES = 256;
+const MAX_SOCKET_FRAMES = 256;
+const MAX_SOCKET_BYTES = 16 * 1024 * 1024;
+const MAX_SESSION_PREVIEW_FRAMES = 64;
+const MAX_SESSION_PREVIEW_BYTES = 2 * 1024 * 1024;
+
+// Deltas share a socket with other sessions, approvals and terminal replies.
+// Reserve space for those reliable frames and keep native fragments atomic.
+function createClientFrameSender() {
+  const clients = new WeakMap();
+  function signalGaps(socket, backlog) {
+    if (backlog.signaling || backlog.detached || !backlog.gaps.size) return;
+    backlog.signaling = true;
+    try {
+      for (const key of backlog.gaps) {
+        if (backlog.frames >= MAX_SOCKET_FRAMES / 2 || backlog.bytes >= MAX_SOCKET_BYTES / 2) break;
+        if (backlog.previews.get(key).frames) continue;
+        backlog.gaps.delete(key);
+        send(socket, JSON.stringify({ type: "event", event: "session.message", payload: { sessionKey: key } }),
+          null, () => backlog.previews.delete(key));
+      }
+    } finally { backlog.signaling = false; }
+  }
+
+  function send(socket, frame, previewSessionKey, onFlushed) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    let backlog = clients.get(socket);
+    if (!backlog) {
+      backlog = { frames: 0, bytes: 0, detached: false, previews: new Map(), gaps: new Set(), signaling: false };
+      clients.set(socket, backlog);
+    }
+    if (backlog.detached) return;
+    const frames = Array.isArray(frame) ? frame : [frame];
+    if (!frames.length) return;
+    const bytes = frames.reduce((total, part) => total + Buffer.byteLength(part), 0);
+    let preview;
+    if (previewSessionKey) {
+      preview = backlog.previews.get(previewSessionKey);
+      if (!preview) {
+        if (backlog.previews.size >= MAX_SOCKET_FRAMES) return;
+        preview = { frames: 0, bytes: 0, gap: false };
+        backlog.previews.set(previewSessionKey, preview);
+      }
+      if (preview.gap) return;
+      if (preview.frames + frames.length > MAX_SESSION_PREVIEW_FRAMES || preview.bytes + bytes > MAX_SESSION_PREVIEW_BYTES
+        || backlog.frames + frames.length > MAX_SOCKET_FRAMES * 3 / 4 || backlog.bytes + bytes > MAX_SOCKET_BYTES * 3 / 4) {
+        preview.gap = true;
+        backlog.gaps.add(previewSessionKey);
+        signalGaps(socket, backlog);
+        return;
+      }
+    }
+    if (backlog.frames + frames.length > MAX_SOCKET_FRAMES || (backlog.frames && backlog.bytes + bytes > MAX_SOCKET_BYTES)) {
+      backlog.detached = true;
+      socket.close(1013, "Slow subscriber; reconnect for history");
+      return;
+    }
+    backlog.frames += frames.length;
+    backlog.bytes += bytes;
+    if (preview) { preview.frames += frames.length; preview.bytes += bytes; }
+    // ws flushes in order. Release the budget when the last fragment is written.
+    const flushed = (error) => {
+      if (error) { backlog.detached = true; socket.terminate(); return; }
+      backlog.frames -= frames.length;
+      backlog.bytes -= bytes;
+      if (preview) {
+        preview.frames -= frames.length;
+        preview.bytes -= bytes;
+        if (!preview.frames && !preview.gap) backlog.previews.delete(previewSessionKey);
+      }
+      onFlushed?.();
+      signalGaps(socket, backlog);
+    };
+    try {
+      for (let i = 0; i < frames.length - 1; i++) socket.send(frames[i]);
+      socket.send(frames[frames.length - 1], flushed);
+    }
+    catch { backlog.detached = true; socket.terminate(); }
+  }
+  return send;
+}
 const MAX_FEDERATION_PROMPTS = 128;
 
 // Session keys look like "agent:<id>" or "agent:<id>:<name>". Return <id>.
@@ -390,11 +470,12 @@ function startProxyGateway({
   });
   let closing = false;
   let closePromise = null;
+  const sendFrame = createClientFrameSender();
 
   const broadcast = (raw) => {
     for (const ws of clients) {
       if (ws.readyState === WebSocket.OPEN) {
-        ws.send(raw);
+        sendFrame(ws, raw);
       }
     }
   };
@@ -402,7 +483,7 @@ function startProxyGateway({
   const broadcastAuthenticated = (raw) => {
     for (const ws of clients) {
       if (authenticatedClients.has(ws) && ws.readyState === WebSocket.OPEN) {
-        ws.send(raw);
+        sendFrame(ws, raw);
       }
     }
   };
@@ -442,10 +523,10 @@ function startProxyGateway({
   // discover the same terminal concurrently, so each authenticated socket keeps
   // a bounded ledger keyed by durable Run id, falling back to idempotencyKey.
   const nativeUiClients = new WeakSet();
-  const sendNativeAware = (ws, raw) => {
+  const sendNativeAware = (ws, raw, previewSessionKey) => {
     const candidate = typeof raw === "string" && raw.includes('"nativeUiVersion":1');
     const frames = candidate ? encodeNativeChatFrames(raw, nativeUiClients.has(ws)) : [raw];
-    for (const frame of frames) ws.send(frame);
+    sendFrame(ws, frames, previewSessionKey);
   };
   const deliverTerminal = (ws, raw, terminalKey) => {
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -532,25 +613,6 @@ function startProxyGateway({
   const onBackendSessionActivity = (event) => {
     const activity = event?.activity;
     if (!activity) return;
-    if (activity.kind === "native.ui.operation") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 3 || registry.getBackend(event.backendId)?.getBackendDescriptor?.().surfaces?.agentHarness !== true
-        || typeof activity.sessionKey !== "string" || federationActivityAgentIds(event, activity.sessionKey) === null) return;
-      try { require("../agent-service/chat-ui-operation-protocol").validateUiOperationResult("chat.ui.action", activity.operation); }
-      catch { return; }
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: "chat.ui.operation", payload: {
-        sessionKey: activity.sessionKey, operation: activity.operation } })); return;
-    }
-    if (activity.kind === "native.ui.revoked") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 5
-        || registry.getBackend(event.backendId)?.getBackendDescriptor?.().surfaces?.agentHarness !== true
-        || typeof activity.sessionKey !== "string" || federationActivityAgentIds(event, activity.sessionKey) === null
-        || activity.artifactId !== null && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(activity.artifactId)
-        || activity.revision !== null && (!Number.isSafeInteger(activity.revision) || activity.revision < 1)
-        || !["UI_SOURCE_EXPIRED", "UI_FEATURE_DISABLED"].includes(activity.reason)) return;
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: "chat.ui.revoked", payload: {
-        sessionKey: activity.sessionKey, artifactId: activity.artifactId, revision: activity.revision, reason: activity.reason,
-      } })); return;
-    }
     if (activity.kind === "sessions.changed") {
       if (!isPlainRecord(activity) || Object.keys(activity).length !== 2
         || typeof activity.sessionKey !== "string"
@@ -855,9 +917,9 @@ function startProxyGateway({
     const backlog = [];
     let cleaned = false;
 
-    const sendToClient = (data) => {
+    const sendToClient = (data, previewSessionKey) => {
       if (client.readyState === WebSocket.OPEN) {
-        sendNativeAware(client, data);
+        sendNativeAware(client, data, previewSessionKey);
       }
     };
 
@@ -904,7 +966,7 @@ function startProxyGateway({
           else deliverTerminal(client, rawEvent, terminalKey);
           return;
         }
-        sendToClient(rawEvent);
+        sendToClient(rawEvent, state === "delta" || state === "thinking" ? sessionKey : null);
       };
       const emitMessage = (state, text, meta) =>
         chatEvent(state, {
@@ -928,6 +990,7 @@ function startProxyGateway({
           chatEvent(state, { ...replyPhase(state, meta), message: { role: "assistant", content: parts,
             timestamp: Date.now(), shoggoth: { nativeUiVersion: 1, runId: meta.runId, displayId: meta.displayId },
             ...(meta.errorMessage ? { errorMessage: meta.errorMessage } : {}),
+            ...(typeof meta.errorCode === "string" ? { errorCode: meta.errorCode } : {}),
           } }, meta.runId);
         },
         accepted: () => chatEvent("accepted", {}),
@@ -941,11 +1004,15 @@ function startProxyGateway({
         interim: (text, meta) => emitMessage("interim", text, meta),
         error: (msg, meta) => chatEvent("error", { errorMessage: msg,
           ...(typeof meta?.code === "string" ? { errorCode: meta.code } : {}),
+          ...(typeof meta?.runId === "string" ? { nativeRunId: meta.runId } : {}),
+          ...(Number.isSafeInteger(meta?.requiredInputTokens) && meta.requiredInputTokens > 0
+            ? { requiredInputTokens: meta.requiredInputTokens } : {}),
           ...(meta?.admissionAccepted === false ? { admissionAccepted: false } : {}),
           ...(meta?.receiptUncertain === true ? { receiptUncertain: true } : {}) }),
         tool: (data) =>
           sendToClient(
             JSON.stringify({ type: "event", event: "session.tool", payload: { sessionKey, data } }),
+            data?.phase === "update" ? sessionKey : null,
           ),
         thinking: (text) => chatEvent("thinking", { thinking: text }),
         plan: (entries) => chatEvent("plan", { plan: entries }),
@@ -954,7 +1021,7 @@ function startProxyGateway({
           ...(typeof data?.steer === "boolean" && data?.nativeRunId ? { steer: data.steer } : {}),
           ...(typeof data?.reason === "string" ? { reason: data.reason } : {}),
           ...(Number.isSafeInteger(data?.queuedAt) ? { queuedAt: data.queuedAt } : {}),
-          ...(["preparing", "context", "capabilities", "connecting", "restoring", "opening", "waiting"].includes(data?.stage) ? { stage: data.stage } : {}) }),
+          ...(["preparing", "context", "compacting", "capabilities", "connecting", "reconnecting", "restoring", "opening", "waiting"].includes(data?.stage) ? { stage: data.stage } : {}) }),
         prompt: (data) => {
           livePromptsBySession.set(sessionKey, { runId, prompt: data, owner: promptOwner });
           chatEvent("prompt", { prompt: data });
@@ -2377,7 +2444,10 @@ function startProxyGateway({
           lastSessionMessageAt.set(sk, now);
         }
       }
-      sendToClient(raw);
+      const preview = frame?.type === "event" && (
+        (frame.event === "chat" && ["delta", "thinking"].includes(frame.payload?.state))
+        || (frame.event === "session.tool" && frame.payload?.data?.phase === "update"));
+      sendToClient(raw, preview ? frame.payload.sessionKey : null);
       if (replayPromptsAfterSend) replayFederationPrompts();
     }
 
@@ -2497,6 +2567,7 @@ function startProxyGateway({
 
 module.exports = {
   startProxyGateway,
+  createClientFrameSender,
   OPENCLAW_START_RPC_METHODS,
   injectIntoAgentsList,
   injectIntoSessionsList,

@@ -694,6 +694,39 @@ async function runNative() {
       savedPaths.push(sessionCopy);
     }
     assert.equal(new Set(savedPaths).size, 2);
+    const localName = "本机的超大报告.pdf";
+    const localPath = path.join(f.root, localName);
+    const localSize = 50 * 1024 * 1024 + 1;
+    fs.writeFileSync(localPath, "%PDF-1.7\n");
+    fs.truncateSync(localPath, localSize);
+    const { attachment: local } = await f.ipc("inspiration.media.reference", {
+      id: crypto.randomUUID(), name: localName, mimeType: "application/pdf", path: localPath, size: localSize,
+    });
+    const input = { groupId: groups[1], clientMessageId: "local-file", body: "", mentions: [everyone[1]], replyTo: null, attachments: [local] };
+    const sentLocal = await f.ipc("group.send", input);
+    assert.deepEqual(sentLocal.message.attachments, [local]);
+    assert.equal(Object.hasOwn(sentLocal.message, "localAttachmentReaders"), false);
+    assert.equal(JSON.stringify(sentLocal.message).includes(localPath), false);
+    await settled(groups[1], "local attachment round settles");
+    const localRuns = memberSessions.flatMap(session => f.service.transcriptStore.listEvents(session.profileId, session.id))
+      .filter(event => event.kind === "user" && event.content.attachments?.some(item => item.id === local.id));
+    assert.equal(localRuns.length, 1, "only the addressed member receives the local attachment");
+    const range = await fetch(`${f.url}/__api/inspirations/media?id=${local.id}`, { headers: { Range: "bytes=0-7" } });
+    assert.equal(range.status, 206);
+    assert.equal(range.headers.get("cache-control"), "no-store");
+    assert.equal(await range.text(), "%PDF-1.7");
+    const directWorkspace = fs.mkdtempSync(path.join(f.root, "direct-path-workspace-"));
+    const directKey = await f.backend.createSession(profiles[0].agentId, { workspace: directWorkspace });
+    const directSession = f.service.chatSessionStore.getSession(directKey.split(":").at(-1));
+    const sendErrors = [];
+    await f.backend.sendMessage(directKey, localPath, "local-file-path-text", { error: error => sendErrors.push(error) });
+    assert.deepEqual(sendErrors, []);
+    const pathMessage = f.service.transcriptStore.listEvents(directSession.profileId, directSession.id).find(event => event.kind === "user");
+    assert.equal(pathMessage.content.text, localPath);
+    assert.equal(pathMessage.content.attachments, undefined, "the App must not try to upload a path pasted as text");
+    fs.renameSync(localPath, localPath + ".moved");
+    await assert.rejects(f.ipc("group.send", { ...input, clientMessageId: "moved-local-file" }), { code: "CHAT_LOCAL_FILE_UNREADABLE" });
+    assert.equal((await f.ipc("group.send", input)).duplicate, true, "accepted group sends replay without reopening the original");
     console.log("PASS group chat native: hidden per-group sessions, group-turn runs one after another, final answer from transcript, plain-text input, member models, dollar amounts, attachments through the direct-chat channel");
   } catch (error) {
     primaryFailure = error; throw error;
@@ -833,6 +866,20 @@ async function runExternal() {
     const detail = (await api("GET", `/detail?id=${groupId}`)).body;
     assert.ok(detail.internalSessionKeys.includes("agent:helper:group-fixture-1"), "the Hermes group session is internal");
     assert.equal(detail.internalSessionKeys.filter((key) => key.startsWith("agent:helper:")).length, 1, "one Hermes session reused");
+    const localPath = path.join(f.root, "外部成员 大文件.pdf");
+    const localSize = 50 * 1024 * 1024 + 1;
+    fs.writeFileSync(localPath, "%PDF-1.7\n");
+    fs.truncateSync(localPath, localSize);
+    const { attachment } = await f.ipc("inspiration.media.reference", { id: crypto.randomUUID(), name: path.basename(localPath),
+      mimeType: "application/pdf", path: localPath, size: localSize });
+    const local = await api("POST", `/messages?id=${groupId}`, { clientMessageId: "x-local-file", body: "请读附件", mentions: [hermes.id], attachments: [attachment] });
+    assert.equal(local.status, 200, JSON.stringify(local.body));
+    assert.deepEqual(local.body.message.attachments, [attachment]);
+    assert.equal(JSON.stringify(local.body.message).includes(localPath), false);
+    await settled(groupId, "local attachment reaches the external group member");
+    assert.equal(state.prompts.length, 3);
+    assert.ok(state.prompts.at(-1).includes(JSON.stringify(localPath)));
+    assert.match(state.prompts.at(-1), /request approval for the exact file/u);
     // 成员随回复发送自己工作区里的文件，并引用一条消息：文件经真实的核对与入库，别人能读到。
     fs.writeFileSync(path.join(state.workspace, "结论.md"), "# 结论\n\n周三上线。\n");
     fs.writeFileSync(path.join(path.dirname(state.workspace), "outside.txt"), "工作区外的文件");
@@ -840,6 +887,7 @@ async function runExternal() {
     state.finalText = () => "回复 #1\n整理好了。\n附件：结论.md\n附件：../outside.txt";
     await api("POST", `/messages?id=${groupId}`, { clientMessageId: "x-file", body: "@hermes-helper 把结论发出来", mentions: [] });
     await settled(groupId, "attachment reply settles");
+    assert.equal(state.prompts.at(-1).includes(localPath), false, "a subsequent turn does not receive the previous original file path");
     const withFile = (await api("GET", `/messages?id=${groupId}&limit=50`)).body.messages.at(-1);
     assert.equal(withFile.body, "整理好了。\n附件：../outside.txt", "a path outside the member's workspace is never read");
     assert.deepEqual(withFile.attachments.map(({ name, mimeType, size }) => [name, mimeType, size]),
@@ -1221,5 +1269,5 @@ async function runAll() {
   await runLargeGroup();
 }
 
-module.exports = { run: runAll, runNative, runRoleDocuments };
+module.exports = { run: runAll, runNative, runExternal, runNativeInteraction, runRoleDocuments };
 if (require.main === module) runAll().catch((error) => { console.error(error); process.exitCode = 1; });

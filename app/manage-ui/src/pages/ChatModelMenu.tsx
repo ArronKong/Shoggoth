@@ -24,6 +24,7 @@ export interface ModelMenuChoice {
   isDefault?: boolean;
   disabled?: boolean;
   available?: boolean;
+  inputTokenLimit?: number;
   reasoning?: boolean;
   pricing?: { input?: string; output?: string; cache?: string | null; free?: boolean };
 }
@@ -51,13 +52,17 @@ export default function ChatModelMenu({
   loading,
   loadError,
   onRefresh,
+  recoveryRequiredTokens,
+  onDismissRecovery,
   selectedRefs,
   triggerLabel,
   emptyLabel,
   portalInDialog,
   portalTo,
   labelledBy,
+  buttonRef,
 }: {
+  buttonRef?: React.RefObject<HTMLButtonElement>;
   models: ModelMenuChoice[];
   activeModel: string;
   activeProvider?: string;
@@ -73,6 +78,8 @@ export default function ChatModelMenu({
   loading?: boolean;
   loadError?: boolean;
   onRefresh?: () => void;
+  recoveryRequiredTokens?: number;
+  onDismissRecovery?: () => void;
   /**
    * 多选模式（Agent 页的 fallback 链）：给一组 "<provider>/<id>" 引用，菜单对每个
    * 命中项打 ✓，点击当作「切换」交给 onSelect，且**点完不关**——可以连选多个。
@@ -93,11 +100,13 @@ export default function ChatModelMenu({
   const { t } = useTranslation();
   const triggerLabelId = useId();
   const [open, setOpen] = useState(false);
+  const wasOpen = useRef(false);
   const [query, setQuery] = useState("");
   // null = 全部；否则只显示该 provider 的模型。与搜索框叠加生效。
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const localTrigger = useRef<HTMLButtonElement>(null);
+  const triggerRef = buttonRef ?? localTrigger;
   const popupRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -105,6 +114,11 @@ export default function ChatModelMenu({
   const [popupStyle, setPopupStyle] = useState<CSSProperties | undefined>();
   const portalSelector = portalTo ?? (portalInDialog ? "[role=dialog]" : undefined);
   const composerPopupStyle = useComposerPopupPosition(open && !portalSelector, rootRef, popupRef);
+
+  useEffect(() => {
+    if (!open && wasOpen.current) onDismissRecovery?.();
+    wasOpen.current = open;
+  }, [open, onDismissRecovery]);
 
   // 打开（或菜单先开、模型后到）时把列表滚到当前选中模型（居中）——长目录里选中项
   // 多半在视口外，打开即见才对得上「查看/切换当前模型」的心智。手动算滚动量而非
@@ -313,7 +327,7 @@ export default function ChatModelMenu({
       {open && (() => {
         const popup = (
         <div
-          className={`model-menu model-menu--catalog chat-composer-menu-surface${popupHost ? " model-menu--portal" : ""}`}
+          className={`model-menu model-menu--catalog chat-composer-menu-surface ui-floating-surface${popupHost ? " model-menu--portal" : ""}`}
           role="listbox"
           data-filtered={providerFilter !== null || undefined}
           aria-label={labelledBy ? undefined : t("chat.switchModel")}
@@ -397,6 +411,8 @@ export default function ChatModelMenu({
                 {g.items.map((m) => {
                   const price = priceLabel(m, t);
                   const isActive = isActiveChoice(m);
+                  const mayFit = recoveryRequiredTokens !== undefined && !isActive && !m.disabled && m.available !== false
+                    && m.inputTokenLimit !== undefined && m.inputTokenLimit >= recoveryRequiredTokens;
                   return (
                     <button
                       key={`${m.bindingId || m.provider || ""}:${m.modelProviderRef ?? ""}:${m.id}`}
@@ -416,6 +432,7 @@ export default function ChatModelMenu({
                       title={m.id}
                     >
                       <span className="model-menu__name">{m.name || m.id}</span>
+                      {mayFit && <span className="model-menu__tag" title={t("chat.recoveryModelFitHint")}>{t("chat.recoveryModelMayFit")}</span>}
                       {price && <span className="model-menu__price">{price}</span>}
                       {multi && isActive && <span className="model-menu__check">✓</span>}
                     </button>

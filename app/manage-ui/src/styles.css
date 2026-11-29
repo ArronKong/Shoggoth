@@ -49,6 +49,12 @@
   --ui-radius-card: 24px;
   --ui-shadow-card: 0 8px 10px rgba(0, 0, 0, 0.02);
   --ui-shadow-hover: 0 16px 32px -12px rgba(0, 0, 0, 0.08);
+  --ui-floating-surface-background: light-dark(rgba(255, 255, 255, 0.8), rgba(26, 29, 35, 0.66));
+  --ui-floating-surface-filter: blur(24px) saturate(160%);
+  --ui-floating-surface-radius: var(--ui-radius-card);
+  --ui-floating-surface-border: 0;
+  --ui-floating-surface-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.05);
+  --ui-floating-surface-padding: 24px;
   --ui-motion-state: 140ms;
   --ui-motion-popover: 200ms;
   --ui-motion-overlay: 280ms;
@@ -82,6 +88,33 @@
 
 * {
   box-sizing: border-box;
+}
+
+.ui-floating-surface {
+  background: var(--ui-floating-surface-background);
+  -webkit-backdrop-filter: var(--ui-floating-surface-filter);
+  backdrop-filter: var(--ui-floating-surface-filter);
+  border-radius: var(--ui-floating-surface-radius);
+  border: var(--ui-floating-surface-border);
+  box-shadow: var(--ui-floating-surface-shadow);
+  padding: var(--ui-floating-surface-padding);
+}
+
+.ui-activity-indicator {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border: 1.5px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: ui-activity-spin 850ms linear infinite;
+}
+
+@keyframes ui-activity-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-activity-indicator { animation: none; }
 }
 
 /* Suppress the browser's keyboard outline and let controls style focus locally. */
@@ -198,14 +231,24 @@ body {
   will-change: transform;
 }
 .nav-primary {
+  /* 日历／列表的中心线在 y=140px，导航按钮的半高是 20px。 */
+  --nav-primary-inset: 120px;
+  --nav-primary-gap: 16px;
   width: 40px;
-  padding-top: 132px;
+  min-height: 0;
+  margin-bottom: 8px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--nav-primary-gap);
+}
+.nav-primary::before {
+  /* 顶部留白可随窗口缩小，为底部的设置和更新入口腾出空间。 */
+  content: "";
+  flex: 0 1 calc(var(--nav-primary-inset) - var(--nav-primary-gap));
 }
 .nav-bottom {
   width: 40px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -215,6 +258,7 @@ body {
   z-index: 1;
   width: 40px;
   height: 40px;
+  flex-shrink: 0;
   padding: 0;
   border-radius: 999px;
   display: flex;
@@ -411,26 +455,39 @@ body {
 .nav-link.is-refreshing .ni-star--a { animation-name: ni-twinkle-a; }
 .nav-link.is-refreshing .ni-star--b { animation-name: ni-twinkle-b; }
 
-/* 连接器：中心呼吸，四个端口顺时针依次响应。相位写进关键帧，
+/* 连接器：四个端口绕各自的连线接点顺时针依次轻收。相位写进关键帧，
    与导航共用 1.2s 周期，首尾都回到原尺寸和完全不透明的静止态。 */
 @keyframes ni-hub-core {
   0%, 75%, 100% { transform: scale(1); }
-  38%           { transform: scale(1.12); }
+  38%           { transform: scale(1.08); }
 }
-@keyframes ni-hub-port-top { 0%, 38%, 100% { opacity: 1; } 19% { opacity: 0.25; } }
-@keyframes ni-hub-port-right { 0%, 16%, 54%, 100% { opacity: 1; } 35% { opacity: 0.25; } }
-@keyframes ni-hub-port-bottom { 0%, 32%, 70%, 100% { opacity: 1; } 51% { opacity: 0.25; } }
-@keyframes ni-hub-port-left { 0%, 48%, 86%, 100% { opacity: 1; } 67% { opacity: 0.25; } }
+@keyframes ni-hub-port-top {
+  0%, 38%, 100% { opacity: 1; transform: scale(1); }
+  19%          { opacity: 0.5; transform: scale(0.9); }
+}
+@keyframes ni-hub-port-right {
+  0%, 16%, 54%, 100% { opacity: 1; transform: scale(1); }
+  35%                { opacity: 0.5; transform: scale(0.9); }
+}
+@keyframes ni-hub-port-bottom {
+  0%, 32%, 70%, 100% { opacity: 1; transform: scale(1); }
+  51%                { opacity: 0.5; transform: scale(0.9); }
+}
+@keyframes ni-hub-port-left {
+  0%, 48%, 86%, 100% { opacity: 1; transform: scale(1); }
+  67%                { opacity: 0.5; transform: scale(0.9); }
+}
 .nav-link.is-refreshing :is(.ni-hub-core, .ni-hub-port) {
   animation-duration: 1.2s;
   animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
   animation-iteration-count: infinite;
 }
 .nav-link.is-refreshing .ni-hub-core { animation-name: ni-hub-core; transform-origin: 20px 20px; }
-.nav-link.is-refreshing .ni-hub-port--top { animation-name: ni-hub-port-top; }
-.nav-link.is-refreshing .ni-hub-port--right { animation-name: ni-hub-port-right; }
-.nav-link.is-refreshing .ni-hub-port--bottom { animation-name: ni-hub-port-bottom; }
-.nav-link.is-refreshing .ni-hub-port--left { animation-name: ni-hub-port-left; }
+.nav-link.is-refreshing .ni-hub-port { transform-box: fill-box; }
+.nav-link.is-refreshing .ni-hub-port--top { animation-name: ni-hub-port-top; transform-origin: center bottom; }
+.nav-link.is-refreshing .ni-hub-port--right { animation-name: ni-hub-port-right; transform-origin: left center; }
+.nav-link.is-refreshing .ni-hub-port--bottom { animation-name: ni-hub-port-bottom; transform-origin: center top; }
+.nav-link.is-refreshing .ni-hub-port--left { animation-name: ni-hub-port-left; transform-origin: right center; }
 
 /* CLI：提示符 `>` 像光标一样闪；后面那行先清掉、再像敲字一样打回来。首尾都是打满
    的静止态（规则 ②），所以停下时那一行是完整的、不会凭空缺一截。 */
@@ -493,17 +550,15 @@ body[data-immersive] .nav-link:hover:not(.active) {
   scrollbar-gutter: stable;
 }
 
-/* 12 项主导航在常规规格（132 顶距 + 16 间隙）下连底部设置需要 ≥840px 视口，
-   低于此高度必须换紧凑间距，否则尾部图标被 100vh 侧栏裁掉（R337：阈值 700→840，
-   间隙 10→8，12 项 + 设置的紧凑总高 692px，720 高窗口放得下）。 */
+/* 矮窗缩小图标间距；窄窗跟随定时任务页使用更紧凑的页头。 */
 @media (max-height: 840px) {
-  .nav-primary {
-    padding-top: 72px;
-    gap: 8px;
-  }
+  .nav-primary { --nav-primary-gap: 8px; }
 }
-@media (max-height: 600px) {
-  .nav-primary { gap: 4px; }
+@media (max-height: 640px) {
+  .nav-primary { --nav-primary-gap: 2px; }
+}
+@media (max-width: 720px) {
+  .nav-primary { --nav-primary-inset: 106px; }
 }
 .page {
   /* 顶部统一 36px，与聊天页栏头（chat-aside__head）同一起点 */
@@ -2364,7 +2419,6 @@ button:disabled {
 .cron-weekday-select { flex: 0 0 82px; }
 .cron-number-select { flex: 0 0 72px; }
 /* The time popups are portaled outside the Cron form. */
-:root .cron-time-select-popup { border: 0; }
 :root .cron-pattern-select-popup { padding-inline: 16px; }
 :root .cron-time-select-popup [role="option"][data-highlighted] { border-radius: 999px; }
 .cron-interval-select { flex: 1 1 180px; min-width: 150px; }

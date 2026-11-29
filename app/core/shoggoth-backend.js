@@ -11,12 +11,12 @@ const { isRuntimeAvailable } = require("../runtime-availability");
 const { isLegacyClaudeDefaultModel } = require("../agent-service/runtime-model-selection");
 
 const crypto = require("node:crypto");
-const chatUiProtocol = require("../agent-service/chat-ui-protocol");
 const { reduceNativeContent, projectNativeContent, nativeHistoryContent, projectNativeHistory } = require("./native-chat-ui-projection");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
+const { isDeepStrictEqual } = require("node:util");
 const { AgentBackend, existingLocalDirectory } = require("./agent-backend");
 const { validateCustomEndpointResult } = require("../agent-service/custom-endpoint-protocol");
 const { inspirationExecutionToActivity } = require("./dashboard-activity");
@@ -67,8 +67,8 @@ const { GROUP_CHAT_SERVICE_METHODS, PUBLIC_MESSAGES: GROUP_CHAT_PUBLIC_MESSAGES,
   validateResult: validateGroupChatServiceResult } = require("../agent-service/group-chat-protocol");
 const GROUP_CHAT_SERVICE_METHOD_SET = new Set(GROUP_CHAT_SERVICE_METHODS);
 const { deriveSessionTitle } = require("../agent-service/session-display-projection");
-const { CHAT_MAX_PROMPT_BYTES, CHAT_ATTACHMENT_CAPABILITIES, uploadChatAttachments,
-  explicitPathAttachment } = require("../agent-service/chat-attachments");
+const { CHAT_MAX_PROMPT_BYTES, CHAT_ATTACHMENT_CAPABILITIES, uploadChatAttachments } = require("../agent-service/chat-attachments");
+const { PAGE_ID_PATTERN, PAGE_QUOTE_MIME_TYPE, pageError } = require("../agent-service/page-contract");
 const {
   MAX_ITEM_BYTES,
   MAX_PAGE_LIMIT,
@@ -162,6 +162,7 @@ const ENCRYPTED_MUTATION_METHODS = new Set([
   "chat.send",
   "chat.send.accept",
   "chat.send.cancel",
+  "chat.context.resume",
   "chat.abort",
   "chat.steer",
   "run.approval.respond",
@@ -272,7 +273,6 @@ const CHAT_REQUEST_MESSAGES = Object.freeze({
     "CODEX_NATIVE_AUTH_READ_FAILED", "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
     "RUNTIME_EXECUTABLE_CHANGED", "RUNTIME_IDENTITY_UNAVAILABLE", "RUNTIME_CAPABILITY_UNSUPPORTED",
     "RUNTIME_MAX_TOKENS", "RUNTIME_MAX_TURN_REQUESTS", "RUNTIME_REFUSED"].map(code => [code, RUNTIME_START_MESSAGES[code]])),
-  ...chatUiProtocol.MESSAGES,
   ...codexDesktopProtocol.MESSAGES,
   ...codexAutomationProtocol.MESSAGES,
   ...PRODUCT_CONTEXT_PUBLIC_MESSAGES,
@@ -305,6 +305,7 @@ const CHAT_REQUEST_MESSAGES = Object.freeze({
   CRON_MODEL_UPDATE_BUSY: DOMAIN_PUBLIC_MESSAGES.CRON_MODEL_UPDATE_BUSY,
   CHAT_ATTACHMENT_INVALID: CHAT_PUBLIC_MESSAGES.CHAT_ATTACHMENT_INVALID,
   CHAT_ATTACHMENT_DELIVERY_FAILED: CHAT_PUBLIC_MESSAGES.CHAT_ATTACHMENT_DELIVERY_FAILED,
+  CHAT_PAGE_QUOTE_UNAVAILABLE: "引用的页面暂时无法读取，消息尚未发送。请重新引用后再试",
   WORK_RUN_SEND_REJECTED: CHAT_PUBLIC_MESSAGES.WORK_RUN_SEND_REJECTED,
   INSPIRATION_ARCHIVED: "此会话关联的灵感已归档，请先在「灵感便签」中恢复它，或切换到普通聊天会话",
   INSPIRATION_NOT_FOUND: "此会话关联的灵感已删除或不存在，历史记录仍可查看；请切换到普通聊天会话继续",
@@ -323,7 +324,6 @@ const PUBLIC_SERVICE_ERROR_CODES = new Set([
   ...Object.keys(OFFICIAL_SKILL_PUBLIC_MESSAGES),
   "FRAME_TIMEOUT", "FRAME_TOO_LARGE", "INCOMPLETE_FRAME", "MALFORMED_JSON", "MULTIPLE_REQUESTS",
   "SERVICE_RECOVERY_REQUIRED",
-  ...Object.keys(chatUiProtocol.MESSAGES),
   ...Object.keys(agentFileProtocol.MESSAGES),
   ...Object.keys(codexDesktopProtocol.MESSAGES),
   ...Object.keys(codexAutomationProtocol.MESSAGES),
@@ -942,13 +942,6 @@ function validateServiceEventPage(value, params) {
         || !["create", "patch", "pin", "unpin", "archive", "restore", "adopt", "revert", "edit", "withdraw",
           "pending_review", "failed", "outcome_unknown"].includes(p.change) || typeof p.attention !== "boolean")
         throw new TypeError("invalid learning change event");
-    } else if (event.type === "chat.ui.revoked") {
-      const p = event.payload;
-      if (!exactObject(p, ["profileId", "sessionKey", "artifactId", "revision", "reason"])
-        || !safeString(p.profileId, 256) || !UUID_PATTERN.test(p.sessionKey)
-        || p.artifactId !== null && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(p.artifactId)
-        || p.revision !== null && (!Number.isSafeInteger(p.revision) || p.revision < 1)
-        || !["UI_SOURCE_EXPIRED", "UI_FEATURE_DISABLED"].includes(p.reason)) throw new TypeError("invalid UI revocation event");
     } else if (event.type === "runtime.context.updated") {
       const payload = event.payload;
       if (!exactObject(payload, ["profileId", "sessionKey"])
@@ -1051,7 +1044,9 @@ function validateServiceResult(method, value, params) {
     if (RUNTIME_ACCOUNT_SERVICE_METHOD_SET.has(method)) return validateRuntimeAccountServiceResult(method, value);
     if (AGENT_BINDING_METHODS.includes(method)) return validateAgentBindingResult(method, value, params);
     if (NATIVE_RUNTIME_CONFIG_METHODS.includes(method)) return validateNativeRuntimeConfigResult(method, value);
-    if (chatUiProtocol.METHODS.includes(method)) return chatUiProtocol.validateResult(method, value);
+    if (require("../agent-service/page-contract").PAGE_RPC_METHODS.includes(method)) {
+      return require("../agent-service/page-contract").validatePageRpcResult(method, value);
+    }
     if (agentFileProtocol.METHODS.includes(method)) return agentFileProtocol.validateResult(method, value, params);
     if (NATIVE_MEMORY_CONFIG_METHODS.includes(method)) return validateNativeMemoryConfigResult(method, value);
     if (NATIVE_MEMORY_SHARING_METHODS.includes(method)) return validateNativeMemorySharingResult(method, value);
@@ -1371,7 +1366,6 @@ class ShoggothBackend extends AgentBackend {
     if (options.getNativeRuntimeConfig !== undefined && typeof options.getNativeRuntimeConfig !== "function") {
       throw new TypeError("ShoggothBackend getNativeRuntimeConfig 必须是函数");
     }
-    if (options.getNativeChatUiConfig !== undefined && typeof options.getNativeChatUiConfig !== "function") throw new TypeError("ShoggothBackend getNativeChatUiConfig 必须是函数");
     if (options.getNativeMemoryConfig !== undefined && typeof options.getNativeMemoryConfig !== "function") {
       throw new TypeError("ShoggothBackend getNativeMemoryConfig 必须是函数");
     }
@@ -1412,8 +1406,6 @@ class ShoggothBackend extends AgentBackend {
     this.requestService = options.requestService || requestService;
     this.readToken = options.readToken || readClientToken;
     this.getNativeRuntimeConfig = options.getNativeRuntimeConfig || null;
-    this.getNativeChatUiConfig = options.getNativeChatUiConfig || null;
-    this._nativeUiAvailable = false;
     this.getNativeMemoryConfig = options.getNativeMemoryConfig || null;
     this.getNativeMemorySharingConfig = options.getNativeMemorySharingConfig || null;
     this.updateNativeMemoryConfig = options.updateNativeMemoryConfig || null;
@@ -1554,7 +1546,6 @@ class ShoggothBackend extends AgentBackend {
         agentFiles: true,
         nativeCapacity: true,
         nativeMemoryConfig: true,
-        nativeChatUi: this._nativeUiAvailable,
         nativeMemorySharingConfig: true,
         runtimeBindings: true,
         runtimeStatus: true,
@@ -3145,6 +3136,13 @@ class ShoggothBackend extends AgentBackend {
     return this._call("chat.context.compact", require("../agent-service/product-context-protocol").validateParams("chat.context.compact",
       { profileId: profile.id, sessionKey: target.sessionKey, operationId }));
   }
+  async resumeChatAfterSummaryTimeout(id, key, runId) {
+    const protocol = require("../agent-service/product-context-protocol");
+    const profile = this._profileForManagedAgent(id), target = this._sessionTarget(key);
+    if (target.profile.id !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
+    return this._call(protocol.RESUME_METHOD, protocol.validateParams(protocol.RESUME_METHOD,
+      { profileId: profile.id, sessionKey: target.sessionKey, runId }));
+  }
   async getContextBreakdown(id, key, runId) {
     const protocol = require("../agent-service/product-context-protocol");
     const profile = this._profileForManagedAgent(id), target = this._sessionTarget(key);
@@ -3187,10 +3185,20 @@ class ShoggothBackend extends AgentBackend {
     const target = this._sessionTarget(key);
     if (target.profile.id !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
     const params = validateSessionRuntimeParams(method, { profileId: profile.id, sessionKey: target.sessionKey, ...input });
+    const generation = this._generation;
     const result = await this._call(method, params);
     if (method === "chat.session.runtime.switch" || selectingModel) {
       await this._syncFederationTargetSession({ profileId: profile.id, sessionKey: target.sessionKey }, this._generation);
       this._sessionActivityNotifier?.({ kind: "sessions.changed", sessionKey: key });
+    } else if (method === "chat.session.runtime.state" && !target.session.contextCapabilities
+      && result.contextUsage?.usedTokens != null && result.contextUsage.contextWindow != null) {
+      // The picker reads the current session when a chat opens. If the
+      // gateway row is missing its context projection, re-read the owning
+      // session so a reopened chat can recover without another model turn.
+      void this._syncFederationTargetSession({ profileId: profile.id, sessionKey: target.sessionKey }, generation,
+        { expectedSession: target.session }).then((refreshed) => {
+        if (refreshed?.liveSession) this._sessionActivityNotifier?.({ kind: "sessions.changed", sessionKey: key });
+      }).catch(() => {});
     }
     return result;
   }
@@ -3366,6 +3374,7 @@ class ShoggothBackend extends AgentBackend {
           ? { modelProviderRef: model.sourceProviderRef ?? model.modelProviderRef ?? sourceToken(null) }
           : model.modelProviderRef ? { modelProviderRef: model.modelProviderRef } : {}),
         runtime: binding.runtime, runtimeName, bindingId: binding.id, isDefault: model.isDefault,
+        ...(Number.isSafeInteger(model.inputTokenLimit) && model.inputTokenLimit > 0 ? { inputTokenLimit: model.inputTokenLimit } : {}),
         ...(model.capabilities ? { thinkingOptions: model.capabilities.thinkingOptions,
           thinkingDefault: model.capabilities.thinkingDefault, reasoning: model.capabilities.thinkingOptions.length > 0,
           fast: model.capabilities.fastTier !== null } : {}),
@@ -3971,7 +3980,6 @@ class ShoggothBackend extends AgentBackend {
       attachments,
       ...(features ? { runtimeFeatures: structuredClone(features) } : {}),
       maxPromptBytes: CHAT_MAX_PROMPT_BYTES,
-      nativeUiArtifactsV1: this._nativeUiAvailable,
       backgroundTasks: true,
       prewarm: true,
       maxAttachmentBytes: 50 * 1024 * 1024,
@@ -4109,7 +4117,7 @@ class ShoggothBackend extends AgentBackend {
     return { payload: { ...payload, brief: target.brief }, observer: { watchSession: async (_key, hooks, watchOptions) => {
       const current = await confirmTarget();
       return this._watchSessionTarget(viewKey, current, hooks, {
-        ...watchOptions, resolveTarget: confirmTarget, nativeUiAvailable: false,
+        ...watchOptions, resolveTarget: confirmTarget,
       });
     } } };
   }
@@ -4191,6 +4199,7 @@ class ShoggothBackend extends AgentBackend {
       if (RUNTIME_COMMAND_METHODS.has(method)) timeoutMs = RUNTIME_COMMAND_TIMEOUT_MS;
       if (method === "proactive.runtime.verify") timeoutMs = PROACTIVE_VERIFY_TIMEOUT_MS;
       if (method === "watch.test") timeoutMs = 12_000;
+      if (method.startsWith("page.")) timeoutMs = 15_000;
       if (method.startsWith("web.credentials.")) timeoutMs = ENCRYPTED_MUTATION_TIMEOUT_MS;
       if (SESSION_RUNTIME_METHODS.includes(method)) timeoutMs = 12_000;
       // Starting Codex's sign-in spawns its app-server; a cancel waits for the host to stop.
@@ -4409,6 +4418,7 @@ class ShoggothBackend extends AgentBackend {
       maxItems: MAX_HISTORY_ITEMS,
     });
     if (generation !== this._generation || this._state !== "started") return null;
+    if (options.expectedSession && this._sessionsByKey.get(payload.sessionKey) !== options.expectedSession) return null;
     if (sessions.some((value) => value.profileId !== profile.id)) {
       throw safeError(null, "CHAT_RESPONSE_INVALID");
     }
@@ -4781,10 +4791,6 @@ class ShoggothBackend extends AgentBackend {
             await this._refreshProfileNames(generation, event.payload.profileId);
           } else if (event.type === "agent.profile.changed" && this._acceptsProfileBackend(event.payload.backendId)) {
             await this._refreshProfileNames(generation);
-          } else if (event.type === "chat.ui.revoked" && this._profilesById.has(event.payload.profileId)) {
-            const profile = this._profilesById.get(event.payload.profileId);
-            if (profile) this._sessionActivityNotifier?.({ kind: "native.ui.revoked", sessionKey: gatewaySessionKey(profile.agentId, event.payload.sessionKey),
-              artifactId: event.payload.artifactId, revision: event.payload.revision, reason: event.payload.reason });
           } else if (event.type === "runtime.context.updated") {
             // All native facades share this stream. Only its owning facade
             // refreshes one profile; no content or token counts ride the event.
@@ -4922,14 +4928,6 @@ class ShoggothBackend extends AgentBackend {
       }
       if (this.getNativeRuntimeConfig) {
         await this.applyNativeRuntimeConfig(this.getNativeRuntimeConfig());
-        if (!this._startGenerationActive(generation)) return false;
-      }
-      if (this.getNativeChatUiConfig) {
-        try {
-          const projection = chatUiProtocol.validateChatUiConfig(this.getNativeChatUiConfig());
-          const applied = await this._call("chat.ui.config.apply", projection);
-          this._nativeUiAvailable = applied.config.nativeChatUiV1;
-        } catch { this._nativeUiAvailable = false; }
         if (!this._startGenerationActive(generation)) return false;
       }
       if (this.getNativeMemoryConfig) {
@@ -6096,6 +6094,8 @@ class ShoggothBackend extends AgentBackend {
   createInspiration(input) { return this._inspirationCall("inspiration.create", input); }
   importInspirations(input) { return this._inspirationCall("inspiration.import", input); }
   writeInspirationMedia(input) { return this._inspirationCall("inspiration.media.write", input); }
+  referenceChatLocalFile(input) { return this._inspirationCall("inspiration.media.reference", input); }
+  async chatLocalFilePath(id) { return (await this._inspirationCall("inspiration.media.local-path", { id })).path; }
   readInspirationMedia(input) { return this._inspirationCall("inspiration.media.read", input); }
   updateInspiration(id, input) { return this._inspirationCall("inspiration.update", { ...input, id }); }
   deleteInspiration(id, input) { return this._inspirationCall("inspiration.delete", { ...input, id }); }
@@ -7283,15 +7283,24 @@ class ShoggothBackend extends AgentBackend {
     return gatewaySessionKey(agentId, result.session.sessionKey);
   }
 
-  _upsertSession(profile, value) {
+  _upsertSession(profile, value, { metadataEdit = false } = {}) {
     if (!profile || value.profileId !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
     const current = this._sessionsByKey.get(value.sessionKey);
+    // Edit receipts contain session metadata. Only carry the last listed
+    // context across an edit when it still describes the same configuration.
+    const keepContext = metadataEdit && current?.contextCapabilities && current.profileId === value.profileId
+      && current.id === value.id && current.workspace === value.workspace
+      && current.runtimeSessionId === value.runtimeSessionId && current.runtimeBindingId === value.runtimeBindingId
+      && current.modelOverride === value.modelOverride && current.modelProviderRef === value.modelProviderRef
+      && isDeepStrictEqual(current.modelSettings ?? null, value.modelSettings ?? null);
     const session = {
       ...(current?.inspirationId ? { inspirationId: current.inspirationId, inspirationTitle: current.inspirationTitle } : {}),
       ...(current?.cronJobId ? { cronJobId: current.cronJobId, cronRunIds: current.cronRunIds } : {}),
       ...(current?.proactiveTarget ? { source: "proactive", proactiveTarget: true } : {}),
       ...(current?.source === "codex-desktop" ? { source: "codex-desktop",
         ...(current.codexDesktopWriter ? { codexDesktopWriter: current.codexDesktopWriter } : {}) } : {}),
+      ...(keepContext ? { contextCapabilities: current.contextCapabilities, contextUsage: current.contextUsage,
+        ...(current.productContext ? { productContext: current.productContext } : {}) } : {}),
       ...value, derivedTitle: Object.hasOwn(value, "derivedTitle") ? value.derivedTitle : current?.derivedTitle ?? null,
     };
     this._sessionsByKey.set(session.sessionKey, session);
@@ -7316,7 +7325,7 @@ class ShoggothBackend extends AgentBackend {
       title: label === null || label === undefined || label === "" ? null : String(label),
       createdAt: this.now(),
     });
-    if (result.session) this._upsertSession(profile, result.session);
+    if (result.session) this._upsertSession(profile, result.session, { metadataEdit: true });
   }
 
   async setSessionModel(key, opts = {}) {
@@ -7333,7 +7342,7 @@ class ShoggothBackend extends AgentBackend {
       model: opts.model,
     });
     if (result.session.profileId !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
-    this._upsertSession(profile, result.session);
+    this._upsertSession(profile, result.session, { metadataEdit: true });
     return { model: result.session.nextRuntimeSelection?.model || result.session.modelOverride || profile.defaultModel, scope: "session" };
   }
 
@@ -7348,7 +7357,7 @@ class ShoggothBackend extends AgentBackend {
       mode: opts.mode,
     });
     if (result.session.profileId !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
-    this._upsertSession(profile, result.session);
+    this._upsertSession(profile, result.session, { metadataEdit: true });
     return { mode: result.session.nextRuntimeSelection ? result.session.nextRuntimeSelection.permissionMode : result.session.permissionMode, scope: "session" };
   }
 
@@ -7357,7 +7366,7 @@ class ShoggothBackend extends AgentBackend {
     const { profile, sessionKey } = this._sessionTarget(key);
     const result = await this._call("chat.session.settings.set", { sessionKey, patch });
     if (result.session.profileId !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
-    this._upsertSession(profile, result.session);
+    this._upsertSession(profile, result.session, { metadataEdit: true });
     return result.session.nextRuntimeSelection?.modelSettings ?? result.session.modelSettings;
   }
 
@@ -7469,25 +7478,134 @@ class ShoggothBackend extends AgentBackend {
     }
   }
 
-  async _chatUiRequest(method, agentId, key, spec) {
-    const management = require("./chat-ui-management");
-    const checked = management.normalizeSpec(method, spec), target = this._sessionTarget(key);
-    if (target.agentId !== agentId) throw safeError(null, "UI_SCOPE_MISMATCH");
-    return this._call(management.METHODS[method], { ...checked, profileId: target.profile.id, sessionKey: target.sessionKey });
+  async _uploadPageSourceIfLarge(source) {
+    if (typeof source !== "string") return {};
+    if (Buffer.byteLength(source, "utf8") <= 40 * 1024) return { source };
+    const uploadId = crypto.randomUUID();
+    const chars = Array.from(source);
+    let idx = 0;
+    let chunkIndex = 0;
+    while (idx < chars.length) {
+      let chunk = "";
+      let bytes = 0;
+      while (idx < chars.length) {
+        const ch = chars[idx];
+        const b = Buffer.byteLength(ch, "utf8");
+        if (bytes + b > 28 * 1024 && chunk.length > 0) break;
+        chunk += ch;
+        bytes += b;
+        idx += 1;
+      }
+      const done = idx >= chars.length;
+      await this._call("page.upload.chunk", { uploadId, index: chunkIndex, chunk, done });
+      chunkIndex += 1;
+    }
+    return { uploadId };
   }
-  async describeChatUi(agentId, key, spec) { return this._chatUiRequest("describeChatUi", agentId, key, spec); }
-  async openChatUi(agentId, key, spec) { return this._chatUiRequest("openChatUi", agentId, key, spec); }
-  async readChatUi(agentId, key, spec) { return this._chatUiRequest("readChatUi", agentId, key, spec); }
-  async saveChatUiState(agentId, key, spec) { return this._chatUiRequest("saveChatUiState", agentId, key, spec); }
-  async renewChatUi(agentId, key, spec) { return this._chatUiRequest("renewChatUi", agentId, key, spec); }
-  async closeChatUi(agentId, key, spec) { return this._chatUiRequest("closeChatUi", agentId, key, spec); }
-  async importChatUi(agentId, key, spec) { return this._chatUiRequest("importChatUi", agentId, key, spec); }
-  async exportChatUi(agentId, key, spec) { return this._chatUiRequest("exportChatUi", agentId, key, spec); }
-  async getChatUiOperation(agentId, key, spec) { return this._chatUiRequest("getChatUiOperation", agentId, key, spec); }
-  async submitChatUiAction(agentId, key, spec) {
-    const result = await this._chatUiRequest("submitChatUiAction", agentId, key, spec);
-    try { this._sessionActivityNotifier?.({ kind: "native.ui.operation", sessionKey: key, operation: result }); } catch {}
-    return result;
+
+  async listPages(opts = {}) {
+    const params = {};
+    if (typeof opts?.profileId === "string") params.profileId = opts.profileId;
+    if (typeof opts?.sessionKey === "string") params.sessionKey = opts.sessionKey;
+    return this._call("page.list", params);
+  }
+
+  async getPage(id, { metadataOnly = false } = {}) {
+    if (metadataOnly) {
+      const { page } = await this._call("page.get", { id, offset: 0, maxBytes: 256 });
+      if (page?.id !== id) throw pageError("PAGE_STORAGE_UNAVAILABLE");
+      return { ok: true, page };
+    }
+    let offset = 0;
+    let meta = null;
+    const chunks = [];
+    for (let guard = 0; guard < 64; guard += 1) {
+      const res = await this._call("page.get", { id, offset, maxBytes: 24 * 1024 });
+      if (offset === 0) meta = res.page;
+      if (res.page?.id !== id || res.page.revision !== meta?.revision || res.offset !== offset
+        || typeof res.sourceChunk !== "string") break;
+      chunks.push(res.sourceChunk);
+      if (!res.hasMore) {
+        const source = chunks.join("");
+        if (crypto.createHash("sha256").update(source, "utf8").digest("hex") === meta.sourceHash) {
+          return { ok: true, page: { ...meta, source } };
+        }
+        break;
+      }
+      if (!Number.isSafeInteger(res.nextOffset) || res.nextOffset <= offset) break;
+      offset = res.nextOffset;
+    }
+    throw pageError("PAGE_STORAGE_UNAVAILABLE");
+  }
+
+  async _resolveChatPageQuote(pageId, target) {
+    try {
+      if (typeof pageId !== "string" || !PAGE_ID_PATTERN.test(pageId)) throw pageError("PAGE_REQUEST_INVALID");
+      const { page } = await this.getPage(pageId);
+      const canQuote = page.profileId ? page.profileId === target.profile.id
+        : page.builtin || page.sessionKey === target.sessionKey;
+      if (!page.source || !canQuote) throw pageError("PAGE_SCOPE_MISMATCH");
+      const detail = JSON.stringify({ title: page.title, pageId: page.id, revision: page.revision });
+      const content = `Quoted Shoggoth Page ${detail}\nComplete Page source, including its text, table rows, and chart datasets:\n\n${page.source}`;
+      return { mimeType: PAGE_QUOTE_MIME_TYPE, fileName: `${page.id}-v${page.revision}.tsx`,
+        content: Buffer.from(content, "utf8").toString("base64") };
+    } catch {
+      throw Object.assign(safeError(null, "CHAT_PAGE_QUOTE_UNAVAILABLE"), { admissionAccepted: false });
+    }
+  }
+
+  async getPageSdk(topic) {
+    return this._call("page.sdk", topic ? { topic } : {});
+  }
+
+  async compilePage(source) {
+    const payload = await this._uploadPageSourceIfLarge(String(source || ""));
+    return this._call("page.compile", payload);
+  }
+
+  async savePage(spec = {}) {
+    const payload = await this._uploadPageSourceIfLarge(String(spec.source || ""));
+    return this._call("page.save", {
+      ...(spec.id ? { id: spec.id } : {}),
+      ...payload,
+      ...(typeof spec.note === "string" ? { note: spec.note } : {}),
+    });
+  }
+
+  async renderPage(spec = {}) {
+    const sourcePayload = typeof spec.source === "string" && spec.source.trim()
+      ? await this._uploadPageSourceIfLarge(spec.source)
+      : {};
+    const opened = await this._call("page.render.open", {
+      ...(spec.id ? { id: spec.id } : {}),
+      ...sourcePayload,
+      theme: spec.theme === "dark" ? "dark" : "light",
+      ...(spec.widthOverride ? { widthOverride: spec.widthOverride } : {}),
+      standalone: spec.standalone === true,
+    });
+    if (!opened?.ok || !opened.renderId) return opened;
+    const bufs = [];
+    let offset = 0;
+    for (let guard = 0; guard < 512; guard += 1) {
+      const part = await this._call("page.render.read", {
+        renderId: opened.renderId,
+        offset,
+        maxBytes: 28 * 1024,
+      });
+      if (part.chunkBase64) bufs.push(Buffer.from(part.chunkBase64, "base64"));
+      if (!part.hasMore || part.nextOffset === null) break;
+      offset = part.nextOffset;
+    }
+    return {
+      ok: true,
+      html: Buffer.concat(bufs).toString("utf8"),
+      metadata: opened.metadata || null,
+      durationMs: opened.durationMs || 0,
+    };
+  }
+
+  async deletePage(id) {
+    return this._call("page.delete", { id });
   }
 
   getChatCacheScope(key) {
@@ -7504,7 +7622,7 @@ class ShoggothBackend extends AgentBackend {
     if (desktop && (this._codexDesktopSourceError || profile.id !== this._codexAutomationOwnerId)) return null;
     const { historySource } = require("./chat-history-page");
     return { memoryOnly: true, scope: historySource(this.paths.stateDir, this._generation,
-      this._serviceInstanceNonce, profile.id, key, session.runtimeBindingId, this._nativeUiAvailable,
+      this._serviceInstanceNonce, profile.id, key, session.runtimeBindingId,
       desktop?.threadId, desktop?.homeIdentity) };
   }
 
@@ -7512,7 +7630,7 @@ class ShoggothBackend extends AgentBackend {
     return this._getHistoryPageForTarget(key, options, this._sessionTarget(key), () => this._sessionTarget(key));
   }
 
-  async _getHistoryPageForTarget(key, options, target, resolveTarget, project = messages => projectNativeHistory(messages, this._nativeUiAvailable)) {
+  async _getHistoryPageForTarget(key, options, target, resolveTarget, project = messages => projectNativeHistory(messages)) {
     const { historyError, historySource, historyPageOptions, encodeHistoryCursor,
       decodeHistoryCursor, historyPage } = require("./chat-history-page");
     const { limit, cursor: wireCursor } = historyPageOptions(options);
@@ -7579,14 +7697,14 @@ class ShoggothBackend extends AgentBackend {
         // message boundary, retaining the existing 8 MiB response budget.
         const complete = !items[0]?.fragment || items[0].fragment.index === 0;
         if (!result.hasMore || (complete && (items.length >= limit || bytes >= windowBytes))) {
-          return { messages: projectNativeHistory(reassembleHistory(items), this._nativeUiAvailable), hasMore: result.hasMore, nextCursor: result.nextCursor };
+          return { messages: projectNativeHistory(reassembleHistory(items)), hasMore: result.hasMore, nextCursor: result.nextCursor };
         }
         if (!result.nextCursor || seen.has(result.nextCursor) || result.nextCursor === cursor) throw safeError(null, "CURSOR_NOT_ADVANCING");
         seen.add(result.nextCursor); cursor = result.nextCursor;
       }
       throw safeError(null, "PAGE_LIMIT_EXCEEDED");
     }
-    return { messages: projectNativeHistory(reassembleHistory(await this._getHistoryItems(key)), this._nativeUiAvailable) };
+    return { messages: projectNativeHistory(reassembleHistory(await this._getHistoryItems(key))) };
   }
 
   async getChatOperation(key, clientKey) {
@@ -7787,10 +7905,17 @@ class ShoggothBackend extends AgentBackend {
     try {
       if (poll.cancelled) return;
       this._emitRunStatus(observerHooks, state, "starting", { stage: "preparing" });
-      const supplied = opts.attachments ?? [];
-      const pathAttachment = supplied.length ? null : explicitPathAttachment(message);
-      const items = pathAttachment ? [pathAttachment] : supplied;
+      let items = opts.attachments ?? [];
       phase("attachment_upload");
+      if (Array.isArray(items)) {
+        const pageQuotes = items.filter(item => item && Object.hasOwn(item, "pageQuote"));
+        if (pageQuotes.length > 1) throw Object.assign(safeError(null, "CHAT_PAGE_QUOTE_UNAVAILABLE"), { admissionAccepted: false });
+        if (pageQuotes.length === 1) {
+          const pageQuote = await this._resolveChatPageQuote(pageQuotes[0].pageQuote, target);
+          if (poll.cancelled) return;
+          items = [pageQuote, ...items.filter(item => item !== pageQuotes[0])];
+        }
+      }
       const attachments = items.length || !Array.isArray(items)
         ? await uploadChatAttachments((method, params) => {
           if (poll.cancelled) throw Object.assign(new Error("附件上传已取消"), { code: "ABORT_ERR" });
@@ -8072,7 +8197,7 @@ class ShoggothBackend extends AgentBackend {
           await this._settleTerminal(context, state, snapshotRun);
           return { kind: "settled", streamId, afterSeq };
         }
-        if (context.run.source !== "cron" && (this._nativeUiAvailable || state.nativeContent?.hasUi)) {
+        if (context.run.source !== "cron" && state.nativeContent?.hasUi) {
           try { if (await this._restoreNativeUiHistory(context, state)) this._emitNativeContent(context, state, "delta"); } catch {}
         }
         await this._consumeActiveSnapshot(context, state, snapshotRun, result.snapshot);
@@ -8180,6 +8305,7 @@ class ShoggothBackend extends AgentBackend {
   async _settleReturnedTerminal(context, state, result) {
     if (context.poll.consumerCancelled) return false;
     let terminal = null;
+    let requiredInputTokens;
     if (result.gap !== null) {
       const snapshotRun = runFromSnapshot(result.snapshot, context.run.id);
       if (snapshotRun && TERMINAL_RUN_STATUSES.has(snapshotRun.status)) {
@@ -8194,7 +8320,7 @@ class ShoggothBackend extends AgentBackend {
           const item = require("../agent-service/chat-text-fragments").consumeChatTextFragment(state, raw);
           if (!item) continue;
           const payload = item.payload || {};
-          if (["text.delta", "text", "ui_artifact"].includes(item.type)) reduceNativeContent(state, context.run.id, item);
+          if (["text.delta", "text", "page_artifact"].includes(item.type)) reduceNativeContent(state, context.run.id, item);
           if (item.type === "text.delta" && safeString(payload.delta, MAX_HISTORY_BYTES)) {
             state.text += payload.delta;
           } else if (item.type === "text" && safeString(payload.text, MAX_HISTORY_BYTES)) {
@@ -8206,6 +8332,7 @@ class ShoggothBackend extends AgentBackend {
         }
         const payload = result.events[terminalIndex].payload || {};
         state.failure = runtimeFailureDetail(payload.failure);
+        requiredInputTokens = payload.requiredInputTokens;
         if (TERMINAL_RUN_STATUSES.has(payload.status)) {
           terminal = {
             ...context.run,
@@ -8220,6 +8347,7 @@ class ShoggothBackend extends AgentBackend {
     await this._settleTerminal(context, state, terminal, {
       skipHistory: true,
       failure: state.failure,
+      requiredInputTokens,
     });
     return true;
   }
@@ -8230,7 +8358,7 @@ class ShoggothBackend extends AgentBackend {
     const payload = event.payload || {};
     // Cron output is an atomic delivery at terminal success. Interactive
     // requests/status still flow immediately; raw events remain in the audit.
-    if (context.run.source === "cron" && ["text.delta", "text", "ui_artifact", "reasoning.delta",
+    if (context.run.source === "cron" && ["text.delta", "text", "page_artifact", "reasoning.delta",
       "reasoning", "plan", "tool.start", "tool.update", "tool.result"].includes(event.type)) return false;
     const textKey = ["text.delta", "text"].includes(event.type) ? nativeTextReplayKey(payload) : null;
     if (textKey && state.sealedTextItems?.has(textKey)) return false;
@@ -8243,7 +8371,7 @@ class ShoggothBackend extends AgentBackend {
     const replyPhase = payload.phase === "commentary"
       || (payload.phase === "final_answer" && typeof fragment === "string" && fragment.trim()) ? payload.phase : undefined;
     const textMeta = { runId: context.run.id, displayId: `native-run:${context.run.id}`, replyPhase };
-    if (["text.delta", "text", "ui_artifact"].includes(event.type)) {
+    if (["text.delta", "text", "page_artifact"].includes(event.type)) {
       const view = reduceNativeContent(state, context.run.id, event);
       if (view.hasUi) this._emitNativeContent(context, state, "delta", { replyPhase });
     }
@@ -8355,7 +8483,8 @@ class ShoggothBackend extends AgentBackend {
         resultSummary: payload.resultSummary ?? null,
         errorCode: payload.errorCode ?? null,
       };
-      await this._settleTerminal(context, state, terminal, { cronOutput: payload.cronOutput, failure: payload.failure });
+      await this._settleTerminal(context, state, terminal, { cronOutput: payload.cronOutput, failure: payload.failure,
+        requiredInputTokens: payload.requiredInputTokens });
       return true;
     }
     return false;
@@ -8501,7 +8630,7 @@ class ShoggothBackend extends AgentBackend {
   _emitNativeContent(context, state, mode, extra = {}) {
     if (!state.nativeContent?.hasUi || typeof context.hooks.nativeContent !== "function") return false;
     this._invokeHook(context.hooks, "nativeContent", mode,
-      projectNativeContent(state.nativeContent, context.nativeUiAvailable ?? this._nativeUiAvailable), {
+      projectNativeContent(state.nativeContent), {
         runId: context.run.id, displayId: `native-run:${context.run.id}`, ...extra,
       });
     return true;
@@ -8541,7 +8670,7 @@ class ShoggothBackend extends AgentBackend {
     this._clearSessionRuntime(context.sessionKey, context.run.id);
     // Reconcile canonical publications even when their ready notification was
     // lost. Failed/canceled Runs own their ready artifacts just as completed do.
-    if ((this._nativeUiAvailable || state.nativeContent?.hasUi || state.historyRequired)
+    if ((state.nativeContent?.hasUi || state.historyRequired)
       && options.skipHistory !== true) {
       try {
         await this._restoreNativeUiHistory(context, state);
@@ -8572,12 +8701,14 @@ class ShoggothBackend extends AgentBackend {
       const errorMessage = terminal.status === "completed" ? null
         : code === "SERVICE_RESTARTED" ? "Agent Service 已重启，本次任务已中断，请重试" : runtimeErrorMessage(code, failure);
       this._emitNativeContent(context, state, "final", { runId: terminal.id,
-        ...(errorMessage ? { errorMessage } : {}) });
+        ...(errorMessage ? { errorMessage, errorCode: code } : {}) });
       return;
     }
     if (terminal.status === "completed") {
       let text = state.nativeContent?.hasUi
-        ? projectNativeContent(state.nativeContent, false).map(part => part.text || "").join("\n\n")
+        ? projectNativeContent(state.nativeContent, false).map(part => part.type === "page_artifact"
+          ? (part.summary ? `[页面：${part.title}] ${part.summary}` : `[页面：${part.title}]`)
+          : (part.text || "")).join("\n\n")
         : state.historyRequired === true ? "" : state.text;
       if (!text && options.skipHistory !== true) {
         try {
@@ -8615,7 +8746,9 @@ class ShoggothBackend extends AgentBackend {
       return;
     }
     if (RUNTIME_START_MESSAGES[code] || failure) {
-      this._invokeHook(context.hooks, "error", runtimeErrorMessage(code, failure), { code });
+      const requiredInputTokens = options.requiredInputTokens;
+      this._invokeHook(context.hooks, "error", runtimeErrorMessage(code, failure), { code, runId: terminal.id,
+        ...(Number.isSafeInteger(requiredInputTokens) && requiredInputTokens > 0 ? { requiredInputTokens } : {}) });
       return;
     }
     this._invokeHook(context.hooks, "error", `Shoggoth 任务未完成 (${code})`);
@@ -8879,7 +9012,6 @@ class ShoggothBackend extends AgentBackend {
         sessionKey: target.sessionKey,
         target,
         resolveTarget: opts.resolveTarget,
-        nativeUiAvailable: opts.nativeUiAvailable,
         run: active,
         hooks,
         poll,

@@ -33,9 +33,9 @@ function validateRuntimeContextCapabilities(value) {
 // command outside any turn, finished by the CLI's compacted notice (Codex
 // thread/compact, OpenCode session summarize). "turn": `/compact` sent as one
 // turn (Pi RPC compact, Grok Build built-in command). automatic: the admission
-// budget requests it when no product summary is available. Pi's automatic path
-// is the product summary; its native command stays user-invoked. DeepSeek also
-// keeps explicit native /compact separate from product summary maintenance.
+// budget requests it when no product summary is available. Pi and DeepSeek
+// prefer product summaries. Their native command is also used to recover a
+// waiting chat after a confirmed product summary timeout.
 const NATIVE_COMPACTION = Object.freeze({
   codex: Object.freeze({ mode: "command", automatic: true }),
   opencode: Object.freeze({ mode: "command", automatic: true }),

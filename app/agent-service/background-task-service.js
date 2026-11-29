@@ -9,6 +9,7 @@ const { isUtf8 } = require("node:buffer");
 const { readBoundedFile } = require("./agent-file-store");
 const { serviceError } = require("./security");
 const { transcriptEventId } = require("./transcript-store");
+const { normalizePagePart } = require("./page-contract");
 const { isRuntimeAvailable } = require("../runtime-availability");
 const {
   BACKGROUND_TASK_RUNTIMES, MAX_BRIEF_BYTES, MAX_MESSAGE_BYTES, MAX_TASK_TITLE_BYTES, TASK_ID_PATTERN, TERMINAL_RUN_STATUSES,
@@ -650,11 +651,47 @@ class BackgroundTaskService {
     return setReport("delivered");
   }
 
+  #childRunEvents(record, child, runId) {
+    return this.transcripts.runEventsView?.(record.profileId, child.id, runId)
+      ?? this.transcripts.listEvents(record.profileId, child.id, { runId });
+  }
+
+  // Resolve the Pages for a durable report when history is read, including
+  // reports delivered before Page cards were supported in the source chat.
+  reportPageParts(source, event) {
+    if (event.sessionId !== source.id || !isBackgroundTaskReportEvent(event)) return [];
+    const report = event.content.backgroundTaskReport;
+    let events, runId;
+    try {
+      const record = this.store.get(report.taskId);
+      if (!record || record.profileId !== source.profileId || record.sourceSessionKey !== source.sessionKey) return [];
+      const generation = record.generations[report.generation - 1];
+      runId = generation?.runId;
+      if (!runId || generation.terminal?.status !== report.status) return [];
+      const child = record.childSessionKey && this.sessions.getSession(record.childSessionKey);
+      if (!child || child.profileId !== source.profileId || child.workspace !== record.childWorkspace
+        || child.status === "delete_pending") return [];
+      events = this.#childRunEvents(record, child, runId);
+    } catch {
+      // A report's text and published file links remain readable without its child.
+      return [];
+    }
+    const latest = new Map();
+    for (const publication of events) {
+      if (publication.runId !== runId || publication.kind !== "artifact" || !publication.content?.pageArtifact) continue;
+      let part;
+      try { part = normalizePagePart(publication.content.pageArtifact); } catch { continue; }
+      if (part.sourceEventId !== publication.id || (latest.get(part.pageId)?.revision ?? 0) > part.revision) continue;
+      latest.delete(part.pageId);
+      latest.set(part.pageId, part);
+    }
+    return [...latest.values()];
+  }
+
   #childFinalText(record, runId) {
     const child = record.childSessionKey && this.sessions.getSession(record.childSessionKey);
     if (!child) return null;
-    const events = this.transcripts.runEventsView?.(record.profileId, child.id, runId)
-      ?? this.transcripts.listEvents(record.profileId, child.id).filter(event => event.runId === runId);
+    const events = this.#childRunEvents(record, child, runId);
     const answers = events.filter(event => event.runId === runId && event.kind === "assistant"
       && event.content?.delivery !== "async" && event.content?.phase !== "commentary");
     const final = [...answers].reverse().find(event => event.content?.phase === "final_answer")

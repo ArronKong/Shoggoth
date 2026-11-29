@@ -2,36 +2,29 @@
 .chat-pill--think-fast { display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer; white-space: nowrap; }
 .chat-pill--think-fast:disabled { cursor: default; opacity: 0.45; }
 
-/* Figma 308:15287 / 309:16239 — exact Dev Mode values */
+/* Slider and controls from Figma 308:15287 / 309:16239. */
 .think-fast-menu {
   z-index: 10020;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   box-sizing: border-box;
   width: 288px;
-  height: 92px;
   max-width: calc(100vw - 36px);
-  padding: 24px 22px;
-  border: 0;
-  border-radius: 16px;
+  color-scheme: light;
   color: var(--chat-text, #000);
   --chat-text: #000;
   --track: #d9d9d9;
   --dot: #d9d9d9;
   --thumb: #000;
-  background: rgba(255, 255, 255, .8);
-  -webkit-backdrop-filter: blur(24px);
-  backdrop-filter: blur(24px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .05);
   font-weight: 300;
 }
 
 .think-fast-menu--dark {
+  color-scheme: dark;
   --chat-text: #e8ebf0;
   --track: rgba(255, 255, 255, .18);
   --dot: rgba(255, 255, 255, .28);
   --thumb: #fff;
-  background: rgba(28, 31, 38, .85);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .35);
   color: var(--chat-text);
 }
 
@@ -95,6 +88,7 @@
 /* Figma Group 364: 240×12; track 240×2 #d9d9d9 r=2; dots 6×6; thumb 12×12 */
 .think-fast-menu__slider {
   position: relative;
+  container-type: inline-size;
   width: calc(100% - 4px);
   height: 12px;
   margin: 0 2px;
@@ -133,7 +127,7 @@
   position: absolute;
   left: 0;
   top: 50%;
-  width: 100%;
+  width: 0;
   pointer-events: none;
 }
 /* PillTabs / NavActiveBlob: the leading edge arrives first, the shape follows. */

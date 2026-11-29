@@ -299,8 +299,9 @@ class CodexRuntimeHandle {
       developerInstructions: input.developerInstructions,
       model: input.model,
       cwd: input.cwd,
-      ...(isolationConfig || secretConfig || providerConfig || workspace
+      ...(isolationConfig || secretConfig || providerConfig || workspace || input.toolOutputTokenLimit
         ? { config: { ...isolationConfig, ...providerConfig, ...secretConfig,
+          ...(input.toolOutputTokenLimit ? { tool_output_token_limit: input.toolOutputTokenLimit } : {}),
           ...(workspace ? { "sandbox_workspace_write.writable_roots": workspace.writableRoots } : {}) } } : {}),
       ...permission,
     })));
@@ -350,8 +351,9 @@ class CodexRuntimeHandle {
       developerInstructions: input.developerInstructions,
       model: input.model,
       cwd: input.cwd,
-      ...(secretConfig || providerConfig || workspace
+      ...(secretConfig || providerConfig || workspace || input.toolOutputTokenLimit
         ? { config: { ...providerConfig, ...secretConfig,
+          ...(input.toolOutputTokenLimit ? { tool_output_token_limit: input.toolOutputTokenLimit } : {}),
           ...(workspace ? { "sandbox_workspace_write.writable_roots": workspace.writableRoots } : {}) } } : {}),
       ...permission,
     })));
@@ -670,7 +672,7 @@ class CodexRuntimeHandle {
       threadId: input.sessionId,
       clientUserMessageId: input.operationId,
       input: [{ type: "text", text: input.prompt, text_elements: [] }, ...(input.attachments || [])
-        .filter(item => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.mimeType))
+        .filter(item => !item.local && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.mimeType))
         .map(item => ({ type: "localImage", path: item.path }))],
       model: input.model,
       effort,

@@ -80,8 +80,11 @@ function budgetGetResponse(sessionId, eventId, events) {
 function snippetFor(text, query) {
   const lower = text.toLocaleLowerCase();
   const index = lower.indexOf(query.toLocaleLowerCase());
-  const begin = Math.max(0, (index < 0 ? 0 : index) - 120);
-  const excerpt = [...text.slice(begin)].slice(0, MAX_SNIPPET_CHARS).join("");
+  let begin = Math.max(0, (index < 0 ? 0 : index) - 120);
+  if (begin && /[\uDC00-\uDFFF]/u.test(text[begin])) begin--;
+  // A single matching JSONL record may be megabytes long. Decode at most
+  // two UTF-16 units per requested code point before producing its snippet.
+  const excerpt = [...text.slice(begin, begin + MAX_SNIPPET_CHARS * 2)].slice(0, MAX_SNIPPET_CHARS).join("");
   return `${begin > 0 ? "…" : ""}${excerpt}${begin + excerpt.length < text.length ? "…" : ""}`;
 }
 

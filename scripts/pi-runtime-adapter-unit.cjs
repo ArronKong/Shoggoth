@@ -813,6 +813,32 @@ test("Pi normal turns append complete policy to the native system prompt and kee
   } finally { value.cleanup(); }
 });
 
+test("Pi sends an oversized encoded image by its workspace path and keeps smaller images inline", async () => {
+  const value = rpcFixture();
+  try {
+    const permissionPolicy = { approvalPolicy: "on-request", sandbox: "workspace-write" };
+    const runtime = await value.adapter.acquire(PI_BINDING, { workspace: value.workspace, permissionPolicy });
+    const started = await runtime.sessionStart({ source: "chat:image-budget", cwd: value.workspace,
+      model: "openai/gpt-5.6", permissionPolicy });
+    const root = fs.realpathSync(value.workspace);
+    const large = path.join(root, "large.png"), small = path.join(root, "small.png");
+    const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
+    for (const filename of [large, small]) fs.writeFileSync(filename, pixel, { mode: 0o600 });
+    fs.truncateSync(large, 7 * 1024 * 1024);
+    const attachments = [large, small].map(filename => ({ name: path.basename(filename), mimeType: "image/png",
+      path: filename, workspacePath: filename }));
+    const prompt = require("../app/agent-service/chat-attachments").attachmentPrompt("Describe these images", attachments);
+    await runtime.turnStart({ sessionId: started.session.id, operationId: "pi-image-budget", prompt, attachments,
+      model: "openai/gpt-5.6", cwd: value.workspace, permissionPolicy });
+    const spawned = value.spawns.filter(entry => entry.command === "/bin/sh").at(-1);
+    const frame = spawned.child.input.trim().split("\n").map(line => JSON.parse(line)).find(input => input.type === "prompt");
+    assert.ok(frame.message.includes(large));
+    assert.deepEqual(frame.images, [{ type: "image", mimeType: "image/png", data: pixel.toString("base64") }]);
+    assert.ok(Buffer.byteLength(JSON.stringify(frame)) < 8 * 1024 * 1024);
+    await value.adapter.stopAll();
+  } finally { value.cleanup(); }
+});
+
 test("Node-script Pi turns bind and launch through the resolved Node executable", async () => {
   const value = rpcFixture({ nodeShebang: true });
   try {

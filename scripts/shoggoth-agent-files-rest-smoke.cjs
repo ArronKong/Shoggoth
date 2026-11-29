@@ -132,6 +132,42 @@ async function run() {
     assert.equal(scoped.length, 1);
     assert.equal(scoped[0].fileId, published.file.fileId);
     assert.equal(scoped[0].source.sessionKey, session.sessionKey);
+
+    const videoBytes = fs.readFileSync(path.join(__dirname, "../app/page-kit/examples/assets/sample-motion.mp4"));
+    fs.writeFileSync(path.join(f.workspace, "motion.mp4"), videoBytes);
+    const video = (await publish(nativeRun, nativeRun.id, crypto.randomUUID(), {
+      relativePath: "motion.mp4", name: "动画预览.mp4", kind: "video", mimeType: "video/mp4",
+    })).file;
+    const videoPreview = video.url + "&preview=1";
+    const fullVideo = await request(videoPreview);
+    assert.equal(fullVideo.status, 200);
+    assert.equal(fullVideo.headers.get("content-type"), "video/mp4");
+    assert.equal(fullVideo.headers.get("accept-ranges"), "bytes");
+    assert.match(fullVideo.headers.get("content-disposition"), /^inline;/u);
+    assert.deepEqual(Buffer.from(await fullVideo.arrayBuffer()), videoBytes);
+    const lastByte = videoBytes.length - 1;
+    for (const [value, start, end] of [["bytes=4-23", 4, 23], ["bytes=8-", 8, lastByte], ["bytes=-24", lastByte - 23, lastByte],
+      [`bytes=${lastByte}-${lastByte + 50}`, lastByte, lastByte]]) {
+      const ranged = await request(videoPreview, { headers: { Range: value } });
+      assert.equal(ranged.status, 206);
+      assert.equal(ranged.headers.get("content-range"), `bytes ${start}-${end}/${videoBytes.length}`);
+      assert.equal(ranged.headers.get("content-length"), String(end - start + 1));
+      assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), videoBytes.subarray(start, end + 1));
+    }
+    for (const value of ["bytes=14-12", "bytes=-0", "bytes=0-2,5-7", `bytes=${videoBytes.length}-`]) {
+      const invalid = await request(videoPreview, { headers: { Range: value } });
+      assert.equal(invalid.status, 416);
+      assert.equal(invalid.headers.get("content-range"), `bytes */${videoBytes.length}`);
+    }
+    assert.equal((await request(route(other, `/${video.fileId}/content`) + "&preview=1", {
+      headers: { Range: "bytes=0-15" },
+    })).status, 404);
+    const videoDownload = await request(video.url, { headers: { Range: "bytes=0-15" } });
+    assert.equal(videoDownload.status, 200);
+    assert.match(videoDownload.headers.get("content-disposition"), /^attachment;/u);
+    assert.deepEqual(Buffer.from(await videoDownload.arrayBuffer()), videoBytes);
+    console.log("PASS published video preview serves validated full and ranged bytes, rejects cross-Agent reads and preserves the original download");
+
     await f.complete(nativeRun);
     await backend._refreshManagedProfiles();
     const artifacts = await backend.listAgentArtifacts(profile.agentId);

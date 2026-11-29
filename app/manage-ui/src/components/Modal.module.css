@@ -219,6 +219,43 @@
   min-height: 0;
 }
 
+.panel.reader {
+  --reader-gutter: clamp(12px, 3vmin, 36px);
+  width: calc(100vw - 2 * var(--reader-gutter));
+  height: calc(100dvh - 2 * var(--reader-gutter));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.reader .head {
+  align-items: center;
+  gap: 4px;
+  padding: 10px 14px 10px 18px;
+  border-bottom: 1px solid var(--ui-hairline);
+}
+.reader .titles { flex: 1; }
+.reader .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+.reader .actions, .reader .close { margin: 0; }
+.reader .close {
+  display: inline-grid;
+  place-items: center;
+  color: var(--ui-text-1);
+}
+.reader .body {
+  margin: 0;
+  min-height: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
 /* 详情结构（R370 自 Drawer.module.css 平移，视觉不变）：分节标题 + 标签/值行。 */
 .section {
   display: flex;

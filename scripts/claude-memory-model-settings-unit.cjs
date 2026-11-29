@@ -132,7 +132,9 @@ function assertClosed(f) {
 
 test("Claude verifies control receipts before releasing one tool-free memory prompt", async () => {
   const f = fixture();
-  const result = await f.generate({ thinking: "max", fastMode: true });
+  let progress = 0;
+  const result = await f.generate({ thinking: "max", fastMode: true }, { onProgress: () => { progress++; } });
+  assert.equal(progress, 1);
   assert.equal(result.text, "Amber"); assert.equal(result.model, model);
   assert.deepEqual(f.calls.map(([method]) => method), ["getSettings", "supportedModels", "applyFlagSettings", "setMaxThinkingTokens", "getSettings", "prompt"]);
   assert.deepEqual(f.calls[2][1], { alwaysThinkingEnabled: true, effortLevel: "max", fastMode: true });

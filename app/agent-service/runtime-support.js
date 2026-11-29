@@ -6,6 +6,7 @@ const { isRuntimeAvailable } = require("../runtime-availability");
 const { isRuntimeIncompatible } = require("./runtime-compatibility");
 const { runtimeOperationSupport } = require("./runtime-capability-evidence");
 const { isLegacyClaudeDefaultModel } = require("./runtime-model-selection");
+const { catalogModelTokenLimits } = require("./context-request-budget");
 
 const RUNTIME_SUPPORT_CODES = Object.freeze(["BINDING_DISABLED", "RUNTIME_NOT_INSTALLED",
   "RUNTIME_INCOMPATIBLE", "RUNTIME_CAPABILITY_UNSUPPORTED",
@@ -133,12 +134,7 @@ function createRuntimeSupportFacts({ runtimeManager, runtimeAccountAdmission, no
           // Only the operational context window; advertised maximum/upgrade
           // capacity must never silently enlarge an active CLI's budget.
           if (Number.isSafeInteger(model.contextWindow) && model.contextWindow > 0) modelWindows[id] = model.contextWindow;
-          modelLimits[id] = { windowKind: ["input", "total", "effective"].includes(model.contextWindowKind)
-            ? model.contextWindowKind : binding.runtime === "codex" ? "effective"
-              : binding.runtime === "antigravity" ? "input" : "total",
-            inputTokens: Number.isSafeInteger(model.inputTokenLimit) && model.inputTokenLimit > 0 ? model.inputTokenLimit : null,
-            outputTokens: Number.isSafeInteger(model.configuredOutputTokens) && model.configuredOutputTokens > 0
-              ? model.configuredOutputTokens : null };
+          modelLimits[id] = catalogModelTokenLimits(model, binding.runtime);
         }
       }
       const next = result?.nextCursor ?? null;

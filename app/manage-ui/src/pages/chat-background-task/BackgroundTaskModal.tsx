@@ -4,6 +4,7 @@ import Modal from "../../components/Modal";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import type { ChatPromptEntry, ChatPromptResponse } from "../ChatPromptCard";
 import { IconSend, IconStop } from "../chatIcons";
+import ChatComposerTextarea from "../ChatComposerTextarea";
 import { controlBackgroundTask, getBackgroundTask } from "../../api/client";
 import type { BackgroundTaskControl, BackgroundTaskDetail, BackgroundTaskMessage, BackgroundTaskStatus } from "../../types";
 import type { ConnectBackgroundChat } from "./backgroundTaskChat";
@@ -156,7 +157,7 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
   return <Modal open title={task?.title || t("backgroundTask.detailTitle")} subtitle={subtitle} width={920} onClose={onClose}
     className={`chat-surface ${styles.panel}`} initialFocus={initialFocus} bodyRef={attachScrollBody} bodyClassName={styles.scrollBody}
     footer={task ? <div className={`chat-surface chat-composer ${styles.composer}`}>
-      <textarea ref={inputRef} className="chat-composer__input" rows={2} value={message}
+      <ChatComposerTextarea ref={inputRef} rows={2} value={message}
         placeholder={t("backgroundTask.supplementPlaceholder")} aria-label={t("backgroundTask.supplementPlaceholder")}
         onChange={event => setMessage(event.target.value)}
         onKeyDown={event => {

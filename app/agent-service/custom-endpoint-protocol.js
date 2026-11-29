@@ -10,7 +10,7 @@ function validateCustomEndpointResult(method, value) {
   if (method === "provider.endpoints.discover") {
     if (!value || typeof value.ok !== "boolean" || typeof value.reachable !== "boolean"
       || !strings(value.models) || !text(value.message) || (value.code !== undefined
-        && !["invalid_url", "authentication_failed", "catalog_unavailable", "catalog_too_large", "invalid_catalog", "timeout"].includes(value.code))) {
+        && !["invalid_url", "authentication_failed", "catalog_after_save", "catalog_unavailable", "catalog_too_large", "invalid_catalog", "timeout"].includes(value.code))) {
       throw new TypeError("Invalid model discovery response");
     }
     return { ok: value.ok, reachable: value.reachable, models: [...value.models], message: value.message,

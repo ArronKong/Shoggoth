@@ -19,6 +19,15 @@ const recommendationForRequest = (request: McpConnectionRequest) => mcpRecommend
   registryName: request.registryName, catalogId: request.registryName ? mcpBrandId(request.registryName) : undefined, url: request.url,
 });
 
+function isPendingRequest(request: McpConnectionRequest): boolean {
+  return mcpRequestStatus(request) === "pending"
+    && request.continuation !== "scheduled" && request.continuation !== "unknown";
+}
+
+function needsConnectorSetup(server: McpServer): boolean {
+  return server.status !== "ready" && server.status !== "checking";
+}
+
 function matchesConnection(request: McpConnectionRequest, server: McpServer): boolean {
   if (request.registryName) return server.source.kind === "registry" && server.source.registryName === request.registryName;
   if (!request.url || server.transport.kind !== "remote") return false;
@@ -60,20 +69,25 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
   const scope = `${backendId}:${agentId}:${sessionKey}`;
   const activeScope = useRef<string | null>(null);
   activeScope.current = visible && !group ? scope : null;
+  const requestPoll = useRef<AbortController | null>(null);
   const lookup = useRef<AbortController | null>(null);
   const completing = useRef<object | null>(null);
-  const visibleItems = items.filter(item => !dismissedIds.includes(item.requestId));
-  const request = visibleItems.find(item => item.requestId === selectedId);
+  const pendingItems = items.filter(item => isPendingRequest(item) && !dismissedIds.includes(item.requestId));
   const setupTargets = (item: McpConnectionRequest) => servers.filter(server => item.serverIds?.includes(server.id));
+  const visibleItems = pendingItems.filter(item => item.kind !== "setup" || setupTargets(item).some(needsConnectorSetup));
+  const request = pendingItems.find(item => item.requestId === selectedId);
   const selectedTargets = request?.kind === "setup" && setupDialog ? setupTargets(request) : [];
   const setupServer = selectedTargets.find(server => server.id === setupDialog?.serverId);
-  const activeConnection = connection && request?.kind === "connection" && mcpRequestStatus(request) === "pending" ? connection : null;
+  const activeConnection = request?.kind === "connection" ? connection : null;
   const activeServer = activeConnection?.servers.find(server => server.id === activeConnection.serverId);
   const activeRecommendation = activeServer ? mcpRecommendationForTarget(recommendations, { server: activeServer,
     catalogId: activeServer.source?.kind === "registry" ? mcpBrandId(activeServer.source.registryName) : undefined }) : activeConnection?.recommendation;
   const pendingKey = activeConnection?.item ? `registry:${activeConnection.item.registryName}` : activeRecommendation ? `preset:${activeRecommendation.id}` : undefined;
 
   const closeRequest = useCallback(() => {
+    lookup.current?.abort();
+    lookup.current = null;
+    setOpening(false);
     setSelectedId(null);
     setValues({});
     setConnection(null);
@@ -82,17 +96,11 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
   }, []);
   const dismissRequest = (requestId: string) => {
     setDismissedIds(ids => [...ids, requestId].slice(-MAX_DISMISSED_REQUESTS));
-    if (selectedId === requestId) {
-      lookup.current?.abort();
-      lookup.current = null;
-      setOpening(false);
-      closeRequest();
-    }
+    if (selectedId === requestId) closeRequest();
   };
-  useEffect(() => { setItems([]); }, [scope]);
+  useEffect(() => { setItems([]); setServers([]); }, [scope]);
   useEffect(() => {
     closeRequest();
-    setOpening(false);
     setBusy(false);
     return () => {
       lookup.current?.abort();
@@ -100,20 +108,25 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
       completing.current = null;
     };
   }, [scope, visible, group, closeRequest]);
+  useEffect(() => {
+    if (selectedId && !request) closeRequest();
+  }, [selectedId, request, closeRequest]);
 
   useEffect(() => {
     if (!visible || group || !sessionKey || !agentId) return;
     const controller = new AbortController();
+    requestPoll.current = controller;
     let pending = false;
     const load = async () => {
       if (pending || document.visibilityState === "hidden") return;
       pending = true;
       try {
         const result = await listMcpRequests({ backendId, agentId, sessionKey }, controller.signal);
-        const installed = result.items.some(item => item.kind === "setup") ? await listMcpConnectors(controller.signal) : null;
-        if (!controller.signal.aborted) {
-          setItems(result.items);
-          if (installed) setServers(installed.servers);
+        if (controller.signal.aborted) return;
+        setItems(result.items);
+        if (result.items.some(item => item.kind === "setup" && isPendingRequest(item))) {
+          const installed = await listMcpConnectors(controller.signal);
+          if (!controller.signal.aborted) setServers(installed.servers);
         }
       } catch {
         // Chat remains usable when the local management plane is unavailable.
@@ -127,6 +140,7 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
     window.addEventListener(MCP_CHANGE_EVENT, changed);
     return () => {
       controller.abort();
+      requestPoll.current = null;
       clearInterval(timer);
       window.removeEventListener(MCP_CHANGE_EVENT, changed);
     };
@@ -180,12 +194,16 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
     setBusy(true);
     setError("");
     try {
-      await completeMcpRequest({
+      const result = await completeMcpRequest({
         requestId: request.requestId,
         ...(serverId && request.kind !== "setup" ? { serverId } : {}),
         ...(request.kind === "secret" ? { fields: mcpRequestFields(request, values) } : {}),
       });
       if (isCurrent()) {
+        if (result.status === "completed") {
+          requestPoll.current?.abort();
+          setItems(current => current.filter(item => item.requestId !== request.requestId));
+        }
         closeRequest();
         setReload(value => value + 1);
       }
@@ -201,12 +219,9 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
 
   if (!visible) return null;
   if (group) return <div className={s.requestList} role="note"><p>{tr("privateOnly")}</p></div>;
-  if (!visibleItems.length) return null;
-  return <div className={s.requestList} data-mcp-connection-requests aria-label={tr("request")}>
-    {visibleItems.map(item => {
-      const status = mcpRequestStatus(item);
-      const actionable = status === "pending" && item.continuation !== "unknown";
-      const statusLabel = status === "completed" ? tr("requestDone") : status === "expired" ? tr("requestExpired") : tr("errors.ackUnknown");
+  if (!visibleItems.length && !request) return null;
+  const cards = visibleItems.map(
+    item => {
       if (item.kind === "connection") {
         const identity = item.registryName || item.url || item.title;
         const recommendation = recommendationForRequest(item);
@@ -220,12 +235,11 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
           <div className={s.requestIdentity}>
             <h3>{name}</h3>
             <p title={recommendation || summary ? item.purpose : undefined}>{description}</p>
-            {!actionable && <p className={s.muted}>{statusLabel}</p>}
           </div>
           <div className={s.requestActions}>
-            {actionable && <button type="button" className="btn-secondary btn-sm" disabled={opening || busy}
+            <button type="button" className="btn-secondary btn-sm" disabled={opening || busy}
               title={t("mcpConnectors.expires", { time: new Date(item.expiresAt).toLocaleString() })}
-              onClick={() => void openConnection(item)}>{tr(current && opening ? "loading" : "add")}</button>}
+              onClick={() => void openConnection(item)}>{tr(current && opening ? "loading" : "add")}</button>
             <DismissRequestButton label={dismissLabel} onClick={() => dismissRequest(item.requestId)} />
           </div>
           {current && !activeConnection && error && <p className={`${s.error} ${s.requestError}`} role="alert">{error}</p>}
@@ -233,16 +247,13 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
       }
 
       if (item.kind === "setup") {
-        const targets = setupTargets(item);
+        const targets = setupTargets(item).filter(needsConnectorSetup);
         const primary = targets.find(server => server.id === item.serverId) ?? targets[0];
-        const ready = targets.length === item.serverIds?.length && targets.every(server => server.status === "ready");
         const single = item.serverIds?.length === 1 ? targets[0] : undefined;
         const identity = single?.source?.kind === "registry" ? single.source.registryName : item.title;
         const name = mcpConnectorName(identity, single?.name || item.title);
         const detailsLabel = t("mcpConnectors.requestDetails", { name });
-        const description = status === "pending" && item.continuation === "unknown" ? tr("setupUnknown")
-          : !actionable ? statusLabel : ready ? tr("setupResuming")
-          : single ? tr(`statuses.${single.status}`) : tr("setupWaiting");
+        const description = single ? tr(`statuses.${single.status}`) : tr("setupWaiting");
         const setupAction = (server: McpServer) => {
           if (server.status !== "signedOut" && server.status !== "needsSetup") return null;
           return <button type="button" className="btn-secondary btn-sm" disabled={opening || busy} onClick={() => openSetup(item, server.id, true)}>
@@ -259,10 +270,10 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
             <p title={description}>{description}</p>
           </div>
           <div className={s.requestActions}>
-            {actionable && single && setupAction(single)}
+            {single && setupAction(single)}
             <DismissRequestButton label={t("mcpConnectors.requestDismiss", { name })} onClick={() => dismissRequest(item.requestId)} />
           </div>
-          {actionable && !ready && !single && targets.length > 0 && <div className={s.requestServices}>
+          {!single && <div className={s.requestServices}>
             {targets.map(server => {
               const label = `${server.name} · ${tr(`statuses.${server.status}`)}`;
               return <div key={server.id} className={s.requestService}>
@@ -275,10 +286,13 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
 
       return <section className={s.requestCard} key={item.requestId}>
         <h3>{item.title}</h3><p>{item.purpose}</p>
-        <p className={s.muted}>{!actionable ? statusLabel : t("mcpConnectors.expires", { time: new Date(item.expiresAt).toLocaleString() })}</p>
-        {actionable && <button type="button" className={s.button} onClick={() => openRequest(item)}>{tr("requestSecret")}</button>}
+        <p className={s.muted}>{t("mcpConnectors.expires", { time: new Date(item.expiresAt).toLocaleString() })}</p>
+        <button type="button" className={s.button} disabled={opening || busy} onClick={() => openRequest(item)}>{tr("requestSecret")}</button>
       </section>;
-    })}
+    },
+  );
+  return <>
+    {cards.length > 0 && <div className={s.requestList} data-mcp-connection-requests aria-label={tr("request")}>{cards}</div>}
     <Modal open={request?.kind === "secret"} onClose={() => { if (!busy) closeRequest(); }}
       dismissible={!busy} title={request?.title || tr("request")} width={600} className={s.modal}>
       <div className={s.detail}>
@@ -287,12 +301,12 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
           const key = `${field.kind}:${field.name}`;
           return <label className={s.field} key={key}>
             <span>{field.label}</span>
-            <input type="password" autoComplete="off" spellCheck={false} disabled={busy} value={values[key] || ""}
+            <input className={s.requestSecretInput} type="password" autoComplete="off" spellCheck={false} disabled={busy} value={values[key] || ""}
               onChange={event => setValues(previous => ({ ...previous, [key]: event.target.value }))} />
           </label>;
         })}</div>
         {error && <p className={s.error} role="alert">{error}</p>}
-        <div className={s.actions}><button type="button" className={s.primary} disabled={busy} onClick={() => void complete()}>{tr(busy ? "working" : "finish")}</button></div>
+        <div className={s.actions}><button type="button" className="btn-dark btn-sm" disabled={busy} onClick={() => void complete()}>{tr(busy ? "working" : "finish")}</button></div>
       </div>
     </Modal>
     {activeConnection && <McpConnectorDialog key={`${selectedId}:${activeConnection.serverId || "new"}`}
@@ -312,7 +326,6 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
         onSelect: serverId => setSetupDialog({ ...setupDialog, serverId }),
       } : undefined}
       onClose={closeRequest} onChanged={() => setReload(value => value + 1)}
-      onReady={setupDialog.completeOnReady && request && mcpRequestStatus(request) === "pending" && request.continuation !== "unknown"
-        ? () => void complete() : undefined} />}
-  </div>;
+      onReady={setupDialog.completeOnReady ? () => void complete() : undefined} />}
+  </>;
 }

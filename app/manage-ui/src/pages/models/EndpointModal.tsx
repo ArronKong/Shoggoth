@@ -109,7 +109,7 @@ export default function EndpointModal({
   const [chosen, setSelected] = useState<string[]>(() => [...new Set(endpoint?.models ?? [])]);
   const [fetched, setFetched] = useState<string[]>([]);
   const [fetching, setFetching] = useState(false);
-  const [fetchNote, setFetchNote] = useState<string | null>(null);
+  const [fetchNote, setFetchNote] = useState<string | { translationKey: string } | null>(null);
   const [manual, setManual] = useState("");
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -175,11 +175,13 @@ export default function EndpointModal({
         const result = await controller.validate(request, abort.signal);
         if (epoch !== fetchEpoch.current) return;
         setFetched(result.models ?? []);
-        if (!result.ok) setFetchNote(result.code
-          ? t(result.code === "authentication_failed" ? "models.settings.endpoints.fetchAuthFailed" : "models.settings.endpoints.fetchFailed")
-          : result.message || t("common.error"));
-        else if (!result.models?.length) {
-          setFetchNote(t("models.settings.endpoints.fetchEmpty"));
+        if (result.code === "catalog_after_save") {
+          setFetchNote({ translationKey: "models.settings.endpoints.fetchCatalogAfterSave" });
+        } else if (!result.ok) {
+          const translationKey = result.code === "authentication_failed" ? "models.settings.endpoints.fetchAuthFailed" : "models.settings.endpoints.fetchFailed";
+          setFetchNote(result.code ? { translationKey } : result.message || { translationKey: "common.error" });
+        } else if (!result.models?.length) {
+          setFetchNote({ translationKey: "models.settings.endpoints.fetchEmpty" });
         }
       } catch (error) {
         if (epoch !== fetchEpoch.current || abort.signal.aborted) return;
@@ -541,7 +543,9 @@ export default function EndpointModal({
             onChange={(event) => setBaseUrl(event.target.value)}
           />
         </Field>
-        <Field label={t("models.settings.endpoints.apiKey")}>
+        <Field label={t("models.settings.endpoints.apiKey")}
+          hint={controller.backend === "shoggoth" && endpoint?.hasApiKey
+            ? t("models.settings.endpoints.keepSavedApiKey") : undefined}>
           <ProviderSecretField
             secret={{
               value: null,
@@ -671,7 +675,9 @@ export default function EndpointModal({
           />
         )}
         {fetching && <p className={styles.fetchNote}>{t("models.settings.endpoints.fetching")}</p>}
-        {!fetching && fetchNote && <p className={styles.fetchNote}>{fetchNote}</p>}
+        {!fetching && fetchNote && <p className={styles.fetchNote}>
+          {typeof fetchNote === "string" ? fetchNote : t(fetchNote.translationKey)}
+        </p>}
         {visibleChips.length > 0 && (
           <div className={styles.chips}>
             {visibleChips.map((model) => {

@@ -177,7 +177,7 @@ export default function InspirationAutoGrowth({ onOpen, onChange, noticeTarget }
     <Popover.Portal>
       <Popover.Positioner className={styles.positioner} side="left" sideOffset={8} align="start" collisionPadding={14}
         collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }}>
-        <Popover.Popup className={styles.popup} data-view={view} aria-busy={busy} style={{ height: panelHeight }}
+        <Popover.Popup className={`${styles.popup} ui-floating-surface`} data-view={view} aria-busy={busy} style={{ height: panelHeight }}
           aria-labelledby={view === 'overview' ? 'inspiration-growth-label' : 'inspiration-growth-picker-label'}
           aria-describedby={view === 'overview' && executors.length === 0 ? 'inspiration-growth-hint' : undefined}>
           <GrowthPanel page="overview" active={view === 'overview'} onHeight={setPanelHeight}>
@@ -223,7 +223,7 @@ export default function InspirationAutoGrowth({ onOpen, onChange, noticeTarget }
                 const checked = selected.some(value => keyOf(value) === keyOf(choice.value));
                 const label = choice.name + ' · ' + choice.backendName + (choice.available ? '' : ' · ' + t('inspiration.unavailable'));
                 return <AgentPickerOption key={keyOf(choice.value)} agentId={choice.value.agentId} name={choice.name}
-                  label={label} checked={checked} disabled={busy || (!choice.available && !checked)} onClick={() => {
+                  label={label} checked={checked} showCheck={false} disabled={busy || (!choice.available && !checked)} onClick={() => {
                     if (saving.current || (!choice.available && !checked)) return;
                     setSelected(values => checked ? values.filter(value => keyOf(value) !== keyOf(choice.value)) : [...values, choice.value]);
                   }} />;

@@ -12,7 +12,7 @@ function canonicalGroupSendPayload(value) {
     mentions: [...(value.mentions ?? value.mentionMemberIds ?? [])],
     replyTo: value.replyTo ?? value.replyToSeq ?? null,
     taskId: value.taskId ?? null,
-    attachments: (value.attachments ?? []).map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })),
+    attachments: (value.attachments ?? []).map(({ id, name, mimeType, size, local }) => ({ id, name, mimeType, size, ...(local === true ? { local } : {}) })),
     requestMode: value.requestMode ?? "auto",
     discussionId: value.requestedDiscussionId ?? value.discussionId ?? null,
     summaryMemberId: value.summaryMemberId ?? null,

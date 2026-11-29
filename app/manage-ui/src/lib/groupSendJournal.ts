@@ -33,7 +33,7 @@ const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 export function canonicalGroupSendPayload(groupId: string, input: GroupSendInput): string {
   return JSON.stringify({ groupId, clientMessageId: input.clientMessageId, body: input.body, mentions: input.mentions ?? [],
     replyTo: input.replyTo ?? null, taskId: input.taskId ?? null,
-    attachments: (input.attachments ?? []).map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })),
+    attachments: (input.attachments ?? []).map(({ id, name, mimeType, size, local }) => ({ id, name, mimeType, size, ...(local === true ? { local } : {}) })),
     requestMode: input.requestMode ?? "auto", discussionId: input.discussionId ?? null,
     summaryMemberId: input.summaryMemberId ?? null, expectedPolicyVersion: input.expectedPolicyVersion ?? null });
 }
@@ -49,7 +49,7 @@ const phases = new Set<SendPhase>(["prepared", "submitting", "accepted_awaiting_
 function validAttachment(value: unknown): value is InspirationAttachment {
   const item = value as InspirationAttachment;
   return !!item && part(item.id) && typeof item.name === "string" && typeof item.mimeType === "string"
-    && Number.isSafeInteger(item.size) && item.size > 0;
+    && Number.isSafeInteger(item.size) && item.size > 0 && (item.local === undefined || (item.local === true && item.textOffset === undefined));
 }
 function validComposer(value: unknown): value is GroupComposer {
   const item = value as GroupComposer;

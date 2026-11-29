@@ -689,6 +689,7 @@ export default function DashboardPage() {
           ? () => askInChat(openRun.backendId, runSessionKey, visibleRunText)
           : undefined}
         onOpenGroupChat={groupChat ? () => navigate(cronGroupChatPath(groupChat)) : undefined}
+        rerun={openRun && !openRun.systemManaged ? { jobId: openRun.jobId, onTriggered: refresh } : undefined}
         // 与 Cron 页同一个编辑：跳过去直接打开该任务的编辑表单。
         onEdit={() => {
           if (openRun) navigate(`/cron?job=${encodeURIComponent(openRun.jobId)}&edit=1`);

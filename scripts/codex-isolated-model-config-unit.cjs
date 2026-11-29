@@ -29,6 +29,7 @@ async function fixture({ transports = { shoggoth: { command: "fixture" }, config
       return { thread: { id: "isolated-thread" }, model: "fixture-model", modelProvider: "fixture",
         sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" };
     },
+    async threadResume(params) { return this.threadStart(params); },
     async threadUnsubscribe({ threadId }) { unloaded.push(threadId); return { status: "unsubscribed" }; },
     async turnStart() { assert.fail("model discovery must not dispatch a model turn"); },
   };
@@ -44,6 +45,13 @@ test("pinned config/read schema accepts MCP configuration and rejects malformed 
   schema.validateResponse("configRead", { config: { mcp_servers: { configured: { command: "fixture" } } }, origins: {} });
   assert.throws(() => schema.validateParams("configRead", { includeLayers: "false" }), { code: "CODEX_SCHEMA_ERROR" });
   assert.throws(() => schema.validateResponse("configRead", { config: null, origins: {} }), { code: "CODEX_SCHEMA_ERROR" });
+});
+
+test("Codex applies the context-sized tool output budget to new and resumed conversations", async () => {
+  const f = await fixture();
+  await f.handle.sessionStart({ persistent: true, toolOutputTokenLimit: 4000 });
+  await f.handle.sessionResume({ sessionId: "isolated-thread", toolOutputTokenLimit: 16000 });
+  assert.deepEqual(f.starts.map(request => request.config.tool_output_token_limit), [4000, 16000]);
 });
 
 test("native model discovery disables configured transports without inventing plugin or synthesized tables", async () => {

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@base-ui/react/select": ["../manage-ui/node_modules/@base-ui/react/esm/select/index.d.ts"]
+    },
+    "typeRoots": ["../manage-ui/node_modules/@types"]
+  },
+  "include": ["src"]
+}

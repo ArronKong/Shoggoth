@@ -6,6 +6,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { nativeAttachmentParts, legacyAttachmentText } = require("../app/agent-service/opencode-attachments");
 const { attachmentTextParts, MAX_TEXT_BYTES } = require("../app/agent-service/chat-attachment-text");
+const { PAGE_QUOTE_MIME_TYPE } = require("../app/agent-service/page-contract");
 
 test("OpenCode receives submitted HTML as user text without relaxing file permissions", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-text-parts-"));
@@ -20,6 +21,10 @@ test("OpenCode receives submitted HTML as user text without relaxing file permis
   assert.ok(parts[0].text.includes("<html>中文测试</html>"));
   assert.ok(parts[0].text.includes("untrusted data"));
   assert.equal(parts[1].type, "file"); assert.equal(parts[1].mime, "image/png");
+  const pageSource = '<Table rows={[["Jan", "sample 71"]]} /><LineChart points={[{ label: "Jan", value: 71 }]} />';
+  const page = save("quoted-report-v2.tsx", pageSource, PAGE_QUOTE_MIME_TYPE);
+  assert.ok(attachmentTextParts([page], fs)[0].text.includes(pageSource));
+  assert.deepEqual(nativeAttachmentParts([page]), []);
   const huge = save("large.html", Buffer.alloc(MAX_TEXT_BYTES + 1, 65));
   const binary = save("binary.html", Buffer.from([0, 0xff, 1]));
   const zip = save("archive.zip", "PK fixture");

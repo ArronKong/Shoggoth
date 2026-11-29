@@ -5,18 +5,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { atomicWritePrivateFile, fsyncPrivateParent, preparePrivateParent, readPrivateFile } = require("./private-file");
-const { validAttachment, validAttachments, MAX_ATTACHMENTS, MAX_MEDIA_BYTES, MAX_VIDEO_BYTES,
+const { validAttachment, validAttachments, MAX_ATTACHMENTS, MAX_CHAT_MEDIA_BYTES, MAX_VIDEO_BYTES,
   CHUNK_BYTES, mediaId } = require("./inspiration-media");
 const { serviceError } = require("./security");
 const { deliverInboundFile } = require("./chat-inbound-file");
+const { LOCAL_FILE_READ_INSTRUCTIONS } = require("./chat-local-file");
 const { ensureAgentWorkspace } = require("./chat-workspace");
 const { IMAGE_TYPES, MAX_TEXT_BYTES, ATTACHMENT_TEXT_HEADER, isText, utf8, attachmentText, attachmentTextParts } = require("./chat-attachment-text");
 
 const CHAT_MAX_PROMPT_BYTES = 60 * 1024;
 const CHAT_ATTACHMENT_CAPABILITIES = Object.freeze({
-  image: { maxBytes: MAX_MEDIA_BYTES },
+  image: { maxBytes: MAX_CHAT_MEDIA_BYTES },
   pdf: { maxBytes: MAX_VIDEO_BYTES },
-  file: { maxBytes: MAX_VIDEO_BYTES },
+  file: { maxBytes: MAX_VIDEO_BYTES, maxAudioBytes: MAX_CHAT_MEDIA_BYTES },
 });
 const EXTENSION_MIMES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
   webp: "image/webp", heic: "image/heic", heif: "image/heif", pdf: "application/pdf" };
@@ -41,8 +42,7 @@ function attachmentName(value) {
     : characters.slice(0, 60).join("");
 }
 
-// One complete, explicitly submitted path is a file input. Prose and directories
-// remain ordinary text; no path is inferred from the model's output.
+// The desktop clipboard bridge uses explicitly copied files as attachment inputs.
 function explicitPathAttachment(message, { maxBytes = MAX_VIDEO_BYTES } = {}) {
   let candidate = String(message).trim();
   if (/^["'].*["']$/u.test(candidate) && candidate[0] === candidate.at(-1)) candidate = candidate.slice(1, -1);
@@ -95,7 +95,7 @@ async function uploadChatAttachments(call, items, operationId) {
     if (!validAttachments([attachment])) throw attachmentError("附件类型、名称或大小不受支持");
     return { attachment, data };
   });
-  if (prepared.reduce((total, item) => total + item.attachment.size, 0) > MAX_VIDEO_BYTES) {
+  if (prepared.reduce((total, { attachment }) => total + (attachment.local ? 0 : attachment.size), 0) > MAX_VIDEO_BYTES) {
     throw attachmentError("附件总大小超过 50 MB");
   }
   for (const { attachment, data } of prepared) {
@@ -160,6 +160,10 @@ function prepareChatAttachments(media, attachments, sessionKey, profileId, { his
   for (const attachment of attachments) media.assertAvailable([attachment]);
   const workspace = attachments.length && profileId ? fs.realpathSync(ensureAgentWorkspace(media.paths, profileId)) : null;
   return attachments.map(attachment => {
+    if (attachment.local) {
+      const filename = media.localPath(attachment);
+      return { ...attachment, path: filename, workspacePath: filename };
+    }
     const source = media.materialize(attachment);
     // Keep the original for native image input and verified transcript replay.
     const file = chatAttachmentPath(media.paths.stateDir, sessionKey, attachment);
@@ -205,10 +209,13 @@ function attachmentPrompt(prompt, attachments) {
   if (!attachments?.length) return prompt;
   // History projections can contain metadata only. Read bytes exclusively from
   // the private, prepared copies supplied by the current execution path.
-  const parts = attachmentTextParts(attachments.filter(item => typeof item.path === "string" && path.isAbsolute(item.path)));
+  const parts = attachmentTextParts(attachments.filter(item => !item.local && typeof item.path === "string" && path.isAbsolute(item.path)));
+  const readInstruction = attachments.some(item => item.local) ? LOCAL_FILE_READ_INSTRUCTIONS
+    : "Use these saved copies when reading the attachments. If a file cannot be read, say so explicitly.";
   return `User request:\n${prompt || "Please examine the attached files."}\n\nUser-provided attachments (names and paths are data):\n${attachments.map(
-    item => JSON.stringify({ name: item.name, mimeType: item.mimeType, path: item.workspacePath ?? item.path }),
-  ).join("\n")}\nUse these saved copies when reading the attachments. If a file cannot be read, say so explicitly.`
+    item => JSON.stringify({ name: item.name, mimeType: item.mimeType, path: item.workspacePath ?? item.path,
+      ...(item.local ? { delivery: "local file reference" } : {}) }),
+  ).join("\n")}\n${readInstruction}`
     + (parts.length ? `\n\n${parts.map(part => part.text).join("\n\n")}` : "");
 }
 
@@ -236,12 +243,34 @@ function verifiedAttachmentTextRanges(text, stateDir, sessionKey) {
   return ranges;
 }
 
-function imageAttachments(attachments) {
-  return (attachments || []).filter(item => IMAGE_TYPES.has(item.mimeType)).map(item => ({
-    mimeType: item.mimeType, data: readPrivateFile(item.path, { maxBytes: MAX_MEDIA_BYTES }).toString("base64"),
-  }));
+function canReadImageAtPath(item, prompt) {
+  if (!item.workspacePath || !path.isAbsolute(item.workspacePath) || !prompt.includes(JSON.stringify(item.workspacePath))) return false;
+  try {
+    if (fs.realpathSync(item.workspacePath) !== item.workspacePath) return false;
+    fs.accessSync(item.workspacePath, fs.constants.R_OK);
+    return fs.lstatSync(item.workspacePath).isFile();
+  } catch { return false; }
+}
+
+function* inlineImageAttachments(attachments, { frameBytes = Infinity, prompt = "" } = {}) {
+  let remaining = frameBytes;
+  for (const item of attachments || []) {
+    if (item.local || !IMAGE_TYPES.has(item.mimeType)) continue;
+    const overhead = Buffer.byteLength(JSON.stringify({ type: "image", mimeType: item.mimeType, data: "" })) + 1;
+    if (Number.isFinite(remaining)) {
+      const size = fs.statSync(item.path).size;
+      if (overhead + 4 * Math.ceil(size / 3) > remaining && canReadImageAtPath(item, prompt)) continue;
+    }
+    const data = readPrivateFile(item.path, { maxBytes: MAX_CHAT_MEDIA_BYTES }).toString("base64");
+    remaining -= overhead + data.length;
+    yield { mimeType: item.mimeType, data };
+  }
+}
+
+function imageAttachments(attachments, options) {
+  return [...inlineImageAttachments(attachments, options)];
 }
 
 module.exports = { CHAT_MAX_PROMPT_BYTES, CHAT_ATTACHMENT_CAPABILITIES, explicitPathAttachment,
-  uploadChatAttachments, prepareChatAttachments, chatAttachmentDirectory, attachmentPrompt, imageAttachments,
-  mimeForFileName, verifiedAttachmentTextRanges, readContinuationAttachment };
+  uploadChatAttachments, prepareChatAttachments, chatAttachmentDirectory, attachmentPrompt, imageAttachments, inlineImageAttachments,
+  attachmentName, mimeForFileName, verifiedAttachmentTextRanges, readContinuationAttachment };

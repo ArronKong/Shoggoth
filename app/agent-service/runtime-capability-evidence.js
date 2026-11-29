@@ -130,7 +130,7 @@ function assertRuntimeOperation(handle, operation) {
 function assertRuntimeAttachments(handle, attachments = []) {
   if (!handle?.capabilityEvidence || !Array.isArray(attachments)) return;
   for (const attachment of attachments) {
-    const kind = attachment.mimeType?.startsWith("image/") ? "image"
+    const kind = attachment.local ? "file" : attachment.mimeType?.startsWith("image/") ? "image"
       : attachment.mimeType === "application/pdf" ? "pdf" : "file";
     if (handle.capabilityEvidence.observations[`attachment.${kind}`]?.state !== "supported") {
       throw serviceError("RUNTIME_ATTACHMENT_UNSUPPORTED", "Runtime lacks the required attachment capability");

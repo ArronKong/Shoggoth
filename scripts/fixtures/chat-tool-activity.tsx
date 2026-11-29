@@ -5,6 +5,8 @@ import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import i18n from "../../app/manage-ui/src/i18n";
+import { chatRecoveryCode, chatRecoveryCopy } from "../../app/manage-ui/src/components/ChatRecoveryActions";
+import type { RuntimeContextUsage } from "../../app/manage-ui/src/types";
 import "../../app/manage-ui/src/styles.css";
 import "../../app/manage-ui/src/manage-skin.css";
 
@@ -16,15 +18,23 @@ const language = options.get("language") || "zh-CN";
 const runtime = options.get("runtime") || "codex";
 const proactive = options.get("scenario") === "proactive";
 const meterScenario = options.get("scenario") === "context-meter";
+const pagedRecovery = options.get("scenario") === "error-recovery" && options.get("code") === "CONTEXT_INPUT_TOO_LARGE";
+const liveCleanup = options.get("testCase") === "CODEX_RUNTIME_CLEANUP_INCOMPLETE";
 const meterCase = options.get("meterCase");
+const liveMeter = meterCase === "live" || meterCase === "live-cold";
+const nextMeterRun = "meter-next-turn";
 const heartbeatId = `notice-${"1".repeat(64)}`, reviewId = `notice-${"2".repeat(64)}`;
 const agentId = backend === "openclaw" ? "main" : `${backend}-activity`;
 const sessionKey = proactive ? "da0087b1-1407-4806-bf91-fde0580a007f" : "main";
 const key = `agent:${agentId}:${sessionKey}`;
 const now = Date.now();
-const sessions = [{ key, agentId, agentName: `${backend} · ${runtime}`, backendId: backend, updatedAt: now }];
+const sessions: Array<{ key: string; agentId: string; agentName: string; backendId: string;
+  updatedAt: number; contextUsage?: RuntimeContextUsage }> = [
+  { key, agentId, agentName: `${backend} · ${runtime}`, backendId: backend, updatedAt: now },
+];
 const intro = { id: "activity-user", role: "user", content: language === "en" ? "Check Agents and scheduled tasks." : "核对助理与定时任务。", timestamp: now - 1000 };
 let history: any[] = options.get("scenario") === "openclaw-long" ? openClawLongToolHistory()
+  : options.get("scenario") === "error-recovery" ? recoveryHistory()
   : options.get("scenario") === "failed-turn" ? failedTurnHistory()
   : options.get("scenario") === "native-progress-cold" ? nativeProgressHistory()
   : options.get("scenario") === "native-long" ? nativeLongToolHistory()
@@ -33,8 +43,8 @@ let history: any[] = options.get("scenario") === "openclaw-long" ? openClawLongT
     content: [{ type: "text", text: index === 0 ? "Scheduled heartbeat report" : "Daily Spark Notes report" }],
     timestamp: now + index, shoggoth: { proactiveNotice: { id, kind: index === 0 ? "heartbeat" : "inspiration" } } }))] : [intro];
 const zh = language === "zh-CN";
-const contextUsage = { runtimeSessionId: "fixture-thread", usedTokens: 403750, contextWindow: 475000,
-  quality: runtime === "pi" ? "estimated" : "exact", source: "runtime_event", observedAt: now };
+const contextUsage = { runtimeSessionId: "fixture-thread", usedTokens: liveMeter ? 50_000 : 403750, contextWindow: 475000,
+  quality: runtime === "pi" ? "estimated" : "exact", source: "runtime_event", observedAt: now } satisfies RuntimeContextUsage;
 const meterWindow = backend === "openclaw" ? 128000 : backend === "hermes" ? 200000 : contextUsage.contextWindow;
 const gatewayUsed = backend === "openclaw" ? 76800 : 150000;
 const meterPermission = backend === "hermes" ? { id: "inherit", label: "Inherit" }
@@ -42,7 +52,11 @@ const meterPermission = backend === "hermes" ? { id: "inherit", label: "Inherit"
 const meterCaps = { attachments: {}, slash: true, permissions: { scope: "session", apply: "next-turn",
   defaultMode: meterPermission.id, options: [meterPermission] } };
 let snapshotReads = 0;
+let meterOperation: { id: string; runId: string } | undefined;
+let liveMeterOperationId: string | undefined;
 const otherMeterKey = `agent:${agentId}:other-meter`;
+const unmeasuredAgent = `${agentId}-unmeasured`;
+const unmeasuredMeterKey = `agent:${unmeasuredAgent}:main`;
 let releaseSnapshot: (() => void) | undefined;
 if (meterScenario) {
   Object.assign(sessions[0], { agentName: backend === "shoggoth" ? (runtime === "pi" ? "Pi" : "Codex") : backend, label: "上下文预览",
@@ -53,7 +67,11 @@ if (meterScenario) {
     { role: "assistant", id: "meter-answer", content: "这个示例可以在输入框里查看上下文明细。", timestamp: now - 15_000,
       ...(backend === "shoggoth" ? { shoggoth: { nativeUiVersion: 1, runId: "meter-turn" }, responseMetadata: { context: {
         usedTokens: contextUsage.usedTokens, windowTokens: meterWindow, quality: contextUsage.quality } } } : {}) }];
-  if (meterCase === "switch") sessions.push({ ...sessions[0], key: otherMeterKey, updatedAt: now - 10000 });
+  if (meterCase === "switch") {
+    sessions.push({ ...sessions[0], key: otherMeterKey, updatedAt: now - 10000,
+      contextUsage: { ...contextUsage, runtimeSessionId: "other-fixture-thread", usedTokens: 142500 } });
+    sessions.push({ key: unmeasuredMeterKey, agentId: unmeasuredAgent, agentName: "Unmeasured Agent", backendId: backend, updatedAt: now - 20000 });
+  }
 }
 const text = {
   directory: zh ? "查看助理列表" : "View the Agent directory",
@@ -78,6 +96,17 @@ localStorage.setItem("shoggoth.chat.immersive.v1", options.get("immersive") === 
 void i18n.changeLanguage(language);
 document.documentElement.setAttribute("data-theme", options.get("theme") || "light");
 state.requests = [];
+let restartCalls = 0;
+let finishRestart: (() => void) | undefined;
+if (options.get("code") === "CODEX_RUNTIME_CLEANUP_INCOMPLETE" && options.get("testCase") !== "cleanup-web") {
+  state.openclawDesktop = { getComputerState: async () => ({ ok: true, value: {} }),
+    async reloadComputerPermissions() {
+      restartCalls++;
+      if (restartCalls === 1) return { ok: false, error: { code: "COMPUTER_PERMISSION_RELOAD_BUSY" } };
+      await new Promise<void>(resolve => { finishRestart = resolve; });
+      return { ok: true, value: {} };
+    } };
+}
 const ready = { type: "event", event: "gateway.ready", payload: {
   protocol: 4, server: { version: "2026.8.1" },
   features: { methods: [], events: [], capabilities: [] },
@@ -94,10 +123,15 @@ class FixtureSocket {
   emit(frame: unknown) { this.onmessage?.({ data: JSON.stringify(frame) }); }
   send(data: string) {
     const request = JSON.parse(data); state.requests.push(request);
-    const payload = request.method === "sessions.list" ? { sessions, hasMore: false }
-      : request.method === "agents.list" ? { agents: [{ id: agentId, name: sessions[0].agentName, backendId: backend }] }
-      : request.method === "chat.history" ? { messages: meterCase === "switch" && request.params.sessionKey === otherMeterKey
-        ? [{ ...history[1], content: "Second meter session", shoggoth: { nativeUiVersion: 1, runId: "other-meter-turn" } }] : history,
+    const settled = request.method === "chat.operation.get" && request.params.idempotencyKey === meterOperation?.id ? meterOperation : null;
+    const payload = settled ? { status: "found", stateAuthority: "native-service", run: { id: settled.runId, status: "completed" } }
+      : request.method === "sessions.list" ? { sessions, hasMore: false }
+      : request.method === "agents.list" ? { agents: [...new Map(sessions.map(row => [row.agentId,
+        { id: row.agentId, name: row.agentName, backendId: row.backendId }])).values()] }
+      : request.method === "chat.history" && pagedRecovery ? recoveryPage(request.params.cursor)
+      : request.method === "chat.history" ? { messages: request.params.sessionKey === otherMeterKey
+        ? [{ ...history[1], content: "Second meter session", shoggoth: { nativeUiVersion: 1, runId: "other-meter-turn" } }]
+        : request.params.sessionKey === unmeasuredMeterKey ? [{ ...intro, content: "Chat without context measurements" }] : history,
         hasMore: false, nextCursor: null, sourceId: `fixture:${request.params.sessionKey}` } : {};
     setTimeout(() => this.emit({ type: "res", id: request.id, ok: true, payload }), 0);
   }
@@ -111,14 +145,15 @@ state.fetch = async (url: unknown, init?: RequestInit) => {
     if (u.pathname.endsWith("/context")) {
       const session = u.searchParams.get("sessionKey"), runId = u.searchParams.get("runId");
       const other = meterCase === "switch" && session === otherMeterKey;
-      check(!init?.method && (other ? runId === "other-meter-turn" : session === key && runId === "meter-turn")
+      const next = liveMeter && runId === nextMeterRun;
+      check(!init?.method && (other ? runId === "other-meter-turn" : session === key && (runId === "meter-turn" || next))
         && u.searchParams.get("backend") === backend && backend === "shoggoth", "read only the matching session and turn");
       snapshotReads++;
-      if (meterCase === "switch" && !other) await new Promise<void>(resolve => { releaseSnapshot = resolve; });
-      return Response.json({ runId, snapshotId: other || meterCase === "missing" ? null : "ctx-" + "a".repeat(64), composition: other || meterCase === "missing" ? null : {
+      if ((meterCase === "switch" && !other) || next) await new Promise<void>(resolve => { releaseSnapshot = resolve; });
+      return Response.json({ runId, snapshotId: other || meterCase === "missing" ? null : "ctx-" + (next ? "b" : "a").repeat(64), composition: other || meterCase === "missing" ? null : {
         historyDelivered: false, toolExposure: runtime === "pi" ? "resident" : "all", toolCount: 48,
         rulesTokens: 8550, definitionTokens: 3400, toolTokens: 21600, memoryTokens: 6720,
-        skillTokens: 2980, historyTokens: 0, messageTokens: 640 } });
+        skillTokens: 2980, historyTokens: 0, messageTokens: next ? 1280 : 640 } });
     }
     if (u.pathname === "/__api/status") return Response.json({ backends: [{ id: backend, connected: true, info: { readyAgentIds: [agentId] } }] });
     if (u.pathname.endsWith("/runtime-models")) return Response.json({ selection: { sessionKey: key, bindingId: "fixture",
@@ -186,6 +221,70 @@ const meterPanel = () => document.querySelector<HTMLElement>("[data-chat-context
 const refreshMeter = (update: object) => {
   Object.assign(sessions[0], update);
   state.socket.emit({ type: "event", event: "sessions.changed", payload: { sessionKey: key } });
+};
+const meterTurnUpdate = (stateName: "delta" | "final", message: object) => state.socket.emit({
+  type: "event", event: "chat", payload: { sessionKey: key, runId: liveMeterOperationId, state: stateName, message },
+});
+const meterTurnOwner = { nativeUiVersion: 1, runId: nextMeterRun, displayId: "native-run:" + nextMeterRun };
+const meterUsageValue = () => meterPanel()?.querySelector<HTMLElement>("header + div span")?.title;
+const meterMessageValue = () => meterPanel()?.querySelector<HTMLElement>('li[data-part="message"] [title]')?.title;
+const meterCompactDisabled = () => meterPanel()?.querySelector<HTMLButtonElement>("footer button")?.disabled;
+const tokenLabel = (n: number) => n.toLocaleString(language);
+const previousMeterUsage = tokenLabel(contextUsage.usedTokens) + " / " + tokenLabel(meterWindow);
+const nextMeterUsed = 52_600;
+const checkPreviousMeterDetails = () => {
+  check(meterUsageValue() === previousMeterUsage && meterMessageValue() === tokenLabel(640)
+    && !meterPanel()?.querySelector('[role="status"]'), "previous totals and categories must stay together");
+};
+state.startMeterTurn = async () => {
+  const input = { role: "user", id: "meter-next-user", content: "继续核对当前会话。", shoggoth: meterTurnOwner, timestamp: now + 1 };
+  if (meterCase === "live") {
+    const composer = meterComposer()!;
+    const field = composer.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, input.content);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = () => composer.querySelector<HTMLButtonElement>('[data-send-entry="composerButton"]:enabled');
+    await wait(send, "ready to send from the composer");
+    send()!.click();
+    const sent = () => state.requests.find((r: any) => r.method === "chat.send" && r.params.message === input.content);
+    await wait(sent, "the composer dispatched the next turn");
+    liveMeterOperationId = sent().params.idempotencyKey;
+  }
+  const sessionListReads = () => state.requests.filter((r: any) => r.method === "sessions.list").length;
+  const readsBeforeTurn = sessionListReads();
+  history.push(input);
+  meterTurnUpdate("delta", { role: "assistant", content: "正在核对…", shoggoth: meterTurnOwner });
+  refreshMeter({ hasActiveRun: true, contextUsage: { ...contextUsage, usedTokens: 52_100, observedAt: now + 1 } });
+  state.socket.emit({ type: "event", event: "session.message", payload: { sessionKey: key } });
+  await wait(() => sessionListReads() > readsBeforeTurn && document.body.textContent?.includes("正在核对…")
+    && !!meterComposer()?.querySelector(`button[title="${i18n.t("chat.stopGenerating")}"]`), "streaming turn updates history and session usage");
+};
+state.checkLiveMeter = async () => {
+  await wait(() => meterCompactDisabled(), "expanded meter while the reply streams");
+  await wait(() => meterMessageValue() === tokenLabel(640), "previous categories survive streaming");
+  checkPreviousMeterDetails();
+  check(snapshotReads === 1, "opening during a turn reads only the previous snapshot");
+  const bounds = meterPanel()!.getBoundingClientRect();
+  return { x: Math.floor(bounds.x - 12), y: Math.floor(bounds.y - 12),
+    width: Math.ceil(bounds.width + 24), height: Math.ceil(bounds.height + 24) };
+};
+state.finishMeterTurn = async () => {
+  const message = { role: "assistant", id: "meter-next-answer", content: "当前会话已核对。", shoggoth: meterTurnOwner,
+    timestamp: now + 2, responseMetadata: { context: { usedTokens: nextMeterUsed, windowTokens: meterWindow, quality: contextUsage.quality } } };
+  history.push(message);
+  if (liveMeterOperationId) meterOperation = { id: liveMeterOperationId, runId: nextMeterRun };
+  // Session totals may still report the streaming measurement when the reply and snapshot arrive.
+  refreshMeter({ hasActiveRun: false });
+  meterTurnUpdate("final", message);
+  await wait(() => releaseSnapshot && document.body.textContent?.includes(message.content), "finished turn requests its new snapshot");
+  checkPreviousMeterDetails();
+  releaseSnapshot!();
+  await wait(() => meterMessageValue() === tokenLabel(1280), "the open popup refreshes automatically");
+  check(meterUsageValue() === tokenLabel(nextMeterUsed) + " / " + tokenLabel(meterWindow)
+    && !meterPanel()?.querySelector('[role="status"]') && snapshotReads === 2, "new totals and categories replace the previous pair");
+  refreshMeter({ contextUsage: { ...contextUsage, usedTokens: nextMeterUsed, observedAt: now + 2 } });
+  await wait(() => meterCompactDisabled() === false, "the finished turn releases compaction");
+  return { snapshotReads, keptWhileStreaming: true, keptWhileLoading: true, refreshed: true };
 };
 state.prepareContextMeter = async () => {
   await wait(() => document.body.textContent?.includes("这个示例") && meterComposer()?.querySelector(".chat-pill--permission"), "session meter and permission control");
@@ -255,6 +354,13 @@ state.clickContextCompact = async () => {
   check(commands().length === 1 && field.value === "My draft", "dispatch once and preserve the draft");
   check(backend === "shoggoth" ? cmd.method === "chat.send" && cmd.params.sessionKey === key && cmd.params.message === "/compact"
     : cmd.method === "sessions.compact" && cmd.params.key === key, "use the session's existing command path");
+  if (backend === "shoggoth") {
+    meterOperation = { id: cmd.params.idempotencyKey, runId: "meter-compaction" };
+    state.socket.emit({ type: "event", event: "chat", payload: {
+      sessionKey: key, state: "final", runId: meterOperation.id, outputDisposition: "silent",
+    } });
+    await wait(() => meterCompactDisabled() === false, "compaction is settled before checking idle measurements");
+  }
   const dark = options.get("theme") === "dark";
   for (const [usedTokens, level, label, color] of [
     [meterWindow * 7 / 10 - 1, "normal", "<70%", dark ? "rgb(166, 168, 175)" : "rgb(133, 135, 140)"],
@@ -274,8 +380,15 @@ state.clickContextCompact = async () => {
 };
 state.switchMeterSession = async () => {
   await wait(() => releaseSnapshot, "first session's snapshot pending");
+  const originalLabel = meterButton()!.getAttribute("aria-label");
+  await i18n.changeLanguage("en");
+  await wait(() => meterButton()?.getAttribute("aria-label") === i18n.t("contextMeter.details") + " · 85%",
+    "the existing ring is translated");
+  check(meterButton()?.getAttribute("aria-label") !== originalLabel, "the language really changed");
   window.dispatchEvent(new CustomEvent("openclaw:open-chat-session", { detail: otherMeterKey }));
   await wait(() => thread()?.innerText.includes("Second meter session") && !document.querySelector("[data-chat-context-details]"), "session change closes panel");
+  check(meterButton()?.getAttribute("aria-label") === i18n.t("contextMeter.details") + " · 30%",
+    "the second chat has its own meter");
   const rect = meterButton()!.getBoundingClientRect();
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 };
@@ -284,7 +397,15 @@ state.checkLateMeterSnapshot = async () => {
   await wait(() => status() === i18n.t("contextMeter.unavailable"), "second session has no snapshot");
   releaseSnapshot!(); await pause();
   check(snapshotReads === 2 && status() === i18n.t("contextMeter.unavailable"), "late response cannot replace the selected session's snapshot");
-  return { backend, snapshotReads, sessionSwitch: true };
+  document.querySelector<HTMLButtonElement>(`button.chat-agent[title="${unmeasuredAgent}"]`)!.click();
+  await wait(() => thread()?.innerText.includes("Chat without context measurements") && !meterButton(),
+    "the other Agent has no observable context");
+  document.querySelector<HTMLButtonElement>(`button.chat-agent[title="${agentId}"]`)!.click();
+  await wait(() => meterButton(), "the original Agent's ring returns");
+  window.dispatchEvent(new CustomEvent("openclaw:open-chat-session", { detail: key }));
+  await wait(() => thread()?.innerText.includes("这个示例")
+    && meterButton()?.getAttribute("aria-label") === i18n.t("contextMeter.details") + " · 85%", "returning to the first chat restores its ring");
+  return { backend, snapshotReads, sessionSwitch: true, agentSwitch: true, language: i18n.language };
 };
 
 function failedTurnHistory(): any[] {
@@ -303,6 +424,117 @@ function failedTurnHistory(): any[] {
     message("failed-terminal", "system", "RUNTIME_RATE_LIMITED", 9000),
   ];
 }
+
+function recoveryHistory(): any[] {
+  const runId = "recovery-turn", shoggoth = { nativeUiVersion: 1, runId, source: "chat", displayId: "native-run:" + runId };
+  const attachment = { id: "588878f0-4bef-4397-a5c5-d836c30d2532", name: "meeting.pdf", size: 1000, mimeType: "application/pdf" };
+  const code = options.get("code");
+  if (code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE") {
+    const input = { id: "recovery-input", role: "user", content: "Read the March minutes.", shoggoth, timestamp: now };
+    const error = { id: "recovery-error", role: "system", content: code, errorCode: code, shoggoth, timestamp: now + 1 };
+    return liveCleanup ? [intro, input] : [intro, input, error];
+  }
+  if (options.get("testCase") === "standalone") return [intro,
+    { id: "summary-error", role: "system", content: code, errorCode: code,
+      shoggoth: { ...shoggoth, source: "compaction", runId: "background-summary", displayId: "native-run:background-summary" }, timestamp: now + 1 },
+    { id: "old-summary-error", role: "system", content: code, errorCode: code,
+      shoggoth: { nativeUiVersion: 1, runId: `compaction-${"3".repeat(64)}` }, timestamp: now + 2 },
+    { id: "summary-compacted", role: "assistant", notice: "contextCompacted", content: "Context compacted", timestamp: now + 3 },
+    { id: "summary-renewed", role: "assistant", notice: "contextRenewed", content: "Context renewed", timestamp: now + 4 },
+    { id: "summary-followup", role: "assistant", content: "The original request was answered.", timestamp: now + 5 }];
+  return [intro, { id: "recovery-input", role: "user", content: "Read the March minutes.", timestamp: now,
+    shoggoth: { ...shoggoth, attachments: [attachment] } },
+    ...(pagedRecovery ? Array.from({ length: 121 }, (_, i) => ({ id: `other-${i}`, role: i % 2 ? "assistant" : "user",
+      content: `Other conversation entry ${i}`, timestamp: now + (i + 1) / 1000 })) : []),
+    { id: "recovery-call", role: "assistant", content: [{ type: "toolCall", toolCallId: "read-minutes",
+      toolName: "read_file", arguments: { path: "meeting.pdf" } }], shoggoth, timestamp: now + 1 },
+    { id: "recovery-error", role: "system", content: code, errorCode: code,
+      shoggoth: { ...shoggoth, ...(code === "CONTEXT_INPUT_TOO_LARGE" ? { requiredInputTokens: 175_000 } : {}) }, timestamp: now + 2 },
+    { id: "next-unrelated", role: "user", content: "A different question.", timestamp: now + 3,
+      shoggoth: { ...shoggoth, runId: "another-turn", displayId: "native-run:another-turn" } }];
+}
+
+function recoveryPage(cursor?: string) {
+  const end = Number(cursor ?? history.length), start = Math.max(0, end - 50);
+  return { messages: history.slice(start, end), hasMore: start > 0,
+    nextCursor: start > 0 ? String(start) : null, sourceId: `fixture:${key}` };
+}
+
+state.runRecoveryFixture = async () => {
+  const code = chatRecoveryCode(options.get("code") ?? "");
+  if (!code) throw Error("invalid fixture error");
+  const copy = chatRecoveryCopy(language);
+  const root = () => options.get("immersive") === "1" ? document.querySelector<HTMLElement>('[data-testid="immersive-chat"]')! : document.body;
+  const card = () => Array.from(root()?.querySelectorAll<HTMLElement>(`[data-recovery-code="${code}"]`) ?? [])
+    .find(el => el.getBoundingClientRect().width > 0);
+  const button = (label: string) => Array.from(card()?.querySelectorAll("button") ?? []).find(el => el.textContent === label);
+  const composer = () => root()?.querySelector<HTMLTextAreaElement>("[data-chat-composer] textarea")!;
+  if (options.get("testCase") === "standalone") {
+    await wait(() => composer() && root().textContent?.includes("The original request was answered."), "saved reply and composer");
+    check(!card() && !root().querySelector(".is-error, [class*='errCard']"), "background summaries do not render error cards");
+    const text = root().textContent ?? "";
+    check(!text.includes(i18n.t("chat.compactedCtx")) && !text.includes("Context renewed")
+      && !text.includes("已换新线程继续") && !text.includes("Continued in a new thread"), "maintenance receipts do not render divider text");
+    check(!state.requests.some((request: any) => request.method === "chat.send"), "no replay after standalone summary");
+    return { code, language, summaryOnly: true };
+  }
+  if (liveCleanup) {
+    await wait(() => state.socket && root()?.innerText.includes("Read the March minutes."), "original input before runtime acquisition");
+    const source = history.at(-1);
+    history.push({ role: "system", content: code, errorCode: code, shoggoth: source.shoggoth, timestamp: now + 1 });
+    state.socket.emit({ type: "event", event: "chat", payload: { state: "error", sessionKey: key,
+      runId: "fixture-request", nativeRunId: source.shoggoth.runId, errorMessage: copy.reason[code], errorCode: code } });
+  }
+  await wait(() => card() && composer(), "visible recovery controls");
+  check([...card()!.querySelectorAll("button")].every(button =>
+    parseFloat(getComputedStyle(button).borderTopLeftRadius) >= button.offsetHeight / 2), "recovery buttons are fully rounded");
+  if (code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE") {
+    if (options.get("testCase") === "cleanup-web") {
+      check(card()!.textContent?.includes(copy.restartFromDesktop) && !card()!.querySelector("button"), "browser gives desktop restart directions");
+    } else {
+      check(card()!.textContent?.includes(copy.reason[code]) && card()!.querySelectorAll("button").length === 1, "one restart action");
+      const restart = button(i18n.t("settings.computerUse.reload"))!;
+      restart.click();
+      await wait(() => card()!.innerText.includes(i18n.t("settings.computerUse.reloadBusy")), "active work prevents restart");
+      restart.click(); restart.click();
+      await wait(() => restart.disabled && finishRestart, "restart pending");
+      check(restartCalls === 2, "duplicate clicks request a single restart");
+      finishRestart!();
+      await wait(() => card()!.innerText.includes(i18n.t("common.agentServiceRestarted")), "restart confirmed");
+    }
+    check(!composer().value && !state.requests.some((r: any) => r.method === "chat.send"), "restart never restores or sends a message");
+    return { code, language, restartCalls };
+  }
+  check(card()!.textContent?.includes(code === "CONTEXT_INPUT_TOO_LARGE" ? copy.modelSize : copy.reason[code]), "localized reason");
+  if (code === "RUNTIME_OUTPUT_LIMIT_EXCEEDED") {
+    check(card()!.querySelectorAll("button").length === 1 && button(copy.action.narrow),
+      "the output-limit card only offers narrowing");
+  }
+  if (code === "CONTEXT_INPUT_TRANSPORT_TOO_LARGE") {
+    check(card()!.querySelectorAll("button").length === 1 && button(copy.action.edit), "transport limit only offers editing");
+  }
+  const edit = code === "CONTEXT_BORROWED_MEMORY_REVOKED" ? "supply" : code === "RUNTIME_OUTPUT_LIMIT_EXCEEDED" ? "narrow" : "edit";
+  button(copy.action[edit])!.click();
+  await wait(() => composer().value === "Read the March minutes.", "the original input, not the later turn");
+  const remove = () => root()?.querySelector<HTMLButtonElement>(".chat-att-x");
+  await wait(remove, "editable original attachment");
+  if (pagedRecovery) {
+    check(state.requests.filter((request: any) => request.method === "chat.history" && request.params.cursor).length >= 2,
+      "the exact original was recovered across multiple history pages");
+  }
+  if (code === "PRODUCT_COMPACTION_TIMEOUT") {
+    const el = composer();
+    const edited = options.get("immersive") === "1" ? "" : "Read March 1 only.";
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, edited);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    remove()!.click();
+    button(copy.action.model)!.click();
+    await wait(() => document.querySelector('.model-menu[role="listbox"]'), "real model menu");
+    check(composer().value === edited && !remove(), "model selection preserved edits and removed attachments");
+  }
+  check(!state.requests.some((request: any) => request.method === "chat.send"), "recovery controls cannot resend a turn");
+  return { code, language, immersive: options.get("immersive") === "1" };
+};
 
 state.runFailedTurnFixture = async () => {
   const immersive = options.get("immersive") === "1";
@@ -660,13 +892,13 @@ state.runCompactionFixture = async () => {
   await wait(() => thread()?.textContent?.includes(intro.content) && state.socket, "ChatPage history");
   history = [intro, { id: "native-compact-receipt", role: "assistant", timestamp: now + 1,
     notice: "contextCompacted", content: [{ type: "text", text: "Context compacted", semanticType: "contextCompaction" }],
-    shoggoth: { sourceEventId: "native-compact-receipt", contextExcluded: true } }];
+    shoggoth: { sourceEventId: "native-compact-receipt", contextExcluded: true } },
+    { id: "native-renewed-receipt", role: "assistant", timestamp: now + 2, notice: "contextRenewed", content: "Context renewed" },
+    { id: "after-native-compaction", role: "assistant", timestamp: now + 3, content: "Saved reply after compaction." }];
   state.socket.emit({ type: "event", event: "session.message", payload: { sessionKey: key } });
-  await wait(() => thread().textContent?.includes(i18n.t("chat.compactedCtx")), "saved native completion history");
-  check(Array.from(thread().querySelectorAll(".chat-reset-divider__label"))
-    .some(node => node.textContent === i18n.t("chat.compactedCtx")), "saved native completion uses a localized history notice");
-  check(!Array.from(thread().querySelectorAll(".chat-bubble")).some(node => node.textContent === "Context compacted"),
-    "a compaction receipt is not fabricated model output");
+  await wait(() => thread().textContent?.includes("Saved reply after compaction."), "history after native compaction and renewal");
+  check(!thread().querySelector(".chat-reset-divider__label") && !thread().textContent?.includes("Context compacted")
+    && !thread().textContent?.includes("Context renewed"), "saved maintenance receipts do not create dividers or assistant bubbles");
   const status = (statusKind: string, message?: string, sessionKey = key) => state.socket.emit({ type: "event", event: "chat",
     payload: { sessionKey, backendId: backend, runId: "compaction-run", state: "status", statusKind, text: message } });
   const rows = () => Array.from(details()?.querySelectorAll<HTMLButtonElement>("button") ?? [])

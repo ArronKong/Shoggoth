@@ -176,11 +176,20 @@ function turnStatus(reason) {
   return "failed";
 }
 
-function toolResultText(event) {
+// This is the live event copy. Native session persistence owns the original.
+function toolResultPreview(event) {
   const block = event?.data?.message?.content?.[0];
-  if (block?.type !== "tool-result" || !Array.isArray(block.content)) return "";
-  return block.content.filter((item) => item?.type === "text" && typeof item.text === "string")
-    .map((item) => item.text).join("");
+  let text = "";
+  if (block?.type === "tool-result" && Array.isArray(block.content)) {
+    for (const part of block.content) {
+      if (part?.type !== "text" || typeof part.text !== "string") continue;
+      const available = 64_000 - text.length;
+      text += part.text.slice(0, available);
+      if (part.text.length > available) return { text: text.replace(/[\uD800-\uDBFF]$/u, "")
+        + "\n[Live preview shortened. Read the source by line or offset.]", truncated: true };
+    }
+  }
+  return { text, truncated: false };
 }
 
 function commandFromToolCall(call) {
@@ -385,9 +394,10 @@ export class BridgeRuntime {
 
   async generateModelOnly(params) {
     if (!safeString(params.operationId, 256) || !safeString(params.prompt, 128 * 1024)
-      || Object.keys(params).some(key => !["operationId", "prompt", "model", "streamText", "settings", "secretSessionId"].includes(key))
+      || Object.keys(params).some(key => !["operationId", "prompt", "model", "streamText", "streamProgress", "settings", "secretSessionId"].includes(key))
       || params.secretSessionId !== undefined && !safeString(params.secretSessionId, 512)
       || (params.streamText !== undefined && typeof params.streamText !== "boolean")
+      || (params.streamProgress !== undefined && typeof params.streamProgress !== "boolean")
       || params.settings !== undefined && (!plain(params.settings)
         || Object.keys(params.settings).some(key => key !== "reasoningEffort")
         || params.settings.reasoningEffort !== undefined && (typeof params.settings.reasoningEffort !== "string"
@@ -431,6 +441,10 @@ export class BridgeRuntime {
         if (chunk.type === "text-delta" && params.streamText === true) {
           await this.write({ type: "event", event: { known: true, method: "deepseek-harness/model_text",
             type: "model_text", operationId: params.operationId, delta: chunk.text } });
+        }
+        if (chunk.type === "reasoning-delta" && typeof chunk.text === "string" && chunk.text.length && params.streamProgress === true) {
+          await this.write({ type: "event", event: { known: true, method: "deepseek-harness/model_progress",
+            type: "model_progress", operationId: params.operationId } });
         }
         if (chunk.type === "usage") usage = normalizeUsage(chunk.usage);
         if (chunk.type === "tool-call-delta") throw bridgeError("MODEL_ONLY_OUTPUT_INVALID", "Unexpected tool call");
@@ -1197,18 +1211,20 @@ export class BridgeRuntime {
     if (event.type === "tool/result") {
       const callId = event.data?.message?.source?.callId;
       const call = active.toolCalls.get(callId);
+      const preview = toolResultPreview(event);
       return [{
         ...base,
         method: "deepseek-harness/tool_result",
         type: "tool_result",
         itemId: callId,
         toolCallId: callId,
+        ...(preview.truncated ? { contextIncomplete: true } : {}),
         tool: {
           kind: "function",
           name: call?.name || "tool",
           status: event.data.error ? "failed" : "completed",
           success: !event.data.error,
-          output: toolResultText(event),
+          output: preview.text,
           errorCode: event.data.error?.code,
         },
       }];

@@ -127,16 +127,18 @@
   :global(.chat-botdock) > .requestList { max-height: min(80px, 25dvh); }
 }
 .requestList + :global(.chat-composer) { margin-top: 0; }
-.requestCard { border: 1px solid var(--ui-hairline); border-radius: 12px; padding: 16px; color: var(--ui-text-1); background: var(--ui-surface-1); }
+.requestCard { border-radius: 12px; padding: 16px; color: var(--ui-text-1); background: var(--ui-surface-1); }
+.requestCard > .button { border-radius: 999px; }
 .requestCard h3 { font-size: 14px; margin: 0 0 8px; }
 .requestCard p { margin: 6px 0; line-height: 1.6; font-size: 12px; overflow-wrap: anywhere; }
+.field > .requestSecretInput { border-radius: 999px; }
+.field > .requestSecretInput:focus { border-color: #000; }
 .requestConnection {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-width: 0;
   border-radius: 80px;
 }
 .requestIdentity { display: grid; gap: 3px; min-width: 0; }

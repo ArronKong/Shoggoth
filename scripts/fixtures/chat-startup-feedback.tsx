@@ -125,11 +125,12 @@ const stage=async(value:string,statusKind="starting")=>{
   const waitingLoader = document.querySelector(loadingSelector);
   emit({state:"status",statusKind,stage:value});
   await tick();
-  const maintenance = value === "reconnecting";
+  const maintenance = value === "reconnecting" || value === "compacting";
   if (maintenance) {
     await wait(() => waitNode()?.dataset.stage === value, "maintenance progress appears in live activity");
     check(waitNode()!.textContent?.includes(i18n.t(`chat.runWait.${value}`)), "maintenance uses its translated status");
     check(!!waitNode()!.closest('[data-live-activity-bubble="activity"]'), "maintenance belongs to the existing live activity bubble");
+    check(waitNode()!.closest('[data-chat-activity-preview] li'), "maintenance is a row of the real activity timeline");
     check(document.querySelectorAll(`${maintenanceScope} [data-testid="chat-run-wait"]`).length === 1, "one live maintenance status is visible");
   } else {
     check(!document.querySelector(`${maintenanceScope} [data-testid="chat-run-wait"]`), `${value} stays out of the waiting bubble`);
@@ -196,29 +197,51 @@ Object.assign(window,{startupFeedbackFixture:{runtime,backend,immersive,requests
     await new Promise(resolve => setTimeout(resolve, 3_200));
     checkLoadingBubble();
   }
-  const sentBubble=()=>Array.from(document.querySelectorAll<HTMLElement>(".chat-thread .chat-group.is-user")).at(-1);
-  const measure=()=>{const thread=document.querySelector<HTMLElement>(".chat-thread")!;return {top:sentBubble()?.getBoundingClientRect().top,
-    scroll:thread?.scrollTop,height:thread?.scrollHeight,client:thread?.clientHeight,spacer:document.querySelector<HTMLElement>('.chat-stream-spacer')?.style.height,
-    fade:thread&&getComputedStyle(thread).getPropertyValue("--chat-fade-bottom"),
-    replyHeights:Array.from(thread.querySelectorAll<HTMLElement>('.chat-group.is-assistant .chat-bubble')).map(b=>({height:b.getBoundingClientRect().height,text:b.textContent}))};};
-  const before=immersive?null:measure();
-  const anchorBefore=sentBubble()?.getBoundingClientRect().top;
-  emit({state:"delta",message:{role:"assistant",content:[{type:"text",text:"正在查看相关文件。"}]}});
-  await wait(() => !document.querySelector(loadingSelector) && !waitNode(), "first text replaces waiting");
+  const thread = document.querySelector<HTMLElement>(immersive
+    ? '[data-testid="immersive-chat"] [data-chat-media-viewport]' : ".chat-thread")!;
+  const bottomGap = () => thread.scrollHeight - thread.clientHeight - thread.scrollTop;
+  const firstReply = () => thread.querySelector(immersive ? "[data-chat-reply-bubble]"
+    : "[data-chat-reply-message] > :is(.chat-bubble.chat-md, .chat-bubble.is-streaming:has(> .chat-md))");
+  const replyTopGap = () => (firstReply()?.getBoundingClientRect().top ?? NaN) - (immersive
+    ? thread.getBoundingClientRect().top : document.querySelector(".chat-header")!.getBoundingClientRect().bottom);
+  const streamText = (text: string) => emit({state:"delta",message:{role:"assistant",content:[{type:"text",text}]}});
+  check(!thread.querySelector("[data-chat-stream-spacer]"), "sending leaves no reserved reply space");
+  const openingText = "正在查看相关文件。";
+  streamText(openingText);
+  await wait(() => !document.querySelector(loadingSelector) && !waitNode() && bottomGap() < 2, "first text replaces waiting at the bottom");
   check(!document.querySelector(loadingSelector),"first text replaces the loading animation");
   if(!immersive){
     check(document.querySelectorAll('.chat-thread .chat-cursor').length===1,"streaming text has one output cursor");
+    if (thread.scrollTop > 1) {
+      const composer = document.querySelector(".chat-composer")!;
+      const footer = firstReply()!.closest(".chat-group")!.querySelector(".chat-group__footer")!;
+      const composerGap = composer.getBoundingClientRect().top - footer.getBoundingClientRect().bottom;
+      check(Math.abs(composerGap - 40) <= 1, "the message footer sits 40px above the composer at the bottom");
+    }
   }
-  if(!immersive)check(Math.abs(sentBubble()!.getBoundingClientRect().top-anchorBefore!)<=1,`first output moved the sent message on screen: ${JSON.stringify({before,after:measure()})}`);
-  if(!immersive){
-    const thread=document.querySelector<HTMLElement>('.chat-thread')!;
-    thread.scrollTop=Math.max(0,thread.scrollTop-32);
-    await tick();
-    const readingTop=sentBubble()!.getBoundingClientRect().top;
-    emit({state:"delta",message:{role:"assistant",content:[{type:"text",text:"正在查看相关文件。继续核对项目状态。"}]}});
-    await wait(()=>thread.textContent?.includes("继续核对项目状态。"),"more reply text arrives after manual scroll");
-    check(Math.abs(sentBubble()!.getBoundingClientRect().top-readingTop)<=1,"output moved the user's manually chosen reading position");
+  const splitReply = !immersive && backend === "openclaw";
+  if (splitReply) {
+    emit({state:"interim",message:{role:"assistant",content:[{type:"text",text:openingText}]}});
+    await wait(() => !!document.querySelector(loadingSelector), "first reply bubble settles while waiting for the next");
   }
+  const longReply = (splitReply ? "以下是本次项目记录。" : openingText) + "\n\n"
+    + "继续检查项目相关文件。\n\n".repeat(48) + "已经读取项目记录。";
+  streamText(longReply);
+  await wait(() => thread.textContent?.includes("已经读取项目记录。") && bottomGap() > 80 && Math.abs(replyTopGap() - 24) <= 1,
+    "long reply stops with its first bubble 24px below the top");
+  if (splitReply) check(firstReply()?.textContent?.trim() === openingText, "a second reply bubble keeps the first one's position");
+  const stoppedAt = thread.scrollTop;
+  streamText(longReply + "\n\n准备核对结论。");
+  await wait(() => thread.textContent?.includes("准备核对结论。"), "another paragraph arrives after the stop");
+  check(Math.abs(thread.scrollTop - stoppedAt) <= 1, "reply growth no longer moves the viewport");
+  thread.dispatchEvent(new WheelEvent("wheel", { deltaY:-140, bubbles:true }));
+  thread.scrollTop -= Math.min(140, thread.scrollTop);
+  await tick();
+  const readingTop = thread.scrollTop;
+  check(bottomGap() >= 80, "the reader moved away from the bottom");
+  streamText(longReply + "\n\n继续核对项目状态。");
+  await wait(() => thread.textContent?.includes("继续核对项目状态。"), "more reply text arrives after manual scroll");
+  check(Math.abs(thread.scrollTop - readingTop) <= 1, "output preserves the user's reading position");
   emit({state:"status",statusKind:"running",stage:"waiting"});await tick();check(!waitNode() && !document.querySelector(loadingSelector), "late running cannot revive the loader");
   await finish();
   const activity = () => visible('[data-chat-activity-preview]');
@@ -267,7 +290,7 @@ Object.assign(window,{startupFeedbackFixture:{runtime,backend,immersive,requests
   visible<HTMLButtonElement>('button[title="'+i18n.t("chat.stopGenerating")+'"]')!.click();
   await wait(()=>requests.some(r=>r.method==="chat.abort"),"stop request");await finish("aborted");
   await send();await finish("error");
-  return {runtime,immersive,lang:i18n.language,width:innerWidth,immediate:true,replyLoadingBubble:true,activityReplacesLoader:true,manualScrollPreserved:!immersive,stages:true,emptyEvents:true,firstOutput:true,lateStatus:true,accountWaitVisible:true,sessionQueueHidden:true,retry:true,blockingPrompts:true,stopQueued:true,error:true};
+  return {runtime,immersive,lang:i18n.language,width:innerWidth,immediate:true,replyLoadingBubble:true,activityReplacesLoader:true,firstReplyTopGap:24,splitReply,manualScrollPreserved:true,stages:true,emptyEvents:true,firstOutput:true,lateStatus:true,accountWaitVisible:true,sessionQueueHidden:true,retry:true,blockingPrompts:true,stopQueued:true,error:true};
 }});
 // Preview-only comparison: reuse the real activity renderer without inventing
 // completed phases in the product's live event stream.

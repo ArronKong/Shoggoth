@@ -219,9 +219,9 @@
 .mentionAvatar { width: 24px; height: 24px; flex: 0 0 24px; font-size: 9px; }
 .mentionName { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .mentionChevron { width: 14px; height: 14px; opacity: .55; }
-.pickerPopup { width: 320px; }
-.pickerPanel { max-height: 440px; padding: 20px 24px 12px; }
-.pickerAgents { margin-bottom: 12px; }
+.pickerPopup { display: flex; flex-direction: column; width: 320px; }
+.pickerPopup .pickerPanel { min-height: 0; padding: 0; }
+.pickerPanel .pickerAgents { margin-bottom: 0; }
 /* Send in the nav bar's yellow; while a round runs, the black stop button with a yellow square. */
 .send { display: inline-grid; place-items: center; width: 40px; min-width: 40px; height: 40px; padding: 0; border: 0; border-radius: 999px; background: #ffef84; color: #000; cursor: pointer; }
 .send svg { width: 18px; height: 18px; }

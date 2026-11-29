@@ -76,6 +76,27 @@ func masked(_ page: Page, indices: [Int]) throws -> CGImage {
     }
     guard let image = context.makeImage() else { throw Failure.invalid }; return image
 }
+
+// Large Imagine references may still exceed the byte budget at the lowest
+// JPEG quality. Resize only after OCR and masking, using the same framing.
+func boundedJPEG(_ source: CGImage, limit: Int) throws -> Data {
+    guard limit > 0 else { throw Failure.capacity }
+    var image = source
+    while true {
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        for quality in [0.85, 0.70, 0.55, 0.40, 0.25] {
+            if let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]), data.count <= limit { return data }
+        }
+        let width = max(1, image.width * 3 / 4), height = max(1, image.height * 3 / 4)
+        guard width < image.width || height < image.height else { throw Failure.capacity }
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.unavailable }
+        context.interpolationQuality = .high
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let resized = context.makeImage() else { throw Failure.unavailable }
+        image = resized
+    }
+}
 func main() throws {
     let request = try input()
     if request["action"] as? String == "requestSpeechPermission" {
@@ -154,7 +175,11 @@ func main() throws {
     if images.count == 1 && mime.hasPrefix("image/") {
         let bitmap = NSBitmapImageRep(cgImage: images[0])
         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure.invalid }
-        data = png; outputMime = "image/png"
+        if let limit = request["maxImageBytes"] as? Int, png.count > limit {
+            data = try boundedJPEG(images[0], limit: limit); outputMime = "image/jpeg"
+        } else {
+            data = png; outputMime = "image/png"
+        }
     } else {
         let pdf = PDFDocument()
         for (index, image) in images.enumerated() {

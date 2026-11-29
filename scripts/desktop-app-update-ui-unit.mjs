@@ -38,7 +38,7 @@ const dictionaries = Object.fromEntries(["zh-CN", "en"].map((language) => [langu
 const appUpdate = load("app/manage-ui/src/lib/appUpdate.ts");
 const downloaded = { supported: true, reason: null, status: "downloaded", currentVersion: "0.8.152",
   availableVersion: "0.8.153", releaseName: null, releaseDate: null, progress: 100,
-  canCheck: false, canInstall: true, installBlockReason: null, automaticUpdates: false };
+  canCheck: false, canInstall: true, installPhase: null, installBlockReason: null, automaticUpdates: false };
 let checkedStates = 0;
 for (const language of ["zh-CN", "en"]) {
   const translator = i18next.createInstance();
@@ -47,6 +47,8 @@ for (const language of ["zh-CN", "en"]) {
   let listener;
   let unsubscribed = false;
   let saveFails = false;
+  let finishInstall;
+  let installFails = false;
   const bridge = {
     getState: async () => downloaded,
     onState: (next) => { listener = next; return () => { unsubscribed = true; }; },
@@ -54,7 +56,10 @@ for (const language of ["zh-CN", "en"]) {
       if (saveFails) throw new Error("Could not write setting");
       return { ...downloaded, automaticUpdates: enabled };
     },
-    install: async () => { throw new Error("IPC disconnected"); },
+    install: async () => {
+      if (installFails) throw new Error("IPC disconnected");
+      return new Promise(resolve => { finishInstall = resolve; });
+    },
   };
   const Page = load("app/manage-ui/src/pages/settings/SettingsAppUpdate.tsx", {
     "react-i18next": { useTranslation: () => ({ t: translator.t.bind(translator) }) },
@@ -106,15 +111,31 @@ for (const language of ["zh-CN", "en"]) {
   }
   await act(async () => { listener({ ...downloaded, installBlockReason: "future-reason" }); });
   assert.equal(hint().children.join(""), translator.t("settings.appUpdate.installBlocked.unknown"));
-  for (const status of ["preparing", "recovering"]) {
-    await act(async () => { listener({ ...downloaded, status, canInstall: false }); });
-    assert.equal(hint().children.join(""), translator.t(`settings.appUpdate.${status}`));
-    assert.equal(buttons().length, 1);
-    assert.equal(buttons()[0].props.disabled, true);
+  const assertInstallProgress = (phase) => {
+    assert.equal(hint().findByType("strong").children.join(""), translator.t(`settings.appUpdate.installProgress.${phase}.title`));
+    assert.equal(hint().findByProps({ className: "settings-app-update-detail" }).children.join(""),
+      translator.t(`settings.appUpdate.installProgress.${phase}.detail`));
+    assert.equal(buttons().length, 2);
+    assert.ok(buttons().every(button => button.props.disabled));
     assert.equal(renderer.root.findAllByType("progress").length, 0);
     checkedStates += 1;
-  }
+  };
   await act(async () => { listener(downloaded); });
+  await act(async () => { buttons()[0].props.onClick(); });
+  assertInstallProgress("checkingSpace");
+  for (const [status, installPhase] of [
+    ["preparing", "stoppingBackground"],
+    ["installing", "preparingPackage"],
+    ["installing", "restarting"],
+    ["recovering", null],
+  ]) {
+    await act(async () => { listener({ ...downloaded, status, installPhase, canInstall: false }); });
+    assertInstallProgress(installPhase || status);
+  }
+  await act(async () => { finishInstall(true); });
+  assertInstallProgress("recovering");
+  await act(async () => { listener(downloaded); });
+  installFails = true;
   await act(async () => { buttons()[0].props.onClick(); });
   assert.equal(hint().children.join(""), translator.t("settings.appUpdate.installBlocked.unknown"));
   assert.equal(buttons()[0].props.disabled, false, "a rejected install IPC must leave the page retryable");

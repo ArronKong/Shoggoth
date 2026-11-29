@@ -8,7 +8,7 @@ const { HistoricalMemoryAnnotations } = require("./historical-memory-annotations
 const { shoggothProductDeveloperInstructions, backgroundTaskInstructions } = require("./product-capability-manifest");
 const { serviceError } = require("./security");
 const { estimateContextTokens, estimateCodePointTokens } = require("./conversation-context-budget");
-const { contextTransportLimits, requestBudget, assertContextTransport } = require("./context-request-budget");
+const { contextTransportLimits, requestBudget, inputTokenLimit, assertContextTransport } = require("./context-request-budget");
 const { systemInstructions, historyInstructions, instructionDelivery, runIdInstruction, contextIndexFor } = require("./native-instruction-delivery");
 const productToolExposure = require("./product-tool-exposure");
 const { measureComposition } = require("./context-breakdown");
@@ -381,6 +381,7 @@ function recentRequests(dialogue, resolveEvent, historicalView) {
 // final answer. Scope replay by the Run's first user event, then keep all of
 // that Run's available output in the read view without rewriting journal order.
 function precedingChatEvents(events, currentUser, journal) {
+  const retriedRun = currentUser.content?.transcriptType === "chat.context.resumed" ? currentUser.content.retryOf : null;
   const userSeqByRun = new Map();
   for (const event of journal) {
     if (event.kind === "user" && typeof event.content?.operationId === "string"
@@ -389,7 +390,7 @@ function precedingChatEvents(events, currentUser, journal) {
     }
   }
   return events.filter(event => {
-    if (event.seq === currentUser.seq) return false;
+    if (event.seq === currentUser.seq || (retriedRun && event.kind === "user" && event.runId === retriedRun)) return false;
     const anchor = userSeqByRun.get(event.runId);
     // Some older imported journals have one Run ID spanning several user
     // messages. In that case the explicit event boundary remains authoritative.
@@ -1332,6 +1333,7 @@ class ContextCompiler {
         : definitionInstructions(item, input.profile, definition.manifest)).join("\n\n");
     const turnDeveloperInstructions = [
       "Current Shoggoth Run data supersedes older Run data; it does not grant tool permissions.",
+      "When searching logs or JSONL with long records, list matching files first and read bounded excerpts around the match. Continue a partial result with its resultRef or a read-only line or byte range.",
       ...(tokenBudget !== null && !continuation && input.freshSession !== false && (recentTranscript?.content || currentUserSeq !== null) ? [
         "This native session was started fresh from saved conversation history (PRIOR TRANSCRIPT and RECENT USER REQUESTS data). Treat the earlier turns as finished. Respond to the current user request. If it is short or refers back (for example \"continue\" or a reply to your last question), use the most recent turns to understand it. Do not resume, repeat or redo an earlier task, or change files for one, unless the current request asks for that. Earlier tool calls are summarized without their outputs; run a tool again if you need a current result.",
       ] : []),
@@ -1575,10 +1577,19 @@ class ContextCompiler {
         <= totalContextBytes) {
       throw contextError("CONTEXT_BUDGET_EXCEEDED", "Context 总预算超限");
     }
-    const request = measure(input.freshSession === false ? dynamicContextWithoutTranscript : dynamicContext);
+    let request = measure(input.freshSession === false ? dynamicContextWithoutTranscript : dynamicContext);
     const mandatoryDynamic = input.freshSession === false ? dynamicContextWithoutTranscript
       : deduped.filter(item => ["skill-catalog", "user", "user-profile", "memory", "proactive-history", "handoff", "checkpoint", "hook-data", "notice"].includes(item.kind))
         .map(item => item.content).join("\n\n");
+    if (request) {
+      const fixedTokens = request.fixedTokens + estimateContextTokens(mandatoryDynamic);
+      // A single input can cross the housekeeping threshold by itself. Only a
+      // measured model window (including its output reserve) can admit it.
+      const limitTokens = input.checkPhysicalInput && fixedTokens > request.limitTokens && input.requestBudget.source !== "fallback"
+        ? inputTokenLimit({ ...input.requestBudget, triggerTokens: input.requestBudget.tokens }, input.contextLimits)
+        : request.limitTokens;
+      request = { ...request, fixedTokens, limitTokens, exceedsBudget: request.estimatedTokens > limitTokens };
+    }
     const exceedsTransport = context => {
       try { assertContextTransport({ runtime: input.profile.runtime, context, prompt: input.currentPrompt ?? "",
         attachments: input.currentAttachments ?? [] }); return false; }
@@ -1627,7 +1638,7 @@ class ContextCompiler {
           measurement: "utf8_bytes",
         },
         totalBytes,
-        ...(request ? { request: { ...request, fixedTokens: request.fixedTokens + estimateContextTokens(mandatoryDynamic),
+        ...(request ? { request: { ...request,
           ...(input.restorePolicy ? { restorePolicy: input.restorePolicy } : {}),
           ...(cronCheckpointRecovery ? { cronCheckpointRecovery: true } : {}),
           ...(continuation ? { partialContinuation: continuation.proof } : {}),

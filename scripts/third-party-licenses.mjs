@@ -20,11 +20,13 @@ export function collectThirdPartyLicenses(root, { check = false } = {}) {
       const name = entry.name || packagePath.split("node_modules/").at(-1);
       const key = `${name}@${entry.version}`;
       const supportedPlatform = !entry.os || entry.os.includes("darwin");
-      // Match the release package's devOptional exclusion. The UI bundles runtime
-      // JavaScript, while its node_modules (including type declarations) are excluded.
+      // UI dependencies are bundled by Vite. The Page worker also ships
+      // these three locked compiler inputs as explicit extraResources.
+      const pageCompilerInput = scope === "frontend" && ["typescript", "@types/react", "csstype"].includes(name);
       const developmentOnly = entry.dev || entry.devOptional
         || (scope === "frontend" && name.startsWith("@types/"));
-      const distributed = supportedPlatform && !excluded.has(packagePath) && (!developmentOnly || name === "electron");
+      const distributed = supportedPlatform && !excluded.has(packagePath)
+        && (!developmentOnly || name === "electron" || pageCompilerInput);
       let component = components.get(key);
       if (!component) {
         component = { name, version: entry.version, license: entry.license, integrity: entry.integrity,

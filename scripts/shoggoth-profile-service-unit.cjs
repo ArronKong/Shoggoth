@@ -166,6 +166,7 @@ function fixture(options = {}) {
             model: "gpt-5",
             displayName: "GPT-5",
             description: "ChatGPT fixture model",
+            contextWindow: 128_000, contextWindowKind: "total", configuredOutputTokens: 20_000, inputTokenLimit: 120_000,
             hidden: false,
             isDefault: true,
             defaultReasoningEffort: "medium",
@@ -363,7 +364,7 @@ async function testChatGptModelCatalogAndBindingUseSameRuntimeAuthority() {
     limit: 100,
   });
   assert.deepEqual(page, {
-    models: [{ id: "gpt-5", displayName: "GPT-5", description: "ChatGPT fixture model", isDefault: true }],
+    models: [{ id: "gpt-5", displayName: "GPT-5", description: "ChatGPT fixture model", isDefault: true, inputTokenLimit: 108_000 }],
     nextCursor: null,
     hasMore: false,
   });

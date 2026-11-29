@@ -2,8 +2,10 @@
 
 const { spawn } = require("node:child_process");
 const path = require("node:path");
-const { Client, StreamableHTTPClientTransport, SSEClientTransport, UnsupportedProtocolVersionError } = require("@modelcontextprotocol/client");
+const { Client, StreamableHTTPClientTransport, SSEClientTransport, UnsupportedProtocolVersionError,
+  ProtocolErrorCode, SdkHttpError } = require("@modelcontextprotocol/client");
 const { endpointOf, boundedHttpResponse, validatedHeaders, validatedQueryCredentials } = require("./mcp-transport-utils");
+const { createMcpRemoteArgumentRejection, isMcpRemoteArgumentRejection } = require("./mcp-argument-error");
 const { serviceError, ensurePrivateDirectoryTree } = require("./security");
 const { CONNECTOR_PUBLIC_MESSAGES } = require("../core/connector-errors");
 const { officialSkillBridgeEnvironment, validateOfficialSkillBridgeCredentials } = require("./official-skill-mcp-launch");
@@ -27,6 +29,11 @@ const MAX_TOOLS = 256;
 const OFFICIAL_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 function clientError(code, message) { return serviceError(code, message); }
+function isInvalidParamsReply(message, requestId) {
+  return (typeof requestId === "number" || typeof requestId === "string") && message?.id === requestId
+    && message.jsonrpc === "2.0" && !Object.hasOwn(message, "method") && !Object.hasOwn(message, "result")
+    && message.error?.code === ProtocolErrorCode.InvalidParams && typeof message.error.message === "string";
+}
 function safeEnvironment(source = process.env) {
   const result = {};
   for (const key of [
@@ -159,6 +166,10 @@ class StdioMcpClient {
       this.pending.delete(String(message.id));
       clearTimeout(pending.timer);
       if (message.error) {
+        if (pending.method === "tools/call" && isInvalidParamsReply(message, pending.id)) {
+          pending.reject(createMcpRemoteArgumentRejection());
+          continue;
+        }
         // Only our validated bridge can report this private runtime condition.
         // A peer-controlled message never upgrades another MCP server's error.
         const trustedBusinessError = this.trustedOfficialBridge && pending.method === "tools/call" && message.error.code === -32000;
@@ -222,7 +233,7 @@ class StdioMcpClient {
         void this.close();
       }, timeoutMs);
       timer?.unref?.();
-      this.pending.set(String(id), { method,
+      this.pending.set(String(id), { id, method,
         officialAccountCall: method === "tools/call" && ["account_start", "account_status", "account_bind", "account_logout"].includes(params?.name),
         resolve: result => finish(null, result), reject: error => finish(error), timer });
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -371,6 +382,7 @@ class RemoteMcpClient {
       if (Array.isArray(message)) throw clientError("MCP_SERVER_REQUEST_INVALID", "MCP 批量派发未开放");
     }
     const business = message?.method === "tools/call";
+    const call = business ? this.activeCall : null;
     const headers = new Headers(init.headers);
     for (const [key, value] of Object.entries(this.headers)) headers.set(key, value);
     if (["oauth-dcr", "oauth-client"].includes(this.spec.auth?.kind)) {
@@ -378,8 +390,10 @@ class RemoteMcpClient {
       for (const [key, value] of Object.entries(await this.oauth.authorization(this.spec.id))) headers.set(key, value);
     }
     if (business) {
-      if (!this.activeCall || this.activeCall.sent || message.params?.name !== this.activeCall.name || JSON.stringify(message.params?.arguments || {}) !== this.activeCall.args) throw clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用没有可重放的派发凭证");
-      this.activeCall.assertCurrent?.(); this.activeCall.sent = true;
+      if (!call || this.activeCall !== call || call.sent || message.params?.name !== call.name || JSON.stringify(message.params?.arguments || {}) !== call.args) throw clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用没有可重放的派发凭证");
+      call.assertCurrent?.();
+      call.requestId = message.id;
+      call.sent = true;
     }
     let response;
     try {
@@ -410,6 +424,9 @@ class RemoteMcpClient {
       }
       throw clientError(business ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_AUTH_REQUIRED", business ? "MCP 调用结果未知，未自动重发" : "MCP 连接需要重新登录或更新凭据");
     }
+    if (call && this.activeCall === call && response.status === 400) {
+      call.jsonBadRequest = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() === "application/json";
+    }
     return boundedHttpResponse(response);
   }
   async _connect(protocol, negotiationMode = "legacy") {
@@ -417,8 +434,18 @@ class RemoteMcpClient {
     this.currentProtocol = protocol;
     this.client = new Client({ name: "shoggoth-mcp-connectors", version: "1" }, { capabilities: {}, inputRequired: { autoFulfill: false }, versionNegotiation: { mode: negotiationMode } });
     const config = { fetch: this._fetch.bind(this), onInsufficientScope: "throw", reconnectionOptions: { maxRetries: 0 } };
-    this.transport = protocol === "sse" ? new SSEClientTransport(this.endpoint, config) : new StreamableHTTPClientTransport(this.endpoint, config);
-    await this.client.connect(this.transport, { timeout: this.timeoutMs });
+    const transport = protocol === "sse" ? new SSEClientTransport(this.endpoint, config) : new StreamableHTTPClientTransport(this.endpoint, config);
+    this.transport = transport;
+    // Connect preserves the transport's existing message observer. An SDK
+    // exception with the same numeric code is insufficient evidence of a reply.
+    transport.onmessage = message => {
+      const call = this.activeCall;
+      if (this.transport !== transport || !call?.sent || call.responseObserved || message.id !== call.requestId
+        || Object.hasOwn(message, "method") || (!Object.hasOwn(message, "error") && !Object.hasOwn(message, "result"))) return;
+      call.responseObserved = true;
+      call.rejectedArguments = isInvalidParamsReply(message, call.requestId);
+    };
+    await this.client.connect(transport, { timeout: this.timeoutMs });
     if (this.closed) { await this.client.close(); throw clientError("MCP_SERVER_EXITED", "MCP 连接已关闭"); }
   }
   async _start() {
@@ -451,10 +478,20 @@ class RemoteMcpClient {
   callTool(name, args, { assertCurrent, signal } = {}) {
     const run = async () => {
       await this.start(); assertCurrent?.();
-      this.activeCall = { name, args: JSON.stringify(args || {}), assertCurrent, sent: false };
+      const call = this.activeCall = { name, args: JSON.stringify(args || {}), assertCurrent, sent: false };
       try { return boundedJson(await this.client.callTool({ name, arguments: args }, { signal, timeout: MCP_PROGRESS_IDLE_TIMEOUT_MS,
         resetTimeoutOnProgress: true, onprogress: () => {} })); }
-      catch (error) { throw innerError(error) || clientError(this.activeCall.sent ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_CALL_FAILED", this.activeCall.sent ? "MCP 调用结果未知，未自动重发" : "MCP 调用失败"); }
+      catch (error) {
+        // Legacy HTTP transports put non-2xx bodies on the typed HTTP error.
+        // A bare HTTP 400 or a JSON error for another request stays uncertain.
+        let rejected = call.rejectedArguments;
+        if (!call.responseObserved && call.jsonBadRequest && error instanceof SdkHttpError && error.status === 400
+          && typeof error.data?.text === "string" && Buffer.byteLength(error.data.text) <= MAX_RESPONSE_BYTES) {
+          try { rejected = isInvalidParamsReply(JSON.parse(error.data.text), call.requestId); } catch {}
+        }
+        if (rejected) throw createMcpRemoteArgumentRejection();
+        throw innerError(error) || clientError(call.sent ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_CALL_FAILED", call.sent ? "MCP 调用结果未知，未自动重发" : "MCP 调用失败");
+      }
       finally { this.activeCall = null; }
     };
     const result = this.queue.then(run, run); this.queue = result.catch(() => {}); return result;
@@ -552,6 +589,7 @@ class NativeMcpClientManager {
       return scrub(result, spec, client.secretValues, currentSecrets);
     }
     catch (error) {
+      if (isMcpRemoteArgumentRejection(error)) throw error;
       // Google CLI calls use independent child processes. A declined or invalid
       // call must not interrupt an unrelated action waiting for user approval.
       if (client instanceof GoogleWorkspaceCliClient && error.code !== "MCP_SERVER_PATH_INVALID") throw error;

@@ -112,11 +112,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   overflow: hidden;
-  padding: 32px;
-  border-radius: 16px;
-  background: rgba(16, 20, 28, 0.82);
-  backdrop-filter: blur(20px);
-  border: 0;
+  color-scheme: dark;
 }
 /* 类型筛选 Tab = 全站统一的 FilterTabs。浮层是固定暗玻璃（不随主题），所以把组件
    用到的两个语义 token 就地翻成「白胶囊 + 深字」，比逐条覆盖 --ft-* 更少。 */
@@ -408,7 +404,22 @@
   --ui-focus: #9cc6ff;
   --chat-text: var(--plan-fg);
 }
+.composer, .quoteBar {
+  --chat-composer-preview-bg: rgba(255, 255, 255, 0.08);
+  --chat-composer-preview-fg: rgba(255, 255, 255, 0.75);
+}
+.composer, .quoteX {
+  --chat-composer-preview-remove-bg: rgba(255, 255, 255, 0.12);
+  --chat-composer-preview-remove-fg: #fff;
+  --chat-composer-preview-remove-hover: rgba(255, 255, 255, 0.22);
+}
 .composer {
+  --chat-composer-input-inset-start: 2px;
+  --chat-composer-input-inset-end: var(--chat-composer-input-inset-start);
+  --chat-composer-preview-gap: 0px;
+  --chat-composer-preview-muted: rgba(255, 255, 255, 0.65);
+  --chat-composer-preview-action: #fff;
+  --ui-scrollbar-thumb-visible: var(--ui-scrollbar-thumb-inverse);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -417,6 +428,9 @@
   border-radius: 24px;
   background: transparent;
   color: #f3f5f9;
+}
+.composer:has(> :is(.quoteBar, :global(.chat-queue), :global(.chat-att-row--pending))) {
+  padding-top: 20px;
 }
 /* WebGL 不可用时的降级：CSS 毛玻璃，功能不受影响。 */
 .composer.fallback {
@@ -436,7 +450,8 @@
   font-size: 15px;
   line-height: 1.5;
   max-height: 160px;
-  padding: 2px 2px;
+  padding-block: 2px;
+  padding-inline: var(--chat-composer-input-inset-start) var(--chat-composer-input-inset-end);
 }
 .input::placeholder {
   color: rgba(255, 255, 255, 0.4);
@@ -583,7 +598,6 @@
   --model-menu-text: #e8ebf0;
   --model-menu-muted: rgba(255, 255, 255, 0.62);
   --model-menu-hover: rgba(255, 255, 255, 0.1);
-  background: rgba(16, 20, 28, 0.92);
   color-scheme: dark;
 }
 
@@ -598,7 +612,7 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
-  padding: 8px 4px;
+  padding: 8px 4px 2px;
   z-index: 2;
 }
 .empty {
@@ -637,11 +651,17 @@
 }
 /* Structured cards must fit the conversation column; long sibling content
    must not push their native slot or trusted action controls out of view. */
-.contentCard {
+.contentCard,
+.pageCards {
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
   min-width: 0;
+}
+.pageCards {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
 }
 /* 用户气泡与 assistant 卡同底：背景透明，折射由下层 WebGL 提供（data-glass-panel）。 */
 .userBubble {
@@ -659,6 +679,12 @@
   color: rgba(255, 255, 255, 0.5);
   padding: 0 6px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.lastMessageFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 .footer :global(.chat-response-model) {
   display: inline-flex;
@@ -1099,11 +1125,6 @@
   border-color: rgba(255, 140, 120, 0.5);
 }
 
-/* ── R280 mirror：发送锚定站位块 + 跳到最新胶囊 ── */
-.spacer {
-  flex: none;
-  height: 0;
-}
 /* ── 聊天列宽拖拽把手：悬停在列右缘浮现细条，拖动改宽，双击复位（默认全透明不占视觉） ── */
 .colHandle {
   position: absolute;
@@ -1156,12 +1177,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-inline: var(--chat-composer-input-inset-start, 0px) var(--chat-composer-input-inset-end, 0px);
   padding: 6px 10px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--chat-composer-preview-bg);
   border-left: 3px solid rgba(255, 255, 255, 0.4);
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
+  line-height: 18px;
+  color: var(--chat-composer-preview-fg);
 }
 .quoteText {
   flex: 1 1 auto;
@@ -1169,18 +1192,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.quoteX {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
 }
 .pendRow {
   display: flex;
@@ -1201,30 +1212,14 @@
   object-fit: cover;
   display: block;
 }
-.pendX {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: 50%;
+.pendChip :global(.chat-att-x) {
   background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  cursor: pointer;
-  font-size: 11px;
-  line-height: 1;
-  padding: 0;
 }
 
 /* ── slash 命令菜单（ChatPage 传入的同一份 JSX；亮色皮肤类在沉浸内覆成暗玻璃）──
    .slash-menu 自身是 absolute bottom:100%，相对本 composer（absolute 容器）定位。 */
 .composer :global(.slash-menu) {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(16, 20, 28, 0.92);
-  -webkit-backdrop-filter: blur(24px);
-  backdrop-filter: blur(24px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
 }
 .composer :global(.slash-menu__label) { color: rgba(255, 255, 255, 0.5); }
 .composer :global(.slash-menu__item) { color: #e8ebf0; }

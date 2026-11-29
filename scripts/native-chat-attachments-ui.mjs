@@ -26,10 +26,13 @@ if (process.argv.includes("--serve")) {
 } else {
   try {
     const main = path.join(temp, "main.cjs");
-    const scenario = process.argv.includes("--attachment-history") ? "attachment-history"
-      : process.argv.includes("--operation-history") ? "operation-history" : "";
-    const runFixture = ({ "attachment-history": "window.runAttachmentHistoryFixture()",
-      "operation-history": "window.runOperationHistoryFixture()" })[scenario]
+    const scenarios = {
+      "attachment-history": "window.runAttachmentHistoryFixture()",
+      "operation-history": "window.runOperationHistoryFixture()",
+      "thumbnail-remove": "window.runThumbnailRemoveFixture()",
+    };
+    const scenario = Object.keys(scenarios).find(name => process.argv.includes(`--${name}`)) ?? "";
+    const runFixture = scenarios[scenario]
       ?? (process.argv.includes("--files-only") ? "window.runFileRevealFixture()" : "window.runFixture()");
     const preload = path.join(temp, "preload.cjs");
     fs.writeFileSync(preload, `const {contextBridge,ipcRenderer}=require('electron');

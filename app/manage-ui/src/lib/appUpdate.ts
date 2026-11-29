@@ -11,6 +11,8 @@ export type AppUpdateStatus =
   | "error"
   | "installing";
 
+type AppUpdateInstallPhase = "checkingSpace" | "stoppingBackground" | "preparingPackage" | "restarting";
+
 export type AppUpdateState = {
   supported: boolean;
   reason: string | null;
@@ -23,8 +25,16 @@ export type AppUpdateState = {
   progress: number | null;
   canCheck: boolean;
   canInstall: boolean;
+  installPhase: AppUpdateInstallPhase | null;
   installBlockReason: string | null;
 };
+
+export function getAppUpdateInstallPhase(state: AppUpdateState | null, requested = false) {
+  if (state?.status === "recovering") return "recovering";
+  if (state?.status === "preparing") return state.installPhase ?? "checkingSpace";
+  if (state?.status === "installing") return state.installPhase ?? "preparingPackage";
+  return requested ? "checkingSpace" : null;
+}
 
 export type DesktopAppUpdateBridge = {
   getState: () => Promise<AppUpdateState | null>;

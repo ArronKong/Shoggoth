@@ -68,7 +68,6 @@ const api = {
 const uploads = [];
 const media = {
   MAX_INSPIRATION_ATTACHMENTS: 8,
-  inspirationMediaLimit: (type) => (type.startsWith("image/") ? 10 : 50) * 1024 * 1024,
   inspirationMediaUrl: (id, preview = false) => `/__api/inspirations/media?id=${id}${preview ? "&preview=1" : ""}`,
   normalizeMediaType: (type) => type || "application/octet-stream",
   uploadInspirationMedia: (file, id, alive, mimeType) => new Promise((resolve, reject) => uploads.push({ file, id, alive,
@@ -145,7 +144,7 @@ function load(relative) {
       if (name === "./ChatPromptCard") return { __esModule: true, default: () => null };
       if (name === "./ChatModelMenu") return { __esModule: true, default: props => React.createElement("model-menu", props) };
       if (name === "./chatIcons") return load("src/pages/chatIcons.tsx");
-      if (name === "./inspiration-media") return media;
+      if (name === "./inspiration-media") return { ...load("src/pages/inspiration-media.ts"), ...media };
       if (name === "react-router-dom") return { Link: (props) => React.createElement("a", null, props.children) };
       if (name === "react-i18next") return { useTranslation: () => ({ t: translate }) };
       if (name.startsWith("./")) return load(path.join(path.dirname(relative), `${name}.tsx`));
@@ -639,10 +638,11 @@ await mount();
 const picker = renderer.root.findByProps({ type: "file" });
 const pick = async (list) => { await act(async () => { picker.props.onChange({ target: { files: list, value: "x" } }); }); };
 const sendButton = () => buttons("groupChat.send")[0];
-await pick([{ name: "a.png", type: "image/png", size: 1024 }, { name: "b.pdf", type: "application/pdf", size: 2048 },
-  { name: "空.txt", type: "text/plain", size: 0 }, { name: "太大.png", type: "image/png", size: 11 * 1024 * 1024 }]);
-assert.equal(uploads.length, 2, "empty and oversized files are refused before uploading");
-assert.deepEqual(plain(named("toast").map((call) => call.args[0])), ["groupChat.attach.empty", "chat.attachTooLarge"]);
+await pick([{ name: "a.png", type: "image/png", size: 25 * 1024 * 1024 }, { name: "b.pdf", type: "application/pdf", size: 2048 },
+  { name: "空.txt", type: "text/plain", size: 0 }, { name: "太大.png", type: "image/png", size: 25 * 1024 * 1024 + 1 },
+  { name: "太大.mp3", type: "audio/mpeg", size: 25 * 1024 * 1024 + 1 }]);
+assert.equal(uploads.length, 2, "a 25 MiB image is accepted, and empty or oversized files are refused before uploading");
+assert.deepEqual(plain(named("toast").map((call) => call.args[0])), ["groupChat.attach.empty", "chat.attachTooLarge", "chat.attachTooLarge"]);
 const pendingRow = () => renderer.root.findAll((node) => typeof node.type === "string"
   && String(node.props.className).startsWith("chat-att-row chat-att-row--pending"))[0];
 assert.deepEqual(pendingRow().findAllByType("div").filter((node) => node.props["data-status"])

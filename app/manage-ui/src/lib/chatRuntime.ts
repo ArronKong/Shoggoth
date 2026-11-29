@@ -1,5 +1,7 @@
 // ChatPage 运行时的可测试状态转换：集中处理 socket 生命周期、命令参数、重试附件与渲染身份。
 
+export const PAGE_QUOTE_MIME_TYPE = "text/vnd.shoggoth.page+tsx";
+
 export function createLatestRequestGuard() {
   let sequence = 0;
   return {
@@ -29,7 +31,8 @@ export interface ChatAttachment {
   durationMs?: number;
   width?: number;
   height?: number;
-  nativeRef?: { id: string; name: string; mimeType: string; size: number };
+  nativeRef?: { id: string; name: string; mimeType: string; size: number; local?: true };
+  pageQuote?: string;
 }
 
 export interface ChatMediaFact {
@@ -55,21 +58,29 @@ export function nativeChatMedia(raw: unknown): {
     if (!item || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(item.id)
       || typeof item.name !== "string" || typeof item.mimeType !== "string"
       || !Number.isSafeInteger(item.size) || item.size <= 0) continue;
-    const src = `/__api/inspirations/media?id=${encodeURIComponent(item.id)}`;
+    const src = `/__api/inspirations/media?id=${encodeURIComponent(item.id)}${item.local === true ? "&local=1" : ""}`;
     const kind = item.mimeType.startsWith("image/") ? "image" : item.mimeType.startsWith("video/") ? "video"
       : item.mimeType.startsWith("audio/") ? "audio" : item.mimeType === "application/pdf" ? "pdf" : "file";
-    const nativeRef = { id: item.id, name: item.name, mimeType: item.mimeType, size: item.size };
+    const nativeRef = { id: item.id, name: item.name, mimeType: item.mimeType, size: item.size,
+      ...(item.local === true ? { local: true as const } : {}) };
+    const preview = kind === "image" && (nativeRef.local || /^image\/hei[cf]$/.test(item.mimeType)) ? `${src}&preview=1` : src;
     attachments.push({ id: item.id, name: item.name, mimeType: item.mimeType, sizeBytes: item.size, kind,
       dataUrl: src, nativeRef });
-    if (item.mimeType.startsWith("image/")) images.push(src + (/^image\/hei[cf]$/.test(item.mimeType) ? "&preview=1" : ""));
+    if (item.mimeType === PAGE_QUOTE_MIME_TYPE) continue;
+    if (item.mimeType.startsWith("image/")) images.push(preview);
     else files.push({ name: item.name, mimeType: item.mimeType, sizeBytes: item.size, src, nativeRef,
       kind: item.mimeType.startsWith("video/") ? "video" : item.mimeType.startsWith("audio/") ? "audio" : "file" });
   }
   return { images, files, attachments };
 }
 
+export function uploadedAttachmentBytes(attachments: readonly ChatAttachment[], total = 0): number {
+  return attachments.reduce((sum, attachment) => sum + (attachment.nativeRef?.local ? 0 : attachment.sizeBytes || 0), total);
+}
+
 /** Build the 2026.8.1 chat.send attachment item; never re-wrap the base64 in legacy source. */
 export function buildOpenClawAttachment(attachment: ChatAttachment): Record<string, unknown> {
+  if (attachment.pageQuote) return { pageQuote: attachment.pageQuote };
   if (attachment.nativeRef) return { nativeRef: attachment.nativeRef };
   const content = attachment.dataUrl.replace(/^data:[^,]*;base64,/i, "");
   const kind = attachment.kind || "image";
@@ -447,27 +458,26 @@ function searchSnippetProbe(value: string): string {
     .trim();
 }
 
-// OpenClaw supplies an exact message id. Hermes' dashboard search currently
-// exposes only the FTS snippet, so match that contiguous excerpt against the
-// fully loaded transcript and fall back to the literal query for short rows.
-export function findChatSearchGroupKey<T extends RenderGroup>(
-  groups: readonly KeyedChatValue<T>[],
+// Use the original message ID when available. Hermes' FTS results can be
+// matched by text against the messages already rendered in the thread.
+export function findChatSearchMessage<T extends RenderMessage>(
+  groups: readonly { key: string; messages: readonly KeyedChatValue<T>[] }[],
   anchor: ChatSearchAnchor,
-): string | undefined {
-  if (anchor.messageId) {
-    return groups.find(({ item }) => item.msgs.some((message) => message.id === anchor.messageId || message.sourceEventIds?.includes(anchor.messageId || "")))?.key;
-  }
+): { groupKey: string; messageKey: string; message: T } | undefined {
+  const id = anchor.messageId;
   const snippet = searchSnippetProbe(anchor.snippet);
   const query = normalizedSearchText(anchor.query);
-  for (const { item, key } of groups) {
-    for (const message of item.msgs) {
-      if (anchor.role && message.role !== anchor.role) continue;
+  for (const { key: groupKey, messages } of groups) {
+    const match = messages.find(({ item: message }) => {
+      if (id) return message.id === id || !!message.sourceEventIds?.includes(id);
+      if (anchor.role && message.role !== anchor.role) return false;
       const text = normalizedSearchText((message.parts ?? [])
         .filter((part) => part.type === "text" && typeof part.text === "string")
         .map((part) => part.text || "")
         .join("\n"));
-      if ((snippet.length >= 4 && text.includes(snippet)) || (query && text.includes(query))) return key;
-    }
+      return (snippet.length >= 4 && text.includes(snippet)) || (!!query && text.includes(query));
+    });
+    if (match) return { groupKey, messageKey: match.key, message: match.item };
   }
   return undefined;
 }

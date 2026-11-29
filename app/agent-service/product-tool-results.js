@@ -24,13 +24,12 @@ function keepsWholeResult(toolName) {
   // cache that remains readable after the device policy is revoked.
   if (/^apple_(?:calendar|reminders)_/u.test(toolName)) return true;
   return toolName === "browser_tool_call" || toolName === "request_user_input" || toolName === "workspace_execute"
-    || toolName.startsWith("computer_") || toolName.startsWith("group_")
-    || ["render_ui", "update_ui", "get_ui_state"].includes(toolName);
+    || toolName.startsWith("computer_") || toolName.startsWith("group_");
 }
 
 const PRODUCT_RESULT_READ_DEFINITION = Object.freeze({
   name: PRODUCT_RESULT_READ,
-  description: "Read more of a large Shoggoth tool result that was returned as a preview with a resultRef. Pass the resultRef and the offset from nextOffset; each read returns up to 16000 characters and the next offset, or null at the end. A ref expires when the session's tool helper restarts; call the original tool again then.",
+  description: "Read more of a large Shoggoth tool result using its resultRef and nextOffset. Each page returns up to 16000 characters and the next offset, or null at the end. If the reference expires, narrow a read-only lookup or inspect the original source or action receipt.",
   inputSchema: Object.freeze({ type: "object", additionalProperties: false, required: ["resultRef", "offset"], properties: Object.freeze({
     resultRef: Object.freeze({ type: "string", pattern: "^res-[0-9a-f]{24}$" }),
     offset: Object.freeze({ type: "integer", minimum: 0 }),
@@ -47,6 +46,7 @@ class ProductResultCache {
   constructor({ randomBytes = crypto.randomBytes } = {}) { this.randomBytes = randomBytes; }
 
   put(text) {
+    if (text.length > MAX_CACHED_CHARACTERS) return null;
     const ref = `res-${this.randomBytes(12).toString("hex")}`;
     this.#entries.set(ref, text);
     this.#characters += text.length;
@@ -84,8 +84,11 @@ function pagedResult(cache, toolName, result) {
   const text = JSON.stringify(result);
   if (text === undefined || Buffer.byteLength(text, "utf8") <= LARGE_RESULT_BYTES) return null;
   const resultRef = cache.put(text);
+  const preview = text.slice(0, PREVIEW_CHARACTERS).replace(/[\uD800-\uDBFF]$/u, "");
+  if (!resultRef) return { truncated: true, tool: toolName, totalCharacters: text.length, preview, nextOffset: null,
+    note: "Output exceeded the page cache. Narrow the read-only search or read the original source or action receipt by range." };
   return { truncated: true, tool: toolName, resultRef, totalCharacters: text.length,
-    preview: text.slice(0, PREVIEW_CHARACTERS), nextOffset: Math.min(PREVIEW_CHARACTERS, text.length),
+    preview, nextOffset: preview.length,
     note: "Large result: this is the first part of its JSON text. Read the rest with product_result_read." };
 }
 

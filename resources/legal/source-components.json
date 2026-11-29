@@ -267,21 +267,6 @@
       "notes": "Bundled through ripgrep; full upstream notice includes the contributed-file notices."
     },
     {
-      "name": "Codex inline visualization stylesheet",
-      "license": "Apache-2.0",
-      "source": "https://github.com/openai/codex/tree/rust-v0.162.0/codex-rs/tui/assets/inline_visualization",
-      "revision": "rust-v0.162.0; stylesheet SHA-256 4b1d492f1e67394f80dc83fe7e9d3a508648dbeffe7a5152b27a567da972c50f",
-      "localFiles": [
-        "app/native-chat-ui-resources/visualize.css",
-        "app/native-chat-ui-resources/manifest.json"
-      ],
-      "licenseFiles": [
-        "CODEX-LICENSE.txt",
-        "CODEX-NOTICE.txt"
-      ],
-      "notes": "The upstream stylesheet is vendored without changes. Shoggoth supplies its own isolated HTML host, state SDK and trusted action controls. The copied style does not upgrade the bundled Codex Runtime."
-    },
-    {
       "name": "Undici bundled in the memory core",
       "license": "MIT AND ISC",
       "source": "https://github.com/nodejs/undici/tree/v8.12.2",

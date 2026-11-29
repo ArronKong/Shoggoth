@@ -54,11 +54,13 @@ const { DEFINITION_MCP_TOOL_DEFINITIONS, isDefinitionMcpTool, isManagedDefinitio
 const { MAX_INITIAL_SOUL_BYTES } = require("./agent-lifecycle-service-protocol");
 const { BROWSER_MCP_TOOL_DEFINITIONS, BROWSER_MCP_TOOL_NAMES,
   validateBrowserMcpArguments } = require("./browser-mcp-tools");
-const { CHAT_UI_MCP_TOOL_DEFINITIONS, CHAT_UI_MCP_WRITE_TOOLS, isChatUiMcpTool,
-  validateChatUiMcpArguments } = require("./chat-ui-mcp-tools");
-const { MESSAGES: CHAT_UI_PUBLIC_MESSAGES } = require("./chat-ui-messages");
+const { PAGE_MCP_TOOL_DEFINITIONS, PAGE_MCP_WRITE_TOOLS, isPageMcpTool,
+  validatePageMcpArguments } = require("./page-mcp-tools");
+const { PAGE_PUBLIC_MESSAGES } = require("./page-contract");
 const { serviceError } = require("./security");
 const { validateHookToolArguments } = require("./hook-tool-schema");
+const { createMcpArgumentError, mcpArgumentValidation, mcpCallFailure, mcpCallFailureResult,
+  isMcpRemoteArgumentRejection } = require("./mcp-argument-error");
 const { HOOK_TOOL_NAMES, HOOK_MCP_TOOL_DEFINITIONS, validateHookArguments } = require("./hook-service-protocol");
 const { BROWSER_PUBLIC_MESSAGES } = require("./browser-use-protocol");
 const { FEDERATION_RUN_PUBLIC_MESSAGES } = require("../federation-run-error");
@@ -102,7 +104,7 @@ function isNativeOnlyMcpTool(name) {
     || HEARTBEAT_SETTINGS_TOOL_NAMES.has(name) || WEB_PREFERENCE_TOOL_NAMES.has(name) || name === "app_manage"
     || Object.hasOwn(conditionWatch.toolMethods, name)
     || name.startsWith("computer_") || name.startsWith("browser_") || name.startsWith("native_agent_")
-    || name.startsWith("background_task_") || isChatUiMcpTool(name) || HOOK_TOOL_NAMES.includes(name) || isMemoryMcpTool(name) || isDefinitionMcpTool(name);
+    || name.startsWith("background_task_") || isPageMcpTool(name) || HOOK_TOOL_NAMES.includes(name) || isMemoryMcpTool(name) || isDefinitionMcpTool(name);
 }
 const DURABLE_WRITE_TOOL_NAMES = new Set([
   "mcp_server_add", "mcp_server_import",
@@ -111,7 +113,7 @@ const DURABLE_WRITE_TOOL_NAMES = new Set([
   ...GROUP_CHAT_AGENT_WRITE_TOOLS,
   "app_manage",
   "native_agent_create", "native_agent_update", "native_agent_archive",
-  ...CHAT_UI_MCP_WRITE_TOOLS,
+  ...PAGE_MCP_WRITE_TOOLS,
   ...INSPIRATION_MCP_WRITE_TOOLS,
   ...MEMORY_MCP_WRITE_TOOLS,
   "agent_definition_update", "heartbeat_rules_update", "memory_file_update",
@@ -133,7 +135,7 @@ const LIVE_HELP_TOOL_NAMES = new Set(["app_help_get", "heartbeat_settings_get", 
 const MEMORY_READ_TOOL_NAMES = new Set(["memory_search", "memory_get", "memory_explain"]);
 const CONVERSATION_READ_TOOL_NAMES = new Set(["conversation_search", "conversation_get"]);
 const REVOCABLE_READ_TOOL_NAMES = new Set([
-  ...MEMORY_READ_TOOL_NAMES, ...CONVERSATION_READ_TOOL_NAMES, "get_ui_state",
+  ...MEMORY_READ_TOOL_NAMES, ...CONVERSATION_READ_TOOL_NAMES,
 ]);
 const ACTIVE_RUN_STATUSES = new Set(["starting", "running", "waiting_approval", "waiting_input"]);
 const WORKSPACE_PRE_DISPATCH_ERRORS = new Set([
@@ -200,7 +202,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   ...PROACTIVE_PUBLIC_MESSAGES,
   ...WEB_PUBLIC_MESSAGES,
   ...WEB_SETTINGS_PUBLIC_MESSAGES,
-  ...CHAT_UI_PUBLIC_MESSAGES,
+  ...PAGE_PUBLIC_MESSAGES,
   ...BROWSER_PUBLIC_MESSAGES,
   ...FEDERATION_RUN_PUBLIC_MESSAGES,
   APP_MANAGE_RESOURCE_CHANGED: "目标已变化，请重新读取全局状态并核对本次修改",
@@ -211,6 +213,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   APP_STATE_CURSOR_EXPIRED: "状态快照已过期，请从 cursor=null 重新读取",
   APP_STATE_RESPONSE_TOO_LARGE: "状态快照超过读取上限，请缩小查询范围",
   MCP_TOOL_INVALID_ARGUMENTS: "工具参数无效",
+  MCP_SERVER_RESULT_UNKNOWN: "连接器调用结果尚未确认，请核对目标状态",
   MCP_TOOL_DEFINITION_NEW_NAME_REQUIRED: "修改助理名称时缺少 newName。请传入与 IDENTITY.md 中更新后的 - Name: 行一致的名称，同一次调用会更新助理资料名和身份文件。",
   MCP_AGENT_FILE_SHOGGOTH_CHAT_REQUIRED: "请直接向 Shoggoth 主 Agent 提出这次设定请求。",
   MCP_AGENT_FILE_TARGET_REQUIRED: "当前用户原话需要准确点名该助理并包含操作要求。存在同名时请使用确切的 Agent ID。",
@@ -1310,7 +1313,7 @@ const MCP_TOOL_DEFINITION_BY_NAME = new Map([
   ...GROUP_CHAT_AGENT_TOOL_DEFINITIONS,
   ...BROWSER_MCP_TOOL_DEFINITIONS,
   ...HOOK_MCP_TOOL_DEFINITIONS,
-  ...CHAT_UI_MCP_TOOL_DEFINITIONS,
+  ...PAGE_MCP_TOOL_DEFINITIONS,
 ].map((definition) => [definition.name, definition]));
 const MCP_PRODUCT_TOOL_DEFINITION_INPUTS = INTERNAL_MCP_PRODUCT_TOOL_NAMES.map((name) => withActivityTitle({
   ...MCP_TOOL_DEFINITION_BY_NAME.get(name),
@@ -1558,7 +1561,7 @@ function validateProductOperationArguments(name, args) {
   if (HEARTBEAT_SETTINGS_TOOL_NAMES.has(name)) return validateHeartbeatSettingsArguments(name, args);
   if (WEB_PREFERENCE_TOOL_NAMES.has(name)) return validateWebPreferenceArguments(name, args);
   if (WEB_TOOL_NAMES.has(name)) return validateWebArguments(name, args);
-  if (isChatUiMcpTool(name)) return validateChatUiMcpArguments(name, args);
+  if (isPageMcpTool(name)) return validatePageMcpArguments(name, args);
   if (HOOK_TOOL_NAMES.includes(name)) return validateHookArguments(name, args);
   if (name === "proactive_respond") return validProactiveResponse(args);
   if (BROWSER_MCP_TOOL_NAMES.has(name)) return validateBrowserMcpArguments(name, args);
@@ -2420,6 +2423,7 @@ function requireMethods(value, methods, label) {
 }
 
 function mapToolError(error) {
+  if (mcpArgumentValidation(error)) return error;
   const codeProbe = ownValue(error, "code");
   if (codeProbe.ok && Object.hasOwn(SECRET_PUBLIC_MESSAGES, codeProbe.value || "")) {
     return serviceError(codeProbe.value, SECRET_PUBLIC_MESSAGES[codeProbe.value]);
@@ -2554,7 +2558,7 @@ class McpProductToolController {
     this.conditionWatch = options.conditionWatch || null;
     if (options.onNativeGroupToolExposure !== undefined && typeof options.onNativeGroupToolExposure !== "function") throw new TypeError("onNativeGroupToolExposure must be a function");
     this.onNativeGroupToolExposure = options.onNativeGroupToolExposure || null;
-    this.chatUiController = options.chatUiController || null;
+    this.pageController = options.pageController || null;
     this.agentLifecycleService = options.agentLifecycleService || null;
     this.systemHostController = options.systemHostController || null;
     this.computerUseController = options.computerUseController || null;
@@ -2619,7 +2623,7 @@ class McpProductToolController {
             && workspaceAutoExecution(this.getExecutionContract(runId));
         }
         if (isGroupChatAgentTool(name)) return !!this.getGroupChatService?.()?.agentAccess;
-        if (isChatUiMcpTool(name)) return this.chatUiController?.enabled() === true;
+        if (isPageMcpTool(name)) return Boolean(this.pageController);
         if (name === "app_state_get") return !!this.appStateService;
         if (name === "runtime_context_get") return !!this.getRuntimeContext;
         if (name === "cron_models") return !!this.listCronModels;
@@ -2696,7 +2700,7 @@ class McpProductToolController {
     const scope = this.executionContext.getStore();
     const scopedRun = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null;
     if (scopedRun?.source === "proactive") {
-      if (!this.proactiveService || isChatUiMcpTool(name) || name === "notification_send") throw toolError("MCP_TOOL_FORBIDDEN");
+      if (!this.proactiveService || isPageMcpTool(name) || name === "notification_send") throw toolError("MCP_TOOL_FORBIDDEN");
       this.proactiveService.assertRunCurrent(scopedRun);
     }
     if (name === "proactive_respond") {
@@ -2832,10 +2836,6 @@ class McpProductToolController {
         // 已登记调用的 durable owner/binding 先于可变 Profile/Card 状态；否则响应丢失后
         // Profile 被禁用或实体被删除会破坏 exact replay / pending 对账。
         result = await this.#handleDurable(name, rawArgs, authority, fingerprint, memoryBinding);
-        if (CHAT_UI_MCP_WRITE_TOOLS.includes(name)) {
-          if (!this.chatUiController) throw toolError("MCP_TOOL_UNAVAILABLE");
-          result = this.chatUiController.revalidateResult(authority.profileId, result, this.executionContext.getStore());
-        }
         if (name === "memory_save" || name === "memory_forget") {
           if (typeof this.conversationMemoryService?.revalidateWriteResult !== "function") {
             throw toolError("MCP_TOOL_UNAVAILABLE");
@@ -2871,6 +2871,8 @@ class McpProductToolController {
       };
       if (!readMemoryStore && !conversationRead) assertReadCurrent();
       let safe = safeJsonClone(result);
+      // Old page_write receipts can still carry the retired Studio route.
+      if (name === "page_write" && ownDataObject(safe)) delete safe.uiTarget;
       let projectedRead = true;
       if (LIVE_HELP_TOOL_NAMES.has(name)) this.permissionEngine.authorize({
         name, profileId: authority.profileId, confirmed: false,
@@ -3104,8 +3106,7 @@ class McpProductToolController {
     } catch (error) {
       // An effect may have been accepted while its caller was canceled. Keep
       // the durable receipt pending for reconciliation, never replay it blindly.
-      if (error?.code === "HOST_CAPABILITY_REVOKED" || (name === "workspace_execute" && error?.code === "WORKSPACE_EXECUTION_CLEANUP_FAILED")
-        || (CHAT_UI_MCP_WRITE_TOOLS.includes(name) && error?.code === "UI_COMMIT_UNCERTAIN")) {
+      if (error?.code === "HOST_CAPABILITY_REVOKED" || (name === "workspace_execute" && error?.code === "WORKSPACE_EXECUTION_CLEANUP_FAILED")) {
         if (name === "workspace_execute") this.workspaceExecutionCalls.delete(call.id);
         throw error;
       }
@@ -3144,7 +3145,7 @@ class McpProductToolController {
     const codeProbe = ownValue(error, "code");
     if (!codeProbe.ok) return true;
     const code = codeProbe.found && typeof codeProbe.value === "string" ? codeProbe.value : "";
-    if (code.startsWith("UI_")) return false;
+    if (code.startsWith("UI_") || code.startsWith("PAGE_")) return false;
     if (code.endsWith("COMMIT_UNCERTAIN") || code.endsWith("POISONED")) return true;
     for (const dependency of [this.productStore, this.kanbanStore]) {
       const probe = ownValue(dependency, "commitUncertain");
@@ -3410,9 +3411,10 @@ class McpProductToolController {
       return name === "group_chat_dispatch" ? access.prepareDispatch(args, authority, run?.id ?? null)
         : access.prepareManagement(name, args, authority, run?.id ?? null);
     }
-    if (CHAT_UI_MCP_WRITE_TOOLS.includes(name)) {
-      if (!this.chatUiController) throw toolError("MCP_TOOL_UNAVAILABLE");
-      return this.chatUiController.bind(name, args, authority, this.executionContext.getStore(), fingerprintMcpToolCall(name, args));
+    if (PAGE_MCP_WRITE_TOOLS.includes(name)) {
+      if (!this.pageController) throw toolError("MCP_TOOL_UNAVAILABLE");
+      this.#assertSecretSafe(JSON.stringify(args));
+      return null;
     }
     if (name === "app_manage") {
       this.#assertSecretSafe(JSON.stringify(args));
@@ -3644,11 +3646,13 @@ class McpProductToolController {
       }
       return execution;
     }
-    if (isChatUiMcpTool(name)) {
-      if (!this.chatUiController) throw toolError("MCP_TOOL_UNAVAILABLE");
+    if (isPageMcpTool(name)) {
+      if (!this.pageController) throw toolError("MCP_TOOL_UNAVAILABLE");
       const scope = this.executionContext.getStore();
-      return name === "get_ui_state" ? this.chatUiController.getState(args, authority, scope)
-        : this.chatUiController.publish(name, args, authority, scope, call?.binding);
+      if (name === "page_sdk_reference") return this.pageController.sdkReference(args);
+      if (name === "page_read") return this.pageController.readPage(args, authority, scope);
+      if (name === "page_asset_upload") return this.pageController.uploadAsset(args, authority, scope);
+      if (name === "page_write") return this.pageController.writePage(args, authority, scope);
     }
     if (HOOK_TOOL_NAMES.includes(name)) {
       if (!this.hookService) throw toolError("MCP_TOOL_UNAVAILABLE");
@@ -4134,10 +4138,15 @@ class McpProductToolController {
             throw serviceError("HOOK_TOOL_REVOKED", "MCP 工具所属配置已变化");
           }
         } } : null;
-        const contract = localLark ? larkAgentTool(args.toolName, args.arguments)
+        const assertFieldSafe = field => this.#assertSecretSafe(field);
+        const contract = localLark ? larkAgentTool(args.toolName, args.arguments, assertFieldSafe)
           : this.secretExecution || this.hookToolExecution && run && (!authority.federationClient || scope?.mcpRun)
             ? (await listServerTools()).find(tool => tool.name === args.toolName) : null;
         nativeScope?.assertCurrent();
+        const validateArguments = (code, callArgs) => validateHookToolArguments(contract?.inputSchema, callArgs, {
+          mcp: !localLark,
+          onInvalid: issue => { throw createMcpArgumentError(code, issue, assertFieldSafe); },
+        });
         let completedReceipt = null;
         let resultSecrets = [];
         const invoke = async (callArgs, prepared) => {
@@ -4145,7 +4154,7 @@ class McpProductToolController {
           if (prepared) this.hookToolExecution.assertCurrent(prepared.token);
           const assertCurrent = () => { assertAvailable(args.serverId); nativeScope?.assertCurrent(); if (prepared) this.hookToolExecution.assertCurrent(prepared.token); };
           if (localLark) {
-            larkAgentTool(args.toolName, callArgs);
+            larkAgentTool(args.toolName, callArgs, assertFieldSafe);
             if (larkAgentWrite(args.toolName)) {
               if (!this.requestLarkWriteApproval || !run) throw toolError("MCP_TOOL_CONFIRMATION_REQUIRED");
               const decision = await this.requestLarkWriteApproval({ profileId: authority.profileId, runId: run.id,
@@ -4155,10 +4164,9 @@ class McpProductToolController {
               this.permissionEngine.authorize({ name, profileId: authority.profileId, confirmed: true });
             }
           }
-          const dispatch = actualArgs => {
-            if (this.secretExecution && !validateHookToolArguments(contract?.inputSchema, actualArgs)) throw toolError("MCP_TOOL_INVALID_ARGUMENTS");
+          const dispatch = async actualArgs => {
             if (localLark) return this.larkCliConnectorController.callAgentTool(args.toolName, actualArgs, { signal: scope?.signal, assertCurrent });
-            return this.nativeMcpClientManager.callTool(args.serverId, args.toolName, safeJsonClone(actualArgs),
+            try { return await this.nativeMcpClientManager.callTool(args.serverId, args.toolName, safeJsonClone(actualArgs),
             { signal: scope?.signal,
               reviewedWrite: !!(authority.federationClient && scope?.mcpRun && authority.confirmation === true),
               requestApproval: async (message, signal) => {
@@ -4180,11 +4188,18 @@ class McpProductToolController {
               ...(this.secretExecution ? { onResultSecrets: values => { resultSecrets = values; } } : {}),
               officialSessionId: authority.federationClient ? scope?.mcpIdentity?.sessionId
                 : (run?.runtimeSessionRef?.sessionId ?? run?.runtimeSessionId),
-              assertCurrent });
+              assertCurrent }); }
+            catch (error) {
+              if (!isMcpRemoteArgumentRejection(error)) throw error;
+              // Record a matching peer rejection as a confirmed response. The
+              // broker keeps its receipt and never resends this call identity.
+              return mcpCallFailureResult(mcpCallFailure(error));
+            }
           };
           if (!this.secretExecution) return dispatch(callArgs);
           completedReceipt = await this.secretExecution.execute({ scope: await this.getSecretScope(authority, scope),
             callId: authority.callId, tool: `mcp:${args.serverId}:${args.toolName}`, args: callArgs, assertCurrent, invoke: dispatch,
+            assertArguments: actualArgs => validateArguments("MCP_TOOL_INVALID_ARGUMENTS", actualArgs),
             resolve: !localLark, resultSecrets: () => resultSecrets });
           resultSecrets = [];
           return completedReceipt.result;
@@ -4192,7 +4207,7 @@ class McpProductToolController {
         const hookInput = { run, profile: this.#requireProfile(authority.profileId),
           tool: { scope: "native_mcp", name: args.toolName, serverId: args.serverId },
           args: args.arguments, scope: nativeScope, callId: authority.callId,
-          validateArguments: callArgs => validateHookToolArguments(contract?.inputSchema, callArgs) };
+          validateArguments: callArgs => validateArguments("HOOK_ARGUMENTS_INVALID", callArgs) };
         let result;
         try { if (this.hookToolExecution && run && scope?.mcpRun) {
           const prepared = await this.hookToolExecution.before(hookInput);

@@ -262,8 +262,9 @@ function runtimeHandleV1(raw, expectedBinding, { onViolation = () => {}, onCapab
     if (IDENTITY_FENCED_METHODS.has(method)) raw.host?.assertRuntimeIdentityCurrent?.();
     // Model-only observers and dispatch fences stay local to this call; they
     // must never be serialized into a Runtime or provider RPC.
-    const { signal, onText, assertCurrent, withTurnSendGuard, ...payload } = input || {};
+    const { signal, onText, onProgress, assertCurrent, withTurnSendGuard, ...payload } = input || {};
     if (onText !== undefined && (method !== "generateModelOnly" || typeof onText !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
+    if (onProgress !== undefined && (method !== "generateModelOnly" || typeof onProgress !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
     if (assertCurrent !== undefined && (method !== "generateModelOnly" || typeof assertCurrent !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
     if (withTurnSendGuard !== undefined && (method !== "turnStart" || !facade.usesTurnSendGuard
       || typeof withTurnSendGuard !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
@@ -302,6 +303,7 @@ function runtimeHandleV1(raw, expectedBinding, { onViolation = () => {}, onCapab
     try {
       if (ACCOUNT_STATE_WRITES.has(method)) invalidateReads();
       const invoke = () => raw[nativeMethod(method)]({ ...checked, ...(signal ? { signal } : {}),
+        ...(onProgress ? { onProgress: () => { if (observing && alive && !signal?.aborted) onProgress(); } } : {}),
         ...(observer ? { onText: observer } : {}), ...(fence ? { assertCurrent: fence } : {}),
         ...(guard ? { withTurnSendGuard: guard } : {}) }, preparedObserver);
       const result = await (PREPARATION_READS.has(method)

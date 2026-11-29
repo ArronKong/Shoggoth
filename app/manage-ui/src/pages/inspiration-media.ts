@@ -4,6 +4,7 @@ import type { InspirationAttachment } from '../types';
 export const MAX_INSPIRATION_ATTACHMENTS = 8;
 export const MAX_INSPIRATION_MEDIA_BYTES = 10 * 1024 * 1024;
 export const MAX_INSPIRATION_VIDEO_BYTES = 50 * 1024 * 1024;
+const MAX_CHAT_MEDIA_BYTES = 25 * 1024 * 1024;
 export const INSPIRATION_DOCUMENT_TYPES: Record<string, string> = {
   txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', json: 'application/json',
   pdf: 'application/pdf', rtf: 'application/rtf', doc: 'application/msword',
@@ -22,7 +23,7 @@ const FILE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg'
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', ...INSPIRATION_DOCUMENT_TYPES };
 export const INSPIRATION_MEDIA_ACCEPT = '*/*';
-export const inspirationMediaUrl = (id: string, preview = false) => `/__api/inspirations/media?id=${encodeURIComponent(id)}${preview ? '&preview=1' : ''}`;
+export const inspirationMediaUrl = (id: string, preview = false, local = false) => `/__api/inspirations/media?id=${encodeURIComponent(id)}${preview ? '&preview=1' : ''}${local ? '&local=1' : ''}`;
 export const normalizeMediaType = (type: string, name = '') => {
   const mime = type.split(';')[0].toLowerCase();
   const extension = name.split('.').pop()?.toLowerCase() || '';
@@ -32,7 +33,10 @@ export const normalizeMediaType = (type: string, name = '') => {
   return normalized && INSPIRATION_MEDIA_TYPES.includes(normalized) ? normalized : 'application/octet-stream';
 };
 export const isInspirationDocument = (type: string) => !/^(image|audio|video)\//.test(type);
-export const inspirationMediaLimit = (type: string) => type.startsWith('video/') || isInspirationDocument(type) ? MAX_INSPIRATION_VIDEO_BYTES : MAX_INSPIRATION_MEDIA_BYTES;
+const mediaLimit = (type: string, imageAudioBytes: number) => type.startsWith('video/') || isInspirationDocument(type)
+  ? MAX_INSPIRATION_VIDEO_BYTES : imageAudioBytes;
+export const inspirationMediaLimit = (type: string) => mediaLimit(type, MAX_INSPIRATION_MEDIA_BYTES);
+export const chatMediaLimit = (type: string) => mediaLimit(type, MAX_CHAT_MEDIA_BYTES);
 
 export type InspirationMediaGroup = { item: InspirationAttachment; motion?: InspirationAttachment };
 export function groupInspirationMedia(attachments: InspirationAttachment[]): InspirationMediaGroup[] {

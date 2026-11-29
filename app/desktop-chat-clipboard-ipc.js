@@ -3,13 +3,18 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { fileURLToPath, pathToFileURL } = require("node:url");
-const { explicitPathAttachment } = require("./agent-service/chat-attachments");
+const { attachmentName, explicitPathAttachment, mimeForFileName } = require("./agent-service/chat-attachments");
+const { mediaLimit } = require("./agent-service/inspiration-media");
 const { createChatAttachmentStaging, validAttachmentName, MAX_OPEN_ATTACHMENT_BYTES } = require("./chat-attachment-open");
 const CHANNEL = "shoggoth:chat:clipboard-files";
 const WRITE_CHANNEL = "shoggoth:chat:write-clipboard";
+const REFERENCE_CHANNEL = "shoggoth:chat:reference-local-file";
 const CAPTION_FORMAT = "web application/x-shoggoth-chat-caption";
 const MAX_CAPTION_BYTES = 256 * 1024;
+const CLIPBOARD_MEDIA_TYPES = { mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", ogg: "audio/ogg",
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
 
 async function clipboardFilePaths(clipboard) {
   return filePathsFromItems(await clipboard.read());
@@ -46,7 +51,7 @@ function hermesUpload(filePath) {
   return { real, size: stat.size };
 }
 
-function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, getWindows, getUiOrigin }) {
+function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, getWindows, getUiOrigin, referenceLocalFile }) {
   const staging = createChatAttachmentStaging();
   const trusted = event => {
     const wc = event?.sender;
@@ -54,6 +59,13 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
       && getWindows().some(window => window && !window.isDestroyed() && window.webContents === wc)
       && (() => { try { return new URL(wc.getURL()).origin === new URL(getUiOrigin()).origin; } catch { return false; } })();
   };
+  const reference = async (event, { path: filename, name, mimeType, size }) => {
+    if (!trusted(event)) throw new Error("Untrusted local file request");
+    const result = await referenceLocalFile({ id: randomUUID(), name: attachmentName(name), mimeType, path: filename, size });
+    if (!trusted(event)) throw new Error("Untrusted local file request");
+    return result.attachment;
+  };
+  if (referenceLocalFile) ipcMain.handle(REFERENCE_CHANNEL, reference);
   ipcMain.handle(CHANNEL, async (event, options) => {
     if (!trusted(event)) throw new Error("Untrusted clipboard request");
     const items = await clipboard.read();
@@ -64,7 +76,8 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
         const blob = await item.getType(CAPTION_FORMAT);
         if (blob.size <= MAX_CAPTION_BYTES) caption = await blob.text();
       }
-      if (options.chatOnly === true && caption === undefined) {
+      const hasLocalFiles = options.allowLocalReferences === true && items.some(item => item.types.includes("text/uri-list"));
+      if (options.chatOnly === true && caption === undefined && !hasLocalFiles) {
         if (!trusted(event)) throw new Error("Untrusted clipboard request");
         return { files: [] };
       }
@@ -75,8 +88,19 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
     if (paths.length > 8) throw new Error("最多添加 8 个附件");
     let remaining = 50 * 1024 * 1024;
     const files = [];
-    for (const path of paths) {
-      const file = explicitPathAttachment(path, { maxBytes: remaining });
+    for (const filename of paths) {
+      if (referenceLocalFile && options?.allowLocalReferences === true) {
+        const stat = fs.statSync(filename, { throwIfNoEntry: false });
+        if (!stat?.isFile()) continue;
+        const name = path.basename(filename);
+        const mimeType = CLIPBOARD_MEDIA_TYPES[path.extname(name).slice(1).toLowerCase()] ?? mimeForFileName(name);
+        if (stat.size > Math.min(remaining, mediaLimit(mimeType))) {
+          const nativeRef = await reference(event, { path: filename, name, mimeType, size: stat.size });
+          files.push({ fileName: nativeRef.name, mimeType: nativeRef.mimeType, nativeRef });
+          continue;
+        }
+      }
+      const file = explicitPathAttachment(filename, { maxBytes: remaining });
       if (file) { remaining -= Buffer.byteLength(file.content, "base64"); files.push(file); }
     }
     return options?.withCaption === true ? { files, caption: files.length ? caption : undefined } : files;
@@ -109,9 +133,10 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
   });
   return () => {
     ipcMain.removeHandler(CHANNEL);
+    if (referenceLocalFile) ipcMain.removeHandler(REFERENCE_CHANNEL);
     if (ClipboardItem) ipcMain.removeHandler(WRITE_CHANNEL);
     staging.dispose();
   };
 }
 
-module.exports = { CHANNEL, WRITE_CHANNEL, clipboardFilePaths, registerDesktopChatClipboardIpc };
+module.exports = { CHANNEL, REFERENCE_CHANNEL, WRITE_CHANNEL, clipboardFilePaths, registerDesktopChatClipboardIpc };

@@ -99,6 +99,7 @@ function fingerprintCommand(input) {
     ...(input.attachments?.length ? [input.attachments] : []),
     ...(input.expectedModel ? ["composer-model-v1", input.expectedModel.bindingId, input.expectedModel.model,
       input.expectedModel.modelProviderRef ?? null] : []),
+    ...(input.retryOf ? ["chat-context-recovery", input.retryOf] : []),
     ...(input.pluginSelection?.length ? [normalizePluginSelection(input.pluginSelection)] : []),
     ...(input.connectorSelection !== undefined ? ["connector-selection-v1", normalizeLegacyConnectorSelection(input.connectorSelection)] : []),
   ])).digest("hex");
@@ -116,6 +117,7 @@ function rejectionFingerprint(operationId, sessionKey, createdAt) {
 function commandFields(input, base) {
   const fields = [...attachmentFields(input, base)];
   if (Object.hasOwn(input || {}, "expectedModel")) fields.push("expectedModel");
+  if (Object.hasOwn(input || {}, "retryOf")) fields.push("retryOf");
   if (input?.pluginSelection !== undefined) fields.push("pluginSelection");
   if (input?.connectorSelection !== undefined) fields.push("connectorSelection");
   if (Object.hasOwn(input || {}, "acceptance")) fields.push("acceptance");
@@ -146,6 +148,7 @@ function normalizeCommand(input, corrupt = false) {
     || typeof input.prompt !== "string" || (!input.prompt.length && !input.attachments?.length) || input.prompt.includes("\0")
     || (input.attachments !== undefined && !validAttachments(input.attachments))
     || (Object.hasOwn(input, "expectedModel") && !validRuntimeModelSelection(input.expectedModel))
+    || (Object.hasOwn(input, "retryOf") && (!validOpaqueId(input.retryOf) || input.retryOf === input.runId))
     || (input.pluginSelection !== undefined && !validPluginSelection(input.pluginSelection))
     || (input.pluginSelection !== undefined && input.connectorSelection !== undefined)
     || Buffer.byteLength(input.prompt, "utf8") > MAX_PROMPT_BYTES

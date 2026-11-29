@@ -64,6 +64,32 @@ test("navigation during a slow first read shares the in-flight request", async (
   await page.unmount();
 });
 
+test("views of the same expired snapshot share its replacement", async () => {
+  invalidatePageCache();
+  const first = fixture();
+  const second = fixture();
+  const late = fixture();
+  await first.mount();
+  await settle(() => first.requests[0].resolve("expired ticket"));
+  await second.mount();
+  await late.mount();
+  await settle(() => {
+    void first.current.refreshExpired("expired ticket");
+    void second.current.refreshExpired("expired ticket");
+  });
+  assert.equal(first.requests.length, 2);
+  assert.equal(second.requests.length, 0);
+  await settle(() => first.requests[1].resolve("renewed ticket"));
+  assert.equal(first.current.data, "renewed ticket");
+  assert.equal(second.current.data, "renewed ticket");
+  await settle(() => { void late.current.refreshExpired("expired ticket"); });
+  assert.equal(late.requests.length, 0);
+  assert.equal(late.current.data, "renewed ticket");
+  await first.unmount();
+  await second.unmount();
+  await late.unmount();
+});
+
 test("stale reads retain the visible snapshot, failures can be retried on revisit", async () => {
   invalidatePageCache();
   const page = fixture();

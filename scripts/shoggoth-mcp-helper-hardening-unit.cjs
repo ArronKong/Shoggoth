@@ -732,22 +732,21 @@ test("heartbeat settings preserve fixed public errors while hiding unknown codes
     } finally { handler.close(); }
   }
 });
-test("交互卡片公开错误保留准确原因，未知 UI 错误仍不泄露", async () => {
-  const { MESSAGES } = require("../app/agent-service/chat-ui-messages");
-  const args = { sourceFile: "card.html", title: "测试卡片", summary: "", stateSchemaVersion: 1,
-    stateSchema: { type: "object", properties: {}, additionalProperties: false }, initialState: {}, actions: [] };
-  for (const [code, expectedMessage] of [...Object.entries(MESSAGES),
-    ["UI_PRIVATE_SECRET_CANARY", null], ["CODEX_PRIVATE_SECRET_CANARY", null]]) {
+test("页面组件公开错误保留准确原因，未知页面错误仍不泄露", async () => {
+  const { PAGE_PUBLIC_MESSAGES } = require("../app/agent-service/page-contract");
+  const args = { source: "export default function Page() { return <Page title=\"Test\" />; }" };
+  for (const [code, expectedMessage] of [...Object.entries(PAGE_PUBLIC_MESSAGES),
+    ["PAGE_PRIVATE_SECRET_CANARY", null], ["CODEX_PRIVATE_SECRET_CANARY", null]]) {
     const handler = createMcpStdioHandler({ runtimeProfileId: "runtime-a", sessionToken: token(0x39),
-      requestService: async () => { throw Object.assign(new Error("private-card-path-secret"), { code }); } });
+      requestService: async () => { throw Object.assign(new Error("private-page-path-secret"), { code }); } });
     try {
       await handler(initialize(1));
       const response = await handler({ jsonrpc: "2.0", id: 2, method: "tools/call",
-        params: { name: "render_ui", arguments: args } });
+        params: { name: "page_write", arguments: args } });
       assert.equal(response.result.isError, true);
       assert.equal(response.result.structuredContent.error.code, expectedMessage ? code : "SERVICE_REQUEST_FAILED", code);
       if (expectedMessage) assert.equal(response.result.content[0].text, `${expectedMessage} (${code})`);
-      assert.doesNotMatch(JSON.stringify(response), /private-card-path-secret|PRIVATE_SECRET_CANARY/u);
+      assert.doesNotMatch(JSON.stringify(response), /private-page-path-secret|PRIVATE_SECRET_CANARY/u);
     } finally { handler.close(); }
   }
 });

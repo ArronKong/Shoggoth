@@ -29,7 +29,7 @@ const RESIDENT_PRODUCT_TOOLS = Object.freeze(new Set([
   "web_search", "web_fetch",
   "browser_status", "browser_session_open", "browser_tool_list", "browser_tool_call",
   "browser_session_wait_for_user", "browser_session_close",
-  "render_ui", "update_ui", "get_ui_state",
+  "page_sdk_reference", "page_write", "page_read",
   "group_member_role_read", "group_messages_read",
   "proactive_respond",
   "kanban_update_progress", "kanban_add_comment", "kanban_request_complete",

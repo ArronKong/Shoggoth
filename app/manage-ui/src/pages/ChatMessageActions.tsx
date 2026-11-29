@@ -68,12 +68,21 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
   useLayoutEffect(() => {
     const menu = ref.current;
     if (!menu) return;
-    const bounds = menu.getBoundingClientRect();
-    setPosition({ left: Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8)),
-      top: Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8)) });
+    const place = () => {
+      const { width, height } = menu.getBoundingClientRect();
+      const left = Math.max(8, Math.min(x, window.innerWidth - width - 8));
+      const top = Math.max(8, Math.min(y, window.innerHeight - height - 8));
+      setPosition(current => current.left === left && current.top === top ? current : { left, top });
+    };
+    place();
+    const resize = new ResizeObserver(place);
+    resize.observe(menu, { box: "border-box" });
     const previous = document.activeElement;
-    (menu.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu).focus();
-    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
+    (menu.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu).focus({ preventScroll: true });
+    return () => {
+      resize.disconnect();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
   }, [x, y, hasActions]);
   useEffect(() => {
     const dismiss = () => closeRef.current();
@@ -85,7 +94,8 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
   return createPortal(<>
     <div className="chat-ctxmenu__backdrop" onClick={onClose} onWheel={onClose}
       onContextMenu={event => { event.preventDefault(); onClose(); }} />
-    <div ref={ref} className="chat-ctxmenu" role="menu" tabIndex={-1} data-message-menu="" data-keyboard={keyboard || undefined} style={position} onKeyDown={event => {
+    <div ref={ref} className="chat-ctxmenu ui-floating-surface"
+      role="menu" tabIndex={-1} data-message-menu="" data-keyboard={keyboard || undefined} style={position} onKeyDown={event => {
       if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); onClose(); return; }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       event.preventDefault();

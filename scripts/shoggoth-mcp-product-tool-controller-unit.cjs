@@ -628,9 +628,9 @@ test("外部管理的未知结果冻结在原调用回执，后续同 callId 不
   assert.equal(writes, 1); assert.equal(f.controller.poisonError, null);
 });
 
-test("固定 183 个模型可见产品工具及 strict object schemas，不暴露 authority 字段", () => {
-  assert.equal(MCP_PRODUCT_TOOL_NAMES.length, 183);
-  assert.equal(new Set(MCP_PRODUCT_TOOL_NAMES).size, 183);
+test("固定 184 个模型可见产品工具及 strict object schemas，不暴露 authority 字段", () => {
+  assert.equal(MCP_PRODUCT_TOOL_NAMES.length, 184);
+  assert.equal(new Set(MCP_PRODUCT_TOOL_NAMES).size, 184);
   for (const name of ["group_task", "group_collaborate"]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name), false);
   for (const required of [
     "workspace_execute",
@@ -656,6 +656,7 @@ test("固定 183 个模型可见产品工具及 strict object schemas，不暴�
     "memory_search", "memory_get", "memory_explain", "conversation_search", "conversation_get",
     "memory_save", "memory_forget",
     "agent_definition_read", "agent_definition_update",
+    "page_sdk_reference", "page_write", "page_read", "page_asset_upload",
     "native_agent_create", "native_agent_get", "native_agent_update", "native_agent_archive", "native_agent_file_read", "native_agent_file_update",
   ]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(required), true, required);
   for (const hidden of ["memory_confirm", "external_agent_list", "external_agent_get", "external_agent_run"]) {
@@ -868,7 +869,7 @@ test("App 能力、Service 状态与 Token 用量均来自权威依赖", async (
     },
   });
   const capabilities = await fixture.controller.handle("app_capabilities", {}, authorityFor("a"));
-  assert.equal(capabilities.capabilities.length, 170);
+  assert.equal(capabilities.capabilities.length, 171);
   for (const { tool } of PRODUCT_CAPABILITIES.filter(item => item.uiVisible === false)) {
     assert.equal(capabilities.capabilities.some(item => item.tool === tool), false, tool);
   }

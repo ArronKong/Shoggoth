@@ -126,6 +126,22 @@ test("private durable frozen payload, close/reopen and multiwindow CAS", async (
     const recovered = await next.read(scope);assert.equal(recovered.sends[0].clientMessageId,"original");assert.match(recovered.draft.composer.text,/^B (one|two)$/);await next.close();
   }finally{await f.cleanup()}
 });
+test("oversized local attachments keep their reference in the persisted group draft and send", async () => {
+  const f = await fixture(); let reopened;
+  try {
+    const attachment = { id: "local-attachment", name: "large.pdf", mimeType: "application/pdf", size: 50 * 1024 * 1024 + 1, local: true };
+    const composer = { ...compose(""), files: [{ id: attachment.id, name: attachment.name, status: "ready", attachment }] };
+    const draft = await f.store.saveComposer({ ...scope, draftId: "local-draft", revision: 1, composer, expectedStorageRevision: 0 });
+    const record = await f.store.prepare({ ...scope, draft, inputSnapshot: { ...input(), body: "", attachments: [attachment] } });
+    await f.store.close(); reopened = new DesktopGroupSendJournalStore({ userDataRoot: f.root }); await reopened.open();
+    const saved = await reopened.read(scope);
+    assert.deepEqual(saved.draft.composer.files[0].attachment, attachment);
+    assert.deepEqual(saved.sends[0].inputSnapshot.attachments, [attachment]);
+    assert.equal(saved.sends[0].payloadDigest, record.payloadDigest);
+    assert.throws(() => reopened.prepare({ ...scope, draft, inputSnapshot: { ...input(), attachments: [{ ...attachment, path: "/private/file.pdf" }] } }),
+      { code: "GROUP_JOURNAL_INVALID" });
+  } finally { await reopened?.close(); await f.cleanup(); }
+});
 test("exact acceptance keeps later draft and late errors cannot downgrade confirmation", async()=>{
   const f=await fixture();try{const draft=await f.save("A"),record=await f.prepare(draft);await f.save("B",2,draft.storageRevision);
     await assert.rejects(f.store.accepted({record,message:{id:"wrong",groupId:"other",seq:2},discussionId:"d"}),{code:"GROUP_SEND_LOOKUP_IDENTITY_MISMATCH"});

@@ -264,8 +264,8 @@ check(
   "#15 retryErrorGroup 同时重发原文本与转换后附件",
   /const atts\s*=\s*retryChatAttachments\(m\.images\s*\?\?\s*\[\]\)[\s\S]{0,180}sendChatMessage\(txt,\s*atts\)/.test(chatSource),
 );
-const threadStart = chatSource.indexOf("{keyedThreadGroups.map(");
-const threadEnd = chatSource.indexOf("<div ref={bottomRef}", threadStart);
+const threadStart = chatSource.indexOf("function ChatThreadView(");
+const threadEnd = chatSource.indexOf("\n}\n", threadStart);
 const threadSource = threadStart >= 0 && threadEnd > threadStart ? chatSource.slice(threadStart, threadEnd) : "";
 check(
   "#16 普通线程 group/reset/message/part/image 不再使用裸数组下标 key",

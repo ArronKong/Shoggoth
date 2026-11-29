@@ -543,6 +543,7 @@ module.exports = {
   RECORD_FIELDS,
   STORE_VERSION,
   TokenUsageStore,
+  USAGE_FIELDS,
   recordChecksum,
   validateRecord,
 };

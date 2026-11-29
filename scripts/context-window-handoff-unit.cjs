@@ -39,7 +39,7 @@ function modelOnly(f, fail = false, manager = f.service.workRunCoordinator.runti
         assert.ok(Buffer.byteLength(input.prompt) < 128 * 1024);
         assert.ok(estimateContextTokens(input.prompt) < 217600);
         const failure = typeof fail === "function" ? await fail(input) : fail ? "MODEL_ONLY_OUTPUT_INVALID" : null;
-        if (failure) throw Object.assign(new Error("fixture summary failed"), { code: failure });
+        if (failure) throw Object.assign(new Error("fixture summary failed"), typeof failure === "string" ? { code: failure } : failure);
         const summary = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []]));
         summary.constraints = ["Preserve SOURCE_0 and the original project files"];
         return { text: JSON.stringify(summary), model: input.model || "fixture-model" };
@@ -49,6 +49,119 @@ function modelOnly(f, fail = false, manager = f.service.workRunCoordinator.runti
   };
   return () => calls;
 }
+
+for (const ledgerFailure of [false, true]) test(`Codex summary usage during a provider change permits ${ledgerFailure ? "/compact with a failed ledger" : "the original chat input"} and the following turn`, async () => {
+  const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model"] }, serviceOptions: { durableChatAcceptance: true } });
+  const originalFetch = globalThis.fetch;
+  try {
+    enable(f);
+    const { workRunCoordinator: coordinator, chatSessionStore, transcriptStore } = f.service;
+    coordinator.runtimeManager.canGenerateModelOnly = runtime => runtime === "codex";
+    const session = f.createSession();
+    const send = async (operationId, prompt, status, options = {}) => {
+      const { run } = await coordinator.send({ sessionKey: session.sessionKey, operationId, prompt, ...options });
+      await waitUntil(() => [status, "failed"].includes(coordinator.getRun(run.id).status), 20000, operationId);
+      const current = coordinator.getRun(run.id);
+      if (current.status === "failed") assert.fail(JSON.stringify({ code: current.errorCode,
+        relatedFailures: transcriptStore.listEvents(session.profileId, session.id)
+          .flatMap(event => event.content.failure ? [event.content.failure] : []) }));
+      return current;
+    };
+    const read = () => chatSessionStore.getSession(session.sessionKey);
+    const select = modelProviderRef => requestService(f.paths, { id: require("node:crypto").randomUUID(),
+      token: readClientToken(f.paths), version: PROTOCOL_VERSION, method: "chat.session.runtime.model.set",
+      params: { profileId: session.profileId, sessionKey: session.sessionKey, bindingId: f.binding("codex").id,
+        model: "fixture-model", modelProviderRef, revision: read().revision, acceptAdjustments: true } });
+    globalThis.fetch = async url => {
+      assert.equal(String(url), "https://summary.example.invalid/v1/models");
+      return Response.json({ data: [{ id: "fixture-model" }] });
+    };
+    f.service.productStore.putModelProvider({ id: "fixture-api", kind: "custom-responses", name: "Fixture",
+      baseUrl: "https://summary.example.invalid/v1", model: "fixture-model", models: ["fixture-model"],
+      credentialRef: null, headers: null, awsRegion: null, awsProfile: null, validationStatus: "protocol_valid" });
+    await select("@chatgpt");
+    const first = await send("before-source-change", "Start this conversation", "running");
+    const originalThread = read().runtimeSessionId;
+    await select("fixture-api");
+    assert.equal(read().nextRuntimeSelection.modelProviderRef, "fixture-api");
+    const host = f.transport.hosts.get("codex");
+    const ephemeral = new Set(), sent = [];
+    host.configRead = async () => ({ config: {} });
+    host.experimentalFeatureList = async () => ({ data: [{ name: "shell_tool", enabled: false }], nextCursor: null });
+    host.mcpServerStatusList = async () => ({ data: [], nextCursor: null });
+    host.threadUnsubscribe = async ({ threadId }) => {
+      assert.ok(ephemeral.has(threadId));
+      return { status: "unsubscribed" };
+    };
+    const threadStart = host.threadStart.bind(host);
+    host.threadStart = async params => {
+      const result = await threadStart(params);
+      if (!params.ephemeral) return result;
+      ephemeral.add(result.thread.id);
+      return { ...result, model: params.model, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" };
+    };
+    const turnStart = host.turnStart.bind(host);
+    const counts = { totalTokens: 37, inputTokens: 30, cachedInputTokens: 12, cacheWriteInputTokens: 0,
+      outputTokens: 7, reasoningOutputTokens: 3 };
+    host.turnStart = async params => {
+      const result = await turnStart(params);
+      if (!ephemeral.has(params.threadId)) {
+        sent.push([params.clientUserMessageId, params.input.filter(item => item.type === "localImage").length]);
+        return result;
+      }
+      const ref = { known: true, threadId: params.threadId, turnId: result.turn.id };
+      for (const responseId of ["first", "first", "second"]) host.emit({ ...ref, type: "usage", responseId, usage: counts });
+      const summary = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []]));
+      summary.constraints = ["Preserve SOURCE_0"];
+      host.emit({ ...ref, type: "text", itemId: "summary", text: JSON.stringify(summary), phase: "final_answer" });
+      host.emit({ ...ref, type: "complete", status: "completed" });
+      return result;
+    };
+    host.threadCompactStart = async ({ threadId }) => {
+      host.emit({ known: true, type: "context_compacted", threadId });
+      return {};
+    };
+    if (ledgerFailure) {
+      const record = coordinator.usageStore.record.bind(coordinator.usageStore);
+      coordinator.usageStore.record = input => {
+        if (input.source === "compaction") throw Object.assign(new Error("fixture full ledger"), { code: "TOKEN_USAGE_CAPACITY" });
+        return record(input);
+      };
+    }
+    await f.complete(first);
+    coordinator.getRuntimeModelContextWindow = () => SMALL_WINDOW;
+    appendHistory(f, session, 8);
+    const expectedModel = { bindingId: f.binding("codex").id, model: "fixture-model", modelProviderRef: "fixture-api" };
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
+    const attachments = ledgerFailure ? [] : [1, 2, 3].map(n => {
+      const attachment = { id: require("node:crypto").randomUUID(), name: `reference-${n}.png`, mimeType: "image/png", size: png.length };
+      f.service.inspirationStore.media.write({ attachment, offset: 0, content: png.toString("base64") });
+      return attachment;
+    });
+    const run = await send("after-source-change", ledgerFailure ? "/compact" : "Continue the original task",
+      ledgerFailure ? "completed" : "running", { expectedModel, attachments });
+    if (!ledgerFailure) await f.complete(run);
+    const summaries = coordinator.dispatcher.listRuns({ source: "compaction" });
+    assert.ok(summaries.length > 0);
+    assert.ok(summaries.every(summary => summary.status === "completed"));
+    assert.equal(ephemeral.size, summaries.length, "one generation per published summary");
+    const records = fs.existsSync(f.paths.tokenUsagePath) ? fs.readFileSync(f.paths.tokenUsagePath, "utf8").trim()
+      .split("\n").filter(Boolean).map(line => JSON.parse(line).record).filter(row => row.source === "compaction") : [];
+    assert.equal(records.length, ledgerFailure ? 0 : summaries.length);
+    for (const row of records) for (const [field, count] of Object.entries(counts)) assert.equal(row[field], count * 2, field);
+    if (ledgerFailure) assert.ok(coordinator.telemetry.snapshot().events.some(event =>
+      event.stage === "summary_usage" && event.code === "TOKEN_USAGE_CAPACITY"));
+    const followup = await send("after-summary", "Continue in this conversation", "running", { expectedModel });
+    await f.complete(followup);
+    assert.deepEqual(sent, ledgerFailure ? [["after-summary", 0]] : [["after-source-change", 3], ["after-summary", 0]]);
+    assert.equal(read().modelProviderRef, "fixture-api");
+    assert.notEqual(read().runtimeSessionId, originalThread);
+    assert.equal(read().id, session.id);
+    const events = transcriptStore.listEvents(session.profileId, session.id);
+    for (const operationId of ["before-source-change", "after-source-change", "after-summary"])
+      assert.equal(events.filter(event => event.kind === "user" && event.content.operationId === operationId).length, 1);
+  } finally { globalThis.fetch = originalFetch; await f.close(); }
+});
 
 test("default summaries never select an unchosen Pi binding and Codex native compact remains available", async () => {
   const f = await openHandoffFixture();
@@ -1057,6 +1170,149 @@ for (const behavior of ["disabled", "unavailable", "failed"]) test(`${behavior} 
   } finally { await f.close(); }
 });
 
+test("a queued chat uses the first complete checkpoint that fits before idle compaction can take another chunk", async t => {
+  const f = await openHandoffFixture({ serviceOptions: { durableChatAcceptance: true } });
+  let resumeIdle;
+  try {
+    enable(f);
+    const { workRunCoordinator: coordinator, transcriptStore, conversationCheckpointStore } = f.service;
+    coordinator.getRuntimeModelContextWindow = () => SMALL_WINDOW;
+    const calls = modelOnly(f);
+    const session = f.createSession();
+    // The raw tool outputs span several summary prompts. Their complete chat
+    // projection retains the tool outcomes and fits together with one checkpoint.
+    for (let n = 0; n < 12; n++) {
+      const content = { tool: { name: "read_file", status: "completed", output: "ordinary evidence ".repeat(2400) } };
+      transcriptStore.appendEvent({ profileId: session.profileId, sessionId: session.id, id: `historic-tool-${n}`,
+        kind: "tool_result", content, contextContent: content });
+    }
+    const send = operationId => coordinator.send({ sessionKey: session.sessionKey, operationId, prompt: "Continue" }, { acceptanceOnly: true });
+    const receipt = await send("chat-after-first-chunk");
+    await waitUntil(() => ["running", "failed"].includes(coordinator.getRun(receipt.runId)?.status), 12000, "original input admitted");
+    const chat = coordinator.getRun(receipt.runId);
+    assert.equal(chat.status, "running", chat.errorCode);
+    const request = f.transport.acquisitions.findLast(entry => entry.options.executionContract?.runId === chat.id).options.executionContract.contextRequest;
+    assert.equal(request.completeness, "available");
+    assert.equal(request.historyTruncated, false);
+    assert.equal(request.transportExceeded, false);
+    assert.ok(request.estimatedTokens < request.limitTokens);
+    const checkpoint = conversationCheckpointStore.compatible(session.profileId, session.id);
+    assert.equal(checkpoint.partial, null);
+    assert.equal(request.coverage, checkpoint.coveredThroughSeq);
+    assert.ok(checkpoint.coveredThroughSeq < 12, "more old records remain outside this checkpoint");
+    assert.equal(calls(), 1, "no second summary model call ahead of the waiting chat");
+    assert.equal(coordinator.listSessionRuns(session.sessionKey).filter(run => run.source === "compaction").length, 1);
+    const host = f.transport.hosts.get("codex");
+    assert.equal(host.turnStartCalls, 1);
+    const seed = transcriptStore.listEvents(session.profileId, session.id).find(event =>
+      event.runId === chat.id && event.content.transcriptType === "context.native.seeded");
+    assert.deepEqual(seed?.content.baseline, request.nativeSeed, "the follow-up measures from the accepted projection");
+    coordinator.beforeMemoryCompaction = () => new Promise(resolve => { resumeIdle = resolve; });
+    await f.complete(chat);
+    await waitUntil(() => !!resumeIdle, 5000, "idle maintenance reached its asynchronous memory flush");
+    // The Desktop already has the new send receipt while its WorkRun is still
+    // being projected. Finish the idle flush inside this window.
+    const operationId = "chat-arrives-during-idle-flush";
+    const store = f.service.productStore, put = store.putWorkRun.bind(store);
+    let holdProjection = true;
+    t.mock.method(store, "putWorkRun", run => {
+      if (holdProjection && run.idempotencyKey === `shoggoth:chat-send:${operationId}`) {
+        throw Object.assign(new Error("deferred fixture projection"), { code: "EIO" });
+      }
+      return put(run);
+    });
+    const next = await send(operationId);
+    assert.ok(!coordinator.getRun(next.runId));
+    coordinator.beforeMemoryCompaction = null;
+    resumeIdle();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(coordinator.listSessionRuns(session.sessionKey).filter(run => run.source === "compaction").length, 1,
+      "idle maintenance rechecks an accepted input even before its WorkRun exists");
+    holdProjection = false;
+    await waitUntil(() => ["running", "failed"].includes(coordinator.getRun(next.runId)?.status), 12000, "receipted follow-up admitted");
+    assert.equal(coordinator.getRun(next.runId).status, "running");
+    assert.equal(calls(), 1);
+    assert.equal(host.turnStartCalls, 2);
+    await f.complete(coordinator.getRun(next.runId));
+  } finally { resumeIdle?.(); await f.close(); }
+});
+
+test("one ordinary message that fits above the 80% trigger reaches the native host once", async () => {
+  const f = await openHandoffFixture({ serviceOptions: { durableChatAcceptance: true } });
+  try {
+    enable(f);
+    const coordinator = f.service.workRunCoordinator;
+    let window = 1_000_000;
+    coordinator.getRuntimeModelContextWindow = () => window;
+    const prompt = "Locate the decision in these minutes.\n" + "Meeting notes. ".repeat(2400);
+    const requestFor = run => f.transport.acquisitions.findLast(acquisition =>
+      acquisition.options.executionContract?.runId === run.id)?.options.executionContract.contextRequest;
+    const first = await f.send(f.createSession().sessionKey, "measure-window", prompt);
+    const measured = requestFor(first);
+    await f.complete(first);
+    window = Math.ceil(Math.max(measured.fixedTokens, measured.estimatedTokens) * 1.1);
+    const session = f.createSession(), host = f.transport.hosts.get("codex");
+    const initial = host.turnStartCalls;
+    const run = await f.send(session.sessionKey, "send-within-window", prompt);
+    assert.equal(run.status, "running", run.errorCode);
+    assert.equal(host.turnStartCalls, initial + 1);
+    const request = requestFor(run);
+    assert.ok(request.fixedTokens > Math.floor(window * 0.8));
+    assert.ok(request.estimatedTokens <= request.limitTokens);
+    assert.equal(request.exceedsBudget, false);
+    await f.complete(run);
+  } finally { await f.close(); }
+});
+
+for (const [previousRuntime, description] of [
+  ["pi", "continues the queued input once on its selected smaller model with verified recent history"],
+  ["codex", "preserves the original input when a different binding needs a complete transfer"],
+]) test(`a timed-out summary ${description}`, async () => {
+  const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model"], pi: ["fixture-model", "small-model"] },
+    serviceOptions: { durableChatAcceptance: true } });
+  try {
+    enable(f);
+    const coordinator = f.service.workRunCoordinator;
+    coordinator.getRuntimeModelContextWindow = session => session.modelOverride === "small-model" ? SMALL_WINDOW : 1_000_000;
+    f.facts.read = async () => ({ installed: true, releaseEnabled: true, authenticated: true,
+      models: ["fixture-model", "small-model"], attachmentKinds: [], permissionEnforcementProven: true });
+    const calls = modelOnly(f, () => "MODEL_ONLY_TIMEOUT");
+    const session = f.createSession();
+    const select = (runtime, model) => f.controller.handle("chat.session.runtime.model.set", { profileId: session.profileId,
+      sessionKey: session.sessionKey, revision: f.service.chatSessionStore.getSession(session.sessionKey).revision,
+      bindingId: f.binding(runtime).id, model, acceptAdjustments: true });
+    await select(previousRuntime, "fixture-model");
+    const first = await f.send(session.sessionKey, "timeout-first");
+    await f.complete(first);
+    appendHistory(f, session, 12);
+    await select("pi", "small-model");
+    const targetStarts = () => f.transport.hosts.get("pi")?.turnStartCalls ?? 0;
+    const initial = targetStarts();
+    const ack = await coordinator.send({ sessionKey: session.sessionKey, operationId: "carry-original", prompt: "Original question" });
+    await waitUntil(() => ["running","failed"].includes(coordinator.getRun(ack.run.id)?.status), 20000, "automatic continuation");
+    const run = coordinator.getRun(ack.run.id);
+    assert.ok(calls() > 0);
+    const kept = f.service.chatSessionStore.getSession(session.sessionKey);
+    assert.equal(f.service.transcriptStore.listEvents(session.profileId, session.id)
+      .filter(e => e.kind === "user" && e.content.operationId === "carry-original").length, 1);
+    if (previousRuntime !== "pi") {
+      assert.equal(run.status, "failed");
+      assert.equal(run.errorCode, "PRODUCT_COMPACTION_TIMEOUT");
+      assert.equal(kept.runtimeBindingId, f.binding(previousRuntime).id);
+      assert.equal(kept.modelOverride, "fixture-model");
+      assert.equal(targetStarts(), initial);
+      return;
+    }
+    assert.equal(run.status, "running", run.errorCode);
+    assert.equal(kept.modelOverride, "small-model");
+    assert.equal(targetStarts(), initial + 1);
+    const contract = f.transport.acquisitions.at(-1).options.executionContract;
+    assert.equal(contract.contextRequest.recentHistoryOnly, true);
+    assert.equal(contract.contextRequest.exceedsBudget, false);
+    await f.complete(run);
+  } finally { await f.close(); }
+});
+
 test("a queued input whose next-turn model needs a failed summary fails alone, also after restart", async () => {
   // Neither model reports a window, so both Service generations plan with the
   // same unknown-window budget, which the appended history exceeds.
@@ -1141,11 +1397,14 @@ test("OpenCode silently retries the summary once, then continues the same input 
       .openCodeRetryLimit({ type: "retry", message: "Free usage limit reached" }, Date.now(), Infinity).code;
     let respond;
     modelOnly(f, input => respond(input));
-    for (const [outcome, retryError, finalReason] of [
-      ["success", null, null],
-      ["failure", "RUNTIME_RATE_LIMITED", "PRODUCT_COMPACTION_RATE_LIMITED"],
-      ["catalog", "RUNTIME_MODEL_CATALOG_TOO_LARGE", "PRODUCT_COMPACTION_MODEL_CATALOG_TOO_LARGE"],
-      ["unknown", null, "PRODUCT_COMPACTION_OUTCOME_UNKNOWN"],
+    for (const [outcome, firstError, retryError, finalReason, expectRetry] of [
+      ["success", "RUNTIME_UPSTREAM_UNAVAILABLE", null, null, true],
+      ["failure", "RUNTIME_CONNECTION_LOST", "RUNTIME_RATE_LIMITED", "PRODUCT_COMPACTION_RATE_LIMITED", true],
+      ["quota", quota, null, "PRODUCT_COMPACTION_QUOTA_EXHAUSTED", false],
+      ["auth", "RUNTIME_AUTH_REQUIRED", null, "PRODUCT_COMPACTION_AUTH_REQUIRED", false],
+      ["catalog", "RUNTIME_MODEL_CATALOG_TOO_LARGE", null, "PRODUCT_COMPACTION_MODEL_CATALOG_TOO_LARGE", false],
+      ["long-limit", { code: "RUNTIME_RATE_LIMITED", retryAfterMs: 120_000 }, null, "PRODUCT_COMPACTION_RATE_LIMITED", false],
+      ["unknown", "MODEL_ONLY_ACCEPTANCE_UNKNOWN", null, "PRODUCT_COMPACTION_OUTCOME_UNKNOWN", false],
     ]) {
       const session = chatSessionStore.createSession({ operationId: `create-opencode-${outcome}`, profileId: f.profile.id,
         defaultBindingId: binding.id, workspace: f.workspace, permissionMode: "full-access", createdAt: Date.now() });
@@ -1171,8 +1430,7 @@ test("OpenCode silently retries the summary once, then continues the same input 
         attempts.push(input.operationId);
         if (attempts.length === 1) {
           firstPlan = coordinator.domainCommands.get(input.operationId).plan;
-          if (outcome === "unknown") return "MODEL_ONLY_ACCEPTANCE_UNKNOWN";
-          return outcome === "catalog" ? retryError : quota;
+          return firstError;
         }
         if (attempts.length === 2) {
           await new Promise(resolve => { releaseRetry = resolve; });
@@ -1183,7 +1441,7 @@ test("OpenCode silently retries the summary once, then continues the same input 
       const operationId = `business-${outcome}`;
       const { run } = await send(operationId);
       const events = () => transcriptStore.listEvents(session.profileId, session.id);
-      if (outcome !== "unknown") {
+      if (expectRetry) {
         await waitUntil(() => releaseRetry, 10000, "backend started the second summary without UI input");
         try {
           assert.equal(attempts[1], attempts[0] + "-retry");
@@ -1214,7 +1472,7 @@ test("OpenCode silently retries the summary once, then continues the same input 
         assert.equal(read().runtimeSessionId, nativeId);
         assert.equal(read().modelOverride, original);
         assert.equal(context().checkpointId, null);
-        assert.equal(attempts.length, outcome === "unknown" ? 1 : 2);
+        assert.equal(attempts.length, expectRetry ? 2 : 1);
         assert.equal((await send(operationId)).run.id, run.id);
         const history = await requestService(f.paths, { id: require("node:crypto").randomUUID(), token: readClientToken(f.paths),
           version: PROTOCOL_VERSION, method: "chat.history", params: { sessionKey: session.sessionKey, cursor: null, limit: 40 } });
@@ -1227,7 +1485,7 @@ test("OpenCode silently retries the summary once, then continues the same input 
           const oldId = "compaction-" + require("node:crypto").createHash("sha256").update(JSON.stringify(identity)).digest("hex");
           coordinator.dispatcher.enqueue({ id: oldId, idempotencyKey: oldId, source: "compaction",
             sourceId: session.sessionKey, profileId: profile.id, workspace: session.workspace });
-          coordinator.dispatcher.transition(oldId, "failed", { errorCode: "PRODUCT_COMPACTION_FAILED" });
+          coordinator.dispatcher.transition(oldId, "failed", { errorCode: "PRODUCT_COMPACTION_UPSTREAM_UNAVAILABLE" });
           let retried = 0;
           respond = () => { retried++; return quota; };
           const upgraded = await settled((await send("business-after-upgrade")).run);
@@ -1372,6 +1630,28 @@ test("known oversized current input is rejected even with automatic summaries di
       "no native session or turn starts for oversized input");
     const user = f.service.transcriptStore.listEvents(session.profileId, session.id).find(e => e.kind === "user");
     assert.equal(f.service.transcriptStore.contextEvent(session.profileId, session.id, user).content.text.length, 20000);
+    const history = await requestService(f.paths, { id: require("node:crypto").randomUUID(), token: readClientToken(f.paths),
+      version: PROTOCOL_VERSION, method: "chat.history", params: { sessionKey: session.sessionKey, cursor: null, limit: 40 } });
+    const error = history.messages.find(item => item.type === "error").payload.message;
+    assert.equal(error.errorCode, "CONTEXT_INPUT_TOO_LARGE");
+    assert.ok(error.shoggoth.requiredInputTokens > 16000);
+
+    const coordinator = f.service.workRunCoordinator;
+    coordinator.getRuntimeModelContextWindow = () => 1_000_000;
+    const compiler = coordinator.contextCompiler;
+    const compile = compiler.compileAsync.bind(compiler);
+    const prompt = "Serialize this input";
+    compiler.compileAsync = (input, consume, ...options) => compile(input, (snapshot, ...rest) => {
+      if (input.currentPrompt !== prompt) return consume(snapshot, ...rest);
+      const request = snapshot.report.request;
+      assert.ok(request.fixedTokens < request.limitTokens);
+      return consume({ ...snapshot, report: { ...snapshot.report,
+        request: { ...request, fixedTransportExceeded: true, transportExceeded: true } } }, ...rest);
+    }, ...options);
+    const transport = await f.send(session.sessionKey, "too-large-for-transport", prompt);
+    assert.equal(transport.status, "failed");
+    assert.equal(transport.errorCode, "CONTEXT_INPUT_TRANSPORT_TOO_LARGE");
+    assert.equal(transport.runtimeTurnRef, null);
   } finally { await f.close(); }
 });
 
@@ -1450,6 +1730,53 @@ test("a failed early summary never blocks a turn that still fits, and is not ret
     assert.equal(calls(), attempts, "a failed early summary is not retried on every turn");
     await f.complete(coordinator.getRun(next.run.id));
   } finally { await f.close(); }
+});
+
+test("a foreground turn uses available history after its housekeeping budget and fences late output", async t => {
+  const f = await openHandoffFixture();
+  let finish, pending;
+  try {
+    enable(f);
+    const coordinator = f.service.workRunCoordinator;
+    assert.equal(coordinator.summaryTurnHoldMs, 60_000);
+    const calls = modelOnly(f, input => {
+      pending = input;
+      return new Promise(resolve => { finish = resolve; });
+    });
+    coordinator.runtimeManager.canGenerateModelOnly = runtime => runtime === "pi";
+    coordinator.getRuntimeModelContextWindow = () => 1_000_000;
+    f.facts.read = async () => ({ installed: true, releaseEnabled: true, authenticated: true,
+      models: ["fixture-model"], attachmentKinds: [], permissionEnforcementProven: true });
+    const session = f.createSession();
+    await f.controller.handle("chat.session.runtime.model.set", { profileId: session.profileId,
+      sessionKey: session.sessionKey, bindingId: f.binding("pi").id, revision: session.revision,
+      model: "fixture-model", acceptAdjustments: true });
+    const current = f.service.chatSessionStore.getSession(session.sessionKey);
+    appendHistory(f, current, 20);
+    seedUnfinishedSummary(f, current);
+    const started = performance.now();
+    const ack = await coordinator.send({ sessionKey: session.sessionKey, operationId: "slow-hygiene", prompt: "Continue" });
+    await waitUntil(() => !!pending, 5000, "summary started");
+    await new Promise(resolve => setTimeout(resolve, 10_500));
+    assert.equal(coordinator.getRun(ack.run.id).status, "queued", "the old ten-second limit must not release the chat");
+    pending.onText("partial summary");
+    await new Promise(resolve => setTimeout(resolve, 20_000));
+    assert.equal(coordinator.getRun(ack.run.id).status, "queued", "the old thirty-second limit must not release the chat");
+    pending.onProgress();
+    await new Promise(resolve => setTimeout(resolve, 19_000));
+    pending.onProgress();
+    await waitUntil(() => pending.signal.aborted, 16_000, "active summary yields to foreground at sixty seconds");
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed >= 59_900);
+    t.diagnostic(`foreground resumed after ${(elapsed / 1000).toFixed(1)} seconds while summary generation was progressing`);
+    await waitUntil(() => coordinator.getRun(ack.run.id).status === "running", 4000, "chat proceeds while summary drains");
+    finish(null);
+    const summary = coordinator.dispatcher.listRuns({ source: "compaction" }).at(-1);
+    await coordinator.waitForIdle(summary.id);
+    assert.equal(coordinator.getRun(summary.id).status, "canceled");
+    assert.equal(calls(), 1);
+    await f.complete(coordinator.getRun(ack.run.id));
+  } finally { finish?.(null); await f.close(); }
 });
 
 test("Product advisory compaction rejects the waiting input if memory source authority was withdrawn", async () => {

@@ -132,6 +132,11 @@
   min-width: var(--anchor-width);
   max-height: min(20rem, var(--available-height));
   overflow-y: auto;
+  /* 弹层使用共享 popover 时长，保持抽屉内外打开节奏一致。 */
+  animation: fieldPopoverIn var(--ui-motion-popover) cubic-bezier(0.22, 1, 0.36, 1);
+}
+.popup:global(.ui-floating-surface) { --ui-floating-surface-padding: 6px; }
+.popup:where(:not(:global(.ui-floating-surface))) {
   padding: 6px;
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-compact);
@@ -139,8 +144,6 @@
   /* 亮侧 = --ui-shadow-hover 的字面值（token 是单值 8% 黑，深色画布上不可见，
      弹层会跟同为 surface-1 的卡片糊在一起）；深侧本地加重，不动全局 token。 */
   box-shadow: 0 16px 32px -12px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.6));
-  /* 弹层使用共享 popover 时长，保持抽屉内外打开节奏一致。 */
-  animation: fieldPopoverIn var(--ui-motion-popover) cubic-bezier(0.22, 1, 0.36, 1);
 }
 .item {
   display: flex;

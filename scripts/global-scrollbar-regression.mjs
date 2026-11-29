@@ -15,6 +15,7 @@ const ts = requireFromUi("typescript");
 
 const providerPath = path.join(srcRoot, "components/ScrollbarProvider.tsx");
 const providerCssPath = path.join(srcRoot, "components/ScrollbarProvider.css");
+const scrollbarBehaviorPath = path.join(srcRoot, "lib/documentScrollbars.ts");
 const appPath = path.join(srcRoot, "App.tsx");
 const oldHookPath = path.join(srcRoot, "lib/useAutoHideScrollbars.ts");
 const filterTabsPath = path.join(srcRoot, "components/FilterTabs.tsx");
@@ -377,6 +378,7 @@ async function runProviderSourceContracts() {
   const app = safeRead(appPath);
   const artifacts = safeRead(htmlArtifactsPath);
   const providerSource = withoutComments(provider.source);
+  const behaviorSource = withoutComments(safeRead(scrollbarBehaviorPath).source);
   const cssSource = withoutComments(css.source);
   const separatedCss = splitReducedMotionCss(css.source);
   const cssRules = parseCssRules(separatedCss.outside);
@@ -400,10 +402,10 @@ async function runProviderSourceContracts() {
   check("Provider imports its global CSS", /import\s+["']\.\/ScrollbarProvider\.css["']\s*;?/.test(providerSource));
   check(
     "Provider config is centralized at 4 / 8 / 1200 / 400",
-    /thumbSizePx\s*:\s*4\b/.test(providerSource)
-      && /edgeInsetPx\s*:\s*8\b/.test(providerSource)
-      && /hideDelayMs\s*:\s*1200\b/.test(providerSource)
-      && /fadeMs\s*:\s*400\b/.test(providerSource),
+    /thumbSizePx\s*:\s*4\b/.test(behaviorSource)
+      && /edgeInsetPx\s*:\s*8\b/.test(behaviorSource)
+      && /hideDelayMs\s*:\s*1200\b/.test(behaviorSource)
+      && /fadeMs\s*:\s*400\b/.test(behaviorSource),
   );
 
   const appContract = appProviderContract(app.source);
@@ -1182,18 +1184,16 @@ function runMigrationContracts() {
     !/\bscrollHideTimer\b|\bsetScrolling\b|\bstyles\.scrolling\b/.test(immersive.source),
   );
   const onThreadScrollBlock = withoutComments(variableFunctionBlock(immersive.source, immersivePath, "onThreadScroll"));
-  const anchorBranch = /if\s*\(\s*nearBottom\s*&&\s*anchoredRef\.current\s*\)\s*\{([\s\S]*?)\}\s*else\s*\{([\s\S]*?)\}/.exec(onThreadScrollBlock);
   check(
-    "Immersive onThreadScroll retains the exact near-bottom anchoring branch",
+    "Immersive onThreadScroll delegates reply following and updates the latest-message control",
     /onScroll\s*=\s*\{onThreadScroll\}/.test(immersive.source)
-      && /const\s+nearBottom\s*=\s*el\.scrollHeight\s*-\s*el\.scrollTop\s*-\s*el\.clientHeight\s*<\s*80\s*;/.test(onThreadScrollBlock)
-      && compact(anchorBranch?.[1]) === "clearAnchor();stickRef.current=true;"
-      && compact(anchorBranch?.[2]) === "stickRef.current=nearBottom&&!anchoredRef.current;",
+      && /stickRef\.current\s*=\s*replyScroll\.onScroll\(el\)\s*;/.test(onThreadScrollBlock)
+      && /setShowJump\(el\.scrollHeight\s*-\s*el\.scrollTop\s*-\s*el\.clientHeight\s*>=\s*80\)/.test(onThreadScrollBlock),
     onThreadScrollBlock ? "function block found" : "onThreadScroll block missing",
   );
   check(
     "Immersive chat forwards wheel input and the prepend anchor to the history handler",
-    /onWheel\s*=\s*\{event\s*=>\s*onHistoryInput\?\.\(event,\s*captureHistoryAnchor\)\}/.test(immersive.source),
+    /onWheel\s*=\s*\{event\s*=>\s*onHistoryInput\?\.\(event,\s*captureHistoryAnchor,\s*onScrollIntent\)\}/.test(immersive.source),
   );
 }
 

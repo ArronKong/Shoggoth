@@ -72,7 +72,7 @@ const api = {
 const uploads = [];
 const media = {
   MAX_INSPIRATION_ATTACHMENTS: 8,
-  inspirationMediaLimit: (type) => (type.startsWith("image/") ? 10 : 50) * 1024 * 1024,
+  chatMediaLimit: (type) => (/^(image|audio)\//u.test(type) ? 25 : 50) * 1024 * 1024,
   inspirationMediaUrl: (id, preview = false) => `/__api/inspirations/media?id=${id}${preview ? "&preview=1" : ""}`,
   normalizeMediaType: (type) => type || "application/octet-stream",
   uploadInspirationMedia: (file, id, alive, mimeType) => new Promise((resolve, reject) => uploads.push({ file, id, alive,

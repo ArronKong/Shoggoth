@@ -21,6 +21,54 @@ test("weighted service shares and aging survive a continuously replenished foreg
   assert.equal(queue.order(runs, run => run.source === "inspiration" ? 0 : 200_000)[0].source, "inspiration");
 });
 
+test("summary deadline counts real progress, silence, cancellation and the absolute ceiling", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { startSummaryDeadline } = require("../app/agent-service/summary-deadline");
+  const parent = new AbortController(), idle = startSummaryDeadline(parent.signal, { now: Date.now });
+  t.mock.timers.tick(59_000);
+  assert.equal(idle.remainingMs(), 1_000);
+  idle.observeText("first");
+  t.mock.timers.tick(59_000);
+  assert.equal(idle.signal.aborted, false);
+  idle.observeText("first");
+  t.mock.timers.tick(1_000);
+  assert.equal(idle.signal.reason.code, "MODEL_ONLY_TIMEOUT");
+  assert.equal(idle.signal.reason.timeoutKind, "idle");
+  assert.equal(idle.signal.reason.budgetMs, 60_000);
+  idle.close();
+  const busy = startSummaryDeadline(parent.signal, { now: Date.now });
+  for (let n = 0; n < 11; n++) {
+    t.mock.timers.tick(50_000);
+    busy.progress();
+    assert.equal(busy.signal.aborted, false);
+  }
+  t.mock.timers.tick(49_999);
+  assert.equal(busy.remainingMs(), 1);
+  assert.equal(busy.signal.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(busy.signal.reason.code, "MODEL_ONLY_TIMEOUT");
+  assert.equal(busy.signal.reason.timeoutKind, "total");
+  assert.equal(busy.signal.reason.budgetMs, 600_000);
+  busy.close();
+  const canceled = startSummaryDeadline(parent.signal);
+  parent.abort(new Error("foreground yield"));
+  assert.equal(canceled.signal.reason, parent.signal.reason);
+  canceled.close();
+});
+
+test("summary retry honors provider timing inside the remaining budget", () => {
+  const { summaryRetryDelay } = require("../app/agent-service/product-context-protocol");
+  const now = 100_000;
+  assert.equal(summaryRetryDelay({}, "RUNTIME_UPSTREAM_UNAVAILABLE", 501), 500);
+  assert.equal(summaryRetryDelay({ retryAt: now + 1_000 }, "RUNTIME_RATE_LIMITED", 2_000, now), 1_000);
+  assert.equal(summaryRetryDelay({ retryAfterMs: 2_000 }, "RUNTIME_RATE_LIMITED", 2_000), null);
+  assert.equal(summaryRetryDelay({ acceptance: "unknown" }, "RUNTIME_CONNECTION_LOST", 2_000), null);
+  for (const code of ["RUNTIME_AUTH_REQUIRED", "RUNTIME_QUOTA_EXHAUSTED", "RUNTIME_MODEL_UNAVAILABLE",
+    "RUNTIME_MODEL_CATALOG_TOO_LARGE", "MODEL_ONLY_OUTPUT_INVALID", "MODEL_ONLY_ACCEPTANCE_UNKNOWN", "RPC_TIMEOUT"]) {
+    assert.equal(summaryRetryDelay({}, code, 5_000), null, code);
+  }
+});
+
 async function compactionFixture({ rounds = 50, authentication = null } = {}) {
   const context = contextFixture();
   const checkpoints = new ConversationCheckpointStore({ paths: context.paths, transcriptStore: context.transcripts });
@@ -206,6 +254,50 @@ test("automatic product compaction occupies its own run, queues chat, commits ac
   } finally { await f.cleanup(); }
 });
 
+for (const mutation of ["queued chat", "queued /compact", "unowned user", "edited history"]) {
+  test(`post-turn summary checks transcript changes between planning and dispatch: ${mutation}`, async () => {
+    const f = await compactionFixture();
+    let unblock;
+    const gate = new Promise(resolve => { unblock = resolve; });
+    try {
+      f.coordinator.getRuntimeModelContextWindow = () => 1_000_000;
+      const first = await f.coordinator.send({ operationId: "before-summary", sessionKey: SESSION_KEY, prompt: "hello" });
+      await waitUntil(() => f.dispatcher.getRun(first.run.id).status === "running", 3000, "initial turn");
+      let paused = false;
+      const manager = f.coordinator.runtimeManager, acquire = manager.acquire.bind(manager);
+      manager.acquire = async (binding, options) => {
+        if (options?.executionContract?.source === "compaction") { paused = true; await gate; }
+        return acquire(binding, options);
+      };
+      f.coordinator.getRuntimeModelContextWindow = () => 16_000;
+      await finishRun(f, first.run.id);
+      await waitUntil(() => paused, 4000, "post-turn summary has frozen its source");
+      const summary = f.dispatcher.listRuns({ source: "compaction" }).at(-1);
+      const scope = { profileId: PROFILE_ID, sessionId: f.sessions.session.id };
+      const queued = mutation === "queued chat" || mutation === "queued /compact";
+      if (queued) {
+        const next = await f.coordinator.send({ operationId: "while-summary-opens", sessionKey: SESSION_KEY,
+          prompt: mutation === "queued /compact" ? "/compact" : "continue" });
+        assert.equal(f.dispatcher.getRun(next.run.id).status, "queued");
+      } else if (mutation === "unowned user") {
+        f.context.transcripts.appendEvent({ ...scope, id: "other-user", kind: "user", content: { text: "another input" } });
+      } else {
+        f.context.transcripts.setContextExcluded({ ...scope, eventId: "assistant-0", contextExcluded: true });
+      }
+      f.resolve();
+      unblock();
+      await f.coordinator.waitForIdle(summary.id);
+      if (queued) {
+        assert.equal(f.dispatcher.getRun(summary.id).status, "completed");
+        assert.ok(f.calls() >= 1);
+      } else {
+        assert.equal(f.dispatcher.getRun(summary.id).errorCode, "CHECKPOINT_STALE");
+        assert.equal(f.calls(), 0);
+      }
+    } finally { unblock(); await f.cleanup(); }
+  });
+}
+
 test("a changed memory view at publication prevents committing the model-only checkpoint", async () => {
   const f = await compactionFixture();
   try {
@@ -293,8 +385,13 @@ for (const [outcome, error] of [["deadline", "MEMORY_FLUSH_DEADLINE"], ["invalid
 test("multiple bounded summary chunks finish before a queued chat can consume the checkpoint", async () => {
   const f = await compactionFixture({ rounds: 120 });
   try {
+    f.coordinator.summaryTurnHoldMs = 40;
     const sent = await f.coordinator.send({ operationId: "multi-chunk", sessionKey: SESSION_KEY, prompt: "continue" });
-    assert.equal(sent.disposition, "queued"); f.resolve();
+    assert.equal(sent.disposition, "queued");
+    await waitUntil(() => f.calls() === 1, 2000, "required summary started");
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(f.dispatcher.getRun(sent.run.id).status, "queued", "an oversized fresh input cannot use the foreground bypass");
+    f.resolve();
     await waitUntil(() => f.dispatcher.getRun(sent.run.id).status === "running", 8000, "all summary chunks");
     assert.ok(f.calls() >= 3);
     const summaries = f.dispatcher.listRuns({ source: "compaction" });

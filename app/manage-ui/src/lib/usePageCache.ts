@@ -77,6 +77,8 @@ export type PageCache<T> = {
   /** 页面级动作想复用同一条错误横幅时用（如 CronPage 的 act）。 */
   setError: (msg: string | null) => void;
   refresh: () => Promise<void>;
+  /** Replace an expired snapshot, sharing the replacement with other views of the same key. */
+  refreshExpired: (previous: T) => Promise<void>;
   /** 原子替换当前 key，并使此前同 key 的在途请求失效。 */
   replace: (next: T) => void;
 };
@@ -160,17 +162,31 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
     };
   }, [key, enabled, staleTime]);
 
-  const refresh = useCallback(async () => {
+  const refreshResource = useCallback(async (expired?: { value: T }) => {
     // 捕获本次请求的 key；切换后端后结果仍写旧缓存，但不得覆盖新 key 的 UI 状态。
     const requestKey = key;
     const requestFetcher = fetcherRef.current;
-    const requestGeneration = advanceGeneration(requestKey);
+    const current = expired ? readCache<T>(requestKey) : undefined;
+    if (expired && current !== undefined && !Object.is(current, expired.value)) {
+      if (mountedRef.current && keyRef.current === requestKey) {
+        setData(current);
+        setLoading(false);
+        setError(null);
+      }
+      return;
+    }
+    const pending = expired ? inFlight.get(requestKey) : undefined;
+    const shared = pending?.generation === generationOf(requestKey) ? pending : undefined;
+    const requestGeneration = shared?.generation ?? advanceGeneration(requestKey);
     if (mountedRef.current && keyRef.current === requestKey) {
       setError(null);
       if (loadingOnEmptyRefresh && !cache.has(requestKey)) setLoading(true);
     }
+    let promise: Promise<T> | undefined;
     try {
-      const result = await requestFetcher();
+      promise = (shared?.promise as Promise<T> | undefined) ?? requestFetcher();
+      if (expired) inFlight.set(requestKey, { generation: requestGeneration, promise });
+      const result = await promise;
       if (generationOf(requestKey) !== requestGeneration) return;
       writeCache(requestKey, result);
       if (!mountedRef.current || keyRef.current !== requestKey) return;
@@ -182,8 +198,12 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
       if (!mountedRef.current || keyRef.current !== requestKey) return;
       setError(e instanceof Error ? e.message : String(e));
       setLoading(false);
+    } finally {
+      if (expired && inFlight.get(requestKey)?.promise === promise) inFlight.delete(requestKey);
     }
   }, [key, loadingOnEmptyRefresh]);
+  const refresh = useCallback(() => refreshResource(), [refreshResource]);
+  const refreshExpired = useCallback((value: T) => refreshResource({ value }), [refreshResource]);
 
   // apply 成功后的复合状态一次性替换，先递增 generation 再写缓存和 React state。
   const replace = useCallback((next: T) => {
@@ -196,5 +216,5 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
     setError(null);
   }, [key]);
 
-  return { data, loading, error, setError, refresh, replace };
+  return { data, loading, error, setError, refresh, refreshExpired, replace };
 }

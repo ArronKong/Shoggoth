@@ -10,6 +10,7 @@ function validateModelOnlyInput(input) {
       || !input.model.isWellFormed() || /[\u0000-\u001f\u007f]/u.test(input.model)))
     || typeof input.operationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(input.operationId)
     || (input.onText !== undefined && typeof input.onText !== "function")
+    || (input.onProgress !== undefined && typeof input.onProgress !== "function")
     || (input.assertCurrent !== undefined && typeof input.assertCurrent !== "function")
     || (input.signal !== undefined && !(input.signal instanceof AbortSignal))) throw fail("MODEL_ONLY_INVALID");
   if (input.signal?.aborted) throw fail("MODEL_ONLY_CANCELED");

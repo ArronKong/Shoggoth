@@ -521,6 +521,7 @@ class InspirationService {
       if (!previous) fail("INSPIRATION_BINDING_INVALID", "灵感会话关联不存在");
       const idea = this.store.get(previous.ideaId);
       if (!idea) fail("INSPIRATION_NOT_FOUND", "灵感已删除，仍可查看会话历史");
+      for (const attachment of input.attachments ?? []) if (attachment.local) this.store.media.localPath(attachment);
       view = this.start({ id: idea.id, operationId: input.operationId, expectedRevision: idea.revision,
         ...(input.expectedModel ? { expectedModel: input.expectedModel } : {}),
         ...(input.attachments?.length ? { turnAttachments: input.attachments } : {}),
@@ -625,6 +626,8 @@ class InspirationService {
       result = { idea, ...(acceptedExecution ? { acceptedExecution } : {}) };
     }
     else if (method === "inspiration.media.write") result = this.store.media.write(input);
+    else if (method === "inspiration.media.reference") result = this.store.media.reference(input);
+    else if (method === "inspiration.media.local-path") result = { path: this.store.media.revealLocalPath(input.id) };
     else if (method === "inspiration.media.read") result = input.preview ? await this.store.media.readPreview(input) : this.store.media.read(input);
     else if (method === "inspiration.create") result = { idea: this.view(this.store.create(input).id) };
     else if (method === "inspiration.import") result = { idea: this.view(this.store.importArchive(input).id) };

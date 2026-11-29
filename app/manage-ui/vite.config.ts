@@ -67,21 +67,27 @@ function sharedCommonJsDevExports(): Plugin {
 
 // The React control plane is the primary UI, served at the loopback root by
 // static-server.js.
-export default defineConfig({
-  base: "/",
-  plugins: [react(), debugInspectorSource(), devAgentWorkspace(DESKTOP_TARGET), sharedCommonJsDevExports()],
-  server: {
-    host: "127.0.0.1",
-    proxy: {
-      "/__api": DESKTOP_TARGET,
-      "/__widget": DESKTOP_TARGET,
-      "/avatar": DESKTOP_TARGET,
-      "/__chatws": devWsProxy(),
-      "/__kanbanws": devWsProxy(),
-    }
-  },
-  build: {
-    outDir: "dist",
-    emptyOutDir: true,
-  },
+export default defineConfig(async ({ mode }) => {
+  const preview = mode === "chat-overlays";
+  const plugins = preview
+    ? [(await import("./preview/chat-overlays/devAssets.ts")).chatOverlayPreviewAssets()]
+    : [debugInspectorSource(), devAgentWorkspace(DESKTOP_TARGET)];
+  return {
+    base: "/",
+    plugins: [react(), ...plugins, sharedCommonJsDevExports()],
+    server: {
+      host: "127.0.0.1",
+      proxy: preview ? undefined : {
+        "/__api": DESKTOP_TARGET,
+        "/__widget": DESKTOP_TARGET,
+        "/avatar": DESKTOP_TARGET,
+        "/__chatws": devWsProxy(),
+        "/__kanbanws": devWsProxy(),
+      },
+    },
+    build: {
+      outDir: "dist",
+      emptyOutDir: true,
+    },
+  };
 });

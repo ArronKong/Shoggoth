@@ -855,6 +855,23 @@ test("a plain turn streams, completes and records the answer", async (t) => {
   assert.equal(turn.items[1].text, "ANSWER(1 images)");
 });
 
+test("Antigravity sends an oversized encoded image by its workspace path and keeps smaller images inline", async t => {
+  const ctx = await startedSession(t);
+  const root = fs.realpathSync(ctx.workspace);
+  const large = path.join(root, "large.png"), small = path.join(root, "small.png");
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
+  for (const filename of [large, small]) fs.writeFileSync(filename, pixel, { mode: 0o600 });
+  fs.truncateSync(large, 7 * 1024 * 1024);
+  const attachments = [large, small].map(filename => ({ name: path.basename(filename), mimeType: "image/png",
+    path: filename, workspacePath: filename }));
+  const prompt = require("../app/agent-service/chat-attachments").attachmentPrompt("Describe these images", attachments);
+  const { complete } = await runTurn(ctx, "describe-images", { prompt, attachments });
+  assert.equal(complete.status, "completed");
+  const sent = ctx.records().find(entry => entry.method === "session/prompt" && typeof entry.text === "string");
+  assert.ok(sent.text.includes(large));
+  assert.equal(sent.images, 1);
+});
+
 test("native approval options pass the shared interaction contract and map back to the chosen option", async (t) => {
   const ctx = await startedSession(t);
   let request;

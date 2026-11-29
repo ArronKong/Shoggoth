@@ -114,8 +114,11 @@ async function main() {
     // background work is running. A fresh explicit request may use that stage.
     native.emit("update-downloaded");
     assert.equal(quits, 0);
+    const progressStart = item.sends.length;
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
     item.deferred.shift()();
+    assert.deepEqual(item.sends.slice(progressStart).map(([, state]) => state.installPhase),
+      ["checkingSpace", "stoppingBackground", "preparingPackage", "restarting"]);
     assert.equal(quits, 1, "successful retry quits exactly once with the real MacUpdater");
     assert.equal(checks, 3, "a completed native stage does not need another download");
     item.controller.dispose();
@@ -229,6 +232,7 @@ async function main() {
     assert.equal(stops, 0, "insufficient space must not stop background tasks");
     assert.equal(item.deferred.length, 0);
     assert.equal(item.controller.getState().installBlockReason, "disk-space");
+    assert.equal(item.controller.getState().installPhase, null, "blocked updates clear the install progress");
     assert.equal(item.controller.getState().canInstall, true, "freeing space permits retry without downloading again");
     assert.equal(item.failures[0].phase, "preflight");
     blockReason = null;
@@ -396,6 +400,7 @@ async function main() {
       item.deferred.shift()();
       assert.equal(item.updater.installs, 1);
       assert.equal(item.updater.autoRunAppAfterInstall, false, "auto-install should not relaunch after quitting");
+      assert.ok(!item.sends.some(([, state]) => state.installPhase === "restarting"));
       if (outcome === "installer-error") {
         item.updater.emit("error", new Error("native installer failed"));
         await new Promise((resolve) => setImmediate(resolve));

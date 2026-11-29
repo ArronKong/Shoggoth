@@ -118,7 +118,6 @@ async function run() {
   fs.writeFileSync(path.join(paths.userDataRoot, "config.json"), JSON.stringify({ gatewayUrl: "", token: "", openclawPluginHostMode: "managed",
     hermesPluginHostMode: "existing", hermesMode: "remote", hermesRemotes: [], disabledBackends: ["openclaw", "hermes"], setupCompletedAt: 1,
     locale: "zh-CN", theme: "light", telemetryConsent: false, hermesKeepAlive: false,
-    ...(connectorAcceptance ? { nativeChatUi: { revision: 1, config: { nativeChatUiV1: true } } } : {}),
     notifications: { chat: false, cron: false, task: false }, windowBounds: { width: 1240, height: 950 } }), { mode: 0o600, flag: "wx" });
   const parentEnv = { HOME: isolatedHome, PATH: process.env.PATH, TMPDIR: root, NO_PROXY: "127.0.0.1,localhost,::1" };
   const runtimePool = new CodexRuntimePool({ paths, repoRoot: snapshot, failureThreshold: 100, parentEnv,
@@ -159,8 +158,6 @@ async function run() {
     assert.equal(process.kill(connectorPid, 0), true);
     report.connectors = { catalogTotal: page.total, grantsExplicit: true, connectionId: connectorAccount.connectionId,
       compiledChildPid: connectorPid, childClosed: false, noExternalRequest: true };
-    await requestService(paths, { token: readClientToken(paths), version: SERVICE_PROTOCOL_VERSION,
-      method: "chat.ui.config.apply", params: { revision: 1, config: { nativeChatUiV1: true } } });
   }
   const workspace = path.join(root, "chat-workspace"); fs.mkdirSync(workspace, { mode: 0o700 });
   let secondProfile;

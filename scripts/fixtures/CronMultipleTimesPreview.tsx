@@ -23,7 +23,7 @@ function PreviewNumber({ values, value, label, onChange }: {
   onChange: (value: number) => void;
 }) {
   return <div className="cron-number-select">
-    <Select value={String(value)} onChange={(next) => onChange(Number(next))} title={label} popupClassName="cron-time-select-popup">
+    <Select value={String(value)} onChange={(next) => onChange(Number(next))} title={label} popupClassName="cron-time-select-popup ui-floating-surface">
       {values.map((number) => <Option key={number} value={String(number)}>{String(number).padStart(2, "0")}</Option>)}
     </Select>
   </div>;

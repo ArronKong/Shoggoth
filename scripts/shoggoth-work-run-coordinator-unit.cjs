@@ -1201,6 +1201,57 @@ test("native审批撤销的持久写失败使coordinator失败保护，不留下
   await value.coordinator.close();
 });
 
+for (const evidence of ["completed", "late completion", "already published", "unfinished", "foreign", "no final", "blank final", "route changed"]) {
+  test(`capacity recovery reads the original turn without replay: ${evidence}`, async () => {
+    const value = await openFixture();
+    try {
+      const { ack } = await sendAndDrain(value);
+      const turn = value.host.threads[0].turns[0];
+      const observed = [];
+      const subscription = value.coordinator.subscribeRun(ack.run.id, { streamId: null, afterSeq: 0 }, event => observed.push(event));
+      const calls = value.host.turnStartCalls;
+      if (!["unfinished", "late completion"].includes(evidence)) turn.status = "completed";
+      if (evidence === "late completion") {
+        const read = value.host.threadRead.bind(value.host);
+        let reads = 0;
+        value.host.threadRead = params => {
+          if (++reads === 2) turn.status = "completed";
+          return read(params);
+        };
+      }
+      if (evidence === "foreign") turn.items[0].clientId = "different-operation";
+      let routeChecksAfterRead = 0;
+      if (evidence === "route changed") {
+        const read = value.host.threadRead.bind(value.host);
+        let observedOriginal = false;
+        value.host.threadRead = params => { observedOriginal = true; return read(params); };
+        value.coordinator.assertExecutionProviderRouteCurrent = () => {
+          if (observedOriginal && ++routeChecksAfterRead >= 2) throw codedError("EXECUTION_CONTRACT_STALE");
+        };
+      }
+      if (evidence !== "no final") turn.items.push({ type: "agentMessage", id: "saved-result", phase: "final_answer",
+        text: evidence === "blank final" ? " \n " : "Verified saved answer" });
+      if (evidence === "already published") value.host.emit({ known: true, type: "text", method: "item/completed",
+        threadId: value.host.threads[0].id, turnId: turn.id, itemId: "saved-result", text: "Verified saved answer", phase: "final_answer" });
+      value.host.terminate(codedError("RPC_FRAME_TOO_LARGE"));
+      await waitUntil(() => ["completed","interrupted"].includes(value.dispatcher.getRun(ack.run.id).status), 6000, "capacity recovery");
+      const settled = value.dispatcher.getRun(ack.run.id);
+      assert.equal(value.host.turnStartCalls, calls);
+      if (["completed", "late completion", "already published"].includes(evidence)) {
+        assert.equal(settled.status, "completed");
+        assert.equal(settled.resultSummary, "Verified saved answer");
+        assert.equal(observed.filter(event => event.type === "text" && event.payload.text === "Verified saved answer").length, 1);
+      } else {
+        assert.equal(settled.errorCode, "RUNTIME_OUTPUT_LIMIT_EXCEEDED");
+        assert.ok(!settled.resultSummary);
+        assert.equal(observed.some(event => event.type === "text"), false);
+        if (evidence === "route changed") assert.ok(routeChecksAfterRead >= 2);
+      }
+      subscription.unsubscribe();
+    } finally { await value.coordinator.close(); }
+  });
+}
+
 test("Host崩溃保留协议错误分类而不泄露底层异常文本", async () => {
   const value = await openFixture();
   const { ack } = await sendAndDrain(value);
@@ -4482,7 +4533,7 @@ test("turn_start 失败保留唯一阶段码且绝不自动重放", async () => 
 test("原生 CLI 安装与兼容性错误穿透启动包装且不重复启动或泄漏诊断", async () => {
   for (const errorCode of [
     "CODEX_SYSTEM_BINARY_NOT_FOUND", "CODEX_RUNTIME_VERSION_MISMATCH",
-    "CODEX_RUNTIME_VERSION_PROBE_FAILED", "CODEX_SCHEMA_ERROR",
+    "CODEX_RUNTIME_VERSION_PROBE_FAILED", "CODEX_SCHEMA_ERROR", "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
     "PI_VERSION_UNSUPPORTED", "CLAUDE_CODE_VERSION_UNSUPPORTED", "GROK_ACP_INITIALIZE_INVALID",
     "OPENCODE_PROTOCOL_UNSUPPORTED", "DEEPSEEK_HARNESS_PROTOCOL_UNSUPPORTED", "ANTIGRAVITY_ACP_INITIALIZE_INVALID",
   ]) {
@@ -4501,7 +4552,7 @@ test("原生 CLI 安装与兼容性错误穿透启动包装且不重复启动或
       const { ack } = await sendAndDrain(value, { operationId: `setup-${errorCode}` });
       const settled = value.coordinator.getRun(ack.run.id);
       assert.equal(settled.status, "failed");
-      assert.equal(settled.errorCode, ["CODEX_SYSTEM_BINARY_NOT_FOUND", "CODEX_RUNTIME_VERSION_PROBE_FAILED"].includes(errorCode)
+      assert.equal(settled.errorCode, ["CODEX_SYSTEM_BINARY_NOT_FOUND", "CODEX_RUNTIME_VERSION_PROBE_FAILED", "CODEX_RUNTIME_CLEANUP_INCOMPLETE"].includes(errorCode)
         ? errorCode : "RUNTIME_INCOMPATIBLE");
       assert.equal(attempts, 1);
       assert.equal(value.host.turnStartCalls, 0);

@@ -1,0 +1,159 @@
+.card {
+  position: relative;
+  padding: 24px;
+  overflow: hidden;
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-card);
+}
+
+.card:hover {
+  box-shadow: var(--ui-shadow-hover);
+}
+
+.card,
+.readerBody {
+  background: light-dark(#ffffff, #17171a);
+}
+
+.thumbnail {
+  --thumbnail-scale: 0.72;
+  position: relative;
+  aspect-ratio: 13 / 6;
+  min-height: 160px;
+  max-height: 352px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.thumbnailFrame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: calc(100% / var(--thumbnail-scale));
+  height: calc(100% / var(--thumbnail-scale));
+  border: 0;
+  transform: scale(var(--thumbnail-scale));
+  transform-origin: top left;
+}
+
+.thumbnail::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 28%;
+  background: linear-gradient(transparent, light-dark(#ffffff, #17171a));
+}
+
+.openCard {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid var(--ui-hairline);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-text-1);
+  font: inherit;
+  text-align: start;
+}
+
+.openCard::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ui-radius-card);
+}
+
+.openCard:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--ui-focus);
+}
+
+.pageIcon {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 43px;
+  flex: none;
+  border: 1px solid var(--ui-hairline);
+  border-radius: 9px;
+  background: var(--ui-surface-1);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .06);
+}
+
+.caption {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.title {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kind {
+  color: var(--ui-text-2);
+  font-size: 12px;
+}
+
+.thumbnailStatus,
+.readerStatus {
+  display: grid;
+  flex: 1;
+  height: 100%;
+  place-items: center;
+  padding: 20px;
+  color: var(--ui-text-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.readerFrame {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+}
+
+.revision {
+  margin-inline-start: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.exportButton {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ui-text-1);
+}
+
+.jpgIcon {
+  transform: translateY(1px);
+}
+
+.exportButton:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--ui-surface-2);
+}
+
+.exportNotice {
+  padding: 8px 18px;
+  color: var(--ui-error);
+  font-size: 13px;
+}

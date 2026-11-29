@@ -916,7 +916,7 @@ class DeepSeekHarnessRuntimeHost {
       if (this.modelTextObservers.has(input.operationId)) throw hostError("MODEL_ONLY_INVALID", "Duplicate model request");
       let streamError = null, streamedText = "";
       const cancel = () => { void this.process.request("model/cancel", { operationId: input.operationId }).catch(() => {}); };
-      this.modelTextObservers.set(input.operationId, delta => {
+      const onText = delta => {
         if (signal.aborted || streamError || !input.onText) return;
         try {
           if (!safeString(delta, 32 * 1024, { empty: true })
@@ -925,7 +925,10 @@ class DeepSeekHarnessRuntimeHost {
           }
           streamedText += delta; input.onText(streamedText);
         } catch (error) { streamError = error; cancel(); }
-      });
+      };
+      this.modelTextObservers.set(input.operationId, { onText, onProgress: () => {
+        if (!signal.aborted) input.onProgress?.();
+      } });
       signal.addEventListener("abort", cancel, { once: true });
       const secretSessionId = `model-only:${input.operationId}`;
       try {
@@ -937,6 +940,7 @@ class DeepSeekHarnessRuntimeHost {
         ...(this.secretGateway ? { secretSessionId } : {}),
         ...(settings ? { settings } : {}),
         ...(input.onText ? { streamText: true } : {}),
+        ...(input.onProgress ? { streamProgress: true } : {}),
       }, { timeoutMs: 60 * 60_000 + 5_000 });
         if (streamError) throw streamError;
         return result;
@@ -1101,7 +1105,11 @@ class DeepSeekHarnessRuntimeHost {
   _onEvent(event) {
     if (plain(event) && event.known === true && event.type === "model_text"
       && event.method === "deepseek-harness/model_text" && safeString(event.operationId, 256)) {
-      this.modelTextObservers.get(event.operationId)?.(event.delta); return;
+      this.modelTextObservers.get(event.operationId)?.onText(event.delta); return;
+    }
+    if (plain(event) && event.known === true && event.type === "model_progress"
+      && event.method === "deepseek-harness/model_progress" && safeString(event.operationId, 256)) {
+      this.modelTextObservers.get(event.operationId)?.onProgress(); return;
     }
     if (!plain(event) || event.known !== true || !safeString(event.sessionId, 512)
       || !safeString(event.turnId, 512) || !safeString(event.type, 128)) return;
@@ -1122,7 +1130,8 @@ class DeepSeekHarnessRuntimeHost {
       event = { ...terminal, ...(detail ? { failure: detail } : {}) };
     }
     if (["tool_start", "tool_result"].includes(event.type) && event.tool) {
-      event = { ...event, ...require("./context-tool-content").contextToolContent(event.tool, this.registeredSecrets) };
+      if (!event.contextIncomplete) event = { ...event,
+        ...require("./context-tool-content").contextToolContent(event.tool, this.registeredSecrets) };
     }
     if (event.type === "text" && safeString(event.itemId, 512)
       && safeString(event.text, 8 * 1024 * 1024, { empty: true })) {

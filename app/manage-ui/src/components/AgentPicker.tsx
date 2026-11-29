@@ -26,12 +26,13 @@ export function AgentPickerTabs({ items, value, onChange, label, disabled }: {
   </div>;
 }
 
-export function AgentPickerOption({ agentId, name, label, detail, checked, disabled, onClick }: {
+export function AgentPickerOption({ agentId, name, label, detail, checked, showCheck = true, disabled, onClick }: {
   agentId: string;
   name: string;
   label: string;
   detail?: string;
   checked: boolean;
+  showCheck?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }) {
@@ -40,6 +41,6 @@ export function AgentPickerOption({ agentId, name, label, detail, checked, disab
     <AgentAvatar agentId={agentId} name={name} className={styles.avatar} />
     <span className={styles.label}>{name}</span>
     {detail && <span className={styles.optionDetail}>{detail}</span>}
-    {checked && <span className={styles.agentCheck} style={checkStyle} aria-hidden="true" />}
+    {checked && showCheck && <span className={styles.agentCheck} style={checkStyle} aria-hidden="true" />}
   </button>;
 }

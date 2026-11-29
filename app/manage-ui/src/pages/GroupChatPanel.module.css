@@ -213,8 +213,8 @@
 .quoteThumb { display: block; flex: 0 0 auto; width: auto; height: auto; max-width: 72px; max-height: 48px; border-radius: 4px; object-fit: contain; }
 .quoteExcerpt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replyPreview { display: flex; align-items: center; gap: 6px; }
+.replyPreview .quoteImages { align-items: center; }
 .replyPreview > strong { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.replyChip { margin-left: 10px; }
 /* 待发送的附件条沿用单聊的样式，这里只管它在输入区里占一整行，以及上传中 / 失败的状态。 */
 .pendingFiles { flex: 1 0 100%; }
 .pendingFiles > [data-status="uploading"] { opacity: 0.55; }

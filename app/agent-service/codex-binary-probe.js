@@ -50,6 +50,7 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
 
   return new Promise((resolve, reject) => {
     let child;
+    let pid;
     let settled = false;
     let terminating = false;
     let failureCode = null;
@@ -59,6 +60,7 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
     let killTimer;
     let hardSettleTimer;
     let groupProbeTimer;
+    let childClosed = false;
 
     const clearTimers = () => {
       clearTimeout(timeoutTimer);
@@ -76,15 +78,16 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
     };
     const kill = (signal) => {
       try {
-        killProcessGroup(child.pid, signal, child);
+        killProcessGroup(pid, signal, child);
       } catch {}
     };
     const groupExists = () => {
-      try { return processGroupExists(child.pid, child); } catch { return null; }
+      try { return processGroupExists(pid, child); } catch { return null; }
     };
+    const cleanupConfirmed = () => childClosed && groupExists() === false;
     const confirmAfterKill = () => {
       if (settled) return;
-      if (groupExists() === false) {
+      if (cleanupConfirmed()) {
         finish(probeError());
         return;
       }
@@ -94,7 +97,7 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
       if (settled || terminating) return;
       terminating = true;
       failureCode ||= "CODEX_RUNTIME_VERSION_PROBE_FAILED";
-      if (!Number.isSafeInteger(child?.pid) || child.pid <= 1) {
+      if (!Number.isSafeInteger(pid) || pid <= 1) {
         finish(probeError());
         return;
       }
@@ -102,15 +105,13 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
       if (settled) return;
       killTimer = setTimeout(() => {
         const exists = groupExists();
-        if (exists === false) {
-          finish(probeError());
-          return;
-        }
-        kill("SIGKILL");
+        if (exists !== false) kill("SIGKILL");
         confirmAfterKill();
       }, killGraceMs);
       hardSettleTimer = setTimeout(() => {
-        finish(probeError(groupExists() !== false));
+        const incomplete = !cleanupConfirmed();
+        if (incomplete) options.onCleanupIncomplete?.(cleanupConfirmed);
+        finish(probeError(incomplete));
       }, killGraceMs + hardSettleMs);
     }
 
@@ -127,8 +128,10 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
       finish(probeError());
       return;
     }
+    pid = child.pid;
     child.once("error", beginTermination);
-    if (!Number.isSafeInteger(child?.pid) || child.pid <= 1 || !child.stdout || !child.stderr) {
+    child.once("close", () => { childClosed = true; });
+    if (!Number.isSafeInteger(pid) || pid <= 1 || !child.stdout || !child.stderr) {
       beginTermination();
       return;
     }

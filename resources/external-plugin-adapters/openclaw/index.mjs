@@ -97,7 +97,9 @@ export function createAdapter({requestService=request,credential=readCredential,
         const cancel=()=>{void Promise.resolve().then(()=>requestService("mcp.external.cancel",{credentialToken:credential(),identity},{timeoutMs:2000})).catch(()=>{});};
         active.set(key,identity);signal?.addEventListener("abort",cancel,{once:true});
         try{if(signal?.aborted){cancel();throw Error("Shoggoth turn stopped");}
-          const result=await requestService("mcp.external.tool",{credentialToken:credential(),identity,name,arguments:args},{signal,timeoutMs:null});return {content:[{type:"text",text:JSON.stringify(result)}],details:result};
+          const result=await requestService("mcp.external.tool",{credentialToken:credential(),identity,name,arguments:args},{signal,timeoutMs:null});
+          const failed = name === "mcp_server_call" && (result?.isError === true || result?.result?.isError === true);
+          return {content:[{type:"text",text:JSON.stringify(result)}],details:result,...(failed ? {isError:true} : {})};
         }finally{active.delete(key);signal?.removeEventListener("abort",cancel);}
       }};},
     register(api){

@@ -1041,28 +1041,21 @@ class AgentBackend {
    * saved session choices take precedence and must never be reset on refresh.
    * `observeAfterSend` asks the proxy to attach watchSession after a send settles,
    * including errors, so autonomous continuations retain a passive consumer.
-   * @returns {{attachments: {image?: {maxBytes?: number}, pdf?: {maxBytes?: number, maxPages?: number}, file?: {maxBytes?: number}}, maxPayloadBytes?: number, gatewayPolicy?: boolean, slash?: boolean, steer?: boolean, observeAfterSend?: boolean, modelProvider?: string, modelScope?: string, permissions?: {scope: "session"|"profile", apply: "next-turn"|"live", defaultMode?: string, options: Array<{id: string, label: string, description?: string, risk?: "safe"|"standard"|"elevated"|"danger", requiresConfirmation?: boolean}>}, notReady?: boolean}}
+   * @returns {{attachments: {image?: {maxBytes?: number}, pdf?: {maxBytes?: number, maxPages?: number}, file?: {maxBytes?: number, maxAudioBytes?: number}}, maxPayloadBytes?: number, gatewayPolicy?: boolean, slash?: boolean, steer?: boolean, observeAfterSend?: boolean, modelProvider?: string, modelScope?: string, permissions?: {scope: "session"|"profile", apply: "next-turn"|"live", defaultMode?: string, options: Array<{id: string, label: string, description?: string, risk?: "safe"|"standard"|"elevated"|"danger", requiresConfirmation?: boolean}>}, notReady?: boolean}}
    */
   getChatCapabilities(agentId) {
     return { attachments: { image: {} } };
   }
 
-  /** Persistent chat cards use management-plane reads and CAS state. These
-   * methods never start a model. Identity includes the exact source/revision.
-   * Unsupported backends keep readable text fallbacks in chat history. */
-  async describeChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  async openChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  async readChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  async saveChatUiState(agentId, sessionKey, spec) { return { supported: false }; }
-  async renewChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  async closeChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  async importChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  async exportChatUi(agentId, sessionKey, spec) { return { supported: false }; }
-  /** Trusted desktop action authority is separate from card state ports. The
-   * service freezes the selected revision and envelope before Coordinator.send.
-   * A lost receipt is queried by actionRequestId without replaying client data. */
-  async submitChatUiAction(agentId, sessionKey, spec) { return { supported: false }; }
-  async getChatUiOperation(agentId, sessionKey, spec) { return { supported: false }; }
+  /** Durable Shoggoth Page Component artifacts live in the native Agent Service
+   * management plane; non-supporting backends remain unsupported without error. */
+  async listPages(opts = {}) { return { supported: false }; }
+  async getPage(id, opts = {}) { return { supported: false }; }
+  async compilePage(source) { return { supported: false }; }
+  async savePage(spec) { return { supported: false }; }
+  async renderPage(spec) { return { supported: false }; }
+  async getPageSdk(topic) { return { supported: false }; }
+  async deletePage(id) { return { supported: false }; }
 
   /**
    * Read one backend-owned, sandboxed inline-widget document. The browser never
@@ -2154,6 +2147,7 @@ class AgentBackend {
   async getAgentRuntimeBindings(_id) { throw new Error(`${this.id}: runtime bindings not supported`); }
   async getAgentRuntimePolicy(_id) { throw new Error(`${this.id}: runtime policy not supported`); }
   async compactConversation(_id, _key, _operationId) { throw new Error(`${this.id}: product context not supported`); }
+  async resumeChatAfterSummaryTimeout(_id, _key, _runId) { throw new Error(`${this.id}: product context not supported`); }
   /** Shoggoth's token estimate of one reply's request parts, from that run's immutable context snapshot. */
   async getContextBreakdown(_id, _key, _runId) { throw new Error(`${this.id}: product context not supported`); }
   async setAgentRuntimePolicy(_id, _policy) { throw new Error(`${this.id}: runtime policy not supported`); }

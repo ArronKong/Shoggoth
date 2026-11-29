@@ -1,12 +1,16 @@
 "use strict";
 
 const path = require("node:path");
+const fs = require("node:fs");
 const { transaction } = require("./inspiration-database");
 const { atomicWritePrivateFile, readPrivateFile } = require("./private-file");
 const { serviceError } = require("./security");
+const { PAGE_QUOTE_MIME_TYPE } = require("./page-contract");
+const { captureLocalFile, localFileError, readLocalFile } = require("./chat-local-file");
 
 const CHUNK_BYTES = 24 * 1024;
 const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+const MAX_CHAT_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 const MAX_ATTACHMENTS = 8;
 const ARCHIVE_MIME = "application/vnd.shoggoth.inspiration+zip";
@@ -16,6 +20,7 @@ const MIME_EXTENSIONS = Object.freeze({
   "image/heic": "heic", "image/heif": "heif", "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
   "audio/webm": "webm", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/wav": "wav",
   "text/plain": "txt", "text/markdown": "md", "text/csv": "csv", "application/json": "json",
+  [PAGE_QUOTE_MIME_TYPE]: "tsx",
   "application/pdf": "pdf", "application/rtf": "rtf", "application/msword": "doc",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/vnd.ms-powerpoint": "ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
@@ -25,18 +30,22 @@ const MIME_EXTENSIONS = Object.freeze({
   [ARCHIVE_MIME]: "zip",
 });
 const isDocumentType = mime => !/^(image|audio|video)\//u.test(mime);
-const mediaLimit = mime => mime === ARCHIVE_MIME ? MAX_ARCHIVE_BYTES
-  : mime.startsWith("video/") || isDocumentType(mime) ? MAX_VIDEO_BYTES : MAX_MEDIA_BYTES;
+const mediaLimit = (mime, imageAudioBytes = MAX_CHAT_MEDIA_BYTES) => mime === ARCHIVE_MIME ? MAX_ARCHIVE_BYTES
+  : mime.startsWith("video/") || isDocumentType(mime) ? MAX_VIDEO_BYTES : imageAudioBytes;
 const mediaId = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value);
 const validAttachment = value => value && typeof value === "object" && !Array.isArray(value)
-  && Object.keys(value).length === (Object.hasOwn(value, "textOffset") ? 5 : 4) && mediaId(value.id)
+  && Object.keys(value).length === 4 + Number(Object.hasOwn(value, "textOffset")) + Number(value.local === true) && mediaId(value.id)
+  && (value.local !== true || (!Object.hasOwn(value, "textOffset") && ![ARCHIVE_MIME, PAGE_QUOTE_MIME_TYPE].includes(value.mimeType)))
   && (!Object.hasOwn(value, "textOffset") || (Number.isSafeInteger(value.textOffset) && value.textOffset >= 0 && value.textOffset <= 16 * 1024))
   && typeof value.name === "string" && value.name.trim().length > 0 && value.name.isWellFormed()
   && !/[\x00-\x1f\x7f]/u.test(value.name) && Buffer.byteLength(JSON.stringify(value.name)) <= 256
   && Object.hasOwn(MIME_EXTENSIONS, value.mimeType)
-  && Number.isSafeInteger(value.size) && value.size > 0 && value.size <= mediaLimit(value.mimeType);
+  && Number.isSafeInteger(value.size) && value.size > 0 && (value.local === true || value.size <= mediaLimit(value.mimeType));
 const validAttachments = value => Array.isArray(value) && value.length <= MAX_ATTACHMENTS
   && value.every(item => validAttachment(item) && item.mimeType !== ARCHIVE_MIME) && new Set(value.map(item => item.id)).size === value.length;
+const validInspirationAttachments = value => validAttachments(value)
+  && value.every(({ mimeType, size, local }) => !local && size <= mediaLimit(mimeType, MAX_MEDIA_BYTES));
+const attachmentDescriptor = ({ id, name, mimeType, size, local }) => ({ id, name, mimeType, size, ...(local === true ? { local } : {}) });
 const attachmentFields = (value, fields) => value && Object.hasOwn(value, "attachments") ? [...fields, "attachments"] : fields;
 const fail = (code = "INSPIRATION_INVALID") => { throw serviceError(code, code === "INSPIRATION_NOT_FOUND" ? "附件不存在或尚未上传完成" : "媒体附件无效"); };
 
@@ -77,7 +86,7 @@ class InspirationMediaStore {
   constructor(db, paths) { this.db = db; this.paths = paths; this.previewTasks = new Map(); this.previewQueue = Promise.resolve(); }
 
   write({ attachment, offset, content }) {
-    if (!validAttachment(attachment) || !Number.isSafeInteger(offset) || offset < 0 || offset % CHUNK_BYTES || offset >= attachment.size) fail();
+    if (!validAttachment(attachment) || attachment.local || !Number.isSafeInteger(offset) || offset < 0 || offset % CHUNK_BYTES || offset >= attachment.size) fail();
     const data = decodeChunk(content);
     if (data.length !== Math.min(CHUNK_BYTES, attachment.size - offset) || (offset === 0 && !matchesMediaType(data, attachment.mimeType))) fail();
     const metadata = JSON.stringify({ id: attachment.id, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size });
@@ -100,26 +109,59 @@ class InspirationMediaStore {
     });
   }
 
-  descriptor(id) {
+  reference({ id, name, mimeType, path: filename, size: expectedSize }) {
+    return captureLocalFile(filename, (fd, size, source) => {
+      if (size !== expectedSize) throw localFileError();
+      const head = Buffer.alloc(Math.min(size, 12));
+      fs.readSync(fd, head, 0, head.length, 0);
+      if (!Object.hasOwn(MIME_EXTENSIONS, mimeType) || [ARCHIVE_MIME, PAGE_QUOTE_MIME_TYPE].includes(mimeType)
+        || !matchesMediaType(head, mimeType)) mimeType = "application/octet-stream";
+      const attachment = { id, name, mimeType, size, local: true };
+      if (!validAttachment(attachment)) throw localFileError();
+      this.db.prepare("INSERT INTO inspiration_media VALUES (?,?,?)").run(id, JSON.stringify({ ...attachment, source }), size);
+      return { attachment };
+    });
+  }
+
+  #record(id) {
     if (!mediaId(id)) fail();
     const row = this.db.prepare("SELECT metadata,received FROM inspiration_media WHERE id=?").get(id);
     if (!row) fail("INSPIRATION_NOT_FOUND");
-    const attachment = JSON.parse(row.metadata);
-    if (!validAttachment(attachment) || row.received !== attachment.size) fail("INSPIRATION_NOT_FOUND");
-    return attachment;
+    const { source, ...attachment } = JSON.parse(row.metadata);
+    if (!validAttachment(attachment) || row.received !== attachment.size
+      || Boolean(source) !== (attachment.local === true)) fail("INSPIRATION_NOT_FOUND");
+    return { attachment, source };
   }
+
+  descriptor(id) { return this.#record(id).attachment; }
 
   assertAvailable(attachments) {
     if (!validAttachments(attachments)) fail();
     for (const attachment of attachments) {
       const saved = this.descriptor(attachment.id);
-      if (Object.keys(saved).some(key => saved[key] !== attachment[key])) fail();
+      if (saved.local !== attachment.local || Object.keys(saved).some(key => saved[key] !== attachment[key])) fail();
     }
   }
 
+  localPath(attachment) {
+    this.assertAvailable([attachment]);
+    return this.revealLocalPath(attachment.id);
+  }
+
+  revealLocalPath(id) {
+    const { source } = this.#record(id);
+    if (!source) throw localFileError();
+    return readLocalFile(source, () => source.path);
+  }
+
   read({ id, offset }) {
-    const attachment = this.descriptor(id);
+    const { attachment, source } = this.#record(id);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset % CHUNK_BYTES || offset >= attachment.size) fail();
+    if (source) return readLocalFile(source, fd => {
+      const data = Buffer.alloc(Math.min(CHUNK_BYTES, attachment.size - offset));
+      if (fs.readSync(fd, data, 0, data.length, offset) !== data.length) throw localFileError();
+      return { attachment, content: data.toString("base64"), nextOffset: offset + data.length };
+    });
     const row = this.db.prepare("SELECT data FROM inspiration_media_chunks WHERE media_id=? AND offset=?").get(id, offset);
     if (!row) fail("INSPIRATION_NOT_FOUND");
     const data = Buffer.from(row.data);
@@ -127,8 +169,11 @@ class InspirationMediaStore {
   }
 
   async readPreview({ id, offset }) {
-    const attachment = this.descriptor(id);
-    if (!["image/heic", "image/heif", "video/quicktime", "video/mp4"].includes(attachment.mimeType)) return this.read({ id, offset });
+    const { attachment, source } = this.#record(id);
+    const convertible = source ? attachment.mimeType.startsWith("image/")
+      : ["image/heic", "image/heif", "video/quicktime", "video/mp4"].includes(attachment.mimeType);
+    if (!convertible) return this.read({ id, offset });
+    if (source) readLocalFile(source, () => {});
     if (!Number.isSafeInteger(offset) || offset < 0 || offset % CHUNK_BYTES) fail();
     const { previewPath, readPreviewChunk, convertPreview } = require("./inspiration-media-preview");
     const file = previewPath(this.paths, attachment);
@@ -136,7 +181,11 @@ class InspirationMediaStore {
     if (cached) return cached;
     if (!this.previewTasks.has(id)) {
       // Serialize expensive native conversions; requests for the same asset share the work.
-      const task = this.previewQueue.catch(() => {}).then(() => convertPreview(this.materialize(attachment), file, attachment, this.paths));
+      const task = this.previewQueue.catch(() => {}).then(async () => {
+        const original = source ? readLocalFile(source, () => source.path) : this.materialize(attachment);
+        await convertPreview(original, file, attachment, this.paths);
+        if (source) readLocalFile(source, () => {});
+      });
       this.previewTasks.set(id, task);
       this.previewQueue = task;
       void task.finally(() => this.previewTasks.delete(id)).catch(() => {});
@@ -150,6 +199,7 @@ class InspirationMediaStore {
   }
 
   materialize(attachment) {
+    if (attachment.local) throw localFileError();
     this.assertAvailable([attachment]);
     const file = this.filePath(attachment);
     const data = Buffer.concat(this.db.prepare("SELECT data FROM inspiration_media_chunks WHERE media_id=? ORDER BY offset")
@@ -162,6 +212,6 @@ class InspirationMediaStore {
   }
 }
 
-module.exports = { CHUNK_BYTES, MAX_MEDIA_BYTES, MAX_VIDEO_BYTES, MAX_ATTACHMENTS, MEDIA_SCHEMA, InspirationMediaStore,
-  ATTACHMENT_FILES_DIRECTORY, ARCHIVE_MIME, MAX_ARCHIVE_BYTES, isDocumentType, matchesMediaType,
-  validAttachment, validAttachments, attachmentFields, mediaId, decodeChunk };
+module.exports = { CHUNK_BYTES, MAX_MEDIA_BYTES, MAX_CHAT_MEDIA_BYTES, MAX_VIDEO_BYTES, MAX_ATTACHMENTS, MEDIA_SCHEMA, InspirationMediaStore,
+  ATTACHMENT_FILES_DIRECTORY, ARCHIVE_MIME, MAX_ARCHIVE_BYTES, isDocumentType, matchesMediaType, mediaLimit,
+  validAttachment, validAttachments, validInspirationAttachments, attachmentDescriptor, attachmentFields, mediaId, decodeChunk };

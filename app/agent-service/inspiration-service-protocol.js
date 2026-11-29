@@ -10,11 +10,14 @@ const {
   validInteractiveApprovalDetails, validInteractiveApprovalChoice,
   validInteractiveApprovalOptions, interactiveApprovalCanAllow,
 } = require("../core/shoggoth-interaction-contract");
-const { validAttachment, validAttachments, attachmentFields, decodeChunk, CHUNK_BYTES } = require("./inspiration-media");
+const { validAttachment, validAttachments, validInspirationAttachments, attachmentFields, decodeChunk, CHUNK_BYTES } = require("./inspiration-media");
+const { validLocalFilePath } = require("./chat-local-file");
 const INSPIRATION_HISTORY_MAX_RESULT_BYTES = INSPIRATION_HISTORY_MAX_RESPONSE_BYTES - 4 * 1024;
 const METHODS = Object.freeze({
   "inspiration.media.write": ["attachment", "offset", "content"],
   "inspiration.media.read": ["id", "offset"],
+  "inspiration.media.reference": ["id", "name", "mimeType", "path", "size"],
+  "inspiration.media.local-path": ["id"],
   "inspiration.agent-stats": ["agents"],
   "inspiration.activities": ["sinceMs", "cursor", "limit"],
   "inspiration.growth.get": [],
@@ -37,6 +40,7 @@ const METHODS = Object.freeze({
 });
 const INSPIRATION_SERVICE_METHODS = Object.freeze(Object.keys(METHODS));
 const PUBLIC_MESSAGES = Object.freeze({
+  CHAT_LOCAL_FILE_UNREADABLE: require("./chat-error-messages.json").chatRequests.CHAT_LOCAL_FILE_UNREADABLE,
   INSPIRATION_INVALID: "灵感参数无效",
   INSPIRATION_NOT_FOUND: "灵感不存在",
   INSPIRATION_UNAVAILABLE: "灵感服务暂不可用，输入仍保留在本机",
@@ -110,12 +114,15 @@ function validateInspirationServiceParams(method, input) {
   if (fields.includes("limit") && (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 50)) invalid();
   if (fields.includes("sinceMs") && (!Number.isSafeInteger(input.sinceMs) || input.sinceMs < 0)) invalid();
   if (fields.includes("body") && !string(input.body, 16 * 1024, Boolean(input.attachments?.length))) invalid();
-  if (fields.includes("attachments") && !validAttachments(input.attachments)) invalid();
-  if (method.startsWith("inspiration.media.")) {
+  if (fields.includes("attachments") && !validInspirationAttachments(input.attachments)) invalid();
+  if (method === "inspiration.media.reference") {
+    if (!string(input.name, 256, false) || !string(input.mimeType, 256, false) || !validLocalFilePath(input.path)
+      || !Number.isSafeInteger(input.size) || input.size <= 0) invalid();
+  } else if (method === "inspiration.media.read" || method === "inspiration.media.write") {
     if (!Number.isSafeInteger(input.offset) || input.offset < 0 || input.offset % CHUNK_BYTES) invalid();
     if (own(input, "preview") && input.preview !== true) invalid();
     if (method === "inspiration.media.write") {
-      if (!validAttachment(input.attachment) || input.offset >= input.attachment.size
+      if (!validAttachment(input.attachment) || input.attachment.local || input.offset >= input.attachment.size
         || decodeChunk(input.content).length !== Math.min(CHUNK_BYTES, input.attachment.size - input.offset)) invalid();
     }
   }
@@ -135,7 +142,7 @@ function validateInspirationServiceParams(method, input) {
       || Object.keys(patch).some((key) => !["body", "title", "favorite", "archived", "accepted", "acceptedRunId", "attachments"].includes(key))
       || (own(patch, "acceptedRunId") && (Object.keys(patch).length !== 1 || (patch.acceptedRunId !== null && !uuid(patch.acceptedRunId))))
       || (own(patch, "body") && !string(patch.body, 16 * 1024))
-      || (own(patch, "attachments") && !validAttachments(patch.attachments))
+      || (own(patch, "attachments") && !validInspirationAttachments(patch.attachments))
       || (own(patch, "title") && patch.title !== null && !string(patch.title, 512, false))
       || ["favorite", "archived", "accepted"].some((key) => own(patch, key) && typeof patch[key] !== "boolean")) invalid();
   }
@@ -209,7 +216,7 @@ function validateView(value) {
   const fields = [...VIEW_FIELDS, ...["restoredAt", "acceptedRunId"].filter(key => own(value || {}, key))];
   if (!exact(value, attachmentFields(value, paperFields(value, fields))) || !uuid(value.id) || !string(value.body, 16 * 1024, Boolean(value.attachments?.length))
     || (own(value, "restoredAt") && !at(value.restoredAt))
-    || (own(value, "attachments") && !validAttachments(value.attachments))
+    || (own(value, "attachments") && !validInspirationAttachments(value.attachments))
     || (own(value, "paperTone") && !validInspirationPaperTone(value.paperTone))
     || (value.title !== null && !string(value.title, 512, false))
     || !Number.isSafeInteger(value.revision) || value.revision < 1
@@ -231,7 +238,11 @@ function validateInspirationServiceResult(method, result) {
   const maxBytes = method === "inspiration.executions" ? INSPIRATION_HISTORY_MAX_RESULT_BYTES : 60 * 1024;
   if (!METHODS[method] || !result || typeof result !== "object" || Array.isArray(result)
     || Buffer.byteLength(JSON.stringify(result)) > maxBytes) invalid("INSPIRATION_RESPONSE_INVALID");
-  if (method.startsWith("inspiration.media.")) {
+  if (method === "inspiration.media.reference") {
+    if (!exact(result, ["attachment"]) || !validAttachment(result.attachment) || result.attachment.local !== true) invalid("INSPIRATION_RESPONSE_INVALID");
+  } else if (method === "inspiration.media.local-path") {
+    if (!exact(result, ["path"]) || !validLocalFilePath(result.path)) invalid("INSPIRATION_RESPONSE_INVALID");
+  } else if (method.startsWith("inspiration.media.")) {
     const read = method === "inspiration.media.read";
     if (!exact(result, read ? ["attachment", "content", "nextOffset"] : ["attachment", "nextOffset"])
       || !validAttachment(result.attachment) || !Number.isSafeInteger(result.nextOffset)

@@ -14,7 +14,7 @@ const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const { serviceError } = require("./security");
 const { normalizeInteractiveRequestV1 } = require("../core/shoggoth-interaction-contract");
 const { validInspirationAttention, validInspirationPaperTone, validInspirationModelSelection } = require("./inspiration-service-protocol");
-const { MEDIA_SCHEMA, InspirationMediaStore, validAttachments, attachmentFields, CHUNK_BYTES, ARCHIVE_MIME } = require("./inspiration-media");
+const { MEDIA_SCHEMA, InspirationMediaStore, validAttachments, validInspirationAttachments, attachmentFields, CHUNK_BYTES, ARCHIVE_MIME } = require("./inspiration-media");
 const { readInspirationArchive } = require("./inspiration-archive");
 const { EXTERNAL_BACKENDS, EXTERNAL_STATUSES, EXTERNAL_TERMINAL,
   validExternalSnapshot, validateExternalInspirationResult } = require("../external-inspiration-protocol");
@@ -75,7 +75,7 @@ function validIdea(value) {
   if (own(value || {}, "acceptedRunId")) fields.push("acceptedRunId");
   return exact(value, attachmentFields(value, fields))
     && (!own(value, "restoredAt") || time(value.restoredAt))
-    && (!own(value, "attachments") || validAttachments(value.attachments))
+    && (!own(value, "attachments") || validInspirationAttachments(value.attachments))
     && (!hasTone || validInspirationPaperTone(value.paperTone))
     && UUID.test(value.id) && textValue(value.body, MAX_BODY_BYTES, value.deletedAt !== null || Boolean(value.attachments?.length))
     && (value.title === null || textValue(value.title, 512))
@@ -126,7 +126,7 @@ function validExecution(value) {
       && validRuntimeModelSelection(value.expectedModel)))
     && (!own(value, "handoffContext") || (!own(value, "inputSource") && textValue(value.handoffContext, MAX_HANDOFF_BYTES)))
     && (!own(value, "modelSelection") || (!own(value, "inputSource") && validInspirationModelSelection(value.modelSelection, external)))
-    && (!own(value, "attachments") || validAttachments(value.attachments))
+    && (!own(value, "attachments") || validInspirationAttachments(value.attachments))
     && (!own(value, "turnAttachments") || validAttachments(value.turnAttachments))
     && UUID.test(value.runId) && validId(value.operationId)
     && Number.isSafeInteger(value.ideaRevision) && value.ideaRevision >= 1
@@ -723,7 +723,7 @@ class InspirationStore extends EventEmitter {
   create(input) {
     const hasTone = input && own(input, "paperTone");
     if (!exact(input, attachmentFields(input, hasTone ? ["operationId", "body", "paperTone"] : ["operationId", "body"]))
-      || (own(input, "attachments") && !validAttachments(input.attachments))
+      || (own(input, "attachments") && !validInspirationAttachments(input.attachments))
       || (hasTone && !validInspirationPaperTone(input.paperTone)) || !textValue(input.body, MAX_BODY_BYTES, Boolean(input.attachments?.length))) {
       fail("INSPIRATION_INVALID", "请填写有效的灵感正文（最多 16 KiB）");
     }
@@ -750,7 +750,7 @@ class InspirationStore extends EventEmitter {
       || (own(input.patch, "acceptedRunId") && (Object.keys(input.patch).length !== 1
         || (input.patch.acceptedRunId !== null && (typeof input.patch.acceptedRunId !== "string" || !UUID.test(input.patch.acceptedRunId)))))
       || (own(input.patch, "body") && !textValue(input.patch.body, MAX_BODY_BYTES, true))
-      || (own(input.patch, "attachments") && !validAttachments(input.patch.attachments))
+      || (own(input.patch, "attachments") && !validInspirationAttachments(input.patch.attachments))
       || (own(input.patch, "title") && input.patch.title !== null && !textValue(input.patch.title, 512))
       || ["favorite", "archived", "accepted"].some((key) => own(input.patch, key) && typeof input.patch[key] !== "boolean")) {
       fail("INSPIRATION_INVALID", "灵感修改内容无效");

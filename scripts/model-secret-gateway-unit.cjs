@@ -35,6 +35,32 @@ function startRequest(route, body, headers = {}, suffix = "/responses") {
   return fetch(route.baseUrl + suffix, { method: "POST", headers: { "content-type": "application/json",
     authorization: SYNTHETIC_AUTH, "chatgpt-account-id": "synthetic-account", ...headers }, body: JSON.stringify(body) });
 }
+test("search budgets preserve matched source text and tool identities in the actual model request", async () => fixture(async ({ gateway, received }) => {
+  const { effectiveSearchWindow, searchResultBudget, projectSearchResults } = require("../app/agent-service/search-result-budget");
+  const { estimateContextTokens } = require("../app/agent-service/conversation-context-budget");
+  assert.deepEqual([null, 99_999, 100_000, 200_000, 2048].map(searchResultBudget), [16_000, 16_000, 32_000, 64_000, 2456]);
+  assert.equal(effectiveSearchWindow({ budget: { source: "catalog", tokens: 200_000 },
+    limits: { inputTokens: 8000, windowKind: "total", outputTokens: 4096 } }), 8000);
+  gateway.getSearchResultWindow = () => 16_000;
+  const route = await gateway.bind({ scope: SCOPE, providerKind: "openai-api-key" });
+  const long = "log:41:" + "甲🦑".repeat(8000) + "MATCH-42 found in November";
+  const input = [{ type: "function_call", call_id: "lookup", name: "grep", arguments: '{"pattern":"MATCH-42"}' },
+    { type: "function_call_output", call_id: "lookup", output: long },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "Find the original line" }] }];
+  assert.equal((await send(route, { model: "fixture", input })).status, 200);
+  const upstream = received[0].body.input;
+  assert.deepEqual(upstream[0], input[0]); assert.deepEqual(upstream[2], input[2]);
+  const clipped = upstream[1].output;
+  assert.match(clipped, /^log:41:/u); assert.match(clipped, /Output shortened/u); assert.match(clipped, /MATCH-42 found in November/u);
+  assert.ok(clipped.isWellFormed() && estimateContextTokens(clipped) <= 4000);
+  assert.equal(input[1].output, long);
+  const content = [{ type: "text", text: long }, { type: "image", data: "image" }, { type: "text", text: long }];
+  const messages = [{ role: "assistant", content: [{ type: "tool_use", id: "lookup", name: "read", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "lookup", content }] }];
+  const result = projectSearchResults({ messages }, 2048).messages[1].content[0];
+  assert.deepEqual(result.content[1], content[1]);
+  assert.ok(estimateContextTokens(result.content[0].text + result.content[2].text) <= 614);
+}));
 test("actual upstream body is protected while original auth stays on the approved route", async () => fixture(async ({ gateway, received }) => {
   const route = await gateway.bind({ scope: SCOPE, providerKind: "openai-api-key" });
   const file = { type: "input_file", filename: "original.pages", file_data: "data:application/octet-stream;base64,AAECA/8=" };
@@ -81,6 +107,24 @@ test("only a valid turn-state token from a successful model response is returned
     .end(JSON.stringify({ output: "Public result", results: [] })));
   const search = await send(route, { id: "fixture-session", model: "fixture", commands: { search_query: [{ q: "docs" }] } }, {}, "/alpha/search");
   assert.equal(search.status, 200); assert.equal(search.headers.get("x-codex-turn-state"), null);
+}));
+test("only sanitized retry timing survives upstream failures and quota exhaustion stays distinct", async () => fixture(async ({ gateway, respond }) => {
+  const route = await gateway.bind({ scope: SCOPE, providerKind: "openai-api-key" });
+  for (const [status, upstream, delay, expectedStatus, expectedCode, expectedDelay] of [
+    [429, "rate_limit_exceeded", "2.4", 429, "rate_limit_exceeded", "3"],
+    [429, "insufficient_quota", "4", 429, "insufficient_quota", null],
+    [429, "rate_limit_exceeded", "fixture-private-credential", 429, "rate_limit_exceeded", null],
+    [503, "server_overloaded", "12", 502, "upstream_unavailable", "12"],
+  ]) {
+    respond((_req, res) => res.writeHead(status, { "Retry-After": delay, "Set-Cookie": "private=value" })
+      .end(JSON.stringify({ error: { code: upstream, message: "synthetic upstream detail" } })));
+    const result = await send(route, { input: "public" });
+    assert.equal(result.status, expectedStatus);
+    assert.equal(result.headers.get("retry-after"), expectedDelay);
+    assert.equal(result.headers.get("set-cookie"), null);
+    assert.equal(JSON.parse(result.text).error.code, expectedCode);
+    assert.doesNotMatch(result.text, /synthetic upstream detail/u);
+  }
 }));
 test("credentials rotated during the last route check are masked before the single upstream send", async () => fixture(async ({ gateway, secrets, received }) => {
   let revision = 0, reads = 0;
@@ -209,6 +253,164 @@ test("the Grok OAuth worker can read billing through its fixed provider route", 
   assert.equal((await fetch(api.baseUrl + "/billing")).status, 400);
   assert.equal((await fetch(cli.baseUrl + "/billing?format=other")).status, 400);
   assert.equal((await send(cli, {}, {}, "/billing")).status, 400);
+  assert.equal(received.length, 2);
+}));
+test("native image routes protect the prompt and keep each provider's reference image format", async () => fixture(async ({ gateway, projection, secrets, received, respond }) => {
+  await secrets.prepare({ scope: SCOPE, operationId: "image-secret", text: "password: 123456" });
+  const original = "data:image/jpeg;base64," + Buffer.from("original fixture").toString("base64");
+  const image = Buffer.from("processed fixture");
+  const protectedImage = "data:image/png;base64," + image.toString("base64");
+  projection.media = { projectInline: async (scope, input) => {
+    assert.deepEqual(scope, SCOPE);
+    assert.ok([original, protectedImage].includes(`data:${input.mimeType};base64,${input.data}`));
+    return { mimeType: "image/png", data: image };
+  } };
+  const resultBody = JSON.stringify({ created: 1, data: [{ b64_json: image.toString("base64") }] });
+  respond((_req, res) => res.writeHead(200, { "Content-Type": "application/json", "x-codex-imagegen-request-id": "image-fixture",
+    "Set-Cookie": "private=value" }).end(resultBody));
+  const chatgpt = await gateway.bind({ scope: SCOPE, providerKind: "chatgpt" });
+  const openai = await gateway.bind({ scope: SCOPE, providerKind: "openai-api-key" });
+  const grok = await gateway.bindGrokSession({ providerKind: "grok-api-key", resolveScope: () => SCOPE });
+  const rejected = await gateway.bindGrokSession({ providerKind: "grok-cli", resolveScope: () => SCOPE });
+  const fixtureCases = [
+    [chatgpt, "/backend-api/codex", "/images/edits", { images: [{ image_url: original }] }, { images: [{ image_url: protectedImage }] }],
+    [openai, "/v1", "/images/generations", {}, {}],
+    [grok, "/v1", "/images/edits", { images: [{ url: original }, { url: original }] }, { images: [{ url: protectedImage }, { url: protectedImage }] }],
+    [grok, "/v1", "/images/edits", { image: { url: original } }, { image: { url: protectedImage } }],
+  ];
+  for (const [route, basePath, suffix, references, protectedReferences] of fixtureCases) {
+    const result = await send(route, { model: "fixture-image", prompt: "render 123456", ...references }, {
+      "x-codex-image-turn-id": "fixture-turn", cookie: "must-not-forward",
+    }, suffix);
+    assert.equal(result.status, 200);
+    assert.equal(result.text, resultBody);
+    assert.equal(result.headers.get("set-cookie"), null);
+    assert.equal(result.headers.get("x-codex-imagegen-request-id"), route === grok ? null : "image-fixture");
+    const upstream = received.at(-1);
+    assert.equal(upstream.path, basePath + suffix);
+    assert.match(upstream.body.prompt, /^render \{\{SHOGGOTH_SECRET_/u);
+    assert.deepEqual({ ...upstream.body, prompt: "" }, { model: "fixture-image", prompt: "", ...protectedReferences });
+    assert.equal(upstream.headers.authorization, SYNTHETIC_AUTH);
+    assert.equal(upstream.headers["x-codex-image-turn-id"], route === grok ? undefined : "fixture-turn");
+    assert.equal(upstream.headers.cookie, undefined);
+  }
+  assert.equal((await send(rejected, { model: "fixture-image", prompt: "test" }, {}, "/images/generations")).status, 400);
+  assert.equal(received.length, fixtureCases.length);
+}));
+test("a Grok image alias is bound to a verified xAI login in the same live session", async () => fixture(async ({ gateway, received, respond }) => {
+  let scope = SCOPE, fingerprint = "login-before-rotation", statusCode = 200;
+  const token = (issuer, id) => `Bearer fixture.${Buffer.from(JSON.stringify({ iss: issuer, jti: id,
+    exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.fixture`;
+  const xaiToken = token("https://auth.x.ai");
+  let currentToken = xaiToken;
+  const { routes: [cli, api], localKey } = await gateway.bindGrokMediaSession({ resolveScope: () => scope,
+    credentialFingerprint: authorization => !authorization || authorization === currentToken ? fingerprint : null });
+  const alias = { authorization: `Bearer ${localKey}` };
+  respond((_req, res) => res.writeHead(statusCode, { "Content-Type": "application/json" }).end('{"data":[]}'));
+  const image = () => send(api, { model: "fixture-image", prompt: "synthetic request" }, alias, "/images/generations");
+  assert.equal((await image()).status, 401);
+  assert.equal((await send(api, { input: "fixture" }, alias)).status, 401);
+  assert.equal(received.length, 0);
+  await send(cli, { input: "fixture" }, { authorization: token("https://cursor.com") });
+  assert.equal((await image()).status, 401);
+  statusCode = 401;
+  await send(cli, { input: "fixture" }, { authorization: xaiToken });
+  assert.equal((await image()).status, 401);
+  statusCode = 200;
+  await send(cli, { input: "fixture" }, { authorization: xaiToken });
+  assert.equal((await image()).status, 200);
+  assert.equal(received.at(-1).headers.authorization, xaiToken);
+  scope = { ...SCOPE, sessionId: "other" };
+  assert.equal((await image()).status, 401);
+  scope = SCOPE;
+  fingerprint = "login-after-rotation";
+  currentToken = token("https://auth.x.ai", "rotated");
+  assert.equal((await image()).status, 401);
+  await send(cli, { input: "fixture" }, { authorization: xaiToken });
+  assert.equal((await image()).status, 401);
+  await send(cli, { input: "fixture" }, { authorization: currentToken });
+  assert.equal((await image()).status, 200);
+  assert.equal(received.at(-1).headers.authorization, currentToken);
+  statusCode = 401;
+  assert.equal((await image()).status, 401);
+  statusCode = 200;
+  assert.equal((await image()).status, 401);
+  await send(cli, { input: "fixture" }, { authorization: currentToken });
+  assert.equal((await image()).status, 200);
+  cli.close();
+  assert.equal((await image()).status, 401);
+  assert.equal(received.length, 10);
+  assert(received.every(request => request.headers.authorization !== alias.authorization));
+}));
+test("Grok video submission projects every reference and polls the returned job with the same verified login", async () => fixture(async ({ gateway, projection, secrets, received, respond }) => {
+  let scope = SCOPE, fingerprint = "active-login";
+  const token = "Bearer fixture." + Buffer.from(JSON.stringify({ iss: "https://auth.x.ai", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url") + ".fixture";
+  const { routes: [cli, api], localKey } = await gateway.bindGrokMediaSession({ resolveScope: () => scope,
+    credentialFingerprint: authorization => !authorization || authorization === token ? fingerprint : null });
+  const alias = { authorization: `Bearer ${localKey}` };
+  const id = "video-fixture_01", source = { url: "data:image/png;base64,AA==" }, masked = { url: "data:image/png;base64,AQ==" };
+  const remote = { url: "https://reference.example.test/daisy.jpg" };
+  const output = { upload_url: "https://store.example.test/daisy.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=fixture-signature" };
+  projection.media = { projectInline: async () => ({ mimeType: "image/png", data: Buffer.from([1]) }) };
+  await secrets.prepare({ scope, operationId: "video-secret", text: "password: 123456" });
+  const start = () => send(api, { model: "fixture-video", prompt: "Animate 123456", image: source,
+    reference_images: [source, remote], last_frame: source, keyframes: [{ image: source, timestamp_s: 2 }], duration: 6,
+    reference_audios: [{ voice_id: "ara" }], output }, alias, "/videos/generations");
+  const poll = (route = api, job = id) => fetch(route.baseUrl + "/videos/" + job, { headers: { ...alias, cookie: "private-cookie" } });
+  let jobStatus = "pending", httpStatus = 202;
+  respond((req, res) => {
+    const value = req.url === "/v1/videos/generations" ? { request_id: id } : req.method === "GET" ?
+      { status: jobStatus, ...(jobStatus === "done" ? { video: { url: "https://media.example.test/clip.mp4" } } : {}) } : {};
+    res.writeHead(req.url === "/v1/responses" ? 200 : httpStatus, { "content-type": "application/json", "set-cookie": "private" }).end(JSON.stringify(value));
+  });
+  assert.equal((await start()).status, 401);
+  assert.equal((await poll()).status, 404);
+  assert.equal(received.length, 0);
+  await send(cli, { input: "Sign-in fixture" }, { authorization: token });
+  const submitted = await start();
+  assert.equal(submitted.status, 202);
+  assert.deepEqual(JSON.parse(submitted.text), { request_id: id });
+  const request = received.at(-1);
+  assert.equal(request.path, "/v1/videos/generations");
+  assert.match(request.body.prompt, /^Animate \{\{SHOGGOTH_SECRET_/u);
+  assert.deepEqual({ ...request.body, prompt: "" }, { model: "fixture-video", prompt: "", duration: 6, image: masked,
+    reference_images: [masked, remote], last_frame: masked, keyframes: [{ timestamp_s: 2, image: masked }], reference_audios: [{ voice_id: "ara" }], output });
+  for (const status of ["pending", "done", "failed", "expired"]) {
+    jobStatus = status; httpStatus = status === "pending" ? 202 : 200;
+    const result = await poll();
+    assert.equal(result.status, httpStatus);
+    assert.equal(result.headers.get("set-cookie"), null);
+    assert.equal((await result.json()).status, status);
+    assert.equal(received.at(-1).body, null);
+    assert.equal(received.at(-1).headers.cookie, undefined);
+    assert.equal(received.at(-1).path, "/v1/videos/" + id);
+  }
+  assert(received.every(row => row.headers.authorization === token));
+  const count = received.length;
+  scope = { ...SCOPE, sessionId: "another-session" };
+  assert.equal((await poll()).status, 404);
+  scope = SCOPE;
+  fingerprint = "rotated-login";
+  assert.equal((await poll()).status, 401);
+  assert.equal((await poll(cli)).status, 400);
+  assert.equal((await fetch(api.baseUrl + "/videos/generations", { headers: alias })).status, 400);
+  assert.equal((await send(api, {}, alias, "/videos/" + id)).status, 400);
+  assert.equal(received.length, count);
+}));
+test("Grok video rejection preserves the native ZDR instruction without forwarding provider diagnostics", async () => fixture(async ({ gateway, received, respond }) => {
+  const api = await gateway.bindGrokSession({ providerKind: "grok-api-key", resolveScope: () => SCOPE });
+  const request = { model: "fixture-video", prompt: "Animate a small picture" };
+  for (const [message, expected] of [
+    ["Zero Data Retention teams must provide output.upload_url for video generation.", "zdr_output_storage_required"],
+    ["The output.upload_url field is invalid.", "video_request_rejected"],
+  ]) {
+    respond((_req, res) => res.writeHead(400).end(JSON.stringify({ error: message, detail: "private provider trace" })));
+    const reply = await send(api, request, {}, "/videos/generations");
+    assert.equal(reply.status, 400);
+    assert.equal(JSON.parse(reply.text).error.code, expected);
+    assert.equal(reply.text.includes("must provide output.upload_url"), expected === "zdr_output_storage_required");
+    assert(!reply.text.includes("private provider trace"));
+  }
   assert.equal(received.length, 2);
 }));
 test("sessions have separate routes and known-value matching does not cross scope", async () => fixture(async ({ gateway, received, secrets }) => {

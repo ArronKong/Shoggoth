@@ -31,7 +31,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   PROFILE_AUTH_REQUIRED: "ChatGPT 尚未登录",
   PROFILE_AUTH_STATUS_UNAVAILABLE: "暂时无法验证 Agent CLI 登录状态",
   CODEX_NATIVE_AUTH_READ_FAILED: "暂时无法读取本机 Codex 登录状态，请稍后重试",
-  CODEX_RUNTIME_CLEANUP_INCOMPLETE: "Codex 登录检查进程尚未确认退出，暂不能启动新的登录检查",
+  CODEX_RUNTIME_CLEANUP_INCOMPLETE: "尚未确认上一次 Codex 进程已退出。请重启 Shoggoth 后台后重试。",
   PROFILE_OPERATION_CONFLICT: "operationId 已用于其他 Profile 配置",
   PROFILE_ACCOUNT_BUSY: "该运行账号当前有任务或配置操作正在进行",
   PROFILE_OPERATION_EXPIRED: "Profile 配置操作已过期",
@@ -173,9 +173,11 @@ function validateProfileServiceResult(method, result) {
         && /^(?:@chatgpt|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u.test(value);
       const key = `${sourced ? model.modelProviderRef : ""}\0${model?.id}`;
       if (!exactObject(model, ["id", "displayName", "description", "isDefault",
+        ...(Object.hasOwn(model || {}, "inputTokenLimit") ? ["inputTokenLimit"] : []),
         ...(Object.hasOwn(model || {}, "capabilities") ? ["capabilities"] : []),
         ...(sourced ? ["modelProviderRef"] : []), ...(named ? ["sourceName"] : []),
         ...(absoluteSource ? ["sourceProviderRef"] : [])])
+        || (Object.hasOwn(model || {}, "inputTokenLimit") && (!Number.isSafeInteger(model.inputTokenLimit) || model.inputTokenLimit <= 0))
         || (Object.hasOwn(model || {}, "capabilities") && !validModelCapabilities(model.capabilities))
         || (sourced && !validSource(model.modelProviderRef))
         || (absoluteSource && (!validSource(model.sourceProviderRef) || (sourced && model.sourceProviderRef !== model.modelProviderRef)))
@@ -191,6 +193,7 @@ function validateProfileServiceResult(method, result) {
         displayName: model.displayName,
         description: model.description,
         isDefault: model.isDefault,
+        ...(model.inputTokenLimit ? { inputTokenLimit: model.inputTokenLimit } : {}),
         ...(model.capabilities ? { capabilities: structuredClone(model.capabilities) } : {}),
         ...(sourced ? { modelProviderRef: model.modelProviderRef } : {}),
         ...(named ? { sourceName: model.sourceName } : {}),

@@ -182,21 +182,100 @@ test("shared endpoint CRUD persists all selected models, keeps an omitted key an
   } finally { await f.close(); }
 });
 
-test("invalid input and cross-host implicit key reuse do not overwrite existing configuration", async () => {
+test("invalid endpoint edits do not overwrite existing configuration", async () => {
   const f = fixture();
   try {
     await f.profileServiceController.open();
     await f.service.save(null, input);
     const baseline = f.productStore.getModelProvider(input.id);
     for (const patch of [{ api: "openai-completions" }, { models: [] }, { id: "../bad" },
-      { apiKey: undefined, baseUrl: "https://other.example/v1" }, { models: ["model-a", "x".repeat(513)] }]) {
+      { baseUrl: "https://other.example/v1/responses" }, { models: ["model-a", "x".repeat(513)] }]) {
       await assert.rejects(f.service.save(null, { ...input, ...patch }));
       assert.deepEqual(f.productStore.getModelProvider(input.id), baseline);
     }
   } finally { await f.close(); }
 });
 
-test("stored credentials stay in the Service and are only used for the unchanged URL", async () => {
+test("adding /v1 to the official OpenAI root preserves the saved key and selected models", async () => {
+  const f = fixture();
+  try {
+    await f.profileServiceController.open();
+    const previous = { ...input, baseUrl: "https://api.openai.com" };
+    await f.service.save(null, previous);
+    const before = f.productStore.getModelProvider(input.id);
+    const corrected = { ...previous, baseUrl: "https://api.openai.com/v1/", apiKey: undefined };
+    const result = await f.service.save(null, corrected);
+    assert.equal(result.endpoints[0].baseUrl, "https://api.openai.com/v1");
+    assert.deepEqual(result.endpoints[0].models, input.models);
+    assert.equal(result.endpoints[0].hasApiKey, true);
+    assert.equal(JSON.stringify(result).includes(input.apiKey), false);
+
+    f.productStore.close();
+    f.productStore.open();
+    const saved = f.productStore.getModelProvider(input.id);
+    assert.equal(saved.baseUrl, "https://api.openai.com/v1");
+    assert.equal(saved.credentialRef, before.credentialRef);
+    assert.equal(saved.validationStatus, "protocol_valid");
+    assert.equal(f.secrets.size, 1);
+  } finally { await f.close(); }
+});
+
+test("editing the path or host keeps the saved key unless a replacement is entered", async () => {
+  const f = fixture();
+  try {
+    await f.profileServiceController.open();
+    await f.service.save(null, input);
+    const originalRef = f.productStore.getModelProvider(input.id).credentialRef;
+    assert.ok(originalRef);
+    for (const baseUrl of ["https://gateway.example/v2", "https://other.example/v1"]) {
+      const updated = await f.service.save(null, { ...input, baseUrl, apiKey: undefined });
+      assert.equal(updated.endpoints[0].baseUrl, baseUrl);
+      assert.equal(updated.endpoints[0].hasApiKey, true);
+      assert.deepEqual(updated.endpoints[0].models, input.models);
+      assert.equal(f.productStore.getModelProvider(input.id).credentialRef, originalRef);
+      assert.equal(f.secrets.size, 1);
+    }
+
+    f.productStore.close();
+    f.productStore.open();
+    assert.equal(f.productStore.getModelProvider(input.id).credentialRef, originalRef);
+    assert.equal(f.productStore.getModelProvider(input.id).baseUrl, "https://other.example/v1");
+    const updated = await f.service.save(null, { ...input, baseUrl: "https://another.example/v1", apiKey: "fixture-replacement-key" });
+    assert.equal(updated.endpoints[0].baseUrl, "https://another.example/v1");
+    assert.notEqual(f.productStore.getModelProvider(input.id).credentialRef, originalRef);
+    assert.equal(f.secrets.size, 1);
+  } finally { await f.close(); }
+});
+
+test("catalog preview keeps the saved key bound to the saved endpoint until the edit is applied", async () => {
+  const f = fixture();
+  const oldFetch = globalThis.fetch;
+  try {
+    await f.profileServiceController.open();
+    await f.service.save(null, { ...input, baseUrl: "https://api.openai.com" });
+    const baseline = f.productStore.getModelProvider(input.id);
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+      requests.push({ url, authorization: options.headers.authorization, redirect: options.redirect });
+      return options.headers.authorization ? Response.json({ data: [{ id: "model-a" }] }) : new Response(null, { status: 401 });
+    };
+    const discover = baseUrl => f.service.discover(null, { id: input.id, baseUrl });
+    assert.deepEqual((await discover("https://api.openai.com/v1")).models, ["model-a"]);
+    assert.deepEqual(requests.shift(), { url: "https://api.openai.com/v1/models", authorization: `Bearer ${input.apiKey}`, redirect: "manual" });
+    assert.deepEqual(f.productStore.getModelProvider(input.id), baseline);
+
+    for (const baseUrl of ["https://other.example/v1", "https://api.openai.com/v2", "http://api.openai.com/v1", "https://api.openai.com:8443/v1"]) {
+      assert.equal((await discover(baseUrl)).code, "catalog_after_save");
+      assert.equal(requests.shift().authorization, undefined);
+      assert.deepEqual(f.productStore.getModelProvider(input.id), baseline);
+    }
+    await f.service.save(null, { ...input, baseUrl: "https://other.example/v1", apiKey: undefined });
+    assert.deepEqual((await discover("https://other.example/v1")).models, ["model-a"]);
+    assert.equal(requests.shift().authorization, `Bearer ${input.apiKey}`);
+  } finally { globalThis.fetch = oldFetch; await f.close(); }
+});
+
+test("discovery keeps stored credentials in the Service and sends them only to an authorized URL", async () => {
   const f = fixture(); const oldFetch = globalThis.fetch;
   try {
     await f.profileServiceController.open(); await f.service.save(null, input);

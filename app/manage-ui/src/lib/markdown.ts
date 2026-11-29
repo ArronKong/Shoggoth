@@ -14,7 +14,7 @@ import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github.css";
 import "./markdown.css";
 import i18n from "../i18n";
-import { internalAppHashFromHref, managedAgentFileFromHref } from "./appLinks";
+import { internalAppHashFromHref, isRetiredPageStudioHref, managedAgentFileFromHref } from "./appLinks";
 import { findLocalFileLinks, localFilePathFromHref } from "./sessionArtifacts";
 import { mediaRefToSrc, type AgentMediaContext } from "./agentMedia";
 import notionLogo from "../assets/mcp-logos/notion.png?inline";
@@ -168,6 +168,12 @@ md.inline.ruler.before("emphasis", "cjk-strong", (state, silent) => {
 md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   const token = tokens[index];
   const href = token.attrGet("href") || "";
+  if (isRetiredPageStudioHref(href, typeof window === "undefined" ? undefined : window.location.href)) {
+    // Keep the archived label and its inline formatting without a dead link.
+    const closing = tokens.slice(index + 1).find(child => child.type === "link_close");
+    if (closing) closing.tag = "span";
+    return "<span>";
+  }
   const localPath = localFilePathFromHref(href);
   if (localPath) {
     token.attrSet("href", "#");
@@ -447,6 +453,23 @@ md.renderer.rules.code_block = (tokens, idx) => renderCodeChrome(tokens[idx].con
 
 function renderEscapedPlainTextHtml(value: string): string {
   return `<div class="markdown-plain-text-fallback">${escapeHtml(value.replace(/\r\n?/g, "\n"))}</div>`;
+}
+
+export function managedAgentFileLinksInMarkdown(parts: readonly string[], currentHref: string) {
+  const files = new Map<string, NonNullable<ReturnType<typeof managedAgentFileFromHref>>>();
+  for (const part of parts) {
+    if (!part.includes("/managed-files/")) continue;
+    const input = part.trim();
+    if (input.length > MARKDOWN_PARSE_LIMIT) continue;
+    try {
+      for (const block of md.parse(input, {})) for (const token of block.children ?? []) {
+        if (token.type !== "link_open") continue;
+        const file = managedAgentFileFromHref(token.attrGet("href") ?? "", currentHref);
+        if (file) files.set(JSON.stringify([file.backend, file.agentId, file.fileId]), file);
+      }
+    } catch { /* A Markdown fallback cannot supply clickable file links. */ }
+  }
+  return files;
 }
 
 export function toSanitizedMarkdownHtml(markdown: string, localFiles = false, imageContext?: AgentMediaContext,

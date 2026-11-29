@@ -9,8 +9,10 @@ const { fixture, until } = require("./fixtures/inspiration-coordinator-fixture.c
 const { uploadChatAttachments, explicitPathAttachment, prepareChatAttachments,
   chatAttachmentDirectory, attachmentPrompt, imageAttachments } = require("../app/agent-service/chat-attachments");
 const { CHUNK_BYTES } = require("../app/agent-service/inspiration-media");
+const { validateInspirationServiceParams } = require("../app/agent-service/inspiration-service-protocol");
+const { validateParams: validateGroupParams } = require("../app/agent-service/group-chat-protocol");
 const { PendingCommandInbox, fingerprintCommand } = require("../app/agent-service/pending-command-inbox");
-const { WRITE_CHANNEL, clipboardFilePaths, registerDesktopChatClipboardIpc } = require("../app/desktop-chat-clipboard-ipc");
+const { CHANNEL, WRITE_CHANNEL, clipboardFilePaths, registerDesktopChatClipboardIpc } = require("../app/desktop-chat-clipboard-ipc");
 const { createChatServiceController } = require("../app/agent-service/chat-service-controller");
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
@@ -103,6 +105,90 @@ test("native image inputs exclude ordinary files while their saved paths remain 
     .includes("BEGIN ATTACHMENT CONTENT"), false, "historical metadata cannot cause file reads");
 });
 
+test("chat media accepts 25 MiB and rejects one extra byte", () => {
+  const chunk = Buffer.alloc(CHUNK_BYTES).toString("base64");
+  for (const [name, mimeType] of [["image.png", "image/png"], ["recording.mp3", "audio/mpeg"]]) {
+    const attachment = { id: id(), name, mimeType, size: 25 * 1024 * 1024 };
+    const write = { attachment, offset: 0, content: chunk };
+    const groupSend = { groupId: id(), clientMessageId: id(), body: "", mentions: [], replyTo: null, attachments: [attachment] };
+    assert.deepEqual(validateInspirationServiceParams("inspiration.media.write", write), write);
+    assert.deepEqual(validateGroupParams("group.send", groupSend).attachments, [attachment]);
+    const oversized = { ...attachment, size: attachment.size + 1 };
+    assert.throws(() => validateInspirationServiceParams("inspiration.media.write", { ...write, attachment: oversized }),
+      { code: "INSPIRATION_INVALID" });
+    assert.throws(() => validateGroupParams("group.send", { ...groupSend, attachments: [oversized] }), { code: "GROUP_CHAT_INVALID" });
+  }
+});
+
+test("outside-workspace local references reach the Runtime before exact-path approval", async t => {
+  let f, inbox;
+  t.after(async () => { await f?.coordinator.close(); await inbox?.close(); });
+  f = await fixture(t);
+  inbox = await new PendingCommandInbox({ paths: f.paths, cryptoBroker }).open();
+  f.coordinator.inbox = inbox;
+  const root = fs.realpathSync(f.root);
+  const workspace = fs.mkdtempSync(path.join(root, "restricted-"));
+  const filename = path.join(root, "local.png");
+  fs.writeFileSync(filename, PNG);
+  const size = 25 * 1024 * 1024 + 1;
+  fs.truncateSync(filename, size);
+  const { attachment } = await f.service.handle("inspiration.media.reference", {
+    id: id(), name: "local.png", mimeType: "image/png", path: filename, size,
+  });
+  assert.deepEqual(attachment, { id: attachment.id, name: "local.png", mimeType: "image/png", size, local: true });
+  assert.equal(f.store.db.prepare("SELECT count(*) AS count FROM inspiration_media_chunks WHERE media_id=?").get(attachment.id).count, 0);
+  assert.deepEqual((await upload(f, [{ nativeRef: attachment }])), [attachment]);
+  const session = f.sessions.createSession({ operationId: id(), profileId: f.profile.id, workspace,
+    permissionMode: "request-approval", createdAt: Date.now() });
+  let runtimeInput;
+  const turnStart = f.host.turnStart.bind(f.host);
+  f.host.turnStart = params => { runtimeInput = params; return turnStart(params); };
+  const input = { operationId: id(), sessionKey: session.sessionKey, prompt: "", attachments: [attachment] };
+  const receipt = await f.coordinator.send(input);
+  await f.coordinator.waitForIdle(receipt.run.id);
+  assert.ok(runtimeInput, JSON.stringify(f.dispatcher.getRun(receipt.run.id)));
+  assert.ok(runtimeInput.input[0].text.includes(filename));
+  assert.match(runtimeInput.input[0].text, /request approval for the exact file/u);
+  assert.equal(runtimeInput.input.some(item => item.type === "localImage"), false);
+  const contract = f.coordinator.runExecutionContracts.get(receipt.run.id);
+  assert.equal(contract.workspace, workspace);
+  assert.equal(contract.permissionMode, "request-approval");
+  assert.deepEqual(contract.permissionPolicy, { approvalPolicy: "on-request", sandbox: "workspace-write" });
+  const event = f.transcript.listEvents(f.profile.id, session.id).find(item => item.kind === "user");
+  assert.deepEqual(event.content.attachments, [attachment]);
+  assert.equal(JSON.stringify(event.content).includes(filename), false);
+
+  const run = f.dispatcher.getRun(receipt.run.id);
+  const permissions = { fileSystem: { read: [filename] } };
+  for (const [choice, granted] of [["deny", {}], ["once", permissions]]) {
+    const approval = f.host.request("item/permissions/requestApproval", { threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId, itemId: `read-${choice}`, reason: "Read the attached file", permissions });
+    await until(() => f.dispatcher.getRun(run.id).status === "waiting_approval");
+    const snapshot = f.coordinator.getRunSnapshot(run.id);
+    assert.ok(JSON.stringify(snapshot.interaction.payload).includes(filename));
+    await f.coordinator.respondApproval({ operationId: id(), runId: run.id, requestId: snapshot.run.waitingRequestId, choice });
+    assert.deepEqual(await approval, { permissions: granted, scope: "turn" });
+  }
+  f.host.complete(run);
+  await until(() => f.dispatcher.getRun(run.id).status === "completed");
+  fs.renameSync(filename, filename + ".moved");
+  await assert.rejects(f.coordinator.send({ ...input, operationId: id() }), { code: "CHAT_LOCAL_FILE_UNREADABLE", admissionAccepted: false });
+  assert.equal((await f.coordinator.send(input)).run.id, receipt.run.id, "a committed operation can be replayed after the original file moves");
+});
+
+test("inline image selection uses the encoded frame and preserves files without a readable attachment path", async t => {
+  const f = await fixture(t);
+  const png = path.join(fs.realpathSync(f.root), "encoded.png");
+  fs.writeFileSync(png, PNG, { mode: 0o600 });
+  const image = { mimeType: "image/png", path: png, workspacePath: png };
+  const prompt = attachmentPrompt("Describe the attached images", [image]);
+  const overhead = Buffer.byteLength(JSON.stringify({ type: "image", mimeType: image.mimeType, data: "" })) + 1;
+  const bytes = overhead + 4 * Math.ceil(PNG.length / 3);
+  assert.equal(imageAttachments([image], { frameBytes: bytes, prompt }).length, 1);
+  assert.equal(imageAttachments([image, image], { frameBytes: 2 * bytes - 1, prompt }).length, 1);
+  assert.equal(imageAttachments([image], { frameBytes: bytes - 1, prompt: "A caller without a saved path" }).length, 1);
+});
+
 test("Finder clipboard parsing is format-specific and IPC rejects untrusted frames", async t => {
   const f = await fixture(t), target = path.join(f.root, "剪贴板.png");
   fs.writeFileSync(target, PNG);
@@ -142,6 +228,30 @@ test("Electron clipboard URI lists preserve filenames, deduplicate files, and en
   await assert.rejects(clipboardFilePaths({ read: async () => [item("file:///tmp/bad%") ] }), URIError);
 });
 
+test("Finder paste registers an oversized file without returning its bytes or path", async t => {
+  const f = await fixture(t), target = path.join(f.root, "完整版.pdf");
+  fs.writeFileSync(target, "%PDF-1.7\nfixture");
+  const size = 50 * 1024 * 1024 + 1;
+  fs.truncateSync(target, size);
+  const clipboard = { async read() {
+    return [{ types: ["text/uri-list"], getType: async () => new Blob([pathToFileURL(target).href]) }];
+  } };
+  const handlers = new Map();
+  const sender = { isDestroyed: () => false, mainFrame: {}, getURL: () => "http://127.0.0.1:19000/chat" };
+  const window = { isDestroyed: () => false, webContents: sender };
+  const dispose = registerDesktopChatClipboardIpc({ ipcMain: { handle: (key, fn) => handlers.set(key, fn),
+    removeHandler: key => handlers.delete(key) }, clipboard, getWindows: () => [window], getUiOrigin: () => "http://127.0.0.1:19000",
+    referenceLocalFile: input => f.service.handle("inspiration.media.reference", input) });
+  t.after(dispose);
+  const read = handlers.get(CHANNEL), event = { sender, senderFrame: sender.mainFrame };
+  const { files } = await read(event, { withCaption: true, chatOnly: true, allowLocalReferences: true });
+  assert.deepEqual(files, [{ fileName: "完整版.pdf", mimeType: "application/pdf", nativeRef: {
+    id: files[0].nativeRef.id, name: "完整版.pdf", mimeType: "application/pdf", size, local: true,
+  } }]);
+  assert.equal(f.store.db.prepare("SELECT count(*) AS count FROM inspiration_media_chunks").get().count, 0);
+  assert.deepEqual(await read(event, { withCaption: true, chatOnly: true }), { files: [] });
+});
+
 test("chat clipboard writes require the trusted frame and stage only allowed files", async () => {
   const handlers = new Map(), writes = [];
   const sender = { isDestroyed: () => false, mainFrame: {}, getURL: () => "http://127.0.0.1:19000/chat" };
@@ -179,7 +289,11 @@ test("attachment-only chat reaches Codex image input and the durable transcript 
   inbox = await new PendingCommandInbox({ paths: f.paths, cryptoBroker }).open();
   f.coordinator.inbox = inbox;
   const session = f.sessions.createSession({ operationId: id(), profileId: f.profile.id, workspace: f.root, createdAt: Date.now() });
-  const refs = await upload(f, [file("image.png", PNG, "image/png"), file("notes.txt", Buffer.from("hello"), "text/plain")]);
+  const largeImage = Buffer.alloc(25 * 1024 * 1024);
+  PNG.copy(largeImage);
+  const refs = await upload(f, [file("image.png", largeImage, "image/png"), file("notes.txt", Buffer.from("hello"), "text/plain")]);
+  await assert.rejects(f.service.handle("inspiration.create", { operationId: id(), body: "", attachments: [refs[0]] }),
+    { code: "INSPIRATION_INVALID" }, "the shared upload does not raise the note attachment limit");
   let runtimeInput;
   const turnStart = f.host.turnStart.bind(f.host);
   f.host.turnStart = params => { runtimeInput = params; return turnStart(params); };
@@ -189,7 +303,8 @@ test("attachment-only chat reaches Codex image input and the durable transcript 
   assert.ok(runtimeInput, JSON.stringify(f.dispatcher.getRun(receipt.run.id)));
   assert.equal(runtimeInput.input.filter(item => item.type === "localImage").length, 1);
   const image = runtimeInput.input.find(item => item.type === "localImage");
-  assert.deepEqual(fs.readFileSync(image.path), PNG);
+  assert.deepEqual(fs.readFileSync(image.path), largeImage);
+  assert.equal(Buffer.byteLength(imageAttachments([{ path: image.path, mimeType: "image/png" }])[0].data, "base64"), largeImage.length);
   assert.ok(runtimeInput.input[0].text.includes("notes.txt"));
   assert.ok(runtimeInput.input[0].text.includes(path.join(f.paths.defaultWorkspaceDir, f.profile.id, "inbound")));
   assert.ok(runtimeInput.input[0].text.includes("BEGIN ATTACHMENT CONTENT\nhello\nEND ATTACHMENT CONTENT"),

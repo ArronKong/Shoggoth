@@ -16,6 +16,7 @@ const { isPassReply, parseMentions, uniqueHandle } = require("./group-mentions")
 const { parseGrantToken, sameDigest } = require("./group-tool-grant");
 const { resultPage, sha256, validText } = require("../group-result-content");
 const { groupSendPayloadDigest } = require("../group-send-payload");
+const { attachmentDescriptor } = require("./inspiration-media");
 const { validModelSelection } = require("../group-member-model");
 const { DEFAULT_AGENT_PROFILE_ID } = require("./product-store");
 const { ROUND_LIMITS, currentOwner, defaultOwner, insertCalls, openingSpeakers } = require("./group-rounds");
@@ -33,7 +34,7 @@ const MAX_REPLY_EXCERPT_BYTES = 600;
 function replySnapshot(quoted) {
   return { seq: quoted.seq, messageId: quoted.id, author: quoted.author,
     excerpt: utf8Prefix(quoted.body, MAX_REPLY_EXCERPT_BYTES),
-    ...(quoted.attachments?.length ? { attachments: quoted.attachments.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })) } : {}) };
+    ...(quoted.attachments?.length ? { attachments: quoted.attachments.map(attachmentDescriptor) } : {}) };
 }
 
 const OPERATION_RETENTION_MS = 30 * 86_400_000;
@@ -1089,7 +1090,8 @@ class GroupChatStore {
    * 只参与幂等核对，不再影响谁来回答。
    */
   appendUserMessage({ groupId, clientMessageId, body, mentionMemberIds, replyToSeq = null, taskId = null, attachments = [],
-    requestMode = "auto", discussionId = null, summaryMemberId = null, ownerScope = null, expectedPolicyVersion = null }) {
+    requestMode = "auto", discussionId = null, summaryMemberId = null, ownerScope = null, expectedPolicyVersion = null,
+    verifyLocalAttachments = null }) {
     return this.#write(() => {
       const group = this.#requireGroup(groupId, { active: true });
       if (ownerScope !== null && ownerScope !== this.getOwnerScope()) fail("GROUP_CHAT_OWNER_CHANGED");
@@ -1121,6 +1123,16 @@ class GroupChatStore {
       // 引用某位成员的话而没有另外 @ 别人：只请被引用的那位回答。
       const quotedMemberId = quoted?.author.kind === "member" && activeIds.has(quoted.author.memberId)
         ? quoted.author.memberId : null;
+      // Scope path delivery to the addressed turns. Each Runtime owns its read permissions.
+      const unresolved = parsed.unresolved.length > 0 || invalidStructured.length > 0;
+      const owner = this.#owner(group);
+      const speakers = unresolved ? [] : openingSpeakers({ active, ownerId: owner?.id ?? null, author: { kind: "user" },
+        mentionIds: targeted.length ? targeted : quotedMemberId ? [quotedMemberId] : [], broadcast: parsed.broadcast });
+      const localAttachments = attachments.filter(attachment => attachment.local);
+      if (localAttachments.length) {
+        if (!verifyLocalAttachments) fail("GROUP_CHAT_ATTACHMENT_INVALID");
+        verifyLocalAttachments(localAttachments);
+      }
       const message = this.#insertMessage(group, {
         originKey, author: { kind: "user" }, body, requestedMentions: [...mentionMemberIds],
         requestMode, requestedDiscussionId: discussionId, summaryMemberId,
@@ -1130,13 +1142,9 @@ class GroupChatStore {
         mentions: { memberIds: targeted, broadcast: parsed.broadcast,
           unresolved: [...parsed.unresolved, ...invalidStructured.map((id) => `#${id}`)] },
         ...(quoted ? { replyTo: replySnapshot(quoted) } : {}),
-        ...(attachments.length ? { attachments: attachments.map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size })) } : {}),
+        ...(attachments.length ? { attachments: attachments.map(attachmentDescriptor) } : {}),
+        ...(localAttachments.length ? { localAttachmentReaders: speakers } : {}),
       });
-      // 点了不存在的名字：不猜测，谁也不叫，页面会提示。
-      const unresolved = parsed.unresolved.length > 0 || invalidStructured.length > 0;
-      const owner = this.#owner(group);
-      const speakers = unresolved ? [] : openingSpeakers({ active, ownerId: owner?.id ?? null, author: { kind: "user" },
-        mentionIds: targeted.length ? targeted : quotedMemberId ? [quotedMemberId] : [], broadcast: parsed.broadcast });
       const named = new Set(targeted);
       const note = (memberId) => (parsed.broadcast || named.has(memberId) || memberId === quotedMemberId ? "The user invited you" : "New user message");
       group.lateRounds = 0;

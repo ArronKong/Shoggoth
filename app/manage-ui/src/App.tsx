@@ -14,7 +14,6 @@ import settingsIcon from "./assets/nav-icons/settings.svg";
 import skillsIcon from "./assets/nav-icons/skills.svg";
 import tokenIcon from "./assets/nav-icons/token.svg";
 import AppUpdateReminder from "./components/AppUpdateReminder";
-import DebugInspector from "./components/debug/DebugInspector";
 import FusionLoader from "./components/FusionLoader";
 import Notifier from "./components/Notifier";
 import ScrollbarProvider from "./components/ScrollbarProvider";
@@ -51,6 +50,7 @@ const ModelsPage = lazy(() => import("./pages/ModelsPage"));
 const UsagePage = lazy(() => import("./pages/UsagePage"));
 const SkillsPage = lazy(() => import("./pages/SkillsPage"));
 const McpApprovalInbox = lazy(() => import("./components/McpApprovalInbox"));
+const DebugInspector = lazy(() => import("./components/debug/DebugInspector"));
 const ConnectorsPage = lazy(async () => {
   const [page, { officialConnectorResources }] = await Promise.all([
     import("./pages/ConnectorsPage"),
@@ -115,8 +115,7 @@ function NavActiveBlob() {
     const nav = wrap.parentElement;
     if (!nav) return;
 
-    // 量的是「当前选中项在 .nav 里的纵向位置」——.nav 是唯一 position:relative 的祖先，
-    // 所以 offsetTop 就是我们要的 y；窗口高度变化会改 padding/gap，故还要跟着 resize 重量。
+    // .nav 是 offsetParent，offsetTop 就是选中项相对导航栏顶部的位置。
     const place = (animate: boolean) => {
       const active = nav.querySelector<HTMLElement>(".nav-link.active");
       if (!active) {
@@ -158,6 +157,9 @@ function NavActiveBlob() {
     place(true);
     const ro = new ResizeObserver(() => place(false));
     ro.observe(nav);
+    // 窄窗页头或底部更新按钮可改变图标组的位置，而导航栏的外框尺寸不变。
+    const primary = nav.querySelector(".nav-primary");
+    if (primary) ro.observe(primary);
     return () => ro.disconnect();
   }, [pathname]);
 
@@ -388,7 +390,7 @@ export default function App() {
       <ScrollbarProvider />
       <Notifier />
       <SetupOverlay />
-      {debugOn && <DebugInspector />}
+      {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
       <aside className="sidebar" aria-label={t("a11y.mainNav")}>
         <nav className="nav" aria-label={t("a11y.mainNav")}>
           <NavActiveBlob />

@@ -25,6 +25,15 @@ function safeString(value, maxBytes, empty = false) {
     && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
 }
 
+function createPiRpcRequestId(randomUUID) {
+  let id;
+  try { id = `shoggoth-${randomUUID()}`; } catch {
+    throw processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id failed");
+  }
+  if (!safeString(id, 256)) throw processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id is invalid");
+  return id;
+}
+
 class PiRpcProcess {
   constructor(options = {}) {
     const child = options.child;
@@ -63,9 +72,7 @@ class PiRpcProcess {
       return Promise.reject(processError("PI_RPC_CLOSED", "Pi RPC process is closed"));
     }
     let id;
-    try { id = `shoggoth-${this.randomUUID()}`; } catch {
-      return Promise.reject(processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id failed"));
-    }
+    try { id = options.requestId ?? createPiRpcRequestId(this.randomUUID); } catch (error) { return Promise.reject(error); }
     if (!safeString(id, 256) || this.pending.has(id)) {
       return Promise.reject(processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id is invalid"));
     }
@@ -195,4 +202,4 @@ class PiRpcProcess {
   }
 }
 
-module.exports = { PiRpcProcess };
+module.exports = { PiRpcProcess, createPiRpcRequestId };

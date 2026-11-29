@@ -359,7 +359,6 @@ async function main() {
     const descriptor = backend.getBackendDescriptor();
     assert.deepEqual(descriptor.surfaces, {
       chat: true,
-      nativeChatUi: false,
       agents: true,
       models: true,
       skills: true,
@@ -383,14 +382,15 @@ async function main() {
     const chatCapabilities = backend.getChatCapabilities(deepSeekHarnessSpec.agentId);
     assert.deepEqual({ ...chatCapabilities, permissions: undefined }, {
       attachments: {
-        image: { maxBytes: 10 * 1024 * 1024 },
-        file: { maxBytes: 50 * 1024 * 1024 },
+        image: { maxBytes: 25 * 1024 * 1024 },
+        file: { maxBytes: 50 * 1024 * 1024, maxAudioBytes: 25 * 1024 * 1024 },
         pdf: { maxBytes: 50 * 1024 * 1024 },
       },
+      backgroundTasks: true,
+      prewarm: true,
       maxAttachmentBytes: 50 * 1024 * 1024,
       maxAttachments: 8,
       maxPromptBytes: 60 * 1024,
-      nativeUiArtifactsV1: false,
       slash: true,
       steer: true,
       modelProvider: "deepseek-harness",

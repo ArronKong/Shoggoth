@@ -49,9 +49,10 @@
 .chat-plan-dock__markdown th, .chat-plan-dock__markdown td { padding: 5px 8px; border: 1px solid var(--plan-border); }
 .chat-plan-dock__markdown pre { max-width: 100%; overflow-x: auto; }
 .chat-plan-dock__steps { list-style: none; padding: 8px 0 0; margin: 0; }
-.chat-plan-dock__step { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
-.chat-plan-dock__mark { flex: none; width: 14px; color: var(--plan-muted); text-align: center; }
+.chat-plan-dock__step { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; }
+.chat-plan-dock__mark { display: flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 1lh; color: var(--plan-muted); }
+.chat-plan-dock__loader { --fusion-loader-color: var(--plan-fg); }
+.chat-plan-dock__mark .chat-plan-dock__loader > svg { width: 16px; height: 8px; }
 .chat-plan-dock__step.is-completed { color: var(--plan-muted); }
-.chat-plan-dock__step.is-completed .chat-plan-dock__mark { color: var(--success, #368153); }
-.chat-plan-dock__step.is-in_progress .chat-plan-dock__mark { color: var(--accent, #4b78ba); }
+.chat-plan-dock__step.is-completed .chat-plan-dock__mark { color: #000; }
 .chat-plan-dock__step.is-in_progress { font-weight: 500; }

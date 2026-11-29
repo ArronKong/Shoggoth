@@ -14,6 +14,7 @@ const {
 
 const { executionTimeoutMs, isExecutionTimeoutMs } = require("../execution-timeout");
 const { INSPIRATION_HISTORY_MAX_RESPONSE_BYTES } = require("./service-protocol-version");
+const { attachMcpArgumentValidation } = require("./mcp-argument-error");
 const DEFAULT_TIMEOUT_MS = 2000;
 const PROACTIVE_VERIFY_TIMEOUT_MS = 120_000;
 const CLIENT_MAX_RESPONSE_BYTES = 64 * 1024;
@@ -66,6 +67,7 @@ function requestService(paths, request, options = {}) {
   // Auth reads may start the bundled CLI and let Codex refresh native tokens.
   // Keep ordinary control requests fast while allowing this bounded cold path.
   const authRead = ["auth.read", "runtime.account.auth.read", "profile.models.list"].includes(request.method);
+  const pageCompile = typeof request.method === "string" && request.method.startsWith("page.");
   // Explicit legacy migration may wait for one macOS Keychain authorization.
   const migration = request.method === "service.mcpAuth.migrateKeychain";
   // Restricted runtime verification starts a native host and inspects several
@@ -73,7 +75,7 @@ function requestService(paths, request, options = {}) {
   const runtimeVerification = request.method === "proactive.runtime.verify";
   const permissionRequest = request.method === "computer.permissions.request";
   const timeoutMs = executionTimeoutMs(options.timeoutMs, migration ? 65_000 : runtimeVerification ? PROACTIVE_VERIFY_TIMEOUT_MS
-    : permissionRequest ? 30_000 : authRead ? 20_000 : DEFAULT_TIMEOUT_MS);
+    : permissionRequest ? 30_000 : authRead ? 20_000 : pageCompile ? 15_000 : DEFAULT_TIMEOUT_MS);
   if (!isExecutionTimeoutMs(timeoutMs)) return Promise.reject(serviceError("REQUEST_TIMEOUT_INVALID", "Invalid request timeout"));
   const maxResponseBytes = request.method === "inspiration.executions"
     ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES : CLIENT_MAX_RESPONSE_BYTES;
@@ -169,6 +171,9 @@ function requestService(paths, request, options = {}) {
         if (["chat.send", "chat.send.accept"].includes(payload.method)) {
           if (response.error?.admissionAccepted === false) error.admissionAccepted = false;
           if (response.error?.receiptUncertain === true) error.receiptUncertain = true;
+        }
+        if (payload.method === "mcp.tool.call" && payload.params?.name === "mcp_server_call") {
+          attachMcpArgumentValidation(error, response.error?.argumentValidation);
         }
         finish(error);
         return;

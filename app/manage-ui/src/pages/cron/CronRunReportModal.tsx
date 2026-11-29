@@ -1,11 +1,16 @@
 // 定时任务单次运行结果弹窗（设计稿 246:1193；出错 426:1071）。Cron 页日历和
-// Dashboard 最近运行共用：标题行右侧「去会话 / 编辑 / 关闭」三枚图标，下面是
+// Dashboard 最近运行共用：标题行右侧有会话、重跑、编辑和关闭操作，下面是
 // 助理·时间·模型·耗时信息区（设计稿的 Provider 位按用户要求换成模型），再下面是
 // 可滚动的白色正文卡。
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { listCronJobs, runCronJob } from "../../api/client";
 import Modal from "../../components/Modal";
 import AgentAvatar from "../../components/AgentAvatar";
+import { useToast } from "../../components/ui";
+import { cronForceRunResumesPaused, useBackendCatalog } from "../../lib/backends";
+import { translateGatewayError } from "../../lib/gatewayErrors";
+import { measureTelemetry } from "../../lib/productTelemetry";
 import type { CronRun } from "../../types";
 import { fmtMs } from "../usage/charts";
 import { formatCronTime } from "./cronPresets";
@@ -31,10 +36,63 @@ function EditGlyph() {
   return (
     <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
       <g {...ICON_STROKE}>
-        <path d="M18.6 10.9L21.1 13.4L13.4 21.1L10.5 21.5L10.9 18.6L18.6 10.9Z" />
-        <path d="M17 12.5L19.5 15" />
+        <path d="M19.3 9.8L22.2 12.7L13.2 21.7L9.8 22.2L10.3 18.8Z" />
+        <path d="M17.4 11.7L20.3 14.6" />
       </g>
     </svg>
+  );
+}
+
+// A request can still be pending after switching to the other report entry point.
+const pendingReruns = new Set<string>();
+type CronRerun = { jobId: string; onTriggered: () => Promise<void> };
+
+function RerunButton({ jobId, backendId, onTriggered }: CronRerun & { backendId: string }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const backends = useBackendCatalog("cron");
+  const [submitting, setSubmitting] = useState(false);
+  const label = t("cron.rerun");
+
+  const rerun = async () => {
+    if (pendingReruns.has(jobId)) return;
+    pendingReruns.add(jobId);
+    setSubmitting(true);
+    try {
+      // Historical reports can outlive a job or point to a job whose state has changed.
+      const jobs = await listCronJobs({ backend: backendId });
+      const job = jobs.find((item) => item.id === jobId && item.backendId === backendId);
+      if (!job || job.actions?.run === false) {
+        toast.info(t("notif.cronUnavailable"));
+        return;
+      }
+      if (cronForceRunResumesPaused(backends.find((backend) => backend.id === backendId), job)) {
+        toast.info(t("cron.rerunPaused"));
+        return;
+      }
+      await measureTelemetry("cron_run", backendId, () => runCronJob(jobId, "force"));
+      toast.success(t("cron.rerunRequested"));
+      await onTriggered().catch(() => { /* The page handles its refresh errors. */ });
+    } catch (error) {
+      toast.error(translateGatewayError(error instanceof Error ? error.message : String(error), t));
+    } finally {
+      pendingReruns.delete(jobId);
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <button type="button" className={`${styles.iconBtn} ${styles.rerunBtn}`} onClick={() => void rerun()}
+      disabled={submitting} aria-busy={submitting || undefined} aria-label={label} title={label}>
+      {submitting ? <span className="ui-activity-indicator" aria-hidden="true" /> : (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path
+            d="M10.5 11.4C10.5 9.6 11.8 8.9 13.4 9.8L21.8 14.55C23.3 15.4 23.3 16.6 21.8 17.45L13.4 22.2C11.8 23.1 10.5 22.4 10.5 20.6Z"
+            {...ICON_STROKE}
+          />
+        </svg>
+      )}
+    </button>
   );
 }
 
@@ -53,6 +111,7 @@ export default function CronRunReportModal({
   children,
   onAskInChat,
   onOpenGroupChat,
+  rerun,
   onEdit,
   editDisabled,
 }: {
@@ -72,6 +131,7 @@ export default function CronRunReportModal({
   // 没有可追问的会话或正文时不传，图标随之隐藏。
   onAskInChat?: () => void;
   onOpenGroupChat?: () => void;
+  rerun?: CronRerun;
   onEdit: () => void;
   editDisabled?: boolean;
 }) {
@@ -101,6 +161,9 @@ export default function CronRunReportModal({
           aria-label={chatLabel} title={chatLabel}>
           <ChatGlyph />
         </button>
+      )}
+      {failed && !missedSchedule && backendId && rerun?.jobId && (
+        <RerunButton key={rerun.jobId} {...rerun} backendId={backendId} />
       )}
       <button type="button" className={styles.iconBtn} onClick={onEdit} disabled={editDisabled}
         aria-label={t("common.edit")} title={t("common.edit")}>

@@ -2121,12 +2121,15 @@ class ClaudeCodeRuntimeHost {
             if (event.type === "stream_event") {
               const part = event.event;
               if (part?.type === "message_start") { text = ""; input.onText?.(text); }
+              if (part?.type === "content_block_delta" && part.delta?.type === "thinking_delta"
+                && typeof part.delta.thinking === "string" && part.delta.thinking.length) input.onProgress?.();
               if (part?.type === "content_block_delta" && part.delta?.type === "text_delta") {
                 const delta = part.delta.text;
                 if (!safeString(delta, 32 * 1024, { empty: true })
                   || Buffer.byteLength(text) + Buffer.byteLength(delta) > 32 * 1024) {
                   throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
                 }
+                if (delta.length) input.onProgress?.();
                 text += delta; input.onText?.(text);
               }
               if (part?.type === "content_block_start" && part.content_block?.type === "tool_use") {

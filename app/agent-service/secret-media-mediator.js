@@ -42,7 +42,7 @@ function replacedRanges(raw, projected) {
 
 // One helper owns the decoded pixels until projection is ready. There is no
 // raw image file, shell command, inherited provider credential or network path.
-function inspectMedia({ binary, source, sourceFd, data, mimeType, locale, signal, project, spawnImpl = spawn }) {
+function inspectMedia({ binary, source, sourceFd, data, mimeType, locale, signal, project, maxImageBytes, spawnImpl = spawn }) {
   return new Promise((resolve, reject) => {
     const child = spawnImpl(binary, [], { stdio: ["pipe", "pipe", "pipe", ...(Number.isInteger(sourceFd) ? [sourceFd] : [])],
       env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" } });
@@ -77,10 +77,11 @@ function inspectMedia({ binary, source, sourceFd, data, mimeType, locale, signal
             if (signal?.aborted) return abort();
             child.stdin.end(`${JSON.stringify({ masks: projected.masks })}\n`);
           } else if (phase === 2) {
-            if (!["image/png", "application/pdf", "text/plain"].includes(value.mimeType)
+            if (!(["image/png", "application/pdf", "text/plain"].includes(value.mimeType)
+                || maxImageBytes && value.mimeType === "image/jpeg")
               || typeof value.data !== "string") return stop("SECRET_MEDIA_INVALID");
             const data = Buffer.from(value.data, "base64");
-            if (data.toString("base64") !== value.data || data.length > MAX_VIDEO_BYTES) return stop("SECRET_MEDIA_CAPACITY");
+            if (data.toString("base64") !== value.data || data.length > (maxImageBytes ?? MAX_VIDEO_BYTES)) return stop("SECRET_MEDIA_CAPACITY");
             output = { ...output, data, mimeType: value.mimeType };
           } else stop("SECRET_MEDIA_INVALID");
         }).catch(error => { failure ||= error; child.kill("SIGKILL"); });
@@ -93,7 +94,7 @@ function inspectMedia({ binary, source, sourceFd, data, mimeType, locale, signal
       else resolve(output);
     }); });
     if (!signal?.aborted) child.stdin.write(`${JSON.stringify({ version: 1,
-      path: Number.isInteger(sourceFd) ? "/dev/fd/3" : source, data, mimeType, locale })}\n`);
+      path: Number.isInteger(sourceFd) ? "/dev/fd/3" : source, data, mimeType, locale, maxImageBytes })}\n`);
   });
 }
 
@@ -164,12 +165,12 @@ class SecretMediaMediator {
     const task = this._prepare(scope, attachment, media, { signal, locale }).finally(() => this.pending.delete(key));
     this.pending.set(key, task); return task;
   }
-  async projectInline(scope, { mimeType, data }, { signal } = {}) {
+  async projectInline(scope, { mimeType, data }, { signal, maxImageBytes } = {}) {
     if (!this.binary || !["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"].includes(mimeType)
       || typeof data !== "string" || data.length > Math.ceil(MAX_VIDEO_BYTES / 3) * 4) fail();
     const bytes = Buffer.from(data, "base64");
     if (!bytes.length || bytes.length > MAX_VIDEO_BYTES || bytes.toString("base64") !== data) fail("SECRET_MEDIA_INVALID");
-    return this.inspect({ binary: this.binary, data, mimeType, signal, project: inspection =>
+    return this.inspect({ binary: this.binary, data, mimeType, signal, maxImageBytes, project: inspection =>
       this.projectInspection(scope, `inline-media-v1:${digest(bytes)}`, inspection) });
   }
   async projectResult(scope, value, options = {}) {

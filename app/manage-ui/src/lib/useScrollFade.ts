@@ -1,13 +1,13 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 
-export function useScrollFade(
+export function useScrollFade<T extends HTMLElement = HTMLDivElement>(
   active: boolean,
   content: unknown,
-  resetKey?: string,
+  resetKey?: string | false,
   direction: "vertical" | "horizontal" = "vertical",
 ) {
   // The scroll viewport can mount after its popover opens.
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [element, setElement] = useState<T | null>(null);
   const [earlier, setEarlier] = useState(false);
   const [more, setMore] = useState(false);
   const checkOverflow = useCallback(() => {
@@ -21,16 +21,19 @@ export function useScrollFade(
   }, [element, direction]);
 
   useLayoutEffect(() => {
-    if (active && element && direction === "vertical") element.scrollTop = 0;
+    if (active && element && direction === "vertical" && resetKey !== false) element.scrollTop = 0;
   }, [active, element, resetKey, direction]);
 
   useLayoutEffect(() => {
+    if (active) checkOverflow();
+  }, [active, content, resetKey, checkOverflow]);
+
+  useLayoutEffect(() => {
     if (!active || !element) return;
-    checkOverflow();
     const observer = new ResizeObserver(checkOverflow);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [active, element, content, resetKey, checkOverflow]);
+  }, [active, element, checkOverflow]);
 
   return { ref: setElement, onScroll: checkOverflow, "data-scrolled": earlier || undefined, "data-more": more || undefined };
 }

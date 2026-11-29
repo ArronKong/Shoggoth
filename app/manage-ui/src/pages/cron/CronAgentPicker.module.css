@@ -1,7 +1,9 @@
 .popup {
   composes: surface from '../../components/Picker.module.css';
+  display: flex;
+  flex-direction: column;
   width: var(--picker-agent-width);
-  padding: 20px 32px;
+  --ui-floating-surface-padding: 20px 32px;
   max-height: min(400px, calc(100dvh - 24px), var(--available-height, 400px));
   overflow-y: auto;
   transition: opacity 160ms ease, transform 160ms cubic-bezier(.22, 1, .36, 1);
@@ -12,14 +14,20 @@
   position: relative; display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 50%; background: var(--ui-agent-avatar-bg); color: var(--ui-agent-avatar-fg); font-size: 9px; font-weight: 400; letter-spacing: 0;
 }
 .agentName { composes: label from '../../components/Picker.module.css'; }
-.check { composes: check from '../../components/Picker.module.css'; --picker-check-mask: url('../../assets/inspiration/check.svg'); }
+.tabs, .tabPanel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .runtimes { display: flex; align-items: center; flex: none; min-height: 32px; gap: 0; margin-bottom: 16px; overflow-x: auto; overflow-y: hidden; }
 .runtime { display: grid; place-items: center; min-width: 32px; height: 32px; flex: none; padding: 8px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 .runtime:hover:not(:disabled) { background: light-dark(#0000000d, #ffffff14); }
 .runtime[aria-selected=true], .runtime[aria-selected=true]:hover:not(:disabled) { background: light-dark(#000, #fff); color: light-dark(#fff, #000); }
-.agents { display: flex; flex-direction: column; gap: 8px; min-height: 32px; max-height: 264px; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
+.agents {
+  composes: scrollFade from '../../components/Picker.module.css';
+  display: flex; flex-direction: column; gap: 8px; min-height: 32px; max-height: 264px; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain;
+}
 .agent { composes: option from '../../components/Picker.module.css'; }
-.agent > .check { margin: 0 8px; }
 .agent:disabled { opacity: .35; cursor: not-allowed; }
 .agent[aria-pressed=true], .agent[aria-pressed=true]:hover { border-radius: 999px; background: light-dark(#000, #fff); color: light-dark(#fff, #000); }
 .empty { margin: 8px 4px; color: var(--ui-text-2); font: inherit; }
@@ -41,5 +49,5 @@
 .positioner { z-index: 300; }
 .retry { display: block; border: 0; padding: 0; margin-top: 8px; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 
-@media (max-width: 420px) { .popup { padding-inline: 24px; } }
+@media (max-width: 420px) { .popup { --ui-floating-surface-padding: 20px 24px; } }
 @media (prefers-reduced-motion: reduce) { .popup { transition: none; } }

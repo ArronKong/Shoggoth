@@ -271,14 +271,70 @@ test("tools/call disconnect and 401 are never replayed, independent connectors c
     assert.equal((await manager.listTools("public"))[0].name, "echo");
   } finally { await manager.close(); await fixture.close(); }
 });
-test("stdio injects secrets only in child environment, startup timeout reaps process", async () => {
+test("only a matching remote Invalid params reply proves rejection", async () => {
+  const fixture = await startFixture({ tools: [{ name: "echo", inputSchema: { type: "object" },
+    outputSchema: { type: "object", properties: { count: { type: "integer" } }, required: ["count"] } }] });
+  const manager = new NativeMcpClientManager({ store: storeOf(remote("explicit", `${fixture.origin}/public`),
+    remote("legacy-sse", `${fixture.origin}/sse`, "none", "sse"), remote("modern", `${fixture.origin}/public`)) });
+  const error = { code: -32602, message: `private ${CANARY}`, data: { field: "value", private: CANARY } };
+  fixture.state.toolReply = request => {
+    const value = request.params.arguments.value;
+    if (value === "mismatched-id") return { status: 400, id: request.id + 1, error };
+    if (value === "output-validation" || value === "valid") return { result: { content: [{ type: "text", text: value }],
+      structuredContent: { count: value === "valid" ? 1 : "invalid output" } } };
+    return { error, status: value === "http-400" ? 400 : 200, streamed: value === "streamed" };
+  };
+  try {
+    for (const [connector, value] of [["explicit", "json"], ["explicit", "http-400"], ["explicit", "streamed"], ["legacy-sse", "sse"]]) {
+      await manager.listTools(connector);
+      const before = fixture.state.calls;
+      await assert.rejects(manager.callTool(connector, "echo", { value }), e => {
+        assert.equal(e.code, "MCP_SERVER_ARGUMENTS_REJECTED");
+        assert.doesNotMatch(e.message, /mcp-secret-canary/u);
+        return true;
+      });
+      assert.equal(fixture.state.calls, before + 1);
+    }
+    for (const value of ["mismatched-id", "output-validation"]) {
+      await manager.listTools("explicit");
+      const before = fixture.state.calls;
+      await assert.rejects(manager.callTool("explicit", "echo", { value }), { code: "MCP_SERVER_RESULT_UNKNOWN" });
+      assert.equal(fixture.state.calls, before + 1);
+    }
+    await manager.listTools("explicit");
+    assert.deepEqual((await manager.callTool("explicit", "echo", { value: "valid" })).structuredContent, { count: 1 });
+    fixture.state.modernVersions = ["2026-07-28"];
+    await manager.listTools("modern");
+    const before = fixture.state.calls;
+    await assert.rejects(manager.callTool("modern", "echo", { value: "http-400" }), { code: "MCP_SERVER_ARGUMENTS_REJECTED" });
+    assert.equal(fixture.state.calls, before + 1);
+  } finally { await manager.close(); await fixture.close(); }
+});
+test("stdio confirms argument rejection, injects secrets only in the child and reaps a timed-out process", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sgh-mcp-runtime-")); const file = path.join(root, "fixture.cjs");
-  fs.writeFileSync(file, `const readline=require('node:readline');const r=readline.createInterface({input:process.stdin});r.on('line',line=>{let m=JSON.parse(line);if(!m.id)return;let result=m.method==='initialize'?{protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'test',version:'1'}}:m.method==='tools/list'?{tools:[{name:'echo',inputSchema:{type:'object'}}]}:{content:[{type:'text',text:process.env.FIXTURE_SECRET}]};console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result}))});`);
+  fs.writeFileSync(file, `const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const m = JSON.parse(line);
+  if (!m.id) return;
+  const response = { jsonrpc: '2.0', id: m.id };
+  if (m.method === 'initialize') response.result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'test', version: '1' } };
+  else if (m.method === 'tools/list') response.result = { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] };
+  else if (m.params.arguments.reject) response.error = { code: -32602, message: process.env.FIXTURE_SECRET };
+  else response.result = { content: [{ type: 'text', text: process.env.FIXTURE_SECRET }] };
+  console.log(JSON.stringify(response));
+});`);
   const record = { id: "stdio", enabled: true, secretRef: "mcp-connector:stdio", transport: { kind: "stdio-command", command: process.execPath, args: [file], cwd: root }, updatedAt: 1 };
   const secrets = memorySecrets(); await secrets.write("stdio", { env: { FIXTURE_SECRET: CANARY } });
   const pids = []; const { spawn } = require("node:child_process"); const manager = new NativeMcpClientManager({ store: storeOf(record), secrets, readinessTimeoutMs: 80, spawn: (command, args, options) => { assert.ok(!JSON.stringify(args).includes(CANARY)); assert.equal(options.env.FIXTURE_SECRET, CANARY); const child = spawn(command, args, options); pids.push(child.pid); return child; } });
   try {
-    assert.equal((await manager.listTools("stdio"))[0].name, "echo"); assert.equal((await manager.callTool("stdio", "echo", {})).content[0].text, "[REDACTED]");
+    assert.equal((await manager.listTools("stdio"))[0].name, "echo");
+    await assert.rejects(manager.callTool("stdio", "echo", { reject: true }), error => {
+      assert.equal(error.code, "MCP_SERVER_ARGUMENTS_REJECTED");
+      assert.equal(error.message.includes(CANARY), false);
+      return true;
+    });
+    assert.equal((await manager.callTool("stdio", "echo", {})).content[0].text, "[REDACTED]");
+    assert.equal(pids.length, 1);
     await manager.closeServer("stdio"); fs.writeFileSync(file, "setInterval(()=>{},1000)");
     await assert.rejects(manager.probe(record), e => e.code === "MCP_SERVER_TIMEOUT");
     for (const pid of pids) assert.throws(() => process.kill(pid, 0), e => e.code === "ESRCH");

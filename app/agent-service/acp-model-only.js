@@ -17,6 +17,7 @@ async function generateAcpModelOnly(host, input) {
     const fence = () => { if (signal.aborted) throw fail("MODEL_ONLY_CANCELED"); input.assertCurrent?.(); };
     const unsubscribe = host.subscribe(event => {
       if (!sessionId || (event.sessionId ?? event.threadId) !== sessionId) return;
+      if (["text_delta", "reasoning_delta"].includes(event.type) && typeof event.delta === "string" && event.delta.length) input.onProgress?.();
       if (["tool_start", "tool_update", "tool_result"].includes(event.type)) {
         reject(fail("MODEL_ONLY_TOOLS_FORBIDDEN")); void host.stop().catch(() => {});
       }

@@ -15,8 +15,8 @@ const { nativeCompaction, selfManagedCompaction, runtimeContextCapabilities,
 
 const WINDOW = 100_000;
 
-async function openRuntime(runtime, decorate = () => {}) {
-  const f = await openHandoffFixture(runtime === "codex" ? { catalogs: { codex: ["fixture-model"] } } : {});
+async function openRuntime(runtime, decorate = () => {}, serviceOptions = {}) {
+  const f = await openHandoffFixture({ serviceOptions, ...(runtime === "codex" ? { catalogs: { codex: ["fixture-model"] } } : {}) });
   const config = f.service.nativeRuntimeConfig.read();
   f.service.nativeRuntimeConfig.apply({ ...config, revision: config.revision + 1,
     flags: { ...config.flags, runtimeContextLifecycleV1: true } });
@@ -72,6 +72,8 @@ function assertMaintenanceFailuresHidden(f, session) {
   for (const event of failures) {
     assert.equal(event.contextExcluded, true, `${event.runId} ${event.content.errorCode} stays out of the conversation`);
     assert.equal(transcriptHistoryItem(event, "compaction"), null, `${event.content.errorCode} is not rendered`);
+    assert.equal(transcriptHistoryItem({ ...event, contextExcluded: false }), null,
+      `${event.content.errorCode} from legacy history is not rendered after WorkRun eviction`);
   }
   return failures.length;
 }
@@ -610,7 +612,7 @@ for (const runtime of ["codex", "opencode", "grok-build", "antigravity"]) {
   });
 }
 
-function authorizedSummary(f, coordinator, failAt = Infinity) {
+function authorizedSummary(f, coordinator, failAt = Infinity, beforeSummary) {
   const { SUMMARY_FIELDS } = require("../app/agent-service/conversation-checkpoint-store");
   const policy = coordinator.runtimeSelectionPolicyStore.get(f.profile.id);
   coordinator.runtimeSelectionPolicyStore.set(f.profile.id, { ...policy, compactionBindingId: f.binding("pi").id });
@@ -623,6 +625,7 @@ function authorizedSummary(f, coordinator, failAt = Infinity) {
       handle.capabilities = { ...handle.capabilities, "model.generate.toolFree": true };
       handle.generateModelOnly = async input => {
         calls++;
+        await beforeSummary?.(input);
         if (calls >= failAt) throw Object.assign(new Error("summary failure"), { code: "MODEL_ONLY_OUTPUT_INVALID" });
         const summary = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []]));
         summary.constraints = ["SOURCE_0 must remain available; current task only"];
@@ -633,6 +636,101 @@ function authorizedSummary(f, coordinator, failAt = Infinity) {
   };
   return () => calls;
 }
+
+for (const [runtime, manual] of [["pi", false], ["deepseek-harness", false], ["deepseek-harness", true]]) {
+  test(`${runtime}: a summary timeout ${manual ? "can be resumed from the error exactly once" : "compacts the original thread before dispatch"}`, async () => {
+    let commands = 0, dispatches = 0;
+    const prompt = "Continue the same question";
+    const fixture = await openRuntime(runtime, handle => {
+      handle.capabilities = { ...handle.capabilities, "context.compact.native": true };
+      handle.commandExecute = async ({ text }) => {
+        assert.equal(text, "/compact");
+        if (++commands === 1 && manual) throw Object.assign(Error("fixture rejected compact"), { code: "RUNTIME_COMMAND_PARAMS_INVALID" });
+        return { kind: "send", text };
+      };
+      const start = handle.turnStart;
+      handle.turnStart = async input => {
+        if (input.prompt.includes(prompt)) dispatches++;
+        return start(input);
+      };
+    }, { durableChatAcceptance: true });
+    const { f, coordinator, session } = fixture;
+    const history = async () => (await f.service.chatServiceController.handle("chat.history",
+      { sessionKey: session.sessionKey, cursor: null, limit: 100 }, "resume-history")).messages
+      .map(item => item.payload.message).filter(Boolean);
+    try {
+      const old = await workingHistory(f, coordinator, session, "summary-timeout");
+      const calls = authorizedSummary(f, coordinator, Infinity, () => { throw Object.assign(Error("fixture timeout"), { code: "MODEL_ONLY_TIMEOUT" }); });
+      const { run } = await coordinator.send({ sessionKey: session.sessionKey, operationId: "summary-timeout-next", prompt });
+      let resumedId = run.id;
+      if (manual) {
+        await waitUntil(() => coordinator.getRun(run.id).status === "failed" && !coordinator.isSessionBusy(session.sessionKey),
+          10_000, "native compact stops before dispatching the original");
+        const failed = coordinator.getRun(run.id);
+        assert.equal(failed.errorCode, "PRODUCT_COMPACTION_TIMEOUT");
+        assert.equal(failed.runtimeAttemptRef, null);
+        assert.equal(dispatches, 0);
+        const errors = (await history()).filter(message => message.errorCode === "PRODUCT_COMPACTION_TIMEOUT");
+        assert.equal(errors.length, 1);
+        assert.equal(errors[0].shoggoth?.canCompactAndContinue, true);
+        const another = f.createSession();
+        await assert.rejects(coordinator.resumeChatAfterSummaryTimeout({ sessionKey: another.sessionKey, runId: run.id }),
+          error => error.code === "PRODUCT_CONTEXT_RECOVERY_UNAVAILABLE");
+        const results = await Promise.all([1, 2].map(() =>
+          coordinator.resumeChatAfterSummaryTimeout({ sessionKey: session.sessionKey, runId: run.id })));
+        resumedId = results[0].runId;
+        assert.equal(resumedId, results[1].runId);
+        assert.equal(coordinator.getRun(resumedId).retryOf, run.id);
+      }
+      await waitUntil(() => compactionRuns(coordinator).some(item => item.id.startsWith("native-compaction-") && item.runtimeTurnRef),
+        10_000, "native compact began");
+      assert.equal(calls(), 1, "only one product summary attempt");
+      assert.equal(dispatches, 0, "awaiting native compaction, even after an accepted command");
+      const compact = compactionRuns(coordinator).find(item => item.id.startsWith("native-compaction-") && item.runtimeTurnRef);
+      assert.equal(compact.runtimeSessionRef.sessionId, old.runtimeSessionId);
+      f.transport.hosts.get(runtime).emit({ known: true, type: "context_compacted", threadId: old.runtimeSessionId,
+        turnId: compact.runtimeTurnRef.turnId, contextUsage: unknownRuntimeContextUsage(old.runtimeSessionId) });
+      await f.complete(compact);
+      await waitUntil(() => coordinator.getRun(resumedId).status === "running", 10_000, "original question continues");
+      const resumed = coordinator.getRun(resumedId);
+      assert.equal(resumed.runtimeSessionRef.sessionId, old.runtimeSessionId);
+      assert.equal(dispatches, 1);
+      assert.equal(commands, manual ? 2 : 1);
+      await f.complete(resumed, "The original request was answered");
+      const messages = await history();
+      assert.equal(messages.filter(message => message.role === "user" && message.content[0]?.text === prompt).length, 1);
+      assert.equal(messages.filter(message => message.content[0]?.text === "The original request was answered").length, 1);
+      assert.equal(messages.some(message => message.errorCode === "PRODUCT_COMPACTION_TIMEOUT"), false);
+      if (manual) {
+        assert.deepEqual(await coordinator.resumeChatAfterSummaryTimeout({ sessionKey: session.sessionKey, runId: run.id }),
+          { runId: resumedId, status: "completed" });
+      }
+    } finally { await f.close(); }
+  });
+}
+
+test("Antigravity automatic renewal yields its summary when the original input still fits", async () => {
+  const { f, coordinator, session } = await openRuntime("antigravity");
+  let release, pending;
+  try {
+    const old = await workingHistory(f, coordinator, session, "foreground-renewal", 380000);
+    coordinator.getRuntimeModelContextWindow = () => 216000;
+    // Planning this large source can itself consume several seconds. Let the
+    // optional summary actually start so this exercises cancellation in flight.
+    coordinator.summaryTurnHoldMs = 8_000;
+    authorizedSummary(f, coordinator, Infinity, input => {
+      pending = input;
+      return new Promise(resolve => { release = resolve; });
+    });
+    const ack = await coordinator.send({ sessionKey: session.sessionKey, operationId: "slow-renewal", prompt: "continue" });
+    await waitUntil(() => !!pending, 10_000, "the optional Antigravity renewal reached its summary worker");
+    await waitUntil(() => pending.signal.aborted, 10_000, "the automatic summary yielded");
+    await waitUntil(() => coordinator.getRun(ack.run.id).status === "running", 5000, "original turn proceeds");
+    assert.equal(coordinator.getRun(ack.run.id).runtimeSessionRef.sessionId, old.runtimeSessionId);
+    release();
+    await f.complete(coordinator.getRun(ack.run.id));
+  } finally { release?.(); await f.close(); }
+});
 
 for (const behavior of ["success", "unavailable", "failure", "later-failure"]) {
   test(`Antigravity working target: ${behavior} prepares a bounded checkpoint before retiring the source`, async () => {

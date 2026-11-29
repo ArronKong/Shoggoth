@@ -7,7 +7,8 @@ function permissionError(code, message) { return serviceError(code, message); }
 // Exact historical names only. These entries remain read-only restrictions;
 // they never grant a connector or another replacement tool.
 const RETIRED_PLATFORM_TOOL_NAMES = new Set(["plugin_create", "plugin_install", "plugin_status", "plugin_setup_get",
-  "plugin_secret_request", "plugin_activate", "plugin_resource_read"]);
+  "plugin_secret_request", "plugin_activate", "plugin_resource_read",
+  "render_ui", "update_ui", "get_ui_state"]);
 
 class PermissionEngine {
   constructor(options = {}) {

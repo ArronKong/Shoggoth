@@ -1772,6 +1772,14 @@ export async function revealAttachment(name: string, src: string): Promise<void>
   if (!src.startsWith("data:") && !/^\/(?:__api\/inspirations\/media|__media)\?/.test(src)) {
     throw new Error("Invalid attachment source");
   }
+  if (src.startsWith("/__api/inspirations/media?")) {
+    const query = new URLSearchParams(src.slice(src.indexOf("?") + 1));
+    if (query.get("local") === "1" && query.has("id")) {
+      const { ok } = await jsonFetch<{ ok: boolean }>(`/__api/inspirations/media/reveal?id=${encodeURIComponent(query.get("id")!)}`, { method: "POST" });
+      if (!ok) throw new Error("reveal failed");
+      return;
+    }
+  }
   const response = await fetch(src);
   if (!response.ok) throw new Error(`File unavailable (${response.status})`);
   const bytes = await response.blob();
@@ -1951,6 +1959,11 @@ export function getAgentRuntimePolicy(backend: string, id: string): Promise<impo
 export function compactConversation(backend: string, id: string, sessionKey: string, operationId: string): Promise<{ runId: string | null; status: string }> {
   return jsonFetch(`${agentUrl(backend, id, "/context")}&sessionKey=${encodeURIComponent(sessionKey)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operationId }),
+  });
+}
+export function resumeChatAfterSummaryTimeout(backend: string, id: string, sessionKey: string, runId: string): Promise<{ runId: string; status: string }> {
+  return jsonFetch(`${agentUrl(backend, id, "/context")}&sessionKey=${encodeURIComponent(sessionKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId }),
   });
 }
 export function setAgentRuntimePolicy(backend: string, id: string, policy: import("../types").RuntimeSelectionPolicy): Promise<import("../types").RuntimeSelectionPolicy> {
@@ -2188,6 +2201,9 @@ export async function getDesktopComputerState(): Promise<import("../types").Agen
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
+export function desktopBackgroundRestartAvailable(): boolean {
+  return typeof desktopSecretBridge()?.reloadComputerPermissions === "function";
+}
 export async function reloadDesktopComputerPermissions(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.reloadComputerPermissions;
   if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
@@ -2244,9 +2260,9 @@ export function importManagedAgentFile(backend: string, id: string, file: File, 
   );
 }
 
-export function getManagedAgentFile(backend: string, id: string, fileId: string) {
+export function getManagedAgentFile(backend: string, id: string, fileId: string, signal?: AbortSignal) {
   return jsonFetch<{ file: AgentManagedFile; path: string | null }>(
-    agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}`),
+    agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}`), { signal },
   );
 }
 
@@ -3175,10 +3191,4 @@ export function respondGroupChatInteraction(id: string, input: { target: GroupIn
 }
 export function getGroupChatDiagnostics() {
   return jsonFetch<import('../types').GroupChatDiagnostics>("/__api/group-chats/diagnostics");
-}
-/** Management requests carry only scoped references/state. Actions are desktop IPC. */
-export async function chatUiRequest(backend: string, agentId: string, sessionKey: string,
-  operation: "describe" | "open" | "read" | "state" | "renew" | "close" | "import" | "export" | "operation",
-  spec: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
-  return jsonFetch(`/__api/chat-ui/${operation}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ backend, agentId, sessionKey, spec }), signal });
 }

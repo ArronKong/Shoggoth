@@ -178,7 +178,7 @@ function transcriptToolName(content) {
     ? tool.name : typeof tool?.kind === "string" && tool.kind ? tool.kind : "tool";
 }
 
-function transcriptHistoryItem(event, runSource) {
+function transcriptHistoryItem(event, runSource, getBackgroundReportPages) {
   if (event.content?.importedFrom === "codex" && event.content.historyItem) {
     const item = structuredClone(event.content.historyItem), message = item.payload?.message;
     if (!message || item.fragment !== null) throw controllerError("CHAT_HISTORY_INVALID", "导入历史来源不完整");
@@ -193,6 +193,7 @@ function transcriptHistoryItem(event, runSource) {
   let type;
   let message;
   if (["user", "assistant"].includes(event.kind)) {
+    if (event.kind === "user" && event.contextExcluded && transcriptType === "chat.context.resumed") return null;
     const text = transcriptMessageText(event);
     if (!text && !event.content?.attachments?.length) return null;
     role = event.kind;
@@ -200,14 +201,21 @@ function transcriptHistoryItem(event, runSource) {
     message = transcriptMessage(event, role, [{ type: "text", text,
       ...(role === "assistant" && event.content?.phase === "commentary" ? { activity: true } : {}),
       ...(event.content?.segmentId ? { segmentId: event.content.segmentId, sourceEventId: event.id } : {}) }]);
+    if (message.shoggoth.backgroundTaskReport) {
+      const pages = getBackgroundReportPages?.(event);
+      if (pages?.length) {
+        message.content.push(...pages);
+        message.shoggoth.nativeUiVersion = 1;
+      }
+    }
     const groupContinuation = groupContinuationFromAnswer(event);
     if (groupContinuation) message.shoggoth.groupContinuation = groupContinuation;
   } else if (event.kind === "error") {
-    // A dependent summary has its own durable terminal, but the waiting turn
-    // publishes the failure. The saved exclusion still works after run eviction.
-    if (transcriptType === "terminal" && ((event.contextExcluded
-      && /^(?:native-compaction-(?:advisory-)?|compaction-)[0-9a-f]{64}$/u.test(event.runId))
-      || (runSource === "compaction" && event.content.errorCode === "CHECKPOINT_STALE"))) return null;
+    // Maintenance failures stay in the journal. If a message still cannot be
+    // sent, its own Run publishes the error. Recognize older receipts by ID
+    // even when the WorkRun is no longer available.
+    if (transcriptType === "terminal" && (runSource === "compaction"
+      || /^(?:native-compaction-(?:advisory-)?|compaction-)[0-9a-f]{64}$/u.test(event.runId))) return null;
     const text = transcriptMessageText(event);
     if (!text) return null;
     role = "system";
@@ -220,6 +228,10 @@ function transcriptHistoryItem(event, runSource) {
       // so it is kept whether or not the Runtime attached a failure detail.
       const errorCode = event.content.errorCode;
       if (typeof errorCode === "string" && /^[A-Z][A-Z0-9_]{0,127}$/u.test(errorCode)) message.errorCode = errorCode;
+      const requiredInputTokens = event.content.requiredInputTokens;
+      if (Number.isSafeInteger(requiredInputTokens) && requiredInputTokens > 0) {
+        message.shoggoth.requiredInputTokens = requiredInputTokens;
+      }
     }
     if (transcriptType === "terminal" && isRestartInterruption(event.content)) {
       message.notice = "runInterrupted";
@@ -302,10 +314,18 @@ function transcriptHistoryItem(event, runSource) {
     message = transcriptMessage(event, role, [{ type: "text", text }]);
   } else if (event.kind === "artifact") {
     role = "assistant"; type = "text";
-    if (event.content?.uiArtifact) {
-      const part = require("./chat-ui-contract").normalizePart(event.content.uiArtifact);
-      if (part.sourceEventId !== event.id) throw controllerError("CHAT_HISTORY_INVALID", "交互卡片来源无效");
+    if (event.content?.pageArtifact) {
+      const part = require("./page-contract").normalizePagePart(event.content.pageArtifact);
+      if (part.sourceEventId !== event.id) throw controllerError("CHAT_HISTORY_INVALID", "页面组件来源无效");
       message = transcriptMessage(event, role, [part]);
+    } else if (event.content?.uiArtifact) {
+      // Historical v1 HTML cards degrade read-only to their saved text summary.
+      const legacy = event.content.uiArtifact;
+      const fallback = typeof event.content.text === "string" && event.content.text.trim()
+        ? event.content.text
+        : legacy?.title ? `[交互卡片：${legacy.title}] ${legacy.summary || ""}`.trim() : null;
+      if (!fallback) return null;
+      message = transcriptMessage(event, role, [{ type: "text", text: fallback }]);
     } else {
       const text = transcriptMessageText(event); if (!text) return null;
       message = transcriptMessage(event, role, [{ type: "text", text }]);
@@ -370,20 +390,89 @@ function supersededDisplaySnapshotIds(events) {
   }).map(event => event.id));
 }
 
+const ARK_DEEPSEEK_FLASH = "deepseek-v4.1-flash";
+
+function unphasedCodexText(event) {
+  const content = event?.content;
+  return event?.kind === "assistant" && event.contextExcluded === false
+    && event.runtimeRef?.runtime === "codex" && !!event.runtimeRef.turnId
+    && content?.transcriptType === "text" && content.method === "item/completed"
+    && content.phase == null && content.delivery == null && !!content.segmentId
+    && typeof content.text === "string" && !!content.text.trim();
+}
+
+// Ark's unphased messages immediately before tool starts are visible progress.
+// Infer only the display activity, from a completed turn with a separate answer.
+function arkProgressCandidates(events, terminalByRun, finalTextByRun, superseded) {
+  const candidates = new Map();
+  for (const [runId, terminal] of terminalByRun) {
+    const { status, responseMetadata } = terminal.content;
+    const answer = finalTextByRun.get(runId);
+    if (status !== "completed" || responseMetadata?.modelSource !== "reported"
+      || responseMetadata.models?.length !== 1 || responseMetadata.models[0] !== ARK_DEEPSEEK_FLASH
+      || !unphasedCodexText(answer) || answer.seq >= terminal.seq
+      || terminal.runtimeRef?.turnId !== answer.runtimeRef.turnId) continue;
+    candidates.set(runId, { answer, notes: new Set(), lastToolSeq: 0, userCount: 0, ineligible: false });
+  }
+  if (!candidates.size) return candidates;
+  for (const [index, event] of events.entries()) {
+    const candidate = candidates.get(event.runId);
+    if (!candidate || candidate.ineligible) continue;
+    if ((event.kind === "assistant" && event.content?.phase != null)
+      || event.kind === "input" || event.kind === "approval"
+      || (event.kind === "user" && ++candidate.userCount > 1)) {
+      candidate.ineligible = true;
+      continue;
+    }
+    if (event.kind !== "tool_call" && event.kind !== "tool_result") continue;
+    candidate.lastToolSeq = event.seq;
+    const previous = events[index - 1];
+    if (event.kind === "tool_call" && event.content?.transcriptType === "tool.start"
+      && previous?.runId === event.runId && unphasedCodexText(previous) && !superseded.has(previous.id)
+      && previous.runtimeRef.turnId === candidate.answer.runtimeRef.turnId
+      && event.runtimeRef?.turnId === previous.runtimeRef.turnId) {
+      candidate.notes.add(previous.id);
+    }
+  }
+  for (const [runId, candidate] of candidates) {
+    // Chat keeps the first two distinct progress notes inline.
+    if (candidate.ineligible || candidate.notes.size < 3 || candidate.lastToolSeq >= candidate.answer.seq) candidates.delete(runId);
+  }
+  return candidates;
+}
+
+function isArkDeepSeekFlashTurn(records, ref) {
+  return records.length > 0 && records.every(record => record.runtime === "codex" && record.source === "chat"
+    && record.runtimeAccountId === ref.runtimeAccountId && record.threadId === ref.sessionId && record.turnId === ref.turnId
+    && record.provider === "volcengine" && record.model === ARK_DEEPSEEK_FLASH);
+}
+
 function paginateTranscriptEvents(options) {
   const { params, responseId, cursorCodec } = options;
+  const retrySources = new Map();
+  for (const event of options.events) {
+    if (event.kind === "user" && event.contextExcluded && event.content?.transcriptType === "chat.context.resumed") {
+      retrySources.set(event.runId, event.content.retryOf);
+    }
+  }
+  const resumed = new Set(retrySources.values());
   const superseded = supersededDisplaySnapshotIds(options.events);
   // One footer per native response, even when it has several text/tool/UI
   // segments or the final message lives on a different history page.
   const finalTextByRun = new Map();
-  const savedMetadata = new Map(options.events.filter(event => event.content?.transcriptType === "terminal")
-    .filter(event => validResponseMetadata(event.content?.responseMetadata)).map(event => [event.runId, event.content.responseMetadata]));
+  const savedMetadata = new Map(), terminalByRun = new Map();
+  for (const event of options.events) if (event.content?.transcriptType === "terminal") {
+    terminalByRun.set(event.runId, event);
+    if (validResponseMetadata(event.content.responseMetadata)) savedMetadata.set(event.runId, event.content.responseMetadata);
+  }
   for (const event of options.events) if (event.runId && event.kind === "assistant"
     && event.content?.delivery !== "async" && (event.content?.phase == null || event.content.phase === "final_answer")
     && transcriptMessageText(event)) {
     const previous = finalTextByRun.get(event.runId);
     if (!previous || event.content?.phase === "final_answer" || previous.content?.phase !== "final_answer") finalTextByRun.set(event.runId, event);
   }
+  const progressCandidates = options.getRunUsage
+    ? arkProgressCandidates(options.events, terminalByRun, finalTextByRun, superseded) : new Map();
   // Approval requests and decisions remain in the transcript for audit/context,
   // but are not conversation messages. Live cards come from run subscriptions.
   // Resolve request identities across the full transcript before pagination so
@@ -420,6 +509,7 @@ function paginateTranscriptEvents(options) {
     const event = options.events[offset];
     if (event.seq > beforeSeq || (event.seq === beforeSeq && beforeIndex === 0)
       || superseded.has(event.id) || isApproval(event)
+      || (resumed.has(event.runId) && event.kind === "error" && event.content?.errorCode === "PRODUCT_COMPACTION_TIMEOUT")
       || (event.content?.transcriptType === "interaction.response" && approvalRequests.has(requestKey(event)))) continue;
     const runSource = event.runId ? options.getRunSource?.(event.runId) : undefined;
     if (runSource === "proactive") continue;
@@ -440,8 +530,21 @@ function paginateTranscriptEvents(options) {
         if (text !== null) display = { ...display, content: { ...display.content, displayText: text } };
       } catch { /* A missing/redacted schema never authorizes text rewriting. */ }
     }
-    const item = transcriptHistoryItem(display, runSource);
+    const item = transcriptHistoryItem(display, runSource, options.getBackgroundReportPages);
     if (!item) continue;
+    const progress = progressCandidates.get(event.runId);
+    if (progress?.notes.has(event.id)) {
+      progress.verified ??= isArkDeepSeekFlashTurn(options.getRunUsage(event.runId), progress.answer.runtimeRef);
+      if (progress.verified) item.payload.message.content[0].activity = true;
+    }
+    if (item.type === "error") {
+      const message = item.payload.message;
+      if (event.runId === options.summaryRecoveryRunId && message.errorCode === "PRODUCT_COMPACTION_TIMEOUT") {
+        message.shoggoth.canCompactAndContinue = true;
+      }
+      const originalRun = retrySources.get(event.runId);
+      if (originalRun) message.shoggoth.contextRecoverySourceRunId = originalRun;
+    }
     if (finalTextByRun.get(event.runId)?.id === event.id) {
       const metadata = savedMetadata.get(event.runId) ?? options.getResponseMetadata?.(event.runId);
       if (metadata) item.payload.message.responseMetadata = metadata;
@@ -926,8 +1029,15 @@ function createChatServiceController(options = {}) {
       events: params.auditRunId ? events.filter(event => event.runId === params.auditRunId)
         : publicCronTranscript(withoutLegacyCompactionDuplicates(events), runId => coordinator.getCronOutput?.(runId, events)),
       resolveDisplay: event => transcriptStore.displayEvent(session.profileId, session.id, event),
+      getBackgroundReportPages: event => options.getBackgroundReportPages?.(session, event),
       projectLegacyTool: createLegacyBorrowedToolProjector(options.paths),
       getRunSource: runId => coordinator.getRun(runId)?.source,
+      summaryRecoveryRunId: params.auditRunId ? null : coordinator.summaryRecoveryRunId?.(session),
+      getRunUsage: !params.auditRunId && !isInternalSession(session.sessionKey) && options.getRunUsage
+        ? runId => {
+          try { return options.getRunUsage(session.profileId, runId) ?? []; }
+          catch { return []; }
+        } : undefined,
       getTurnTiming: runId => {
         const run = coordinator.getRun(runId);
         if (!run || run.profileId !== session.profileId || runSessionKey(run) !== session.sessionKey

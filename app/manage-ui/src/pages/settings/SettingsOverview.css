@@ -31,8 +31,37 @@
 .management-page.settings-page #settings-notif .settings-notification-footer { margin: 0; padding-top: 12px; }
 
 .management-page.settings-page .settings-update-heading { display: flex; align-items: center; gap: 16px; }
-.management-page.settings-page .settings-app-update-copy progress {
+.management-page.settings-page .settings-app-update-status {
+  margin: 0 0 12px;
+  color: var(--settings-muted-surface-1);
+  font-size: 12px;
+  line-height: 18px;
+}
+.management-page.settings-page .settings-app-update-status[data-installing] {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: 12px;
+  background: var(--ui-surface-2);
+}
+.management-page.settings-page .settings-app-update-status > .ui-activity-indicator {
+  margin-top: 2px;
+  color: var(--ui-success);
+}
+.management-page.settings-page .settings-app-update-status > strong {
+  color: var(--ui-text-1);
+  font-size: 13px;
+  font-weight: 600;
+}
+.management-page.settings-page .settings-app-update-detail { grid-column: 2; }
+.management-page.settings-page .settings-app-update-progress {
+  display: block;
+  width: min(100%, 360px);
   height: 6px;
+  margin: 0 0 12px;
   accent-color: var(--ui-text-1);
 }
 

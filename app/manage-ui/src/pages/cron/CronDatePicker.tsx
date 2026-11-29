@@ -99,7 +99,7 @@ export default function CronDatePicker({ value, onChange }: { value: string; onC
     </div>
     <Popover.Portal>
       <Popover.Positioner className={styles.positioner} anchor={anchor} align="start" sideOffset={8} collisionPadding={12}>
-        <Popover.Popup className={styles.popup} aria-label={t("cronForm.datePickerLabel")} initialFocus={activeDay}>
+        <Popover.Popup className={`${styles.popup} ui-floating-surface`} aria-label={t("cronForm.datePickerLabel")} initialFocus={activeDay}>
           <div className={styles.header}>
             <span className={styles.title} aria-live="polite">{title}</span>
             <div className={styles.navigation}>

@@ -85,6 +85,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   GROUP_CHAT_RESPONSE_TOO_LARGE: "群聊内容过多，暂时无法读取完整状态",
   GROUP_CHAT_REPLY_NOT_FOUND: "被引用的消息不存在",
   GROUP_CHAT_ATTACHMENT_INVALID: "附件无效，或者还没有上传完成",
+  CHAT_LOCAL_FILE_UNREADABLE: require("./chat-error-messages.json").chatRequests.CHAT_LOCAL_FILE_UNREADABLE,
   GROUP_CHAT_INTERACTION_EXPIRED: "这个请求已经失效，请查看最新状态",
   GROUP_CHAT_INTERACTION_INVALID: "回应内容不符合这个请求",
   GROUP_TASK_NOT_FOUND: "任务不存在",

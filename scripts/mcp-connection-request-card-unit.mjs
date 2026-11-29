@@ -38,6 +38,7 @@ function deferred() { let resolve, reject; const promise = new Promise((yes, no)
 function fixture() {
   let servers = [{ id: 'mcp-local', name: 'Fixture server', status: 'ready' }];
   let search = async () => ({ items: [] });
+  let readRequests = async sessionKey => ({ items: clone(rows.get(sessionKey) || []) });
   const rows = new Map(), reads = [], searches = [], submissions = [], storageWrites = [], timers = new Map(), listeners = new Map(); let timerId = 0, completeBehavior = async input => {
     for (const [scope, items] of rows) rows.set(scope, items.map(item => item.requestId === input.requestId ? { ...item, status: 'completed' } : item));
     return { status: 'completed' };
@@ -59,7 +60,7 @@ function fixture() {
   const stickyState = moduleFrom('../app/manage-ui/src/lib/useStickyState.ts', uiRequire, { window: browser });
   const pendingConnectors = moduleFrom('../app/manage-ui/src/lib/usePendingConnectors.ts', uiRequire, { window: browser, Event });
   const api = { MCP_CHANGE_EVENT: 'fixture-mcp-changed', formatMcpError: realApi.formatMcpError,
-    async listMcpRequests(input) { reads.push(clone(input)); return { items: clone(rows.get(input.sessionKey) || []) }; },
+    async listMcpRequests(input) { reads.push(clone(input)); return readRequests(input.sessionKey); },
     async listMcpConnectors() { return { revision: 1, servers: clone(servers) }; },
     async searchMcpRegistry(query, cursor, signal) { searches.push(query); return search(query, signal); },
     async completeMcpRequest(input) { submissions.push(clone(input)); return completeBehavior(input); },
@@ -90,7 +91,7 @@ function fixture() {
   // Production ChatPage keys both ordinary and immersive instances by session.
   const host = (mode, sessionKey, extra) => React.createElement('section', { 'data-mode': mode }, React.createElement(mod.default, { key: `${mode}:${sessionKey}`, ...props(sessionKey, extra) }));
   return { rows, reads, searches, submissions, storageWrites, setServers(value) { servers = value; },
-    setSearch(value) { search = value; }, setBehavior(value) { completeBehavior = value; },
+    setSearch(value) { search = value; }, setBehavior(value) { completeBehavior = value; }, setReadRequests(value) { readRequests = value; },
     get root() { return mounted.root; }, get json() { return mounted.toJSON(); },
     async mount(mode, session, extra = {}) { await Renderer.act(async () => { mounted = Renderer.create(host(mode, session, extra)); }); },
     async change(mode, session, extra = {}) { await Renderer.act(async () => { mounted.update(host(mode, session, extra)); }); },
@@ -116,9 +117,11 @@ assert.ok(immersiveSource.includes('{connectionRequests}'));
 let scenarios = 0;
 for (const mode of ['normal', 'immersive']) {
   const f = fixture(); try {
-    f.rows.set('session-a', [request('pending'), request('done', { status: 'completed' }), request('expired', { expiresAt: now - 1 })]);
+    f.rows.set('session-a', [request('pending'), request('done', { status: 'completed' }), request('expired', { expiresAt: now - 1 }),
+      request('expired-connection', { kind: 'connection', url: 'https://mcp.example.test/old', requiredFields: [], status: 'expired' })]);
     await f.mount(mode, 'session-a'); const rendered = text(f.json);
-    assert.ok(rendered.includes(resources['zh-CN'].requestDone)); assert.ok(rendered.includes(resources['zh-CN'].requestExpired));
+    assert.deepEqual(f.root.findAllByType('h3').map(text), ['Fixture pending'], 'only requests with work for the user are shown');
+    assert.equal(rendered.includes(resources['zh-CN'].requestExpired), false);
     assert.equal(f.root.findAllByType('button').filter(node => text(node.props.children) === resources['zh-CN'].requestSecret).length, 1);
     await f.event(() => button(f, resources['zh-CN'].requestSecret).props.onClick());
     const secret = `local-${mode}-secret-canary`;
@@ -144,10 +147,21 @@ for (const mode of ['normal', 'immersive']) {
     await f.event(() => button(f, resources['zh-CN'].finish).props.onClick());
     assert.equal(f.root.findByProps({ role: 'alert' }).children.join(''), resources['zh-CN'].errors.probe); assert.equal(input(f).props.value, 'wrong-fixture-value');
     await f.event(() => input(f).props.onChange({ target: { value: 'correct-fixture-value' } }));
-    f.setBehavior(async () => { f.rows.set('retry', [request('same-request', { status: 'completed' })]); return { status: 'completed' }; });
+    f.setBehavior(async () => ({ status: 'completed' }));
+    const stalePoll = deferred(), refreshing = deferred();
+    f.setReadRequests(() => stalePoll.promise);
+    await f.tick();
+    f.setReadRequests(() => refreshing.promise);
     await f.event(() => button(f, resources['zh-CN'].finish).props.onClick());
     assert.deepEqual(f.submissions, [{ requestId: 'same-request', serverId: 'mcp-local', fields: { env: { TOKEN: 'wrong-fixture-value' } } }, { requestId: 'same-request', serverId: 'mcp-local', fields: { env: { TOKEN: 'correct-fixture-value' } } }]);
-    assert.ok(text(f.json).includes(resources['zh-CN'].requestDone)); assert.equal(f.root.findAllByType('input').length, 0); assert.deepEqual(f.storageWrites, []); scenarios++;
+    assert.equal(f.root.findAllByProps({ 'data-mcp-connection-requests': true }).length, 0, 'successful submission clears the card before the list refresh finishes');
+    stalePoll.resolve({ items: [request('same-request')] });
+    await f.event(() => {});
+    assert.equal(f.root.findAllByType('h3').length, 0, 'a pre-completion poll cannot restore the card');
+    refreshing.resolve({ items: [request('same-request', { status: 'completed' })] });
+    await f.event(() => {});
+    assert.equal(f.root.findAllByType('h3').length, 0);
+    assert.equal(f.root.findAllByType('input').length, 0); assert.deepEqual(f.storageWrites, []); scenarios++;
   } finally { await f.close(); }
 }
 {
@@ -268,6 +282,7 @@ assert.equal(realApi.formatMcpError({code:'MCP_REQUEST_PRIVATE_CHAT_REQUIRED',me
     assert.equal(dialog().props.server.id, 'account-b');
     await f.event(() => dialog().props.onReady(dialog().props.server));
     assert.deepEqual(f.submissions, [{ requestId: 'reuse-flight', serverId: 'account-b' }]);
+    assert.equal(f.root.findAllByProps({ 'data-mcp-connection-requests': true }).length, 0);
     scenarios++;
   } finally { await f.close(); }
 }
@@ -294,20 +309,20 @@ for (const mode of ['normal', 'immersive']) {
     assert.deepEqual(f.submissions, [{ requestId: 'setup-batch' }], 'completion carries no credential or alternate server identity');
     assert.equal(f.root.findAllByProps({ 'data-setup-dialog': true }).length, 0);
     f.rows.set('setup-session', [request('uncertain-batch', { kind: 'setup', serverId: 'mcp-key', serverIds: ['mcp-key'], requiredFields: [], continuation: 'unknown' })]);
-    await f.tick(); assert.equal(f.root.findAllByType('button').length, 2, 'uncertain continuation only offers details and dismiss');
-    assert.ok(text(f.json).includes(resources['zh-CN'].setupUnknown)); assert.deepEqual(f.storageWrites, []); scenarios++;
+    await f.tick(); assert.equal(f.root.findAllByType('button').length, 0, 'an uncertain automatic continuation has no connector action');
+    assert.deepEqual(f.storageWrites, []); scenarios++;
   } finally { await f.close(); }
 }
 {
   const f = fixture(); try {
-    const ready = request('ready-openmotion', {
+    const setup = request('setup-openmotion', {
       kind: 'setup', title: 'openmotion', purpose: 'Internal continuation instructions '.repeat(20),
       serverId: 'openmotion', serverIds: ['openmotion'], requiredFields: [], continuation: 'waiting',
     });
-    f.setServers([{ id: 'openmotion', name: 'openmotion', status: 'ready' }]);
-    f.rows.set('ready-session', [ready]);
-    await f.mount('normal', 'ready-session');
-    assert.ok(text(f.json).includes(resources['zh-CN'].setupResuming));
+    f.setServers([{ id: 'openmotion', name: 'openmotion', status: 'signedOut' }]);
+    f.rows.set('setup-session', [setup]);
+    await f.mount('normal', 'setup-session');
+    assert.ok(button(f, resources['zh-CN'].signin));
     assert.equal(text(f.json).includes('Internal continuation instructions'), false);
     const details = () => f.root.findByProps({ 'aria-label': '查看openmotion连接器详情' });
     const dialog = () => f.root.findByProps({ 'data-setup-dialog': true });
@@ -315,21 +330,54 @@ for (const mode of ['normal', 'immersive']) {
     assert.equal(dialog().props.server.id, 'openmotion');
     assert.equal(dialog().props.onReady, undefined);
     await f.event(() => dialog().props.onClose());
-    assert.ok(text(f.json).includes(resources['zh-CN'].setupResuming), 'closing details must keep the card');
+    assert.ok(button(f, resources['zh-CN'].signin), 'closing details leaves the action available');
     await f.event(() => f.root.findByProps({ 'aria-label': '关闭openmotion连接请求' }).props.onClick());
     assert.equal(f.root.findAllByProps({ 'data-setup-dialog': true }).length, 0, 'dismissing the card must not open details');
     await f.tick();
     assert.equal(f.root.findAllByType('section').length, 1, 'polling must keep the dismissed request hidden');
     f.pagehide();
-    assert.deepEqual(JSON.parse(f.storageWrites.at(-1)[1]).values['chat.dismissedMcpConnectionRequests'], [ready.requestId]);
-    f.rows.set('ready-session', [{ ...ready, status: 'completed' }, { ...ready, requestId: 'new-openmotion-request' }]);
-    await f.change('immersive', 'ready-session');
+    assert.deepEqual(JSON.parse(f.storageWrites.at(-1)[1]).values['chat.dismissedMcpConnectionRequests'], [setup.requestId]);
+    f.rows.set('setup-session', [{ ...setup, status: 'completed' }, { ...setup, requestId: 'new-openmotion-request' }]);
+    await f.change('immersive', 'setup-session');
     assert.equal(f.root.findAllByType('h3').length, 1, 'only the new request is visible after changing layout');
     await f.event(() => details().props.onClick());
     assert.equal(dialog().props.server.id, 'openmotion');
     await f.change('immersive', 'different-session');
     assert.equal(f.root.findAllByProps({ 'data-setup-dialog': true }).length, 0, 'switching chats must close details');
-    assert.deepEqual(f.submissions, [], 'dismissing a ready setup request only hides it locally');
+    assert.deepEqual(f.submissions, [], 'dismissing a setup request only hides it locally');
+    scenarios++;
+  } finally { await f.close(); }
+}
+for (const mode of ['normal', 'immersive']) {
+  const f = fixture(); try {
+    const batch = request('pending-batch', {
+      kind: 'setup', title: 'Connector batch', serverId: 'search', serverIds: ['search', 'extract'], requiredFields: [], continuation: 'waiting',
+    });
+    const search = { id: 'search', name: 'Search', status: 'needsSetup' };
+    const extract = { id: 'extract', name: 'Extract', status: 'signedOut' };
+    const history = ['completed-earlier', 'completed-latest'].map(requestId => ({ ...batch, requestId, status: 'completed', continuation: 'scheduled' }));
+    f.setServers([search, extract]);
+    f.rows.set('batch-session', [batch, ...history]);
+    await f.mount(mode, 'batch-session');
+    const dock = () => f.root.findAllByProps({ 'data-mcp-connection-requests': true });
+    assert.equal(f.root.findAllByType('h3').length, 1, 'completed setup history leaves no duplicate cards');
+    assert.ok(button(f, resources['zh-CN'].requestSecret));
+    assert.ok(button(f, resources['zh-CN'].signin));
+    f.setServers([{ ...search, status: 'ready' }, { ...extract, status: 'failed' }]);
+    await f.tick();
+    assert.equal(dock().length, 1, 'a failed connection can still be repaired through the remaining setup card');
+    assert.ok(text(dock()[0]).includes(resources['zh-CN'].statuses.failed));
+    assert.equal(text(dock()[0]).includes('Search'), false, 'ready targets are omitted from the pending batch');
+    f.setServers([{ ...search, status: 'ready' }, { ...extract, status: 'ready' }]);
+    await f.tick();
+    assert.equal(dock().length, 0, 'an all-ready batch collapses while continuation is still pending');
+    f.rows.set('batch-session', [{ ...batch, continuation: 'scheduled' }, ...history]);
+    await f.tick();
+    assert.equal(dock().length, 0);
+    f.rows.set('batch-session', [{ ...batch, status: 'completed', continuation: 'scheduled' }, ...history]);
+    await f.tick();
+    assert.equal(dock().length, 0);
+    assert.deepEqual(f.submissions, [], 'polling does not perform a user operation');
     scenarios++;
   } finally { await f.close(); }
 }

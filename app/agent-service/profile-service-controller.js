@@ -1,6 +1,7 @@
 "use strict";
 
 const { modelCapabilities } = require("./chat-model-settings");
+const { inputTokenLimit, catalogModelTokenLimits } = require("./context-request-budget");
 const { knownEndpointReasoningOptions } = require("./model-reasoning-catalog");
 const { isRuntimeIncompatible } = require("./runtime-compatibility");
 
@@ -236,7 +237,7 @@ function createProfileServiceController(options = {}) {
       ? descriptor.value : undefined;
   }
 
-  function normalizeModelPage(raw) {
+  function normalizeModelPage(raw, runtime) {
     const data = ownDataValue(raw, "data");
     const rawCursor = ownDataValue(raw, "nextCursor");
     const nextCursor = rawCursor === undefined ? null : rawCursor;
@@ -262,7 +263,13 @@ function createProfileServiceController(options = {}) {
         throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Codex model catalog item is invalid");
       }
       const capabilities = modelCapabilities(model);
+      const contextWindow = ownDataValue(model, "contextWindow");
+      const limits = catalogModelTokenLimits({ contextWindowKind: ownDataValue(model, "contextWindowKind"),
+        inputTokenLimit: ownDataValue(model, "inputTokenLimit"), configuredOutputTokens: ownDataValue(model, "configuredOutputTokens") }, runtime);
+      const modelInputTokenLimit = Number.isSafeInteger(contextWindow) && contextWindow > 0
+        ? inputTokenLimit({ tokens: contextWindow, triggerTokens: contextWindow }, limits) : limits.inputTokens;
       return hidden ? [] : [{ id, displayName, description, isDefault,
+        ...(Number.isSafeInteger(modelInputTokenLimit) && modelInputTokenLimit > 0 ? { inputTokenLimit: modelInputTokenLimit } : {}),
         ...(capabilities.thinkingOptions.length || capabilities.fastTier ? { capabilities } : {}) }];
     });
     return validateProfileServiceResult("profile.models.list", {
@@ -309,7 +316,7 @@ function createProfileServiceController(options = {}) {
         throw runtimeReadError(error, "PROFILE_MODEL_CATALOG_UNAVAILABLE", "Codex model catalog is unavailable");
       }
       assertCurrent();
-      return normalizeModelPage(raw);
+      return normalizeModelPage(raw, profile.runtime);
     }
     return { host, readPage, assertCurrent };
   }
@@ -478,7 +485,7 @@ function createProfileServiceController(options = {}) {
     if (extension && runtimeManager.peek?.(extensionBinding, { permissionPolicy: profile.permissionPolicy }) !== host) {
       throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog is unavailable");
     }
-    return normalizeModelPage(raw);
+    return normalizeModelPage(raw, profile.runtime);
   }
 
   async function readRuntimeCapabilities(profile, generation) {
