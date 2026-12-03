@@ -80,8 +80,7 @@
   box-sizing: border-box;
   width: 100%;
   min-height: 40px;
-  /* 设计稿 7112:1813 没画下拉，但它和 .field-input 同处一个 Field 行，几何/描边
-     必须同口径（10% 描边、圆角 20、12/16 Light），否则同一排里只有它一个是重灰边。 */
+  /* 下拉和单行输入框共用 40px 高度、20px 圆角及 10% 黑描边。 */
   padding: 0 16px;
   border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));
   border-radius: 20px;

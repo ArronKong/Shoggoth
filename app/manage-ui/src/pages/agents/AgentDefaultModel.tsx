@@ -18,8 +18,7 @@ export default function AgentDefaultModel({ backend, agentId, model, labelId, on
   const toast = useToast();
   const current = usePageCache(
     `agent:default-model:${backend}:${agentId}`,
-    async () => (await getAgentDefaultModels(backend, agentId, { defaultBindingOnly: true })).selection,
-    { enabled: !model },
+    () => getAgentDefaultModels(backend, agentId, { defaultBindingOnly: true }),
   );
   const cache = usePageCache(`agent:default-models:${backend}:${agentId}`,
     () => getAgentDefaultModels(backend, agentId), { enabled: false });
@@ -54,8 +53,9 @@ export default function AgentDefaultModel({ backend, agentId, model, labelId, on
       const selection = await measureTelemetry("model_switch", backend,
         () => selectAgentDefaultModel(backend, agentId, { model, bindingId,
           revision: data.selection.revision, ...(modelProviderRef ? { modelProviderRef } : {}) }));
-      cache.replace({ ...data, selection });
-      current.replace(selection);
+      const updated = { ...data, selection };
+      cache.replace(updated);
+      current.replace(updated);
       if (mounted.current) onChanged(selection.model ?? model);
     } catch (error) {
       if (mounted.current) {
@@ -72,14 +72,15 @@ export default function AgentDefaultModel({ backend, agentId, model, labelId, on
       if (mounted.current) setSaving(false);
     }
   };
-  const selection = (catalogRead && !cache.error ? data?.selection : undefined) ?? current.data ?? data?.selection;
+  const selection = (catalogRead && !cache.error ? data?.selection : undefined) ?? current.data?.selection ?? data?.selection;
   const activeModel = model || selection?.model || "";
   const active = selection?.model === activeModel ? selection : undefined;
   return (
     <div className={`${styles.ovField} ${styles.ovFieldWide}`}>
       <div className={`${styles.modelPicker} ${styles.defaultModelPicker}`}>
         <ChatModelMenu labelledBy={labelId} portalTo="[data-agent-overview-panel]"
-          models={cache.error ? [] : data?.models ?? []} runtimeGroups={data?.runtimes ?? []}
+          models={cache.error ? [] : data?.models ?? current.data?.models ?? []}
+          runtimeGroups={data?.runtimes ?? current.data?.runtimes ?? []}
           activeModel={activeModel} activeBindingId={active?.bindingId}
           activeModelProviderRef={active?.modelProviderRef}
           triggerLabel={activeModel ? undefined : t("agents.followRuntimeDefaultModel")}

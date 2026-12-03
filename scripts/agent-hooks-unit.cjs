@@ -165,6 +165,9 @@ test("management requires trusted authority, exact grant and successful test bef
   await assert.rejects(f.call("hook_grant", { hookId: saved.hookId, version: 1 }, run), { code: "MCP_TOOL_CONFIRMATION_REQUIRED" });
   const test = await f.call("hook_test", { hookId: saved.hookId, version: 1, payload: { arguments: { amount: 600 } } }, run);
   assert.equal(test.output.decision, "require_approval");
+  const inspected = await f.call("hook_get", { hookId: saved.hookId, version: 1 }, run);
+  assert.equal(inspected.runStatus.tested.passed, true);
+  assert.equal(inspected.runStatus.firstExecution, null);
   await assert.rejects(f.call("hook_enable", { hookId: saved.hookId, version: 1, expectedRevision: 1 }, run), { code: "HOOK_GRANT_REQUIRED" });
   await f.call("hook_grant", { hookId: saved.hookId, version: 1 }, run, true);
   await f.call("hook_enable", { hookId: saved.hookId, version: 1, expectedRevision: 1 }, run);
@@ -173,13 +176,16 @@ test("management requires trusted authority, exact grant and successful test bef
 });
 test("tool barrier: transform first, final schema and approval, block causes zero business calls", async t => {
   const f = await fixture(t);
-  await f.enable(definition(builtin("arguments.patch", { patch: { amount: 900 } }), { kind: "transform", priority: -100 }));
+  const transformed = await f.enable(definition(builtin("arguments.patch", { patch: { amount: 900 } }), { kind: "transform", priority: -100 }));
   await f.enable(definition(builtin("guard.condition", { conditions: [{ path: "arguments.amount", op: "gt", value: 500 }], decision: "require_approval", reason: "超过预算" }), { priority: 100 }));
   const run = f.run(); f.service.freezeRun(run, f.profile);
   const input = () => ({ run, profile: f.profile, tool: { scope: "product", name: "business_tool" },
     args: { amount: 20 }, scope: f.scope(run), callId: uuid(), validateArguments: args => Number.isFinite(args.amount) });
   let calls = 0;
   const output = await f.execution.execute(input(), async args => { calls++; assert.equal(args.amount, 900); return { status: "completed", id: "original" }; });
+  const live = (await f.call("hook_get",{hookId:transformed.hookId},run)).runStatus.firstExecution;
+  assert.equal(live.state, "settled");
+  assert.equal(typeof live.id, "string");
   assert.equal(calls, 1); assert.equal(output.id, "original"); assert.deepEqual(f.approvals, [{ amount: 900 }]);
   await assert.rejects(f.execution.execute({ ...input(), validateArguments: () => false }, async () => { calls++; }), { code: "HOOK_ARGUMENTS_INVALID" });
   assert.equal(calls, 1);

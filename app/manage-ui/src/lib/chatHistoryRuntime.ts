@@ -104,6 +104,7 @@ export interface ChatHistoryController<TMessage> {
   bootstrap(key: string): Promise<void>;
   open(key: string): Promise<void>;
   load(key: string): Promise<void>;
+  connectionOpened(reconnected: boolean): Promise<void>;
   cancelInitialReadRetry(): void;
   markSend(key: string, messages?: TMessage[]): void;
   updateLive(key: string, update: TMessage[] | ((previous: TMessage[]) => TMessage[])): void;
@@ -332,7 +333,7 @@ export function createChatHistoryController<TMessage>(
       const remaining = initialReadDeadline - performance.now();
       // The restored view can precede socket open or Service readiness. Keep
       // retrying the same read through the normal ownership check.
-      const temporarilyUnavailable = code === "SERVICE_UNAVAILABLE"
+      const temporarilyUnavailable = code === "SERVICE_UNAVAILABLE" || code === "BACKEND_NOT_READY"
         || (code === undefined && typeof error === "object" && error !== null
           && "requestNotSent" in error && error.requestNotSent === true);
       if (readingHistory && remaining > 0 && temporarilyUnavailable) {
@@ -412,6 +413,12 @@ export function createChatHistoryController<TMessage>(
     },
     open,
     load: async (key) => canonical(key, currentKey === key ? generation : -1),
+    connectionOpened: async (reconnected) => {
+      const key = currentKey;
+      // Opening a session already reads its history. The first socket only
+      // needs to wake a failed read. A replacement socket also restores live observation.
+      if (key && (reconnected || retryTimer !== null || needsRevalidate.has(key))) await canonical(key, generation);
+    },
     cancelInitialReadRetry,
     markSend: (key, messages) => {
       sendEpochs.set(key, (sendEpochs.get(key) ?? 0) + 1);
@@ -431,7 +438,8 @@ export function createChatHistoryController<TMessage>(
     revalidateReady: async (readyAgentIds) => {
       const ready = new Set(readyAgentIds);
       const key = currentKey;
-      if (!key || !needsRevalidate.has(key) || !ready.has(deps.agentOfSession(key))) return;
+      // A ready event can arrive before the initial read's retry timer fires.
+      if (!key || (!needsRevalidate.has(key) && retryTimer === null) || !ready.has(deps.agentOfSession(key))) return;
       await canonical(key, generation);
     },
     revalidateConnected: async (connectedBackends) => {

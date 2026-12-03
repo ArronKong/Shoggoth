@@ -5,7 +5,6 @@ import type {
   AvatarProps,
   AvatarStackProps,
   BulletListProps,
-  ChecklistProps,
   CodeBlockProps,
   LinkCardsProps,
   ListItem,
@@ -99,33 +98,6 @@ export function Steps({ steps }: StepsProps): React.JSX.Element | null {
               </div>
             ) : null}
           </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function Checklist({ items }: ChecklistProps): React.JSX.Element {
-  return (
-    <div className="spk-checklist" role="list">
-      {items.map((item, i) => (
-        <div key={i} className="spk-check-row" role="listitem">
-          <div className="spk-check-left">
-            <span
-              className={`spk-check-box${item.done ? " spk-check-box--done" : ""}`}
-              aria-label={item.done ? "已完成" : "未完成"}
-            >
-              {item.done ? (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M2.5 6.2L5 8.7L9.5 3.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              ) : null}
-            </span>
-            <span className={item.done ? "spk-check-text--done" : undefined}>
-              {renderRichInline(item.text)}
-            </span>
-          </div>
-          {item.meta ? <span className="spk-check-meta">{item.meta}</span> : null}
         </div>
       ))}
     </div>

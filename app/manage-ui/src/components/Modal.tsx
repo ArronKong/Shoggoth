@@ -52,6 +52,7 @@ export default function Modal({
   tone?: "error";
 }) {
   const { t } = useTranslation();
+  const isReader = variant === "reader";
   const wasOpenRef = useRef(false);
   const currentContent = { title, subtitle, children, footer, actions, tone };
   const retainedContent = useRef(currentContent);
@@ -94,23 +95,26 @@ export default function Modal({
   return (
     <Dialog.Root
       open={open}
+      modal={isReader ? "trap-focus" : true}
       onOpenChange={(next) => {
         if (!next && dismissible) onClose();
       }}
       onOpenChangeComplete={handleOpenChangeComplete}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop
-          {...(nestedBackdrop ? { forceRender: true } : {})}
-          className={nestedBackdrop ? `${styles.overlay} ${styles.nested}` : styles.overlay}
-        />
+        {!isReader && (
+          <Dialog.Backdrop
+            {...(nestedBackdrop ? { forceRender: true } : {})}
+            className={nestedBackdrop ? `${styles.overlay} ${styles.nested}` : styles.overlay}
+          />
+        )}
         <Dialog.Popup
           {...closingInteractionProps}
           {...(initialFocus === undefined ? {} : { initialFocus })}
           className={[styles.panel, variant && styles[variant], nestedBackdrop && styles.nested, className].filter(Boolean).join(' ')}
           data-modal-variant={variant}
           data-tone={visibleContent.tone}
-          style={variant === "reader" ? undefined : { width }}
+          style={isReader ? undefined : { width }}
         >
           <header className={styles.head}>
             <div className={styles.titles}>
@@ -127,10 +131,10 @@ export default function Modal({
             <Dialog.Close
               className={styles.close}
               aria-label={t("common.close")}
-              title={variant === "reader" ? t("common.close") : undefined}
+              title={isReader ? t("common.close") : undefined}
               disabled={!dismissible}
             >
-              {variant === "report" || variant === "reader" ? (
+              {variant === "report" || isReader ? (
                 // 设计稿的细线 X，与同一行的图标按钮同一描边。
                 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
                   <path d="M10.85 10.85L22.15 22.15M22.15 10.85L10.85 22.15" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />

@@ -76,10 +76,11 @@ const MAX_CONTEXT_SECTIONS = 256;
 const SECTION_LABELS = Object.freeze({
   "mcp-connectors": "MCP connector list", "skill-catalog": "enabled Skill catalog", user: "saved user profile",
   "active-memory": "active memory", memory: "memory files", "published-notices": "published notices",
+  "inspiration-chat-recall": "Inspiration note evidence",
 });
 // Blocks that describe current state: once one disappears, its earlier copy
 // in the thread must stop applying. Recall blocks may simply not match a turn.
-const STATEFUL_SECTIONS = new Set(["mcp-connectors", "skill-catalog", "user"]);
+const STATEFUL_SECTIONS = new Set(["mcp-connectors", "skill-catalog", "user", "inspiration-chat-recall"]);
 const ONCE_SECTION_KINDS = new Set(["transcript", "handoff", "checkpoint"]);
 const sha256 = text => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -102,18 +103,24 @@ function contextSections(context, index) {
   if (typeof context !== "string" || !Array.isArray(index) || index.length === 0
     || index.length > MAX_CONTEXT_SECTIONS) return null;
   const sections = [], keys = new Set();
-  let offset = 0;
+  let offset = 0, hasSection = false;
   for (const entry of index) {
     if (!entry || typeof entry !== "object" || typeof entry.key !== "string" || entry.key.length === 0
       || entry.key.length > 256 || !Number.isSafeInteger(entry.length) || entry.length < 0
       || (entry.once !== undefined && entry.once !== true) || keys.has(entry.key)) return null;
-    if (sections.length) {
+    keys.add(entry.key);
+    if (entry.retain !== undefined) {
+      if (entry.retain !== true || entry.key !== "inspiration-chat-recall" || entry.length !== 0 || entry.once) return null;
+      sections.push({ key: entry.key, retain: true });
+      continue;
+    }
+    if (hasSection) {
       if (!context.startsWith("\n\n", offset)) return null;
       offset += 2;
     }
     if (offset + entry.length > context.length) return null;
-    keys.add(entry.key);
     sections.push({ key: entry.key, text: context.slice(offset, offset + entry.length), once: entry.once === true });
+    hasSection = true;
     offset += entry.length;
   }
   return offset === context.length ? sections : null;
@@ -141,7 +148,7 @@ class PromptBlockLedger {
     this.store?.set(this.#key(sessionId), state);
   }
 
-  plan(sessionId, blocks, { once = [] } = {}) {
+  plan(sessionId, blocks, { once = [], retain = [] } = {}) {
     const state = this.#state(sessionId);
     const turn = state?.turn ?? 0;
     const send = {}, omitted = [], hashes = {};
@@ -154,9 +161,9 @@ class PromptBlockLedger {
     }
     // Context blocks delivered earlier that this sectioned turn no longer has.
     // A context sent whole still carries every block it contains.
-    const sectioned = Object.keys(blocks).some(key => key.startsWith(SECTION_PREFIX));
+    const sectioned = retain.length || Object.keys(blocks).some(key => key.startsWith(SECTION_PREFIX));
     const removed = state && sectioned
-      ? [...state.blocks.keys()].filter(key => key.startsWith(SECTION_PREFIX) && !hashes[key]) : [];
+      ? [...state.blocks.keys()].filter(key => key.startsWith(SECTION_PREFIX) && !hashes[key] && !retain.includes(key)) : [];
     let committed = false;
     return { send, omitted, removed, commit: () => {
       if (committed) return;
@@ -205,9 +212,10 @@ function removedBlocksNotice(keys) {
 function promptBlockPlan(ledger, sessionId, { stable = "", rules = "", context = "", contextIndex = null }) {
   const sections = contextSections(context, contextIndex);
   const entries = { stable, rules, ...(sections
-    ? Object.fromEntries(sections.map(section => [SECTION_PREFIX + section.key, section.text])) : { context }) };
+    ? Object.fromEntries(sections.filter(section => !section.retain).map(section => [SECTION_PREFIX + section.key, section.text])) : { context }) };
   const once = sections ? sections.filter(section => section.once).map(section => SECTION_PREFIX + section.key) : [];
-  const plan = ledger ? ledger.plan(sessionId, entries, { once })
+  const retain = sections ? sections.filter(section => section.retain).map(section => SECTION_PREFIX + section.key) : [];
+  const plan = ledger ? ledger.plan(sessionId, entries, { once, retain })
     : { send: entries, omitted: [], removed: [], commit() {} };
   return {
     stable: plan.send.stable || "",

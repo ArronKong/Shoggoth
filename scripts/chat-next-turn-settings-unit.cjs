@@ -15,6 +15,17 @@ const setThinking = (f, session, thinkingLevel) => rpc(f, "chat.session.settings
   sessionKey: session.sessionKey, patch: { thinkingLevel },
 });
 const highCapable = { thinkingOptions: ["low", "high"], thinkingDefault: "low", fastTier: "priority" };
+const { conversationThinkingDefault } = require("../app/agent-service/chat-model-settings");
+
+test("the conversation default chooses the second distinct supported effort", () => {
+  const choose = options => conversationThinkingDefault({ thinkingOptions: options, thinkingDefault: null });
+  assert.equal(choose(["ultra", "low", "max", "medium", "high"]), "max");
+  assert.equal(choose(["high", "medium", "low"]), "medium");
+  assert.equal(choose(["maximum", "extra_high", "xhigh", "high"]), "extra_high");
+  assert.equal(choose(["off", "high"]), "high");
+  assert.equal(choose([]), null);
+  assert.equal(conversationThinkingDefault({ thinkingOptions: ["adaptive"], thinkingDefault: "adaptive" }), "adaptive");
+});
 
 async function setCatalogCapabilities(f, runtime, capabilitiesFor) {
   await rpc(f, "profile.binding.models.list", {
@@ -32,6 +43,45 @@ async function setCatalogCapabilities(f, runtime, capabilitiesFor) {
     }) };
   };
 }
+
+for (const runtime of ["codex", "pi", "deepseek-harness"]) test(`${runtime}: new conversations dispatch the catalog default until an explicit choice`, async () => {
+  const f = await openHandoffFixture({ catalogs: { [runtime]: ["fixture-model"] } });
+  try {
+    const session = f.createSession();
+    if (runtime !== "codex") await f.switch(session.sessionKey, runtime);
+    await setCatalogCapabilities(f, runtime, () => ({
+      thinkingOptions: ["low", "medium", "high", "max", "ultra"], thinkingDefault: "low", fastTier: null,
+    }));
+    const first = await f.send(session.sessionKey, "ranked-default-first");
+    assert.equal(first.status, "running", first.errorCode);
+    const turn = () => f.transport.hosts.get(runtime).lastTurnStartParams;
+    const effort = () => runtime === "codex" ? turn().effort : turn().thinkingLevel;
+    assert.equal(effort(), "max");
+    assert.equal(turn().serviceTier, undefined, "the default effort leaves inherited speed alone");
+    assert.equal(f.service.chatSessionStore.getSession(session.sessionKey).modelSettings?.thinkingLevel ?? null, null);
+    await f.complete(first);
+
+    if (runtime === "codex") await rpc(f, "chat.session.permission.set", {
+      sessionKey: session.sessionKey, mode: "request-approval",
+    });
+    const createChild = async operationId => (await rpc(f, "chat.session.create", { operationId,
+      profileId: f.profile.id, parentSessionKey: session.sessionKey, workspace: f.workspace, createdAt: Date.now() })).session;
+    const defaultChild = await createChild("ranked-default-child");
+    const defaultChildRun = await f.send(defaultChild.sessionKey, "ranked-default-child-first");
+    assert.equal(defaultChildRun.status, "running", defaultChildRun.errorCode);
+    assert.equal(effort(), "max");
+    await f.complete(defaultChildRun);
+
+    await setThinking(f, session, "low");
+    const second = await f.send(session.sessionKey, "ranked-default-override");
+    assert.equal(second.status, "running", second.errorCode);
+    assert.equal(effort(), "low");
+    await f.complete(second);
+
+    const child = await createChild("ranked-explicit-child");
+    assert.equal(child.modelSettings.thinkingLevel, "low", "the child inherits its parent's explicit effort");
+  } finally { await f.close(); }
+});
 
 for (const runtime of ["codex", "pi", "deepseek-harness"]) test(`${runtime}: streaming picks leave current contract frozen and apply to the next turn`, async () => {
   const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model", "next-model"],

@@ -5,6 +5,7 @@ import { getDashboardActivities } from "../../api/client";
 import type {
   DashboardActivityEntry,
   DashboardActivityPage,
+  DashboardActivityWatchHit,
   DashboardApprovalItem,
   DashboardRunningItem,
   DashboardSectionScope,
@@ -18,20 +19,22 @@ import { useStickyState } from "../../lib/useStickyState";
 import ApprovalRow from "./ApprovalRow";
 import { activityStatusRows } from "./activityStatusRows";
 import { DashboardActivitySkeleton } from "./DashboardSkeleton";
+import WatchActivityModal, { watchActivityPreview } from "./WatchActivityModal";
 
-// 今日动态展示定时任务与灵感动态，隐藏跳过的定时任务、静默输出及 heartbeat 记录。
+// 任务包含定时任务与已投递的「帮你盯」消息。灵感单列。
 // - 首屏来自 summary.activityPage（默认筛选第一页）；筛选/加载更多走
 //   /__api/dashboard/activities（服务端筛选 + opaque cursor）。
 // - 45s 轮询的新首屏替换其覆盖范围，只保留已加载的更旧记录；来源降级时保留旧数据。
 //   summary.sinceMs 变化（跨本地午夜）时整体重置。
-// - 点击条目打开定时任务运行结果或当前页面的灵感详情弹窗。
+// - 点击条目打开定时任务运行结果、守望消息或灵感详情。
 
 const KIND_FILTERS = ["", "cron", "inspiration"] as const;
-type VisibleActivity = Extract<DashboardActivityEntry, { kind: "cron" | "inspiration" }>;
+type VisibleActivity = Extract<DashboardActivityEntry, { kind: "cron" | "condition_watch" | "inspiration" }>;
 
 // 旧缓存和尚未升级的服务端也要过滤执行中、已跳过、静默输出及 heartbeat。
 // 定时任务的降噪规则与 core/dashboard-activity.js 保持一致。
 export function isVisibleDashboardActivity(entry: DashboardActivityEntry): entry is VisibleActivity {
+  if (entry.kind === "condition_watch") return !!entry.summary?.trim();
   if (entry.kind !== "cron") return entry.kind === "inspiration";
   if (entry.run.status === "running" || entry.run.status === "skipped"
     || entry.run.outputDisposition === "pending" || entry.run.outputDisposition === "silent") return false;
@@ -162,11 +165,13 @@ export default function ActivityFeed({
   // 「断开连接」的后端不进筛选按钮组（status 全量返回，含 disabled 卡片行）。
   const visibleBackends = sortBackendTabs(status.filter((b) => !b.disabled));
   const filtered = backendFilter !== "" || kindFilter !== "";
+  const queryKind = kindFilter === "cron" ? "task" : kindFilter || undefined;
   const queryScope = JSON.stringify([backendScopeKey, backendFilter, kindFilter, sinceMs]);
   const loadedScope = useRef(queryScope);
 
   // 无筛选时以 summary 首屏为基底；有筛选时以服务端筛选页为基底。
   const [entries, setEntries] = useState<DashboardActivityEntry[]>(() => mergeEntries([], firstPage?.items || []));
+  const [openWatch, setOpenWatch] = useState<DashboardActivityWatchHit | null>(null);
   const visibleEntries = useMemo(() => (loading || unavailable ? [] : entries.filter(isVisibleDashboardActivity)
     .filter(entry => activeBackendIds.has(entry.backendId))), [entries, activeBackendIds, loading, unavailable]);
   const [hasMore, setHasMore] = useState(!!firstPage?.hasMore);
@@ -213,7 +218,7 @@ export default function ActivityFeed({
       setNextCursor(firstPage?.nextCursor);
     } else {
       setBusy(true);
-      getDashboardActivities({ backend: backendFilter || undefined, kind: kindFilter || undefined })
+      getDashboardActivities({ backend: backendFilter || undefined, kind: queryKind })
         .then((page) => {
           if (cancelled) return;
           setEntries(mergeEntries([], page.items));
@@ -236,7 +241,7 @@ export default function ActivityFeed({
       const page = await getDashboardActivities({
         cursor: nextCursor,
         backend: backendFilter || undefined,
-        kind: kindFilter || undefined,
+        kind: queryKind,
       });
       if (generation !== requestGeneration.current) return;
       setEntries((prev) => mergeEntries(prev, page.items));
@@ -256,6 +261,7 @@ export default function ActivityFeed({
   }, [hasMore, nextCursor, busy, fetchError, loading, unavailable]);
 
   const rowSubtitle = (e: VisibleActivity): string => {
+    if (e.kind === "condition_watch") return watchActivityPreview(e.summary);
     if (e.kind === "cron" && e.backendId === "shoggoth" && e.severity === "error" && e.run.error) {
       return translateGatewayError(e.run.error, t);
     }
@@ -266,11 +272,6 @@ export default function ActivityFeed({
       return e.summary ? `${state} · ${stripMdMarks(e.summary)}` : state;
     }
     return e.summary ? stripMdMarks(e.summary) : "";
-  };
-
-  const onRowClick = (e: VisibleActivity) => {
-    if (e.kind === "cron") onOpenRun(e);
-    else onOpenInspiration(e);
   };
 
   const kindLabel = (k: typeof KIND_FILTERS[number]): string =>
@@ -346,8 +347,12 @@ export default function ActivityFeed({
             : !unavailable && liveRows.length === 0 && <div className="dash-empty">{t("dashboard.feedEmpty")}</div>
         ) : (
           <div className="dash-feed">
-            {visibleEntries.map((e) => (
-              <button key={activityKey(e)} className="dash-run" onClick={() => onRowClick(e)}>
+            {visibleEntries.map((e) => {
+              const open = e.kind === "cron" ? () => onOpenRun(e)
+                : e.kind === "inspiration" ? () => onOpenInspiration(e) : () => setOpenWatch(e);
+              const subtitle = rowSubtitle(e);
+              return <button type="button" key={activityKey(e)} className="dash-run" onClick={open}
+                aria-haspopup={e.kind === "condition_watch" ? "dialog" : undefined}>
                 {/* 无 agent 的行：用后端 id 当占位头像。 */}
                 <ActivityAgentAvatar
                   agentId={e.agentId || e.backendId}
@@ -360,20 +365,20 @@ export default function ActivityFeed({
                     )}
                     <span className="dash-run-name">{e.title || e.id}</span>
                     <span className={`dash-kind-chip dash-kind-${e.kind}${e.severity === "error" ? " is-error" : ""}`}>
-                      {kindLabel(e.kind)}
+                      {e.kind === "condition_watch" ? t("dashboard.watchHit") : kindLabel(e.kind)}
                     </span>
                     <BackendBadge backendId={e.backendId} />
                     <span className="dash-run-meta">{fmtClock(e.occurredAt)}</span>
                   </span>
-                  {rowSubtitle(e) && (
+                  {subtitle && (
                     <span className={`dash-run-summary${e.severity === "error" ? " is-error" : ""}`}
-                      title={e.severity === "error" ? rowSubtitle(e) : undefined}>
-                      {rowSubtitle(e)}
+                      title={e.severity === "error" ? subtitle : undefined}>
+                      {subtitle}
                     </span>
                   )}
                 </span>
-              </button>
-            ))}
+              </button>;
+            })}
           </div>
         )}
 
@@ -381,6 +386,9 @@ export default function ActivityFeed({
           <div className="dash-load-more"><FusionLoader size="sm" label={t("common.loading")} /></div>
         )}
       </div>
+      <WatchActivityModal activity={openWatch}
+        agentName={openWatch?.agentId ? getAgentDisplayName(openWatch.agentId, openWatch.backendId) : undefined}
+        onClose={() => setOpenWatch(null)} />
     </section>
   );
 }

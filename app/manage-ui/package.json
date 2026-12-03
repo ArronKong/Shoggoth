@@ -25,7 +25,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-i18next": "^17.0.8",
-    "react-router-dom": "7.18.4",
+    "react-router-dom": "7.18.7",
     "rrule": "2.8.1"
   },
   "devDependencies": {

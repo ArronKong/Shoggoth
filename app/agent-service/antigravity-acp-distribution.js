@@ -14,7 +14,7 @@ const ANTIGRAVITY_ACP_SERVER_VERSION = "1.5.2";
 // Adapter contracts belong to the hash/signature-verified distribution, not
 // to the release label reported by a user's CLI.
 const ANTIGRAVITY_ACP_CONTRACTS = Object.freeze({ workspaceExecution: 1, modelOnly: 1,
-  fileCredentialStorage: 1, nativeToolResults: 1, mcpTimeout: 1, modelUsage: 1 });
+  fileCredentialStorage: 1, nativeToolResults: 1, modelUsage: 1 });
 const GOOGLE_TEAM_IDENTIFIER = "EQHXZ8M8AV";
 const googleRequirement = (identifier) => `identifier "${identifier}" and anchor apple generic`
   + " and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */"

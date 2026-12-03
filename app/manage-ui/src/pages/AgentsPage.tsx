@@ -26,13 +26,11 @@ import type {
 } from "../types";
 import {
   ApiError,
-  createAgent,
   deleteAgent,
   exportAgentDefinition,
   getAgent,
   getAgentDefinition,
   getAgentFile,
-  getRuntimeStatuses,
   importAgentDefinition,
   listAgents,
   listCronJobs,
@@ -55,15 +53,15 @@ import {
   useBackendCatalog,
   useBackendState,
 } from "../lib/backends";
-import Modal, { ModalSection } from "../components/Modal";
-import { Field, Option, Select, Switch, TextInput } from "../components/Field";
+import { Switch } from "../components/Field";
 import { usePageCache } from "../lib/usePageCache";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
 import { useRegisterPageRefresh, useRegisterPageLoading } from "../lib/page-refresh";
 import { useStickyState } from "../lib/useStickyState";
 import { useNavigationGuard, useNavigationRequest } from "../lib/navigation-guard";
 import { createTargetRequestGuard } from "../lib/lowUiLifecycle";
-import { classifyAgentCreateError, openclawWorkspacePlaceholder } from "../lib/agent-create-error";
+import { lifecycleOperation, retainLifecycleOperation, type LifecycleRetryOperation } from "../lib/agentLifecycleOperation";
+import AgentCreateModal from "./agents/AgentCreateModal";
 import { useConfirm, useToast } from "../components/ui";
 import ArtifactThumb from "../components/ArtifactThumb";
 import AgentDefaultModel from "./agents/AgentDefaultModel";
@@ -90,41 +88,6 @@ const SETUP_FILE_ORDER = new Map([
   ["USER.MD", 1],
   ["HEARTBEAT.MD", 2],
 ]);
-
-type LifecycleRetryOperation = { target: string; operationId: string; createdAt: number };
-const RETRYABLE_LIFECYCLE_CODES = new Set([
-  "AGENT_INITIALIZATION_FAILED",
-  "AGENT_RUNTIME_CLEANUP_FAILED",
-  "AGENT_CONNECTOR_REVOKE_FAILED",
-  "AGENT_COMMIT_UNCERTAIN",
-  "AGENT_SERVICE_CLOSED",
-  "REQUEST_TIMEOUT",
-]);
-
-function retainLifecycleOperation(error: unknown): boolean {
-  if (!(error instanceof ApiError)) return true;
-  return error.status >= 500 || RETRYABLE_LIFECYCLE_CODES.has(error.code || "");
-}
-
-function lifecycleOperation(prefix: string, target: string): LifecycleRetryOperation {
-  return {
-    target,
-    operationId: `${prefix}-${globalThis.crypto.randomUUID()}`,
-    createdAt: Date.now(),
-  };
-}
-
-function emptyCreateDraft() {
-  return {
-    name: "",
-    workspace: "",
-    model: "",
-    // Native only: "" keeps the built-in harness as the default runtime.
-    runtimeAccountId: "",
-    cloneFromDefault: true,
-    noSkills: false,
-  };
-}
 
 // agent 的 model 字段是 "<provider>/<modelId>"（modelId 自身可能还含 "/"，如
 // modelscope/deepseek-ai/DeepSeek-V4-Pro）——只在第一个斜杠处切开。
@@ -160,7 +123,6 @@ export default function AgentsPage() {
   const hasManagedFiles = activeBackendDescriptor?.surfaces.agentFiles === true;
   const agentLifecycle = activeBackendDescriptor?.agentLifecycle;
   const canCreateAgent = agentLifecycle?.create === true;
-  const canChooseCreateRuntime = canCreateAgent && hasRuntimeBindings;
   const canUpdateAgent = agentLifecycle?.update === true;
   const canRemoveAgent = agentLifecycle?.remove === true;
   const canArchiveAgent = agentLifecycle?.archive === true;
@@ -224,26 +186,7 @@ export default function AgentsPage() {
 
   // create
   const [creating, setCreating] = useState(false);
-  const [createDraft, setCreateDraft] = useState(emptyCreateDraft);
-  const [createNameConflict, setCreateNameConflict] = useState<string | null>(null);
-  const createNameErrorId = useId();
-  const createNameInvalid = createNameConflict === createDraft.name;
-  const runtimeOptions = usePageCache(
-    `agents:create-runtimes:${backend}`,
-    () => getRuntimeStatuses({ forAgentCreation: true }),
-    { enabled: creating && canChooseCreateRuntime, staleTime: 5_000 },
-  );
-  const createRuntimes = (runtimeOptions.data ?? []).filter(runtime => runtime.enabled && runtime.releaseEnabled
-    && runtime.installation === "available" && runtime.readiness !== "incompatible");
-  const createRuntimeUnavailable = canChooseCreateRuntime && createDraft.runtimeAccountId !== ""
-    && !createRuntimes.some(runtime => runtime.runtimeAccountId === createDraft.runtimeAccountId);
-  const [savingCreate, setSavingCreate] = useState(false);
-  const createOperationRef = useRef<LifecycleRetryOperation | null>(null);
   const archiveOperationRef = useRef<LifecycleRetryOperation | null>(null);
-
-  useEffect(() => {
-    createOperationRef.current = null;
-  }, [backend, createDraft]);
 
   // 左上角头像的悬浮 agent 列表（进入头像展开、移出浮层收起）
   const [holoOpen, setHoloOpen] = useState(false);
@@ -847,72 +790,6 @@ export default function AgentsPage() {
     }
   };
 
-  const openCreate = () => {
-    if (!canCreateAgent) return;
-    createOperationRef.current = null;
-    setCreateNameConflict(null);
-    setCreateDraft(emptyCreateDraft());
-    setCreating(true);
-  };
-
-  const saveCreate = async () => {
-    if (!canCreateAgent) return;
-    setSavingCreate(true);
-    try {
-      if (!createDraft.name.trim()) throw new Error(t("agents.nameRequired"));
-      const target = `${backend}\u0000${createDraft.name.trim()}\u0000${createDraft.workspace.trim()}`;
-      const operation = createOperationRef.current?.target === target
-        ? createOperationRef.current : lifecycleOperation("agent-create", target);
-      createOperationRef.current = operation;
-      const spec = hasAgentHarness
-        ? {
-            name: createDraft.name.trim(),
-            workspace: createDraft.workspace.trim() || undefined,
-            runtimeAccountId: createDraft.runtimeAccountId || undefined,
-          }
-        : backend === "openclaw"
-        ? {
-            name: createDraft.name.trim(),
-            workspace: createDraft.workspace.trim() || undefined,
-            model: createDraft.model.trim() || undefined,
-          }
-        : {
-            name: createDraft.name,
-            cloneFromDefault: createDraft.cloneFromDefault,
-            noSkills: createDraft.noSkills,
-          };
-      const created = await measureTelemetry("agent_create", backend, () => createAgent(backend, {
-        ...spec,
-        operationId: operation.operationId,
-        createdAt: operation.createdAt,
-      }));
-      createOperationRef.current = null;
-      toast.success(t("agents.created"));
-      if (created && typeof created === "object" && "runtimeSwitchFailed" in created) {
-        toast.error(t("agents.createRuntimeFailed"));
-      }
-      setCreating(false);
-      setCreateDraft(emptyCreateDraft());
-      await doRefresh();
-      if (hasAgentHarness && created && typeof created === "object"
-        && "id" in created && typeof created.id === "string") {
-        setSelectedId(created.id);
-        await openDetail(created.id);
-      }
-    } catch (e) {
-      if (!hasAgentHarness || !retainLifecycleOperation(e)) createOperationRef.current = null;
-      if (e instanceof ApiError && e.code === "AGENT_NAME_CONFLICT") {
-        setCreateNameConflict(createDraft.name);
-        return;
-      }
-      const message = e instanceof Error ? e.message : String(e);
-      const kind = classifyAgentCreateError(backend, createDraft.name, message);
-      toast.error(kind ? t(`agents.createError.${kind}`) : message);
-    } finally {
-      setSavingCreate(false);
-    }
-  };
-
   // 降级链的加/减：选中即追加到链尾，再点同一个（或点 chip 的 ×）移除。
   const toggleFallback = (ref: string) => {
     setForm((f) => ({
@@ -1418,7 +1295,7 @@ export default function AgentsPage() {
           <p className="agents-empty-title">{t("agents.empty")}</p>
           <p>{t(hasAgentHarness ? "agents.emptyHintManaged" : backend === "hermes" ? "agents.emptyHintHermes" : "agents.emptyHintOpenclaw", { backend: backendName })}</p>
           {canCreateAgent ? (
-            <button className="btn-primary" onClick={openCreate}>
+            <button className="btn-primary" onClick={() => setCreating(true)}>
               + {createLabel}
             </button>
           ) : (
@@ -1451,7 +1328,7 @@ export default function AgentsPage() {
             <button
               type="button"
               className={s.cardNew}
-              onClick={openCreate}
+              onClick={() => setCreating(true)}
               title={createLabel}
             >
               <span className={s.cardNewPlus} aria-hidden="true">
@@ -1980,122 +1857,17 @@ export default function AgentsPage() {
         </section>
       )}
 
-      {/* create */}
-      <Modal
-        open={creating && canCreateAgent}
-        onClose={() => setCreating(false)}
-        title={hasAgentHarness
-          ? t("agents.createTitleNative", { backend: backendName })
-          : backend === "hermes" ? t("agents.createTitleHermes") : t("agents.createTitleOpenclaw")}
-        footer={
-          <>
-            <button className="btn-secondary" onClick={() => setCreating(false)} disabled={savingCreate}>
-              {t("common.cancel")}
-            </button>
-            <button className="btn-primary" onClick={saveCreate} disabled={savingCreate || createRuntimeUnavailable}>
-              {savingCreate ? t("agents.creating") : t("agents.create")}
-            </button>
-          </>
-        }
-      >
-        <Field
-          label={t("agents.name")}
-          error={createNameInvalid ? <span className={s.nameError}>{t("agents.nameConflict")}</span> : undefined}
-          errorId={createNameErrorId}
-        >
-          <TextInput
-            value={createDraft.name}
-            onChange={(e) => {
-              setCreateNameConflict(null);
-              setCreateDraft({ ...createDraft, name: e.target.value });
-            }}
-            placeholder={backend === "hermes" ? t("agents.profileNamePlaceholder") : t("agents.agentNamePlaceholder")}
-            aria-invalid={createNameInvalid || undefined}
-            aria-describedby={createNameInvalid ? createNameErrorId : undefined}
-          />
-        </Field>
-        {hasAgentHarness || backend === "openclaw" ? (
-          <>
-            <Field
-              label={t("agents.workspacePath")}
-              hint={t(hasAgentHarness ? "agents.nativeWorkspaceHint" : "agents.workspaceHint")}
-            >
-              <TextInput
-                className="field-input field-mono"
-                value={createDraft.workspace}
-                onChange={(e) => setCreateDraft({ ...createDraft, workspace: e.target.value })}
-                placeholder={hasAgentHarness
-                  ? t("agents.nativeWorkspacePlaceholder")
-                  : openclawWorkspacePlaceholder(createDraft.name)}
-              />
-            </Field>
-            {canChooseCreateRuntime && (
-              <Field label={t("agents.defaultRuntime")} hint={<span role="status">
-                {runtimeOptions.loading ? t("common.loading") : runtimeOptions.error
-                  ? t("agents.sessionRuntimeLoadFailed") : t("agents.createRuntimeHint")}
-              </span>}>
-                <Select
-                  title={t("agents.defaultRuntime")}
-                  value={createDraft.runtimeAccountId}
-                  invalid={createRuntimeUnavailable}
-                  onChange={(runtimeAccountId) => setCreateDraft({ ...createDraft, runtimeAccountId })}
-                >
-                  <Option value="">{t("agents.codexHarnessRuntime")}</Option>
-                  {createRuntimeUnavailable && <Option value={createDraft.runtimeAccountId} disabled>
-                    {t(runtimeOptions.loading ? "common.loading" : "settings.runtimeUnavailable")}
-                  </Option>}
-                  {createRuntimes.map((runtime) => (
-                    <Option key={runtime.runtimeAccountId} value={runtime.runtimeAccountId}>{runtime.name}</Option>
-                  ))}
-                </Select>
-              </Field>
-            )}
-            {!hasAgentHarness && (
-              <Field label={t("agents.modelOptional")} hint={t("agents.modelOptionalHint")}>
-                <TextInput
-                  className="field-input field-mono"
-                  value={createDraft.model}
-                  onChange={(e) => setCreateDraft({ ...createDraft, model: e.target.value })}
-                  placeholder={agents.find((agent) => agent.isDefault)?.model || "provider/model"}
-                />
-              </Field>
-            )}
-          </>
-        ) : (
-          <ModalSection title={t("agents.createOptions")}>
-            <div>
-              <Switch
-                checked={createDraft.cloneFromDefault}
-                onChange={(v) =>
-                  // Hermes 侧 clone 与 no_skills 互斥（克隆本身会复制源 profile 的
-                  // skills），同时开会被 400 挡回来——这里就让它们互斥。
-                  setCreateDraft({
-                    ...createDraft,
-                    cloneFromDefault: v,
-                    noSkills: v ? false : createDraft.noSkills,
-                  })
-                }
-                label={t("agents.cloneFromDefault")}
-              />
-              <p className="switch-hint">{t("agents.cloneFromDefaultHint")}</p>
-            </div>
-            <div>
-              <Switch
-                checked={createDraft.noSkills}
-                onChange={(v) =>
-                  setCreateDraft({
-                    ...createDraft,
-                    noSkills: v,
-                    cloneFromDefault: v ? false : createDraft.cloneFromDefault,
-                  })
-                }
-                label={t("agents.noSkills")}
-              />
-              <p className="switch-hint">{t("agents.noSkillsHint")}</p>
-            </div>
-          </ModalSection>
-        )}
-      </Modal>
+      {creating && canCreateAgent && activeBackendDescriptor && (
+        <AgentCreateModal key={backend} descriptor={activeBackendDescriptor}
+          onClose={() => setCreating(false)}
+          onCreated={async id => {
+            await doRefresh();
+            if (hasAgentHarness && id) {
+              setSelectedId(id);
+              await openDetail(id);
+            }
+          }} />
+      )}
     </div>
   );
 }

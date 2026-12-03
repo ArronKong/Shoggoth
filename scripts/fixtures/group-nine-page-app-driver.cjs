@@ -296,7 +296,7 @@ async function run() {
       report.cronCreateDefault = profile.agentId;
       await js("document.querySelector('.cron-form-modal button.btn-secondary').click();void 0");
       await until(() => js("!document.querySelector('.cron-form-modal')"), "Cron editor closed without creating a job");
-      const hasWatchButton = "Array.from(document.querySelectorAll('main.content button')).some(button=>['条件守望','Condition watches'].includes(button.textContent.trim()))";
+      const hasWatchButton = "Array.from(document.querySelectorAll('main.content button')).some(button=>['帮你盯','Watching','条件守望','Condition watches'].includes(button.textContent.trim()))";
       assert.equal(await js(hasWatchButton), false);
       await js("location.hash='/cron?view=watches';void 0");
       await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");

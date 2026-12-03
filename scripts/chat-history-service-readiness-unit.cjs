@@ -182,6 +182,46 @@ test("persistent unavailability ends the initial retry window with the original 
   assert.equal(f.serviceReads.length, 16);
 });
 
+test("the first socket wakes an unsent restore once and reconnect reattaches history", async () => {
+  const f = fixture({ readyAt: 0 });
+  f.transport.connected = false;
+  await f.controller.open(key); await flush();
+  assert.deepEqual(f.gatewayReads, []);
+  f.transport.connected = true;
+  await f.controller.connectionOpened(false);
+  await f.controller.connectionOpened(false);
+  assert.deepEqual(f.gatewayReads, [key]);
+  await f.controller.connectionOpened(true);
+  assert.deepEqual(f.gatewayReads, [key, key]);
+});
+
+test("the exact ready Agent refreshes native history before the initial retry timer", async (t) => {
+  const advance = mockClock(t);
+  let attempts = 0;
+  const commits = [];
+  const controller = createChatHistoryController({
+    backendOfSession: () => "shoggoth", agentOfSession: () => "fixture",
+    getCached: async () => undefined, putCached: async () => {}, deleteCached: async () => {}, clearCachedExcept: async () => {},
+    prepare: async (_key, messages) => messages,
+    requestCanonical: async () => {
+      if (++attempts === 1) throw Object.assign(new Error("Stored chat not ready"), { code: "BACKEND_NOT_READY" });
+      return [{ id: "authoritative-message" }];
+    },
+    isInFlight: () => false, commitOpen: () => {},
+    commitCanonical: (key, messages) => commits.push({ key, messages }),
+    commitFailure: (_key, error) => assert.fail(error),
+  });
+  await controller.open(key);
+  await flush();
+  assert.equal(attempts, 1);
+  await controller.revalidateReady(["another-agent"]);
+  assert.deepEqual(commits, []);
+  await controller.revalidateReady(["fixture"]);
+  assert.deepEqual(commits, [{ key, messages: [{ id: "authoritative-message" }] }]);
+  await advance(2_000);
+  assert.equal(attempts, 2, "the old timer is cancelled when readiness arrives");
+});
+
 test("a Service requiring explicit recovery is reported immediately", async (t) => {
   const advance = mockClock(t);
   const f = fixture({ unavailableCode: "SERVICE_RECOVERY_REQUIRED" });

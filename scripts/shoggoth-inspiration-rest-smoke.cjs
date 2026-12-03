@@ -16,6 +16,10 @@ async function runInspirationRestSmoke() {
   };
   try {
     assert.equal((await request()).data.total, 0);
+    const counts = () => fixture.registry.getInspirationCounts();
+    const emptyCounts = { total: 0, seed: 0, root: 0, sprout: 0, result: 0, favorite: 0 };
+    assert.deepEqual(await counts(), emptyCounts);
+    await assert.rejects(fixture.ipc('inspiration.counts', { query: 'not a filter' }), { code: 'INSPIRATION_INVALID' });
     const input = { operationId: id(), body: 'REST 灵感回归' };
     let idea = (await request('', 'POST', input)).data.idea;
     assert.ok(idea?.id);
@@ -30,6 +34,7 @@ async function runInspirationRestSmoke() {
     assert.equal(prematureArchive.data.code, 'INSPIRATION_NOT_COMPLETED');
     idea = (await request(detail, 'PATCH', { operationId: id(), expectedRevision: idea.revision, patch: { favorite: true } })).data.idea;
     assert.equal((await request('?query=REST&filter=favorite')).data.total, 1);
+    assert.deepEqual(await counts(), { ...emptyCounts, total: 1, seed: 1, favorite: 1 });
     assert.equal((await request(detail, 'PATCH', { operationId: id(), expectedRevision: 1, patch: { body: '冲突' } })).status, 409);
     assert.equal((await request(`/detail?id=${id()}`)).status, 404);
     const { agents } = (await request('/agents')).data;
@@ -67,6 +72,7 @@ async function runInspirationRestSmoke() {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(execution.status, 'waiting_input', JSON.stringify(execution));
+    assert.deepEqual(await counts(), { ...emptyCounts, total: 1, root: 1, favorite: 1 });
     assert.equal(fixture.service.chatSessionStore.getSession(execution.sessionKey).modelOverride, choice.id);
     assert.equal(fixture.service.chatSessionStore.getSession(execution.sessionKey).runtimeBindingId, choice.bindingId);
     assert.equal(fixture.service.workRunCoordinator.getRuntimeContextForSource(execution.profileId, 'inspiration', idea.id).effectiveModel, choice.id);
@@ -93,6 +99,7 @@ async function runInspirationRestSmoke() {
     assert.equal((await request(`/respond?id=${idea.id}`, 'POST', response)).status, 200);
     assert.equal((await request(`/respond?id=${idea.id}`, 'POST', response)).status, 200);
     await fixture.service.workRunCoordinator.waitForTerminal(execution.runId);
+    assert.deepEqual(await counts(), { ...emptyCounts, total: 1, sprout: 1, favorite: 1 });
     const history = await fixture.ipc('chat.history', { sessionKey: execution.sessionKey, cursor: null, limit: 100 });
     assert.match(JSON.stringify(history), /REST 灵感回归/);
     assert.match(JSON.stringify(history), /Alpha/);
@@ -146,6 +153,7 @@ async function runInspirationRestSmoke() {
     const patch = { operationId: id(), expectedRevision: idea.revision, patch: { archived: true } };
     idea = (await request(detail, 'PATCH', patch)).data.idea;
     assert.equal((await request(detail)).data.acceptedExecution.runId, execution.runId, 'Archiving keeps the chosen reply');
+    assert.deepEqual(await counts(), { ...emptyCounts, total: 1, result: 1, favorite: 1 });
     activities = await dashboard('&limit=1');
     assert.equal(activities.items.length, 1);
     assert.equal(activities.items[0].inspiration.ideaId, idea.id);
@@ -163,6 +171,7 @@ async function runInspirationRestSmoke() {
     assert.equal((await request(detail, 'DELETE', remove)).status, 200);
     assert.equal((await request(detail)).status, 404);
     assert.equal((await request('?filter=archived')).data.total, 0);
+    assert.deepEqual(await counts(), emptyCounts);
     assert.equal((await request('/agent-dock')).data.agents.find(value => value.id === agent.id).executionCount, 2);
     assert.equal((await request(`/start?id=${idea.id}`, 'POST', start)).status, 404);
     assert.match(JSON.stringify(await fixture.ipc('chat.history', { sessionKey: execution.sessionKey, cursor: null, limit: 100 })), /从 Session 输入框继续完善/);
@@ -189,8 +198,10 @@ async function runInspirationRestSmoke() {
     assert.equal(failureActivity.data.errorMessage, '错误：当前账号额度已用尽，本次请求已停止，不会继续排队。请等待额度恢复、补充额度或更换账号后重试\n'
       + '上游原因：Quota exceeded. Check your plan and billing details.\n错误码：RUNTIME_QUOTA_EXHAUSTED');
     assert.equal((await request(`/activity?id=${failedIdea.id}&runId=${execution.runId}`)).status, 400);
+    assert.deepEqual(await counts(), { ...emptyCounts, total: 1, root: 1 });
     console.log('PASS Inspiration REST save/edit/filter/start/respond/session/archive/delete; archive gating and deletion preserve Session history');
     console.log('PASS Inspiration REST failure details match Chat before opening its Session, with exact round ownership');
+    console.log('PASS Inspiration aggregate counts match all four stages, favorites and deletion');
   } finally { await fixture.close(); }
 }
 module.exports = { runInspirationRestSmoke };

@@ -28,8 +28,8 @@ try {
   execFileSync(esbuild, [path.join(uiRoot, "src/lib/markdown.ts"), "--bundle", "--platform=node", "--format=cjs", "--loader:.css=empty", "--loader:.png=dataurl", `--outfile=${markdownOutfile}`], {
     stdio: "pipe",
   });
-  const { localFilePathFromHref, findLocalFileLinks } = createRequire(import.meta.url)(outfile);
-  const { md } = createRequire(import.meta.url)(markdownOutfile);
+  const { localFilePathFromHref, relativeSessionFilePathFromHref, findLocalFileLinks } = createRequire(import.meta.url)(outfile);
+  const { md, sessionImageLinksInMarkdown } = createRequire(import.meta.url)(markdownOutfile);
   const { internalAppHashFromHref, isRetiredPageStudioHref } = createRequire(import.meta.url)(appLinksOutfile);
 
   const productImage = md.render(String.raw`![Canvas \[blue\] & "large"](<https://catalog.example.test/photo/blue(bag)?size=640&variant=blue>)`);
@@ -59,6 +59,45 @@ try {
   assert.equal(localFilePathFromHref("/Library/Logs/report.log"), "/Library/Logs/report.log");
   assert.equal(localFilePathFromHref("file://other-host/Users/example/report.md"), null);
   assert.equal(localFilePathFromHref("//other-host/Users/example/report.md"), null);
+
+  assert.equal(relativeSessionFilePathFromHref("images/1.jpg"), "images/1.jpg");
+  assert.equal(relativeSessionFilePathFromHref("./images/1.jpg"), "images/1.jpg");
+  assert.equal(relativeSessionFilePathFromHref("1.jpg"), "1.jpg");
+  assert.equal(relativeSessionFilePathFromHref("images/my%20photo%20(1).png"), "images/my photo (1).png");
+  assert.equal(relativeSessionFilePathFromHref("src/app.ts:12:3"), "src/app.ts");
+  assert.equal(relativeSessionFilePathFromHref("docs/guide.md#L10-L20"), "docs/guide.md");
+  for (const rejected of [
+    "../secret.jpg", "a/../b.jpg", "/settings", "/__api/status", "~/Desktop/a.jpg",
+    "#/tasks", "?tab=1", "https://example.com/images/1.jpg", "mailto:a@b.test",
+    "javascript:alert(1)", "example.com", "next", "images/1.jpg?foo=1", "images\\1.jpg",
+  ]) {
+    assert.equal(relativeSessionFilePathFromHref(rejected), null, `must reject relative href ${rejected}`);
+  }
+
+  const sessionContext = { backendId: "shoggoth", sessionKey: "agent:shoggoth-grok:session-1" };
+  const relativeRendered = md.render("新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)", {
+    localFiles: true,
+    imageContext: sessionContext,
+  });
+  assert.match(relativeRendered, /href="#"/);
+  assert.match(relativeRendered, /data-session-file="[^"]*ref=images%2F1\.jpg"/);
+  assert.match(relativeRendered, /title="images\/1\.jpg"/);
+  assert.match(relativeRendered, />1\.jpg<\/a>/);
+  assert.doesNotMatch(relativeRendered, /markdown-link-icon/);
+  assert.doesNotMatch(md.render("[images/1.jpg](images/1.jpg)", { localFiles: true }), /data-session-file/);
+
+  const sessionImages = sessionImageLinksInMarkdown([
+    "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)\n\n[重复](./images/1.jpg)\n\n[PDF](docs/report.pdf)\n\n[外链](https://example.com/a.jpg)\n\n`[代码](images/code.jpg)`\n\n/Users/example/plain.png",
+  ], sessionContext);
+  assert.equal(sessionImages.length, 1);
+  assert.equal(sessionImages[0].label, "1.jpg");
+  assert.equal(sessionImages[0].ref, "images/1.jpg");
+  assert.ok(sessionImages[0].src.startsWith("/__api/sessions/image?"));
+
+  const dedupedImages = sessionImageLinksInMarkdown([
+    "![已内联](./images/1.jpg)\n\n[images/1.jpg](images/1.jpg)\n\nMEDIA:/Users/example/out.png\n\n[out.png](/Users/example/out.png)",
+  ], sessionContext);
+  assert.deepEqual(dedupedImages, [], "image links already shown inline or via MEDIA are deduplicated");
 
   const localPaths = (text, wholePath = false) => findLocalFileLinks(text, wholePath).map((link) => link.path);
   assert.deepEqual(localPaths("打开/Users/example/Desktop/报告.pdf，然后查看 ~/Downloads/report.csv。"), [
@@ -155,16 +194,19 @@ try {
   const chatSource = fs.readFileSync(path.join(uiRoot, "src/pages/ChatPage.tsx"), "utf8");
   const clientSource = fs.readFileSync(path.join(uiRoot, "src/api/client.ts"), "utf8");
   assert.match(markdownSource, /data-local-path/);
+  assert.match(markdownSource, /data-session-file/);
   assert.match(markdownSource, /internalAppHashFromHref/);
   assert.match(markdownSource, /appRoute[\s\S]{0,240}removeAttribute\("target"\)/);
   const linkHandlerSource = fs.readFileSync(path.join(uiRoot, "src/components/LocalFileLinks.tsx"), "utf8");
   assert.match(linkHandlerSource, /a\[data-local-path\]/);
+  assert.match(linkHandlerSource, /a\[data-session-file\]/);
   assert.match(chatSource, /chat-artifacts-panel/);
   assert.match(chatSource, /onClick=\{event => toggleAgentHeaderPanel\("artifacts", event.currentTarget, event.detail === 0\)\}/);
   assert.match(chatSource, /const agentArtifactItems = activeAgentArtifactResult\?\.items \?\? \[\]/);
   assert.doesNotMatch(chatSource, /extractLocalFilePaths|mergeSessionArtifacts|messageReferenced/);
   assert.match(chatSource, /<ChatFileCard[\s\S]*?revealLocalFile\(artifact\.path, artifact\.fileId\)/);
   assert.match(clientSource, /export async function revealPath[\s\S]*\/__api\/host\/reveal-path/);
+  assert.match(clientSource, /export function locateSessionFile[\s\S]*\/__api\/sessions\/locate-file/);
 
   const revealCalls = [];
   const openCalls = [];

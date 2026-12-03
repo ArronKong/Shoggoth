@@ -7750,7 +7750,7 @@ class OpenClawBackend extends AgentBackend {
     if (name !== createName) {
       await this.request("agents.update", { agentId, name, emoji, avatar: spec.avatar }, 15000);
     }
-    return created;
+    return { ...created, id: created?.id || created?.agentId || agentId };
   }
 
   async deleteAgent(id, opts = {}) {
@@ -8191,8 +8191,13 @@ class OpenClawBackend extends AgentBackend {
     return { id: this.id, name: this.name, connected, info };
   }
 
-  // 版本检查只关心 gateway 运行版本；失败时保留错误并让前端降级展示。
-  async getVersionInfo() {
+  async getVersionInfo({ disconnected = false } = {}) {
+    const local = !this._selfUpdateGate() && this._selfUpdater;
+    if (local) {
+      const installed = await local.inspectInstallation();
+      if (installed.current || disconnected) return { id: this.id, name: this.name, ...installed };
+    }
+    if (disconnected) return { id: this.id, name: this.name, comparisonSupported: false };
     try {
       await this._connect();
       return {
@@ -8200,6 +8205,7 @@ class OpenClawBackend extends AgentBackend {
         name: this.name,
         current: this._gatewayVersion || undefined,
         currentSource: "gateway",
+        ...(local ? { comparisonSupported: false } : {}),
       };
     } catch (err) {
       return {
@@ -8207,6 +8213,7 @@ class OpenClawBackend extends AgentBackend {
         name: this.name,
         current: this._gatewayVersion || undefined,
         currentSource: "gateway",
+        ...(local ? { comparisonSupported: false } : {}),
         error: err?.message || String(err),
       };
     }
@@ -8218,13 +8225,7 @@ class OpenClawBackend extends AgentBackend {
   _selfUpdateGate() {
     if (this._localRuntimeScope.isManaged()) return { supported: false, reason: "managed-runtime" };
     const url = (this._getUpstreamUrl() || DEFAULT_GATEWAY_URL).trim();
-    try {
-      new URL(url);
-      // 复用连接层的 loopback 口径，包含 Node 可能保留方括号的 IPv6 hostname。
-      if (!isLoopbackGatewayUrl(url)) return { supported: false, reason: "remote" };
-    } catch {
-      /* 非法 URL 时按本机对待，让 update 自己报错 */
-    }
+    if (!isLoopbackGatewayUrl(url)) return { supported: false, reason: "remote" };
     return null;
   }
 
@@ -8237,9 +8238,12 @@ class OpenClawBackend extends AgentBackend {
       status: this._selfUpdater.run({
         operation: options.action || "update",
         acceptCapabilities: options.acceptCapabilities === true,
+        ...(options.disconnected ? { noRestart: true } : {}),
       }),
     };
   }
+
+  get supportsDisconnectedSelfUpdate() { return !this._selfUpdateGate(); }
 
   getSelfUpdateStatus() {
     return this._selfUpdateGate() || {

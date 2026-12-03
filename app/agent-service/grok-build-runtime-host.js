@@ -11,7 +11,9 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
+const { fileURLToPath, pathToFileURL } = require("node:url");
 const { spawn } = require("node:child_process");
+const { imageReferences } = require("../core/session-image-media");
 const { GrokBuildAcpJsonlClient } = require("./grok-build-acp-jsonl");
 const { safeSnapshot } = require("./codex-event-snapshot");
 const { GrokBuildRuntimeLedger } = require("./grok-build-runtime-ledger");
@@ -115,6 +117,61 @@ function safeString(value, maxBytes, { empty = false, absolute = false } = {}) {
 function plain(value) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+const GROK_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"]);
+const GROK_IMAGE_TOOL_NAMES = new Set(["imagegen", "imageedit", "imagegenerate", "generateimage", "editimage"]);
+const GROK_IMAGE_PATH_KEYS = ["path", "savedPath", "saved_path", "output_path", "outputPath", "file", "filePath", "file_path"];
+
+function isGrokImageTool(names) {
+  for (const raw of names) {
+    if (typeof raw !== "string" || !raw) continue;
+    const trimmed = raw.trim();
+    const parts = trimmed.split(/(?:__|[./:])/u);
+    const head = (parts[0] || "").replace(/[^a-z0-9]/giu, "").toLowerCase();
+    const tail = (parts.at(-1) || "").replace(/[^a-z0-9]/giu, "").toLowerCase();
+    if (GROK_IMAGE_TOOL_NAMES.has(head) || GROK_IMAGE_TOOL_NAMES.has(tail)
+      || /^(?:generate|edit)\s+image\b/iu.test(trimmed)) return true;
+  }
+  return false;
+}
+
+function collectGeneratedImagePaths(value, cwd, out, depth = 0) {
+  if (depth > 8 || out.length >= 16 || value === null || value === undefined) return;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length <= 64 * 1024 && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
+      try { collectGeneratedImagePaths(JSON.parse(trimmed), cwd, out, depth + 1); } catch { /* plain text output */ }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectGeneratedImagePaths(item, cwd, out, depth + 1);
+    return;
+  }
+  if (typeof value !== "object") return;
+  for (const key of GROK_IMAGE_PATH_KEYS) {
+    const raw = value[key];
+    if (typeof raw !== "string" || !raw.trim() || raw.length > 4096 || /[\x00-\x1f\x7f]/.test(raw)) continue;
+    let candidate = raw.trim();
+    if (/^file:/i.test(candidate)) {
+      try { candidate = fileURLToPath(candidate); } catch { continue; }
+    } else if (/^[a-z][a-z0-9+.-]*:/i.test(candidate) || candidate.startsWith("//")) continue;
+    if (!path.isAbsolute(candidate)) {
+      if (typeof cwd !== "string" || !path.isAbsolute(cwd)) continue;
+      candidate = path.resolve(cwd, candidate);
+    } else {
+      candidate = path.resolve(candidate);
+    }
+    if (GROK_IMAGE_EXTENSIONS.has(path.extname(candidate).toLowerCase()) && !out.includes(candidate)) {
+      out.push(candidate);
+    }
+  }
+  for (const child of Object.values(value)) {
+    if (child && (typeof child === "object" || typeof child === "string")) {
+      collectGeneratedImagePaths(child, cwd, out, depth + 1);
+    }
+  }
 }
 
 // X tools return their arguments in a JSON string on the receipt, unlike web
@@ -1973,6 +2030,8 @@ class GrokBuildRuntimeHost {
       implicitMessageIndex: 0,
       implicitMessageOpen: false,
       messageBytes: 0,
+      toolCalls: new Map(),
+      generatedImages: [],
       authFingerprint: null,
       nativePromptId: null,
       failureCode: null,
@@ -2340,6 +2399,10 @@ class GrokBuildRuntimeHost {
       // ACP chunks often have no message id. A tool boundary separates the
       // preamble from the final answer; joining them would destroy NO_REPLY.
       active.implicitMessageOpen = false;
+      active.toolCalls ||= new Map();
+      if (active.toolCalls.size < 1024) {
+        active.toolCalls.set(update.toolCallId, { title: update.title || "", rawInput: update.rawInput });
+      }
       const input = update.rawInput === undefined ? undefined : safeSnapshot(update.rawInput, {
         registeredSecrets: this.registeredSecrets,
         maxSnapshotBytes: 64 * 1024,
@@ -2370,6 +2433,25 @@ class GrokBuildRuntimeHost {
       const receiptInput = completedToolInput(rawOutput);
       const rawInput = plain(update.rawInput) && receiptInput
         ? { ...update.rawInput, ...receiptInput } : update.rawInput ?? receiptInput;
+      if (update.status === "completed") {
+        active.generatedImages ||= [];
+        if (active.generatedImages.length < 16) {
+          const recordedCall = active.toolCalls?.get(update.toolCallId);
+          if (isGrokImageTool([update.title, recordedCall?.title, rawOutput?.name, recordedCall?.rawInput?.name])) {
+            const extracted = [];
+            collectGeneratedImagePaths(rawOutput, active.cwd, extracted);
+            if (!extracted.length && plain(recordedCall?.rawInput)) {
+              const explicitOutput = recordedCall.rawInput.output_path ?? recordedCall.rawInput.outputPath;
+              if (typeof explicitOutput === "string") collectGeneratedImagePaths({ path: explicitOutput }, active.cwd, extracted);
+            }
+            for (const imagePath of extracted) {
+              if (active.generatedImages.length < 16 && !active.generatedImages.includes(imagePath)) {
+                active.generatedImages.push(imagePath);
+              }
+            }
+          }
+        }
+      }
       const input = rawInput === undefined ? undefined : safeSnapshot(rawInput, {
         registeredSecrets: this.registeredSecrets,
         maxSnapshotBytes: 64 * 1024,
@@ -2614,6 +2696,20 @@ class GrokBuildRuntimeHost {
     } catch { /* Unavailable metering must not change the outcome of the work. */ }
     if (this.activeTurns.get(active.sessionId) !== active) return;
     const assistantMessages = active.messageOrder.map((id) => ({ id, text: active.messages.get(id) || "" }));
+    if (status === "completed" && active.generatedImages?.length > 0) {
+      const combinedReply = assistantMessages.map((item) => item.text).join("\n");
+      const alreadyDelivered = combinedReply.includes("/managed-files/")
+        || imageReferences(combinedReply).length > 0;
+      if (!alreadyDelivered) {
+        for (const [index, imagePath] of active.generatedImages.entries()) {
+          if (assistantMessages.length >= MAX_TURN_MESSAGES) break;
+          assistantMessages.push({
+            id: `grok-image-${active.turnId}-${index + 1}`,
+            text: `![Generated image](${pathToFileURL(imagePath).href})`,
+          });
+        }
+      }
+    }
     this.ledger.update((data) => {
       const session = sessionById(data, active.sessionId);
       const turn = turnById(session, active.turnId);

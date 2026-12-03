@@ -53,6 +53,8 @@ const { assignBuiltinAgentAvatar } = require("./builtin-agent-avatars");
 const { agentGreeting } = require("./agent-greeting");
 const { DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME } = require("./runtime-account");
 const { AUTH_SPECS, createRuntimeCliAuth } = require("../runtime-cli-auth");
+const cliVersionProtocol = require("./runtime-cli-version-protocol");
+const { createRuntimeCliVersions } = require("./runtime-cli-versions");
 const { SYSTEM_CLI_DISCOVERY_METHOD } = require("./system-cli-discovery");
 const { CodexRuntimeConfigWriter } = require("./codex-runtime-config");
 const { EncryptedSecretStore } = require("./encrypted-secret-store");
@@ -123,6 +125,10 @@ const PROACTIVE_SERVICE_METHOD_SET = new Set(PROACTIVE_SERVICE_METHODS);
 const watchProtocol = require("./condition-watch-protocol");
 const { ConditionWatchStore, WATCH_LOCK } = require("./condition-watch-store");
 const { ConditionWatchService } = require("./condition-watch-service");
+const { ConnectorEventWatch } = require("./connector-event-watch");
+const { ConnectorWatchStreams } = require("./connector-watch-streams");
+const { matchesConnector, matchingWatchProviders } = require("./connector-watch-providers");
+const { ComposioWatch, isComposioConnector } = require("./composio-watch");
 const { GroupChatStore } = require("./group-chat-store");
 const { GroupChatService } = require("./group-chat-service");
 const { GroupChatDriver } = require("./group-chat-driver");
@@ -168,6 +174,8 @@ const { NativeMcpClientManager } = require("./native-mcp-client-manager");
 const { markLegacyPluginPlatformRetired } = require("./connector-platform-retirement");
 const { McpConnectorController, mcpConnectorSubjectId } = require("./mcp-connector-controller");
 const { McpConnectorSecrets } = require("./mcp-connector-secrets");
+const { SharedGoogleDesktopClient } = require("./google-desktop-client");
+const { configureGoogleWorkspaceClient } = require("../google-workspace-setup");
 const { McpRegistryClient } = require("./mcp-registry-client");
 const { McpPackageLauncher } = require("./mcp-package-launcher");
 const { McpOAuthClient } = require("./mcp-oauth-client");
@@ -1177,6 +1185,7 @@ function createAgentService(options) {
   }
   const runtimeManager = options.runtimeManager || (() => {
     const registry = new RuntimeAdapterRegistry({
+      isInstallationChanging: binding => cliVersions.isChanging(binding.runtimeAccountId),
       // Retire a proven-idle Binding after 120 seconds; 0 keeps hosts until stopped.
       idleTimeoutMs: options.runtimeIdleTimeoutMs ?? 120_000,
       now: options.now,
@@ -1385,6 +1394,27 @@ function createAgentService(options) {
   };
   const runtimeLoginActive = (runtimeAccountId) => Object.values(runtimeLoginManagers)
     .some((manager) => manager.isActive?.(runtimeAccountId) === true);
+  const cliVersions = createRuntimeCliVersions({
+    paths, parentEnv: options.parentEnv, homedir: options.runtimeStorageHomedir,
+    admission: runtimeAccountAdmission, fetch: options.runtimeCliVersionFetch,
+    binaryPaths: { "grok-build": options.grokBuildBinaryPath, antigravity: options.antigravityBinaryPath,
+      pi: options.piBinaryPath, "claude-code": options.claudeCodeBinaryPath, opencode: options.openCodeBinaryPath,
+      "deepseek-harness": options.deepSeekHarnessBinaryPath },
+    assertIdle(runtime, runtimeAccountId) {
+      if (lifecycleState !== "started" || maintenanceQuiesced || !runtimeAccountActivityKnown({ runtime, runtimeAccountId })
+        || agentRuntimeProfileViews(productStore).filter(p => p.runtimeAccountId === runtimeAccountId).some(p => {
+          const binding = { runtime, runtimeAccountId, runtimeProfileId: p.runtimeProfileId };
+          return runtimeManager.isBindingActive?.(binding) || !workRunCoordinator.isRuntimeBindingIdle(binding);
+        })) {
+        throw cliVersionProtocol.failure("CLI_UPDATE_BUSY");
+      }
+    },
+    async retireIdle(runtime, runtimeAccountId) {
+      if (agentRuntimeProfileViews(productStore).some(p => p.runtimeAccountId === runtimeAccountId))
+        await invalidateRuntimeAccount({ runtimeAccountId, binding: { runtime } });
+    },
+    onReleased: () => workRunCoordinator.capacityChanged?.(),
+  });
   const runtimeAccountServiceController = options.runtimeAccountServiceController
     || (runtimeAccountStoreAvailable && runtimeAccountAuthAvailable
       && runtimeStoragePathsAvailable
@@ -1419,6 +1449,8 @@ function createAgentService(options) {
   const profileServiceController = options.profileServiceController
     || (profileStoreAvailable ? createProfileServiceController({
       productStore,
+      canChooseCreationRuntime: () => getNativeRuntimeConfig().flags.runtimeMultiBinding,
+      readAccountAdmission: id => runtimeAccountAdmission.read(id),
       runtimeManager: {
         acquire(binding, acquireOptions) {
           if (typeof runtimeManager.acquire === "function") {
@@ -1749,6 +1781,7 @@ function createAgentService(options) {
     now: options.now,
   });
   const mcpConnectorSecrets = new McpConnectorSecrets({ secretStore });
+  const googleDesktopClient = new SharedGoogleDesktopClient({ secrets: mcpConnectorSecrets, store: nativeMcpStore, homeDir: paths.homeDir });
   secretStore.setClassificationProvider?.(ref => {
     if (!nativeMcpStoreOpened) return null;
     const id = ref.startsWith("mcp-connector:") ? ref.slice(14) : null;
@@ -1761,15 +1794,24 @@ function createAgentService(options) {
     spawn: options.nativeMcpSpawn,
     env: options.parentEnv,
     secrets: mcpConnectorSecrets,
+    googleDesktopClient,
     packageLauncher: mcpPackageLauncher,
   });
   const mcpOAuthClient = options.mcpOAuthClient || new McpOAuthClient({ store: nativeMcpStore,
-    secrets: mcpConnectorSecrets, callbackPort: options.mcpOAuthCallbackPort,
-    onChange: event => mcpConnectorController.authorizationChanged(event).catch(() => {}) });
+    secrets: mcpConnectorSecrets, googleDesktopClient, callbackPort: options.mcpOAuthCallbackPort,
+    onChange: async event => {
+      if (["authorized", "signedOut"].includes(event.status)) {
+        try { await connectorWatch.revokeServer(event.id); conditionWatchService.refreshEventAccess(); }
+        catch (error) { logConditionWatchError(error); }
+      }
+      await mcpConnectorController.authorizationChanged(event).catch(() => {});
+    } });
   nativeMcpClientManager.setOAuth?.(mcpOAuthClient);
   const mcpConnectorController = options.mcpConnectorController || new McpConnectorController({
     store: nativeMcpStore, secrets: mcpConnectorSecrets, manager: nativeMcpClientManager,
-    registry: mcpRegistryClient, packageLauncher: mcpPackageLauncher, oauth: mcpOAuthClient, paths,
+    registry: mcpRegistryClient, packageLauncher: mcpPackageLauncher, oauth: mcpOAuthClient, paths, googleDesktopClient,
+    configureGoogleWorkspaceClient: options.configureGoogleWorkspaceClient
+      || (client => configureGoogleWorkspaceClient(client, { homeDir: paths.homeDir, env: options.parentEnv })),
     getSubjects: connectorSubjects, getOwner: getMcpRequestOwner,
     waitForSetupOwner: async owner => {
       if (owner.backendId && owner.backendId !== "shoggoth") {
@@ -1994,6 +2036,19 @@ function createAgentService(options) {
   const isBackgroundTaskSession = sessionKey => backgroundTaskService?.isChildSession(sessionKey) === true;
   const nativeMemorySemanticService = options.nativeMemorySemanticService || new NativeMemorySemanticService({
     paths, memoryEngine });
+  const { InspirationChatRecall } = require("./inspiration-chat-recall");
+  const inspirationChatRecall = new InspirationChatRecall({
+    store: inspirationStore, paths, embedding: () => nativeMemorySemanticService.embedding,
+    allowed(profile, run) {
+      try {
+        permissionEngine.authorize({ name: "inspiration_get", profileId: profile.id, profile, run,
+          workspace: run.workspace });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
   memoryEngine.setSemanticSearchService?.(nativeMemorySemanticService);
   const contextCompiler = options.contextCompiler || new ContextCompiler({
     projectText: (input, text) => require("../core/chat-secret-fallback").projectTextOrOriginal(temporarySecrets, { profileId: input.profile.id,
@@ -2184,6 +2239,7 @@ function createAgentService(options) {
     || (lifecycleDependencies.every(([value, methods]) => value
       && methods.every((method) => typeof value[method] === "function"))
       ? createAgentLifecycleServiceController({
+        resolveCreationModel: choice => profileServiceController.resolveCreationModel(choice),
         productStore,
         paths,
         isSensitiveValue,
@@ -2410,6 +2466,13 @@ function createAgentService(options) {
     }
   };
   const publishFederationTerminal = (run, payload) => {
+    if (watchProtocol.isComposioWatchContinuationRun(run)) {
+      // The authorization flow can resume while no chat client subscribes to
+      // this run. Invalidate history without settling any newer user send.
+      try { eventBuffer.append("chat.history.changed", { profileId: run.profileId, sessionKey: run.sourceId }); }
+      catch { /* UI synchronization cannot invalidate a durable terminal. */ }
+      return;
+    }
     const sessionKey = synchronizedSessionKey(run);
     if (!sessionKey) return;
     try {
@@ -2544,6 +2607,7 @@ function createAgentService(options) {
     }
   };
   const createDefaultWorkRunCoordinator = () => createWorkRunCoordinator({
+    inspirationChatRecall,
     prepareChatRuntime: input => chatPreparation.prepare(input),
     chatPreparationConcurrency: options.chatPreparationConcurrency,
     temporarySecrets,
@@ -2600,6 +2664,7 @@ function createAgentService(options) {
     captureExecutionProviderRoute: (profile, modelRef, providerRef) => captureExecutionProviderRoute({
       productStore, secretStore, profile, modelRef, providerRef,
     }),
+    readConversationThinkingDefault: profileServiceController?.readConversationThinkingDefault,
     assertExecutionProviderRouteCurrent: (contract) => assertExecutionProviderRouteCurrent(contract, {
       productStore, secretStore,
     }),
@@ -2697,6 +2762,8 @@ function createAgentService(options) {
     productStore,
     chatSessionStore,
     transcriptStore,
+    getReadableInstanceNonce: () => lifecycleState === "started" && !maintenanceQuiesced
+      && pendingCommandInbox.isLocked?.() === false && !pendingCommandInbox.commitUncertain ? instanceNonce : null,
     coordinator,
     getRunUsage: (profileId, runId) => tokenUsageStore.list({ profileId, runId }),
     getBackgroundReportPages: (session, event) => backgroundTaskService?.reportPageParts?.(session, event),
@@ -2758,6 +2825,11 @@ function createAgentService(options) {
   let workRunCoordinator = options.workRunCoordinator || createDefaultWorkRunCoordinator();
   const pageController = options.pageController || new PageController({
     storageDir: path.join(paths.stateDir, "pages"),
+    sourceProvider: require("./page-source-reader").createPageSourceProvider({
+      request: options.pageSourceRequest,
+      connectors: nativeMcpStore, manager: nativeMcpClientManager,
+      getProfile: id => productStore.getAgentProfile(id),
+    }),
     workDispatcher,
     chatSessionStore,
     transcriptStore,
@@ -2771,6 +2843,7 @@ function createAgentService(options) {
   }
   const conversationRecallService = options.conversationRecallService || new ConversationRecallService({
     paths, transcriptStore, chatSessionStore, workDispatcher, memoryStore,
+    isPrivateSession: key => backgroundTaskStore.isSideChatSession(key),
     isProactiveRunCurrent: run => {
       try {
         const current = workDispatcher.getRun(run.id);
@@ -2902,7 +2975,8 @@ function createAgentService(options) {
     randomUUID: options.randomUUID,
   });
   backgroundTaskService = options.backgroundTaskService || new (require("./background-task-service").BackgroundTaskService)({
-    store: backgroundTaskStore, paths, productStore, chatSessionStore, transcriptStore, agentFileStore,
+    store: backgroundTaskStore, paths, productStore, chatSessionStore, transcriptStore, agentFileStore, checkpointStore: conversationCheckpointStore,
+    recallPolicy: memoryEngine.recallPolicy,
     projectMessage: (session, text) => require("../core/chat-secret-fallback").projectTextOrOriginal(temporarySecrets,
       { profileId: session.profileId, sessionId: session.sessionKey }, text),
     getChatServiceController: () => chatServiceController,
@@ -3093,9 +3167,48 @@ function createAgentService(options) {
     const code = /^[A-Z0-9_]{1,80}$/u.test(error?.code ?? "") ? error.code : "UNKNOWN";
     console.error(`[agent-service] condition watch unavailable: ${code}`);
   }
+  const composioWatch = new ComposioWatch({ secretStore, now: options.now, fetchImpl: options.composioWatchFetch,
+    openStream: options.composioWatchOpenStream,
+    allowed: profileId => nativeMcpStoreOpened && nativeMcpStore.list().servers.some(({ id }) =>
+      isComposioConnector(nativeMcpStore.getPrivate(id)) && nativeMcpStore.isAvailable(id, profileId)),
+    allowPersonal: profileId => productStore.getAgentProfile(profileId)?.enabled === true,
+    receive: event => conditionWatchService.acceptComposioEvent(event),
+  });
+  const streams = new ConnectorWatchStreams({ paths, store: nativeMcpStore, manager: nativeMcpClientManager, lark: larkCliConnectorController });
+  const connectorWatch = new ConnectorEventWatch({ secretStore, now: options.now, streamDriver: streams, fetchImpl: options.connectorWatchFetch,
+    hasWatch: triggerId => conditionWatchStore.eventWatches(triggerId).some(w => w.state === "enabled"),
+    candidates: profileId => {
+      const available = nativeMcpStoreOpened ? nativeMcpStore.list().servers
+        .filter(s => nativeMcpStore.isAvailable(s.id, profileId)).flatMap(matchingWatchProviders) : [];
+      try { if (larkCliConnectorController.agentInstallation()) available.push("lark-cli"); } catch {}
+      return [...new Set(available)];
+    },
+    authority: row => {
+      if (!nativeMcpStoreOpened || productStore.getAgentProfile(row.profileId)?.enabled !== true) return null;
+      if (row.provider === "lark-cli") {
+        try {
+          if (row.serverId !== "shoggoth-lark-cli") return null;
+          return watchProtocol.digest([row.serverId, larkCliConnectorController.agentInstallation().cliPath]);
+        } catch { return null; }
+      }
+      if (!nativeMcpStore.isAvailable(row.serverId, row.profileId)) return null;
+      const record = nativeMcpStore.getPrivate(row.serverId);
+      if (row.provider === "filesystem") {
+        if (record.transport?.kind !== "stdio-package" || record.transport.identifier !== "@modelcontextprotocol/server-filesystem") return null;
+      } else if (["agently-mail","obsidian"].includes(row.provider)) {
+        const match = require("./official-skill-mcp-launch").matchOfficialSkillBridgeLaunch(record.transport.command, record.transport.args, { paths });
+        if (match?.provider !== row.provider) return null;
+      } else if (row.provider !== "mcp-resource" && !matchesConnector(row.provider, nativeMcpStore.get(row.serverId))) return null;
+      return watchProtocol.digest([record.id, record.createdAt, record.source, record.transport, record.auth, record.secretRef]);
+    },
+    receive: event => conditionWatchService.acceptConnectorEvent("connector_event", event),
+  });
   const conditionWatchService = new ConditionWatchService({
+    composio: composioWatch, connectors: connectorWatch,
     store: conditionWatchStore, products: productStore, sessions: chatSessionStore,
     transcripts: transcriptStore, groups: groupChatService, sanitize: sanitizeSummary,
+    definitions: agentDefinitionStore, recallPolicy: memoryEngine.recallPolicy,
+    projectText: (target, text) => temporarySecrets.projectText({ profileId: target.profileId, sessionId: target.sessionKey || target.groupId }, text),
     resolveReview: profileId => workRunCoordinator.resolveConditionWatchReview(profileId),
     generateReview: request => workRunCoordinator.generateConditionWatchReviewText(request),
     getRunSessionKey: run => workRunCoordinator.getRunSessionKey(run),
@@ -3114,6 +3227,16 @@ function createAgentService(options) {
     now: options.now, setTimer: options.setConditionWatchTimer, clearTimer: options.clearConditionWatchTimer,
     readProbe: options.conditionWatchReadProbe, onError: logConditionWatchError,
   });
+  const composioPersonalSetup = new (require("./composio-watch-connect").ComposioWatchConnect)({
+    watches: conditionWatchService, receiver: composioWatch, now: options.now, fetchImpl: options.composioWatchConnectFetch,
+    runStatus: runId => workDispatcher.getRun(runId)?.status,
+    resume: async ({ target, setupId, alias }) => {
+      conditionWatchService.refreshEventAccess();
+      return workRunCoordinator.send({ ...watchProtocol.composioWatchContinuation(setupId, alias), sessionKey: target.sessionKey },
+      { acceptanceOnly: true });
+    },
+  });
+  conditionWatchService.composioPersonalSetup = composioPersonalSetup;
   const groupCronDelivery = new (require("./group-cron-delivery").GroupCronDelivery)({
     cronStore: nativeCronStore, groupChat: groupChatService, dispatcher: workDispatcher,
     sessions: chatSessionStore, transcripts: transcriptStore,
@@ -3399,6 +3522,10 @@ function createAgentService(options) {
     }
     const controller = new McpProductToolController({
       secretExecution,
+      mcpTelemetry: require("../core/product-telemetry-mcp").createMcpTelemetryBridge(paths.userDataRoot, Date.now, () => {
+        const { status, preferences } = browserConfigStore.getTelemetryPreferences();
+        return status === "ok" && preferences.enabled && preferences.detailedEnabled;
+      }),
       getSecretScope: async (authority, scope) => {
         scope?.assertCurrent();
         if (authority.federationClient) {
@@ -4619,6 +4746,7 @@ function createAgentService(options) {
         mcpCredentialsLocked: mcpSessionManager === null,
         activeMemoryCommands: Boolean(shoggothMemory),
         nativeCliDiscovery: true,
+        nativeCliVersions: true,
         chatAcceptanceV1: workRunCoordinator.acceptsChatReceipts === true,
       };
     } else if (request.method === "service.mcpAuth.migrateKeychain") {
@@ -4680,6 +4808,7 @@ function createAgentService(options) {
         if (request.method === "background.task.list") result = { tasks: backgroundTaskService.list(sessionKey) };
         else if (request.method === "background.task.approvals") result = { approvals: backgroundTaskService.listApprovals() };
         else if (request.method === "background.task.get") result = backgroundTaskService.detail(sessionKey, input.taskId);
+        else if (request.method === "background.chat.start") result = await backgroundTaskService.startSideChat(sessionKey, input);
         else if (request.method === "background.task.session") result = backgroundTaskService.conversationSession(sessionKey, input.taskId);
         else if (request.method === "background.task.send") result = await backgroundTaskService.uiSend(sessionKey, input);
         else if (request.method === "background.task.cancel") result = await backgroundTaskService.uiCancel(sessionKey, input);
@@ -4713,7 +4842,13 @@ function createAgentService(options) {
       try {
         if (!exactObject(request, [...baseFields, "params"])) throw serviceError("OFFICIAL_SKILL_INVALID_ARGUMENT", "官方连接器请求无效");
         const params = validateOfficialSkillParams(request.method, request.params);
+        const oldWatchServer = ["agently-mail","obsidian"].includes(params.id) && (request.method === "connector.official.remove"
+          || request.method === "connector.official.account" && ["logout","start","bind"].includes(params.action))
+          ? officialSkillConnectorController.status(params.id).serverId : null;
         result = validateOfficialSkillResult(request.method, await officialSkillConnectorController.handle(request.method, params));
+        if (oldWatchServer) {
+          await connectorWatch.revokeServer(oldWatchServer); conditionWatchService.refreshEventAccess();
+        }
       } catch (error) {
         const safe = officialSkillPublicError(error);
         errorResponse(socket, id, safe.code, safe.message); return;
@@ -4723,6 +4858,9 @@ function createAgentService(options) {
         if (!exactObject(request, [...baseFields, "params"])) throw serviceError("LARK_CLI_INVALID_ARGUMENT", "飞书连接器请求无效");
         const params = validateLarkCliParams(request.method, request.params);
         result = validateLarkCliResult(request.method, await larkCliConnectorController.handle(request.method, params));
+        if (["connector.lark.remove","connector.lark.setup.start"].includes(request.method)) {
+          await connectorWatch.revokeServer("shoggoth-lark-cli"); conditionWatchService.refreshEventAccess();
+        }
       } catch (error) {
         const safe = larkCliPublicError(error);
         errorResponse(socket, id, safe.code, safe.message); return;
@@ -4742,7 +4880,22 @@ function createAgentService(options) {
       try {
         if (!exactObject(request, [...baseFields, "params"])) throw serviceError("CONNECTOR_REQUEST_INVALID", "连接器请求无效");
         try { validateConnectorParams(request.method, request.params); } catch { throw serviceError("CONNECTOR_REQUEST_INVALID", "连接器参数无效"); }
-        result = await mcpConnectorController.handle(request.method, request.params);
+        const refreshWatches = ["connector.mcp.agents.set", "connector.mcp.update", "connector.mcp.remove", "connector.mcp.rebind",
+          "connector.mcp.credentials.update"].includes(request.method) && nativeMcpStoreOpened;
+        if (request.method.startsWith("connector.mcp.watch-connect.")) {
+          const { setupId, accountId } = request.params;
+          const owner = await getMcpRequestOwner(request.params);
+          const target = conditionWatchService.composioSetupTarget(owner);
+          if (request.method.endsWith(".list")) result = composioPersonalSetup.list(target);
+          else if (request.method.endsWith(".start")) result = await composioPersonalSetup.start(target, setupId, accountId);
+          else result = composioPersonalSetup.cancel(target, setupId);
+        } else result = await mcpConnectorController.handle(request.method, request.params);
+        if (refreshWatches) {
+          if (["connector.mcp.remove","connector.mcp.rebind","connector.mcp.credentials.update"].includes(request.method)) {
+            await connectorWatch.revokeServer(request.params.id);
+          }
+          try { conditionWatchService.refreshEventAccess(); } catch (error) { logConditionWatchError(error); }
+        }
       } catch (error) {
         const publicError = connectorPublicError(error);
         errorResponse(socket, id, publicError.code, publicError.message);
@@ -4815,6 +4968,16 @@ function createAgentService(options) {
       }
       if (!validateAuthResult(request.method, result)) {
         errorResponse(socket, id, "AUTH_RESPONSE_INVALID", "账户认证响应无效");
+        return;
+      }
+    } else if ([cliVersionProtocol.READ, cliVersionProtocol.UPDATE].includes(request.method)) {
+      try {
+        if (!exactObject(request, [...baseFields, "params"])) throw cliVersionProtocol.failure("INVALID_PARAMS");
+        result = await cliVersions.handle(request.method, request.params);
+      } catch (error) {
+        const code = error?.code === "INVALID_PARAMS" || Object.hasOwn(cliVersionProtocol.ERRORS, error?.code)
+          ? error.code : "CLI_VERSION_UNAVAILABLE";
+        errorResponse(socket, id, code, cliVersionProtocol.failure(code).message);
         return;
       }
     } else if (request.method === SYSTEM_CLI_DISCOVERY_METHOD) {
@@ -4943,6 +5106,10 @@ function createAgentService(options) {
           throw serviceError("INVALID_PARAMS", "RuntimeAccount request envelope is invalid");
         }
         const params = validateRuntimeAccountServiceParams(request.method, request.params);
+        if (["runtime.account.login.start", "runtime.account.login.provider.start", "runtime.account.login.apikey",
+          "runtime.account.logout"].includes(request.method) && cliVersions.isChanging(params.runtimeAccountId)) {
+          throw serviceError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
+        }
         result = await runtimeAccountServiceController.handle(request.method, params);
         result = validateRuntimeAccountServiceResult(request.method, result);
       } catch (error) {
@@ -5113,6 +5280,44 @@ function createAgentService(options) {
       } catch (error) {
         const safe = webSettingsProtocol.publicError(error);
         errorResponse(socket, id, safe.code, safe.message); return;
+      }
+    } else if (["watch.connector.configure", "watch.connector.github", "watch.connector.resources"].includes(request.method)) {
+      try {
+        if (!exactObject(request, [...baseFields, "params"])) watchProtocol.fail();
+        if (request.method === "watch.connector.resources") {
+          const { profileId, serverId } = request.params || {};
+          if (!watchProtocol.fields(request.params, ["profileId","serverId"]) || !nativeMcpStoreOpened
+            || productStore.getAgentProfile(profileId)?.enabled !== true || !nativeMcpStore.isAvailable(serverId, profileId)) watchProtocol.fail("WATCH_ACCESS_DENIED");
+          try {
+            const uris = await nativeMcpClientManager.resourceChannel(serverId, null, { signal: AbortSignal.timeout(10_000) });
+            result = { subscribable: true, resources: uris.filter(uri => sanitizeSummary(uri)).slice(0, 128) };
+          } catch (error) {
+            if (error.code !== "WATCH_CONNECTOR_EVENT") throw error;
+            result = { subscribable: false, resources: [] };
+          }
+        } else if (request.method === "watch.connector.github") {
+          result = await require("./github-watch-registration").registerGitHubWatch(request.params, {
+            store: nativeMcpStore, oauth: mcpOAuthClient, receiver: connectorWatch, fetchImpl: options.connectorWatchFetch,
+          });
+        } else {
+          if (!watchProtocol.fields(request.params, [], ["grant", "port", "inspect", "remove"])) watchProtocol.fail();
+          result = await connectorWatch.configure(request.params);
+        }
+        conditionWatchService.refreshEventAccess();
+      } catch (error) {
+        const code = Object.hasOwn(watchProtocol.MESSAGES, error?.code) ? error.code : "WATCH_UNAVAILABLE";
+        errorResponse(socket, id, code, watchProtocol.MESSAGES[code]); return;
+      }
+    } else if (request.method === "watch.composio.configure") {
+      try {
+        if (!exactObject(request, [...baseFields, "params"]) || !watchProtocol.fields(request.params, ["project"], ["replace"])
+          || request.params.replace !== undefined && typeof request.params.replace !== "boolean"
+          || Array.isArray(request.params.project?.accounts) && request.params.project.accounts.some(account => account?.personalConsent !== undefined)) watchProtocol.fail();
+        result = await composioWatch.configure(request.params.project, request.params.replace);
+        conditionWatchService.refreshEventAccess();
+      } catch (error) {
+        const code = Object.hasOwn(watchProtocol.MESSAGES, error?.code) ? error.code : "WATCH_UNAVAILABLE";
+        errorResponse(socket, id, code, watchProtocol.MESSAGES[code]); return;
       }
     } else if (Object.hasOwn(watchProtocol.METHODS, request.method)) {
       try {
@@ -5961,7 +6166,7 @@ function createAgentService(options) {
           void backgroundTaskService.recover().catch(() => console.error("[agent-service] background task recovery deferred"));
           if (domainAvailability.cron.available) void cronReportIndex.rebuild();
           if (conditionWatchStoreOpened) {
-            try { conditionWatchService.open(); } catch (error) { logConditionWatchError(error); }
+            try { await conditionWatchService.open(); } catch (error) { logConditionWatchError(error); }
           }
           if (isGroupCronDeliveryCurrent(generation)) {
             setImmediate(() => {
@@ -5973,6 +6178,7 @@ function createAgentService(options) {
           stallMonitor.start();
           // Model validation and indexing run off the launch/admission path.
           void nativeMemorySemanticService.start().catch(() => {});
+          inspirationChatRecall.start();
           memoryCandidateAbortController = new AbortController();
           // Recover terminal callbacks lost at a crash, and page tails that
           // exceeded the previous bounded extraction wake.
@@ -6119,6 +6325,7 @@ function createAgentService(options) {
       try { socket.destroy(); } catch (error) { errors.push(error); }
     }
     bridgeSockets.clear();
+    await cliVersions.drain();
     const activeServer = server;
     server = null;
     let closePromise = Promise.resolve();
@@ -6320,6 +6527,7 @@ function createAgentService(options) {
     }
     if (inspirationStoreOpened) {
       inspirationStoreOpened = false;
+      try { inspirationChatRecall.close(); } catch (error) { errors.push(error); }
       try { inspirationStore.close(); } catch (error) { errors.push(error); }
     }
     if (hookStoreOpened) {

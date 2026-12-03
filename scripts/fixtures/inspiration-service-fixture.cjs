@@ -28,7 +28,7 @@ const ROOT = path.resolve(__dirname, '../..');
 
 async function startInspirationFixture(options = {}) {
   // Leave room for app-host.sock within macOS's Unix socket path limit.
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shg-insp-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(options.tempDir || os.tmpdir(), 'shg-insp-')));
   const paths = resolveServicePaths({ homeDir: options.isolatedHome ? root : undefined, trustedRoot: root, stateRoot: path.join(root, 'state'),
     profileRoot: path.join(root, 'profiles'), cacheRoot: path.join(root, 'cache') });
   const safeStorage = { isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(value), decryptString: (value) => Buffer.from(value).toString() };
@@ -38,7 +38,7 @@ async function startInspirationFixture(options = {}) {
   // The Host consumes the Pool's parentEnv, not the resolver's copy. Keep the
   // fake runtime isolated from ambient homes and conflicting proxy aliases.
   const parentEnv = { HOME: root, PATH: process.env.PATH, TMPDIR: root, NO_PROXY: '127.0.0.1,localhost,::1' };
-  const runtimePool = new CodexRuntimePool({ paths, repoRoot: ROOT, failureThreshold: 100, parentEnv,
+  const runtimePool = options.createRuntimePool?.({ root, paths, parentEnv }) || new CodexRuntimePool({ paths, repoRoot: ROOT, failureThreshold: 100, parentEnv,
     runtimeAccountResolver: { parentEnv: { ...parentEnv, CODEX_HOME: path.join(root, 'isolated-codex-home') }, userHome: root,
       resolve(binding, account) {
       const home = prepareCodexRuntimeAccountHome(paths, binding.runtimeAccountId);
@@ -133,7 +133,7 @@ async function startInspirationFixture(options = {}) {
     });
   });
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
-  const proxy = await startProxyGateway({ port: 0, getUpstreamUrl: () => `ws://127.0.0.1:${upstream.address().port}`,
+  const proxy = await startProxyGateway({ port: 0, getUpstreamUrl: () => options.nativeOnly ? "" : `ws://127.0.0.1:${upstream.address().port}`,
     registry, workAdmissionGate: createWorkAdmissionGate() });
   const identity = generateIdentity();
   const staticServer = await startStaticServer(options.port || 0, { registry, chatUpstreamUrl: proxy.url, chatOrigin: 'http://127.0.0.1',

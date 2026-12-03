@@ -73,4 +73,4 @@ function scoreCjkCandidate(text, terms) {
   return Math.min(0.95, 0.25 + 0.5 * coverage + 0.2 * density);
 }
 
-module.exports = { hasCjk, planCjkQueryTerms, scoreCjkCandidate, cjkQueryVariants, cjkContentWords };
+module.exports = { hasCjk, planCjkQueryTerms, scoreCjkCandidate, cjkQueryVariants, cjkContentWords, foldChinese };

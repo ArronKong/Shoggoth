@@ -1,6 +1,7 @@
 "use strict";
 
-const { modelCapabilities } = require("./chat-model-settings");
+const { conversationThinkingDefault, modelCapabilities } = require("./chat-model-settings");
+const { matchesRuntimeModel } = require("./runtime-model-selection");
 const { inputTokenLimit, catalogModelTokenLimits } = require("./context-request-budget");
 const { knownEndpointReasoningOptions } = require("./model-reasoning-catalog");
 const { isRuntimeIncompatible } = require("./runtime-compatibility");
@@ -535,7 +536,7 @@ function createProfileServiceController(options = {}) {
     return validateProfileServiceResult("profile.auth.read", auth);
   }
 
-  async function requireCatalogModel(modelId, readPage) {
+  async function requireCatalogModel(modelId, readPage, runtime) {
     let cursor = null;
     let items = 0;
     let bytes = 0;
@@ -548,7 +549,7 @@ function createProfileServiceController(options = {}) {
         if (items > MAX_MODEL_ITEMS || bytes > MAX_MODEL_BYTES) {
           throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog exceeds safety limits");
         }
-        if (model.id === modelId) return model;
+        if (modelId === null ? model.isDefault : matchesRuntimeModel(runtime, modelId, model)) return model;
       }
       if (!page.hasMore) break;
       if (page.nextCursor === null || page.nextCursor === cursor || cursors.has(page.nextCursor)) {
@@ -566,6 +567,71 @@ function createProfileServiceController(options = {}) {
     return { host, model, assertCurrent };
   }
 
+  async function readConversationThinkingDefault(profile, modelId, providerRef) {
+    const generation = lifecycleGeneration;
+    try {
+      let model;
+      if (codexSessionProvider.supportsSessionProviders(profile)) {
+        const source = providerRef === undefined ? profile.providerRef : providerRef;
+        model = codexSessionProvider.providerRequiresOpenaiAuth(productStore, source)
+          ? (await readChatGptModel(profile, modelId, generation)).model
+          : await readConfiguredModel(profile, source, modelId);
+      } else {
+        model = await requireCatalogModel(modelId, page => readRuntimeModelPage(profile, page, generation), profile.runtime);
+      }
+      const level = conversationThinkingDefault(model.capabilities);
+      return level === null ? null : { model: model.id, level };
+    } catch (error) {
+      if (["PROFILE_MODEL_CATALOG_UNAVAILABLE", "PROFILE_MODEL_NOT_AVAILABLE", "PROFILE_AUTH_REQUIRED",
+        "RUNTIME_CAPABILITY_UNSUPPORTED"].includes(dataErrorCode(error))) return null;
+      throw error;
+    }
+  }
+
+  async function validateDefaultModel(target, model, modelProviderRef, generation) {
+    if (!codexSessionProvider.supportsSessionProviders(target)) {
+      if (modelProviderRef !== undefined) throw profileError("AGENT_BINDING_INVALID", "Unexpected model source");
+      await requireCatalogModel(model, page => readRuntimeModelPage(target, page, generation));
+      return null;
+    }
+    const providerRef = codexSessionProvider.resolveProviderSelection(productStore, target, modelProviderRef);
+    if (providerRef === null) await readChatGptModel(target, model, generation);
+    else assertOpenAiProviderIsExclusive(target.id, loadReadyProvider(providerRef, model));
+    return providerRef;
+  }
+
+  // Use the protected Agent's account catalog before the new Profile exists.
+  // Other Agents' private provider presets cannot be inherited by a new Agent.
+  async function resolveCreationModel({ runtimeAccountId, model, modelProviderRef }) {
+    const generation = lifecycleGeneration;
+    assertAccepting(generation);
+    const catalogId = require("./product-store").DEFAULT_AGENT_PROFILE_ID;
+    const state = productStore.getAgentRuntimeBindings(catalogId);
+    const binding = state.bindings.find(entry => entry.enabled && entry.runtimeAccountId === runtimeAccountId);
+    const unavailable = () => profileError("AGENT_CREATE_MODEL_UNAVAILABLE", "Selected default model is unavailable");
+    if (!binding) throw unavailable();
+    const target = productStore.resolveAgentRuntimeProfile(catalogId, binding.id);
+    const harness = codexSessionProvider.supportsSessionProviders(target);
+    const admission = options.readAccountAdmission?.(runtimeAccountId);
+    const assertAvailable = () => {
+      const current = options.readAccountAdmission?.(runtimeAccountId);
+      if (!require("../runtime-availability").isRuntimeAvailable(target.runtime) || current?.mutationActive
+        || current?.generation !== admission?.generation || (!harness && !options.canChooseCreationRuntime?.())) throw unavailable();
+      if (harness && modelProviderRef !== codexSessionProvider.CHATGPT_SELECTION
+        && !codexSessionProvider.shoggothEndpoints(productStore).some(provider => provider.id === modelProviderRef)) throw unavailable();
+    };
+    try {
+      assertAvailable();
+      const providerRef = await validateDefaultModel(target, model, modelProviderRef, generation);
+      assertProfileStillCurrent(target, generation);
+      assertAvailable();
+      return { runtime: target.runtime, runtimeAccountId, providerRef };
+    } catch {
+      assertAccepting(generation);
+      throw unavailable();
+    }
+  }
+
   async function selectAgentDefaultModel({ profileId, bindingId, revision, model, modelProviderRef }, assertAvailable) {
     const generation = lifecycleGeneration;
     assertAccepting(generation);
@@ -573,22 +639,10 @@ function createProfileServiceController(options = {}) {
     if (profile.backendId !== "shoggoth") throw profileError("AGENT_BINDING_NOT_FOUND", "Agent is not owned by this Service");
     if (profile.bindingsRevision !== revision) throw profileError("AGENT_BINDING_REVISION_CONFLICT", "Binding changed");
     const target = productStore.resolveAgentRuntimeProfile(profileId, bindingId);
-    const harness = codexSessionProvider.supportsSessionProviders(target);
-    if (!harness && modelProviderRef !== undefined) throw profileError("AGENT_BINDING_INVALID", "Unexpected model source");
     assertAvailable();
     let providerRef = null;
     try {
-      if (harness) {
-        providerRef = codexSessionProvider.resolveProviderSelection(productStore, target, modelProviderRef);
-        if (providerRef === null) {
-          await readChatGptModel(target, model, generation);
-        } else {
-          const provider = loadReadyProvider(providerRef, model);
-          assertOpenAiProviderIsExclusive(profileId, provider);
-        }
-      } else {
-        await requireCatalogModel(model, page => readRuntimeModelPage(target, page, generation));
-      }
+      providerRef = await validateDefaultModel(target, model, modelProviderRef, generation);
       assertProfileStillCurrent(target, generation);
     } catch (error) {
       if (dataErrorCode(error) === "PROFILE_OPERATION_CONFLICT") {
@@ -816,8 +870,10 @@ function createProfileServiceController(options = {}) {
     },
 
     selectAgentDefaultModel,
+    resolveCreationModel,
     readConfiguredModel,
     readChatGptModel,
+    readConversationThinkingDefault,
 
     handle(method, rawParams) {
       let params;

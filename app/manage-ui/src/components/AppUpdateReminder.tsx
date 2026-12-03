@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Toast } from "@base-ui/react/toast";
 import { useTranslation } from "react-i18next";
 import { appUpdateBridge, getAppUpdateInstallPhase, observeAppUpdateState, type AppUpdateState } from "../lib/appUpdate";
@@ -136,6 +136,7 @@ export default function AppUpdateReminder() {
   const version = state.availableVersion;
   const downloading = !state.canInstall && (pending === "download" || isDownloading(state));
   const progress = Math.round(state.progress ?? 0);
+  const iconSize = state.canInstall ? 18 : 16;
   const disabled = pending !== null || (!state.canCheck && !state.canInstall);
   let label = t("nav.appUpdate", { version });
   if (installPhase) label = t(`settings.appUpdate.installProgress.${installPhase}.title`);
@@ -159,17 +160,19 @@ export default function AppUpdateReminder() {
         else void runAction("download", version);
       }}
     >
-      {downloading && <svg className={styles.ring} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-        <circle className={styles.track} cx="14" cy="14" r="12.5" />
-        <circle className={styles.fill} cx="14" cy="14" r="12.5" pathLength="100" strokeDasharray="100"
-          strokeDashoffset={100 - progress} transform="rotate(-90 14 14)" />
-      </svg>}
-      {installPhase ? <span className="ui-activity-indicator" aria-hidden="true" /> : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {state.canInstall
-          ? <path d="M20 4v5h-5m4.6-.4A8 8 0 1 0 20 15" />
-          : <path d="M12 3v11m-4-4 4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />}
-      </svg>}
+      {installPhase ? (
+        <span className="ui-activity-indicator" aria-hidden="true" />
+      ) : downloading ? (
+        <span className={styles.progressRing} aria-hidden="true"
+          style={{ "--app-update-progress": `${progress}%` } as CSSProperties} />
+      ) : (
+        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={state.canInstall
+            ? "M20 4v5h-5m4.6-.4A8 8 0 1 0 20 15"
+            : "M12 3v11m-4-4 4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"} />
+        </svg>
+      )}
     </button>
   );
 }

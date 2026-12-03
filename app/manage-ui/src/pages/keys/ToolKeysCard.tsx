@@ -204,7 +204,7 @@ export function ToolKeyRow({
           <TextInput
             autoFocus
             type={item.isPassword ? "password" : "text"}
-            className="field-input field-mono"
+            className="field-mono"
             value={editValue}
             autoComplete="off"
             aria-label={item.key}
@@ -337,7 +337,7 @@ export function ToolKeysCard({
               <div className={styles.addRow}>
                 <TextInput
                   autoFocus
-                  className="field-input field-mono"
+                  className="field-mono"
                   value={newKey}
                   disabled={addingBusy}
                   autoComplete="off"
@@ -351,7 +351,7 @@ export function ToolKeysCard({
                 />
                 <TextInput
                   type="password"
-                  className="field-input field-mono"
+                  className="field-mono"
                   value={newValue}
                   disabled={addingBusy}
                   autoComplete="off"

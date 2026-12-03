@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -98,6 +99,118 @@ test("OAuth DCR, PKCE, resource, state forgery/replay, refresh serialization and
     await assert.rejects(oauth.authorization("oauth", { forceRefresh: true }), e => e.code === "MCP_AUTH_REQUIRED");
     assert.equal((await secrets.read("oauth")).oauthToken, undefined);
   } finally { await manager.close(); await oauth.close(); await fixture.close(); }
+});
+test("Gemini Notebook uses Google desktop OAuth, checks account access and refreshes before tool dispatch", async () => {
+  const id = "gemini-notebook", endpoint = "https://notebook.googleapis.com/mcp";
+  const scope = "https://www.googleapis.com/auth/notebook";
+  const clientId = "1234-test.apps.googleusercontent.com", clientSecret = "google-desktop-test-secret";
+  const store = storeOf(remote(id, endpoint, "oauth-client"));
+  const secrets = memorySecrets();
+  store.update({ id, patch: { secretRef: await secrets.write(id, { oauthClient: { clientId, clientSecret } }) } });
+  let now = Date.now(), authorizationUrl, refreshCount = 0, refreshUnavailable = false, notebookAllowed = true;
+  const toolNames = ["list_notebooks", "create_source"];
+  const calls = [];
+  const fetchFixture = async (url, init) => {
+    if (String(url) === "https://oauth2.googleapis.com/token") {
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get("client_id"), clientId);
+      assert.equal(form.get("client_secret"), clientSecret);
+      assert.equal(form.has("resource"), false);
+      if (form.get("grant_type") === "authorization_code") {
+        assert.equal(form.get("code"), "google-fixture-code");
+        assert.equal(form.get("redirect_uri"), authorizationUrl.searchParams.get("redirect_uri"));
+        assert.equal(crypto.createHash("sha256").update(form.get("code_verifier")).digest("base64url"),
+          authorizationUrl.searchParams.get("code_challenge"));
+        return Response.json({ access_token: "google-access-first", refresh_token: "google-refresh", token_type: "Bearer", scope, expires_in: 3600 });
+      }
+      assert.equal(form.get("grant_type"), "refresh_token");
+      assert.equal(form.get("refresh_token"), "google-refresh");
+      refreshCount += 1;
+      if (refreshUnavailable) return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
+      return Response.json({ access_token: "google-access-refreshed", token_type: "Bearer", expires_in: 3600 });
+    }
+    assert.equal(String(url), endpoint);
+    if (init.method === "GET") return new Response(null, { status: 405 });
+    const request = JSON.parse(init.body);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("authorization"), refreshCount ? "Bearer google-access-refreshed" : "Bearer google-access-first");
+    if (request.id === undefined) return new Response(null, { status: 202 });
+    let result;
+    if (request.method === "initialize") {
+      result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "Notebook fixture", version: "1" } };
+    } else if (request.method === "tools/list") {
+      result = { tools: toolNames.map(name => ({ name, inputSchema: { type: "object" } })) };
+    } else {
+      assert.equal(request.method, "tools/call");
+      calls.push({ name: request.params.name, arguments: request.params.arguments });
+      const notebook = request.params.name === "list_notebooks";
+      if (notebook && notebookAllowed === "disabled") {
+        return Response.json({ jsonrpc: "2.0", id: request.id, result: { isError: true,
+          content: [{ type: "text", text: "Gemini Notebook API has not been used in project 123456 before or it is disabled." }] } }, { status: 403 });
+      }
+      result = {
+        content: [],
+        ...(notebook && !notebookAllowed ? { isError: true } : {
+          structuredContent: notebook ? { notebooks: [{ name: "notebooks/fixture" }] } : { name: "notebooks/fixture/sources/markdown", state: "ACTIVE" },
+        }),
+      };
+    }
+    return Response.json({ jsonrpc: "2.0", id: request.id, result });
+  };
+  const oauth = new McpOAuthClient({ store, secrets, callbackPort: await freePort(), now: () => now, fetch: fetchFixture });
+  const manager = new NativeMcpClientManager({ store, secrets, oauth, fetch: fetchFixture });
+  try {
+    await assert.rejects(manager.listTools(id, { checkAccount: true }), { code: "MCP_AUTH_REQUIRED" });
+    const signIn = await oauth.start(id);
+    authorizationUrl = new URL(signIn.authorizationUrl);
+    assert.equal(authorizationUrl.origin + authorizationUrl.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+    assert.equal(authorizationUrl.searchParams.get("scope"), scope);
+    assert.equal(authorizationUrl.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(authorizationUrl.searchParams.get("access_type"), "offline");
+    assert.equal(authorizationUrl.searchParams.has("resource"), false);
+    const callback = new URL(signIn.redirectUri);
+    callback.searchParams.set("code", "google-fixture-code");
+    callback.searchParams.set("state", authorizationUrl.searchParams.get("state"));
+    assert.equal((await fetch(callback)).status, 200);
+    assert.equal(oauth.get(signIn.signInId).status, "authorized");
+    assert.equal((await fetch(callback)).status, 400);
+    assert.equal((await manager.listTools(id)).length, 2);
+    assert.equal(calls.length, 0, "public tool discovery is separate from the account check");
+    notebookAllowed = false;
+    await assert.rejects(manager.listTools(id, { checkAccount: true }), { code: "MCP_SERVER_PROBE_FAILED" });
+    notebookAllowed = "disabled";
+    await assert.rejects(manager.listTools(id, { checkAccount: true }), { code: "MCP_GEMINI_NOTEBOOK_API_DISABLED" });
+    await assert.rejects(manager.callTool(id, "list_notebooks", { pageSize: 1 }), { code: "MCP_SERVER_RESULT_UNKNOWN" });
+    notebookAllowed = true;
+    assert.equal((await manager.listTools(id, { checkAccount: true })).length, 2);
+    assert.deepEqual(calls.at(-1), { name: "list_notebooks", arguments: { pageSize: 1 } });
+
+    await manager.close();
+    await oauth.close();
+    oauth.open();
+    manager.open();
+    now += 3_590_000;
+    refreshUnavailable = true;
+    await assert.rejects(oauth.authorization(id), { code: "MCP_SERVER_CONNECTION_FAILED" });
+    assert.equal((await secrets.read(id)).oauthToken.refresh_token, "google-refresh");
+    refreshUnavailable = false;
+    const source = { parent: "notebooks/fixture", source: { displayName: "Fixture", mimeType: "text/markdown", textContent: { content: "# Verification" } } };
+    const [listed, imported] = await Promise.all([
+      manager.callTool(id, "list_notebooks", { pageSize: 1 }), manager.callTool(id, "create_source", source),
+    ]);
+    assert.deepEqual(listed.structuredContent, { notebooks: [{ name: "notebooks/fixture" }] });
+    assert.equal(imported.structuredContent.state, "ACTIVE");
+    assert.deepEqual(calls.filter(call => call.name === "create_source"), [{ name: "create_source", arguments: source }]);
+    assert.equal(refreshCount, 2, "a transient failure followed by one shared successful refresh");
+    assert.equal((await secrets.read(id)).oauthToken.refresh_token, "google-refresh");
+
+    const { oauthDiscovery } = await secrets.read(id);
+    await secrets.write(id, { oauthDiscovery: null });
+    await assert.rejects(oauth.authorization(id), { code: "MCP_OAUTH_CLIENT_CHANGED" });
+    await secrets.write(id, { oauthDiscovery });
+    store.update({ id, patch: { transport: remote(id, "https://example.com/mcp").transport } });
+    await assert.rejects(oauth.authorization(id), { code: "MCP_OAUTH_CLIENT_CHANGED" });
+  } finally { await manager.close(); await oauth.close(); }
 });
 test("Opaque OAuth tokens survive callback, saved authorization, refresh and MCP negotiation", async () => {
   // Workers OAuth Provider issues userId:grantId:secret, not a base64/JWT-only token.

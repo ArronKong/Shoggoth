@@ -17,6 +17,7 @@ const {
   mapAgentLifecycleError,
   validateAgentLifecycleParams,
   validateAgentLifecycleResult,
+  validInitialModel,
 } = require("./agent-lifecycle-service-protocol");
 
 const MAX_OPERATION_AGE_MS = 24 * 60 * 60 * 1000;
@@ -153,6 +154,7 @@ function durableBinding(method, params) {
       expectedUpdatedAt: null,
       createdAt: params.createdAt,
       identity,
+      ...(params.initialModel ? { initialModel: params.initialModel } : {}),
     };
     if (params.initialSoul !== undefined) {
       binding.initialDefinitionHash = crypto.createHash("sha256").update(initialDefinitionPayload(params)).digest("hex");
@@ -180,6 +182,10 @@ function validateDurableBinding(method, value) {
     "expectedUpdatedAt", "createdAt", "identity",
   ];
   if (method === "agent.create" && value && Object.hasOwn(value, "initialIdentity")) fields.push("initialIdentity");
+  if (method === "agent.create" && value && Object.hasOwn(value, "initialModel")) {
+    if (!validInitialModel(value.initialModel)) throw lifecycleError("AGENT_COMMIT_UNCERTAIN");
+    fields.push("initialModel");
+  }
   if (method === "agent.create" && value && Object.hasOwn(value, "initialDefinitionHash")) {
     if (Object.hasOwn(value, "initialIdentity")
       || typeof value.targetProfileId !== "string" || !CREATED_PROFILE_ID.test(value.targetProfileId)
@@ -282,8 +288,8 @@ function createAgentLifecycleServiceController(options = {}) {
     if (conflict) throw lifecycleError("AGENT_OPERATION_BUSY");
   }
 
-  function putProfile(input) {
-    try { return productStore.putAgentProfile(input); }
+  function putProfile(input, options) {
+    try { return productStore.putAgentProfile(input, options); }
     catch (error) {
       const code = dataErrorCode(error);
       if (code === "STORE_COMMIT_UNCERTAIN" || code?.endsWith("COMMIT_UNCERTAIN")) throw poison(error);
@@ -384,16 +390,20 @@ function createAgentLifecycleServiceController(options = {}) {
     let profile = productStore.getAgentProfile(identity.id);
     if (!profile) {
       assertNameAvailable(binding.name);
+      const model = binding.initialModel;
+      const selected = model ? await options.resolveCreationModel(model) : null;
+      assertOpen(expectedGeneration);
+      const harness = !selected || selected.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID;
       profile = putProfile({
         id: identity.id,
         backendId: binding.backendId,
         agentId: identity.agentId,
         name: binding.name,
-        runtime: identity.runtime,
+        runtime: selected?.runtime ?? identity.runtime,
         runtimeProfileId: identity.runtimeProfileId,
-        runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-        providerRef: null,
-        defaultModel: null,
+        runtimeAccountId: selected?.runtimeAccountId ?? SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+        providerRef: selected?.providerRef ?? null,
+        defaultModel: harness ? model?.model ?? null : null,
         defaultCwd: binding.defaultCwd,
         permissionPolicy: {
           approvalPolicy: "on-request",
@@ -404,9 +414,10 @@ function createAgentLifecycleServiceController(options = {}) {
         enabled: false,
         createdAt: binding.createdAt,
         updatedAt: binding.createdAt,
-      });
+      }, !harness ? { initialBindingModel: model.model } : undefined);
     } else if (profile.backendId !== binding.backendId || profile.agentId !== identity.agentId
-      || profile.runtime !== identity.runtime || profile.runtimeProfileId !== identity.runtimeProfileId
+      || (binding.initialModel ? profile.runtimeAccountId !== binding.initialModel.runtimeAccountId : profile.runtime !== identity.runtime)
+      || profile.runtimeProfileId !== identity.runtimeProfileId
       || profile.name !== binding.name || profile.defaultCwd !== binding.defaultCwd
       || profile.isDefault !== false) {
       throw lifecycleError("AGENT_OPERATION_CONFLICT");

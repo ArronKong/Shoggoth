@@ -49,7 +49,7 @@ test("selected inline mentions survive reopening and stay attached to the origin
   const f = await fixture(); let reopened;
   try {
     const text = "say @b and @Everyone";
-    const composer = { ...compose(text), mentionIds: ["b"], mentionSpans: [
+    const composer = { ...compose(text), excerptRefs: [{ id: "selected-passage", comment: "Compare the two proposals" }], mentionIds: ["b"], mentionSpans: [
       { start: 4, end: 6, memberId: "b" }, { start: 11, end: text.length, memberId: null },
     ] };
     const draft = await f.store.saveComposer({ ...scope, draftId: "mentions", revision: 1, composer, expectedStorageRevision: 0 });
@@ -58,6 +58,7 @@ test("selected inline mentions survive reopening and stay attached to the origin
     const saved = await reopened.read(scope);
     assert.deepEqual(saved.draft.composer, composer);
     assert.deepEqual(saved.sends[0].composerSnapshot.mentionSpans, composer.mentionSpans);
+    assert.deepEqual(saved.sends[0].composerSnapshot.excerptRefs, composer.excerptRefs);
     const overlapping = { ...composer, mentionSpans: [...composer.mentionSpans, composer.mentionSpans[0]] };
     assert.throws(() => reopened.saveComposer({ ...scope, draftId: "invalid", revision: 1, composer: overlapping,
       expectedStorageRevision: 0 }), { code: "GROUP_JOURNAL_INVALID" });
@@ -115,6 +116,48 @@ test("quoting a member's streamed reply saves the draft and asks that member, no
     assert.equal(group.store.claimNext(group.groupId, group.fence).member.id, b.id, "a quote without @ goes to the quoted member");
   } finally { await f.cleanup(); for (const cleanup of cleanups.reverse()) await cleanup(); }
 });
+for (const source of ["cron", "watch"]) {
+  test(`quoting a ${source} delivery survives reopening and sends once to the publishing member`, async () => {
+    const { createFixture } = require("./fixtures/group-store-fixture.cjs");
+    const cleanups = [], group = createFixture({ after: callback => cleanups.push(callback) });
+    const f = await fixture();
+    let reopened;
+    try {
+      const member = group.roster.find(row => row.id !== group.view().group.ownerMemberId);
+      const scope = { groupId: group.groupId, ownerScope: group.store.getOwnerScope() };
+      const target = { ...scope, memberId: member.id, profileId: member.profileId };
+      const text = "Today's report";
+      if (source === "cron") group.store.publishCronReply({ target, profileId: member.profileId, jobId: "job", runId: "run", text });
+      else group.store.publishWatchReply({ target, watchId: "watch", eventId: "event", text });
+      const history = await group.service.handle("group.history", { groupId: group.groupId, limit: 50 });
+      const message = history.messages.find(row => row.body === text);
+      const reply = { ...compose("Stop tracking this."), replyTo: quoteOf(message) };
+      const save = { ...scope, draftId: "quote", revision: 1, expectedStorageRevision: 0, composer: reply };
+      for (const key of source === "cron" ? ["cronJobId"] : ["watchId", "watchEventId"]) {
+        assert.throws(() => f.store.saveComposer({ ...save, composer: { ...reply, replyTo: {
+          ...reply.replyTo, origin: { ...message.origin, [key]: 42 },
+        } } }), { code: "GROUP_JOURNAL_INVALID" });
+      }
+      const draft = await f.store.saveComposer(save);
+      await f.store.prepare({ ...scope, draft, inputSnapshot: { ...input(), ownerScope: scope.ownerScope,
+        body: reply.text, replyTo: message.seq, attachments: [] } });
+      await f.store.close();
+      reopened = new DesktopGroupSendJournalStore({ userDataRoot: f.root });
+      await reopened.open();
+      const saved = await reopened.read(scope);
+      assert.deepEqual(saved.draft.composer.replyTo.origin, message.origin);
+      const [record] = saved.sends;
+      const submit = () => group.service.handle("group.send", { groupId: group.groupId, ...record.inputSnapshot });
+      const sent = await submit();
+      assert.equal(sent.message.replyTo.messageId, message.id);
+      assert.equal((await submit()).duplicate, true);
+      const { id, groupId, seq } = sent.message;
+      await reopened.accepted({ record, message: { id, groupId, seq }, discussionId: sent.discussionId });
+      assert.equal((await reopened.read(scope)).sends[0].phase, "observed");
+      assert.equal(group.store.claimNext(group.groupId, group.fence).member.id, member.id);
+    } finally { await reopened?.close(); await f.cleanup(); for (const cleanup of cleanups.reverse()) await cleanup(); }
+  });
+}
 test("private durable frozen payload, close/reopen and multiwindow CAS", async () => {
   const f = await fixture(); try {
     const draft = await f.save("A"); const payload = input(); const preparing = f.store.prepare({ ...scope, inputSnapshot: payload, draft }); payload.mentions.push("mutated");

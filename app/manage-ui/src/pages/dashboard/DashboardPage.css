@@ -335,7 +335,11 @@
   transition: box-shadow var(--ui-motion-state) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.management-page.dashboard-page .dash-run:hover {
+.management-page.dashboard-page div.dash-run {
+  cursor: default;
+}
+
+.management-page.dashboard-page button.dash-run:hover {
   box-shadow: var(--ui-shadow-hover);
 }
 
@@ -351,7 +355,7 @@
   transition: background var(--ui-motion-state) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.management-page.dashboard-page .dash-columns .dash-run:hover,
+.management-page.dashboard-page .dash-columns button.dash-run:hover,
 .management-page.dashboard-page .dash-columns .dash-art:hover {
   box-shadow: none;
   background: color-mix(in srgb, var(--ui-text-1) 4%, transparent);

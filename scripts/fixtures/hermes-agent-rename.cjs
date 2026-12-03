@@ -9,8 +9,9 @@ const path = require("node:path");
 const { HermesBackend } = require("../../app/core/hermes-backend");
 const { BackendRegistry } = require("../../app/core/backend-registry");
 const { startStaticServer } = require("../../app/static-server");
+const { startProxyGateway } = require("../../app/core/proxy-gateway");
 
-async function createFixture({ reused = false } = {}) {
+async function createFixture({ reused = false, withChat = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-agent-rename-"));
   const profiles = [{ name: "default" }, { name: "writer" }];
   const hermesHome = path.join(root, "hermes-home");
@@ -96,8 +97,11 @@ fs.writeFileSync(profilesFile, JSON.stringify(profiles));
   await backend._refreshAgentsFor(backend._defaultDash());
   const registry = new BackendRegistry();
   registry.register(backend);
+  const proxy = withChat ? await startProxyGateway({ port: 0, registry, getUpstreamUrl: () => "" }) : null;
+  if (proxy) await backend.refreshSessions();
   const config = { locale: "zh-CN", theme: "light", setupCompletedAt: 1, disabledBackends: [], gatewayUrl: "", token: "" };
   const server = await startStaticServer(0, { registry, homeDir: root, userDataRoot: path.join(root, "data"),
+    chatUpstreamUrl: proxy?.url, authResolver: { getGatewayUrl: () => "" },
     configStore: { read: () => config } });
   return { root, profiles, writes, state, backend, registry, server,
     async request(suffix = "/hermes-default", method = "GET", body) {
@@ -109,6 +113,7 @@ fs.writeFileSync(profilesFile, JSON.stringify(profiles));
     },
     async close() {
       await server.close();
+      await proxy?.close();
       await backend.stop();
       await new Promise(resolve => upstream.close(resolve));
       fs.rmSync(root, { recursive: true, force: true });

@@ -33,8 +33,13 @@ test("目录的操作引用真实工具，搜索覆盖中英文别名、自然�
   }
   for (const [query, id] of [["灵感是什么", "inspiration"], ["定时执行", "cron"],
     ["scheduled tasks", "cron"], ["Kanban", "kanban"], ["API Key", "models"], ["长期记忆", "memory"],
-    ["你能做什么？", "overview"], ["你现在能帮我操作什么？", "overview"]]) {
+    ["你能做什么？", "overview"], ["你现在能帮我操作什么？", "overview"],
+    ["怎么盯 Gmail 新邮件", "condition-watch"], ["GitHub 新版本提醒", "condition-watch"], ["How to watch GitHub releases", "condition-watch"]]) {
     assert.equal(searchProductHelp({ query, limit: 20 }).items[0].featureId, id, query);
+  }
+  for (const query of ["帮你盯", "Watching", "条件守望", "condition watch"]) {
+    assert.equal(searchProductHelp({ query, locale: "zh-CN" }).items[0].title, "帮你盯");
+    assert.equal(searchProductHelp({ query, locale: "en" }).items[0].title, "Watching");
   }
   assert.equal(searchProductHelp({ query: "" }).items.length, PRODUCT_HELP_CATALOG.length);
   assert.equal(searchProductHelp({ query: "missing-feature" }).items.length, 0);

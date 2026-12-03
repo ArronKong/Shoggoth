@@ -9,6 +9,19 @@ const { extractBorrowedMemoryRefs, mergeBorrowedMemoryRefs, borrowedMemoryPlaceh
 
 function referenceOnlyMaterial(material) {
   const canonical = structuredClone(material);
+  const noteBlock = canonical.blocks.find(item => item.kind === "inspiration-recall");
+  if (noteBlock?.content) {
+    for (const field of ["dynamicContext", "dynamicContextWithoutTranscript"]) {
+      if (typeof canonical[field] !== "string") continue;
+      canonical[field] = canonical[field] === noteBlock.content ? ""
+        : canonical[field].replace("\n\n" + noteBlock.content, "");
+    }
+    for (const key of ["full", "continuing"]) {
+      if (canonical.contextIndex?.[key]) canonical.contextIndex[key] = canonical.contextIndex[key].filter(entry => entry.key !== noteBlock.id);
+    }
+    noteBlock.content = "";
+    noteBlock.persistPolicy = "reference_only";
+  }
   const refs = mergeBorrowedMemoryRefs(extractBorrowedMemoryRefs(material),
     ...material.blocks.map(extractBorrowedMemoryRefs));
   if (!refs.length) return canonical;

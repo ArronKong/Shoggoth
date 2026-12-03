@@ -10,9 +10,11 @@ import { createRequire } from "node:module";
 const root = path.resolve(import.meta.dirname, "..");
 const require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const output = path.resolve(process.env.DASHBOARD_LOADING_OUTPUT || path.join(root, ".artifacts/dashboard-loading-20261106"));
+const watchActivity = process.argv.includes("--watch-activity");
 const temp = fs.mkdtempSync("/private/tmp/dashboard-loading-");
 await require("esbuild").build({ entryPoints: [path.join(root, "scripts/fixtures/dashboard-loading.tsx")],
   bundle: true, format: "esm", jsx: "automatic", nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+  alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
   define: { "process.env.NODE_ENV": '"production"' }, external: ["/fonts/*"],
   loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
   outfile: path.join(temp, "fixture.js"), logLevel: "silent" });
@@ -41,6 +43,19 @@ app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1280,height:900,webPreferences:{backgroundThrottling:false}});let passed=false;
 const bounded=(promise,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("Timed out: "+label)),12000))]);
 try{const results=[];
+if(${watchActivity}){
+await bounded(w.loadURL(${JSON.stringify(url)}+"/?scenario=watch-activity"),"watch navigation");
+await bounded(w.webContents.executeJavaScript("window.showWatchActivity()"),"watch activity");
+fs.writeFileSync(${JSON.stringify(output)}+"/watch-activity-list.png",(await w.webContents.capturePage()).toPNG());
+await bounded(w.webContents.executeJavaScript("window.openWatchActivity()"),"watch popup");
+fs.writeFileSync(${JSON.stringify(output)}+"/watch-activity-dialog.png",(await w.webContents.capturePage()).toPNG());
+w.webContents.sendInputEvent({type:"keyDown",keyCode:"Escape"});
+await bounded(w.webContents.executeJavaScript("new Promise(resolve=>{const timer=setInterval(()=>{if(!document.querySelector('[role=dialog]')){clearInterval(timer);resolve()}},20)})"),"watch popup dismissal");
+await bounded(w.webContents.executeJavaScript("window.showImmersiveWatchActivity()"),"immersive watch popup");
+fs.writeFileSync(${JSON.stringify(output)}+"/watch-activity-immersive.png",(await w.webContents.capturePage()).toPNG());
+console.log("PASS Dashboard watch activity: delivery filtering, two-line preview, full message, Escape dismissal, and immersive popup");
+passed=true;return;
+}
 const cases=[["cold","zh-CN","light",1280],["cold","en","dark",1280],["cold","zh-CN","light",760],["cold","en","dark",390],
 ["stale","zh-CN","light",1280],["pending","zh-CN","light",1280],["usage-first","en","light",1280],["failure","en","light",1280],["cache","zh-CN","light",1280],["filter","en","light",760],
 ["unavailable","zh-CN","dark",1280],["cold","zh-CN","light",1280,"reduce"]];
@@ -60,7 +75,8 @@ finally{w.destroy();app.exit(passed?0:1);}});`);
   const env = { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }; delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(require("electron"), [main], { env, stdio: ["ignore", "pipe", "pipe"] });
   let verified = false, timedOut = false;
-  child.stdout.on("data", data => { process.stdout.write(data); if (String(data).includes("PASS Dashboard loading:")) verified = true; });
+  const successMarker = watchActivity ? "PASS Dashboard watch activity:" : "PASS Dashboard loading:";
+  child.stdout.on("data", data => { process.stdout.write(data); if (String(data).includes(successMarker)) verified = true; });
   child.stderr.on("data", data => process.stderr.write(data));
   const timer = setTimeout(() => { timedOut = true; child.kill("SIGTERM"); }, 90000);
   try {

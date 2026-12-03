@@ -466,23 +466,39 @@
 }
 
 .spk-toc-list {
+  min-inline-size: 0;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.spk-toc-list::-webkit-scrollbar {
+  display: none;
+}
+
+.spk-toc-track {
+  position: relative;
+  flex: none;
+}
+
+.spk-toc-items {
   display: flex;
   gap: 4px;
-  min-inline-size: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--spk-border-strong) transparent;
   list-style: none;
   margin: 0;
   padding: 3px;
 }
 
-.spk-toc-list > li {
+.spk-toc-items > li {
   flex: none;
 }
 
+.spk-toc-pill {
+  background: #000;
+}
+
 .spk-toc-link {
+  position: relative;
+  z-index: 1;
   display: block;
   min-block-size: 34px;
   padding: 6px 12px;
@@ -496,7 +512,7 @@
   border: none;
   cursor: pointer;
   font-family: inherit;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 130ms ease 100ms;
 }
 
 .spk-toc-link:focus-visible {
@@ -505,15 +521,23 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .spk-toc-link:hover {
+  .spk-toc-link:hover:not([aria-current]) {
     background: var(--spk-fill-hover);
     color: var(--spk-text-primary);
   }
 }
 
 .spk-toc-link[aria-current="location"] {
-  background: #000;
   color: #fff;
+  transition: background-color 120ms ease, color 120ms ease 40ms;
+}
+
+.spk-toc-track[data-instant] .spk-toc-link {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spk-toc-track .spk-toc-link { transition: none; }
 }
 
 /* Divider */
@@ -763,7 +787,7 @@
   color: var(--spk-text-secondary);
 }
 
-/* Checklist (read-only) */
+/* Checklist */
 .spk-checklist {
   display: flex;
   flex-direction: column;
@@ -772,6 +796,7 @@
 
 .spk-check-row {
   display: flex;
+  cursor: pointer;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -780,10 +805,31 @@
 }
 
 .spk-check-left {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
+}
+
+.spk-check-input {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 2px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.spk-check-input:focus-visible + .spk-check-box {
+  outline: 2px solid var(--spk-text-primary);
+  outline-offset: 3px;
+}
+
+.spk-check-input:not(:checked) + .spk-check-box svg {
+  visibility: hidden;
 }
 
 .spk-check-box {
@@ -800,12 +846,13 @@
   color: var(--spk-text-on-primary);
 }
 
-.spk-check-box--done {
+.spk-check-box--done,
+.spk-check-input:checked + .spk-check-box {
   background: var(--spk-fill-primary);
   border-color: var(--spk-fill-primary);
 }
 
-.spk-check-text--done {
+.spk-check-input:checked ~ .spk-check-text {
   text-decoration: line-through;
   color: var(--spk-text-secondary);
 }

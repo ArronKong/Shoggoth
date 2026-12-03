@@ -2,6 +2,17 @@ import { createAgentNameIndex, findAgentDisplayName, type AgentNameIndex } from 
 
 interface LinkedSessionRow { key: string; agentName?: string }
 
+/** A backend may re-key every session of a renamed Agent, including drafts in other tabs. */
+export function moveRenamedAgentDrafts<T>(drafts: Map<string, T>, oldId: string, nextId: string): void {
+  if (oldId === nextId) return;
+  const prefix = `agent:${oldId}:`;
+  for (const [key, draft] of drafts) {
+    if (!key.startsWith(prefix)) continue;
+    drafts.set(`agent:${nextId}:${key.slice(prefix.length)}`, draft);
+    drafts.delete(key);
+  }
+}
+
 /** Session keys use gateway routing ids, including the namespace of each backend. */
 export function applyChatSessionAgentNames<T extends LinkedSessionRow>(
   rows: T[],

@@ -93,7 +93,11 @@ class HookService {
     let result;
     if (name === "hook_capabilities") result = currentCapabilities;
     else if (name === "hook_list") result = this.listCandidates(actor, args);
-    else if (name === "hook_get") result = this.publicCandidate(this.candidate(actor, args.hookId, args.version), { source: true, offset: args.offset, limit: args.limit });
+    else if (name === "hook_get") {
+      const candidate = this.candidate(actor, args.hookId, args.version);
+      result = { ...this.publicCandidate(candidate, { source: true, offset: args.offset, limit: args.limit }),
+        runStatus: this.store.runStatus(profileId, candidate.hookId, candidate.version) };
+    }
     else if (name === "hook_register" || name === "hook_update") {
       if (args.hookId?.startsWith("plugin-hook-")) fail("HOOK_FORBIDDEN");
       const definition = validateDefinition(args.definition, actor.run.workspace);

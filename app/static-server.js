@@ -1239,10 +1239,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length !== 3 || segs[1] !== "mcp") return sendJson(res, 410, { code: "OPEN_CONNECTOR_RETIRED", error: "OpenConnector has been retired; use MCP connectors", legacyDataPreserved: true });
       const reads = { registry: "connector.mcp.registry.list", list: "connector.mcp.list", tools: "connector.mcp.tools.list", subjects: "connector.mcp.agents.list",
-        "oauth-info": "connector.mcp.oauth.info", "signin-status": "connector.mcp.signin.get", approvals: "connector.mcp.approvals.list", requests: "connector.mcp.requests.list" };
+        "oauth-info": "connector.mcp.oauth.info", "signin-status": "connector.mcp.signin.get", approvals: "connector.mcp.approvals.list", requests: "connector.mcp.requests.list",
+        "watch-connect": "connector.mcp.watch-connect.list" };
       const writes = { add: "connector.mcp.add", import: "connector.mcp.import", verify: "connector.mcp.verify", rebind: "connector.mcp.rebind",
         signin: "connector.mcp.signin.start", "signin-cancel": "connector.mcp.signin.cancel", credentials: "connector.mcp.credentials.update",
-        "approval-resolve": "connector.mcp.approvals.resolve", agents: "connector.mcp.agents.set", update: "connector.mcp.update", remove: "connector.mcp.remove", "request-complete": "connector.mcp.request.complete" };
+        "approval-resolve": "connector.mcp.approvals.resolve", agents: "connector.mcp.agents.set", update: "connector.mcp.update", remove: "connector.mcp.remove", "request-complete": "connector.mcp.request.complete",
+        "watch-connect-start": "connector.mcp.watch-connect.start", "watch-connect-cancel": "connector.mcp.watch-connect.cancel" };
       if (!["GET", "POST"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
       const serviceMethod = (method === "GET" ? reads : writes)[segs[2]];
       if (!serviceMethod) return sendJson(res, 404, { error: "not found" });
@@ -1793,6 +1795,19 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     if (segs[0] === "discovery" && segs[1] === "openclaw" && segs.length === 2) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       return sendJson(res, 200, { gateways: await browseOpenclawGateways() });
+    }
+
+    if (segs[0] === "runtime-cli-version" && segs.length === 1) {
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const query = new URL(req.url, "http://127.0.0.1").searchParams;
+      const protocol = require("./agent-service/runtime-cli-version-protocol");
+      try {
+        const input = protocol.validateParams(protocol.READ, { runtime: query.get("runtime"), check: query.get("check") });
+        const value = await registry.getRuntimeCliVersion(query.get("backend"), input);
+        return sendJson(res, 200, protocol.validateResult(value));
+      } catch (error) {
+        return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 503, { error: "CLI version unavailable" });
+      }
     }
 
     if (segs[0] === "runtime-status" && segs.length === 1) {
@@ -3468,6 +3483,13 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       return sendJson(res, 200, { backends: await registry.listCliUsage() });
     }
+    if (segs[0] === "agent-creation-models" && segs.length === 1) {
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const id = new URL(req.url, "http://127.0.0.1").searchParams.get("backend");
+      const backend = getActiveBackend(registry, id);
+      if (!backend?.getBackendDescriptor().agentLifecycle?.create) return sendJson(res, 404, { error: "Agent creation unavailable" });
+      return sendJson(res, 200, await backend.getAgentCreationModels());
+    }
     if (segs[0] === "agents") {
       const url = new URL(req.url, "http://127.0.0.1");
       const backendId = url.searchParams.get("backend") || "openclaw";
@@ -3882,6 +3904,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           }
           return sendJson(res, 200, await registry.listBackgroundTasks(sessionKey));
         }
+        if (segs[1] === "chat") {
+          if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const body = await readJsonBody(req);
+          if (!body || !validKey(body.sessionKey)) return sendJson(res, 400, { error: "invalid sessionKey", code: "INVALID_PARAMS" });
+          const { sessionKey, ...input } = body;
+          require("./agent-service/background-task-rpc").validateBackgroundTaskParams("background.chat.start",
+            { ...input, sessionKey: sessionKey.slice(sessionKey.lastIndexOf(":") + 1) });
+          return sendJson(res, 200, await registry.startBackgroundChat(sessionKey, input));
+        }
         if (segs[1] === "approvals") {
           if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
           if (!hasExactSearchParams(url.searchParams, [])) {
@@ -4010,6 +4041,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       });
       res.end(image.bytes);
       return;
+    }
+    if (segs[0] === "sessions" && segs[1] === "locate-file" && segs.length === 2) {
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      const body = await readJsonBody(req);
+      const allowed = new Set(["backend", "key", "ref"]);
+      if (!body || typeof body !== "object" || Array.isArray(body)
+        || Object.keys(body).some(k => !allowed.has(k))
+        || !isBoundedApiString(body.backend, 64)
+        || !isBoundedApiString(body.key)
+        || !isBoundedApiString(body.ref, 4096)) {
+        return sendJson(res, 400, { error: "missing or invalid backend, key, or ref" });
+      }
+      const backend = getActiveBackend(registry, body.backend);
+      let resolvedPath = null;
+      try { resolvedPath = await backend?.resolveSessionFilePath(body.key, body.ref); } catch { /* invalid/unavailable session stays closed */ }
+      if (!resolvedPath) return sendJson(res, 404, { error: "not found" });
+      res.setHeader("Cache-Control", "no-store");
+      return sendJson(res, 200, { path: resolvedPath });
     }
     if (segs[0] === "sessions" && segs[1] === "artifacts" && segs.length === 2) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -4194,9 +4244,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       const acceptCapabilities = url.searchParams.get("acceptCapabilities") === "true";
       if (!backendId) return sendJson(res, 400, { error: "missing ?backend=" });
-      if (!getActiveBackend(registry, backendId)) {
-        return sendJson(res, 404, { error: `unknown backend ${backendId}` });
-      }
+      // The registry gates disconnected updates on the installer's ability to keep the service stopped.
       const update = registry.runSelfUpdate(backendId, { action, acceptCapabilities });
       if (!update) return sendJson(res, 404, { error: `unknown backend ${backendId}` });
       return sendJson(res, 200, { update });
@@ -4261,6 +4309,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       return sendJson(res, 409, {
         code: "AGENT_NAME_CONFLICT", field: "name", error: AGENT_LIFECYCLE_PUBLIC_MESSAGES.AGENT_NAME_CONFLICT,
       });
+    }
+    if (segs[0] === "agents" && method === "POST" && err?.code === "AGENT_CREATE_MODEL_UNAVAILABLE") {
+      return sendJson(res, 409, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
     }
     if (segs[0] === "agents" && segs.length === 2 && method === "DELETE"
       && (err?.code === "AGENT_ACTIVE_RUNS" || err?.code === "AGENT_CHAT_STATE_UNAVAILABLE")) {
@@ -4443,8 +4494,16 @@ function startStaticServer(
   const attachmentRevealer = typeof hostOps?.reveal === "function"
     ? createChatAttachmentRevealer((file) => hostOps.reveal(file)) : null;
   const { GoogleWorkspaceSetup } = require("./google-workspace-setup");
+  const googleConnectorRequest = async (method, params = {}) => {
+    const backend = registry?.getServiceBackend?.("shoggoth");
+    if (!backend?.connectorRequest) throw Object.assign(new Error("MCP connector management is unavailable"), { code: "MCP_CONNECTORS_UNAVAILABLE" });
+    return backend.connectorRequest(method, params);
+  };
   const googleWorkspaceSetup = new GoogleWorkspaceSetup({
     homeDir, selectClient: hostOps?.selectGoogleWorkspaceClient, openExternal: hostOps?.openExternal,
+    sharedClientStatus: async () => (await googleConnectorRequest("connector.mcp.oauth.info", { googleClient: "desktop" }).catch(() => null))?.googleDesktopClient,
+    saveSharedClient: oauthClient => googleConnectorRequest("connector.mcp.oauth.googleClient.save", { oauthClient }),
+    configureSharedClient: () => googleConnectorRequest("connector.mcp.oauth.googleClient.configureWorkspace"),
     onAuthorized: async () => {
       const backend = registry?.getServiceBackend?.("shoggoth");
       if (!backend?.connectorRequest) return;
@@ -4745,7 +4804,7 @@ function startStaticServer(
         if (closePromise) return closePromise;
         googleWorkspaceSetup.close();
         if (pageApiInstance) {
-          void pageApiInstance.store.compiler.close().catch(() => {});
+          void pageApiInstance.store?.compiler.close().catch(() => {});
           pageApiInstance = null;
         }
         closePromise = (async () => {

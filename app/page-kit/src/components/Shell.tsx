@@ -1,4 +1,8 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import LiquidPill from "../../../manage-ui/src/components/LiquidPill";
+import filterTabs from "../../../manage-ui/src/components/FilterTabs.module.css";
+import { centerTabAtEdge } from "../../../manage-ui/src/lib/centerTabAtEdge";
+import { useScrollFade } from "../../../manage-ui/src/lib/useScrollFade";
 import {
   createPageTheme,
   PageHostContext,
@@ -253,21 +257,29 @@ export function Callout({ lead, tone, children }: CalloutProps): React.JSX.Eleme
 }
 
 const TOC_SECTION_GAP = 16;
+const CURRENT_TOC_LINK = '.spk-toc-link[aria-current="location"]';
 
 export function TableOfContents({ items, title }: TableOfContentsProps): React.JSX.Element | null {
   const navRef = useRef<HTMLElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const selectedTop = useRef<number | null>(null);
   const jumpFrame = useRef(0);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ id: string | null; animate: boolean }>({ id: null, animate: false });
+  const { id: activeId, animate } = selection;
   const resolved = useMemo(() => (items ?? []).map((item) => ({
     ...item,
     targetId: item.id || slugifyHeading(item.label),
   })), [items]);
+  const { ref: observeRow, ...fade } = useScrollFade(true, resolved, false, "horizontal");
+  const setRow = useCallback((row: HTMLDivElement | null) => {
+    listRef.current = row;
+    observeRow(row);
+  }, [observeRow]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const nav = navRef.current;
-    if (!nav) return;
+    const row = listRef.current;
+    if (!nav || !row) return;
     let frame = 0;
 
     const syncActive = () => {
@@ -283,7 +295,8 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
       const atBottom = scroll && scroll.scrollTop > 0
         && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
       const current = atBottom ? sections.at(-1) : sections.filter(section => section.top <= cutoff).at(-1) ?? sections[0];
-      setActiveId(current?.targetId ?? null);
+      const id = current?.targetId ?? null;
+      setSelection(previous => previous.id === id ? previous : { id, animate: previous.id !== null });
     };
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(syncActive); };
     const stopJump = () => {
@@ -294,18 +307,36 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
       schedule();
     };
     const scroll = () => { if (!jumpFrame.current) schedule(); };
-    const resize = () => { stopJump(); selectedTop.current = null; schedule(); };
+    const resize = () => {
+      stopJump();
+      selectedTop.current = null;
+      const link = row.querySelector<HTMLElement>(CURRENT_TOC_LINK);
+      if (link) centerTabAtEdge(row, link, false);
+      schedule();
+    };
+    const wheel = (event: WheelEvent) => {
+      // Keep native horizontal gestures and pinch zoom. At either end the page can scroll.
+      if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return;
+      const end = row.scrollWidth - row.clientWidth;
+      if (event.deltaY > 0 ? row.scrollLeft >= end - 1 : row.scrollLeft <= 1) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row.clientWidth : 1;
+      event.preventDefault();
+      row.scrollLeft += event.deltaY * unit;
+    };
     const layout = new ResizeObserver(schedule);
     layout.observe(nav.closest(".spk-page") ?? nav);
     layout.observe(nav);
+    row.addEventListener("wheel", wheel, { passive: false });
     window.addEventListener("scroll", scroll, { passive: true });
     window.addEventListener("resize", resize);
     window.addEventListener("wheel", stopJump, { passive: true });
     window.addEventListener("pointerdown", stopJump, { passive: true });
     window.addEventListener("keydown", stopJump);
-    schedule();
+    syncActive();
     return () => {
       layout.disconnect();
+      row.removeEventListener("wheel", wheel);
       window.removeEventListener("scroll", scroll);
       window.removeEventListener("resize", resize);
       window.removeEventListener("wheel", stopJump);
@@ -318,15 +349,11 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
     };
   }, [resolved]);
 
-  useEffect(() => {
-    const list = listRef.current;
-    const link = list?.querySelector('[aria-current="location"]');
-    if (!list || !link) return;
-    const bounds = list.getBoundingClientRect();
-    const item = link.getBoundingClientRect();
-    if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left - 3;
-    else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right + 3;
-  }, [activeId, resolved]);
+  useLayoutEffect(() => {
+    const row = listRef.current;
+    const link = row?.querySelector<HTMLElement>(CURRENT_TOC_LINK);
+    if (row && link) centerTabAtEdge(row, link, selection.animate);
+  }, [selection, resolved]);
 
   if (!resolved.length) return null;
 
@@ -340,7 +367,7 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
     const top = Math.max(0, Math.min(offset, scroll.scrollHeight - scroll.clientHeight));
     const distance = top - start;
     const smooth = fromPointer && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setActiveId(targetId);
+    setSelection({ id: targetId, animate: fromPointer });
     selectedTop.current = top;
     window.cancelAnimationFrame(jumpFrame.current);
     jumpFrame.current = 0;
@@ -364,23 +391,24 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
   return (
     <nav ref={navRef} className="spk-toc" aria-label={title || "On this page"}>
       {title ? <span className="spk-toc-title" aria-hidden="true">{title}</span> : null}
-      <ul ref={listRef} className="spk-toc-list">
-        {resolved.map((item, i) => (
-          <li
-            key={`${item.targetId}-${i}`}
-            style={item.depth ? { paddingInlineStart: item.depth * 14 } : undefined}
-          >
-            <button
-              type="button"
-              className="spk-toc-link"
-              aria-current={activeId === item.targetId ? "location" : undefined}
-              onClick={(event) => jumpTo(item.targetId, event.detail > 0)}
-            >
-              {item.label}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div ref={setRow} className={`spk-toc-list ${filterTabs.scrollable}`} data-scrollbar="hidden" {...fade}>
+        <div className="spk-toc-track" data-instant={!animate || undefined}>
+          <LiquidPill value={activeId ?? ""} activeSelector={CURRENT_TOC_LINK}
+            className="spk-toc-pill" animate={animate} />
+          <ul className="spk-toc-items">
+            {resolved.map((item, i) => (
+              <li key={`${item.targetId}-${i}`}
+                style={item.depth ? { paddingInlineStart: item.depth * 14 } : undefined}>
+                <button type="button" className="spk-toc-link"
+                  aria-current={activeId === item.targetId ? "location" : undefined}
+                  onClick={(event) => jumpTo(item.targetId, event.detail > 0)}>
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
     </nav>
   );
 }

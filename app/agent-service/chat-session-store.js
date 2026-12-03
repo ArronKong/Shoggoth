@@ -687,6 +687,7 @@ class ChatSessionStore {
       workspace: input.workspace,
       title: null,
       modelOverride: parent?.modelOverride ?? null,
+      ...(parent?.modelProviderRef ? { modelProviderRef: parent.modelProviderRef } : {}),
       ...(parent?.modelSettings ? { modelSettings: clone(parent.modelSettings) } : {}),
       permissionMode: parent?.permissionMode ?? input.permissionMode ?? null,
       status: "draft",

@@ -55,4 +55,17 @@ function readGrokSessionContext({ home, cwd, sessionId, model, sinceMs, untilMs 
   } catch { return null; }
 }
 
-module.exports = { readGrokSessionContext };
+function grokSessionDirectory(home, cwd, sessionId) {
+  try {
+    if (typeof home !== "string" || !path.isAbsolute(home)
+      || typeof cwd !== "string" || !path.isAbsolute(cwd)
+      || typeof sessionId !== "string"
+      || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(sessionId)) return null;
+    const dir = sessionDirectory(home, cwd, sessionId);
+    if (!dir) return null;
+    const real = fs.realpathSync(dir);
+    return real === dir ? dir : null;
+  } catch { return null; }
+}
+
+module.exports = { readGrokSessionContext, grokSessionDirectory };

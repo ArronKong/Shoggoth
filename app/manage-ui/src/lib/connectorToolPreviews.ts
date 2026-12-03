@@ -202,6 +202,11 @@ const previews: Record<string, readonly Row[]> = {
     ["Discover actions", "查看服务操作", "List the current Google Workspace commands and their parameters.", "查看各项 Google Workspace 服务当前支持的命令和参数。"],
     ["Work with Workspace", "处理办公事务", "Search mail and files, prepare drafts, edit documents, and manage schedules within your granted scopes.", "在已授权范围内查找邮件和文件、起草回复、编辑文档和安排日程。"],
   ],
+  "gemini-notebook": [
+    ["List notebooks", "列出笔记本", "List notebooks accessible to your Google Account.", "列出当前 Google 账号有权访问的笔记本。"],
+    ["Create notebooks", "新建笔记本", "Create a notebook for a collection of sources.", "新建笔记本以归集资料。"],
+    ["Import sources", "导入资料", "Add a web page, YouTube video, plain text, or Markdown to a notebook.", "将网页、YouTube 视频、纯文本或 Markdown 加入笔记本。"],
+  ],
   zoom: [
     ["Work with meetings", "处理会议", "Use authorized Zoom meeting and collaboration tools.", "使用已授权的 Zoom 会议与协作工具。"],
   ],

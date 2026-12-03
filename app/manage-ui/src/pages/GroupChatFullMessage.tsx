@@ -6,12 +6,16 @@ import FusionLoader from "../components/FusionLoader";
 import { readGroupChatMessage } from "../api/groupReads";
 import type { GroupChatMember, GroupChatMessage, GroupResultPage } from "../types";
 import { groupReplyBody } from "../lib/groupReply";
+import { groupWatchMessage } from "../lib/watchMessage";
+import WatchMessageAttribution from "./WatchMessageAttribution";
+import type { ChatAnnotation } from "../lib/chatAnnotations";
 import styles from "./GroupChatPanel.module.css";
 
 /** 按不可变消息读取正文，每次最多一页；最后一页校验全文，跨群切换会废弃在途响应。 */
-export default function GroupChatFullMessage({ groupId, message, onClose = () => {}, members }: {
+export default function GroupChatFullMessage({ groupId, message, onClose = () => {}, members, replyNotes }: {
   groupId: string; message: GroupChatMessage; onClose?(): void;
   members?: GroupChatMember[];
+  replyNotes?: ChatAnnotation[];
 }) {
   const { t } = useTranslation();
   const [result, setResult] = useState<{ page: GroupResultPage; text: string } | null>(null);
@@ -51,13 +55,15 @@ export default function GroupChatFullMessage({ groupId, message, onClose = () =>
     return () => { alive = false; };
   }, [groupId, message.id, message.seq, expectedDigest, expectedBytes, offset, t]);
 
+  const watch = result ? groupWatchMessage(message, result.text) : undefined;
   return <Modal open width={800} onClose={onClose} title={t("groupChat.fullResult.title")}
     subtitle={t("groupChat.fullResult.progress", { loaded: new TextEncoder().encode(result?.text ?? "").length,
       total: expectedBytes ?? result?.page.totalBytes ?? 0 })}
     footer={<button type="button" className="btn" onClick={onClose}>{t("common.close")}</button>}>
     {error && <p className={styles.error}>{error}</p>}
-    {result && <div className={styles.artifactBox}><GroupChatMarkdown text={groupReplyBody(message, result.text)}
-      className="chat-md" members={members} broadcast={message.mentions.broadcast} /></div>}
+    {result && <div className={styles.artifactBox}><GroupChatMarkdown text={watch?.text ?? groupReplyBody(message, result.text)}
+      className="chat-md" members={members} broadcast={message.mentions.broadcast} replyNotes={replyNotes} />
+      {watch && <WatchMessageAttribution details={watch.details} />}</div>}
     {loading ? <FusionLoader size="sm" /> : result?.page.nextOffset != null && !error && (
       <button type="button" className="btn" onClick={() => setOffset(result.page.nextOffset!)}>{t("groupChat.fullResult.more")}</button>
     )}

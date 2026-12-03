@@ -124,6 +124,28 @@ export function IconPencil() {
     </svg>
   );
 }
+export function IconImagePlus() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10.3 4H5.8A2.3 2.3 0 0 0 3.5 6.3v8a2.2 2.2 0 0 0 2.3 2.2h8.4a2.2 2.2 0 0 0 2.3-2.2v-4.1" />
+      <path d="m4.1 13.6 3.1-3.1a.85.85 0 0 1 1.2 0l2.1 2.1 1.7-1.7a.85.85 0 0 1 1.2 0l2.9 2.9" />
+      <circle cx="7.2" cy="7.4" r="1" fill="currentColor" stroke="none" />
+      <path d="M15.6 2.3v5.3m-2.65-2.65h5.3" />
+    </svg>
+  );
+}
+export function IconQuote({ className }: { className?: string }) {
+  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 14L4 9l5-5M4 9h11a5 5 0 015 5v4" />
+  </svg>;
+}
+export function IconExcerptMessage() {
+  return <svg aria-hidden="true" width="14" height="13" viewBox="0 0 14 13" fill="none">
+    <path d="M2.1 2.1 h6.8 a3 3 0 0 1 3 3 v2.8 a3 3 0 0 1 -3 3 h-3.8 a3 3 0 0 1 -3 -3 Z"
+      stroke="currentColor" strokeWidth="1.05" strokeLinejoin="miter" />
+    {[4.9, 7, 9.1].map(x => <circle key={x} cx={x} cy="6.5" r=".7" fill="currentColor" />)}
+  </svg>;
+}
 export function IconBoard() {
   // 看板列（沉浸模式当前 agent 的 kanban 面板入口）
   return (

@@ -1728,6 +1728,20 @@ export async function getRuntimeStatuses({ forAgentCreation = false } = {}): Pro
   return runtimes.filter((runtime) => isVisibleRuntime(runtime.runtime));
 }
 
+export function getRuntimeCliVersion(backend: string, runtime: string, check: "installed" | "latest" | "refresh") {
+  return jsonFetch<import("../types").RuntimeCliVersion>(`/__api/runtime-cli-version?${new URLSearchParams({ backend, runtime, check })}`);
+}
+
+export function runtimeCliUpdater() {
+  if (typeof window === "undefined") return undefined;
+  const host = window as unknown as { openclawDesktop?: {
+    updateRuntimeCli?: (backend: string, runtime: string, offer: string) => Promise<{
+      result?: import("../types").RuntimeCliVersion; error?: string;
+    }>;
+  } };
+  return host.openclawDesktop?.updateRuntimeCli;
+}
+
 export async function getClis(): Promise<{ tools: CliTool[]; categories: CliCategory[] }> {
   const data = await jsonFetch<{ tools: CliTool[]; categories: CliCategory[] }>(`/__api/cli`);
   return { tools: data.tools || [], categories: data.categories || [] };
@@ -1798,6 +1812,19 @@ export async function revealPath(path: string): Promise<void> {
   if (!ok) throw new Error("reveal failed");
 }
 
+export function locateSessionFile(backend: string, key: string, ref: string) {
+  return jsonFetch<{ path: string }>(`/__api/sessions/locate-file`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ backend, key, ref }),
+  });
+}
+
+export async function revealSessionFile(backend: string, key: string, ref: string): Promise<void> {
+  const { path } = await locateSessionFile(backend, key, ref);
+  await revealPath(path);
+}
+
 // Lazy per-tool reference info (version + summary + --help), fetched on drawer open.
 export async function getCliInfo(_name: string, path: string): Promise<CliInfo> {
   return jsonFetch<CliInfo>(`/__api/cli/info`, {
@@ -1851,6 +1878,9 @@ export async function getAgentModels(backend: string, id: string): Promise<impor
     }
     return { ...model, backendId: backend };
   }) };
+}
+export function getAgentCreationModels(backend: string): Promise<import("../types").AgentCreationModels> {
+  return jsonFetch(`/__api/agent-creation-models?backend=${encodeURIComponent(backend)}`);
 }
 export async function createAgent(backend: string, spec: AgentInput): Promise<unknown> {
   const request = {
@@ -2410,6 +2440,12 @@ export async function forkSessionAtEntry(
   });
 }
 
+export function startBackgroundChat(sessionKey: string, operationId: string, selection: import("../types").ChatSelectionAnchor,
+  selectedText: string, message: string): Promise<{ task: BackgroundTask }> {
+  return jsonFetch("/__api/background-tasks/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionKey, operationId, selection, selectedText, message }) });
+}
+
 export async function listBackgroundTasks(sessionKey: string, signal?: AbortSignal): Promise<BackgroundTaskList> {
   const q = new URLSearchParams({ sessionKey });
   return jsonFetch<BackgroundTaskList>(`/__api/background-tasks?${q.toString()}`, { signal });
@@ -2425,8 +2461,8 @@ export async function getBackgroundTask(sessionKey: string, taskId: string, sign
 }
 
 export async function controlBackgroundTask(sessionKey: string, taskId: string, operationId: string,
-  control: BackgroundTaskControl): Promise<{ task: BackgroundTask }> {
-  return jsonFetch<{ task: BackgroundTask }>(`/__api/background-tasks/control`, {
+  control: BackgroundTaskControl) {
+  return jsonFetch<{ task: BackgroundTask; delivered?: "steered" | "new_run" | "queued" | "canceled" }>(`/__api/background-tasks/control`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sessionKey, taskId, operationId, ...control }),
@@ -2882,7 +2918,7 @@ export async function getDashboardActivities(params: {
   limit?: number;
   cursor?: string;
   backend?: string;
-  kind?: DashboardActivityPage["items"][number]["kind"];
+  kind?: DashboardActivityPage["items"][number]["kind"] | "task";
 } = {}): Promise<DashboardActivityPage> {
   const q = new URLSearchParams();
   if (params.sinceMs != null) q.set("sinceMs", String(params.sinceMs));

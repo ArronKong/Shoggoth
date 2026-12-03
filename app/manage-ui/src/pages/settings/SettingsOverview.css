@@ -245,6 +245,8 @@
 .management-page.settings-page .settings-stack .settings-backend--card .settings-backend-mark { background: var(--ui-surface-1); }
 .management-page.settings-page .settings-stack .settings-backend--card .settings-backend-title { gap: 6px; }
 .management-page.settings-page .settings-stack .settings-backend--card .settings-backend-title h4 { flex-basis: 100%; }
+.management-page.settings-page .settings-backend-title .settings-cli-update { height: 22px; }
+.management-page.settings-page .settings-cli-updated { color: var(--ui-text-2); font-size: 11px; }
 .management-page.settings-page .settings-stack .settings-backend--card .settings-backend-version {
   max-width: 100%;
   overflow: hidden;
@@ -269,5 +271,3 @@
   flex: 1;
   min-height: 0;
 }
-/* Tile buttons sit on the gray tile without their own white fill; hover keeps the shared tint. */
-.management-page.settings-page .settings-stack .settings-backend--card .settings-backend-actions .btn-secondary:not(:hover) { background: transparent; }

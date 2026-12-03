@@ -390,6 +390,36 @@ const UPDATE_STATUS_AVAILABLE = {
   assert.equal(malformed.reason, "invalid_json_stdout");
 }
 
+// A settings check cannot write updater progress. Updating a disconnected install
+// verifies the CLI on disk without restarting or contacting its Gateway.
+{
+  const fake = createFakeSpawn([
+    child => closeWithText(child, "OpenClaw 2026.7.1 (abc123)\n"),
+    child => closeWithJson(child, UPDATE_STATUS_AVAILABLE, { stderr: "channel status" }),
+    child => closeWithJson(child, UPDATE_OK),
+    child => closeWithText(child, "OpenClaw 2026.8.1 (abc456)\n"),
+  ]);
+  const controller = new OpenClawUpdateController({ spawnImpl: fake.spawnImpl });
+  const report = await controller.inspectInstallation();
+  assert.equal(report.current, "2026.7.1");
+  assert.equal(report.updateTarget, UPDATE_STATUS_AVAILABLE.availability.latestVersion);
+  assert.equal(report.updateAvailable, true);
+  assert.deepEqual(controller.status(), { running: false });
+  controller.run({ noRestart: true });
+  const result = await waitForController(controller);
+  assert.equal(result.ok, true);
+  assert.equal(result.installedVersion, "2026.8.1");
+  assert.deepEqual(fake.calls.map(call => call.args), [
+    ["--version"], ["update", "status", "--json", "--timeout", "8"], ["update", "--yes", "--json", "--no-restart"], ["--version"],
+  ]);
+}
+{
+  const fake = createFakeSpawn([child => closeWithJson(child, UPDATE_OK), child => closeWithText(child, "2026.7.1")]);
+  const controller = new OpenClawUpdateController({ spawnImpl: fake.spawnImpl });
+  controller.run({ noRestart: true });
+  assert.equal((await waitForController(controller)).reason, "installed_version_unverified");
+}
+
 // Controller waits for `close`, so JSON bytes delivered after `exit` are not
 // lost. Public and persisted state retain only the bounded stderr progress,
 // never the raw machine result/stdout/stderr.

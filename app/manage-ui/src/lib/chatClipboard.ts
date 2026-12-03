@@ -20,6 +20,19 @@ type DesktopChatClipboard = {
 const MAX_CLIPBOARD_BYTES = 50 * 1024 * 1024;
 let copyRevision = 0;
 
+/** Snapshot the rendered selection before opening the menu moves focus. */
+export function chatSelectionAt(target: EventTarget | null, x: number, y: number): string | null {
+  if (!(target instanceof Element) || !target.closest("[data-selectable-text]")
+    || target.closest("button, input, textarea, [contenteditable]")) return null;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!range.intersectsNode(target) || !Array.from(range.getClientRects()).some(rect =>
+    x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) return null;
+  const text = selection.toString();
+  return text.trim() ? text : null;
+}
+
 export function desktopChatClipboard() {
   return (window as Window & { openclawDesktop?: DesktopChatClipboard }).openclawDesktop;
 }

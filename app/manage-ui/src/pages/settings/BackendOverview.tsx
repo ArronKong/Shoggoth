@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { BackendDescriptor, BackendStatus, BackendVersionStatus } from "../../types";
+import type { BackendDescriptor, BackendSelfUpdate, BackendStatus, BackendVersionStatus } from "../../types";
 import BackendTabIcon, { sortBackendTabs } from "../../components/BackendTabIcon";
+import SettingsUpdateButton from "./SettingsUpdateButton";
 
 export type ConnectionStatusState = "loading" | "ready" | "failed";
 type BackendIdentity = Pick<BackendStatus, "id" | "name">;
@@ -15,11 +16,15 @@ export function BackendMark({ id, name }: { id: string; name: string }) {
 
 // One compact row per backend: identity, connection state, version and actions.
 // Backend-owned settings (gateway, local CLIs) open in a dialog from `manage`.
-function BackendRow({ card, cli, statusState, version, manage, canToggle, toggleDisabled, lastEnabled, onToggle }: {
+function BackendRow({ card, cli, statusState, version, update, updatePending, updateFailed, onUpdate, manage, canToggle, toggleDisabled, lastEnabled, onToggle }: {
   card: ConnectionCard;
   cli: boolean;
   statusState: ConnectionStatusState;
   version?: BackendVersionStatus;
+  update?: BackendSelfUpdate;
+  updatePending: boolean;
+  updateFailed: boolean;
+  onUpdate: (action: "update" | "repair") => void;
   manage?: ReactNode;
   canToggle: boolean;
   toggleDisabled: boolean;
@@ -40,6 +45,19 @@ function BackendRow({ card, cli, statusState, version, manage, canToggle, toggle
     {t(b?.disabled ? "settings.reconnect" : "settings.disconnect")}
   </button>;
   const health = <span className={`settings-health${healthClass}`}><i />{status}</span>;
+  const run = update?.supported ? update.status : undefined;
+  const busy = updatePending || !!run?.running;
+  const repair = run?.phase === "repair_required" && update?.actions?.includes("repair");
+  const review = run?.phase === "capability_review_required";
+  const offered = version?.updateAvailable && version.comparisonSupported !== false;
+  const target = version?.updateTarget === undefined ? version?.latest : version.updateTarget;
+  const label = repair ? t("settings.updateOperationRepair") : target
+    ? t("settings.cliUpdateTo", { version: target }) : t("settings.updateOperationUpdate");
+  const canUpdate = update?.supported && (repair || (offered && !review));
+  const issue = busy ? null : review ? t("settings.capabilityReviewRequired")
+    : repair ? t("settings.updateRepairRequired")
+    : updateFailed || run?.ok === false ? t("settings.updateFailed", { name: card.name,
+      msg: run?.postUpdateError || run?.error || t("common.retry") }) : null;
   return (
     <article className={`settings-backend ${cli ? "settings-backend--local" : "settings-backend--card"}`} data-backend={card.id}>
       <div className="settings-backend-row">
@@ -47,27 +65,35 @@ function BackendRow({ card, cli, statusState, version, manage, canToggle, toggle
         <div className="settings-backend-copy">
           <div className="settings-backend-title">
             <h4>{card.name}</h4>{health}
-            {version?.current && <span className="settings-backend-version mono">v{version.current}</span>}
-            {/* Read-only notice, styled like the current-version chip. */}
-            {version?.updateAvailable && version.comparisonSupported !== false && <span className="settings-backend-version mono">
-              {t("settings.updateAvailable")}{version.latest ? ` · v${version.latest}` : ""}
-            </span>}
+            {version?.current && <span className="settings-backend-version mono" title={`v${version.current}`}>v{version.current}</span>}
+            {busy || canUpdate ? <SettingsUpdateButton label={label} busy={busy} accessibleName={`${card.name} · ${label}`}
+              onClick={() => onUpdate(repair ? "repair" : "update")} />
+              : offered && !review ? <span className="settings-backend-version mono">
+                {t("settings.updateAvailable")}{target ? ` · v${target}` : ""}
+              </span> : run?.ok && version?.updateAvailable === false && !issue
+                && <span className="settings-cli-updated" role="status">{t("settings.cliUpdated")}</span>}
           </div>
         </div>
         <div className="settings-backend-actions">{manage}{toggleButton}</div>
       </div>
+      {issue && <p className="settings-backend-notice status-error" role="status">{issue}</p>}
       {b?.disabled && <p className="settings-backend-notice">{t("settings.backendDisabledNote")}</p>}
       {visibleStatus?.info.error && <p className="settings-backend-notice status-error" role="status">{visibleStatus.info.error}</p>}
     </article>
   );
 }
 
-export default function BackendOverview({ backends, descriptors, fallbackBackends = [], statusState = "ready", versions, loading, renderManage, isDisconnectable, enabledCount, configFailed, onToggle }: {
+export default function BackendOverview({ backends, descriptors, fallbackBackends = [], statusState = "ready", versions, updates = [],
+  updatePending = [], updateFailed = [], onUpdate, loading, renderManage, isDisconnectable, enabledCount, configFailed, onToggle }: {
   backends: BackendStatus[];
   descriptors: Map<string, BackendDescriptor>;
   fallbackBackends?: BackendIdentity[];
   statusState?: ConnectionStatusState;
   versions: Map<string, BackendVersionStatus>;
+  updates?: BackendSelfUpdate[];
+  updatePending?: string[];
+  updateFailed?: string[];
+  onUpdate?: (id: string, action: "update" | "repair") => void;
   loading: boolean;
   /** Optional action that opens the backend's own settings dialog. */
   renderManage?: (id: string) => ReactNode;
@@ -92,6 +118,8 @@ export default function BackendOverview({ backends, descriptors, fallbackBackend
     const b = card.status;
     const lastEnabled = statusState === "ready" && !!b && !b.disabled && enabledCount <= 1;
     return <BackendRow key={card.id} card={card} cli={isCli(card)} statusState={statusState} version={versions.get(card.id)}
+      update={onUpdate ? updates.find(row => row.id === card.id) : undefined} updatePending={updatePending.includes(card.id)}
+      updateFailed={updateFailed.includes(card.id)} onUpdate={action => onUpdate?.(card.id, action)}
       manage={renderManage?.(card.id)} canToggle={!!b && isDisconnectable(b)}
       toggleDisabled={statusState !== "ready" || loading || configFailed || lastEnabled}
       lastEnabled={lastEnabled} onToggle={() => { if (b) onToggle(b); }} />;

@@ -193,7 +193,7 @@ state.runFixture = async () => {
   immersiveQuoteButton.click();
   await wait(() => removeQuote(immersiveSurface)?.previousElementSibling?.textContent === immersiveQuote
     && document.activeElement === immersiveSurface.querySelector("textarea"), "immersive footer quotes the same text and focuses the visible input");
-  checkQuoteIcon(immersiveSurface.querySelector(".chat-quote-icon"), immersiveQuoteButton);
+  checkQuoteIcon(immersiveSurface.querySelector("[data-chat-composer] .chat-quote-icon"), immersiveQuoteButton);
   removeQuote(immersiveSurface)!.click();
   document.querySelector<HTMLButtonElement>(`${footerScope} [aria-label="${i18n.t("chat.immersiveExit")}"]`)!.click();
   await wait(() => !document.querySelector(footerScope), "normal chat restored after footer checks");

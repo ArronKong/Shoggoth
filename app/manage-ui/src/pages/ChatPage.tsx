@@ -1,8 +1,11 @@
 import { backendTelemetryType, measureTelemetry, restoreChatTelemetryOperation, retainTelemetryOperation, runtimeTelemetryType, startTelemetryOperation,
   telemetryCount, telemetryList, telemetryModel, useTelemetryOperations, useTelemetrySnapshot, type TelemetryOperation } from "../lib/productTelemetry";
-import { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent } from "react";
+import { Fragment, Suspense, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type Dispatch, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SetStateAction, type WheelEvent } from "react";
+import { createPortal } from "react-dom";
+import { Menu } from "@base-ui/react/menu";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import "../i18n/chatArtifactsResources";
 import { formatChatTime as absTime } from "../lib/chatTime";
 import { validPluginAppCallId } from "../lib/turnTimeline";
 import { observedChatTerminal } from "../lib/chatTerminalObservation";
@@ -16,6 +19,7 @@ import { contextRepliesSinceBoundary, fmtTokens, latestContextReply, sessionCont
 import ChatServiceRecoveryNotice from "../components/ChatServiceRecoveryNotice";
 import ChatStatusNotice from "../components/ChatStatusNotice";
 import ChatToast, { type ChatToastNotice } from "../components/ChatToast";
+import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
 import { useSessionRuntimeModels } from "../lib/useSessionRuntimeModels";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
 import type { RuntimeContextUsage, RuntimeContextCapabilities, ProductContextState, ChatResponseMetadata as ResponseMetadata } from "../types";
@@ -25,18 +29,24 @@ import { prepareChatInputForSend, prewarmChatSession } from "../api/client";
 import { listBackgroundTaskApprovals, listBackgroundTasks } from "../api/client";
 import type { BackgroundTask, BackgroundTaskReportMeta, BackgroundTaskStatus } from "../types";
 import BackgroundTaskCard from "./chat-background-task/BackgroundTaskCard";
+import ChatSelectionTools from "./ChatSelectionTools";
+import { useChatExcerpts, readChatExcerpts, markExcerptsSent, readableAnnotationText, restoreExcerptDraft, type ExcerptSource } from "../lib/chatExcerpts";
+import { displayExcerptText, formatChatAnnotations, parseChatAnnotations, readableAnnotationReply, type AnnotatedMessage, type ChatAnnotation } from "../lib/chatAnnotations";
+import type { ChatSelectionAnchor } from "../types";
 import BackgroundTaskModal from "./chat-background-task/BackgroundTaskModal";
 import type { BackgroundTaskConversationProps } from "./chat-background-task/BackgroundTaskModal";
 import { connectBackgroundChat, type BackgroundChatConnection, type BackgroundChatEvent } from "./chat-background-task/backgroundTaskChat";
 import { publishSystemIssue } from "../lib/system-issues";
 import { setInspirationChatSession } from "../lib/inspiration-navigation";
-import { toSanitizedMarkdownHtml, formatReasoningMarkdown } from "../lib/markdown";
-import ChatMarkdown from "../components/ChatMarkdown";
+import { toSanitizedMarkdownHtml, formatReasoningMarkdown, inspirationCitations, type InspirationCitation } from "../lib/markdown";
+import ChatMarkdown, { ChatInspirationOpenContext } from "../components/ChatMarkdown";
 import ChatPublishedMedia from "../components/ChatPublishedMedia";
 import ChatMediaLightbox, { type ChatLightboxMedia } from "../components/ChatMediaLightbox";
 import ChatPlanDock from "../components/ChatPlanDock";
 import { chatMessagesWithoutPlans, latestChatPlan, withoutPlanSteps, type ChatPlanEntry as PlanEntry } from "../lib/chatPlan";
 const ChatPageArtifact = lazy(() => import("../components/ChatPageArtifact"));
+const ChatInspirationDetail = lazy(() => import("./InspirationThread").then(({ IdeaDetail }) => ({ default: IdeaDetail })));
+const AgentCreateModal = lazy(() => import("./agents/AgentCreateModal"));
 import McpApprovalTarget from "../components/McpApprovalTarget";
 import { normalizeNativePagePart, nativePageSummary, legacyUiFallbackText, groupNativeUiHistory, type NativePageArtifactPart } from "../lib/chatUiContent";
 import { createNativeChatFrameAssembler } from "../lib/nativeChatUiFrames";
@@ -45,7 +55,7 @@ import { installHtmlArtifacts, setSendPromptHandler, setHtmlArtifactScope } from
 import { readXHighCache, writeXHighCache, probeXHigh } from "../lib/thinkingCapability";
 import AgentAvatarView from "../components/AgentAvatar";
 import { imgCacheKey, putImages, getImages, fileCacheKey, putFiles, getFiles, getOperationAttachments, putOperationAttachments } from "../lib/imageCache";
-import { pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
+import { chatSelectionAt, pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
 import type { InspirationAttachment } from "../types";
 import { normalizeMediaType } from "./inspiration-media";
 import {
@@ -97,6 +107,7 @@ import {
   gatewayRequestPayloadBudget,
   PAGE_QUOTE_MIME_TYPE,
   parseQuoteFromText,
+  prependChatQuote,
   rejectPendingRpcForSocket,
   retryChatAttachments,
   takePendingRpc,
@@ -124,7 +135,7 @@ import { ChatFileCard, ChatFileGrid } from "../components/ChatFileGrid";
 import headerAgentIcon from "../assets/figma/chat-header/agent.svg";
 import headerCronIcon from "../assets/figma/chat-header/cron.svg";
 import headerNoteIcon from "../assets/figma/chat-header/note.svg";
-import McpConnectionRequests from "../components/McpConnectionRequests";
+import ChatConnectionRequests from "../components/ComposioWatchRequests";
 type ChatConnectorSelection = string; // Read-only historical account selection.
 import { createPendingChatSendStore, createPendingNativeChatStopStore, nativeChatStopIsTerminal,
   type PendingNativeChatStop, shouldTrackChatSend, classifyChatSendObservation,
@@ -174,7 +185,7 @@ import {
 import { isBackgroundSession, isVisibleSession, sessionKindOf } from "../lib/sessionKind";
 import { createSubagentActivity } from "../lib/chatSubagentActivity";
 import { consumeCronChatHandoff } from "../lib/cronChatHandoff";
-import { applyChatSessionAgentNames, mergeLinkedSessionRows, openChatSessionLink } from "../lib/chatSessionNavigation";
+import { applyChatSessionAgentNames, mergeLinkedSessionRows, moveRenamedAgentDrafts, openChatSessionLink } from "../lib/chatSessionNavigation";
 import { mergeIncompleteSessionRows } from "../lib/sessionListCompleteness";
 import { sessionDisplayPreview, sessionDisplayTitle } from "../lib/sessionDisplay";
 import { isInterSessionUserMessage, isScheduledCronUserMessage } from "../lib/chatMessageVisibility";
@@ -192,6 +203,7 @@ import {
   type ChatBackendId,
 } from "../lib/chatBackend";
 import { useRegisterPageRefresh } from "../lib/page-refresh";
+import { usePageCache } from "../lib/usePageCache";
 import ImmersiveChat, { type ImmersiveMessage } from "./immersive/ImmersiveChat";
 import ChatPermissionMenu from "./ChatPermissionMenu";
 import ChatThinkFastMenu from "./ChatThinkFastMenu";
@@ -200,10 +212,14 @@ import type { ImmersivePhase } from "./immersive/immersiveBg";
 import type { ImmersiveLiveStatus, ImmersiveLiveTool } from "./immersive/ImmersiveStatusLine";
 import { IconSend, IconClip, IconRemoveAttachment, IconSearch, IconStop } from "./chatIcons";
 import ChatComposerTextarea from "./ChatComposerTextarea";
+import ChatComposerQuote from "./ChatComposerQuote";
 import ChatFileButton, { ChatFileLabel } from "../components/ChatFileButton";
 import "./ChatPage.css";
 import GroupChatPanel, { GroupChatAvatar } from "./GroupChatPanel";
 import { GroupMemberConnectionContext } from "./GroupMemberAvatar";
+import WatchMessageAttribution from "./WatchMessageAttribution";
+import { watchMessage } from "../lib/watchMessage";
+import type { WatchMessageDetails } from "../types";
 import { ChatMessageContextMenu, ChatPinnedMessages, ChatTaskDetailsButton, IconCopy, IconPin, IconQuote, IconTrash, MESSAGE_DELETION_ENABLED, MESSAGE_PINNING_ENABLED } from "./ChatMessageActions";
 import { createGroupPanelCache } from "../lib/groupPanelCache";
 import GroupChatCreateModal from "./GroupChatCreateModal";
@@ -227,12 +243,14 @@ import type {
   OpenClawQuestionPromptEntry,
   SessionAdvancedDescription,
   AgentArtifactsResult,
+  DashboardArtifactItem,
   SessionBoardOp,
   SessionBoardResult,
   SessionBoardWidget,
   UnifiedModel,
 } from "../types";
 import { useBackendCatalog, useEnabledBackends } from "../lib/backends";
+import { sortBackendTabs } from "../lib/backendTabOrder";
 import {
   ApiError,
   describeSession,
@@ -343,11 +361,6 @@ function isSessionReplyPending(session?: Pick<SessionRow, "hasActiveRun" | "stat
 interface SessionListSnapshot {
   rows: SessionRow[];
   degradedBackends: Set<string>;
-}
-interface AgentArtifactState {
-  key: string;
-  status: "idle" | "loading" | "done" | "error";
-  result: AgentArtifactsResult | null;
 }
 const GLOBAL_SEARCH_PAGE_SIZE = 50;
 interface PendingSearchJump extends GlobalChatSearchHit {
@@ -602,6 +615,7 @@ function normalizeOpenClawProgressCard(raw: unknown, expectedSessionKey: string)
 }
 interface Part {
   type: PartType;
+  inspirationCitations?: InspirationCitation[];
   activity?: boolean; // explicit public progress, distinct from answer text
   pageArtifact?: NativePageArtifactPart;
   segmentId?: string;
@@ -659,6 +673,7 @@ interface ChatMsg {
   historySource?: "hermes";
   automation?: "cron" | "continuation";
   proactiveNoticeId?: string;
+  watchDetails?: WatchMessageDetails;
   // A report a background task posted into this chat; published like a notice.
   backgroundReport?: BackgroundTaskReportMeta;
   sourceEventIds?: string[];
@@ -699,6 +714,7 @@ interface ChatMsg {
   pending?: boolean;
   finalReplyStreaming?: boolean;
   promptResponse?: boolean;
+  interimReply?: true;
   interimActivityId?: number;
   turnTiming?: TurnTiming;
   settledPending?: boolean; // stopped live tail awaiting its terminal frame or canonical history
@@ -1090,6 +1106,113 @@ function relTime(ts: number | undefined, justNow: string): string {
   return new Date(ts).toLocaleDateString();
 }
 
+function ChatAgentArtifacts({ backend, agentId, running, setToast }: {
+  backend: string;
+  agentId: string;
+  running: boolean;
+  setToast: (notice: ChatToastNotice | null) => void;
+}) {
+  const { t } = useTranslation();
+  const { data, error, loading, refresh } = usePageCache<AgentArtifactsResult>(
+    `chat-agent-artifacts:${JSON.stringify([backend, agentId])}`,
+    () => listAgentArtifacts(backend, agentId).catch((failure: unknown) => {
+      if (failure instanceof ApiError && ([401, 403, 404].includes(failure.status) || failure.code === "AGENT_NOT_FOUND")) {
+        return { supported: false, reason: "access-unavailable", items: [] };
+      }
+      throw failure;
+    }),
+    {
+      shareInFlight: true,
+      loadingOnEmptyRefresh: true,
+      validateResult(result, previous) {
+        if (result.partial && previous?.supported && !previous.partial) {
+          throw new Error("Agent output list is incomplete");
+        }
+        if (!result.supported && !["remote", "unsupported", "access-unavailable"].includes(result.reason ?? "")) {
+          throw new Error("Agent output list is unavailable");
+        }
+      },
+    },
+  );
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    const finished = wasRunning.current && !running;
+    wasRunning.current = running;
+    if (finished) void refresh();
+  }, [running, refresh]);
+
+  const reveal = async (file: DashboardArtifactItem) => {
+    try {
+      if (file.fileId) await revealManagedAgentFile(backend, agentId, file.fileId);
+      else await revealPath(file.path);
+    } catch (failure) {
+      setToast({
+        text: failure instanceof ApiError && failure.code?.startsWith("AGENT_FILE_")
+          ? t(`agents.managedFiles.errors.${failure.code}`, { defaultValue: t("agents.managedFiles.unavailable") })
+          : t("chat.artifactsRevealFailed", { msg: failure instanceof Error ? failure.message : String(failure) }),
+        kind: "error",
+      });
+      setTimeout(() => setToast(null), 2600);
+    }
+  };
+  const copyPath = async (file: DashboardArtifactItem) => {
+    try {
+      const path = file.fileId
+        ? (await locateManagedAgentFile(backend, agentId, file.fileId)).path : file.path;
+      if (!path) throw new Error(t("agents.managedFiles.missing"));
+      await navigator.clipboard?.writeText(path);
+      setToast({ text: t("chat.artifactsPathCopied"), kind: "success" });
+      setTimeout(() => setToast(null), 1200);
+    } catch {
+      setToast({ text: t("agents.managedFiles.unavailable"), kind: "error" });
+      setTimeout(() => setToast(null), 2600);
+    }
+  };
+  const items = data?.items ?? [];
+  const count = data?.total ?? items.length;
+  return <div id="chat-agent-artifacts" className="chat-artifacts-panel">
+    <div className="chat-artifacts-head">
+      <div>
+        <h2 className="chat-artifacts-title">{t("chat.agentArtifactsTitle")}</h2>
+        <div className="chat-artifacts-subtitle">
+          {t("chat.agentArtifactsProduced")}
+          {data?.supported && (!data.partial || count > 0) && <> · {t("agents.artifactsCount", { count })}
+            {items.length < count && t("agents.artifactsShown", { shown: items.length })}</>}
+        </div>
+      </div>
+    </div>
+    {loading && !data && <div className="chat-artifacts-note" role="status">{t("chat.agentArtifactsLoading")}</div>}
+    {(data?.supported === false || (error && !data)) && <div className="chat-artifacts-note" role="status">
+      {t(data?.reason === "remote" ? "chat.artifactsRemote" : "chat.agentArtifactsUnavailable")}
+    </div>}
+    {data?.supported && (error || data.partial) && <p className="chat-artifacts-note" role="status">
+      {t(error ? "chat.agentArtifactsRefreshFailed" : "chat.agentArtifactsPartial")}
+    </p>}
+    {data?.supported && !data.partial && items.length === 0 && (
+      <div className="chat-artifacts-empty">{t("chat.agentArtifactsEmpty")}</div>
+    )}
+    {items.length > 0 && <ChatFileGrid>
+      {items.map((artifact) => <div className="chat-artifact-row" key={artifact.fileId || artifact.path}>
+        <ChatFileCard
+          className="chat-artifact-open"
+          name={artifact.name}
+          detail={artifact.missing ? t("chat.agentArtifactMoved") : artifact.path}
+          size={artifact.size}
+          timestamp={artifact.mtimeMs || undefined}
+          timeLabel={relTime(artifact.mtimeMs, t("chat.justNow"))}
+          title={artifact.missing ? t("chat.agentArtifactMoved") : `${t("chat.artifactsRevealInFolder")} · ${artifact.path}`}
+          onClick={() => { void reveal(artifact); }}
+        />
+        <button type="button" className="chat-artifact-copy"
+          title={t("chat.artifactsCopyPath")} aria-label={t("chat.artifactsCopyPath")}
+          onClick={() => { void copyPath(artifact); }}>
+          <IconCopy />
+        </button>
+      </div>)}
+    </ChatFileGrid>}
+  </div>;
+}
+
 // Cache the sessions list in localStorage so the agent list paints instantly on
 // the next open (in-app nav AND app restart — the loopback origin :18799 is
 // fixed, so localStorage persists). Seeded into state on mount, then overwritten
@@ -1198,7 +1321,10 @@ function latestHistoryPreview(messages: ChatMsg[]): { text: string; ts: number }
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if ((m.role !== "user" && m.role !== "assistant") || isNoiseForPreview(m)) continue;
-    const text = stripPreviewMd(lastText(m.parts));
+    const raw = lastText(m.parts);
+    const replyPart = m.role === "assistant" && /(?:注释|Annotation)\s*\d/iu.test(raw) ? lastTextPart(m.parts) : undefined;
+    const text = stripPreviewMd(m.role === "user" ? readableAnnotationText(raw)
+      : replyPart ? readableAnnotationReply(raw, indexChatAnnotations(messages).replies.get(replyPart)) : raw);
     if (text) return { text: m.isError || m.stopReason === "error" ? `⚠ ${text}` : text, ts: m.ts ?? 0 };
   }
   return { text: "", ts: 0 };
@@ -1472,6 +1598,8 @@ function normalize(raw: any): ChatMsg {
         pluginAppCallId: validPluginAppCallId(cc.pluginAppCallId),
       });
       else if (typeof cc?.text === "string") base.parts.push({ type: "text", text: cc.text,
+        ...(base.nativeDisplayId && (cc as { inspirationCitations?: unknown }).inspirationCitations
+          ? { inspirationCitations: inspirationCitations((cc as { inspirationCitations?: unknown }).inspirationCitations) } : {}),
         ...((cc as any).activity === true ? { activity: true } : {}),
         ...(typeof (cc as any).segmentId === "string" ? { segmentId: (cc as any).segmentId } : {}),
         ...(typeof (cc as any).sourceEventId === "string" ? { sourceEventId: (cc as any).sourceEventId } : {}) });
@@ -1481,6 +1609,15 @@ function normalize(raw: any): ChatMsg {
     base.parts.push(widget ?? { type: "canvas" });
   } else if (typeof content === "string") {
     base.parts.push({ type: "text", text: content });
+  }
+  const watch = raw?.shoggoth?.proactiveNotice;
+  if (role === "assistant" && watch?.kind === "condition_watch" && base.proactiveNoticeId) {
+    const part = base.parts.find(p => p.type === "text" && typeof p.text === "string");
+    if (part?.text) {
+      const presented = watchMessage(part.text, watch);
+      part.text = presented.text;
+      base.watchDetails = presented.details;
+    }
   }
   // A failed/aborted turn often arrives as content:[{type:"text",text:""}] — an
   // empty string, NOT an empty array — with the real cause only in errorMessage
@@ -1582,9 +1719,11 @@ function toolEntryToPart(e: ToolEntry): Part {
   if (e.pluginAppCallId) base.pluginAppCallId = e.pluginAppCallId;
   return base;
 }
+function lastTextPart(parts: Part[]): Part | undefined {
+  for (let i = parts.length - 1; i >= 0; i -= 1) if (parts[i].type === "text") return parts[i];
+}
 function lastText(parts: Part[]): string {
-  for (let i = parts.length - 1; i >= 0; i -= 1) if (parts[i].type === "text") return parts[i].text ?? "";
-  return "";
+  return lastTextPart(parts)?.text ?? "";
 }
 // pending assistant parts = [live tool cards…, streaming text]. A trailing text part
 // is always present (even empty) so the blinking cursor has somewhere to sit.
@@ -1737,7 +1876,7 @@ function retainLiveLayout(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
   return next;
 }
 function finalizeAssistant(prev: ChatMsg[], finalMsg: any, streamedTextOverride?: string, preserveLiveProcess = false, terminal = false,
-  { timing, interimActivityId }: { timing?: TurnTiming; interimActivityId?: number } = {}): ChatMsg[] {
+  { timing, interim }: { timing?: TurnTiming; interim?: { activityId?: number } } = {}): ChatMsg[] {
   // Normalize the completed turn the SAME way loadHistory does, so a streamed reply
   // renders identically to a reloaded one. The old path flattened content via
   // contentToText into a single text part, which dropped the thinking/text split:
@@ -1754,7 +1893,10 @@ function finalizeAssistant(prev: ChatMsg[], finalMsg: any, streamedTextOverride?
       : { role: "assistant", content: finalMsg };
   const norm = normalize(raw);
   if (timing?.finishedAt != null) norm.turnTiming = timing;
-  if (interimActivityId !== undefined) norm.interimActivityId = interimActivityId;
+  if (interim) {
+    norm.interimReply = true;
+    norm.interimActivityId = interim.activityId;
+  }
   const out = prev.slice();
   const isProcess = (part: Part) => ["thinking", "toolCall", "toolResult", "plan", "timeline"].includes(part.type);
   // A durable terminal observation may load the saved answer before the final
@@ -1878,6 +2020,32 @@ interface Group {
   role: ChatMsg["role"];
   msgs: ChatMsg[];
   ts?: number;
+  annotations: ReturnType<typeof indexChatAnnotations>;
+}
+
+function indexChatAnnotations(messages: ChatMsg[], known?: readonly ChatAnnotation[]) {
+  const sent = new Map<Part, AnnotatedMessage>();
+  const replies = new Map<Part, ChatAnnotation[]>();
+  const byRun = new Map<string, ChatAnnotation[] | undefined>();
+  let preceding: ChatAnnotation[] | undefined;
+  for (const m of messages) {
+    if (m.divider) { preceding = undefined; byRun.clear(); }
+    const run = m.nativeRunId ?? m.activityRunId ?? m.localSendId;
+    if (m.role === "user") {
+      preceding = undefined;
+      for (const p of m.parts) {
+        const annotation = p.type === "text" && p.text && parseChatAnnotations(p.text, known);
+        if (annotation) { sent.set(p, annotation); preceding ??= annotation.notes; }
+      }
+      if (run) byRun.set(run, preceding);
+    } else if (m.role === "assistant" && !m.local && !m.backgroundReport && !m.proactiveNoticeId && !m.automation
+      && !m.interimReply && !m.openclawPreambleKey && !isErrorTurn(m)
+      && (m.finalReplyStreaming === true || (!m.pending && !m.settledPending))) {
+      const notes = run && byRun.has(run) ? byRun.get(run) : preceding;
+      if (notes) for (const part of m.parts) if (part.type === "text" && !part.activity) replies.set(part, notes);
+    }
+  }
+  return { sent, replies };
 }
 // A failed assistant turn (stopReason "error", or the R14 isError swap). Used to
 // collapse repeats below.
@@ -1952,12 +2120,14 @@ function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   });
 }
 
-function groupMessages(msgs: ChatMsg[]): Group[] {
+function groupMessages(msgs: ChatMsg[], knownNotes?: readonly ChatAnnotation[]): Group[] {
   const groups: Group[] = [];
+  const messages = latestPageRevisions(msgs);
+  const annotations = indexChatAnnotations(messages, knownNotes);
   // Published reminders are assistant bubbles with their own timestamp and actions.
   const standalone = (m: ChatMsg) => !!(m.divider || m.notice || m.proactiveNoticeId || m.backgroundReport
     || (m.role === "user" && (m.images?.length || m.files?.length)));
-  for (const m of latestPageRevisions(msgs)) {
+  for (const m of messages) {
     if (isContextMaintenanceNotice(m)) continue;
     const last = groups[groups.length - 1];
     // Group consecutive same-role messages into one visual block — INCLUDING
@@ -1978,7 +2148,7 @@ function groupMessages(msgs: ChatMsg[]): Group[] {
       // 可能比末条早数周，与列表/头部 badge（updatedAt≈末条活动）对不上，用户会误判数据丢失。
       last.ts = last.ts ?? m.ts;
     } else {
-      groups.push({ role: m.role, msgs: [m], ts: m.ts });
+      groups.push({ role: m.role, msgs: [m], ts: m.ts, annotations });
     }
   }
   return groups;
@@ -2185,7 +2355,7 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
 // replies (R151: main "16:24下午茶"/"老板说画" incidents traced to this).
 function groupSnippet(g: Group): string {
   const txt = g.msgs
-    .flatMap((m) => m.parts.filter((p) => p.type === "text").map((p) => p.text || ""))
+    .flatMap(m => m.parts.filter(p => p.type === "text").map(p => readableGroupPart(g, p)))
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
@@ -2197,17 +2367,45 @@ function groupSnippet(g: Group): string {
 // 模型看不到原文只能瞎接（R152，Maya topic-3 事故）。全文随消息发出后与模型上下文
 // 无关，reset 免疫。上限仅防病态长文（正常回复远够不到）。R154 拆出 parts 级实现：
 // 右键引用按落点气泡/消息取文（连续同角色消息会归组，整组取文会把相邻消息串进引用）。
-function quoteTextOfParts(parts: Part[]): string {
+function readableGroupPart(group: Group, part: Part): string {
+  const raw = part.text || "";
+  return group.role === "user" ? readableAnnotationText(raw, group.annotations.sent.get(part) ?? null)
+    : readableAnnotationReply(raw, group.annotations.replies.get(part));
+}
+function quoteTextOfParts(parts: Part[], group: Group): string {
   const txt = parts
     .filter((p) => p.type === "text")
-    .map((p) => (p.text || "").trim())
+    .map(p => readableGroupPart(group, p).trim())
     .filter(Boolean)
     .join("\n\n")
     .trim();
   return txt.length > 20000 ? `${txt.slice(0, 20000)}…` : txt;
 }
+function messageExcerptSource(scope: string | null | undefined, message: ChatMsg, part: Part, index: number): ExcerptSource | undefined {
+  if (!scope || message.local || !["user", "assistant"].includes(message.role)) return;
+  const canonical = part.sourceEventId ?? message.canonicalSourceEventId;
+  const eventId = canonical ?? message.id ?? message.actionId;
+  if (eventId) return { scope, eventId, part: part.sourceEventId ? 0 : index, background: !!canonical && !message.pending };
+}
+
+function QuotedMessageRefs({ message, quotes, jumpToQuoted }: {
+  message: ChatMsg; quotes: string[]; jumpToQuoted?: (snippet: string) => void;
+}) {
+  const { t } = useTranslation();
+  return keyedChatChildren(message, "quote", quotes).map(({ item: quote, key }) => {
+    const preview = quote.length > 600 ? quote.slice(0, 600) + "…" : quote;
+    const content = <>
+      <IconQuote className="chat-quote-icon" />
+      <span className="chat-quote-ref__text">{quote.length > 300 ? quote.slice(0, 300) + "…" : quote}</span>
+    </>;
+    return jumpToQuoted ? <button key={key} type="button" className="chat-quote-ref"
+      title={`${preview}\n\n${t("chat.jumpToQuoted")}`} onClick={() => jumpToQuoted(quote)}>{content}</button>
+      : <span key={key} className="chat-quote-ref" title={preview}>{content}</span>;
+  });
+}
+
 function groupQuoteText(g: Group): string {
-  return quoteTextOfParts(g.msgs.flatMap((m) => m.parts));
+  return quoteTextOfParts(g.msgs.flatMap((m) => m.parts), g);
 }
 
 // A footer follows the group's last text bubble, even after a multipart reply.
@@ -2226,10 +2424,55 @@ function groupCopyText(g: Group, msgIndex?: number, partIndex?: number): string 
   const message = msgIndex != null ? g.msgs[msgIndex] : undefined;
   const part = message && partIndex != null ? message.parts[partIndex] : undefined;
   const parts = part ? [part] : message ? message.parts : g.msgs.flatMap((m) => m.parts);
-  return parts.map((p) => p.text || "").join("\n").trim();
+  return parts.map(p => readableGroupPart(g, p)).join("\n").trim();
 }
 
 type MessageAttachment = ChatClipboardAttachment & { original?: ChatAttachment; continuationReference?: ContinuationReference };
+
+function copyChatMessage(text: string, media: MessageAttachment[], current: () => boolean, t: TFn,
+  setToast: Dispatch<SetStateAction<ChatToastNotice | null>>) {
+  const show = (ok: boolean) => {
+    if (!current()) return;
+    const notice: ChatToastNotice = { text: t(ok ? "chat.copied" : "chat.copyFailed"), kind: ok ? "success" : "error" };
+    setToast(notice);
+    setTimeout(() => setToast(value => value === notice ? null : value), ok ? 1200 : 2600);
+  };
+  void writeChatClipboard(text, media, current).then(copied => { if (copied) show(true); }, () => show(false));
+}
+
+type ChatMessageMenuTarget = { x: number; y: number } & ({ selectedText: string } | {
+  group: Group; copyText: string; media: MessageAttachment[];
+  attachmentTarget?: MessageAttachment; msgIndex?: number; partIndex?: number;
+});
+
+function chatMessageMenuTarget(event: ReactMouseEvent, group: Group, text?: string, attachment?: MessageAttachment,
+  segmentMedia?: MessageAttachment[]): ChatMessageMenuTarget {
+  event.preventDefault();
+  if (attachment) event.stopPropagation();
+  const position = { x: event.clientX, y: event.clientY };
+  const selectedText = attachment ? null : chatSelectionAt(event.target, position.x, position.y);
+  if (selectedText !== null) return { ...position, selectedText };
+
+  // Target the clicked bubble even when several messages render in the same group.
+  const target = event.target instanceof Element ? event.target : null;
+  const messageIndex = target?.closest("[data-mi]")?.getAttribute("data-mi");
+  const quotePart = target?.closest("[data-qp]")?.getAttribute("data-qp");
+  const msgIndex = messageIndex == null ? undefined : Number(messageIndex);
+  const partIndex = quotePart == null ? undefined : Number(quotePart);
+  const message = msgIndex === undefined ? undefined : group.msgs[msgIndex];
+  return { ...position, group, attachmentTarget: attachment, msgIndex, partIndex,
+    copyText: attachment ? "" : text ?? groupCopyText(group, msgIndex, partIndex),
+    media: attachment ? [attachment] : partIndex === undefined ? segmentMedia ?? (message ? [message] : group.msgs).flatMap(messageMedia) : [] };
+}
+
+function groupQuotePayload(g: Group, msgIndex?: number, partIndex?: number, attachmentTarget?: MessageAttachment) {
+  const message = msgIndex == null ? undefined : g.msgs[msgIndex];
+  const part = message && partIndex != null ? message.parts[partIndex] : undefined;
+  const text = attachmentTarget ? "" : (part?.type === "text" ? quoteTextOfParts([part], g) : "")
+    || (message ? quoteTextOfParts(message.parts, g) : "") || groupQuoteText(g);
+  const media = attachmentTarget ? [attachmentTarget] : text ? [] : (message ? [message] : g.msgs).flatMap(messageMedia);
+  return { text, media };
+}
 
 function continuationMessageReference(message: ChatMsg | undefined, partIndex?: number): ContinuationReference | undefined {
   if (!message?.continuationSource || message.pending || message.continuationSource.hasAttachments
@@ -2552,19 +2795,28 @@ function slashIconBody(name: string) {
   }
 }
 
+function hasMediaLinkCandidate(text: string | undefined): text is string {
+  return Boolean(text && (text.includes("/managed-files/") || (text.includes("[") && (text.includes("](") || text.includes("]:")))));
+}
+
 function keyThreadGroups(groups: ReturnType<typeof keyedChatGroups<Group>>) {
-  return groups.map((group) => ({
-    ...group,
-    messages: keyedChatMessages(group.item.msgs).map((message) => ({
-      ...message,
-      images: message.item.images?.length ? keyedChatChildren(message.item, "image", message.item.images) : [],
-      files: message.item.files?.length ? keyedChatChildren(message.item, "file", message.item.files) : [],
-      parts: keyedChatChildren(message.item, "part", message.item.parts),
-      publishedFileParts: message.item.role === "assistant" && !message.item.pending && !message.item.local
-        && !message.item.isError && message.item.stopReason !== "error"
-        ? message.item.parts.flatMap(part => part.type === "text" && part.text?.includes("/managed-files/") ? [part.text] : []) : [],
-    })),
-  }));
+  return groups.map(group => {
+    const messages = keyedChatMessages(group.item.msgs).map(message => {
+      const parts = keyedChatChildren(message.item, "part", message.item.parts).map(part => ({ ...part,
+        annotations: group.item.annotations.sent.get(part.item),
+        replyNotes: group.item.annotations.replies.get(part.item) }));
+      return {
+        ...message,
+        images: message.item.images?.length ? keyedChatChildren(message.item, "image", message.item.images) : [],
+        files: message.item.files?.length ? keyedChatChildren(message.item, "file", message.item.files) : [],
+        parts,
+        publishedFileParts: message.item.role === "assistant" && !message.item.pending && !message.item.local
+          && !message.item.isError && message.item.stopReason !== "error"
+          ? message.item.parts.flatMap(part => part.type === "text" && hasMediaLinkCandidate(part.text) ? [part.text] : []) : [],
+      };
+    });
+    return { ...group, messages };
+  });
 }
 
 function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, nestedBackdrop?: boolean) {
@@ -2593,6 +2845,7 @@ interface ChatThreadViewProps {
   revealAttachmentFile?: (file: ChatFile) => Promise<void>;
   activeBackend?: string;
   activeKey?: string | null;
+  excerptScope?: string | null;
   activeLegacyHtmlPolicy?: Parameters<typeof ChatMarkdown>[0]["htmlArtifactPolicy"];
   sendCanvasWidgetPrompt?: (ownerSessionKey: string, text: string) => void;
   canPinActiveCanvas?: boolean;
@@ -2605,7 +2858,7 @@ interface ChatThreadViewProps {
   latestReplyMessages?: ReadonlySet<ChatMsg>;
   imageContext?: { backendId: string; sessionKey: string };
   renderGroupContinuation?: (message: ChatMsg) => ReactNode;
-  renderBackgroundTasks?: (message: ChatMsg) => ReactNode;
+  renderBackgroundTasks?: (message: ChatMsg) => ReactNode[];
   openTaskDetails?: (taskId: string) => void;
   sending?: boolean;
   retryErrorGroup?: (group: Group) => void;
@@ -2621,7 +2874,7 @@ interface ChatThreadViewProps {
 function ChatThreadView({
   keyedThreadGroups, t, nestedPageReader, standaloneActivityFor, footerActivityFor, openTimelineModal, respondPrompt, liveTurn, liveBubble,
   runWait, agentName, groupRefs, openMenu, setLightbox, revealAttachmentFile,
-  activeBackend = "shoggoth", activeKey, activeLegacyHtmlPolicy,
+  activeBackend = "shoggoth", activeKey, excerptScope = activeKey, activeLegacyHtmlPolicy,
   sendCanvasWidgetPrompt, canPinActiveCanvas, pinnedSessionBoardWidgets, sessionBoardMutating, pinCanvasWidget,
   jumpToQuoted, latestUserMessageKey, latestAssistantMessageKeys, latestReplyMessages, imageContext, renderGroupContinuation,
   renderBackgroundTasks, openTaskDetails, sending, retryErrorGroup, renderErrorRecovery, compactContext, copyText, quoteGroup, pinnedIds, pinGroup, deleteGroup,
@@ -2693,6 +2946,7 @@ function ChatThreadView({
     const hasText = !last.pending && g.msgs.some(m => m.parts.some(p => p.text?.trim()));
     const quoteTarget = hasText ? lastQuoteableBubble(g) : undefined;
     const footerActivity = footerTs && hasText ? footerActivityFor(g, last) : undefined;
+    const backgroundCards = g.msgs.flatMap(message => renderBackgroundTasks?.(message) ?? []);
     return (
       <div
         key={groupRenderKey}
@@ -2780,7 +3034,7 @@ function ChatThreadView({
                     <ChatRunWait state={runWait} />
                   </div>
                 )}
-                {keyedParts.map(({ item: p, key: k }, pi) => {
+                {keyedParts.map(({ item: p, key: k, annotations, replyNotes }, pi) => {
                 if (p.type === "timeline") {
                   const preview = pi === m.parts.findIndex(part => part.type === "timeline")
                     ? renderActivityBubble(standaloneActivityFor(m), openTimelineModal) : null;
@@ -2893,7 +3147,7 @@ function ChatThreadView({
                       {p.text?.trim() ? (
                         <ChatMarkdown
                           className="chat-md"
-                          text={p.text}
+                          excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={p.text} replyNotes={replyNotes}
                           htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
                           streamingCursor={!waitingForPrompt && pi === m.parts.length - 1}
                         />
@@ -2924,6 +3178,13 @@ function ChatThreadView({
                     </div>
                   );
                 }
+                if (m.watchDetails && p === m.parts.find(part => part.type === "text")) {
+                  return <div key={k} className="chat-bubble" data-qp={pi}>
+                    {p.text && <ChatMarkdown className="chat-md" text={p.text} replyNotes={replyNotes}
+                      excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
+                    <WatchMessageAttribution details={m.watchDetails} />
+                  </div>;
+                }
                 if (!p.text?.trim()) return null;
                 // System-injected automation prompt (cron/heartbeat envelope) →
                 // compact expandable row instead of a giant user bubble (黄墙).
@@ -2933,29 +3194,18 @@ function ChatThreadView({
                 // A sent user message that carries a quote → collapse each leading
                 // blockquote to one clickable line (jump to the quoted message) and
                 // render the body normally, instead of a full markdown blockquote.
-                const qr = m.role === "user" ? parseQuoteFromText(p.text) : null;
-                if (qr) {
+                const userBody = annotations?.body ?? p.text;
+                const qr = m.role === "user" ? parseQuoteFromText(userBody) : null;
+                if (qr || annotations) {
+                  const body = qr?.body ?? userBody;
                   return (
                     <Fragment key={k}>
-                      {keyedChatChildren(m, "quote", qr.quotes).map(({ item: q, key: quoteRenderKey }) => (
-                        <button
-                          key={quoteRenderKey}
-                          type="button"
-                          className="chat-quote-ref"
-                          // 悬停展示引用文本核对（R152 全文引用可达 2 万字，显示层限长——
-                          // 行 300 / tooltip 600，payload 不受影响），再附跳转提示
-                          title={`${q.length > 600 ? `${q.slice(0, 600)}…` : q}\n\n${t("chat.jumpToQuoted")}`}
-                          onClick={() => jumpToQuoted?.(q)}
-                        >
-                          <IconQuote className="chat-quote-icon" />
-                          <span className="chat-quote-ref__text">{q.length > 300 ? `${q.slice(0, 300)}…` : q}</span>
-                        </button>
-                      ))}
-                      {qr.body.trim() ? (
+                      {qr && <QuotedMessageRefs message={m} quotes={qr.quotes} jumpToQuoted={jumpToQuoted} />}
+                      {(body.trim() || annotations) ? (
                         <ChatMarkdown
                           className={`chat-bubble chat-md${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}`}
                           data-qp={pi}
-                          text={qr.body}
+                          excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={body} sentNotes={annotations?.notes}
                         />
                       ) : null}
                     </Fragment>
@@ -2988,7 +3238,8 @@ function ChatThreadView({
                       <ChatMarkdown
                         className={`chat-bubble chat-md${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`}
                         data-qp={pi} /* R154：右键引用按这条气泡取文 */
-                        text={media.text}
+                        excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={media.text} replyNotes={replyNotes}
+                        inspirationSources={p.inspirationCitations}
                         htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
                       />
                     ) : null}
@@ -2999,7 +3250,6 @@ function ChatThreadView({
                   <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openPublishedMedia} />
                 )}
                 {renderGroupContinuation?.(m)}
-                {renderBackgroundTasks?.(m)}
               </div>
             ))}
             {g === liveTurn?.group && liveBubble && <ChatLiveActivityBubble className="chat-bubble" {...liveBubble} />}
@@ -3076,6 +3326,7 @@ function ChatThreadView({
             )}
           </div>
           )}
+          {backgroundCards.length > 0 && <div className="chat-group__stack chat-background-cards" data-chat-background-cards>{backgroundCards}</div>}
         </div>
       </div>
     );
@@ -3171,7 +3422,7 @@ function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: Ba
     live.nativeReply = undefined;
     live.finalReply = undefined;
     if (!state.recent.some(item => item.nativeRunId === id && msgText(item) === text)) {
-      live.recent = [...state.recent.slice(-49), { ...canonical, nativeRunId: canonical.nativeRunId ?? id }];
+      live.recent = [...state.recent.slice(-49), { ...canonical, nativeRunId: canonical.nativeRunId ?? id, interimReply: true }];
     }
     step = { kind: "interim", text, activity: progress?.activity, activityId: progress?.segmentId };
   } else if (kind === "final" || kind === "aborted" || kind === "error") {
@@ -3180,6 +3431,7 @@ function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: Ba
     if (nativeReply || finalText) live.recent = [...state.recent, {
       ...(nativeReply ?? normalize(message ?? { role: kind === "error" ? "system" : "assistant", content: finalText, timestamp: Date.now() })),
       nativeRunId: id,
+      ...(kind === "error" && typeof payload.errorCode === "string" ? { errorCode: payload.errorCode } : {}),
     }];
     live.text = "";
     live.nativeReply = undefined;
@@ -3199,15 +3451,19 @@ function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: Ba
 }
 
 /** This view uses the same chat renderer and turn projection without changing the foreground selection. */
-export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId, setBrief, refreshKey, scrollRef, agentName,
+export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId, excerptScope, setBrief, refreshKey, scrollRef, agentName,
   respond, quote, connect = connectBackgroundChat }: BackgroundTaskConversationProps) {
   const { t } = useTranslation();
+  const popupContainer = useContext(ChatPopupContainerContext);
+  const [copyNotice, setCopyNotice] = useState<ChatToastNotice | null>(null);
+  const copyRequest = useRef(0);
   const [history, setHistory] = useState<unknown[] | null>(null);
   const [historyError, setHistoryError] = useState(false);
   const [earlier, setEarlier] = useState(false);
   const [run, setRun] = useState(() => emptyBackgroundRun());
   const [process, setProcess] = useState<ChatTurnActivity | null>(null);
   const [lightbox, setLightbox] = useState<ChatLightboxMedia | null>(null);
+  const [menu, setMenu] = useState<ChatMessageMenuTarget | null>(null);
   const [planExpanded, setPlanExpanded] = useState(false);
   const [dismissedPlan, setDismissedPlan] = useState<string | null>(null);
   const connectionRef = useRef<BackgroundChatConnection | null>(null);
@@ -3263,6 +3519,8 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
   useEffect(() => { void load(); }, [refreshKey, load]);
 
   const interaction = detail.interaction?.payload;
+  const isSideChat = Boolean(detail.task.selection);
+  const openingSelection = detail.selectedText;
   const fallbackMessages = history === null ? detail.messages : undefined;
   const prompt = useMemo(() => interaction ? { ...interaction, id: interaction.requestId } : null, [interaction]);
   const messages = useMemo(() => {
@@ -3275,9 +3533,14 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     const textKey = (item: ChatMsg, text: string) => `${item.nativeRunId ?? ""}:\0${text.trim()}`;
     const savedText = new Set<string>();
     const savedSourceIds = new Set<string>();
+    const terminalKey = (item: ChatMsg) => item.nativeRunId && item.errorCode
+      ? `${item.nativeRunId}\0${item.errorCode}` : undefined;
+    const seenErrors = new Set<string>();
     for (const item of saved) {
       if (item.role === "user") continue;
       savedText.add(textKey(item, msgText(item)));
+      const error = terminalKey(item);
+      if (item.role === "system" && error) seenErrors.add(error);
       if (item.role !== "assistant") continue;
       for (const part of item.parts) {
         if (part.type === "text") savedText.add(textKey(item, part.text ?? ""));
@@ -3288,14 +3551,22 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       // The shared turn projection coalesces Page revisions. Leave the live
       // card as the last occurrence until the canonical history takes over.
       if (part.pageArtifact) return true;
+      if (part.segmentId === `${item.nativeDisplayId}:terminal-error` && seenErrors.has(terminalKey(item) ?? "")) return false;
       if (part.sourceEventId) return !savedSourceIds.has(part.sourceEventId);
       return part.type !== "text" || !savedText.has(textKey(item, part.text ?? ""));
     });
-    const recent = run.recent.flatMap(item => item.parts.some(part => part.pageArtifact)
-      ? [{ ...item, parts: nativeReplyParts(item) }]
-      : savedText.has(textKey(item, msgText(item))) ? [] : [item]);
-    // Give the original instruction to the normal turn reducer, then keep its
-    // one presentation in the task brief above this conversation.
+    const recent = run.recent.flatMap(item => {
+      // Durable errors and live notifications use different display prefixes.
+      const error = terminalKey(item);
+      if (item.role === "system" && error) {
+        if (seenErrors.has(error)) return [];
+        seenErrors.add(error);
+        return [item];
+      }
+      if (item.parts.some(part => part.pageArtifact)) return [{ ...item, parts: nativeReplyParts(item) }];
+      return savedText.has(textKey(item, msgText(item))) ? [] : [item];
+    });
+    // Keep the opening instruction in the turn reducer so activity follows its run.
     const sequence = [...saved, ...recent];
     const active = run.active ?? ["starting", "queued", "running", "stopping", "waiting_input", "waiting_approval"].includes(detail.task.status);
     if (active || prompt || run.nativeReply) {
@@ -3314,7 +3585,15 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     const timing = { startedAt: detail.task.startedAt ?? detail.task.createdAt, finishedAt: detail.task.finishedAt ?? undefined };
     const timeline = run.id && pending ? { ...run.timeline, nativeRunId: run.id, timing } : undefined;
     const normalized = absorbTurnTimelines(chatMessagesWithoutPlans(messages.sequence), undefined, timeline)
-      .filter(message => !briefId || message.canonicalSourceEventId !== briefId && message.id !== briefId);
+      .flatMap(message => {
+        if (!briefId || (message.canonicalSourceEventId !== briefId && message.id !== briefId)) return [message];
+        if (!isSideChat) return [];
+        if (!openingSelection?.trim()) return [message];
+        const firstText = message.parts.find(part => part.type === "text" && part.text?.trim());
+        if (!firstText?.text) return [message];
+        const text = prependChatQuote(firstText.text, displayExcerptText(openingSelection));
+        return [{ ...message, parts: message.parts.map(part => part === firstText ? { ...part, text } : part) }];
+      });
     const groups = groupMessages(normalized);
     const tail = groups.at(-1);
     const pendingGroup = tail?.msgs.some(message => message.pending) ? tail : undefined;
@@ -3338,7 +3617,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     } : undefined;
     return { keyed: keyThreadGroups(keyedChatGroups(groups)), liveTurn: pendingGroup && livePending ? { group: pendingGroup, pending: livePending, activity } : undefined,
       owners, footerGroups, activity };
-  }, [briefId, detail.task.createdAt, detail.task.finishedAt, detail.task.startedAt, messages.sequence, run.id, run.timeline, run.wait]);
+  }, [briefId, isSideChat, openingSelection, detail.task.createdAt, detail.task.finishedAt, detail.task.startedAt, messages.sequence, run.id, run.timeline, run.wait]);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -3366,12 +3645,28 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     : process;
   const plan = run.plan ?? latestChatPlan(messages.sequence);
   const showPlan = plan.length > 0 && dismissedPlan !== (run.id ?? scope);
+  const copyBackgroundText = (text: string, media: MessageAttachment[] = []) => {
+    const viewport = scrollRef.current;
+    const request = ++copyRequest.current;
+    copyChatMessage(text, media, () => !!viewport?.isConnected && scrollRef.current === viewport
+      && request === copyRequest.current, t, setCopyNotice);
+  };
+  const quoteBackgroundMessage = (group: Group, mi?: number, pi?: number, attachment?: MessageAttachment) => {
+    const { text, media } = groupQuotePayload(group, mi, pi, attachment);
+    if (text || media.length) quote(text || attachmentQuoteText(media));
+  };
+  const messageMenu = menu && "group" in menu ? menu : null;
+  const menuText = menu ? "selectedText" in menu ? menu.selectedText : menu.copyText : "";
+  const menuMedia = messageMenu?.media ?? [];
   return <>
+    {copyNotice && popupContainer && createPortal(<ChatToast notice={copyNotice} onDismiss={() => setCopyNotice(null)} />, popupContainer)}
     {pager.hasMore && <button className="chat-archive-bar is-retry" type="button" disabled={earlier}
       onClick={() => void load(true)}>{t(earlier ? "chat.historyLoadingEarlier" : "chat.messageNavigatorEarlier")}</button>}
     {historyError && <button className="chat-archive-bar is-retry" type="button" onClick={() => void load()}>
       {t("chat.historyRetry")}</button>}
-    <ChatThreadView keyedThreadGroups={projection.keyed} t={t} agentName={agentName} respondPrompt={respond} activeKey={sessionKey} nestedPageReader
+    <ChatThreadView keyedThreadGroups={projection.keyed} t={t} agentName={agentName} respondPrompt={respond} activeKey={sessionKey}
+      excerptScope={excerptScope ?? null} nestedPageReader
+      openMenu={excerptScope ? (event, group, text, attachment) => setMenu(chatMessageMenuTarget(event, group, text, attachment)) : undefined}
       liveTurn={projection.liveTurn} liveBubble={projection.liveTurn && (preview || !prompt && !run.text.trim())
         ? { preview, onOpen: projection.activity?.steps.length ? () => openProcess(projection.activity!) : undefined } : undefined}
       runWait={run.wait} openTimelineModal={openProcess}
@@ -3383,13 +3678,14 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
         const owner = activityOwnerOf(message);
         return owner !== activeOwner && projection.footerGroups.get(owner) === group ? projection.owners.get(owner) : undefined;
       }}
-      copyText={(text, media) => { void writeChatClipboard(text, media, () => true).catch(() => {}); }}
-      quoteGroup={(group, mi, pi) => {
-        const part = mi !== undefined && pi !== undefined ? group.msgs[mi]?.parts[pi] : undefined;
-        quote(part ? quoteTextOfParts([part]) : groupQuoteText(group));
-      }}
+      copyText={copyBackgroundText}
+      quoteGroup={quoteBackgroundMessage}
       setLightbox={setLightbox}
       revealAttachmentFile={async file => { if (file.path) await revealPath(file.path); else if (file.src) await revealAttachment(file.name, file.src); }} />
+    {menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}
+      onCopy={menuText || menuMedia.length ? () => copyBackgroundText(menuText, menuMedia) : undefined}
+      onQuote={messageMenu && (menuMedia.length || groupSnippet(messageMenu.group)) ? () =>
+        quoteBackgroundMessage(messageMenu.group, messageMenu.msgIndex, messageMenu.partIndex, messageMenu.attachmentTarget) : undefined} />}
     {showPlan ? <ChatPlanDock entries={plan} expanded={planExpanded} onToggle={() => setPlanExpanded(value => !value)}
       onDismiss={() => setDismissedPlan(run.id ?? scope)} /> : null}
     <ChatProcessDialog open={!!openActivity} steps={openActivity?.steps ?? []} timing={openActivity?.timing} nestedBackdrop
@@ -3400,7 +3696,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
 
 // ---- main ---------------------------------------------------------------
 
-function ChatPageApp() {
+function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicationsFolder: boolean }) {
   const routerLocation = useLocation();
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
@@ -3573,7 +3869,14 @@ function ChatPageApp() {
   const immersiveRef = useRef(immersive);
   immersiveRef.current = immersive;
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  // 群聊：从 Agent 右键建群；打开的群面板替换右侧对话区（对话区只隐藏不卸载）。
+  const [citedIdea, setCitedIdea] = useState<InspirationCitation | null>(null);
+  const [citedIdeaOpen, setCitedIdeaOpen] = useState(false);
+  const openCitedIdea = useCallback((citation: InspirationCitation) => {
+    setCitedIdea(citation);
+    setCitedIdeaOpen(true);
+  }, []);
+  useEffect(() => { setCitedIdea(null); setCitedIdeaOpen(false); }, [activeKey, routerLocation.pathname]);
+  // 打开的群面板替换右侧对话区（对话区只隐藏不卸载）。
   // 记下打开群时的 activeKey——任何入口切换到别的会话都会自动回到普通聊天。
   const [openGroup, setOpenGroup] = useState<{
     groupId: string; activeKey: string | null; searchTarget?: { ownerScope: string; message?: GroupChatMessage };
@@ -3581,7 +3884,9 @@ function ChatPageApp() {
     fromLink?: boolean;
   } | null>(null);
   const [agentMenu, setAgentMenu] = useState<{ x: number; y: number; agent: GroupCandidateAgent } | null>(null);
-  const [createGroupFor, setCreateGroupFor] = useState<GroupCandidateAgent | null>(null);
+  const [createDialog, setCreateDialog] = useState<
+    { kind: "agent"; backendId: string } | { kind: "group"; initial?: GroupCandidateAgent } | null
+  >(null);
   const { groups: allGroupChats, enabled: groupChatEnabled, refresh: refreshGroupChats } = useGroupChats();
   const [groupPanelCache] = useState(createGroupPanelCache);
   // 群功能关闭时不显示群，但内部会话的排除仍按全部群计算（见 groupInternalKeys）。
@@ -3592,6 +3897,8 @@ function ChatPageApp() {
     && (currentGroup.continuationOwnerScope ? groupRow?.ownerScope === currentGroup.continuationOwnerScope
       && groupRow.group.status === "active" : groupRow || currentGroup.searchTarget)
     ? currentGroup.groupId : null;
+  const excerpts = useChatExcerpts(activeGroupId ? null : activeKey);
+  const draftExcerpts = excerpts.filter(item => !item.sent);
   const activeGroupIdRef = useRef(activeGroupId);
   activeGroupIdRef.current = activeGroupId;
   const groupCacheScope = currentGroup?.continuationOwnerScope ?? groupRow?.ownerScope ?? currentGroup?.searchTarget?.ownerScope;
@@ -3776,6 +4083,7 @@ function ChatPageApp() {
   };
   const restoreSendDraft = (key: string, text: string, atts: ChatAttachment[], isSlash: SlashSend = false) => {
     if (isSlash === "button") return;
+    text = restoreExcerptDraft(key, text);
     if (activeKeyRef.current === key) {
       if (text) setInput(current => current.trim() ? `${text}\n${current}` : text);
       if (atts.length) setComposerAttachments(current => [...atts, ...current]);
@@ -3945,7 +4253,7 @@ function ChatPageApp() {
       document.removeEventListener("visibilitychange", markVisible);
     };
   }, [unreadReady, activeKey, activeGroupId, historyVisible, historyLoaded, messages, routerLocation.pathname, unreadState.replies, unreadAnchor]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { sessionKey: string; message: string } | null>(null);
   const [backendModels, setModels] = useState<UnifiedModel[]>([]);
   const [backendModelsLoading, setModelsLoading] = useState(false);
   const [backendModelsError, setModelsError] = useState(false);
@@ -4008,7 +4316,8 @@ function ChatPageApp() {
   const [backgroundPoll, setBackgroundPoll] = useState(0);
   const [backgroundApprovalRevision, setBackgroundApprovalRevision] = useState(0);
   const [backgroundApprovals, setBackgroundApprovals] = useState(() => new Map<string, string>());
-  const [openBackgroundTask, setOpenBackgroundTask] = useState<{ key: string; taskId: string } | null>(null);
+  const [newSideChat, setNewSideChat] = useState<{ key: string; selection: ChatSelectionAnchor; text: string } | null>(null);
+  const [openBackgroundTask, setOpenBackgroundTask] = useState<{ key: string; taskId: string; sideChat?: boolean } | null>(null);
   useEffect(() => {
     if (!connected) return;
     const controller = new AbortController();
@@ -4049,11 +4358,6 @@ function ChatPageApp() {
   const agentHeaderTriggerRef = useRef<HTMLButtonElement | null>(null);
   const agentAvatarBackRef = useRef<HTMLButtonElement>(null);
   const [agentAvatarSaving, setAgentAvatarSaving] = useState(false);
-  const [agentArtifactState, setAgentArtifactState] = useState<AgentArtifactState>({
-    key: "",
-    status: "idle",
-    result: null,
-  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const immersiveModelButtonRef = useRef<HTMLButtonElement>(null);
@@ -4234,11 +4538,10 @@ function ChatPageApp() {
   // session never rides a send in another (defends the cross-session race the
   // QA round saw once — the bar already clears on switch, this closes the gap).
   const [quote, setQuote] = useState<{ key: string; text: string; media?: MessageAttachment[] } | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; group: Group; copyText: string; media: MessageAttachment[];
-    attachmentTarget?: MessageAttachment; msgIndex?: number; partIndex?: number;
+  const [menu, setMenu] = useState<(ChatMessageMenuTarget & {
     pageTarget?: { key: string; part: NativePageArtifactPart };
     backgroundTask?: { key: string; taskId: string };
-    continuation?: { sessionKey: string; reference: ContinuationReference } } | null>(null);
+    continuation?: { sessionKey: string; reference: ContinuationReference } }) | null>(null);
   const [advancedProbe, setAdvancedProbe] = useState<{
     key: string;
     backendId: string;
@@ -5230,6 +5533,7 @@ function ChatPageApp() {
       }
       try {
         await send("chat.ui.capabilities", { nativeUiArtifactsV1: true }).catch(() => {});
+        void chatHistoryController.connectionOpened(isReconnect);
         await refreshSessions();
         // Subscribe this connection to session-scoped events so the gateway streams
         // `session.tool` (live tool lifecycle) to us — without it the gateway only
@@ -5237,10 +5541,6 @@ function ChatPageApp() {
         // until the turn finalizes. Connection-wide (no sessionKey); we filter by
         // active session in the handler. CONTROL_UI is in the same scope as sessions.list.
         void send("sessions.subscribe", {}).catch(() => {});
-        // If a session was already auto-selected from the cache before the
-        // socket opened, its first loadHistory rejected ("未连接"); load it now.
-        // Also reloads the active session's history on any reconnect.
-        if (activeKeyRef.current) void loadHistory(activeKeyRef.current);
         void verifyPendingTrackedSends();
         for (const target of nativeStopsRef.current.values()) void requestNativeStop(target, true);
       } catch (e) {
@@ -5679,7 +5979,8 @@ function ChatPageApp() {
           const finalReply = p.replyPhase === "final_answer" && full.trim() ? true
             : p.replyPhase === "commentary" ? false : undefined;
           const nativeUi = p.message?.shoggoth?.nativeUiVersion === 1
-            && p.message?.content?.some?.((part: unknown) => normalizeNativePagePart(part));
+            && p.message?.content?.some?.((part: { inspirationCitations?: unknown }) => normalizeNativePagePart(part)
+              || inspirationCitations(part?.inspirationCitations).length);
           if (nativeUi) {
             for (const part of p.message.content) {
               if (sk && part?.type === "text" && part.activity === true && typeof part.segmentId === "string" && typeof part.text === "string")
@@ -5730,7 +6031,7 @@ function ChatPageApp() {
             pendingThinkingRef.current.delete(sk);
             const interimActivityId = liveTimelinesRef.current.get(sk)?.activityId;
             updateSessionMessages(sk, (prev) => [
-              ...finalizeAssistant(prev, p.message, wasSteered ? projected.visible : undefined, true, false, { interimActivityId }),
+              ...finalizeAssistant(prev, p.message, wasSteered ? projected.visible : undefined, true, false, { interim: { activityId: interimActivityId } }),
               { role: "assistant", parts: [{ type: "text", text: "" }], pending: true },
             ]);
             // Commentary/interim seals the current runtime text item. The next
@@ -7086,7 +7387,10 @@ function ChatPageApp() {
       telemetry?.finish("error", error);
       restoreSendDraft(key, text, atts, isSlash);
       if (activeKeyRef.current === key) {
-        setError(error instanceof Error ? error.message : "这条消息暂时无法安全发送，请稍后重试。内容已为你保留");
+        setError({
+          sessionKey: key,
+          message: error instanceof Error ? error.message : "这条消息暂时无法安全发送，请稍后重试。内容已为你保留",
+        });
       }
       return;
     } finally {
@@ -7225,6 +7529,9 @@ function ChatPageApp() {
     retainTelemetryOperation(telemetrySends, statsKey, telemetry ?? undefined);
     try {
       await send("chat.send", params);
+      if (typeof error !== "string" && error?.sessionKey === key) {
+        setError(current => current === error ? null : current);
+      }
     } catch (e) {
       // A terminal lookup or rejection may already have settled this exact
       // send while the socket was still waiting for its original RPC reply.
@@ -7302,8 +7609,9 @@ function ChatPageApp() {
       setMessages(nextMessages);
       setLatestSend(previous => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
     } catch (error) {
+      text = restoreExcerptDraft(key, text);
       if (activeKeyRef.current === key) {
-        setInput((current) => current.trim() ? `${text}\n${current}` : text);
+        if (text) setInput((current) => current.trim() ? `${text}\n${current}` : text);
         setToast({
           text: t("chat.steerFailedRestored", {
             msg: error instanceof Error ? error.message : String(error),
@@ -7377,7 +7685,8 @@ function ChatPageApp() {
     const [item] = q.splice(idx, 1);
     cancelQueuedTelemetry(id);
     bumpQueue();
-    setInput((prev) => (prev.trim() ? `${prev}\n${item.text}` : item.text));
+    const reclaimed = restoreExcerptDraft(key, item.text);
+    if (reclaimed) setInput(prev => prev.trim() ? `${prev}\n${reclaimed}` : reclaimed);
     if (item.atts.length) setComposerAttachments((prev) => [...prev, ...item.atts]);
     visibleComposerEl()?.focus();
   };
@@ -7958,7 +8267,7 @@ function ChatPageApp() {
       return;
     }
     const text = (overrideText ?? input).trim();
-    if ((!text && !attachments.length) || !key) return;
+    if ((!text && !attachments.length && !draftExcerpts.length) || !key) return;
     // Confirmation of background settings precedes taking ownership of the draft.
     const pendingWrite = runtimeModels.getPendingWrite();
     if (pendingWrite) {
@@ -7967,7 +8276,8 @@ function ChatPageApp() {
       const draft = inputRef.current;
       const draftAttachments = attachmentsRef.current;
       const saved = await pendingWrite.finally(() => awaitingPickRef.current.delete(key));
-      if (activeKeyRef.current !== key || inputRef.current !== draft || attachmentsRef.current !== draftAttachments) return;
+      if (activeKeyRef.current !== key || inputRef.current !== draft || attachmentsRef.current !== draftAttachments
+        || readChatExcerpts(key) !== excerpts) return;
       if (saved.model === false) {
         const notice = { text: t("chat.modelSwitchFailedNotSent"), kind: "error" as const };
         setToast(notice);
@@ -8061,8 +8371,9 @@ function ChatPageApp() {
     // a sent quote-carrying message back in while the quote bar is armed would
     // otherwise stack a second `> ` prefix (R115).
     const q = !isContinuation && quote && quote.key === key ? quote : null;
-    const prefix = q ? `${q.text.split("\n").map((l) => `> ${l}`).join("\n")}\n\n` : "";
-    const outgoing = prefix && !text.startsWith(prefix) ? `${prefix}${text}` : text;
+    const selected = !isContinuation && overrideText === undefined ? draftExcerpts : [];
+    const outgoing = formatChatAnnotations(q ? prependChatQuote(text, q.text) : text, selected,
+      t("excerpt.count", { count: selected.length }));
     const caps = capabilitiesForSession(key);
     const quoted = q ? quotedAttachmentsForSession(key, caps) : [];
     const atts = [...attachments, ...quoted];
@@ -8095,6 +8406,7 @@ function ChatPageApp() {
     setInput("");
     setComposerAttachments([]);
     setQuote(null);
+    markExcerptsSent(key, selected);
     if (shouldSteer) {
       await sendSteeringMessage(key, outgoing);
       return;
@@ -8421,15 +8733,7 @@ function ChatPageApp() {
 
   const copyText = (md: string, media: MessageAttachment[] = []) => {
     const key = activeKeyRef.current;
-    const current = () => activeKeyRef.current === key;
-    const show = (ok: boolean) => {
-      if (!current()) return;
-      const notice = ok ? { text: t("chat.copied"), kind: "success" as const }
-        : { text: t("chat.copyFailed"), kind: "error" as const };
-      setToast(notice);
-      setTimeout(() => setToast(value => value === notice ? null : value), ok ? 1200 : 2600);
-    };
-    void writeChatClipboard(md, media, current).then(copied => { if (copied) show(true); }, () => show(false));
+    copyChatMessage(md, media, () => activeKeyRef.current === key, t, setToast);
   };
 
   // Un-hide specific message ids of a GIVEN session (the undo toast). Keyed
@@ -8623,17 +8927,11 @@ function ChatPageApp() {
   // R154：优先取右键落点的那条气泡（part）→ 那条消息 → 整组，逐级回退——组是渲染
   // 归并的产物，用户引用的语义单位是气泡。
   const quoteGroup = (g: Group, msgIndex?: number, partIndex?: number, attachmentTarget?: MessageAttachment) => {
-    const m = msgIndex != null ? g.msgs[msgIndex] : undefined;
-    const p = m && partIndex != null ? m.parts[partIndex] : undefined;
-    const s = attachmentTarget ? "" : (
-      (p && p.type === "text" ? quoteTextOfParts([p]) : "") ||
-      (m ? quoteTextOfParts(m.parts) : "") ||
-      groupQuoteText(g));
-    const media = attachmentTarget ? [attachmentTarget] : s ? [] : (m ? [m] : g.msgs).flatMap(messageMedia);
+    const { text, media } = groupQuotePayload(g, msgIndex, partIndex, attachmentTarget);
     setMenu(null);
     const key = activeKeyRef.current;
-    if ((!s && !media.length) || !key) return;
-    setQuote({ key, text: s || attachmentQuoteText(media), media });
+    if ((!text && !media.length) || !key) return;
+    setQuote({ key, text: text || attachmentQuoteText(media), media });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
   };
   const quotePage = ({ key, part }: { key: string; part: NativePageArtifactPart }) => {
@@ -8641,7 +8939,7 @@ function ChatPageApp() {
     if (activeKeyRef.current !== key || backendOfSession(key) !== "shoggoth") return;
     const attachment: ChatAttachment = {
       id: crypto.randomUUID(), name: part.title, mimeType: PAGE_QUOTE_MIME_TYPE,
-      kind: "file", dataUrl: "", pageQuote: part.pageId,
+      kind: "file", dataUrl: "", pageQuote: part.pageId, pageRevision: part.revision,
     };
     setQuote({ key, text: part.title, media: [{ kind: "file", name: part.title, original: attachment }] });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
@@ -8676,31 +8974,22 @@ function ChatPageApp() {
   // Right-click actions for the selected message or attachment.
   const openMenu = (e: ReactMouseEvent, g: Group, copyTextOverride?: string, attachmentTarget?: MessageAttachment,
     segmentMedia?: MessageAttachment[], singleSegmentMessage?: ChatMsg) => {
-    e.preventDefault();
-    if (attachmentTarget) e.stopPropagation();
-    // R154：从事件目标向上找 data-mi（消息序号）/ data-qp（文本气泡的 part 序号），
-    // 记录右键落点。引用按落点气泡取文——连续同角色消息归组渲染，整组取文会把
-    // 相邻消息（如 cron 投递前的另一条回复）串进引用（Maya topic-3 事故）。
+    const target = chatMessageMenuTarget(e, g, copyTextOverride, attachmentTarget, segmentMedia);
+    if ("selectedText" in target) {
+      setMenu(target);
+      return;
+    }
     const el = e.target instanceof Element ? e.target : null;
-    const mi = Number(el?.closest("[data-mi]")?.getAttribute("data-mi") ?? NaN);
-    const pi = Number(el?.closest("[data-qp]")?.getAttribute("data-qp") ?? NaN);
-    const reference = attachmentTarget ? attachmentTarget.continuationReference : Number.isNaN(pi)
-      ? continuationMessageReference(singleSegmentMessage) : continuationMessageReference(g.msgs[mi], pi);
+    const message = target.msgIndex === undefined ? undefined : g.msgs[target.msgIndex];
+    const reference = attachmentTarget ? attachmentTarget.continuationReference : target.partIndex === undefined
+      ? continuationMessageReference(singleSegmentMessage) : continuationMessageReference(message, target.partIndex);
     const sessionKey = activeKeyRef.current;
     const pageSegment = el?.closest<HTMLElement>("[data-page-segment]")?.dataset.pageSegment;
     const pagePart = pageSegment ? g.msgs.flatMap(message => message.parts)
       .find(part => part.pageArtifact?.segmentId === pageSegment)?.pageArtifact : undefined;
-    const reportTaskId = (singleSegmentMessage ?? g.msgs[mi] ?? (g.msgs.length === 1 ? g.msgs[0] : undefined))?.backgroundReport?.taskId;
+    const reportTaskId = (singleSegmentMessage ?? message ?? (g.msgs.length === 1 ? g.msgs[0] : undefined))?.backgroundReport?.taskId;
     setMenu({
-      x: e.clientX,
-      y: e.clientY,
-      group: g,
-      copyText: attachmentTarget ? "" : copyTextOverride ?? groupCopyText(g, mi, pi),
-      media: attachmentTarget ? [attachmentTarget] : Number.isNaN(pi)
-        ? segmentMedia ?? (g.msgs[mi] ? [g.msgs[mi]] : g.msgs).flatMap(messageMedia) : [],
-      attachmentTarget,
-      msgIndex: Number.isNaN(mi) ? undefined : mi,
-      partIndex: Number.isNaN(pi) ? undefined : pi,
+      ...target,
       pageTarget: pagePart && sessionKey && backendOfSession(sessionKey) === "shoggoth" ? { key: sessionKey, part: pagePart } : undefined,
       backgroundTask: reportTaskId && sessionKey ? { key: sessionKey, taskId: reportTaskId } : undefined,
       continuation: reference && sessionKey && backendOfSession(sessionKey) === "shoggoth" && !activeGroupIdRef.current
@@ -8831,6 +9120,13 @@ function ChatPageApp() {
     duplicateToolCallIds,
   } : undefined;
   const activeBackendDescriptor = chatBackendDescriptors.get(activeBackend);
+  const creatableBackends = useMemo(() => sortBackendTabs(chatBackendCatalog.filter(descriptor =>
+    descriptor.surfaces.agents && descriptor.agentLifecycle?.create && enabledChatBackends.includes(descriptor.id)
+  )), [chatBackendCatalog, enabledChatBackends]);
+  const preferredCreateBackend = creatableBackends.find(descriptor => activeKey && !activeGroupId && descriptor.id === activeBackend)
+    ?? creatableBackends[0];
+  const creatingBackend = createDialog?.kind === "agent"
+    ? creatableBackends.find(descriptor => descriptor.id === createDialog.backendId) : undefined;
   const imageContext = useMemo(() => activeKey && activeBackendDescriptor?.surfaces.agentHarness
     ? { backendId: activeBackend, sessionKey: activeKey } : undefined,
   [activeKey, activeBackend, activeBackendDescriptor?.surfaces.agentHarness]);
@@ -9433,15 +9729,33 @@ function ChatPageApp() {
   const activeAdvancedMethods = activeAdvancedDescription?.methods;
   const activeRunInFlight = sending || (activeKey ? runningKeys.has(activeKey) : false);
   const activeAgentId = activeKey ? agentOf(activeKey) : null;
-  const agentArtifactScope = JSON.stringify([activeBackend, activeAgentId]);
-  const activeAgentArtifactResult = agentArtifactState.key === agentArtifactScope
-    ? agentArtifactState.result
-    : null;
-  const agentArtifactItems = activeAgentArtifactResult?.items ?? [];
-  const agentArtifactCount = activeAgentArtifactResult?.total ?? agentArtifactItems.length;
   const agentHeaderScope = JSON.stringify([activeBackend, activeKey]);
   const activeAgentHeaderPanel = agentHeaderPanel?.scope === agentHeaderScope && !immersive
     ? agentHeaderPanel.kind : null;
+  const onProfileRenamed = async (nextId: string, name: string) => {
+    if (!activeAgentId) return;
+    Object.assign(agentNamesRef.current, createAgentNameIndex([{ id: nextId, name }]));
+    commitSessions(sessionsRef.current);
+    void refreshSessions().catch(() => {});
+    if (nextId === activeAgentId) return;
+    // Finish any prior navigation first. Follow the currently selected session
+    // only if it still belongs to the renamed Agent.
+    if (openingSessionRef.current) await openingSessionRef.current.catch(() => {});
+    const selected = activeKeyRef.current;
+    const prefix = `agent:${activeAgentId}:`;
+    if (selected?.startsWith(prefix) && !activeGroupIdRef.current && !openingSessionRef.current) {
+      const nextKey = `agent:${nextId}:${selected.slice(prefix.length)}`;
+      ensureSessionRow(nextKey, undefined, { backendId: activeBackend, agentName: name });
+      draftsRef.current.set(nextKey, inputRef.current);
+      attachmentDraftsRef.current.set(nextKey, attachmentsRef.current);
+      setAgentHeaderPanel(panel => panel?.scope === JSON.stringify([activeBackend, selected]) && panel.kind === "profile"
+        ? { scope: JSON.stringify([activeBackend, nextKey]), kind: "profile" } : panel);
+      await openSession(nextKey).catch(error => appToast.error(error instanceof Error ? error.message : String(error)));
+    }
+    // Opening a session saves the draft being left under its old key.
+    moveRenamedAgentDrafts(draftsRef.current, activeAgentId, nextId);
+    moveRenamedAgentDrafts(attachmentDraftsRef.current, activeAgentId, nextId);
+  };
   const agentArtifactsOpen = activeAgentHeaderPanel === "artifacts";
   const agentAvatarEditing = activeAgentHeaderPanel === "avatar";
   const agentProfileButtonLabel = t(agentAvatarEditing ? "chat.avatarPicker.back"
@@ -9456,7 +9770,10 @@ function ChatPageApp() {
     setAgentHeaderPanel(activeAgentHeaderPanel === kind ? null : { scope: agentHeaderScope, kind });
   };
 
-  useEffect(() => { setAgentHeaderInstant(true); setAgentHeaderPanel(null); }, [activeKey, activeBackend, immersive]);
+  useEffect(() => {
+    setAgentHeaderInstant(true);
+    setAgentHeaderPanel(panel => !immersive && panel?.scope === agentHeaderScope ? panel : null);
+  }, [agentHeaderScope, immersive]);
   useLayoutEffect(() => {
     if (agentAvatarEditing) agentAvatarBackRef.current?.focus({ preventScroll: true });
   }, [agentAvatarEditing]);
@@ -9510,29 +9827,6 @@ function ChatPageApp() {
     };
   }, [activeAgentHeaderPanel, agentAvatarEditing, agentAvatarSaving, backToAgentProfile]);
 
-  useEffect(() => {
-    if (!agentArtifactsOpen || !activeAgentId) return;
-    const controller = new AbortController();
-    const key = agentArtifactScope;
-    setAgentArtifactState((current) => ({
-      key,
-      status: "loading",
-      result: current.key === key ? current.result : null,
-    }));
-    void listAgentArtifacts(activeBackend, activeAgentId, controller.signal).then((result) => {
-      if (controller.signal.aborted) return;
-      setAgentArtifactState({ key, status: "done", result });
-    }).catch((error) => {
-      if (controller.signal.aborted) return;
-      setAgentArtifactState({
-        key,
-        status: "error",
-        result: { supported: false, reason: error instanceof Error ? error.message : "error", items: [] },
-      });
-    });
-    return () => controller.abort();
-  }, [activeBackend, activeAgentId, agentArtifactScope, activeRunInFlight, agentArtifactsOpen]);
-
   const revealAttachmentFile = useCallback(async (file: { name: string; src?: string; path?: string }) => {
     try {
       if (file.path) await revealPath(file.path);
@@ -9543,21 +9837,6 @@ function ChatPageApp() {
       setTimeout(() => setToast(null), 2600);
     }
   }, [t]);
-
-  const revealLocalFile = useCallback(async (filePath: string, fileId?: string) => {
-    try {
-      if (fileId && activeAgentId) await revealManagedAgentFile(activeBackend, activeAgentId, fileId);
-      else await revealPath(filePath);
-    } catch (error) {
-      setToast({
-        text: error instanceof ApiError && error.code?.startsWith("AGENT_FILE_")
-          ? t(`agents.managedFiles.errors.${error.code}`, { defaultValue: t("agents.managedFiles.unavailable") })
-          : t("chat.artifactsRevealFailed", { msg: error instanceof Error ? error.message : String(error) }),
-        kind: "error",
-      });
-      setTimeout(() => setToast(null), 2600);
-    }
-  }, [t, activeAgentId, activeBackend]);
 
   useEffect(() => {
     const onMarkdownImageClick = (event: MouseEvent) => {
@@ -9620,6 +9899,9 @@ function ChatPageApp() {
   const activeWriterHint = writerHintKey ? t(writerHintKey) : null;
   const activeRecoveryRequired = activeGroupId ? recoveryBackends.has(GROUP_NATIVE_BACKEND_ID)
     : active ? recoveryBackends.has(backendOfSession(active.key)) : recoveryBackends.size > 0;
+  const nativeInstallBlocked = serviceNeedsApplicationsFolder
+    && !disabledBackends.has("shoggoth") && !connectedBackends?.has("shoggoth");
+  const showInstallNotice = nativeInstallBlocked && (!!activeGroupId || !active || activeBackend === "shoggoth");
   const recoveryNotice = activeRecoveryRequired
     ? `${t("settings.serviceRecoveryRequired")}. ${t("settings.serviceRecoveryHint")}` : null;
   const recoverChatService = async () => {
@@ -9658,7 +9940,11 @@ function ChatPageApp() {
         <span>{t(serviceRecoveryBusy ? "chat.serviceRecovering" : "chat.recoverService")}</span>
       </button>
     ) : null;
-  const recoveryCard = recoveryNotice ? <ChatServiceRecoveryNotice action={recoveryAction} /> : null;
+  const recoveryCard = showInstallNotice ? (
+    <ChatStatusNotice title={t("chat.openInstalledApp")} tone="warning" testId="chat-install-location-notice">
+      {t("chat.openInstalledAppHint")}
+    </ChatStatusNotice>
+  ) : recoveryNotice ? <ChatServiceRecoveryNotice action={recoveryAction} /> : null;
   const activePendingSend = activeKey ? readPendingTrackedSends().find(entry => entry.key === activeKey) : undefined;
   const activePendingStop = activeKey ? pendingNativeStops.get(activeKey) : undefined;
   const nativeReceiptId = activePendingSend && (!activePendingSend.backendId || activePendingSend.backendId === "shoggoth")
@@ -9704,9 +9990,11 @@ function ChatPageApp() {
       {t(chatVerificationNoticeKey(activePendingSend))}
     </ChatStatusNotice>
   ) : null;
-  const connectionNotice = error ? (
-    <ChatStatusNotice title={t("chat.errorNoticeTitle")} tone="error" role="alert" className="chat-banner" testId="chat-error-notice">
-      {translateGatewayError(error, t)}
+  const errorMessage = typeof error === "string" ? error : error?.sessionKey === activeKey ? error.message : null;
+  const connectionNotice = errorMessage ? (
+    <ChatStatusNotice title={t("chat.errorNoticeTitle")} tone="error" role="alert" className="chat-banner" testId="chat-error-notice"
+      onDismiss={() => setError(null)}>
+      {translateGatewayError(errorMessage, t)}
     </ChatStatusNotice>
   ) : !connected ? (
     <ChatStatusNotice title={t(everConnected ? "chat.reconnectingBanner" : "chat.connecting")} className="chat-banner" testId="chat-connection-notice" />
@@ -9761,6 +10049,7 @@ function ChatPageApp() {
   // Confirmed storage faults keep their separate recovery notice and send gate.
   const statusOf = (key: string): LiveStatus => {
     const backend = backendOfSession(key);
+    if (backend === "shoggoth" && nativeInstallBlocked) return "offline";
     if (disabledBackends.has(backend) || recoveryBackends.has(backend)) return "offline";
     if (!connected) return everConnected ? "reconnecting" : "connecting";
     if (startingBackends.has(backend) || !connectedBackends?.has(backend)) {
@@ -9855,6 +10144,7 @@ function ChatPageApp() {
             liveTimelinesRef.current.get(activeKeyRef.current || ""),
           ),
         ),
+        readChatExcerpts(activeKey),
       );
       // Keep hidden inter-session inputs through turn folding/grouping so they still
       // separate adjacent assistant turns, then remove only their visual projection.
@@ -9866,7 +10156,7 @@ function ChatPageApp() {
         return msgs.length > 0 ? [{ ...group, msgs, ts: msgs[0].ts }] : [];
       });
     },
-    [actionableMessages, hiddenIds],
+    [actionableMessages, hiddenIds, activeKey],
   );
   // The thread only has its explicit pinned-only filter. Global search lives in
   // a modal and never mutates the active message projection.
@@ -10006,23 +10296,23 @@ function ChatPageApp() {
     const entries: ChatMessageNavigationEntry[] = [];
     if (!showMessageNavigator) return entries;
     let awaitingReply: ChatMessageNavigationEntry | undefined;
-    for (const { key: groupKey, messages: groupMessages } of keyedThreadGroups) {
+    for (const { key: groupKey, item: group, messages: groupMessages } of keyedThreadGroups) {
       for (const { item: message, key: messageKey } of groupMessages) {
         if (message.divider) awaitingReply = undefined;
         if (message.role === "user") {
           awaitingReply = undefined;
           if (message.local || isNoiseForPreview(message)) continue;
-          const text = stripPreviewMd(msgText(message).slice(0, 512))
+          const text = stripPreviewMd(readableAnnotationText(msgText(message)).slice(0, 512))
             || message.files?.map(file => file.name).join(", ")
             || (message.images?.length ? t("chat.messageNavigatorImages", { count: message.images.length }) : "");
           if (!text) continue;
           awaitingReply = { groupKey, messageKey, text, ts: message.ts };
           entries.push(awaitingReply);
         } else if (awaitingReply && message.role === "assistant" && !message.pending && !message.finalReplyStreaming
-          && !message.interimActivityId && !message.notice && !message.stopReason?.includes("error")
+          && !message.interimReply && !message.notice && !message.stopReason?.includes("error")
           && !message.local && !message.automation && !message.proactiveNoticeId && !message.backgroundReport) {
           const part = message.parts.find(part => part.type === "text" && !part.activity && part.text?.trim());
-          const reply = stripPreviewMd(part?.text?.slice(0, 512) ?? "");
+          const reply = part ? stripPreviewMd(readableAnnotationReply(part.text ?? "", group.annotations.replies.get(part)).slice(0, 512)) : "";
           if (reply) {
             awaitingReply.reply = reply;
             awaitingReply = undefined;
@@ -10252,33 +10542,45 @@ function ChatPageApp() {
     const timer = setInterval(() => setBackgroundPoll(value => value + 1), 4000);
     return () => clearInterval(timer);
   }, [liveBackgroundTasks]);
-  // Each dispatching reply shows its tasks under its last message.
-  const backgroundTaskAnchors = useMemo(() => {
-    const anchors = new Map<string, ChatMsg>();
-    if (!backgroundTasks?.tasks.length) return anchors;
-    const runs = new Set(backgroundTasks.tasks.map(task => task.sourceRunId));
+  const backgroundTasksByMessage = useMemo(() => {
+    const cards = new Map<ChatMsg, BackgroundTask[]>();
+    if (!activeKey || backgroundTasks?.key !== activeKey || !backgroundTasks.tasks.length) return cards;
+    const tasks = backgroundTasks.tasks;
+    const runs = new Set(tasks.filter(task => !task.selection).map(task => task.sourceRunId));
+    const sources = new Set(tasks.flatMap(task => task.selection ? [task.selection.eventId] : []));
+    const runAnchors = new Map<string, ChatMsg>();
+    const sourceAnchors = new Map<string, ChatMsg>();
     for (const { item: group } of keyedShownGroups) for (const message of group.msgs) {
-      if (message.role === "assistant" && message.nativeRunId && runs.has(message.nativeRunId)) anchors.set(message.nativeRunId, message);
+      if (message.backgroundReport) continue;
+      if (message.role === "assistant" && message.nativeRunId && runs.has(message.nativeRunId)) runAnchors.set(message.nativeRunId, message);
+      if (sources.size && !message.pending && (message.role === "user" || message.role === "assistant")) {
+        for (const id of [message.canonicalSourceEventId, ...(message.sourceEventIds ?? []), ...message.parts.map(part => part.sourceEventId)]) {
+          if (id && sources.has(id)) sourceAnchors.set(id, message);
+        }
+      }
     }
-    return anchors;
-  }, [backgroundTasks, keyedShownGroups]);
-  const openTaskDetails = useCallback((taskId: string) => {
-    if (activeKey && activeKey === activeKeyRef.current && !activeGroupIdRef.current) setOpenBackgroundTask({ key: activeKey, taskId });
+    for (const task of tasks) {
+      const anchor = task.selection ? sourceAnchors.get(task.selection.eventId) : task.sourceRunId ? runAnchors.get(task.sourceRunId) : undefined;
+      if (!anchor) continue;
+      const attached = cards.get(anchor);
+      if (attached) attached.push(task);
+      else cards.set(anchor, [task]);
+    }
+    return cards;
+  }, [activeKey, backgroundTasks, keyedShownGroups]);
+  const openTaskDetails = useCallback((taskId: string, sideChat?: boolean) => {
+    if (activeKey && activeKey === activeKeyRef.current && !activeGroupIdRef.current) setOpenBackgroundTask({ key: activeKey, taskId, sideChat });
   }, [activeKey]);
-  const renderBackgroundTasks = useCallback((message: ChatMsg) => {
-    if (!activeKey || message.backgroundReport) return null;
-    const runId = message.nativeRunId;
-    if (!runId || backgroundTaskAnchors.get(runId) !== message || backgroundTasks?.key !== activeKey) return null;
-    return backgroundTasks.tasks.filter(task => task.sourceRunId === runId).map(task =>
-      <BackgroundTaskCard key={`background-task:${task.taskId}`} task={task}
-        onOpen={() => openTaskDetails(task.taskId)} />);
-  }, [activeKey, backgroundTaskAnchors, backgroundTasks, openTaskDetails]);
+  const renderBackgroundTasks = useCallback((message: ChatMsg) => (backgroundTasksByMessage.get(message) ?? []).map(task =>
+    <BackgroundTaskCard key={`background-task:${task.taskId}`} task={task} sourceSessionKey={activeKey ?? undefined}
+      onOpen={() => openTaskDetails(task.taskId, Boolean(task.selection))} />),
+  [activeKey, backgroundTasksByMessage, openTaskDetails]);
 
   const immersiveMessages = useMemo(() => {
     if (!immersive) return [];
     const out: ImmersiveMessage[] = [];
     const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
-    for (const { item: g, key: groupRenderKey } of keyedShownGroups) {
+    for (const { item: g, key: groupRenderKey, messages: keyedMessages } of keyedThreadGroups) {
       // 封存分隔线 / 模型切换提示行（parts 为空，旧版被「有正文才保留」过滤吃掉）
       if (g.msgs.length === 1 && (g.msgs[0].divider || g.msgs[0].notice)) {
         const n = g.msgs[0];
@@ -10303,6 +10605,10 @@ function ChatPageApp() {
       // 逐条分类：错误 / 本地 slash 结果 / 注入伪 user 各自成段，普通对话连续消息并成一段
       type Seg = { cls: "chat" | "injected" | "error" | "local"; msgs: ChatMsg[] };
       const segs: Seg[] = [];
+      const annotationsByPart = new Map(keyedMessages.flatMap(message => message.parts.flatMap(part =>
+        part.annotations ? [[part.item, part.annotations] as const] : [])));
+      const replyByPart = g.annotations.replies;
+      const hasAnnotations = (message: ChatMsg) => message.parts.some(part => annotationsByPart.has(part));
       for (const m of g.msgs) {
         const cls: Seg["cls"] =
           m.local
@@ -10314,6 +10620,7 @@ function ChatPageApp() {
                 : "chat";
         const lastSeg = segs[segs.length - 1];
         if (lastSeg && lastSeg.cls === "chat" && cls === "chat" && m.actionId !== unreadAnchor?.messageId
+          && !hasAnnotations(m) && !hasAnnotations(lastSeg.msgs[lastSeg.msgs.length - 1])
           && !m.parts.some(part => part.type === "timeline")) lastSeg.msgs.push(m);
         else segs.push({ cls, msgs: [m] });
       }
@@ -10337,7 +10644,7 @@ function ChatPageApp() {
           : segs.length === 1 ? groupRenderKey : `${groupRenderKey}:s${si}`;
         const m0 = seg.msgs[0];
         const segText = seg.msgs
-          .flatMap((m) => m.parts.filter((p) => p.type === "text").map((p) => p.text || ""))
+          .flatMap(m => m.parts.filter(p => p.type === "text").map(p => readableGroupPart(g, p)))
           .join("\n")
           .trim();
         if (seg.cls === "injected") {
@@ -10405,8 +10712,20 @@ function ChatPageApp() {
         });
         const activityBubble = standaloneBubbles.length ? standaloneBubbles : null;
         const hasId = g.msgs.some((m) => m.actionId);
+        const textParts = seg.msgs.flatMap(m => m.parts.flatMap((p, pi) => p.type === "text" && p.text?.trim()
+          ? [{ m, p, pi }] : []));
+        const singlePart = textParts.length === 1 ? textParts[0] : undefined;
+        const quotedParts = new Map(textParts.flatMap(({ p }) => {
+          const quote = g.role === "user" ? parseQuoteFromText(annotationsByPart.get(p)?.body ?? p.text!) : null;
+          return quote ? [[p, quote] as const] : [];
+        }));
+        const richContent = textParts.length > 1 || quotedParts.size > 0
+          || textParts.some(({ p }) => annotationsByPart.has(p) || replyByPart.has(p))
+          || textParts.some(({ p }) => p.inspirationCitations?.length)
+          || seg.msgs.some(m => m.parts.some(p => p.type === "page_artifact"));
         entries.push({
           id: segId,
+          excerptSource: singlePart && seg.cls === "chat" ? messageExcerptSource(activeKey, singlePart.m, singlePart.p, singlePart.pi) : undefined,
           role: String(g.role),
           kind: seg.cls === "local" ? "local" : "chat",
           replyInLatestTurn: seg.msgs.some(message => latestReplyMessages.has(message)),
@@ -10415,10 +10734,10 @@ function ChatPageApp() {
           hideLiveStatus: (isLiveSegment && !!livePreview) || liveMessage?.finalReplyStreaming,
           liveActivity: isLiveSegment ? liveBubble : undefined,
           activityBubble,
-          html: media.text.trim() ? toSanitizedMarkdownHtml(media.text, true, imageContext,
+          html: !richContent && media.text.trim() ? toSanitizedMarkdownHtml(media.text, true, imageContext,
             g.role === "assistant" && seg.cls === "chat" ? activeLegacyHtmlPolicy : "source") : "",
-          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && media.text.includes("/managed-files/")
-            ? [media.text] : undefined,
+          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && hasMediaLinkCandidate(segText)
+            ? [segText] : undefined,
           images: [...segImages, ...media.srcs],
           files: segFiles.length ? segFiles : undefined,
           connectorSelectionLabel: seg.msgs.some(m => m.connectorSelection?.length)
@@ -10428,12 +10747,22 @@ function ChatPageApp() {
             : seg.msgs.some(m => m.legacyPluginSelection?.length) ? t("chat.legacyPluginChosen") : undefined,
           connectorSelectionHint: seg.msgs.some(m => m.legacyPluginSelection?.length) ? t("chat.legacyPluginChosenHint") : t("chat.connectorChosenHint"),
           footer: "",
-          content: seg.msgs.some(m => m.parts.some(p => p.type === "page_artifact"))
+          content: richContent
             ? seg.msgs.flatMap(m => [
-              ...keyedChatChildren(m, "part", m.parts).flatMap(({ item: p, key }) =>
-                p.type === "text" && p.text ? [<ChatMarkdown key={key} text={p.text} htmlArtifactPolicy="source" className="chat-md" />] : []),
+              ...keyedChatChildren(m, "part", m.parts).flatMap(({ item: p, key }, pi) => {
+                if (p.type !== "text" || !p.text) return [];
+                const quoted = quotedParts.get(p);
+                const sentNotes = annotationsByPart.get(p)?.notes;
+                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
+                return [<Fragment key={key}>
+                  {quoted && <QuotedMessageRefs message={m} quotes={quoted.quotes} jumpToQuoted={jumpToQuoted} />}
+                  {(body.trim() || sentNotes?.length) && <ChatMarkdown text={body} sentNotes={sentNotes} replyNotes={replyByPart.get(p)}
+                    inspirationSources={p.inspirationCitations}
+                    excerptSource={messageExcerptSource(activeKey, m, p, pi)} streamingCursor={m.pending && !awaitingPrompt && pi === m.parts.length - 1}
+                    htmlArtifactPolicy={g.role === "assistant" ? activeLegacyHtmlPolicy : "source"} className="chat-md" />}
+                </Fragment>];
+              }),
               renderGroupContinuation(m),
-              renderBackgroundTasks(m),
             ]) : undefined,
           pageCards: seg === lastChatSegment ? pageCards : undefined,
           pending: (!!liveMessage && !awaitingPrompt && !loadingReply) || undefined,
@@ -10442,6 +10771,7 @@ function ChatPageApp() {
           onCopy: segText || segmentMedia.length ? () => copyText(segText, segmentMedia) : undefined,
           onQuote: segText || segmentMedia.length ? () => quoteGroup(g) : undefined,
           onOpenActivity: !proactiveNoticeId && !reportTaskId && activity && !activity.live ? () => openTimelineModal(activity) : undefined,
+          watchDetails: seg.cls === "chat" ? seg.msgs[0].watchDetails : undefined,
           onOpenTaskDetails: reportTaskId ? () => openTaskDetails(reportTaskId) : undefined,
           onPin: MESSAGE_PINNING_ENABLED && hasId ? () => pinGroup(g) : undefined,
           pinned: MESSAGE_PINNING_ENABLED && hasId ? g.msgs.some((m) => m.actionId && pinnedIds.has(m.actionId)) : undefined,
@@ -10460,11 +10790,14 @@ function ChatPageApp() {
           : !!e.activityBubble || !!e.liveActivity || !!e.loadingReply || !!e.html || e.content?.some(Boolean) || !!e.pageCards?.length
             || e.images.length > 0 || (e.files?.length ?? 0) > 0 || (e.prompts?.length ?? 0) > 0,
       );
-      if (kept.length && (footer || footerModel)) kept[kept.length - 1] = { ...kept[kept.length - 1], footer, footerModel };
+      const backgroundCards = g.msgs.flatMap(renderBackgroundTasks);
+      if (kept.length && (footer || footerModel || backgroundCards.length)) {
+        kept[kept.length - 1] = { ...kept[kept.length - 1], footer, footerModel, backgroundCards };
+      }
       out.push(...kept);
     }
     return out;
-  }, [immersive, keyedShownGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
+  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
   // 沉浸模式的 agent 状态相位（背景媒体层 + 轻量状态行共用）。判据全部是「事件到没到」，
   // 零后端特判（铁律 1）：OpenClaw 不发 thinking/prompt 事件 → 对应相位自然不出现，由
   // 素材回退链兜退化。这是未滞回的原始相位——防抖/最短展示在 ImmersiveBackdrop 内做
@@ -10728,12 +11061,36 @@ function ChatPageApp() {
   // 群成员在群里用的内部会话不进入普通会话列表（原生的由服务端过滤，外部后端的在这里排除）。
   const groupInternalKeys = useMemo(() => new Set(allGroupChats.flatMap((gc) => Array.isArray(gc.internalSessionKeys)
     ? gc.internalSessionKeys : [])), [allGroupChats]);
+  // Let the first open conversation paint before background previews compete
+  // for the same socket. A slow or unavailable selection must not stall the sidebar.
+  const [sidebarReadsStarted, setSidebarReadsStarted] = useState(false);
+  useEffect(() => {
+    if (sidebarReadsStarted || !connected) return;
+    if (historyVisible || historyError || activeGroupId) {
+      setSidebarReadsStarted(true);
+      return;
+    }
+    const fallback = window.setTimeout(() => setSidebarReadsStarted(true), 1000);
+    return () => window.clearTimeout(fallback);
+  }, [sidebarReadsStarted, connected, historyVisible, historyError, activeGroupId]);
+
+  const pendingSidebarReads = useRef(new Map<string, { revision: number; request: ReturnType<typeof send> }>());
+  const readSidebarHistory = useCallback((key: string, revision: number) => {
+    const reads = pendingSidebarReads.current;
+    const pending = reads.get(key);
+    if (pending?.revision === revision) return pending.request;
+    const request = send("chat.history", { sessionKey: key, limit: 150, maxChars: 320 }).finally(() => {
+      if (reads.get(key)?.request === request) reads.delete(key);
+    });
+    reads.set(key, { revision, request });
+    return request;
+  }, [send]);
   // updatedAt only schedules an authority read: metadata and heartbeat acks are not unread.
   // Only catalogued sessions qualify, so broadcast-only cron keys cannot create phantom badges.
   const unreadProbedRef = useRef(new Map<string, number>());
   useEffect(() => { unreadProbedRef.current.clear(); }, [unreadState.installationId]);
   useEffect(() => {
-    if (!unreadReady || !connected || !listLive) return;
+    if (!sidebarReadsStarted || !unreadReady || !connected || !listLive) return;
     let stopped = false;
     void (async () => {
       for (const row of sessions) {
@@ -10751,7 +11108,7 @@ function ChatPageApp() {
           || unreadProbedRef.current.get(row.key) === revision) continue;
         unreadProbedRef.current.set(row.key, revision);
         try {
-          const res = await send("chat.history", { sessionKey: row.key, limit: 150, maxChars: 320 });
+          const res = await readSidebarHistory(row.key, revision);
           if (!Array.isArray(res?.payload?.messages)) throw new Error("Missing history");
           if (sessionsRef.current.some(s => s.key === row.key)) {
             const msgs = res.payload.messages.map(normalize);
@@ -10764,7 +11121,7 @@ function ChatPageApp() {
       }
     })();
     return () => { stopped = true; };
-  }, [unreadReady, unreadState.installationId, connected, listLive, sessions, groupInternalKeys, runningKeys, send, observeReply, recordHistoryPreview]);
+  }, [sidebarReadsStarted, unreadReady, unreadState.installationId, connected, listLive, sessions, groupInternalKeys, runningKeys, readSidebarHistory, observeReply, recordHistoryPreview]);
   const agents = useMemo(() => {
     const map = new Map<string, SessionRow[]>();
     for (const s of sessions) {
@@ -11002,6 +11359,7 @@ function ChatPageApp() {
   // (`isHeartbeatNoise`, both roles) = the thread's filter, so the row shows the agent's last
   // GENUINE message (heartbeat acks never leak into the row, matching the thread).
   useEffect(() => {
+    if (!sidebarReadsStarted) return;
     let stop = false;
     // Run the scans SEQUENTIALLY (one in-flight at a time) so a dozen deep fetches don't saturate
     // the single chat WS and starve loadHistory on first paint. `stop` halts starting new scans
@@ -11015,10 +11373,10 @@ function ChatPageApp() {
         if (!key || realTimeFetchedRef.current.get(key) === revision) continue;
         realTimeFetchedRef.current.set(key, revision);
         try {
-          const res: any = await send("chat.history", { sessionKey: key, limit: 150, maxChars: 320 });
+          const res = await readSidebarHistory(key, revision);
           const msgs: any[] = res?.payload?.messages || [];
-          observeReply(key, latestUnreadReplyTime(key, msgs.map(normalize)));
           const normalized = msgs.map(normalize);
+          observeReply(key, latestUnreadReplyTime(key, normalized));
           recordHistoryPreview(key, normalized);
           const ts = [...normalized].reverse().find(isRealActivity)?.ts ?? 0;
           if (ts > 0) {
@@ -11037,7 +11395,7 @@ function ChatPageApp() {
     return () => {
       stop = true;
     };
-  }, [agents, activeAgentId, send, observeReply, recordHistoryPreview]);
+  }, [sidebarReadsStarted, agents, activeAgentId, readSidebarHistory, observeReply, recordHistoryPreview]);
 
   // Keep the most-recent landing honest about the persistent `:main` thread. The
   // gateway's sessions.list `updatedAt` for `:main` is stale — channel (Telegram) /
@@ -11050,6 +11408,7 @@ function ChatPageApp() {
   // sits below it (R10.7 land-on-most-recent preserved). Recorded to the persistent
   // activity map so later loads self-correct before first paint.
   useEffect(() => {
+    if (!sidebarReadsStarted) return;
     let cancelled = false;
     for (const g of agents) {
       const mainKey = `agent:${g.agentId}:main`;
@@ -11081,7 +11440,7 @@ function ChatPageApp() {
     return () => {
       cancelled = true;
     };
-  }, [agents, send, bumpSession]);
+  }, [sidebarReadsStarted, agents, send, bumpSession]);
 
   // slash 命令菜单（command 列表 + arg 子菜单）。同一份节点渲染进普通 composer 和沉浸
   // composer——两处都是 position 容器，.slash-menu 的 absolute bottom:100% 各自就位。
@@ -11182,9 +11541,14 @@ function ChatPageApp() {
       )}
     </>
   );
-  const menuBackgroundTask = menu?.backgroundTask;
-  const menuForkEntryId = menu
-    ? forkEntryIdAt(menu.group.msgs, menu.msgIndex, activeAdvancedMethods)
+  const messageMenu = menu && "group" in menu ? menu : null;
+  const menuBackgroundTask = messageMenu?.backgroundTask;
+  const backgroundModalOpen = activeKey && (newSideChat?.key === activeKey || openBackgroundTask?.key === activeKey);
+  const selectionTools = activeKey && !activeGroupId && !backgroundModalOpen ? <ChatSelectionTools key={activeKey} scope={activeKey} items={excerpts}
+    onAsk={activeCaps?.backgroundChat && active && active.kind === "direct" && !active.inspirationId
+      ? (selection, text) => setNewSideChat({ key: activeKey, selection, text }) : undefined} /> : null;
+  const menuForkEntryId = messageMenu
+    ? forkEntryIdAt(messageMenu.group.msgs, messageMenu.msgIndex, activeAdvancedMethods)
     : null;
   const closeGlobalSearch = () => {
     globalSearchTokenRef.current += 1;
@@ -11226,7 +11590,7 @@ function ChatPageApp() {
       ? <div className="chat-archive-bar is-note" data-testid="chat-history-complete" role="status">{t("chat.historyStartReached")}</div>
       : null;
   };
-  const historyControl = !historyLoaded && historyError ? (
+  const historyControl = !historyLoaded && showInstallNotice ? null : !historyLoaded && historyError ? (
     activeRecoveryHint ? <div className="chat-archive-bar is-note">{activeRecoveryHint}</div> : (
       <button
         type="button"
@@ -11249,7 +11613,10 @@ function ChatPageApp() {
 
   const queuedMessages = activeQueue.length > 0 && (
     <div className="chat-queue">
-      {activeQueue.map((m, i) => (
+      {activeQueue.map((m, i) => {
+        const annotations = parseChatAnnotations(m.text);
+        const label = annotations ? [annotations.body, t("excerpt.count", { count: annotations.notes.length })].filter(Boolean).join(" · ") : m.text;
+        return (
         <div key={m.id} className="chat-queue__chip">
           <span className="chat-queue__idx">{i + 1}</span>
           <button
@@ -11258,7 +11625,7 @@ function ChatPageApp() {
             title={t("chat.queueEditHint")}
             onClick={() => reclaimQueued(m.id)}
           >
-            {m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text || "📎"}
+            {label.length > 200 ? `${label.slice(0, 200)}…` : label || "📎"}
             {m.atts.length > 0 && <span className="chat-queue__att">📎{m.atts.length}</span>}
           </button>
           {activeKey && canSteerQueued(activeKey, m) && (
@@ -11268,7 +11635,7 @@ function ChatPageApp() {
             <IconRemoveAttachment />
           </button>
         </div>
-      ))}
+      ); })}
       {activeKey && !queueSendable(activeKey) && (
         <span className="chat-queue__pending">{t("chat.queuePendingReconnect")}</span>
       )}
@@ -11293,9 +11660,20 @@ function ChatPageApp() {
   const turnPlaceholder = getTurnPlaceholder();
 
   return (
+    <ChatInspirationOpenContext.Provider value={openCitedIdea}>
     <ChatMediaContext.Provider value={imageContext}>
-    {openBackgroundTask && openBackgroundTask.key === activeKey ? (
-      <BackgroundTaskModal key={openBackgroundTask.taskId} sessionKey={openBackgroundTask.key} taskId={openBackgroundTask.taskId}
+    {citedIdea && <Suspense fallback={null}>
+      <ChatInspirationDetail key={citedIdea.id} id={citedIdea.id} citedRevision={citedIdea.revision} open={citedIdeaOpen}
+        onClose={() => setCitedIdeaOpen(false)} onOpenChangeComplete={open => { if (!open) setCitedIdea(null); }} />
+    </Suspense>}
+    {newSideChat && newSideChat.key === activeKey && !activeGroupId && <BackgroundTaskModal key={`new:${activeKey}`}
+      sessionKey={newSideChat.key} taskId="" opening={newSideChat} initialFocus revision={0} Conversation={BackgroundTaskConversation}
+      onStarted={task => {
+        setNewSideChat(null); setBackgroundPoll(value => value + 1);
+        openTaskDetails(task.taskId, true);
+      }} onClose={() => setNewSideChat(null)} />}
+    {openBackgroundTask && openBackgroundTask.key === activeKey && !activeGroupId ? (
+      <BackgroundTaskModal key={openBackgroundTask.taskId} sessionKey={openBackgroundTask.key} taskId={openBackgroundTask.taskId} sideChat={openBackgroundTask.sideChat}
         agentName={chatAgentDisplayName(agentOf(openBackgroundTask.key))} revision={backgroundRevision} Conversation={BackgroundTaskConversation}
         onChanged={() => {
           setBackgroundPoll(value => value + 1);
@@ -11444,16 +11822,39 @@ function ChatPageApp() {
         <div className="chat-aside__head">
           <div className="chat-aside__title-row">
             <div className="chat-aside__title">{t("chat.title")}</div>
-            <button
-              type="button"
-              className="chat-aside__search"
-              title={t("chat.globalSearchTitle")}
-              aria-label={t("chat.globalSearchTitle")}
-              aria-pressed={globalSearchOpen}
-              onClick={() => setGlobalSearchOpen(true)}
-            >
-              <IconSearch />
-            </button>
+            <div className="chat-aside__actions">
+              <button
+                type="button"
+                className="chat-aside__action chat-aside__search"
+                title={t("chat.globalSearchTitle")}
+                aria-label={t("chat.globalSearchTitle")}
+                aria-haspopup="dialog"
+                onClick={() => setGlobalSearchOpen(true)}
+              >
+                <IconSearch />
+              </button>
+              <Menu.Root modal={false}>
+                <Menu.Trigger className="chat-aside__action" title={t("common.create")} aria-label={t("common.create")}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                    <path d="M12 4v16M4 12h16" />
+                  </svg>
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Positioner className="chat-aside__menu-positioner" align="end" sideOffset={6} collisionPadding={8}>
+                    <Menu.Popup className="chat-ctxmenu chat-ctxmenu--create ui-floating-surface">
+                      <Menu.Item className="chat-ctxmenu__item" disabled={!preferredCreateBackend}
+                        title={preferredCreateBackend ? undefined : t("agents.createUnavailable")}
+                        onClick={() => { if (preferredCreateBackend) setCreateDialog({ kind: "agent", backendId: preferredCreateBackend.id }); }}>
+                        {t("chat.newAssistant")}
+                      </Menu.Item>
+                      {groupChatEnabled && <Menu.Item className="chat-ctxmenu__item" onClick={() => setCreateDialog({ kind: "group" })}>
+                        {t("groupChat.createTitle")}
+                      </Menu.Item>}
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.Root>
+            </div>
           </div>
           <div className="chat-aside__count">
             {agents.length > 0 ? t("chat.agentCount", { count: agents.length }) : connected ? t("chat.agentCount", { count: 0 }) : t("chat.connecting")}
@@ -11660,79 +12061,14 @@ function ChatPageApp() {
               </div>
               <ChatAgentPanel key={agentHeaderScope} kind={activeAgentHeaderPanel} backendId={activeBackend}
                 backendName={activeBackendDescriptor?.name ?? activeBackend} agentId={agentOf(active.key)} name={sessionName(active)}
+                onRenamed={activeBackendDescriptor?.agentLifecycle?.update ? onProfileRenamed : undefined}
                 avatarVersion={avatarVersion} onEditAvatar={() => setAgentHeaderPanel({ scope: agentHeaderScope, kind: "avatar" })}
                 onAvatarSavingChange={setAgentAvatarSaving} onAvatarSaved={returnToProfile => {
                   setAvatarVersion(v => v + 1);
                   if (returnToProfile) backToAgentProfile();
                 }}>
-                {agentArtifactsOpen && <div id="chat-agent-artifacts" className="chat-artifacts-panel">
-                    <div className="chat-artifacts-head">
-                      <div>
-                        <h2 className="chat-artifacts-title">{t("chat.agentArtifactsTitle")}</h2>
-                        <div className="chat-artifacts-subtitle">
-                          {t("chat.agentArtifactsProduced")}
-                          {activeAgentArtifactResult?.supported && (!activeAgentArtifactResult.partial || agentArtifactCount > 0) && <> · {t("agents.artifactsCount", { count: agentArtifactCount })}
-                            {agentArtifactItems.length < agentArtifactCount && t("agents.artifactsShown", { shown: agentArtifactItems.length })}</>}
-                        </div>
-                      </div>
-                    </div>
-                    {agentArtifactState.status === "loading" && agentArtifactItems.length === 0 ? (
-                      <div className="chat-artifacts-note">{t("chat.agentArtifactsLoading")}</div>
-                    ) : null}
-                    {activeAgentArtifactResult?.supported === false ? (
-                      <div className="chat-artifacts-note">
-                        {activeAgentArtifactResult.reason === "remote"
-                          ? t("chat.artifactsRemote")
-                          : t("chat.agentArtifactsUnavailable")}
-                      </div>
-                    ) : null}
-                    {activeAgentArtifactResult?.partial && <p className="chat-artifacts-note" role="status">{t("chat.agentArtifactsPartial")}</p>}
-                    {agentArtifactItems.length === 0
-                      && agentArtifactState.status !== "loading"
-                      && !activeAgentArtifactResult?.partial && activeAgentArtifactResult?.supported !== false ? (
-                      <div className="chat-artifacts-empty">{t("chat.agentArtifactsEmpty")}</div>
-                    ) : (
-                      <ChatFileGrid>
-                        {agentArtifactItems.map((artifact) => (
-                          <div className="chat-artifact-row" key={artifact.fileId || artifact.path}>
-                            <ChatFileCard
-                              className="chat-artifact-open"
-                              name={artifact.name}
-                              detail={artifact.missing ? t("chat.agentArtifactMoved") : artifact.path}
-                              size={artifact.size}
-                              timestamp={artifact.mtimeMs || undefined}
-                              timeLabel={relTime(artifact.mtimeMs, t("chat.justNow"))}
-                              title={artifact.missing ? t("chat.agentArtifactMoved") : `${t("chat.artifactsRevealInFolder")} · ${artifact.path}`}
-                              disabled={!activeAgentArtifactResult || activeAgentArtifactResult.reason === "remote"}
-                              onClick={() => { void revealLocalFile(artifact.path, artifact.fileId); }}
-                            />
-                            <button
-                              type="button"
-                              className="chat-artifact-copy"
-                              title={t("chat.artifactsCopyPath")}
-                              aria-label={t("chat.artifactsCopyPath")}
-                              onClick={() => {
-                                const path = artifact.fileId && activeAgentId
-                                  ? locateManagedAgentFile(activeBackend, activeAgentId, artifact.fileId).then(item => item.path)
-                                  : Promise.resolve(artifact.path);
-                                void path.then(async file => {
-                                  if (!file) throw new Error(t("agents.managedFiles.missing"));
-                                  await navigator.clipboard?.writeText(file);
-                                  setToast({ text: t("chat.artifactsPathCopied"), kind: "success" });
-                                  setTimeout(() => setToast(null), 1200);
-                                }).catch(() => {
-                                  setToast({ text: t("agents.managedFiles.unavailable"), kind: "error" });
-                                  setTimeout(() => setToast(null), 2600);
-                                });
-                              }}
-                            >
-                              <IconCopy />
-                            </button>
-                          </div>
-                        ))}
-                      </ChatFileGrid>
-                    )}
-                </div>}
+                {agentArtifactsOpen && activeAgentId && <ChatAgentArtifacts backend={activeBackend} agentId={activeAgentId}
+                  running={activeRunInFlight} setToast={setToast} />}
               </ChatAgentPanel>
             </header>
 
@@ -11809,7 +12145,7 @@ function ChatPageApp() {
                 ↓ {t("chat.latestMessage")}
               </button>
             )}
-            {!immersive && activeKey && <McpConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={!immersive && !activeGroupId && routerLocation.pathname === "/chat"} />}
+            {!immersive && activeKey && <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={!immersive && !activeGroupId && routerLocation.pathname === "/chat"} />}
             {!immersive && planDock}
             <div
               className="chat-composer"
@@ -11819,23 +12155,11 @@ function ChatPageApp() {
             >
               {!immersive && slashMenuNode}
               {!immersive && queuedMessages}
+              {!immersive && selectionTools}
               {activeCaps?.runtimeFeatures?.resume === "unsupported" && <RuntimeResumeNotice />}
-              {quote && (
-                <div className="chat-quote-bar">
-                  <IconQuote className="chat-quote-icon" />
-                  <QuoteImages media={quote.media} />
-                  {/* title = 悬停核对将随消息发出的引用文本（显示层限长 300/600，payload 全文不受影响） */}
-                  <span
-                    className="chat-quote-bar__text"
-                    title={quote.text.length > 600 ? `${quote.text.slice(0, 600)}…` : quote.text}
-                  >
-                    {quote.text.length > 300 ? `${quote.text.slice(0, 300)}…` : quote.text}
-                  </span>
-                  <button type="button" className="chat-quote-bar__x" title={t("chat.removeQuote")} aria-label={t("chat.removeQuote")} onClick={() => setQuote(null)}>
-                    <IconRemoveAttachment />
-                  </button>
-                </div>
-              )}
+              {quote && <ChatComposerQuote text={quote.text} onRemove={() => setQuote(null)}>
+                <QuoteImages media={quote.media} />
+              </ChatComposerQuote>}
               {attachments.length > 0 && (
                 <div className="chat-att-row chat-att-row--pending">
                   {attachments.map((a) => (
@@ -11948,7 +12272,7 @@ function ChatPageApp() {
                       className="chat-iconbtn chat-send"
                       data-send-entry="composerButton"
                       onClick={() => sendController.composerButton(activeKeyRef.current, () => { void submit(); })}
-                      disabled={!activeSendReady || (!input.trim() && !attachments.length)}
+                      disabled={!activeSendReady || (!input.trim() && !attachments.length && !draftExcerpts.length)}
                       title={t("chat.send")}
                     >
                       <IconSend />
@@ -11978,35 +12302,45 @@ function ChatPageApp() {
           <button type="button" className="chat-ctxmenu__item"
             disabled={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)}
             title={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId) ? t("groupChat.unsupportedBackend") : undefined}
-            onClick={() => { setCreateGroupFor(agentMenu.agent); setAgentMenu(null); }}>
+            onClick={() => { setCreateDialog({ kind: "group", initial: agentMenu.agent }); setAgentMenu(null); }}>
             <span>{t("groupChat.createFromAgent")}</span>
           </button>
         </div>
       </>
     )}
-    {createGroupFor && (
+    {creatingBackend && <Suspense fallback={null}>
+      <AgentCreateModal key={creatingBackend.id} descriptor={creatingBackend}
+        onClose={() => setCreateDialog(null)}
+        onCreated={(_id, avatarSaved) => {
+          if (avatarSaved) setAvatarVersion(v => v + 1);
+          void refreshSessions().catch(() => {});
+        }} />
+    </Suspense>}
+    {createDialog?.kind === "group" && groupChatEnabled && (
       <GroupChatCreateModal
-        initial={createGroupFor}
+        initial={createDialog.initial}
         backends={chatBackendCatalog}
         agents={agents.map((g) => ({ backendId: backendOfKnownAgent(g.agentId), agentId: g.agentId,
           name: g.sessions[0].agentName || chatAgentDisplayName(g.agentId) }))}
-        onClose={() => setCreateGroupFor(null)}
+        onClose={() => setCreateDialog(null)}
         onCreated={(groupId) => { void refreshGroupChats(); setOpenGroup({ groupId, activeKey }); }}
       />
     )}
-    {menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
-      onCopy={menu.copyText || menu.media.length ? () => copyText(menu.copyText, menu.media) : undefined}
-      onCopyContinuation={menu.continuation && menu.continuation.sessionKey === activeKey && !activeGroupId ? () => {
-        const source = menu.continuation;
+    {menu && "selectedText" in menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
+      onCopy={() => copyText(menu.selectedText)} />}
+    {messageMenu && <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y} onClose={closeMenu}
+      onCopy={messageMenu.copyText || messageMenu.media.length ? () => copyText(messageMenu.copyText, messageMenu.media) : undefined}
+      onCopyContinuation={messageMenu.continuation && messageMenu.continuation.sessionKey === activeKey && !activeGroupId ? () => {
+        const source = messageMenu.continuation;
         if (source && source.sessionKey === activeKeyRef.current && !activeGroupIdRef.current) copyText(JSON.stringify(source.reference));
       } : undefined}
-      onQuote={menu.pageTarget ? () => quotePage(menu.pageTarget!)
-        : menu.media.length || groupSnippet(menu.group) ? () => quoteGroup(menu.group, menu.msgIndex, menu.partIndex, menu.attachmentTarget) : undefined}
+      onQuote={messageMenu.pageTarget ? () => quotePage(messageMenu.pageTarget!)
+        : messageMenu.media.length || groupSnippet(messageMenu.group) ? () => quoteGroup(messageMenu.group, messageMenu.msgIndex, messageMenu.partIndex, messageMenu.attachmentTarget) : undefined}
       onOpenTaskDetails={menuBackgroundTask && menuBackgroundTask.key === activeKey
         ? () => openTaskDetails(menuBackgroundTask.taskId) : undefined}
-      onPin={menu.group.msgs.some(message => message.actionId) ? () => pinGroup(menu.group) : undefined}
-      pinned={menu.group.msgs.some(message => message.actionId && pinnedIds.has(message.actionId))}
-      onDelete={menu.group.msgs.some(message => message.actionId) ? () => deleteGroup(menu.group) : undefined}
+      onPin={messageMenu.group.msgs.some(message => message.actionId) ? () => pinGroup(messageMenu.group) : undefined}
+      pinned={messageMenu.group.msgs.some(message => message.actionId && pinnedIds.has(message.actionId))}
+      onDelete={messageMenu.group.msgs.some(message => message.actionId) ? () => deleteGroup(messageMenu.group) : undefined}
       extra={SHOW_SESSION_FORK && menuForkEntryId && activeKey ? <button type="button" role="menuitem"
         className="chat-ctxmenu__item" disabled={runningKeys.has(activeKey)}
         onClick={() => { closeMenu(); void forkFromEntry(activeKey, menuForkEntryId); }}>
@@ -12039,13 +12373,15 @@ function ChatPageApp() {
           writerHint={activeWriterHint}
           turnPlaceholder={turnPlaceholder}
           queuedMessages={queuedMessages}
+          selectionTools={selectionTools}
+          hasExcerpts={draftExcerpts.length > 0}
           recoveryNotice={recoveryNotice}
           statusNotices={statusNotices}
           abortDisabled={activeRecoveryRequired || serviceRecoveryBusy || !!activePendingStop || (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)}
           slashMenu={slashMenuNode}
           planDock={planDock}
           slashOpen={slashOpen}
-          connectionRequests={activeKey ? <McpConnectionRequests key={`immersive:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={immersive && !activeGroupId && routerLocation.pathname === "/chat"} /> : null}
+          connectionRequests={activeKey ? <ChatConnectionRequests key={`immersive:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={immersive && !activeGroupId && routerLocation.pathname === "/chat"} /> : null}
           attachments={attachments}
           removeAttachment={removeAttachment}
           quoteText={quote && quote.key === activeKey ? quote.text : null}
@@ -12099,6 +12435,7 @@ function ChatPageApp() {
         />
     )}
     </ChatMediaContext.Provider>
+    </ChatInspirationOpenContext.Provider>
   );
 }
 
@@ -12522,6 +12859,9 @@ export function createChatPageTestFixture(options: {
   return fixture;
 }
 
-export default function ChatPage({ testDeps }: { testDeps?: ChatPageTestDeps } = {}) {
-  return testDeps ? <ChatPageHistoryFixture deps={testDeps} /> : <ChatPageApp />;
+export default function ChatPage({ testDeps, serviceNeedsApplicationsFolder = false }: {
+  testDeps?: ChatPageTestDeps;
+  serviceNeedsApplicationsFolder?: boolean;
+} = {}) {
+  return testDeps ? <ChatPageHistoryFixture deps={testDeps} /> : <ChatPageApp serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} />;
 }

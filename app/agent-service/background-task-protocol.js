@@ -32,6 +32,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   BACKGROUND_TASK_BINDING_UNAVAILABLE: "The requested runtime binding is not an enabled binding of this Agent that supports background tasks. Keep the current runtime or ask the user to choose an available one.",
   BACKGROUND_TASK_WAITING: "This background task is waiting for the user's approval or input. The user answers it from the task card in this conversation; do not answer it yourself.",
   BACKGROUND_TASK_STOPPING: "This background task is stopping. Wait until it has stopped before sending more instructions.",
+  BACKGROUND_TASK_SEND_REJECTED: "The background session could not start a turn for this message. You can send it again.",
   BACKGROUND_TASK_CONFLICT: "This operation was already used with different arguments. Start a new tool call instead of retrying with changed input.",
   BACKGROUND_TASK_UNAVAILABLE: "Background tasks are temporarily unavailable. Report this to the user; do not retry immediately.",
 });
@@ -58,8 +59,27 @@ function isBackgroundTaskOperation(operationId) {
   return typeof operationId === "string" && (operationId.startsWith("bg-send-bgt-") || operationId.startsWith("bg-steer-bgt-"));
 }
 
+const SIDE_CHAT_HEADER = "[Shoggoth background chat]\n";
+
+function validSelectionAnchor(value) {
+  return !!value && typeof value === "object" && Object.keys(value).length === 4
+    && typeof value.eventId === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(value.eventId)
+    && Number.isSafeInteger(value.part) && value.part >= 0
+    && Number.isSafeInteger(value.start) && value.start >= 0 && Number.isSafeInteger(value.end) && value.end > value.start;
+}
+
+function sideChatOpening(text) {
+  if (!text?.startsWith(SIDE_CHAT_HEADER)) return null;
+  try {
+    const value = JSON.parse(text.slice(SIDE_CHAT_HEADER.length, text.indexOf("\n", SIDE_CHAT_HEADER.length)));
+    return typeof value.question === "string" && typeof value.selectedText === "string" ? value : null;
+  } catch { return null; }
+}
+
 function visibleBackgroundInstruction(text) {
   if (typeof text !== "string") return "";
+  const opening = sideChatOpening(text);
+  if (opening) return opening.question;
   if (text.startsWith("[Shoggoth background task")) {
     for (const marker of [BRIEF_MARKER, FOLLOW_UP_MARKER]) {
       const at = text.indexOf(marker);
@@ -101,7 +121,7 @@ function deriveTitle(brief) {
 module.exports = {
   BACKGROUND_TASK_RUNTIMES, MAX_BRIEF_BYTES, MAX_GENERATIONS, MAX_MESSAGE_BYTES, MAX_TITLE_CHARS, MAX_TASK_TITLE_BYTES,
   PUBLIC_MESSAGES, REPORT_STATES, TASK_ID_PATTERN, TASK_STATUSES, TERMINAL_RUN_STATUSES, WAITING_RUN_STATUSES,
-  BRIEF_MARKER, FOLLOW_UP_MARKER, STEER_PREFIX, visibleBackgroundInstruction,
+  BRIEF_MARKER, FOLLOW_UP_MARKER, STEER_PREFIX, visibleBackgroundInstruction, SIDE_CHAT_HEADER, validSelectionAnchor, sideChatOpening,
   backgroundReportEventId, backgroundTaskId, backgroundTaskOperations, backgroundTaskTitleLine, deriveTitle, isBackgroundTaskOperation,
   isBackgroundTaskReportEvent, validText,
 };

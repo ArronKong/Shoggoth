@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, revealManagedAgentFile, revealPath } from "../api/client";
+import { ApiError, revealManagedAgentFile, revealPath, revealSessionFile } from "../api/client";
 import { useToast } from "./ui";
 import { managedAgentFileFromHref } from "../lib/appLinks";
 
@@ -24,6 +24,19 @@ export default function LocalFileLinks() {
           });
           return;
         }
+      }
+      const sessionAnchor = event.target.closest<HTMLAnchorElement>("a[data-session-file]");
+      if (sessionAnchor) {
+        event.preventDefault();
+        const params = new URLSearchParams(sessionAnchor.dataset.sessionFile || "");
+        const backend = params.get("backend") || "";
+        const key = params.get("key") || "";
+        const ref = params.get("ref") || "";
+        if (!backend || !key || !ref) return;
+        void revealSessionFile(backend, key, ref).catch((error) => {
+          toast.error(t("chat.artifactsRevealFailed", { msg: error instanceof Error ? error.message : String(error) }));
+        });
+        return;
       }
       const anchor = event.target.closest<HTMLAnchorElement>("a[data-local-path]");
       if (!anchor) return;

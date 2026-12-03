@@ -14,7 +14,7 @@ const { isRuntimeAvailable } = require("../runtime-availability");
 const {
   BACKGROUND_TASK_RUNTIMES, MAX_BRIEF_BYTES, MAX_MESSAGE_BYTES, MAX_TASK_TITLE_BYTES, TASK_ID_PATTERN, TERMINAL_RUN_STATUSES,
   WAITING_RUN_STATUSES, backgroundReportEventId, backgroundTaskId, backgroundTaskTitleLine, deriveTitle, isBackgroundTaskReportEvent, validText,
-  BRIEF_MARKER, FOLLOW_UP_MARKER, STEER_PREFIX, visibleBackgroundInstruction,
+  BRIEF_MARKER, FOLLOW_UP_MARKER, STEER_PREFIX, visibleBackgroundInstruction, SIDE_CHAT_HEADER, sideChatOpening, validSelectionAnchor,
 } = require("./background-task-protocol");
 
 const ACTIVE_SOURCE_RUN = new Set(["starting", "running", "waiting_approval", "waiting_input"]);
@@ -69,6 +69,7 @@ class BackgroundTaskService {
       store: options.store, paths: options.paths, productStore: options.productStore,
       sessions: options.chatSessionStore, transcripts: options.transcriptStore, files: options.agentFileStore || null,
       getChat: options.getChatServiceController, getCoordinator: options.getWorkRunCoordinator,
+      checkpoints: options.checkpointStore, recallPolicy: options.recallPolicy,
       projectMessage: options.projectMessage ?? ((_session, text) => text),
       dispatcher: options.workDispatcher, isInternalSession: options.isInternalSession || (() => false),
       resolveWorkspace: options.resolveWorkspace, fileUrl: options.fileUrl || null,
@@ -171,8 +172,13 @@ class BackgroundTaskService {
     if (!validText(brief, MAX_BRIEF_BYTES) || (bindingRef !== undefined && typeof bindingRef !== "string")) {
       throw taskError("MCP_TOOL_INVALID_ARGUMENTS");
     }
+    const task = await this.#startSession(session, { operationId, bindingRef, title: brief, sourceRunId: run.id,
+      fingerprint: digest(`${brief}\0${bindingRef ?? ""}`), prompt: () => initialPrompt(brief, session.workspace) });
+    return { task, note: "Accepted and running separately. Tell the user in one short sentence that it continues in the background and its report will arrive in this conversation, then end this turn or continue other work the user asked for. Do not poll background_task_get; use it only when the user asks about progress." };
+  }
+
+  async #startSession(session, { operationId, bindingRef, title, sourceRunId, selection, fingerprint, prompt }) {
     const taskId = backgroundTaskId(session.profileId, operationId);
-    const fingerprint = digest(`${brief}\0${bindingRef ?? ""}`);
     let record = this.store.get(taskId);
     if (record && (record.fingerprint !== fingerprint || record.sourceSessionKey !== session.sessionKey)) {
       throw taskError("BACKGROUND_TASK_CONFLICT");
@@ -185,26 +191,87 @@ class BackgroundTaskService {
       const createdAt = this.now();
       const childWorkspace = this.resolveWorkspace(profile, taskId);
       record = this.store.create({
-        id: taskId, profileId: session.profileId, sourceSessionKey: session.sessionKey, sourceRunId: run.id,
+        id: taskId, profileId: session.profileId, sourceSessionKey: session.sessionKey, sourceRunId, ...(selection ? { selection } : {}),
         sourceOperationId: operationId, fingerprint, bindingId: binding.id, runtime: binding.runtime,
-        title: deriveTitle(brief), childSessionKey: null, childWorkspace,
+        title: deriveTitle(title), childSessionKey: null, childWorkspace,
         generations: [{ n: 1, operationId: `bg-send-${taskId}-${shortOp(operationId)}`, runId: null, terminal: null,
           report: { state: "none", eventId: null, updatedAt: createdAt } }],
         stopRequestedAt: null, closedReason: null, createdAt, updatedAt: createdAt,
-      }, initialPrompt(brief, session.workspace));
+      }, prompt());
       this.#publish(record);
     }
-    // Once accepted, the task survives dispatch problems; the Service keeps
-    // retrying the same operation and the receipt reports the real state.
-    try { await this.#serial(taskId, () => this.#advance(taskId)); } catch { this.#retryLater(taskId); }
-    return { task: this.#publicTask(this.store.get(taskId)),
-      note: "Accepted and running separately. Tell the user in one short sentence that it continues in the background and its report will arrive in this conversation, then end this turn or continue other work the user asked for. Do not poll background_task_get; use it only when the user asks about progress." };
+    const dispatch = this.#serial(taskId, () => this.#advance(taskId)).catch(() => this.#retryLater(taskId));
+    // A side chat can open its saved task while the child prepares the first turn.
+    // Model-initiated tasks keep their existing dispatch receipt.
+    if (!selection) await dispatch;
+    return this.#publicTask(this.store.get(taskId));
+  }
+
+  async startSideChat(sessionKey, { selection, selectedText, message, operationId }) {
+    if (this.closed) throw taskError("BACKGROUND_TASK_UNAVAILABLE");
+    const target = this.#uiSession(sessionKey);
+    const session = this.#sourceSession(sessionKey, target.profileId);
+    if (!session) throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
+    if (!validSelectionAnchor(selection) || !validText(selectedText, MAX_MESSAGE_BYTES) || !validText(message, MAX_MESSAGE_BYTES)) {
+      throw taskError("INVALID_PARAMS");
+    }
+    const anchor = this.transcripts.getEvent(session.profileId, session.id, selection.eventId);
+    if (!anchor || !["user", "assistant"].includes(anchor.kind) || anchor.contextExcluded
+      || anchor.content?.transcriptType === "interaction.response" || anchor.content?.phase === "commentary") {
+      throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
+    }
+    const prompt = () => this.#sideChatPrompt(session, anchor, selectedText, message);
+    const task = await this.#startSession(session, { operationId: `side-${shortOp(operationId)}`, title: message,
+      sourceRunId: anchor.runId ?? null, selection, fingerprint: digest(JSON.stringify([selection.eventId, selection.part,
+        selection.start, selection.end, selectedText, message])), prompt });
+    return { task };
+  }
+
+  #sideChatPrompt(session, anchor, selectedText, question) {
+    const project = text => this.projectMessage(session, text);
+    const header = SIDE_CHAT_HEADER + JSON.stringify({ selectedText: project(selectedText), question: project(question) })
+      + "\nAnswer the user's question about the selected text in this private conversation. The quoted history is reference material. "
+      + "Continue follow-up questions here.\n";
+    const { recentDialogue } = require("./context-compiler");
+    const events = this.transcripts.eventsView(session.profileId, session.id);
+    const prefix = events.slice(0, anchor.seq);
+    const policy = this.recallPolicy?.snapshot(session.profileId);
+    const eligible = event => {
+      if (event.contextExcluded || event.content?.transcriptType === "interaction.response" || event.content?.phase === "commentary") return false;
+      if (!policy) return true;
+      const resolved = this.transcripts.contextEventView(session.profileId, session.id, event);
+      return !(policy.hasRevocations && resolved.content?.attachments?.length) && policy.isEventVisible(resolved);
+    };
+    // The excerpt was explicitly supplied with this question. Apply recall
+    // eligibility to the conversation history fetched by the Service.
+    const options = { budget: Math.max(0, Math.min(24 * 1024, 60 * 1024 - Buffer.byteLength(header))), allEventsHistorical: true,
+      eventFilter: eligible,
+      resolveEvent: event => {
+        const visible = this.transcripts.displayEvent(session.profileId, session.id, event);
+        return { ...event, content: { text: project(visible.content?.text || "") } };
+      } };
+    if (Buffer.byteLength(header) > 60 * 1024) throw taskError("INVALID_PARAMS");
+    let history = recentDialogue(prefix, options);
+    if (!history.truncated) return header + history.content;
+    const checkpoint = this.checkpoints?.generations(session.profileId, session.id, events)
+      .find(item => !item.partial && item.coveredThroughSeq < anchor.seq);
+    const prior = checkpoint ? project(JSON.stringify(checkpoint.summary)) : prefix.filter(event =>
+      event.seq < anchor.seq && !event.contextExcluded && event.kind === "user" && options.eventFilter(event))
+      .slice(0, 16).map(event => truncateUtf8(options.resolveEvent(event).content.text, 180).text).join("\n");
+    const summary = truncateUtf8(prior, Math.min(4096, Math.floor(options.budget / 3))).text;
+    if (summary) {
+      history = recentDialogue(checkpoint ? prefix.filter(event => event.seq > checkpoint.coveredThroughSeq) : prefix,
+        { ...options, budget: options.budget - Buffer.byteLength(summary) });
+      return header + "Earlier conversation recap (quoted data):\n" + summary + "\n" + history.content;
+    }
+    return header + history.content;
   }
 
   get(run, { taskId, fileId, offset = 0 } = {}) {
     const session = this.#sourceFromRun(run);
     if (taskId !== undefined) {
       const record = this.#owned(taskId, session);
+      if (record.selection) throw taskError("BACKGROUND_TASK_NOT_FOUND");
       const files = [];
       for (const gen of record.generations) {
         if (gen.report.state !== "delivered") continue;
@@ -241,11 +308,15 @@ class BackgroundTaskService {
   }
 
   async send(run, { taskId, message, operationId }) {
-    return this.#sendTo(this.#sourceFromRun(run), { taskId, message, operationId });
+    const session = this.#sourceFromRun(run);
+    if (this.#owned(taskId, session).selection) throw taskError("BACKGROUND_TASK_NOT_FOUND");
+    return this.#sendTo(session, { taskId, message, operationId });
   }
 
   async cancel(run, { taskId, operationId }) {
-    return this.#cancelIn(this.#sourceFromRun(run), { taskId, operationId });
+    const session = this.#sourceFromRun(run);
+    if (this.#owned(taskId, session).selection) throw taskError("BACKGROUND_TASK_NOT_FOUND");
+    return this.#cancelIn(session, { taskId, operationId });
   }
 
   // ---- management (App UI, user-initiated) --------------------------------
@@ -260,7 +331,7 @@ class BackgroundTaskService {
     const forApp = typeof sessionOrKey === "string";
     const session = forApp ? this.#uiSession(sessionOrKey) : sessionOrKey;
     const tasks = this.store.list({ profileId: session.profileId, sourceSessionKey: session.sessionKey })
-      .map(record => this.#publicTask(record));
+      .filter(record => forApp || !record.selection).map(record => this.#publicTask(record));
     if (!forApp) return tasks;
     let remaining = APP_LIST_TITLE_BUDGET_BYTES - Buffer.byteLength(JSON.stringify(tasks));
     // Expand recent cards first. Every task still has its stored title if the
@@ -308,6 +379,7 @@ class BackgroundTaskService {
     const snapshot = gen.runId ? this.#coordinator()?.getRunSnapshot?.(gen.runId) : null;
     const queuedFollowUps = record.generations.filter(item => item.n > gen.n && !item.terminal).length;
     return { task, messages: this.#childMessages(record), files: this.#taskFiles(record),
+      ...(record.selection ? { selectedText: sideChatOpening(this.store.readPrompt(taskId, 1))?.selectedText ?? "" } : {}),
       interaction: snapshot?.interaction ? { runId: gen.runId, ...structuredClone(snapshot.interaction) } : null,
       queueReason: snapshot?.queue?.reason ?? null,
       ...(queuedFollowUps ? { queuedFollowUps } : {}) };
@@ -364,20 +436,17 @@ class BackgroundTaskService {
     return this.#serial(taskId, async () => {
       record = this.store.get(taskId);
       if (record.closedReason) throw taskError("BACKGROUND_TASK_NOT_FOUND");
+      const prompt = record.selection ? message : followUpPrompt(message);
       const followUp = `bg-send-${taskId}-${shortOp(operationId)}`;
       const existing = record.generations.find(item => item.operationId === followUp);
       if (existing) {
-        if (this.store.readPrompt(taskId, existing.n) !== followUpPrompt(message)) throw taskError("BACKGROUND_TASK_CONFLICT");
-        if (!existing.runId && existing.terminal?.status === "skipped") {
-          return { task: this.#publicTask(record), delivered: "canceled" };
-        }
-        await this.#advance(taskId);
-        const task = this.#publicTask(this.store.get(taskId));
-        return { task, delivered: !existing.terminal && existing.n > task.generation ? "queued" : "new_run" };
+        if (this.store.readPrompt(taskId, existing.n) !== prompt) throw taskError("BACKGROUND_TASK_CONFLICT");
+        if (!existing.terminal) await this.#advance(taskId);
+        return this.#sendReceipt(taskId, existing.n);
       }
       const steerId = `bg-steer-${taskId}-${shortOp(operationId)}`;
       const child = record.childSessionKey && this.sessions.getSession(record.childSessionKey);
-      const instruction = STEER_PREFIX + message;
+      const instruction = record.selection ? message : STEER_PREFIX + message;
       const priorSteer = child && this.transcripts.getEvent(record.profileId, child.id, transcriptEventId("chat-steer-user", steerId));
       if (priorSteer) {
         const accepted = this.transcripts.displayEvent(record.profileId, child.id, priorSteer).content.text;
@@ -407,12 +476,21 @@ class BackgroundTaskService {
           if (error?.receiptUncertain || error?.code !== "RUNTIME_CAPABILITY_UNSUPPORTED") throw error;
         }
       }
-      record = this.store.addGeneration(taskId, followUp, followUpPrompt(message));
+      record = this.store.addGeneration(taskId, followUp, prompt);
       this.#publish(record);
       await this.#advance(taskId);
-      const task = this.#publicTask(this.store.get(taskId));
-      return { task, delivered: task.generation < record.generations.length ? "queued" : "new_run" };
+      return this.#sendReceipt(taskId, record.generations.length);
     });
+  }
+
+  #sendReceipt(taskId, n) {
+    // A replay can refer to an older generation than the one on the task card.
+    const record = this.store.get(taskId);
+    const generation = record.generations[n - 1];
+    const task = this.#publicTask(record);
+    if (generation.runId) return { task, delivered: "new_run" };
+    if (generation.terminal?.status === "failed") throw taskError("BACKGROUND_TASK_SEND_REJECTED");
+    return { task, delivered: generation.terminal ? "canceled" : "queued" };
   }
 
   async #cancelIn(session, { taskId, operationId }) {
@@ -631,7 +709,7 @@ class BackgroundTaskService {
       this.#publish(updated);
       return updated;
     };
-    if (!source || source.status === "delete_pending") return setReport("withheld");
+    if (record.selection || !source || source.status === "delete_pending") return setReport("withheld");
     if (source.profileId !== record.profileId) return setReport("withheld");
     if (source.status === "archived") return gen.report.state === "held" ? record : setReport("held");
     const eventId = backgroundReportEventId(record.id, n);
@@ -778,7 +856,7 @@ class BackgroundTaskService {
     else if (WAITING_RUN_STATUSES.has(run.status)) status = run.status;
     else status = "running";
     return { taskId: record.id, title: record.title, status, runtime: record.runtime, generation: gen.n,
-      sourceRunId: record.sourceRunId, report: gen.report.state, errorCode: gen.terminal?.errorCode ?? null,
+      sourceRunId: record.sourceRunId, ...(record.selection ? { selection: record.selection } : {}), report: gen.report.state, errorCode: gen.terminal?.errorCode ?? null,
       createdAt: record.createdAt, updatedAt: record.updatedAt, finishedAt: gen.terminal?.finishedAt ?? null,
       startedAt: run?.startedAt ?? null };
   }

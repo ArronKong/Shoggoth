@@ -7,6 +7,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { BrowserUseController } = require("../app/agent-service/browser-use-controller");
+const { normalizeBrowserUse } = require("../app/core/config-store");
 
 async function main() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-browser-live-")));
@@ -16,6 +17,19 @@ async function main() {
   controller.open();
   const server = http.createServer((request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
+    if (request.url === "/sign-in" || request.url === "/sign-out") {
+      const seconds = request.url === "/sign-in" ? 3600 : 0;
+      response.writeHead(303, { location: "/account", "Set-Cookie": `fixture_session=signed-in; HttpOnly; SameSite=Lax; Path=/; Max-Age=${seconds}` });
+      response.end();
+      return;
+    }
+    if (request.url === "/account") {
+      response.setHeader("Cache-Control", "no-store");
+      const signedIn = (request.headers.cookie || "").split("; ").includes("fixture_session=signed-in");
+      response.end(signedIn ? '<h1>Welcome to the fixture account</h1><a href="/sign-out">Sign out</a>'
+        : '<h1>Sign in to the fixture account</h1><a href="/sign-in">Sign in</a>');
+      return;
+    }
     response.end(request.url === "/large" ? '<title>Large</title>' + '<button>大型网页内容</button>'.repeat(5000)
       : '<!doctype html><title>Browser Use Fixture</title><h1>Browser Use Fixture</h1><label>Name<input id="name"></label><button id="increment" onclick="count.textContent=Number(count.textContent)+1">Increment</button><output id="count">0</output><a href="/next">Next page</a>');
   });
@@ -68,20 +82,38 @@ async function main() {
     await call(again, "browser_navigate", { url });
     assert.doesNotMatch(text(await call(again, "browser_evaluate", { function: "() => document.cookie" })), /browser_fixture/u);
     await controller.closeSession(common(again));
+    settings.isolated = normalizeBrowserUse().isolated;
+    const account = session => call(session, "browser_navigate", { url: url + "account" });
+    const signedIn = /Welcome to the fixture account/u, signedOut = /Sign in to the fixture account/u;
+    const sharedA = await create("agent-a", "share-1");
+    const loginPage = await account(sharedA);
+    assert.match(text(loginPage), signedOut);
+    assert.doesNotMatch(text(await call(sharedA, "browser_evaluate", { function: "() => document.cookie" })), /browser_fixture/u);
+    assert.match(text(await call(sharedA, "browser_click", { target: ref(loginPage, "Sign in") })), signedIn);
+    await call(sharedA, "browser_evaluate", { function: '() => localStorage.setItem("fixture-theme", "blue")' });
+    await assert.rejects(create("agent-b", "share-2"), { code: "BROWSER_SHARED_PROFILE_BUSY" });
+    await controller.closeForWorkRun(sharedA.profileId, sharedA.workRunId);
+
+    const sharedB = await create("agent-b", "share-2");
+    const welcome = await account(sharedB);
+    assert.match(text(welcome), signedIn);
+    assert.match(text(await call(sharedB, "browser_evaluate", { function: '() => localStorage.getItem("fixture-theme")' })), /blue/u);
+    settings.isolated = true;
+    const temporary = await create("agent-b", "temporary");
+    assert.match(text(await account(temporary)), signedOut);
+    await controller.closeSession(common(temporary));
     settings.isolated = false;
-    const persistent = await create("agent-a", "persist-1");
-    await call(persistent, "browser_navigate", { url });
-    await call(persistent, "browser_evaluate", { function: '() => {document.cookie="browser_fixture=persistent; Max-Age=3600; Path=/"; return document.cookie;}' });
-    await controller.closeSession(common(persistent));
-    const restored = await create("agent-a", "persist-2");
-    await call(restored, "browser_navigate", { url });
-    assert.match(text(await call(restored, "browser_evaluate", { function: "() => document.cookie" })), /browser_fixture=persistent/u);
+    assert.match(text(await call(sharedB, "browser_click", { target: ref(welcome, "Sign out") })), signedOut);
+    await controller.closeSession(common(sharedB));
+    const sharedAgain = await create("agent-a", "share-3");
+    assert.match(text(await account(sharedAgain)), signedOut);
     settings.enabled = false;
     assert.equal((await controller.status()).reason, "BROWSER_DISABLED");
     assert.equal((await controller.status()).sessions.length, 0);
     console.log(JSON.stringify({ verified: true, engine: "@playwright/mcp 0.0.82", browser: "Chrome", tools: tools.length,
       noFixedSessionDeadline: true, navigation: true, click: true, typing: true, tabs: true, screenshot: true, largeOutput: true,
-      agentIsolation: true, temporaryStateCleared: true, persistentStateRestored: true, disabledCleanup: true }));
+      temporaryAgentIsolation: true, temporaryStateCleared: true, sharedSignInByDefault: true,
+      sharedLocalStorage: true, sharedSignOut: true, disabledCleanup: true }));
   } finally {
     await controller.close();
     await new Promise(resolve => server.close(resolve));

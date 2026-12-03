@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { atomicWritePrivateFile, readPrivateFile, recoverInterruptedPrivateFile } = require("./private-file");
 const { lstatIfExists, serviceError } = require("./security");
-const { MAX_GENERATIONS, MAX_TITLE_CHARS, REPORT_STATES, TASK_ID_PATTERN } = require("./background-task-protocol");
+const { MAX_GENERATIONS, MAX_TITLE_CHARS, REPORT_STATES, TASK_ID_PATTERN, validSelectionAnchor } = require("./background-task-protocol");
 
 const MAX_TASKS = 4096;
 const MAX_INDEX_BYTES = 16 * 1024 * 1024;
@@ -38,8 +38,9 @@ function validGeneration(item, index) {
 }
 
 function validateRecord(record) {
-  if (!exact(record, RECORD_FIELDS) || !TASK_ID_PATTERN.test(record.id) || !id(record.profileId)
-    || !id(record.sourceSessionKey) || !id(record.sourceRunId) || !id(record.sourceOperationId)
+  const side = Object.hasOwn(record || {}, "selection");
+  if (!exact(record, side ? [...RECORD_FIELDS, "selection"] : RECORD_FIELDS) || (side && !validSelectionAnchor(record.selection)) || !TASK_ID_PATTERN.test(record.id) || !id(record.profileId)
+    || !id(record.sourceSessionKey) || !(side ? nullableId(record.sourceRunId) : id(record.sourceRunId)) || !id(record.sourceOperationId)
     || !/^[a-f0-9]{64}$/u.test(record.fingerprint) || !id(record.bindingId) || !id(record.runtime)
     || typeof record.title !== "string" || !record.title.isWellFormed() || [...record.title].length > MAX_TITLE_CHARS
     || !nullableId(record.childSessionKey) || typeof record.childWorkspace !== "string" || !path.isAbsolute(record.childWorkspace)
@@ -104,6 +105,15 @@ class BackgroundTaskStore {
     if (typeof sessionKey !== "string") return null;
     for (const record of this.#load().values()) if (record.childSessionKey === sessionKey) return structuredClone(record);
     return null;
+  }
+
+  isSideChatSession(key) {
+    const tasks = this.#load();
+    if (this.sideChatIndex?.tasks !== tasks) {
+      this.sideChatIndex = { tasks, keys: new Set([...tasks.values()].filter(task => task.selection && task.childSessionKey)
+        .map(task => task.childSessionKey)) };
+    }
+    return this.sideChatIndex.keys.has(key);
   }
 
   count(filter) { return this.list(filter).length; }

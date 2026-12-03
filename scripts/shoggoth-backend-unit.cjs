@@ -3908,6 +3908,102 @@ test("pending start must fully quiesce before stop permits a fresh generation", 
   await backend.stop();
 });
 
+test("automatic startup reuses the in-flight roster of the same Service instance", async () => {
+  const rosterEntered = Promise.withResolvers();
+  const releaseRoster = Promise.withResolvers();
+  const { backend, calls } = fakeBackend(async request => {
+    if (request.method === "profile.list") {
+      rosterEntered.resolve();
+      await releaseRoster.promise;
+      return page("profiles", [profile()]);
+    }
+    return page("sessions", [session()]);
+  }, { serviceStatus: () => readyStatus(true, INSTANCE_A) });
+  const starting = backend.start();
+  await rosterEntered.promise;
+  const reusing = backend.reuseStartupSnapshot();
+  releaseRoster.resolve();
+  assert.equal(await starting, true);
+  assert.equal(await reusing, true);
+  assert.equal(await backend.reuseStartupSnapshot(), true, "an already published roster is reusable too");
+  assert.equal(calls.filter(({ request }) => request.method === "profile.list").length, 1);
+  await backend.stop();
+});
+
+test("a reopened chat reads its own stored history before the roster can send or observe", async () => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+  const target = { profileId: profile().id, runtimeBindingId: null };
+  const startup = { agentId: profile().agentId, backendId: "shoggoth", instanceNonce: INSTANCE_A };
+  const { backend } = fakeBackend(async ({ method, params }) => {
+    if (method === "profile.list") {
+      entered.resolve(); await release.promise;
+      return page("profiles", [profile()]);
+    }
+    if (method === "chat.history.target") {
+      assert.deepEqual(params, { sessionKey: SESSION_A, startup });
+      return target;
+    }
+    if (method === "chat.history") {
+      if (params.startup) assert.deepEqual(params.startup, { ...startup, ...target });
+      return page("messages", [historyItem({ id: "saved", role: "assistant", content: [{ type: "text", text: "saved reply" }] })]);
+    }
+    return page("sessions", [session()]);
+  }, { serviceStatus: () => readyStatus(true, INSTANCE_A) });
+  const registry = new BackendRegistry();
+  registry.register(backend);
+  const starting = backend.start();
+  try {
+    await entered.promise;
+    const first = await registry.getChatHistoryPage(key);
+    assert.equal(first.payload.messages[0].content[0].text, "saved reply");
+    assert.equal(first.observer, backend);
+    assert.equal(registry.route(startup.agentId), null);
+    assert.deepEqual((await backend.getStatus()).info.readyAgentIds, []);
+    const attached = [];
+    backend._watchSessionTarget = async (_key, target) => { attached.push(target.sessionKey); };
+    const aborted = new AbortController();
+    const firstWatch = first.observer.watchSession(key, {}, { signal: aborted.signal });
+    aborted.abort();
+    await firstWatch;
+    const secondWatch = first.observer.watchSession(key);
+    assert.deepEqual(attached, []);
+    release.resolve();
+    assert.equal(await starting, true);
+    await secondWatch;
+    assert.deepEqual(attached, [SESSION_A]);
+    assert.deepEqual((await registry.getChatHistoryPage(key)).payload, first.payload);
+  } finally {
+    release.resolve(); await backend.stop();
+  }
+});
+
+test("automatic startup cannot reuse a roster after LaunchAgent replaces the Service", async () => {
+  const rosterEntered = Promise.withResolvers();
+  const releaseRoster = Promise.withResolvers();
+  let currentInstance = INSTANCE_A;
+  const { backend } = fakeBackend(async request => {
+    if (request.method === "profile.list") {
+      const name = currentInstance === INSTANCE_A ? "Old roster" : "Current roster";
+      rosterEntered.resolve();
+      await releaseRoster.promise;
+      return page("profiles", [profile({ name })]);
+    }
+    return page("sessions", [session()]);
+  }, { serviceStatus: () => readyStatus(true, currentInstance) });
+  const starting = backend.start();
+  await rosterEntered.promise;
+  currentInstance = INSTANCE_B;
+  assert.equal(await backend.reuseStartupSnapshot(), false);
+  const stopping = backend.stop();
+  releaseRoster.resolve();
+  assert.equal(await starting, false);
+  await stopping;
+  assert.equal(await backend.start(), true);
+  assert.equal(backend.getAgents()[0].name, "Current roster");
+  await backend.stop();
+});
+
 test("malformed Service DTO is rejected instead of trusted", async () => {
   const { backend } = fakeBackend((request) => request.method === "profile.list"
     ? { profiles: [{ id: "forged" }], nextCursor: null, hasMore: false }

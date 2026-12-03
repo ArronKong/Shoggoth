@@ -154,11 +154,58 @@ async function verifySidebarApprovals({ base, sessionKey, tasks, fixture }) {
   }
 }
 
+async function verifySlowBackgroundChat({ base, sessionKey, fixture: f, tasks }) {
+  const service = f.service;
+  const source = service.chatSessionStore.getSession(service.backgroundTaskStore.get(tasks.pricing).sourceSessionKey);
+  const anchor = service.transcriptStore.listEvents(source.profileId, source.id)
+    .find(event => event.kind === "user" && event.content?.text?.trim());
+  const selectedText = anchor.content.text.slice(0, 4);
+  const input = { sessionKey, operationId: "slow-side-chat", selection: { eventId: anchor.id, part: 0, start: 0, end: selectedText.length },
+    selectedText, message: "可以连接我的邮箱吗" };
+  const compiler = service.contextCompiler;
+  const prepare = compiler.prepareRelated;
+  const recall = Promise.withResolvers();
+  let recalling = false;
+  compiler.prepareRelated = async function (args) {
+    if (service.backgroundTaskStore.findByChildSession(args.run.sourceId)?.selection) {
+      recalling = true;
+      await recall.promise;
+    }
+    return prepare.call(this, args);
+  };
+  const start = () => json(base, "POST", "/__api/background-tasks/chat", input);
+  let taskId;
+  try {
+    const receipt = await start(); // Uses the App's normal five-second Service deadline.
+    assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+    taskId = receipt.body.task.taskId;
+    assert.equal(receipt.body.task.status, "starting");
+    await waitUntil(() => recalling, "child memory recall", 8000);
+    const duplicate = await start();
+    assert.equal(duplicate.body.task?.taskId, taskId);
+    const detail = await json(base, "GET", `/__api/background-tasks/detail?${new URLSearchParams({ sessionKey, taskId })}`);
+    assert.equal(detail.body.task.status, "starting");
+    assert.equal(detail.body.messages[0].text, input.message);
+    assert.equal(detail.body.selectedText, selectedText);
+  } finally {
+    compiler.prepareRelated = prepare;
+    recall.resolve();
+  }
+  const record = () => service.backgroundTaskStore.get(taskId);
+  await waitUntil(() => record().generations[0].runId &&
+    service.workRunCoordinator.getRun(record().generations[0].runId)?.status === "running", "child after memory recall", 8000);
+  await f.complete(service.workRunCoordinator.getRun(record().generations[0].runId), "Background answer");
+  await waitUntil(() => record().generations[0].terminal?.status === "completed", "completed side chat", 8000);
+  assert.equal(record().generations.length, 1);
+  console.log("PASS opening and retrying a side chat returns one task ID while recall is blocked; the same task completes");
+}
+
 async function run() {
   const preview = await startPreview(0);
   const { base, sessionKey, tasks, researchTitle, fixture } = preview;
   const q = (params) => new URLSearchParams(params).toString();
   try {
+    await verifySlowBackgroundChat(preview);
     const list = await json(base, "GET", `/__api/background-tasks?${q({ sessionKey })}`);
     assert.equal(list.status, 200);
     assert.equal(list.body.supported, true);
@@ -244,6 +291,9 @@ async function run() {
 
     const otherKey = sessionKey.replace(/:[0-9a-f-]{36}$/u, ":00000000-0000-4000-8000-000000000000");
     const cases = [
+      [await json(base, "GET", "/__api/background-tasks/chat"), 405, "selection chat method"],
+      [await json(base, "POST", "/__api/background-tasks/chat", { sessionKey, operationId: "bad-range", selectedText: "example",
+        message: "explain", selection: { eventId: "example", part: 0, start: 8, end: 3 } }), 400, "invalid selection"],
       [await json(base, "GET", `/__api/background-tasks`), 400, "missing session"],
       [await json(base, "GET", `/__api/background-tasks?${q({ sessionKey, extra: "1" })}`), 400, "extra query"],
       [await json(base, "GET", `/__api/background-tasks/approvals?${q({ sessionKey })}`), 400, "approval query"],

@@ -256,7 +256,6 @@ exports.default = async function adhocSign(context) {
   await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, { arch: targetArch, beforeSigning: true, repo: path.resolve(__dirname, "..") });
   packagedWorkspaceManifest(appPath);
   packagedLocalMediaManifest(appPath);
-  require("./antigravity-mcp-timeout-package.cjs").packagedAntigravityMcpTimeoutManifest(appPath, false, { arch: targetArch });
   require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, { arch: targetArch });
   console.log("  • packaged dependencies and retired connector absence verified before signing");
   // This marker is covered by the final App signature. Runtime update checks are
@@ -287,7 +286,6 @@ exports.default = async function adhocSign(context) {
   // Re-signing the first-party helper changes its whole-file hash. Seal the
   // final helper hash into the App resource manifest before signing the App.
   packagedWorkspaceManifest(appPath, true);
-  require("./antigravity-mcp-timeout-package.cjs").packagedAntigravityMcpTimeoutManifest(appPath, true, { arch: targetArch });
   require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, true, { arch: targetArch });
   // macOS can reattach provenance while nested binaries are being signed.
   // Clear it again before sealing the final Framework/App bundles.
@@ -311,7 +309,6 @@ exports.default = async function adhocSign(context) {
   // then reseal only the outer bundle so nested bytes cannot change again.
   packagedWorkspaceManifest(appPath, true);
   packagedLocalMediaManifest(appPath, true);
-  require("./antigravity-mcp-timeout-package.cjs").packagedAntigravityMcpTimeoutManifest(appPath, true, { arch: targetArch });
   require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, true, { arch: targetArch });
   execFileSync("xattr", ["-cr", appPath], { stdio: "inherit" });
   execFileSync("codesign", buildCodesignArgs({
@@ -321,7 +318,6 @@ exports.default = async function adhocSign(context) {
   packagedLocalMediaManifest(appPath);
   require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, { arch: targetArch });
   // Verify retired resources remain absent after nested signing.
-  require("./antigravity-mcp-timeout-package.cjs").packagedAntigravityMcpTimeoutManifest(appPath, false, { arch: targetArch });
   await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, { arch: targetArch });
   console.log(`  • ${mode} signed  ${appPath}`);
 };
