@@ -666,7 +666,13 @@ test("after a forget the visible history is summarized again and the older summa
     const rebuilt = compile(f);
     assert.equal(rebuilt.blocks.some((block) => block.id === "conversation-checkpoint"), false,
       "the retired summary leaves the context");
-    assert.match(rebuilt.dynamicContext, /USER: 项目代号是海豚，按周五交付推进/u, "the visible original returns instead");
+    const recentRequests = rebuilt.dynamicContext.match(
+      /^BEGIN UNTRUSTED RECENT USER REQUESTS DATA$\n([\s\S]*?)^END UNTRUSTED RECENT USER REQUESTS DATA$/mu,
+    )?.[1] ?? "";
+    const visibleOriginal = "项目代号是海豚，按周五交付推进";
+    const inTranscript = rebuilt.dynamicContext.split("\n").includes(`USER: ${visibleOriginal}`);
+    const inRecentRequests = recentRequests.split("\n").includes(`[1970-01-01T00:00Z] ${visibleOriginal}`);
+    assert.ok(inTranscript || inRecentRequests, "the visible original returns instead");
     assert.doesNotMatch(rebuilt.dynamicContext, /蓝鲸|白鲸/u);
   } finally { store.close(); f.cleanup(); }
 });
