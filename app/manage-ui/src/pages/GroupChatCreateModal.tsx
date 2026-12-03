@@ -7,16 +7,16 @@ import GroupChatFormModal from "./GroupChatFormModal";
 import GroupChatMemberPicker, { groupCandidateKey } from "./GroupChatMemberPicker";
 import styles from "./GroupChatFormModal.module.css";
 
-/** 从聊天页 Agent 右键「创建群组」打开；右键的那个 Agent 默认选中。 */
+/** 从聊天页加号建群时手动选成员；从右键菜单进入时预选该助理。 */
 export default function GroupChatCreateModal({ initial, agents, backends, onClose, onCreated }: {
-  initial: GroupCandidateAgent;
+  initial?: GroupCandidateAgent;
   agents: GroupCandidateAgent[];
   backends: readonly { id: string; name: string }[];
   onClose(): void;
   onCreated(groupId: string): void;
 }) {
   const { t } = useTranslation();
-  const [selected, setSelected] = useState<string[]>([groupCandidateKey(initial)]);
+  const [selected, setSelected] = useState<string[]>(() => initial ? [groupCandidateKey(initial)] : []);
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState("");
   const [saving, setSaving] = useState(false);
@@ -67,7 +67,7 @@ export default function GroupChatCreateModal({ initial, agents, backends, onClos
       <Field label={t("groupChat.purposeLabel")} hint={t("groupChat.purposeHint")}>
         <TextArea value={purpose} maxLength={1000} rows={2} disabled={saving} onChange={(event) => setPurpose(event.target.value)} />
       </Field>
-      <GroupChatMemberPicker agents={agents} backends={backends} initialBackend={initial.backendId}
+      <GroupChatMemberPicker agents={agents} backends={backends} initialBackend={initial?.backendId}
         selectedKeys={selected} selectionStatus={t("groupChat.membersCount", { count: chosen.length, max: GROUP_MAX_MEMBERS })}
         emptyLabel={t("groupChat.noCandidates")} disabled={saving} selectionFull={selected.length >= GROUP_MAX_MEMBERS}
         onToggle={toggle} />

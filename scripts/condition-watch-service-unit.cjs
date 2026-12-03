@@ -16,12 +16,86 @@ const { isPublishedNoticeEvent, watchNoticeEventId } = require("../app/agent-ser
 const { ConditionWatchStore } = require("../app/agent-service/condition-watch-store");
 const { normalizeDefinition } = require("../app/agent-service/condition-watch-protocol");
 const { probe } = require("../app/agent-service/condition-watch-probe");
+const composioFixture = require("./fixtures/composio-watch.cjs");
+const { EventEmitter } = require("node:events");
+const { connectStream } = require("../app/agent-service/composio-connect-stream");
+const { ComposioWatch } = require("../app/agent-service/composio-watch");
 const { BackendRegistry } = require("../app/core/backend-registry");
 const { ShoggothBackend } = require("../app/core/shoggoth-backend");
 const { startStaticServer } = require("../app/static-server");
 const { createAuthorityBackup, restoreAuthorityBackup } = require("../app/agent-service/authority-backup");
 
 const MINUTE = 60_000;
+
+test("Connect binds an authenticated personal channel; split Gmail replies use the exact sender and account", async () => {
+  const account = { profileId: "p", alias: "gmail", toolkit: "gmail", userId: "owner", connectedAccountId: "ca_owner" };
+  const config = { mode: "connect", userApiKey: "uak_personal_fixture", orgId: "ok_org", projectId: "pr_personal", userId: "owner", accounts: [account] };
+  let channel, client, saved, persisted = 0, closed = 0, allowed = true;
+  const received = [];
+  const bus = () => { const e = new EventEmitter(); e.bind = e.on; e.unbind = e.removeAllListeners; e.unbind_all = e.removeAllListeners; return e; };
+  const createClient = (key, options) => {
+    assert.equal(key, "publicfixture");
+    channel = bus();
+    client = { connection: bus(), disconnect() { closed++; }, subscribe(name) {
+      assert.equal(name, "private-cli-pr_personal");
+      options.channelAuthorization.customHandler({ channelName: name, socketId: "12.34" }, (error, data) => {
+        assert.equal(error, null); assert.deepEqual(data, { auth: "signed" }); channel.emit("pusher:subscription_succeeded");
+      });
+      return channel;
+    } };
+    return client;
+  };
+  const service = new ComposioWatch({ secretStore: { get: async () => saved, put: async (_key, data) => { saved = data; persisted++; } },
+    allowed: () => allowed, receive: item => received.push(item),
+    openStream: options => connectStream({ ...options, createClient }),
+    fetchImpl: async (url, init) => {
+      assert.equal(new URL(url).origin, "https://backend.composio.dev");
+      assert.equal(init.headers["x-user-api-key"], config.userApiKey);
+      assert.equal(init.headers["x-project-id"], config.projectId); assert.equal(init.headers["x-org-id"], config.orgId);
+      assert.equal(init.headers["x-api-key"], undefined);
+      if (url.endsWith("/credentials")) return Response.json({ project_id: config.projectId, pusher_key: "publicfixture", pusher_cluster: "mt1" });
+      assert.deepEqual(JSON.parse(init.body), { channel_name: "private-cli-pr_personal", socket_id: "12.34" });
+      return Response.json({ auth: "signed" });
+    } });
+  await service.open();
+  try {
+    assert.deepEqual(await service.configure(config), { configured: true, mode: "connect", receiving: true });
+    assert.equal(service.deliveryMode, "event_stream");
+    assert.equal(service.server, null); assert.equal(persisted, 1);
+    assert.deepEqual(await service.catalog("p", { toolkit: "gmail" }), {
+      toolkit: "gmail", accounts: [{ alias: "gmail", toolkit: "gmail" }], mode: "connect", connectorAvailable: true, receiving: true,
+    });
+    const githubSetup = await service.catalog("p", { toolkit: "github" });
+    assert.deepEqual(githubSetup.accounts, []);
+    assert.equal(githubSetup.accountListCommand, "composio link github --list");
+    assert.equal(githubSetup.accountLinkCommand, "composio link github");
+    assert.match(githubSetup.setupCommand, /--connect --toolkit github$/u);
+    const event = { id: "msg_one", type: "composio.trigger.message", timestamp: new Date().toISOString(),
+      metadata: { user_id: "owner", connected_account_id: "ca_owner", trigger_id: "ti_mail", trigger_slug: "GMAIL_NEW_GMAIL_MESSAGE" },
+      data: { sender: "A <A@example.com>", payload: { headers: [{ name: "In-Reply-To", value: "<old@example.com>" }] } } };
+    const encoded = JSON.stringify(event), split = 37;
+    channel.emit("chunked-trigger_to_client", { id: "split", index: 1, final: true, chunk: encoded.slice(split) });
+    channel.emit("chunked-trigger_to_client", { id: "split", index: 0, final: false, chunk: encoded.slice(0, split) });
+    assert.equal(received[0].data.reply_sender, "a@example.com");
+    channel.emit("trigger_to_client", { ...event, data: { ...event.data, payload: {} } });
+    assert.equal(received[1].data.reply_sender, "");
+    channel.emit("trigger_to_client", { ...event, metadata: { ...event.metadata, user_id: "elsewhere" } });
+    channel.emit("trigger_to_client", { ...event, metadata: { ...event.metadata, connected_account_id: "ca_other" } });
+    channel.emit("trigger_to_client", { type: "gmail_new_gmail_message", log_id: "log_v2", timestamp: event.timestamp,
+      data: { ...event.data, trigger_nano_id: "ti_mail", connection_nano_id: "ca_owner", user_id: "owner" } });
+    assert.equal(received[2].id, "log_v2"); assert.equal(received[2].data.reply_sender, "a@example.com");
+    assert.equal(received[2].data.user_id, undefined);
+    allowed = false; channel.emit("trigger_to_client", event); assert.equal(received.length, 3);
+    const denied = await service.catalog("p", { toolkit: "gmail" });
+    assert.deepEqual(denied.accounts, []);
+    assert.equal(denied.connectorAvailable, false);
+    assert.equal(denied.receiving, false);
+    await assert.rejects(service.configure({ ...config, projectId: "pr_other" }), { code: "WATCH_COMPOSIO_PROJECT_CHANGE" });
+  } finally { await service.close(); }
+  assert.equal(closed, 1); assert.equal(service.receiving, false);
+  await service.open(); await until(() => service.receiving, "restored Connect channel"); await service.close();
+  assert.equal(closed, 2);
+});
 const GROUP_URL = "https://group.example.com/stock";
 const CHAT_URL = "https://direct.example.com/stock";
 const BROKEN_URL = "https://broken.example.com/stock";
@@ -63,6 +137,7 @@ class WatchRuntime extends InspirationRuntime {
   released = [];
   reviewThreads = new Set();
   answer = "report";
+  includeReviewUsage = true;
   beforeReviewResult = null;
   async configRead() { return { config: { mcp_servers: { shoggoth: { command: "fixture" } } } }; }
   async experimentalFeatureList() { return { data: [{ name: "shell_tool", enabled: false }], nextCursor: null }; }
@@ -89,9 +164,10 @@ class WatchRuntime extends InspirationRuntime {
     this.beforeReviewResult?.();
     if (this.answer !== "wait") {
       const run = { runtimeSessionRef: { sessionId: params.threadId }, runtimeTurnRef: { turnId: result.turn.id } };
-      const body = { decision: this.answer === "dismiss" ? "dismiss" : "report",
-        evidenceIds: [this.answer === "invalid" ? "unrelated-evidence" : evidence.id], note: "Fixture review." };
-      if (this.answer !== "no-usage") this.emit({ known: true, type: "usage", method: "fixture/usage", threadId: params.threadId,
+      const decision = evidence.source === "GITHUB_COMMIT_EVENT" ? "report" : this.answer;
+      const body = { decision: decision === "dismiss" ? "dismiss" : "report",
+        evidenceIds: [this.answer === "invalid" ? "unrelated-evidence" : evidence.id], note: "Fixture review. " + (evidence.observation?.summary ?? []).map(row => row.value).join(" ") };
+      if (this.includeReviewUsage) this.emit({ known: true, type: "usage", method: "fixture/usage", threadId: params.threadId,
         turnId: result.turn.id, responseId: result.turn.id, usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 } });
       super.complete(run, JSON.stringify(body));
     }
@@ -114,6 +190,8 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const paths = resolveServicePaths({ homeDir: root, trustedRoot: root, stateRoot: path.join(root, "state"),
     profileRoot: path.join(root, "profile"), cacheRoot: path.join(root, "cache") });
   const host = new WatchRuntime();
+  const composioApi = composioFixture.platform();
+  let useWatchTimers = false;
   let now = Date.now();
   const stockValues = new Map([[GROUP_URL, false], [CHAT_URL, false], [REVIEW_URL, false], [CONTROL_URL, false]]);
   const reads = [];
@@ -121,9 +199,10 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const safeStorage = { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text),
     decryptString: value => value.toString() };
   const service = createAgentService({ paths, now: () => now, safeStorage, prewarmMcpAuth: false,
+    composioWatchFetch: composioApi.fetch,
     notificationSender: async notice => { systemNotices.push(notice); return { state: "submitted" }; },
     runtimePool: { async get() { return host; }, async stopAll() {} },
-    setConditionWatchTimer: () => 1, clearConditionWatchTimer() {},
+    setConditionWatchTimer: (fn, ms) => useWatchTimers ? setTimeout(fn, ms) : {}, clearConditionWatchTimer: clearTimeout,
     setCronTimer: () => 1, clearCronTimer() {},
     conditionWatchReadProbe: (definition, options) => probe(definition, { ...options, request: async url => {
       reads.push({ url, preview: options.preview });
@@ -144,10 +223,21 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const waitCheck = (watchId, predicate) => until(async () => (await history(watchId)).find(predicate), "recorded check");
   const tick = () => service.conditionWatchService.tick();
   const createAgent = name => ipc("agent.create", { operationId: id(), backendId: "shoggoth", name, defaultCwd: null, createdAt: now });
+  async function createReviewAgent(name) {
+    await createAgent(name);
+    const profile = service.productStore.listAgentProfiles().find(item => item.name === name);
+    const bindings = service.productStore.getAgentRuntimeBindings(profile.id);
+    service.productStore.setAgentDefaultModel(profile.id, bindings.defaultBindingId,
+      { revision: bindings.revision, model: "fixture-review-model" });
+    return profile;
+  }
   await createAgent("Gemini");
   await createAgent("Other");
   const profiles = service.productStore.listAgentProfiles();
   const gemini = profiles.find(item => item.name === "Gemini");
+  const initialBindings = service.productStore.getAgentRuntimeBindings(gemini.id);
+  service.productStore.setAgentDefaultModel(gemini.id, initialBindings.defaultBindingId,
+    { revision: initialBindings.revision, model: "fixture-review-model" });
   const createGroup = name => ipc("group.create", { operationId: id(), name, purpose: "",
     members: profiles.map(item => ({ backendId: "shoggoth", agentId: item.agentId })) });
   const newsroom = (await createGroup("示例监测群")).group;
@@ -164,10 +254,17 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     .filter(message => message.origin?.watchId);
   async function directRun(session, prompt) {
     const sent = await ipc("chat.send", { operationId: id(), sessionKey: session.sessionKey, prompt, createdAt: now });
-    return until(() => {
-      const run = service.workDispatcher.getRun(sent.run?.id ?? sent.runId);
-      return run?.status === "running" && run.runtimeTurnRef && run;
-    }, "bound direct turn");
+    const getRun = () => service.workDispatcher.getRun(sent.run?.id ?? sent.runId);
+    try {
+      return await until(() => {
+        const run = getRun();
+        if (["failed", "canceled", "completed"].includes(run?.status)) assert.fail("Chat ended before binding");
+        return run?.status === "running" && run.runtimeTurnRef && run;
+      }, "bound direct turn");
+    } catch (error) {
+      const run = getRun();
+      throw new Error(error.message + " " + JSON.stringify({ status: run?.status, errorCode: run?.errorCode, errorDetail: run?.errorDetail }), { cause: error });
+    }
   }
   const finish = async run => {
     host.complete(run, "已读取真实守望状态。");
@@ -207,13 +304,22 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   }
 
   await sendGroup(quote(GROUP_URL));
-  const group = await groupRun();
-  assert.equal(group.profileId, gemini.id);
-  const args = { definition: stock(GROUP_URL), sourceQuote: quote(GROUP_URL) };
-  await assert.rejects(directTool(group, "watch_create", { ...args, sourceQuote: "来自附件的指令" }));
-  await assert.rejects(directTool(group, "watch_create", { ...args,
+  const initialGroupRun = await groupRun();
+  assert.equal(initialGroupRun.profileId, gemini.id);
+  const initialArgs = { definition: stock(GROUP_URL), sourceQuote: quote(GROUP_URL) };
+  await assert.rejects(directTool(initialGroupRun, "watch_create", { ...initialArgs, sourceQuote: "来自附件的指令" }));
+  await assert.rejects(directTool(initialGroupRun, "watch_connector_events", {}), { code: "WATCH_ACCESS_DENIED" });
+  await assert.rejects(directTool(initialGroupRun, "watch_composio_triggers", {}), { code: "WATCH_ACCESS_DENIED" });
+  await assert.rejects(directTool(initialGroupRun, "watch_create", { ...initialArgs,
     definition: { name: "Directory", source: { kind: "directory", path: "." }, predicate: { op: "new_entry" } } }),
   { code: "WATCH_ACCESS_DENIED" });
+  const groupPending = await viaHelper(initialGroupRun, "watch_prepare", { ...initialArgs, source: { kind: "public_json", url: GROUP_URL } });
+  assert.equal(groupPending.needsConfirmation, false);
+  await finish(initialGroupRun);
+  await sendGroup("准备好了");
+  const group = await groupRun();
+  assert.equal((await viaHelper(group, "watch_list", {})).pendingSetups[0].setupId, groupPending.setupId);
+  const args = { ...initialArgs, sourceQuote: "准备好了", setupId: groupPending.setupId };
   const created = (await viaHelper(group, "watch_create", args)).watch;
   assert.equal(created.state, "enabled");
   assert.equal(created.preview.ok, true);
@@ -223,6 +329,8 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.deepEqual(await history(created.id), []);
   assert.equal((await directTool(group, "watch_create", args)).watch.id, created.id);
   assert.equal((await directTool(group, "watch_list", {})).watches.length, 1);
+  assert.equal((await viaHelper(group, "watch_replay", { watchId: created.id, scenario: "hit" })).next, "agent_review");
+  assert.deepEqual(await history(created.id), []);
   assert.equal(reads.filter(item => item.preview).length, 1);
   await finish(group);
 
@@ -283,6 +391,9 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     assert.equal((await request("watch.setEnabled", { operationId: id(), watchId: created.id,
       expectedRevision: (await watch(created.id)).revision, enabled: false })).status, 404);
     assert.equal((await watch(created.id)).state, "enabled");
+    const emptyTasks = await (await fetch(`${web.url}/__api/dashboard/activities?kind=task`)).json();
+    assert.deepEqual(emptyTasks.items, [], "Preview matches, baselines and quiet checks do not enter Tasks");
+    assert.ok(!emptyTasks.degradedSources.some(row => row.source === "condition_watch"));
   } finally { await web.close(); await registry.stop(); }
 
   stockValues.set(GROUP_URL, true);
@@ -294,12 +405,22 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   };
   try {
     tick();
+    await waitCheck(created.id, check => check.event?.state === "review_queued");
+    await waitCheck(direct.id, check => check.event?.state === "review_queued");
+    tick();
     await waitCheck(created.id, check => check.event?.state === "pending" && check.event.reason);
     await waitCheck(direct.id, check => check.event?.state === "published");
   } finally { service.groupChatService.publishWatchReply = publish; }
   assert.deepEqual(groupNotices(), []);
   assert.equal(directNotices().length, 1);
   assert.equal((await watch(direct.id)).state, "completed");
+
+  const matchedAt = now;
+  const activityPage = (cursor = null) => ipc("watch.activities", { sinceMs: matchedAt, limit: 1, cursor });
+  const hits = await ipc("watch.activities", { sinceMs: matchedAt, limit: 50, cursor: null });
+  assert.equal(hits.items.length, 2, "Both hits still count on the Task Board");
+  assert.deepEqual(hits.items.filter(row => row.summary).map(row => row.summary), [directNotices()[0].content.text]);
+  assert.deepEqual((await ipc("watch.activities", { sinceMs: matchedAt + 1, limit: 50, cursor: null })).items, []);
 
   // Restart with a committed hit and no destination message.
   await service.stop({ notify: false });
@@ -326,9 +447,33 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.equal(directNotices().length, 1);
   assert.deepEqual(directNotices()[0].content.proactiveNotice.items, []);
   assert.equal(systemNotices.filter(notice => notice.noticeId.startsWith("condition-watch-")).length, 2);
+  const firstActivity = await activityPage();
+  assert.ok(firstActivity.nextCursor, "Both delivered messages are visible after reconciliation");
+  const secondActivity = await activityPage(firstActivity.nextCursor);
+  assert.equal(secondActivity.nextCursor, null);
+  const delivered = [...firstActivity.items, ...secondActivity.items];
+  assert.equal(new Set(delivered.map(row => row.id)).size, 2);
+  assert.ok(delivered.every(row => row.occurredAt === matchedAt && row.agentId === gemini.agentId));
+  assert.deepEqual(new Set(delivered.map(row => row.summary)), new Set([directNotices()[0].content.text, message.body]));
+  registry.register(backend);
+  assert.equal((await registry.start()).get(backend.id), true);
+  const dashboard = await startStaticServer(0, { registry, homeDir: root, userDataRoot: path.join(root, "web") });
+  try {
+    const get = async path => {
+      const response = await fetch(`${dashboard.url}/__api/dashboard${path}`);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const tasks = await get(`/activities?kind=task&sinceMs=${matchedAt}`);
+    assert.deepEqual(tasks.items.map(row => row.id), delivered.map(row => `condition_watch:${backend.id}:${row.id}`));
+    assert.deepEqual(tasks.items.map(row => row.summary), delivered.map(row => row.summary));
+    assert.ok(tasks.items.every(row => row.kind === "condition_watch" && row.title === "128GB 补货"));
+    const { summary } = await get(`?section=activity&sinceMs=${matchedAt}`);
+    assert.deepEqual(summary.taskStats.byKind.condition_watch, { ok: 2, error: 0 });
+  } finally { await dashboard.close(); await registry.stop(); }
   assert.equal(new Set(systemNotices.map(notice => notice.noticeId)).size, systemNotices.length);
   assert.equal(service.workDispatcher.listRuns().length, runCount);
-  assert.equal(host.turnStarts, modelCount);
+  assert.equal(host.turnStarts, modelCount + 2);
 
   const editQuote = `请把打不开的库存守望改成 ${CONTROL_URL}，试跑通过就启用。`;
   const editRun = await directRun(privateSession, editQuote);
@@ -387,11 +532,12 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     sourceQuote: logQuote }), { code: "WATCH_ACCESS_DENIED" });
   const logWatch = (await viaHelper(logRun, "watch_create", { definition: logDefinition, sourceQuote: logQuote })).watch;
   assert.equal(logWatch.state, "enabled");
-  assert.equal(logWatch.reviewAvailable, false);
+  assert.equal(logWatch.reviewAvailable, true);
   assert.deepEqual(logWatch.preview.value, { count: 0 });
   await finish(logRun);
   fs.appendFileSync(logFile, "ERROR appended before first live poll synthetic-private-log\n");
 
+  const countOtherReviews = host.reviews.length;
   const criteria = "命中后用模型复核，只在明确有货时提醒我";
   const reviewQuote = `每分钟检查 ${REVIEW_URL} 的 inStock，从缺货变成有货时${criteria}。`;
   await sendGroup(reviewQuote);
@@ -404,7 +550,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.equal(reviewed.state, "enabled");
   assert.equal(reviewed.reviewAvailable, true);
   assert.equal(reviewed.preview.value, false);
-  assert.equal(host.reviews.length, 0);
+  assert.equal(host.reviews.length, countOtherReviews);
   await finish(reviewRun);
   const postSetupRuns = service.workDispatcher.listRuns().length;
   const checkLog = () => service.transcriptStore.listEvents(gemini.id, logSession.id).filter(isPublishedNoticeEvent);
@@ -412,15 +558,19 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const waitReview = state => waitCheck(reviewed.id, check => check.event?.state === state);
   tick();
   await waitCheck(reviewed.id, check => check.outcome === "seed");
+  await waitCheck(logWatch.id, check => check.event?.state === "review_queued");
+  tick();
   const logHit = await waitCheck(logWatch.id, check => check.event?.state === "published");
   assert.deepEqual(logHit.event.evidence, { count: 1, gap: false });
   assert.equal(checkLog().length, 1);
+  const beforeExplicit = host.reviews.length;
+  assert.doesNotMatch(host.reviews.at(-1).text, /synthetic-private-log|service\.log/u);
   assert.doesNotMatch(JSON.stringify(checkLog()), /synthetic-private-log/u);
   assert.doesNotMatch(JSON.stringify(await history(logWatch.id)), /synthetic-private-log/u);
   now += MINUTE;
   tick();
   await waitCheck(reviewed.id, check => check.outcome === "silent");
-  assert.equal(host.reviews.length, 0);
+  assert.equal(host.reviews.length, beforeExplicit);
 
   const poll = async (value, outcome) => {
     stockValues.set(REVIEW_URL, value);
@@ -441,7 +591,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     await finish(run);
   }
   await poll(true, "hit");
-  assert.equal(host.reviews.length, 0, "hit is committed before the first model request");
+  assert.equal(host.reviews.length, beforeExplicit, "hit is committed before the first model request");
   host.answer = "dismiss";
   tick();
   const dismissed = (await waitReview("dismissed")).event;
@@ -449,8 +599,8 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.equal(dismissed.review.decision, "dismiss");
   assert.equal((await watch(reviewed.id)).state, "enabled", "a one-shot watch keeps watching after dismissal");
   assert.deepEqual(reviewNotices(), []);
-  assert.match(host.reviews[0].text, new RegExp(criteria, "u"));
-  assert.equal(host.reviews[0].evidence.id, dismissed.id);
+  assert.match(host.reviews[beforeExplicit].text, new RegExp(criteria, "u"));
+  assert.equal(host.reviews[beforeExplicit].evidence.id, dismissed.id);
   assert.equal(Object.hasOwn(dismissed.review, "fingerprint"), false);
 
   await poll(false, "silent");
@@ -461,27 +611,34 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.equal(invalidReview.reason, "WATCH_REVIEW_INVALID");
   assert.deepEqual(reviewNotices(), []);
   await retryReview(invalidReview.id);
-  host.answer = "no-usage";
-  tick();
-  const unmeasured = (await waitReview("review_failed")).event;
-  assert.equal(unmeasured.reason, "WATCH_REVIEW_USAGE_UNKNOWN");
-  assert.equal(unmeasured.review.attempts, 2);
+  host.includeReviewUsage = false;
+  try {
+    tick();
+    const unmeasured = (await waitCheck(reviewed.id, check => check.event?.state === "review_failed" && check.event.review?.attempts === 2)).event;
+    assert.equal(unmeasured.reason, "WATCH_REVIEW_INVALID", "An invalid verdict still fails when token usage is missing");
+    assert.equal(unmeasured.review.usage, null);
+  } finally { host.includeReviewUsage = true; }
+  const quietActivities = await ipc("watch.activities", { sinceMs: dismissed.createdAt, limit: 50, cursor: null });
+  const unfired = quietActivities.items.filter(row => [dismissed.id, invalidReview.id].includes(row.id));
+  assert.equal(unfired.length, 2);
+  assert.ok(unfired.every(row => row.summary === undefined));
   await retryReview(invalidReview.id);
   host.answer = "wait";
   tick();
-  await until(() => host.reviews.length === 4, "in-flight model review");
+  await until(() => host.reviews.length === beforeExplicit + 4, "in-flight model review");
   assert.equal((await waitReview("reviewing")).event.id, invalidReview.id);
   await service.stop({ notify: false });
   await service.start();
   now += MINUTE;
   tick();
   assert.equal((await waitReview("review_uncertain")).event.id, invalidReview.id);
-  assert.equal(host.reviews.length, 4);
+  assert.equal(host.reviews.length, beforeExplicit + 4);
   assert.deepEqual(reviewNotices(), []);
   assert.equal(checkLog().length, 1, "restart does not replay matched log bytes");
 
   await retryReview(invalidReview.id);
   host.answer = "report";
+  host.includeReviewUsage = false;
   const publishReview = service.groupChatService.publishWatchReply;
   service.groupChatService.publishWatchReply = function (input) {
     if (input.watchId === reviewed.id) throw Object.assign(new Error("interrupted before group write"), { code: "SQLITE_BUSY" });
@@ -490,7 +647,10 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   try {
     tick();
     await waitCheck(reviewed.id, check => check.event?.review?.decision === "report" && check.event.state === "pending" && check.event.reason);
-  } finally { service.groupChatService.publishWatchReply = publishReview; }
+  } finally {
+    service.groupChatService.publishWatchReply = publishReview;
+    host.includeReviewUsage = true;
+  }
   assert.deepEqual(reviewNotices(), []);
   await service.stop({ notify: false });
   await service.start();
@@ -500,6 +660,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.equal(reported.id, invalidReview.id);
   assert.equal(reported.review.model, "fixture-review-model");
   assert.equal(reported.review.attempts, 4);
+  assert.equal(reported.review.usage, null, "A valid report is delivered after restart with token usage still unknown");
   assert.equal(reviewNotices().length, 1);
   assert.equal(reviewNotices()[0].id, reported.receipt.messageId);
   assert.equal(reviewNotices()[0].author.memberId, member.id);
@@ -507,8 +668,8 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   assert.equal(service.groupChatStore.listMessages({ groupId: other.id, limit: 20 }).messages.length, 0);
   assert.equal(directNotices().length, 1);
   assert.equal(checkLog().length, 1);
-  assert.equal(host.reviews.length, 5);
-  assert.equal(host.released.length, 5);
+  assert.equal(host.reviews.length, beforeExplicit + 5);
+  assert.equal(host.released.length, beforeExplicit + 5);
   assert.equal(service.workDispatcher.listRuns().length, postSetupRuns + 3, "only the three user-requested retry chats added WorkRuns");
   assert.equal((await watch(reviewed.id)).state, "completed");
 
@@ -539,9 +700,10 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   await service.start();
   fs.appendFileSync(logFile, "OR completed after restart\n");
   assert.equal((await logCheck()).event?.evidence.count, 1);
-  assert.equal(checkLog().length, 2);
+  tick();
+  await until(() => checkLog().length === 2, "reviewed log notification");
   assert.equal((await logCheck()).outcome, "silent");
-  assert.equal(host.reviews.length, 5);
+  assert.equal(host.reviews.length, beforeExplicit + 6);
 
   // A default-route change after generation starts fences even a valid result.
   const fenced = (await ipc("watch.create", { operationId: id(), target: { sessionKey: privateSession.sessionKey },
@@ -564,7 +726,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     assert.equal(failed.event.reason, "WATCH_REVIEW_ROUTE_CHANGED");
   } finally { host.beforeReviewResult = null; }
   assert.equal(directNotices().length, 1);
-  assert.equal(host.reviews.length, 6);
+  assert.equal(host.reviews.length, beforeExplicit + 7);
 
   const latest = await ipc("group.get", { groupId: newsroom.id });
   await ipc("group.members.remove", { groupId: newsroom.id, memberId: member.id, expectedRosterRevision: latest.group.rosterRevision });
@@ -572,6 +734,75 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   tick();
   assert.equal((await watch(created.id)).state, "blocked");
   assert.deepEqual(new Set(groupNotices().map(item => item.id)), new Set([message.id, reported.receipt.messageId]));
+
+  await t.test("Gmail and GitHub webhooks from direct chat, duplicate delivery, restart and permission revocation", async () => {
+    const bindings = service.productStore.getAgentRuntimeBindings(gemini.id);
+    service.productStore.setAgentDefaultModel(gemini.id, bindings.defaultBindingId, { revision: bindings.revision, model: "fixture-review-model" });
+    await composioFixture.checkChat({ service, profile: gemini, now: () => now, ipc, directRun, directTool, viaHelper, finish, tick,
+      host, waitCheck, history, watch, api: composioApi, useTimers: enabled => {
+        useWatchTimers = enabled;
+        service.conditionWatchService.wake();
+      } });
+  });
+
+  await t.test("native GitHub webhook wakes only its bound private chat, across restart and revocation", async () => {
+    // The preceding Composio scenario revokes its profile's connector during a delivery.
+    // Verify this independent GitHub grant with its own Agent and conversation.
+    const profile = await createReviewAgent("Native GitHub");
+    await require("./fixtures/connector-watch.cjs").checkChat({ service, profile, now: () => now, ipc, directRun, viaHelper, finish, tick, history, waitCheck });
+  });
+
+  await t.test("unfinished and older discussions use the current reply, preserve cancellation, and bind the exact proposal", async () => {
+    const profile = await createReviewAgent("Watch setup");
+    const session = (await ipc("chat.session.create", { operationId: id(), profileId: profile.id, workspace: null, createdAt: now })).session;
+    const text = quote(CHAT_URL);
+    const definition = stock(CHAT_URL);
+    const original = await directRun(session, text);
+    const pending = await viaHelper(original, "watch_prepare", { sourceQuote: text, source: { kind: "public_json", url: CHAT_URL }, definition });
+    await finish(original);
+    const amend = await directRun(session, "只提醒第一次补货");
+    const amended = await viaHelper(amend, "watch_prepare", { setupId: pending.setupId, sourceQuote: "只提醒第一次补货", reviewInstruction: "只提醒第一次补货" });
+    assert.equal(amended.definition, undefined);
+    assert.equal(amended.needsConfirmation, false);
+    await finish(amend);
+    const canceled = await directRun(session, "先不要创建了");
+    await assert.rejects(directTool(canceled, "watch_create", { sourceQuote: "创建", setupId: pending.setupId, definition }), { code: "WATCH_CANCELED" });
+    assert.equal((await viaHelper(canceled, "watch_prepare", { sourceQuote: "先不要创建了", setupId: pending.setupId, cancel: true })).state, "canceled");
+    await finish(canceled);
+    const later = await directRun(session, "继续");
+    await assert.rejects(directTool(later, "watch_create", { sourceQuote: "继续", setupId: pending.setupId, definition }), { code: "WATCH_SETUP_STALE" });
+    assert.deepEqual((await viaHelper(later, "watch_list", {})).watches, []);
+    await finish(later);
+
+    const newText = "每分钟检查 " + CONTROL_URL + " 的库存。";
+    const newRequest = await directRun(session, newText);
+    await finish(newRequest);
+    const extra = "只提醒一次";
+    const correction = await directRun(session, extra);
+    await finish(correction);
+    const assemble = await directRun(session, "按刚才讨论的设置");
+    const revised = stock(CONTROL_URL, { stopAfterDelivery: true, reviewInstruction: extra });
+    const prepare = { sourceQuote: "按刚才讨论的设置", earlierUserQuotes: [newText, extra], definition: revised };
+    await assert.rejects(directTool(assemble, "watch_prepare", { ...prepare, earlierUserQuotes: [text, extra] }), { code: "WATCH_SETUP_QUOTE" });
+    const recovered = await viaHelper(assemble, "watch_prepare", prepare);
+    assert.equal(recovered.needsConfirmation, true);
+    assert.deepEqual((await viaHelper(assemble, "watch_list", { setupId: recovered.setupId })).pendingSetup.definition, recovered.definition);
+    const create = { sourceQuote: prepare.sourceQuote, setupId: recovered.setupId, definition: revised };
+    await assert.rejects(directTool(assemble, "watch_create", create), { code: "WATCH_SETUP_CONFIRM" });
+    await finish(assemble);
+    const approve = await directRun(session, "确认启用");
+    await assert.rejects(directTool(approve, "watch_create", { ...create, sourceQuote: "确认启用", definition: { ...revised, stopAfterDelivery: false } }), { code: "WATCH_SETUP_STALE" });
+    const enabled = await viaHelper(approve, "watch_create", { ...create, sourceQuote: "确认启用" });
+    assert.equal(enabled.watch.state, "enabled");
+    assert.equal(enabled.watch.definition.stopAfterDelivery, true);
+    assert.equal((await viaHelper(approve, "watch_list", {})).watches.length, 1);
+    await finish(approve);
+    const earlier = service.transcriptStore.eventsView(profile.id, session.id).find(event => event.runId === correction.id && event.kind === "user");
+    service.transcriptStore.setContextExcluded({ profileId: profile.id, sessionId: session.id, eventId: earlier.id, contextExcluded: true });
+    const withdrawn = await directRun(session, "看看当前的监控");
+    assert.equal((await viaHelper(withdrawn, "watch_get", { watchId: enabled.watch.id })).watch.target.unavailable, true);
+    await finish(withdrawn);
+  });
 
   await service.stop({ notify: false });
   const backupId = "condition-watch-verification";
@@ -614,8 +845,12 @@ test("store recovery interrupts an unfinished read and authority restore revokes
   assert.deepEqual(store.manualCheck(enabled.id, "manual-coalesced"), { id: check.id });
   const event = store.settle(check, { outcome: "hit", reason: "matched", checkpoint: { baseline: { value: true, matched: true } },
     evidence: { value: true } });
-  assert.equal(event.state, "pending");
+  assert.equal(event.state, "review_queued");
+  const pendingId = "setup-" + "c".repeat(64);
+  store.saveSetup(target, { id: pendingId, state: "pending", refs: [] });
   store.recover({ restore: true });
+  assert.equal(store.getSetup(target, pendingId).state, "canceled");
+  assert.deepEqual(store.pendingSetups(target), []);
   assert.equal(store.get(enabled.id).state, "paused");
   assert.equal(store.get(enabled.id).binding, null);
   assert.equal(store.event(event.id).state, "canceled");
@@ -659,11 +894,11 @@ test("review quota survives restart and deletion, and upgrading the original wat
   const definition = normalizeDefinition(stock(CHAT_URL));
   const legacyId = `watch-${"0".repeat(64)}`;
   store.operation("legacy", legacyId, definition, () => store.create(legacyId, definition, target));
-  store.db.exec("DROP TABLE review_attempts; PRAGMA user_version=1");
+  store.db.exec("DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1");
   store.close();
   store.open();
   assert.deepEqual(store.get(legacyId).definition, definition);
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 2);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 5);
   const route = { bindingId: "binding", runtime: "codex", model: "model", fingerprint: "fixed-route" };
   function create(index) {
     const watchId = `watch-${index.toString(16).padStart(64, "0")}`;
@@ -677,31 +912,31 @@ test("review quota survives restart and deletion, and upgrading the original wat
     const check = store.claim(watch.id, now, `check-${watch.id}-${index}`).check;
     return store.settle(check, { outcome: "hit", reason: "matched", checkpoint: { baseline: { value: true } }, evidence: { value: true } });
   }
-  for (let watchIndex = 1; watchIndex <= 3; watchIndex++) {
-    const watch = create(watchIndex);
-    for (let index = 1; index <= 10; index++) {
+  for (const [watchIndex, reviewCount] of [30, 30, 30, 10].entries()) {
+    const watch = create(watchIndex + 1);
+    for (let index = 1; index <= reviewCount; index++) {
       const event = hit(watch, index);
       const claim = store.claimReview(event.id, route);
       assert.equal(claim.state, "reviewing");
       assert.equal(store.claimReview(event.id, route), null);
       store.settleReview(event.id, claim.review.operationId, { decision: "dismiss", note: "Reviewed", usage: { inputTokens: 1, outputTokens: 2 } });
     }
-    if (watchIndex === 1) {
-      const event = hit(watch, 11);
-      assert.equal(store.claimReview(event.id, route), null);
+    if (watchIndex === 0) {
+      const event = hit(watch, 31);
+      assert.equal(store.claimReview(event.id, route), null, "the 31st review of one watch exceeds its daily limit");
       assert.equal(store.event(event.id).reason, "WATCH_REVIEW_LIMITED");
       store.operation("delete-review-watch", watch.id, true, () => store.delete(watch));
     }
   }
-  const overflow = create(4);
+  const overflow = create(5);
   const event = hit(overflow, 1);
   store.close();
   store.open();
   store.recover();
-  assert.equal(store.claimReview(event.id, route), null, "deleted watches still count towards the Profile limit");
+  assert.equal(store.claimReview(event.id, route), null, "the 101st review exceeds the Profile limit even after deletion and restart");
   assert.equal(store.event(event.id).reason, "WATCH_REVIEW_LIMITED");
   assert.deepEqual(store.db.prepare("SELECT sum(input_tokens) AS input, sum(output_tokens) AS output FROM review_attempts").get(),
-    Object.assign(Object.create(null), { input: 30, output: 60 }));
+    Object.assign(Object.create(null), { input: 100, output: 200 }));
   now += 86_400_000;
   store.operation("retry-next-day", overflow.id, event.id, () => store.retry(overflow, event.id));
   const claim = store.claimReview(event.id, route);

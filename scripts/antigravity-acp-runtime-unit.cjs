@@ -153,7 +153,7 @@ function fixture(t, { env = {}, authType = "oauth-personal", permissionPolicy, s
   const log = path.join(root, "server.jsonl");
   const gateCalls = [];
   const hosts = [];
-  const timeoutBridges = [], spawns = [];
+  const spawns = [];
   const runtimeEnvironment = Object.freeze({
     runtime: "antigravity", runtimeAccountId: ACCOUNT, kind: "native-user", installationKind: "system",
     homeKind: "integration", strategy: "account-integration", home, nativeHome: path.join(root, "native", ".gemini"),
@@ -171,16 +171,6 @@ function fixture(t, { env = {}, authType = "oauth-personal", permissionPolicy, s
       platform: "linux",
       parentEnv: { PATH: process.env.PATH, HTTPS_PROXY: "http://127.0.0.1:7897", SECRET_TOKEN: "leak" },
       verifyServer: async () => ({ version: serverVersion, serverPath, harnessPath, contracts }),
-      resolveMcpTimeoutBootstrap: () => path.join(bin, "harness-bootstrap"),
-      createMcpTimeoutBridge: (options) => {
-        const bridge = { options, descriptors: [], removed: [], closed: false,
-          env: { SHOGGOTH_AGY_TIMEOUT_TOKEN: "t".repeat(64), SHOGGOTH_AGY_TIMEOUT_SOCKET: "/fixture/control.sock",
-            SHOGGOTH_AGY_HARNESS_PATH: harnessPath },
-          async start() { return this.env; },
-          registerMcpServer(descriptor) { this.descriptors.push(descriptor); return () => this.removed.push(descriptor); },
-          async close() { this.closed = true; } };
-        timeoutBridges.push(bridge); return bridge;
-      },
       spawnProcess: (command, args, options) => {
         assert.equal(command, serverPath);
         spawns.push({ command, args, options });
@@ -208,55 +198,34 @@ function fixture(t, { env = {}, authType = "oauth-personal", permissionPolicy, s
     for (const host of hosts) { try { await host.stop(); } catch {} }
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { root, paths, home, workspace, serverPath, harnessPath, gateCalls, records, create, timeoutBridges, spawns };
+  return { root, paths, home, workspace, serverPath, harnessPath, gateCalls, records, create, spawns };
 }
 
-test("the current ACP installs a trusted timeout bridge before spawn and registers only its issued MCP descriptor", async t => {
-  const f = fixture(t), host = f.create();
-  await host.initialize();
-  assert.equal(f.timeoutBridges.length, 1);
-  const bridge = f.timeoutBridges[0];
-  assert.equal(bridge.options.server.harnessPath, f.harnessPath);
-  assert.equal(bridge.options.getAcpPid(), host.child.pid);
-  assert.equal(f.spawns[0].options.env.ANTIGRAVITY_HARNESS_PATH, path.join(f.root, "bin/harness-bootstrap"));
-  assert.equal(f.spawns[0].options.env.SHOGGOTH_AGY_HARNESS_PATH, f.harnessPath);
-  assert.equal(f.spawns[0].options.env.SHOGGOTH_AGY_TIMEOUT_TOKEN, bridge.env.SHOGGOTH_AGY_TIMEOUT_TOKEN);
-  const mcp = await host._mcpServers();
-  assert.deepEqual(bridge.descriptors, mcp.mcpServers);
-  assert.equal(f.gateCalls[0].parentExecutable, f.harnessPath);
-  assert.equal(f.gateCalls[0].ancestorExecutable, f.serverPath);
-  assert.equal(f.gateCalls[0].ancestorPid, host.child.pid);
-  await host.stop(); assert.equal(bridge.closed, true);
-});
+for (const serverVersion of ["1.4.3", ANTIGRAVITY_ACP_SERVER_VERSION]) {
+  test(`verified ACP ${serverVersion} launches directly and registers MCP with the official default deadlines`, async (t) => {
+    const f = fixture(t, { serverVersion });
+    const host = f.create({ parentEnv: { PATH: process.env.PATH, ANTIGRAVITY_HARNESS_PATH: "/untrusted/wrapper",
+      SHOGGOTH_AGY_HARNESS_PATH: "/untrusted/harness", SHOGGOTH_AGY_TIMEOUT_SOCKET: "/untrusted/socket",
+      SHOGGOTH_AGY_TIMEOUT_TOKEN: "untrusted" } });
+    await host.initialize();
+    const launch = f.spawns[0];
+    assert.equal(launch.command, f.serverPath);
+    assert.deepEqual(launch.args, []);
+    for (const key of ["ANTIGRAVITY_HARNESS_PATH", "SHOGGOTH_AGY_HARNESS_PATH", "SHOGGOTH_AGY_TIMEOUT_SOCKET", "SHOGGOTH_AGY_TIMEOUT_TOKEN"]) {
+      assert.equal(Object.hasOwn(launch.options.env, key), false, key);
+    }
 
-test("timeout bridge startup failures stop before any ACP spawn; missing helper never falls back", async t => {
-  const f = fixture(t), host = f.create({ resolveMcpTimeoutBootstrap() {
-    throw Object.assign(new Error("missing helper"), { code: "ANTIGRAVITY_MCP_TIMEOUT_UNAVAILABLE" });
-  } });
-  await assert.rejects(host.initialize(), { code: "ANTIGRAVITY_MCP_TIMEOUT_UNAVAILABLE" });
-  assert.equal(f.spawns.length, 0);
-});
-
-test("verified legacy ACP keeps its old transport and ignores caller-supplied harness overrides", async t => {
-  const f = fixture(t, { serverVersion: "1.2.1" }), host = f.create({
-    parentEnv: { PATH: process.env.PATH, ANTIGRAVITY_HARNESS_PATH: "/untrusted/wrapper",
-      SHOGGOTH_AGY_TIMEOUT_TOKEN: "attacker" },
+    await host.sessionStart({ source: "chat:direct-acp", cwd: f.workspace });
+    const request = f.records().find((entry) => entry.method === "session/new");
+    assert.deepEqual(request.params.mcpServers, [{ name: "shoggoth", command: "/bin/echo", args: ["mcp"],
+      env: [{ name: "SHOGGOTH_RUNTIME_MCP_GATE_NONCE", value: "n".repeat(64) }] }]);
+    assert.equal(f.gateCalls[0].parentExecutable, f.harnessPath);
+    assert.equal(f.gateCalls[0].ancestorExecutable, f.serverPath);
+    assert.equal(f.gateCalls[0].ancestorPid, host.child.pid);
+    await host.stop();
+    assert.equal(host.processGroupExists(host.child.pid), false);
   });
-  await host.initialize();
-  assert.equal(f.timeoutBridges.length, 0);
-  assert.equal(f.spawns[0].options.env.ANTIGRAVITY_HARNESS_PATH, undefined);
-  assert.equal(f.spawns[0].options.env.SHOGGOTH_AGY_TIMEOUT_TOKEN, undefined);
-});
-
-test("timeout proxy cleanup errors cannot skip native process cleanup", async t => {
-  const f = fixture(t), host = f.create(); await host.initialize();
-  f.timeoutBridges[0].close = async () => {
-    throw Object.assign(new Error("cleanup failed"), { code: "ANTIGRAVITY_MCP_TIMEOUT_CLEANUP_FAILED" });
-  };
-  await assert.rejects(host.stop(), { code: "ANTIGRAVITY_MCP_TIMEOUT_CLEANUP_FAILED" });
-  assert.equal(host.cleanupIncomplete, true);
-  assert.equal(host.processGroupExists(host.child.pid), false);
-});
+}
 
 async function startedSession(t, options = {}) {
   const f = fixture(t, options);
@@ -431,7 +400,6 @@ for (const serverVersion of ["1.2.2", "2.0.0", "nightly"]) test(`Antigravity ${s
   const host = f.create({ workspaceExecutionVersion: 1, credentialStorage: "file" });
   await host.initialize();
   assert.ok(host.workspaceExecutionHome);
-  assert.equal(f.timeoutBridges.length, 1);
   const { session } = await host.sessionStart({ source: "contract-version", cwd: f.workspace });
   assert.ok(session.id);
   assert.equal(f.spawns[0].options.env.AGY_ACP_FORCE_FILE_STORAGE, "1");

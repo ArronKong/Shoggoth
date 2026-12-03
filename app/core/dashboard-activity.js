@@ -1,6 +1,6 @@
 "use strict";
 
-// 统一活动流纯数据层：把 cron 运行、看板事件、灵感执行、健康事件映射成
+// 统一活动流纯数据层：把 cron 运行、守望命中、看板事件、灵感执行、健康事件映射成
 // DashboardActivityEntry，做降噪、排序、稳定游标分页与 fail-soft 聚合。
 // 事件词表对照真实上游（见 docs/superpowers/plans/2026-07-12-dashboard-unified-activity.md）：
 // - OpenClaw workboard 没有 started/completed/failed/blocked/restored 这些 kind——
@@ -9,7 +9,7 @@
 // - Hermes task_events.created_at 是秒；kind 词表是 claimed/spawned/promoted/
 //   done/gave_up/timed_out/… 而非字面 started/failed。
 
-const ACTIVITY_KINDS = new Set(["cron", "kanban", "inspiration", "health"]);
+const ACTIVITY_FILTERS = new Set(["task", "cron", "condition_watch", "kanban", "inspiration", "health"]);
 const DEFAULT_PAGE_LIMIT = 100;
 const MAX_PAGE_LIMIT = 200;
 const DENOISE_WINDOW_MS = 2000;
@@ -216,7 +216,7 @@ function decodeCursor(cursor) {
 // 统一分页：倒序 (occurredAt,id)、按 id 去重、灵感每张便签只保留最新动态。
 // 非法 cursor / kind 抛错（路由层映射 400）。
 function buildActivityPage(entries, { limit, cursor, backend, kind, degradedSources = [] } = {}) {
-  if (kind !== undefined && kind !== null && kind !== "" && !ACTIVITY_KINDS.has(kind)) {
+  if (kind !== undefined && kind !== null && kind !== "" && !ACTIVITY_FILTERS.has(kind)) {
     throw new Error(`invalid kind: ${kind}`);
   }
   let after = null;
@@ -227,11 +227,13 @@ function buildActivityPage(entries, { limit, cursor, backend, kind, degradedSour
   const pageLimit = Math.max(1, Math.min(MAX_PAGE_LIMIT, Number.isFinite(limit) ? limit : DEFAULT_PAGE_LIMIT));
   const seen = new Set();
   const latestByIdea = new Map();
+  const includedKinds = kind === "task" ? ["cron", "condition_watch"] : kind ? [kind] : null;
   let list = [];
   for (const e of entries) {
     if (seen.has(e.id)) continue;
     seen.add(e.id);
-    if (kind && e.kind !== kind) continue;
+    if (e.kind === "condition_watch" && !e.summary) continue;
+    if (includedKinds && !includedKinds.includes(e.kind)) continue;
     const ideaId = e.kind === "inspiration" ? e.inspiration.ideaId : undefined;
     if (ideaId) {
       const previous = latestByIdea.get(ideaId);
@@ -283,7 +285,7 @@ function computeRunStats(runs) {
 function computeTaskStats(entries, { sinceMs = 0, degradedSources = [] } = {}) {
   const total = { ok: 0, error: 0 };
   const byAgent = new Map();
-  const byKind = Object.fromEntries(["cron", "inspiration", "kanban"].map(kind => [kind, { ok: 0, error: 0 }]));
+  const byKind = Object.fromEntries(["cron", "condition_watch", "inspiration", "kanban"].map(kind => [kind, { ok: 0, error: 0 }]));
   const seen = new Set();
   for (const entry of entries) {
     if (entry.occurredAt < sinceMs) continue;
@@ -292,6 +294,9 @@ function computeTaskStats(entries, { sinceMs = 0, degradedSources = [] } = {}) {
     if (entry.kind === "cron" && entry.run.outputDisposition !== "silent" && !isHeartbeatCronNoise(entry.run)) {
       outcome = entry.run.status === "ok" ? "ok" : entry.run.status === "error" ? "error" : null;
       identity = entry.run.runId || entry.run.id || `${entry.run.jobId}:${entry.run.startedAt}`;
+    } else if (entry.kind === "condition_watch") {
+      outcome = "ok";
+      identity = entry.id;
     } else if (entry.kind === "inspiration") {
       outcome = entry.inspiration.status === "completed" ? "ok" : entry.inspiration.status === "failed" ? "error" : null;
       identity = entry.inspiration.runId;
@@ -357,8 +362,17 @@ async function collectActivities({ backends, sinceMs, healthEvents = [], inspira
     }
   })();
   await Promise.all([inspirationPromise, ...backends.map(async (backend) => {
-    // 两个独立来源并发拉取；慢 cron 不应串行阻塞 kanban（反之亦然）。
+    // 各来源独立读取；单源故障不影响其余动态。
     await Promise.all([
+      (async () => {
+        try {
+          if (!backend.getBackendDescriptor?.()?.surfaces?.conditionWatchActivity) return;
+          const hits = await backend.getRecentConditionWatchActivities({ sinceMs });
+          for (const hit of hits) entries.push(hit);
+        } catch {
+          degradedSources.push({ backend: backend.id, source: "condition_watch", reason: "error" });
+        }
+      })(),
       (async () => {
         try {
           const r = normalizeRunsResult(await backend.getRecentCronRuns({ sinceMs, limit: maxPerSource }));

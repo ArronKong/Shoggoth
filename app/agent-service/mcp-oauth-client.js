@@ -5,12 +5,15 @@ const { serviceError } = require("./security");
 const { McpOAuthCallback, DEFAULT_CALLBACK_PORT } = require("./mcp-oauth-callback");
 const { endpointOf, boundedHttpResponse, validOAuthToken } = require("./mcp-transport-utils");
 const { McpDeviceAuthorization, deviceProfile } = require("./mcp-device-authorization");
+const { GOOGLE_ISSUER, isGeminiNotebookOAuth, startGeminiNotebookAuthorization,
+  exchangeGeminiNotebookCode, refreshGeminiNotebookTokens } = require("./gemini-notebook-oauth");
+const { sameGoogleDesktopClient } = require("./google-desktop-client");
 const SESSION_LIFETIME_MS = 5 * 60_000;
 function oauthError(code = "MCP_AUTH_REQUIRED") { return serviceError(code, "MCP 授权未完成，请在连接器页面重新登录"); }
 class McpOAuthClient {
-  constructor({ store, secrets, callback, callbackPort, fetch: fetchImpl = require("./mcp-http-fetch").getMcpFetch(), now = Date.now, onChange = null, deviceSleep } = {}) {
+  constructor({ store, secrets, googleDesktopClient, callback, callbackPort, fetch: fetchImpl = require("./mcp-http-fetch").getMcpFetch(), now = Date.now, onChange = null, deviceSleep } = {}) {
     if (!store || !secrets || typeof fetchImpl !== "function") throw new TypeError("McpOAuthClient requires store and encrypted secrets");
-    this.store = store; this.secrets = secrets; this.fetch = fetchImpl; this.now = now; this.onChange = onChange;
+    this.store = store; this.secrets = secrets; this.googleDesktopClient = googleDesktopClient; this.fetch = fetchImpl; this.now = now; this.onChange = onChange;
     const configuredPort = callbackPort ?? Number(process.env.SHOGGOTH_MCP_OAUTH_CALLBACK_PORT || DEFAULT_CALLBACK_PORT);
     this.callback = callback || new McpOAuthCallback({ port: configuredPort, now });
     this.sessions = new Map(); this.refreshing = new Map(); this.challenges = new Map(); this.closed = false;
@@ -28,13 +31,17 @@ class McpOAuthClient {
     try { const result = this.onChange?.({ id: session.id, signInId: session.signInId, status: session.status, errorCode: session.errorCode || null }); Promise.resolve(result).catch(() => {}); } catch {}
   }
   _active(session) { return !this.closed && this.sessions.get(session.signInId) === session && ["starting", "pending", "exchanging"].includes(session.status) && this.now() < session.expiresAt; }
-  async _oauthFetch(input, init = {}) {
+  async _oauthFetch(input, init = {}, preserveTransient = false) {
     const url = endpointOf(input instanceof URL ? input.href : input.url || input);
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000);
     let raw;
     try { raw = await this.fetch(url, { ...init, redirect: "manual", signal }); }
     catch { throw oauthError("MCP_SERVER_CONNECTION_FAILED"); }
     if (raw.status >= 300 && raw.status < 400) { void raw.body?.cancel().catch(() => {}); throw oauthError("MCP_OAUTH_REDIRECT_REJECTED"); }
+    if (preserveTransient && (raw.status === 429 || raw.status >= 500)) {
+      void raw.body?.cancel().catch(() => {});
+      throw oauthError("MCP_SERVER_CONNECTION_FAILED");
+    }
     const response = boundedHttpResponse(raw);
     // Authorization-server error descriptions may echo secrets. Only the standard code is allowed into SDK errors/logs.
     if (!response.ok) {
@@ -95,7 +102,9 @@ class McpOAuthClient {
     if (!saved) throw oauthError("MCP_CREDENTIALS_LOCKED");
     const redirectUri = this.redirectUri;
     const preRegistered = record.auth?.kind === "oauth-client";
-    let client = saved.oauthClient;
+    const geminiNotebook = isGeminiNotebookOAuth(record);
+    const shared = geminiNotebook ? await this.googleDesktopClient?.get() : null;
+    let client = shared || saved.oauthClient;
     if (client?.clientId) { client = {client_id:client.clientId,...(client.clientSecret ? {client_secret:client.clientSecret,token_endpoint_auth_method:"client_secret_basic"} : {token_endpoint_auth_method:"none"}),...(client.issuer?{issuer:client.issuer}:{})}; }
     if (client?.redirectUri && client.redirectUri !== redirectUri) {
       if (preRegistered) throw oauthError("MCP_OAUTH_REDIRECT_CHANGED");
@@ -106,16 +115,29 @@ class McpOAuthClient {
     if (profile) return this._startDevice(record, saved, profile);
     if (client?.shoggothProfileId) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
     if (preRegistered && !client?.client_id) throw oauthError("MCP_OAUTH_CLIENT_REQUIRED");
+    if ((saved.oauthClient?.geminiNotebook || saved.oauthDiscovery?.geminiNotebook) && !geminiNotebook) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+    if (geminiNotebook) {
+      if (!/^[\w-]+\.apps\.googleusercontent\.com$/u.test(client.client_id)) throw oauthError("MCP_SECRET_INVALID");
+      client = { ...client, issuer: GOOGLE_ISSUER, geminiNotebook: true, token_endpoint_auth_method: client.client_secret ? "client_secret_post" : "none" };
+    }
     const session = { id, signInId: crypto.randomUUID(), state: crypto.randomBytes(32).toString("base64url"), redirectUri, client, preRegistered,
-      status: "starting", createdAt: this.now(), expiresAt: this.now() + SESSION_LIFETIME_MS,
+      status: "starting", createdAt: this.now(), expiresAt: this.now() + SESSION_LIFETIME_MS, geminiNotebook,
       // Bind discovery to this exact server URL. Saved discovery is only reused for a refresh.
       discovery: undefined, serverUrl: record.transport.url, verifier: undefined, tokens: undefined };
     this.sessions.set(session.signInId, session);
     try {
       await this.callback.register({ id: session.signInId, state: session.state, expiresAt: session.expiresAt,
         onCode: input => { session.completion=this._finish(session,input); return session.completion; }, onError: code => this._fail(session, code) });
-      const result = await auth(this._provider(session), { serverUrl: session.serverUrl, forceReauthorization: true, fetchFn: this._oauthFetch.bind(this), ...this.challenges.get(id) });
-      if (!this._active(session) || result !== "REDIRECT" || !session.authorizationUrl || !session.verifier || !session.discovery) throw oauthError();
+      if (geminiNotebook) {
+        const { authorizationUrl, codeVerifier } = await startGeminiNotebookAuthorization(client, redirectUri, session.state);
+        session.authorizationUrl = authorizationUrl.href;
+        session.verifier = codeVerifier;
+        session.discovery = { geminiNotebook: true, authorizationServerUrl: GOOGLE_ISSUER };
+      } else {
+        const result = await auth(this._provider(session), { serverUrl: session.serverUrl, forceReauthorization: true, fetchFn: this._oauthFetch.bind(this), ...this.challenges.get(id) });
+        if (result !== "REDIRECT") throw oauthError();
+      }
+      if (!this._active(session) || !session.authorizationUrl || !session.verifier || !session.discovery) throw oauthError();
       session.status = "pending"; this._changed(session);
       return this.get(session.signInId);
     } catch (error) {
@@ -165,10 +187,24 @@ class McpOAuthClient {
     if (!this._active(session) || session.status !== "pending") throw oauthError("MCP_OAUTH_CANCELLED");
     session.status = "exchanging";
     try {
-      const result = await auth(this._provider(session), { serverUrl: session.serverUrl, authorizationCode: code, iss, fetchFn: this._oauthFetch.bind(this) });
-      if (!this._active(session) || result !== "AUTHORIZED" || !session.tokens) throw oauthError();
+      if (session.geminiNotebook) {
+        const tokens = await exchangeGeminiNotebookCode(session.client, {
+          code, iss, redirectUri: session.redirectUri, codeVerifier: session.verifier,
+          fetchFn: (input, init) => this._oauthFetch(input, init, true),
+        });
+        if (this._active(session)) session.tokens = { ...tokens, expiresAt: this.now() + tokens.expires_in * 1000 };
+      } else {
+        const result = await auth(this._provider(session), { serverUrl: session.serverUrl, authorizationCode: code, iss, fetchFn: this._oauthFetch.bind(this) });
+        if (result !== "AUTHORIZED") throw oauthError();
+      }
+      if (!this._active(session) || !session.tokens) throw oauthError();
       const current = this._record(session.id);
-      if (current.transport.url !== session.serverUrl) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+      if (current.transport.url !== session.serverUrl || (session.geminiNotebook && !isGeminiNotebookOAuth(current))) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+      if (session.geminiNotebook) {
+        const shared = await this.googleDesktopClient?.get();
+        if (shared && !sameGoogleDesktopClient(shared, session.client)) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+        if (!this._active(session)) throw oauthError("MCP_OAUTH_CANCELLED");
+      }
       // Activate OAuth only after the encrypted token write and the cancellation check.
       const secretRef = await this.secrets.write(session.id, JSON.parse(JSON.stringify({ oauthClient: { ...session.client, redirectUri: session.redirectUri }, oauthToken: session.tokens, oauthDiscovery: { ...session.discovery, serverUrl: session.serverUrl }, oauthCodeVerifier: null })));
       if (!this._active(session)) { await this.secrets.write(session.id, { oauthToken: null }); throw oauthError("MCP_OAUTH_CANCELLED"); }
@@ -210,6 +246,17 @@ class McpOAuthClient {
     const saved = record.secretRef ? await this.secrets.get(record.secretRef) : {};
     if (!saved) throw oauthError("MCP_CREDENTIALS_LOCKED");
     if (!saved.oauthToken) throw oauthError();
+    if (saved.oauthClient?.geminiNotebook || saved.oauthDiscovery?.geminiNotebook) {
+      const discovery = saved.oauthDiscovery;
+      if (!isGeminiNotebookOAuth(record) || !discovery?.geminiNotebook || discovery.serverUrl !== record.transport.url
+        || discovery.authorizationServerUrl !== GOOGLE_ISSUER || !saved.oauthClient?.geminiNotebook
+        || saved.oauthClient.issuer !== GOOGLE_ISSUER) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+      const shared = await this.googleDesktopClient?.get();
+      if (shared && !sameGoogleDesktopClient(shared, saved.oauthClient)) {
+        this._changed({ id, status: "signedOut" });
+        throw oauthError();
+      }
+    }
     if (saved.oauthClient?.shoggothProfileId || saved.oauthDiscovery?.deviceProfileId) {
       const profile = deviceProfile(record, saved.oauthClient), discovery = saved.oauthDiscovery;
       if (!profile || discovery?.deviceProfileId !== profile.id || discovery.serverUrl !== profile.serverUrl
@@ -234,12 +281,20 @@ class McpOAuthClient {
       const client = { ...saved.oauthClient }; delete client.redirectUri;
       const profile = discovery.deviceProfileId ? deviceProfile(record, client) : null;
       if (discovery.deviceProfileId && (!profile || discovery.authorizationServerUrl !== profile.issuer || discovery.authorizationServerMetadata?.token_endpoint !== profile.tokenEndpoint)) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
-      const tokens = profile ? await this.device.refresh(profile, saved.oauthToken) : await refreshAuthorization(discovery.authorizationServerUrl, { metadata: discovery.authorizationServerMetadata, clientInformation: client,
+      let tokens;
+      if (discovery.geminiNotebook) {
+        tokens = await refreshGeminiNotebookTokens(client, saved.oauthToken.refresh_token, (input, init) => this._oauthFetch(input, init, true));
+      } else if (profile) tokens = await this.device.refresh(profile, saved.oauthToken);
+      else tokens = await refreshAuthorization(discovery.authorizationServerUrl, { metadata: discovery.authorizationServerMetadata, clientInformation: client,
         refreshToken: saved.oauthToken.refresh_token, resource, fetchFn: this._oauthFetch.bind(this) });
       // Readiness checks update status/timestamps without changing credentials.
       // Fence the actual resource/client configuration and token generation.
       if (this.closed || !validOAuthToken(tokens.access_token) || String(tokens.token_type || "Bearer").toLowerCase() !== "bearer"
         || this._deviceConfiguration(this._record(id)) !== configuration) throw oauthError();
+      if (discovery.geminiNotebook) {
+        const shared = await this.googleDesktopClient?.get();
+        if (shared && !sameGoogleDesktopClient(shared, saved.oauthClient)) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+      }
       const latest = await this.secrets.read(id);
       if (latest?.oauthToken?.access_token !== saved.oauthToken.access_token || latest?.oauthToken?.refresh_token !== saved.oauthToken.refresh_token) throw oauthError();
       const value = { ...tokens, issuer: saved.oauthToken.issuer, expiresAt: Number.isFinite(tokens.expires_in) ? this.now() + tokens.expires_in * 1000 : null };

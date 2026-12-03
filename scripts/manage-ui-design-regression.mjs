@@ -12,7 +12,7 @@ const MANAGE_SRC = resolve(ROOT, "app/manage-ui/src");
 // 从管理前端自身依赖加载 TypeScript，确保合同使用与项目编译一致的 AST 语义。
 const ts = createRequire(resolve(ROOT, "app/manage-ui/package.json"))("typescript");
 const DESIGN_PATH = resolve(ROOT, "app/manage-ui/openclawdesign.md");
-const DESIGN_HASH = "a88ec42ad20f0fb5924552c308d1377f0f889bb535234652ea24293e65142009";
+const DESIGN_HASH = "9dd5a068f8c6cb938d0531cc31bae0ba3884cfe50e2708a9abc6d2c37b380354";
 // Private design notes stay in the working repository, outside public exports.
 // Their absence does not skip any source, component, token or style checks.
 const HAS_LOCAL_DESIGN_DOCUMENT = existsSync(DESIGN_PATH);
@@ -30,7 +30,7 @@ const PHASES = [
 
 // 设计 token 按批准方案排序；顺序也是 RED 的诊断优先级。
 const TOKEN_REQUIREMENTS = [
-  ["ui-canvas", "--ui-canvas: light-dark(#f4f4f4, #18181b);"],
+  ["ui-canvas", "--ui-canvas: light-dark(#f8f8f8, #18181b);"],
   ["ui-surface-1", "--ui-surface-1: light-dark(#ffffff, #1f1f23);"],
   ["ui-surface-2", "--ui-surface-2: light-dark(#f3f3f3, #28282e);"],
   ["ui-surface-glass", "--ui-surface-glass: light-dark(rgba(255, 255, 255, 0.55), rgba(40, 40, 46, 0.55));"],
@@ -107,7 +107,7 @@ const LEGACY_TOKEN_REQUIREMENTS = [
   ["legacy-border", "--border: light-dark(#e5e7eb, #2e2e33);"],
   ["legacy-accent", "--accent: light-dark(#2563eb, #3b82f6);"],
   ["legacy-row-hover", "--row-hover: light-dark(#f9fafb, #232327);"],
-  ["legacy-nav-bg", "--nav-bg: light-dark(#f4f4f4, #202024);"],
+  ["legacy-nav-bg", "--nav-bg: light-dark(#f8f8f8, #202024);"],
   ["legacy-nav-hover", "--nav-hover: light-dark(#e8e8e8, #2c2c31);"],
   ["legacy-nav-active", "--nav-active: #ffef84;"],
 ];
@@ -132,7 +132,7 @@ const DESIGN_FRONTMATTER_REQUIREMENTS = [
   ["figma-file", "  figmaFile: 5F4ifCxAU3fAhIDsGGBLXA"],
   ["figma-nodes", '  nodes: ["6377:264", "6379:530", "6458:476", "6458:121", "6851:480"]'],
   ["colors-key", "colors:"],
-  ["canvas", '  canvas: "light-dark(#f4f4f4, #18181b)"'],
+  ["canvas", '  canvas: "light-dark(#f8f8f8, #18181b)"'],
   ["surface-1", '  surface-1: "light-dark(#ffffff, #1f1f23)"'],
   ["surface-2", '  surface-2: "light-dark(#f3f3f3, #28282e)"'],
   ["surface-glass", '  surface-glass: "light-dark(rgba(255, 255, 255, 0.55), rgba(40, 40, 46, 0.55))"'],
@@ -305,7 +305,9 @@ const FIELD_FILE_REQUIREMENTS = [
 
 const NATIVE_FIELD_CSS_REQUIREMENTS = [
   ["native-field-border", "styles.css", ".field-input,\n.field-textarea", ["border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));"], []],
-  ["native-field-focus", "styles.css", '.field-input:focus-visible,\n.field-textarea:focus-visible,\n[data-modal-variant="connector"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus-visible', ["background-color: var(--ui-surface-2);"], [], ["border-color", "box-shadow", "outline"]],
+  ["single-line-field-size", "styles.css", "input.field-input", ["font-size: var(--ui-field-value-size);", "line-height: 20px;"], []],
+  ["text-field-focus", "styles.css", "input.field-input:where(:focus),\ntextarea.field-textarea:where(:focus)", ["border-color: #000;"], [], ["background", "background-color"]],
+  ["other-native-field-focus", "styles.css", '.field-input:not(input):focus-visible,\n[data-modal-variant="connector"] :is(input:not(.field-input):not([type="checkbox"]):not([type="radio"]), textarea:not(.field-textarea), select):focus-visible', ["background-color: var(--ui-surface-2);"], [], ["border-color", "box-shadow", "outline"]],
   ["native-field-disabled", "styles.css", ".field-input:disabled,\n.field-textarea:disabled", ["color: color-mix(in srgb, var(--ui-text-1) 68%, var(--ui-surface-2));", "cursor: not-allowed;", "opacity: 1;"], []],
   ["native-field-invalid", "styles.css", '.field-input[aria-invalid="true"],\n.field-textarea[aria-invalid="true"]', ["border-color: var(--ui-error);"], []],
 ];

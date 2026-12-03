@@ -148,6 +148,7 @@ class BackendRegistry extends EventEmitter {
   }
 
   listInspirations(query) { return this._requireInspirationOwner().listInspirations(query); }
+  getInspirationCounts() { return this._requireInspirationOwner().getInspirationCounts(); }
   proactiveCall(method, params) { return this._requireInspirationOwner().proactiveCall(method, params); }
   webSettingsCall(method, params) { return this._requireInspirationOwner().webSettingsCall(method, params); }
 
@@ -430,6 +431,16 @@ class BackendRegistry extends EventEmitter {
     }))).flat();
   }
 
+  _runtimeCliBackend(backendId) {
+    const backend = this.getBackend(backendId);
+    if (backend?.getBackendDescriptor()?.surfaces?.runtimeStatus !== true)
+      throw new Error("Runtime CLI management unavailable");
+    return backend;
+  }
+
+  getRuntimeCliVersion(backendId, params) { return this._runtimeCliBackend(backendId).getRuntimeCliVersion(params); }
+  updateRuntimeCli(backendId, params) { return this._runtimeCliBackend(backendId).updateRuntimeCli(params); }
+
   async getRuntimeCliLocations() {
     return (await Promise.all([...this.backends.values()].map(async (backend) => {
       try {
@@ -654,6 +665,10 @@ class BackendRegistry extends EventEmitter {
     return this.#backgroundTaskOwner(sessionKey).listBackgroundTasks(sessionKey);
   }
 
+  async startBackgroundChat(sessionKey, input) {
+    return this.#backgroundTaskOwner(sessionKey).startBackgroundChat(sessionKey, input);
+  }
+
   async listBackgroundTaskApprovals() {
     const results = await Promise.all(this._activeBackends().map(async (backend) => {
       try { return await backend.listBackgroundTaskApprovals(); } catch { return []; }
@@ -673,12 +688,20 @@ class BackendRegistry extends EventEmitter {
     return this.#backgroundTaskOwner(sessionKey).controlBackgroundTask(sessionKey, taskId, input);
   }
 
-  /** Resolve the product chat reader through the same active owner as sends. */
+  /** An enabled namespace owner can verify a saved chat before publishing its roster. */
   async getChatHistoryPage(sessionKey, options = {}) {
     const agentId = /^agent:([^:]+):.+$/u.exec(String(sessionKey || ""))?.[1];
     const backend = agentId && (this.route(agentId)
       || (!this.claimsAgentId(agentId) ? this.getBackend("openclaw") : null));
-    if (!backend) throw Object.assign(new Error("会话后端暂不可用"), { code: "BACKEND_NOT_READY" });
+    if (!backend) {
+      const owner = agentId && this._activeBackends().find(candidate =>
+        failSoftSyncCall(candidate, "claimsAgentId", agentId).value === true);
+      if (owner?.getStartupHistoryPage) {
+        const payload = await owner.getStartupHistoryPage(sessionKey, options);
+        if (this.getBackend(owner.id) === owner) return { payload, observer: owner };
+      }
+      throw Object.assign(new Error("会话后端暂不可用"), { code: "BACKEND_NOT_READY" });
+    }
     const bridge = ["openclaw", "hermes"].includes(backend.id) && this.hasExternalInspirationSessionBridge()
       ? await this.getExternalInspirationSessionRoute({ backendId: backend.id, agentId, sessionKey }) : null;
     const page = await backend.getHistoryPage(sessionKey, options);
@@ -875,6 +898,10 @@ class BackendRegistry extends EventEmitter {
     const owner = this._pageOwner();
     if (!owner) return { supported: false };
     return owner.savePage(spec);
+  }
+  async readPageSource(spec) {
+    const owner = this._pageOwner();
+    return owner ? owner.readPageSource(spec) : { supported: false };
   }
   async renderPage(spec) {
     const owner = this._pageOwner();
@@ -2217,11 +2244,12 @@ class BackendRegistry extends EventEmitter {
    * @returns {Promise<Array<object>>}
    */
   async getVersions(opts = {}) {
+    const disconnected = this._disabledSet();
     const [currentRows, latest] = await Promise.all([
       Promise.all(
         [...this.backends.values()].map(async (backend) => {
           try {
-            return await backend.getVersionInfo();
+            return await backend.getVersionInfo({ disconnected: disconnected.has(backend.id) });
           } catch (err) {
             return {
               id: backend.id,
@@ -2295,6 +2323,7 @@ class BackendRegistry extends EventEmitter {
       id: row.id,
       name: row.name,
       ...versionSummary,
+      ...(row.updateTarget !== undefined ? { updateTarget: row.updateTarget } : {}),
       ...(typeof row.comparisonSupported === "boolean"
         ? { comparisonSupported: row.comparisonSupported } : {}),
       ...(typeof updateAvailable === "boolean" ? { updateAvailable } : {}),
@@ -2312,7 +2341,11 @@ class BackendRegistry extends EventEmitter {
     const backend = this._registeredGet(backendId);
     if (!backend) return null;
     try {
-      return { id: backend.id, name: backend.name, ...backend.runSelfUpdate(options) };
+      const disconnected = this._disabledSet().has(backend.id);
+      if (disconnected && !backend.supportsDisconnectedSelfUpdate) return null;
+      return { id: backend.id, name: backend.name, ...backend.runSelfUpdate({
+        ...options, disconnected,
+      }) };
     } catch (err) {
       return { id: backend.id, name: backend.name, supported: false, reason: err?.message || String(err) };
     }
@@ -2323,9 +2356,13 @@ class BackendRegistry extends EventEmitter {
    * @returns {Array<object>}
    */
   getSelfUpdateStatuses() {
+    const disconnected = this._disabledSet();
     return [...this.backends.values()]
       .map((backend) => {
         try {
+          if (disconnected.has(backend.id) && !backend.supportsDisconnectedSelfUpdate) {
+            return { id: backend.id, name: backend.name, supported: false, reason: "disabled" };
+          }
           return { id: backend.id, name: backend.name, ...backend.getSelfUpdateStatus() };
         } catch (err) {
           return { id: backend.id, name: backend.name, supported: false, reason: err?.message || String(err) };

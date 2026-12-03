@@ -262,10 +262,18 @@ function testPageFilters() {
     mkEntry(T0 + 2, "e2", { backendId: "hermes" }),
     mkEntry(T0 + 3, "e3", { kind: "kanban", kanban: { taskId: "t", action: "created" } }),
     mkEntry(T0 + 4, "e4", { kind: "health", health: { targetId: "openclaw", state: "connected" } }),
+    mkEntry(T0 + 2, "hit1", { kind: "condition_watch", backendId: "native", summary: "First watch message" }),
+    mkEntry(T0 + 2, "hit2", { kind: "condition_watch", backendId: "native", summary: "Second watch message" }),
+    mkEntry(T0 + 5, "undelivered", { kind: "condition_watch", backendId: "native" }),
   ];
   assert.deepEqual(buildActivityPage(entries, { backend: "hermes" }).items.map((e) => e.id), ["e2"]);
   assert.deepEqual(buildActivityPage(entries, { kind: "kanban" }).items.map((e) => e.id), ["e3"]);
   assert.deepEqual(buildActivityPage(entries, { kind: "health" }).items.map((e) => e.id), ["e4"]);
+  const first = buildActivityPage(entries, { kind: "task", limit: 1 });
+  assert.deepEqual(first.items.map(e => e.id), ["hit2"]);
+  assert.deepEqual(buildActivityPage(entries, { kind: "task", cursor: first.nextCursor }).items.map(e => e.id), ["hit1", "e2", "e1"]);
+  assert.deepEqual(buildActivityPage(entries, { kind: "condition_watch" }).items.map(e => e.id), ["hit2", "hit1"]);
+  assert.deepEqual(buildActivityPage(entries, { kind: "cron" }).items.map(e => e.id), ["e2", "e1"]);
 }
 
 function testPageRejectsInvalidInput() {

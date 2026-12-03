@@ -61,7 +61,9 @@ node scripts/picomatch-security.cjs apply app/manage-ui
 
 此前复核了 [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249) 在旧构建依赖中的适用范围。维护者公告指向 minimatch 10.2.6 的 `optimizationLevel >= 2` 和 `firstPhasePreProcess` / `secondPhasePreProcess`；数据库的 `<11.0.1` 范围还涵盖没有该优化器的 3.1.5 与 5.1.9，[范围澄清问题](https://github.com/github/advisory-database/issues/10811) 尚未结案。这是根据维护者公告和固定源码所作的项目级范围复核。
 
-`dependency-audit-policy.cjs` 只接受上述两份源码的精确 SHA-256、锁文件版本与 dev-only 用途，逐个核对全部安装位置及优化器缺席，并只传播这一个已复核条目的传递标记。任何其它公告、版本、源码变化、生产用途、较高严重级别或复核到期都会阻止验收。原始报告可能仍列出 15 个受该条目传播的构建依赖记录，交付时应报告该事实。现代 glob/minimatch 分支使用修复版 14.0.3/11.0.3；旧构建工具保留其 callable API。
+`dependency-audit-policy.cjs` 只接受上述两份源码的精确 SHA-256、锁文件版本与 dev-only 用途，逐个核对全部安装位置及优化器缺席，并只传播这一个已复核条目的传递标记。任何其它公告、版本、源码变化、生产用途、较高严重级别或复核到期都会阻止验收。原始报告可能仍列出 15 个受该条目传播的构建依赖记录，交付时应报告该事实。现代 glob/minimatch 分支固定为 14.0.6 和 11.0.10，旧构建工具保留其 callable API。
+
+从 v0.8.405 起，electron-builder 和 node-gyp 使用 tar 8.1.0。两者的上游依赖范围仍指向 tar 7，因此在根清单中固定替代版本。CI 和云端发布使用与该版本兼容的 Node.js 22。
 
 Undici 分别固定为根依赖 7.30.1、node-gyp 的 6.29.1、记忆核心内嵌依赖 8.12.2。记忆依赖的官方归档完整性、来源及逐文件哈希记录在 `build/shoggoth-memory/manifest.json`；OpenClaw 上游源文件仍保持原 revision 与哈希，重建核心后须通过完整记忆回归。
 

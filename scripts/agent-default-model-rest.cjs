@@ -12,6 +12,51 @@ const { requestService, readClientToken } = require("../app/agent-service/client
 const { SERVICE_PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
 const { waitUntil } = require("./shoggoth-work-run-coordinator-unit.cjs");
 
+async function checkCreationModels(server, store, sessions, endpoint) {
+  const read = await fetch(server.url + "/__api/agent-creation-models?backend=shoggoth");
+  const catalog = await read.json();
+  assert.equal(read.status, 200, JSON.stringify(catalog));
+  const create = async body => {
+    const response = await fetch(server.url + "/__api/agents?backend=shoggoth", { method: "POST",
+      headers: { Origin: server.url, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  for (const source of [endpoint.id, "@chatgpt", "pi"]) {
+    const row = catalog.models.find(entry => entry.id === "fixture-model" && (source === "pi"
+      ? entry.runtime === "pi" : entry.modelProviderRef === source));
+    assert.ok(row?.runtimeAccountId, "Creation must identify the exact account and model source: " + source);
+    const body = { name: "Create " + source, operationId: crypto.randomUUID(), createdAt: Date.now(),
+      initialModel: { runtimeAccountId: row.runtimeAccountId, model: row.id, modelProviderRef: row.modelProviderRef } };
+    const first = await create(body);
+    assert.equal(first.status, 200, JSON.stringify(first));
+    assert.equal(first.body.result.model, row.id);
+    assert.equal(first.body.result.runtimeAccountId, row.runtimeAccountId);
+    assert.equal((await create(body)).body.result.id, first.body.result.id, "A lost response must not duplicate the assistant");
+    const profile = store.listAgentProfiles().find(value => value.agentId === first.body.result.id);
+    const current = store.resolveAgentRuntimeProfile(profile.id);
+    assert.equal(current.defaultModel, row.id);
+    assert.equal(current.runtimeAccountId, row.runtimeAccountId);
+    assert.equal(current.providerRef, source === endpoint.id ? source : null);
+    assert.equal(current.defaultCwd, null);
+    const overview = await fetch(server.url + "/__api/agents/" + profile.agentId + "/default-model?backend=shoggoth");
+    const { selection } = await overview.json();
+    assert.equal(selection.model, row.id);
+    assert.equal(selection.bindingId, profile.defaultBindingId);
+    assert.equal(selection.modelProviderRef, row.modelProviderRef);
+    assert.notEqual(selection.bindingId, row.bindingId, "The new assistant must own its binding");
+    const firstSession = sessions.listSessions().find(session => session.profileId === profile.id);
+    assert.ok(firstSession);
+    assert.equal(firstSession.runtimeBindingId ?? profile.defaultBindingId, selection.bindingId);
+  }
+  const unavailable = { name: "Missing creation selection", createdAt: Date.now(), operationId: crypto.randomUUID(),
+    initialModel: { runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID, model: "missing-model", modelProviderRef: endpoint.id } };
+  const refused = await create(unavailable);
+  assert.equal(refused.status, 409, JSON.stringify(refused));
+  assert.equal(refused.body.code, "AGENT_CREATE_MODEL_UNAVAILABLE");
+  assert.ok(!store.listAgentProfiles().some(profile => profile.name === unavailable.name));
+  console.log("PASS Agent creation: exact model, provider and runtime before first session, overview readback, idempotent replay and stale selection.");
+}
+
 async function run() {
   let clockOffset = 0;
   const f = await openHandoffFixture({ builtinCliProfiles: true,
@@ -241,6 +286,7 @@ async function run() {
     assert.equal(coordinator.runExecutionContracts.get(chatRun.id).provider.providerRef, endpoint.id);
     assert.equal(sessions.getSession(assistantChat.sessionKey).modelOverride, null);
     await f.complete(chatRun);
+    await checkCreationModels(server, store, sessions, endpoint);
     console.log("PASS Agent and Cron model REST/MCP: scoped catalogs, exact source, busy edits, default inheritance, manual and scheduled dispatch after reload.");
   } finally { if (server) await server.close(); await f.close(); }
 }

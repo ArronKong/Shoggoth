@@ -130,7 +130,7 @@ class RuntimeAccountAdmission {
     return Object.freeze({ runtimeAccountId: account.id, operationId: input.operationId });
   }
 
-  finishMutation(input) {
+  finishMutation(input, { preserveBackoff = false } = {}) {
     const account = this.#account(input?.runtimeAccountId);
     if (!validOpaqueId(input?.operationId)) {
       throw admissionError(
@@ -147,9 +147,11 @@ class RuntimeAccountAdmission {
     }
     state.mutation = null;
     state.generation += 1;
-    state.backoffUntil = 0;
-    state.rateLimitBackoffUntil = 0;
-    state.rateLimitErrorCode = null;
+    if (!preserveBackoff) {
+      state.backoffUntil = 0;
+      state.rateLimitBackoffUntil = 0;
+      state.rateLimitErrorCode = null;
+    }
     return state.generation;
   }
 

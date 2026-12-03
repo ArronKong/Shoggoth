@@ -154,6 +154,27 @@
     "kimi-coding": "moonshot",
     "google-gemini-cli": "google"
   },
+  "connectorUsageRegistryIds": {
+    "io.github.ComposioHQ/composio": "composio",
+    "app.linear/linear": "linear",
+    "com.notion/mcp": "notion",
+    "com.figma.mcp/mcp": "figma",
+    "com.canva.mcp/mcp": "canva",
+    "com.supabase/mcp": "supabase",
+    "com.atlassian/atlassian-mcp-server": "atlassian",
+    "io.github.github/github-mcp-server": "github",
+    "com.stripe/mcp": "stripe",
+    "co.huggingface/hf-mcp-server": "huggingface",
+    "com.monday/monday.com": "monday",
+    "net.todoist/mcp": "todoist",
+    "io.github.miroapp/mcp-server": "miro",
+    "com.airtable/mcp": "airtable",
+    "com.webflow/mcp": "webflow",
+    "com.neon/mcp": "neon",
+    "io.github.getsentry/sentry-mcp": "sentry",
+    "com.amplitude/mcp-server": "amplitude"
+  },
+  "connectorUsageAdditionalIds": ["agently-mail", "gemini-notebook", "lark-cli"],
   "officialConnectorIds": [
     "alipay",
     "baidu-maps",

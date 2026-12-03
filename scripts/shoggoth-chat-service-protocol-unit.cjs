@@ -146,11 +146,25 @@ test("注册完整 Chat Service 方法集", () => {
   assert.deepEqual([...CHAT_SERVICE_METHODS], [
     "profile.list",
     "chat.session.list", "chat.session.create", "chat.session.model.set", "chat.session.settings.set", "chat.session.permission.set", "chat.session.rename",
-    "chat.session.archive", "chat.session.delete", "chat.history", "chat.continuation.group.get", "chat.search",
+    "chat.session.archive", "chat.session.delete", "chat.history", "chat.history.target", "chat.continuation.group.get", "chat.search",
     "chat.command.list", "chat.command.exec", "chat.send", "chat.send.accept", "chat.send.cancel", "chat.operation.get", "chat.operation.reconcile",
     "chat.steer", "chat.abort", "run.list", "run.get", "run.subscribe",
     "run.approval.respond", "run.input.respond",
   ]);
+});
+
+test("启动历史分页须携带已核对的 Profile 和 Binding，审计请求独立", () => {
+  const startup = { backendId: "shoggoth", agentId: "shoggoth-profile-1", instanceNonce: "a".repeat(48) };
+  const target = { sessionKey: SESSION_KEY, startup };
+  const binding = { profileId: "profile-1", runtimeBindingId: null };
+  const page = { sessionKey: SESSION_KEY, cursor: null, limit: 10, startup: { ...startup, ...binding } };
+  assert.deepEqual(validateChatServiceParams("chat.history.target", target), target);
+  assert.deepEqual(validateChatServiceResult("chat.history.target", binding), binding);
+  assert.deepEqual(validateChatServiceParams("chat.history", page), page);
+  expectCode(() => validateChatServiceParams("chat.history", { ...page, startup }), "INVALID_PARAMS");
+  expectCode(() => validateChatServiceParams("chat.history", { ...page, auditRunId: "run" }), "INVALID_PARAMS");
+  expectCode(() => validateChatServiceParams("chat.history.target", { ...target, startup: { ...startup, instanceNonce: "" } }), "INVALID_PARAMS");
+  expectCode(() => validateChatServiceResult("chat.history.target", { ...binding, runtimeBindingId: "unverified" }), "CHAT_RESPONSE_INVALID");
 });
 
 test("chat.operation.get 严格验证查询与 found/unresolved 回执", () => {

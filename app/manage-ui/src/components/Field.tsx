@@ -33,8 +33,8 @@ export function Field({
   );
 }
 
-export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className="field-input" {...props} />;
+export function TextInput({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input className={className ? `field-input ${className}` : "field-input"} {...props} />;
 }
 
 // forwardRef：调用方要能拿到真实 <textarea>（看板诊断的「去评论」动作要滚动+聚焦它）。

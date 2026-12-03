@@ -37,7 +37,8 @@
 .chat-md h3 { font-size: 1.08em; }
 .chat-md a { color: var(--ui-focus); text-decoration: none; }
 .is-user .chat-bubble:where(:not(.is-error, .is-local, .is-injected)) a { color: #064fdf; text-decoration: none; }
-.chat-md a[data-local-path] code { color: inherit; background: none; padding: 0; }
+.chat-md a[data-local-path] code,
+.chat-md a[data-session-file] code { color: inherit; background: none; padding: 0; }
 .chat-md blockquote { margin: 0.5em 0; padding: 2px 12px; border-left: 3px solid var(--border-strong); color: var(--muted-strong); }
 .is-user .chat-bubble.chat-md:where(:not(.is-error, .is-local, .is-injected)) blockquote { color: inherit; }
 .chat-md hr { border: 0; border-top: 1px solid var(--border); margin: 0.8em 0; }

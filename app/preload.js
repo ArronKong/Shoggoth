@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
     retain: value => ipcRenderer.invoke("shoggoth:model-operation-recovery:retain", value),
     ack: identity => ipcRenderer.invoke("shoggoth:model-operation-recovery:ack", identity),
   },
+  updateRuntimeCli: (backend, runtime, offer) => ipcRenderer.invoke("shoggoth:runtime-cli:update", backend, runtime, offer),
   getRuntimeCliLocations: () => ipcRenderer.invoke("shoggoth:runtime-cli:locations"),
   readClipboardFiles: () => ipcRenderer.invoke("shoggoth:chat:clipboard-files"),
   readChatClipboard: (chatOnly, allowLocalReferences) => ipcRenderer.invoke("shoggoth:chat:clipboard-files", { withCaption: true, chatOnly, allowLocalReferences }),
@@ -160,6 +161,8 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   writeChatClipboard: value => ipcRenderer.invoke("shoggoth:chat:write-clipboard", value),
   requestMicrophoneAccess: () => ipcRenderer.invoke("shoggoth:microphone:request"),
   getMicrophoneAccessStatus: () => ipcRenderer.invoke("shoggoth:microphone:status"),
+  captureScreen: () => ipcRenderer.invoke("shoggoth:screen-capture:capture"),
+  openScreenRecordingSettings: () => ipcRenderer.invoke("shoggoth:screen-capture:open-settings"),
   ...(process.platform === "darwin" ? { typewriterSound: {
     start: () => ipcRenderer.send("shoggoth:typewriter-sound:start"),
     stop: () => ipcRenderer.send("shoggoth:typewriter-sound:stop"),

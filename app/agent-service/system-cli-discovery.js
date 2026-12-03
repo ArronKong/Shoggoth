@@ -42,6 +42,10 @@ const SYSTEM_CLIS = Object.freeze({
 const SYSTEM_CLI_RUNTIMES = Object.freeze(Object.keys(SYSTEM_CLIS));
 const SYSTEM_CLI_SOURCES = Object.freeze(["path", "user-bin", "system-bin", "vendor-bin", "explicit"]);
 
+function systemCliCommand(runtime) {
+  return Object.hasOwn(SYSTEM_CLIS, runtime) ? SYSTEM_CLIS[runtime].command : null;
+}
+
 function isAbsoluteFilePath(value) {
   return typeof value === "string" && path.isAbsolute(value) && !value.includes("\0");
 }
@@ -97,5 +101,5 @@ function resolveSystemCli(runtime, options = {}) {
 
 module.exports = {
   SYSTEM_CLI_DISCOVERY_METHOD, SYSTEM_CLI_RUNTIMES, SYSTEM_CLI_SOURCES,
-  executableRealpath, resolveSystemCli,
+  executableRealpath, resolveSystemCli, systemCliCommand,
 };

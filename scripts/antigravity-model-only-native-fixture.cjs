@@ -15,6 +15,7 @@ const { normalizeDefinition } = require("../app/agent-service/condition-watch-pr
 const root = fs.mkdtempSync("/private/tmp/sg-agy-heartbeat-"), home = path.join(root, "home");
 const paths = { trustedRoot: root, stateDir: path.join(root, "state"), runtimeDir: path.join(root, "run") };
 const sourcePaths = { stateDir: process.argv[2], trustedRoot: path.dirname(process.argv[2]) };
+const omitWatchUsage = process.argv.includes("--without-watch-usage");
 const sockets = new Set(), requests = [], urls = []; let host, pool, response, fixtureError, diagnostic = "";
 const provider = http.createServer(async (req, res) => {
   try {
@@ -29,8 +30,9 @@ const provider = http.createServer(async (req, res) => {
     assert.equal(req.headers.authorization, "Bearer synthetic-loopback-key");
     const output = { candidates: [{ content: { role: "model", parts: [{ text: response ? response(body)
       : JSON.stringify({ outcome: "silent", scratch: "Native Antigravity checked" }) }] },
-      finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 8, totalTokenCount: 20,
-        cachedContentTokenCount: 0, thoughtsTokenCount: 0 }, modelVersion: "gemini-3.1-pro-preview" };
+      finishReason: "STOP", index: 0 }], modelVersion: "gemini-3.1-pro-preview" };
+    if (!response || !omitWatchUsage) output.usageMetadata = { promptTokenCount: 12, candidatesTokenCount: 8, totalTokenCount: 20,
+      cachedContentTokenCount: 0, thoughtsTokenCount: 0 };
     if (req.url.includes("streamGenerateContent")) { res.writeHead(200, { "Content-Type": "text/event-stream" }); res.end(`data: ${JSON.stringify(output)}\n\n`); }
     else { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(output)); }
   } catch (error) { fixtureError = error; res.writeHead(500); res.end("fixture rejected request"); }
@@ -103,7 +105,7 @@ async function verifyWatch(adapter, setResponse) {
     tick();
     const checked = await until(() => history().find(check => ["published", "review_failed", "review_uncertain"].includes(check.event?.state)));
     assert.equal(checked.event.state, "published", JSON.stringify(checked.event));
-    assert.deepEqual(checked.event.review.usage, { inputTokens: 12, outputTokens: 8 });
+    assert.deepEqual(checked.event.review.usage, omitWatchUsage ? null : { inputTokens: 12, outputTokens: 8 });
     assert.equal(requests.length, before + 1);
     const notices = () => service.transcriptStore.listEvents(profileId, session.id).filter(event => event.content?.proactiveNotice?.watchId === watch.id);
     assert.equal(notices().length, 1);

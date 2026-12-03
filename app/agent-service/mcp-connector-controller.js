@@ -15,6 +15,8 @@ const { matchTicketmasterBridgeLaunch, normalizeTicketmasterTransport, validateT
 const { matchFlightawareBridgeLaunch, normalizeFlightawareTransport, validateFlightawareBridgeCredentials, flightawareConfiguredFields, KEY_FIELD: FLIGHTAWARE_KEY_FIELD } = require("./flightaware-mcp-launch");
 const { normalizeCustomMcpTransport } = require("./mcp-agent-setup-plan");
 const { isGoogleWorkspaceCommand, resolveGoogleWorkspaceCli } = require("./google-workspace-cli");
+const { isGeminiNotebookOAuth } = require("./gemini-notebook-oauth");
+const { readGoogleWorkspaceClient, sameGoogleDesktopClient } = require("./google-desktop-client");
 const { McpAgentSetup } = require("./mcp-agent-setup");
 const catalogPresets = require("./data/mcp-featured-presets.json");
 const fail = code => { throw serviceError(code, code); };
@@ -62,9 +64,11 @@ function validateStoredRequest(r) {
 }
 
 class McpConnectorController {
-  constructor({ store, secrets, manager, registry, packageLauncher, oauth, paths, getSubjects = async () => ({ items: [], unavailableBackends: [] }),
+  constructor({ store, secrets, manager, registry, packageLauncher, oauth, googleDesktopClient, configureGoogleWorkspaceClient, paths, getSubjects = async () => ({ items: [], unavailableBackends: [] }),
     getOwner, chatUiStore, onComplete, waitForSetupOwner, assertSecretSafe = () => {}, now = Date.now, randomUUID = crypto.randomUUID } = {}) {
     Object.assign(this, { store, secrets, manager, registry, packageLauncher, oauth, paths, getSubjects, getOwner, chatUiStore, onComplete, assertSecretSafe, now, randomUUID });
+    this.googleDesktopClient = googleDesktopClient;
+    this.configureGoogleWorkspaceClient = configureGoogleWorkspaceClient;
     this.requests = new Map(); this.requestQueue = Promise.resolve(); this.checks = new Map(); this.allChecks = new Set(); this.generations = new Map(); this.mutationQueue = Promise.resolve(); this.runs = new Map(); this.closed = true;
     // Display-only snapshots from the existing readiness probe. Reading a detail
     // dialog must never start a process, repeat a probe or call a business tool.
@@ -235,7 +239,7 @@ class McpConnectorController {
   }
   async probe(id, generation, signature) {
     let status = "ready", errorCode = null, toolCount = 0, tools = [];
-    try { await this.manager.closeServer(id); tools = await this.manager.listTools(id); toolCount = tools.length; }
+    try { await this.manager.closeServer(id); tools = await this.manager.listTools(id, { checkAccount: true }); toolCount = tools.length; }
     catch (error) {
       errorCode = /^[A-Z][A-Z0-9_]{0,127}$/u.test(error?.code || "") ? error.code : "MCP_SERVER_PROBE_FAILED";
       status = /AUTH_REQUIRED|SIGN_IN_REQUIRED|OAUTH_REQUIRED/u.test(errorCode) ? "signedOut" : "failed";
@@ -281,6 +285,23 @@ class McpConnectorController {
       totalCount: record.lastCheck?.toolCount || 0, checkedAt: record.lastCheck?.at ?? null };
   }
   async add(input, options = {}) { const id = await this.mutate(() => this.addPrepared(options.currentRevision ? { ...input, expectedRevision: this.store.revision } : input, options)); return this.verify(id); }
+  async saveGoogleDesktopClient(client) {
+    const result = await this.googleDesktopClient.save(client);
+    const { workspaceNeedsSetup } = await this.googleDesktopClient.status();
+    for (const server of this.store.list().servers) {
+      if (!server.enabled || server.status !== "ready") continue;
+      if (server.recommendationId === "google-workspace" && workspaceNeedsSetup) {
+        await this.authorizationChanged({ id: server.id, status: "signedOut" });
+      } else if (isGeminiNotebookOAuth(server)) {
+        const record = this.store.getPrivate(server.id);
+        const credentials = record?.secretRef ? await this.secrets.get(record.secretRef).catch(() => null) : null;
+        if (!sameGoogleDesktopClient(client, credentials?.oauthClient)) {
+          await this.authorizationChanged({ id: server.id, status: "signedOut" });
+        }
+      }
+    }
+    return result;
+  }
   async addPrepared(input, options = {}) {
     this.assertOpen();
     if (input.expectedRevision !== this.store.revision) fail("MCP_REGISTRY_REVISION_CONFLICT");
@@ -335,6 +356,7 @@ class McpConnectorController {
       if (Object.keys(creds).length) {
         if (!previous?.secretRef) await this.secrets.remove(id);
         await this.secrets.write(id, creds);
+        if (this.googleDesktopClient && isGeminiNotebookOAuth(server) && explicit.oauthClient) await this.saveGoogleDesktopClient(explicit.oauthClient);
         if (this.store.getPrivate(id).secretRef !== secretRef) this.store.update({ id, patch: { secretRef }, expectedRevision: this.store.revision });
       }
     }
@@ -352,6 +374,13 @@ class McpConnectorController {
     validateFlightawareBridgeCredentials(record.transport, fields);
     noSecretsInTransport(record.transport, fields);
     if (fields.oauthClient && (fields.query || record.secretRef && (await this.secrets.get(record.secretRef))?.query)) fail("MCP_SECRET_INVALID");
+    if (isGeminiNotebookOAuth(record) && fields.oauthClient && Object.keys(fields).length === 1 && record.secretRef) {
+      const saved = await this.secrets.get(record.secretRef);
+      if (sameGoogleDesktopClient(fields.oauthClient, saved?.oauthClient)) {
+        if (this.googleDesktopClient) await this.saveGoogleDesktopClient(fields.oauthClient);
+        return;
+      }
+    }
     const patch = { status: "checking", lastCheck: null, setup: { ...record.setup, configuredFields: flightawareConfiguredFields(record.transport, [...new Set([...record.setup.configuredFields, ...configured(input.fields)])], fields) },
       ...(fields.oauthClient ? { auth: { kind: "oauth-client" } } : fields.headers || fields.query ? { auth: { kind: "headers" } } : {}) };
     // Revoke availability durably before the asynchronous credential write.
@@ -368,6 +397,7 @@ class McpConnectorController {
         privateFields = { ...fields, oauthClient };
       }
       await this.secrets.write(input.id, { ...privateFields, ...(fields.oauthClient || fields.headers || fields.query ? { oauthToken: null, oauthDiscovery: null, oauthCodeVerifier: null } : {}) });
+      if (this.googleDesktopClient && fields.oauthClient && isGeminiNotebookOAuth({ ...record, auth: patch.auth })) await this.saveGoogleDesktopClient(fields.oauthClient);
       if (!record.secretRef) this.store.update({ id: input.id, patch: { secretRef: this.secrets.refFor(input.id) }, expectedRevision: this.store.revision });
     } catch (error) { this.mutationFailed(input.id, generation, error); }
   }
@@ -470,7 +500,21 @@ class McpConnectorController {
       case "connector.mcp.registry.list": return this.registry.list(params);
       case "connector.mcp.list": return this.store.list();
       case "connector.mcp.tools.list": return this.tools(params.id);
-      case "connector.mcp.oauth.info": return { redirectUri: this.oauth.redirectUri };
+      case "connector.mcp.oauth.info": {
+        const googleDesktopClient = params.googleClient === "desktop" ? await this.googleDesktopClient?.status().catch(() => null) : null;
+        return { redirectUri: this.oauth.redirectUri, ...(googleDesktopClient ? { googleDesktopClient } : {}) };
+      }
+      case "connector.mcp.oauth.googleClient.save": return this.mutate(async () => {
+        if (!this.googleDesktopClient) fail("MCP_CREDENTIALS_LOCKED");
+        return this.saveGoogleDesktopClient(params.oauthClient);
+      });
+      case "connector.mcp.oauth.googleClient.configureWorkspace": return this.mutate(async () => {
+        const workspace = readGoogleWorkspaceClient(this.paths.homeDir);
+        const shared = await this.googleDesktopClient?.get(workspace);
+        if (!shared?.clientSecret || !this.configureGoogleWorkspaceClient) fail("MCP_OAUTH_CLIENT_REQUIRED");
+        if (!sameGoogleDesktopClient(shared, workspace)) await this.configureGoogleWorkspaceClient(shared);
+        return { configured: true };
+      });
       case "connector.mcp.agents.list": return this.getSubjects();
       case "connector.mcp.approvals.list": return this.getApprovals?.()?.list() || { items: [], generation: 1 };
       case "connector.mcp.approvals.resolve": { const broker = this.getApprovals?.(); if (!broker) fail("MCP_EXTERNAL_APPROVAL_INVALID"); return broker.resolve(params); }
@@ -490,6 +534,7 @@ class McpConnectorController {
         }
         if (transport.kind === "stdio-command") { transport = normalizeFlightawareTransport(normalizeTicketmasterTransport(transport)); transport.cwd ||= this.paths.defaultWorkspaceDir; }
         if (transport.command === "gwscli") transport.command = resolveGoogleWorkspaceCli(process.env, this.paths.homeDir);
+        if (isGeminiNotebookOAuth(old) && !isGeminiNotebookOAuth({ ...old, transport })) fail("MCP_OAUTH_CLIENT_CHANGED");
         const savedFields = old.secretRef ? credentialFields(await this.secrets.get(old.secretRef) || {}) : {};
         validateTicketmasterBridgeCredentials(transport, savedFields);
         validateFlightawareBridgeCredentials(transport, savedFields);

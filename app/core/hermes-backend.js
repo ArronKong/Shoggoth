@@ -18,7 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile, spawn } = require("node:child_process");
 const { createHash, randomUUID, randomBytes } = require("node:crypto");
-const { promisify } = require("node:util");
+const { promisify, stripVTControlCharacters } = require("node:util");
 const { WebSocket } = require("ws");
 const {
   annotateFederationPrompt,
@@ -1265,7 +1265,13 @@ class HermesBackend extends AgentBackend {
       command: () => { this._localRuntime.assertLegacyProcess(); return { cmd: this.bin, args: ["update", "--yes"] }; },
       statePath: path.join(os.homedir(), ".shoggoth", "self-update", "hermes.json"),
       onSuccess: async () => {
-        if (this._getConfig().hermesMode === "remote") return;
+        const config = this._getConfig();
+        if (config.hermesMode === "remote" || this._localRuntime.isManaged()) return;
+        if (this._selfUpdateWithoutRestart || config.disabledBackends?.includes(this.id) || !this.dashboards.size) {
+          const installed = await this._installedVersionInfo();
+          if (!installed.current || installed.updateAvailable !== false) throw new Error("Unable to verify the updated Hermes CLI");
+          return;
+        }
         await this.stop();
         // start() 失败返回 false 不抛错（聚合层的 fail-soft 口径）；更新收尾
         // 必须把「服务没回来」上报成失败，否则用户只看到卡片裸连接错。
@@ -6762,7 +6768,7 @@ class HermesBackend extends AgentBackend {
     const publishReady = this._makeReadyPublisher(this._startHooks, generation);
     publishReady();
     await publishReady.drain();
-    return { ok: true, name: spec.name };
+    return { ok: true, name: spec.name, id: agentIdForProfile(spec.name) };
   }
 
   // 本地模式每个 profile 一个 dashboard 进程，原先只在 start() 时拉起：新建的 profile
@@ -7113,19 +7119,37 @@ class HermesBackend extends AgentBackend {
       }
       return {
         ...(current ? { current } : {}),
-        updateAvailable: behind !== 0,
+        updateAvailable: parsed.rollback !== true && behind !== 0,
       };
     } catch (err) {
       return { error: err?.message || String(err) };
     }
   }
 
-  // 更新判断以 dashboard 的官方 Git 检查为准；展示版本和日志链接由 registry 从 PyPI/GitHub 补齐。
-  async getVersionInfo() {
+  async _installedVersionInfo() {
+    const base = { id: this.id, name: this.name, currentSource: "cli", updateTarget: null };
+    try {
+      const { stdout } = await execFileAsync(this.bin, ["--version"], { timeout: 12000, maxBuffer: 64 * 1024,
+        env: { ...process.env, NO_COLOR: "1" } });
+      const banner = stripVTControlCharacters(stdout);
+      const current = banner.match(/^Hermes(?: Agent)?\s+v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s|$)/im)?.[1];
+      const available = /^Update available\b.*\bhermes update\b/im.test(banner);
+      const currentOrAhead = /^(?:Up to date\b|Newer than stable release\b)/im.test(banner);
+      return { ...base, current, ...(current && (available || currentOrAhead)
+        ? { updateAvailable: available } : { comparisonSupported: false }) };
+    } catch {
+      return { ...base, comparisonSupported: false };
+    }
+  }
+
+  async getVersionInfo({ disconnected = false } = {}) {
+    const mode = this._getConfig().hermesMode === "remote" ? "remote" : "local";
+    const local = mode === "local" && !this._localRuntime.isManaged();
+    if (disconnected) return local ? this._installedVersionInfo() : { id: this.id, name: this.name, comparisonSupported: false };
     const dashboards = await this._getDashboardStatusRows();
     const connected = dashboards.filter((dashboard) => dashboard.connected);
+    if (local && !connected.length) return this._installedVersionInfo();
     const updates = new Map();
-    const mode = this._getConfig().hermesMode === "remote" ? "remote" : "local";
 
     if (this._localRuntime.isManaged()) {
       // The immutable managed runtime is updated through its owned lifecycle.
@@ -7180,6 +7204,7 @@ class HermesBackend extends AgentBackend {
       name: this.name,
       current: versions.length === 1 ? versions[0] : undefined,
       currentSource: "dashboard",
+      updateTarget: null,
       ...(typeof updateAvailable === "boolean" ? { updateAvailable } : {}),
       ...(updateAvailable !== true && updateError ? { error: updateError } : {}),
       dashboards: versionDashboards,
@@ -7188,10 +7213,14 @@ class HermesBackend extends AgentBackend {
 
   // ---- self-update（设置页「立即更新」，契约见 agent-backend.js）----
   // remote 模式连的是别处的 dashboard，本机 `hermes update` 更新不到它们。
-  runSelfUpdate() {
+  get supportsDisconnectedSelfUpdate() { return !this._localRuntime.isManaged() && this._getConfig().hermesMode !== "remote"; }
+
+  runSelfUpdate({ disconnected = false } = {}) {
     if (this._localRuntime.isManaged()) return { supported: false, reason: "managed-runtime" };
     if (this._getConfig().hermesMode === "remote") return { supported: false, reason: "remote" };
-    return { supported: true, actions: ["update"], status: (this._selfUpdater ||= this._createSelfUpdater()).run() };
+    const updater = this._selfUpdater ||= this._createSelfUpdater();
+    if (!updater.status().running) this._selfUpdateWithoutRestart = disconnected;
+    return { supported: true, actions: ["update"], status: updater.run() };
   }
 
   getSelfUpdateStatus() {

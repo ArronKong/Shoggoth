@@ -7,6 +7,7 @@ import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import { FALLBACK_BACKEND_DESCRIPTORS } from "../../app/manage-ui/src/lib/backends";
+import { avatarPresetPng } from "../../app/manage-ui/src/lib/avatar";
 import i18n from "../../app/manage-ui/src/i18n";
 import "../../app/manage-ui/src/styles.css";
 import "../../app/manage-ui/src/manage-skin.css";
@@ -22,6 +23,7 @@ const sessions = [alpha, beta].map((agent, index) => ({ key: `agent:${agent.id}:
   agentId: agent.id, agentName: agent.name, backendId: agent.backendId, updatedAt: Date.now() - index * 60_000 }));
 const requests: string[] = [];
 const writes: string[] = [];
+const creationCount = () => writes.filter(write => write === "POST /__api/agents").length;
 const soulText = "# 我是谁\n\n我是虾长老，喜欢把复杂的事情讲清楚，也喜欢陪你把想法变成作品。\n\n## 我的工作方式\n\n- 先理解你的意图，再开始行动。\n- 认真核对细节，保留每一步有用的成果。\n- 遇到不确定的地方，坦诚说明。";
 const idea = (id: string, body: string, archived = false) => ({ id, body, title: null, revision: 1,
   favorite: false, attachments: [], archivedAt: archived ? Date.now() : null, acceptedAt: null,
@@ -74,6 +76,10 @@ window.fetch = async (input, init) => {
   const url = new URL(String(input), location.origin);
   if (state.failAvatarLibrary && url.pathname === "/avatar/library/") return new Response(null, { status: 503 });
   if (state.failAvatarSave && url.pathname === `/avatar/${alpha.id}` && init?.method === "PUT") return new Response(null, { status: 507 });
+  if (state.failNewAvatar && url.pathname.startsWith("/avatar/capsule-new-") && init?.method === "PUT") {
+    state.failNewAvatar = false;
+    return new Response(null, { status: 507 });
+  }
   if (!url.pathname.startsWith("/__api")) return realFetch(input, init);
   requests.push(url.pathname + url.search);
   if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url.pathname}`);
@@ -82,7 +88,13 @@ window.fetch = async (input, init) => {
     id, connected: true, info: { readyAgentIds: agents.filter(agent => agent.backendId === id).map(agent => agent.id) },
   })) };
   if (url.pathname === "/__api/backends") payload = { backends: FALLBACK_BACKEND_DESCRIPTORS };
+  if (url.pathname === "/__api/group-chats") payload = { groups: [], enabled: true };
+  if (url.pathname === "/__api/agent-creation-models") payload = {
+    models: [{ id: "fixture-model", name: "Fixture model", provider: "fixture" }], runtimes: [],
+  };
+  if (url.pathname === "/__api/connectors/mcp/requests") payload = { items: [] };
   if (url.pathname === "/__api/agents") payload = { agents: url.searchParams.has("backend") ? agents.filter(agent => agent.backendId === url.searchParams.get("backend")) : agents };
+  if (url.pathname === "/__api/agents" && init?.method === "POST") payload = { result: { id: `capsule-new-${creationCount()}` } };
   if (url.pathname.startsWith("/__api/agents/")) {
     const agent = agents.find(value => url.pathname.includes(value.id))!;
     if (url.pathname.endsWith("/artifacts")) {
@@ -394,8 +406,165 @@ state.runCapsuleMotionFixture = async (reduced = false) => {
   return { passed: true, reduced, viewport: [innerWidth, innerHeight], collapsed, expanded,
     checks: "fixed control and identity geometry on every frame, open/close intermediate frames, reversal, neutral focus" };
 };
+async function checkTextFieldFocus(field: HTMLInputElement | HTMLTextAreaElement) {
+  const background = getComputedStyle(field).backgroundColor;
+  if (field instanceof HTMLInputElement) {
+    check(getComputedStyle(field).fontSize === "14px", "shared single-line fields use 14px text");
+  }
+  field.focus();
+  await wait(() => document.activeElement === field && getComputedStyle(field).borderTopColor === "rgb(0, 0, 0)",
+    "focused text field has a black border");
+  check(getComputedStyle(field).backgroundColor === background, "focus keeps the original field background");
+}
+
+function checkCreateAvatarLayout(dialog: HTMLElement) {
+  const grid = dialog.querySelector<HTMLElement>('[role="radiogroup"]')!;
+  const label = document.getElementById(grid.getAttribute("aria-labelledby")!)!;
+  const tiles = Array.from(grid.querySelectorAll("img"), img => img.getBoundingClientRect());
+  check(tiles.length === 10 && tiles[5].top > tiles[0].bottom && tiles.every((tile, index) =>
+    Math.abs(tile.top - tiles[index < 5 ? 0 : 5].top) < 1 &&
+    Math.abs(tile.left - tiles[index % 5].left) < 1), "ten avatars form two aligned rows of five");
+  check(Math.abs(tiles[0].left - label.getBoundingClientRect().left) < 1, "first avatar aligns with the field label");
+  check(getComputedStyle(grid).backgroundColor === "rgba(0, 0, 0, 0)", "the avatar grid has a transparent background");
+}
+
+state.runCreateAvatarFixture = async () => {
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const submit = () => dialog()!.querySelector<HTMLButtonElement>(".btn-primary")!;
+  const open = async (name: string) => {
+    await wait(() => document.querySelector('.chat-aside__actions [aria-haspopup="menu"]'), "chat ready for assistant creation");
+    document.querySelector<HTMLButtonElement>('.chat-aside__actions [aria-haspopup="menu"]')!.click();
+    await wait(() => document.querySelector('[role="menuitem"]'), "open create actions");
+    document.querySelector<HTMLElement>('[role="menuitem"]')!.click();
+    await wait(() => dialog()?.querySelector('input[type="file"]'), "create form upload");
+    const field = dialog()!.querySelector<HTMLInputElement>(".field-input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, name);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    return field;
+  };
+  const storedAvatar = () => realFetch(`/avatar/capsule-new-${creationCount()}`, { cache: "reload" });
+  await open("Default portrait");
+  await wait(() => dialog()?.querySelector('input[type="radio"]:checked') && !submit().disabled, "default preset selected");
+  checkCreateAvatarLayout(dialog()!);
+  const selected = dialog()!.querySelector<HTMLInputElement>('input:checked')!;
+  check(dialog()!.querySelector<HTMLImageElement>('button img')?.src.endsWith(selected.value), "default portrait matches the selection");
+  const expected = new Uint8Array(await (await avatarPresetPng(selected.value)).arrayBuffer());
+  submit().click();
+  await wait(() => !dialog(), "create with the default portrait");
+  const actual = new Uint8Array(await (await storedAvatar()).arrayBuffer());
+  check(actual.length === expected.length && expected.every((byte, index) => byte === actual[index]),
+    "creating without touching the avatar saves the exact previewed preset");
+
+  const name = await open("Uploaded portrait");
+  const fileInput = dialog()!.querySelector<HTMLInputElement>('input[type="file"]')!;
+  let pickerOpened = false;
+  fileInput.addEventListener("click", event => { event.preventDefault(); pickerOpened = true; }, { once: true });
+  dialog()!.querySelector<HTMLButtonElement>(`button[aria-label="${i18n.t("agents.uploadAvatar")}"]`)!.click();
+  check(pickerOpened, "the portrait button opens the file picker");
+  const canvas = document.createElement("canvas");
+  canvas.width = 30; canvas.height = 50;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#adca03"; context.fillRect(0, 0, 30, 50);
+  const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), "image/png"));
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([png], "portrait.png", { type: "image/png" }));
+  fileInput.files = transfer.files;
+  fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+  await wait(() => dialog()?.querySelector('button img[src^="blob:"]'), "preview uploaded avatar before submit");
+  const before = creationCount();
+  state.failNewAvatar = true;
+  submit().click();
+  await wait(() => dialog()?.querySelector('[role="alert"]')?.textContent === i18n.t("agents.createdAvatarFailed"), "partial save is recoverable");
+  check(submit().textContent === i18n.t("agents.retryAvatar") && name.disabled, "retry targets the created assistant");
+  submit().click();
+  await wait(() => !dialog(), "avatar retry finished");
+  check(creationCount() === before + 1, "avatar retry does not create a second assistant");
+  const saved = await storedAvatar();
+  const portrait = await createImageBitmap(await saved.blob());
+  check(portrait.width === 768 && portrait.height === 768, "uploaded portrait was cropped to a square");
+  context.drawImage(portrait, 0, 0);
+  check(context.getImageData(0, 0, 1, 1).data.join(",") === "173,202,3,255", "the real avatar store returns the uploaded pixels");
+  portrait.close();
+  return { passed: true, checks: "default preset saved byte-for-byte, portrait upload button, square crop, retry after failed avatar write, one creation and exact uploaded pixels" };
+};
+
 state.runCapsuleFixture = async () => {
   await wait(() => header() && document.querySelector(".chat-thread .chat-bubble"), "ChatPage ready");
+  const origin = location.hash;
+  const originalHeader = header();
+  const add = document.querySelector<HTMLButtonElement>('.chat-aside__actions [aria-haspopup="menu"]')!;
+  const search = document.querySelector<HTMLButtonElement>(".chat-aside__search")!;
+  check(search.getBoundingClientRect().right <= add.getBoundingClientRect().left, "search precedes the add button");
+  const menuItems = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'));
+  add.click();
+  await wait(() => menuItems().length === 2, "chat creation menu");
+  check(menuItems()[0].textContent === i18n.t("chat.newAssistant")
+    && menuItems()[1].textContent === i18n.t("groupChat.createTitle"), "chat menu offers both creation flows");
+  menuItems()[0].click();
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  await wait(() => dialog()?.textContent?.includes(i18n.t("agents.createTitle")), "assistant creation form");
+  check(location.hash === origin && header() === originalHeader, "creating an assistant keeps the current chat mounted");
+  check(dialog()!.querySelectorAll('input:not([type]), input[type="text"]').length === 1, "only the name requires typing");
+  const avatarOptions = () => Array.from(dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+  await wait(() => avatarOptions().length === 10, "ten real preset avatars");
+  checkCreateAvatarLayout(dialog()!);
+  const firstBatch = avatarOptions().map(option => option.value);
+  check(firstBatch.every(id => /^[a-f0-9]{64}$/.test(id)) && new Set(firstBatch).size === 10,
+    "each avatar tile is a distinct preset image");
+  const defaultAvatar = avatarOptions().find(option => option.checked)!;
+  const buttons = Array.from(dialog()!.querySelectorAll("button"));
+  check(!buttons.some(button => button.textContent === i18n.t("chat.avatarPicker.upload")), "upload has no duplicate text button");
+  buttons.find(button => button.textContent === i18n.t("chat.avatarPicker.shuffle"))!.click();
+  await wait(() => avatarOptions().length === 10 && avatarOptions().every(option => !firstBatch.includes(option.value)),
+    "shuffle offers ten new presets");
+  check(dialog()!.querySelector<HTMLImageElement>('button img')?.src.endsWith(defaultAvatar.value), "browsing another batch keeps the default portrait");
+  const secondRowAvatar = avatarOptions()[8];
+  secondRowAvatar.click();
+  await wait(() => dialog()!.querySelector<HTMLImageElement>('button img')?.src.endsWith(secondRowAvatar.value),
+    "the new assistant previews the selected avatar without uploading it");
+  const modelTrigger = dialog()!.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+  const nameField = dialog()!.querySelector<HTMLInputElement>("input.field-input")!;
+  const modelLabel = modelTrigger.querySelector<HTMLElement>(".chat-pill__label")!;
+  const hintColor = getComputedStyle(nameField, "::placeholder").color;
+  check(modelLabel.textContent === i18n.t("agents.chooseDefaultModel") && getComputedStyle(modelLabel).color === hintColor,
+    "the empty model control shares the name placeholder color");
+  check(getComputedStyle(modelLabel).fontSize === getComputedStyle(nameField).fontSize, "name and model have matching type sizes");
+  check(getComputedStyle(dialog()!.querySelector("footer")!).borderTopWidth === "0px", "the form footer has no divider");
+  await checkTextFieldFocus(nameField);
+  modelTrigger.click();
+  const modelOption = () => Array.from(dialog()!.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    .find(option => option.textContent === "Fixture model");
+  await wait(() => modelOption(), "creation model catalog");
+  dialog()!.querySelector<HTMLInputElement>('[role="listbox"] input')!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  await wait(() => dialog() && !dialog()!.querySelector('[role="listbox"]'), "Escape closes only the model menu");
+  check(document.activeElement === modelTrigger, "Escape restores focus to the model control");
+  modelTrigger.click();
+  await wait(() => modelOption(), "reopen the creation model catalog");
+  modelOption()!.click();
+  await wait(() => modelTrigger.textContent?.includes("Fixture model"), "show chosen model before creating");
+  check(getComputedStyle(modelLabel).color !== hintColor, "a chosen model uses the regular text color");
+  modelTrigger.click();
+  const clearModel = () => Array.from(dialog()!.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    .find(option => option.textContent === i18n.t("common.clear"));
+  await wait(clearModel, "clear model choice");
+  clearModel()!.click();
+  await wait(() => modelLabel.textContent === i18n.t("agents.chooseDefaultModel") && getComputedStyle(modelLabel).color === hintColor,
+    "clearing the selection restores the placeholder");
+  dialog()!.querySelector<HTMLButtonElement>(".btn-secondary")!.click();
+  await wait(() => !dialog(), "dismiss chat creation form");
+  add.click();
+  await wait(() => menuItems().length === 2, "reopen chat creation menu");
+  menuItems()[1].click();
+  await wait(() => dialog()?.querySelector("#group-chat-create"), "group creation form");
+  const purpose = dialog()!.querySelector<HTMLTextAreaElement>("#group-chat-create textarea")!;
+  check(getComputedStyle(purpose).backgroundColor === "rgb(255, 255, 255)", "the group purpose field starts white in the light theme");
+  await checkTextFieldFocus(purpose);
+  check(dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled
+    && !dialog()!.querySelector('[aria-checked="true"]'), "creating a group starts without selected members");
+  dialog()!.querySelector<HTMLButtonElement>(".btn-secondary")!.click();
+  await wait(() => !dialog(), "dismiss group creation form");
   check(tools().length === 4, "exactly four visible actions");
   check(document.querySelector<HTMLButtonElement>("[data-testid=chat-immersive-enter]")?.getClientRects().length === 0, "immersive entry is hidden");
   check(tools().map(button => button.title).join("|") === [i18n.t("chat.agentArtifactsTitle"), i18n.t("chat.agentPanelCron"), i18n.t("agents.tabInspiration"), i18n.t("chat.agentOpenDetails")].join("|"), "Agent outputs / Cron / Spark Notes / Agent details order");
@@ -455,6 +624,7 @@ state.runCapsuleFixture = async () => {
   cronDialog()!.querySelector<HTMLButtonElement>(`button[aria-label='${i18n.t("common.edit")}']`)!.click();
   await wait(() => document.querySelector(".cron-form-modal")?.textContent?.includes("每天早上的灵感整理"), "edit the same task from its result");
   await wait(() => document.querySelectorAll("[role='dialog']").length === 1, "report finishes closing before editor dismissal");
+  await checkTextFieldFocus(document.querySelector<HTMLInputElement>(".cron-form-modal input.field-input")!);
   document.querySelector(".cron-form-modal")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   await wait(() => !cronDialog(), "Cron editor closed");
   check(header().dataset.agentPanel === "cron" && location.href === cronChatHref, "closing the editor preserves the chat task list");
@@ -618,5 +788,5 @@ state.runCapsuleFixture = async () => {
   await wait(() => header() && document.querySelector(".chat-thread .chat-bubble"), "return to Chat");
   await switchAgent(alpha);
   check(writes.length === 0, "reviewing these views does not mutate or execute Agent work");
-  return { passed: true, checks: "four actions, Agent outputs across sessions, scoped details deep link, on-demand loading, capsule height, avatar/name toggles, safe SOUL, Agent/backend Cron scope, notes pagination/detail, Escape focus, artifacts, outside click, late response isolation, empty states, retry", writes: writes.length };
+  return { passed: true, checks: "sidebar search and creation menu, in-place assistant and group forms, four actions, Agent outputs across sessions, scoped details deep link, on-demand loading, capsule height, avatar/name toggles, safe SOUL, Agent/backend Cron scope, notes pagination/detail, Escape focus, artifacts, outside click, late response isolation, empty states, retry", writes: writes.length };
 };

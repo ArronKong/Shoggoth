@@ -26,6 +26,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   AGENT_BACKEND_NOT_SUPPORTED: "当前后端不支持创建长期 Agent",
   AGENT_NOT_FOUND: "Agent 不存在",
   AGENT_NAME_CONFLICT: "已有同名 Agent，请换一个名称",
+  AGENT_CREATE_MODEL_UNAVAILABLE: "所选默认模型或运行环境已不可用，请重新选择",
   AGENT_PROFILE_CONFLICT: "Agent 设置已被其他操作更新",
   AGENT_PROTECTED: "默认 Agent 不可归档",
   AGENT_ACTIVE_RUNS: "Agent 仍有待处理的聊天消息或未完成的任务",
@@ -87,6 +88,14 @@ function validMutationEnvelope(params) {
     && Number.isSafeInteger(params.createdAt) && params.createdAt >= 0;
 }
 
+function validInitialModel(value) {
+  if (!ownDataObject(value)) return false;
+  const withSource = Object.hasOwn(value, "modelProviderRef");
+  return exactObject(value, ["runtimeAccountId", "model", ...(withSource ? ["modelProviderRef"] : [])])
+    && validOpaqueId(value.runtimeAccountId) && require("./agent-runtime-binding").validBindingModel(value.model)
+    && (!withSource || require("./codex-session-provider").validProviderSelection(value.modelProviderRef));
+}
+
 function validIdList(value) {
   return Array.isArray(value) && value.length <= MAX_BUILTIN_ENSURE_IDS
     && value.every((id) => validOpaqueId(id)) && new Set(value).size === value.length;
@@ -113,10 +122,12 @@ function validateAgentLifecycleParams(method, params) {
     if (ownDataObject(params)) {
       if (Object.hasOwn(params, "initialIdentity")) fields.push("initialIdentity");
       if (Object.hasOwn(params, "initialSoul")) fields.push("initialSoul");
+      if (Object.hasOwn(params, "initialModel")) fields.push("initialModel");
     }
     if (!exactObject(params, fields)
       || !validMutationEnvelope(params) || !BACKEND_ID_PATTERN.test(params.backendId)
       || !validString(params.name, 128) || !validString(params.defaultCwd, 4096, true)
+      || (Object.hasOwn(params, "initialModel") && !validInitialModel(params.initialModel))
       || (Object.hasOwn(params, "initialIdentity")
         && (!validString(params.initialIdentity, 8192) || !params.initialIdentity.trim()))
       || (Object.hasOwn(params, "initialSoul")
@@ -124,7 +135,7 @@ function validateAgentLifecycleParams(method, params) {
           || Buffer.byteLength(initialDefinitionPayload(params), "utf8") > MAX_FRAME_BYTES))) {
       throw protocolError("INVALID_PARAMS");
     }
-    return cloneParams(params);
+    return { ...cloneParams(params), ...(params.initialModel ? { initialModel: { ...params.initialModel } } : {}) };
   }
   const fields = method === "agent.update"
     ? ["operationId", "profileId", "name", "defaultCwd", "expectedUpdatedAt", "createdAt"]
@@ -200,4 +211,5 @@ module.exports = {
   mapAgentLifecycleError,
   validateAgentLifecycleParams,
   validateAgentLifecycleResult,
+  validInitialModel,
 };

@@ -22,7 +22,7 @@
    让它们在本页的浅色下重新解析（scripts/shoggoth-phase11-ui-unit.mjs 校验与源头一致）。 */
 .root {
   color-scheme: light;
-  --ui-canvas: light-dark(#f4f4f4, #18181b);
+  --ui-canvas: light-dark(#f8f8f8, #18181b);
   --ui-surface-1: light-dark(#ffffff, #1f1f23);
   --ui-surface-2: light-dark(#f3f3f3, #28282e);
   --ui-agent-avatar-bg: light-dark(#e9e9e7, #343439);
@@ -45,7 +45,7 @@
   --border: light-dark(#e5e7eb, #2e2e33);
   --accent: light-dark(#2563eb, #3b82f6);
   --row-hover: light-dark(#f9fafb, #232327);
-  --nav-bg: light-dark(#f4f4f4, #202024);
+  --nav-bg: light-dark(#f8f8f8, #202024);
   --nav-hover: light-dark(#e8e8e8, #2c2c31);
 }
 :global(body[data-immersive]) .root { z-index: 1099; }

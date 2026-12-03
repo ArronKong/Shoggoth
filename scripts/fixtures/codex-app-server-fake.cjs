@@ -162,14 +162,14 @@ function emitElicitation(threadId, turnId) {
   }), 20);
 }
 
-function completeTurn(threadId, turnId) {
+function completeTurn(threadId, turnId, text) {
   const current = thread(threadId);
   const turn = current.turns.find((candidate) => candidate.id === turnId);
   if (!turn || turn.status === "completed") return;
   const item = {
     type: "agentMessage",
     id: `answer-${turn.id}`,
-    text: `completed ${turn.id}`,
+    text: typeof text === "string" ? text : `completed ${turn.id}`,
     phase: "final_answer",
     memoryCitation: null,
     delivery: null,
@@ -202,7 +202,7 @@ if (controlledGroup && path.isAbsolute(groupControlPath || "")) {
       fs.unlinkSync(file);
       const responsePath = path.join(groupControlPath, `${request.id}.response.json`);
       if (request.action === "complete") {
-        completeTurn(request.threadId, request.turnId);
+        completeTurn(request.threadId, request.turnId, request.text);
         fs.writeFileSync(responsePath, JSON.stringify({ result: {} }), { mode: 0o600 });
       } else if (request.action === "activity") {
         const marker = request.marker ?? request.title;
@@ -288,14 +288,15 @@ process.stdin.on("data", (chunk) => {
         account: { type: "chatgpt", email: null, planType: "plus" },
         requiresOpenaiAuth: true,
       } });
-    } else if (process.env.CODEX_FAKE_MODEL_CATALOG === "1" && message.method === "model/list") {
-      send({ id: message.id, result: { data: [{
+    } else if (message.method === "model/list") {
+      const data = process.env.CODEX_FAKE_MODEL_CATALOG === "1" ? [{
         id: "fake-model", model: "fake-model", displayName: "Fixture model", description: "Isolated catalog",
         upgrade: null, upgradeInfo: null, availabilityNux: null, modelSpecialty: null,
         hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium",
         inputModalities: ["text"], supportsPersonality: false, multiAgentVersion: null,
         additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null, availableAccessPrograms: null,
-      }], nextCursor: null } });
+      }] : [];
+      send({ id: message.id, result: { data, nextCursor: null } });
     } else if (elicitationEnabled && message.method === "thread/resume") {
       send({ id: message.id, result: threadConfigResponse(thread(message.params.threadId), message.params) });
     } else if (elicitationEnabled && message.method === "thread/inject_items") {

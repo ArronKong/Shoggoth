@@ -7,6 +7,7 @@ import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import { emitGroupChanged } from "../../app/manage-ui/src/lib/groupChat";
 import { formatChatTime } from "../../app/manage-ui/src/lib/chatTime";
+import { parseChatAnnotations } from "../../app/manage-ui/src/lib/chatAnnotations";
 import i18n from "../../app/manage-ui/src/i18n";
 import "../../app/manage-ui/src/styles.css";
 import "../../app/manage-ui/src/manage-skin.css";
@@ -79,7 +80,8 @@ state.fetch = async (url: unknown, init: RequestInit = {}) => {
     writes.push({ path: parsed.pathname, input: JSON.parse(String(init.body)) });
     check(parsed.pathname === "/__api/group-chats/messages", "local actions must never mutate a server");
     const input = JSON.parse(String(init.body)); sends.push({ id, input });
-    const message = { ...allMessages[id][0], id: "sent-" + sends.length, seq: allMessages[id].at(-1)!.seq + 1, body: input.body };
+    const message = { ...allMessages[id][0], id: "sent-" + sends.length, seq: allMessages[id].at(-1)!.seq + 1,
+      body: input.body, attachments: input.attachments ?? [], createdAt: Date.now() };
     allMessages[id].push(message);
     return response({ message, discussionId: null, duplicate: false });
   }
@@ -108,7 +110,8 @@ await i18n.changeLanguage(language);
 document.documentElement.setAttribute("data-theme", theme);
 let root = createRoot(document.getElementById("root")!);
 const mount = (id = groupId) => { groupId = id; root.render(<HashRouter><UiProvider><ScrollbarProvider /><GroupChatPanel key={id} groupId={id} onArchived={() => {}} /></UiProvider></HashRouter>); };
-const ready = () => (document.querySelector("[data-chat-composer] textarea") as HTMLTextAreaElement | null)?.disabled === false;
+const editor = () => document.querySelector<HTMLDivElement>('[data-chat-composer] [role="combobox"]');
+const ready = () => editor()?.getAttribute("aria-disabled") === "false";
 const row = (seq: number) => document.querySelector<HTMLElement>(`[data-group-timeline] [data-seq="${seq}"]`);
 const remount = async () => {
   root.unmount(); root = createRoot(document.getElementById("root")!); mount();
@@ -129,9 +132,10 @@ const menuAction = async (key: string) => {
 const actOn = async (seq: number, key: string) => { await open(seq); await menuAction(key); };
 const undo = async () => { const button = document.querySelector<HTMLButtonElement>(".chat-toast__act"); check(button, "undo offered"); button!.click(); await pause(); };
 const type = async (value: string) => {
-  const textarea = document.querySelector<HTMLTextAreaElement>("[data-chat-composer] textarea")!;
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
-  textarea.dispatchEvent(new Event("input", { bubbles: true })); await pause();
+  const field = editor()!;
+  field.focus();
+  field.replaceChildren(document.createTextNode(value));
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value })); await pause();
 };
 mount();
 state.showDesignState = async (mode: string) => {
@@ -256,12 +260,106 @@ state.runDesignFixture = async () => {
   checks.push("group files scan older history, preserve author/size/time and newest-first order");
   await state.showDesignState("chat");
   check(ready() && row(12), "closing panels restores chat and composer");
-  check(document.querySelector<HTMLTextAreaElement>("[data-chat-composer] textarea")!.value === "Unsent draft survives expanded panels", "expanded panels preserve unsent draft");
+  check(editor()?.textContent?.includes("Unsent draft survives expanded panels"), "expanded panels preserve unsent draft");
   check(Math.abs(timeline.scrollTop - readingTop) < 1, "closing expanded panels preserves reading position");
   await type("");
   checks.push("expanded panels preserve unsent composer and timeline reading position");
   return { passed: true, language, theme, checks, apiWrites: writes.length, providerCalls: 0 };
 };
+state.runExcerptFixture = async () => {
+  await wait(() => ready() && row(12), "group ready to quote");
+  const quote = row(10)!.querySelector<HTMLButtonElement>(`[data-group-message-footer] button[aria-label="${i18n.t("chat.quote")}"]`)!;
+  quote.click();
+  await wait(() => document.querySelector(".chat-quote-bar"), "whole message reply ready");
+  const selectedBubble = row(9)!.querySelector<HTMLElement>("[data-excerpt-event]")!;
+  selectedBubble.scrollIntoView({ block: "center" });
+  const range = document.createRange();
+  range.selectNodeContents(selectedBubble);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges(); selection.addRange(range);
+  const selectedText = selection.toString();
+  check(selectedText.includes("\n\n"), "selection spans two Markdown paragraphs");
+  const displayedText = selectedText.replace("\n\n", "\n");
+  const rect = range.getClientRects()[0];
+  selectedBubble.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true,
+    clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+  await wait(() => document.querySelector(".chat-ctxmenu"), "group selection context menu opened");
+  const items = Array.from(document.querySelectorAll(".chat-ctxmenu [role=menuitem]"));
+  check(items.length === 1 && items[0].textContent === i18n.t("chat.copy"), "selection context menu has one copy action");
+  await menuAction("chat.copy");
+  check(state.clipboardText === selectedText, "group selection copy preserves the exact displayed text across paragraphs");
+  selection.removeAllRanges(); selection.addRange(range);
+  selectedBubble.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  await wait(() => document.querySelector(".chat-excerpt-popup.is-actions button"), "group selection menu");
+  check(document.querySelectorAll(".chat-excerpt-popup.is-actions button").length === 1, "group offers selection quoting");
+  document.querySelector<HTMLButtonElement>(".chat-excerpt-popup.is-actions button")!.click();
+  await wait(() => document.querySelector(".chat-excerpt-confirm"), "group comment editor");
+  check(document.querySelectorAll(".chat-excerpt-editor button").length === 1, "comment editor has only its confirm action");
+  const inputValue = theme === "dark" ? "   " : language === "en" ? "Which part changed?" : "哪一部分更新了？";
+  const comment = inputValue.trim();
+  const expectedReplyLabel = comment || displayedText;
+  const expectedFields = comment ? [displayedText, comment] : [displayedText];
+  const fieldsMatch = (root: Element) => {
+    const values = Array.from(root.querySelectorAll("dd"), field => field.textContent);
+    return values.length === expectedFields.length && values.every((value, index) => value === expectedFields[index]);
+  };
+  const commentInput = document.querySelector<HTMLInputElement>(".chat-excerpt-editor input")!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(commentInput, inputValue);
+  commentInput.dispatchEvent(new Event("input", { bubbles: true }));
+  await pause();
+  document.querySelector<HTMLButtonElement>(".chat-excerpt-confirm")!.click();
+  await wait(() => document.querySelector(".chat-excerpt-strip button"), "group excerpt added");
+  await remount();
+  await wait(() => document.querySelector(".chat-excerpt-strip button"), "group draft survives reopening");
+  mount("h");
+  await wait(() => ready() && document.body.textContent?.includes("Group h"), "other group available");
+  check(!document.querySelector(".chat-excerpt-strip"), "equal message IDs in another group keep independent drafts");
+  mount("g");
+  await wait(() => ready() && document.querySelector(".chat-excerpt-strip button"), "original selection restored");
+  await type("Reply to the selected group message");
+  document.querySelector<HTMLButtonElement>(".chat-send")!.click();
+  await wait(() => sends.length === 1 && row(13), "group send acknowledged");
+  check(sends[0].input.replyTo === 10 && sends[0].input.ownerScope === "owner-a", "sending preserves group quote and owner");
+  const submitted = parseChatAnnotations(sends[0].input.body);
+  check(submitted?.notes.length === 1 && submitted.notes[0].text === selectedText && submitted.notes[0].comment === comment
+    && submitted.body === "Reply to the selected group message", "group receives exact multiline selection and typed body");
+  await wait(() => !document.querySelector(".chat-excerpt-strip"), "group receipt consumes its excerpts");
+  const heading = language === "en" ? "Annotation 1" : "注释 1";
+  allMessages.g.push({ ...allMessages.g[9], id: "annotation-response", seq: 14, body: "### " + heading + "\n\nA separate **answer**." });
+  allMessages.g.push({ ...allMessages.g[9], id: "plain-response", seq: 15, body: "A reply with `example code` and no heading." });
+  await remount();
+  await wait(() => row(14)?.querySelector("[data-chat-annotation-reply]"), "group answer restored after reopening");
+  const answer = row(14)!.querySelector<HTMLElement>("[data-chat-annotation-reply]")!;
+  check(answer.querySelector("[data-chat-reply-comment]") === answer.firstElementChild && answer.firstElementChild?.textContent === expectedReplyLabel
+    && answer.querySelector<HTMLElement>("[data-chat-annotation-answer]")?.innerText.trim() === "A separate answer."
+    && answer.querySelector("strong")?.textContent === "answer", "the comment or full selected text sits above its formatted group reply");
+  const bubble = row(13)!.querySelector<HTMLElement>(".chat-bubble")!;
+  const notes = bubble.querySelector<HTMLOListElement>("ol[data-chat-sent-annotations]")!;
+  check(bubble.innerText.includes("Reply to the selected group message") && notes.querySelector("li")?.value === 1,
+    "typed text and numbered selection share the ordinary sent bubble");
+  check(fieldsMatch(notes) && notes.querySelector("dt")?.textContent === i18n.t("excerpt.source"), "inline original text and localized fields");
+  const label = getComputedStyle(notes.querySelector("dt")!), marker = getComputedStyle(notes.querySelector("li")!, "::marker");
+  check(label.fontSize === "12px" && marker.color === label.color && marker.fontSize === label.fontSize && label.fontWeight === "400",
+    "group sent numbers and labels share the same small regular grey type");
+  check(!row(13)!.innerText.includes("chat-annotations/v1") && !row(13)!.querySelector("[data-chat-annotation-count]"), "no wire format or count button");
+  const plain = row(15)?.querySelector<HTMLElement>("[data-chat-annotation-reply]");
+  check(plain?.getAttribute("data-chat-annotation-reply") === "1" && plain.firstElementChild?.textContent === expectedReplyLabel
+    && plain.querySelector("code")?.textContent === "example code",
+    "an answer without a marker still provides its submitted source");
+  row(13)!.querySelector<HTMLButtonElement>("[data-group-message-footer] .chat-copybtn")!.click();
+  await wait(() => state.clipboardText?.includes("1. " + i18n.t("excerpt.source")), "copy uses the visible numbered fields");
+  row(14)!.querySelector<HTMLButtonElement>("[data-group-message-footer] .chat-copybtn")!.click();
+  await wait(() => state.clipboardText === "A separate **answer**.", "copy preserves answer Markdown without the hidden label");
+  answer.focus();
+  await wait(() => document.querySelector("[data-chat-annotation-hint] dd"),
+    `keyboard focus opens contextual details (active=${document.activeElement === answer}, visible=${answer.matches(":focus-visible")}, focused window=${document.hasFocus()})`);
+  check(fieldsMatch(document.querySelector("[data-chat-annotation-hint]")!), "reply points to the exact source and optional comment after reopening");
+  const replyLabel = getComputedStyle(answer.firstElementChild!), hintLabel = getComputedStyle(document.querySelector("[data-chat-annotation-hint] dt")!);
+  check(replyLabel.color === hintLabel.color && replyLabel.fontSize === hintLabel.fontSize, "reply comment matches the tooltip label");
+  check(writes.length === 1, "only the requested group message is sent");
+  return { passed: true, language, theme, checks: ["copy the selected text, restore draft, isolate group, send inline notes and focus plain reply for its source"], apiWrites: writes.length };
+};
+
 state.runFixture = async () => {
   const checks: string[] = [];
   const menuActions = ["chat.copy", "chat.quote", ...(MESSAGE_DELETION_ENABLED ? ["chat.deleteLocal"] : [])];
@@ -338,7 +436,7 @@ state.runFixture = async () => {
   await wait(() => row(2), "older messages loaded");
   await open(7);
   const attachmentMenu = Array.from(document.querySelectorAll(".chat-ctxmenu button")).map(button => button.textContent);
-  check(JSON.stringify(attachmentMenu) === JSON.stringify(menuActions.slice(1).map(key => i18n.t(key))), "attachment-only menu keeps quote without offering empty copy");
+  check(JSON.stringify(attachmentMenu) === JSON.stringify(menuActions.map(key => i18n.t(key))), "attachment-only messages offer copying the attachment and quoting its source");
   document.querySelector(".chat-ctxmenu")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await wait(() => !document.querySelector(".chat-ctxmenu"), "attachment-only menu dismissed");
   if (MESSAGE_DELETION_ENABLED) {
@@ -366,7 +464,7 @@ state.runFixture = async () => {
   checks.push("owner isolation; stale menu and delayed history read fenced; original saved pins retained");
   const quoteButton = row(10)!.querySelector<HTMLButtonElement>(`[data-group-message-footer] button[aria-label="${i18n.t("chat.quote")}"]`)!;
   quoteButton.click();
-  await wait(() => document.activeElement === document.querySelector("[data-chat-composer] textarea"), "footer quote focuses the composer");
+  await wait(() => document.activeElement === editor(), "footer quote focuses the composer");
   const chip = document.querySelector(".chat-quote-bar")!;
   check(chip?.querySelector(".chat-quote-bar__text")?.textContent?.includes("New owner:"), "quote uses existing group reply chip");
   const marker = chip.querySelector(".chat-quote-icon path")!;

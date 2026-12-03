@@ -22,6 +22,7 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
 
   MCP_AUTH_REQUIRED: "此连接器需要登录或补填授权凭据",
   MCP_API_KEY_INVALID: "此 API Key 未被 MCP 服务识别，请从官方 MCP 页面获取密钥并在当前连接中更新",
+  MCP_GEMINI_NOTEBOOK_API_DISABLED: "请在 Google OAuth 客户端所属项目启用 Gemini Notebook API，再检查连接",
   MCP_SERVER_ACCESS_DENIED: "MCP 服务拒绝此连接（HTTP 403），请向服务方确认客户端准入或访问限制",
   MCP_SERVER_START_FAILED: "MCP 连接器未能启动",
   MCP_SERVER_EXITED: "MCP 连接器进程已退出",
@@ -46,6 +47,8 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
   MCP_OAUTH_DENIED: "连接器授权被拒绝",
   MCP_OAUTH_REGISTRATION_DENIED: "服务拒绝了 OAuth 客户端注册，请确认该服务允许当前客户端，或使用服务方批准的 OAuth 客户端",
   MCP_OAUTH_FAILED: "连接器授权未完成，请检查 OAuth 客户端与回调地址",
+  MCP_COMPOSIO_AUTH_FAILED: "Composio 授权或事件通道确认未完成，请重试",
+  MCP_COMPOSIO_PROJECT_IN_USE: "当前守望已绑定另一个 Composio 项目",
   MCP_SERVER_PROBE_FAILED: "连接器就绪检查失败，请核对配置",
   MCP_CONNECTORS_UNAVAILABLE: "MCP 连接器暂时不可用",
   MCP_REQUEST_STORE_CORRUPT: "连接器请求记录无法验证",

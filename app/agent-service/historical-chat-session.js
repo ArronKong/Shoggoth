@@ -9,4 +9,10 @@ function isHistoricalChatSession(session) {
       && session.retiredRuntimeSessions.length > 0);
 }
 
-module.exports = { isHistoricalChatSession };
+// Memory maintenance and recall must agree before either reads a transcript.
+function isMemorySourceSession(session, sessions, isPrivateSession) {
+  return isHistoricalChatSession(session) && !isPrivateSession?.(session.sessionKey)
+    && !sessions.getCronSessionOrigin?.(session.sessionKey);
+}
+
+module.exports = { isHistoricalChatSession, isMemorySourceSession };

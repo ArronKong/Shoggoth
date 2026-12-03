@@ -313,6 +313,7 @@ function UiInner({ children }: { children: ReactNode }) {
               {promptState?.multiline ? (
                 <textarea
                   ref={promptInputRef as RefObject<HTMLTextAreaElement>}
+                  aria-label={promptState?.title || t("common.confirm")}
                   className="field-textarea"
                   rows={4}
                   value={promptValue}
@@ -322,12 +323,13 @@ function UiInner({ children }: { children: ReactNode }) {
               ) : (
                 <input
                   ref={promptInputRef as RefObject<HTMLInputElement>}
+                  aria-label={promptState?.title || t("common.confirm")}
                   className="field-input"
                   value={promptValue}
                   placeholder={promptState?.placeholder}
                   onChange={(e) => setPromptValue(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !promptBlocked) {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && !promptBlocked) {
                       closePrompt(promptState?.requestId, promptTrimmed);
                     }
                   }}

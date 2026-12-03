@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import mediaTypes from "../../../managed-agent-file-media-types.json";
 import { getManagedAgentFile, managedAgentFileUrl } from "../api/client";
 import type { managedAgentFileFromHref } from "../lib/appLinks";
-import { managedAgentFileLinksInMarkdown } from "../lib/markdown";
+import { managedAgentFileLinksInMarkdown, sessionImageLinksInMarkdown, type SessionImageLink } from "../lib/markdown";
 import { CHAT_MEDIA_READY_EVENT } from "../lib/chatReplyScroll";
+import { ChatMediaContext } from "./ChatMediaContext";
 import type { ChatLightboxMedia } from "./ChatMediaLightbox";
 import styles from "./ChatPublishedMedia.module.css";
 
@@ -130,16 +131,61 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
   );
 }
 
+function SessionImageMedia({ image: { src, label }, onOpen }: {
+  image: SessionImageLink;
+  onOpen: (src: string, kind: MediaKind) => void;
+}) {
+  const { t } = useTranslation();
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const readingPosition = useRef<{ viewport: HTMLElement; top: number; height: number }>();
+
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+  }, [src]);
+
+  useLayoutEffect(() => {
+    const previous = readingPosition.current;
+    readingPosition.current = undefined;
+    if (!loaded || !previous) return;
+    const { viewport, top, height } = previous;
+    const addedHeight = viewport.scrollHeight - height;
+    if (addedHeight <= 0 || Math.abs(viewport.scrollTop - top) > 2) return;
+    viewport.dispatchEvent(new Event(CHAT_MEDIA_READY_EVENT));
+  }, [loaded]);
+
+  if (failed) return null;
+  const openLabel = t("chat.publishedImageOpen", { name: label });
+  const showPreview = (element: HTMLElement) => {
+    const viewport = element.closest<HTMLElement>("[data-chat-media-viewport]");
+    if (!loaded && viewport?.clientHeight && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2) {
+      readingPosition.current = { viewport, top: viewport.scrollTop, height: viewport.scrollHeight };
+    }
+    setLoaded(true);
+  };
+  return (
+    <div className={styles.media} hidden={!loaded} data-chat-session-image>
+      <button type="button" className={styles.open} onClick={() => onOpen(src, "image")} aria-label={openLabel} title={openLabel}>
+        <img className="chat-att-thumb" src={src} alt={label} decoding="async"
+          onLoad={event => showPreview(event.currentTarget)} onError={() => setFailed(true)} />
+      </button>
+    </div>
+  );
+}
+
 export default function ChatPublishedMedia({ markdownParts, onOpen }: {
   markdownParts: readonly string[];
   onOpen: (src: string, kind: MediaKind) => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
+  const imageContext = useContext(ChatMediaContext);
   const files = useMemo(() => managedAgentFileLinksInMarkdown(markdownParts, window.location.href), [markdownParts]);
-  const hasFiles = files.size > 0;
+  const sessionImages = useMemo(() => sessionImageLinksInMarkdown(markdownParts, imageContext), [markdownParts, imageContext]);
+  const hasMedia = files.size > 0 || sessionImages.length > 0;
   useEffect(() => {
-    if (!hasFiles || nearViewport) return;
+    if (!hasMedia || nearViewport) return;
     // The reply body is laid out even while the preview row has no visible children.
     const body = rowRef.current?.previousElementSibling;
     if (!body || typeof IntersectionObserver !== "function") {
@@ -153,12 +199,13 @@ export default function ChatPublishedMedia({ markdownParts, onOpen }: {
     });
     observer.observe(body);
     return () => observer.disconnect();
-  }, [hasFiles, nearViewport]);
+  }, [hasMedia, nearViewport]);
 
-  if (!hasFiles) return null;
+  if (!hasMedia) return null;
   return (
     <div ref={rowRef} className={`chat-att-row ${styles.row}`}>
       {nearViewport && Array.from(files, ([key, file]) => <PublishedMedia key={key} file={file} onOpen={onOpen} />)}
+      {nearViewport && sessionImages.map(image => <SessionImageMedia key={image.src} image={image} onOpen={onOpen} />)}
     </div>
   );
 }

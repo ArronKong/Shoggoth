@@ -438,17 +438,17 @@
     },
     {
       "name": "cross-spawn",
-      "version": "7.0.6",
+      "version": "7.1.2",
       "license": "MIT",
-      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
       "distributed": true,
       "scopes": [
         "desktop"
       ],
       "licenseFiles": [
-        "licenses/npm/cross-spawn@7.0.6/LICENSE"
+        "licenses/npm/cross-spawn@7.1.2/LICENSE"
       ],
-      "source": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
+      "source": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz"
     },
     {
       "name": "csstype",
@@ -1269,6 +1269,20 @@
       "source": "https://registry.npmjs.org/punycode.js/-/punycode.js-2.3.1.tgz"
     },
     {
+      "name": "pusher-js",
+      "version": "8.6.0",
+      "license": "MIT",
+      "integrity": "sha512-wShJPfCS/kYkCBVzVW67wa9cnQIgHTszEK2XHNrFkOgGruuGw081aERAxfRjfdFU+WcIt8x6dvbwkTW4iZuQ8Q==",
+      "distributed": true,
+      "scopes": [
+        "desktop"
+      ],
+      "licenseFiles": [
+        "licenses/npm/pusher-js@8.6.0/LICENCE"
+      ],
+      "source": "https://registry.npmjs.org/pusher-js/-/pusher-js-8.6.0.tgz"
+    },
+    {
       "name": "qrcode-generator",
       "version": "2.0.4",
       "license": "MIT",
@@ -1312,31 +1326,31 @@
     },
     {
       "name": "react-router-dom",
-      "version": "7.18.4",
+      "version": "7.18.7",
       "license": "MIT",
-      "integrity": "sha512-yrfmJHIpDG7taCpqKjT1G5B6q3O2K+RN8/fgNf0lTjCwiPbQ0ei6vXX9ZjQR+7ld8Tr7Z5xmyMnZ8YJrphWQUw==",
+      "integrity": "sha512-EBWBKV1TjvScebAIvidowN0Bfh9Bg7p54IDBRVJkFXz0wBKTBblDNLxUvCewx/GdzTiC7VWV/MOjWqsLWEMygA==",
       "distributed": true,
       "scopes": [
         "frontend"
       ],
       "licenseFiles": [
-        "licenses/npm/react-router-dom@7.18.4/LICENSE.md"
+        "licenses/npm/react-router-dom@7.18.7/LICENSE.md"
       ],
-      "source": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-7.18.4.tgz"
+      "source": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-7.18.7.tgz"
     },
     {
       "name": "react-router",
-      "version": "7.18.4",
+      "version": "7.18.7",
       "license": "MIT",
-      "integrity": "sha512-PUPQcMhMGRAslLcvtlPz/kmzBEWPhLdgLFrL7pLNepBL6dX0lWj4WD2cUYVgYCuT3jxvghYFg81cDTj44DhetQ==",
+      "integrity": "sha512-nXl672FFobymVY/Ywbo0DnlXV/+VXOB5pOslCeuVqoegwwL7sau2yASdyGoWHvPRxAoqUBrAiFZRdli4nT7Wow==",
       "distributed": true,
       "scopes": [
         "frontend"
       ],
       "licenseFiles": [
-        "licenses/npm/react-router@7.18.4/LICENSE.md"
+        "licenses/npm/react-router@7.18.7/LICENSE.md"
       ],
-      "source": "https://registry.npmjs.org/react-router/-/react-router-7.18.4.tgz"
+      "source": "https://registry.npmjs.org/react-router/-/react-router-7.18.7.tgz"
     },
     {
       "name": "react",
@@ -1495,17 +1509,17 @@
     },
     {
       "name": "set-cookie-parser",
-      "version": "2.7.2",
+      "version": "2.7.3",
       "license": "MIT",
-      "integrity": "sha512-oeM1lpU/UvhTxw+g3cIfxXHyJRc/uidd3yK1P242gzHds0udQBYzs3y8j4gCCW+ZJ7ad0yctld8RYO+bdurlvw==",
+      "integrity": "sha512-irZHtTqurLna57KQG/s+fzOwv/J6XSH4cs8M/vsrY3uCaQ3S6+QJguAH0WdN47SXlk82voMZ4naWMQf8fdEoIg==",
       "distributed": true,
       "scopes": [
         "frontend"
       ],
       "licenseFiles": [
-        "licenses/npm/set-cookie-parser@2.7.2/LICENSE"
+        "licenses/npm/set-cookie-parser@2.7.3/LICENSE"
       ],
-      "source": "https://registry.npmjs.org/set-cookie-parser/-/set-cookie-parser-2.7.2.tgz"
+      "source": "https://registry.npmjs.org/set-cookie-parser/-/set-cookie-parser-2.7.3.tgz"
     },
     {
       "name": "shebang-command",
@@ -1591,6 +1605,20 @@
         "licenses/npm/tslib@2.8.1/LICENSE.txt"
       ],
       "source": "https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz"
+    },
+    {
+      "name": "tweetnacl",
+      "version": "1.0.3",
+      "license": "Unlicense",
+      "integrity": "sha512-6rt+RN7aOi1nGMyC4Xa5DdYiukl2UWCbcJft7YhxReBGQD7OAM8Pbxw6YMo4r2diNEA8FEmu32YOn9rhaiE5yw==",
+      "distributed": true,
+      "scopes": [
+        "desktop"
+      ],
+      "licenseFiles": [
+        "licenses/npm/tweetnacl@1.0.3/LICENSE"
+      ],
+      "source": "https://registry.npmjs.org/tweetnacl/-/tweetnacl-1.0.3.tgz"
     },
     {
       "name": "type-fest",
@@ -1706,17 +1734,17 @@
     },
     {
       "name": "ws",
-      "version": "8.21.0",
+      "version": "8.23.1",
       "license": "MIT",
-      "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==",
+      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
       "distributed": true,
       "scopes": [
         "desktop"
       ],
       "licenseFiles": [
-        "licenses/npm/ws@8.21.0/LICENSE"
+        "licenses/npm/ws@8.23.1/LICENSE"
       ],
-      "source": "https://registry.npmjs.org/ws/-/ws-8.21.0.tgz"
+      "source": "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz"
     },
     {
       "name": "zod",

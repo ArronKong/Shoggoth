@@ -89,6 +89,7 @@ function buildSandboxPageHtml({
 </head>
 <body>
   <div id="root"></div>
+  <script id="spk-source-snapshot" type="application/json">{}</script>
   <script>${escapeInlineScript(runtimeJs)}</script>
   <script>
     (function () {

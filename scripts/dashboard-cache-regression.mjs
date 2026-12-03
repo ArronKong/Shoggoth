@@ -229,6 +229,16 @@ test("activityPage 拒绝错误容器形状", () => {
   assert.equal(encodeDashboardCache(makeSummary({ activityPage }), TODAY_NOON), null);
 });
 
+test("灵感动态可从缓存恢复，守望消息不写入本地缓存", () => {
+  const watch = makeActivity({ kind: "condition_watch", severity: "success", summary: "私人邮件提醒" });
+  const idea = makeActivity({ id: "idea", kind: "inspiration", inspiration: { ideaId: "idea", runId: "round", status: "completed" } });
+  const items = [watch, idea];
+  const summary = makeSummary({ activityPage: { items, degradedSources: [], hasMore: false } });
+  const raw = encodeDashboardCache(summary, TODAY_NOON);
+  assert.doesNotMatch(raw, /私人邮件提醒/u);
+  assert.deepEqual(decodeDashboardCache(raw, TODAY_NOON)?.activityPage.items, [idea]);
+});
+
 for (const [name, overrides] of [
   ["id 非字符串", { id: {} }],
   ["backendId 非字符串", { backendId: {} }],

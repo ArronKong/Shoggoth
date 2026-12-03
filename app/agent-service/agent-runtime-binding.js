@@ -57,16 +57,17 @@ function validateAgentRuntimeBinding(value) {
     runtimeAccountId: value.runtimeAccountId }); } catch { throw bindingError("INVALID"); }
   return Object.fromEntries(fields.map((key) => [key, value[key]]));
 }
-function initialBinding(profile) {
+function initialBinding(profile, defaultModel) {
   const createdAt = profile.createdAt ?? 0;
   return validateAgentRuntimeBinding({
     id: bindingId(profile.id, profile.runtimeProfileId), profileId: profile.id,
     runtime: profile.runtime, runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId,
     label: null, enabled: true, revision: 1, createdAt, updatedAt: Math.max(createdAt, profile.updatedAt ?? 0),
+    ...(defaultModel !== undefined ? { defaultModel } : {}),
   });
 }
-function withInitialBinding(profile) {
-  const binding = initialBinding(profile);
+function withInitialBinding(profile, defaultModel) {
+  const binding = initialBinding(profile, defaultModel);
   return { ...profile, defaultBindingId: binding.id, bindingsRevision: 1, bindings: [binding], bindingOperations: [] };
 }
 function validateBindingState(profile) {

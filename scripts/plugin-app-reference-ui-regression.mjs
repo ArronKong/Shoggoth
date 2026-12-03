@@ -8,13 +8,18 @@ import { createRequire } from "node:module";
 
 const root = path.resolve(import.meta.dirname, "..");
 const uiRoot = path.join(root, "app/manage-ui");
-const { build } = createRequire(path.join(uiRoot, "package.json"))("esbuild");
+const uiRequire = createRequire(path.join(uiRoot, "package.json"));
+const { build } = uiRequire("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-plugin-app-reference-ui-"));
 const outputDir = path.join(root, ".artifacts/plugin-app-reference-ui-fixture");
 fs.mkdirSync(outputDir, { recursive: true });
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/plugin-app-reference.tsx")], bundle: true,
     format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+    alias: {
+      react: path.dirname(uiRequire.resolve("react/package.json")),
+      "react-dom": path.dirname(uiRequire.resolve("react-dom/package.json")),
+    },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent" });
   const page = path.join(temp, "index.html");

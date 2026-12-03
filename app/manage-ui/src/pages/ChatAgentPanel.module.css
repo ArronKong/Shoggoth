@@ -62,6 +62,18 @@ button.avatarEdit, button.avatarEdit:hover:not(:disabled) {
 }
 .identity { min-width: 0; flex: 1; }
 .name { overflow-wrap: anywhere; font-size: var(--chat-profile-name-size); line-height: var(--chat-profile-name-leading); }
+button.nameButton, button.nameButton:hover:not(:disabled) {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.nameButton:is(:hover, :focus-visible):not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .backend { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .profileMeta, .count, .note { color: var(--muted-fg); font-size: 12px; line-height: 20px; }
 .count { margin: -8px 0 4px; }

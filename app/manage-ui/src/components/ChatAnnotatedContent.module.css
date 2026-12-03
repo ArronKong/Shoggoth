@@ -1,0 +1,51 @@
+.notes.notes {
+  list-style: decimal outside;
+  padding-inline-start: 1.55em;
+  margin: 0;
+  font-weight: 400;
+}
+:not(:first-child).notes { margin-block-start: 1em; }
+.notes > li { padding-inline-start: 4px; margin: 0; }
+.notes > li + li { margin-block-start: 1em; }
+.notes li::marker { font-variant-numeric: tabular-nums; }
+.notes li::marker, .notes dt {
+  color: color-mix(in srgb, currentColor 30%, var(--muted, #6b7280));
+  font-size: 12px;
+  font-weight: 400;
+}
+.notes dt { line-height: 16px; }
+.fields, .fields dt, .fields dd { margin: 0; padding: 0; }
+.fields dd { margin-block-start: .18em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fields dd + dt { margin-block-start: .55em; }
+.reply { display: flow-root; border-radius: 4px; }
+.reply + .reply { margin-block-start: 24px; }
+.replyComment { display: flex; align-items: flex-start; gap: 4px; line-height: 16px; margin-block-end: 4px; }
+.replyComment > svg { flex: none; width: 14px; height: auto; margin-block-start: 1px; }
+.replyComment > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answer { display: flow-root; }
+.answer > :nth-child(1 of :not([hidden])) { margin-block-start: 0; }
+.answer > :last-child { margin-block-end: 0; }
+.reply:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
+.reply[data-popup-open] { background: color-mix(in srgb, currentColor 4%, transparent); }
+.positioner { z-index: 70; max-width: calc(100vw - 20px); }
+:global(body[data-immersive]) .positioner { z-index: 1060; }
+.hint {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(386px, var(--available-width), calc(100vw - 20px));
+  max-height: min(45vh, var(--available-height));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+  border: 1px solid var(--ui-control-border);
+  border-radius: 12px;
+  background: var(--ui-surface-1);
+  color: var(--ui-text-1);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 9%);
+  font-size: 14px;
+  line-height: 1.5;
+  user-select: text;
+}
+.hint dt, .replyComment { color: var(--ui-text-2); font-size: 12px; font-weight: 400; }
+:global(body[data-immersive]) .replyComment { color-scheme: dark; }
+.hint .fields + .fields { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ui-hairline); }

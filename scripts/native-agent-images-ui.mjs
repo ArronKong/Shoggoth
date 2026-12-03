@@ -5,6 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { viteArtworkFixturePlugin } from "./fixtures/vite-artwork-esbuild.cjs";
 const require = createRequire(import.meta.url);
 const { startStaticServer } = require("../app/static-server.js");
 const { UI_CONTENT_SECURITY_POLICY } = require("../app/ui-content-security.js");
@@ -18,31 +19,47 @@ const screenshotDir = screenshotArgument >= 0 ? path.resolve(process.argv[screen
 if (screenshotDir) fs.mkdirSync(screenshotDir, { recursive: true });
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="360"><rect width="800" height="360" rx="24" fill="#dae5ee"/><circle cx="160" cy="160" r="90" fill="#4e7597"/><path d="M310 300 460 70 650 300Z" fill="#d78850"/><text x="32" y="332" font-family="sans-serif" font-size="22" fill="#243b50">Native Agent image preview</text></svg>';
 fs.writeFileSync(path.join(temp, "preview.svg"), svg);
+fs.mkdirSync(path.join(temp, "images"), { recursive: true });
+const linkedJpg = path.join(temp, "images", "1.jpg");
+fs.copyFileSync(path.join(root, "scripts/fixtures/chat-composer-gallery/immersive-frame.jpg"), linkedJpg);
 fixture.history[1].content[0].text += "\n\n![宽图](./preview.svg)";
+fixture.history.push({
+  id: "linked-image",
+  role: "assistant",
+  content: [{ type: "text", text: "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)" }],
+});
 const requests = [];
+const reveals = [];
 const originalRead = fixture.backend.readSessionImage.bind(fixture.backend);
 fixture.backend.readSessionImage = async (key, ref) => { requests.push({ key, ref }); return originalRead(key, ref); };
 let mediaServer, server;
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/native-agent-images.tsx")], bundle: true, format: "esm",
-    define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
+    define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
+    external: ["/fonts/*"],
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",
-    plugins: process.env.IMAGE_SOURCE_REF ? [{ name: "baseline", setup(builder) {
+    plugins: [viteArtworkFixturePlugin(root), ...(process.env.IMAGE_SOURCE_REF ? [{ name: "baseline", setup(builder) {
       builder.onLoad({ filter: /\/manage-ui\/src\/(?:lib\/(?:markdown|agentMedia)\.ts|components\/ChatMarkdown\.tsx|pages\/ChatPage\.tsx)$/ }, ({ path: file }) => ({
         contents: execFileSync("git", ["show", `${process.env.IMAGE_SOURCE_REF}:${path.relative(root, file)}`],
           { cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }), loader: file.endsWith("tsx") ? "tsx" : "ts", resolveDir: path.dirname(file),
       }));
-    } }] : [],
+    } }] : [])],
   });
-  const seed = JSON.stringify({ key: fixture.key, otherKey: fixture.otherKey, agentId: fixture.agentId, history: fixture.history });
+  const seed = JSON.stringify({ key: fixture.key, otherKey: fixture.otherKey, agentId: fixture.agentId, history: fixture.history, linkedJpg: fs.realpathSync(linkedJpg) });
   fs.writeFileSync(path.join(temp, "seed.js"), `window.imageFixture=${seed};`);
   fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><title>原生 Agent 图片修复验证</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}#checks{position:fixed;right:8px;top:8px;z-index:99999;background:white;padding:6px;font:12px sans-serif;max-width:300px}#status{display:block;max-height:130px;overflow:auto}</style><details id="checks"><summary>隔离图片验证</summary><button id="run-checks">运行检查</button><span id="status">真实图片文件与原生后端读取链路</span></details><div id="root"></div><script src="seed.js"></script><script type="module" src="fixture.js"></script>');
-  mediaServer = await startStaticServer(0, { registry: { getBackend: id => id === "shoggoth" ? fixture.backend : null },
-    homeDir: temp, userDataRoot: path.join(temp, "server-data") });
+  mediaServer = await startStaticServer(0, {
+    registry: { getBackend: id => id === "shoggoth" ? fixture.backend : null },
+    hostOps: { reveal: target => { reveals.push(target); return true; } },
+    homeDir: temp,
+    userDataRoot: path.join(temp, "server-data"),
+  });
   server = http.createServer((req, res) => {
     const pathname = new URL(req.url, "http://fixture").pathname;
-    if (pathname.startsWith("/__api/sessions/image")) {
-      const proxy = http.request(mediaServer.url + req.url, { headers: { ...req.headers, host: new URL(mediaServer.url).host } }, response => {
+    if (pathname.startsWith("/__api/sessions/image") || pathname === "/__api/sessions/locate-file" || pathname === "/__api/host/reveal-path") {
+      const headers = { ...req.headers, host: new URL(mediaServer.url).host };
+      if (headers.origin) headers.origin = mediaServer.url;
+      const proxy = http.request(mediaServer.url + req.url, { method: req.method, headers }, response => {
         res.writeHead(response.statusCode, response.headers); response.pipe(res);
       });
       proxy.on("error", error => res.destroy(error)); req.pipe(proxy); return;
@@ -94,7 +111,8 @@ console.log(JSON.stringify({...result,nativeMouseZoom:true,nativeEscape:true}));
     assert.equal(status, 0);
     assert.equal((stdout.match(/"passed":true/g) || []).length, 2);
     assert.ok(requests.length > 0 && requests.every(request => request.key === fixture.key), "only the displayed session requests native images");
-    console.log(`native-agent-images-ui: PASS (${requests.length} real image reads)`);
+    assert.deepEqual(reveals, [fs.realpathSync(linkedJpg), fs.realpathSync(linkedJpg)], "relative image links reveal the real workspace file in Finder");
+    console.log(`native-agent-images-ui: PASS (${requests.length} real image reads, ${reveals.length} Finder reveals)`);
   }
 } finally {
   if (server) await new Promise(resolve => server.close(resolve));

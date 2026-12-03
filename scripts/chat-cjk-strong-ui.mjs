@@ -28,7 +28,7 @@ try {
   });
   fs.writeFileSync(path.join(temp, "index.html"), `<!doctype html><meta charset="utf-8"><title>中文 Markdown 加粗兼容验证</title>
 <link rel="stylesheet" href="fixture.css"><style>
-html,body{margin:0;min-height:100%;background:#f4f4f4}.fixture-main{display:block!important;height:auto!important;min-height:100vh;padding:32px;box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#f8f8f8}.fixture-main{display:block!important;height:auto!important;min-height:100vh;padding:32px;box-sizing:border-box}
 .fixture-main section{margin-bottom:24px}.fixture-main h1{font-size:24px;margin:0 0 8px}.fixture-caption{color:#788395;margin:0 0 24px}
 .fixture-main .chat-group{margin:0}.fixture-main .chat-group__stack{max-width:100%}
 #screenshot-content{min-height:0}

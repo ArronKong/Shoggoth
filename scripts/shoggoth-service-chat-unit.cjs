@@ -246,6 +246,9 @@ function fixture(overrides = {}) {
     productStore,
     chatSessionStore,
     coordinator,
+    getReadableInstanceNonce: overrides.getReadableInstanceNonce,
+    isInternalSession: overrides.isInternalSession,
+    getCodexDesktopSessionOrigin: overrides.getCodexDesktopSessionOrigin,
     ...(overrides.transcriptStore ? { transcriptStore: { displayEvent: (_profile, _session, event) => event, ...overrides.transcriptStore } } : {}),
     cursorSecret: Buffer.alloc(32, 11),
     now: () => 1000,
@@ -626,6 +629,42 @@ test("基础 list/get 方法稳定分页、按 query 过滤并拒绝篡改与跨
     controller.handle("run.get", { runId: "missing" }, "run-missing"),
     (error) => error.code === "WORK_RUN_NOT_FOUND",
   );
+});
+
+test("启动读取只返回同一健康实例中指定助理的可见本地转录", async () => {
+  const nonce = "a".repeat(48), startup = { backendId: "shoggoth", agentId: profile().agentId, instanceNonce: nonce };
+  let readable = nonce, internal = false, desktop = false;
+  const events = [{ id: "saved", seq: 1, kind: "user", runId: null, contextExcluded: false, occurredAt: 101, content: { text: "saved reply" } }];
+  const f = fixture({ getReadableInstanceNonce: () => readable, isInternalSession: () => internal,
+    getCodexDesktopSessionOrigin: () => desktop ? { source: "codex-desktop" } : {},
+    transcriptStore: { ensureSession() {}, listEvents: () => events, importHistoryItems() { assert.fail("no Runtime import"); },
+      getSessionDerivedTitle() { return null; } } });
+  const target = () => f.controller.handle("chat.history.target", { sessionKey: SESSION_KEY, startup });
+  const bound = { ...startup, profileId: PROFILE_ID, runtimeBindingId: null };
+  const read = (owner = bound) => f.controller.handle("chat.history", { sessionKey: SESSION_KEY, startup: owner, cursor: null, limit: 10 });
+  try {
+    await f.controller.open();
+    assert.deepEqual(await target(), { profileId: PROFILE_ID, runtimeBindingId: null });
+    assert.equal((await read()).messages[0].id, "saved");
+    await assert.rejects(read({ ...bound, runtimeBindingId: SESSION_ID }), { code: "TRANSCRIPT_SOURCE_CHANGED" });
+    await assert.rejects(read({ ...bound, agentId: "another" }), { code: "BACKEND_NOT_READY" });
+    await assert.rejects(read({ ...bound, backendId: "another" }), { code: "BACKEND_NOT_READY" });
+    for (const value of [null, "b".repeat(48)]) {
+      readable = value; await assert.rejects(target(), { code: "BACKEND_NOT_READY" });
+      await assert.rejects(read(), { code: "BACKEND_NOT_READY" });
+    }
+    readable = nonce;
+    internal = true; await assert.rejects(read(), { code: "BACKEND_NOT_READY" }); internal = false;
+    desktop = true; await assert.rejects(read(), { code: "BACKEND_NOT_READY" }); desktop = false;
+    f.profiles[0].enabled = false; await assert.rejects(read(), { code: "BACKEND_NOT_READY" }); f.profiles[0].enabled = true;
+    for (const status of ["archived", "delete_pending"]) {
+      f.sessions[0].status = status; await assert.rejects(read(), { code: "BACKEND_NOT_READY" });
+    }
+    f.sessions[0].status = "ready"; f.sessions[0].runtimeSessionId = "old-thread"; events.length = 0;
+    await assert.rejects(read(), { code: "BACKEND_NOT_READY" });
+  } finally {
+    await f.controller.close(); fs.rmSync(f.root, { recursive: true, force: true });
+  }
 });
 
 test("session.list 只读投影首条用户消息标题且不改写手动 title", async () => {

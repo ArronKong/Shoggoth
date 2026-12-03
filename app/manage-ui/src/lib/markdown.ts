@@ -15,8 +15,8 @@ import "highlight.js/styles/github.css";
 import "./markdown.css";
 import i18n from "../i18n";
 import { internalAppHashFromHref, isRetiredPageStudioHref, managedAgentFileFromHref } from "./appLinks";
-import { findLocalFileLinks, localFilePathFromHref } from "./sessionArtifacts";
-import { mediaRefToSrc, type AgentMediaContext } from "./agentMedia";
+import { findLocalFileLinks, localFilePathFromHref, relativeSessionFilePathFromHref } from "./sessionArtifacts";
+import { extractAgentMedia, mediaRefToSrc, type AgentMediaContext } from "./agentMedia";
 import notionLogo from "../assets/mcp-logos/notion.png?inline";
 
 function truncateText(value: string, limit: number): { text: string; truncated: boolean; total: number } {
@@ -34,7 +34,7 @@ const allowedTags = [
 ];
 const allowedAttrs = [
   "checked", "class", "disabled", "href", "rel", "target", "title", "start",
-  "src", "alt", "loading", "decoding", "referrerpolicy", "data-code", "data-html", "data-view", "data-local-path", "type", "aria-label",
+  "src", "alt", "loading", "decoding", "referrerpolicy", "data-code", "data-html", "data-view", "data-local-path", "data-session-file", "type", "aria-label",
 ];
 const sanitizeOptions = {
   ALLOWED_TAGS: allowedTags,
@@ -89,7 +89,8 @@ function installHooks() {
   DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (!(node instanceof HTMLAnchorElement)) return;
     const encodedLocalPath = node.getAttribute("data-local-path");
-    if (encodedLocalPath) {
+    const encodedSessionFile = node.getAttribute("data-session-file");
+    if (encodedLocalPath || encodedSessionFile) {
       node.setAttribute("href", "#");
       node.removeAttribute("rel");
       node.removeAttribute("target");
@@ -165,6 +166,10 @@ md.inline.ruler.before("emphasis", "cjk-strong", (state, silent) => {
   state.pos += 2;
   return true;
 });
+function encodeSessionFileMarker(context: AgentMediaContext, ref: string): string {
+  return new URLSearchParams({ backend: context.backendId, key: context.sessionKey, ref }).toString();
+}
+
 md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   const token = tokens[index];
   const href = token.attrGet("href") || "";
@@ -175,15 +180,23 @@ md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
     return "<span>";
   }
   const localPath = localFilePathFromHref(href);
+  const relativePath = !localPath && env?.localFiles && env?.imageContext
+    ? relativeSessionFilePathFromHref(href) : null;
   if (localPath) {
     token.attrSet("href", "#");
     token.attrSet("data-local-path", encodeURIComponent(localPath));
     token.attrSet("title", localPath);
+  } else if (relativePath && env?.imageContext) {
+    token.attrSet("href", "#");
+    token.attrSet("data-session-file", encodeSessionFileMarker(env.imageContext, relativePath));
+    token.attrSet("title", relativePath);
   }
   const opening = renderer.renderToken(tokens, index, options);
   // Image-only links already have a visual label. Keep local files, App routes,
   // mail links and anchors as they are; only decorate absolute web destinations.
-  if (env?.showLinkIcons === false || localPath || token.attrGet("data-local-path") || tokens[index + 1]?.type === "link_close"
+  if (env?.showLinkIcons === false || localPath || relativePath
+    || token.attrGet("data-local-path") || token.attrGet("data-session-file")
+    || tokens[index + 1]?.type === "link_close"
     || (tokens[index + 1]?.type === "image" && tokens[index + 2]?.type === "link_close")) return opening;
   try {
     const url = new URL(href, typeof window === "undefined" ? undefined : window.location.href);
@@ -316,7 +329,9 @@ md.core.ruler.after("linkify-cjk-trim", "local-file-links", (state) => {
     block.children = block.children.flatMap((token) => {
       if (token.type === "link_open") {
         linkDepth++;
-        const path = localFilePathFromHref(token.attrGet("href") || "");
+        const href = token.attrGet("href") || "";
+        const path = localFilePathFromHref(href)
+          ?? (state.env?.imageContext ? relativeSessionFilePathFromHref(href) : null);
         if (path && !localLinkDepth) {
           localLinkDepth = linkDepth;
           const label = new state.Token("text", "", 0);
@@ -470,6 +485,82 @@ export function managedAgentFileLinksInMarkdown(parts: readonly string[], curren
     } catch { /* A Markdown fallback cannot supply clickable file links. */ }
   }
   return files;
+}
+
+export interface SessionImageLink {
+  src: string;
+  label: string;
+  ref: string;
+}
+
+function canonicalSessionImageKey(ref: string, imageContext: AgentMediaContext): string | null {
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  const local = localFilePathFromHref(trimmed);
+  if (local) return mediaRefToSrc(local, imageContext);
+  const rel = relativeSessionFilePathFromHref(trimmed);
+  if (rel) return mediaRefToSrc(rel, imageContext);
+  return mediaRefToSrc(trimmed, imageContext);
+}
+
+/** Extract explicit Markdown links to local images in an assistant reply, deduplicated against inline/MEDIA images. */
+export function sessionImageLinksInMarkdown(
+  parts: readonly string[],
+  imageContext?: AgentMediaContext,
+): SessionImageLink[] {
+  if (!imageContext) return [];
+  const alreadyRendered = new Set<string>();
+  const parsedTokens: ReturnType<typeof md.parse>[] = [];
+  for (const part of parts) {
+    if (!part || !part.includes("[")) continue;
+    const input = part.trim();
+    if (!input || input.length > MARKDOWN_PARSE_LIMIT) continue;
+    for (const src of extractAgentMedia(input, imageContext).srcs) {
+      alreadyRendered.add(src);
+      const queryStart = src.indexOf("?");
+      if (queryStart >= 0) {
+        const refParam = new URLSearchParams(src.slice(queryStart + 1)).get("ref");
+        const canonical = refParam ? canonicalSessionImageKey(refParam, imageContext) : null;
+        if (canonical) alreadyRendered.add(canonical);
+      }
+    }
+    try {
+      const tokens = md.parse(input, {});
+      parsedTokens.push(tokens);
+      for (const block of tokens) {
+        for (const token of block.children ?? []) {
+          if (token.type !== "image") continue;
+          const rawSrc = token.attrGet("src")?.trim() ?? "";
+          let decoded = rawSrc;
+          if (!/^[a-z][a-z0-9+.-]*:/i.test(rawSrc)) {
+            try { decoded = decodeURIComponent(rawSrc); } catch { continue; }
+          }
+          const key = canonicalSessionImageKey(decoded, imageContext);
+          if (key) alreadyRendered.add(key);
+        }
+      }
+    } catch { /* A Markdown fallback cannot supply image link previews. */ }
+  }
+  const seen = new Set<string>();
+  const results: SessionImageLink[] = [];
+  for (const tokens of parsedTokens) {
+    for (const block of tokens) {
+      const children = block.children ?? [];
+      for (let i = 0; i < children.length; i++) {
+        const token = children[i];
+        if (token.type !== "link_open") continue;
+        if (children[i + 1]?.type === "image" && children[i + 2]?.type === "link_close") continue;
+        const href = token.attrGet("href") ?? "";
+        const resolvedRef = localFilePathFromHref(href) ?? relativeSessionFilePathFromHref(href);
+        if (!resolvedRef) continue;
+        const src = mediaRefToSrc(resolvedRef, imageContext);
+        if (!src || alreadyRendered.has(src) || seen.has(src)) continue;
+        seen.add(src);
+        results.push({ src, label: localFileLabel(resolvedRef), ref: resolvedRef });
+      }
+    }
+  }
+  return results;
 }
 
 export function toSanitizedMarkdownHtml(markdown: string, localFiles = false, imageContext?: AgentMediaContext,

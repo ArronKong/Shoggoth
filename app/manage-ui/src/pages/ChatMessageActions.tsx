@@ -1,6 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
+import { IconQuote } from "./chatIcons";
+
+export { IconQuote };
 
 // Temporarily hide message pinning in every chat view; keep saved pins for later.
 export const MESSAGE_PINNING_ENABLED = false;
@@ -29,12 +33,6 @@ function IconFilter() {
     <path d="M4 5h16l-6 8v6l-4-2v-4z" />
   </svg>;
 }
-export function IconQuote({ className }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M9 14L4 9l5-5M4 9h11a5 5 0 015 5v4" />
-  </svg>;
-}
-
 function IconTaskDetails() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h4" />
@@ -58,6 +56,7 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
   onPin?: () => void; pinned?: boolean; onDelete?: () => void; extra?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const popupContainer = useContext(ChatPopupContainerContext);
   const deleteMessage = MESSAGE_DELETION_ENABLED ? onDelete : undefined;
   const copyContinuation = MESSAGE_CONTINUATION_COPY_ENABLED ? onCopyContinuation : undefined;
   const hasActions = !!(onCopy || copyContinuation || onQuote || onOpenTaskDetails || extra || (MESSAGE_PINNING_ENABLED && onPin) || deleteMessage);
@@ -70,8 +69,9 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
     if (!menu) return;
     const place = () => {
       const { width, height } = menu.getBoundingClientRect();
-      const left = Math.max(8, Math.min(x, window.innerWidth - width - 8));
-      const top = Math.max(8, Math.min(y, window.innerHeight - height - 8));
+      const origin = popupContainer?.getBoundingClientRect();
+      const left = Math.max(8, Math.min(x, window.innerWidth - width - 8)) - (origin?.left ?? 0);
+      const top = Math.max(8, Math.min(y, window.innerHeight - height - 8)) - (origin?.top ?? 0);
       setPosition(current => current.left === left && current.top === top ? current : { left, top });
     };
     place();
@@ -83,20 +83,21 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
       resize.disconnect();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
-  }, [x, y, hasActions]);
+  }, [x, y, hasActions, popupContainer]);
   useEffect(() => {
     const dismiss = () => closeRef.current();
     window.addEventListener("resize", dismiss);
     return () => window.removeEventListener("resize", dismiss);
   }, []);
   if (!hasActions) return null;
+  const positionMode = popupContainer ? "absolute" : undefined;
   const select = (action: () => void) => { onClose(); action(); };
   return createPortal(<>
-    <div className="chat-ctxmenu__backdrop" onClick={onClose} onWheel={onClose}
+    <div className="chat-ctxmenu__backdrop" style={{ position: positionMode }} onClick={onClose} onWheel={onClose}
       onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="chat-ctxmenu ui-floating-surface"
-      role="menu" tabIndex={-1} data-message-menu="" data-keyboard={keyboard || undefined} style={position} onKeyDown={event => {
-      if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); onClose(); return; }
+      role="menu" tabIndex={-1} data-message-menu="" data-keyboard={keyboard || undefined} style={{ ...position, position: positionMode }} onKeyDown={event => {
+      if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       setKeyboard(true);
@@ -116,7 +117,7 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
       {MESSAGE_PINNING_ENABLED && onPin && <button type="button" role="menuitem" className="chat-ctxmenu__item" onClick={() => select(onPin)}><IconPin /><span>{t(pinned ? "chat.unpin" : "chat.pin")}</span></button>}
       {deleteMessage && <button type="button" role="menuitem" className="chat-ctxmenu__item is-danger" onClick={() => select(deleteMessage)}><IconTrash /><span>{t("chat.deleteLocal")}</span></button>}
     </div>
-  </>, document.body);
+  </>, popupContainer ?? document.body);
 }
 
 export function ChatPinnedMessages({ items, index, onIndex, onJump, onUnpin, pinnedOnly, onToggle }: {

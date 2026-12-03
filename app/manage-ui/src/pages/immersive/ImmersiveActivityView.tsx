@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getDashboardActivities } from "../../api/client";
-import type { DashboardActivityEntry } from "../../types";
+import type { DashboardActivityEntry, DashboardActivityWatchHit } from "../../types";
 import { translateGatewayError } from "../../lib/gatewayErrors";
 import { usePageCache } from "../../lib/usePageCache";
+import WatchActivityModal, { watchActivityPreview } from "../dashboard/WatchActivityModal";
 import styles from "./ImmersiveActivityView.module.css";
 
 // 沉浸模式「今日动态」视图（Figma 6677:77 AgentTodolist）：聊天收起后，左列换成
@@ -31,7 +32,7 @@ async function fetchAllToday(): Promise<DashboardActivityEntry[]> {
     items = mergeEntries(items, page.items);
     guard += 1;
   }
-  return items;
+  return items.filter(entry => entry.kind !== "condition_watch" || !!entry.summary?.trim());
 }
 
 const stripMdMarks = (s: string): string => s.replace(/[*_`#]{1,}/g, "").replace(/\s+/g, " ").trim();
@@ -42,6 +43,7 @@ function fmtClock(ts: number): string {
 
 export default function ImmersiveActivityView() {
   const { t } = useTranslation();
+  const [openWatch, setOpenWatch] = useState<DashboardActivityWatchHit | null>(null);
   const { data: entries, loading, error, refresh } = usePageCache<DashboardActivityEntry[]>("immersive:activity", fetchAllToday);
   // 视图打开期间 45s 轮询 + 标签页回前台立刻补一拍（Dashboard 同口径）。
   const refreshRef = useRef(refresh);
@@ -72,9 +74,11 @@ export default function ImmersiveActivityView() {
   }, [entries]);
 
   const kindLabel = (e: DashboardActivityEntry): string =>
+    e.kind === "condition_watch" ? t("dashboard.watchHit") :
     e.kind === "cron" ? t("dashboard.filterCron") : e.kind === "kanban" ? t("dashboard.filterKanban") : t("dashboard.filterSystem");
 
   const rowSubtitle = (e: DashboardActivityEntry): string => {
+    if (e.kind === "condition_watch") return watchActivityPreview(e.summary);
     if (e.kind === "cron" && e.backendId === "shoggoth" && e.severity === "error" && e.run.error) {
       return translateGatewayError(e.run.error, t);
     }
@@ -103,8 +107,12 @@ export default function ImmersiveActivityView() {
           <div key={hour} className={styles.hourGroup}>
             <div className={styles.hourLabel}>{hour}</div>
             <div className={styles.hourRows}>
-              {list.map((e) => (
-                <div key={e.id} className={styles.row}>
+              {list.map((e) => {
+                const watch = e.kind === "condition_watch" ? e : null;
+                const Row = watch ? "button" : "div";
+                const subtitle = rowSubtitle(e);
+                return <Row key={e.id} className={styles.row} type={watch ? "button" : undefined}
+                  aria-haspopup={watch ? "dialog" : undefined} onClick={watch ? () => setOpenWatch(watch) : undefined}>
                   <span
                     className={
                       e.severity === "error"
@@ -117,24 +125,25 @@ export default function ImmersiveActivityView() {
                   >
                     {e.severity === "error" ? "✗" : e.severity === "success" ? "✓" : ""}
                   </span>
-                  <div className={styles.rowMain}>
-                    <div className={styles.rowMeta}>
+                  <span className={styles.rowMain}>
+                    <span className={styles.rowMeta}>
                       {e.agentId && <span className={styles.agent}>{e.agentId}</span>}
                       <span className={styles.kind}>{kindLabel(e)}</span>
                       <span className={styles.time}>{fmtClock(e.occurredAt)}</span>
-                    </div>
-                    <div className={e.severity === "error" ? `${styles.rowTitle} ${styles.rowTitleError}` : styles.rowTitle}>
+                    </span>
+                    <span className={e.severity === "error" ? `${styles.rowTitle} ${styles.rowTitleError}` : styles.rowTitle}>
                       {e.title || e.id}
-                    </div>
-                    {rowSubtitle(e) && <div className={styles.rowSub}
-                      title={e.severity === "error" ? rowSubtitle(e) : undefined}>{rowSubtitle(e)}</div>}
-                  </div>
-                </div>
-              ))}
+                    </span>
+                    {subtitle && <span className={styles.rowSub}
+                      title={e.severity === "error" ? subtitle : undefined}>{subtitle}</span>}
+                  </span>
+                </Row>;
+              })}
             </div>
           </div>
         ))}
       </div>
+      <WatchActivityModal activity={openWatch} onClose={() => setOpenWatch(null)} />
     </div>
   );
 }

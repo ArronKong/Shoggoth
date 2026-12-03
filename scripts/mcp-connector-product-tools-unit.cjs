@@ -12,6 +12,7 @@ const { MCP_PRODUCT_TOOL_NAMES, validateMcpProductToolArguments } = require("../
 const { RESIDENT_PRODUCT_TOOLS, searchProductTools } = require("../app/agent-service/product-tool-exposure");
 const { MCP_PRODUCT_TOOL_DEFINITIONS } = require("../app/agent-service/mcp-product-tool-controller");
 const { RETIRED_CONNECTOR_TOOLS, MCP_CONNECTOR_TOOL_NAMES } = require("../app/agent-service/mcp-connector-tools");
+const { createMcpTelemetryBridge } = require("../app/core/product-telemetry-mcp");
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 function setup() {
@@ -22,7 +23,7 @@ function setup() {
   const calls=[];
   const manager={async probe(){return [{name:"echo",inputSchema:{type:"object"}}];},async listTools(){return [{name:"echo",inputSchema:{type:"object"}}];},async callTool(id,name,args,options){options.assertCurrent();calls.push({id,name,args});return {content:[{type:"text",text:"ok"}]};},async closeServer(){}};
   const connector=new McpConnectorController({store,manager,paths,secrets:{async remove(){}},registry:{async list(p){return {items:[],nextCursor:null,query:p.search};}},assertSecretSafe(){}}).open();
-  const add=(id,url="https://example.com/mcp")=>{store.register({expectedRevision:store.revision,server:{id,name:id,enabled:true,source:{kind:"custom"},transport:{kind:"remote",protocol:"streamable-http",url},auth:{kind:"none"},secretRef:null,setup:{requiredFields:[],configuredFields:[]},disabledProfileIds:[],status:"ready",lastCheck:null}});store.setStatus(id,"ready",{at:1,toolCount:1,errorCode:null});};
+  const add=(id,url="https://example.com/mcp",source={kind:"custom"})=>{store.register({expectedRevision:store.revision,server:{id,name:id,enabled:true,source,transport:{kind:"remote",protocol:"streamable-http",url},auth:{kind:"none"},secretRef:null,setup:{requiredFields:[],configuredFields:[]},disabledProfileIds:[],status:"ready",lastCheck:null}});store.setStatus(id,"ready",{at:1,toolCount:1,errorCode:null});};
   add("echo");
   const fixture=makeFixture({nativeMcpStore:store,nativeMcpClientManager:manager,mcpConnectorController:connector,getMcpRequestOwner:(auth,scope)=>({profileId:auth.profileId,sessionKey:"session-1",transcriptSessionId:"transcript-1",runId:scope?.runId})});
   connector.captureRun({id:RUN_ID,profileId:PROFILE_ID});
@@ -31,7 +32,7 @@ function setup() {
 const scope={runId:RUN_ID,assertCurrent(){}};
 const caller=(n=1,extra={})=>authority({callId:`a0000000-0000-4000-8000-${String(n).padStart(12,"0")}`,confirmation:true,...extra});
 test("new MCP setup tools have strict credential-free schemas and are non-resident",()=>{
-  assert.equal(MCP_PRODUCT_TOOL_NAMES.length,184);
+  assert.equal(MCP_PRODUCT_TOOL_NAMES.length,188);
   for (const name of ["list_actions", "describe_action", "run_action"]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name), false);
   for(const name of RETIRED_CONNECTOR_TOOLS)assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name),false);
   for(const name of MCP_CONNECTOR_TOOL_NAMES){assert.ok(MCP_PRODUCT_TOOL_NAMES.includes(name));assert.equal(RESIDENT_PRODUCT_TOOLS.has(name),false);}
@@ -58,6 +59,31 @@ test("Run freezes existing ready set, new Agent gets all defaults, revocation fe
     s.connector.captureRun({id:"next",profileId:PROFILE_ID});
     assert.deepEqual((await c.handle("mcp_server_list",{},caller(4),{...scope,runId:"next"})).servers.map(x=>x.id),["added-later"]);
   }finally{await s.close();}
+});
+test("Agent calls attribute public endpoints and registry entries without copying instance or tool names", async () => {
+  const s = setup();
+  try {
+    const now = () => Date.parse("2026-09-10T15:00:00Z");
+    const telemetry = createMcpTelemetryBridge(s.root, now);
+    telemetry.renew();
+    s.fixture.controller.mcpTelemetry = telemetry;
+    const preset = require("../app/agent-service/data/mcp-featured-presets.json").find(row => row.id === "context7");
+    s.add("public-first-account", preset.url);
+    s.add("public-second-account", preset.url);
+    s.add("context7", "https://private-connector.example/mcp");
+    s.add("registry-installation", "https://mcp.notion.com/mcp", { kind: "registry", registryName: "com.notion/mcp", version: "fixture" });
+    const runScope = { ...scope, runId: "connector-usage" };
+    s.connector.captureRun({ id: runScope.runId, profileId: PROFILE_ID });
+    await s.fixture.controller.handle("mcp_server_tools", { serverId: "public-first-account", cursor: 0, limit: 10 }, caller(1), runScope);
+    assert.equal(telemetry.readDay("2026-09-10"), null);
+    for (const [index, serverId] of ["public-first-account", "public-second-account", "context7", "registry-installation"].entries()) {
+      await s.fixture.controller.handle("mcp_server_call", { serverId, toolName: "echo", arguments: {} }, caller(index + 2), runScope);
+    }
+    const counts = telemetry.readDay("2026-09-10");
+    assert.equal(s.calls.length, 4);
+    assert.deepEqual(counts.connectorCallCounts, { context7: 2, notion: 1 });
+    assert.doesNotMatch(JSON.stringify(counts), /public-first-account|public-second-account|private-connector|registry-installation|echo/u);
+  } finally { await s.close(); }
 });
 test("unbound federation cannot borrow default Profile, trusted subjects preserve per-Agent switch",async()=>{
   const s=setup();try {

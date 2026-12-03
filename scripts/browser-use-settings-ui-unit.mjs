@@ -56,13 +56,14 @@ for (const language of ["zh-CN", "en"]) {
   await act(async () => switches()[1].props.onChange(true));
   assert.equal(cfg.browserUse.headless, true); assert.equal(cfg.browserUse.isolated, true); checks++;
   await act(async () => switches()[2].props.onChange(true));
-  assert.equal(cfg.browserUse.isolated, false); checks++;
+  assert.equal(cfg.browserUse.isolated, false); assert.equal(switches().length, 3);
+  assert.match(translator.t("settings.browserUse.persistentHint"), language === "zh-CN" ? /所有助手/u : /all Agents/u); checks++;
   current = { ...current, available: false, reason: "BROWSER_EXECUTABLE_UNAVAILABLE" };
   await act(async () => tree.root.findByType("button").props.onClick());
   assert.equal(status(), "browserMissing"); assert.equal(cfg.browserUse.browser, "chrome");
   assert.equal(tree.root.findAllByType("select").length, 0); checks++;
   await act(async () => switches()[0].props.onChange(false));
-  assert.equal(status(), "disabled"); assert.equal(switches()[1].props.disabled, true); checks++;
+  assert.equal(status(), "disabled"); assert.ok(switches().slice(1).every(node => node.props.disabled)); checks++;
   current = { ...current, browser: "chrome", available: true, reason: null };
   cfg = { browserUse: { ...cfg.browserUse, enabled: true, browser: "chrome" } };
   await act(async () => tree.update(React.createElement(Component, { cfg, onChange: change, disabled: false })));

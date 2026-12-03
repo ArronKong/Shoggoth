@@ -4,6 +4,8 @@ const catalog = require("./data/product-telemetry-catalog.json");
 const EVENT_NAME = "shoggoth_app_active";
 const DAILY_EVENT = "shoggoth_daily_feature_usage";
 const STEP_EVENT = "shoggoth_onboarding_step";
+const CONNECTOR_USAGE_EVENT = "shoggoth_daily_connector_usage";
+const CONNECTOR_USAGE_DISTINCT_ID = "shoggoth-anonymous-connector-usage";
 const SCHEMA_VERSION = 3;
 const POLICY_VERSION = 3;
 const DAY_MS = 86_400_000;
@@ -28,6 +30,8 @@ const CONNECTORS = new Set([
   ...catalog.officialConnectorIds.map(id => "official/" + id),
   ...catalog.featuredConnectorIds.map(id => "featured/" + id),
 ]);
+const CONNECTOR_USAGE_IDS = new Set([...catalog.officialConnectorIds, ...catalog.featuredConnectorIds,
+  ...catalog.connectorUsageAdditionalIds, ...Object.values(catalog.connectorUsageRegistryIds)]);
 const STEPS = new Set(catalog.steps);
 const ERROR_KINDS = new Set(catalog.errorKinds);
 const OUTCOMES = new Set(["success", "error", "canceled"]);
@@ -65,7 +69,19 @@ function allowedList(values, choices) {
 const isCount = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
 const isTrue = value => value === true;
 const counter = value => isCount(value, LIMITS.count);
+const isConnectorUsageId = id => CONNECTOR_USAGE_IDS.has(id);
+
+function projectConnectorCallCounts(counts) {
+  const keys = plainKeys(counts);
+  if (!keys) return {};
+  return Object.fromEntries(keys.filter(id => isConnectorUsageId(id) && counter(counts[id]) && counts[id] > 0)
+    .sort().map(id => [id, counts[id]]));
+}
 const configCount = value => isCount(value, LIMITS.configurationCount);
+const inspirationCountFields = {
+  total: "inspiration_total_count", seed: "inspiration_seed_count", root: "inspiration_root_count",
+  sprout: "inspiration_sprout_count", result: "inspiration_result_count", favorite: "inspiration_favorite_count",
+};
 
 const snapshotFields = {
   backend: { configured_backend_types: value => allowedList(value, BACKENDS) },
@@ -77,10 +93,11 @@ const snapshotFields = {
   skill: { enabled_skill_count: configCount,
     ...Object.fromEntries(catalog.skillSources.map(source => ["skill_source_" + source + "_count", configCount])) },
   agent: { agent_count: configCount },
+  inspiration: Object.fromEntries(Object.values(inspirationCountFields).map(key => [key, counter])),
 };
 for (const fields of Object.values(snapshotFields)) {
   for (const [key, check] of Object.entries(fields)) {
-    if (check === configCount) fields[key + "_capped"] = isTrue;
+    if (check === configCount || check === counter) fields[key + "_capped"] = isTrue;
     else fields[key + "_truncated"] = isTrue;
   }
 }
@@ -94,9 +111,14 @@ const dailyFields = new Map([
   ["used_model_ids", value => allowedList(value, MODELS)],
   ["used_model_ids_truncated", isTrue],
 ]);
+const MCP_CALL_FIELDS = Object.freeze(["local", "registry", "custom"].flatMap(category =>
+  ["success", "error", "unknown"].map(outcome => `mcp_call_${category}_${outcome}_count`)));
+const newDailyFields = new Map([["opened_completed_background_task", isTrue]]);
+for (const field of MCP_CALL_FIELDS) newDailyFields.set(field, counter);
 for (const [dimension, fields] of Object.entries(snapshotFields)) {
-  dailyFields.set("observed_" + dimension, isTrue);
-  for (const [key, check] of Object.entries(fields)) dailyFields.set(key, check);
+  const target = dimension === "inspiration" ? newDailyFields : dailyFields;
+  target.set("observed_" + dimension, isTrue);
+  for (const [key, check] of Object.entries(fields)) target.set(key, check);
 }
 for (const page of PAGES) dailyFields.set("used_" + page, isTrue);
 for (const kind of ERROR_KINDS) dailyFields.set("error_" + kind + "_count", counter);
@@ -104,7 +126,6 @@ for (const feature of Object.keys(catalog.features)) {
   for (const result of ["attempt", ...OUTCOMES]) dailyFields.set(feature + "_" + result + "_count", counter);
   for (const bucket of catalog.durationBuckets) dailyFields.set(feature + "_duration_" + bucket + "_count", counter);
 }
-const newDailyFields = new Map([["opened_completed_background_task", isTrue]]);
 for (const feature of catalog.errorBreakdownFeatures) {
   for (const kind of ERROR_KINDS) newDailyFields.set(feature + "_error_" + kind + "_count", counter);
 }
@@ -115,6 +136,20 @@ function validSnapshot(dimension, values) {
   const keys = plainKeys(values);
   return keys !== null && keys.every(key => Object.hasOwn(fields, key) && fields[key](values[key]))
     && Object.keys(fields).every(key => key.endsWith("_truncated") || key.endsWith("_capped") || keys.includes(key));
+}
+
+function projectInspirationCounts(counts) {
+  const keys = Object.keys(inspirationCountFields);
+  if (!exactObject(counts, keys) || !keys.every(key => isCount(counts[key], Number.MAX_SAFE_INTEGER))
+    || counts.total !== counts.seed + counts.root + counts.sprout + counts.result
+    || counts.favorite > counts.total) return null;
+  const values = {};
+  for (const [key, field] of Object.entries(inspirationCountFields)) {
+    const count = counts[key];
+    values[field] = Math.min(count, LIMITS.count);
+    if (count > LIMITS.count) values[field + "_capped"] = true;
+  }
+  return values;
 }
 
 function getUtcDay(nowMs) {
@@ -130,12 +165,25 @@ function isUtcDay(day) {
 function telemetryTier(eventName) {
   if (eventName === EVENT_NAME) return "basic";
   if (eventName === DAILY_EVENT || eventName === STEP_EVENT) return "detailed";
+  if (eventName === CONNECTOR_USAGE_EVENT) return "anonymous";
   return null;
 }
 
 function validateTelemetryEvent(raw) {
   try {
-    if (!exactObject(raw, ENVELOPE_KEYS) || !isUuid(raw.uuid) || !isUuid(raw.distinct_id)
+    if (!exactObject(raw, ENVELOPE_KEYS) || !isUuid(raw.uuid)) return false;
+    if (raw.event === CONNECTOR_USAGE_EVENT) {
+      const p = raw.properties;
+      if (raw.distinct_id !== CONNECTOR_USAGE_DISTINCT_ID
+        || !exactObject(p, ["report_day", "connector_call_counts", "$process_person_profile", "$geoip_disable"])
+        || !isUtcDay(p.report_day) || raw.timestamp !== p.report_day + "T00:00:00.000Z"
+        || p.$process_person_profile !== false || p.$geoip_disable !== true) return false;
+      const counts = plainKeys(p.connector_call_counts);
+      return !!counts?.length && counts.every(id => isConnectorUsageId(id)
+        && counter(p.connector_call_counts[id]) && p.connector_call_counts[id] > 0)
+        && Buffer.byteLength(JSON.stringify(raw), "utf8") <= LIMITS.eventBytes;
+    }
+    if (!isUuid(raw.distinct_id)
       || typeof raw.timestamp !== "string" || raw.timestamp.length !== 24
       || getUtcDay(Date.parse(raw.timestamp)) === null
       || new Date(raw.timestamp).toISOString() !== raw.timestamp) return false;
@@ -187,7 +235,8 @@ function validateTelemetrySignal(signal) {
           && (payload.usage === null || (exactObject(payload.usage, ["runtimeType", "providerId", "modelId"])
             && RUNTIMES.has(payload.usage.runtimeType) && PROVIDERS.has(payload.usage.providerId) && MODELS.has(payload.usage.modelId)));
       case "configuration_snapshot":
-        return exactObject(payload, ["dimension", "values"]) && validSnapshot(payload.dimension, payload.values)
+        return exactObject(payload, ["dimension", "values"]) && payload.dimension !== "inspiration"
+          && validSnapshot(payload.dimension, payload.values)
           && Buffer.byteLength(JSON.stringify(signal), "utf8") <= LIMITS.signalBytes;
       case "onboarding_step":
         return exactObject(payload, ["step"]) && STEPS.has(payload.step);
@@ -226,8 +275,20 @@ function createTelemetryEvent(eventName, { distinctId, uuid, nowMs, build }, ext
 
 function createActivityEvent(input) { return createTelemetryEvent(EVENT_NAME, input); }
 
+function createConnectorUsageEvent(reportDay, uuid, counts) {
+  const event = {
+    event: CONNECTOR_USAGE_EVENT, uuid, distinct_id: CONNECTOR_USAGE_DISTINCT_ID,
+    timestamp: reportDay + "T00:00:00.000Z",
+    properties: { report_day: reportDay, connector_call_counts: counts,
+      $process_person_profile: false, $geoip_disable: true },
+  };
+  if (!validateTelemetryEvent(event)) throw new Error("TELEMETRY_EVENT_INVALID");
+  return event;
+}
+
 module.exports = {
-  EVENT_NAME, DAILY_EVENT, STEP_EVENT, SCHEMA_VERSION, POLICY_VERSION, DAY_MS, LIMITS, catalog,
+  EVENT_NAME, DAILY_EVENT, STEP_EVENT, CONNECTOR_USAGE_EVENT, SCHEMA_VERSION, POLICY_VERSION, DAY_MS, LIMITS, catalog,
   exactObject, boundedList, isUtcDay, getUtcDay, isUuid, isProjectToken, isEligibleBuild,
   telemetryTier, validateTelemetrySignal, validateTelemetryEvent, createActivityEvent, createTelemetryEvent,
+  projectInspirationCounts, MCP_CALL_FIELDS, isConnectorUsageId, projectConnectorCallCounts, createConnectorUsageEvent,
 };

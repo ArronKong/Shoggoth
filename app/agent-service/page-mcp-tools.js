@@ -1,5 +1,7 @@
 "use strict";
 
+const { dataSourcesSchema, validDataSources } = require("./page-data-sources");
+
 // Runtime discovery must not initialize ProductStore or any private data root.
 const PAGE_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
 const ASSET_NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$";
@@ -11,10 +13,12 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
     inputSchema: {
       type: "object",
       properties: {
+        uri: { type: "string", maxLength: 1024, description: "Listed URI to sample with serverId." },
+        serverId: { type: "string", maxLength: 128, description: "With topic=data, list this connector’s resources." },
         topic: {
           type: "string",
           enum: SDK_TOPICS,
-          description: "Optional section filter; omit or pass 'all' for the complete concise reference.",
+          description: "Defaults to all.",
         },
       },
       required: [],
@@ -30,24 +34,25 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
           type: "string",
           minLength: 1,
           maxLength: 48 * 1024,
-          description: "Inline TSX source code importing only from 'shoggoth/page' (or 'grok/canvas'). Use sourceFile instead for very large pages.",
+          description: "Inline Page SDK TSX. For larger sources use sourceFile.",
         },
         sourceFile: {
           type: "string",
           minLength: 1,
           maxLength: 1024,
-          description: "Relative path inside the current WorkRun workspace to a UTF-8 .tsx file (up to 256 KiB).",
+          description: "Workspace-relative UTF-8 TSX, up to 256 KiB.",
         },
         pageId: {
           type: "string",
           pattern: PAGE_ID_PATTERN,
-          description: "Optional stable ID to create or revise (bumps revision v1 -> v2). Omit to auto-generate a new page ID.",
+          description: "Stable ID to create or revise. Omit for a new ID.",
         },
         note: {
           type: "string",
           maxLength: 240,
-          description: "Short revision note describing what changed in this version.",
+          description: "Revision note.",
         },
+        dataSources: dataSourcesSchema,
         assetFiles: {
           type: "object",
           maxProperties: 16,
@@ -145,12 +150,15 @@ function validatePageMcpArguments(name, args) {
 
   if (name === "page_sdk_reference") {
     const keys = Object.keys(args);
-    if (keys.some((k) => k !== "topic")) return false;
+    if (keys.some((k) => k !== "topic" && k !== "serverId" && k !== "uri")) return false;
+    if (args.serverId !== undefined && (args.topic !== "data" || typeof args.serverId !== "string"
+      || !/^[\w.:-]{1,128}$/u.test(args.serverId))) return false;
+    if (args.uri !== undefined && (args.topic !== "data" || !validDataSources([{ id: "preview", kind: "mcp-resource", serverId: args.serverId, uri: args.uri }]))) return false;
     return args.topic === undefined || (typeof args.topic === "string" && SDK_TOPICS.includes(args.topic));
   }
 
   if (name === "page_write") {
-    const allowed = new Set(["source", "sourceFile", "pageId", "note", "assetFiles"]);
+    const allowed = new Set(["source", "sourceFile", "pageId", "note", "assetFiles", "dataSources"]);
     if (Object.keys(args).some((k) => !allowed.has(k))) return false;
     const hasSource = Object.hasOwn(args, "source");
     const hasFile = Object.hasOwn(args, "sourceFile");
@@ -163,6 +171,7 @@ function validatePageMcpArguments(name, args) {
     if (Object.hasOwn(args, "note") && !validString(args.note, { min: 0, max: 240, allowEmpty: true })) {
       return false;
     }
+    if (Object.hasOwn(args, "dataSources") && !validDataSources(args.dataSources)) return false;
     if (Object.hasOwn(args, "assetFiles")) {
       if (!isPlainObject(args.assetFiles)) return false;
       const entries = Object.entries(args.assetFiles);

@@ -2,8 +2,10 @@
 // The management contract is deliberately independent of any runtime/backend.
 const METHODS = Object.freeze(["connector.mcp.registry.list","connector.mcp.list","connector.mcp.tools.list","connector.mcp.add","connector.mcp.import",
   "connector.mcp.verify","connector.mcp.rebind","connector.mcp.signin.start","connector.mcp.signin.get","connector.mcp.signin.cancel",
-  "connector.mcp.credentials.update","connector.mcp.oauth.info","connector.mcp.agents.list","connector.mcp.agents.set","connector.mcp.update","connector.mcp.remove",
-  "connector.mcp.requests.list","connector.mcp.request.complete","connector.mcp.approvals.list","connector.mcp.approvals.resolve"]);
+  "connector.mcp.credentials.update","connector.mcp.oauth.info","connector.mcp.oauth.googleClient.save","connector.mcp.oauth.googleClient.configureWorkspace",
+  "connector.mcp.agents.list","connector.mcp.agents.set","connector.mcp.update","connector.mcp.remove",
+  "connector.mcp.requests.list","connector.mcp.request.complete","connector.mcp.approvals.list","connector.mcp.approvals.resolve",
+  "connector.mcp.watch-connect.list","connector.mcp.watch-connect.start","connector.mcp.watch-connect.cancel"]);
 const RETIRED = Object.freeze(["connector.status","connector.apps.list","connector.categories.list","connector.setup.get","connector.connections.list",
   "connector.connect","connector.oauth.configure","connector.operation.get","connector.operation.cancel","connector.disconnect","connector.access.set",
   "connector.actions.list","connector.agents.list","connector.calls.list","connector.call.get","connector.approvals.list","connector.approvals.prepare",
@@ -14,6 +16,8 @@ const plain=v=>v&&Object.getPrototypeOf(v)===Object.prototype;
 const exact=(v,required,optional=[])=>plain(v)&&Reflect.ownKeys(v).every(k=>required.includes(k)||optional.includes(k))&&required.every(k=>Object.hasOwn(v,k))
   &&Reflect.ownKeys(v).every(k=>{const d=Object.getOwnPropertyDescriptor(v,k);return d.enumerable&&Object.hasOwn(d,"value");});
 const revision=v=>Number.isSafeInteger(v)&&v>0;
+const watchSetupId=v=>typeof v==="string"&&/^setup-[a-f0-9]{64}$/u.test(v);
+const nativeChatOwner=r=>r.backendId==="shoggoth"&&id(r.agentId)&&text(r.sessionKey,2048)&&r.sessionKey.length>0;
 function invalid(){throw new TypeError("invalid connector contract");}
 function json(value,max=1024*1024){
   let count=0;const visit=(v,depth=0)=>{if(++count>20000||depth>40)invalid();if(v===null||typeof v==="boolean"||typeof v==="number"&&Number.isFinite(v))return;
@@ -57,7 +61,10 @@ function transport(v,publicMode=false){
 function validateConnectorParams(method,value){
   if(!METHODS.includes(method))invalid();const r=json(value||{});let valid=false;
   switch(method){
-    case "connector.mcp.list":case "connector.mcp.oauth.info":case "connector.mcp.agents.list":case "connector.mcp.approvals.list":valid=exact(r,[]);break;
+    case "connector.mcp.list":case "connector.mcp.oauth.googleClient.configureWorkspace":
+    case "connector.mcp.agents.list":case "connector.mcp.approvals.list":valid=exact(r,[]);break;
+    case "connector.mcp.oauth.info":valid=exact(r,[],["googleClient"])&&(r.googleClient===undefined||r.googleClient==="desktop");break;
+    case "connector.mcp.oauth.googleClient.save":valid=exact(r,["oauthClient"])&&fields({oauthClient:r.oauthClient});break;
     case "connector.mcp.registry.list":valid=exact(r,[],["search","cursor"])&&(r.search===undefined||text(r.search,256))&&(r.cursor===undefined||r.cursor===null||text(r.cursor,2048));break;
     case "connector.mcp.add":valid=exact(r,["source","option","expectedRevision"],["fields","name","auth"])&&source(r.source)&&revision(r.expectedRevision)
       &&(r.fields===undefined||fields(r.fields))&&(r.name===undefined||text(r.name,256)&&r.name.trim().length>0)&&(r.auth===undefined||auth(r.auth))
@@ -73,6 +80,10 @@ function validateConnectorParams(method,value){
     case "connector.mcp.remove":valid=exact(r,["id","expectedRevision"])&&id(r.id)&&revision(r.expectedRevision);break;
     case "connector.mcp.requests.list":valid=exact(r,["agentId","sessionKey"],["backendId"])&&id(r.agentId)&&text(r.sessionKey,4096)&&r.sessionKey.length>0
       &&(r.backendId===undefined||["shoggoth","openclaw","hermes"].includes(r.backendId));break;
+    case "connector.mcp.watch-connect.list":valid=exact(r,["backendId","agentId","sessionKey"])&&nativeChatOwner(r);break;
+    case "connector.mcp.watch-connect.start":valid=exact(r,["backendId","agentId","sessionKey","setupId"],["accountId"])
+      &&nativeChatOwner(r)&&watchSetupId(r.setupId)&&(r.accountId===undefined||text(r.accountId,200)&&/^[A-Za-z0-9_-]+$/u.test(r.accountId));break;
+    case "connector.mcp.watch-connect.cancel":valid=exact(r,["backendId","agentId","sessionKey","setupId"])&&nativeChatOwner(r)&&watchSetupId(r.setupId);break;
     case "connector.mcp.approvals.resolve":valid=exact(r,["requestId","argumentDigest","approved"])&&id(r.requestId)&&/^[a-f0-9]{64}$/u.test(r.argumentDigest)&&typeof r.approved==="boolean";break;
     case "connector.mcp.request.complete":valid=exact(r,["requestId"],["fields","serverId","expectedRevision"])&&id(r.requestId)&&(r.fields===undefined||requestFields(r.fields))
       &&(r.serverId===undefined||id(r.serverId))&&(r.expectedRevision===undefined||revision(r.expectedRevision));break;
@@ -127,9 +138,22 @@ function safeAuthUrl(value,max=16384){
   if(!text(value,max))return false;
   try {const u=new URL(value);return !u.username&&!u.password&&!u.hash&&(u.protocol==="https:"||u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname));}catch{return false;}
 }
+function watchConnectCard(r) {
+  if (!exact(r,["setupId","toolkit","status"],["authorizationUrl","accounts","errorCode"]) || !watchSetupId(r.setupId)
+    || !["gmail","github"].includes(r.toolkit)
+    || !["ready","signIn","authorize","chooseAccount","connecting","continuing","continued","failed"].includes(r.status)) return false;
+  if (r.authorizationUrl !== undefined && (!safeAuthUrl(r.authorizationUrl)
+    || !["https://app.composio.dev","https://connect.composio.dev","https://dashboard.composio.dev"].includes(new URL(r.authorizationUrl).origin))) return false;
+  return (r.accounts === undefined || Array.isArray(r.accounts) && r.accounts.length <= 50
+      && r.accounts.every(a => exact(a,["id","name"]) && text(a.id,200) && text(a.name,384)))
+    && (r.errorCode === undefined || id(r.errorCode));
+}
 function validateConnectorResult(method,value){
   if(!METHODS.includes(method))invalid();const r=json(value);let valid=false;
   if(method==="connector.mcp.list")valid=exact(r,["revision","servers"])&&revision(r.revision)&&Array.isArray(r.servers)&&r.servers.length<=64&&r.servers.every(publicServer);
+  else if(method==="connector.mcp.watch-connect.list")valid=exact(r,["items"])&&Array.isArray(r.items)&&r.items.length<=16&&r.items.every(watchConnectCard);
+  else if(method==="connector.mcp.watch-connect.start")valid=watchConnectCard(r);
+  else if(method==="connector.mcp.watch-connect.cancel")valid=exact(r,["canceled"])&&r.canceled===true;
   else if(method==="connector.mcp.tools.list")valid=exact(r,["id","available","items","totalCount","checkedAt"])&&id(r.id)&&typeof r.available==="boolean"
     &&Number.isSafeInteger(r.totalCount)&&r.totalCount>=0
     &&(r.checkedAt===null||Number.isSafeInteger(r.checkedAt)&&r.checkedAt>=0)
@@ -145,7 +169,11 @@ function validateConnectorResult(method,value){
     &&Array.isArray(r.featured)&&r.featured.every(v=>text(v,256))&&Number.isSafeInteger(r.cachedAt);
   else if(method==="connector.mcp.agents.list")valid=exact(r,["items","unavailableBackends"])&&Array.isArray(r.items)&&r.items.length<=1024&&r.items.every(i=>exact(i,["profileId","backendId","agentId","label","enabled"])
     &&id(i.profileId)&&["shoggoth","openclaw","hermes"].includes(i.backendId)&&id(i.agentId)&&text(i.label,256)&&typeof i.enabled==="boolean")&&Array.isArray(r.unavailableBackends)&&r.unavailableBackends.every(b=>["openclaw","hermes"].includes(b));
-  else if(method==="connector.mcp.oauth.info")valid=exact(r,["redirectUri"])&&safeAuthUrl(r.redirectUri,4096);
+  else if(method==="connector.mcp.oauth.info")valid=exact(r,["redirectUri"],["googleDesktopClient"])&&safeAuthUrl(r.redirectUri,4096)
+    &&(r.googleDesktopClient===undefined||exact(r.googleDesktopClient,["configured","workspaceNeedsSetup"])
+      &&typeof r.googleDesktopClient.configured==="boolean"&&typeof r.googleDesktopClient.workspaceNeedsSetup==="boolean");
+  else if(["connector.mcp.oauth.googleClient.save","connector.mcp.oauth.googleClient.configureWorkspace"].includes(method))
+    valid=exact(r,["configured"])&&r.configured===true;
   else if(method.startsWith("connector.mcp.signin."))valid=exact(r,["id","signInId","status","authorizationUrl","redirectUri","expiresAt","errorCode","flow","userCode","installationUrl"])
     &&id(r.id)&&id(r.signInId)&&["starting","pending","exchanging","authorized","cancelled","failed","expired"].includes(r.status)
     &&(r.authorizationUrl===null||safeAuthUrl(r.authorizationUrl))&&["redirect","device"].includes(r.flow)

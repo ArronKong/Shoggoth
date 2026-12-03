@@ -1,0 +1,38 @@
+::highlight(chat-excerpts) { background: rgb(20 132 255 / 13%); }
+::highlight(chat-excerpt-active) { background: rgb(20 132 255 / 26%); }
+.chat-excerpt-strip { display:flex; gap:6px; align-items:center; min-width:0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none;
+  margin:2px var(--chat-composer-content-inset,10px) 5px; }
+.chat-excerpt-strip button, .chat-excerpt-popup button, .chat-excerpt-mark { font:inherit; color:inherit; border:0; cursor:pointer; }
+.chat-excerpt-strip button { display:inline-flex; align-items:center; gap:5px; max-width:min(170px,65%); flex:none;
+  padding:3px 5px; background:transparent; border-radius:6px; font-size:12px; }
+.chat-excerpt-strip button:is(:hover,:focus-visible) { background:var(--ui-surface-2); }
+.chat-excerpt-strip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-excerpt-strip svg { flex:none; }
+.chat-excerpt-mark-layer { position:absolute; inset:0 auto auto 0; width:0; height:0; z-index:2; pointer-events:none; }
+.chat-excerpt-mark { position:absolute; pointer-events:auto; background:#000; color:#fff; min-width:20px; height:18px;
+  padding:0 4px; border-radius:8px 8px 8px 2px; font-size:11px; font-weight:650; line-height:18px; }
+.chat-excerpt-popup { position:fixed; z-index:60; box-sizing:border-box; display:flex; align-items:center; max-width:calc(100vw - 12px);
+  background:var(--ui-surface-1); color:var(--ui-text-1); border:1px solid color-mix(in srgb,currentColor 12%,transparent);
+  border-radius:12px; box-shadow:0 3px 12px rgb(0 0 0 / 12%); font-size:14px; line-height:1.4; }
+body[data-immersive] .chat-excerpt-popup { z-index:1060; }
+.chat-excerpt-popup.is-actions { align-items:stretch; border-radius:999px; overflow:hidden; }
+.chat-excerpt-popup.is-actions button { padding:9px 14px; background:transparent; border-radius:0; white-space:nowrap; }
+.chat-excerpt-popup.is-actions button + button { position:relative; border-inline-start:1px solid transparent; }
+.chat-excerpt-popup.is-actions button + button::before { content:""; position:absolute; inset-block:8px; inset-inline-start:-1px;
+  inline-size:1px; pointer-events:none; background:color-mix(in srgb,currentColor 10%,transparent); }
+.chat-excerpt-popup.is-actions button:is(:hover,:focus-visible), .chat-excerpt-tools button:hover { background:var(--ui-surface-2); }
+.chat-excerpt-popup.is-comment, .chat-excerpt-popup.is-edit { border-radius:28px; }
+.chat-excerpt-editor { display:flex; align-items:center; gap:4px; width:min(292px,90vw); padding:5px 7px 5px 14px; }
+.chat-excerpt-editor input { font:inherit; color:inherit; background:transparent; border:0; outline:0; flex:1; min-width:0; }
+.chat-excerpt-editor button, .chat-excerpt-tools button { display:grid; place-items:center; width:28px; height:28px; padding:5px; border-radius:50%; background:transparent; }
+.chat-excerpt-popup svg { width:17px; height:17px; }
+.chat-excerpt-editor .chat-excerpt-confirm { background:var(--ui-text-1); color:var(--ui-surface-1); }
+.chat-excerpt-popup.is-detail { align-items:flex-start; width:max-content; max-width:min(400px,calc(100vw - 12px)); gap:8px; padding:12px; }
+.chat-excerpt-fields { min-width:0; max-height:40vh; overflow:auto; }
+.chat-excerpt-number, .chat-excerpt-fields small { color:var(--muted); font-size:12px; line-height:16px; }
+.chat-excerpt-fields small { display:block; }
+.chat-excerpt-fields p { margin:2px 0 7px; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+.chat-excerpt-fields p:last-child { margin-bottom:0; }
+.chat-excerpt-tools { display:flex; }
+
+.chat-excerpt-mark[hidden] { display:none; }

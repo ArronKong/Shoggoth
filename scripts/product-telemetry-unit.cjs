@@ -8,7 +8,7 @@ const test = require("node:test");
 const { createProductTelemetry } = require("../app/core/product-telemetry");
 const { createConfigStore } = require("../app/core/config-store");
 const { STATE_VERSION, validateState } = require("../app/core/product-telemetry-store");
-const { LIMITS } = require("../app/core/product-telemetry-schema");
+const { CONNECTOR_USAGE_EVENT, LIMITS, validateTelemetryEvent } = require("../app/core/product-telemetry-schema");
 const { BUILD, fakeClock, tempProfile } = require("./helpers/product-telemetry-fixtures.cjs");
 
 function fixture(options = {}) {
@@ -87,6 +87,81 @@ test("same-day restart/upgrade preserves identity and does not create another lo
     assert.equal(c.recordActivity(), true);
     assert.equal(f.read().distinctId, event.distinct_id);
     assert.notEqual(f.read().outbox[0].event.uuid, event.uuid);
+  } finally { f.cleanup(); }
+});
+
+test("Inspiration inventory retries an unavailable source and retains the first complete snapshot per UTC day", async () => {
+  let counts;
+  let reads = 0;
+  const f = fixture({ async readInspirationCounts() {
+    reads++;
+    if (!counts) throw new Error("source unavailable");
+    return counts;
+  } });
+  try {
+    const first = f.make();
+    assert.equal(reads, 0);
+    assert.equal(first.recordActivity(), true);
+    assert.equal(first.recordActivity(), false);
+    await new Promise(setImmediate);
+    assert.equal(reads, 1, "only one query may be in flight per day");
+    assert.equal(f.read().detail.draft, null, "unavailable data stays unobserved");
+
+    counts = { total: 0, seed: 0, root: 0, sprout: 0, result: 0, favorite: 0 };
+    assert.equal(first.recordActivity(), false);
+    await new Promise(setImmediate);
+    first.close();
+    assert.equal(f.read().detail.draft.properties.observed_inspiration, true);
+    assert.equal(f.read().detail.draft.properties.inspiration_total_count, 0);
+
+    const reopened = f.make();
+    counts = { total: 10, seed: 1, root: 2, sprout: 3, result: 4, favorite: 5 };
+    assert.equal(reopened.recordActivity(), false);
+    assert.equal(reads, 2, "a same-day restart reuses the saved snapshot");
+    f.clock.advance(86_400_000);
+    assert.equal(reopened.recordActivity(), true);
+    await new Promise(setImmediate);
+    await reopened.flush();
+    await reopened.flush();
+    const daily = f.sent.flat().filter(event => event.event === "shoggoth_daily_feature_usage");
+    assert.equal(daily.length, 1);
+    assert.equal(daily[0].properties.inspiration_total_count, 0);
+    assert.equal(reads, 3);
+    reopened.close();
+    const snapshot = f.read().detail.draft.properties;
+    for (const [key, value] of Object.entries(counts)) assert.equal(snapshot[`inspiration_${key}_count`], value);
+  } finally { f.cleanup(); }
+});
+
+test("Inspiration inventory stays off in the basic tier and discards revoked or late reads", async () => {
+  const pending = [];
+  const f = fixture({ readInspirationCounts: () => new Promise(resolve => pending.push(resolve)) });
+  try {
+    f.config.writeTelemetryPreferences("detailedEnabled", false);
+    const c = f.make();
+    c.recordActivity();
+    assert.equal(pending.length, 0);
+    c.setPreference("detailedEnabled", true);
+    c.recordActivity();
+    assert.equal(pending.length, 1);
+    c.setPreference("enabled", false);
+    c.setPreference("enabled", true);
+    pending[0]({ total: 1, seed: 1, root: 0, sprout: 0, result: 0, favorite: 0 });
+    await new Promise(setImmediate);
+    assert.equal(f.read().detail.draft, null);
+
+    c.recordActivity();
+    f.clock.advance(86_400_000);
+    c.recordActivity();
+    assert.equal(pending.length, 3);
+    pending[1]({ total: 2, seed: 2, root: 0, sprout: 0, result: 0, favorite: 0 });
+    pending[2]({ total: 3, seed: 3, root: 0, sprout: 0, result: 0, favorite: 0 });
+    await new Promise(setImmediate);
+    c.close();
+    const saved = f.read();
+    assert.equal(saved.outbox.some(row => row.event.event === "shoggoth_daily_feature_usage"), false);
+    assert.equal(saved.detail.draft.properties.report_day, "2026-09-11");
+    assert.equal(saved.detail.draft.properties.inspiration_total_count, 3);
   } finally { f.cleanup(); }
 });
 
@@ -725,8 +800,13 @@ test("upgrade preserves v2 queued events and only writes v3 fields to a new day'
     }
     state.detail.draft.properties.catalog_version = 1;
     fs.writeFileSync(f.statePath, JSON.stringify(state));
-    const c = f.make();
+    let reads = 0;
+    const c = f.make({ readInspirationCounts() {
+      reads++;
+      return { total: 0, seed: 0, root: 0, sprout: 0, result: 0, favorite: 0 };
+    } });
     c.recordActivity();
+    assert.equal(reads, 0);
     assert.equal(detail(c, "completed_background_task_opened", {}), false);
     await c.flush();
     assert.deepEqual(f.sent[0], [state.outbox[0].event]);
@@ -735,5 +815,93 @@ test("upgrade preserves v2 queued events and only writes v3 fields to a new day'
     await c.flush(); await c.flush(); c.close();
     assert.deepEqual(f.sent[2], [state.detail.draft]);
     assert.equal(f.read().detail.draft.properties.opened_completed_background_task, true);
+    assert.equal(f.read().detail.draft.properties.observed_inspiration, true);
+    assert.equal(reads, 1);
+  } finally { f.cleanup(); }
+});
+
+test("Agent MCP projections survive restart once and send public success counts separately from installation events", async () => {
+  const { createMcpTelemetryBridge } = require("../app/core/product-telemetry-mcp");
+  const f = fixture();
+  try {
+    const root = path.dirname(f.configPath);
+    const options = () => ({ mcpTelemetry: createMcpTelemetryBridge(root, f.clock.now) });
+    const service = createMcpTelemetryBridge(root, f.clock.now);
+    let ui = f.make(options());
+    ui.recordActivity();
+    await service.observe("registry", async () => ({ content: "private-marker" }), "github");
+    assert.equal(service.readDay("2026-09-10")?.mcp_call_registry_success_count, 1);
+    await service.observe("custom", async () => ({ content: "private-marker" }), "github");
+    await service.observe("custom", async () => ({}), "private-marker");
+    await service.observe("custom", async () => ({ isError: true }), "notion");
+    await assert.rejects(service.observe("local", async () => { throw Error("private-marker"); }, "lark-cli"));
+    ui.close();
+    ui = f.make(options());
+    f.clock.advance(86_400_000);
+    await ui.flush();
+    await ui.flush();
+    await ui.flush();
+    const daily = f.sent.flat().filter(row => row.event === "shoggoth_daily_feature_usage");
+    assert.equal(daily.length, 1);
+    assert.equal(daily[0].properties.mcp_call_registry_success_count, 1);
+    assert.equal(daily[0].properties.mcp_call_custom_error_count, 1);
+    assert.equal(daily[0].properties.mcp_call_local_unknown_count, 1);
+    assert.equal(Object.hasOwn(daily[0].properties, "connector_call_counts"), false);
+    assert.doesNotMatch(JSON.stringify(daily), /private-marker/);
+    const usageBatches = f.sent.filter(batch => batch.some(row => row.event === CONNECTOR_USAGE_EVENT));
+    assert.equal(usageBatches.length, 1);
+    assert.equal(usageBatches[0].length, 1);
+    const [usage] = usageBatches[0];
+    assert.equal(validateTelemetryEvent(usage), true);
+    assert.notEqual(usage.distinct_id, daily[0].distinct_id);
+    assert.equal(usage.timestamp, "2026-09-10T00:00:00.000Z");
+    assert.deepEqual(usage.properties, { report_day: "2026-09-10", connector_call_counts: { github: 2 },
+      $process_person_profile: false, $geoip_disable: true });
+    assert.equal(validateTelemetryEvent({ ...usage, distinct_id: daily[0].distinct_id }), false);
+    assert.equal(validateTelemetryEvent({ ...usage, properties: { ...usage.properties, app_version: BUILD.appVersion } }), false);
+    assert.equal(validateTelemetryEvent({ ...usage, properties: { ...usage.properties, connector_call_counts: { "private-marker": 1 } } }), false);
+
+    ui.recordActivity();
+    let finish;
+    const inFlight = service.observe("custom", () => new Promise(resolve => { finish = resolve; }), "github");
+    ui.setPreference("enabled", false);
+    assert.equal(fs.existsSync(path.join(path.dirname(f.statePath), "mcp-counts.json")), false);
+    await service.observe("local", async () => ({}), "lark-cli");
+    ui.setPreference("enabled", true);
+    finish({});
+    await inFlight;
+    assert.equal(fs.existsSync(path.join(path.dirname(f.statePath), "mcp-counts.json")), false);
+  } finally { f.cleanup(); }
+});
+
+test("Anonymous connector report keeps its event ID on retry and is purged when detailed sharing is disabled", async () => {
+  const { createMcpTelemetryBridge } = require("../app/core/product-telemetry-mcp");
+  const f = fixture();
+  try {
+    const service = createMcpTelemetryBridge(f.root, f.clock.now);
+    const attempts = [];
+    const make = () => f.make({ mcpTelemetry: createMcpTelemetryBridge(f.root, f.clock.now), transport: {
+      async sendBatch(events) {
+        if (events[0].event !== CONNECTOR_USAGE_EVENT) return { kind: "ok" };
+        attempts.push(events[0]);
+        return { kind: "retry" };
+      },
+    } });
+    let ui = make();
+    ui.recordActivity();
+    await service.observe("registry", async () => ({}), "notion");
+    f.clock.advance(86_400_000);
+    await ui.flush(); await ui.flush(); await ui.flush();
+    assert.equal(attempts.length, 1);
+    ui.close();
+    ui = make();
+    f.clock.advance(60_000);
+    await ui.flush();
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+    assert.equal(ui.setPreference("detailedEnabled", false).error, null);
+    assert.equal(f.read().outbox.some(row => row.event.event === CONNECTOR_USAGE_EVENT), false);
+    f.clock.advance(60_000);
+    await ui.flush();
+    assert.equal(attempts.length, 2);
   } finally { f.cleanup(); }
 });

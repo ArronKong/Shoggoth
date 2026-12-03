@@ -63,6 +63,17 @@ async function run() {
     assert.deepEqual(backend._statusResult().info.readyAgentIds, ["shoggoth-default"]);
     assert.ok(refreshed.every(row => row.serviceConnected === false));
     assert.equal((await fetch(`${server.url}/__api/runtime-status`, { method: "POST" })).status, 405);
+    let versionReads = 0;
+    backend.getRuntimeCliVersion = async params => {
+      versionReads++;
+      assert.deepEqual(params, { runtime: "codex", check: "installed" });
+      return { current: "1.2.3", latest: null, offer: null, source: "npm", state: "unchecked" };
+    };
+    const versionUrl = `${server.url}/__api/runtime-cli-version?backend=shoggoth&check=installed&runtime=`;
+    assert.equal((await (await fetch(versionUrl + "codex")).json()).current, "1.2.3");
+    assert.equal((await fetch(versionUrl + "extension")).status, 400);
+    assert.equal((await fetch(versionUrl + "codex", { method: "POST" })).status, 405);
+    assert.equal(versionReads, 1, "only the read-only built-in CLI scope reaches the backend");
 
     installed = true;
     const calls = [];

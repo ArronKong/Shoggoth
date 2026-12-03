@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import DashboardPage from "../../app/manage-ui/src/pages/DashboardPage";
+import ImmersiveActivityView from "../../app/manage-ui/src/pages/immersive/ImmersiveActivityView";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import { FALLBACK_BACKEND_DESCRIPTORS } from "../../app/manage-ui/src/lib/backends";
 import { runPageRefresh } from "../../app/manage-ui/src/lib/page-refresh";
@@ -25,6 +26,10 @@ const response = (value: unknown, status = 200) => new Response(JSON.stringify(v
   status, headers: { "Content-Type": "application/json" },
 });
 const isEmpty = () => mode === "empty" || scenario === "filter";
+const watchMessage = "**条件守望 · 重要邮件监控**\n\n" +
+  "项目筹备组 · 周五评审资料已更新。请在周五 15:00 前确认新版方案和预算表。更新后的文件已放入共享目录，会议时间保持不变。" +
+  "如果预算还需要调整，可以先在表格里标注待确认项，再把审批意见发给项目筹备组。 [打开邮件](<https://mail.google.com/mail/u/0/>)\n\n" +
+  "后续安排：资料确认完成后，项目筹备组会汇总反馈并更新本周的评审议程。";
 const summary = () => ({
   generatedAt: Date.now(), sinceMs: new Date(Date.now()).setHours(0, 0, 0, 0),
   status: FALLBACK_BACKEND_DESCRIPTORS.map(backend => ({ id: backend.id, name: backend.name, connected: true, info: {} })),
@@ -37,7 +42,15 @@ const summary = () => ({
     path: `/tmp/dashboard-fixture-${index}.md`, name: `Dashboard report ${index + 1}.md`,
     area: "workspace", kind: "doc", mtimeMs: now - index * 1000, size: 1024,
   })) }],
-  activityPage: { items: isEmpty() ? [] : Array.from({ length: 5 }, (_, index) => ({
+  activityPage: { items: isEmpty() ? [] : scenario === "watch-activity" ? [
+    { id: "watch-published", kind: "condition_watch", backendId: "shoggoth", agentId: "writer", occurredAt: now,
+      severity: "success", title: "重要邮件监控", summary: watchMessage },
+    { id: "watch-legacy", kind: "condition_watch", backendId: "shoggoth", agentId: "writer", occurredAt: now - 1000,
+      severity: "success", title: "未发出消息的守望" },
+    { id: "cron-briefing", kind: "cron", backendId: "shoggoth", agentId: "writer", occurredAt: now - 2000,
+      severity: "success", title: "每日项目早报", summary: "已整理今天的会议、审批和项目进度。",
+      run: { backendId: "shoggoth", jobId: "daily-briefing", status: "ok", runId: "run-briefing" } },
+  ] : Array.from({ length: 5 }, (_, index) => ({
     id: `fixture-${index}`, kind: "cron", backendId: "shoggoth", agentId: "writer",
     occurredAt: now - index * 1000, severity: "ok", title: `${mode === "refreshed" ? "Updated" : "Daily"} report ${index + 1}`,
     summary: "Completed dashboard fixture report",
@@ -61,9 +74,12 @@ state.fetch = async (input: unknown, init: RequestInit = {}) => {
         : section === "artifacts" ? { ...scope, artifacts } : { ...scope, activityPage, runs, taskStats } }));
     }));
   }
-  if (url.pathname === "/__api/dashboard/activities") return new Promise(resolve => pendingActivities.push(() =>
-    resolve(mode === "failed" ? response({ error: "Activity unavailable" }, 503)
-      : response({ items: [], hasMore: false, degradedSources: [] }))));
+  if (url.pathname === "/__api/dashboard/activities") {
+    if (scenario === "watch-activity") return response(summary().activityPage);
+    return new Promise(resolve => pendingActivities.push(() =>
+      resolve(mode === "failed" ? response({ error: "Activity unavailable" }, 503)
+        : response({ items: [], hasMore: false, degradedSources: [] }))));
+  }
   if (url.pathname === "/__api/usage") throw Error("Dashboard duplicated its usage series request");
   if (url.pathname === "/__api/dashboard/live") return response({ generatedAt: now, running: [], approvals: [] });
   if (url.pathname === "/__api/config") return response({ config: { disabledBackends: [], locale: language } });
@@ -223,4 +239,51 @@ state.runFixture = async () => {
   check(!state.fixtureError, state.fixtureError);
   return { scenario, language, theme, width: innerWidth, reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
     loadingSettled: !pageSkeleton(), preservedLayout: true, noWrites: true };
+};
+
+state.showWatchActivity = async () => {
+  await wait(allRequested, "Dashboard did not request its data");
+  releaseAll();
+  const button = () => document.querySelector<HTMLButtonElement>('button.dash-run[aria-haspopup="dialog"]');
+  await wait(button, "Published watch message is missing");
+  const summary = button()!.querySelector<HTMLElement>(".dash-run-summary")!;
+  const styles = getComputedStyle(summary);
+  const lineHeight = Number.parseFloat(styles.lineHeight);
+  check(styles.webkitLineClamp === "2" && summary.scrollHeight > summary.clientHeight && summary.clientHeight <= lineHeight * 2 + 1,
+    "The watch preview must clamp to two lines");
+  check(summary.textContent?.startsWith("项目筹备组") && !summary.textContent.includes("https://"), "Watch preview must show readable message text");
+  check(document.querySelector(".dash-section-count")?.textContent === "2", "Activity count must exclude the undelivered watch");
+  check(!document.body.textContent?.includes("未发出消息的守望"), "An older hit-only row was displayed");
+  await settle();
+};
+
+state.openWatchActivity = async () => {
+  document.querySelector<HTMLButtonElement>('button.dash-run[aria-haspopup="dialog"]')!.click();
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await wait(() => dialog()?.textContent?.includes("后续安排"), "The watch popup must show the full delivered message");
+  check(dialog()?.querySelector('a[href="https://mail.google.com/mail/u/0/"]')?.textContent?.includes("打开邮件"),
+    "The delivered message link must render in the popup");
+  checkWatchReportCard(dialog()!);
+  await wait(() => getComputedStyle(dialog()!).opacity === "1", "Watch popup did not finish opening");
+  await settle();
+};
+
+function checkWatchReportCard(dialog: Element) {
+  const card = dialog.querySelector(".cron-delivery-md")?.closest("section");
+  check(card && getComputedStyle(card).backgroundColor === "rgb(255, 255, 255)",
+    "Watch text must sit inside the same white card as a scheduled task report");
+}
+
+state.showImmersiveWatchActivity = async () => {
+  root.render(<div style={{ position: "relative", flex: 1, background: "#25282d" }}><ImmersiveActivityView /></div>);
+  const button = () => document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not(.dash-run)');
+  await wait(button, "Published watch message is missing from immersive activity");
+  check(button()?.textContent?.includes("项目筹备组") && !document.body.textContent?.includes("未发出消息的守望"),
+    "Immersive activity must show only the delivered watch message");
+  button()!.click();
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await wait(() => dialog()?.textContent?.includes("后续安排") && getComputedStyle(dialog()!).opacity === "1",
+    "Immersive watch popup must show the full delivered message");
+  checkWatchReportCard(dialog()!);
+  await settle();
 };

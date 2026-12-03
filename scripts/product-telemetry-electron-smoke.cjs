@@ -86,6 +86,7 @@ if (!process.versions.electron) {
       const previousOpen = phase === "first" && fs.existsSync(statePath) ? readState().outbox[0]?.event : null;
       const batches = [];
       const notes = [];
+      let inspirationReads = 0;
       sink = await listen((req, res) => {
         let body = "";
         req.on("data", (chunk) => { body += chunk; });
@@ -138,6 +139,11 @@ if (!process.versions.electron) {
       telemetry = createProductTelemetry({ statePath, configStore, clock,
         buildConfig: { ...BUILD, officialRelease: phase !== "disabled" },
         environmentOverride: phase === "environment" ? "environment" : null,
+        readInspirationCounts() {
+          inspirationReads++;
+          return phase === "open-and-quit" ? null
+            : { total: 10 + notes.length, seed: 1 + notes.length, root: 2, sprout: 3, result: 4, favorite: 5 };
+        },
         transport: createPostHogTransport({ projectToken: BUILD.projectToken, region: "us", fetchImpl(url, options) {
           assert.equal(url, ENDPOINTS.us);
           // Test dependency injection only. Production has no custom endpoint switch.
@@ -273,10 +279,11 @@ if (!process.versions.electron) {
         assert.equal(readState().outbox.length, 1, "open before any page interaction");
         assert.ok(previousOpen?.uuid, "the first process left the quick-open event on disk");
         assert.equal(readState().outbox[0].event.uuid, previousOpen.uuid, "same-day restart preserves that event exactly once");
-        assert.equal(readState().detail.draft, null, "opening and diagnostics do not imply feature use");
+        const beforeLab = readState().detail.draft;
+        assert.equal(beforeLab?.properties.used_settings, undefined, "opening and diagnostics do not imply page use");
         await w.webContents.executeJavaScript('location.hash="/glass"');
         await delay(250); await input();
-        assert.equal(readState().detail.draft, null, "lab activity is excluded");
+        assert.deepEqual(readState().detail.draft, beforeLab, "lab activity is excluded");
         await w.webContents.executeJavaScript('location.hash="/settings?probe=SECRET_CANARY"');
         await delay(250);
         assert.equal(configStore.getTelemetryPreferences().preferences.enabled, true);
@@ -287,6 +294,7 @@ if (!process.versions.electron) {
         await telemetry.flush();
         assert.equal(fs.existsSync(statePath), false);
         assert.equal(batches.length, 0);
+        assert.equal(inspirationReads, 0);
       } else if (phase === "restart") {
         await telemetry.flush();
         assert.equal(readState().distinctId, previousId);
@@ -299,12 +307,13 @@ if (!process.versions.electron) {
         await input();
         await telemetry.flush();
         assert.equal(batches.length, 0, "same-day re-enable cannot duplicate activity");
+        assert.equal(inspirationReads, 0, "basic-only sharing does not read Inspiration counts");
       } else {
         await waitUntil(() => fs.existsSync(statePath), "first window open");
         const first = readState().outbox[0].event;
         assert.equal(first.properties.report_day, "2026-09-10");
         assert.equal(readState().outbox.length, 1);
-        assert.equal(readState().detail.draft, null);
+        assert.equal(inspirationReads, 1, "native open samples the inventory before page use");
         // Host may flush already-recorded events while the window is hidden.
         w.hide(); await telemetry.flush();
         assert.equal(batches.length, 1);
@@ -350,6 +359,10 @@ if (!process.versions.electron) {
         assert.equal(daily.properties.used_inspiration, true);
         assert.equal(daily.properties.inspiration_create_attempt_count, 1);
         assert.equal(daily.properties.inspiration_create_success_count, 1);
+        assert.equal(daily.properties.observed_inspiration, true);
+        for (const [key, value] of Object.entries({ total: 10, seed: 1, root: 2, sprout: 3, result: 4, favorite: 5 })) {
+          assert.equal(daily.properties[`inspiration_${key}_count`], value);
+        }
         await evalUi('location.hash="/settings"');
         await waitUntil(async () => await checked(master) === "true", "settings after navigation");
         await click(master);
@@ -360,6 +373,7 @@ if (!process.versions.electron) {
         assert.equal(readState().outbox.length, 0);
         assert.equal(readState().detail.draft, null);
         assert.equal(batches.length, 3);
+        assert.equal(inspirationReads, 2, "each enabled UTC day reads once and opt-out stops later reads");
         assert.equal(JSON.stringify(readState()).includes("SECRET_CANARY"), false);
       }
       assert.equal(blocked.filter(origin => origin.includes("posthog")).length, 0, "renderer never attempts PostHog");

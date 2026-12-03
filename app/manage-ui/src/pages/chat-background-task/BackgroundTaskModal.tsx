@@ -2,11 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Compone
 import { useTranslation } from "react-i18next";
 import Modal from "../../components/Modal";
 import ChatMarkdown from "../../components/ChatMarkdown";
+import { ChatPopupContainerContext } from "../../components/ChatPopupContainerContext";
 import type { ChatPromptEntry, ChatPromptResponse } from "../ChatPromptCard";
 import { IconSend, IconStop } from "../chatIcons";
+import ChatComposerQuote from "../ChatComposerQuote";
 import ChatComposerTextarea from "../ChatComposerTextarea";
-import { controlBackgroundTask, getBackgroundTask } from "../../api/client";
-import type { BackgroundTaskControl, BackgroundTaskDetail, BackgroundTaskMessage, BackgroundTaskStatus } from "../../types";
+import ChatSelectionTools from "../ChatSelectionTools";
+import { controlBackgroundTask, getBackgroundTask, startBackgroundChat } from "../../api/client";
+import { prependChatQuote } from "../../lib/chatRuntime";
+import { formatChatAnnotations } from "../../lib/chatAnnotations";
+import { markExcerptsSent, useChatExcerpts } from "../../lib/chatExcerpts";
+import type { BackgroundTask, ChatSelectionAnchor, BackgroundTaskControl, BackgroundTaskDetail, BackgroundTaskMessage, BackgroundTaskStatus } from "../../types";
 import type { ConnectBackgroundChat } from "./backgroundTaskChat";
 import { backgroundTaskTone } from "./BackgroundTaskCard";
 import styles from "./BackgroundTaskModal.module.css";
@@ -19,6 +25,7 @@ export interface BackgroundTaskConversationProps {
   taskId: string;
   detail: BackgroundTaskDetail;
   briefId?: string;
+  excerptScope?: string;
   setBrief(brief: BackgroundTaskMessage | null): void;
   refreshKey: string;
   scrollRef: RefObject<HTMLDivElement>;
@@ -30,17 +37,20 @@ export interface BackgroundTaskConversationProps {
 
 function errorText(t: (key: string, options?: Record<string, unknown>) => string, error: unknown) {
   const code = (error as { code?: string } | null)?.code;
-  if (code && ["BACKGROUND_TASK_WAITING", "BACKGROUND_TASK_STOPPING", "BACKGROUND_TASK_NOT_FOUND"].includes(code)) {
+  if (code && ["BACKGROUND_TASK_WAITING", "BACKGROUND_TASK_STOPPING", "BACKGROUND_TASK_NOT_FOUND", "BACKGROUND_TASK_SEND_REJECTED"].includes(code)) {
     return t(`backgroundTask.errors.${code}`);
   }
   return error instanceof Error && error.message ? error.message : t("backgroundTask.loadFailed");
 }
 
 /** Details of one background task opened from its card or report in the source chat. */
-export default function BackgroundTaskModal({ sessionKey, taskId, agentName, revision, onChanged, onClose, initialFocus, Conversation, connectChat }: {
+export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideChat, onStarted, agentName, revision, onChanged, onClose, initialFocus, Conversation, connectChat }: {
   sessionKey: string;
   taskId: string;
   agentName?: string;
+  opening?: { selection: ChatSelectionAnchor; text: string };
+  sideChat?: boolean;
+  onStarted?(task: BackgroundTask): void;
   initialFocus?: boolean;
   Conversation: ComponentType<BackgroundTaskConversationProps>;
   connectChat?: ConnectBackgroundChat;
@@ -53,11 +63,14 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
   const { t, i18n } = useTranslation();
   const [detail, setDetail] = useState<BackgroundTaskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [quote, setQuote] = useState<{ text: string } | null>(null);
   const [busy, setBusy] = useState<"send" | "stop" | "respond" | null>(null);
   const [reload, setReload] = useState(0);
   const [canonicalBrief, setBrief] = useState<BackgroundTaskMessage | null | undefined>(undefined);
   const pending = useRef(false);
+  const sendOperation = useRef<{ text: string; id: string } | null>(null);
   const alive = useRef(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollBody, setScrollBody] = useState<HTMLDivElement | null>(null);
@@ -99,21 +112,33 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
         if (current && !controller.signal.aborted) setError(errorText(t, cause));
       }
     };
-    void load();
+    if (taskId) void load();
     return () => { current = false; alive.current = false; controller.abort(); clearTimeout(timer); };
   }, [sessionKey, taskId, revision, reload, t]);
 
-  const control = useCallback(async (kind: "send" | "stop" | "respond", value: BackgroundTaskControl) => {
+  const control = useCallback(async (kind: "send" | "stop" | "respond", value: BackgroundTaskControl,
+    onAccepted?: () => void, operationId: string = crypto.randomUUID()) => {
     if (pending.current) return;
-    pending.current = true; setBusy(kind);
+    pending.current = true; setBusy(kind); setActionError(null);
+    const rejectSend = () => {
+      // A definite rejection can be retried as a new send. An unknown receipt keeps its ID.
+      sendOperation.current = null;
+      if (alive.current) {
+        setActionError(t("backgroundTask.errors.BACKGROUND_TASK_SEND_REJECTED"));
+        setReload(next => next + 1); onChanged?.();
+      }
+    };
     try {
-      const { task: updatedTask } = await controlBackgroundTask(sessionKey, taskId, crypto.randomUUID(), value);
+      const { task: updatedTask, delivered } = await controlBackgroundTask(sessionKey, taskId, operationId, value);
+      if (kind === "send" && delivered === "canceled") return rejectSend();
+      onAccepted?.();
       if (!alive.current) return;
-      if (value.action === "send") setMessage(draft => draft.trim() === value.message ? "" : draft);
       setDetail(current => current && updatedTask.generation >= current.task.generation ? { ...current, task: updatedTask } : current);
       setError(null); setReload(next => next + 1); onChanged?.();
     } catch (cause) {
-      if (alive.current) setError(errorText(t, cause));
+      if (kind === "send" && (cause as { code?: string } | null)?.code === "BACKGROUND_TASK_SEND_REJECTED") {
+        rejectSend();
+      } else if (alive.current) setActionError(errorText(t, cause));
       if (kind === "respond") throw cause;
     } finally {
       pending.current = false;
@@ -131,9 +156,20 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
     }
   };
 
+  useEffect(() => {
+    if (!opening || !scrollBody) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [opening, scrollBody]);
+
   const task = detail?.task;
+  const isSideChat = !!(opening || sideChat || task?.selection);
+  const excerptScope = taskId ? JSON.stringify(["backgroundChat", sessionKey, taskId]) : null;
+  const excerpts = useChatExcerpts(excerptScope);
+  const draftExcerpts = excerpts.filter(item => !item.sent);
   const messages = detail?.messages ?? [];
   const brief = canonicalBrief === undefined ? messages[0]?.role === "user" ? messages[0] : null : canonicalBrief;
+  const briefId = isSideChat ? canonicalBrief?.id : brief?.id;
   const when = (value: number | null) => value ? new Date(value).toLocaleString(i18n.language) : "";
   const finished = task && !LIVE.includes(task.status);
   const sending = busy === "send";
@@ -142,8 +178,29 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
   const sendLabel = t("backgroundTask.send");
   const stopLabel = t(stopping ? "backgroundTask.stoppingAction" : sending ? "backgroundTask.sending" : "backgroundTask.stop");
   const draft = message.trim();
-  const sendDraft = () => {
-    if (draft) void control("send", { action: "send", message: draft });
+  const canSend = Boolean(draft || draftExcerpts.length);
+  const composerQuote = opening ?? quote;
+  const sendDraft = async () => {
+    if (!canSend || pending.current) return;
+    const outgoing = formatChatAnnotations(quote ? prependChatQuote(draft, quote.text) : draft, draftExcerpts,
+      t("excerpt.count", { count: draftExcerpts.length }));
+    const operation = sendOperation.current?.text === outgoing ? sendOperation.current : { text: outgoing, id: crypto.randomUUID() };
+    sendOperation.current = operation;
+    if (!opening) return control("send", { action: "send", message: outgoing }, () => {
+      sendOperation.current = null;
+      if (excerptScope) markExcerptsSent(excerptScope, draftExcerpts);
+      if (alive.current) {
+        setMessage(current => current.trim() === draft ? "" : current);
+        setQuote(current => current === quote ? null : current);
+      }
+    }, operation.id);
+    pending.current = true; setBusy("send"); setActionError(null);
+    try {
+      const result = await startBackgroundChat(sessionKey, operation.id, opening.selection, opening.text, outgoing);
+      if (alive.current) onStarted?.(result.task);
+    } catch (cause) {
+      if (alive.current) setActionError(errorText(t, cause));
+    } finally { pending.current = false; if (alive.current) setBusy(null); }
   };
   const subtitle = task ? [
     t(`backgroundTask.status.${task.status}`),
@@ -154,11 +211,15 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
   ].filter(Boolean).join(" · ") : undefined;
   const fileLinks = detail?.files.filter(file => file.url).map(file => `- [${file.name.replace(/[\\[\]]/gu, "\\$&")}](${file.url})`).join("\n");
 
-  return <Modal open title={task?.title || t("backgroundTask.detailTitle")} subtitle={subtitle} width={920} onClose={onClose}
-    className={`chat-surface ${styles.panel}`} initialFocus={initialFocus} bodyRef={attachScrollBody} bodyClassName={styles.scrollBody}
-    footer={task ? <div className={`chat-surface chat-composer ${styles.composer}`}>
+  const modal = <Modal open title={isSideChat ? t("excerpt.background") : task?.title || t("backgroundTask.detailTitle")} subtitle={subtitle} width={920} onClose={onClose}
+    className={`chat-surface ${styles.panel}${isSideChat ? ` ${styles.sideChat}` : ""}`} initialFocus={initialFocus} bodyRef={attachScrollBody}
+    bodyClassName={opening && !error ? styles.initialBody : styles.scrollBody}
+    footer={task || opening ? <div className={`chat-surface chat-composer ${styles.composer}`} data-chat-composer>
+      {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+      {excerptScope && scrollBody && <ChatSelectionTools scope={excerptScope} items={excerpts} scrollContainer={scrollBody} />}
+      {composerQuote && <ChatComposerQuote text={composerQuote.text} onRemove={opening ? undefined : () => setQuote(null)} />}
       <ChatComposerTextarea ref={inputRef} rows={2} value={message}
-        placeholder={t("backgroundTask.supplementPlaceholder")} aria-label={t("backgroundTask.supplementPlaceholder")}
+        placeholder={t(isSideChat ? "excerpt.question" : "backgroundTask.supplementPlaceholder")} aria-label={t(isSideChat ? "excerpt.question" : "backgroundTask.supplementPlaceholder")}
         onChange={event => setMessage(event.target.value)}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -174,7 +235,7 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
               <IconStop />
             </button>
           ) : (
-            <button type="button" className="chat-iconbtn chat-send" disabled={busy !== null || !draft}
+            <button type="button" className="chat-iconbtn chat-send" disabled={busy !== null || !canSend}
               aria-label={sendLabel} title={sendLabel} onClick={sendDraft}>
               <IconSend />
             </button>
@@ -184,24 +245,23 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
     </div> : undefined}>
     <div className={styles.body} data-tone={task ? backgroundTaskTone(task.status) : undefined}>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
-      {!detail && !error ? <p className={styles.muted}>{t("backgroundTask.loading")}</p> : null}
+      {!opening && !detail && !error ? <p className={styles.muted}>{t("backgroundTask.loading")}</p> : null}
       {detail?.queueReason && task?.status === "queued" ? <p className={styles.muted}>{t("backgroundTask.queueReason", { reason: detail.queueReason })}</p> : null}
       {detail?.queuedFollowUps ? <p className={styles.hint} role="status">{t("backgroundTask.queuedFollowUps", { count: detail.queuedFollowUps })}</p> : null}
       {detail ? <section className={styles.section} aria-label={t("backgroundTask.progress")}>
-        {brief && <article className={styles.message} data-role="user">
+        {brief && !isSideChat && <article className={styles.message} data-role="user">
           <header className={styles.messageHead}><span>{t("backgroundTask.brief")}</span><time>{when(brief.at)}</time></header>
           <ChatMarkdown className="chat-md" text={brief.text} />
         </article>}
         {detail.interaction && <p className={styles.hint}>{t("backgroundTask.waitingHint")}</p>}
         <div className={styles.conversation}>
-          <Conversation sessionKey={sessionKey} taskId={taskId} detail={detail} briefId={brief?.id} setBrief={setBrief}
-            refreshKey={`${revision}:${reload}:${detail.task.generation}:${detail.task.status}`}
+          <Conversation sessionKey={sessionKey} taskId={taskId} detail={detail} briefId={briefId} setBrief={setBrief} excerptScope={excerptScope ?? undefined}
+            refreshKey={`${revision}:${reload}:${detail.task.generation}:${detail.task.status}:${messages.length > 0}`}
             scrollRef={scrollRef} agentName={agentName} respond={respond} connect={connectChat}
             quote={text => {
               if (!text.trim()) return;
-              const block = text.trim().split("\n").map(line => `> ${line}`).join("\n");
-              setMessage(value => `${block}\n\n${value}`);
-              inputRef.current?.focus();
+              setQuote({ text: text.trim() });
+              requestAnimationFrame(() => inputRef.current?.focus());
             }} />
         </div>
         {!messages.length && <p className={styles.muted}>{t("backgroundTask.noMessages")}</p>}
@@ -210,7 +270,8 @@ export default function BackgroundTaskModal({ sessionKey, taskId, agentName, rev
         <h3 className={styles.heading}>{t("backgroundTask.files")}</h3>
         <ChatMarkdown className="chat-md" text={fileLinks} />
       </section> : null}
-      {finished ? <p className={styles.muted}>{t("backgroundTask.continueHint")}</p> : null}
+      {finished && !isSideChat ? <p className={styles.muted}>{t("backgroundTask.continueHint")}</p> : null}
     </div>
   </Modal>;
+  return <ChatPopupContainerContext.Provider value={scrollBody?.parentElement ?? null}>{modal}</ChatPopupContainerContext.Provider>;
 }
