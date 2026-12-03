@@ -46,15 +46,17 @@ test("Browser profile caches and process locks are excluded from authority backu
   const f = fixture(t), paths = resolveServicePaths({ userDataRoot: f.root, trustedRoot: f.root,
     cacheRoot: path.join(f.root, "cache") });
   fs.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
-  const profile = path.join(paths.stateDir, "browser-use", "profiles", "agent-a", "chrome");
-  fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(profile, "Cookies"), "private browser login state");
-  fs.symlinkSync("/nonexistent/browser-process-lock", path.join(profile, "SingletonLock"));
+  const profiles = ["profiles/agent-a/chrome", "shared/chrome"].map(dir => path.join(paths.stateDir, "browser-use", dir));
+  for (const profile of profiles) {
+    fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(profile, "Cookies"), "fixture browser login state");
+    fs.symlinkSync("/nonexistent/browser-process-lock", path.join(profile, "SingletonLock"));
+  }
   fs.writeFileSync(path.join(paths.stateDir, "product-fixture.json"), "{}", { mode: 0o600 });
   const backup = createAuthorityBackup({ paths, backupId: "browser-profile-exclusion" });
   assert.equal(backup.manifest.entries.some(entry => entry.path.startsWith("browser-use")), false);
   assert.equal(backup.manifest.entries.some(entry => entry.path === "product-fixture.json"), true);
-  assert.equal(fs.existsSync(path.join(profile, "Cookies")), true);
+  for (const profile of profiles) assert.equal(fs.existsSync(path.join(profile, "Cookies")), true);
 });
 
 test("Browser settings default once; invalid or unreadable config stays disabled", t => {
@@ -149,18 +151,34 @@ test("Task teardown drains a dispatched browser action and refuses further admis
   assert.equal(closed, 1); assert.equal(calls, 1);
 });
 
-test("Persistent data is private per Agent and per selected browser; concurrent profile writers are refused", async t => {
-  const f = fixture(t); f.settings.isolated = false;
-  const a = await f.create();
-  await assert.rejects(f.create({ workRunId: "run-b" }), code("BROWSER_SESSION_BUSY"));
-  const b = await f.create({ profileId: "agent-b", workRunId: "run-b" });
-  assert.notEqual(f.launches[0].profileDirectory, f.launches[1].profileDirectory);
-  assert.equal(fs.statSync(f.launches[0].profileDirectory).mode & 0o777, 0o700);
+test("Default Browser Use shares one directory across Agents and keeps ownership of each session", async t => {
+  const f = fixture(t);
+  Object.assign(f.settings, normalizeConfig({}).browserUse);
+  const other = { profileId: "agent-b", workRunId: "run-b" };
+  const [first, blocked] = await Promise.allSettled([f.create(), f.create(other)]);
+  assert.equal(first.status, "fulfilled");
+  assert.equal(blocked.reason.code, "BROWSER_SHARED_PROFILE_BUSY");
+  assert.equal(f.launches.length, 1);
+  const shared = path.join(f.root, "browser-use", "shared", "chrome");
+  assert.equal(f.launches[0].profileDirectory, shared);
+  assert.equal(fs.statSync(shared).mode & 0o777, 0o700);
+  assert.equal(fs.existsSync(path.join(f.root, "browser-use", "profiles")), false);
+  await assert.rejects(f.create({ workRunId: "another-run" }), code("BROWSER_SESSION_BUSY"));
+  assert.deepEqual((await f.controller.status(other.profileId)).sessions, []);
+  await assert.rejects(f.controller.closeSession({ ...other, sessionId: first.value.id }), code("BROWSER_SESSION_FORBIDDEN"));
+  await f.controller.closeForProfile(other.profileId);
+  await assert.rejects(f.create(other), code("BROWSER_SHARED_PROFILE_BUSY"));
+
+  f.settings.isolated = true;
+  await assert.rejects(f.create(), code("BROWSER_SESSION_BUSY"));
+  const temporary = await f.create(other);
+  assert.equal(f.launches[1].profileDirectory, null);
   await f.controller.closeForWorkRun("agent-a", "run-a");
-  assert.deepEqual(f.closes, [a.id]);
-  assert.deepEqual((await f.controller.status()).sessions.map(session => session.id), [b.id]);
-  await f.controller.closeForProfile("agent-b");
-  assert.equal((await f.controller.status()).sessions.length, 0);
+  assert.deepEqual((await f.controller.status()).sessions.map(session => session.id), [temporary.id]);
+  await f.controller.closeForProfile(other.profileId);
+  f.settings.isolated = false;
+  await f.create(other);
+  assert.equal(f.launches[2].profileDirectory, shared);
 });
 
 test("Capacity reservations include browser launches in progress", async t => {
@@ -197,7 +215,7 @@ test("Calls are serialized; transport failures retain unknown outcomes and are n
   assert.equal(calls, 1);
 });
 
-test("Unconfirmed browser exit retains its profile lock and can be explicitly checked again", async t => {
+test("Unconfirmed browser exit keeps the shared profile reserved until close succeeds", async t => {
   let fail = true;
   const f = fixture(t, { clientFactory: async () => ({ listTools: async () => [snapshot],
     close: async () => { if (fail) throw new Error("close failed"); } }) });
@@ -206,10 +224,12 @@ test("Unconfirmed browser exit retains its profile lock and can be explicitly ch
   await assert.rejects(f.controller.closeSession(f.input(session)), code("BROWSER_SESSION_CLOSE_FAILED"));
   assert.equal((await f.controller.status()).sessions[0].status, "close_failed");
   await assert.rejects(f.controller.closeForProfile("agent-a"), code("BROWSER_SESSION_CLOSE_FAILED"));
-  await assert.rejects(f.create({ workRunId: "new-run" }), code("BROWSER_SESSION_BUSY"));
+  const next = { profileId: "agent-b", workRunId: "new-run" };
+  await assert.rejects(f.create(next), code("BROWSER_SHARED_PROFILE_BUSY"));
   fail = false;
   await f.controller.closeSession(f.input(session));
   assert.equal((await f.controller.status()).sessions.length, 0);
+  await f.create(next);
 });
 
 test("Browser page output is untrusted and compacted before the 64 KiB Service frame", () => {

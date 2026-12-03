@@ -364,7 +364,7 @@ export default function OAuthLoginModal({
             </ol>
             <TextInput
               autoFocus
-              className="field-input field-mono"
+              className="field-mono"
               value={code}
               autoComplete="off"
               placeholder={t("keys.oauthPasteCode")}
@@ -418,7 +418,7 @@ export default function OAuthLoginModal({
               <>
                 <p className={styles.cardDesc}>{t("keys.oauthCodePrompt")}</p>
                 <TextInput
-                  className="field-input field-mono"
+                  className="field-mono"
                   value={code}
                   autoComplete="off"
                   placeholder={t("keys.oauthPasteCode")}

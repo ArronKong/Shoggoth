@@ -13,6 +13,7 @@ const {
 const { validAttachment, validAttachments, validInspirationAttachments, attachmentFields, decodeChunk, CHUNK_BYTES } = require("./inspiration-media");
 const { validLocalFilePath } = require("./chat-local-file");
 const INSPIRATION_HISTORY_MAX_RESULT_BYTES = INSPIRATION_HISTORY_MAX_RESPONSE_BYTES - 4 * 1024;
+const COUNT_FIELDS = ["total", "seed", "root", "sprout", "result", "favorite"];
 const METHODS = Object.freeze({
   "inspiration.media.write": ["attachment", "offset", "content"],
   "inspiration.media.read": ["id", "offset"],
@@ -23,6 +24,7 @@ const METHODS = Object.freeze({
   "inspiration.growth.get": [],
   "inspiration.growth.set": ["expectedRevision", "enabled", "executors"],
   "inspiration.list": ["query", "filter", "cursor", "limit"],
+  "inspiration.counts": [],
   "inspiration.get": ["id"],
   "inspiration.create": ["operationId", "body"],
   "inspiration.import": ["operationId", "archiveId"],
@@ -248,6 +250,10 @@ function validateInspirationServiceResult(method, result) {
       || !validAttachment(result.attachment) || !Number.isSafeInteger(result.nextOffset)
       || result.nextOffset < 1 || result.nextOffset > result.attachment.size
       || (read && decodeChunk(result.content).length !== (result.nextOffset % CHUNK_BYTES || CHUNK_BYTES))) invalid("INSPIRATION_RESPONSE_INVALID");
+  } else if (method === "inspiration.counts") {
+    if (!exact(result, COUNT_FIELDS) || !COUNT_FIELDS.every(key => at(result[key]))
+      || result.total !== result.seed + result.root + result.sprout + result.result
+      || result.favorite > result.total) invalid("INSPIRATION_RESPONSE_INVALID");
   } else if (method === "inspiration.agent-stats") {
     if (!exact(result, ["agents"]) || !Array.isArray(result.agents) || result.agents.length > 50
       || !result.agents.every(agent => exact(agent, ["backendId", "agentId", "executionCount"])

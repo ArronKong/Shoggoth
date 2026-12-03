@@ -22,7 +22,7 @@
   background: var(--preview-canvas);
   transition: border-color 160ms ease, box-shadow 160ms ease;
   /* Fixed pairs intentionally illustrate each theme independently of the active one. */
-  --preview-canvas: light-dark(#f4f4f4, #f4f4f4);
+  --preview-canvas: light-dark(#f8f8f8, #f8f8f8);
   --preview-surface: light-dark(#ffffff, #ffffff);
   --preview-ink: light-dark(#d5d5d8, #d5d5d8);
 }
@@ -36,7 +36,7 @@
 .settings-theme-preview--system {
   --preview-surface: light-dark(#dedee1, #dedee1);
   --preview-ink: light-dark(#85858f, #85858f);
-  background: linear-gradient(110deg, light-dark(#f4f4f4, #f4f4f4) 50%, light-dark(#18181b, #18181b) 50%);
+  background: linear-gradient(110deg, light-dark(#f8f8f8, #f8f8f8) 50%, light-dark(#18181b, #18181b) 50%);
 }
 
 .settings-theme-sidebar { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 24px; padding-top: 6px; }

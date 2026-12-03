@@ -10,7 +10,7 @@ const { readClientToken, requestService } = require("../app/agent-service/client
 const { NATIVE_ANTIGRAVITY_RUNTIME_ACCOUNT_ID } = require("../app/agent-service/runtime-account");
 const { PROTOCOL_VERSION } = require("../app/agent-service/server");
 
-test("Cron and chat renew the same Antigravity conversation after failed checkpoints", async () => {
+test("Cron, chat and an explicit group retry renew Antigravity after a failed checkpoint", async () => {
   const f = await openHandoffFixture();
   try {
     const { productStore, chatSessionStore, transcriptStore, workRunCoordinator: coordinator } = f.service;
@@ -119,6 +119,46 @@ test("Cron and chat renew the same Antigravity conversation after failed checkpo
     assert.match(host.lastTurnStartParams.context, /RECOVERED REPORT/u);
     assert.equal(host.turnStartCalls, 6);
     await f.complete(recoveredChat);
+
+    const { groupChatStore: groups, groupChatDriver: driver } = f.service;
+    const { groupId } = groups.createGroup({ name: "Checkpoint recovery", purpose: "", operationId: id(),
+      members: [f.profile.id, "other-profile"].map(profileId => ({
+        backendId: "shoggoth", agentId: profileId, profileId, displayName: profileId,
+      })) });
+    const member = groups.getGroup(groupId).members.find(row => row.profileId === f.profile.id);
+    const target = { groupId, memberId: member.id, profileId: member.profileId, ownerScope: groups.getOwnerScope() };
+    groups.publishCronReply({ target, profileId: member.profileId, jobId: "original-job", runId: "report-run", text: "ORIGINAL REPORT" });
+    const request = groups.appendUserMessage({ groupId, clientMessageId: id(), body: "Stop that report",
+      mentionMemberIds: [member.id], replyToSeq: 1 }).message;
+    const nextGroupRun = async () => {
+      driver.wake(groupId);
+      const current = () => {
+        const turn = groups.getGroup(groupId).activeTurns.find(row => row.memberId === member.id);
+        const runId = turn && groups.getOpportunity(turn.opportunityId)?.runId;
+        return runId && coordinator.getRun(runId);
+      };
+      await waitUntil(() => current()?.status === "running", 5000, "Group member starts running");
+      return current();
+    };
+    const groupRun = await nextGroupRun();
+    await failCheckpoint(groupRun, "ANTIGRAVITY_CONTEXT_CHECKPOINT_FAILED");
+    const history = () => groups.listMessages({ groupId, limit: 50 }).messages;
+    await waitUntil(() => history().some(row => row.system?.errorCode === "ANTIGRAVITY_CONTEXT_CHECKPOINT_FAILED"), 5000, "group failure receipt");
+    const retry = { groupId, memberId: member.id, operationId: id() };
+    groups.retryMember(retry);
+    const retried = await nextGroupRun();
+    assert.equal(retried.sourceId, groupRun.sourceId);
+    assert.notEqual(retried.runtimeSessionRef.sessionId, groupRun.runtimeSessionRef.sessionId);
+    assert.equal(retried.runtimeSessionRef.runtimeAccountId, groupRun.runtimeSessionRef.runtimeAccountId);
+    assert.equal(coordinator.runExecutionContracts.get(retried.id).permissionMode, "full-access");
+    assert.match(host.lastTurnStartParams.prompt, /ORIGINAL REPORT/u);
+    assert.match(host.lastTurnStartParams.prompt, /Stop that report/u);
+    await f.complete(retried, "Recovered group reply");
+    await waitUntil(() => history().some(row => row.body === "Recovered group reply"), 5000, "recovered group reply");
+    groups.retryMember(retry);
+    assert.deepEqual(history().filter(row => row.author.kind === "user").map(row => row.id), [request.id]);
+    assert.equal(history().filter(row => row.body === "Recovered group reply").length, 1);
+    assert.equal(host.turnStartCalls, 8);
   } finally { await f.close(); }
 });
 

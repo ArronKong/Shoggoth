@@ -11,7 +11,7 @@ const WRITE_TOOLS = new Set([
   "replacefilecontent", "multireplacefilecontent", "applypatch", "savefile", "createfile",
 ]);
 const PRODUCE_TOOLS = new Set([
-  "generateimage", "imagegen", "renderimage", "renderpdf", "exportfile", "downloadfile",
+  "generateimage", "imagegen", "imageedit", "renderimage", "renderpdf", "exportfile", "downloadfile",
 ]);
 const PATH_KEYS = ["path", "file_path", "filePath", "filename", "file", "TargetFile", "target_file"];
 const OUTPUT_KEYS = ["output_path", "outputPath", "output_file", "outputFile", "OutputFile", "destination"];

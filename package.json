@@ -1,7 +1,7 @@
 {
   "name": "shoggoth-desktop",
   "productName": "Shoggoth",
-  "version": "0.8.394",
+  "version": "0.8.405",
   "description": "Local macOS desktop workspace for AI agents, chat and inspiration",
   "private": true,
   "license": "Apache-2.0",
@@ -44,11 +44,10 @@
     "build:workspace-execution": "node scripts/build-workspace-execution-runtime.cjs",
     "build:apple-device": "node scripts/build-apple-device-native.cjs",
     "build:secret-media": "node scripts/build-secret-media.cjs",
-    "build:antigravity-mcp-timeout": "node scripts/build-antigravity-mcp-timeout.cjs",
-    "test:antigravity-mcp-timeout": "node --test scripts/antigravity-mcp-timeout-bootstrap-unit.cjs scripts/antigravity-mcp-timeout-bridge-unit.cjs scripts/antigravity-mcp-timeout-package-unit.cjs && node --test scripts/antigravity-acp-runtime-unit.cjs",
+    "test:antigravity-mcp-timeout": "node --test scripts/antigravity-acp-runtime-unit.cjs",
     "test:apple-device": "node --test --test-concurrency=1 scripts/apple-device-native-unit.cjs scripts/apple-device-package-unit.cjs scripts/apple-device-host-unit.cjs scripts/apple-device-approval-unit.cjs scripts/apple-device-service-unit.cjs scripts/apple-device-authority-unit.cjs && node scripts/apple-device-service-e2e.cjs && node scripts/apple-device-ui-unit.mjs && node scripts/apple-device-real-acceptance-core-unit.cjs",
-    "prepare:runtimes": "npm run fetch:codex && npm run fetch:cua && npm run fetch:sqlite && npm run fetch:e5 && npm run build:workspace-execution && npm run build:apple-device && npm run build:secret-media && npm run build:antigravity-mcp-timeout",
-    "prepare:runtimes:arm64": "npm run fetch:codex && npm run fetch:cua && npm run fetch:sqlite && npm run fetch:e5 && npm run build:workspace-execution && npm run build:apple-device && npm run build:secret-media && npm run build:antigravity-mcp-timeout",
+    "prepare:runtimes": "npm run fetch:codex && npm run fetch:cua && npm run fetch:sqlite && npm run fetch:e5 && npm run build:workspace-execution && npm run build:apple-device && npm run build:secret-media",
+    "prepare:runtimes:arm64": "npm run fetch:codex && npm run fetch:cua && npm run fetch:sqlite && npm run fetch:e5 && npm run build:workspace-execution && npm run build:apple-device && npm run build:secret-media",
     "licenses:check": "node scripts/generate-release-metadata.mjs --check",
     "export:source": "node scripts/export-public-source.mjs",
     "test:plugins:ui": "npm run test:connectors:ui && node scripts/skills-scale-ui-regression.mjs",
@@ -135,10 +134,12 @@
     "onnxruntime-node": "1.22.0",
     "opencc-js": "1.4.2",
     "pinyin-pro": "^3.29.3",
+    "pusher-js": "8.6.0",
     "rrule": "2.8.1",
+    "semver": "7.8.5",
     "smol-toml": "1.9.0",
     "undici": "7.30.1",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@electron/asar": "4.3.0",
@@ -153,8 +154,9 @@
     "onnxruntime-node": {
       "adm-zip": "0.6.1"
     },
-    "glob@>=9": "14.0.3",
-    "minimatch@>=9": "11.0.3",
-    "undici@^6": "6.29.1"
+    "glob@>=9": "14.0.6",
+    "minimatch@>=9": "11.0.10",
+    "undici@^6": "6.29.1",
+    "tar@^7.5.4": "8.1.0"
   }
 }

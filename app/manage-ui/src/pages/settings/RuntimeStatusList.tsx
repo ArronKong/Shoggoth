@@ -1,16 +1,17 @@
+import RuntimeCliDetails from "./RuntimeCliDetails";
 import { useTranslation } from "react-i18next";
 import type { RuntimeStatus } from "../../types";
 import { BackendMark } from "./BackendOverview";
 import { RuntimeResumeNotice } from "../../components/RuntimeFeatureNotice";
 
-export default function RuntimeStatusList({ runtimes, loading, error, busy, onToggle }: {
+export default function RuntimeStatusList({ runtimes, loading, error, busy, onToggle, onUpdated }: {
   runtimes: RuntimeStatus[]; loading: boolean; error: boolean; busy: boolean;
+  onUpdated?: (runtime: RuntimeStatus) => void;
   onToggle: (runtime: RuntimeStatus) => void;
 }) {
   const { t } = useTranslation();
   const ready = runtimes.filter((runtime) => runtime.releaseEnabled && runtime.enabled
     && runtime.installation === "available" && runtime.serviceConnected && runtime.readiness === "ready").length;
-  // Rendered inside the Shoggoth backend card as a grid of small tiles.
   return <section className="settings-subsection" id="settings-local-runtimes">
     <header className="settings-subsection-head">
       <div><h5>{t("settings.localRuntimes")}</h5><p>{t("settings.localRuntimeStatusHint")}</p></div>
@@ -32,8 +33,8 @@ export default function RuntimeStatusList({ runtimes, loading, error, busy, onTo
           data-runtime={runtime.runtime}>
           <BackendMark id={runtime.runtime} name={runtime.name} />
           <div className="settings-cli-tile-copy">
-            <h6>{runtime.name}</h6>
-            <span className={`settings-health ${tone === "is-off" ? "" : tone}`}><i />{t(`settings.${status}`)}</span>
+            <RuntimeCliDetails runtime={runtime} onUpdated={onUpdated}
+              health={<span className={`settings-health ${tone === "is-off" ? "" : tone}`}><i />{t(`settings.${status}`)}</span>} />
             {runtime.enabled && runtime.serviceConnected && runtime.features?.resume === "unsupported" && <RuntimeResumeNotice />}
           </div>
           {runtime.toggleable !== false && runtime.releaseEnabled && runtime.installation === "available" && <button className="btn-secondary btn-sm" disabled={busy} onClick={() => onToggle(runtime)}>

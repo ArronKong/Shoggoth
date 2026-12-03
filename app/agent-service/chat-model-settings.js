@@ -6,6 +6,18 @@ const own = (value, key) => Object.getOwnPropertyDescriptor(value || {}, key)?.v
 const plain = value => value && Object.getPrototypeOf(value) === Object.prototype;
 const tier = value => value === null || ["fast", "priority"].includes(value);
 const ORDERED_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const EFFORT_ALIASES = new Map([["extra_high", "xhigh"], ["maximum", "max"]]);
+
+function conversationThinkingDefault(capabilities) {
+  const options = capabilities?.thinkingOptions ?? [];
+  const ranked = new Map();
+  for (const option of options) {
+    const rank = ORDERED_EFFORTS.indexOf(EFFORT_ALIASES.get(option) ?? option);
+    if (rank >= 0 && (!ranked.has(rank) || option === capabilities.thinkingDefault)) ranked.set(rank, option);
+  }
+  const levels = [...ranked.entries()].sort(([a], [b]) => b - a);
+  return (levels[1] ?? levels[0])?.[1] ?? capabilities?.thinkingDefault ?? null;
+}
 
 function validModelSettings(value) {
   return plain(value) && Object.keys(value).length === 2
@@ -64,4 +76,5 @@ function settingsForModelSwitch(session, capabilities) {
   return { thinkingLevel, serviceTier: null };
 }
 
-module.exports = { modelCapabilities, settingsForModelSwitch, validModelCapabilities, validModelSettings, validModelSettingsPatch };
+module.exports = { conversationThinkingDefault, modelCapabilities, settingsForModelSwitch,
+  validModelCapabilities, validModelSettings, validModelSettingsPatch };

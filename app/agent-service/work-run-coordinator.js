@@ -1168,6 +1168,7 @@ class WorkRunCoordinator {
     this.onConversationRenewed = options.onConversationRenewed || (() => {});
     this.runExecutionStore = options.runExecutionStore || null;
     this.captureExecutionProviderRoute = options.captureExecutionProviderRoute || null;
+    this.readConversationThinkingDefault = options.readConversationThinkingDefault;
     this.resolveMemoryTextRoute = options.resolveMemoryTextRoute || null;
     this.hostMemoryCommands = options.hostMemoryCommands || null;
     this.mcpConnectorController = options.mcpConnectorController || null;
@@ -9078,6 +9079,22 @@ class WorkRunCoordinator {
       defaultModel = config.model;
       modelSettings = { thinkingLevel: config.reasoningEffort, serviceTier: null };
     }
+    let providerRoute;
+    if (run.source === "chat" && boundSession && modelSettings?.thinkingLevel == null
+      && this.readConversationThinkingDefault && !this.isInternalChatSession(boundSession.sessionKey)
+      && !isDesktopBinding(this.chatSessionStore.getBinding(boundSession.sessionKey))) {
+      providerRoute = this.captureExecutionProviderRoute?.(profile, defaultModel, sessionProviderRef);
+      const thinking = await this.readConversationThinkingDefault(profile, defaultModel ?? null, sessionProviderRef);
+      signal?.throwIfAborted();
+      if (providerRoute) this.assertExecutionProviderRouteCurrent?.(providerRoute);
+      if (thinking) {
+        if (defaultModel == null) {
+          defaultModel = thinking.model;
+          providerRoute = this.captureExecutionProviderRoute?.(profile, defaultModel, sessionProviderRef);
+        }
+        modelSettings = { ...modelSettings, thinkingLevel: thinking.level };
+      }
+    }
     const review = run.source === "proactive" ? this.assertProactiveRunCurrent(run) : null;
     const runtime = profile.runtime || "codex";
     // A reminder about a suspended task only needs its recorded evidence.
@@ -9284,7 +9301,7 @@ class WorkRunCoordinator {
       sessionModelOverride,
       defaultModel,
       effectiveModel: defaultModel,
-      ...(this.captureExecutionProviderRoute ? this.captureExecutionProviderRoute(profile, defaultModel, sessionProviderRef) : {}),
+      ...(providerRoute ?? this.captureExecutionProviderRoute?.(profile, defaultModel, sessionProviderRef)),
       bindingId: profile.selectedBindingId ?? profile.defaultBindingId ?? null,
       ...(modelSettings ? { modelSettings: Object.freeze({ ...modelSettings }) } : {}),
       workspace: run.workspace,

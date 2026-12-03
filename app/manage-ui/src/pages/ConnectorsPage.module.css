@@ -65,6 +65,7 @@
 .detail p { line-height: 1.6; }
 .setupSteps { padding-left: 22px; line-height: 1.6; overflow-wrap: anywhere; }
 .setupSteps li + li { margin-top: 8px; }
+.setupSteps a { color: var(--ui-text-1); font-weight: 550; text-underline-offset: 3px; }
 .detail hr { border: 0; border-top: 1px solid var(--ui-hairline); margin: 26px 0; }
 .detail code { font-size: 11px; overflow-wrap: anywhere; }
 .detail select { max-width: 100%; }

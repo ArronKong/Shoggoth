@@ -677,7 +677,14 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
       }}>
         <div className={styles.threadContent} ref={threadContent}>
           <section className={`${paperStyles.surface} ${styles.notePaper}`} data-paper={paperToneOf(idea)} data-editing={Boolean(edit) || undefined}
-            aria-label={t('inspiration.original')}>
+            aria-label={t('inspiration.original')}
+            onClick={event => {
+              if (edit || busy || !content || event.defaultPrevented) return;
+              const target = event.target;
+              if (!(target instanceof Element) || target.closest('button, a, input, textarea, audio, video, [role="button"]')) return;
+              if (event.currentTarget.ownerDocument.getSelection()?.type === 'Range') return;
+              setEdit({ ...content, revision: idea.revision });
+            }}>
             {edit ? <div className={styles.noteInline}>
               <InspirationMediaEditor body={edit.body} attachments={edit.attachments} disabled={busy} onBusyChange={setMediaBusy}
                 onChange={update => setEdit(previous => previous ? { ...previous, ...update(previous) } : null)}

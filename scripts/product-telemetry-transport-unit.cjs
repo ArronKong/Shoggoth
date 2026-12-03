@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const test = require("node:test");
 const { createPostHogTransport, retryAfterMs, ENDPOINTS } = require("../app/core/product-telemetry-posthog");
-const { LIMITS } = require("../app/core/product-telemetry-schema");
+const { createConnectorUsageEvent, LIMITS } = require("../app/core/product-telemetry-schema");
 const { BUILD, event, fakeClock } = require("./helpers/product-telemetry-fixtures.cjs");
 
 const make = (fetchImpl, extra = {}) => createPostHogTransport({ projectToken: BUILD.projectToken, region: "us", fetchImpl, ...extra });
@@ -54,6 +54,20 @@ test("no arbitrary hosts, secret keys, invalid/detailed events, sparse arrays or
   assert.equal(hits, 0);
   const eu = make(async (url) => { assert.equal(url, ENDPOINTS.eu); return new Response('{"status":1}'); }, { region: "eu" });
   assert.deepEqual(await eu.sendBatch([event()]), { kind: "ok" });
+});
+
+test("anonymous usage uses its own request without installation or device fields", async () => {
+  const report = createConnectorUsageEvent("2026-09-10", event().uuid, { github: 3 });
+  const payloads = [];
+  const transport = make(async (_url, request) => {
+    payloads.push(JSON.parse(request.body));
+    return new Response('{"status":1}');
+  });
+  assert.deepEqual(await transport.sendBatch([report, event()]), { kind: "pause", code: "protocol_error" });
+  assert.deepEqual(await transport.sendBatch([report, report]), { kind: "pause", code: "protocol_error" });
+  assert.deepEqual(await transport.sendBatch([report]), { kind: "ok" });
+  assert.deepEqual(payloads, [{ api_key: BUILD.projectToken, batch: [report] }]);
+  assert.doesNotMatch(JSON.stringify(payloads), /app_version|os_family|arch|installation_id/u);
 });
 
 test("429/5xx retry, bounded Retry-After, no redirects, permanent 4xx and protocol failures pause", async () => {

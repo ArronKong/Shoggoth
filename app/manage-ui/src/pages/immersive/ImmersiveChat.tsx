@@ -1,3 +1,4 @@
+import { excerptAttributes, type ExcerptSource } from "../../lib/chatExcerpts";
 import { anchorUnreadMessage } from "../../lib/chatUnread";
 import { CHAT_MEDIA_READY_EVENT, ChatReplyScroll } from "../../lib/chatReplyScroll";
 import AgentAvatarView from "../../components/AgentAvatar";
@@ -52,11 +53,13 @@ export interface ImmersiveSessionRow extends SessionCategoryRow {
 // kind 缺省 = "chat"（普通对话正文）。交互（重试/回答审批）用无参闭包传入，
 // Group 本体留在 ChatPage 内部。
 export interface ImmersiveMessage {
+  excerptSource?: ExcerptSource;
   id: string;
   role: string; // "user" → 右侧气泡；其余 → 左侧折射玻璃卡
   kind?: "chat" | "injected" | "divider" | "error" | "local";
   content?: ReactNode[];
   pageCards?: ReactNode[];
+  backgroundCards?: ReactNode[];
   loadingReply?: boolean;
   replyInLatestTurn?: boolean;
   liveActivity?: Pick<ChatLiveActivityBubbleProps, "preview" | "onOpen">;
@@ -137,6 +140,8 @@ export interface ImmersiveBundle {
   // slash 命令菜单：节点由 ChatPage 构建（与普通模式同一份 JSX），渲染进沉浸 composer。
   slashMenu: ReactNode;
   queuedMessages?: ReactNode;
+  selectionTools?: ReactNode;
+  hasExcerpts?: boolean;
   slashOpen: boolean;
   connectionRequests?: ReactNode;
   /** Shared session plan, anchored above the input in both chat layouts. */
@@ -338,7 +343,8 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     const observer = new ResizeObserver(followContent);
     observer.observe(thread);
     if (lastRow) observer.observe(lastRow);
-    if (thread.lastElementChild && thread.lastElementChild !== lastRow) observer.observe(thread.lastElementChild);
+    const tail = thread.querySelector(":scope > :nth-last-child(1 of :not(.chat-excerpt-mark-layer))");
+    if (tail && tail !== lastRow) observer.observe(tail);
     thread.addEventListener(CHAT_MEDIA_READY_EVENT, followContent);
     return () => {
       observer.disconnect();
@@ -547,12 +553,16 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     ) : null;
   };
 
+  const backgroundCardsFor = (message: ImmersiveMessage) => message.backgroundCards?.length
+    ? <div className={`chat-background-cards ${styles.backgroundCards}`} data-chat-background-cards>{message.backgroundCards}</div> : null;
+
   const footerWithActions = (message: ImmersiveMessage) => {
     const footer = footerFor(message);
     const actions = actionsFor(message);
-    return message === lastMsg && footer && actions
+    const row = message === lastMsg && footer && actions
       ? <div className={styles.lastMessageFooter}>{footer}{actions}</div>
       : <>{footer}{actions}</>;
+    return <>{row}{backgroundCardsFor(message)}</>;
   };
 
   return (
@@ -809,10 +819,11 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 </button>
                 {open && m.html && (
                   <div className={styles.injectedBody}>
-                    <div className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
+                    <div {...excerptAttributes(m.excerptSource)} data-selectable-text className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
                   </div>
                 )}
                 {footerFor(m)}
+                {backgroundCardsFor(m)}
               </div>
             );
           }
@@ -874,11 +885,12 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               <div key={m.id} className={styles.userRow} data-user-row="" data-immersive-message={m.id} data-unread-start={m.unreadStart || undefined} onContextMenu={m.onCtx}>
                 {attRow}
                 {m.connectorSelectionLabel && <div className={styles.connectorSelectionBadge} title={m.connectorSelectionHint || t("chat.connectorChosenHint")}>{m.connectorSelectionLabel}</div>}
-                {m.content?.length ? <div className={styles.md}>{m.content}</div> : m.html && (
+                {(m.content?.length || m.html) ? (
                   <div className={styles.userBubble} data-glass-panel>
-                    <div className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
+                    {m.content?.length ? <div className={styles.md}>{m.content}</div> :
+                      <div {...excerptAttributes(m.excerptSource)} data-selectable-text className={styles.md} dangerouslySetInnerHTML={{ __html: m.html! }} />}
                   </div>
-                )}
+                ) : null}
                 {m.pageCards?.length ? <div className={styles.pageCards}>{m.pageCards}</div> : null}
                 {footerWithActions(m)}
               </div>
@@ -897,7 +909,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               ) : m.html && (
                 <div className={kind === "local" ? `${styles.asstCard} ${styles.localCard}` : styles.asstCard} data-glass-panel
                   data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
-                  <div className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
+                  <div {...excerptAttributes(m.excerptSource)} data-selectable-text className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
                   {m.pending && <span className={styles.cursor} aria-hidden="true" />}
                 </div>
               )}
@@ -1007,6 +1019,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       >
         {slashMenu}
         {queuedMessages}
+        {props.selectionTools}
         {writerHint && <div role="status" className={input ? styles.writerHint : styles.writerHintEmpty}>{writerHint}</div>}
         {quoteText != null && (
           <div className={styles.quoteBar}>
@@ -1110,7 +1123,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 className={styles.send}
                 data-send-entry="immersiveButton"
                 onClick={() => submit()}
-                disabled={!hasActiveSession || !canSend || (!input.trim() && attachments.length === 0)}
+                disabled={!hasActiveSession || !canSend || (!input.trim() && attachments.length === 0 && !props.hasExcerpts)}
                 title={t("chat.immersiveSend")}
               >
                 <IconSend />

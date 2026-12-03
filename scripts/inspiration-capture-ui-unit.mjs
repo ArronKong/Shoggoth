@@ -41,6 +41,7 @@ async function fixture({ filter = 'saved', reduced = false, initialCount = 0,
   const translation = { t: key => key };
   const toast = { success: value => state.successes.push(value), error: value => state.errors.push(value) };
   const stubs = {
+    '../lib/productTelemetry': { measureTelemetry: (_feature, _backend, action) => action() },
     'react-i18next': { useTranslation: () => translation },
     'react-router-dom': { Link: host('a'), useSearchParams: () => {
       const [params, setParams] = React.useState(() => new URLSearchParams({ filter }));

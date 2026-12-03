@@ -7,19 +7,26 @@ import { INSPIRATION_MEDIA_TYPES, INSPIRATION_MEDIA_ACCEPT, MAX_INSPIRATION_ATTA
 import InspirationMediaPreview from './InspirationMediaPreview';
 import { inspirationContentParts, editInspirationText, insertInspirationMedia, moveInspirationInsertion,
   type InspirationContentValue, type InspirationInsertionPoint, type InspirationTextPart } from './inspiration-content';
+import { IconClip } from './chatIcons';
 import styles from './InspirationMedia.module.css';
 export { InspirationMediaPreview };
 
-function MediaIcon({ name }: { name: 'image' | 'mic' | 'stop' | 'remove' }) {
+function MediaIcon({ name }: { name: 'screenshot' | 'mic' | 'stop' | 'remove' }) {
   if (name === 'stop') return <span className={styles.stopIcon} aria-hidden="true" />;
   return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {name === 'image' ? <><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="8" cy="8" r="1.5" /><path d="m3 17 5-5 4 4 4-6 5 7" /></>
-      : name === 'mic' ? <><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>
-        : <path d="m6 6 12 12M6 18 18 6" />}
+      {name === 'screenshot' ? <path d="M5 2v14.5a2 2 0 0 0 2 2h15.5M19 22V7.5a2 2 0 0 0-2-2H1.5" />
+        : name === 'mic' ? <><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>
+          : <path d="m6 6 12 12M6 18 18 6" />}
   </svg>;
 }
 
 type Upload = { file: File; id: string; point: InspirationInsertionPoint };
+type DesktopCaptureResult = { ok: boolean; bytes?: Uint8Array; mimeType?: string; extension?: string; error?: string };
+type DesktopMediaHost = {
+  requestMicrophoneAccess?: () => Promise<boolean>;
+  captureScreen?: () => Promise<DesktopCaptureResult>;
+  openScreenRecordingSettings?: () => Promise<boolean>;
+};
 export default function InspirationMediaEditor({ body, attachments, onChange, onBusyChange, disabled = false, inputProps,
   capture = false, footerActions, children }: {
   body: string; attachments: InspirationAttachment[]; onChange: (update: (previous: InspirationContentValue) => InspirationContentValue) => void;
@@ -28,10 +35,11 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
   footerActions?: ReactNode; children?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<'idle' | 'uploading' | 'permission' | 'recording' | 'stopping'>('idle');
+  const [mode, setMode] = useState<'idle' | 'uploading' | 'permission' | 'recording' | 'stopping' | 'capturing'>('idle');
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
   const [failed, setFailed] = useState(false);
+  const [screenSettingsHint, setScreenSettingsHint] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -42,6 +50,7 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
   const pending = useRef<Upload[]>([]);
   const selection = useRef<InspirationInsertionPoint>({ offset: body.length, beforeId: null });
   const recordingPoint = useRef<InspirationInsertionPoint | null>(null);
+  const capturePoint = useRef<InspirationInsertionPoint | null>(null);
   const contentElement = useRef<HTMLDivElement>(null);
   const textInputs = useRef(new Map<string, HTMLTextAreaElement>());
   const focusAfterUpload = useRef<string | null>(null);
@@ -87,6 +96,7 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
   const changeText = (part: InspirationTextPart, input: HTMLTextAreaElement) => {
     const text = input.value;
     if (recordingPoint.current) recordingPoint.current = moveInspirationInsertion(recordingPoint.current, part, text);
+    if (capturePoint.current) capturePoint.current = moveInspirationInsertion(capturePoint.current, part, text);
     pending.current.forEach(job => { job.point = moveInspirationInsertion(job.point, part, text); });
     rememberSelection(input, part);
     onChange(previous => editInspirationText(previous, part, text));
@@ -112,7 +122,7 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
     setMode(next); props.current.onBusyChange(locked.current);
   };
   const uploadPending = async () => {
-    setError(''); setFailed(false); transition('uploading');
+    setError(''); setFailed(false); setScreenSettingsHint(false); transition('uploading');
     try {
       while (pending.current.length && mounted.current) {
         const job = pending.current[0];
@@ -127,28 +137,79 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
       if (mounted.current) { setError(t('inspiration.media.uploadFailed')); setFailed(true); transition('idle', true); }
     }
   };
-  const addFiles = (files: File[], point = selection.current) => {
-    if (props.current.disabled || locked.current || !files.length) return;
-    if (files.length + props.current.attachments.length > MAX_INSPIRATION_ATTACHMENTS) { setError(t('inspiration.media.tooMany')); return; }
-    if (files.some(file => !INSPIRATION_MEDIA_TYPES.includes(normalizeMediaType(file.type, file.name)))) { setError(t('inspiration.media.unsupported')); return; }
-    if (files.some(file => !file.size || file.size > inspirationMediaLimit(normalizeMediaType(file.type, file.name)))) { setError(t('inspiration.media.tooLarge')); return; }
+  const addFiles = (files: File[], point = selection.current, fromLocked = false) => {
+    if (props.current.disabled || (!fromLocked && locked.current) || !files.length) {
+      if (fromLocked) transition('idle');
+      return;
+    }
+    setScreenSettingsHint(false);
+    if (files.length + props.current.attachments.length > MAX_INSPIRATION_ATTACHMENTS) {
+      setError(t('inspiration.media.tooMany')); if (fromLocked) transition('idle'); return;
+    }
+    if (files.some(file => !INSPIRATION_MEDIA_TYPES.includes(normalizeMediaType(file.type, file.name)))) {
+      setError(t('inspiration.media.unsupported')); if (fromLocked) transition('idle'); return;
+    }
+    if (files.some(file => !file.size || file.size > inspirationMediaLimit(normalizeMediaType(file.type, file.name)))) {
+      setError(t('inspiration.media.tooLarge')); if (fromLocked) transition('idle'); return;
+    }
     if (files.some(file => new TextEncoder().encode(JSON.stringify(file.name)).length > 256 || /[\x00-\x1f\x7f]/.test(file.name))) {
-      setError(t('inspiration.media.fileName')); return;
+      setError(t('inspiration.media.fileName')); if (fromLocked) transition('idle'); return;
     }
     pending.current = files.map(file => ({ file, id: crypto.randomUUID(), point: { ...point } }));
     void uploadPending();
+  };
+  const desktopHost = () => (window as unknown as { openclawDesktop?: DesktopMediaHost }).openclawDesktop;
+  const openScreenSettings = () => { void desktopHost()?.openScreenRecordingSettings?.().catch(() => {}); };
+  const captureScreen = async () => {
+    if (props.current.disabled || locked.current) return;
+    setScreenSettingsHint(false);
+    if (props.current.attachments.length >= MAX_INSPIRATION_ATTACHMENTS) { setError(t('inspiration.media.tooMany')); return; }
+    const desktop = desktopHost();
+    if (!desktop?.captureScreen) { setError(t('inspiration.media.screenshotUnsupported')); return; }
+    capturePoint.current = { ...selection.current };
+    transition('capturing'); setError('');
+    try {
+      const result = await desktop.captureScreen();
+      if (!mounted.current) return;
+      const point = capturePoint.current || selection.current;
+      capturePoint.current = null;
+      if (!result?.ok || !result.bytes?.byteLength) {
+        transition('idle');
+        if (result?.error === 'canceled') return;
+        if (result?.error === 'permissionDenied') {
+          setScreenSettingsHint(typeof desktop.openScreenRecordingSettings === 'function');
+          setError(t('inspiration.media.screenshotPermissionDenied'));
+          return;
+        }
+        if (result?.error === 'tooLarge') { setError(t('inspiration.media.tooLarge')); return; }
+        if (result?.error === 'unsupported') { setError(t('inspiration.media.screenshotUnsupported')); return; }
+        setError(t('inspiration.media.screenshotFailed'));
+        return;
+      }
+      const mimeType = result.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const extension = result.extension === 'jpg' || mimeType === 'image/jpeg' ? 'jpg' : 'png';
+      const bytes = new Uint8Array(result.bytes);
+      const name = `${t('inspiration.media.screenshotName')}-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
+      addFiles([new File([bytes], name, { type: mimeType })], point, true);
+    } catch {
+      capturePoint.current = null;
+      if (!mounted.current) return;
+      transition('idle');
+      setError(t('inspiration.media.screenshotFailed'));
+    }
   };
   const stop = () => {
     if (recorder.current?.state === 'recording') { transition('stopping'); recorder.current.stop(); releaseMicrophone(); }
   };
   const record = async () => {
     if (props.current.disabled || locked.current) return;
+    setScreenSettingsHint(false);
     if (props.current.attachments.length >= MAX_INSPIRATION_ATTACHMENTS) { setError(t('inspiration.media.tooMany')); return; }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setError(t('inspiration.media.recordUnsupported')); return; }
     recordingPoint.current = { ...selection.current };
     transition('permission'); setError('');
     try {
-      const desktop = (window as unknown as { openclawDesktop?: { requestMicrophoneAccess?: () => Promise<boolean> } }).openclawDesktop;
+      const desktop = desktopHost();
       if (desktop?.requestMicrophoneAccess && !await desktop.requestMicrophoneAccess()) throw new DOMException('Microphone access denied', 'NotAllowedError');
       if (!mounted.current) return;
       const acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -189,10 +250,15 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
     }
   };
   const busy = mode !== 'idle' || failed;
-  const feedback = error && <div className={styles.error} role="alert">{error}{failed && <span className={styles.retry}>
-    <button type="button" onClick={() => { void uploadPending(); }}>{t('inspiration.media.retry')}</button>
-    <button type="button" onClick={() => { pending.current = []; setFailed(false); setError(''); transition('idle'); }}>{t('inspiration.media.discard')}</button>
-  </span>}</div>;
+  const feedback = error && <div className={styles.error} role="alert">{error}
+    {screenSettingsHint && <span className={styles.retry}>
+      <button type="button" onClick={openScreenSettings}>{t('inspiration.media.openScreenSettings')}</button>
+    </span>}
+    {failed && <span className={styles.retry}>
+      <button type="button" onClick={() => { void uploadPending(); }}>{t('inspiration.media.retry')}</button>
+      <button type="button" onClick={() => { pending.current = []; setFailed(false); setScreenSettingsHint(false); setError(''); transition('idle'); }}>{t('inspiration.media.discard')}</button>
+    </span>}
+  </div>;
   return <div className={styles.editor} data-capture={capture || undefined} data-inline-edit={Boolean(footerActions) || undefined}
     data-busy={busy || undefined} data-drag-over={dragOver || undefined}
     onPaste={event => {
@@ -235,9 +301,13 @@ export default function InspirationMediaEditor({ body, attachments, onChange, on
     <div className={styles.toolbar}>
       <input ref={fileInput} type="file" multiple accept={INSPIRATION_MEDIA_ACCEPT} hidden aria-label={t('inspiration.media.choose')}
         disabled={disabled || busy} onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = ''; }} />
-      {!capture && <button type="button" className={styles.tool} disabled={disabled || busy} onClick={() => fileInput.current?.click()} title={t('inspiration.media.choose')} aria-label={t('inspiration.media.choose')}>
-        <MediaIcon name="image" />
-      </button>}
+      <button type="button" className={styles.tool} disabled={disabled || busy} onClick={() => fileInput.current?.click()} title={t('inspiration.media.choose')} aria-label={t('inspiration.media.choose')}>
+        <IconClip />
+      </button>
+      <button type="button" className={styles.tool} disabled={disabled || busy} data-capturing={mode === 'capturing' || undefined}
+        onClick={() => { void captureScreen(); }} title={t('inspiration.media.screenshot')} aria-label={t('inspiration.media.screenshot')}>
+        <MediaIcon name="screenshot" />
+      </button>
       <button type="button" className={styles.tool} disabled={disabled || (busy && mode !== 'recording')} data-recording={mode === 'recording' || undefined}
         onClick={mode === 'recording' ? stop : () => { void record(); }} title={t(mode === 'recording' ? 'inspiration.media.stop' : 'inspiration.media.record')}
         aria-label={t(mode === 'recording' ? 'inspiration.media.stop' : 'inspiration.media.record')}>

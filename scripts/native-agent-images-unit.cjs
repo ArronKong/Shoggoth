@@ -128,4 +128,92 @@ test("real HTTP media route returns binary images and enforces session, backend,
   assert.equal((await fetch(url(), { headers: { Origin: "https://evil.test" } })).status, 403);
   assert.equal((await fetch(url(), { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
   assert.equal((await fetch(`${server.url}/__api/sessions/image`)).status, 400);
+
+  const locateUrl = `${server.url}/__api/sessions/locate-file`;
+  const locateHeaders = { "Content-Type": "application/json", Origin: server.url, "Sec-Fetch-Site": "same-origin" };
+  const located = await fetch(locateUrl, {
+    method: "POST",
+    headers: locateHeaders,
+    body: JSON.stringify({ backend: "shoggoth", key: f.key, ref: "./relative.png" }),
+  });
+  assert.equal(located.status, 200);
+  assert.deepEqual(await located.json(), { path: fs.realpathSync(f.relativePath) });
+  assert.equal((await fetch(locateUrl, { method: "GET" })).status, 405);
+  assert.equal((await fetch(locateUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.test" },
+    body: JSON.stringify({ backend: "shoggoth", key: f.key, ref: "./relative.png" }),
+  })).status, 403);
+  assert.equal((await fetch(locateUrl, {
+    method: "POST",
+    headers: locateHeaders,
+    body: JSON.stringify({ backend: "shoggoth", key: f.key, ref: "../escape.png" }),
+  })).status, 404);
+  assert.equal((await fetch(locateUrl, {
+    method: "POST",
+    headers: locateHeaders,
+    body: JSON.stringify({ backend: "shoggoth", key: f.key, ref: "./relative.png", extra: true }),
+  })).status, 400);
+});
+
+test("explicit assistant Markdown image links and Grok session/tool image outputs resolve safely", async t => {
+  const f = fixture(t, "grok-build");
+  const imagesDir = path.join(f.root, "images");
+  fs.mkdirSync(imagesDir, { recursive: true });
+  const workspaceJpg = path.join(imagesDir, "1.jpg");
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+  fs.writeFileSync(workspaceJpg, JPG);
+
+  // Explicit Markdown links to local images authorize reads; code/user/non-image links do not.
+  assert.deepEqual(imageReferences("新的方图已生成。\n\n[images/1.jpg](images/1.jpg)\n\n[文档](docs/report.pdf) [外链](https://example.com/a.jpg)"), ["images/1.jpg"]);
+  assert.deepEqual(imageReferences("`[images/1.jpg](images/1.jpg)`\n\n```md\n[images/1.jpg](images/1.jpg)\n```"), []);
+  assert.deepEqual(imageReferences("[方图][pic]\n\n[pic]: images/1.jpg"), ["images/1.jpg"]);
+
+  f.history[1].content[0].text = "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)";
+  const fromLink = await f.backend.readSessionImage(f.key, "images/1.jpg");
+  assert.equal(fromLink?.mimeType, "image/jpeg");
+  assert.deepEqual(fromLink.bytes, JPG);
+  assert.equal(await f.backend.resolveSessionFilePath(f.key, "images/1.jpg"), fs.realpathSync(workspaceJpg));
+
+  // When a relative image lives in Grok's own session directory (not workspace), both preview and locate find it.
+  fs.unlinkSync(workspaceJpg);
+  const grokHome = path.join(f.root, ".grok-home");
+  const grokSessionId = "11111111-2222-4333-8444-555555555555";
+  const encodedWorkspace = encodeURIComponent(fs.realpathSync(f.root)).replace(/[!'()*]/gu,
+    char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+  const grokSessionImages = path.join(grokHome, "sessions", encodedWorkspace, grokSessionId, "images");
+  fs.mkdirSync(grokSessionImages, { recursive: true });
+  const grokSessionJpg = path.join(grokSessionImages, "1.jpg");
+  fs.writeFileSync(grokSessionJpg, JPG);
+  fs.writeFileSync(path.join(grokHome, "auth.json"), JSON.stringify({ secret: "must-stay-closed" }));
+  fs.writeFileSync(path.join(grokHome, "sessions", encodedWorkspace, grokSessionId, "summary.json"), "{}");
+
+  const session = f.backend._sessionTarget(f.key).session;
+  session.workspace = fs.realpathSync(f.root);
+  session.runtimeSessionId = grokSessionId;
+  f.backend.runtimeCliAuth.set("image-account", { runtime: "grok-build", processHome: f.root, accountHome: grokHome });
+
+  const fromGrokSession = await f.backend.readSessionImage(f.key, "images/1.jpg");
+  assert.equal(fromGrokSession?.mimeType, "image/jpeg");
+  assert.deepEqual(fromGrokSession.bytes, JPG);
+  assert.equal(await f.backend.resolveSessionFilePath(f.key, "images/1.jpg"), fs.realpathSync(grokSessionJpg));
+  // Non-media Grok session metadata and account credentials are never exposed via relative lookup.
+  assert.equal(await f.backend.resolveSessionFilePath(f.key, "summary.json"), null);
+  assert.equal(await f.backend.resolveSessionFilePath(f.key, "auth.json"), null);
+
+  // Tool-result path fallback under accountHome when saved outside the session directory.
+  fs.unlinkSync(grokSessionJpg);
+  const generatedDir = path.join(grokHome, "generated", "images");
+  fs.mkdirSync(generatedDir, { recursive: true });
+  const generatedJpg = path.join(generatedDir, "1.jpg");
+  fs.writeFileSync(generatedJpg, JPG);
+  f.history.splice(1, 0, {
+    id: "tool-gen",
+    role: "toolResult",
+    content: [{ type: "toolResult", name: "image_gen", content: JSON.stringify({ path: generatedJpg }), is_error: false }],
+  });
+  const fromToolReceipt = await f.backend.readSessionImage(f.key, "images/1.jpg");
+  assert.equal(fromToolReceipt?.mimeType, "image/jpeg");
+  assert.deepEqual(fromToolReceipt.bytes, JPG);
+  assert.equal(await f.backend.resolveSessionFilePath(f.key, "images/1.jpg"), fs.realpathSync(generatedJpg));
 });

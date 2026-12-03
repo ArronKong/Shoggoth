@@ -336,6 +336,69 @@
 :is(.management-page.settings-page, .settings-manage-modal) .settings-cli-tile > button { flex: 0 0 auto; }
 :is(.management-page.settings-page, .settings-manage-modal) .settings-cli-tile.is-off :is(.settings-backend-mark, h6) { opacity: 0.55; }
 
+.settings-cli-title, .settings-cli-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  min-width: 0;
+}
+.settings-cli-title { max-width: 100%; }
+.settings-cli-version {
+  font: 11px/1.4 var(--font-mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+}
+.settings-cli-meta, .settings-cli-version, .settings-cli-notice {
+  color: var(--settings-muted-surface-2, var(--ui-text-2));
+}
+.settings-cli-meta, .settings-cli-notice { font-size: 11px; line-height: 1.5; }
+.btn-secondary.settings-cli-update {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  letter-spacing: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.settings-cli-update-label, .settings-cli-update-progress { grid-area: 1 / 1; }
+.settings-cli-update-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.btn-secondary.settings-cli-update[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+  border-color: var(--ui-text-2);
+}
+.settings-cli-update[aria-busy="true"] .settings-cli-update-label { visibility: hidden; }
+.settings-cli-update-progress {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.settings-cli-update-progress .ui-activity-indicator { width: 11px; height: 11px; }
+.settings-cli-link {
+  padding: 2px 0;
+  color: var(--ui-text-1);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--ui-hairline);
+  text-underline-offset: 3px;
+}
+.settings-cli-link:hover { text-decoration-color: currentColor; }
+
 .settings-manage-modal #settings-local-runtimes { padding: 0; background: transparent; }
 .settings-manage-modal #settings-local-runtimes .settings-subsection-meta {
   background: var(--ui-surface-2);

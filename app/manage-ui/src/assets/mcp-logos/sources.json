@@ -480,6 +480,19 @@
       "sha256": "30999ebc2ab525786ca6229a984a77e2e8799b4f5ee4052ccd3e72b90a72a31b"
     },
     {
+      "id": "gemini-notebook",
+      "page": "https://notebook.google.com/",
+      "asset": "gemini-notebook.png",
+      "assetUrl": "https://www.gstatic.com/tailwind/_/static/branding/v6/light_mode/favicon/favicon.svg",
+      "originalType": "image/svg+xml",
+      "originalWidth": 512,
+      "originalHeight": 512,
+      "bytes": 2470,
+      "sha256": "0e369abeda7894c1d9762e9ae709c07d9007574ecc439fff95c675f9a7adf563",
+      "normalization": "Official transparent mark rasterized with padding for the white connector icon surface.",
+      "retrievedAt": "2026-11-30"
+    },
+    {
       "id": "google-workspace",
       "page": "https://developers.google.com/workspace/guides/workspace-cli",
       "asset": "google-workspace.png",

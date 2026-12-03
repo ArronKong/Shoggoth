@@ -86,7 +86,7 @@ export default function CronDatePicker({ value, onChange }: { value: string; onC
 
   return <Popover.Root open={open} onOpenChange={changeOpen}>
     <div className={styles.control} ref={anchor}>
-      <TextInput className={`field-input ${styles.input}`} type="date" aria-label={t("cronForm.dateLabel")}
+      <TextInput className={styles.input} type="date" aria-label={t("cronForm.dateLabel")}
         value={value} onChange={event => onChange(event.target.value)} onKeyDown={event => {
           if (event.key === "F4" || (event.altKey && event.key === "ArrowDown")) {
             event.preventDefault();

@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { validResponseMetadata } = require("../chat-response-metadata");
 const { publicCronTranscript } = require("./cron-output-policy");
+const { isComposioWatchContinuation } = require("./condition-watch-protocol");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
 const { agentWorkspaceRoot, ensureAgentWorkspace, managedChatWorkspace } = require("./chat-workspace");
 const { settingsForModelSwitch } = require("./chat-model-settings");
@@ -51,6 +52,7 @@ const IMPLEMENTED_METHODS = new Set([
   "chat.session.archive",
   "chat.session.delete",
   "chat.history",
+  "chat.history.target",
   "chat.continuation.group.get",
   "chat.search",
   "chat.command.list",
@@ -179,6 +181,7 @@ function transcriptToolName(content) {
 }
 
 function transcriptHistoryItem(event, runSource, getBackgroundReportPages) {
+  if (event.kind === "user" && isComposioWatchContinuation(event.content)) return null;
   if (event.content?.importedFrom === "codex" && event.content.historyItem) {
     const item = structuredClone(event.content.historyItem), message = item.payload?.message;
     if (!message || item.fragment !== null) throw controllerError("CHAT_HISTORY_INVALID", "导入历史来源不完整");
@@ -995,7 +998,26 @@ function createChatServiceController(options = {}) {
     return true;
   }
 
+  function startupHistoryTarget({ sessionKey, startup }) {
+    if (options.getReadableInstanceNonce?.() !== startup.instanceNonce || !transcriptStore) {
+      throw controllerError("BACKEND_NOT_READY", "Service 正在恢复");
+    }
+    const session = chatSessionStore.getSession(sessionKey);
+    const profile = session && productStore.getAgentProfile(session.profileId);
+    if (!profile?.enabled || profile.backendId !== startup.backendId || profile.agentId !== startup.agentId
+      || !["ready", "draft"].includes(session.status) || isInternalSession(sessionKey)
+      || options.getCodexDesktopSessionOrigin?.(sessionKey)?.source === "codex-desktop") {
+      throw controllerError("BACKEND_NOT_READY", "会话归属尚未就绪");
+    }
+    const runtimeBindingId = session.runtimeBindingId ?? null;
+    if (Object.hasOwn(startup, "profileId") && (profile.id !== startup.profileId || runtimeBindingId !== startup.runtimeBindingId)) {
+      throw controllerError("TRANSCRIPT_SOURCE_CHANGED", "聊天记录来源已变化");
+    }
+    return { profileId: profile.id, runtimeBindingId };
+  }
+
   async function readHistory(params, responseId, generation) {
+    if (params.startup) startupHistoryTarget(params);
     if (params.auditRunId) {
       const run = coordinator.getRun(params.auditRunId);
       const session = chatSessionStore.getSession(params.sessionKey);
@@ -1011,10 +1033,13 @@ function createChatServiceController(options = {}) {
     if (!params.auditRunId && isGroupCronSession(session.sessionKey)) {
       throw controllerError("CHAT_SESSION_NOT_FOUND", "ChatSession 不存在");
     }
-    transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
+    if (!params.startup) transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
     const readEvents = () => transcriptStore.eventsView?.(session.profileId, session.id)
       ?? transcriptStore.listEvents(session.profileId, session.id);
     let events = readEvents();
+    // An empty or legacy conversation may still need its greeting or a Runtime
+    // import. Its ordinary reader resumes when the full roster is ready.
+    if (params.startup && events.length === 0) throw controllerError("BACKEND_NOT_READY", "正在准备会话历史");
     if (events.length === 0 && ["ready", "archived"].includes(session.status)
       && runtimeSessionIdOf(session) !== null) {
       const profile = profileForSession(session);
@@ -1398,6 +1423,8 @@ function createChatServiceController(options = {}) {
       return method !== "chat.session.rename" && typeof coordinator.withChatSessionRemoval === "function"
         ? coordinator.withChatSessionRemoval(params.sessionKey, () => runRemoteOperation(method, params, generation))
         : runRemoteOperation(method, params, generation);
+    } else if (method === "chat.history.target") {
+      result = startupHistoryTarget(params);
     } else if (method === "chat.history") {
       return readHistory(params, responseId, generation);
     } else if (method === "chat.continuation.group.get") {

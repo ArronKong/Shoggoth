@@ -93,15 +93,19 @@ class BrowserUseController {
     if (!state.available) throw browserError(state.reason);
     const settings = { ...this.getSettings() };
     if (this.sessions.size >= 4) throw browserError("BROWSER_SESSION_CAPACITY");
-    if ([...this.sessions.values()].some(record => record.profileId === profileId
-      && (record.workRunId === workRunId || (!settings.isolated && !record.settings.isolated)))) throw browserError("BROWSER_SESSION_BUSY");
+    const profileDirectory = settings.isolated ? null : path.join(this.paths.stateDir, "browser-use", "shared", settings.browser);
+    for (const record of this.sessions.values()) {
+      if (record.profileId === profileId && record.workRunId === workRunId) throw browserError("BROWSER_SESSION_BUSY");
+      if (profileDirectory && record.profileDirectory === profileDirectory) {
+        throw browserError(record.profileId === profileId ? "BROWSER_SESSION_BUSY" : "BROWSER_SHARED_PROFILE_BUSY");
+      }
+    }
     let canonicalWorkspace;
     try { canonicalWorkspace = fs.realpathSync(workspace); if (!fs.statSync(canonicalWorkspace).isDirectory()) throw new Error(); }
     catch { throw browserError("BROWSER_ARGUMENTS_INVALID"); }
     const id = crypto.randomUUID();
-    const profileDirectory = path.join(this.paths.stateDir, "browser-use", "profiles", profileId, settings.browser);
-    if (!settings.isolated) ensurePrivateDirectoryTree(profileDirectory, this.paths.trustedRoot);
-    const record = { id, profileId, workRunId, settings, status: "starting", client: null,
+    if (profileDirectory) ensurePrivateDirectoryTree(profileDirectory, this.paths.trustedRoot);
+    const record = { id, profileId, workRunId, settings, profileDirectory, status: "starting", client: null,
       busy: false, tools: null, validators: new Map() };
     this.sessions.set(id, record);
     try {

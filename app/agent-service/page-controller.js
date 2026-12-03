@@ -174,6 +174,7 @@ class PageController {
   constructor({
     store = null,
     storageDir = null,
+    sourceProvider = null,
     workDispatcher = null,
     chatSessionStore = null,
     transcriptStore = null,
@@ -189,11 +190,15 @@ class PageController {
     this.now = now;
     this.randomUUID = randomUUID;
     this.storageError = null;
+    this.sourceProvider = sourceProvider ?? require("./page-source-reader").createPageSourceProvider();
+    this.sourceReads = new Map();
+    this.sourceLifetime = new AbortController();
     this.sourceUploads = new Map();
     this.renderBuffers = new Map();
   }
 
   open() {
+    if (this.sourceLifetime.signal.aborted) this.sourceLifetime = new AbortController();
     try {
       this.store.open();
       this.storageError = null;
@@ -203,6 +208,8 @@ class PageController {
   }
 
   async close() {
+    this.sourceLifetime.abort();
+    await Promise.allSettled(this.sourceReads.values());
     this.sourceUploads.clear();
     this.renderBuffers.clear();
     await this.store.close();
@@ -271,10 +278,24 @@ class PageController {
     return owner ? `${owner.profileId}:${owner.sessionKey}` : `profile:${authority.profileId}`;
   }
 
-  sdkReference(args = {}) {
+  async sdkReference(args = {}, authority, scope) {
     const topic = typeof args?.topic === "string" ? args.topic : "all";
+    let available;
+    if (topic === "data" && authority) {
+      scope?.assertCurrent?.();
+      if (args.uri) {
+        const binding = { kind: "mcp-resource", serverId: args.serverId, uri: args.uri };
+        const value = await this.sourceProvider.read(binding, authority.profileId, this.sourceLifetime.signal);
+        const json = JSON.stringify(value);
+        available = { serverId: args.serverId, uri: args.uri, sampleJson: json.slice(0, 2048), truncated: json.length > 2048 };
+      } else {
+        available = await this.sourceProvider.discover(authority.profileId, args.serverId, this.sourceLifetime.signal);
+      }
+      scope?.assertCurrent?.();
+    }
     return {
       ok: true,
+      ...(available && { available }),
       topic,
       sdkModule: "shoggoth/page",
       compatModule: "grok/canvas",
@@ -363,7 +384,8 @@ class PageController {
       lang: page.lang,
       sourceHash: page.sourceHash,
       referencedAssets: page.referencedAssets || [],
-      registeredAssets: Object.keys(page.assets || {}),
+      dataSources: page.dataSources ?? [],
+      registeredAssets: Object.keys(this.store.getRegisteredAssets(page)),
       revisions: (page.revisions || []).slice(-10),
       sourceChunk: sliceChars.join(""),
       offset,
@@ -415,6 +437,7 @@ class PageController {
       id: args.pageId || undefined,
       source,
       assets: mergedAssets,
+      dataSources: args.dataSources,
       note: args.note || undefined,
       badge: "Agent 生成页面",
       profileId: authority.profileId,
@@ -530,8 +553,8 @@ class PageController {
     }
 
     if (method === "page.get") {
-      const page = await this.store.getPage(params.id);
-      if (!page) throw pageError("PAGE_NOT_FOUND");
+      const page = await this.store.getPage(params.id, params.revision);
+      if (!page) throw pageError(params.revision === undefined ? "PAGE_NOT_FOUND" : "PAGE_REVISION_UNAVAILABLE");
       const { chunk, nextOffset, hasMore } = this.#sliceUtf8Chars(page.source || "", params.offset, params.maxBytes);
       return {
         ok: true,
@@ -586,9 +609,35 @@ class PageController {
       };
     }
 
+    if (method === "page.source.read") {
+      const page = await this.store.getPage(params.id);
+      if (page?.revision !== params.revision) return { ok: false, clear: true, error: "Page revision changed" };
+      const binding = page.dataSources?.find(source => source.id === params.sourceId);
+      if (!binding) throw pageError("PAGE_REQUEST_INVALID");
+      const key = JSON.stringify([page.id, page.revision, binding.id]);
+      if (this.sourceReads.has(key)) return this.sourceReads.get(key);
+      if (this.sourceReads.size >= 16) return { ok: false, error: "Data sources are busy" };
+      const read = async () => {
+        try {
+          const { signal } = this.sourceLifetime;
+          const value = await this.sourceProvider.read(binding, page.profileId, signal);
+          signal.throwIfAborted();
+          if ((await this.store.getPage(page.id)) !== page) return { ok: false, clear: true, error: "Page revision changed" };
+          if (Buffer.byteLength(JSON.stringify(value)) > 40 * 1024) return { ok: false, error: "Source data exceeds 40 KiB" };
+          return { ok: true, value, asOf: new Date(this.now()).toISOString() };
+        } catch (error) {
+          if (error?.code === "PAGE_SOURCE_ACCESS_DENIED") return { ok: false, clear: true, error: "Data source access revoked" };
+          return { ok: false, error: "Data source unavailable" };
+        }
+      };
+      const pending = read().finally(() => this.sourceReads.delete(key));
+      this.sourceReads.set(key, pending);
+      return pending;
+    }
+
     if (method === "page.save") {
       const source = params.uploadId ? this.#consumeUploadedSource(params.uploadId) : params.source;
-      const saved = await this.store.savePage({ id: params.id, source, note: params.note });
+      const saved = await this.store.savePage({ id: params.id, source, note: params.note, dataSources: params.dataSources });
       if (!saved.ok) {
         return {
           ok: false,
@@ -607,6 +656,7 @@ class PageController {
       const source = params.uploadId ? this.#consumeUploadedSource(params.uploadId) : params.source;
       const rendered = await this.store.renderHtml({
         id: params.id,
+        revision: params.revision,
         source,
         theme: params.theme,
         widthOverride: params.widthOverride,

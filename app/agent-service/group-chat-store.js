@@ -1551,10 +1551,20 @@ class GroupChatStore {
     });
   }
 
-  #claim(group, round, turn, member, fence, floor) {
-    const binding = this.#ensureBinding(member);
-    const members = this.#members(group.id);
-    const cards = this.#cards(group.id);
+  #turnHistory(group, round, turn, member, binding) {
+    const startSeq = round?.startSeq ?? group.lastSeq;
+    if (turn.kind === "retry") {
+      // A failed input can already be below the member's watermark. The replacement
+      // runtime may need both the original request and the report it referred to.
+      const context = this.db.prepare("SELECT data FROM messages WHERE group_id=? AND seq<=? ORDER BY seq DESC LIMIT ?")
+        .all(group.id, startSeq, EARLIER_MAX + 1).map(parse).reverse();
+      const updates = this.db.prepare("SELECT data FROM messages WHERE group_id=? AND seq>? ORDER BY seq DESC LIMIT ?")
+        .all(group.id, startSeq, DELTA_MAX - context.length).map(parse).reverse();
+      const total = this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE group_id=?").get(group.id).n;
+      return { earlier: context.filter(message => message.seq < startSeq),
+        current: [...context.filter(message => message.seq === startSeq), ...updates],
+        omitted: total - context.length - updates.length, spokeThisRound: false };
+    }
     // 成员自己说过的话已经在它的会话里，只给别人说的；新会话（首次或换过会话）看最近几条，含它自己的。
     const fresh = !binding.session_key;
     const rows = fresh
@@ -1566,7 +1576,17 @@ class GroupChatStore {
     // 新会话只看最近几条：告诉它前面还有多少条没列出（原生成员可以用 group_messages_read 回查）。
     const olderThanFirstLook = fresh && rows.length
       ? this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE group_id=? AND seq<?").get(group.id, rows[0].seq).n : 0;
-    const startSeq = round?.startSeq ?? group.lastSeq;
+    const earlier = unseen.filter(message => message.seq < startSeq);
+    return { earlier: earlier.slice(-EARLIER_MAX), current: unseen.filter(message => message.seq >= startSeq),
+      omitted: olderThanFirstLook + rows.length - unseen.length + Math.max(0, earlier.length - EARLIER_MAX),
+      spokeThisRound: !fresh && binding.watermark >= startSeq };
+  }
+
+  #claim(group, round, turn, member, fence, floor) {
+    const binding = this.#ensureBinding(member);
+    const members = this.#members(group.id);
+    const cards = this.#cards(group.id);
+    const history = this.#turnHistory(group, round, turn, member, binding);
     const order = round ? round.order.map(id => this.#turn(id)) : [turn];
     const status = (item) => {
       if (item.id === turn.id) return "speaking";
@@ -1587,7 +1607,7 @@ class GroupChatStore {
     Object.assign(turn, { state: "running", floor, fence, startedAt: this.now(), sessionKey: binding.session_key,
       floorActivityAt: this.now(), floorActivityProof: null,
       // 这一回合是不是在新会话上开始的（recordRun 之后 sessionKey 总会有值，不能拿它判断）。
-      freshSession: fresh,
+      freshSession: !binding.session_key,
       inputThroughSeq: group.lastSeq, modelSelection: clone(member.modelSelection ?? null),
       activeSince: this.now(), activeElapsedMs: 0,
       // 这一回合看到的成员设定版本：读同伴设定时默认读这一版（seen），之后改了也能看出来。
@@ -1596,10 +1616,7 @@ class GroupChatStore {
     const owner = this.#owner(group);
     return clone({ opportunity: turn, group, member, binding: this.#publicBinding(binding), ownerId: owner?.id ?? null,
       members: members.map(item => ({ ...item, card: cards.get(item.id) ?? null })),
-      earlier: unseen.filter(message => message.seq < startSeq).slice(-EARLIER_MAX),
-      current: unseen.filter(message => message.seq >= startSeq),
-      omitted: olderThanFirstLook + Math.max(0, rows.length - unseen.length) + Math.max(0, unseen.filter(message => message.seq < startSeq).length - EARLIER_MAX),
-      spokeThisRound: !fresh && binding.watermark >= startSeq,
+      ...history,
       order: order.filter(Boolean).map(item => ({ memberId: item.memberId, status: status(item) })),
       position: Math.max(0, order.findIndex(item => item?.id === turn.id)),
       working, note: turn.note ?? "Your turn" });

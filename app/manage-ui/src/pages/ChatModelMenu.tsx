@@ -59,6 +59,7 @@ export default function ChatModelMenu({
   emptyLabel,
   portalInDialog,
   portalTo,
+  popupBoundary = "panel",
   labelledBy,
   buttonRef,
 }: {
@@ -94,6 +95,8 @@ export default function ChatModelMenu({
   portalInDialog?: boolean;
   /** A positioned ancestor outside the trigger's scrolling area. */
   portalTo?: string;
+  /** A compact dialog can let its menu extend past the panel while retaining its focus trap. */
+  popupBoundary?: "panel" | "viewport";
   /** ID of the surrounding field label. */
   labelledBy?: string;
 }) {
@@ -160,15 +163,19 @@ export default function ChatModelMenu({
       if (rootRef.current && !rootRef.current.contains(target) && !popupRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); setOpen(false); triggerRef.current?.focus({ preventScroll: true }); }
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (portalInDialog) e.stopPropagation();
+      e.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
     };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, portalInDialog);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, portalInDialog);
     };
-  }, [open]);
+  }, [open, portalInDialog]);
 
   // Chat keeps the popup in place and aligns it to the composer frame. Forms
   // portal outside their scrolling body without leaving the owning panel.
@@ -197,8 +204,9 @@ export default function ChatModelMenu({
       const boundaryLeft = Math.max(8, hostRect.left);
       const boundaryRight = Math.min(window.innerWidth - 8, hostRect.right);
       const width = Math.min(424, window.innerWidth * 0.84, Math.max(0, boundaryRight - boundaryLeft));
-      const boundaryTop = Math.max(viewportGap, hostRect.top + viewportGap);
-      const boundaryBottom = Math.max(boundaryTop, Math.min(window.innerHeight - viewportGap, hostRect.bottom - viewportGap));
+      const boundaryTop = popupBoundary === "viewport" ? viewportGap : Math.max(viewportGap, hostRect.top + viewportGap);
+      const boundaryBottom = popupBoundary === "viewport" ? window.innerHeight - viewportGap
+        : Math.max(boundaryTop, Math.min(window.innerHeight - viewportGap, hostRect.bottom - viewportGap));
       const aboveEdge = Math.min(boundaryBottom, triggerRect.top - popupGap);
       const belowEdge = Math.max(boundaryTop, triggerRect.bottom + popupGap);
       const spaceAbove = Math.max(0, aboveEdge - boundaryTop);
@@ -220,7 +228,7 @@ export default function ChatModelMenu({
       window.removeEventListener("resize", position);
       document.removeEventListener("scroll", position, true);
     };
-  }, [open, portalSelector, selectedRefs?.length]);
+  }, [open, portalSelector, popupBoundary, selectedRefs?.length]);
 
   // Preserve a known Provider identity even when its model has disappeared.
   // Bare-id compatibility is only for catalogues with no Provider identities.
@@ -426,7 +434,7 @@ export default function ChatModelMenu({
                         else onSelect(m.id, m.provider);
                         if (!multi) {
                           setOpen(false); // 多选:留着菜单继续挑
-                          if (portalTo) triggerRef.current?.focus({ preventScroll: true });
+                          if (portalSelector) triggerRef.current?.focus({ preventScroll: true });
                         }
                       }}
                       title={m.id}

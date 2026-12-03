@@ -21,6 +21,7 @@ let fetchPage = async () => empty;
 let savedKindFilter;
 let translate = key => key;
 const host = type => props => React.createElement(type, props, props.children);
+const watchModal = { __esModule: true, default: host('watch-dialog'), watchActivityPreview: text => text };
 const stubs = {
   'react-i18next': { useTranslation: () => ({ t: translate }) },
   '../../lib/gatewayErrors': uiFixture.load('lib/gatewayErrors.ts'),
@@ -33,6 +34,8 @@ const stubs = {
   './ApprovalRow': host('approval-row'),
   './activityStatusRows': statusModule.exports,
   './DashboardSkeleton': { DashboardActivitySkeleton: host('activity-skeleton') },
+  './WatchActivityModal': watchModal,
+  '../dashboard/WatchActivityModal': watchModal,
   '../../lib/useStickyState': { useStickyState: (key, initial) => React.useState(key === 'dashboard.kindFilter' ? savedKindFilter ?? initial : initial) },
   '../usage/charts': { fmtMs: String },
 };
@@ -83,8 +86,29 @@ assert.equal(textOf(renderer.root.findByProps({ className: 'dash-section-count' 
 assert.match(textOf(renderer.toJSON()), /额度重置已生效/);
 fetchPage = async () => ({ ...empty, items: [silentCron, skippedCron, monitorReport] });
 await settle(() => tabs(renderer).props.onChange('cron'));
+assert.equal(requests.at(-1).kind, 'task');
 assert.equal(rows(renderer).length, 1, 'Task-filter responses from older servers also hide skipped and silent runs');
 assert.equal(textOf(renderer.root.findByProps({ className: 'dash-section-count' })), '1');
+await settle(() => renderer.unmount());
+const watchHit = { kind: 'condition_watch', id: 'watch:1', backendId: 'native', title: '库存守望', occurredAt: 300,
+  severity: 'success', summary: '商品已补货，请确认数量。', agentId: 'agent' };
+const otherHit = { ...watchHit, id: 'watch:2', title: '未投递守望', summary: undefined };
+fetchPage = async () => ({ ...empty, items: [cron, watchHit, otherHit, watchHit] });
+await settle(() => { renderer = create(React.createElement(Feed, { ...props,
+  firstPage: { ...empty, items: [inspiration, cron, watchHit, otherHit] },
+})); });
+assert.equal(textOf(renderer.root.findByProps({ className: 'dash-section-count' })), '3');
+await settle(() => tabs(renderer).props.onChange('cron'));
+assert.equal(textOf(renderer.root.findByProps({ className: 'dash-section-count' })), '2');
+assert.match(textOf(renderer.toJSON()), /dashboard.watchHit/);
+assert.doesNotMatch(textOf(renderer.toJSON()), /未投递守望/);
+const watchButton = rows(renderer).find(row => row.props['aria-haspopup'] === 'dialog');
+assert.match(textOf(watchButton), /商品已补货/);
+await settle(() => watchButton.props.onClick());
+const watchDialog = renderer.root.findByType('watch-dialog');
+assert.equal(watchDialog.props.activity.summary, watchHit.summary);
+await settle(() => watchDialog.props.onClose());
+assert.equal(watchDialog.props.activity, null);
 await settle(() => renderer.unmount());
 fetchPage = async () => ({ ...empty, items: [kanban, silentCron, skippedCron, monitorReport] });
 await settle(() => { renderer = create(React.createElement(Feed, { ...props,

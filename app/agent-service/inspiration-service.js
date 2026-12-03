@@ -602,6 +602,9 @@ class InspirationService {
     } else if (method === "inspiration.list") {
       this.#refreshStatusProjection();
       result = this.#page(this.store.listPage(input), "items", idea => this.view(idea.id, true));
+    } else if (method === "inspiration.counts") {
+      this.#refreshStatusProjection();
+      result = this.store.countIdeas();
     } else if (method === "inspiration.executions") {
       if (!this.store.get(input.id)) fail("INSPIRATION_NOT_FOUND", "灵感不存在");
       // The idea thread shows what the user asked for in each round.

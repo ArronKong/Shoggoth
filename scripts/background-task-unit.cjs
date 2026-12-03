@@ -589,3 +589,168 @@ test("non-steering runtimes queue once across restart and Stop discards unstarte
   assert.equal(task(f, taskId).generations.length, 3, "replaying a discarded message cannot restart the task");
   assert.equal(reports(f, source).length, 1);
 });
+
+test("a selected excerpt starts a background chat while revoked history stays filtered", { timeout: 60000 }, async t => {
+  const f = await open(t, { serviceOptions: { memoryCore: true } });
+  const source = ownSession(f);
+  const parent = await f.send(source.sessionKey, "reference-question", "VISIBLE_USER_CONTEXT");
+  await f.complete(parent, "Initial answer.");
+  const { transcriptStore, backgroundTaskService } = f.service;
+  const appendAnswer = text => transcriptStore.appendEvent({ profileId: source.profileId, sessionId: source.id,
+    id: crypto.randomUUID(), runId: parent.id, kind: "assistant", occurredAt: Date.now(),
+    content: { text, phase: "final_answer" } });
+  const withheld = appendAnswer("UNATTRIBUTED_PRIOR_HISTORY");
+  const selectedText = "EXPLICITLY_SELECTED_EXCERPT";
+  const anchor = appendAnswer(selectedText + " UNSELECTED_SOURCE_DETAILS");
+  const policy = backgroundTaskService.recallPolicy;
+  policy.recordReason({ profileId: source.profileId, reason: "legacy_unknown", operationId: "older-memory-removal",
+    item: { id: "older-memory", profileId: source.profileId, content: "An unrelated withdrawn memory.", sourceRefs: [] } });
+  const view = policy.snapshot(source.profileId);
+  assert.equal(view.isEventVisible(anchor), false, "the source remains excluded from automatic history");
+  assert.equal(view.isEventVisible(withheld), false);
+  const result = await rpc(f, "background.chat.start", { sessionKey: source.sessionKey, operationId: "ask-explicitly",
+    selection: { eventId: anchor.id, part: 0, start: 0, end: selectedText.length }, selectedText, message: "NEW_QUESTION" });
+  const child = await childRun(f, result.task.taskId);
+  const prompt = f.service.backgroundTaskStore.readPrompt(result.task.taskId, 1);
+  assert.match(prompt, /EXPLICITLY_SELECTED_EXCERPT/u);
+  assert.match(prompt, /NEW_QUESTION/u);
+  assert.match(prompt, /VISIBLE_USER_CONTEXT/u);
+  assert.doesNotMatch(prompt, /UNATTRIBUTED_PRIOR_HISTORY|UNSELECTED_SOURCE_DETAILS/u);
+  await f.complete(child, "The explicitly selected excerpt can be discussed privately.");
+});
+
+test("a background chat sends its first turn to the source conversation's selected model provider", { timeout: 60_000 }, async t => {
+  const f = await open(t);
+  const { productStore, secretStore, chatSessionStore, transcriptStore } = f.service;
+  const model = "deepseek-v4.1-flash";
+  await secretStore.put("fixture-volcengine", "local-fixture-key", { kind: "custom-responses" });
+  const provider = productStore.putModelProvider({ id: "volcengine", kind: "custom-responses", name: "Volcengine",
+    baseUrl: "https://volcengine.invalid/v1", model, models: [model], credentialRef: "fixture-volcengine",
+    headers: null, awsRegion: null, awsProfile: null, validationStatus: "protocol_valid" });
+  const parent = ownSession(f);
+  const source = chatSessionStore.switchRuntime(parent.sessionKey, { bindingId: parent.runtimeBindingId,
+    revision: parent.revision, model, modelProviderRef: provider.id, modelSettings: { thinkingLevel: "max", serviceTier: null } });
+  const parentRun = await f.send(source.sessionKey, "provider-parent", "What's new?");
+  await f.complete(parentRun, "The feature is GA.");
+  const anchor = transcriptStore.listEvents(source.profileId, source.id).findLast(event => event.kind === "assistant");
+  const started = await rpc(f, "background.chat.start", { sessionKey: source.sessionKey, operationId: "provider-child",
+    selection: { eventId: anchor.id, part: 0, start: 15, end: 17 }, selectedText: "GA", message: "GA是什么意思" });
+  const run = await childRun(f, started.task.taskId);
+  const child = chatSessionStore.getSession(run.sourceId);
+  assert.equal(child.modelProviderRef, provider.id);
+  assert.equal(child.modelOverride, model);
+  assert.deepEqual(child.modelSettings, source.modelSettings);
+  assert.equal(child.runtimeModelSource.source, provider.id);
+  const host = f.transport.hosts.get("codex");
+  const { codexModelProvider } = require("../app/agent-service/codex-session-provider");
+  assert.equal(host.lastThreadStartParams.config.model_provider, codexModelProvider(productStore, provider.id).configId);
+  assert.equal(host.lastTurnStartParams.model, model);
+  await f.complete(run, "GA means Generally Available.");
+});
+
+test("selected text starts a private background conversation at the chosen event and never publishes a report", { timeout: 60000 }, async t => {
+  const f = await open(t);
+  const source = ownSession(f);
+  const early = await f.send(source.sessionKey, "early-reference", "The original decision was ORCHARD.");
+  await f.complete(early, "Earlier background information. ".repeat(1050));
+  const first = await f.send(source.sessionKey, "anchor-question", "The earlier reference is APRICOT.");
+  await f.complete(first, "There are two matching phrases: repeat and repeat.");
+  const events = () => f.service.transcriptStore.listEvents(source.profileId, source.id);
+  const anchor = events().findLast(event => event.kind === "assistant" && event.content.text?.includes("repeat"));
+  assert.ok(anchor);
+  const later = await f.send(source.sessionKey, "later", "EXCLUDED_LATER_TURN");
+  await f.complete(later, "Later answer.");
+  const selection = { eventId: anchor.id, part: 0, start: anchor.content.text.lastIndexOf("repeat"),
+    end: anchor.content.text.lastIndexOf("repeat") + 6 };
+  const input = { sessionKey: source.sessionKey, operationId: "ask-on-selection", selection, selectedText: "repeat", message: "PRIVATE_QUESTION" };
+  const start = await rpc(f, "background.chat.start", input);
+  assert.deepEqual(start.task.selection, selection);
+  const id = start.task.taskId;
+  assert.equal((await rpc(f, "background.chat.start", input)).task.taskId, id);
+  await assert.rejects(rpc(f, "background.chat.start", { ...input, sessionKey: ownSession(f).sessionKey }));
+  const child = await childRun(f, id);
+  const prompt = f.service.backgroundTaskStore.readPrompt(id, 1);
+  assert.match(prompt, /Earlier conversation recap[\s\S]*ORCHARD/u);
+  assert.match(prompt, /APRICOT/u);
+  assert.match(prompt, /PRIVATE_QUESTION/u);
+  assert.doesNotMatch(prompt, /EXCLUDED_LATER_TURN/u);
+  const whileRunning = await f.send(source.sessionKey, "parent-concurrent", "Hello again.");
+  assert.equal(whileRunning.status, "running");
+  const { tasks } = await callTool(f, whileRunning, "background_task_get", {});
+  assert.ok(!tasks.some(task => task.taskId === id));
+  await f.complete(whileRunning, "Parent still independent.");
+  await f.complete(child, "PRIVATE_ANSWER_1");
+  await waitUntil(() => task(f, id).generations[0].report.state === "withheld", "private receipt", TIMEOUT);
+  await rpc(f, "background.task.send", { sessionKey: source.sessionKey, taskId: id, operationId: "again", message: "PRIVATE_FOLLOWUP" });
+  const second = await childRun(f, id);
+  assert.equal(second.sourceId, child.sourceId);
+  const memory = f.service.mcpProductToolController.conversationMemoryService;
+  assert.throws(() => memory.bind("memory_save", { scope: "user" }, second), { code: "MCP_TOOL_FORBIDDEN" });
+  await f.complete(second, "PRIVATE_ANSWER_2");
+  await waitUntil(() => task(f, id).generations[1].report.state === "withheld", "private follow-up", TIMEOUT);
+  await f.service.backgroundTaskService.recover();
+  const detail = await rpc(f, "background.task.get", { sessionKey: source.sessionKey, taskId: id });
+  assert.equal(detail.selectedText, "repeat");
+  assert.equal(detail.messages[0].text, "PRIVATE_QUESTION");
+  assert.match(JSON.stringify(detail.messages), /PRIVATE_ANSWER_2/u);
+  const childSession = f.service.chatSessionStore.getSession(child.sourceId);
+  assert.throws(() => f.service.conversationRecallService.scanEligibleSession({ profileId: source.profileId,
+    sessionId: childSession.id }), { code: "CONVERSATION_EVENT_NOT_FOUND" });
+  assert.doesNotMatch(JSON.stringify(events()), /PRIVATE_|backgroundTaskReport/u);
+  const last = await f.send(source.sessionKey, "parent-after-private", "Tell me what we discussed here.");
+  const host = f.transport.hosts.get("codex");
+  assert.equal(host.lastTurnStartParams.clientUserMessageId, "parent-after-private");
+  assert.doesNotMatch(JSON.stringify([host.lastTurnStartParams, host.lastInjectedItems]), /PRIVATE_/u);
+  const matches = await callTool(f, last, "conversation_search", { source: "chat", sourceId: last.sourceId, query: "PRIVATE_ANSWER_2" });
+  assert.equal(matches.results.some(row => row.sessionId === childSession.id), false);
+  assert.doesNotMatch(JSON.stringify(matches.results), /PRIVATE_ANSWER_2|PRIVATE_FOLLOWUP/u);
+  await f.complete(last, "Done.");
+});
+
+test("a failed private Grok turn can continue with memory enabled; a rejected follow-up never acknowledges delivery", { timeout: 60_000 }, async t => {
+  const f = await open(t, { serviceOptions: { memoryCore: true, grokMemoryImport: false,
+    memoryCoreConfig: { memory: { search: { provider: "none" } }, plugins: { entries: { "active-memory": { enabled: false } } } } } });
+  const { productStore, chatSessionStore, transcriptStore, backgroundTaskService, memoryEngine } = f.service;
+  productStore.addAgentRuntimeBinding(f.profile.id, { runtime: "grok-build", runtimeAccountId: accountIds["grok-build"] },
+    { operationId: "bind-grok" });
+  const source = ownSession(f);
+  chatSessionStore.switchRuntime(source.sessionKey, { bindingId: f.binding("grok-build").id, revision: source.revision });
+  const parent = await f.send(source.sessionKey, "source", "Who posted the update?");
+  await f.complete(parent, "Tibo posted the update.");
+  const anchor = transcriptStore.listEvents(source.profileId, source.id).findLast(event => event.kind === "assistant");
+  const { task: opened } = await rpc(f, "background.chat.start", { sessionKey: source.sessionKey, operationId: "ask-about-tibo",
+    selection: { eventId: anchor.id, part: 0, start: 0, end: 4 }, selectedText: "Tibo", message: "Who is this?" });
+  const first = await childRun(f, opened.taskId);
+  assert.equal(first.runtimeSessionRef.runtime, "grok-build");
+  const raw = hostFor(f, first);
+  const thread = raw.threads.find(item => item.id === first.runtimeSessionRef.sessionId);
+  const turn = thread.turns.find(item => item.id === first.runtimeTurnRef.turnId);
+  turn.status = "failed";
+  turn.error = { message: "No space left on device" };
+  raw.emit({ known: true, type: "complete", method: "turn/completed", threadId: thread.id, turnId: turn.id, status: "failed" });
+  await waitUntil(() => task(f, opened.taskId).generations[0].terminal?.status === "failed", "first turn failed", TIMEOUT);
+
+  const child = chatSessionStore.getSession(first.sourceId);
+  const sources = memoryEngine.host(source.profileId).sessions;
+  assert.ok(sources.list(source.profileId).some(session => session.id === source.id));
+  assert.ok(!sources.list(source.profileId).some(session => session.id === child.id));
+  assert.throws(() => sources.read(source.profileId, child.id), { code: "MEMORY_SESSION_REVOKED" });
+  const send = operationId => rpc(f, "background.task.send", { sessionKey: source.sessionKey, taskId: opened.taskId,
+    operationId, message: "Please continue." });
+  const getChat = backgroundTaskService.getChat;
+  backgroundTaskService.getChat = () => ({ handle() { throw Object.assign(new Error("Fixture rejection"), { admissionAccepted: false }); } });
+  try { await expectCode(send("rejected"), "BACKGROUND_TASK_SEND_REJECTED"); }
+  finally { backgroundTaskService.getChat = getChat; }
+  assert.equal(task(f, opened.taskId).generations[1].runId, null);
+
+  assert.equal((await send("retry")).delivered, "new_run");
+  const next = await childRun(f, opened.taskId);
+  assert.equal(next.sourceId, child.sessionKey);
+  assert.equal(next.runtimeSessionRef.sessionId, first.runtimeSessionRef.sessionId);
+  await f.complete(next, "Continued in the same conversation.");
+  await expectCode(send("rejected"), "BACKGROUND_TASK_SEND_REJECTED");
+  assert.equal((await send("retry")).delivered, "new_run");
+  assert.equal(task(f, opened.taskId).generations.length, 3);
+  assert.equal(transcriptStore.listEvents(source.profileId, child.id)
+    .filter(event => event.kind === "user" && event.content.text === "Please continue.").length, 1);
+});

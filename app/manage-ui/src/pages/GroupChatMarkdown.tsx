@@ -1,4 +1,7 @@
-import { cloneElement, createElement, isValidElement, memo, useContext, useMemo, type ReactNode } from "react";
+import { excerptAttributes, type ExcerptSource } from "../lib/chatExcerpts";
+import type { ChatAnnotation } from "../lib/chatAnnotations";
+import ChatAnnotatedContent from "../components/ChatAnnotatedContent";
+import { cloneElement, createElement, isValidElement, memo, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import GroupChatMention from "./GroupChatMention";
 import { ChatMediaContext } from "../components/ChatMediaContext";
@@ -44,7 +47,10 @@ export function groupAttachmentsOutsideMarkdown(text: string, attachments: Inspi
 
 /** Decorate only sanitized visible text. Links, code and their copy/preview controls stay intact. */
 const GroupChatMarkdown = memo(function GroupChatMarkdown({ text, className, members = [],
-  addressedMemberIds = NO_ADDRESSEES, broadcast = false, streamingCursor = false }: {
+  addressedMemberIds = NO_ADDRESSEES, broadcast = false, streamingCursor = false, excerptSource, sentNotes, replyNotes }: {
+  excerptSource?: ExcerptSource;
+  replyNotes?: readonly ChatAnnotation[];
+  sentNotes?: readonly ChatAnnotation[];
   text: string; className: string; members?: GroupChatMember[];
   addressedMemberIds?: string[]; broadcast?: boolean; streamingCursor?: boolean;
 }) {
@@ -52,7 +58,7 @@ const GroupChatMarkdown = memo(function GroupChatMarkdown({ text, className, mem
   const imageContext = useContext(ChatMediaContext);
   const html = useMemo(() => toSanitizedMarkdownHtml(text, true, imageContext), [text, imageContext, i18n.language, i18n.resolvedLanguage]);
   const candidates = useMemo(() => groupMentionCandidates(members, broadcast), [members, broadcast]);
-  const content = useMemo(() => {
+  const decorate = useCallback((html: string, streamingCursor: boolean) => {
     if (!streamingCursor && !addressedMemberIds.length && (!candidates.length || !html.includes("@"))) return null;
     const template = document.createElement("template");
     template.innerHTML = html;
@@ -91,7 +97,7 @@ const GroupChatMarkdown = memo(function GroupChatMarkdown({ text, className, mem
       if (node.nodeType !== Node.ELEMENT_NODE) return null;
       const element = node as Element, tag = element.tagName.toLowerCase();
       const props: Record<string, unknown> = { key };
-      for (const { name, value } of element.attributes) props[ATTR_NAMES[name] ?? name] = name === "disabled" ? true : value;
+      for (const { name, value } of element.attributes) props[ATTR_NAMES[name] ?? name] = name === "disabled" || name === "hidden" ? true : value;
       if (tag === "input") { props.checked = element.hasAttribute("checked"); props.readOnly = true; }
       const children = Array.from(element.childNodes, (child, index) => render(child, index, blocked || NO_MENTIONS.has(tag)));
       return createElement(tag, props, ...children);
@@ -110,9 +116,12 @@ const GroupChatMarkdown = memo(function GroupChatMarkdown({ text, className, mem
       } else result.unshift(<p key="addressees">{lead}</p>);
     }
     return matched.size || matchedBroadcast || lead.length || streamingCursor ? result : null;
-  }, [html, candidates, members, addressedMemberIds, broadcast, streamingCursor]);
-  return content ? <div className={className}>{content}</div>
-    : <div className={className} dangerouslySetInnerHTML={{ __html: html }} />;
+  }, [candidates, members, addressedMemberIds, broadcast]);
+  const content = useMemo(() => sentNotes?.length || replyNotes?.length
+    ? <ChatAnnotatedContent html={html} sentNotes={sentNotes} replyNotes={replyNotes} streaming={streamingCursor} renderContent={decorate} />
+    : decorate(html, streamingCursor), [html, sentNotes, replyNotes, streamingCursor, decorate]);
+  return content ? <div {...excerptAttributes(excerptSource)} data-selectable-text className={className}>{content}</div>
+    : <div {...excerptAttributes(excerptSource)} data-selectable-text className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 export default GroupChatMarkdown;

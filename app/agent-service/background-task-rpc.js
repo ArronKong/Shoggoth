@@ -3,11 +3,11 @@
 // Exact Service request shapes for the App's background-task management. The
 // Task details and controls are scoped to the stored source conversation.
 const { serviceError } = require("./security");
-const { MAX_GENERATIONS, MAX_MESSAGE_BYTES, MAX_TASK_TITLE_BYTES, TASK_ID_PATTERN, validText } = require("./background-task-protocol");
+const { MAX_GENERATIONS, MAX_MESSAGE_BYTES, MAX_TASK_TITLE_BYTES, TASK_ID_PATTERN, validText, validSelectionAnchor } = require("./background-task-protocol");
 
 const BACKGROUND_TASK_SERVICE_METHODS = new Set([
   "background.task.list", "background.task.get", "background.task.session", "background.task.send", "background.task.cancel", "background.task.respond",
-  "background.task.approvals",
+  "background.task.approvals", "background.chat.start",
 ]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const OPAQUE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
@@ -33,6 +33,8 @@ function validateBackgroundTaskParams(method, params) {
   let ok;
   if (method === "background.task.list") ok = exact(params, base);
   else if (method === "background.task.get" || method === "background.task.session") ok = exact(params, withTask);
+  else if (method === "background.chat.start") ok = exact(params, [...base, "selection", "selectedText", "message", "operationId"])
+    && validSelectionAnchor(params.selection) && validText(params.selectedText, MAX_MESSAGE_BYTES) && validText(params.message, MAX_MESSAGE_BYTES);
   else if (method === "background.task.send") ok = exact(params, [...withTask, "message", "operationId"])
     && validText(params.message, MAX_MESSAGE_BYTES);
   else if (method === "background.task.cancel") ok = exact(params, [...withTask, "operationId"]);
@@ -60,9 +62,10 @@ const text = (value, max) => typeof value === "string" && value.isWellFormed() &
 
 function validTask(value) {
   const { TASK_STATUSES, REPORT_STATES } = require("./background-task-protocol");
-  return exact(value, TASK_FIELDS) && TASK_ID_PATTERN.test(value.taskId) && text(value.title, MAX_TASK_TITLE_BYTES)
+  const side = Object.hasOwn(value || {}, "selection");
+  return exact(value, side ? [...TASK_FIELDS, "selection"] : TASK_FIELDS) && (!side || validSelectionAnchor(value.selection)) && TASK_ID_PATTERN.test(value.taskId) && text(value.title, MAX_TASK_TITLE_BYTES)
     && TASK_STATUSES.includes(value.status) && OPAQUE.test(value.runtime) && Number.isSafeInteger(value.generation)
-    && value.generation >= 1 && OPAQUE.test(value.sourceRunId) && REPORT_STATES.includes(value.report)
+    && value.generation >= 1 && (value.sourceRunId === null ? side : typeof value.sourceRunId === "string" && OPAQUE.test(value.sourceRunId)) && REPORT_STATES.includes(value.report)
     && (value.errorCode === null || OPAQUE.test(value.errorCode)) && time(value.createdAt) && time(value.updatedAt)
     && nullableTime(value.finishedAt) && nullableTime(value.startedAt);
 }
@@ -90,7 +93,8 @@ function validateBackgroundTaskResult(method, value) {
   }
   else if (method === "background.task.get") {
     const hasQueued = Object.hasOwn(value || {}, "queuedFollowUps");
-    ok = exact(value, ["task", "messages", "files", "interaction", "queueReason", ...(hasQueued ? ["queuedFollowUps"] : [])])
+    ok = exact(value, ["task", "messages", "files", "interaction", "queueReason", ...(hasQueued ? ["queuedFollowUps"] : []), ...(value?.task?.selection ? ["selectedText"] : [])])
+      && (!value.task?.selection || text(value.selectedText, MAX_MESSAGE_BYTES))
       && (!hasQueued || (Number.isSafeInteger(value.queuedFollowUps) && value.queuedFollowUps > 0 && value.queuedFollowUps < MAX_GENERATIONS))
       && validTask(value.task)
       && Array.isArray(value.messages) && value.messages.length <= 200 && value.messages.every(validMessage)
@@ -101,7 +105,7 @@ function validateBackgroundTaskResult(method, value) {
       && (value.interaction === null || (exact(value.interaction, ["runId", "type", "payload"]) && OPAQUE.test(value.interaction.runId)
         && ["approval", "prompt"].includes(value.interaction.type) && ownObject(value.interaction.payload)))
       && (value.queueReason === null || OPAQUE.test(value.queueReason));
-  } else if (["background.task.send", "background.task.cancel", "background.task.respond"].includes(method)) {
+  } else if (["background.chat.start", "background.task.send", "background.task.cancel", "background.task.respond"].includes(method)) {
     ok = ownObject(value) && validTask(value.task) && Object.keys(value).every(key => ["task", "delivered"].includes(key))
       && (value.delivered === undefined || ["steered", "new_run", "queued", "canceled"].includes(value.delivered));
   } else ok = false;

@@ -5,7 +5,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { ConversationRecallIndex, hashText, lexicalTerms } = require("./conversation-recall-index");
 const { HistoricalMemoryAnnotations } = require("./historical-memory-annotations");
 const { hasSecret } = require("./memory-engine");
-const { isHistoricalChatSession } = require("./historical-chat-session");
+const { isHistoricalChatSession, isMemorySourceSession } = require("./historical-chat-session");
 const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
 const { findProfileSession, listProfileSessions } = require("./chat-session-lookup");
 const { serviceError } = require("./security");
@@ -111,7 +111,7 @@ function semanticSnippet(text, range) {
 class ConversationRecallService {
   constructor({ paths, transcriptStore, chatSessionStore, workDispatcher, getRunSessionKey,
     getInspirationOrigin = null, recallPolicy, memoryStore = null, index = null, now = Date.now,
-    semanticSearch = null, isProactiveRunCurrent = () => false, withBackgroundReadView = null }) {
+    semanticSearch = null, isPrivateSession = () => false, isProactiveRunCurrent = () => false, withBackgroundReadView = null }) {
     if (!transcriptStore?.listEvents || !transcriptStore?.getRevision || !chatSessionStore?.listSessions
       || !chatSessionStore?.getSession || !workDispatcher?.getRun
       || typeof getRunSessionKey !== "function" || !recallPolicy?.assertReady
@@ -122,6 +122,7 @@ class ConversationRecallService {
     }
     this.transcripts = transcriptStore;
     this.sessions = chatSessionStore;
+    this.isPrivateSession = isPrivateSession;
     this.runs = workDispatcher;
     this.getRunSessionKey = getRunSessionKey;
     this.getInspirationOrigin = getInspirationOrigin;
@@ -405,6 +406,7 @@ class ConversationRecallService {
   }
 
   _isRecallableSession(profileId, session) {
+    if (session && this.isPrivateSession(session.sessionKey)) return false;
     return isHistoricalChatSession(session) || (session?.status === "draft" && session.runtimeSessionId === null
       && this.transcripts.hasPublishedNotice?.(profileId, session.id) === true);
   }
@@ -433,10 +435,10 @@ class ConversationRecallService {
       || typeof completedOnly !== "boolean") {
       throw recallError("CONVERSATION_SEARCH_INVALID", "扫描范围无效");
     }
-    const found = findProfileSession(this.sessions, profileId, sessionId);
-    const session = found && isHistoricalChatSession(found)
-      && !this.sessions.getCronSessionOrigin?.(found.sessionKey) ? found : null;
-    if (!session) throw recallError("CONVERSATION_EVENT_NOT_FOUND", "会话事件不可检索");
+    const session = findProfileSession(this.sessions, profileId, sessionId);
+    if (!isMemorySourceSession(session, this.sessions, this.isPrivateSession)) {
+      throw recallError("CONVERSATION_EVENT_NOT_FOUND", "会话事件不可检索");
+    }
     session.lastSeq = this.transcripts.getLastEventSeq?.(profileId, session.id)
       ?? this.transcripts.listEvents(profileId, session.id).at(-1)?.seq ?? 0;
     const page = this._loadPage(profileId, session, afterSeq, limit, policyView,

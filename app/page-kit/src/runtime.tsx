@@ -4,6 +4,7 @@ import "./page-kit.css";
 import scrollbarStyles from "../../manage-ui/src/components/ScrollbarProvider.css?inline";
 import { installDocumentScrollbars } from "../../manage-ui/src/lib/documentScrollbars";
 import { BRAND_PADDING, EXPORT_LABEL, EXPORT_STAMP_META, STAMP_FONT, exportBrandSrc, loadStampFont } from "./exportBrand";
+import { PageLiveSources } from "./components/LiveSources";
 import { exportPageJpg } from "./exportJpg";
 import * as PageSdk from "./index";
 import { PageHostContext } from "./theme";
@@ -140,7 +141,9 @@ function SandboxShell({
   const themeToggleLabel = themeKind === "dark" ? "切换浅色" : "切换深色";
   const page = (
     <PageErrorBoundary>
-      <PageComponent />
+      <PageLiveSources connected={!standalone && !target.hasAttribute("data-spk-thumbnail")}>
+        <PageComponent />
+      </PageLiveSources>
     </PageErrorBoundary>
   );
 

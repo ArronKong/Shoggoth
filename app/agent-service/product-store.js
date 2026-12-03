@@ -1219,15 +1219,16 @@ class JsonlProductStore extends ProductStore {
     return { binding: clone(selected), ...this.getAgentRuntimeBindings(profile.id) };
   }
 
-  putAgentProfile(input) {
-    return this.#withSensitiveValueMatcher(() => this.#putAgentProfile(input));
+  putAgentProfile(input, { initialBindingModel } = {}) {
+    return this.#withSensitiveValueMatcher(() => this.#putAgentProfile(input, initialBindingModel));
   }
 
-  #putAgentProfile(input) {
+  #putAgentProfile(input, initialBindingModel) {
     this.#assertOpen();
     this.#assertNoSensitiveFields(input);
     assertJsonRoundTripStable(input);
     const existing = typeof input?.id === "string" ? this.agentProfiles.get(input.id) : null;
+    if (existing && initialBindingModel !== undefined) throw bindingError("PROJECTION_READONLY");
     if (Object.hasOwn(input || {}, "bindings") || Object.hasOwn(input || {}, "bindingOperations")) {
       throw bindingError("PROJECTION_READONLY", "Binding 只能通过专用接口修改");
     }
@@ -1260,7 +1261,7 @@ class JsonlProductStore extends ProductStore {
       );
     }
     const profile = validateAgentProfile(existing
-      ? { ...candidate, ...validateBindingState(existing) } : withInitialBinding(validateAgentProfile(candidate)));
+      ? { ...candidate, ...validateBindingState(existing) } : withInitialBinding(validateAgentProfile(candidate), initialBindingModel));
     this.#assertBuiltinProfileIdentity(profile, "AGENT_PROFILE_IDENTITY_CONFLICT");
     this.#assertAgentProfileIdentityUnique(profile, "AGENT_PROFILE_IDENTITY_CONFLICT");
     if (profile.providerRef !== null && !this.modelProviders.has(profile.providerRef)) {

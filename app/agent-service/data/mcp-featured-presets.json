@@ -493,6 +493,21 @@
     }
   },
   {
+    "id": "gemini-notebook",
+    "name": "Gemini Notebook",
+    "setup": "oauth-client",
+    "url": "https://notebook.googleapis.com/mcp",
+    "docsUrl": "https://developers.google.com/notebook/docs/authentication#set_up_oauth_20_for_your_application",
+    "description": {
+      "zh-CN": "管理 Google 笔记本，导入网页、YouTube、纯文本和 Markdown 资料。",
+      "en": "Manage Google notebooks and import web pages, YouTube videos, plain text, and Markdown."
+    },
+    "note": {
+      "zh-CN": "使用已登录过 Gemini Notebook 的个人 Google 账号。在同一个 Google Cloud 项目中启用 Gemini Notebook API，并创建桌面应用类型的 OAuth 客户端。",
+      "en": "Use a personal Google Account that has signed in to Gemini Notebook. Enable the Gemini Notebook API and create a Desktop app OAuth client in the same Google Cloud project."
+    }
+  },
+  {
     "id": "zoom",
     "name": "Zoom",
     "setup": "oauth-client",

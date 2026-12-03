@@ -135,6 +135,13 @@ const conceal = panel => call('conceal', panel, panel.messages.findLast(([channe
   conceal(panel); assert.equal(panel.visible, false);
   controller.toggle(); reveal(panel);
   assert.equal(shown, 0); assert.equal(main.minimized, true, 'desktop capture keeps the main app minimized');
+  assert.equal(controller.suspendForCapture(), true, 'screen capture can temporarily hide a visible desktop printer');
+  assert.equal(panel.visible, false);
+  panel.emit('blur'); controller.toggle();
+  assert.equal(controller.restoreAfterCapture(true), true, 'screen capture restores the desktop printer without losing its presentation');
+  assert.equal(panel.visible, true); assert.equal(panel.focused, true);
+  assert.equal(shown, 0); assert.equal(main.minimized, true, 'restoring after capture keeps the main app minimized');
+  assert.equal(controller.restoreAfterCapture(true), false, 'repeated restore is a no-op');
   call('capture-shortcut', main, true); assert.equal(shortcuts.has('Alt+S'), false);
   occupied.add('Command+K');
   assert.equal(call('set-shortcut', main, 'Command+K').error, 'unavailable');

@@ -5,9 +5,39 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { normalizeDefinition } = require("../app/agent-service/condition-watch-protocol");
+const { normalizeDefinition, toolArguments } = require("../app/agent-service/condition-watch-protocol");
 const { probe, evaluate, previewSample, readFeed, elementText } = require("../app/agent-service/condition-watch-probe");
 const { requestPublic } = require("../app/agent-service/web-service");
+const { setupWebhook } = require("./configure-composio-watch.cjs");
+
+test("watch requests accept multiline human excerpts and validate limits and proposal shapes", () => {
+  const sourceQuote = "我希望收到提醒。\n\n账号已配置\t好了";
+  assert.equal(toolArguments("watch_prepare", { sourceQuote }).sourceQuote, sourceQuote);
+  for (const invalid of ["", "\u0000", "文".repeat(683)]) {
+    assert.throws(() => toolArguments("watch_prepare", { sourceQuote: invalid }));
+  }
+  for (const extra of [{ definition: null }, { earlierUserQuotes: ["旧的消息"] }, { cancel: true },
+    { source: { kind: "log_file", url: "https://example.com/" } }]) {
+    assert.throws(() => toolArguments("watch_prepare", { sourceQuote, ...extra }));
+  }
+});
+
+test("project setup reuses a matching V3 webhook, creates an empty project subscription and preserves a different destination", async () => {
+  const url = "https://example.com/webhooks/composio";
+  const subscription = { secret: "fixture-signing-secret", version: "V3", webhook_url: url, enabled_events: ["composio.trigger.message"] };
+  const writes = [];
+  const api = items => async (resource, body) => {
+    assert.equal(resource, "webhook_subscriptions");
+    if (!body) return { items };
+    writes.push(body);
+    return subscription;
+  };
+  assert.equal(await setupWebhook(api([subscription]), url), subscription.secret);
+  await assert.rejects(setupWebhook(api([{ ...subscription, webhook_url: "https://other.example.com/webhooks/composio" }]), url));
+  assert.equal(writes.length, 0);
+  assert.equal(await setupWebhook(api([]), url), subscription.secret);
+  assert.deepEqual(writes, [{ webhook_url: url, version: "V3", enabled_events: ["composio.trigger.message"] }]);
+});
 
 const NOW = Date.UTC(2026, 10, 13, 2);
 const signal = AbortSignal.timeout(3_000);
@@ -61,6 +91,34 @@ test("public fetch is bounded, validates the selected field and honors source ba
   await assert.rejects(requestPublic("https://shop.example.com/", { signal, allowProxyFakeIp: false,
     lookup: async () => [{ address: "198.18.0.10", family: 4 }], request: () => assert.fail("no connection") }), { code: "WEB_URL_BLOCKED" });
   assert.throws(() => stock({ source: { kind: "public_json", url: "https://shop.example.com/?access_token=abc", path: [] } }), { code: "WATCH_SOURCE_DENIED" });
+});
+
+test("GitHub stable release polling permits TLS-authenticated fake-IP only for the official latest endpoint", async () => {
+  const url = "https://api.github.com/repos/ArronKong/Shoggoth/releases/latest";
+  const latest = target => normalizeDefinition({
+    name: "Stable release", source: { kind: "public_json", url: target, path: ["tag_name"] }, predicate: { op: "changed" },
+  });
+  const read = (expected, body) => async (target, options) => {
+    assert.equal(options.allowProxyFakeIp, expected);
+    if (expected) assert.equal(options.allowRedirects, false);
+    return { url: target, status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(body)) };
+  };
+  const definition = latest(url);
+  const first = await probe(definition, { signal, now: NOW, preview: true, request: read(true, { tag_name: "v1.0.0" }) });
+  const seed = evaluate(definition, null, first, NOW);
+  const second = await probe(definition, { signal, now: NOW + 300_000, binding: first.binding,
+    request: read(true, { tag_name: "v1.1.0" }) });
+  assert.equal(seed.outcome, "seed");
+  assert.deepEqual(evaluate(definition, seed.checkpoint, second, NOW + 300_000).evidence,
+    { previous: "v1.0.0", value: "v1.1.0", unit: null });
+  for (const target of [url + "?other=1", url.replace("/latest", "/tags"), url.replace("api.github.com", "api.github.com.example.org")]) {
+    await probe(latest(target), { signal, now: NOW, preview: true, request: read(false, { tag_name: "v1.0.0" }) });
+  }
+  await assert.rejects(probe(definition, { signal, now: NOW, preview: true,
+    request: (target, options) => requestPublic(target, {
+      ...options, lookup: async () => [{ address: "127.0.0.1", family: 4 }], request: () => assert.fail("no connection"),
+    }),
+  }), { code: "WEB_URL_BLOCKED" });
 });
 
 test("static HTML and feeds ignore executable markup and validate identities", () => {
@@ -142,7 +200,7 @@ test("log watches resume from a durable cursor and count only complete new match
   assert.equal((await check()).outcome, "silent");
 });
 
-test("log reads reject links and protected roots, and log predicates cannot request model review", async t => {
+test("log reads reject links and protected roots, and log hits use Agent review", async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "watch-log-scope-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const protectedRoot = path.join(root, "private"), workspace = path.join(root, "workspace");
@@ -163,6 +221,94 @@ test("log reads reject links and protected roots, and log predicates cannot requ
   for (const filename of [".", "/service.log", "../service.log", ".git/service.log"]) {
     assert.throws(() => normalizeDefinition({ ...input, source: { ...input.source, path: filename } }), { code: "WATCH_INVALID" });
   }
-  assert.throws(() => normalizeDefinition({ ...input, action: "agent_review", reviewInstruction: "Review the line" }), { code: "WATCH_INVALID" });
+  assert.equal(normalizeDefinition({ ...input, action: "notify" }).action, "agent_review");
   assert.throws(() => normalizeDefinition({ ...input, predicate: { op: "new_line" } }), { code: "WATCH_INVALID" });
+});
+
+test("selected SKU, integer currency, actual purchase terms and independent stock/price edges", async () => {
+  const { money } = require("../app/agent-service/condition-watch-offer");
+  const source = { kind: "product_offer", url: "https://store.example.com/spark", sku: "BLACK-128", currency: "CNY", seller: "Store", condition: "NewCondition" };
+  const rule = normalizeDefinition({ name: "补货降价", source, predicate: { op: "lte", value: 99900, unit: "CNY" } });
+  const offer = { "@type": "Offer", priceCurrency: "CNY", price: "1299", itemCondition: "https://schema.org/NewCondition", seller: { name: "Store" }, availability: "https://schema.org/InStock" };
+  const read = (changes = {}, selection = rule, second = null, type = "application/ld+json") => {
+    const rows = [{ "@type": "Product", sku: "BLACK-64", name: "Other", offers: { ...offer, price: "899" } },
+      { "@type": "Product", sku: "BLACK-128", name: "黑色 128GB", offers: { ...offer, ...changes } }];
+    if (second) rows.push(second);
+    const json = JSON.stringify({ "@type": "ProductGroup", hasVariant: rows });
+    return probe(selection, { signal: new AbortController().signal, now: NOW,
+      request: async url => ({ url, status: 200, headers: { "content-type": type }, body: Buffer.from(type === "text/html" ? '<html><script type="application/ld+json">' + json + '</script></html>' : json) }) });
+  };
+  assert.equal((await read({}, rule, null, "text/html")).value, 129900);
+  assert.equal(money("999.001", "CNY"), null);
+  assert.equal(money("999.0100", "CNY"), 99901);
+  assert.equal(money("999", "JPY"), 999);
+  let cp;
+  const states = [];
+  for (const price of ["1299","999.01","999","950","1100","990"]) {
+    const result = evaluate(rule, cp, await read({ price }), NOW);
+    cp = result.checkpoint; states.push(result.outcome);
+    if (result.outcome === "hit") assert.equal(result.evidence.offer.sku, "BLACK-128");
+  }
+  assert.deepEqual(states, ["seed","silent","hit","silent","silent","hit"]);
+  assert.equal(evaluate(rule, null, await read({ price: "949" }), NOW).outcome, "hit");
+  for (const wrong of [{ seller: { name: "Other" } }, { itemCondition: "UsedCondition" }, { priceCurrency: "USD" },
+    { sku: "BLACK-64" }, { "@type": "AggregateOffer", lowPrice: "899" }, { price: undefined }, { validForMemberTier: { name: "Gold" } }]) {
+    await assert.rejects(read(wrong), { code: "WATCH_OFFER_UNVERIFIED" });
+  }
+  const delivered = normalizeDefinition({ ...rule, source: { ...source, shippingCountry: "CN", requireInStock: true } });
+  const withMemberPrice = { priceSpecification: { price: "899", validForMemberTier: { name: "Gold" } } };
+  assert.equal((await read(withMemberPrice)).value, 129900);
+  const member = normalizeDefinition({ ...rule, source: { ...source, priceBasis: "member", eligibility: "Gold" } });
+  assert.equal((await read(withMemberPrice, member)).value, 89900);
+  await assert.rejects(read({ price: "949" }, delivered), { code: "WATCH_OFFER_UNVERIFIED" });
+  const freight = { shippingDestination: { addressCountry: "CN" }, shippingRate: { currency: "CNY", value: "10" } };
+  await assert.rejects(read({ availability: "OnlineOnly", shippingDetails: freight }, delivered), { code: "WATCH_OFFER_UNVERIFIED" });
+  assert.equal((await read({ price: "949", shippingDetails: freight }, delivered)).value, 95900);
+  let unavailable = evaluate(delivered, null, await read({ price: "949", shippingDetails: freight, availability: "PreOrder" }, delivered), NOW);
+  assert.equal(unavailable.outcome, "seed");
+  assert.equal(evaluate(delivered, unavailable.checkpoint, await read({ price: "949", shippingDetails: freight }, delivered), NOW).outcome, "hit");
+  const base = evaluate(rule, null, await read(), NOW).checkpoint;
+  const anomaly = evaluate(rule, base, await read({ price: "1" }), NOW);
+  assert.equal(anomaly.reason, "offer_verification_pending"); assert.equal(anomaly.checkpoint.baseline.value, 129900);
+  assert.equal(evaluate(rule, anomaly.checkpoint, { ...await read({ price: "1" }), cacheAge: 180 }, NOW + 60000).outcome, "silent");
+  const confirmed = evaluate(rule, anomaly.checkpoint, { ...await read({ price: "1" }), freshAt: NOW+60000 }, NOW + 60000);
+  assert.equal(confirmed.evidence.offer.anomalous, true);
+});
+
+test("a writable heartbeat can expire in total silence, recover once, and replay never touches the file", async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "watch-heartbeat-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "beat");
+  fs.writeFileSync(file, "private contents"); fs.utimesSync(file, NOW / 1000, NOW / 1000);
+  const rule = normalizeDefinition({ name: "同步服务", source: { kind: "heartbeat_file", path: "beat" }, predicate: { op: "stale_for", durationMs: 600000 } });
+  const { replayProbe } = require("../app/agent-service/condition-watch-probe");
+  let cp;
+  const run = async now => {
+    const sample = await probe(rule, { now, workspace: root, signal: new AbortController().signal });
+    const result = evaluate(rule, cp, sample, now); cp = result.checkpoint; return result;
+  };
+  assert.equal((await run(NOW)).outcome, "seed");
+  assert.equal((await run(NOW+600000)).reason, "heartbeat_missing");
+  assert.equal((await run(NOW+660000)).outcome, "silent");
+  fs.utimesSync(file, (NOW+680000)/1000, (NOW+680000)/1000);
+  assert.equal((await run(NOW+690000)).reason, "heartbeat_recovered");
+  assert.equal((await run(NOW+700000)).outcome, "silent");
+  const before = fs.statSync(file).mtimeMs;
+  for (const scenario of ["hit","silent","error"]) assert.equal(replayProbe(rule, scenario, NOW).outcome, scenario);
+  assert.equal(fs.statSync(file).mtimeMs, before);
+});
+
+test("bound merchant JSON variant rows preserve currency minor units and unknown stock", async () => {
+  const rule = normalizeDefinition({ name:"128GB stock", source:{kind:"product_offer",url:"https://shop.example.com/api/skus",sku:"128",currency:"CNY",
+    jsonFields:{rows:["variants"],sku:["sku"],price:["amount"],currency:["currency"],availability:["available"]},amountUnit:"minor"},
+    predicate:{op:"equals",value:true}});
+  async function sample(rows) {
+    return probe(rule,{signal:new AbortController().signal, now:NOW,request:async url=>({url,status:200,headers:{"content-type":"application/json"},
+      body:Buffer.from(JSON.stringify({variants:rows}))})});
+  }
+  const row={sku:"128",amount:99901,currency:"CNY",available:false};
+  assert.equal((await sample([{...row,sku:"64",available:true},row])).value,false);
+  assert.equal((await sample([row])).offer.amount,99901);
+  await assert.rejects(sample([{...row,available:null}]),{code:"WATCH_OFFER_UNVERIFIED"});
+  assert.equal((await sample([{...row,available:true}])).value,true);
 });

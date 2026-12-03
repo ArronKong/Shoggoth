@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { LIMITS, EVENT_NAME, DAILY_EVENT, STEP_EVENT, catalog, boundedList, exactObject,
+const { LIMITS, EVENT_NAME, DAILY_EVENT, STEP_EVENT, CONNECTOR_USAGE_EVENT, catalog, boundedList, exactObject,
   isUtcDay, isUuid, getUtcDay, validateTelemetryEvent } = require("./product-telemetry-schema");
 
 const PAUSE_REASONS = new Set([null, "http_rejected", "protocol_error", "quota_limited"]);
@@ -43,7 +43,8 @@ function validateState(state) {
     if (detail?.draft) ids.add(detail.draft.uuid);
     for (const row of state.outbox) {
       if (!exactObject(row, ["event", "attemptsTotal", "attemptDay", "attemptsToday", "nextAttemptAt"])
-        || !validateTelemetryEvent(row.event) || row.event.distinct_id !== state.distinctId
+        || !validateTelemetryEvent(row.event)
+        || (row.event.event !== CONNECTOR_USAGE_EVENT && row.event.distinct_id !== state.distinctId)
         || ids.has(row.event.uuid)
         || !Number.isInteger(row.attemptsTotal) || row.attemptsTotal < 0 || row.attemptsTotal > LIMITS.attemptsTotal
         || !Number.isInteger(row.attemptsToday) || row.attemptsToday < 0
@@ -58,7 +59,7 @@ function validateState(state) {
       const receipt = event + ":" + (event === STEP_EVENT ? step : day);
       if (receipts.has(receipt) || (event === EVENT_NAME && day > state.lastActiveDay)
         || (legacy && event !== EVENT_NAME)
-        || (event === DAILY_EVENT && (!detail?.lastSealedDay || day > detail.lastSealedDay))
+        || ((event === DAILY_EVENT || event === CONNECTOR_USAGE_EVENT) && (!detail?.lastSealedDay || day > detail.lastSealedDay))
         || (event === STEP_EVENT && !detail?.steps.includes(step))) return false;
       receipts.add(receipt);
       ids.add(row.event.uuid);

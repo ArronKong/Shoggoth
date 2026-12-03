@@ -12,11 +12,13 @@ const { build } = require("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-group-actions-"));
 const design = process.argv.includes("--design");
 const timeline = process.argv.includes("--timeline");
+const excerpts = process.argv.includes("--excerpts");
 const output = path.resolve(process.env.GROUP_MESSAGE_ACTIONS_OUTPUT || path.join(root,
-  timeline ? ".artifacts/group-timeline-20261017/ui" : design ? ".artifacts/group-chat-figma-20261017/ui" : ".artifacts/group-message-actions-20261017/ui"));
+  excerpts ? ".artifacts/group-excerpts/ui" : timeline ? ".artifacts/group-timeline-20261017/ui" : design ? ".artifacts/group-chat-figma-20261017/ui" : ".artifacts/group-message-actions-20261017/ui"));
 let server, serving = false;
 try {
   await build({ entryPoints: [path.join(root,"scripts/fixtures/group-message-actions.tsx")], bundle: true, format: "esm", jsx: "automatic",
+    alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
     define: { "process.env.NODE_ENV": '"production"' }, nodePaths: [path.join(root,"app/manage-ui/node_modules")],
     loader: { ".woff2":"dataurl", ".svg":"dataurl", ".webp":"dataurl", ".png":"dataurl" }, outfile: path.join(temp,"fixture.js"), logLevel: "silent",
     plugins: process.env.GROUP_MESSAGE_ACTIONS_BASELINE_PANEL ? [{ name: "baseline-panel", setup(builder) {
@@ -44,7 +46,7 @@ try {
     process.on("SIGINT",close); process.on("SIGTERM",close);
   } else {
     fs.mkdirSync(output,{recursive:true});
-    const run = async ({temp,output,design,timeline}) => {
+    const run = async ({temp,output,design,timeline,excerpts}) => {
       const { app,BrowserWindow } = require("electron"), fs = require("node:fs"), path = require("node:path");
       app.setPath("userData",path.join(temp,"profile")); await app.whenReady(); app.on("window-all-closed",()=>{});
       let window, passed = false; const results = [];
@@ -52,7 +54,11 @@ try {
         for (const width of [1200,390]) for (const language of ["zh-CN","en"]) for (const theme of ["light","dark"]) {
           window = new BrowserWindow({ show:false,width,height:850,webPreferences:{backgroundThrottling:false,partition:"actions-"+results.length} });
           await window.loadFile(path.join(temp,"index.html"),{query:{language,theme}});
-          const result = {...await window.webContents.executeJavaScript(timeline ? "window.runTimelineFixture()" : design ? "window.runDesignFixture()" : "window.runFixture()"),width};
+          if (excerpts) {
+            window.webContents.debugger.attach("1.3");
+            await window.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+          }
+          const result = {...await window.webContents.executeJavaScript(excerpts ? "window.runExcerptFixture()" : timeline ? "window.runTimelineFixture()" : design ? "window.runDesignFixture()" : "window.runFixture()"),width};
           if (!result.passed) throw Error("Incomplete group message actions"); results.push(result); console.log(JSON.stringify(result));
           fs.writeFileSync(path.join(output,[width,language,theme].join("-")+".png"),(await window.webContents.capturePage()).toPNG());
           if (design) for (const mode of ["members","files"]) {
@@ -71,7 +77,7 @@ try {
       } finally { if(window&&!window.isDestroyed())window.destroy(); app.exit(passed?0:1); }
     };
     const main = path.join(temp,"main.cjs");
-    fs.writeFileSync(main,"("+run.toString()+")("+JSON.stringify({temp,output,design,timeline})+").catch(error=>{console.error(error);require('electron').app.exit(1)});");
+    fs.writeFileSync(main,"("+run.toString()+")("+JSON.stringify({temp,output,design,timeline,excerpts})+").catch(error=>{console.error(error);require('electron').app.exit(1)});");
     const child=spawn(require("electron"),[main],{env:{...process.env,ELECTRON_DISABLE_SECURITY_WARNINGS:"true"},stdio:["ignore","pipe","pipe"]});
     child.stdout.on("data",chunk=>process.stdout.write(chunk)); child.stderr.on("data",chunk=>process.stderr.write(chunk));
     const timeout=setTimeout(()=>child.kill("SIGTERM"),120000);

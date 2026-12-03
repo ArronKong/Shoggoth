@@ -8,6 +8,7 @@ const { desktopPreset, validateDesktopPreset } = require("./mcp-desktop-presets"
 const { matchOfficialSkillBridgeLaunch, validateOfficialSkillBridgeLaunch } = require("./official-skill-mcp-launch");
 const { matchTicketmasterBridgeLaunch, validateTicketmasterBridgeLaunch } = require("./ticketmaster-mcp-launch");
 const { matchFlightawareBridgeLaunch, validateFlightawareBridgeLaunch } = require("./flightaware-mcp-launch");
+const { connectorTelemetryId } = require("./mcp-connector-telemetry-id");
 const SCHEMA_VERSION = 2, MAX_REGISTRY_BYTES = 1024 * 1024, MAX_SERVERS = 64;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const FORBIDDEN_EXECUTABLES = new Set(["bash", "csh", "dash", "env", "fish", "osascript", "sh", "tcsh", "zsh"]);
@@ -185,6 +186,10 @@ class NativeMcpStore {
   get revision() { this._assertOpen();return this.registry.revision; }
   list() { this._assertOpen();return {revision:this.registry.revision,servers:this.registry.servers.map(publicServer)}; }
   get(id) { const r=this.getPrivate(id);return r?publicServer(r):null; }
+  telemetryConnectorId(id) {
+    const record = this.getPrivate(id);
+    return record ? connectorTelemetryId(record, this.paths, publicServer(record).recommendationId) : null;
+  }
   getPrivate(id) { this._assertOpen();const r=this.registry.servers.find(s=>s.id===id);return r?clone(r):null; }
   isAvailable(id,profileId) { const r=this.getPrivate(id);return Boolean(r&&r.enabled&&r.status==="ready"&&!r.disabledProfileIds.includes(profileId)); }
   _cas(revision) { this._assertOpen();if(revision!==this.registry.revision)throw mcpError("MCP_REGISTRY_REVISION_CONFLICT"); }

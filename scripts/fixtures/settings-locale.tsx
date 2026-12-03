@@ -248,6 +248,7 @@ state.runBrowserSettingsFixture = async () => {
   await wait(() => config.browserUse.headless && checked(1) && state.activeWrites === 0, "headless click saved");
   switches()[2].click();
   await wait(() => !config.browserUse.isolated && checked(2) && state.activeWrites === 0, "persistent login click saved");
+  check(switches().length === 3, "keeping sign-ins shares them without another setting");
 
   check(!section.querySelector('[role="combobox"]') && !section.textContent?.includes("Edge"), "browser picker must stay hidden on macOS");
   check(config.browserUse.browser === "chrome", "macOS Browser Use must use Chrome");
@@ -267,7 +268,7 @@ state.runBrowserSettingsFixture = async () => {
   check(noSaveActions() && !unloadBlocked(), "Browser Use settings must save automatically");
   check(JSON.stringify(config.notifications) === JSON.stringify({ chat: true, cron: true, task: true }), "Browser Use saves preserve other preferences");
   return { locale: config.locale, browserUse: config.browserUse, writes: state.fixtureWrites,
-    checks: "fixed Chrome / hidden browser picker / mouse clicks / automatic saves / missing Chrome / disabled controls / isolation / persistence / serialized patches" };
+    checks: "fixed Chrome / hidden browser picker / mouse clicks / automatic saves / missing Chrome / disabled controls / isolation / persistence / shared sign-ins / serialized patches" };
 };
 
 state.runFixture = async () => {

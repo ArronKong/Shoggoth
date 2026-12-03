@@ -234,6 +234,11 @@ function isActivityItem(value: unknown): boolean {
   if (!isRecord(value) || !hasValidActivityBase(value)) return false;
 
   switch (value.kind) {
+    case "condition_watch":
+      return value.severity === "success";
+    case "inspiration":
+      return isRecord(value.inspiration) && typeof value.inspiration.ideaId === "string"
+        && typeof value.inspiration.runId === "string" && typeof value.inspiration.status === "string";
     case "cron":
       return isRunEntry(value.run);
     case "kanban":
@@ -299,6 +304,7 @@ function isTaskStats(value: unknown): boolean {
   );
   return isRecord(value) && counts(value.total) && isRecord(value.byKind)
     && ["cron", "kanban", "inspiration"].every(kind => counts((value.byKind as Record<string, unknown>)[kind]))
+    && (value.byKind.condition_watch === undefined || counts(value.byKind.condition_watch))
     && Array.isArray(value.byAgent) && value.byAgent.every(row => isRecord(row)
       && typeof row.backendId === "string" && typeof row.agentId === "string" && counts(row))
     && typeof value.complete === "boolean";
@@ -369,7 +375,10 @@ export function encodeDashboardCache(summary: DashboardSnapshot, now: number): s
     const envelope: DashboardCacheEnvelope = {
       version: DASHBOARD_CACHE_VERSION,
       savedAt: now,
-      data: summary,
+      // Watch messages can contain private mail details. Read them from the live feed.
+      data: summary.activityPage ? { ...summary, activityPage: { ...summary.activityPage,
+        items: summary.activityPage.items.filter(item => item.kind !== "condition_watch") },
+      } : summary,
     };
     const raw = JSON.stringify(envelope);
     return getUtf8ByteLength(raw) <= DASHBOARD_CACHE_MAX_BYTES ? raw : null;

@@ -62,7 +62,7 @@ function DashboardIcon({ className }: IconProps) {
 export function ChatIcon({ className }: IconProps) {
   return (
     <Frame className={className}>
-      <path d="M12 19C12 15.6863 14.6863 13 18 13H22C25.3137 13 28 15.6863 28 19V21C28 24.3137 25.3137 27 22 27H12V19Z" />
+      <path d="M12 13H22C25.3137 13 28 15.6863 28 19V21C28 24.3137 25.3137 27 22 27H18C14.6863 27 12 24.3137 12 21Z" strokeLinejoin="miter" />
       <path className="ni-dot ni-dot--1" d="M16 20H16.01" strokeWidth={CHAT_DOT_STROKE} />
       <path className="ni-dot ni-dot--2" d="M20 20H20.01" strokeWidth={CHAT_DOT_STROKE} />
       <path className="ni-dot ni-dot--3" d="M24 20H24.01" strokeWidth={CHAT_DOT_STROKE} />

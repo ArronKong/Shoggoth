@@ -631,6 +631,18 @@ class InspirationStore extends EventEmitter {
     return { rows: rows.slice(0, limit), total, hasMore: rows.length > limit };
   }
 
+  countIdeas() {
+    this.#assertOpen();
+    const row = this.#statement(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE archived=0 AND bucket='saved') AS seed,
+      COUNT(*) FILTER (WHERE archived=0 AND bucket='active') AS root,
+      COUNT(*) FILTER (WHERE archived=0 AND bucket='result') AS sprout,
+      COUNT(*) FILTER (WHERE archived=1) AS result,
+      COUNT(*) FILTER (WHERE favorite=1) AS favorite
+      FROM ideas WHERE deleted=0`).get();
+    return { ...row };
+  }
+
   executionsPage({ id, cursor, limit }) {
     this.#assertOpen();
     const after = this.#cursor(cursor);

@@ -13,11 +13,13 @@ const compile = file => ts.transpileModule(fs.readFileSync(path.join(root, 'app/
   fileName: file, compilerOptions: { esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const flush = () => new Promise(setImmediate);
+const icons = { exports: {} };
+vm.runInNewContext(compile('chatIcons.tsx'), { exports: icons.exports, require });
 const contentCode = compile('inspiration-content.ts');
 const mediaCode = compile('inspiration-media.ts'), editorCode = compile('InspirationMedia.tsx'), previewCode = compile('InspirationMediaPreview.tsx');
 
 async function fixture(options = {}) {
-  const state = { attachments: [], busy: false, uploads: [], fail: false, tracksStopped: 0, recorders: [], permission: null, microphoneRequests: 0, mediaRequests: 0, durationDecoders: 0, timers: new Map(), players: [], observers: new Set(), visibilityListeners: new Set(), opened: 0, reveals: [], revealFailure: false, errors: [] };
+  const state = { attachments: [], busy: false, busyHistory: [], uploads: [], fail: false, tracksStopped: 0, recorders: [], permission: null, microphoneRequests: 0, screenCaptures: 0, screenSettingsOpens: 0, mediaRequests: 0, durationDecoders: 0, timers: new Map(), players: [], observers: new Set(), visibilityListeners: new Set(), opened: 0, reveals: [], revealFailure: false, errors: [] };
   const document = { hidden: false,
     addEventListener(type, listener) { if (type === 'visibilitychange') state.visibilityListeners.add(listener); },
     removeEventListener(type, listener) { if (type === 'visibilitychange') state.visibilityListeners.delete(listener); },
@@ -45,7 +47,11 @@ async function fixture(options = {}) {
       disconnect() { state.observers.delete(this); }
     },
     OfflineAudioContext: DurationDecoder, AudioContext: DeviceContext, fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }),
-    window: { openclawDesktop: options.nativePermission === undefined ? undefined : { requestMicrophoneAccess: async () => { state.microphoneRequests++; return options.nativePermission; } },
+    window: { openclawDesktop: (options.nativePermission === undefined && options.captureScreen === undefined && options.openScreenRecordingSettings === undefined) ? undefined : {
+        ...(options.nativePermission === undefined ? {} : { requestMicrophoneAccess: async () => { state.microphoneRequests++; return options.nativePermission; } }),
+        ...(options.captureScreen === undefined ? {} : { captureScreen: async () => { state.screenCaptures++; return typeof options.captureScreen === 'function' ? options.captureScreen() : options.captureScreen; } }),
+        ...(options.openScreenRecordingSettings === undefined ? {} : { openScreenRecordingSettings: async () => { state.screenSettingsOpens++; return options.openScreenRecordingSettings; } }),
+      },
       OfflineAudioContext: options.decodeDuration ? DurationDecoder : undefined,
       AudioContext: options.decodeDuration ? DeviceContext : undefined,
       matchMedia: () => ({ matches: false }), setInterval(callback) { const key = randomUUID(); state.timers.set(key, callback); return key; }, clearInterval(key) { state.timers.delete(key); } },
@@ -63,6 +69,7 @@ async function fixture(options = {}) {
     : name === '../api/client' ? { revealAttachment: async (name, src) => { state.reveals.push({ name, src }); if (state.revealFailure) throw Error('Finder unavailable'); } }
     : name === '../components/ui' ? { useToast: () => ({ error: message => state.errors.push(message) }) }
     : name === './inspiration-content' ? content.exports : name.endsWith('.css') ? {} : name.endsWith('.svg') ? name
+    : name === './chatIcons' ? icons.exports
     : name === './InspirationMediaPreview' ? preview.exports
     : name === './inspiration-media' ? media.exports : name === 'react-i18next' ? { useTranslation: () => ({ t: key => key }) } : require(name);
   vm.runInNewContext(contentCode, { ...globals, exports: content.exports, require: localRequire });
@@ -72,7 +79,7 @@ async function fixture(options = {}) {
     const [value, setValue] = React.useState({ body: options.body || '', attachments: options.attachments || [] });
     const { body, attachments } = value; state.body = body; state.attachments = attachments;
     if (options.preview) return React.createElement(preview.exports.default, { attachments, compact: options.compact, onOpen: () => { state.opened++; } });
-    return React.createElement(editor.exports.default, { body, attachments, capture: options.capture, onChange: setValue, onBusyChange: value => { state.busy = value; } });
+    return React.createElement(editor.exports.default, { body, attachments, capture: options.capture, onChange: setValue, onBusyChange: value => { state.busy = value; state.busyHistory.push(value); } });
   }
   let renderer;
   await act(async () => { renderer = create(React.createElement(Wrapper), { createNodeMock(element) {
@@ -202,7 +209,7 @@ const png = (size = 12) => new File([Buffer.concat([Buffer.from('89504e470d0a1a0
 }
 {
   const f = await fixture({ capture: true });
-  assert.deepEqual(f.renderer.root.findAllByType('button').map(node => node.props['aria-label']), ['inspiration.media.record']);
+  assert.deepEqual(f.renderer.root.findAllByType('button').map(node => node.props['aria-label']), ['inspiration.media.choose', 'inspiration.media.screenshot', 'inspiration.media.record']);
   assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /inspiration.media.hint/);
   await act(async () => { f.event('onDrop').props.onDrop({ dataTransfer: { files: [png()] }, preventDefault() {} }); await flush(); });
   assert.equal(f.state.attachments.length, 1, 'the minimal toolbar preserves drag and drop input');
@@ -353,4 +360,88 @@ for (const nativePermission of [false, true]) {
   else assert.match(JSON.stringify(f.renderer.toJSON()), /inspiration.media.permissionDenied/);
   act(() => f.renderer.unmount());
 }
-console.log('PASS Inspiration media UI: viewport autoplay, clipped/hidden pause, detail controls, voice-only capture toolbar, file selection, paste, drop, chunk upload, preview, removal, retry identity, recording, playback, explicit native permission and microphone cleanup');
+for (const capture of [false, true]) {
+  const f = await fixture({ capture });
+  assert.deepEqual(f.renderer.root.findAllByType('button').map(node => node.props['aria-label']), [
+    'inspiration.media.choose', 'inspiration.media.screenshot', 'inspiration.media.record',
+  ], 'new and edited notes show attachment, screenshot, and voice in order');
+  await f.click('inspiration.media.screenshot');
+  assert.match(JSON.stringify(f.renderer.toJSON()), /inspiration.media.screenshotUnsupported/);
+  assert.equal(f.state.busy, false);
+  act(() => f.renderer.unmount());
+}
+{
+  const pngBytes = new Uint8Array(Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(16)]));
+  let resolveCapture;
+  const f = await fixture({
+    capture: true,
+    body: '第一行\n第二行',
+    captureScreen: () => new Promise(resolve => { resolveCapture = resolve; }),
+  });
+  act(() => f.renderer.root.findByType('textarea').props.onSelect({ currentTarget: { selectionEnd: 4 } }));
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.busy, true);
+  assert.equal(f.state.screenCaptures, 1);
+  act(() => f.renderer.root.findByType('textarea').props.onChange({ currentTarget: { value: '前缀\n第一行\n第二行', selectionEnd: 7 } }));
+  await act(async () => { resolveCapture({ ok: true, bytes: pngBytes, mimeType: 'image/png', extension: 'png' }); await flush(); });
+  assert.equal(f.state.attachments.length, 1);
+  assert.equal(f.state.attachments[0].mimeType, 'image/png');
+  assert.equal(f.state.attachments[0].textOffset, 7, 'editing during screenshot capture rebases the insertion caret');
+  assert.match(f.state.attachments[0].name, /^inspiration\.media\.screenshotName-.*\.png$/);
+  assert.deepEqual(f.state.busyHistory, [true, true, false], 'busy stays continuously true from capture into upload');
+  act(() => f.renderer.unmount());
+}
+{
+  const jpegBytes = new Uint8Array(Buffer.concat([Buffer.from('ffd8ffe0', 'hex'), Buffer.alloc(12)]));
+  const f = await fixture({ capture: true, captureScreen: { ok: true, bytes: jpegBytes, mimeType: 'image/jpeg', extension: 'jpg' } });
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.attachments.length, 1);
+  assert.equal(f.state.attachments[0].mimeType, 'image/jpeg');
+  assert.match(f.state.attachments[0].name, /\.jpg$/);
+  act(() => f.renderer.unmount());
+}
+{
+  const f = await fixture({
+    capture: true,
+    captureScreen: { ok: false, error: 'permissionDenied' },
+    openScreenRecordingSettings: true,
+  });
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.busy, false);
+  assert.match(JSON.stringify(f.renderer.toJSON()), /inspiration\.media\.screenshotPermissionDenied/);
+  await f.click('inspiration.media.openScreenSettings');
+  assert.equal(f.state.screenSettingsOpens, 1);
+  act(() => f.renderer.unmount());
+}
+{
+  const f = await fixture({ capture: true, captureScreen: { ok: false, error: 'canceled' } });
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.busy, false);
+  assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /screenshotFailed|screenshotPermissionDenied/);
+  act(() => f.renderer.unmount());
+}
+{
+  const f = await fixture({ capture: true, captureScreen: () => Promise.reject(new Error('ipc lost')) });
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.busy, false);
+  assert.match(JSON.stringify(f.renderer.toJSON()), /inspiration\.media\.screenshotFailed/);
+  act(() => f.renderer.unmount());
+}
+{
+  const full = Array.from({ length: 8 }, (_, index) => ({ id: randomUUID(), name: `p${index}.png`, mimeType: 'image/png', size: 12 }));
+  const f = await fixture({ capture: true, attachments: full, captureScreen: { ok: true, bytes: new Uint8Array(12), mimeType: 'image/png', extension: 'png' } });
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.screenCaptures, 0, 'attachment limit blocks capture before hiding windows');
+  assert.match(JSON.stringify(f.renderer.toJSON()), /inspiration\.media\.tooMany/);
+  act(() => f.renderer.unmount());
+}
+{
+  let resolveCapture;
+  const f = await fixture({ capture: true, captureScreen: () => new Promise(resolve => { resolveCapture = resolve; }) });
+  await f.click('inspiration.media.screenshot');
+  assert.equal(f.state.busy, true);
+  act(() => f.renderer.unmount());
+  await act(async () => { resolveCapture({ ok: true, bytes: new Uint8Array(16), mimeType: 'image/png', extension: 'png' }); await flush(); });
+  assert.equal(f.state.uploads.length, 0, 'unmounting during capture never uploads a late screenshot');
+}
+console.log('PASS Inspiration media UI: viewport autoplay, clipped/hidden pause, detail controls, capture toolbar attachment + screenshot + voice, file selection, paste, drop, chunk upload, preview, removal, retry identity, recording, playback, explicit native permission, screen capture and microphone cleanup');

@@ -45,6 +45,35 @@ export function localFilePathFromHref(href: string): string | null {
   return null;
 }
 
+const BARE_WEB_TLD_RE = /\.(?:com|org|net|edu|gov|cn)$/i;
+
+/** Decode a safe workspace-relative file href such as `images/1.jpg` or `./out/report.pdf`. */
+export function relativeSessionFilePathFromHref(href: string): string | null {
+  const raw = String(href || "").trim();
+  if (!raw || raw.length > 4096 || /[\u0000-\u001f\u007f]/.test(raw)) return null;
+  if (raw.startsWith("/") || raw.startsWith("~/") || raw.startsWith("\\")
+    || raw.startsWith("#") || raw.startsWith("?")
+    || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+  let decoded: string;
+  try {
+    decoded = withoutSourceLocation(decodeURIComponent(raw));
+  } catch {
+    return null;
+  }
+  if (!decoded || /[\u0000-\u001f\u007f\\?#]/.test(decoded)) return null;
+  const stripped = decoded.replace(/^(?:\.\/)+/, "");
+  if (!stripped || stripped === "." || stripped.startsWith("/")) return null;
+  const segments = stripped.split("/");
+  if (segments.some((segment) => segment === ".." || segment === ".")) return null;
+  const normalized = segments.filter(Boolean).join("/");
+  if (!normalized) return null;
+  if (!normalized.includes("/")) {
+    if (!/[^/]\.[a-z\d]{1,16}$/i.test(normalized)) return null;
+    if (!raw.startsWith("./") && BARE_WEB_TLD_RE.test(normalized)) return null;
+  }
+  return normalized;
+}
+
 /** Plain paths retain literal percent signs; only file URLs are URI-decoded. */
 function localFilePathFromText(text: string): string | null {
   if (/^file:\/\//i.test(text)) return localFilePathFromHref(text);

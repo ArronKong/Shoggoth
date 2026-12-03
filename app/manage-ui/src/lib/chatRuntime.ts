@@ -33,6 +33,7 @@ export interface ChatAttachment {
   height?: number;
   nativeRef?: { id: string; name: string; mimeType: string; size: number; local?: true };
   pageQuote?: string;
+  pageRevision?: number;
 }
 
 export interface ChatMediaFact {
@@ -80,7 +81,7 @@ export function uploadedAttachmentBytes(attachments: readonly ChatAttachment[], 
 
 /** Build the 2026.8.1 chat.send attachment item; never re-wrap the base64 in legacy source. */
 export function buildOpenClawAttachment(attachment: ChatAttachment): Record<string, unknown> {
-  if (attachment.pageQuote) return { pageQuote: attachment.pageQuote };
+  if (attachment.pageQuote) return { pageQuote: attachment.pageQuote, pageRevision: attachment.pageRevision };
   if (attachment.nativeRef) return { nativeRef: attachment.nativeRef };
   const content = attachment.dataUrl.replace(/^data:[^,]*;base64,/i, "");
   const kind = attachment.kind || "image";
@@ -522,6 +523,11 @@ export function keyedChatChildren<T>(
 // 去前缀后都得到空串，折叠出的引用载荷因此逐字节一致（跳转匹配不分叉）。
 const isQuoteLine = (line: string) => line === ">" || line.startsWith("> ");
 const stripQuoteMark = (line: string) => (line.startsWith("> ") ? line.slice(2) : line.slice(1));
+
+export function prependChatQuote(text: string, quote: string): string {
+  const prefix = quote.split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
+  return text.startsWith(prefix) ? text : prefix + text;
+}
 
 export function parseQuoteFromText(text: string): { quotes: string[]; body: string } | null {
   const lines = text.split("\n");

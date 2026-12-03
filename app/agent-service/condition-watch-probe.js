@@ -5,7 +5,10 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { DOMParser } = require("@xmldom/xmldom");
 const { requestPublic } = require("./web-service");
-const { digest, fail, scalar, validText, watchUrl } = require("./condition-watch-protocol");
+const { digest, fail, literalText, scalar, validText, watchUrl } = require("./condition-watch-protocol");
+const { eventEvidence } = require("./condition-watch-event-evidence");
+
+const { selectOffer, money } = require("./condition-watch-offer");
 
 const MAX_BYTES = 1024 * 1024;
 const MAX_ENTRIES = 1000;
@@ -18,11 +21,6 @@ const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK } = require("node:fs").con
 const MAX_LOG_READ_BYTES = 256 * 1024;
 const MAX_LOG_LINE_BYTES = 64 * 1024;
 const LOG_ANCHOR_BYTES = 256;
-
-function literalText(value, limit = 512) {
-  const text = value.replace(/\s+/gu, " ").replace(/[\u0000-\u001f\u007f\p{Bidi_Control}]/gu, "").trim();
-  return text.length <= limit ? text : text.slice(0, limit).toWellFormed();
-}
 
 function readMarkup(text, html) {
   if (/<!\s*(?:DOCTYPE|ENTITY)\b/iu.test(html ? text.replace(/^\s*<!doctype\s+html\s*>/iu, "") : text)) {
@@ -233,6 +231,11 @@ async function readLog(source, contains, options) {
     if (!entry.isFile() || entry.nlink !== 1n) fail("WATCH_SOURCE_DENIED");
     const file = logIdentity(entry);
     if (!sameLog(before.entry, file)) fail("WATCH_SOURCE_UNAVAILABLE");
+    if (source.kind === "heartbeat_file") {
+      const after = await inspect();
+      if (!sameIdentity(after.root, binding.workspace) || !sameIdentity(after.parent, binding.parent) || !sameLog(after.entry, file)) fail("WATCH_SOURCE_DENIED");
+      return { binding, value: Number(entry.mtimeNs / 1_000_000n) };
+    }
     const size = Number(entry.size);
     if (!Number.isSafeInteger(size)) fail("WATCH_SOURCE_INVALID");
     let start = cursor?.offset ?? size;
@@ -263,19 +266,26 @@ function retryTime(header, now) {
 }
 
 async function probe(definition, { signal, now, request = requestPublic, workspace, protectedRoots = [],
-  managedWorkspaceRoot, binding = null, validator = null, logCursor = null, preview = false, beforeRequest }) {
+  managedWorkspaceRoot, binding = null, validator = null, logCursor = null, forceFresh = false, preview = false, beforeRequest }) {
   const { source } = definition;
   signal.throwIfAborted();
   if (source.kind === "directory") return readDirectory(source, { workspace, protectedRoots, managedWorkspaceRoot, expected: binding, signal });
-  if (source.kind === "log_file") return readLog(source, definition.predicate.contains,
+  if (["log_file", "heartbeat_file"].includes(source.kind)) return readLog(source, definition.predicate.contains,
     { workspace, protectedRoots, managedWorkspaceRoot, expected: binding, cursor: preview ? null : logCursor, signal });
   const original = watchUrl(binding?.url ?? source.url);
+  // The fixed public GitHub API can use a local fake-IP proxy while TLS
+  // authenticates api.github.com. This exception never follows redirects.
+  const githubLatestRelease = source.kind === "public_json" && original.href === source.url
+    && original.origin === "https://api.github.com" && original.href === original.origin + original.pathname
+    && /^\/repos\/[a-z0-9-]+\/[a-z0-9_.-]+\/releases\/latest$/iu.test(original.pathname);
   const headers = { Accept: source.kind === "feed" ? "application/rss+xml, application/atom+xml, application/xml, text/xml"
     : source.kind === "public_json" ? "application/json" : "text/html" };
+  if (source.kind === "product_offer") headers.Accept = "application/ld+json, application/json, text/html";
+  if (forceFresh) headers["Cache-Control"] = "no-cache";
   if (validator?.etag) headers["If-None-Match"] = validator.etag;
   else if (validator?.lastModified) headers["If-Modified-Since"] = validator.lastModified;
   const response = await request(original.href, {
-    signal, maxBytes: MAX_BYTES, headers, allowRedirects: preview, allowProxyFakeIp: false,
+    signal, maxBytes: MAX_BYTES, headers, allowRedirects: preview && !githubLatestRelease, allowProxyFakeIp: githubLatestRelease,
     acceptNotModified: Boolean(validator), captureRetryAfter: true, beforeRequest,
     redirectTarget: (_previous, next) => {
       const safe = watchUrl(next.href);
@@ -292,6 +302,7 @@ async function probe(definition, { signal, now, request = requestPublic, workspa
       throw error;
     }
   }
+  if (response.status === 403) fail("WATCH_SOURCE_UNAVAILABLE");
   if (response.status === 304 && validator) return { unchanged: true };
   if (response.status !== 200 || !response.body?.length || response.body.length > MAX_BYTES) fail("WATCH_SOURCE_INVALID");
   const type = String(response.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
@@ -300,12 +311,32 @@ async function probe(definition, { signal, now, request = requestPublic, workspa
     || source.kind === "feed" && !(type === "text/xml" || type === "application/xml" || type.endsWith("+xml"))) fail("WATCH_SOURCE_INVALID");
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(response.body); } catch { fail("WATCH_SOURCE_INVALID"); }
-  const value = source.kind === "public_json" ? readJson(text, source)
+  let product;
+  if (source.kind === "product_offer") {
+    let roots;
+    if (type === "application/json" || type.endsWith("+json")) {
+      try { roots = JSON.parse(text); } catch { fail("WATCH_SOURCE_INVALID"); }
+    } else if (["text/html", "application/xhtml+xml"].includes(type)) {
+      const doc = readMarkup(text, true);
+      roots = [];
+      for (const tag of Array.from(doc.getElementsByTagName("script"))) {
+        if (tag.getAttribute("type")?.split(";")[0].trim().toLowerCase() !== "application/ld+json") continue;
+        try { roots.push(JSON.parse(tag.textContent)); } catch { /* Other widgets need not declare valid product data. */ }
+      }
+    } else fail("WATCH_SOURCE_INVALID");
+    product = selectOffer(roots, source, definition.predicate, url.href, now);
+    product.cacheAge = Number(response.headers.age ?? 0);
+    const cacheTime = Date.parse(response.headers.date);
+    product.freshAt = Number.isFinite(cacheTime) ? cacheTime : null;
+    if (!Number.isFinite(product.cacheAge) || product.cacheAge < 0 || product.cacheAge * 1000 > definition.intervalMs
+      || Number.isFinite(cacheTime) && now - cacheTime > definition.intervalMs) fail("WATCH_OFFER_UNVERIFIED");
+  }
+  const value = product ? product.value : source.kind === "public_json" ? readJson(text, source)
     : source.kind === "public_html" ? elementText(text, source.elementId) : readFeed(text, url.href, now);
   const cache = {};
   if (validText(response.headers.etag, 128)) cache.etag = response.headers.etag;
   if (validText(response.headers["last-modified"], 128)) cache.lastModified = response.headers["last-modified"];
-  return { value, binding: { url: url.href }, validator: Object.keys(cache).length ? cache : null };
+  return { value, ...(product && { offer: product.offer, cacheAge: product.cacheAge, freshAt: product.freshAt }), binding: { url: url.href }, validator: Object.keys(cache).length ? cache : null };
 }
 
 function matches(value, { op, value: operand }) {
@@ -324,11 +355,23 @@ function matches(value, { op, value: operand }) {
 
 function evaluateScalar(definition, checkpoint, sample, now) {
   const value = sample.value;
-  const current = matches(value, definition.predicate);
+  const current = definition.source.requireInStock && sample.offer?.availability !== "in_stock" ? false : matches(value, definition.predicate);
   const prior = checkpoint?.baseline;
   const changed = definition.predicate.op === "changed";
   if (prior && typeof prior.value !== typeof value) fail("WATCH_SOURCE_INVALID");
   const next = { baseline: prior ?? { value, matched: current }, observedAt: now, pending: null, validator: sample.validator };
+  if (sample.offer && current && (!prior || !prior.matched) && definition.predicate.op !== "equals"
+    && (value <= money(1, definition.source.currency) || prior?.value > 0 && value < prior.value / 10)) {
+    const same = checkpoint?.suspect?.offerKey === digest(sample.offer);
+    const suspect = checkpoint?.suspect;
+    const refreshed = sample.cacheAge === 0 && (sample.freshAt > (suspect?.freshAt ?? suspect?.observedAt ?? now)
+      || suspect?.etag && sample.validator?.etag && sample.validator.etag !== suspect.etag);
+    if (!same || !refreshed || definition.source.confirmedOnly) {
+      return { outcome: "silent", reason: "offer_verification_pending", evidence: null,
+        checkpoint: { ...checkpoint, suspect: { offerKey: digest(sample.offer), observedAt: now, freshAt: sample.freshAt ?? null, etag: sample.validator?.etag ?? null }, validator: null } };
+    }
+    sample = { ...sample, offer: { ...sample.offer, anomalous: true } };
+  }
   const eligible = changed ? prior && prior.value !== value
     : current && (prior ? !prior.matched : definition.notifyIfInitiallyMatched);
   if (!eligible) {
@@ -345,7 +388,7 @@ function evaluateScalar(definition, checkpoint, sample, now) {
   }
   next.baseline = { value, matched: current };
   return { checkpoint: next, outcome: "hit", reason: "matched",
-    evidence: { previous: prior?.value ?? null, value, unit: definition.predicate.unit ?? null } };
+    evidence: { previous: prior?.value ?? null, value, unit: definition.predicate.unit ?? null, ...(sample.offer && { offer: sample.offer, target: definition.predicate.value }) } };
 }
 
 function evaluateSet(definition, checkpoint, sample, now) {
@@ -387,6 +430,16 @@ function evaluateSet(definition, checkpoint, sample, now) {
 }
 
 function evaluate(definition, checkpoint, sample, now) {
+  if (definition.source.kind === "heartbeat_file") {
+    if (!Number.isSafeInteger(sample.value) || sample.value < 0 || sample.value > now) fail("WATCH_SOURCE_UNAVAILABLE");
+    const previous = checkpoint?.baseline?.value;
+    const stale = now - sample.value >= definition.predicate.durationMs;
+    const hit = previous === undefined ? stale && definition.notifyIfInitiallyMatched : previous !== stale;
+    return { checkpoint: { baseline: { value: stale }, heartbeatAt: sample.value, observedAt: now }, outcome: hit ? "hit" : previous === undefined ? "seed" : "silent",
+      reason: hit ? stale ? "heartbeat_missing" : "heartbeat_recovered" : previous === undefined ? "baseline" : "unchanged",
+      evidence: hit ? { stale, lastHeartbeatAt: sample.value, durationMs: definition.predicate.durationMs,
+        gap: !!checkpoint && now - checkpoint.observedAt > definition.intervalMs * 2 } : null };
+  }
   if (definition.source.kind === "log_file") {
     const { cursor, count, gap, backlog } = sample.log;
     const seeded = checkpoint?.observedAt != null;
@@ -409,8 +462,46 @@ function previewSample(definition, sample, now) {
     logCursor: sample.log.cursor };
   const set = Array.isArray(sample.value);
   return { observedAt: now, value: set ? { count: sample.value.length } : sample.value,
-    matches: set ? null : matches(sample.value, definition.predicate),
+    matches: definition.source.kind === "heartbeat_file" ? evaluation.checkpoint.baseline.value : set ? null : matches(sample.value, definition.predicate) && (!definition.source.requireInStock || sample.offer?.availability === "in_stock"),
+    ...(sample.offer && { offer: sample.offer, initialEvaluation: evaluation }),
     firstOutcome: evaluation.outcome, reason: evaluation.reason, binding: sample.binding };
 }
 
-module.exports = { probe, evaluate, previewSample, literalText, readFeed, elementText };
+function replayProbe(definition, scenario, now) {
+  const finish = (outcome, reason) => ({ simulated: true, scenario, outcome, reason,
+    next: outcome === "hit" ? "agent_review" : outcome === "error" ? "retry" : "wait" });
+  if (scenario === "error") return finish("error", "WATCH_SOURCE_UNAVAILABLE");
+  const hit = scenario === "hit", { source, predicate } = definition;
+  if (["composio_trigger","connector_event"].includes(source.kind)) {
+    if (!hit && !predicate.field) return finish("silent", "no_event");
+    const data = hit && predicate.field ? predicate.field.split(".").reduceRight(
+      (value, key) => ({ [key]: value }), predicate.equals ?? predicate.contains) : {};
+    const matched = eventEvidence(definition, data) !== null;
+    return finish(matched ? "hit" : "silent", matched ? "matched" : "filtered");
+  }
+  let state, sample;
+  if (source.kind === "log_file") {
+    sample = { log: { count: hit ? 1 : 0, gap: false, backlog: false, cursor: {} } };
+    state = { observedAt: now - 1 };
+  } else if (source.kind === "heartbeat_file") {
+    sample = { value: hit ? now - predicate.durationMs : now };
+    state = { baseline: { value: false }, observedAt: now - 1 };
+  } else if (["new_item","new_entry"].includes(predicate.op)) {
+    const title = (predicate.prefix ?? "") + (predicate.titleContains ?? "sample") + (predicate.extension ?? "");
+    const row = source.kind === "feed" ? { key: digest(title), title, publishedAt: now } : title;
+    sample = { value: hit ? [row] : [] };
+    state = { window: [] };
+  } else {
+    const delta = { lt: -1, gt: 1, lte: 0, gte: 0 }[predicate.op];
+    const value = delta !== undefined ? predicate.value + delta : predicate.op === "changed" ? "current" : predicate.value;
+    if (delta !== undefined && !Number.isSafeInteger(value)) return finish("silent","no_representable_match");
+    sample = { value, ...(source.kind === "product_offer" && { offer: { availability: "in_stock" }, cacheAge: 0, freshAt: now }) };
+    state = { baseline: { value: predicate.op === "changed" && hit ? "previous" : value, matched: !hit },
+      pending: definition.confirmation === 2 ? { key: predicate.op === "changed" ? value : true, count: 1 } : null };
+    if (source.kind === "product_offer") state.suspect = { offerKey: digest(sample.offer), observedAt: now - 1 };
+  }
+  const result = evaluate(definition, state, sample, now);
+  return finish(result.outcome === "hit" ? "hit" : "silent", result.reason);
+}
+
+module.exports = { replayProbe, probe, evaluate, previewSample, literalText, readFeed, elementText };

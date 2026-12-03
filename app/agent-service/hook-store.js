@@ -428,6 +428,14 @@ class HookStore {
     return this.write(() => this.db.prepare("INSERT INTO tests VALUES(?,?,?,?) ON CONFLICT(profile_id,hook_id,version) DO UPDATE SET data=excluded.data")
       .run(profileId, hookId, version, JSON.stringify({ passed, contentDigest, testedAt: this.now(), incarnation: this.incarnation })));
   }
+  runStatus(profileId, hookId, version) {
+    this.row(profileId, hookId);
+    const test = this.latestTest(profileId, hookId, version);
+    const first = this.db.prepare("SELECT id,created_at AS createdAt,state FROM executions WHERE profile_id=? AND hook_id=? AND version=? AND state!='intent' ORDER BY created_at,id LIMIT 1")
+      .get(profileId, hookId, version);
+    return { tested: test ? { version, passed: test.passed, at: test.testedAt } : null, firstExecution: first ? { ...first } : null };
+  }
+
   latestTest(profileId, hookId, version) {
     this.ready(); const receipt = parse(this.db.prepare("SELECT data FROM tests WHERE profile_id=? AND hook_id=? AND version=?").get(profileId, hookId, version));
     return receipt?.incarnation === this.incarnation ? receipt : null;

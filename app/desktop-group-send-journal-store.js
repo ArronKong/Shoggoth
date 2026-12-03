@@ -56,9 +56,17 @@ function attachment(value) {
   return safeTree(row);
 }
 function composer(value) {
-  const row = closed(value, ["text", "mentionIds", "replyTo", "replyTask", "requestRef", "newRequest", "summaryMemberId", "files"], ["sendTarget", "mentionSpans"]);
+  const row = closed(value, ["text", "mentionIds", "replyTo", "replyTask", "requestRef", "newRequest", "summaryMemberId", "files"], ["sendTarget", "mentionSpans", "excerptRefs"]);
   if (typeof row.text !== "string" || !Array.isArray(row.mentionIds) || !row.mentionIds.every(part) || typeof row.newRequest !== "boolean"
     || typeof row.summaryMemberId !== "string" || !Array.isArray(row.files) || row.files.length > 8) throw failure("GROUP_JOURNAL_INVALID");
+  if (Object.hasOwn(row, "excerptRefs")) {
+    if (!Array.isArray(row.excerptRefs) || row.excerptRefs.length > 2048) throw failure("GROUP_JOURNAL_INVALID");
+    row.excerptRefs = row.excerptRefs.map(value => {
+      const ref = closed(value, ["id", "comment"]);
+      if (!part(ref.id) || typeof ref.comment !== "string") throw failure("GROUP_JOURNAL_INVALID");
+      return ref;
+    });
+  }
   if (row.sendTarget != null) {
     const lock = closed(row.sendTarget, ["target", "manual", "afterSeq"]);
     const target = closed(lock.target, ["kind"], ["memberId"]);
@@ -96,10 +104,9 @@ function composer(value) {
     if (!Array.isArray(quote.mentions.memberIds) || !quote.mentions.memberIds.every(part) || typeof quote.mentions.broadcast !== "boolean"
       || !Array.isArray(quote.mentions.unresolved) || !quote.mentions.unresolved.every(part)) throw failure("GROUP_JOURNAL_INVALID");
     if (quote.origin) {
-      quote.origin = closed(quote.origin, [], ["opportunityId", "runId", "taskId", "attemptId", "taskVersion", "discussionId", "rootUserMessageId", "inputThroughSeq", "summary", "coordinationStale", "artifacts", "requestRevision", "requestStale", "partial", "late", "textItemId", "streaming"]);
-      // textItemId / streaming：成员流式发出的回复带这两个字段，引用这类回复也必须能保存草稿。
+      quote.origin = closed(quote.origin, [], ["opportunityId", "runId", "taskId", "attemptId", "taskVersion", "discussionId", "rootUserMessageId", "inputThroughSeq", "summary", "coordinationStale", "artifacts", "requestRevision", "requestStale", "partial", "late", "textItemId", "streaming", "cronJobId", "watchId", "watchEventId"]);
       if (quote.origin.requestRevision !== undefined && (!number(quote.origin.requestRevision) || quote.origin.requestRevision < 1)
-        || quote.origin.textItemId !== undefined && !part(quote.origin.textItemId)
+        || ["textItemId", "cronJobId", "watchId", "watchEventId"].some(key => Object.hasOwn(quote.origin, key) && !part(quote.origin[key]))
         || ["requestStale", "partial", "late", "streaming"].some(key => quote.origin[key] !== undefined && typeof quote.origin[key] !== "boolean")) throw failure("GROUP_JOURNAL_INVALID");
     }
     if (quote.fullResult) quote.fullResult = closed(quote.fullResult, ["bytes", "digest"]);

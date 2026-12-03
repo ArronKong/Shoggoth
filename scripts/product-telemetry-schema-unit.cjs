@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const test = require("node:test");
 const { event, BUILD, tempProfile } = require("./helpers/product-telemetry-fixtures.cjs");
 const { validateTelemetryEvent, validateTelemetrySignal, createTelemetryEvent, DAILY_EVENT, getUtcDay,
-  isEligibleBuild } = require("../app/core/product-telemetry-schema");
+  isEligibleBuild, LIMITS, projectInspirationCounts } = require("../app/core/product-telemetry-schema");
 const { createConfigStore } = require("../app/core/config-store");
 
 test("UTC calendar days, including leap/month boundaries, reject invalid time", () => {
@@ -142,4 +142,30 @@ test("detailed schema admits only catalog IDs, fixed counters and complete confi
   assert.equal(validateTelemetrySignal(end), true);
   end.payload.usage.sessionId = "SECRET_CANARY";
   assert.equal(validateTelemetrySignal(end), false);
+});
+
+test("Inspiration inventory requires a complete bounded desktop projection", () => {
+  const counts = { total: LIMITS.count + 1, seed: LIMITS.count, root: 1, sprout: 0, result: 0, favorite: 3 };
+  const values = projectInspirationCounts(counts);
+  assert.deepEqual(values, {
+    inspiration_total_count: LIMITS.count, inspiration_total_count_capped: true, inspiration_seed_count: LIMITS.count,
+    inspiration_root_count: 1, inspiration_sprout_count: 0, inspiration_result_count: 0, inspiration_favorite_count: 3,
+  });
+  for (const patch of [{ noteId: "SECRET_CANARY" }, { root: -1 }, { root: "1" }, { total: 4 }, { favorite: counts.total + 1 }]) {
+    assert.equal(projectInspirationCounts({ ...counts, ...patch }), null);
+  }
+  const { uuid, distinct_id: distinctId, timestamp } = event();
+  const daily = createTelemetryEvent(DAILY_EVENT, { uuid, distinctId, nowMs: Date.parse(timestamp), build: BUILD }, {
+    catalog_version: 2, observed_inspiration: true, ...values,
+  });
+  assert.equal(validateTelemetryEvent(daily), true);
+  for (const patch of [{ observed_inspiration: undefined }, { inspiration_seed_count: undefined },
+    { inspiration_sprout_count: LIMITS.count + 1 }, { noteId: "SECRET_CANARY" },
+    { schema_version: 2, policy_version: 2, catalog_version: 1 }]) {
+    const properties = { ...daily.properties, ...patch };
+    for (const key of Object.keys(patch)) if (patch[key] === undefined) delete properties[key];
+    assert.equal(validateTelemetryEvent({ ...daily, properties }), false);
+  }
+  assert.equal(validateTelemetrySignal({ kind: "configuration_snapshot", collectionEpoch: uuid,
+    payload: { dimension: "inspiration", values } }), false, "the renderer cannot submit an inventory");
 });

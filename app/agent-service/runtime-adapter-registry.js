@@ -30,6 +30,7 @@ class RuntimeAdapterRegistry {
     this.onProtocolViolation = options.onProtocolViolation || (() => {});
     this.onCapabilityDifference = options.onCapabilityDifference || (() => {});
     this.isIdle = options.isIdle;
+    this.isInstallationChanging = options.isInstallationChanging;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 0;
     this.now = options.now || Date.now;
     // Recent Codex Bindings stay warm long enough that a reply after a short
@@ -65,6 +66,7 @@ class RuntimeAdapterRegistry {
 
   async acquireObserved(value, options = {}) {
     const binding = runtimeBinding(value);
+    if (this.isInstallationChanging?.(binding)) throw registryError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
     const adapter = this.#adapter(binding.runtime);
     const raw = await (!this.isIdle ? adapter.acquire(binding, options) : this.#acquireManaged(binding, options, adapter));
     const objectHost = raw !== null && ["object", "function"].includes(typeof raw);
@@ -85,7 +87,7 @@ class RuntimeAdapterRegistry {
   // trusted adapter must confirm the executable/account identity is current.
   peek(value, { permissionPolicy, workspace } = {}) {
     const binding = runtimeBinding(value);
-    if (this.#closing || !isRuntimeAvailable(binding.runtime) || !this.#adapters.has(binding.runtime)
+    if (this.#closing || this.isInstallationChanging?.(binding) || !isRuntimeAvailable(binding.runtime) || !this.#adapters.has(binding.runtime)
       || this.#stops.has(this.#key(binding))) return null;
     const matches = [];
     for (const handle of this.#hosts) {
@@ -226,6 +228,7 @@ class RuntimeAdapterRegistry {
   async #acquireManaged(binding, options, adapter) {
     const key = this.#key(binding);
     while (this.#stops.has(key)) await this.#stops.get(key);
+    if (this.isInstallationChanging?.(binding)) throw registryError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
     if (this.#closing) throw registryError("RUNTIME_REGISTRY_STOPPING", "Runtime registry is stopping");
     let entry = this.#idle.get(key);
     if (!entry) {

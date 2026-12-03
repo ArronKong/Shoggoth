@@ -49,6 +49,7 @@ const CHAT_SERVICE_METHODS = Object.freeze([
   "chat.session.archive",
   "chat.session.delete",
   "chat.history",
+  "chat.history.target",
   "chat.continuation.group.get",
   "chat.search",
   "chat.command.list",
@@ -313,6 +314,14 @@ function validatePageParams(params, fields, extraCheck) {
     || !validLimit(params.limit) || !extraCheck(params)) failParams();
 }
 
+function validStartupHistoryOwner(value, bound = false) {
+  return exactObject(value, ["backendId", "agentId", "instanceNonce", ...(bound ? ["profileId", "runtimeBindingId"] : [])])
+    && validString(value.backendId, 64) && BACKEND_ID_PATTERN.test(value.backendId)
+    && validOpaqueId(value.agentId) && typeof value.instanceNonce === "string"
+    && /^[a-f0-9]{48}$/u.test(value.instanceNonce)
+    && (!bound || (validOpaqueId(value.profileId) && (value.runtimeBindingId === null || validUuid(value.runtimeBindingId))));
+}
+
 function validRunListScope(scope) {
   if (!ownDataObject(scope) || !validString(scope.backendId, 64)
     || !BACKEND_ID_PATTERN.test(scope.backendId)) return false;
@@ -366,6 +375,12 @@ function validateChatServiceParams(method, params) {
   } else if (method === "chat.session.archive" || method === "chat.session.delete") {
     if (!validateOperationBase(params, ["operationId", "sessionKey", "createdAt"])
       || !validUuid(params.sessionKey)) failParams();
+  } else if (method === "chat.history.target") {
+    if (!exactObject(params, ["sessionKey", "startup"]) || !validUuid(params.sessionKey)
+      || !validStartupHistoryOwner(params.startup)) failParams();
+  } else if (method === "chat.history" && Object.hasOwn(params || {}, "startup")) {
+    validatePageParams(params, ["sessionKey", "cursor", "limit", "startup"],
+      value => validUuid(value.sessionKey) && validStartupHistoryOwner(value.startup, true));
   } else if (method === "chat.history") {
     validatePageParams(params, ["sessionKey", "cursor", "limit", ...(Object.hasOwn(params || {}, "auditRunId") ? ["auditRunId"] : [])],
       (value) => validUuid(value.sessionKey) && (value.auditRunId === undefined || validOpaqueId(value.auditRunId)));
@@ -850,6 +865,11 @@ function validateChatServiceResult(method, result) {
     if (kind === "archive" && session?.status !== "archived") failResponse();
     if (kind === "delete" && session !== null && session.status !== "delete_pending") failResponse();
     return { session, operation };
+  }
+  if (method === "chat.history.target") {
+    if (!exactObject(result, ["profileId", "runtimeBindingId"]) || !validOpaqueId(result.profileId)
+      || !(result.runtimeBindingId === null || validUuid(result.runtimeBindingId))) failResponse();
+    return { profileId: result.profileId, runtimeBindingId: result.runtimeBindingId };
   }
   if (method === "chat.history") return validatePageResult(result, "messages", validateHistoryItem);
   if (method === "chat.continuation.group.get") {

@@ -1333,10 +1333,13 @@ async function main() {
         (a[i - 1].occurredAt === x.occurredAt && a[i - 1].id > x.id));
       ok(sortedDesc, `  activities sorted (occurredAt,id) desc`);
       ok((pg?.items || []).every((x) => typeof x.id === "string" && typeof x.backendId === "string"
-        && ["cron", "kanban", "inspiration", "health"].includes(x.kind) && isNumeric(x.occurredAt)
+        && ["cron", "condition_watch", "kanban", "inspiration", "health"].includes(x.kind) && isNumeric(x.occurredAt)
         && ["success", "error", "warning", "info"].includes(x.severity)),
         `  activities entry shape (id/backendId/kind/occurredAt/severity)`);
       // 筛选 + 分页 + 参数校验
+      const tasks = await req("GET", `${B}/__api/dashboard/activities?kind=task&limit=2`);
+      ok(tasks.status === 200 && tasks.json.items?.every(x => ["cron", "condition_watch"].includes(x.kind)),
+        "  activities Tasks filter includes scheduled runs and watch hits");
       const fk = await req("GET", `${B}/__api/dashboard/activities?kind=cron&limit=1`);
       ok(fk.status === 200 && (fk.json.items || []).every((x) => x.kind === "cron"),
         `  activities kind=cron -> ${fk.json.items?.length}`);

@@ -398,7 +398,7 @@ console.log('PASS installed dialog identities: registry, eight official componen
  Object.assign(api,{
   listMcpConnectors:async()=>({revision:12,servers:[]}),
   getMcpOAuthInfo:async()=>({redirectUri:'http://127.0.0.1:18873/mcp/oauth/callback'}),
-  addMcpConnector:async input=>{added.push(input);current={...server,id:'configured-'+added.length,name:input.name,source:input.source,transport:input.option,status:input.fields.oauthClient?'signedOut':'ready',auth:{kind:input.fields.oauthClient?'oauth-client':input.fields.headers?'headers':'none'}};return {revision:13,server:current};},
+  addMcpConnector:async input=>{added.push(input);const oauthClient=input.auth?.kind==='oauth-client'||!!input.fields.oauthClient;current={...server,id:'configured-'+added.length,name:input.name,source:input.source,transport:input.option,status:oauthClient?'signedOut':'ready',auth:{kind:oauthClient?'oauth-client':input.fields.headers?'headers':'none'}};return {revision:13,server:current};},
   startMcpSignIn:async id=>{signedIn.push(id);return {signInId:'configured-signin-'+id,status:'authorized'};},
   saveMcpCredentials:async(id,fields)=>{saved.push({id,fields});return {revision:14,server:{...current,status:'ready'}};},
   verifyMcpConnector:async id=>{verified.push(id);return {revision:14,server:{...current,status:'ready'}};},
@@ -409,7 +409,7 @@ console.log('PASS installed dialog identities: registry, eight official componen
  const field=key=>dialog.root.findAllByType('label').find(node=>node.findAllByType('span').some(span=>span.props.children==='mcpConnectors.'+key)).findByType('input');
  const fill=async(node,value)=>Renderer.act(async()=>node.props.onChange({target:{value}}));
  try{
-  const clients=recommendations.filter(value=>value.setup==='oauth-client');assert.deepEqual(clients.map(item=>item.id).sort(),['asana','box','dropbox','zoom']);
+  const clients=recommendations.filter(value=>value.setup==='oauth-client'&&value.id!=='gemini-notebook');assert.deepEqual(clients.map(item=>item.id).sort(),['asana','box','dropbox','zoom']);
   for(const recommendation of clients){
    const before=added.length;await mount(recommendation);assert.equal(added.length,before,'opening never installs');
    assert.equal(button('save').props.disabled,true);assert.equal(detailsFor(dialog,'flow.advanced').props.open,true,'required credentials are expanded');
@@ -429,6 +429,71 @@ console.log('PASS installed dialog identities: registry, eight official componen
   assert.equal(button('save').props.disabled,false,'an explicit access token can be used instead of client credentials');
   const authBefore=signedIn.length;await Renderer.act(async()=>button('save').props.onClick());
   assert.deepEqual(decode(added.at(-1).fields),{headers:{Authorization:'Bearer token-canary'}});assert.equal(signedIn.length,authBefore);await unmount();
+
+  await mount(preset('gemini-notebook'));
+  assert.equal(button('geminiNotebook.import').props.disabled,false);
+  assert.ok(dialog.root.findAllByType('a').some(node=>node.props.href==='https://console.cloud.google.com/auth/overview/personal?clientType=desktop&isAgent=true'));
+  assert.ok(dialog.root.findAllByType('a').some(node=>node.props.href==='https://console.cloud.google.com/apis/library/notebook.googleapis.com'));
+  assert.equal(detailsFor(dialog,'geminiNotebook.manual').props.open,false,'manual entry stays behind the guide');
+  const selectNotebookFile=async(text,size=Buffer.byteLength(text))=>{
+   const input=dialog.root.findByProps({type:'file'});
+   const currentTarget={files:[{size,text:async()=>text}],value:'selected'};
+   await Renderer.act(async()=>input.props.onChange({currentTarget}));
+   assert.equal(currentTarget.value,'','the same file can be selected again');
+  };
+  const beforeNotebook=added.length;
+  await selectNotebookFile('{');
+  await selectNotebookFile(JSON.stringify({web:{client_id:'1234-test.apps.googleusercontent.com'}}));
+  await selectNotebookFile('oversized',64*1024+1);
+  assert.equal(added.length,beforeNotebook,'invalid files never write configuration or start OAuth');
+  assert.ok(dialog.root.findAllByProps({role:'alert'}).some(node=>node.props.children==='mcpConnectors.geminiNotebook.invalidClient'));
+  await selectNotebookFile('\uFEFF'+JSON.stringify({installed:{
+   client_id:'1234-test.apps.googleusercontent.com',client_secret:'notebook-test-secret',
+   auth_uri:'https://untrusted.invalid/oauth',project_id:'ignored-test-project',
+  }}));
+  assert.deepEqual(decode(added.at(-1)),{
+   source:{kind:'custom'},name:'Gemini Notebook',
+   option:{kind:'remote',protocol:'streamable-http',url:'https://notebook.googleapis.com/mcp'},
+   fields:{oauthClient:{clientId:'1234-test.apps.googleusercontent.com',clientSecret:'notebook-test-secret'}},expectedRevision:12,
+  });
+  assert.equal(signedIn.at(-1),current.id);
+  assert.equal(JSON.stringify(dialog.toJSON()).includes('notebook-test-secret'),false);
+  await unmount();
+
+  await mount(preset('gemini-notebook'));
+  await Renderer.act(async()=>detailsFor(dialog,'geminiNotebook.manual').props.onToggle({currentTarget:{open:true}}));
+  assert.equal(button('geminiNotebook.signIn').props.disabled,true,'a Google Desktop client is required');
+  assert.equal(field('clientSecret').props.type,'password');
+  await fill(field('clientId'),'1234-test.apps.googleusercontent.com');
+  assert.equal(button('geminiNotebook.signIn').props.disabled,false,'the Desktop client secret is optional');
+  await fill(field('clientSecret'),'notebook-test-secret');
+  await Renderer.act(async()=>button('geminiNotebook.signIn').props.onClick());
+  assert.deepEqual(decode(added.at(-1)),{
+   source:{kind:'custom'},name:'Gemini Notebook',
+   option:{kind:'remote',protocol:'streamable-http',url:'https://notebook.googleapis.com/mcp'},
+   fields:{oauthClient:{clientId:'1234-test.apps.googleusercontent.com',clientSecret:'notebook-test-secret'}},expectedRevision:12,
+  });
+  assert.equal(signedIn.at(-1),current.id);
+  assert.ok(dialog.root.findAllByType('input').every(node=>node.props.value!=='notebook-test-secret'));
+  await unmount();
+
+  api.getMcpOAuthInfo=async(_signal,includeGoogleDesktopClient)=>{
+   assert.equal(includeGoogleDesktopClient,true);
+   return {redirectUri:'http://127.0.0.1:18873/mcp/oauth/callback',googleDesktopClient:{configured:true,workspaceNeedsSetup:false}};
+  };
+  await mount(preset('gemini-notebook'));
+  assert.equal(button('geminiNotebook.import'),undefined);
+  assert.equal(button('geminiNotebook.signIn').props.disabled,false);
+  assert.ok(JSON.stringify(dialog.toJSON()).includes('mcpConnectors.geminiNotebook.sharedClient'));
+  await Renderer.act(async()=>button('geminiNotebook.signIn').props.onClick());
+  assert.deepEqual(decode(added.at(-1)),{
+   source:{kind:'custom'},name:'Gemini Notebook',
+   option:{kind:'remote',protocol:'streamable-http',url:'https://notebook.googleapis.com/mcp'},
+   fields:{},auth:{kind:'oauth-client'},expectedRevision:12,
+  });
+  assert.equal(signedIn.at(-1),current.id);
+  await unmount();
+  api.getMcpOAuthInfo=originalApi.getMcpOAuthInfo;
 
   for(const id of ['highlevel','tessie','shopify-ucp','mijia','luckin','mcdonalds']){
    const recommendation=preset(id),before=signedIn.length;await mount(recommendation);

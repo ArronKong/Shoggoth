@@ -8,7 +8,7 @@
 //
 // 为什么走 left/right 而不是导航那套 transform：这里的项是**变宽度**的，用
 // scaleX 撑宽度会把 999px 的圆角端压成椭圆。导航项个个 40×40 才能用 transform。
-import { useLayoutEffect, useRef } from "react";
+import React, { useLayoutEffect } from "react";
 import styles from "./LiquidPill.module.css";
 
 /** 与 LiquidPill.module.css 的 --pill-lag 对齐（后缘落位 = 形变结束）。 */
@@ -24,6 +24,7 @@ export default function LiquidPill({
   value,
   activeSelector,
   className,
+  animate = true,
 }: {
   /** 当前选中值；变了就滑过去 */
   value: string;
@@ -31,14 +32,16 @@ export default function LiquidPill({
   activeSelector: string;
   /** 使用方的皮肤（底色等） */
   className?: string;
+  animate?: boolean;
 }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const prevLeft = useRef<number | null>(null);
+  const ref = React.useRef<HTMLSpanElement>(null);
+  const prevLeft = React.useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     const box = el?.parentElement;
     if (!el || !box) return;
+    let squash: Animation | undefined;
 
     // 位置/尺寸一律现量：语言切换、字体加载、窗口缩放都会改项的宽度，
     // 所以除了 value 变化，还挂 ResizeObserver 跟着重量（重量不带动画）。
@@ -79,14 +82,17 @@ export default function LiquidPill({
       el.style.height = `${height}px`;
       if (el.dataset.flow === "none") return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      el.animate(SQUASH, { duration: SQUASH_MS, easing: "ease-in-out" });
+      squash = el.animate(SQUASH, { duration: SQUASH_MS, easing: "ease-in-out" });
     };
 
-    place(true);
+    place(animate);
     const ro = new ResizeObserver(() => place(false));
     ro.observe(box);
-    return () => ro.disconnect();
-  }, [value, activeSelector]);
+    return () => {
+      ro.disconnect();
+      squash?.cancel();
+    };
+  }, [value, activeSelector, animate]);
 
   return (
     <span

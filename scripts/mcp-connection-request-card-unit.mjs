@@ -111,8 +111,10 @@ function input(f) { const fields = f.root.findAllByType('input'); assert.equal(f
 // ChatPage render. Both real hosts keep group conversations behind visible=false.
 const chatSource = fs.readFileSync(new URL('../app/manage-ui/src/pages/ChatPage.tsx', import.meta.url), 'utf8');
 const immersiveSource = fs.readFileSync(new URL('../app/manage-ui/src/pages/immersive/ImmersiveChat.tsx', import.meta.url), 'utf8');
-assert.equal((chatSource.match(/<McpConnectionRequests\b/g) || []).length, 2);
-assert.equal((chatSource.split('\n').filter(line => line.includes('<McpConnectionRequests') && line.includes('!activeGroupId'))).length, 2);
+const chatRequestsSource = fs.readFileSync(new URL('../app/manage-ui/src/components/ComposioWatchRequests.tsx', import.meta.url), 'utf8');
+assert.equal((chatSource.match(/<ChatConnectionRequests\b/g) || []).length, 2);
+assert.equal((chatSource.split('\n').filter(line => line.includes('<ChatConnectionRequests') && line.includes('!activeGroupId'))).length, 2);
+assert.match(chatRequestsSource, /<McpConnectionRequests\b/u);
 assert.ok(immersiveSource.includes('{connectionRequests}'));
 let scenarios = 0;
 for (const mode of ['normal', 'immersive']) {

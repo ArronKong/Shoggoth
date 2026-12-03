@@ -40,7 +40,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | builder-util-runtime | 9.7.0 | MIT | [LICENSE](licenses/npm/builder-util-runtime@9.7.0/LICENSE) |
 | cookie | 1.1.1 | MIT | [LICENSE](licenses/npm/cookie@1.1.1/LICENSE) |
 | cron-parser | 5.4.0 | MIT | [LICENSE](licenses/npm/cron-parser@5.4.0/LICENSE) |
-| cross-spawn | 7.0.6 | MIT | [LICENSE](licenses/npm/cross-spawn@7.0.6/LICENSE) |
+| cross-spawn | 7.1.2 | MIT | [LICENSE](licenses/npm/cross-spawn@7.1.2/LICENSE) |
 | csstype | 3.2.3 | MIT | [LICENSE](licenses/npm/csstype@3.2.3/LICENSE) |
 | debug | 4.4.3 | MIT | [LICENSE](licenses/npm/debug@4.4.3/LICENSE) |
 | define-data-property | 1.1.4 | MIT | [LICENSE](licenses/npm/define-data-property@1.1.4/LICENSE) |
@@ -99,11 +99,12 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | playwright-core | 1.64.0-alpha-1789764292000 | Apache-2.0 | [LICENSE](licenses/npm/playwright-core@1.64.0-alpha-1789764292000/LICENSE), [NOTICE](licenses/npm/playwright-core@1.64.0-alpha-1789764292000/NOTICE) |
 | playwright | 1.64.0-alpha-1789764292000 | Apache-2.0 | [LICENSE](licenses/npm/playwright@1.64.0-alpha-1789764292000/LICENSE), [NOTICE](licenses/npm/playwright@1.64.0-alpha-1789764292000/NOTICE) |
 | punycode.js | 2.3.1 | MIT | [LICENSE-MIT.txt](licenses/npm/punycode.js@2.3.1/LICENSE-MIT.txt) |
+| pusher-js | 8.6.0 | MIT | [LICENCE](licenses/npm/pusher-js@8.6.0/LICENCE) |
 | qrcode-generator | 2.0.4 | MIT | [QRCODE-GENERATOR-2.0.4.txt](licenses/overrides/QRCODE-GENERATOR-2.0.4.txt) |
 | react-dom | 18.3.1 | MIT | [LICENSE](licenses/npm/react-dom@18.3.1/LICENSE) |
 | react-i18next | 17.0.8 | MIT | [LICENSE](licenses/npm/react-i18next@17.0.8/LICENSE) |
-| react-router-dom | 7.18.4 | MIT | [LICENSE.md](licenses/npm/react-router-dom@7.18.4/LICENSE.md) |
-| react-router | 7.18.4 | MIT | [LICENSE.md](licenses/npm/react-router@7.18.4/LICENSE.md) |
+| react-router-dom | 7.18.7 | MIT | [LICENSE.md](licenses/npm/react-router-dom@7.18.7/LICENSE.md) |
+| react-router | 7.18.7 | MIT | [LICENSE.md](licenses/npm/react-router@7.18.7/LICENSE.md) |
 | react | 18.3.1 | MIT | [LICENSE](licenses/npm/react@18.3.1/LICENSE) |
 | require-from-string | 2.0.2 | MIT | [license](licenses/npm/require-from-string@2.0.2/license) |
 | reselect | 5.2.0 | MIT | [LICENSE](licenses/npm/reselect@5.2.0/LICENSE) |
@@ -115,13 +116,14 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | semver | 7.7.4 | ISC | [LICENSE](licenses/npm/semver@7.7.4/LICENSE) |
 | semver | 7.8.5 | ISC | [LICENSE](licenses/npm/semver@7.8.5/LICENSE) |
 | serialize-error | 7.0.1 | MIT | [license](licenses/npm/serialize-error@7.0.1/license) |
-| set-cookie-parser | 2.7.2 | MIT | [LICENSE](licenses/npm/set-cookie-parser@2.7.2/LICENSE) |
+| set-cookie-parser | 2.7.3 | MIT | [LICENSE](licenses/npm/set-cookie-parser@2.7.3/LICENSE) |
 | shebang-command | 2.0.0 | MIT | [license](licenses/npm/shebang-command@2.0.0/license) |
 | shebang-regex | 3.0.0 | MIT | [license](licenses/npm/shebang-regex@3.0.0/license) |
 | smol-toml | 1.9.0 | BSD-3-Clause | [LICENSE](licenses/npm/smol-toml@1.9.0/LICENSE) |
 | sprintf-js | 1.1.3 | BSD-3-Clause | [LICENSE](licenses/npm/sprintf-js@1.1.3/LICENSE) |
 | tiny-typed-emitter | 2.1.0 | MIT | [LICENSE](licenses/npm/tiny-typed-emitter@2.1.0/LICENSE) |
 | tslib | 2.8.1 | 0BSD | [LICENSE.txt](licenses/npm/tslib@2.8.1/LICENSE.txt) |
+| tweetnacl | 1.0.3 | Unlicense | [LICENSE](licenses/npm/tweetnacl@1.0.3/LICENSE) |
 | type-fest | 0.13.1 | (MIT OR CC0-1.0) | [license](licenses/npm/type-fest@0.13.1/license) |
 | typescript | 5.9.3 | Apache-2.0 | [LICENSE.txt](licenses/npm/typescript@5.9.3/LICENSE.txt) |
 | uc.micro | 2.1.0 | MIT | [LICENSE.txt](licenses/npm/uc.micro@2.1.0/LICENSE.txt) |
@@ -130,7 +132,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | use-sync-external-store | 1.6.0 | MIT | [LICENSE](licenses/npm/use-sync-external-store@1.6.0/LICENSE) |
 | void-elements | 3.1.0 | MIT | [LICENSE](licenses/npm/void-elements@3.1.0/LICENSE) |
 | which | 2.0.2 | ISC | [LICENSE](licenses/npm/which@2.0.2/LICENSE) |
-| ws | 8.21.0 | MIT | [LICENSE](licenses/npm/ws@8.21.0/LICENSE) |
+| ws | 8.23.1 | MIT | [LICENSE](licenses/npm/ws@8.23.1/LICENSE) |
 | zod | 4.6.7 | MIT | [LICENSE](licenses/npm/zod@4.6.7/LICENSE) |
 
 ## Copied source, fonts and bundled programs

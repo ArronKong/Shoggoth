@@ -11,7 +11,8 @@ import { viteArtworkFixturePlugin } from "./fixtures/vite-artwork-esbuild.cjs";
 const root = path.resolve(import.meta.dirname, ".."), ui = path.join(root, "app/manage-ui");
 const require = createRequire(path.join(root, "package.json"));
 const { createChatReadStateStore } = require("./app/core/chat-read-state-store");
-const { build } = createRequire(path.join(ui, "package.json"))("esbuild");
+const requireFromUi = createRequire(path.join(ui, "package.json"));
+const { build } = requireFromUi("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "chat-unread-shared-"));
 const output = path.resolve(process.env.CHAT_UNREAD_SHARED_OUTPUT || path.join(temp, "output"));
 fs.mkdirSync(output, { recursive: true });
@@ -23,6 +24,7 @@ let available = true;
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-sidebar-order.tsx")], bundle: true,
     format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+    alias: { react: path.dirname(requireFromUi.resolve("react/package.json")), "react-dom": path.dirname(requireFromUi.resolve("react-dom/package.json")) },
     nodePaths: [path.join(ui, "node_modules")], loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), logLevel: "silent", plugins: [viteArtworkFixturePlugin(root)] });
   fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>');

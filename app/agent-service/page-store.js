@@ -1,5 +1,7 @@
 "use strict";
 
+const { validDataSources } = require("./page-data-sources");
+
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -76,8 +78,12 @@ function atomicWriteFile(filePath, content) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
-  fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmpPath, filePath);
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } finally {
+    fs.rmSync(tmpPath, { force: true });
+  }
 }
 
 function projectPageSummary(p) {
@@ -86,6 +92,7 @@ function projectPageSummary(p) {
     builtin: Boolean(p.builtin),
     badge: p.badge || (p.sessionKey ? "Agent 生成页面" : "自定义页面"),
     revision: p.revision,
+    firstAvailableRevision: p.firstAvailableRevision ?? p.revision,
     title: p.title,
     summary: p.summary,
     width: p.width,
@@ -118,6 +125,8 @@ class ShoggothPageStore {
     this.storageDir = storageDir ? path.resolve(storageDir) : null;
     this.includeBuiltins = includeBuiltins !== false;
     this.pages = new Map();
+    this.memoryRevisions = new Map();
+    this.memoryAssetUploads = new Map();
     this.stagedAssets = new Map(); // scopeKey -> { "asset:name": dataUri }
     this.opened = false;
     this.seededPromise = null;
@@ -148,6 +157,32 @@ class ShoggothPageStore {
     return path.join(this.storageDir, "records", id);
   }
 
+  #writeRevision(page) {
+    if (this.storageDir) {
+      atomicWriteFile(path.join(this.#pageDir(page.id), "revisions", page.revision + ".json"), JSON.stringify(page));
+    } else {
+      const history = this.memoryRevisions.get(page.id) || new Map();
+      history.set(page.revision, page);
+      this.memoryRevisions.set(page.id, history);
+    }
+  }
+
+  #readRevision(id, revision) {
+    if (!this.storageDir) return this.memoryRevisions.get(id)?.get(revision) ?? null;
+    let page;
+    try {
+      page = JSON.parse(fs.readFileSync(path.join(this.#pageDir(id), "revisions", revision + ".json"), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw pageError("PAGE_STORAGE_UNAVAILABLE");
+    }
+    if (page?.id !== id || page.revision !== revision || typeof page.source !== "string"
+      || sha256(page.source) !== page.sourceHash || typeof page.compiledJs !== "string") {
+      throw pageError("PAGE_STORAGE_UNAVAILABLE");
+    }
+    return page;
+  }
+
   #loadPersistedFromDisk() {
     if (!this.storageDir) return;
     const idxFile = this.#indexPath();
@@ -161,6 +196,13 @@ class ShoggothPageStore {
     if (!index || index.schemaVersion !== 1 || !Array.isArray(index.pages)) return;
     for (const meta of index.pages) {
       if (!meta || typeof meta.id !== "string" || !PAGE_ID_PATTERN.test(meta.id)) continue;
+      if (Number.isSafeInteger(meta.firstAvailableRevision)) {
+        try {
+          const page = this.#readRevision(meta.id, meta.revision);
+          if (page) this.pages.set(meta.id, page);
+        } catch { /* Damage to one page must not prevent loading other pages. */ }
+        continue;
+      }
       const dir = this.#pageDir(meta.id);
       const sourcePath = path.join(dir, "source.tsx");
       const compiledPath = path.join(dir, "compiled.js");
@@ -189,19 +231,9 @@ class ShoggothPageStore {
     }
   }
 
-  #persistPage(record) {
+  #persistIndex(nextPages) {
     if (!this.storageDir) return;
-    const dir = this.#pageDir(record.id);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    atomicWriteFile(path.join(dir, "source.tsx"), record.source);
-    atomicWriteFile(path.join(dir, "compiled.js"), record.compiledJs || "");
-    atomicWriteFile(path.join(dir, "assets.json"), JSON.stringify(record.assets || {}));
-    this.#persistIndex();
-  }
-
-  #persistIndex() {
-    if (!this.storageDir) return;
-    const persisted = Array.from(this.pages.values())
+    const persisted = Array.from(nextPages.values())
       .filter((p) => !p.builtin || p.modifiedFromBuiltin === true)
       .map((p) => ({
         id: p.id,
@@ -216,6 +248,7 @@ class ShoggothPageStore {
         creatorRunId: p.creatorRunId || null,
         sourceEventId: p.sourceEventId || null,
         revision: p.revision,
+        firstAvailableRevision: p.firstAvailableRevision,
         title: p.title,
         summary: p.summary,
         width: p.width,
@@ -303,15 +336,32 @@ class ShoggothPageStore {
     return { ...(this.stagedAssets.get(scopeKey) || {}) };
   }
 
+  #pageAssetUploads(page) {
+    let uploads;
+    if (this.storageDir) {
+      try {
+        uploads = JSON.parse(fs.readFileSync(path.join(this.#pageDir(page.id), "asset-uploads.json"), "utf8"));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw pageError("PAGE_STORAGE_UNAVAILABLE");
+      }
+    } else {
+      uploads = this.memoryAssetUploads.get(page.id);
+    }
+    return uploads?.revision === page.revision ? uploads.assets : {};
+  }
+
+  getRegisteredAssets(page) {
+    return { ...page.assets, ...this.#pageAssetUploads(page) };
+  }
+
   async attachAsset(pageId, assetName, dataUri) {
     await this.ensureSeeded();
     const existing = this.pages.get(pageId);
     if (!existing) throw pageError("PAGE_NOT_FOUND");
     const ref = assetName.startsWith("asset:") ? assetName : `asset:${assetName}`;
-    existing.assets = { ...(existing.assets || {}), [ref]: dataUri };
-    existing.updatedAt = Date.now();
-    if (existing.builtin) existing.modifiedFromBuiltin = true;
-    this.#persistPage(existing);
+    const uploads = { revision: existing.revision, assets: { ...this.#pageAssetUploads(existing), [ref]: dataUri } };
+    if (this.storageDir) atomicWriteFile(path.join(this.#pageDir(pageId), "asset-uploads.json"), JSON.stringify(uploads));
+    else this.memoryAssetUploads.set(pageId, uploads);
     return ref;
   }
 
@@ -332,9 +382,13 @@ class ShoggothPageStore {
     return filtered.map(projectPageSummary);
   }
 
-  async getPage(id) {
+  async getPage(id, revision) {
     await this.ensureSeeded();
-    return this.pages.get(id) || null;
+    const current = this.pages.get(id);
+    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) throw pageError("PAGE_REQUEST_INVALID");
+    if (!current || revision === undefined || current.revision === revision) return current || null;
+    if (revision < (current.firstAvailableRevision ?? current.revision) || revision > current.revision) return null;
+    return this.#readRevision(current.id, revision);
   }
 
   async compileOnly(source) {
@@ -349,10 +403,12 @@ class ShoggothPageStore {
     badge,
     profileId = null,
     sessionKey = null,
+    dataSources,
     creatorRunId = null,
     sourceEventId = null,
   }) {
     await this.ensureSeeded();
+    if (dataSources !== undefined && !validDataSources(dataSources)) throw pageError("PAGE_REQUEST_INVALID");
     const compiled = await this.compiler.compile(source);
     if (!compiled.ok) {
       return { ok: false, diagnostics: compiled.diagnostics, durationMs: compiled.durationMs };
@@ -369,7 +425,7 @@ class ShoggothPageStore {
       }
     }
     const nextRev = existing ? existing.revision + 1 : 1;
-    const mergedAssets = { ...(existing?.assets || {}), ...(assets || {}) };
+    const mergedAssets = { ...(existing && this.getRegisteredAssets(existing)), ...assets };
     const record = {
       id: pageId,
       builtin: existing?.builtin ?? false,
@@ -383,6 +439,8 @@ class ShoggothPageStore {
       creatorRunId: creatorRunId || existing?.creatorRunId || null,
       sourceEventId: sourceEventId || existing?.sourceEventId || null,
       revision: nextRev,
+      dataSources: dataSources ?? existing?.dataSources ?? [],
+      firstAvailableRevision: existing?.firstAvailableRevision ?? existing?.revision ?? nextRev,
       title: compiled.metadata?.title || existing?.title || pageId,
       summary: compiled.metadata?.summary || "",
       width: compiled.metadata?.width || "column",
@@ -407,8 +465,13 @@ class ShoggothPageStore {
         },
       ],
     };
-    this.pages.set(pageId, record);
-    this.#persistPage(record);
+    // Legacy stores and bundled examples have a single readable head. Capture it before the first edit.
+    if (existing && existing.firstAvailableRevision === undefined) this.#writeRevision(existing);
+    this.#writeRevision(record);
+    const nextPages = new Map(this.pages).set(pageId, record);
+    this.#persistIndex(nextPages);
+    this.pages = nextPages;
+    this.memoryAssetUploads.delete(pageId);
     return { ok: true, page: record, durationMs: compiled.durationMs };
   }
 
@@ -417,17 +480,22 @@ class ShoggothPageStore {
     const existing = this.pages.get(id);
     if (!existing) throw pageError("PAGE_NOT_FOUND");
     if (existing.builtin) throw pageError("PAGE_DELETE_FORBIDDEN");
-    this.pages.delete(id);
+    const nextPages = new Map(this.pages);
+    nextPages.delete(id);
+    this.#persistIndex(nextPages);
+    this.pages = nextPages;
+    this.memoryRevisions.delete(id);
+    this.memoryAssetUploads.delete(id);
     if (this.storageDir) {
       const dir = this.#pageDir(id);
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
-      this.#persistIndex();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
     return { ok: true, deleted: true, id };
   }
 
-  async renderHtml({ id, source, theme = "light", widthOverride = null, standalone = false, assets = {} }) {
+  async renderHtml({ id, revision, source, theme = "light", widthOverride = null, standalone = false, assets = {} }) {
     await this.ensureSeeded();
+    if (revision !== undefined && (!id || source !== undefined || Object.keys(assets).length)) throw pageError("PAGE_REQUEST_INVALID");
     if (typeof source === "string" && source.trim()) {
       const compiled = await this.compiler.compile(source);
       if (!compiled.ok) {
@@ -437,7 +505,7 @@ class ShoggothPageStore {
       const html = buildSandboxPageHtml({
         title: compiled.metadata?.title || "Shoggoth Page",
         compiledJs: compiled.compiledJs,
-        assets: { ...(existing?.assets || {}), ...assets },
+        assets: { ...(existing && this.getRegisteredAssets(existing)), ...assets },
         theme,
         widthOverride,
         standalone,
@@ -450,11 +518,12 @@ class ShoggothPageStore {
       };
     }
 
-    const page = this.pages.get(id);
+    const page = await this.getPage(id, revision);
     if (!page || !page.compiledJs) {
+      const error = revision !== undefined && this.pages.has(id) ? pageError("PAGE_REVISION_UNAVAILABLE") : pageError("PAGE_NOT_FOUND");
       return {
         ok: false,
-        diagnostics: [{ stage: "store", line: 1, column: 1, code: "PAGE_NOT_FOUND", message: `未找到页面 ${id}` }],
+        diagnostics: [{ stage: "store", line: 1, column: 1, code: error.code, message: error.message }],
       };
     }
     const html = buildSandboxPageHtml({
@@ -468,7 +537,8 @@ class ShoggothPageStore {
     return {
       ok: true,
       html,
-      metadata: { title: page.title, summary: page.summary, width: page.width, lang: page.lang, revision: page.revision },
+      metadata: { title: page.title, summary: page.summary, width: page.width, lang: page.lang, revision: page.revision,
+        dataSources: (page.dataSources ?? []).map(({ id, refreshSeconds = 60 }) => ({ id, refreshSeconds })) },
       durationMs: page.compileDurationMs,
     };
   }

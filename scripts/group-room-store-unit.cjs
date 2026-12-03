@@ -33,6 +33,27 @@ function fixture(t, names = ["Chief", "写手", "程序员"]) {
   return { store, groupId, view, memberId, fence, send, claim, run, finish, bodies, tick: (ms) => { clock += ms; } };
 }
 
+test("a delayed retry keeps the original request, its surrounding context and recent updates within the normal limit", t => {
+  const f = fixture(t);
+  const member = f.view().members.find(row => row.id !== f.view().group.ownerMemberId);
+  const target = { groupId: f.groupId, ownerScope: f.store.getOwnerScope(), memberId: member.id, profileId: member.profileId };
+  const report = text => f.store.publishCronReply({ target, profileId: member.profileId, jobId: "report", runId: text, text });
+  for (let i = 0; i < 12; i++) report(`report ${i}`);
+  const { message } = f.send("Stop this report", { mentionMemberIds: [member.id] });
+  const failed = f.claim();
+  f.run(failed);
+  f.finish(failed, "", "failed");
+  for (let i = 0; i < 30; i++) report(`update ${i}`);
+  f.store.retryMember({ groupId: f.groupId, memberId: member.id, operationId: "retry-report" });
+  const retry = f.claim();
+  assert.equal(retry.earlier.length, 8);
+  assert.equal(retry.earlier.at(-1).body, "report 11");
+  assert.equal(retry.current[0].id, message.id);
+  assert.equal(retry.current.at(-1).body, "update 29");
+  assert.equal(retry.earlier.length + retry.current.length, 24);
+  assert.equal(retry.omitted + 24, f.store.listMessages({ groupId: f.groupId, limit: 100 }).messages.length);
+});
+
 test("adding a batch with one free slot rolls back the roster, revision and history", t => {
   const f = fixture(t, Array.from({ length: 31 }, (_, i) => `Member ${i}`));
   const before = f.view(), history = f.bodies();

@@ -163,7 +163,15 @@ async function main() {
 
   const fakeHost = new FakeHost([]);
   const runtime = new CodexRuntimeAdapter({ runtimePool: { async get() { return fakeHost; }, async stop() {}, async stopAll() {} } });
+  const dataSources = [{ id: "metrics", kind: "https-json", url: "https://metrics.example/report", refreshSeconds: 10 }];
+  let reads = 0;
+  const pageSourceRequest = async (url, options) => {
+    assert.equal(url, dataSources[0].url);
+    assert.deepEqual(options.headers, { Accept: "application/json" });
+    return { body: Buffer.from(JSON.stringify({ total: ++reads })) };
+  };
   let service = createAgentService({
+    pageSourceRequest,
     paths,
     safeStorage: createMockSafeStorage(),
     builtinCliProfiles: false,
@@ -258,7 +266,7 @@ async function main() {
     // 5. Agent self-heals and calls page_write with valid TSX (v1)
     const writeV1 = await service.mcpProductToolController.handle(
       "page_write",
-      { source: VALID_TSX_V1, note: "初版复盘" },
+      { source: VALID_TSX_V1, dataSources, note: "初版复盘" },
       auth(),
       scope,
     );
@@ -328,6 +336,10 @@ async function main() {
     assert.equal(readRes.ok, true);
     assert.equal(readRes.uiTarget, undefined);
     assert.equal(readRes.revision, 1);
+    assert.deepEqual(readRes.dataSources, dataSources);
+    const discovery = await service.mcpProductToolController.handle("page_sdk_reference", { topic: "data" }, auth(), scope);
+    assert.ok(Array.isArray(discovery.available.connectors));
+    assert.match(discovery.referenceMarkdown, /refreshSources/);
     assert.match(readRes.sourceChunk, /季度经营复盘报告/);
 
     const legacyArgs = { source: VALID_TSX_V1, note: "初版复盘" };
@@ -405,7 +417,7 @@ async function main() {
     const metadataResponse = await httpRequest(port, "GET", `/__api/pages/detail?id=${writeV1.pageId}&metadata=1`);
     assert.equal(metadataResponse.status, 200);
     assert.deepEqual(JSON.parse(metadataResponse.text), {
-      ok: true, page: { id: writeV1.pageId, revision: 2, title: writeV2.title },
+      ok: true, page: { id: writeV1.pageId, revision: 2, firstAvailableRevision: 1, title: writeV2.title },
     });
 
     // Render sandbox frame via registry & fetch isolated frame document
@@ -416,12 +428,35 @@ async function main() {
     const renderJson = JSON.parse(renderResp.text);
     assert.equal(renderJson.ok, true);
     assert.equal(renderJson.metadata.revision, 2);
+    assert.deepEqual(renderJson.metadata.dataSources, [{ id: "metrics", refreshSeconds: 10 }]);
+    const readSource = async (revision, sourceId = "metrics") => httpRequest(port, "POST", "/__api/pages/source", {
+      id: writeV1.pageId, revision, sourceId,
+    });
+    const live = JSON.parse((await readSource(2)).text);
+    assert.deepEqual(live.value, { total: 1 });
+    assert.ok(Date.parse(live.asOf));
+    assert.deepEqual(JSON.parse((await readSource(2)).text).value, { total: 2 });
+    assert.equal(JSON.parse((await readSource(1)).text).clear, true);
+    assert.equal((await readSource(2, "undeclared")).status, 400);
+    assert.equal(reads, 2);
     assert.match(renderJson.frameUrl, /^\/__api\/pages\/frame\?ticket=[a-f0-9]{32}$/);
 
     const frameResp = await httpRequest(port, "GET", renderJson.frameUrl);
     assert.equal(frameResp.status, 200);
     assert.equal(frameResp.headers["content-security-policy"], PAGE_SANDBOX_CSP);
     assert.match(frameResp.text, /季度经营复盘报告（修订 v2）/);
+    const originalFrame = JSON.parse((await httpRequest(port, "POST", "/__api/pages/render", {
+      id: writeV1.pageId, revision: 1,
+    })).text);
+    assert.equal(originalFrame.metadata.revision, 1);
+    const originalHtml = (await httpRequest(port, "GET", originalFrame.frameUrl)).text;
+    assert.ok(originalHtml.includes(writeV1.title));
+    assert.ok(!originalHtml.includes(writeV2.title));
+    const unavailable = JSON.parse((await httpRequest(port, "POST", "/__api/pages/render", {
+      id: writeV1.pageId, revision: 3,
+    })).text);
+    assert.equal(unavailable.ok, false);
+    assert.equal(unavailable.diagnostics[0].code, "PAGE_REVISION_UNAVAILABLE");
     assert.match(frameResp.text, /data:image\/svg\+xml;base64,/);
 
     // Standalone offline export
@@ -439,6 +474,11 @@ async function main() {
     const quoteKey = `agent:${backend.getAgents()[0].id}:${quoteSession.sessionKey}`;
     const quoteText = `> ${writeV2.title}\n\nWhat does the Page show for January?`;
     const abortQuote = new AbortController();
+    const originalQuote = await backend._resolveChatPageQuote(writeV1.pageId, {
+      profile: { id: profile.id }, sessionKey: quoteSession.sessionKey,
+    }, 1);
+    assert.ok(Buffer.from(originalQuote.content, "base64").toString("utf8").includes(VALID_TSX_V1));
+    assert.equal(originalQuote.fileName, writeV1.pageId + "-v1.tsx");
     let failure;
     const sendId = crypto.randomUUID();
     const phases = [];
@@ -484,7 +524,7 @@ async function main() {
     await service.stop({ notify: false });
 
     service = createAgentService({
-      paths,
+      pageSourceRequest, paths,
       safeStorage: createMockSafeStorage(),
       builtinCliProfiles: false,
       prewarmMcpAuth: false,
@@ -501,6 +541,13 @@ async function main() {
     assert.equal(persisted.page.revision, 2);
     assert.equal(persisted.page.title, "季度经营复盘报告（修订 v2）");
     assert.match(persisted.sourceChunk, /季度经营复盘报告（修订 v2）/);
+    const restored = await requestService(paths, { version: SERVICE_PROTOCOL_VERSION, token: restartedToken,
+      method: "page.source.read", params: { id: writeV1.pageId, revision: 2, sourceId: "metrics" } });
+    assert.deepEqual(restored.value, { total: 3 });
+    const original = await requestService(paths, { version: SERVICE_PROTOCOL_VERSION, token: restartedToken,
+      method: "page.get", params: { id: writeV1.pageId, revision: 1, offset: 0, maxBytes: 24 * 1024 } });
+    assert.equal(original.page.revision, 1);
+    assert.equal(original.sourceChunk, VALID_TSX_V1);
 
     console.log(
       `PASS page-agent-loop-e2e (pageId=${writeV1.pageId}, v1->v2, frameCSP=ok, standalone=${(standaloneJson.html.length / 1024).toFixed(1)}KiB, completePageQuote=ok, restartPersistence=ok)`,

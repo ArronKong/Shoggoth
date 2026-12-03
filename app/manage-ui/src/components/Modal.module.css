@@ -220,13 +220,16 @@
 }
 
 .panel.reader {
-  --reader-gutter: clamp(12px, 3vmin, 36px);
-  width: calc(100vw - 2 * var(--reader-gutter));
-  height: calc(100dvh - 2 * var(--reader-gutter));
+  /* The shared dialog transform centers this panel between the rail and the right inset. */
+  --reader-width: calc(100% - var(--nav-rail-width) - var(--page-reader-inset));
+  left: calc(var(--nav-rail-width) + var(--reader-width) / 2);
+  width: var(--reader-width);
+  height: calc(100dvh - 2 * var(--page-reader-inset));
   max-width: none;
   max-height: none;
   padding: 0;
-  border-radius: 20px;
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-card);
   overflow: hidden;
 }
 .reader .head {

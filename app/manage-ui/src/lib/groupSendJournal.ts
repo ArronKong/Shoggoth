@@ -15,7 +15,7 @@ export type GroupSendTargetLock = { target: GroupSendTarget; manual: boolean; af
 export type GroupComposer = { text: string; mentionIds: string[]; replyTo: GroupChatMessage | null;
   replyTask: { id: string; objective: string } | null; requestRef: { id: string; label: string; mode: "append" | "replace" } | null;
   newRequest: boolean; summaryMemberId: string; files: ComposerFile[]; sendTarget?: GroupSendTargetLock | null;
-  mentionSpans?: GroupDraftMention[] };
+  mentionSpans?: GroupDraftMention[]; excerptRefs?: { id: string; comment: string }[] };
 export type ComposerSnapshot = { version: 1; key: string; ownerScope: string; groupId: string; draftId: string;
   revision: number; storageRevision: number; composer: GroupComposer; updatedAt: number; detached?: true };
 export type SendPhase = "prepared" | "submitting" | "accepted_awaiting_echo" | "observed" | "rejected" | "needs_verification";
@@ -54,6 +54,8 @@ function validAttachment(value: unknown): value is InspirationAttachment {
 function validComposer(value: unknown): value is GroupComposer {
   const item = value as GroupComposer;
   return !!item && typeof item.text === "string" && Array.isArray(item.mentionIds) && item.mentionIds.every(part)
+    && (item.excerptRefs === undefined || Array.isArray(item.excerptRefs) && item.excerptRefs.length <= 2048
+      && item.excerptRefs.every(ref => ref && part(ref.id) && typeof ref.comment === "string"))
     && (item.mentionSpans === undefined || Array.isArray(item.mentionSpans) && item.mentionSpans.length <= 2048
       && item.mentionSpans.every((span, index, spans) => span && Number.isSafeInteger(span.start) && Number.isSafeInteger(span.end)
         && span.start >= (index ? spans[index - 1].end : 0) && span.end > span.start + 1 && span.end <= item.text.length

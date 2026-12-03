@@ -32,7 +32,7 @@ export interface McpConnectionRequest { requestId: string; kind: "connection" | 
 export const MCP_CHANGE_EVENT = "shoggoth:mcp-connectors-changed";
 export type GoogleWorkspacePhase = "installing" | "choosingFile" | "signingIn" | "waitingForConsent" | "checking";
 export type GoogleWorkspaceStatus = {
-  state: "missing" | "signedOut" | "signedIn"; configured: boolean; phase?: GoogleWorkspacePhase; errorCode?: string; enableApisUrl: string;
+  state: "missing" | "signedOut" | "signedIn"; configured: boolean; phase?: GoogleWorkspacePhase; errorCode?: string; enableApisUrl: string; workspaceNeedsSetup?: boolean;
 };
 export const getGoogleWorkspaceStatus = (signal?: AbortSignal) =>
   jsonFetch<GoogleWorkspaceStatus>("/__api/host/google-workspace", { signal });
@@ -46,7 +46,7 @@ export const listMcpConnectors = (signal?: AbortSignal) => read<McpList>("list",
 export const listMcpTools = (id: string, signal?: AbortSignal) => read<McpToolList>("tools", { id }, signal);
 export const listMcpSubjects = (signal?: AbortSignal) => read<{ items: McpSubject[]; unavailableBackends: string[] }>("subjects", {}, signal);
 export const searchMcpRegistry = (search = "", cursor?: string, signal?: AbortSignal) => read<McpRegistryPage>("registry", { search, cursor }, signal);
-export const addMcpConnector = (input: { source: McpServer["source"]; option: McpTransport | { id: string }; fields?: McpFields; expectedRevision: number; name?: string }) => write<McpMutation>("add", input);
+export const addMcpConnector = (input: { source: McpServer["source"]; option: McpTransport | { id: string }; auth?: McpServer["auth"]; fields?: McpFields; expectedRevision: number; name?: string }) => write<McpMutation>("add", input);
 export const importMcpConnectors = (config: string, expectedRevision: number) => write<McpList & { errors?: Array<{ name?: string; errorCode?: string }> }>("import", { config, expectedRevision });
 export const rebindMcpConnector = (id: string, option: McpTransport, expectedRevision: number) => write<McpMutation>("rebind", { id, option, expectedRevision });
 export const verifyMcpConnector = (id: string) => write<McpMutation>("verify", { id });
@@ -54,12 +54,25 @@ export const saveMcpCredentials = (id: string, fields: McpFields, expectedRevisi
 export const setMcpAgents = (id: string, disabledProfileIds: string[], expectedRevision: number) => write<McpMutation>("agents", { id, disabledProfileIds, expectedRevision });
 export const updateMcpConnector = (id: string, version: string, expectedRevision: number) => write<McpMutation>("update", { id, version, expectedRevision });
 export const removeMcpConnector = (id: string, expectedRevision: number) => write<{ revision: number }>("remove", { id, expectedRevision });
-export const getMcpOAuthInfo = () => read<{ redirectUri: string }>("oauth-info");
+export const getMcpOAuthInfo = (signal?: AbortSignal, includeGoogleDesktopClient = false) =>
+  read<{ redirectUri: string; googleDesktopClient?: { configured: boolean; workspaceNeedsSetup: boolean } }>(
+    "oauth-info", includeGoogleDesktopClient ? { googleClient: "desktop" } : {}, signal);
 export const startMcpSignIn = (id: string) => write<McpSignIn>("signin", { id });
 export const getMcpSignIn = (signInId: string) => read<McpSignIn>("signin-status", { signInId });
 export const cancelMcpSignIn = (signInId: string) => write<McpSignIn>("signin-cancel", { signInId });
 export const listMcpRequests = (input: { agentId: string; sessionKey: string; backendId: string }, signal?: AbortSignal) => read<{ items: McpConnectionRequest[] }>("requests", input, signal);
 export const completeMcpRequest = (input: { requestId: string; fields?: McpRequestFields; serverId?: string; expectedRevision?: number }) => write<McpConnectionRequest>("request-complete", input);
+export type ComposioWatchCard = {
+  setupId: string; toolkit: "gmail" | "github";
+  status: "ready" | "signIn" | "authorize" | "chooseAccount" | "connecting" | "continuing" | "continued" | "failed";
+  authorizationUrl?: string; accounts?: { id: string; name: string }[]; errorCode?: string;
+};
+type WatchConnectOwner = { backendId: "shoggoth"; agentId: string; sessionKey: string };
+export const listComposioWatchCards = (owner: WatchConnectOwner, signal?: AbortSignal) => read<{ items: ComposioWatchCard[] }>("watch-connect", owner, signal);
+export const startComposioWatchCard = (input: WatchConnectOwner & { setupId: string; accountId?: string }) =>
+  write<ComposioWatchCard>("watch-connect-start", input);
+export const cancelComposioWatchCard = (input: WatchConnectOwner & { setupId: string }) =>
+  write<{ canceled: true }>("watch-connect-cancel", input);
 export function mcpPublicError(error: unknown): string { const code = (error as { code?: unknown })?.code; return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,95}$/.test(code) ? code : "MCP_CONNECTOR_REQUEST_FAILED"; }
 
 export interface McpApproval { requestId: string; backendId: string; agentId: string; sessionId: string; toolName: string; serverId: string | null; argumentsPreview: string; argumentDigest: string; reason: string; createdAt: number; expiresAt: number | null }
@@ -70,6 +83,7 @@ const MCP_ERROR_KEYS: Record<string, string> = {
   FLIGHTAWARE_PYTHON_REQUIRED:"flightawarePython", FLIGHTAWARE_RATE_LIMITED:"flightawareRateLimit", FLIGHTAWARE_PLAN_REQUIRED:"flightawarePlan", FLIGHTAWARE_METERED_DISABLED:"flightawareMeteredDisabled",
   TICKETMASTER_PYTHON_REQUIRED:"ticketmasterPython", TICKETMASTER_RATE_LIMITED:"ticketmasterRateLimit",
   MCP_OAUTH_REGISTRATION_DENIED:"registrationDenied", MCP_SERVER_ACCESS_DENIED:"providerAccessDenied", CONNECTOR_UNAVAILABLE:"service",
+  MCP_COMPOSIO_AUTH_FAILED:"composioWatch.authFailed", MCP_COMPOSIO_PROJECT_IN_USE:"composioWatch.projectInUse",
   MCP_API_KEY_INVALID:"apiKeyInvalid", MCP_AUTH_REQUIRED:"auth", MCP_SIGN_IN_REQUIRED:"auth", MCP_OAUTH_CLIENT_REQUIRED:"client", MCP_OAUTH_CALLBACK_UNAVAILABLE:"callback", MCP_OAUTH_CALLBACK_INVALID:"oauth", MCP_OAUTH_DENIED:"denied", MCP_OAUTH_CANCELLED:"cancelled", MCP_OAUTH_EXPIRED:"expired", MCP_OAUTH_SESSION_NOT_FOUND:"expired", MCP_OAUTH_CLIENT_CHANGED:"oauthChanged", MCP_OAUTH_REDIRECT_CHANGED:"oauthChanged", MCP_OAUTH_REDIRECT_REJECTED:"oauth", MCP_OAUTH_FAILED:"oauth",
   MCP_REGISTRY_UNAVAILABLE:"registry", MCP_REGISTRY_RESPONSE_INVALID:"registry", MCP_REGISTRY_REQUEST_INVALID:"registry", MCP_REGISTRY_CURSOR_INVALID:"registry", MCP_REGISTRY_OPTION_INVALID:"catalogChanged", MCP_REGISTRY_ENTRY_INVALID:"catalogChanged", MCP_REGISTRY_ENTRY_UNAVAILABLE:"catalogChanged", MCP_REGISTRY_REVISION_CONFLICT:"conflict",
   MCP_REQUEST_ACK_UNKNOWN:"ackUnknown", MCP_CONNECTION_ACK_UNKNOWN:"ackUnknown", MCP_SERVER_RESULT_UNKNOWN:"resultUnknown", MCP_CONNECTOR_RESULT_UNKNOWN:"resultUnknown", MCP_REGISTRY_COMMIT_UNCERTAIN:"saveUnknown", MCP_CONNECTION_OWNER_UNCONFIRMED:"owner", MCP_REQUEST_ACCESS_DENIED:"owner", MCP_REQUEST_TARGET_MISMATCH:"target", MCP_REQUEST_EXPIRED:"requestExpired", MCP_CONNECTOR_REQUEST_EXPIRED:"requestExpired", MCP_REQUEST_NOT_FOUND:"requestExpired",
@@ -91,5 +105,6 @@ export function formatMcpError(error: unknown, translate: (key: string) => strin
     return translate(`appleDevices.errors.${deviceErrors[code] || "failed"}`);
   }
   if (code === "MCP_REQUEST_PRIVATE_CHAT_REQUIRED") return translate("mcpConnectors.privateOnly");
+  if (code === "MCP_GEMINI_NOTEBOOK_API_DISABLED") return translate("mcpConnectors.geminiNotebook.apiDisabled");
   return translate(`mcpConnectors.errors.${MCP_ERROR_KEYS[code] || "fallback"}`);
 }
