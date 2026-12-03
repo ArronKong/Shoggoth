@@ -545,6 +545,50 @@ test("零参数工具兼容 MCP 省略 arguments，有参数工具仍严格拒�
   handler.close();
 });
 
+test("condition-watch validation explains the failed GitHub release calls and advertises usable arguments", async () => {
+  const calls = [];
+  const handler = createMcpStdioHandler({ runtimeProfileId: "runtime-a", sessionToken: token(0x33),
+    requestService: async (_paths, request) => { calls.push(request.params); return { watch: { state: "enabled" } }; } });
+  try {
+    await handler(initialize(1));
+    const rpc = (method, params) => handler({ jsonrpc: "2.0", id: 2, method, params });
+    const catalog = (await rpc("tools/list", {})).result.tools;
+    const create = catalog.find(tool => tool.name === "watch_create");
+    const { sourceQuote, definition } = create.inputSchema.examples[0];
+    const { name, source, predicate } = definition;
+    assert.match(create.description, /releases\/latest/u);
+    assert.deepEqual(source.path, ["tag_name"]);
+    const call = (tool, args) => rpc("tools/call", { name: tool, arguments: args });
+    const legacySource = { ...source, path: "tag_name" };
+    const invalid = [
+      ["watch_create", { sourceQuote, name, source: legacySource, condition: { kind: "changed" } }, /缺少 definition/u],
+      ["watch_create", { sourceQuote, definition: { name, source: legacySource, condition: { kind: "changed" } } }, /缺少 definition\.predicate/u],
+      ["watch_create", { sourceQuote, definition: { name, source: legacySource, predicate: { kind: "changed" } } }, /缺少 definition\.predicate\.op/u],
+      ["watch_create", { sourceQuote, definition: { name, source: legacySource, predicate } }, /definition\.source\.path 应为 array/u],
+      ...["jsonPath", "jsonPointer"].map(key => ["watch_create",
+        { sourceQuote, definition: { name, source: { kind: "public_json", url: source.url, [key]: "tag_name" }, predicate } },
+        new RegExp(`缺少 definition\\.source\\.path.*不支持参数 definition\\.source\\.${key}`, "u")]),
+      ["watch_create", { sourceQuote, definition: { ...definition, predicate: { op: "new_item" } } }, /public_json.*predicate\.op 可用.*changed/u],
+      ["watch_update", { ...catalog.find(tool => tool.name === "watch_update").inputSchema.examples[0],
+        definition: { ...definition, source: { kind: "public_html", url: source.url, selector: "title" } } }, /缺少 definition\.source\.elementId.*selector/u],
+      ["watch_test", { watchId: `watch-${"0".repeat(64)}` }, /缺少 expectedRevision.*缺少 sourceQuote/u],
+    ];
+    for (const [tool, args, pattern] of invalid) {
+      const { result } = await call(tool, args);
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent.error.code, "MCP_TOOL_INVALID_ARGUMENTS");
+      assert.match(result.content[0].text, pattern);
+      assert.match(result.content[0].text, /Example arguments/u);
+    }
+    assert.equal(calls.length, 0);
+    for (const tool of ["watch_create", "watch_get", "watch_update", "watch_test", "watch_set_enabled"]) {
+      const example = catalog.find(entry => entry.name === tool).inputSchema.examples[0];
+      assert.equal((await call(tool, example)).result.isError, false, tool);
+    }
+    assert.equal(calls.length, 5);
+  } finally { handler.close(); }
+});
+
 test("computer_snapshot 以 MCP image 返回缩略图且原图只保留私有 Artifact 引用", async () => {
   const thumbnail = Buffer.from("computer-thumbnail").toString("base64");
   const handler = createMcpStdioHandler({

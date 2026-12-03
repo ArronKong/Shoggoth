@@ -25,8 +25,25 @@
   --notice-action-hover: light-dark(#efdbd8, #573b39);
 }
 .heading { display: flex; align-items: center; gap: 8px; }
-.heading svg { flex: none; color: var(--notice-accent); }
+.heading > svg { flex: none; color: var(--notice-accent); }
 .heading strong { font-size: 14px; line-height: 20px; font-weight: 600; }
+.dismiss {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  margin-inline: auto -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: light-dark(#71695e, #c0b9af);
+  cursor: pointer;
+}
+.dismiss:hover { background: var(--notice-action-bg); }
+.dismiss:focus-visible { outline: 2px solid var(--notice-accent); outline-offset: 2px; }
 .description {
   margin: 8px 0 0;
   color: light-dark(#71695e, #c0b9af);

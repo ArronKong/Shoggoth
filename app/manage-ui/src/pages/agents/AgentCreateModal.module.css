@@ -1,0 +1,93 @@
+.panel[role="dialog"] {
+  --modal-section-gap: 24px;
+  --create-modal-padding: clamp(22px, 4vw, 32px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: var(--create-modal-padding);
+  border-radius: 28px;
+}
+.panel h2 { font-size: 23px; line-height: 32px; font-weight: 550; letter-spacing: -.035em; }
+.panel > footer { margin-top: var(--create-modal-padding); }
+.panel > footer button { min-width: 88px; min-height: 40px; }
+.body.body { gap: 20px; min-height: 0; }
+.identity {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+}
+.identity :global(.field), .panel :global(.field) { margin: 0; min-width: 0; }
+.panel :global(.field-label) { font-size: 13px; font-weight: 500; color: var(--ui-text-1); }
+.identity :global(.field-input) { height: 42px; padding-inline: 14px; }
+button.portrait {
+  position: relative;
+  display: grid;
+  width: 80px;
+  height: 80px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ui-surface-2);
+}
+.portraitImage, .placeholderPortrait { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.placeholderPortrait { display: grid; place-items: center; color: #51471d; background: #f5e99c; }
+.placeholderPortrait svg { width: 36px; height: 36px; stroke-width: 1.4; }
+.uploadIcon {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #1a1a1a;
+  color: #fff;
+  box-shadow: 0 1px 2px #35312226;
+}
+.uploadIcon svg { width: 14px; height: 14px; }
+.avatarSection { display: grid; gap: 10px; }
+.avatarHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.avatarHead button, .libraryError button {
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 3px 2px;
+  color: var(--ui-text-2);
+  font: inherit;
+  font-size: 12px;
+}
+.avatarHead button:hover:not(:disabled), .libraryError button:hover:not(:disabled) { color: var(--ui-text-1); text-decoration: underline; }
+.avatarChoices {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 52px));
+  justify-content: space-between;
+  gap: 14px 8px;
+}
+.choice, .skeleton { position: relative; display: block; width: 100%; aspect-ratio: 1; }
+.choice { cursor: pointer; }
+.choice:has(input:disabled) { cursor: default; }
+.choice input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.tile, .skeleton {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.skeleton { background: var(--ui-hairline); }
+.tile { overflow: hidden; }
+.tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.choice input:checked + span { outline: 2px solid var(--ui-text-1); outline-offset: -2px; }
+.choice input:focus-visible + span, button.portrait:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
+.choice:hover input:not(:disabled):not(:checked) + span { outline: 2px solid var(--ui-control-border); outline-offset: -2px; }
+.libraryError { font-size: 12px; color: var(--ui-text-2); }
+.modelField :global(.chat-model-menu), .modelField :global(.chat-pill--model) { width: 100%; }
+.modelField :global(.chat-pill--model) { justify-content: space-between; padding-inline: 14px; }
+.modelField :global(.chat-pill__label) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modelField[data-placeholder] :global(.chat-pill__label) { color: var(--ui-field-placeholder); }
+@media (max-width: 470px) {
+  .panel[role="dialog"] { border-radius: 24px; }
+  .identity { grid-template-columns: 64px minmax(0, 1fr); gap: 14px; }
+  button.portrait { width: 64px; height: 64px; }
+}

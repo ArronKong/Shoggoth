@@ -10,7 +10,7 @@ const { projectNativeHistory } = require("../app/core/native-chat-ui-projection"
 const { UI_CONTENT_SECURITY_POLICY } = require("../app/ui-content-security");
 const { createPageApiHandler } = require("../app/page-api-handler");
 
-const DIST_DIR = path.resolve(__dirname, "../app/manage-ui/dist");
+const DIST_DIR = path.resolve(process.env.SHOGGOTH_PAGE_PREVIEW_DIST || path.join(__dirname, "../app/manage-ui/dist"));
 const PORT = Number(process.env.SHOGGOTH_PAGE_PREVIEW_PORT || 18899);
 const PREVIEW_PAGE_ID = process.env.SHOGGOTH_PAGE_PREVIEW_ID || "shoggoth-runtime-report";
 const BACKEND_ID = "shoggoth";
@@ -70,7 +70,7 @@ const store = new ShoggothPageStore();
 const pageApi = createPageApiHandler({ store });
 const chatSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
-function previewTurn(page, prompt, runId, timestamp) {
+function previewTurn(page, prompt, runId, timestamp, replyText) {
   const message = (role, content, sequence, offset) => {
     const id = `${runId}:${sequence}`;
     return {
@@ -85,7 +85,7 @@ function previewTurn(page, prompt, runId, timestamp) {
     ? "我把 4 个 Runtime 整理成了一份可交互的周报。展开卡片后，可以在图表里切换首字延迟和每日成本。预览使用示例数据。"
     : page.assistantIntro;
   const content = [
-    { type: "text", text: introduction },
+    { type: "text", text: replyText ?? introduction },
     {
       type: "page_artifact", schemaVersion: 1, pageId: page.id, revision: page.revision,
       sourceEventId: `${runId}:2`, segmentId: `${runId}:page`,
@@ -98,8 +98,7 @@ function previewTurn(page, prompt, runId, timestamp) {
   ]);
 }
 
-function attachPreviewChat(page) {
-  const history = previewTurn(page, page.agentPrompt, "page-preview-seed", STARTED_AT - 5_000);
+function attachPreviewChat(page, history) {
   const session = page.id === "shoggoth-runtime-report" ? SESSION : { ...SESSION, label: page.title };
   const gatewayReady = {
     protocol: 4, server: { version: "preview" },
@@ -229,9 +228,27 @@ async function start() {
   if (!fs.existsSync(path.join(DIST_DIR, "index.html"))) {
     throw new Error("Run npm run build:manage before opening the preview.");
   }
-  const page = await store.getPage(PREVIEW_PAGE_ID);
+  let page = await store.getPage(PREVIEW_PAGE_ID);
   if (!page?.compiledJs) throw new Error(`The built-in preview page ${PREVIEW_PAGE_ID} could not be compiled.`);
-  attachPreviewChat(page);
+  const history = previewTurn(page, page.agentPrompt, "page-preview-seed", STARTED_AT - 35_000);
+  if (process.env.SHOGGOTH_PAGE_PREVIEW_HISTORY === "1" && page.id === "shoggoth-runtime-report") {
+    const original = page.source;
+    const updates = [
+      ["把漏掉的 24 个定时回合补进周报。", 298, 138],
+      ["再加上刚同步的 16 个直聊回合。", 314, 138],
+      ["把最后 28 个定时回合也算进去。", 314, 166],
+    ];
+    for (const [prompt, chats, scheduled] of updates) {
+      const total = chats + scheduled;
+      const source = original.replaceAll("412", String(total)).replace("直聊 298 · 定时 114", `直聊 ${chats} · 定时 ${scheduled}`);
+      const saved = await store.savePage({ id: page.id, source, note: prompt });
+      if (!saved.ok) throw new Error(JSON.stringify(saved.diagnostics));
+      page = saved.page;
+      history.push(...previewTurn(page, prompt, `page-preview-v${page.revision}`, STARTED_AT - (5 - page.revision) * 8_000,
+        `已更新示例周报。现在共 ${total} 个回合，其中直聊 ${chats} 个，定时 ${scheduled} 个。`));
+    }
+  }
+  attachPreviewChat(page, history);
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`Shoggoth Page Chat Preview listening at http://127.0.0.1:${server.address().port}${CHAT_URL}`);
   });

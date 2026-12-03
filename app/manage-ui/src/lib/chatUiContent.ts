@@ -15,13 +15,17 @@ const id = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const pageIdRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const pageWidths = new Set(["column", "wide", "full"]);
 
+export function isPageId(value: unknown): value is string {
+  return typeof value === "string" && pageIdRe.test(value);
+}
+
 export function normalizeNativePagePart(raw: unknown): NativePageArtifactPart | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const value = raw as Record<string, unknown>;
   const keys = ["type", "schemaVersion", "pageId", "revision", "sourceEventId", "segmentId", "title", "summary", "width", "lang"];
   if (Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))
     || value.type !== "page_artifact" || value.schemaVersion !== 1 || !Number.isSafeInteger(value.revision) || (value.revision as number) < 1
-    || typeof value.pageId !== "string" || !pageIdRe.test(value.pageId)
+    || !isPageId(value.pageId)
     || ["sourceEventId", "segmentId"].some(key => typeof value[key] !== "string" || !id.test(value[key] as string))
     || typeof value.title !== "string" || !value.title.trim() || value.title.length > 160
     || typeof value.summary !== "string" || value.summary.length > 600

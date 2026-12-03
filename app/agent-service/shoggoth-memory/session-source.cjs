@@ -1,6 +1,6 @@
 "use strict";
 
-const { isHistoricalChatSession } = require("../historical-chat-session");
+const { isMemorySourceSession } = require("../historical-chat-session");
 const { serviceError } = require("../security");
 const { core } = require("./host.cjs");
 const { isBorrowedMemoryDerived } = require("./borrowed-memory-provenance.cjs");
@@ -25,15 +25,15 @@ class ProductMemorySessions {
   list(profileId) {
     this.assertProfile(profileId);
     const forgotten = new Set(this.database.tombstones(profileId).map(row => row.sessionId));
-    return listProfileSessions(this.sessions, profileId).filter(session => isHistoricalChatSession(session) && !forgotten.has(session.id)
-      && !this.sessions.getCronSessionOrigin?.(session.sessionKey))
+    return listProfileSessions(this.sessions, profileId).filter(session =>
+      isMemorySourceSession(session, this.sessions, this.recall.isPrivateSession) && !forgotten.has(session.id))
       .map(session => ({ ...session, interactive: true, updatedAt: session.updatedAt || 0 }));
   }
   // Same admission as list(), for one session without projecting the roster.
   current(profileId, sessionId) {
     this.assertProfile(profileId);
     const session = findProfileSession(this.sessions, profileId, sessionId);
-    if (!session || !isHistoricalChatSession(session) || this.sessions.getCronSessionOrigin?.(session.sessionKey)
+    if (!isMemorySourceSession(session, this.sessions, this.recall.isPrivateSession)
       || this.database.hasSessionTombstone(profileId, sessionId)) {
       throw serviceError("MEMORY_SESSION_REVOKED", "会话已撤回或不属于当前助理");
     }

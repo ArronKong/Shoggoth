@@ -3,6 +3,9 @@
 
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const {
   compareVersions,
   buildVersionSummary,
@@ -42,6 +45,24 @@ async function startHermesDashboard(initialBehind) {
 }
 
 async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-cli-report-"));
+  try {
+    const bin = path.join(dir, "hermes");
+    const banner = "Hermes Agent v0.23.3+640.g30e1b84.dirty (2026.9.24)";
+    fs.writeFileSync(bin, '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\ncat "$(dirname "$0")/banner"\n', { mode: 0o700 });
+    const backend = new HermesBackend({ bin });
+    backend._getDashboardStatusRows = () => assert.fail("disconnected check contacted a dashboard");
+    fs.writeFileSync(path.join(dir, "banner"), banner + "\nUpdate available — run 'hermes update'\n");
+    const row = await backend.getVersionInfo({ disconnected: true });
+    assert.equal(row.current, "0.23.3+640.g30e1b84.dirty");
+    assert.equal(row.updateAvailable, true);
+    const merged = BackendRegistry.prototype._mergeVersionRow(row, { latest: "9.0.0", source: "github" });
+    assert.equal(merged.updateTarget, null, "a release announcement is not a git update target");
+    fs.writeFileSync(path.join(dir, "banner"), banner + "\nUp to date\n");
+    assert.equal((await backend.getVersionInfo({ disconnected: true })).updateAvailable, false);
+    fs.writeFileSync(path.join(dir, "banner"), banner);
+    assert.equal((await backend.getVersionInfo({ disconnected: true })).comparisonSupported, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert.equal(compareVersions("2026.6.9", "2026.6.10"), -1, "date-style OpenClaw version sorts numerically");
   assert.equal(compareVersions("v0.17.0", "0.17.0"), 0, "leading v is ignored");
   assert.equal(compareVersions("0.16.9", "0.17.0"), -1, "semver-style Hermes version sorts numerically");

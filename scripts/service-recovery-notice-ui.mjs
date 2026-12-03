@@ -33,6 +33,7 @@ const surface = options.get('surface') || 'chat', immersive = options.has('immer
 const language = options.get('lang') || 'zh-CN';
 const theme = options.get('theme') || 'light';
 const draftRecovery = options.get('draftRecovery');
+const storageError = options.has('storageError');
 const resendOutcome = options.get('resendOutcome') || 'accepted';
 const withAttachment = options.has('attachment');
 const now = Date.now(), agentId = 'shoggoth-recovery-fixture';
@@ -47,7 +48,8 @@ const group = { group: { id: 'recovery-group', name: 'Saved group recovery fixtu
   members: [{ id: 'a', groupId: 'recovery-group', backendId: 'shoggoth', agentId, displayName: 'Fixture recovery agent', handle: 'a', state: 'active', position: 0, joinedSeq: 0, leftSeq: null }],
   discussion: null, activeTurns: [], queuedMemberIds: [], internalSessionKeys: [], pendingInteractions: [], tasks: [] };
 let mode = 'unknown', statusReads = 0, sent = 0, backgroundActions = 0, apiWrites = 0, observed: any[] = [], nativeOutcome = 'unresolved';
-if (draftRecovery) mode = 'healthy';
+if (draftRecovery || storageError) mode = 'healthy';
+let diskFull = storageError, preparationRequests = 0;
 let reconciliations = 0;
 const sentRequests: any[] = [];
 let allowRetryReconciliation = false;
@@ -55,8 +57,9 @@ window.addEventListener('error', event => { state.fixtureError = event.error?.st
 window.addEventListener('unhandledrejection', event => { state.fixtureError = String(event.reason?.stack || event.reason); });
 window.fetch = async (input, init = {}) => {
   const url = new URL(String(input), location.href);
-  // Credential preparation only echoes the draft; it is not a service mutation.
   if (url.pathname === '/__api/chat/secrets/prepare') {
+    preparationRequests++;
+    if (diskFull) return new Response(JSON.stringify({ code: 'SECRET_PROCESSING_UNAVAILABLE', systemIssue: 'STORAGE_FULL' }), { status: 507 });
     return new Response(JSON.stringify({ text: JSON.parse(String(init.body)).text, references: [], version: 1 }));
   }
   if (init.method && init.method !== 'GET') {
@@ -105,9 +108,9 @@ class FixtureSocket {
     const request = JSON.parse(raw); let payload: any = {};
     if (request.method === 'chat.send') {
       sent++;
-      if (!draftRecovery) throw Error('Unexpected fixture chat.send');
+      if (!draftRecovery && !storageError) throw Error('Unexpected fixture chat.send');
       sentRequests.push(request.params);
-      if (sent > 1 && (resendOutcome === 'accepted' || sent > 2)) {
+      if (storageError || (sent > 1 && (resendOutcome === 'accepted' || sent > 2))) {
         history.push({ role: 'user', content: request.params.message, timestamp: Date.now() });
         setTimeout(() => {
           this.emit({ type: 'res', id: request.id, ok: true, payload: { runId: request.params.idempotencyKey } });
@@ -155,6 +158,7 @@ localStorage.setItem('shoggoth.chat.immersive.v1', immersive ? '1' : '0');
 localStorage.setItem(pendingKey, JSON.stringify(originalPending));
 if (draftRecovery) localStorage.setItem(pendingKey, JSON.stringify(draftRecovery === 'reload'
   ? originalPending.map(({ accepted, terminalObserved, ...entry }) => entry) : []));
+if (storageError) localStorage.removeItem(pendingKey);
 await i18n.changeLanguage(language); document.documentElement.dataset.theme = theme;
 const check = (value: unknown, label: string) => { if (!value) throw Error(label); };
 const pause = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
@@ -330,6 +334,47 @@ state.runChatStatusNoticeFixture = async () => {
   return { outcome: 'PASS', surface: 'chat-status-notices', immersive, language, width: innerWidth, height: innerHeight,
     connecting: true, reconnecting: true, errorDetail: true, verificationAction: true, stacked: true, noLayoutShift: true, sent, backgroundActions };
 };
+const storageDraft = '找一下出处';
+const chatErrorNotice = () => document.querySelector<HTMLElement>('[data-testid="chat-error-notice"]');
+const sendEntry = () => document.querySelector<HTMLButtonElement>('[data-send-entry="' + (immersive ? 'immersiveButton' : 'composerButton') + '"]');
+const sendStorageFixtureDraft = async () => {
+  await wait(() => sendEntry() && !sendEntry()!.disabled, 'storage fixture draft can be sent');
+  sendEntry()!.click();
+};
+const waitForDiskFull = () => wait(() => chatErrorNotice()?.textContent?.includes(i18n.t('common.diskFull'))
+  && input().value === storageDraft, 'storage error notice and restored draft');
+state.showChatStorageErrorFixture = async () => {
+  await wait(() => input() && hasStatus('online') && document.body.innerText.includes('已保存的历史-fixture-58'), 'storage fixture loaded chat');
+  await setDraft(storageDraft);
+  await sendStorageFixtureDraft();
+  await waitForDiskFull();
+  check(preparationRequests === 1 && sent === 0, 'storage failure dispatched the draft');
+};
+state.dismissChatStorageErrorFixture = async () => {
+  const close = chatErrorNotice()!.querySelector<HTMLButtonElement>('button[aria-label="' + i18n.t('common.close') + '"]');
+  check(close, 'storage error notice has no accessible close button');
+  const rect = close!.getBoundingClientRect();
+  check(close!.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)), 'storage error close button is obscured');
+  const socket = activeSocket;
+  close!.click();
+  await wait(() => !chatErrorNotice(), 'close removes the storage error notice');
+  check(activeSocket === socket && input().value === storageDraft && preparationRequests === 1 && sent === 0,
+    'closing the notice disturbed the connection or draft');
+};
+state.runChatStorageErrorFixture = async () => {
+  const socket = activeSocket;
+  await sendStorageFixtureDraft();
+  await waitForDiskFull();
+  check(preparationRequests === 2 && sent === 0, 'fresh storage failure did not stay local');
+  diskFull = false;
+  await sendStorageFixtureDraft();
+  await wait(() => pending()[0]?.accepted === true, 'retry accepted by chat service');
+  check(!chatErrorNotice(), 'accepted retry left a stale storage error notice');
+  check(preparationRequests === 3 && sent === 1 && sentRequests[0].message === storageDraft && activeSocket === socket && apiWrites === 0,
+    'storage retry changed the payload or dispatched additional requests');
+  return { outcome: 'PASS', surface: 'chat-storage-error', immersive, language, theme, dismissible: true, draftPreserved: true,
+    renewedErrorVisible: true, successfulRetryCleared: true, preparationRequests, sent };
+};
 state.runDraftReturnFixture = async () => {
   const sendEntry = () => document.querySelector<HTMLButtonElement>('[data-send-entry="' + (immersive ? 'immersiveButton' : 'composerButton') + '"]')!;
   const notice = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="chat-verification-notice"]'))
@@ -418,6 +463,7 @@ try {
   const main = path.join(temp, 'main.cjs');
   fs.writeFileSync(main, `const {app,BrowserWindow}=require('electron'),fs=require('node:fs');
 app.setPath('userData',${JSON.stringify(path.join(temp, 'profile'))});
+app.disableHardwareAcceleration();
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1280,height:900,webPreferences:{backgroundThrottling:false}});let passed=false;const rows=[];
 // Both modes cover the real desktop minimum; ordinary chat also covers a mobile-sized preview.
 const cases=['zh-CN','en'].flatMap(lang=>[1280,${MIN_WINDOW_BOUNDS.width}].flatMap(width=>[{surface:'chat',lang,width:String(width)},{surface:'chat',immersive:'1',lang,width:String(width)}]).concat({surface:'chat',lang,width:'390'}));
@@ -430,10 +476,31 @@ cases.push(...['zh-CN','en'].flatMap(lang=>[{surface:'chat',lang,width:'1280',dr
 cases.push({surface:'chat',lang:'zh-CN',width:'1280',draftRecovery:'reload'},{surface:'chat',lang:'en',width:'1280',immersive:'1',draftRecovery:'reload'});
 cases.push(...['uncertain','not_admitted','late-accepted'].map(resendOutcome=>({surface:'chat',lang:'zh-CN',width:'1280',draftRecovery:'live',resendOutcome})));
 cases.push({surface:'chat',lang:'zh-CN',width:'1280',draftRecovery:'live',attachment:'1'},{surface:'chat',lang:'en',width:'1280',draftRecovery:'live',immersive:'1',attachment:'1'});
+const storageCases=[{surface:'chat',lang:'zh-CN',width:'1280',storageError:'1'},
+  {surface:'chat',lang:'en',width:'720',height:'560',immersive:'1',theme:'dark',storageError:'1'}];
+if (${process.argv.includes('--storage-error-only')}) cases.splice(0, cases.length);
+cases.unshift(...storageCases);
+const captureStorageFrame = async (name, rect) => {
+  await w.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',true);
+  fs.writeFileSync(${JSON.stringify(output)}+'/'+name+'.png',(await w.webContents.capturePage(rect)).toPNG());
+};
 try{for(const query of cases){
 w.setSize(Number(query.width),Number(query.height||900));
 await w.loadFile(${JSON.stringify(path.join(temp, 'index.html'))},{query,hash:'/chat'});
 const name=query.surface+'-'+query.lang+'-'+query.width+'x'+(query.height||900)+(query.immersive?'-immersive':'')+'-'+(query.theme||'light')+(query.manualConnection?'-status':'')+(query.draftRecovery?'-draft-'+query.draftRecovery:'')+(query.resendOutcome?'-'+query.resendOutcome:'')+(query.attachment?'-attachment':'');
+if(query.storageError){
+await w.webContents.executeJavaScript('window.showChatStorageErrorFixture()',true);
+await captureStorageFrame(name+'-disk-full');
+if(!query.immersive){
+  const bounds=await w.webContents.executeJavaScript("document.querySelector('[data-testid=chat-error-notice]').getBoundingClientRect().toJSON()");
+  await captureStorageFrame(name+'-detail',{x:Math.floor(bounds.x)-24,y:Math.floor(bounds.y)-20,width:Math.ceil(bounds.width)+48,height:Math.ceil(bounds.height)+40});
+}
+await w.webContents.executeJavaScript('window.dismissChatStorageErrorFixture()',true);
+await captureStorageFrame(name+'-disk-full-dismissed');
+const row=await w.webContents.executeJavaScript('window.runChatStorageErrorFixture()',true);rows.push(row);console.log(JSON.stringify(row));
+await captureStorageFrame(name+'-disk-full-cleared');
+continue;
+}
 if(query.surface==='chat'&&!query.manualConnection&&!query.draftRecovery){await w.webContents.executeJavaScript('window.waitForConnectionFixture()',true);
 fs.writeFileSync(${JSON.stringify(output)}+'/'+name+'-connecting.png',(await w.webContents.capturePage()).toPNG());}
 const row=await w.webContents.executeJavaScript(query.draftRecovery?'window.runDraftReturnFixture()':query.manualConnection?'window.runChatStatusNoticeFixture()':'window.runRecoveryNoticeFixture()',true);rows.push(row);console.log(JSON.stringify(row));
@@ -444,7 +511,7 @@ fs.writeFileSync(${JSON.stringify(path.join(output, 'failure.png'))},(await w.we
 }finally{w.destroy();app.exit(passed?0:1);}}).catch(error=>{console.error(error);app.exit(1)});`);
   const child = spawn(uiRequire('electron'), [main], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', chunk => process.stdout.write(chunk)); child.stderr.on('data', chunk => process.stderr.write(chunk));
-  const deadline = setTimeout(() => child.kill('SIGTERM'), 60_000);
+  const deadline = setTimeout(() => child.kill('SIGKILL'), 60_000);
   let status;
   try { status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); }); }
   finally { clearTimeout(deadline); }

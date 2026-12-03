@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 // 使用骨架屏的页面可选择在重试无缓存的资源时显示加载态。
 // 显式 staleTime 的重型资源在有效期内复用结果，并合并切页期间的在途读取；
 // 默认仍保持原先每次挂载后台刷新。refresh/replace 不受有效期限制。
+// shareInFlight 可单独启用，让每次重挂都校验的页面也能复用尚未完成的读取。
 // 连接配置变化通过 invalidatePageCache 统一失效，不删除用户数据或草稿。
 const PAGE_CACHE_LIMIT = 64;
 const cache = new Map<string, { value: unknown; updatedAt: number }>();
@@ -87,12 +88,23 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
   staleTime = 0,
   enabled = true,
   loadingOnEmptyRefresh = false,
-}: { staleTime?: number; enabled?: boolean; loadingOnEmptyRefresh?: boolean } = {}): PageCache<T> {
+  shareInFlight = staleTime > 0,
+  validateResult,
+}: {
+  staleTime?: number;
+  enabled?: boolean;
+  loadingOnEmptyRefresh?: boolean;
+  shareInFlight?: boolean;
+  validateResult?: (result: T, previous: T | undefined) => void;
+} = {}): PageCache<T> {
   const revision = usePageCacheRevision();
   const key = `${revision}:${resourceKey}`;
   // fetcher 是每次渲染新建的闭包：走 ref 出依赖，只在 key 变化时重新拉。
   const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
+  fetcherRef.current = validateResult ? () => fetcher().then((result) => {
+    validateResult(result, cache.get(key)?.value as T | undefined);
+    return result;
+  }) : fetcher;
   // 始终记录当前渲染所属 key，供在途 refresh 判断结果是否还能回写当前页面。
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -133,11 +145,11 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
     setLoading(!cache.has(key));
     // 每次真实 fetch 都领取新代际；同 key 的 effect/refresh 反序完成时只允许
     // 最后发起的一次写 cache 与 UI。replace() 也走同一代际，因此 mutation 优先。
-    const pending = staleTime > 0 ? inFlight.get(key) : undefined;
+    const pending = shareInFlight ? inFlight.get(key) : undefined;
     const shared = pending?.generation === generationOf(key) ? pending : undefined;
     const requestGeneration = shared?.generation ?? advanceGeneration(key);
     const promise = (shared?.promise as Promise<T> | undefined) ?? fetcherRef.current();
-    if (staleTime > 0) inFlight.set(key, { generation: requestGeneration, promise });
+    if (shareInFlight) inFlight.set(key, { generation: requestGeneration, promise });
     promise.then(
       (result) => {
         // 失配（期间有更新请求/变更写穿，或键被淘汰使计数器归零）整次丢弃；
@@ -160,7 +172,7 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
     return () => {
       alive = false;
     };
-  }, [key, enabled, staleTime]);
+  }, [key, enabled, staleTime, shareInFlight]);
 
   const refreshResource = useCallback(async (expired?: { value: T }) => {
     // 捕获本次请求的 key；切换后端后结果仍写旧缓存，但不得覆盖新 key 的 UI 状态。
@@ -178,6 +190,7 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
     const pending = expired ? inFlight.get(requestKey) : undefined;
     const shared = pending?.generation === generationOf(requestKey) ? pending : undefined;
     const requestGeneration = shared?.generation ?? advanceGeneration(requestKey);
+    const trackRequest = !!expired || shareInFlight;
     if (mountedRef.current && keyRef.current === requestKey) {
       setError(null);
       if (loadingOnEmptyRefresh && !cache.has(requestKey)) setLoading(true);
@@ -185,7 +198,7 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
     let promise: Promise<T> | undefined;
     try {
       promise = (shared?.promise as Promise<T> | undefined) ?? requestFetcher();
-      if (expired) inFlight.set(requestKey, { generation: requestGeneration, promise });
+      if (trackRequest) inFlight.set(requestKey, { generation: requestGeneration, promise });
       const result = await promise;
       if (generationOf(requestKey) !== requestGeneration) return;
       writeCache(requestKey, result);
@@ -199,9 +212,9 @@ export function usePageCache<T>(resourceKey: string, fetcher: () => Promise<T>, 
       setError(e instanceof Error ? e.message : String(e));
       setLoading(false);
     } finally {
-      if (expired && inFlight.get(requestKey)?.promise === promise) inFlight.delete(requestKey);
+      if (trackRequest && inFlight.get(requestKey)?.promise === promise) inFlight.delete(requestKey);
     }
-  }, [key, loadingOnEmptyRefresh]);
+  }, [key, loadingOnEmptyRefresh, shareInFlight]);
   const refresh = useCallback(() => refreshResource(), [refreshResource]);
   const refreshExpired = useCallback((value: T) => refreshResource({ value }), [refreshResource]);
 

@@ -12,6 +12,8 @@
 }
 
 :root {
+  --nav-rail-width: 64px;
+  --page-reader-inset: 24px;
   /* 内容到窗口右缘的总距离，包含占位滚动条。 */
   --page-edge-right: 40px;
   --page-inset-right: var(--page-edge-right);
@@ -19,7 +21,7 @@
      只作形状用（mask），颜色由使用处的 background 决定。 */
   --cal-now-drop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 6'%3E%3Cpath d='M3 0A3 3 0 1 0 3 6C5.6 6 6.2 4 8.6 4L24 4L24 2L8.6 2C6.2 2 5.6 0 3 0Z' fill='%23000'/%3E%3C/svg%3E");
   /* 旧基础变量是受保护兼容层；以下仅新增管理界面的统一语义 token。 */
-  --ui-canvas: light-dark(#f4f4f4, #18181b);
+  --ui-canvas: light-dark(#f8f8f8, #18181b);
   --ui-surface-1: light-dark(#ffffff, #1f1f23);
   --ui-surface-2: light-dark(#f3f3f3, #28282e);
   /* Neutral placeholder while a bundled or custom Agent image loads. */
@@ -28,6 +30,8 @@
   --ui-surface-glass: light-dark(rgba(255, 255, 255, 0.55), rgba(40, 40, 46, 0.55));
   --ui-text-1: light-dark(#1a1a1a, #e4e4e7);
   --ui-text-2: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.62));
+  --ui-field-placeholder: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.5));
+  --ui-field-value-size: 14px;
   --ui-text-3: light-dark(#7d8796, #a1a1aa);
   --ui-hairline: light-dark(rgba(20, 24, 31, 0.08), rgba(228, 230, 235, 0.1));
   --ui-control-border: light-dark(rgba(20, 24, 31, 0.12), rgba(228, 230, 235, 0.16));
@@ -77,7 +81,7 @@
   --border: light-dark(#e5e7eb, #2e2e33);
   --accent: light-dark(#2563eb, #3b82f6);
   --row-hover: light-dark(#f9fafb, #232327);
-  --nav-bg: light-dark(#f4f4f4, #202024);
+  --nav-bg: light-dark(#f8f8f8, #202024);
   --nav-hover: light-dark(#e8e8e8, #2c2c31);
   /* brand yellow active pill reads fine on both themes (black label on it) */
   --nav-active: #ffef84;
@@ -185,7 +189,7 @@ body {
 }
 
 .sidebar {
-  width: 64px;
+  width: var(--nav-rail-width);
   height: 100vh;
   flex-shrink: 0;
   border-right: 0;
@@ -225,10 +229,15 @@ body {
   /* 顶部往下的高光渐变压在品牌黄底色上（#FFEF84 = --nav-active） */
   background: linear-gradient(180deg, #f7de37 0%, rgba(255, 239, 132, 0) 49.52%, rgba(255, 239, 132, 0) 100%),
     var(--nav-active);
-  /* 黄投影按亮色侧栏调校（叠 #f4f4f4 近乎不可见）；深色侧栏上 0.3 会合成明显
+  /* 黄投影按亮色侧栏调校（叠 #f8f8f8 近乎不可见）；深色侧栏上 0.3 会合成明显
      暖黄光圈，降到 0.12 只留少量辉光。黄底/奶油描边是品牌黄白名单，不动。 */
   box-shadow: 0 8px 10px 0 light-dark(rgba(244, 232, 153, 0.3), rgba(244, 232, 153, 0.12));
   will-change: transform;
+}
+.nav-primary, .nav-primary-links, .nav-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nav-primary-gap);
 }
 .nav-primary {
   /* 日历／列表的中心线在 y=140px，导航按钮的半高是 20px。 */
@@ -237,15 +246,83 @@ body {
   width: 40px;
   min-height: 0;
   margin-bottom: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--nav-primary-gap);
 }
+.nav-primary-links { flex: none; }
 .nav-primary::before {
   /* 顶部留白可随窗口缩小，为底部的设置和更新入口腾出空间。 */
   content: "";
   flex: 0 1 calc(var(--nav-primary-inset) - var(--nav-primary-gap));
 }
+.nav-primary-with-pins {
+  --nav-top-space: clamp(44px, calc(100dvh - 500px), var(--nav-primary-inset));
+  flex: 1;
+  display: grid;
+  /* 顶部留白可收缩，为横线下的列表至少留出一个完整按钮。 */
+  grid-template-rows: minmax(0, calc(var(--nav-top-space) - var(--nav-primary-gap))) max-content 1px minmax(40px, 1fr);
+  grid-template-columns: 100%;
+}
+.nav-pin-divider {
+  justify-self: center;
+  width: 18px;
+  background: var(--ui-hairline);
+}
+.nav-pinned {
+  justify-self: center;
+  align-items: center;
+  width: var(--nav-rail-width);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.nav-pinned .nav-link { user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
+/* The notice lives outside the masked, scrollable rail and above the Page reader. */
+.nav-pin-notice {
+  position: fixed;
+  left: var(--nav-rail-width);
+  translate: 0 -50%;
+  z-index: 104;
+  max-width: calc(100vw - var(--nav-rail-width) - 12px);
+  overflow: hidden;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #000;
+  color: #fff;
+  font-size: var(--ui-fs-body);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+body[data-immersive] .nav-pin-notice { z-index: 1104; }
+body:has(.nav-pinned[data-reordering]) .nav-pin-notice { display: none; }
+.nav-pinned[data-reordering] .nav-link { cursor: grabbing; }
+.nav-pinned[data-reordering] .nav-link[data-dragging] {
+  z-index: 2;
+  transform: scale(.97);
+  background: var(--ui-surface-1);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 14%);
+}
+.nav-pinned[data-reordering] .nav-link.active { background: var(--nav-active); }
+.nav:has(.nav-pinned[data-reordering] .active) .nav-blob { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-pinned[data-reordering] .nav-link:not([data-dragging]) {
+    transition: translate 130ms cubic-bezier(.22, 1, .36, 1);
+  }
+}
+/* 图标和黄色选中态共用渐隐，横线上方和设置区始终完全可见。 */
+.nav:has(.nav-pinned:is([data-scrolled], [data-more])) {
+  --pin-list-bottom: calc(var(--pin-list-top) + var(--pin-list-height));
+  --pin-fade-size: min(24px, calc(var(--pin-list-height) / 4));
+  mask-image: linear-gradient(to bottom,
+    #000 var(--pin-list-top), transparent var(--pin-list-top),
+    #000 calc(var(--pin-list-top) + var(--pin-fade-top, 0px)),
+    #000 calc(var(--pin-list-bottom) - var(--pin-fade-bottom, 0px)),
+    transparent var(--pin-list-bottom), #000 var(--pin-list-bottom));
+  mask-clip: no-clip;
+}
+.nav:has(.nav-pinned[data-scrolled]) { --pin-fade-top: var(--pin-fade-size); }
+.nav:has(.nav-pinned[data-more]) { --pin-fade-bottom: var(--pin-fade-size); }
 .nav-bottom {
   width: 40px;
   flex-shrink: 0;
@@ -2077,7 +2154,7 @@ button:disabled {
 }
 /* ============================================================
    按钮系统 —— 设计稿 Figma 7108:1106「Variants & states」
-   五个变体（黄主 / 白底黑边次要 / 黑 / 灰 / 红危险）共用一份几何：
+   五个变体（黄主 / 透明线框 / 黑 / 灰 / 红危险）共用一份几何：
    基准 Large 48 = 内边距 12/24、16/24 Light、字距 -0.3125、圆角 32。
    border-box 下描边算进盒高，纵向内边距因此写 11（11+24+11+2 = 48）；没有
    描边的变体也留 1px transparent，五个并排才等高。
@@ -2158,16 +2235,17 @@ button:disabled {
   color: #000000;
 }
 
-/* 次要：白底 + 纯黑描边。设计稿是裸黑，暗色对称取白。 */
+/* 线框按钮透出所在表面，深色主题使用浅色描边。 */
 .btn-secondary {
-  background: var(--ui-surface-1);
+  background: transparent;
   border-color: light-dark(#000000, #ffffff);
   color: var(--ui-text-1);
 }
 .btn-secondary:hover:not(:disabled),
 .btn-secondary.is-hover {
-  background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08));
-  border-color: light-dark(#000000, #ffffff);
+  background: transparent;
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 0.5px currentColor;
   color: var(--ui-text-1);
 }
 
@@ -2287,7 +2365,7 @@ button:disabled {
   color: light-dark(rgba(0, 0, 0, 0.6), rgba(255, 255, 255, 0.6));
 }
 /* 常态描边只有 10% 黑（设计稿远比原来的 50% 灰轻），圆角统一 20——40 高的单行
-   输入因此正好是胶囊，多行输入是圆角矩形，同一个数管两种。字号 12/16 Light。 */
+   输入因此正好是胶囊，多行输入是圆角矩形。 */
 .field-input,
 .field-textarea {
   font: inherit;
@@ -2305,14 +2383,19 @@ button:disabled {
     box-shadow var(--ui-motion-state) ease,
     color var(--ui-motion-state) ease;
 }
-/* 高 40：border-box 下描边占 1px，纵向内边距因此写 11（11+16+11+2 = 40）。 */
 .field-input {
   min-height: 40px;
   padding: 11px 16px;
 }
+input.field-input {
+  font-size: var(--ui-field-value-size);
+  line-height: 20px;
+  padding-block: 9px;
+}
 .field-input::placeholder,
 .field-textarea::placeholder {
-  color: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.5));
+  color: var(--ui-field-placeholder);
+  opacity: 1;
 }
 /* 多行沿用同一描边/圆角/内距；**min-height 有意保持 5rem** ——设计稿那只 180 高的
    框是「rows≈7」那一个实例的高度，不是合同，拔上去会把所有 rows={3} 的表单撑坏。 */
@@ -2321,9 +2404,12 @@ button:disabled {
   resize: vertical;
   min-height: 5rem;
 }
-.field-input:focus-visible,
-.field-textarea:focus-visible,
-[data-modal-variant="connector"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus-visible {
+input.field-input:where(:focus),
+textarea.field-textarea:where(:focus) {
+  border-color: #000;
+}
+.field-input:not(input):focus-visible,
+[data-modal-variant="connector"] :is(input:not(.field-input):not([type="checkbox"]):not([type="radio"]), textarea:not(.field-textarea), select):focus-visible {
   background-color: var(--ui-surface-2);
 }
 .field-input:disabled,
@@ -2343,10 +2429,9 @@ button:disabled {
     transition: none;
   }
 }
-/* 等宽变体只换字族，字号跟着字段规格走 12（原先 0.82rem=13.12 会把规格盖回去）。 */
+/* 等宽字段沿用相应输入控件的字号。 */
 .field-mono {
   font-family: var(--mono);
-  font-size: 12px;
 }
 .field-row {
   display: flex;

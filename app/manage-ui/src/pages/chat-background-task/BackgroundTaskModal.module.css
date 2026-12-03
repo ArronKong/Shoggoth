@@ -1,7 +1,15 @@
-.panel[role="dialog"] { background: var(--skin-app-bg); max-height: calc(100dvh - 80px); }
+.panel[role="dialog"] {
+  --background-task-max-height: calc(100dvh - 80px);
+  background: var(--skin-app-bg);
+  max-height: var(--background-task-max-height);
+}
+.sideChat[role="dialog"] { min-height: min(800px, var(--background-task-max-height)); }
+.panel .initialBody { min-height: 0; margin-top: 0; }
+.initialBody > .body { display: none; }
 .scrollBody {
   composes: scrollFade from "../../components/Picker.module.css";
   --picker-fade-size: min(24px, 20%);
+  position: relative;
   scrollbar-gutter: stable;
   scroll-padding-block: 24px;
 }
@@ -39,4 +47,4 @@
 
 .composer:global(.chat-composer) { width: 100%; min-height: 0; margin: 0; }
 .composer :global(.chat-composer__bar) { margin-top: 4px; padding-top: 0; }
-.composer :global(.chat-composer__input) { min-height: 48px; max-height: 100px; }
+.composer :global(.chat-composer__input) { min-height: 48px; max-height: 150px; }

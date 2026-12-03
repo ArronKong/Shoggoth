@@ -13,9 +13,9 @@
 .editor[data-inline-edit] { display: flex; flex: 1; flex-direction: column; gap: 8px; }
 .editor[data-inline-edit] .toolbar { margin-top: auto; margin-inline-start: -7px; min-height: 24px; flex-wrap: wrap; }
 .tool { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
-.editor[data-inline-edit] .tool { height: 24px; }
+.tool > svg { width: 18px; height: 18px; }
 .tool:hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
-.tool[data-recording] { color: #000; background: color-mix(in srgb, currentColor 10%, transparent); }
+.tool[data-recording], .tool[data-capturing] { color: #000; background: color-mix(in srgb, currentColor 10%, transparent); }
 .stopIcon { width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
 .tool:disabled { opacity: .4; cursor: default; }
 .hint { flex: 1; min-width: 0; padding: 0 8px; font-size: 11px; line-height: 1.5; opacity: .65; }

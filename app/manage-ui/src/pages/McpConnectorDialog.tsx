@@ -21,6 +21,8 @@ const googleWorkspaceCopy = {
     personal: "打开 Google 个人模式",
     createClient: "在 Google 创建个人客户端并下载 JSON，然后回到这里选择文件。",
     import: "选择 JSON 并登录", login: "登录 Google", authorizeWrite: "授权读写权限", readOnly: "首次登录申请只读权限。",
+    sharedClient: "已找到共用的 Google OAuth 客户端，可以直接登录授权。",
+    replaceClient: "更换客户端 JSON",
     install: "重试安装", installing: "正在安装 Google Workspace CLI…",
     choosingFile: "请选择从 Google 下载的 JSON 文件。",
     signingIn: "正在准备 Google 授权…", waitingForConsent: "请在浏览器完成 Google 授权。授权后会自动连接。",
@@ -44,6 +46,8 @@ const googleWorkspaceCopy = {
     personal: "Open Google Personal mode",
     createClient: "Create a personal client in Google and download the JSON, then return here to select it.",
     import: "Select JSON and sign in", login: "Sign in with Google", authorizeWrite: "Authorize write access", readOnly: "First sign-in requests read-only access.",
+    sharedClient: "A shared Google OAuth client is available. Sign in to grant access.",
+    replaceClient: "Replace client JSON",
     install: "Retry installation", installing: "Installing Google Workspace CLI…",
     choosingFile: "Select the JSON file you downloaded from Google.",
     signingIn: "Preparing Google authorization…", waitingForConsent: "Finish authorization in your browser. Shoggoth will connect automatically.",
@@ -66,6 +70,20 @@ const googleWorkspaceCopy = {
 };
 type GoogleWorkspaceAction = Parameters<typeof changeGoogleWorkspaceSetup>[0];
 
+async function readGeminiNotebookClient(file: File): Promise<McpFields["oauthClient"]> {
+  if (!file.size || file.size > 64 * 1024) return;
+  try {
+    const { installed } = JSON.parse((await file.text()).replace(/^\uFEFF/u, ""));
+    if (typeof installed?.client_id !== "string" || !/^[0-9A-Za-z_-]{1,180}\.apps\.googleusercontent\.com$/u.test(installed.client_id)) return;
+    const secret = installed.client_secret;
+    if (secret !== undefined && (typeof secret !== "string" || !/^[!-~]{1,512}$/u.test(secret))) return;
+    // The connector owns the endpoints and callback. The file supplies only these two fields.
+    return { clientId: installed.client_id, ...(secret ? { clientSecret: secret } : {}) };
+  } catch {
+    return;
+  }
+}
+
 function GoogleWorkspaceSetup({ locked, connectOnOpen, connect }: {
   locked: boolean; connectOnOpen: boolean; connect: (verify?: boolean) => Promise<void>;
 }) {
@@ -77,7 +95,7 @@ function GoogleWorkspaceSetup({ locked, connectOnOpen, connect }: {
   const attemptedInstall = useRef(false), attemptedConnect = useRef(false), requesting = useRef(false), alive = useRef(true);
   const connectRef = useRef(connect); connectRef.current = connect;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const { state, phase, configured, errorCode, enableApisUrl } = status || {};
+  const { state, phase, configured, errorCode, enableApisUrl, workspaceNeedsSetup } = status || {};
   const start = async (action: GoogleWorkspaceAction) => {
     if (requesting.current) return;
     requesting.current = true; setOpening(true); setError(undefined);
@@ -133,6 +151,7 @@ function GoogleWorkspaceSetup({ locked, connectOnOpen, connect }: {
       : <p className={s.muted} role="status">{tr("installing")}</p>)}
     {!phase && state === "signedOut" && <>
       {!configured && <p>{tr("createClient")} {personal}</p>}
+      {workspaceNeedsSetup && <p className={s.muted}>{tr("sharedClient")}</p>}
       <div className={s.actions}>
         <button type="button" className="btn-dark btn-sm" disabled={disabled} onClick={() => void start(configured ? "login" : "import")}>{tr(configured ? "login" : "import")}</button>
         <span className={s.muted}>{tr("readOnly")}</span>
@@ -141,7 +160,10 @@ function GoogleWorkspaceSetup({ locked, connectOnOpen, connect }: {
     {(phase === "signingIn" || phase === "waitingForConsent") && <button type="button" className={s.textButton} disabled={opening} onClick={() => void start("cancel")}>{t("mcpConnectors.cancelSignin")}</button>}
     {!phase && state && state !== "missing" && <details className={s.clientSetup}><summary>{tr("advanced")}</summary>
       <div className={s.actions}>
-        {state === "signedIn" ? <button type="button" className={s.textButton} disabled={disabled} onClick={() => void start("authorizeWrite")}>{tr("authorizeWrite")}</button>
+        {state === "signedIn" ? <>
+          <button type="button" className={s.textButton} disabled={disabled} onClick={() => void start("authorizeWrite")}>{tr("authorizeWrite")}</button>
+          <button type="button" className={s.textButton} disabled={disabled} onClick={() => void start("import")}>{tr("replaceClient")}</button>
+        </>
           : configured && <>{personal}<button type="button" className={s.textButton} disabled={disabled} onClick={() => void start("import")}>{tr("import")}</button></>}
         {enableApisUrl && <a href={enableApisUrl} target="_blank" rel="noreferrer">{tr("enable")}</a>}
       </div>
@@ -347,6 +369,7 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
   const language = i18n?.resolvedLanguage || i18n?.language || "en";
   const flightaware = recommendation?.id === "flightaware";
   const googleWorkspace = recommendation?.id === "google-workspace";
+  const geminiNotebook = recommendation?.id === "gemini-notebook" && (!initialServer || initialServer.auth.kind === "oauth-client");
   const builtinQuery = flightaware || recommendation?.id === "ticketmaster";
   const registryDescription = (entry: McpRegistryItem) => {
     const description = featuredPresets.find(value => value.registryName === entry.registryName)?.description || mcpRegistrySummary(entry.registryName)?.description;
@@ -376,10 +399,28 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
   const [clientRequired, setClientRequired] = useState(initialServer?.lastCheck?.errorCode === "MCP_OAUTH_CLIENT_REQUIRED");
   const [credentialsOpen, setCredentialsOpen] = useState(initialServer?.lastCheck?.errorCode === "MCP_OAUTH_CLIENT_REQUIRED" || recommendation?.setup === "oauth-client");
   const [clientId, setClientId] = useState(""), [clientSecret, setClientSecret] = useState(""), [oauthClient, setOAuthClient] = useState(initialServer?.auth?.kind === "oauth-client" || !initialServer && recommendation?.setup === "oauth-client");
+  const notebookClientFile = useRef<HTMLInputElement>(null);
+  const [notebookManual, setNotebookManual] = useState(false);
+  const [sharedGoogleClient, setSharedGoogleClient] = useState<boolean>();
   const [optionId, setOptionId] = useState((recommendation ? item?.options.find(value => value.transport.kind === "remote" && value.transport.protocol === "streamable-http" && mcpRemoteUrlsMatch(value.transport.url, recommendation.url)) : item?.options[0])?.id || ""), [values, setValues] = useState<Record<string,string>>({});
   const [signIn, setSignIn] = useState<McpSignIn | null>(null);
   const [redirectUri, setRedirectUri] = useState("");
-  useEffect(() => { let active = true; if (oauthClient) void getMcpOAuthInfo().then(value => { if (active) setRedirectUri(value.redirectUri); }).catch(error => { if (active) setError(formatMcpError(error, t)); }); return () => { active = false; }; }, [oauthClient]);
+  useEffect(() => {
+    if (!oauthClient && !geminiNotebook) return;
+    const controller = new AbortController();
+    const read = () => void getMcpOAuthInfo(controller.signal, geminiNotebook).then(value => {
+      if (controller.signal.aborted) return;
+      if (geminiNotebook) setSharedGoogleClient(value.googleDesktopClient?.configured === true);
+      else setRedirectUri(value.redirectUri);
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      if (geminiNotebook) setSharedGoogleClient(false);
+      else setError(formatMcpError(error, t));
+    });
+    read();
+    if (geminiNotebook && typeof window !== "undefined") window.addEventListener("focus", read);
+    return () => { controller.abort(); if (geminiNotebook && typeof window !== "undefined") window.removeEventListener("focus", read); };
+  }, [oauthClient, geminiNotebook]);
   const [version, setVersion] = useState(latest?.version || initialServer?.availableUpdate || "");
   const [latestEntry, setLatestEntry] = useState(latest), [checkingUpdate, setCheckingUpdate] = useState(false), [updateError, setUpdateError] = useState("");
   const mounted = useRef(true), signInRef = useRef(signIn); signInRef.current = signIn;
@@ -401,7 +442,7 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
   };
   useEffect(() => { const controller = new AbortController(); void checkUpdates(controller.signal); return () => controller.abort(); }, [registryName, installedVersion]);
   const option = item?.options.find(value => value.id === optionId);
-  const clearValues = () => { setValues(previous => Object.fromEntries(Object.entries(previous).filter(([name]) => option?.fields.some(field => `${field.location}:${field.name}` === name && !field.secret && ["argument", "variable"].includes(field.location))))); setAccessToken(""); setHeaders(""); setEnv(""); setClientSecret(""); setClientId(""); setConfig(""); setShowSecrets(false); setMeteredChanged(false); };
+  const clearValues = () => { setValues(previous => Object.fromEntries(Object.entries(previous).filter(([name]) => option?.fields.some(field => `${field.location}:${field.name}` === name && !field.secret && ["argument", "variable"].includes(field.location))))); setAccessToken(""); setHeaders(""); setEnv(""); setClientSecret(""); setClientId(""); setConfig(""); setShowSecrets(false); setNotebookManual(false); setMeteredChanged(false); };
   const accept = (result: McpMutation) => { if (!mounted.current) return; setServer(result.server); setEditing(false); try { onUnstage?.(); } catch { setError(tr("flow.storageError")); } onChanged(); if (result.server.status === "ready") onReady?.(result.server); };
   const telemetrySignIns = useTelemetryOperations();
   const signin = async (id: string) => {
@@ -472,16 +513,17 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
       if (!/^[\x21-\x7e]{1,16384}$/u.test(token)) throw Object.assign(new Error("MCP_SECRET_INVALID"), { code: "MCP_SECRET_INVALID" });
       fields.headers = Object.fromEntries([...Object.entries(fields.headers || {}).filter(([key]) => key.toLowerCase() !== "authorization"), ["Authorization", `Bearer ${token}`]]);
     }
-    if (oauthClient && (!accessToken.trim() || clientId.trim()) && (!server || clientId.trim() || clientSecret)) fields.oauthClient = { clientId: clientId.trim(), ...(clientSecret ? { clientSecret } : {}) };
+    const secret = geminiNotebook ? clientSecret.trim() : clientSecret;
+    if (oauthClient && (!accessToken.trim() || clientId.trim()) && (!server || clientId.trim() || secret)) fields.oauthClient = { clientId: clientId.trim(), ...(secret ? { clientSecret: secret } : {}) };
     if (flightaware && (!server || meteredChanged)) fields.env = { ...fields.env, [flightawarePolicy.METERED_FIELD]: meteredConsent ? flightawarePolicy.METERED_ENABLED : flightawarePolicy.METERED_DISABLED };
     return fields;
   };
-  const save = () => act(async () => {
+  const save = async (notebookClient?: McpFields["oauthClient"]) => {
     if (recommendation?.setup === "restricted") return;
-    if (recommendationMissingSetup) throw Object.assign(new Error("MCP_SETUP_REQUIRED"), { code: "MCP_SETUP_REQUIRED" });
+    if (!notebookClient && !useSharedGoogleClient && recommendationMissingSetup) throw Object.assign(new Error("MCP_SETUP_REQUIRED"), { code: "MCP_SETUP_REQUIRED" });
     const snapshot = await listMcpConnectors();
     if (!server && !item && mode === "paste") { const result = await measureTelemetry("connector_add", "shoggoth", () => importMcpConnectors(config, snapshot.revision), result => result.errors?.length ? "error" : "success"); clearValues(); onChanged(); if (result.errors?.length) setError(result.errors.map(value => formatMcpError({ code: value.errorCode }, t)).join(" · ")); else onClose(); return; }
-    const fields = fieldValues();
+    const fields: McpFields = notebookClient ? { oauthClient: notebookClient } : useSharedGoogleClient ? {} : fieldValues();
     const packageArgumentsChanged = !!presetPackage && Object.keys(fields.arguments || {}).length > 0;
     const resolvedPackage = presetPackage && (!server || packageArgumentsChanged)
       ? mcpRecommendationPackageTransport(recommendation!, fields, server?.transport) : undefined;
@@ -518,8 +560,16 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     else if (presetPackage) transport = resolvedPackage!;
     else if (mode === "remote") transport = { kind: "remote", protocol: "streamable-http", url };
     else { const parsed = parseMcpArguments(args); transport = { kind: "stdio-command", command, args: parsed, cwd }; }
-    const result = await measureTelemetry("connector_add", "shoggoth", () => addMcpConnector({ source: item ? { kind: "registry", registryName: item.registryName, version: item.version } : { kind: "custom" }, option: transport, fields, expectedRevision: snapshot.revision, ...(name.trim() ? { name: name.trim() } : {}) }));
+    const result = await measureTelemetry("connector_add", "shoggoth", () => addMcpConnector({ source: item ? { kind: "registry", registryName: item.registryName, version: item.version } : { kind: "custom" }, option: transport, fields, expectedRevision: snapshot.revision,
+      ...(geminiNotebook && !fields.oauthClient ? { auth: { kind: "oauth-client" as const } } : {}),
+      ...(name.trim() ? { name: name.trim() } : {}) }));
     clearValues(); accept(result); if (result.server.status === "signedOut" && canSignIn) await signin(result.server.id);
+  };
+  const importNotebookClient = (file: File) => act(async () => {
+    const credentials = await readGeminiNotebookClient(file);
+    if (!mounted.current) return;
+    if (!credentials) { setError(tr("geminiNotebook.invalidClient")); return; }
+    await save(credentials);
   });
   const input = (label: string, value: string, set: (value: string) => void, secret = false, multiline = false) => <label className={s.field}><span>{label}</span>{multiline ? <textarea className={secret && !showSecrets ? s.masked : undefined} rows={4} value={value} disabled={locked} autoComplete="off" spellCheck={false} onChange={event => set(event.target.value)} /> : <input type={secret && !showSecrets ? "password" : "text"} value={value} disabled={locked} autoComplete="off" spellCheck={false} onChange={event => set(event.target.value)} />}</label>;
   const transport = server?.transport || option?.transport || presetPackage;
@@ -546,6 +596,12 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     || recommendation.setup === "oauth-client" && !accessToken.trim() && (!oauthClient || !clientId.trim() || recommendation.clientSecretRequired && !clientSecret.trim())
     || recommendation.setup === "local" && !presetPackage && !command.trim()
   );
+  const notebookHasSavedClient = !!server?.setup.configuredFields.includes("oauthClient:clientId");
+  const useSharedGoogleClient = geminiNotebook && !notebookManual && sharedGoogleClient === true;
+  const notebookHasClient = notebookHasSavedClient || useSharedGoogleClient;
+  const notebookChooseFile = geminiNotebook && !managed && !notebookManual && (!notebookHasClient || editing);
+  const notebookMissingClient = geminiNotebook && notebookManual && !clientId.trim() && (!notebookHasSavedClient || !!clientSecret.trim());
+  const notebookApiDisabled = geminiNotebook && server?.lastCheck?.errorCode === "MCP_GEMINI_NOTEBOOK_API_DISABLED";
   const authUrl = signIn?.authorizationUrl || signIn?.url;
   const signingIn = !!signIn && !["completed", "authorized", "cancelled", "failed", "expired"].includes(signIn.status || signIn.phase || "");
   const locked = busy || verifying || signingIn || !!connectionRequest?.busy;
@@ -590,16 +646,27 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     if (autoAdd && preAdd && !initialAdd.current) { initialAdd.current = true; void add(); }
   }, [autoAdd]);
   const primary = () => {
+    if (notebookChooseFile) return notebookClientFile.current?.click();
+    if (notebookApiDisabled && server && !editing && !notebookManual) return act(async () => accept(await verifyMcpConnector(server.id)));
     const changed = Object.keys(values).length > 0 || !!(accessToken || headers || env || clientId || clientSecret) || meteredChanged;
+    if (server && geminiNotebook && !repair && !changed) return act(() => signin(server.id));
     if (server?.status === "signedOut" && server.transport.kind === "remote" && canSignIn && !needsForm && !repair && !editing && !changed) return act(() => signin(server.id));
-    return save();
+    return act(() => save());
   };
   const remove = () => act(async () => {
     if (!await confirm({ title: tr("flow.remove"), message: tr("removeConfirm"), confirmLabel: tr("flow.remove"), danger: true })) return;
     if (server) { const current = await listMcpConnectors(); await measureTelemetry("connector_remove", "shoggoth", () => removeMcpConnector(server.id, current.revision)); }
     onUnstage?.(); onChanged(); onClose();
   });
-  const primaryAction = <button type="button" className="btn-dark btn-sm" disabled={locked || recommendationMissingSetup || !server && !!item && (!optionId || option?.available === false)} onClick={() => void (managed && server ? act(async () => accept(await verifyMcpConnector(server.id))) : primary())}>{tr(verifying ? "flow.verifying" : signingIn ? "flow.waiting" : busy ? "working" : needsForm || editing ? "flow.saveConnect" : isRemote && canSignIn ? "flow.authorize" : "flow.checkConnect")}</button>;
+  const primaryLabel = verifying ? "flow.verifying" : signingIn ? "flow.waiting" : busy ? "working"
+    : notebookChooseFile ? "geminiNotebook.import"
+      : notebookApiDisabled && !editing && !notebookManual ? "verify"
+      : geminiNotebook && !managed ? "geminiNotebook.signIn" : needsForm || editing ? "flow.saveConnect"
+      : isRemote && canSignIn ? "flow.authorize" : "flow.checkConnect";
+  const primaryAction = <button type="button" className="btn-dark btn-sm"
+    disabled={locked || geminiNotebook && !notebookManual && sharedGoogleClient === undefined || !notebookChooseFile && !useSharedGoogleClient && (recommendationMissingSetup || notebookMissingClient)
+      || !server && !!item && (!optionId || option?.available === false)}
+    onClick={() => void (managed && server ? act(async () => accept(await verifyMcpConnector(server.id))) : primary())}>{tr(primaryLabel)}</button>;
   const connectionState = <span className={s.status} data-state={server?.status} role="status" aria-live="polite">{verifying ? tr("flow.verifying") : signingIn ? tr("flow.waiting") : ready ? <>{tr("flow.connected")}{server.lastCheck ? ` · ${t("mcpConnectors.toolCount", { count: server.lastCheck.toolCount })}` : ""}</> : server ? tr(`statuses.${server.status}`) : tr(preAdd ? "flow.notAdded" : added ? "flow.pending" : "flow.notAdded")}</span>;
   const footer = <ConnectorFooter hint={tr(ready ? "flow.connectedHint" : "defaultAccess")} onRemove={(server || added) && !managed && !credentialsOnly ? () => void remove() : undefined} removeDisabled={locked}>
     {preAdd ? <button type="button" className="btn-dark btn-sm" disabled={busy || recommendation?.setup === "restricted" || !!item && (!option || option.available === false)} onClick={() => void add()}>{tr(busy ? "working" : "add")}</button>
@@ -617,6 +684,7 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     </details>}
   </>;
   const Frame = embedded ? InlineFrame : Modal;
+  const notebookApiLink = <a href="https://console.cloud.google.com/apis/library/notebook.googleapis.com" target="_blank" rel="noreferrer">{tr("geminiNotebook.enableApi")}</a>;
   return <Frame open onClose={onClose} dismissible={!busy && !verifying && !connectionRequest?.busy}
     title={<span className={s.dialogIdentity}><McpConnectorIcon name={title}
       identity={item?.registryName || registryName || recommendation?.id || server?.id || "custom"}
@@ -644,7 +712,7 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         </details>
       </section>}
       {setupVisible && <section className={s.connectionPanel}><ConnectorConnectionHeading title={t("mcpConnectors.flow.connectionTitle", { name: title })} status={connectionState} guide={guide} />
-      {added && !server && !googleWorkspace && <p className={s.muted}>{tr("flow.pendingHint")}</p>}
+      {added && !server && !googleWorkspace && !geminiNotebook && <p className={s.muted}>{tr("flow.pendingHint")}</p>}
       {canChooseFigmaMode && <div className={s.modeTabs} role="group" aria-label={tr("figmaDesktop.connectionMode")}>
         {(["desktop", "remote"] as const).map(value => <button type="button" key={value} className={figmaMode === value ? "btn-dark btn-sm" : "btn-secondary btn-sm"} aria-pressed={figmaMode === value} disabled={locked} onClick={() => { setFigmaMode(value); setError(""); clearValues(); }}>{tr(`figmaDesktop.${value}`)}</button>)}
       </div>}
@@ -660,7 +728,38 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         {embedded && <div className={s.actions}><button type="button" className="btn-dark btn-sm" disabled={locked} onClick={() => void checkDesktop()}>{tr(busy ? "figmaDesktop.checking" : server?.status === "disabled" ? "figmaDesktop.reconnect" : server ? "verify" : "figmaDesktop.connect")}</button></div>}
       </section> : recommendation?.setup === "restricted" ? <p className={s.notice}>{recommendation.note && mcpRecommendationText(recommendation.note, language)}</p> : <>
       {canChooseFigmaMode && <p className={s.muted}>{tr("figmaDesktop.remoteHint")}</p>}
-      {recommendation?.note && <p className={s.notice}>{mcpRecommendationText(recommendation.note, language)}</p>}
+      {recommendation?.note && !geminiNotebook && <p className={s.notice}>{mcpRecommendationText(recommendation.note, language)}</p>}
+      {geminiNotebook && !managed && <>
+        <input ref={notebookClientFile} type="file" accept=".json,application/json" hidden disabled={locked} onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) void importNotebookClient(file);
+        }} />
+        {!signingIn && !verifying && <>
+          {(!notebookHasClient || editing) && <>
+            <p className={s.muted}>{tr("geminiNotebook.account")}</p>
+            <ol className={s.setupSteps}>
+              <li><a href="https://console.cloud.google.com/auth/overview/personal?clientType=desktop&amp;isAgent=true" target="_blank" rel="noreferrer">{tr("geminiNotebook.personal")}</a> {tr("geminiNotebook.download")}</li>
+              <li>{notebookApiLink} {tr("geminiNotebook.sameProject")}</li>
+            </ol>
+          </>}
+          {(useSharedGoogleClient || notebookApiDisabled) && notebookHasClient && !editing && <>
+            {useSharedGoogleClient && !notebookApiDisabled && <p className={s.muted}>{tr("geminiNotebook.sharedClient")}</p>}
+            <ul className={s.setupSteps}><li>{notebookApiLink} {tr("geminiNotebook.sameProject")}</li></ul>
+          </>}
+          {notebookHasClient && !notebookChooseFile && <button type="button" className={s.textButton} disabled={locked} onClick={() => notebookClientFile.current?.click()}>{tr("geminiNotebook.replace")}</button>}
+          <details className={s.clientSetup} open={notebookManual} onToggle={event => {
+            setNotebookManual(event.currentTarget.open);
+            if (!event.currentTarget.open) { setClientId(""); setClientSecret(""); setShowSecrets(false); }
+          }}>
+            <summary>{tr("geminiNotebook.manual")}</summary>
+            <div className={s.fields}>
+              {input(tr("clientId"), clientId, setClientId)}
+              {input(tr("clientSecret"), clientSecret, setClientSecret, true)}
+            </div>
+          </details>
+        </>}
+      </>}
       {recommendation?.setupSteps && <ol className={s.setupSteps}>{recommendation.setupSteps.map((step, index) => <li key={index}>{mcpRecommendationText(step, language)}</li>)}</ol>}
       {server && ["failed", "needsSetup", "disabled"].includes(server.status) && <p className={s.notice}>{tr("failedHint")}{server.lastCheck?.errorCode && !clientRequired && <span> {formatMcpError({ code: server.lastCheck.errorCode }, t)}</span>}</p>}
       {clientRequired && !error && server?.status !== "ready" && <p className={s.notice}>{tr("errors.client")}</p>}
@@ -671,7 +770,7 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         ? <label className={s.field}><span>{tr("url")}</span><select value={url} disabled={locked} onChange={event => setUrl(event.target.value)}>{recommendation.endpoints.map(endpoint => <option key={endpoint.url} value={endpoint.url}>{mcpRecommendationText(endpoint.label, language)}</option>)}</select></label>
         : input(tr(recommendation?.setup === "instance" ? "instanceUrl" : "url"), url, setUrl))}
       {flightaware && !managed && !credentialsOnly && <><label className={s.choice}><input type="checkbox" checked={meteredConsent} disabled={locked} onChange={event => { setMeteredConsent(event.target.checked); setMeteredChanged(true); }} /><span>{tr("flightawareMetered")}</span></label><p className={s.notice}>{tr("flightawareMeteredHint")}</p></>}
-      {!managed && <details className={s.clientSetup} open={(!recommendation && !item && !server) || repair || credentialsOpen || undefined} onToggle={event => setCredentialsOpen(event.currentTarget.open)}><summary>{tr("flow.advanced")}</summary>
+      {!managed && !geminiNotebook && <details className={s.clientSetup} open={(!recommendation && !item && !server) || repair || credentialsOpen || undefined} onToggle={event => setCredentialsOpen(event.currentTarget.open)}><summary>{tr("flow.advanced")}</summary>
         {item && <><p className={s.muted}>{item.registryName} · {tr("version")} {item.version}</p>{!server && <label className={s.field}><span>{tr("transport")}</span><select value={optionId} onChange={event => { setOptionId(event.target.value); setValues({}); setAccessToken(""); }} disabled={locked}>{item.options.map(value => <option key={value.id} value={value.id} disabled={value.available === false}>{value.transport.kind === "remote" ? value.transport.url : value.transport.kind === "stdio-package" ? `${value.transport.registryType} · ${value.transport.identifier}@${value.transport.version}` : value.transport.command}</option>)}</select></label>}</>}
         {!builtinQuery && !server && !item && input(tr("name"), name, setName)}
         {!builtinQuery && (!server && !item && !presetPackage || server && repair && server.transport.kind !== "stdio-package") && <>
@@ -689,16 +788,16 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         {maintenance}
       </details>}
       {!builtinQuery && !managed && (transport && transport.kind !== "remote" || !server && !item && mode === "command") && <p className={s.notice}>{tr("localWarning")} {!recommendation && tr("trustedCommand")}</p>}
-      {!managed && (needsForm || credentialsOpen) && <><p className={s.muted}>{tr("secretsHint")}</p><button type="button" className={s.textButton} aria-pressed={showSecrets} onClick={() => setShowSecrets(value => !value)}>{tr(showSecrets ? "hideValue" : "showValue")}</button></>}
-      {(signIn?.redirectUri || oauthClient && redirectUri) && <p className={s.muted}>{tr("callbackHint")} <code>{signIn?.redirectUri || redirectUri}</code></p>}
+      {!managed && (geminiNotebook ? notebookManual && !signingIn && !verifying : needsForm || credentialsOpen) && <><p className={s.muted}>{tr("secretsHint")}</p><button type="button" className={s.textButton} aria-pressed={showSecrets} onClick={() => setShowSecrets(value => !value)}>{tr(showSecrets ? "hideValue" : "showValue")}</button></>}
+      {!geminiNotebook && (signIn?.redirectUri || oauthClient && redirectUri) && <p className={s.muted}>{tr("callbackHint")} <code>{signIn?.redirectUri || redirectUri}</code></p>}
       {signIn?.flow === "device" && signIn.userCode && signingIn && <div className={s.notice} role="status"><p>{tr("deviceCodeHint")}</p><p><code data-device-user-code>{signIn.userCode}</code></p><p className={s.muted}>{tr("deviceWaiting")}{signIn.expiresAt ? ` · ${t("mcpConnectors.expires", { time: new Date(signIn.expiresAt).toLocaleTimeString() })}` : ""}</p></div>}
       {authUrl && /^https?:\/\//i.test(authUrl) && signingIn && <p><a href={authUrl} target="_blank" rel="noreferrer">{tr("openSignin")}</a> <button className={s.textButton} type="button" disabled={busy || verifying} onClick={() => void act(async () => { await cancelMcpSignIn(signIn!.signInId); setSignIn(null); })}>{tr("cancelSignin")}</button></p>}
       {signIn?.installationUrl && /^https:\/\//i.test(signIn.installationUrl) && <p><a href={signIn.installationUrl} target="_blank" rel="noreferrer">{tr("chooseRepositories")}</a><small className={s.muted}> {tr("repositoryAccessHint")}</small></p>}
       {embedded && <p className={s.muted}>{tr("defaultAccess")}</p>}
       <div className={s.actions}>
         {embedded && primaryAction}
-        {!credentialsOnly && server?.transport.kind === "remote" && canSignIn && <button type="button" className={s.textButton} disabled={locked} onClick={() => { setEditing(true); void act(() => signin(server.id)); }}>{tr(signInLabel)}</button>}
-        {editing && <button type="button" className={s.textButton} disabled={locked} onClick={() => setEditing(false)}>{t("common.cancel")}</button>}
+        {!geminiNotebook && !credentialsOnly && server?.transport.kind === "remote" && canSignIn && <button type="button" className={s.textButton} disabled={locked} onClick={() => { setEditing(true); void act(() => signin(server.id)); }}>{tr(signInLabel)}</button>}
+        {editing && <button type="button" className={s.textButton} disabled={locked} onClick={() => { if (geminiNotebook) clearValues(); setEditing(false); }}>{t("common.cancel")}</button>}
         {clientRequired && server?.auth?.kind !== "oauth-client" && <button className="btn-secondary btn-sm" type="button" disabled={locked} onClick={() => { setCredentialsOpen(true); setOAuthClient(true); }}>{tr("configureOAuth")}</button>}
       </div>
       </>}

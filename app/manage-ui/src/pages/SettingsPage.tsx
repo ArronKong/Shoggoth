@@ -4,7 +4,6 @@ import { filterLegacyHostSettings, type ManagedPluginHostModes } from "../lib/ma
 import type {
   AppConfig,
   BackendStatus,
-  BackendVersionStatus,
   RuntimeStatus,
   ConnTestResult,
   HermesRemote,
@@ -19,7 +18,6 @@ import {
   getShoggothProductStatus,
   getStatus,
   getRuntimeStatuses,
-  getVersions,
   listStandingGrants,
   revokeStandingGrant,
   runShoggothBackgroundAction,
@@ -47,6 +45,7 @@ import SettingsComputerUse from "./settings/SettingsComputerUse";
 import SettingsBrowserUse from "./settings/SettingsBrowserUse";
 import SettingsWeb from "./settings/SettingsWeb";
 import BackendOverview, { BackendMark, type ConnectionStatusState } from "./settings/BackendOverview";
+import { useBackendUpdates } from "./settings/useBackendUpdates";
 import ServiceSettings from "./settings/ServiceSettings";
 import RuntimeStatusList from "./settings/RuntimeStatusList";
 import BackgroundStopDialog from "./settings/BackgroundStopDialog";
@@ -65,7 +64,6 @@ const SHOGGOTH_POST_START_REFRESH_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
 let settingsSaveQueue: Promise<void> = Promise.resolve();
 // Reopening Settings paints the last connection snapshot while a fresh read runs.
 let lastBackends: BackendStatus[] = [];
-let lastVersions: BackendVersionStatus[] = [];
 let lastConnectionModes: Pick<AppConfig, "hermesPluginHostMode" | "openclawPluginHostMode"> = {};
 
 // REST 已把 standing grants 白名单化；组件再只取展示所需身份与生命周期字段，
@@ -150,7 +148,8 @@ export default function SettingsPage() {
   const isManagedPluginHost = (backendId: string) => (backendId === "openclaw" || backendId === "hermes") && managedModesRef.current[backendId];
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
-  const [versions, setVersions] = useState(() => lastVersions);
+  const backendUpdates = useBackendUpdates();
+  const { versions, refresh: refreshVersions } = backendUpdates;
   const [manageId, setManageId] = useState<string | null>(null);
   const [standingGrants, setStandingGrants] = useState<Record<string, StandingGrantList>>({});
   const [revokingGrant, setRevokingGrant] = useState<string | null>(null);
@@ -356,14 +355,8 @@ export default function SettingsPage() {
       .catch(() => {
         if (isCurrentRefresh()) setShoggothError(true);
       });
-    getVersions()
-      .then((next) => {
-        if (!isCurrentRefresh()) return;
-        lastVersions = next;
-        setVersions(next);
-      })
-      .catch(() => {});
-  }, [flushConnectionChanges, lifecycleGuard]);
+    refreshVersions();
+  }, [flushConnectionChanges, lifecycleGuard, refreshVersions]);
 
   const shoggothRetry = useCallback(() => {
     // Retry service diagnostics without replacing the user's connection draft.
@@ -751,7 +744,7 @@ export default function SettingsPage() {
         error={gatewayUrlError} errorId="settings-gateway-url-error">
         <TextInput
           id="settings-gateway-url"
-          className="field-input field-mono"
+          className="field-mono"
           aria-invalid={!!gatewayUrlError}
           aria-describedby={gatewayUrlError ? "settings-gateway-url-error" : undefined}
           disabled={loading || configFailed}
@@ -767,7 +760,7 @@ export default function SettingsPage() {
       <Field label={t("settings.copy.gatewayToken")} hint={t("settings.tokenHint")}>
         <TextInput
           type="password"
-          className="field-input field-mono"
+          className="field-mono"
           disabled={loading || configFailed}
           value={cfg.token}
           onBlur={flushConnectionChanges}
@@ -844,7 +837,7 @@ export default function SettingsPage() {
                   </Field>
                   <Field label={t("settings.remoteDashboardUrl")}>
                     <TextInput
-                      className="field-input field-mono"
+                      className="field-mono"
                       value={r.baseUrl}
                       onChange={(e) => setRemote(i, { baseUrl: e.target.value })}
                       placeholder="http://host:9119"
@@ -854,7 +847,7 @@ export default function SettingsPage() {
                 <Field label="Token" hint={t("settings.remoteTokenHint")}>
                   <TextInput
                     type="password"
-                    className="field-input field-mono"
+                    className="field-mono"
                     value={r.token || ""}
                     onChange={(e) => setRemote(i, { token: e.target.value })}
                     autoComplete="off"
@@ -898,6 +891,15 @@ export default function SettingsPage() {
     runtimes={runtimes.map((runtime) => ({ ...runtime,
       enabled: loading || configFailed ? runtime.enabled : !cfg.disabledBackends.includes(runtime.runtime) }))}
     loading={runtimesLoading} error={runtimesError} busy={loading || saving || togglingBackend || configFailed}
+    onUpdated={(runtime) => {
+      const matches = (row: RuntimeStatus) => row.backendId === runtime.backendId && row.runtimeAccountId === runtime.runtimeAccountId;
+      if (!lifecycleGuard.isMounted()) return;
+      setRuntimes(items => items.map(item => matches(item) ? { ...item, readiness: "unverified", features: null } : item));
+      void getRuntimeStatuses().then(rows => {
+        const changed = rows.find(matches);
+        if (changed && lifecycleGuard.isMounted()) setRuntimes(items => items.map(item => matches(item) ? changed : item));
+      }).catch(() => {});
+    }}
     onToggle={(runtime) => void toggleRuntimeConnection(runtime)} /> : null;
 
   // Every connection relies on the background service; show which ones do.
@@ -961,6 +963,8 @@ export default function SettingsPage() {
             <BackendOverview
               backends={backends} descriptors={backendDescriptors} fallbackBackends={fallbackBackends} statusState={connectionStatus}
               versions={new Map([...versionsById].filter(([id]) => !isManagedPluginHost(id)))} loading={loading || saving || togglingBackend}
+              updates={backendUpdates.updates.filter(row => !isManagedPluginHost(row.id))}
+              updatePending={backendUpdates.pending} updateFailed={backendUpdates.failed} onUpdate={backendUpdates.start}
               renderManage={renderManage}
               isDisconnectable={isDisconnectable} enabledCount={enabledCount} configFailed={configFailed}
               onToggle={(b) => void toggleBackendConnection(b)}

@@ -35,6 +35,17 @@ async function handle(message) {
       || Buffer.byteLength(args.text) > 64 * 1024) throw embeddingError("E5_INPUT_INVALID");
     return encoder.encode(args.text, method === "encode-query" ? "query" : "passage");
   }
+  if (method === "encode-inspiration") {
+    if (typeof args.text !== "string" || !args.text.isWellFormed() || args.text.includes("\0")
+      || Buffer.byteLength(args.text) > 32 * 1024) throw embeddingError("E5_INPUT_INVALID");
+    const chunks = [];
+    for (const range of encoder.sourceRanges(args.text)) {
+      chunks.push({ ...range, vector: await encoder.encode(args.text.slice(range.start, range.end)) });
+      while (high.length && !closing) await respond(high.shift());
+      if (closing) throw embeddingError("E5_WORKER_CLOSED");
+    }
+    return chunks;
+  }
   if (method === "stats") return { rssBytes: process.memoryUsage().rss,
     peakRssBytes: process.resourceUsage().maxRSS * 1024, modelIdentity: encoder.identity };
   if (method === "ready") return { ready: index.ready(args.profileId, args.domain, args.stamp) };

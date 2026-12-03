@@ -164,6 +164,7 @@ state.fetch = async (input: unknown, init: RequestInit = {}) => {
     backgroundTasks: backgroundApprovalFixture && url.searchParams.get("agentId") === beta,
   };
   else if (url.pathname === "/__api/background-tasks/approvals") payload = { approvals };
+  else if (url.pathname === "/__api/connectors/mcp/requests") payload = { items: [] };
   else if (url.pathname === "/__api/background-tasks") payload = { supported: true, tasks: [] };
   else if (url.pathname === "/__api/background-tasks/detail" && backgroundApprovalFixture) {
     check(url.searchParams.get("sessionKey") === betaKey && url.searchParams.get("taskId") === approvalTaskId,

@@ -73,7 +73,9 @@ function validIdea(value) {
   const fields = hasTone ? [...IDEA_FIELDS, "paperTone"] : [...IDEA_FIELDS];
   if (own(value || {}, "restoredAt")) fields.push("restoredAt");
   if (own(value || {}, "acceptedRunId")) fields.push("acceptedRunId");
+  if (own(value || {}, "chatRecallHidden")) fields.push("chatRecallHidden");
   return exact(value, attachmentFields(value, fields))
+    && (!own(value, "chatRecallHidden") || value.chatRecallHidden === true)
     && (!own(value, "restoredAt") || time(value.restoredAt))
     && (!own(value, "attachments") || validInspirationAttachments(value.attachments))
     && (!hasTone || validInspirationPaperTone(value.paperTone))
@@ -349,7 +351,7 @@ class InspirationStore extends EventEmitter {
       throw error;
     }
     this.revision = candidate.revision;
-    this.emit("changed");
+    this.emit("changed", Object.keys(candidate.ideas));
   }
 
   purgeProfile(profileId) {
@@ -631,6 +633,40 @@ class InspirationStore extends EventEmitter {
     return { rows: rows.slice(0, limit), total, hasMore: rows.length > limit };
   }
 
+  recallPage(after, limit) {
+    this.#assertOpen();
+    return this.#statement("SELECT data FROM ideas WHERE deleted=0 AND id>? ORDER BY id LIMIT ?")
+      .all(after, limit).map(row => this.#decode("ideas", row));
+  }
+
+  *recallLexical(terms) {
+    this.#assertOpen();
+    const indexed = terms.filter(term => [...term].length >= 3);
+    const short = terms.filter(term => [...term].length < 3);
+    const conditions = short.map(() => "instr(search,?)>0");
+    const args = [...short];
+    if (indexed.length) {
+      conditions.push("rowid IN (SELECT rowid FROM ideas_search WHERE ideas_search MATCH ?)");
+      args.push(indexed.map(term => `"${term.replaceAll('"', '""')}"`).join(" OR "));
+    }
+    if (!conditions.length) return;
+    for (const row of this.#statement(`SELECT data FROM ideas WHERE deleted=0 AND (${conditions.join(" OR ")})`).iterate(...args)) {
+      yield this.#decode("ideas", row);
+    }
+  }
+
+  countIdeas() {
+    this.#assertOpen();
+    const row = this.#statement(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE archived=0 AND bucket='saved') AS seed,
+      COUNT(*) FILTER (WHERE archived=0 AND bucket='active') AS root,
+      COUNT(*) FILTER (WHERE archived=0 AND bucket='result') AS sprout,
+      COUNT(*) FILTER (WHERE archived=1) AS result,
+      COUNT(*) FILTER (WHERE favorite=1) AS favorite
+      FROM ideas WHERE deleted=0`).get();
+    return { ...row };
+  }
+
   executionsPage({ id, cursor, limit }) {
     this.#assertOpen();
     const after = this.#cursor(cursor);
@@ -746,13 +782,13 @@ class InspirationStore extends EventEmitter {
       || !UUID.test(input.id) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1
       || !input.patch || typeof input.patch !== "object" || Array.isArray(input.patch)
       || Object.keys(input.patch).length === 0
-      || Object.keys(input.patch).some((key) => !["body", "title", "favorite", "archived", "accepted", "acceptedRunId", "attachments"].includes(key))
+      || Object.keys(input.patch).some((key) => !["body", "title", "favorite", "archived", "accepted", "acceptedRunId", "attachments", "chatRecallHidden"].includes(key))
       || (own(input.patch, "acceptedRunId") && (Object.keys(input.patch).length !== 1
         || (input.patch.acceptedRunId !== null && (typeof input.patch.acceptedRunId !== "string" || !UUID.test(input.patch.acceptedRunId)))))
       || (own(input.patch, "body") && !textValue(input.patch.body, MAX_BODY_BYTES, true))
       || (own(input.patch, "attachments") && !validInspirationAttachments(input.patch.attachments))
       || (own(input.patch, "title") && input.patch.title !== null && !textValue(input.patch.title, 512))
-      || ["favorite", "archived", "accepted"].some((key) => own(input.patch, key) && typeof input.patch[key] !== "boolean")) {
+      || ["favorite", "archived", "accepted", "chatRecallHidden"].some((key) => own(input.patch, key) && typeof input.patch[key] !== "boolean")) {
       fail("INSPIRATION_INVALID", "灵感修改内容无效");
     }
     return this.#operate("update", input, (candidate) => {
@@ -767,6 +803,8 @@ class InspirationStore extends EventEmitter {
       }
       const at = Math.max(this.#at(), idea.updatedAt);
       for (const key of ["body", "title", "favorite", "attachments"]) if (own(input.patch, key)) idea[key] = clone(input.patch[key]);
+      if (input.patch.chatRecallHidden === true) idea.chatRecallHidden = true;
+      if (input.patch.chatRecallHidden === false) delete idea.chatRecallHidden;
       if (own(input.patch, "archived")) {
         if (!input.patch.archived && idea.archivedAt !== null) idea.restoredAt = at;
         idea.archivedAt = input.patch.archived ? at : null;
@@ -783,7 +821,7 @@ class InspirationStore extends EventEmitter {
       if (own(input.patch, "body") || own(input.patch, "attachments")) clearAdoption(idea);
       // Favorites are a bookmark, not a content or growth update. Keep cursor
       // ordering stable when this is the only changed field.
-      if (Object.keys(input.patch).some((key) => key !== "favorite")) idea.updatedAt = at;
+      if (Object.keys(input.patch).some((key) => key !== "favorite" && key !== "chatRecallHidden")) idea.updatedAt = at;
       idea.revision += 1;
       return { type: "ideas", id: idea.id };
     });

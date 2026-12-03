@@ -3,7 +3,8 @@
 const { randomUUID, createHash } = require("node:crypto");
 const { performance } = require("node:perf_hooks");
 const { LIMITS, catalog, DAILY_EVENT, STEP_EVENT, getUtcDay, isEligibleBuild, telemetryTier,
-  createActivityEvent, createTelemetryEvent, validateTelemetryEvent, validateTelemetrySignal } = require("./product-telemetry-schema");
+  createActivityEvent, createTelemetryEvent, createConnectorUsageEvent, validateTelemetryEvent, validateTelemetrySignal,
+  projectConnectorCallCounts, projectInspirationCounts, MCP_CALL_FIELDS } = require("./product-telemetry-schema");
 const { STATE_VERSION, PAUSE_REASONS, createProductTelemetryStore } = require("./product-telemetry-store");
 const { createPostHogTransport } = require("./product-telemetry-posthog");
 
@@ -15,7 +16,8 @@ const isFresh = (event, now) => now - Date.parse(event.timestamp) < LIMITS.ttlMs
 
 // The UI Host owns preferences, a single private state file and one sender.
 // Signals carry only bounded statistics and never own or await business work.
-function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, transport, buildConfig, environmentOverride = null } = {}) {
+function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, transport, buildConfig,
+  environmentOverride = null, mcpTelemetry, readInspirationCounts } = {}) {
   const build = Object.freeze({ ...buildConfig });
   const official = isEligibleBuild(build);
   const eligible = official && !environmentOverride;
@@ -32,6 +34,7 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
   let basicEpoch = null;
   let detailedEpoch = null;
   let activeDay = null;
+  let inspirationRead = null;
   const heldOff = new Set();
   const operations = new Map();
   let timer = null;
@@ -74,12 +77,13 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
       detailedEpoch = null;
       operations.clear();
       clearCheckpoint();
-      if (flight?.tier === "detailed") flight.controller.abort();
+      if (flight?.tier && flight.tier !== "basic") flight.controller.abort();
     } else detailedEpoch ||= randomUUID();
   }
 
   function pause(code) {
     fault = code;
+    try { mcpTelemetry?.stop(); } catch { /* unavailable */ }
     syncEpochs();
     draft = null;
     return false;
@@ -94,14 +98,16 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
   }
 
   function purge(tier) {
+    let bridgeCleared = true;
+    try { mcpTelemetry?.clear(); } catch { bridgeCleared = false; }
     try { loadState(); } catch { return pause("state_error"); }
     if (!assertStore()) return false;
     draft = null;
-    if (!state) return true;
+    if (!state) return bridgeCleared;
     const outbox = tier === "all" ? [] : state.outbox.filter(row => tierOf(row) === "basic");
     const detail = state.detail;
-    if (outbox.length === state.outbox.length && !detail.draft && !detail.pendingChats.length) return true;
-    return commit({ ...state, outbox, detail: { ...detail, draft: null, pendingChats: [] } });
+    if (outbox.length === state.outbox.length && !detail.draft && !detail.pendingChats.length) return bridgeCleared;
+    return commit({ ...state, outbox, detail: { ...detail, draft: null, pendingChats: [] } }) && bridgeCleared;
   }
 
   function refreshPreferences() {
@@ -114,8 +120,12 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
       }
       preferences = result.needsMigration ? configStore.writeTelemetryPreferences() : result.preferences;
       syncEpochs();
-      if (!preferences.enabled || heldOff.has("enabled")) purge("all");
-      else if (!preferences.detailedEnabled || heldOff.has("detailedEnabled")) purge("detailed");
+      if (!preferences.enabled || heldOff.has("enabled")) {
+        if (!purge("all")) return pause("state_error");
+      } else if (!preferences.detailedEnabled || heldOff.has("detailedEnabled")) {
+        if (!purge("detailed")) return pause("state_error");
+      }
+      else if (detailedEpoch && state) { try { mcpTelemetry?.renew(); } catch { /* unavailable */ } }
       return basicEpoch !== null;
     } catch { return pause("config_error"); }
   }
@@ -172,7 +182,7 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
   function boundState(next) {
     const outbox = [...next.outbox];
     while (outbox.length > LIMITS.events || Buffer.byteLength(JSON.stringify({ ...next, outbox })) > LIMITS.stateBytes) {
-      const oldestDetail = outbox.findIndex(row => tierOf(row) === "detailed");
+      const oldestDetail = outbox.findIndex(row => tierOf(row) !== "basic");
       if (oldestDetail === -1) return null;
       outbox.splice(oldestDetail, 1);
     }
@@ -193,11 +203,31 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
   }
 
   function sealDay(now, day) {
-    if (!draft || draft.properties.report_day >= day) return true;
-    const event = draft;
-    const detail = { ...state.detail, draft: null, lastSealedDay: event.properties.report_day };
-    const next = { ...state, detail };
-    if (!commit(isFresh(event, now) ? enqueue(next, event) ?? next : next)) return false;
+    let usage;
+    if (detailedEpoch && state && mcpTelemetry) {
+      const previous = getUtcDay(now - 86_400_000);
+      const reportDay = draft?.properties.report_day < day ? draft.properties.report_day : previous;
+      if (reportDay > (state.detail.lastSealedDay || "") && (!draft || draft.properties.report_day === reportDay)) {
+        const snapshot = mcpTelemetry.readDay(reportDay);
+        const counts = Object.fromEntries(MCP_CALL_FIELDS.filter(key => Number.isInteger(snapshot?.[key])
+          && snapshot[key] > 0 && snapshot[key] <= LIMITS.count).map(key => [key, snapshot[key]]));
+        const connectorCounts = projectConnectorCallCounts(snapshot?.connectorCallCounts);
+        if (Object.keys(connectorCounts).length) usage = createConnectorUsageEvent(reportDay, randomUUID(), connectorCounts);
+        if (Object.keys(counts).length && (!draft || draft.properties.catalog_version === catalog.version)) {
+          const current = draft || createTelemetryEvent(DAILY_EVENT, { distinctId: state.distinctId, uuid: randomUUID(),
+            nowMs: Date.parse(reportDay), build }, { catalog_version: catalog.version });
+          const merged = { ...current, properties: { ...current.properties, ...counts } };
+          if (validateTelemetryEvent(merged)) draft = merged;
+        }
+      }
+    }
+    if ((!draft || draft.properties.report_day >= day) && !usage) return true;
+    const reportDay = (draft || usage).properties.report_day;
+    let next = { ...state, detail: { ...state.detail, draft: null, lastSealedDay: reportDay } };
+    for (const event of [draft, usage]) {
+      if (event && isFresh(event, now)) next = enqueue(next, event) ?? next;
+    }
+    if (!commit(next)) return false;
     draft = null;
     clearCheckpoint();
     return true;
@@ -241,13 +271,33 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
     schedule(Math.max(1, delay));
   }
 
+  async function sampleInspirationCounts(day) {
+    const epoch = detailedEpoch;
+    if (!readInspirationCounts || !epoch || (state.detail.lastSealedDay && day <= state.detail.lastSealedDay)
+      || (draft && (draft.properties.observed_inspiration || draft.properties.catalog_version !== catalog.version
+        || draft.properties.app_version !== build.appVersion))
+      || (inspirationRead?.day === day && inspirationRead.epoch === epoch)) return;
+    const read = { day, epoch };
+    inspirationRead = read;
+    try {
+      const counts = await readInspirationCounts();
+      if (epoch !== detailedEpoch || day !== getUtcDay(clock.now()) || !refreshPreferences() || epoch !== detailedEpoch) return;
+      const values = projectInspirationCounts(counts);
+      if (values) recordDetail("configuration_snapshot", { dimension: "inspiration", values });
+    } catch { /* The owner may be starting up. Retry on later foreground activity. */ }
+    finally { if (inspirationRead === read) inspirationRead = null; }
+  }
+
   function recordActivity(...args) {
     if (args.length !== 0 || !refreshPreferences() || !assertStore()) return false;
     const now = clock.now();
     const day = getUtcDay(now);
     if (!day || !prune(now) || !sealDay(now, day)) return false;
     if (state && day <= state.lastActiveDay) {
-      if (day === state.lastActiveDay) activeDay = day;
+      if (day === state.lastActiveDay) {
+        activeDay = day;
+        void sampleInspirationCounts(day);
+      }
       return false;
     }
     const distinctId = state?.distinctId || randomUUID();
@@ -258,6 +308,8 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
     }, event);
     if (!next || !commit(next)) return false;
     activeDay = day;
+    if (detailedEpoch) { try { mcpTelemetry?.renew(); } catch { /* unavailable */ } }
+    void sampleInspirationCounts(day);
     schedule(LIMITS.firstFlushMs);
     return true;
   }
@@ -405,11 +457,12 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
     const ready = state.outbox.filter(row => Date.parse(row.event.timestamp) <= now
       && row.nextAttemptAt <= now && (!row.attemptDay || row.attemptDay <= day)
       && (row.attemptDay !== day || row.attemptsToday < LIMITS.attemptsPerDay));
-    const tier = ready.some(row => tierOf(row) === "basic") ? "basic" : "detailed";
+    const tier = ["basic", "detailed", "anonymous"].find(candidate => ready.some(row => tierOf(row) === candidate));
+    if (!tier) return false;
     const epochForTier = () => tier === "basic" ? basicEpoch : detailedEpoch;
     const epoch = epochForTier();
     if (!epoch) return false;
-    const rows = ready.filter(row => tierOf(row) === tier).slice(0, LIMITS.batch);
+    const rows = ready.filter(row => tierOf(row) === tier).slice(0, tier === "anonymous" ? 1 : LIMITS.batch);
     if (!rows.length) return false;
     currentFlight.tier = tier;
     if (!rows.every(row => validateTelemetryEvent(row.event))) return pause("state_error");
@@ -462,6 +515,7 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
     if (closed) return;
     checkpoint();
     closed = true;
+    try { mcpTelemetry?.stop(); } catch { /* unavailable */ }
     syncEpochs();
     draft = null;
   }
@@ -469,7 +523,9 @@ function createProductTelemetry({ statePath, configStore, clock = SYSTEM_CLOCK, 
   if (environmentOverride) {
     // Clear an earlier eligible session before any sender or replay timer exists.
     purge("all");
-  } else if (eligible) {
+  } else if (!eligible) {
+    try { mcpTelemetry?.clear(); } catch { /* unavailable */ }
+  } else {
     try {
       loadState();
       sender = transport || createPostHogTransport({ projectToken: build.projectToken, region: build.region });

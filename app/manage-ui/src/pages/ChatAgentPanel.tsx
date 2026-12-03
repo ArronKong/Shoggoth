@@ -1,10 +1,12 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { getAgent, getAgentFile, listCronJobs } from "../api/client";
+import { ApiError, getAgent, getAgentFile, listCronJobs, updateAgent } from "../api/client";
 import type { UnifiedCronJob } from "../types";
 import AgentAvatar from "../components/AgentAvatar";
 import AgentSoulDocument from "../components/AgentSoulDocument";
 import BackendTabIcon from "../components/BackendTabIcon";
+import { usePrompt, useToast } from "../components/ui";
+import { measureTelemetry } from "../lib/productTelemetry";
 import { usePageCache } from "../lib/usePageCache";
 import ChatAvatarPicker from "./ChatAvatarPicker";
 import styles from "./ChatAgentPanel.module.css";
@@ -16,12 +18,16 @@ export type ChatAgentPanelKind = "profile" | "avatar" | "cron" | "inspiration" |
 
 type ProfileProps = {
   backendId: string; backendName: string; agentId: string; name: string; avatarVersion: number;
+  onRenamed?: (nextId: string, name: string) => Promise<void>;
   onEditAvatar: () => void; onAvatarSaved: (returnToProfile: boolean) => void; onAvatarSavingChange: (saving: boolean) => void;
 };
 
-function Profile({ backendId, backendName, agentId, name, avatarVersion, editingAvatar,
+function Profile({ backendId, backendName, agentId, name, avatarVersion, editingAvatar, onRenamed,
   onEditAvatar, onAvatarSaved, onAvatarSavingChange }: ProfileProps & { editingAvatar: boolean }) {
   const { t } = useTranslation();
+  const prompt = usePrompt();
+  const toast = useToast();
+  const [renaming, setRenaming] = useState(false);
   const avatarTrigger = useRef<HTMLButtonElement>(null);
   const wasEditingAvatar = useRef(false);
   useLayoutEffect(() => {
@@ -33,6 +39,26 @@ function Profile({ backendId, backendName, agentId, name, avatarVersion, editing
   const detail = usePageCache(`chat-agent-profile:${scope}`, () => getAgent(backendId, agentId));
   const soul = usePageCache(`chat-agent-soul:${scope}`, () => getAgentFile(backendId, agentId, "SOUL.md"));
   const displayName = detail.data?.name || name;
+  const rename = async (trigger: HTMLButtonElement) => {
+    const current = detail.data;
+    if (!current || !onRenamed || renaming) return;
+    const newName = await prompt({ title: t("chat.renameAgent"), defaultValue: displayName, required: true });
+    if (!newName || newName === displayName || !trigger.isConnected) return;
+    setRenaming(true);
+    try {
+      const nextId = await measureTelemetry("agent_update", backendId, () =>
+        updateAgent(backendId, agentId, { name: newName, expectedUpdatedAt: current.updatedAt }));
+      if (nextId === agentId) detail.replace({ ...current, name: newName });
+      await onRenamed(nextId, newName);
+      if (nextId === agentId) await detail.refresh();
+    } catch (error) {
+      toast.error(error instanceof ApiError && error.code === "AGENT_NAME_CONFLICT"
+        ? t("agents.nameConflict") : error instanceof Error ? error.message : String(error));
+      await detail.refresh();
+    } finally {
+      setRenaming(false);
+    }
+  };
   const profileBody = `${styles.body} ${styles.profileBody}`;
   if (editingAvatar) return <div className={profileBody} key="avatar">
     <ChatAvatarPicker agentId={agentId} name={displayName} version={avatarVersion}
@@ -46,7 +72,11 @@ function Profile({ backendId, backendName, agentId, name, avatarVersion, editing
         <span className={styles.avatarAction} aria-hidden="true">{t("chat.change")}</span>
       </button>
       <div className={styles.identity}>
-        <div className={styles.name}>{displayName}</div>
+        <div className={styles.name}>{onRenamed ? <button type="button" className={styles.nameButton}
+          title={t("chat.renameAgent")} aria-label={`${displayName} · ${t("chat.renameAgent")}`}
+          aria-haspopup="dialog" disabled={renaming || !detail.data} onClick={event => void rename(event.currentTarget)}>
+          {displayName}
+        </button> : displayName}</div>
         <div className={`${styles.backend} ${styles.profileMeta}`}>
           <BackendTabIcon backend={backendId} label={backendName} />
           <span>{backendName}</span>

@@ -95,7 +95,7 @@ function sampleHistory(scene: Scene) {
       }];
     case "background-task":
       return [...examples, user("background-user", "后台帮我整理一份浮层验收清单。", now - 90_000),
-        assistant("background-reply", "任务已在后台处理，你可以继续对话。", now - 80_000, background.task.sourceRunId)];
+        assistant("background-reply", "任务已在后台处理，你可以继续对话。", now - 80_000, background.task.sourceRunId ?? undefined)];
     case "page-reader":
       return [...examples, user("page-user", "把检查结果整理成一页。", now - 120_000),
         assistant("page-reply", [{ type: "text", text: "我做了一份浮层走查记录。" }, {

@@ -164,7 +164,7 @@ class GroupChatService {
       || message.originKey.startsWith("user:agent-request:")
       || this.store.getDiscussionBinding(view.group.id, self.id)?.sessionKey !== run.sourceId) {
       throw serviceError("MCP_TOOL_FORBIDDEN", kind === "cron"
-        ? "群定时任务需要当前群回合中用户直接授权" : "群守望需要当前群回合中用户直接授权");
+        ? "群定时任务需要当前群回合中用户直接授权" : "在群聊中启用「帮你盯」需要用户在当前群回合直接授权");
     }
     return { ownerScope: view.ownerScope, groupId: view.group.id, memberId: self.id, messageId: message.id };
   }

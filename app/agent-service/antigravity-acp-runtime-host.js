@@ -363,13 +363,6 @@ class AntigravityAcpRuntimeHost {
     this.killProcessGroup = options.killProcessGroup || defaultKillProcessGroup;
     this.processGroupExists = options.processGroupExists || defaultProcessGroupExists;
     this.verifyServer = options.verifyServer || verifyAntigravityAcpServer;
-    this.resolveMcpTimeoutBootstrap = options.resolveMcpTimeoutBootstrap
-      || require("./antigravity-mcp-timeout-bootstrap").resolveAntigravityMcpTimeoutBootstrap;
-    this.createMcpTimeoutBridge = options.createMcpTimeoutBridge
-      || (input => new (require("./antigravity-mcp-timeout-bridge").AntigravityMcpTimeoutBridge)(input));
-    this.mcpTimeoutBridge = null;
-    this.mcpTimeoutEnv = null;
-    this.mcpTimeoutRegistrations = new Map();
     this.now = options.now || Date.now;
     this.randomUUID = options.randomUUID || crypto.randomUUID;
     this.onDiagnostic = typeof options.onDiagnostic === "function" ? options.onDiagnostic : null;
@@ -492,17 +485,6 @@ class AntigravityAcpRuntimeHost {
         paths: this.paths, acpHome: this.acpHome });
     }
     if (this.server.contracts?.nativeToolResults === 1) this.nativeToolResults = new AntigravityNativeToolResults({ home: this.home });
-    if (this.server.contracts?.mcpTimeout === 1) {
-      const bootstrapPath = this.resolveMcpTimeoutBootstrap();
-      this.mcpTimeoutBridge = this.createMcpTimeoutBridge({ paths: this.paths, server: this.server, bootstrapPath,
-        getAcpPid: () => this.child?.pid,
-        onFatal: error => {
-          if (!["stopping", "stopped", "failed"].includes(this.state)) void this._fatal(error);
-        } });
-      const env = await this.mcpTimeoutBridge.start();
-      this.mcpTimeoutEnv = { ...env, ANTIGRAVITY_HARNESS_PATH: bootstrapPath };
-      this.registeredSecrets.push(env.SHOGGOTH_AGY_TIMEOUT_TOKEN);
-    }
     const readSystemProxy = this.options.readSystemProxyEnvironment || readMacSystemProxyEnvironmentAsync;
     const systemProxyEnvironment = await readSystemProxy({ platform: this.platform });
     if (this.state !== "starting") throw hostError("RUNTIME_HOST_TERMINATED", "Antigravity host stopped before spawn");
@@ -552,7 +534,7 @@ class AntigravityAcpRuntimeHost {
   _spawnEnvironment(systemProxyEnvironment) {
     // The server may start a browser OAuth flow when credentials are missing.
     // Background runs must never open a window; login happens only from Settings.
-    return { ...antigravityAcpSpawnEnvironment({
+    return antigravityAcpSpawnEnvironment({
       parentEnv: this.parentEnv,
       userHome: this.userHome,
       home: this.runtimeEnvironment.spawnEnv.HOME,
@@ -560,7 +542,7 @@ class AntigravityAcpRuntimeHost {
       credentialStorage: this.credentialStorage,
       systemProxyEnvironment,
       openBrowser: false,
-    }), ...this.mcpTimeoutEnv };
+    });
   }
 
   _onStderr(chunk) {
@@ -859,16 +841,11 @@ class AntigravityAcpRuntimeHost {
       this._revokeMcpTicket(descriptor.reservationId);
       throw hostError("RUNTIME_HOST_TERMINATED", "Antigravity host stopped while preparing MCP");
     }
+    // The official harness supplies the MCP connection and tool call deadlines.
     const mcpServer = {
       name: descriptor.name, command: descriptor.command, args: [...descriptor.args],
       env: descriptor.env.map(entry => ({ name: entry.name, value: entry.value })),
     };
-    if (this.mcpTimeoutBridge) {
-      try {
-        const unregister = this.mcpTimeoutBridge.registerMcpServer(mcpServer);
-        if (descriptor.reservationId) this.mcpTimeoutRegistrations.set(descriptor.reservationId, unregister);
-      } catch (error) { this._revokeMcpTicket(descriptor.reservationId); throw error; }
-    }
     return {
       reservationId: typeof descriptor.reservationId === "string" ? descriptor.reservationId : null,
       mcpServers: [mcpServer],
@@ -898,8 +875,6 @@ class AntigravityAcpRuntimeHost {
 
   _revokeMcpTicket(reservationId) {
     if (!reservationId) return;
-    this.mcpTimeoutRegistrations.get(reservationId)?.();
-    this.mcpTimeoutRegistrations.delete(reservationId);
     try { this.mcpGateIssuer.revokeMcpServer({ reservationId }); }
     catch { this._diagnostic("RUNTIME_MCP_GATE_CLEANUP_FAILED"); }
     this.ownedMcpReservations.delete(reservationId);
@@ -2006,15 +1981,9 @@ class AntigravityAcpRuntimeHost {
     }
     this.activeTurns.clear();
     try { await this.rpc?.terminate(); } catch {}
-    let timeoutBridgeCleanupError;
-    try { await this.mcpTimeoutBridge?.close(); }
-    catch (error) { this.cleanupIncomplete = true; timeoutBridgeCleanupError = error; }
-    this.mcpTimeoutEnv = null;
-    this.mcpTimeoutRegistrations.clear();
     const child = this.child;
     if (!child) {
       this.workspaceExecutionHome?.dispose(); this.workspaceExecutionHome = null;
-      if (timeoutBridgeCleanupError && !fromFatal) throw timeoutBridgeCleanupError;
       return;
     }
     let exists = !this.childClosed;
@@ -2042,7 +2011,6 @@ class AntigravityAcpRuntimeHost {
     this._releaseLiveTurns();
     this.workspaceExecutionHome?.dispose();
     this.workspaceExecutionHome = null;
-    if (timeoutBridgeCleanupError && !fromFatal) throw timeoutBridgeCleanupError;
   }
 }
 

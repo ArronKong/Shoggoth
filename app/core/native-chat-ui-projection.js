@@ -41,7 +41,10 @@ function reduceNativeContent(state, runId, event) {
     part = { type: "text", segmentId, text: event.type === "text.delta"
       ? `${previous?.text || ""}${payload.delta || ""}` : payload.text || "",
       ...(payload.phase === "commentary" || previous?.activity ? { activity: true } : {}),
+      ...(event.type === "text" && payload.inspirationCitations?.length
+        ? { inspirationCitations: payload.inspirationCitations } : {}),
       ...(typeof payload.sourceEventId === "string" ? { sourceEventId: payload.sourceEventId } : {}) };
+    if (part.inspirationCitations?.length) view.hasUi = true;
   } else return view;
   const index = view.parts.findIndex(value => value.segmentId === part.segmentId);
   if (index < 0) view.parts.push(part); else view.parts[index] = part;
@@ -69,7 +72,7 @@ function nativeHistoryContent(messages, runId) {
           : { ...raw, segmentId: raw.segmentId || fallbackId };
       if (seen.has(part.segmentId)) continue;
       seen.add(part.segmentId); parts.push(part);
-      hasUi ||= part.type === "page_artifact";
+      hasUi ||= part.type === "page_artifact" || Boolean(part.inspirationCitations?.length);
     }
   }
   return { runId, parts, hasUi };

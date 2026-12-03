@@ -8,6 +8,7 @@ const path = require("node:path");
 const { promisify } = require("node:util");
 const { resolveGoogleWorkspaceCli, signedIn } = require("./agent-service/google-workspace-cli");
 const { validateDesktopPreset } = require("./agent-service/mcp-desktop-presets");
+const { readGoogleWorkspaceClient, sameGoogleDesktopClient } = require("./agent-service/google-desktop-client");
 const { serviceError } = require("./agent-service/security");
 const services = require("./core/google-workspace-services.json");
 
@@ -18,8 +19,8 @@ const phases = { install: "installing", import: "choosingFile", login: "signingI
 const enableApisUrl = new URL("https://console.cloud.google.com/flows/enableapi");
 enableApisUrl.searchParams.set("apiid", Object.values(services).flat().join(","));
 
-function verifiedCommand(env = process.env) {
-  const command = resolveGoogleWorkspaceCli(env);
+function verifiedCommand(env = process.env, homeDir) {
+  const command = resolveGoogleWorkspaceCli(env, homeDir);
   validateDesktopPreset(command, [], command);
   return command;
 }
@@ -73,8 +74,7 @@ async function readDesktopClient(file) {
   finally { await handle?.close(); }
 }
 
-async function importDesktopClient(command, file, { env, signal, run }) {
-  const credential = await readDesktopClient(file);
+async function importDesktopClient(command, credential, { env, signal, run }) {
   signal.throwIfAborted();
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "shoggoth-gws-client-"));
   try {
@@ -88,6 +88,15 @@ async function importDesktopClient(command, file, { env, signal, run }) {
     operation.child.stdin.on("error", () => {}); operation.child.stdin.end("Y\n");
     await operation;
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
+}
+
+function configureGoogleWorkspaceClient({ clientId, clientSecret }, { homeDir, env = process.env, run = runFile }) {
+  const cliEnv = { ...env, HOME: homeDir };
+  const credential = { installed: {
+    client_id: clientId, client_secret: clientSecret, auth_uri: "https://accounts.google.com/o/oauth2/v2/auth",
+    token_uri: "https://oauth2.googleapis.com/token", redirect_uris: ["http://localhost"],
+  } };
+  return importDesktopClient(verifiedCommand(cliEnv, homeDir), credential, { env: cliEnv, signal: AbortSignal.timeout(22000), run });
 }
 
 function googleAuthorizationUrl(line) {
@@ -148,16 +157,20 @@ function signInGoogleWorkspace(command, bundle, { env, signal, openBrowser, spaw
 
 class GoogleWorkspaceSetup {
   constructor({ homeDir = os.homedir(), env = process.env, selectClient, openExternal, onAuthorized,
+    sharedClientStatus, saveSharedClient, configureSharedClient,
     run = runFile, spawnChild = spawn, resolve, install = installGoogleWorkspaceCli } = {}) {
-    Object.assign(this, { homeDir, env: { ...env, HOME: homeDir }, selectClient, openExternal, onAuthorized, run, spawnChild, install });
-    this.resolve = resolve || (() => verifiedCommand(this.env));
+    Object.assign(this, { homeDir, env: { ...env, HOME: homeDir }, selectClient, openExternal, onAuthorized,
+      sharedClientStatus, saveSharedClient, configureSharedClient, run, spawnChild, install });
+    this.resolve = resolve || (() => verifiedCommand(this.env, this.homeDir));
   }
 
   async account() {
     const status = await googleWorkspaceStatus({ resolve: this.resolve, run: (cmd, args, options) => this.run(cmd, args, { ...options, cwd: this.homeDir, env: this.env }) });
-    const configured = status.state === "signedIn" || status.state !== "missing"
+    const workspaceNeedsSetup = !!(await this.sharedClientStatus?.())?.workspaceNeedsSetup;
+    const configured = workspaceNeedsSetup || status.state === "signedIn" || status.state !== "missing"
       && await fs.stat(path.join(this.homeDir, "Library", "Application Support", "gwscli", "client_credentials.json")).then(s => s.isFile(), () => false);
-    this.lastAccount = { state: status.state, configured };
+    this.lastAccount = { state: status.state === "signedIn" && workspaceNeedsSetup ? "signedOut" : status.state, configured,
+      ...(workspaceNeedsSetup ? { workspaceNeedsSetup } : {}) };
     return this.lastAccount;
   }
 
@@ -202,15 +215,23 @@ class GoogleWorkspaceSetup {
       if (!file) return;
     }
     signal.throwIfAborted();
-    const account = await this.account();
-    // Existing grants also cover a session that was established while the picker was open.
-    if (account.state !== "signedIn" || action === "authorizeWrite") {
-      if (file) {
-        job.phase = "signingIn";
-        await importDesktopClient(command, file, { env: this.env, signal, run: this.run });
-      } else if (!account.configured) {
-        throw serviceError("GOOGLE_WORKSPACE_CLIENT_REQUIRED");
+    let account = await this.account();
+    if (file) {
+      job.phase = "signingIn";
+      const credential = await readDesktopClient(file);
+      signal.throwIfAborted();
+      const { client_id, client_secret } = credential.installed;
+      const client = { clientId: client_id, clientSecret: client_secret };
+      await this.saveSharedClient?.(client);
+      if (!sameGoogleDesktopClient(client, readGoogleWorkspaceClient(this.homeDir))) {
+        await importDesktopClient(command, credential, { env: this.env, signal, run: this.run });
       }
+      account = await this.account();
+    }
+    if (account.state !== "signedIn" || action === "authorizeWrite") {
+      if (!account.configured) throw serviceError("GOOGLE_WORKSPACE_CLIENT_REQUIRED");
+      if (account.workspaceNeedsSetup) await this.configureSharedClient();
+      signal.throwIfAborted();
       await signInGoogleWorkspace(command, action === "authorizeWrite" ? "full" : "readonly", {
         env: this.env, signal, spawnChild: this.spawnChild, openBrowser: async url => {
           signal.throwIfAborted();
@@ -241,4 +262,4 @@ function publicGoogleWorkspaceError(error, fallback = "MCP_SERVER_CONNECTION_FAI
     "GOOGLE_WORKSPACE_CONNECT_FAILED"].includes(code) ? code : fallback;
 }
 
-module.exports = { GoogleWorkspaceSetup, googleWorkspaceStatus, publicGoogleWorkspaceError };
+module.exports = { GoogleWorkspaceSetup, configureGoogleWorkspaceClient, googleWorkspaceStatus, publicGoogleWorkspaceError };

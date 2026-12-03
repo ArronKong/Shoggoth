@@ -9,7 +9,7 @@ const CHANNELS = Object.fromEntries(["preferences", "capture-shortcut", "set-sho
 
 function createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeImage, globalShortcut, screen, ipcMain,
   configStore, getMainWindow, showMainWindow, getUiOrigin, getLocale, stopBackend, quit }) {
-  let window = null, tray = null, disposed = false, busy = false, loaded = false, presenting = false;
+  let window = null, tray = null, disposed = false, busy = false, loaded = false, presenting = false, capturing = false;
   let stoppingBackend = false;
   let visibleRequested = false, presentationId = 0;
   let hideTimer = null;
@@ -44,7 +44,7 @@ function createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeI
     return true;
   };
   const hide = () => {
-    if (!window || window.isDestroyed() || busy || !visibleRequested) return;
+    if (!window || window.isDestroyed() || busy || capturing || !visibleRequested) return;
     visibleRequested = false;
     const id = ++presentationId;
     window.setIgnoreMouseEvents(true, { forward: true });
@@ -83,7 +83,7 @@ function createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeI
     instance.on("blur", () => { if (instance.isVisible() && !instance.isFocused()) hide(); });
     instance.on("closed", () => { if (window === instance) {
       clearTimeout(hideTimer); hideTimer = null;
-      window = null; loaded = false; busy = false; visibleRequested = false; presentationId++;
+      window = null; loaded = false; busy = false; capturing = false; visibleRequested = false; presentationId++;
     } });
     void instance.loadURL(`${getUiOrigin()}/#/desktop-inspiration`).catch(() => { if (!instance.isDestroyed()) instance.destroy(); });
   };
@@ -188,8 +188,27 @@ function createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeI
       { label: zh ? "退出 Shoggoth" : "Quit Shoggoth", click: quit },
     ]));
   });
+  const suspendForCapture = () => {
+    if (disposed || !window || window.isDestroyed() || !visibleRequested || !window.isVisible()) return false;
+    capturing = true;
+    window.hide();
+    return true;
+  };
+  const restoreAfterCapture = (focus = false) => {
+    const wasCapturing = capturing;
+    capturing = false;
+    if (!wasCapturing || disposed || !window || window.isDestroyed() || !visibleRequested) return false;
+    presenting = true;
+    try {
+      window.showInactive();
+      if (focus) window.focus();
+    } finally {
+      presenting = false;
+    }
+    return true;
+  };
   register(configured());
-  return { toggle, getWindow: () => window, isPresenting: () => presenting, getTrayBounds: () => tray?.getBounds(), state,
+  return { toggle, getWindow: () => window, isPresenting: () => presenting, suspendForCapture, restoreAfterCapture, getTrayBounds: () => tray?.getBounds(), state,
     dispose() {
       disposed = true; stopCapture();
       clearTimeout(hideTimer); hideTimer = null;

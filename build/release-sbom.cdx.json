@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Shoggoth",
-      "version": "0.8.394",
+      "version": "0.8.407",
       "licenses": [
         {
           "license": {
@@ -14,8 +14,8 @@
           }
         }
       ],
-      "bom-ref": "pkg:generic/shoggoth@0.8.394",
-      "purl": "pkg:generic/shoggoth@0.8.394",
+      "bom-ref": "pkg:generic/shoggoth@0.8.407",
+      "purl": "pkg:generic/shoggoth@0.8.407",
       "properties": [
         {
           "name": "shoggoth:release-metadata",
@@ -1873,44 +1873,14 @@
     },
     {
       "type": "library",
-      "name": "@isaacs/fs-minipass",
-      "version": "4.0.1",
-      "bom-ref": "pkg:npm/%40isaacs/fs-minipass@4.0.1",
-      "purl": "pkg:npm/%40isaacs/fs-minipass@4.0.1",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "c209bd1219768e97aa3f7cf0ffb9a8de4447169e4c10386a01dc32d5f4c69070309e418e56c829bd084bf01e67d6a95bd358d5de7fdb23465f669e65580d64e3"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "ISC"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "shoggoth:dependency-scopes",
-          "value": "desktop"
-        },
-        {
-          "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "@isaacs/nonrecursive-glob-match",
-      "version": "1.0.3",
-      "bom-ref": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.0.3",
-      "purl": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.0.3",
+      "version": "1.1.0",
+      "bom-ref": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.1.0",
+      "purl": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.1.0",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "488ee4c8a1eae175c3468cf0fabf4695166489ad59905ae92d6f7caf6202d81a6bf18905184ddfbe3ce6c421b4c7bf00fbeebd1e60cdac3bd23180599871a928"
+          "content": "18f9bf0dbbe4e512e68519f15c86bb9d3a4ad31b65e04d308f432c96cb8d889d45211394fb6fbd960502fdd805ec4cb84025a17c4b20c6294c44c09d1cf7c37f"
         }
       ],
       "licenses": [
@@ -4798,13 +4768,13 @@
     {
       "type": "library",
       "name": "brace-expansion",
-      "version": "5.0.12",
-      "bom-ref": "pkg:npm/brace-expansion@5.0.12",
-      "purl": "pkg:npm/brace-expansion@5.0.12",
+      "version": "5.1.2",
+      "bom-ref": "pkg:npm/brace-expansion@5.1.2",
+      "purl": "pkg:npm/brace-expansion@5.1.2",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "628bd0debce168b308ac38cd0cc90d4b4d6d79af77aa11211b9c72f1febe47497e770dca8bee6c0a822823de368ae2d94c75a881692d830543854d3d88d12299"
+          "content": "10b858dc911eac805b8605beae1d3ff2096464068caa7d71dc102fa77c9350b4841a8ccc2bfe4f4fa59374182c76f26ac309afecc01034ec9d7d86ef2b55607f"
         }
       ],
       "licenses": [
@@ -5111,36 +5081,6 @@
         {
           "license": {
             "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "shoggoth:dependency-scopes",
-          "value": "desktop"
-        },
-        {
-          "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "chownr",
-      "version": "3.0.0",
-      "bom-ref": "pkg:npm/chownr@3.0.0",
-      "purl": "pkg:npm/chownr@3.0.0",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "f88c7363d05939077f5ee60f466aef1158c5fe7aa3e64813e2412aed5a1fac3a0cd4cc6846311692b082dc4b4b8b9f5355ac314c09fea2b27015072ba84375fa"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "BlueOak-1.0.0"
           }
         }
       ],
@@ -5818,13 +5758,13 @@
     {
       "type": "library",
       "name": "cross-spawn",
-      "version": "7.0.6",
-      "bom-ref": "pkg:npm/cross-spawn@7.0.6",
-      "purl": "pkg:npm/cross-spawn@7.0.6",
+      "version": "7.1.2",
+      "bom-ref": "pkg:npm/cross-spawn@7.1.2",
+      "purl": "pkg:npm/cross-spawn@7.1.2",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "b95d903963f69d6ceccb668ca7c69189b862f5d9731791e0879487681f4e893184c834e2249cb1d2ecb9d505ddc966ed00736e6b85c9cd429c6b73b3294777bc"
+          "content": "f013cadabfac2960bcb038a74702f0ac532ada55d3041c33618101f4b882ce77ccbab3a2e053af41f96add738b186f873dd3125697be93fb3debe02d0c43a03e"
         }
       ],
       "licenses": [
@@ -7956,13 +7896,13 @@
     {
       "type": "library",
       "name": "glob",
-      "version": "14.0.3",
-      "bom-ref": "pkg:npm/glob@14.0.3",
-      "purl": "pkg:npm/glob@14.0.3",
+      "version": "14.0.6",
+      "bom-ref": "pkg:npm/glob@14.0.6",
+      "purl": "pkg:npm/glob@14.0.6",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "035be32300b7aa9742b28e39230d76ee09e9eec3e1aa063c9544210eb02b22cf866e67da6953c5ba8cb2ed6c8b4fd10f642459ee3eda2ddc1485098759eb04a3"
+          "content": "3b05e354fdacbd8e44c8b63be557a4f7a0bca8ae3782aaede31b19faa4882dd9da12224f5e477ada671f512371fd3404ad045dbb9b8ce6417aeec7ce36b6a02b"
         }
       ],
       "licenses": [
@@ -10566,13 +10506,13 @@
     {
       "type": "library",
       "name": "minimatch",
-      "version": "11.0.3",
-      "bom-ref": "pkg:npm/minimatch@11.0.3",
-      "purl": "pkg:npm/minimatch@11.0.3",
+      "version": "11.0.10",
+      "bom-ref": "pkg:npm/minimatch@11.0.10",
+      "purl": "pkg:npm/minimatch@11.0.10",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "8a7cbfe343c41a4349439fcfbfacf79e6e856d101bcb7d86799463094264d969cd0db80f49371d23e0c3bcbaac801743e1c0f9b0cb4c85ea8f3e77a10826bc37"
+          "content": "2f7fdc8e143913a95fb74542a7fda63b721cef8467bad2b2debcfb886c29ffac3584a70edbada0dab6df69c172c3a7818a0e4e748d27bb93e9b80d3f590b3d4f"
         }
       ],
       "licenses": [
@@ -10699,36 +10639,6 @@
         {
           "license": {
             "id": "BlueOak-1.0.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "shoggoth:dependency-scopes",
-          "value": "desktop"
-        },
-        {
-          "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "minizlib",
-      "version": "3.1.0",
-      "bom-ref": "pkg:npm/minizlib@3.1.0",
-      "purl": "pkg:npm/minizlib@3.1.0",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "299c58a350549160f64d514baf4310a0cf2f5148a0583dcb943f376bfef906a0bee2a1341dbd55a39bf516071f68d5ef7d7cebfb912143a8a783f09a0628d397"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
           }
         }
       ],
@@ -12155,6 +12065,36 @@
     },
     {
       "type": "library",
+      "name": "pusher-js",
+      "version": "8.6.0",
+      "bom-ref": "pkg:npm/pusher-js@8.6.0",
+      "purl": "pkg:npm/pusher-js@8.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "c128493df092fe4624081573556ebbc1af5c9d02201d3b3310ad971cdac590e806aeeb86c34f35684440c5f4637dd154f96708b7cc7a76f6f09135b8899b90f1"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "macos-production-input"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "pvtsutils",
       "version": "1.3.6",
       "bom-ref": "pkg:npm/pvtsutils@1.3.6",
@@ -12456,13 +12396,13 @@
     {
       "type": "library",
       "name": "react-router-dom",
-      "version": "7.18.4",
-      "bom-ref": "pkg:npm/react-router-dom@7.18.4",
-      "purl": "pkg:npm/react-router-dom@7.18.4",
+      "version": "7.18.7",
+      "bom-ref": "pkg:npm/react-router-dom@7.18.7",
+      "purl": "pkg:npm/react-router-dom@7.18.7",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "cab7e62472290c6eed682a6a2a34f51b907aab73b62be44df3f7e035fd254e30b088f6d0d1e8babd75fd663411fbb95df13afb679c66c8c9d9f1826ba6159053"
+          "content": "101581295d538ef49c79b008be2768c0dd017e1f4183ba79e080c1455264157cf4c0129305b94334bc54bc27b0c7f19dcd3882ed5595fcc3a35aab0b58433280"
         }
       ],
       "licenses": [
@@ -12486,13 +12426,13 @@
     {
       "type": "library",
       "name": "react-router",
-      "version": "7.18.4",
-      "bom-ref": "pkg:npm/react-router@7.18.4",
-      "purl": "pkg:npm/react-router@7.18.4",
+      "version": "7.18.7",
+      "bom-ref": "pkg:npm/react-router@7.18.7",
+      "purl": "pkg:npm/react-router@7.18.7",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "3d43d070c84c19102c94b72fb653f3fe49b304458f84b7602c5acbee92cd7a904be9d5f49568f8583d9c518560602b93de3c6f82160583cd5c0d38f8e0385eb5"
+          "content": "9d797aef6145a1bca6558fd8c1ba340e795757ff955ce079a4eb2509eb95aa87a0c302fbb1abb6c8049dc86a161ef3d1c40a2a501ac08856517658b89d3ed6a3"
         }
       ],
       "licenses": [
@@ -13414,13 +13354,13 @@
     {
       "type": "library",
       "name": "set-cookie-parser",
-      "version": "2.7.2",
-      "bom-ref": "pkg:npm/set-cookie-parser@2.7.2",
-      "purl": "pkg:npm/set-cookie-parser@2.7.2",
+      "version": "2.7.3",
+      "bom-ref": "pkg:npm/set-cookie-parser@2.7.3",
+      "purl": "pkg:npm/set-cookie-parser@2.7.3",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "a1e33596953f52f853c70fa0ddc21fc571f225173fba275ddf22b53f6e368331ddb34b9d401633b37cbc8f8802096f9927b69dd3272d95df1160ef9b76eae5bf"
+          "content": "8ab647b53aaeacb9dae7b2901bfb3e7f33b0bff27a5d21f872cf0cfefb2b637b82690dd2ebe40982e007d1674de3b497964f36be8319e276963107fc7dd12822"
         }
       ],
       "licenses": [
@@ -14104,13 +14044,13 @@
     {
       "type": "library",
       "name": "tar",
-      "version": "7.5.22",
-      "bom-ref": "pkg:npm/tar@7.5.22",
-      "purl": "pkg:npm/tar@7.5.22",
+      "version": "8.1.0",
+      "bom-ref": "pkg:npm/tar@8.1.0",
+      "purl": "pkg:npm/tar@8.1.0",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "3053bf433bed00e9896e484e6824ef6c670537d2fd6fe26e9c8b03c1a2a58d239d70b31e6b7349d64f54b33feb8dd7d25d3ab875fcdf792ed6e29e1838000778"
+          "content": "d10b026b4e3093485d74458ce2148d32d81ec2182f1535be2b330a273b122063b6fec9c45b2683f6cef6a7d22cf125c7bdb77ab318c89f3cd3dfdff2c4e5934f"
         }
       ],
       "licenses": [
@@ -14454,6 +14394,36 @@
         {
           "name": "shoggoth:dependency-scopes",
           "value": "desktop,frontend"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "macos-production-input"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tweetnacl",
+      "version": "1.0.3",
+      "bom-ref": "pkg:npm/tweetnacl@1.0.3",
+      "purl": "pkg:npm/tweetnacl@1.0.3",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "eabb7e44deda3a2d6718cc82e176b90dd622ba497651609b7097eded887145e046403ece00cf0f6f1c3a60ca38af676234403c1449aedf660e9fdae16a2139cb"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Unlicense"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
         },
         {
           "name": "shoggoth:distribution",
@@ -15184,13 +15154,13 @@
     {
       "type": "library",
       "name": "ws",
-      "version": "8.21.0",
-      "bom-ref": "pkg:npm/ws@8.21.0",
-      "purl": "pkg:npm/ws@8.21.0",
+      "version": "8.23.1",
+      "bom-ref": "pkg:npm/ws@8.23.1",
+      "purl": "pkg:npm/ws@8.23.1",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "56ca76f1bec345c8a6150bebaaed967a4df3d626310c25aa1d807c42c9e4fd2e117da090ccf18fc8136e563255ddc77a5222ad52da7ab0d33bee05afcdc087fa"
+          "content": "d6bcd60d237434e8b7b69c201ec404c63591a0a506b630a427681945a691b738582dba0ccad388f698fd3d4ef20a0637edabaa75de0ec8ba1f6436e47ae6663c"
         }
       ],
       "licenses": [
@@ -15287,36 +15257,6 @@
         {
           "license": {
             "id": "ISC"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "shoggoth:dependency-scopes",
-          "value": "desktop"
-        },
-        {
-          "name": "shoggoth:distribution",
-          "value": "development-or-other-platform"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "yallist",
-      "version": "5.0.0",
-      "bom-ref": "pkg:npm/yallist@5.0.0",
-      "purl": "pkg:npm/yallist@5.0.0",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "620bd44dfc2ac9ced45d532b07e4889ac5584a64d2f17fed4abb5d35930898cfa7efe413ae2457c978a6d2606b4d735eab3545d0a5868073de8b2562145acd0f"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "BlueOak-1.0.0"
           }
         }
       ],
@@ -15863,7 +15803,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/shoggoth@0.8.394",
+      "ref": "pkg:generic/shoggoth@0.8.407",
       "dependsOn": [
         "pkg:generic/cua-driver@0.22.0",
         "pkg:generic/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
@@ -15926,8 +15866,7 @@
         "pkg:npm/%40floating-ui/utils@0.2.11",
         "pkg:npm/%40hono/node-server@2.1.11",
         "pkg:npm/%40huggingface/tokenizers@0.2.0",
-        "pkg:npm/%40isaacs/fs-minipass@4.0.1",
-        "pkg:npm/%40isaacs/nonrecursive-glob-match@1.0.3",
+        "pkg:npm/%40isaacs/nonrecursive-glob-match@1.1.0",
         "pkg:npm/%40malept/cross-spawn-promise@2.0.0",
         "pkg:npm/%40malept/flatpak-bundler@0.4.0",
         "pkg:npm/%40modelcontextprotocol/client@2.3.1",
@@ -16022,7 +15961,7 @@
         "pkg:npm/boolean@3.2.0",
         "pkg:npm/brace-expansion@1.1.21",
         "pkg:npm/brace-expansion@2.1.7",
-        "pkg:npm/brace-expansion@5.0.12",
+        "pkg:npm/brace-expansion@5.1.2",
         "pkg:npm/buffer-from@1.1.2",
         "pkg:npm/builder-util-runtime@9.7.0",
         "pkg:npm/builder-util@26.15.3",
@@ -16033,7 +15972,6 @@
         "pkg:npm/call-bind-apply-helpers@1.0.2",
         "pkg:npm/call-bound@1.0.4",
         "pkg:npm/chalk@4.1.2",
-        "pkg:npm/chownr@3.0.0",
         "pkg:npm/chromium-pickle-js@0.2.0",
         "pkg:npm/ci-info@4.3.1",
         "pkg:npm/ci-info@4.4.0",
@@ -16056,7 +15994,7 @@
         "pkg:npm/cors@2.8.6",
         "pkg:npm/cron-parser@5.4.0",
         "pkg:npm/cross-dirname@0.1.0",
-        "pkg:npm/cross-spawn@7.0.6",
+        "pkg:npm/cross-spawn@7.1.2",
         "pkg:npm/csstype@3.2.3",
         "pkg:npm/debug@4.4.3",
         "pkg:npm/decompress-response@6.0.0",
@@ -16127,7 +16065,7 @@
         "pkg:npm/get-intrinsic@1.3.0",
         "pkg:npm/get-proto@1.0.1",
         "pkg:npm/get-stream@5.2.0",
-        "pkg:npm/glob@14.0.3",
+        "pkg:npm/glob@14.0.6",
         "pkg:npm/glob@7.2.3",
         "pkg:npm/global-agent@3.0.0",
         "pkg:npm/globalthis@1.0.4",
@@ -16214,12 +16152,11 @@
         "pkg:npm/mime@2.6.0",
         "pkg:npm/mimic-response@1.0.1",
         "pkg:npm/mimic-response@3.1.0",
-        "pkg:npm/minimatch@11.0.3",
+        "pkg:npm/minimatch@11.0.10",
         "pkg:npm/minimatch@3.1.5",
         "pkg:npm/minimatch@5.1.9",
         "pkg:npm/minimist@1.2.8",
         "pkg:npm/minipass@7.1.3",
-        "pkg:npm/minizlib@3.1.0",
         "pkg:npm/mkdirp@0.5.6",
         "pkg:npm/ms@2.1.3",
         "pkg:npm/nanoid@3.3.20",
@@ -16266,6 +16203,7 @@
         "pkg:npm/proxy-addr@2.0.8",
         "pkg:npm/pump@3.0.4",
         "pkg:npm/punycode.js@2.3.1",
+        "pkg:npm/pusher-js@8.6.0",
         "pkg:npm/pvtsutils@1.3.6",
         "pkg:npm/pvutils@1.2.0",
         "pkg:npm/qrcode-generator@2.0.4",
@@ -16276,8 +16214,8 @@
         "pkg:npm/react-dom@18.3.1",
         "pkg:npm/react-i18next@17.0.8",
         "pkg:npm/react-is@18.3.1",
-        "pkg:npm/react-router-dom@7.18.4",
-        "pkg:npm/react-router@7.18.4",
+        "pkg:npm/react-router-dom@7.18.7",
+        "pkg:npm/react-router@7.18.7",
         "pkg:npm/react-shallow-renderer@16.15.0",
         "pkg:npm/react-test-renderer@18.3.1",
         "pkg:npm/react@18.3.1",
@@ -16308,7 +16246,7 @@
         "pkg:npm/send@1.2.1",
         "pkg:npm/serialize-error@7.0.1",
         "pkg:npm/serve-static@2.2.1",
-        "pkg:npm/set-cookie-parser@2.7.2",
+        "pkg:npm/set-cookie-parser@2.7.3",
         "pkg:npm/setprototypeof@1.2.0",
         "pkg:npm/shebang-command@2.0.0",
         "pkg:npm/shebang-regex@3.0.0",
@@ -16331,7 +16269,7 @@
         "pkg:npm/strip-ansi@6.0.1",
         "pkg:npm/sumchecker@3.0.1",
         "pkg:npm/supports-color@7.2.0",
-        "pkg:npm/tar@7.5.22",
+        "pkg:npm/tar@8.1.0",
         "pkg:npm/temp-file@3.4.0",
         "pkg:npm/temp@0.9.4",
         "pkg:npm/tiny-async-pool@1.3.0",
@@ -16343,6 +16281,7 @@
         "pkg:npm/truncate-utf8-bytes@1.0.2",
         "pkg:npm/ts-algebra@2.0.0",
         "pkg:npm/tslib@2.8.1",
+        "pkg:npm/tweetnacl@1.0.3",
         "pkg:npm/type-fest@0.13.1",
         "pkg:npm/type-is@2.1.0",
         "pkg:npm/typescript@5.9.3",
@@ -16367,11 +16306,10 @@
         "pkg:npm/which@6.0.1",
         "pkg:npm/wrap-ansi@7.0.0",
         "pkg:npm/wrappy@1.0.2",
-        "pkg:npm/ws@8.21.0",
+        "pkg:npm/ws@8.23.1",
         "pkg:npm/xmlbuilder@15.1.1",
         "pkg:npm/y18n@5.0.8",
         "pkg:npm/yallist@4.0.0",
-        "pkg:npm/yallist@5.0.0",
         "pkg:npm/yargs-parser@21.1.1",
         "pkg:npm/yargs@17.7.3",
         "pkg:npm/yauzl@3.4.0",
@@ -16403,7 +16341,7 @@
       "ref": "pkg:npm/%40modelcontextprotocol/client@2.3.1",
       "dependsOn": [
         "pkg:npm/%40modelcontextprotocol/core@2.3.1",
-        "pkg:npm/cross-spawn@7.0.6",
+        "pkg:npm/cross-spawn@7.1.2",
         "pkg:npm/eventsource-parser@3.1.1",
         "pkg:npm/eventsource@3.0.7",
         "pkg:npm/jose@6.2.12",

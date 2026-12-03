@@ -145,7 +145,7 @@
 
 /* 聊天页侧边栏里的群行 */
 .groupAvatar { position: relative; display: inline-block; flex: 0 0 auto; overflow: visible; background: transparent; box-shadow: none; border-radius: 0; isolation: isolate; }
-.groupAvatarItem { position: absolute; width: 50%; height: 50%; border-radius: 50%; box-shadow: 0 0 0 1px light-dark(#f4f4f4, #1c1f26); }
+.groupAvatarItem { position: absolute; width: 50%; height: 50%; border-radius: 50%; box-shadow: 0 0 0 1px light-dark(#f8f8f8, #1c1f26); }
 .groupAvatar[data-group-avatar-count="1"] .groupAvatarItem { inset: 0; width: 100%; height: 100%; }
 .groupAvatar[data-group-avatar-count="2"] .groupAvatarItem { width: 66.6667%; height: 66.6667%; top: 16.6667%; }
 .groupAvatar[data-group-avatar-count="2"] .groupAvatarItem:first-child { left: 0; z-index: 2; }

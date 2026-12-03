@@ -201,17 +201,17 @@ export default function App() {
           steps={[
             { title: "打开图鉴", detail: "从目录跳到要看的组件。" },
             { title: "对照清单", detail: "清单写清了用途和主要 props。" },
-            { title: "只把交互当演示", detail: "控件不会写入或保存数据。" },
+            { title: "试用清单", detail: "点一下条目即可勾选，再点一次取消。" },
           ]}
         />
         <Text>
-          `Checklist`：记录在撰写时的核对状态，读者不能勾选。以下状态截至 2026 年 11 月 28 日（北京时间）。
+          `Checklist` 支持逐项勾选。重新打开同一版本，可继续上次的进度。
         </Text>
         <Checklist
           items={[
-            { text: "骨架组件已写入图鉴", done: true, meta: "已完成" },
-            { text: "图表示例已写入图鉴", done: true, meta: "已完成" },
-            { text: "音视频资源尚未上传", done: false, meta: "仅在清单中说明" },
+            { text: "查看页面骨架", done: true, meta: "页面骨架" },
+            { text: "浏览图表示例", done: true },
+            { text: "试用音视频控件" },
           ]}
         />
         <Text>`Rows`：一行一项的摘要，可带状态。</Text>
@@ -236,7 +236,7 @@ export default function App() {
         <Text>`ProsCons`：优点与缺点并排。</Text>
         <ProsCons
           pros={["示例方案便于对照组件", "数据写在页里，打开即可看"]}
-          cons={["交互结果不会被保存", "没有资源的媒体组件不能硬放"]}
+          cons={["图表视图每次打开时复位", "没有资源的媒体组件不能硬放"]}
           prosHeading="示例优点"
           consHeading="示例限制"
         />

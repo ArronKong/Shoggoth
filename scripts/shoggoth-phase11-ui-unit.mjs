@@ -421,13 +421,14 @@ async function compileClient() {
       && backgroundContinuation > windowStart,
   );
   check(
-    "后台启动成功后只通过 Backend 自身 notifier 触发一次恢复",
+    "自动启动复用同实例的快照，否则由 Backend 重载并发布就绪",
     /shoggothProductHost\.isBackgroundStartupCurrent\(status\)/.test(backgroundContinuationBody)
       && /status\?\.supported\s*===\s*true/.test(backgroundContinuationBody)
       && /status\.loaded\s*===\s*true/.test(backgroundContinuationBody)
       && /status\.enabled\s*===\s*true/.test(backgroundContinuationBody)
       && /status\.needsRepair\s*===\s*false/.test(backgroundContinuationBody)
       && /const stillCurrent\s*=\s*\(\)\s*=>\s*shoggothProductHost\.isBackgroundStartupCurrent\(status\)/.test(backgroundContinuationBody)
+      && /if \(await shoggothBackend\.reuseStartupSnapshot\(\)\) return;/.test(backgroundContinuationBody)
       && /return reloadNativeBackends\(stillCurrent\)/.test(backgroundContinuationBody)
       && /async \(stillCurrent\s*=\s*\(\)\s*=>\s*true\)/.test(reloadBody)
       && /const canReload\s*=\s*\(\)\s*=>\s*hostCanReload\(\)\s*&&\s*stillCurrent\(\)/.test(reloadBody)

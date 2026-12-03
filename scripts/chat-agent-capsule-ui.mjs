@@ -12,7 +12,8 @@ const root = path.resolve(import.meta.dirname, "..");
 const uiRoot = path.join(root, "app/manage-ui");
 const require = createRequire(path.join(root, "package.json"));
 const { startStaticServer } = require("./app/static-server");
-const { build } = createRequire(path.join(uiRoot, "package.json"))("esbuild");
+const requireFromUi = createRequire(path.join(uiRoot, "package.json"));
+const { build } = requireFromUi("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-agent-capsule-"));
 const avatarPreview = process.argv.includes("--avatar-preview");
 let serving = false;
@@ -21,6 +22,7 @@ let assetServer;
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-agent-capsule.tsx")], bundle: true,
     format: "esm", external: ["/fonts/*"], define: { "process.env.NODE_ENV": '"production"' },
+    alias: { react: path.dirname(requireFromUi.resolve("react/package.json")), "react-dom": path.dirname(requireFromUi.resolve("react-dom/package.json")) },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent",
     plugins: [viteArtworkFixturePlugin(root)] });
@@ -79,6 +81,9 @@ app.whenReady().then(async () => {
   let passed = false;
   try {
     await window.loadURL(${JSON.stringify(url)});
+    // The offscreen window needs document focus for Chromium to apply :focus styles.
+    window.webContents.debugger.attach("1.3");
+    await window.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
     console.log(JSON.stringify(await window.webContents.executeJavaScript("window.runCapsuleFixture()", true)));
     // Establish real keyboard modality before testing :focus-visible. Programmatic
     // focus alone retains the preceding pointer modality in Chromium.
@@ -86,7 +91,6 @@ app.whenReady().then(async () => {
     window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Tab" });
     window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab" });
     console.log(JSON.stringify(await window.webContents.executeJavaScript("window.runCapsuleMotionFixture()", true)));
-    window.webContents.debugger.attach("1.3");
     await window.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     console.log(JSON.stringify(await window.webContents.executeJavaScript("window.runCapsuleMotionFixture(true)", true)));
     await window.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
@@ -121,6 +125,8 @@ app.whenReady().then(async () => {
       fs.writeFileSync(${JSON.stringify(reviewDir)} + "/" + view + "-" + theme + "-" + width + ".png", shot.toPNG());
       console.log(JSON.stringify({ view, theme, viewport: [width, height], ...geometry }));
     }
+    await window.loadURL(${JSON.stringify(url)});
+    console.log(JSON.stringify(await window.webContents.executeJavaScript("window.runCreateAvatarFixture()", true)));
     passed = true;
   } catch (error) {
     console.error(error);

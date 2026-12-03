@@ -90,6 +90,7 @@ const refresh = async () => { refreshes++; };
 const host = (type) => (props) => React.createElement(type, props, props.children);
 const passthrough = (props) => React.createElement(React.Fragment, {}, props.children);
 const stubs = {
+  '../i18n/inspirationRecallResources': {},
   '../lib/productTelemetry': { measureTelemetry: (_feature, _backend, run) => run() },
   'react-i18next': { useTranslation: () => ({ t: (key, options) => key.startsWith('chat.') || key.startsWith('chatErrors:') ? chatI18n.t(key, options)
     : options?.returnObjects ? lists[key] ?? [] : errorLabel(key) || key,
@@ -121,6 +122,7 @@ const stubs = {
   '../i18n/chatErrorResources': {},
   '../lib/inspiration-navigation': { rememberInspirationReturn() {} },
   '../lib/backends': { useBackendCatalog: () => [] },
+  '../lib/useScrollFade': { useScrollFade: () => ({}) },
   '../lib/useSessionRuntimeModels': { useSessionRuntimeModels: () => ({ data: undefined, loading: false, error: false, pending: false,
     refresh: async () => {}, select: async () => false }) },
   '../lib/turnTimeline': { stepsFromParts: () => [], turnElapsedMs: () => undefined, formatTurnElapsed: () => '' },
@@ -134,7 +136,7 @@ const stubs = {
   },
   './ChatPromptCard': host('aside'),
   './ChatModelMenu': host('span'),
-  './chatIcons': { IconAttachmentFolder: host('i'), IconModel: host('i'), IconSend: host('i'), IconStop: host('i') },
+  './chatIcons': { IconAttachmentFolder: host('i'), IconExcerptMessage: host('i'), IconModel: host('i'), IconSend: host('i'), IconStop: host('i') },
   './InspirationStatusIcon': { __esModule: true, default: host('i') },
   './InspirationActionIcon': host('i'),
   './InspirationMedia': (props) => React.createElement('div', { 'data-media-editor': true }, React.createElement('textarea', {

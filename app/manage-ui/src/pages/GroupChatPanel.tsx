@@ -6,10 +6,15 @@ import { type ClipboardEvent, type KeyboardEvent, type MouseEvent, lazy, Suspens
 import { useTranslation } from "react-i18next";
 import GroupMemberAvatar from "./GroupMemberAvatar";
 import { GroupMentionAvatarStack } from "./GroupChatMention";
+import ChatSelectionTools from "./ChatSelectionTools";
+import { markExcerptsSent, readableAnnotationText, useChatExcerpts } from "../lib/chatExcerpts";
+import { formatChatAnnotations, parseChatAnnotations, readableAnnotationReply, type AnnotatedMessage } from "../lib/chatAnnotations";
 import GroupChatComposerInput, { type GroupComposerInputHandle, type GroupComposerSelection } from "./GroupChatComposerInput";
 import ChatFileButton, { ChatFileLabel } from "../components/ChatFileButton";
 import ChatPublishedMedia from "../components/ChatPublishedMedia";
 import ChatMediaLightbox, { type ChatLightboxMedia } from "../components/ChatMediaLightbox";
+import WatchMessageAttribution from "./WatchMessageAttribution";
+import { groupWatchMessage } from "../lib/watchMessage";
 import GroupChatMarkdown, { groupAttachmentsOutsideMarkdown } from "./GroupChatMarkdown";
 import FusionLoader from "../components/FusionLoader";
 import ChatLiveActivityBubble from "../components/ChatLiveActivityBubble";
@@ -48,7 +53,7 @@ import { groupReplyBody, groupReplyBubbles } from "../lib/groupReply";
 import { formatChatTime } from "../lib/chatTime";
 import { orderGroupTimeline } from "../lib/groupTimeline";
 import { ChatMessageContextMenu, ChatPinnedMessages, IconCopy, IconPin, IconQuote, IconTrash, MESSAGE_DELETION_ENABLED, MESSAGE_PINNING_ENABLED } from "./ChatMessageActions";
-import { pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
+import { chatSelectionAt, pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
 import ChatResponseMetadata from "./ChatResponseMetadata";
 import { useGroupMessagePresentation } from "../lib/groupMessagePresentation";
 import "./ChatModelMenu.css";
@@ -132,8 +137,8 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   };
   const scopeKey = JSON.stringify([groupId, view?.ownerScope ?? null, ownerEpoch]);
   const presentation = useGroupMessagePresentation(view?.group.id === groupId ? view.ownerScope ?? null : null, groupId);
-  const [messageMenu, setMessageMenu] = useState<{ scope: string; x: number; y: number; message: GroupChatMessage;
-    attachment?: ChatClipboardAttachment } | null>(null);
+  const [messageMenu, setMessageMenu] = useState<({ scope: string; x: number; y: number }
+    & ({ selectedText: string } | { message: GroupChatMessage; attachment?: ChatClipboardAttachment })) | null>(null);
   const [selectedActivityKey, setSelectedActivityKey] = useState<string | null>(null);
   const [messageActivity, setMessageActivity] = useState<{ scope: string; source: GroupMessageActivitySource } | null>(null);
   const [messageUndo, setMessageUndo] = useState<{ scope: string; id: string } | null>(null);
@@ -440,13 +445,33 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       preview: file.attachment?.mimeType.startsWith("image/") ? inspirationMediaUrl(file.attachment.id, true) : null })));
   }, []);
   const ownerScope = view?.ownerScope ?? null;
+  const excerptScope = ownerScope ? JSON.stringify(["group", ownerScope, groupId]) : null;
+  const excerpts = useChatExcerpts(excerptScope);
+  const draftExcerpts = excerpts.filter(item => !item.sent);
+  const annotations = useMemo(() => {
+    const byUser = new Map<string, AnnotatedMessage>(), byReply = new Map<string, AnnotatedMessage>();
+    const latestUser = new Map<string, string>();
+    for (const message of messages) {
+      if (message.author.kind === "user") {
+        latestUser.set(message.threadId, message.id);
+        const parsed = parseChatAnnotations(message.body, excerpts);
+        if (parsed) byUser.set(message.id, parsed);
+      } else if (message.author.kind === "member") {
+        const source = message.replyTo?.author.kind === "user" ? message.replyTo.messageId : latestUser.get(message.threadId);
+        const parsed = source && byUser.get(source);
+        if (parsed) byReply.set(message.id, parsed);
+      }
+    }
+    return { byUser, byReply };
+  }, [messages, excerpts]);
   const replyAttachments = replyTo?.attachments ?? messages.find(message => message.groupId === groupId
     && message.id === replyTo?.id && message.seq === replyTo.seq)?.attachments;
   const composer: GroupComposer = { text: draft, mentionIds, replyTo: replyTo ? { id: replyTo.id, groupId: replyTo.groupId,
-    seq: replyTo.seq, threadId: replyTo.threadId, author: replyTo.author, body: excerptOf(replyTo.body, 600),
+    seq: replyTo.seq, threadId: replyTo.threadId, author: replyTo.author, body: excerptOf(readableAnnotationText(replyTo.body), 600),
     mentions: replyTo.mentions, createdAt: replyTo.createdAt, origin: replyTo.origin, attachments: replyAttachments } : null,
     replyTask: null, requestRef: null, newRequest: false, summaryMemberId: "",
     files: files.map(({ id, name, status, attachment }) => ({ id, name, status, attachment })),
+    ...(draftExcerpts.length ? { excerptRefs: draftExcerpts.map(({ id, comment }) => ({ id, comment })) } : {}),
     ...(targetLock ? { sendTarget: targetLock } : {}),
     ...(mentionSpans?.length ? { mentionSpans } : {}) };
   const composerSignature = JSON.stringify(composer);
@@ -752,7 +777,8 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const sameDraftPending = sendRecords.some(record => record.draftId === draftSessionRef.current?.draftId
     && record.draftRevision === draftSessionRef.current?.revision);
   const send = async () => {
-    const body = groupDraftBody(draftText, mentionableMembers);
+    const body = formatChatAnnotations(groupDraftBody(draftText, mentionableMembers), draftExcerpts,
+      t("excerpt.count", { count: draftExcerpts.length }));
     const attachments = files.flatMap((file) => file.attachment ? [file.attachment] : []);
     const session = draftSessionRef.current;
     if (!currentScope() || (!body && attachments.length === 0) || filesBusy || sending || !view || view.group.status !== "active"
@@ -789,6 +815,14 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     const consumed = session?.ownerScope === record.ownerScope && session.groupId === record.groupId
       ? await session.accepted(record, message, discussionId)
       : (await groupSendJournal.accepted(record, message, discussionId), false);
+    const excerptRefs = record.composerSnapshot.excerptRefs;
+    if (excerptRefs?.length) {
+      const notes = parseChatAnnotations(record.inputSnapshot.body)?.notes;
+      const submitted = notes?.length === excerptRefs.length ? excerptRefs.map((ref, index) => ({
+        ...ref, number: notes[index].comment === ref.comment ? notes[index].number : undefined,
+      })) : excerptRefs;
+      markExcerptsSent(JSON.stringify(["group", record.ownerScope, record.groupId]), submitted);
+    }
     if (!currentScope() || generation !== generationRef.current || currentGroupRef.current !== record.groupId
       || ownerScopeRef.current !== record.ownerScope) return;
     mutationRevisionRef.current++;
@@ -1150,25 +1184,33 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const openMessageMenu = (event: MouseEvent, message: GroupChatMessage) => {
     if (!currentScope()) return;
     event.preventDefault(); event.stopPropagation();
+    const position = { scope: scopeKey, x: event.clientX, y: event.clientY };
+    const selectedText = chatSelectionAt(event.target, event.clientX, event.clientY);
+    if (selectedText !== null) {
+      setMessageMenu({ ...position, selectedText });
+      return;
+    }
     const id = event.target && event.target instanceof Element ? event.target.closest("[data-chat-attachment]")?.getAttribute("data-chat-attachment") : null;
     const attachment = messageAttachments.get(message.id)?.find(item => item.id === id);
-    setMessageMenu({ scope: scopeKey, x: event.clientX, y: event.clientY, message,
+    setMessageMenu({ ...position, message,
       attachment: attachment ? clipboardAttachment(attachment) : undefined });
   };
-  const messageText = (message: GroupChatMessage) => message.author.kind === "member" ? groupReplyBody(message) : message.body;
+  const messageText = (message: GroupChatMessage) => message.author.kind === "member"
+    ? readableAnnotationReply(groupWatchMessage(message)?.text ?? groupReplyBody(message), annotations.byReply.get(message.id)?.notes) : readableAnnotationText(message.body);
   const clipboardAttachment = (item: InspirationAttachment): ChatClipboardAttachment => ({
     kind: item.mimeType.startsWith("image/") ? "image" : "file", name: item.name,
     src: inspirationMediaUrl(item.id), preview: item.mimeType.startsWith("image/") ? inspirationMediaUrl(item.id, true) : undefined,
   });
-  const copyMessage = async (message: GroupChatMessage, attachment?: ChatClipboardAttachment) => {
+  const copyToClipboard = async (text: string, media: ChatClipboardAttachment[] = []) => {
     if (!currentScope()) return;
-    const text = attachment ? "" : messageText(message);
-    const media = attachment ? [attachment] : (messageAttachments.get(message.id) ?? []).map(clipboardAttachment);
     try {
       const copied = await writeChatClipboard(text, media, currentScope);
       if (copied && currentScope()) toast.success(t("chat.copied"));
     } catch { if (currentScope()) toast.error(t("chat.copyFailed")); }
   };
+  const copyMessage = (message: GroupChatMessage, attachment?: ChatClipboardAttachment) => copyToClipboard(
+    attachment ? "" : messageText(message), attachment ? [attachment] : (messageAttachments.get(message.id) ?? []).map(clipboardAttachment),
+  );
   const pinMessage = (message: GroupChatMessage) => {
     if (!currentScope()) return;
     if (presentation.pins.some(pin => pin.id === message.id)) presentation.unpin(message.id);
@@ -1432,6 +1474,8 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         {timeline.map(entry => {
           if (entry.kind === "turn") {
             const { turn, member, activity, activityKey } = entry;
+            const cause = view.round?.order.some(item => item.opportunityId === turn.opportunityId) ? view.round.causeMessageId
+              : turn.inputThroughSeq != null ? [...messages].reverse().find(message => message.author.kind === "user" && message.seq <= turn.inputThroughSeq!)?.id : undefined;
             const waitingForInteraction = interactions.some(item => item.opportunityId === turn.opportunityId && item.status === "pending");
             const stopping = Boolean(turn.stopping || turn.recovery?.cancelRequested);
             const phase = stopping ? "stopping" : turn.recovery ? "reconciling"
@@ -1463,6 +1507,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
               {replyMessages.map(item => <div key={item.id} className={`chat-bubble${item.pending && canAnswer ? " is-streaming" : ""}`}
                 data-group-reply-message={item.id} data-activity-phase={phase} aria-live={item.pending && canAnswer ? "polite" : undefined}>
                 <GroupChatMarkdown text={item.text} className="chat-md" members={view.members}
+                  replyNotes={cause ? annotations.byUser.get(cause)?.notes : undefined}
                   streamingCursor={item.pending && canAnswer} />
               </div>)}
               {loading && <ChatLiveActivityBubble className="chat-bubble" activityPhase={phase} onOpen={openActivity}
@@ -1526,12 +1571,14 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
             </div>
           );
           if (message.author.kind === "user") {
+            const submitted = annotations.byUser.get(message.id), body = submitted?.body ?? message.body;
             return (
               <div key={message.seq} data-seq={message.seq} className={`chat-group is-user ${styles.msg}`}
                 onContextMenu={event => openMessageMenu(event, message)}>
                 <div className="chat-group__stack">
                   {quoteBlock(message)}
-                  {(message.body.trim() || message.mentions.memberIds.length > 0) && <GroupChatMarkdown text={message.body} className="chat-bubble chat-md"
+                  {(body.trim() || submitted || message.mentions.memberIds.length > 0) && <GroupChatMarkdown text={body} sentNotes={submitted?.notes} className="chat-bubble chat-md"
+                    excerptSource={excerptScope ? { scope: excerptScope, eventId: message.id, part: 0 } : undefined}
                     members={view.members} addressedMemberIds={message.mentions.memberIds} broadcast={message.mentions.broadcast} />}
                   {attachmentRow(message)}
                   {fullResultNote}
@@ -1545,6 +1592,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
             );
           }
           const bubbles = groupReplyBubbles(message);
+          const watch = groupWatchMessage(message);
           const member = membersById.get(message.author.memberId);
           const streaming = Boolean(message.origin?.streaming && !view.activeTurns.some(turn =>
             turn.opportunityId === message.origin?.opportunityId
@@ -1556,7 +1604,14 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
               <div className="chat-group__stack">
                 {authorHeader(member)}
                 {quoteBlock(message)}
-                {bubbles.map(item => <GroupChatMarkdown key={item.id} text={item.text}
+                {watch ? <div className="chat-bubble">
+                  <GroupChatMarkdown className="chat-md" text={watch.text} members={view.members}
+                    excerptSource={excerptScope ? { scope: excerptScope, eventId: message.id, part: 0 } : undefined}
+                    replyNotes={annotations.byReply.get(message.id)?.notes} />
+                  <WatchMessageAttribution details={watch.details} />
+                </div> : bubbles.map((item, part) => <GroupChatMarkdown key={item.id} text={item.text}
+                  replyNotes={annotations.byReply.get(message.id)?.notes}
+                  excerptSource={excerptScope ? { scope: excerptScope, eventId: message.id, part } : undefined}
                   className={`chat-bubble chat-md${streaming ? " is-streaming" : ""}`}
                   members={view.members} broadcast={message.mentions.broadcast} streamingCursor={streaming} />)}
                 {publishedFileParts.length > 0 && <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openLightbox} />}
@@ -1599,6 +1654,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
             </div>
           </div>
         )}
+        {excerptScope && !archived && <ChatSelectionTools key={excerptScope} scope={excerptScope} items={excerpts} />}
         {replyTo && (
           <div className="chat-quote-bar">
             <IconQuote className="chat-quote-icon" />
@@ -1658,7 +1714,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
             )}
             {!showStop && (
               <button type="button" className="chat-iconbtn chat-send" title={t("groupChat.send")} aria-label={t("groupChat.send")}
-                onClick={() => void send()} disabled={(!draft.trim() && files.length === 0) || filesBusy || sending || archived || !journalReady || !!journalError || sameDraftPending}>
+                onClick={() => void send()} disabled={(!draft.trim() && !draftExcerpts.length && files.length === 0) || filesBusy || sending || archived || !journalReady || !!journalError || sameDraftPending}>
                 <IconSend />
               </button>
             )}
@@ -1667,13 +1723,17 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       </div>
       </div>
       {fullMessage && <GroupChatFullMessage key={`${scopeKey}:${fullMessage.id}`} groupId={groupId} message={fullMessage} members={view.members}
+        replyNotes={annotations.byReply.get(fullMessage.id)?.notes}
         onClose={() => { if (currentScope()) setFullMessage(null); }} />}
-      {messageMenu?.scope === scopeKey && <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y}
+      {messageMenu?.scope === scopeKey && ("selectedText" in messageMenu
+        ? <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y}
+          onClose={() => setMessageMenu(null)} onCopy={() => void copyToClipboard(messageMenu.selectedText)} />
+        : <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y}
         onClose={() => setMessageMenu(null)} onCopy={messageText(messageMenu.message) || messageAttachments.get(messageMenu.message.id)?.length
           ? () => void copyMessage(messageMenu.message, messageMenu.attachment) : undefined}
         onQuote={() => quote(messageMenu.message)} quoteDisabled={archived || !journalReady}
         onPin={() => pinMessage(messageMenu.message)} pinned={presentation.pins.some(pin => pin.id === messageMenu.message.id)}
-        onDelete={() => hideMessage(messageMenu.message)} />}
+        onDelete={() => hideMessage(messageMenu.message)} />)}
       </div>
       {lightbox && <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />}
     </div>

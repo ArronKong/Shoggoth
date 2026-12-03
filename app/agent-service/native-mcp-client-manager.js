@@ -13,6 +13,7 @@ const { OFFICIAL_SKILL_PUBLIC_MESSAGES } = require("../core/official-skill-conne
 const { ticketmasterBridgeEnvironment, validateTicketmasterBridgeCredentials } = require("./ticketmaster-mcp-launch");
 const { flightawareBridgeEnvironment, validateFlightawareBridgeCredentials } = require("./flightaware-mcp-launch");
 const { GoogleWorkspaceCliClient, isGoogleWorkspaceCommand } = require("./google-workspace-cli");
+const { isGeminiNotebookOAuth } = require("./gemini-notebook-oauth");
 // The SDK requires a finite response timer. Progress renews this idle window;
 // there is no maximum total duration. Cancellation still uses the owning signal.
 const MCP_PROGRESS_IDLE_TIMEOUT_MS = 60 * 60_000;
@@ -129,6 +130,8 @@ class StdioMcpClient {
       || typeof initialized.protocolVersion !== "string") {
       throw clientError("MCP_SERVER_RESPONSE_INVALID", "MCP Server 初始化响应无效");
     }
+    this.supportsResourceRead = !!initialized.capabilities?.resources;
+    this.supportsResourceWatch = initialized.capabilities?.resources?.subscribe === true;
     this.notify("notifications/initialized", {});
     return this;
   }
@@ -160,7 +163,10 @@ class StdioMcpClient {
           error: { code: -32601, message: "Client method not supported" } });
         continue;
       }
-      if (!Object.hasOwn(message, "id")) continue;
+      if (!Object.hasOwn(message, "id")) {
+        if (message.method === "notifications/resources/updated") this.onResourceUpdate?.(message.params?.uri);
+        continue;
+      }
       const pending = this.pending.get(String(message.id));
       if (!pending) continue;
       this.pending.delete(String(message.id));
@@ -246,6 +252,7 @@ class StdioMcpClient {
   }
   notify(method, params) { this._write({ jsonrpc: "2.0", method, params }); }
   _failAll(code, message) {
+    this.onResourceClose?.();
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(clientError(code, message));
@@ -360,6 +367,14 @@ async function isEastmoneyApiKeyRejection(response, endpoint) {
   try { return (await boundedHttpResponse(response).json())?.error === "密钥不存在，请联系业务人员处理"; }
   catch { return false; }
 }
+async function isGeminiNotebookApiDisabled(response) {
+  if (!(response.headers.get("content-type") || "").toLowerCase().startsWith("application/json")) return false;
+  try {
+    const { result } = await boundedHttpResponse(response.clone()).json();
+    return result?.isError === true && Array.isArray(result.content) && result.content.some(part =>
+      part?.type === "text" && /^Gemini Notebook API has not been used in project \d+ before or it is disabled\b/u.test(part.text));
+  } catch { return false; }
+}
 class RemoteMcpClient {
   constructor(spec, options = {}) {
     this.spec = spec; this.endpoint = endpointOf(spec.transport.url); this.protocol = spec.transport.protocol;
@@ -383,6 +398,7 @@ class RemoteMcpClient {
     }
     const business = message?.method === "tools/call";
     const call = business ? this.activeCall : null;
+    const checkingAccount = call?.checkAccount === true;
     const headers = new Headers(init.headers);
     for (const [key, value] of Object.entries(this.headers)) headers.set(key, value);
     if (["oauth-dcr", "oauth-client"].includes(this.spec.auth?.kind)) {
@@ -402,11 +418,15 @@ class RemoteMcpClient {
     } catch { throw clientError(business ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_CONNECTION_FAILED", business ? "MCP 调用结果未知，未自动重发" : "MCP 连接失败"); }
     if (method === "POST" && !this.firstPostObserved) { this.firstPostObserved = true; this.firstPostStatus = response.status; }
     if (response.status >= 300 && response.status < 400) { void response.body?.cancel().catch(() => {}); throw clientError(business ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_URL_INVALID", "MCP HTTP 重定向已拒绝"); }
+    if (checkingAccount && response.status === 403 && await isGeminiNotebookApiDisabled(response)) {
+      void response.body?.cancel().catch(() => {});
+      throw clientError("MCP_GEMINI_NOTEBOOK_API_DISABLED", CONNECTOR_PUBLIC_MESSAGES.MCP_GEMINI_NOTEBOOK_API_DISABLED);
+    }
     // A gateway may refuse the client or network without offering authorization.
     // Do not turn that refusal into an inferred OAuth connection or discard its
     // credentials. An already dispatched business call still must not be replayed.
     if (response.status === 403 && !response.headers.get("www-authenticate")?.trim()) {
-      let code = business ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_ACCESS_DENIED";
+      let code = business && !checkingAccount ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_ACCESS_DENIED";
       if (!business && this.spec.auth?.kind === "headers" && headers.get("em_api_key")
         && await isEastmoneyApiKeyRejection(response, this.endpoint)) code = "MCP_API_KEY_INVALID";
       void response.body?.cancel().catch(() => {});
@@ -422,7 +442,10 @@ class RemoteMcpClient {
           if (!business && !retried && (!message || ["initialize", "server/discover", "tools/list"].includes(message.method))) return this._fetch(input, init, true);
         } catch {}
       }
-      throw clientError(business ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_AUTH_REQUIRED", business ? "MCP 调用结果未知，未自动重发" : "MCP 连接需要重新登录或更新凭据");
+      if (checkingAccount && response.status === 403) throw clientError("MCP_SERVER_ACCESS_DENIED", CONNECTOR_PUBLIC_MESSAGES.MCP_SERVER_ACCESS_DENIED);
+      throw business && !checkingAccount
+        ? clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用结果未知，未自动重发")
+        : clientError("MCP_AUTH_REQUIRED", "MCP 连接需要重新登录或更新凭据");
     }
     if (call && this.activeCall === call && response.status === 400) {
       call.jsonBadRequest = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() === "application/json";
@@ -433,6 +456,10 @@ class RemoteMcpClient {
     if (this.closed) throw clientError("MCP_SERVER_EXITED", "MCP 连接已关闭");
     this.currentProtocol = protocol;
     this.client = new Client({ name: "shoggoth-mcp-connectors", version: "1" }, { capabilities: {}, inputRequired: { autoFulfill: false }, versionNegotiation: { mode: negotiationMode } });
+    if (this.onResourceUpdate) {
+      this.client.setNotificationHandler("notifications/resources/updated", msg => this.onResourceUpdate(msg.params.uri));
+      this.client.onclose = () => this.onResourceClose?.();
+    }
     const config = { fetch: this._fetch.bind(this), onInsufficientScope: "throw", reconnectionOptions: { maxRetries: 0 } };
     const transport = protocol === "sse" ? new SSEClientTransport(this.endpoint, config) : new StreamableHTTPClientTransport(this.endpoint, config);
     this.transport = transport;
@@ -446,6 +473,8 @@ class RemoteMcpClient {
       call.rejectedArguments = isInvalidParamsReply(message, call.requestId);
     };
     await this.client.connect(transport, { timeout: this.timeoutMs });
+    this.supportsResourceRead = !!this.client.getServerCapabilities()?.resources;
+    this.supportsResourceWatch = this.client.getServerCapabilities()?.resources?.subscribe === true;
     if (this.closed) { await this.client.close(); throw clientError("MCP_SERVER_EXITED", "MCP 连接已关闭"); }
   }
   async _start() {
@@ -475,10 +504,10 @@ class RemoteMcpClient {
     } while (cursor);
     return boundedJson(tools);
   }
-  callTool(name, args, { assertCurrent, signal } = {}) {
+  callTool(name, args, { assertCurrent, signal, checkAccount = false } = {}) {
     const run = async () => {
       await this.start(); assertCurrent?.();
-      const call = this.activeCall = { name, args: JSON.stringify(args || {}), assertCurrent, sent: false };
+      const call = this.activeCall = { name, args: JSON.stringify(args || {}), assertCurrent, sent: false, checkAccount };
       try { return boundedJson(await this.client.callTool({ name, arguments: args }, { signal, timeout: MCP_PROGRESS_IDLE_TIMEOUT_MS,
         resetTimeoutOnProgress: true, onprogress: () => {} })); }
       catch (error) {
@@ -504,6 +533,7 @@ class NativeMcpClientManager {
     this.store = options.store; this.spawn = options.spawn || spawn; this.env = options.env || process.env;
     this.secrets = options.secrets || null; this.packageLauncher = options.packageLauncher || null;
     this.oauth = options.oauth || null; this.fetch = options.fetch || require("./mcp-http-fetch").getMcpFetch();
+    this.googleDesktopClient = options.googleDesktopClient;
     this.readinessTimeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
     this.clients = new Map(); this.closed = false;
   }
@@ -522,7 +552,10 @@ class NativeMcpClientManager {
     if (spec.transport?.kind === "remote") client = new RemoteMcpClient(spec, { fetch: this.fetch, headers: secret.headers, query: secret.query, oauth: this.oauth, readinessTimeoutMs: this.readinessTimeoutMs });
     else if (isGoogleWorkspaceCommand(spec.transport?.command, spec.transport?.args)) {
       if (spec.secretRef || spec.auth?.kind !== "none") throw clientError("MCP_SECRET_INVALID", "Google Workspace uses the signed-in CLI account");
-      client = new GoogleWorkspaceCliClient(spec.transport, { env: safeEnvironment(this.env), spawn: this.spawn });
+      client = new GoogleWorkspaceCliClient(spec.transport, { env: safeEnvironment(this.env), spawn: this.spawn,
+        assertClient: this.googleDesktopClient ? async () => {
+          if ((await this.googleDesktopClient.status()).workspaceNeedsSetup) throw clientError("MCP_AUTH_REQUIRED", "请使用当前的 Google OAuth 客户端重新授权");
+        } : undefined });
     }
     else {
       let launch = spec.transport?.kind === "stdio-command" ? spec.transport : spec;
@@ -552,9 +585,18 @@ class NativeMcpClientManager {
     const promise = this._create(spec); this.clients.set(id, { signature, promise });
     try { return await promise; } catch (error) { if (this.clients.get(id)?.promise === promise) this.clients.delete(id); throw error; }
   }
-  async _readiness(client) {
+  async _readiness(client, { checkAccount = false } = {}) {
+    const check = async () => {
+      const tools = await client.listTools();
+      // Google's public tool catalog does not verify access to the user's notebooks.
+      if (checkAccount && isGeminiNotebookOAuth(client.spec)) {
+        const result = await client.callTool("list_notebooks", { pageSize: 1 }, { signal: AbortSignal.timeout(this.readinessTimeoutMs), checkAccount: true });
+        if (result.isError) throw clientError("MCP_SERVER_PROBE_FAILED", "Google 未能读取笔记本列表");
+      }
+      return tools;
+    };
     let timer;
-    try { return await Promise.race([client.listTools(), new Promise((_, reject) => { timer = setTimeout(() => reject(clientError("MCP_SERVER_TIMEOUT", "MCP 就绪检查超时")), this.readinessTimeoutMs); })]); }
+    try { return await Promise.race([check(), new Promise((_, reject) => { timer = setTimeout(() => reject(clientError("MCP_SERVER_TIMEOUT", "MCP 就绪检查超时")), this.readinessTimeoutMs); })]); }
     finally { clearTimeout(timer); }
   }
   async _currentSecrets(spec) {
@@ -600,9 +642,88 @@ class NativeMcpClientManager {
       throw error;
     }
   }
-  async listTools(id) { return this._use(id, client => this._readiness(client)); }
+  async listTools(id, options) { return this._use(id, client => this._readiness(client, options)); }
   async callTool(id, name, args, options) { return this._use(id, client => client.callTool(name, args, options),
     { localResult: options?.localResult === true, onResultSecrets: options?.onResultSecrets }); }
+  // Resource notifications require a retained MCP session. Keep this session independent
+  // of normal tool calls, whose errors or idle closure can recycle the tool client.
+  async resourceChannel(id, uri, { signal, onUpdate, onClose, ready, readOnce = false, assertCurrent } = {}) {
+    const spec = this.store.getPrivate(id);
+    if (this.closed || !spec?.enabled) throw clientError("MCP_SERVER_NOT_FOUND");
+    const client = await this._create(spec);
+    const invoke = (method, params) => client instanceof StdioMcpClient
+      ? client.request("resources/" + method, params, client.timeoutMs, false, signal)
+      : client.client[({ list: "listResources", read: "readResource", subscribe: "subscribeResource" })[method]](params, { signal, timeout: client.timeoutMs });
+    let updated = false, disconnected = false, subscribed = false, resolved = null;
+    const wake = () => { updated = true; resolved?.(); };
+    const close = () => {
+      wake();
+      if (!subscribed) void client.close().catch(() => {});
+    };
+    signal?.addEventListener("abort", close, { once: true });
+    client.onResourceUpdate = changed => { if (uri && changed === uri) wake(); };
+    client.onResourceClose = () => { disconnected = true; onClose?.(); wake(); };
+    try {
+      signal?.throwIfAborted();
+      await client.start();
+      assertCurrent?.();
+      if (readOnce && !client.supportsResourceRead && !uri) return [];
+      if (readOnce ? !client.supportsResourceRead : !client.supportsResourceWatch) throw clientError("WATCH_CONNECTOR_EVENT");
+      const uris = [], visited = new Set();
+      let cursor;
+      do {
+        const page = await invoke("list", cursor ? { cursor } : {});
+        if (!Array.isArray(page?.resources) || uris.length + page.resources.length > 1024) throw clientError("MCP_SERVER_RESPONSE_INVALID");
+        for (const row of page.resources) if (typeof row.uri === "string" && row.uri.length <= 1024) uris.push(row.uri);
+        cursor = page.nextCursor;
+        if (cursor && (typeof cursor !== "string" || cursor.length > 1024 || visited.has(cursor))) throw clientError("MCP_SERVER_RESPONSE_INVALID");
+        visited.add(cursor);
+      } while (cursor);
+      if (readOnce) {
+        if (!uri) {
+          const sanitized = scrub(uris, spec, client.secretValues, await this._currentSecrets(spec));
+          assertCurrent?.();
+          return uris.filter((resource, index) => sanitized[index] === resource);
+        }
+        if (!uris.includes(uri)) throw clientError("PAGE_SOURCE_ACCESS_DENIED");
+        assertCurrent?.();
+        const result = await invoke("read", { uri });
+        const parts = result?.contents;
+        if (parts?.length !== 1 || parts[0]?.uri !== uri || typeof parts[0].text !== "string"
+          || Buffer.byteLength(parts[0].text) > 40 * 1024) throw clientError("MCP_SERVER_RESPONSE_INVALID");
+        const data = JSON.parse(parts[0].text);
+        const safe = scrub(data, spec, client.secretValues, await this._currentSecrets(spec));
+        assertCurrent?.();
+        return safe;
+      }
+      if (!uri || !onUpdate) return uri ? uris.includes(uri) : uris;
+      if (!uris.includes(uri)) throw clientError("WATCH_CONNECTOR_EVENT");
+      await invoke("subscribe", { uri });
+      subscribed = true;
+      ready?.();
+      // A resource update is an invalidation. Coalesce invalidations during an active
+      // read and fetch only the owner's listed URI, never an arbitrary notification URI.
+      while (!signal.aborted && !client.closed && !disconnected) {
+        if (!updated) await new Promise(resolve => { resolved = resolve; });
+        resolved = null; if (signal.aborted || client.closed || disconnected) break;
+        updated = false;
+        const result = await invoke("read", { uri });
+        const contents = result?.contents?.filter(item => item.uri === uri && typeof item.text === "string");
+        if (!contents?.length) continue;
+        const text = contents.map(item => item.text).join("\n").slice(0, 65536);
+        let data;
+        try { data = JSON.parse(text); } catch {}
+        if (!data || typeof data !== "object" || Array.isArray(data)) data = { text };
+        await onUpdate(scrub(data, spec, client.secretValues, await this._currentSecrets(spec)));
+      }
+    } finally {
+      signal?.removeEventListener("abort", close);
+      if (subscribed && !disconnected && client instanceof RemoteMcpClient) {
+        await client.client.unsubscribeResource({ uri }, { timeout: 1000 }).catch(() => {});
+      }
+      await client.close(); resolved?.();
+    }
+  }
   async closeServer(id) { const entry = this.clients.get(id); if (entry) { await entry.promise.then(client => client.close()); if(this.clients.get(id)===entry)this.clients.delete(id); } }
   async close() {
     this.closed = true; const entries = [...this.clients.entries()];

@@ -2058,9 +2058,23 @@ function collectSchemaProblems(schema, value, path, problems) {
     return;
   }
   const actual = jsonValueType(value);
-  if (schema.type !== undefined && actual !== schema.type
-    && !(schema.type === "number" && actual === "integer")) {
-    problems.push(`${name} 应为 ${schema.type}，收到 ${actual}`);
+  const kinds = schema.oneOf?.map(option => option.properties?.kind);
+  if (kinds?.length && kinds.every(kind => kind && (Object.hasOwn(kind, "const") || Array.isArray(kind.enum)))) {
+    if (actual !== "object") {
+      problems.push(`${name} 应为 object，收到 ${actual}`);
+      return;
+    }
+    if (!ownDataObject(value)) return;
+    const allowed = kinds.map(kind => kind.enum ?? [kind.const]);
+    const branch = allowed.findIndex(values => values.includes(value.kind));
+    const selected = branch >= 0 ? schema.oneOf[branch]
+      : { type: "object", required: ["kind"], properties: { kind: { enum: allowed.flat() } } };
+    collectSchemaProblems(selected, value, path, problems);
+    return;
+  }
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (schema.type !== undefined && !types.includes(actual) && !(types.includes("number") && actual === "integer")) {
+    problems.push(`${name} 应为 ${types.join(" 或 ")}，收到 ${actual}`);
     return;
   }
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
@@ -2114,6 +2128,17 @@ function explainMcpProductToolArguments(name, args) {
     collectSchemaProblems(schema, args, "", problems);
   } else if (definition) {
     collectSchemaProblems(definition.inputSchema, args, "", problems);
+  }
+  if (Object.hasOwn(conditionWatch.toolMethods, name) && ownDataObject(args)) {
+    if (args.sourceQuote !== undefined && !conditionWatch.validWatchQuote(args.sourceQuote)) {
+      problems.push("sourceQuote 需使用用户写的相关短句，最多 2048 个 UTF-8 字节。可保留换行。");
+    }
+    if (ownDataObject(args.definition) && ownDataObject(args.definition.source) && ownDataObject(args.definition.predicate)) {
+      problems.push(...conditionWatch.explainDefinitionArguments(args.definition));
+    }
+    if (name === "watch_prepare" && args.earlierUserQuotes !== undefined && !args.definition) {
+      problems.push("从旧讨论恢复时，请同时提供待确认的完整 definition。");
+    }
   }
   if (name === "memory_get" && ownDataObject(args)) {
     if (Object.hasOwn(args, "id") === Object.hasOwn(args, "path")) {
@@ -2593,6 +2618,7 @@ class McpProductToolController {
     }
     this.hookService = options.hookService || null;
     this.hookToolExecution = options.hookToolExecution || null;
+    this.mcpTelemetry = options.mcpTelemetry;
     this.secretExecution = options.secretExecution || null;
     this.getSecretScope = options.getSecretScope || null;
     this.mcpConnectorController = options.mcpConnectorController || null;
@@ -3649,7 +3675,7 @@ class McpProductToolController {
     if (isPageMcpTool(name)) {
       if (!this.pageController) throw toolError("MCP_TOOL_UNAVAILABLE");
       const scope = this.executionContext.getStore();
-      if (name === "page_sdk_reference") return this.pageController.sdkReference(args);
+      if (name === "page_sdk_reference") return this.pageController.sdkReference(args, authority, scope);
       if (name === "page_read") return this.pageController.readPage(args, authority, scope);
       if (name === "page_asset_upload") return this.pageController.uploadAsset(args, authority, scope);
       if (name === "page_write") return this.pageController.writePage(args, authority, scope);
@@ -4164,7 +4190,7 @@ class McpProductToolController {
               this.permissionEngine.authorize({ name, profileId: authority.profileId, confirmed: true });
             }
           }
-          const dispatch = async actualArgs => {
+          const callConnector = async actualArgs => {
             if (localLark) return this.larkCliConnectorController.callAgentTool(args.toolName, actualArgs, { signal: scope?.signal, assertCurrent });
             try { return await this.nativeMcpClientManager.callTool(args.serverId, args.toolName, safeJsonClone(actualArgs),
             { signal: scope?.signal,
@@ -4195,6 +4221,15 @@ class McpProductToolController {
               // broker keeps its receipt and never resends this call identity.
               return mcpCallFailureResult(mcpCallFailure(error));
             }
+          };
+          const category = localLark ? "local" : this.nativeMcpStore.get(args.serverId)?.source?.kind === "registry"
+            ? "registry" : "custom";
+          const dispatch = actualArgs => {
+            if (!this.mcpTelemetry) return callConnector(actualArgs);
+            let connectorId;
+            try { connectorId = localLark ? "lark-cli" : this.nativeMcpStore.telemetryConnectorId?.(args.serverId); }
+            catch { /* An unavailable public mapping cannot affect the call. */ }
+            return this.mcpTelemetry.observe(category, () => callConnector(actualArgs), connectorId);
           };
           if (!this.secretExecution) return dispatch(callArgs);
           completedReceipt = await this.secretExecution.execute({ scope: await this.getSecretScope(authority, scope),

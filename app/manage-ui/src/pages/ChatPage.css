@@ -8,7 +8,7 @@
  * Architecture (key): one full-window backdrop layer (`--skin-app-bg`); the rail,
  * session list, header, thread and composer are TRANSPARENT and composite on top,
  * so the glass header/composer blur over the backdrop. Per the Figma design
- * (node 6377:264) the backdrop is a flat light-grey gradient (no wallpaper).
+ * (node 6377:264) the light backdrop is a flat light grey (no wallpaper).
  */
 
 /* The background task dialog portals out of the chat shell but shares its colors and typography. */
@@ -66,8 +66,8 @@
   --composer-fg: #000; /* composer toolbar icons + text — pure black per Figma */
   --skin-hairline: rgba(20, 24, 31, 0.08);
   --skin-gutter: 20px;
-  /* full-window backdrop — flat light grey (#f4f4f4), no gradient/wallpaper */
-  --skin-app-bg: #f4f4f4;
+  /* Full-window light backdrop. */
+  --skin-app-bg: #f8f8f8;
 }
 
 .chat-shell {
@@ -158,7 +158,8 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   letter-spacing: 0;
   color: light-dark(#000000, #e4e4e7);
 }
-.chat-aside__search {
+.chat-aside__actions { display: flex; align-items: center; gap: 8px; }
+.chat-aside__action {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -174,17 +175,17 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
-.chat-aside__search::before {
+.chat-aside__action::before {
   content: "";
   position: absolute;
   inset: -4px;
 }
-.chat-aside__search svg { width: 20px; height: 20px; }
-.chat-aside__search:is(:hover, :focus-visible) {
-  background: rgba(0, 0, 0, 0.05);
+.chat-aside__action svg { width: 20px; height: 20px; }
+.chat-aside__action:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08));
   color: var(--chat-text);
 }
-.chat-aside__search:active { transform: scale(0.96); }
+.chat-aside__action:active { transform: scale(0.96); }
 .chat-aside__count {
   margin-top: 4px;
   color: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.5));
@@ -1043,6 +1044,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
    is-tool inherits the default 794 cap so output/error cards line up with call cards. */
 .chat-group__stack { position: relative; display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: min(794px, calc(100% - 48px)); }
 .chat-group.is-user .chat-group__stack { max-width: min(560px, calc(100% - 80px)); }
+.chat-background-cards { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-block-start: var(--chat-background-cards-offset, 8px); }
 .chat-thread [data-chat-message-located] > :is(.chat-bubble, .chat-att-row) {
   outline: 2px solid #000;
   outline-offset: 3px;
@@ -1265,11 +1267,9 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 :root[data-theme="dark"] .chat-composer { background: var(--skin-card-fg); } /* keep dark solid (light spec is white-based) */
 
 .chat-composer__input {
-  /* field-sizing grows the textarea with its content; min/max bound it so the whole
-     composer is 144px by default and grows to at most 240px (non-textarea chrome is
-     ~84px, so textarea 60→156px maps the composer 144→240px), then it scrolls. */
+  /* Grow with the draft until the text area needs its own scrollbar. */
   display: block; width: 100%; resize: none; field-sizing: content;
-  min-height: 60px; max-height: 156px; overflow-y: auto;
+  min-height: 60px; max-height: 234px; overflow-y: auto;
   padding-block: 2px; padding-inline: var(--chat-composer-input-inset-start) 0;
   border: 0; background: transparent; color: var(--chat-text);
   font-family: var(--font-body); font-size: 14px; font-weight: 400; line-height: 20px; outline: none;
@@ -1887,9 +1887,9 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   font: inherit;
   font-size: 12px;
   text-align: left;
-  cursor: pointer;
 }
-.chat-quote-ref:hover { background: var(--bg-hover); }
+button.chat-quote-ref { cursor: pointer; }
+button.chat-quote-ref:hover { background: var(--bg-hover); }
 .chat-quote-ref__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-user .chat-quote-ref { align-self: flex-end; text-align: right; }
 
@@ -1907,6 +1907,8 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   gap: 1px;
 }
 .chat-ctxmenu.ui-floating-surface { --ui-floating-surface-padding: 12px; }
+.chat-aside__menu-positioner { z-index: 1200; }
+.chat-ctxmenu--create { position: relative; min-width: 144px; }
 .chat-ctxmenu.ui-floating-surface[data-message-menu] {
   width: max-content;
   min-width: min(168px, calc(100vw - 16px));
@@ -1938,10 +1940,12 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 }
 .chat-ctxmenu.ui-floating-surface .chat-ctxmenu__item { border-radius: 999px; }
 .chat-ctxmenu__item svg { width: 16px; height: 16px; flex: 0 0 auto; opacity: 0.75; }
-.chat-ctxmenu__item:hover:not(:disabled),
+.chat-ctxmenu__item:hover:not(:disabled, [aria-disabled="true"]),
+.chat-ctxmenu--create .chat-ctxmenu__item[data-highlighted],
 .chat-ctxmenu--agent .chat-ctxmenu__item:focus-visible,
 .chat-ctxmenu.ui-floating-surface[data-keyboard] .chat-ctxmenu__item:focus-visible { background: var(--ui-surface-2); }
-.chat-ctxmenu__item:disabled { cursor: not-allowed; opacity: 0.45; }
+.chat-ctxmenu__item:disabled,
+.chat-ctxmenu--create .chat-ctxmenu__item[aria-disabled="true"] { cursor: not-allowed; opacity: 0.45; }
 .chat-ctxmenu[data-message-menu]:not([data-keyboard]) .chat-ctxmenu__item:focus-visible { outline: none; }
 .chat-ctxmenu__item.is-danger { color: #e5484d; }
 .chat-ctxmenu__item.is-danger svg { opacity: 1; }
@@ -1966,6 +1970,13 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 .chat-group.is-user .chat-att-row { align-self: flex-end; justify-content: flex-end; }
 .chat-att-row--pending { align-items: center; padding: 0 0 10px; }
 .chat-att-thumb { max-width: 240px; max-height: 220px; border-radius: 16px; border: 1px solid var(--border); display: block; cursor: zoom-in; }
+/* Keep each image at its intrinsic ratio when a row mixes heights. */
+.chat-group .chat-att-row > img.chat-att-thumb {
+  align-self: flex-start;
+  flex: 0 0 auto;
+  max-width: min(240px, 100%);
+  object-fit: contain;
+}
 /* 已发送的视频预览：与图片缩略图同尺寸/同圆角，中央一个播放角标示意可点开播放
    （video 本身不给 controls——那会把点击吃掉，让人点不进 lightbox）。角标必须
    挂在包裹层上：video 是替换元素，::after 不渲染。 */

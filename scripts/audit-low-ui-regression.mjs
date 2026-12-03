@@ -19,6 +19,7 @@ const files = {
   settings: "app/manage-ui/src/pages/SettingsPage.tsx",
   settingsPreferences: "app/manage-ui/src/pages/settings/SettingsPreferences.tsx",
   agents: "app/manage-ui/src/pages/AgentsPage.tsx",
+  agentCreate: "app/manage-ui/src/pages/agents/AgentCreateModal.tsx",
   agentModelHook: "app/manage-ui/src/pages/agents/useAgentModelSettings.ts",
   agentMainModel: "app/manage-ui/src/pages/agents/AgentMainModelField.tsx",
   immersive: "app/manage-ui/src/pages/immersive/ImmersiveChat.tsx",
@@ -88,9 +89,9 @@ function compileModule(relativePath, name) {
   }
 }
 
-check("OpenClaw 创建不再把 workspace 当必填", !/workspaceRequired/.test(source.agents));
-check("OpenClaw 创建表单使用名称派生的 workspace placeholder", /openclawWorkspacePlaceholder/.test(source.agents));
-check("OpenClaw 创建表单不展示 emoji", !/<Field label=\{t\("agents.emoji"\)\}>/.test(source.agents));
+check("OpenClaw 创建不再把 workspace 当必填", !/workspaceRequired/.test(source.agentCreate));
+check("创建表单直接沿用后端默认工作区", !/workspacePath|openclawWorkspacePlaceholder|workspace:/.test(source.agentCreate));
+check("OpenClaw 创建表单不展示 emoji", !/<Field label=\{t\("agents.emoji"\)\}>/.test(source.agentCreate));
 check("OpenClaw 概览表单使用 EmojiField", /<EmojiField[\s\S]{0,180}form\.emoji/.test(source.agents));
 check("中英文均提供 Emoji 分类文案", /pickEmoji:/.test(source.zh) && /emojiCat:/.test(source.zh) && /pickEmoji:/.test(source.en) && /emojiCat:/.test(source.en));
 

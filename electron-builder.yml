@@ -10,8 +10,14 @@ files:
   - app/**/*
   - "!app/manage-ui/node_modules/**/*"
   - schemas/**/*
+  - scripts/configure-connector-watch.cjs
+  - scripts/configure-composio-watch.cjs
   - package.json
   - node_modules/ws/**/*
+  - node_modules/pusher-js/package.json
+  - node_modules/pusher-js/LICENCE
+  - node_modules/pusher-js/dist/node/pusher.js
+  - node_modules/tweetnacl/**/*
   - node_modules/pinyin-pro/**/*
   - node_modules/opencc-js/**/*
   - node_modules/@huggingface/tokenizers/**/*
@@ -45,6 +51,7 @@ files:
   - node_modules/pkce-challenge/**/*
   - node_modules/zod/**/*
   - node_modules/fflate/**/*
+  - node_modules/semver/**/*
   - node_modules/electron-updater/**/*
   - node_modules/builder-util-runtime/**/*
   - node_modules/debug/**/*
@@ -130,10 +137,10 @@ extraResources:
       - package.json
       - LICENSE
       - index.d.ts
+  - from: resources/configure-connector-watch.command
+    to: configure-connector-watch.command
   - from: .vendor/local-media
     to: local-media
-  - from: .vendor/antigravity-mcp-timeout
-    to: antigravity-mcp-timeout
   - from: .vendor/apple-device
     to: apple-device
   - from: .vendor/workspace-execution
@@ -226,6 +233,7 @@ mac:
   extendInfo:
     LSUIElement: true
     NSMicrophoneUsageDescription: "用于在灵感便签中录制语音。"
+    NSScreenCaptureUsageDescription: "用于在灵感便签中截取当前电脑画面。"
     NSSpeechRecognitionUsageDescription: "在本机将你选择的音视频转成文字，隐藏密码和密钥后再发给助理。原始音视频不会上传到语音服务。"
     NSCalendarsUsageDescription: "在你连接日历后，按读取设置访问此 Mac 的日程；创建、修改和删除日程均需逐次批准。"
     NSCalendarsFullAccessUsageDescription: "在你连接日历后，按读取设置访问此 Mac 的日程；创建、修改和删除日程均需逐次批准。"

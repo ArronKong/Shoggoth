@@ -8,6 +8,7 @@ const BROWSER_PUBLIC_MESSAGES = Object.freeze({
   BROWSER_SESSION_NOT_FOUND: "浏览器会话已结束，请重新打开",
   BROWSER_SESSION_FORBIDDEN: "当前任务无权访问此浏览器会话",
   BROWSER_SESSION_BUSY: "浏览器会话正在操作，请等待完成",
+  BROWSER_SHARED_PROFILE_BUSY: "共享浏览器正在使用中，请在当前任务关闭浏览器后重试",
   BROWSER_SESSION_CAPACITY: "浏览器会话已达上限，请先关闭已有会话",
   BROWSER_SESSION_START_FAILED: "浏览器未能启动，请检查浏览器安装后重试",
   BROWSER_SESSION_CLOSE_FAILED: "浏览器退出尚未确认，请重新检测状态",

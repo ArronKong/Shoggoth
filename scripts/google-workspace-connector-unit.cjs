@@ -9,6 +9,9 @@ const { resolveServicePaths } = require("../app/agent-service/paths");
 const { NativeMcpStore } = require("../app/agent-service/native-mcp-store");
 const { NativeMcpClientManager } = require("../app/agent-service/native-mcp-client-manager");
 const { McpConnectorController } = require("../app/agent-service/mcp-connector-controller");
+const { McpConnectorSecrets } = require("../app/agent-service/mcp-connector-secrets");
+const { McpOAuthClient } = require("../app/agent-service/mcp-oauth-client");
+const { SharedGoogleDesktopClient } = require("../app/agent-service/google-desktop-client");
 const { SecretExecutionBroker } = require("../app/agent-service/secret-execution-broker");
 const { validateConnectorParams, validateConnectorResult } = require("../app/core/connector-dto");
 const { validateDesktopPreset } = require("../app/agent-service/mcp-desktop-presets");
@@ -63,7 +66,9 @@ if (action === "status") {
   process.stdin.setEncoding("utf8").on("data", chunk => { text += chunk; });
   process.stdin.on("end", () => {
     assert.equal(text, "Y\n");
-    fs.mkdirSync(path.dirname(config), { recursive: true }); fs.writeFileSync(config, "{}");
+    fs.mkdirSync(path.dirname(config), { recursive: true });
+    const {client_id,client_secret}=JSON.parse(data).installed;
+    fs.writeFileSync(config, JSON.stringify({client_id,client_secret}), {mode:0o600});
   });
 } else if (action === "login") {
   assert.deepEqual(args, ["--bundle=readonly"]);
@@ -76,7 +81,7 @@ if (action === "status") {
 }
 `;
   let chosen = null, signIns = 0, installations = 0;
-  const opened = [];
+  const opened = [], shared = [];
   const setup = new GoogleWorkspaceSetup({
     homeDir, env: { PATH: "/usr/bin:/bin" },
     resolve: () => {
@@ -85,6 +90,7 @@ if (action === "status") {
     },
     install: async () => { installations++; fs.writeFileSync(command, executable, { mode: 0o700 }); },
     selectClient: async () => chosen,
+    saveSharedClient: async client => { shared.push(client); },
     openExternal: async url => { opened.push(url); return true; },
     onAuthorized: async () => { signIns++; },
   });
@@ -114,6 +120,7 @@ if (action === "status") {
   setup.start({ action: "import" });
   await waitFor(s => s.phase === "waitingForConsent");
   assert.equal(opened.length, 1); assert.equal(new URL(opened[0]).hostname, "accounts.google.com");
+  assert.deepEqual(shared, [{ clientId: "fixture.apps.googleusercontent.com", clientSecret: "test-client-secret" }]);
   assert.equal(fs.existsSync(config), true);
   setup.start({ action: "cancel" }); await waitFor(s => s.state === "signedOut" && !s.phase);
   assert.equal(signIns, 0);
@@ -123,6 +130,63 @@ if (action === "status") {
   assert.equal(connected.configured, true);
   assert.equal(signIns, 1); assert.equal(opened.length, 2);
   assert.doesNotMatch(JSON.stringify(connected), /test-client-secret|chosen client|code_challenge|local files/u);
+  setup.start({ action: "import" }); await waitFor(s => s.state === "signedIn" && !s.phase);
+  assert.equal(opened.length, 2, "importing the same client keeps the existing Google authorization");
+});
+
+test("Workspace and Notebook share the private desktop client without copying authorization tokens", async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "google-desktop-sharing-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const paths = resolveServicePaths({ homeDir: root, trustedRoot: root, userDataRoot: root });
+  const store = new NativeMcpStore({ paths }).open();
+  const values = new Map();
+  const secrets = new McpConnectorSecrets({ secretStore: { get: async key => values.get(key) ?? null,
+    put: async (key, value) => { values.set(key, value); }, delete: async key => values.delete(key) } });
+  const config = path.join(root, "Library", "Application Support", "gwscli", "client_credentials.json");
+  const workspace = { clientId: "workspace-fixture.apps.googleusercontent.com", clientSecret: "workspace-fixture-secret" };
+  const notebook = { clientId: "notebook-fixture.apps.googleusercontent.com", clientSecret: "notebook-fixture-secret" };
+  const writeCliClient = client => {
+    fs.mkdirSync(path.dirname(config), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(config, JSON.stringify({ client_id: client.clientId, client_secret: client.clientSecret }), { mode: 0o600 });
+  };
+  writeCliClient(workspace);
+  const googleDesktopClient = new SharedGoogleDesktopClient({ store, secrets, homeDir: root });
+  const oauth = new McpOAuthClient({ store, secrets, googleDesktopClient, callback: {
+    redirectUri: "http://127.0.0.1:18873/mcp/oauth/callback", async register() {}, cancel() {}, async close() {},
+  } });
+  const manager = new NativeMcpClientManager({ store, secrets, oauth, googleDesktopClient,
+    fetch: async () => assert.fail("unapproved Notebook tools must not be dispatched") });
+  const configured = [];
+  const controller = new McpConnectorController({ store, secrets, manager, oauth, paths, googleDesktopClient,
+    configureGoogleWorkspaceClient: async client => { configured.push(client); writeCliClient(client); } }).open();
+  t.after(async () => { await controller.close(); await manager.close(); await oauth.close(); store.close(); });
+  const request = async (method, params = {}) => validateConnectorResult(method, await controller.handle(method, validateConnectorParams(method, params)));
+  const sharedInfo = async () => (await request("connector.mcp.oauth.info", { googleClient: "desktop" })).googleDesktopClient;
+  assert.deepEqual(await sharedInfo(), { configured: true, workspaceNeedsSetup: false });
+  assert.deepEqual(await request("connector.mcp.oauth.info"), { redirectUri: oauth.redirectUri });
+  const result = await request("connector.mcp.add", { source: { kind: "custom" }, name: "Gemini Notebook", auth: { kind: "oauth-client" },
+    option: { kind: "remote", protocol: "streamable-http", url: "https://notebook.googleapis.com/mcp" }, expectedRevision: store.revision });
+  const id = result.server.id;
+  assert.equal(result.server.status, "signedOut");
+  const first = await request("connector.mcp.signin.start", { id });
+  assert.equal(new URL(first.authorizationUrl).searchParams.get("client_id"), workspace.clientId);
+  assert.equal(await secrets.read(id), null, "Notebook needs its own Google grant");
+
+  await request("connector.mcp.credentials.update", { id, fields: { oauthClient: notebook }, expectedRevision: store.revision });
+  assert.deepEqual(await sharedInfo(), { configured: true, workspaceNeedsSetup: true });
+  assert.equal((await secrets.read(id)).oauthToken, undefined);
+  const grant = { access_token: "notebook-existing-grant", refresh_token: "notebook-existing-refresh" };
+  await secrets.write(id, { oauthToken: grant });
+  await controller.mutate(() => controller.writeCredentials({ id, fields: { oauthClient: notebook }, expectedRevision: store.revision }));
+  assert.deepEqual((await secrets.read(id)).oauthToken, grant, "selecting the same client preserves the existing Notebook grant");
+  await request("connector.mcp.oauth.googleClient.configureWorkspace");
+  await request("connector.mcp.oauth.googleClient.configureWorkspace");
+  assert.deepEqual(configured, [notebook], "the CLI receives the new client once");
+  assert.deepEqual(await sharedInfo(), { configured: true, workspaceNeedsSetup: false });
+  await request("connector.mcp.oauth.googleClient.save", { oauthClient: workspace });
+  const last = await request("connector.mcp.signin.start", { id });
+  assert.equal(new URL(last.authorizationUrl).searchParams.get("client_id"), workspace.clientId);
+  assert.doesNotMatch(JSON.stringify(await sharedInfo()), /fixture-secret|googleusercontent/u);
 });
 
 test("a signed-in Workspace connector verifies, reuses its id, discovers all services, and binds one-time approvals to the waiting process", async t => {

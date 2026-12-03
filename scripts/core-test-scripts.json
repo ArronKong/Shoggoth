@@ -8,6 +8,7 @@
   "mcp-role-isolation-unit.cjs",
   "shoggoth-transcript-store-unit.cjs",
   "shoggoth-context-compiler-unit.cjs",
+  "inspiration-chat-recall-unit.cjs",
   "continuation-interaction-evidence-unit.cjs",
   "runtime-context-budget-service-unit.cjs",
   "conversation-context-budget-unit.cjs",

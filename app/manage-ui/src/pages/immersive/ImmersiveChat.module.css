@@ -416,6 +416,7 @@
 .composer {
   --chat-composer-input-inset-start: 2px;
   --chat-composer-input-inset-end: var(--chat-composer-input-inset-start);
+  --chat-composer-excerpt-border: rgba(255, 255, 255, 0.28);
   --chat-composer-preview-gap: 0px;
   --chat-composer-preview-muted: rgba(255, 255, 255, 0.65);
   --chat-composer-preview-action: #fff;
@@ -449,7 +450,9 @@
   font: inherit;
   font-size: 15px;
   line-height: 1.5;
-  max-height: 160px;
+  field-sizing: content;
+  min-height: calc(2lh + 4px);
+  max-height: 240px;
   padding-block: 2px;
   padding-inline: var(--chat-composer-input-inset-start) var(--chat-composer-input-inset-end);
 }
@@ -636,6 +639,7 @@
   align-self: flex-end;
   max-width: 82%;
 }
+.backgroundCards { --chat-background-cards-offset: 4px; }
 /* assistant 卡：背景透明，折射由下层 WebGL 提供（data-glass-panel）。 */
 .asstCard {
   padding: 16px 20px;
@@ -731,7 +735,8 @@
   color: #9ec5ff;
   text-decoration: none;
 }
-.md :global(a[data-local-path] code) {
+.md :global(a[data-local-path] code),
+.md :global(a[data-session-file] code) {
   background: none;
   padding: 0;
 }

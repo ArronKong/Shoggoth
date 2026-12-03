@@ -101,11 +101,12 @@ function requiresDeveloperPreview(stderr) {
 
 // The CLI is a terminal client of Google's MCP servers. It is not a stdio MCP server.
 class GoogleWorkspaceCliClient {
-  constructor(transport, { env, spawn: spawnImpl = spawn }) {
+  constructor(transport, { env, spawn: spawnImpl = spawn, assertClient }) {
     this.command = transport.command;
     this.cwd = transport.cwd;
     this.env = env;
     this.spawn = spawnImpl;
+    this.assertClient = assertClient;
     this.stamp = binaryStamp(this.command);
     this.stop = new AbortController();
     this.pending = new Set();
@@ -175,6 +176,7 @@ class GoogleWorkspaceCliClient {
   }
 
   async listTools() {
+    await this.assertClient?.();
     const status = await this.run(["auth", "status"]);
     if (!signedIn(status)) throw serviceError("MCP_AUTH_REQUIRED");
     return TOOLS;
@@ -185,6 +187,7 @@ class GoogleWorkspaceCliClient {
     if (!definition || !args || !SERVICES.includes(args.service)
       || Object.keys(args).some(key => !Object.hasOwn(definition.inputSchema.properties, key))
       || definition.inputSchema.required.some(key => !Object.hasOwn(args, key))) throw serviceError("MCP_TOOL_INVALID_ARGUMENTS");
+    await this.assertClient?.();
     const actions = parseActions(await this.run([args.service, "--help"], options));
     let output;
     if (name === "list_actions") output = JSON.stringify(actions);

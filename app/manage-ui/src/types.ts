@@ -411,6 +411,7 @@ export interface ChatCapabilities {
   runtimeFeatures?: RuntimeFeatures;
   /** Cards and reports for background tasks dispatched from this chat. */
   backgroundTasks?: boolean;
+  backgroundChat?: boolean;
   attachments: {
     image?: { maxBytes?: number };
     pdf?: { maxBytes?: number; maxPages?: number };
@@ -2153,6 +2154,7 @@ export type SessionBoardOp =
 export type BackgroundTaskStatus = "starting" | "queued" | "running" | "waiting_approval" | "waiting_input"
   | "stopping" | "completed" | "failed" | "canceled" | "interrupted" | "needs_verification";
 export type BackgroundTaskReportState = "none" | "pending" | "delivered" | "held" | "withheld";
+export interface ChatSelectionAnchor { eventId: string; part: number; start: number; end: number }
 export interface BackgroundTask {
   taskId: string;
   title: string;
@@ -2160,7 +2162,8 @@ export interface BackgroundTask {
   runtime: string;
   generation: number;
   /** The source conversation's WorkRun that dispatched the task. */
-  sourceRunId: string;
+  sourceRunId: string | null;
+  selection?: ChatSelectionAnchor;
   report: BackgroundTaskReportState;
   errorCode: string | null;
   createdAt: number;
@@ -2181,6 +2184,7 @@ export interface BackgroundTaskMessage {
 }
 export interface BackgroundTaskFile { fileId: string; name: string; generation: number; url: string | null }
 export interface BackgroundTaskDetail {
+  selectedText?: string;
   task: BackgroundTask;
   queuedFollowUps?: number;
   messages: BackgroundTaskMessage[];
@@ -2456,6 +2460,7 @@ export interface AgentComputerState {
 export interface AgentInput {
   name?: string;
   model?: string;
+  initialModel?: { runtimeAccountId: string; model: string; modelProviderRef?: string };
   /** 模型降级链（OpenClaw）。与 model 同属一个配置节点，后端整节点写。 */
   fallbacks?: string[];
   emoji?: string;
@@ -2478,7 +2483,7 @@ export interface BackendDashboard {
   connected: boolean;
   version?: string;
 }
-export type VersionSource = "gateway" | "dashboard" | "npm" | "pypi" | "github" | "desktop";
+export type VersionSource = "gateway" | "dashboard" | "cli" | "npm" | "pypi" | "github" | "desktop";
 export interface BackendVersionDashboard {
   profile: string;
   port?: number;
@@ -2496,6 +2501,8 @@ export interface BackendVersionStatus {
   name: string;
   current?: string;
   latest?: string;
+  /** null when the official updater offers commits without a target version. */
+  updateTarget?: string | null;
   updateAvailable?: boolean;
   currentSource?: VersionSource;
   latestSource?: VersionSource;
@@ -2895,6 +2902,7 @@ export interface BackendDescriptor {
     oauth: boolean;
     oauthAccountQuota?: boolean;
     dashboardRuns: boolean;
+    conditionWatchActivity?: boolean;
     agentHarness: boolean;
     agentFiles?: boolean;
     nativeCapacity?: boolean;
@@ -2917,6 +2925,7 @@ export interface RuntimeFeatures {
 }
 
 export interface RuntimeStatus {
+  versionManagement?: boolean;
   /** Extension inventory has Binding controls, without a separate installer or login action. */
   toggleable?: boolean;
   authentication?: "authenticated" | "unauthenticated" | "unverified";
@@ -2933,6 +2942,14 @@ export interface RuntimeStatus {
   serviceConnected: boolean;
   readiness?: "ready" | "auth-required" | "unverified" | "incompatible";
   features?: RuntimeFeatures | null;
+}
+
+export interface RuntimeCliVersion {
+  current: string | null;
+  latest: string | null;
+  source: "npm" | "pnpm" | "bun" | "brew" | "vendor" | "acp" | "unknown";
+  state: "unchecked" | "current" | "ahead" | "available" | "manual" | "check-failed" | "unknown" | "missing" | "updating";
+  offer: string | null;
 }
 
 /** Read through the desktop bridge because executable locations may contain user paths. */
@@ -3362,6 +3379,13 @@ export interface AgentDefaultModels {
   runtimes: SessionRuntimeModels["runtimes"];
 }
 
+export type AgentCreationModel = UnifiedModel & Partial<Pick<SessionRuntimeModel, "bindingId" | "modelProviderRef" | "runtime" | "runtimeName">>
+  & { runtimeAccountId?: string };
+export interface AgentCreationModels {
+  models: AgentCreationModel[];
+  runtimes: AgentDefaultModels["runtimes"];
+}
+
 export interface RuntimeAccountCardSnapshot extends RuntimeAccountSummary {
   storage: RuntimeAccountStorage;
 }
@@ -3632,7 +3656,12 @@ export interface DashboardActivityInspiration extends DashboardActivityBase {
   inspiration: { ideaId: string; runId: string; status: Exclude<InspirationStatus, "saved"> };
 }
 
-export type DashboardActivityEntry = DashboardActivityCron | DashboardActivityKanban | DashboardActivityInspiration | DashboardActivityHealth;
+export interface DashboardActivityWatchHit extends DashboardActivityBase {
+  kind: "condition_watch";
+  summary: string;
+}
+
+export type DashboardActivityEntry = DashboardActivityCron | DashboardActivityWatchHit | DashboardActivityKanban | DashboardActivityInspiration | DashboardActivityHealth;
 
 export interface DashboardActivityPage {
   items: DashboardActivityEntry[];
@@ -3660,7 +3689,9 @@ export interface DashboardRunStats {
 
 export interface DashboardTaskStats {
   total: { ok: number; error: number };
-  byKind: Record<"cron" | "kanban" | "inspiration", { ok: number; error: number }>;
+  byKind: Record<"cron" | "kanban" | "inspiration", { ok: number; error: number }> & {
+    condition_watch?: { ok: number; error: number };
+  };
   byAgent: Array<{ backendId: string; agentId: string; ok: number; error: number }>;
   complete: boolean;
 }
@@ -3722,6 +3753,7 @@ export interface InspirationAttachment {
 export interface InspirationIdea {
   id: string; body: string; title: string | null; revision: number; favorite: boolean;
   paperTone?: number;
+  chatRecallHidden?: true;
   attachments?: InspirationAttachment[];
   archivedAt: number | null; acceptedAt: number | null; createdAt: number; updatedAt: number;
   /** The chosen reply. Older notes may have only acceptedAt. */
@@ -3745,7 +3777,7 @@ export interface InspirationDockAgent extends InspirationAgent {
   executionCount: number;
 }
 export type InspirationPatch = Partial<{ body: string; title: string | null; favorite: boolean; archived: boolean;
-  accepted: boolean; acceptedRunId: string | null; attachments: InspirationAttachment[] }>;
+  accepted: boolean; acceptedRunId: string | null; attachments: InspirationAttachment[]; chatRecallHidden: boolean }>;
 export interface InspirationGrowthSettings {
   revision: number; enabled: boolean; executors: Array<{ agentId: string; backendId: string }>;
 }
@@ -3926,6 +3958,11 @@ export interface ChatResponseMetadata {
   context?: { usedTokens: number; windowTokens: number; quality: "exact" | "estimated" };
 }
 
+export interface WatchMessageDetails {
+  title: string;
+  sources: Array<{ label: string; href?: string; detail?: string }>;
+}
+
 export interface GroupChatMessage {
   id: string;
   groupId: string;
@@ -3938,6 +3975,7 @@ export interface GroupChatMessage {
   system?: { eventType: "renamed" | "member_added" | "member_removed" | "turn_failed" | "turn_stopped" | "work_done" | "session_renewed" | string;
     memberId?: string; name?: string; previousName?: string; errorCode?: string };
   fullResult?: { bytes: number; digest: string };
+  watchDetails?: WatchMessageDetails;
   handoffs?: Array<{ memberId: string; excerpt: string }>;
   // 随消息发的附件（用户上传的，或成员从自己工作区发出的；存在媒体库里，用 /__api/inspirations/media?id= 读取）。
   attachments?: InspirationAttachment[];

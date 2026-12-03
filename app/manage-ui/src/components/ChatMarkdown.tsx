@@ -1,26 +1,35 @@
-import { memo, useContext, useLayoutEffect, useMemo, useRef } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { toSanitizedMarkdownHtml, type HtmlArtifactPolicy } from "../lib/markdown";
+import { toSanitizedMarkdownHtml, type HtmlArtifactPolicy, type InspirationCitation } from "../lib/markdown";
 import { ChatMediaContext } from "./ChatMediaContext";
+import { excerptAttributes, type ExcerptSource } from "../lib/chatExcerpts";
+import type { ChatAnnotation } from "../lib/chatAnnotations";
+import ChatAnnotatedContent from "./ChatAnnotatedContent";
 import "./ChatMarkdown.css";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export const ChatInspirationOpenContext = createContext<((citation: InspirationCitation) => void) | null>(null);
 
 // Keep settled HTML with its mounted message. The shared Markdown LRU can evict
 // old entries, but typing, opening a menu or streaming another reply must not
 // reparse the entire transcript. Locale changes still refresh code-block controls.
-const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactPolicy = "source", showLinkIcons = true, streamingCursor = false, "data-qp": quotePart }: {
+const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactPolicy = "source", showLinkIcons = true, streamingCursor = false, excerptSource, sentNotes, replyNotes, inspirationSources, "data-qp": quotePart }: {
   text: string;
   className: string;
   "data-qp"?: number;
+  excerptSource?: ExcerptSource;
+  replyNotes?: readonly ChatAnnotation[];
+  sentNotes?: readonly ChatAnnotation[];
+  inspirationSources?: InspirationCitation[];
   htmlArtifactPolicy?: HtmlArtifactPolicy;
   showLinkIcons?: boolean;
   streamingCursor?: boolean;
 }) {
   const { i18n } = useTranslation();
   const imageContext = useContext(ChatMediaContext);
-  const html = useMemo(() => toSanitizedMarkdownHtml(text, true, imageContext, htmlArtifactPolicy, showLinkIcons),
-    [text, imageContext, htmlArtifactPolicy, showLinkIcons, i18n.language, i18n.resolvedLanguage]);
+  const openInspiration = useContext(ChatInspirationOpenContext);
+  const html = useMemo(() => toSanitizedMarkdownHtml(text, true, imageContext, htmlArtifactPolicy, showLinkIcons, inspirationSources),
+    [text, imageContext, htmlArtifactPolicy, showLinkIcons, inspirationSources, i18n.language, i18n.resolvedLanguage]);
   const rootRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -30,7 +39,7 @@ const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactP
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         const parent = node.parentElement;
-        if (!node.textContent?.trim() || parent?.closest("button, .code-block-header, [aria-hidden='true']")) return NodeFilter.FILTER_REJECT;
+        if (!node.textContent?.trim() || parent?.closest("button:not([data-inspiration-source]), .code-block-header, [aria-hidden='true'], [data-chat-reply-comment]")) return NodeFilter.FILTER_REJECT;
         const closed = parent?.closest("details:not([open])");
         if (closed && !closed.querySelector("summary")?.contains(node)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
@@ -57,9 +66,21 @@ const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactP
       tail.replaceWith(...tail.childNodes);
       parent?.normalize();
     };
-  }, [html, streamingCursor]);
-  return <div ref={rootRef} className={className} data-qp={quotePart} data-selectable-text onClick={event => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".code-block-copy");
+  }, [html, streamingCursor, replyNotes]);
+  const body = sentNotes?.length || replyNotes?.length
+    ? { children: <ChatAnnotatedContent html={html} sentNotes={sentNotes} replyNotes={replyNotes} streaming={streamingCursor} /> }
+    : { dangerouslySetInnerHTML: { __html: html } };
+  return <div ref={rootRef} {...excerptAttributes(excerptSource)} className={className} data-qp={quotePart} data-selectable-text onClick={event => {
+    const target = event.target as HTMLElement;
+    const trigger = openInspiration && target.closest<HTMLButtonElement>("button[data-inspiration-source]");
+    const citation = trigger && inspirationSources?.find(source => source.id === trigger.dataset.inspirationSource);
+    if (citation && event.currentTarget.contains(trigger)) {
+      event.stopPropagation();
+      trigger.focus({ preventScroll: true });
+      openInspiration(citation);
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>(".code-block-copy");
     if (!button || !event.currentTarget.contains(button)) return;
     // Own the interaction here so Markdown also works outside the Chat page.
     event.preventDefault(); event.stopPropagation();
@@ -69,7 +90,7 @@ const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactP
       button.classList.add("copied");
       setTimeout(() => button.classList.remove("copied"), 1500);
     }).catch(() => {});
-  }} dangerouslySetInnerHTML={{ __html: html }} />;
+  }} {...body} />;
 });
 
 export default ChatMarkdown;

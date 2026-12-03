@@ -13,6 +13,7 @@ const {
 const { validAttachment, validAttachments, validInspirationAttachments, attachmentFields, decodeChunk, CHUNK_BYTES } = require("./inspiration-media");
 const { validLocalFilePath } = require("./chat-local-file");
 const INSPIRATION_HISTORY_MAX_RESULT_BYTES = INSPIRATION_HISTORY_MAX_RESPONSE_BYTES - 4 * 1024;
+const COUNT_FIELDS = ["total", "seed", "root", "sprout", "result", "favorite"];
 const METHODS = Object.freeze({
   "inspiration.media.write": ["attachment", "offset", "content"],
   "inspiration.media.read": ["id", "offset"],
@@ -23,6 +24,7 @@ const METHODS = Object.freeze({
   "inspiration.growth.get": [],
   "inspiration.growth.set": ["expectedRevision", "enabled", "executors"],
   "inspiration.list": ["query", "filter", "cursor", "limit"],
+  "inspiration.counts": [],
   "inspiration.get": ["id"],
   "inspiration.create": ["operationId", "body"],
   "inspiration.import": ["operationId", "archiveId"],
@@ -139,12 +141,12 @@ function validateInspirationServiceParams(method, input) {
   if (fields.includes("patch")) {
     const patch = input.patch;
     if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).length === 0
-      || Object.keys(patch).some((key) => !["body", "title", "favorite", "archived", "accepted", "acceptedRunId", "attachments"].includes(key))
+      || Object.keys(patch).some((key) => !["body", "title", "favorite", "archived", "accepted", "acceptedRunId", "attachments", "chatRecallHidden"].includes(key))
       || (own(patch, "acceptedRunId") && (Object.keys(patch).length !== 1 || (patch.acceptedRunId !== null && !uuid(patch.acceptedRunId))))
       || (own(patch, "body") && !string(patch.body, 16 * 1024))
       || (own(patch, "attachments") && !validInspirationAttachments(patch.attachments))
       || (own(patch, "title") && patch.title !== null && !string(patch.title, 512, false))
-      || ["favorite", "archived", "accepted"].some((key) => own(patch, key) && typeof patch[key] !== "boolean")) invalid();
+      || ["favorite", "archived", "accepted", "chatRecallHidden"].some((key) => own(patch, key) && typeof patch[key] !== "boolean")) invalid();
   }
   if (fields.includes("response") && (!input.response || typeof input.response !== "object" || Array.isArray(input.response))) invalid();
   return structuredClone(input);
@@ -213,11 +215,12 @@ function validateExecution(execution, history = false) {
   if (!validInspirationAttention(execution.attention, execution.runId)) invalid("INSPIRATION_RESPONSE_INVALID");
 }
 function validateView(value) {
-  const fields = [...VIEW_FIELDS, ...["restoredAt", "acceptedRunId"].filter(key => own(value || {}, key))];
+  const fields = [...VIEW_FIELDS, ...["restoredAt", "acceptedRunId", "chatRecallHidden"].filter(key => own(value || {}, key))];
   if (!exact(value, attachmentFields(value, paperFields(value, fields))) || !uuid(value.id) || !string(value.body, 16 * 1024, Boolean(value.attachments?.length))
     || (own(value, "restoredAt") && !at(value.restoredAt))
     || (own(value, "attachments") && !validInspirationAttachments(value.attachments))
     || (own(value, "paperTone") && !validInspirationPaperTone(value.paperTone))
+    || (own(value, "chatRecallHidden") && value.chatRecallHidden !== true)
     || (value.title !== null && !string(value.title, 512, false))
     || !Number.isSafeInteger(value.revision) || value.revision < 1
     || typeof value.favorite !== "boolean" || !STATUSES.has(value.status)
@@ -248,6 +251,10 @@ function validateInspirationServiceResult(method, result) {
       || !validAttachment(result.attachment) || !Number.isSafeInteger(result.nextOffset)
       || result.nextOffset < 1 || result.nextOffset > result.attachment.size
       || (read && decodeChunk(result.content).length !== (result.nextOffset % CHUNK_BYTES || CHUNK_BYTES))) invalid("INSPIRATION_RESPONSE_INVALID");
+  } else if (method === "inspiration.counts") {
+    if (!exact(result, COUNT_FIELDS) || !COUNT_FIELDS.every(key => at(result[key]))
+      || result.total !== result.seed + result.root + result.sprout + result.result
+      || result.favorite > result.total) invalid("INSPIRATION_RESPONSE_INVALID");
   } else if (method === "inspiration.agent-stats") {
     if (!exact(result, ["agents"]) || !Array.isArray(result.agents) || result.agents.length > 50
       || !result.agents.every(agent => exact(agent, ["backendId", "agentId", "executionCount"])

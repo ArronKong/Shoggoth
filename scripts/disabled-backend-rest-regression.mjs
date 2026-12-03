@@ -71,11 +71,17 @@ const backend = {
 
 const registry = new BackendRegistry();
 registry.register(backend);
-let disabled = ["blocked"];
+let updateOptions;
+registry.register({ id: "local-installer", name: "Local installer", supportsDisconnectedSelfUpdate: true,
+  runSelfUpdate(options) { updateOptions = options; return { supported: true, status: { running: true } }; } });
+let disabled = ["blocked", "local-installer"];
 registry.setDisabledBackendsProvider(() => disabled);
 
 const server = await startStaticServer(0, { registry });
 try {
+  const offlineUpdate = await requestJson(server.url, "POST", "/__api/updates/run?backend=local-installer");
+  assert.equal(offlineUpdate.status, 200);
+  assert.equal(updateOptions.disconnected, true);
   const blockedResponses = await Promise.all([
     requestJson(server.url, "POST", "/__api/agents?backend=blocked", { name: "Agent" }),
     requestJson(server.url, "POST", "/__api/cron/jobs", { backendId: "blocked", agentId: "blocked-a" }),

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "serviceProtocolVersion": 39,
+  "serviceProtocolVersion": 41,
   "sharedSkillTools": [
     {
       "name": "shoggoth_capability_search",
@@ -118,7 +118,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -175,7 +175,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -220,7 +220,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -281,7 +281,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -321,7 +321,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -346,7 +346,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -414,7 +414,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -457,7 +457,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -499,7 +499,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -536,7 +536,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     }
   ],
@@ -564,7 +564,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -619,7 +619,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -652,7 +652,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -718,7 +718,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -811,7 +811,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -859,7 +859,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -885,7 +885,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -930,7 +930,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -963,7 +963,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -1022,7 +1022,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -1105,7 +1105,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     },
     {
@@ -1145,7 +1145,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "27711bbc7a628de4fea9ab2e6ad48740a8816c65e371da3483d8d3ba2d62ed58"
+        "shoggoth/toolRegistryRevision": "c5d283970a207c028d18cfa7c86ded351c67783f9ab2acdbc8fea04fe4d30b79"
       }
     }
   ]

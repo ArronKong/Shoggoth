@@ -272,10 +272,10 @@ export default function InspirationPage() {
   const requestedFilter = params.get('filter') as InspirationFilter;
   const filter = FILTERS.includes(requestedFilter) ? requestedFilter : 'saved';
   const setFilter = (value: InspirationFilter) => setParams((previous) => {
-    const next = new URLSearchParams(previous); next.set('filter', value); next.delete('id'); return next;
+    const next = new URLSearchParams(previous); next.set('filter', value); next.delete('id'); next.delete('citedRevision'); return next;
   });
   const openIdea = useCallback((id: string) => setParams((previous) => {
-    const next = new URLSearchParams(previous); next.set('id', id); return next;
+    const next = new URLSearchParams(previous); next.set('id', id); next.delete('citedRevision'); return next;
   }), [setParams]);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -533,6 +533,11 @@ export default function InspirationPage() {
     <InspirationAgentChatter paused={Boolean(params.get('id')) || Boolean(draft.body.trim()) || Boolean(draft.attachments?.length) || mediaBusy || archiveBusy || saving || printing || dragging || Boolean(picking)} />
     <InspirationAgentDock ref={agentDock} active={dragging || Boolean(picking)} onCancel={picking ? () => setPicking(null) : undefined}
       onPick={picking ? agent => { const idea = picking; setPicking(null); void handToAgent(idea, { element: document.body, agent }); } : undefined} />
-    {params.get('id') && <IdeaDetail key={params.get('id')!} id={params.get('id')!} onClose={() => setParams((previous) => { const next = new URLSearchParams(previous); next.delete('id'); return next; })} onChange={refresh} />}
+    {params.get('id') && <IdeaDetail key={params.get('id')!} id={params.get('id')!} onClose={() => setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete('id');
+      next.delete('citedRevision');
+      return next;
+    })} onChange={refresh} />}
   </div>;
 }

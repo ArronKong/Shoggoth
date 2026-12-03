@@ -43,13 +43,18 @@ test("the default heartbeat explanation is English and still causes no model che
 });
 
 test("shared native and external product instructions use English", () => {
-  const localizedFileActions = 'In Simplified Chinese, use "在 Finder 中打开" for local files and "下载" for downloads.';
+  const localizedDownloadLabel = '"下载" in Simplified Chinese';
   for (const [label, instructions] of [
     ["native product instructions", SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS],
     ["external product instructions", SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS],
   ]) {
-    assert.ok(instructions.includes(localizedFileActions), `${label} should provide the Simplified Chinese file action labels`);
-    noFixedChinese(instructions.replace(localizedFileActions, ""), label);
+    assert.match(instructions, /use the file name or a short description/u, label);
+    assert.match(instructions, /keep the supplied link target/u, label);
+    assert.match(instructions, /published file link reveals the file in Finder/u, label);
+    assert.match(instructions, /Use "Download" only when the user needs to transfer the file/u, label);
+    assert.doesNotMatch(instructions, /Open in Finder|在 Finder 中打开/iu, label);
+    assert.ok(instructions.includes(localizedDownloadLabel), label);
+    noFixedChinese(instructions.replace(localizedDownloadLabel, "").replace("Feishu/Lark (飞书)", "Feishu/Lark"), label);
   }
 });
 

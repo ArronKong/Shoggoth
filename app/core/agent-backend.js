@@ -316,7 +316,7 @@ class AgentBackend {
    *   surfaces: {chat: boolean, agents: boolean, models: boolean, skills: boolean,
    *     usage: boolean, oauth: boolean, oauthAccountQuota?: boolean, dashboardRuns: boolean, agentHarness: boolean,
    *     nativeCapacity?: boolean, nativeMemoryConfig?: boolean, nativeMemorySharingConfig?: boolean, runtimeBindings?: boolean, runtimeStatus?: boolean,
-   *     durableChatStop?: boolean,
+   *     durableChatStop?: boolean, conditionWatchActivity?: boolean,
    *     structuredChatContinuation?: boolean,
    *     cron: null|{kind: "openclaw"|"hermes"|"native"},
    *     kanban: null|{kind: "workboard"|"hermes"|"native"}}}}
@@ -338,6 +338,9 @@ class AgentBackend {
    * @returns {Promise<Array<{runtime:string,name:string,runtimeAccountId:string,enabled:boolean,releaseEnabled:boolean,installation:"available"|"unavailable"|"unknown",installsOnSignIn:boolean,serviceConnected:boolean}>>}
    */
   async getRuntimeStatuses(_options) { return []; }
+
+  async getRuntimeCliVersion(_params) { throw new Error("CLI version checks unavailable"); }
+  async updateRuntimeCli(_params) { throw new Error("CLI updates unavailable"); }
 
   /** Private desktop settings detail. Implementations scope paths to known CLI accounts. */
   async getRuntimeCliLocations() { return []; }
@@ -676,19 +679,23 @@ class AgentBackend {
   /**
    * 设置页版本检查使用的版本信息。backend 可返回权威 latest /
    * updateAvailable；缺少时 registry 才用通用官方包源补齐。
-   * @returns {Promise<{id: string, name: string, current?: string, latest?: string,
+   * @param {{disconnected?: boolean}} [options] A disconnected backend must not start its service to check a version.
+   * @returns {Promise<{id: string, name: string, current?: string, latest?: string, updateTarget?: string|null,
    *   updateAvailable?: boolean, currentSource?: string, latestSource?: string,
    *   releaseNotesUrl?: string, error?: string, dashboards?: object[]}>}
    */
-  async getVersionInfo() {
+  async getVersionInfo(options = {}) {
     return { id: this.id, name: this.name };
   }
+
+  /** Can this installation be updated without starting a disconnected service? */
+  get supportsDisconnectedSelfUpdate() { return false; }
 
   /**
    * 触发该后端的官方自更新命令（后台异步执行，重复调用幂等返回进行中状态）。
    * 更新是分钟级长操作 → 只启动不等待，进度由 getSelfUpdateStatus() 轮询。
    * 默认不支持；reason 用短机器码（如 "remote"），由前端映射文案。
-   * @param {{action?: "update"|"repair", acceptCapabilities?: boolean}} [options]
+   * @param {{action?: "update"|"repair", acceptCapabilities?: boolean, disconnected?: boolean}} [options]
    * @returns {{supported: boolean, reason?: string, actions?: string[], status?: object}}
    */
   runSelfUpdate(options = {}) {
@@ -767,6 +774,11 @@ class AgentBackend {
    */
   async listBackgroundTasks(sessionKey) {
     return { supported: false, tasks: [] };
+  }
+
+  /** Start a user-initiated private chat at a transcript selection. */
+  async startBackgroundChat(sessionKey, input) {
+    throw Object.assign(new Error("此后端不支持后台聊天"), { code: "BACKGROUND_TASK_UNSUPPORTED" });
   }
 
   /** Pending background approvals across the backend's visible source sessions. */
@@ -881,6 +893,13 @@ class AgentBackend {
    */
   async getHistoryPage(sessionKey, options = {}) {
     throw Object.assign(new Error("历史分页暂不可用"), { code: "CHAT_HISTORY_UNSUPPORTED" });
+  }
+
+  /** Optional read of a saved chat before the backend publishes its roster.
+   * The static namespace only selects the backend. Its live Service must verify
+   * the exact Agent and session before returning any history. */
+  async getStartupHistoryPage(sessionKey, options = {}) {
+    throw Object.assign(new Error("会话后端暂不可用"), { code: "BACKEND_NOT_READY" });
   }
 
   /**
@@ -1050,9 +1069,12 @@ class AgentBackend {
   /** Durable Shoggoth Page Component artifacts live in the native Agent Service
    * management plane; non-supporting backends remain unsupported without error. */
   async listPages(opts = {}) { return { supported: false }; }
+  /** An optional positive revision selects that exact publication, including for chunked reads. */
   async getPage(id, opts = {}) { return { supported: false }; }
   async compilePage(source) { return { supported: false }; }
   async savePage(spec) { return { supported: false }; }
+  /** Render saved content by id and optional revision, or preview unpublished source. */
+  async readPageSource(spec) { return { supported: false }; }
   async renderPage(spec) { return { supported: false }; }
   async getPageSdk(topic) { return { supported: false }; }
   async deletePage(id) { return { supported: false }; }
@@ -1264,6 +1286,7 @@ class AgentBackend {
     return { execute: false, session: false, respond: false, cancel: false, reason: "unsupported" };
   }
   async listInspirations(_query) { throw new Error(`${this.id}: Inspiration storage not supported`); }
+  async getInspirationCounts() { throw new Error(`${this.id}: Inspiration storage not supported`); }
   async getInspirationAgentStats(_agents) { throw new Error(`${this.id}: Inspiration statistics not supported`); }
   /** Dashboard execution history, queried once on the shared product owner. */
   async getRecentInspirationActivities(_opts = {}) { return { supported: false, reason: "unsupported", items: [] }; }
@@ -2067,11 +2090,14 @@ class AgentBackend {
   async getAgent(id) { throw new Error(`${this.id}: getAgent() not supported`); }
 
   /**
-   * Create an agent. spec is backend-specific (name, cloneFrom?, model?, ...).
+   * Create an agent. Native initialModel identifies its runtimeAccountId, model and optional absolute modelProviderRef.
    * @param {object} spec
    * @returns {Promise<object>}
    */
   async createAgent(spec) { throw new Error(`${this.id}: createAgent() not supported`); }
+
+  /** Model choices a new Agent can use before it has an identity or runtime bindings. */
+  async getAgentCreationModels() { return { models: await this.getModels(), runtimes: [] }; }
 
   /**
    * Update an agent (name, model, identity {emoji/avatar/color}, workspace, ...).
@@ -2372,6 +2398,9 @@ class AgentBackend {
    */
   async getRecentKanbanActivities(_opts = {}) { return { supported: false, reason: "unsupported", items: [] }; }
 
+  /** One activity per retained condition-watch hit in the requested time range. */
+  async getRecentConditionWatchActivities(_opts = {}) { return []; }
+
   /**
    * 健康采样目标（registry 45s 采样 → DashboardJournal 健康事件）。默认由
    * getStatus() 派生单目标=后端自身；有子目标的后端（Hermes 整体 + 每
@@ -2407,6 +2436,9 @@ class AgentBackend {
 
   /** Read an image explicitly delivered by the assistant in this session. */
   async readSessionImage(_key, _ref) { return null; }
+
+  /** Resolve a session-relative file reference to an on-disk path for Finder reveal. */
+  async resolveSessionFilePath(_key, _ref) { return null; }
 
   /**
    * Test a candidate connection config WITHOUT persisting it (设置 page).

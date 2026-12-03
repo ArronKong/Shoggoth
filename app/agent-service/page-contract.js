@@ -1,5 +1,7 @@
 "use strict";
 
+const { validDataSources } = require("./page-data-sources");
+
 const PAGE_PART_VERSION = 1;
 const PAGE_QUOTE_MIME_TYPE = "text/vnd.shoggoth.page+tsx";
 const PAGE_WIDTHS = Object.freeze(["column", "wide", "full"]);
@@ -14,6 +16,7 @@ const PAGE_RPC_METHODS = Object.freeze([
   "page.upload.chunk",
   "page.compile",
   "page.save",
+  "page.source.read",
   "page.render.open",
   "page.render.read",
   "page.sdk",
@@ -23,8 +26,10 @@ const PAGE_RPC_METHODS = Object.freeze([
 const PAGE_PUBLIC_MESSAGES = Object.freeze({
   PAGE_REQUEST_INVALID: "页面组件请求参数无效",
   PAGE_NOT_FOUND: "未找到指定的页面组件",
+  PAGE_REVISION_UNAVAILABLE: "这个版本的页面内容未保留。",
   PAGE_SCOPE_MISMATCH: "页面组件归属或当前对话作用域无效",
   PAGE_COMPILE_FAILED: "页面组件 TSX 编译或安全校验未通过",
+  PAGE_SOURCE_ACCESS_DENIED: "页面数据源的连接器访问权限已失效",
   PAGE_SOURCE_INVALID: "页面源码文件无效、超限或超出当前工作区范围",
   PAGE_ASSET_INVALID: "本地媒体资产格式不受支持或路径超出当前工作区范围",
   PAGE_ASSET_TOO_LARGE: "本地媒体资产超过 5 MiB 上限",
@@ -143,7 +148,7 @@ function validatePageRpcParams(method, raw) {
   }
 
   if (method === "page.get") {
-    const allowed = new Set(["id", "offset", "maxBytes"]);
+    const allowed = new Set(["id", "revision", "offset", "maxBytes"]);
     if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
     if (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id)) throw pageError("PAGE_REQUEST_INVALID");
     const offset = params.offset === undefined ? 0 : params.offset;
@@ -152,7 +157,8 @@ function validatePageRpcParams(method, raw) {
       || !Number.isSafeInteger(maxBytes) || maxBytes < 256 || maxBytes > 32 * 1024) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
-    return { id: params.id, offset, maxBytes };
+    if (params.revision !== undefined && (!Number.isSafeInteger(params.revision) || params.revision < 1)) throw pageError("PAGE_REQUEST_INVALID");
+    return { id: params.id, ...(params.revision !== undefined && { revision: params.revision }), offset, maxBytes };
   }
 
   if (method === "page.upload.chunk") {
@@ -182,8 +188,16 @@ function validatePageRpcParams(method, raw) {
     return hasSource ? { source: params.source } : { uploadId: params.uploadId };
   }
 
+  if (method === "page.source.read") {
+    if (Object.keys(params).length !== 3 || typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id)
+      || typeof params.sourceId !== "string" || !PAGE_ID_PATTERN.test(params.sourceId)
+      || !Number.isSafeInteger(params.revision) || params.revision < 1) throw pageError("PAGE_REQUEST_INVALID");
+    return { id: params.id, revision: params.revision, sourceId: params.sourceId };
+  }
+
   if (method === "page.save") {
-    const allowed = new Set(["id", "source", "uploadId", "note"]);
+    if (params.dataSources !== undefined && !validDataSources(params.dataSources)) throw pageError("PAGE_REQUEST_INVALID");
+    const allowed = new Set(["id", "source", "uploadId", "note", "dataSources"]);
     if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
     const hasSource = typeof params.source === "string" && Boolean(params.source.trim());
     const hasUpload = typeof params.uploadId === "string" && TRANSFER_ID_PATTERN.test(params.uploadId);
@@ -199,11 +213,12 @@ function validatePageRpcParams(method, raw) {
       id: params.id || undefined,
       ...(hasSource ? { source: params.source } : { uploadId: params.uploadId }),
       note: params.note,
+      ...(params.dataSources !== undefined && { dataSources: params.dataSources }),
     };
   }
 
   if (method === "page.render.open") {
-    const allowed = new Set(["id", "source", "uploadId", "theme", "widthOverride", "standalone"]);
+    const allowed = new Set(["id", "revision", "source", "uploadId", "theme", "widthOverride", "standalone"]);
     if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
     if (params.id !== undefined && params.id !== null && (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id))) {
       throw pageError("PAGE_REQUEST_INVALID");
@@ -215,10 +230,13 @@ function validatePageRpcParams(method, raw) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     if (!params.id && !params.source && !params.uploadId) throw pageError("PAGE_REQUEST_INVALID");
+    if (params.revision !== undefined && (!Number.isSafeInteger(params.revision) || params.revision < 1
+      || !params.id || params.source !== undefined || params.uploadId !== undefined)) throw pageError("PAGE_REQUEST_INVALID");
     const theme = params.theme === "dark" ? "dark" : "light";
     const widthOverride = PAGE_WIDTHS.includes(params.widthOverride) ? params.widthOverride : null;
     return {
       id: params.id || undefined,
+      ...(params.revision !== undefined && { revision: params.revision }),
       source: params.source,
       uploadId: params.uploadId,
       theme,

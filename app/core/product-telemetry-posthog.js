@@ -1,6 +1,6 @@
 "use strict";
 
-const { LIMITS, isProjectToken, validateTelemetryEvent, telemetryTier, boundedList } = require("./product-telemetry-schema");
+const { CONNECTOR_USAGE_EVENT, LIMITS, isProjectToken, validateTelemetryEvent, telemetryTier, boundedList } = require("./product-telemetry-schema");
 const ENDPOINTS = Object.freeze({ us: "https://us.i.posthog.com/batch/", eu: "https://eu.i.posthog.com/batch/" });
 const MAX_RESPONSE_BYTES = 2048;
 
@@ -37,6 +37,7 @@ function createPostHogTransport({ projectToken, region, fetchImpl = globalThis.f
 
   async function sendBatch(events, { signal } = {}) {
     if (!boundedList(events, LIMITS.batch, validateTelemetryEvent) || !events.length
+      || (events[0].event === CONNECTOR_USAGE_EVENT && events.length !== 1)
       || events.some(event => telemetryTier(event.event) !== telemetryTier(events[0].event))) {
       return { kind: "pause", code: "protocol_error" };
     }

@@ -15,7 +15,7 @@ try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-confirmation.tsx")], bundle: true, format: "esm",
     define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>确认操作预览</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;min-height:100%;width:100%}body{background:#f4f4f4}button,input{font-family:inherit}</style><div id="root"></div><script type="module" src="fixture.js"></script></html>');
+  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>确认操作预览</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;min-height:100%;width:100%}body{background:#f8f8f8}button,input{font-family:inherit}</style><div id="root"></div><script type="module" src="fixture.js"></script></html>');
   server = http.createServer((req, res) => {
     const pathname = new URL(req.url, "http://preview").pathname;
     const file = ({ "/": "index.html", "/fixture.js": "fixture.js", "/fixture.css": "fixture.css" })[pathname];

@@ -8,6 +8,7 @@
 // 皮肤可调项走 CSS 变量（--ft-*），使用方在自己的作用域里覆盖即可，不必穿透 Module。
 import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { Tooltip } from "@base-ui/react/tooltip";
+import { centerTabAtEdge } from "../lib/centerTabAtEdge";
 import { useScrollFade } from "../lib/useScrollFade";
 import LiquidPill from "./LiquidPill";
 import styles from "./FilterTabs.module.css";
@@ -79,19 +80,11 @@ export default function FilterTabs({
     onChange(nextValue);
 
     const row = rowRef.current;
-    if (!centerOnEdgeSelection || !scrollable || !row || row.scrollWidth <= row.clientWidth) return;
+    if (!centerOnEdgeSelection || !scrollable || !row) return;
     const tab = nextValue === clickedValue ? event.currentTarget
       : Array.from(row.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
         .find(button => button.value === nextValue);
-    if (!tab) return;
-
-    const edgeInset = 24;
-    const visibleLeft = tab.offsetLeft - row.scrollLeft;
-    const nearEdge = visibleLeft < edgeInset || visibleLeft + tab.offsetWidth > row.clientWidth - edgeInset;
-    const centeredLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
-    const smooth = nearEdge && event.detail > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    // A click on a tab already in view also stops a preceding smooth scroll.
-    row.scrollTo({ left: nearEdge ? centeredLeft : row.scrollLeft, behavior: smooth ? "smooth" : "instant" });
+    if (tab) centerTabAtEdge(row, tab, event.detail > 0);
   };
 
   const cls = [styles.row, scrollable ? styles.scrollable : "", className].filter(Boolean).join(" ");

@@ -43,6 +43,7 @@ function readJsonBody(req) {
 function createPageApiHandler({ store, registry } = {}) {
   let fallbackStore = store || null;
   const frameTickets = new Map();
+  let localSourceController;
 
   function getFallbackStore() {
     if (!fallbackStore) fallbackStore = new ShoggothPageStore();
@@ -135,7 +136,8 @@ function createPageApiHandler({ store, registry } = {}) {
           const page = remote ? remote.page : await getFallbackStore().getPage(id);
           if (!page) return sendJson(res, 404, { ok: false, error: "page not found" });
           res.setHeader("Cache-Control", "no-store");
-          return sendJson(res, 200, { ok: true, page: { id: page.id, revision: page.revision, title: page.title } });
+          return sendJson(res, 200, { ok: true, page: { id: page.id, revision: page.revision,
+            firstAvailableRevision: page.firstAvailableRevision ?? page.revision, title: page.title } });
         }
         if (remote) return sendJson(res, 200, remote);
         const page = await getFallbackStore().getPage(id);
@@ -197,9 +199,12 @@ function createPageApiHandler({ store, registry } = {}) {
       // POST /__api/pages/render
       if (segs.length === 2 && segs[1] === "render" && method === "POST") {
         const body = await readJsonBody(req);
+        if (body?.revision !== undefined && (!Number.isSafeInteger(body.revision) || body.revision < 1
+          || !body.id || body.source !== undefined)) return sendJson(res, 400, { ok: false, code: "PAGE_REQUEST_INVALID" });
         const standalone = body?.standalone === true;
         const spec = {
           id: typeof body?.id === "string" ? body.id : undefined,
+          ...(body?.revision !== undefined && { revision: body.revision }),
           source: typeof body?.source === "string" ? body.source : undefined,
           theme: body?.theme === "dark" ? "dark" : "light",
           widthOverride: ["column", "wide", "full"].includes(body?.widthOverride)
@@ -224,12 +229,22 @@ function createPageApiHandler({ store, registry } = {}) {
         });
       }
 
+      if (segs.length === 2 && segs[1] === "source" && method === "POST") {
+        const params = await readJsonBody(req);
+        const remote = await registry?.readPageSource?.(params);
+        if (remote && remote.supported !== false) return sendJson(res, 200, remote);
+        const { PageController } = require("./agent-service/page-controller");
+        localSourceController ??= new PageController({ store: getFallbackStore() });
+        return sendJson(res, 200, await localSourceController.handleRpc("page.source.read", params));
+      }
+
       // POST /__api/pages/save
       if (segs.length === 2 && segs[1] === "save" && method === "POST") {
         const body = await readJsonBody(req);
         const spec = {
           id: typeof body?.id === "string" ? body.id : undefined,
           source: typeof body?.source === "string" ? body.source : "",
+          ...(body?.dataSources !== undefined && { dataSources: body.dataSources }),
           note: typeof body?.note === "string" ? body.note : undefined,
         };
         const remote = await tryRegistry((reg) => reg.savePage(spec));
@@ -258,7 +273,7 @@ function createPageApiHandler({ store, registry } = {}) {
 
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (error) {
-      const status = error?.code === "PAGE_NOT_FOUND" ? 404
+      const status = ["PAGE_NOT_FOUND", "PAGE_REVISION_UNAVAILABLE"].includes(error?.code) ? 404
         : error?.code === "PAGE_DELETE_FORBIDDEN" ? 403
         : error?.code === "PAGE_REQUEST_INVALID" ? 400
         : error?.statusCode || 500;

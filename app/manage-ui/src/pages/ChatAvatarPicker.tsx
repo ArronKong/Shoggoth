@@ -1,21 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import AgentAvatar from "../components/AgentAvatar";
-import { avatarPresetPng, avatarPresetUrl, listAvatarPresets, resizeToSquarePng, uploadAvatar } from "../lib/avatar";
+import { avatarPresetPng, avatarPresetUrl, resizeToSquarePng, uploadAvatar } from "../lib/avatar";
+import { useAvatarPresetLibrary } from "../lib/useAvatarPresetLibrary";
 import profileStyles from "./ChatAgentPanel.module.css";
 import styles from "./ChatAvatarPicker.module.css";
 
 const BATCH_SIZE = 20;
-
-function randomBatch(ids: string[], previous: string[] = []): string[] {
-  const candidates = ids.filter(id => !previous.includes(id));
-  const count = Math.min(BATCH_SIZE, candidates.length);
-  for (let i = 0; i < count; i++) {
-    const j = i + Math.floor(Math.random() * (candidates.length - i));
-    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-  }
-  return candidates.slice(0, count);
-}
 
 type Draft = { kind: "preset"; id: string } | { kind: "upload"; png: Blob };
 
@@ -27,8 +18,7 @@ export default function ChatAvatarPicker({ agentId, name, version, onSaved, onSa
   const libraryId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(false);
-  const [attempt, setAttempt] = useState(0);
-  const [library, setLibrary] = useState<{ ids: string[]; batch: string[] } | "unavailable" | null>(null);
+  const { library, shuffle, retry } = useAvatarPresetLibrary(BATCH_SIZE);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [uploadPreview, setUploadPreview] = useState("");
   const [busy, setBusy] = useState<"preparing" | "saving" | null>(null);
@@ -45,16 +35,6 @@ export default function ChatAvatarPicker({ agentId, name, version, onSaved, onSa
     onSavingChange(true);
     return () => onSavingChange(false);
   }, [saving, onSavingChange]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void listAvatarPresets(controller.signal).then(ids => {
-      if (!controller.signal.aborted) setLibrary({ ids, batch: randomBatch(ids) });
-    }).catch(() => {
-      if (!controller.signal.aborted) setLibrary("unavailable");
-    });
-    return () => controller.abort();
-  }, [attempt]);
 
   const upload = draft?.kind === "upload" ? draft.png : null;
   useLayoutEffect(() => {
@@ -118,9 +98,7 @@ export default function ChatAvatarPicker({ agentId, name, version, onSaved, onSa
       <h3 id={libraryId}>{t("chat.avatarPicker.library")}</h3>
       <div className={styles.libraryActions}>
         {gallery && gallery.ids.length > BATCH_SIZE && <button type="button" className={styles.quiet} disabled={Boolean(busy)}
-          onClick={() => {
-            setLibrary({ ids: gallery.ids, batch: randomBatch(gallery.ids, gallery.batch) });
-          }}>
+          onClick={shuffle}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v5h-5M4 20v-5h5m11-6A8 8 0 0 0 6 6m-2 9a8 8 0 0 0 14 3" /></svg>
           {t("chat.avatarPicker.shuffle")}
         </button>}
@@ -134,7 +112,7 @@ export default function ChatAvatarPicker({ agentId, name, version, onSaved, onSa
       {Array.from({ length: BATCH_SIZE }, (_, index) => <span className={styles.tile} key={index} />)}
     </div> : library === "unavailable" ? <div className={styles.libraryNote}>
       <p role="alert">{t("chat.avatarPicker.libraryFailed")}</p>
-      <button type="button" className="btn-subtle btn-sm" onClick={() => { setLibrary(null); setAttempt(n => n + 1); }}>
+      <button type="button" className="btn-subtle btn-sm" onClick={retry}>
         {t("common.retry")}
       </button>
     </div> : library.batch.length > 0 ? <div className={styles.grid} role="radiogroup" aria-labelledby={libraryId}>

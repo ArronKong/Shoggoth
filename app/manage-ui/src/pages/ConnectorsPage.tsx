@@ -29,7 +29,8 @@ type RecommendationCard = { id: string; kind: "lark" } | { id: string; kind: "of
 
 const recommendations = featuredPresets as McpRecommendation[];
 // Keep all presets for existing connections; recommendations only expose usable setup flows.
-const hiddenRecommendations = recommendations.filter(value => value.hidden || value.supersededBy || value.setup === "oauth-client" || value.setup === "restricted" || value.requiresOAuthApp);
+const hiddenRecommendations = recommendations.filter(value => value.hidden || value.supersededBy || value.setup === "restricted"
+  || (value.setup === "oauth-client" && value.id !== "gemini-notebook") || value.requiresOAuthApp);
 const directRecommendations = recommendations.filter(value => !value.registryName && !hiddenRecommendations.includes(value));
 const hiddenRegistryNames = new Set(hiddenRecommendations.map(value => value.registryName));
 

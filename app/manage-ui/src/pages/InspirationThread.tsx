@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import '../i18n/chatErrorResources';
+import '../i18n/inspirationRecallResources';
 import { Popover } from '@base-ui/react/popover';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import Modal from '../components/Modal';
@@ -28,7 +29,7 @@ import { getInspiration, getInspirationAgents, getIdleInspirationAgents, getInsp
 import type { InspirationAgent, InspirationAttachment, InspirationExecution, InspirationIdea, InspirationModels, InspirationModelSelection } from '../types';
 import ChatPromptCard, { type ChatPromptResponse } from './ChatPromptCard';
 import ChatModelMenu from './ChatModelMenu';
-import { IconModel, IconSend, IconStop } from './chatIcons';
+import { IconExcerptMessage, IconModel, IconSend, IconStop } from './chatIcons';
 import InspirationStatusIcon from './InspirationStatusIcon';
 import InspirationActionIcon from './InspirationActionIcon';
 import InspirationMediaEditor from './InspirationMedia';
@@ -397,14 +398,16 @@ function Round({ ideaId, execution, number, agentName, latest, archived, busy, a
   </>;
 }
 
-export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onChange }: {
+export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onChange, citedRevision }: {
   id: string; open?: boolean; onClose: () => void; onOpenChangeComplete?: (open: boolean) => void;
-  onChange: () => Promise<void>;
+  onChange?: () => Promise<void>;
+  citedRevision?: number;
 }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
   const [params] = useSearchParams();
+  const sourceRevision = citedRevision ?? Number(params.get('citedRevision'));
   const detail = usePageCache(`inspiration-detail:${id}`, async () => {
     const [value, history] = await Promise.all([getInspiration(id), getInspirationExecutions(id)]);
     return { ...value, history };
@@ -444,7 +447,7 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
   useVisibleRefresh(detail.refresh);
   useVisibleRefresh(roster.refresh, 15000);
   useVisibleRefresh(idle.refresh, 15000);
-  const refresh = async () => { await Promise.all([detail.refresh(), onChange()]); };
+  const refresh = async () => { await Promise.all([detail.refresh(), onChange?.()]); };
   const act = async (key: unknown, action: (operationId: string) => Promise<unknown>, done?: () => void) => {
     if (pending.current) return false;
     const value = JSON.stringify(key);
@@ -603,6 +606,11 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
     void act(['favorite', idea.revision], (operationId) => updateInspiration(id,
       { operationId, expectedRevision: idea.revision, patch: { favorite: !idea.favorite } }));
   };
+  const changeChatRecall = () => {
+    if (!idea) return;
+    void act(['chat-recall', idea.revision], (operationId) => updateInspiration(id,
+      { operationId, expectedRevision: idea.revision, patch: { chatRecallHidden: !idea.chatRecallHidden } }));
+  };
   const relay = () => { setPickerOpen(true); input.current?.focus({ preventScroll: true }); };
   const executionAgent = (execution: InspirationExecution) => candidates.find(value => value.id === execution.agentId && value.backendId === execution.backendId);
 
@@ -629,6 +637,8 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
         harvest, <InspirationStatusIcon status="completed" archived className={styles.headGlyph} />, busy)}
       {headButton(t(idea.favorite ? 'inspiration.unfavorite' : 'inspiration.favorite'), favorite,
         <InspirationActionIcon name="favorite" filled={idea.favorite} toolbar />, busy || Boolean(edit), idea.favorite)}
+      {headButton(t(idea.chatRecallHidden ? 'inspirationRecall:allow' : 'inspirationRecall:hide'),
+        changeChatRecall, <IconExcerptMessage />, busy || Boolean(edit), !idea.chatRecallHidden)}
       {sessionExecution?.sessionHref && <Link className={styles.headButton} to={sessionExecution.sessionHref}
         title={t('inspiration.thread.openSession')} aria-label={t('inspiration.thread.openSession')}
         onClick={() => rememberInspirationReturn(id, sessionExecution.sessionHref!, params.get('filter') || 'saved')}>
@@ -676,8 +686,17 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
         pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
       }}>
         <div className={styles.threadContent} ref={threadContent}>
+          {sourceRevision > 0 && sourceRevision < idea.revision
+            ? <p className="ui-hint">{t('inspirationRecall:updated')}</p> : null}
           <section className={`${paperStyles.surface} ${styles.notePaper}`} data-paper={paperToneOf(idea)} data-editing={Boolean(edit) || undefined}
-            aria-label={t('inspiration.original')}>
+            aria-label={t('inspiration.original')}
+            onClick={event => {
+              if (edit || busy || !content || event.defaultPrevented) return;
+              const target = event.target;
+              if (!(target instanceof Element) || target.closest('button, a, input, textarea, audio, video, [role="button"]')) return;
+              if (event.currentTarget.ownerDocument.getSelection()?.type === 'Range') return;
+              setEdit({ ...content, revision: idea.revision });
+            }}>
             {edit ? <div className={styles.noteInline}>
               <InspirationMediaEditor body={edit.body} attachments={edit.attachments} disabled={busy} onBusyChange={setMediaBusy}
                 onChange={update => setEdit(previous => previous ? { ...previous, ...update(previous) } : null)}

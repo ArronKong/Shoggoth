@@ -4198,3 +4198,93 @@ test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_ef
     fixture.cleanup();
   }
 });
+
+test("Grok native image_gen/image_edit appends generated image markdown only when reply omits image references", async () => {
+  let turnIndex = 0;
+  const generatedPath = "/tmp/workspace/images/1.jpg";
+  const server = standardServer((message, child) => {
+    if (message.method === "session/prompt") {
+      const current = ++turnIndex;
+      setImmediate(() => {
+        const toolName = current === 1 ? "image_gen" : "image_edit";
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: `img-${current}`,
+            title: toolName,
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { prompt: "square meadow", ...(current === 2 ? { image: ["/tmp/workspace/ref.png"] } : {}) },
+          },
+        });
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: `img-${current}`,
+            title: toolName,
+            kind: "execute",
+            status: "completed",
+            rawOutput: { path: generatedPath },
+          },
+        });
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            messageId: `reply-${current}`,
+            content: {
+              type: "text",
+              text: current === 1
+                ? "新的 1:1 方图已经生成。"
+                : "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)",
+            },
+          },
+        });
+        child.sendResult(message.id, { stopReason: "end_turn" });
+      });
+      return NO_RESPONSE;
+    }
+    return undefined;
+  });
+  const fixture = fixtureOptions(server);
+  try {
+    const runtime = await acquire(fixture);
+    const events = [];
+    runtime.subscribe((event) => events.push(event));
+    const started = await startSession(runtime, "chat:grok-image-fallback");
+
+    const t1 = await runtime.turnStart({
+      sessionId: started.session.id,
+      operationId: "op-grok-img-1",
+      prompt: "画一张方图",
+      cwd: "/tmp/workspace",
+      model: "grok-4.6",
+      permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
+    });
+    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === t1.turn.id), "t1 done");
+    const t1Texts = events.filter((event) => event.type === "text" && event.turnId === t1.turn.id).map((event) => event.text);
+    assert.deepEqual(t1Texts, [
+      "新的 1:1 方图已经生成。",
+      "![Generated image](file:///tmp/workspace/images/1.jpg)",
+    ]);
+
+    const t2 = await runtime.turnStart({
+      sessionId: started.session.id,
+      operationId: "op-grok-img-2",
+      prompt: "再出一张",
+      cwd: "/tmp/workspace",
+      model: "grok-4.6",
+      permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
+    });
+    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === t2.turn.id), "t2 done");
+    const t2Texts = events.filter((event) => event.type === "text" && event.turnId === t2.turn.id).map((event) => event.text);
+    assert.deepEqual(t2Texts, [
+      "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)",
+    ], "reply that already links images/1.jpg does not emit a duplicate generated image");
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
+});

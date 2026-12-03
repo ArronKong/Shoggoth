@@ -8,7 +8,7 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 
-const { app, BrowserWindow, Menu, shell, ipcMain, dialog, Notification, nativeTheme, powerMonitor, Tray, nativeImage, globalShortcut, screen, session, systemPreferences, clipboard, ClipboardItem } = require("electron");
+const { app, BrowserWindow, Menu, shell, ipcMain, dialog, Notification, nativeTheme, powerMonitor, Tray, nativeImage, globalShortcut, screen, session, systemPreferences, clipboard, ClipboardItem, desktopCapturer } = require("electron");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const os = require("node:os");
@@ -76,6 +76,7 @@ const { createDesktopInspirationController } = require("./desktop-inspiration-co
 const { createAppIconController } = require("./desktop-app-icon");
 const { createDesktopBackendStopAction } = require("./desktop-backend-stop");
 const { registerDesktopMicrophoneIpc } = require("./desktop-microphone-ipc");
+const { registerDesktopScreenshotIpc } = require("./desktop-screenshot-ipc");
 const { registerDesktopTypewriterSoundIpc } = require("./desktop-typewriter-sound-ipc");
 const { registerDesktopChatClipboardIpc } = require("./desktop-chat-clipboard-ipc");
 const { registerDesktopTelemetryIpc } = require("./desktop-telemetry-ipc");
@@ -230,6 +231,7 @@ let desktopSystemIssues = null;
 let desktopInspiration = null;
 let appIconController = null;
 let disposeMicrophoneIpc = null;
+let disposeScreenshotIpc = null;
 let disposeTypewriterSoundIpc = null;
 let disposeChatClipboardIpc = null;
 let appIsQuitting = false;
@@ -817,6 +819,11 @@ const modelOperationRecoveryIpc = registerDesktopModelOperationRecoveryIpc({
   },
 });
 
+require("./desktop-runtime-cli-update").registerRuntimeCliUpdate({
+  ipcMain, getRegistry: () => appIsQuitting ? null : appBackendRegistry,
+  getMainWindow: () => mainWindow, getUiOrigin: () => serverOrigin,
+});
+
 ipcMain.handle("shoggoth:runtime-cli:locations", async (event, ...args) => {
   const isCurrent = () => !appIsQuitting && trustedRenderer(event, () => mainWindow, () => serverOrigin);
   const registry = appBackendRegistry;
@@ -990,7 +997,9 @@ if (!gotLock) {
     try {
       productTelemetry = createProductTelemetry({
         statePath: path.join(telemetryStateDir, "state.json"),
+        mcpTelemetry: require("./core/product-telemetry-mcp").createMcpTelemetryBridge(app.getPath("userData")),
         configStore,
+        readInspirationCounts: () => appBackendRegistry?.getInspirationCounts(),
         buildConfig: { ...getProductTelemetryBuildConfig(readReleaseMarker(process.resourcesPath), APP_VERSION),
           isPackaged: app.isPackaged, platform: process.platform, arch: process.arch },
         environmentOverride: telemetryEnvironmentOverride(process.env),
@@ -1509,6 +1518,11 @@ if (!gotLock) {
       getLocale: () => resolveLocale(readConfig().locale), quit: () => app.quit() });
     disposeMicrophoneIpc = registerDesktopMicrophoneIpc({ ipcMain, session: session.defaultSession, systemPreferences,
       getWindows: () => [mainWindow, desktopInspiration?.getWindow()], getUiOrigin: () => serverOrigin });
+    disposeScreenshotIpc = registerDesktopScreenshotIpc({ app, ipcMain, desktopCapturer, screen, systemPreferences, shell,
+      getMainWindow: () => mainWindow, getDesktopWindow: () => desktopInspiration?.getWindow(),
+      suspendDesktopWindow: () => desktopInspiration?.suspendForCapture() === true,
+      restoreDesktopWindow: focus => desktopInspiration?.restoreAfterCapture(focus),
+      getUiOrigin: () => serverOrigin });
     if (process.platform === "darwin") disposeTypewriterSoundIpc = registerDesktopTypewriterSoundIpc({ ipcMain,
       getWindows: () => [mainWindow, desktopInspiration?.getWindow()], getUiOrigin: () => serverOrigin,
       audioPath: app.isPackaged
@@ -1533,14 +1547,17 @@ if (!gotLock) {
       ...appInstallPreparation,
     });
     createMainWindow();
-    void backgroundStartup.then((status) => {
+    void backgroundStartup.then(async (status) => {
       if (!hostCanReload()) return;
       const stillCurrent = () => shoggothProductHost.isBackgroundStartupCurrent(status);
       if (!stillCurrent()) return;
       if (status?.supported === true
         && status.loaded === true
         && status.enabled === true
-        && status.needsRepair === false) return reloadNativeBackends(stillCurrent);
+        && status.needsRepair === false) {
+        if (await shoggothBackend.reuseStartupSnapshot()) return;
+        return reloadNativeBackends(stillCurrent);
+      }
     }).catch(reportBackgroundStartupFailure);
     // First-run onboarding is the SPA's SetupOverlay (auto-detects backends,
     // shows only while config.setupCompletedAt===0 && token===""), not a native
@@ -1582,6 +1599,7 @@ if (!gotLock) {
     managedOpenClawCredentialBroker = null;
     desktopInspiration?.dispose(); desktopInspiration = null;
     disposeMicrophoneIpc?.(); disposeMicrophoneIpc = null;
+    disposeScreenshotIpc?.(); disposeScreenshotIpc = null;
     disposeTypewriterSoundIpc?.(); disposeTypewriterSoundIpc = null;
     disposeChatClipboardIpc?.(); disposeChatClipboardIpc = null;
     appUpdateController?.dispose(); appUpdateController = null;

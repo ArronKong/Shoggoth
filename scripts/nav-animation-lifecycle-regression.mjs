@@ -31,7 +31,11 @@ async function compileGuardedNavLink() {
   const dir = fs.mkdtempSync(path.join(uiRoot, ".nav-animation-regression-"));
   const outfile = path.join(dir, "guarded-nav-link.cjs");
   const stubs = {
-    "react-i18next": "export const useTranslation = () => ({ t: (key) => key });",
+    "react-i18next": `
+      export const useTranslation = () => ({ t: (key) => key });
+      export const initReactI18next = { type: "3rdParty", init() {} };
+    `,
+    "./pages/inspiration-fonts": "export async function loadInspirationFonts() {}",
     "./components/ui": "export const useToast = () => ({ success() {}, error() {}, info() {} });",
     "./components/debug/store": "export const useDebugEnabled = () => false;",
     "./components/ScrollbarProvider": "export default function ScrollbarProvider() { return null; }",

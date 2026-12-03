@@ -22,7 +22,7 @@ const CUSTOM_PROVIDER_SECRET_KINDS = new Set([
   "zoom-oauth-client", "dropbox-oauth-client",
   "external-provider-api-key",
   "plugin-secret", "web-provider-api-key",
-  "connector-runtime-key", "connector-operation",
+  "connector-runtime-key", "connector-operation", "composio-watch", "connector-watch",
 ]);
 
 function secretError(code, message = code) {
@@ -254,7 +254,7 @@ class EncryptedSecretStore {
         || this.plaintextCache.size !== entries.length)) throw lockedError();
       const plaintextBuffers = [...this.plaintextCache.values()];
       for(const [ref,plaintext] of this.plaintextCache) {
-        if(this.container.credentials[ref]?.kind!=="mcp-oauth")continue;
+        if(!["mcp-oauth", "composio-watch", "connector-watch"].includes(this.container.credentials[ref]?.kind))continue;
         for(const value of this.#derivedValues(ref, plaintext))derivedBuffers.push(Buffer.from(value,"utf8"));
       }
       plaintextBuffers.push(...derivedBuffers);
@@ -287,6 +287,13 @@ class EncryptedSecretStore {
   }
 
   #derivedValues(ref, plaintext) {
+    if (this.container.credentials[ref]?.kind === "connector-watch") {
+      return JSON.parse(plaintext.toString("utf8")).routes.flatMap(route => [route.key, route.secret, route.gmail?.clientSecret, route.gmail?.refreshToken].filter(Boolean));
+    }
+    if (this.container.credentials[ref]?.kind === "composio-watch") {
+      const { apiKey, webhookSecret, userApiKey } = JSON.parse(plaintext.toString("utf8"));
+      return [apiKey, webhookSecret, userApiKey].filter(Boolean);
+    }
     const classification = this.classificationProvider(ref);
     const key = `${this.container.revision}:${classification?.digest || "unknown"}`;
     const cached = this.derivedMatcherCache.get(ref);
@@ -304,7 +311,7 @@ class EncryptedSecretStore {
       const entry = this.container.credentials[ref], bytes = this.plaintextCache.get(ref);
       if (!entry) return [];
       if (!bytes) throw lockedError();
-      return (entry.kind === "mcp-oauth" ? [bytes.toString("utf8"), ...this.#derivedValues(ref, bytes)] : [bytes.toString("utf8")])
+      return (["mcp-oauth", "composio-watch", "connector-watch"].includes(entry.kind) ? [bytes.toString("utf8"), ...this.#derivedValues(ref, bytes)] : [bytes.toString("utf8")])
         .filter(Boolean).map(value => ({ value, kind: "secret" }));
     });
   }

@@ -6,15 +6,13 @@
 //
 // node scripts/antigravity-mcp-timeout-native-smoke.cjs --offline \
 //   --harness /absolute/localharness_external --sdk-source-dir /private/tmp/extracted-sdk --short
-// Add --long --bootstrap /absolute/harness-bootstrap for the parallel 190s
-// default-180s versus compatibility-1800s acceptance. The compatibility parent
-// is this Node fixture, not the signed PAR; its process-chain proof is separate.
+// Use --long to verify cancellation of a 190-second tool on the default deadline.
+// The harness connects directly to this fixture over loopback.
 
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
-const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
@@ -162,11 +160,11 @@ function isolatedEnvironment(root) {
     LANG: "en_US.UTF-8", NO_PROXY: "127.0.0.1,localhost" };
 }
 
-function sandboxProfile(root, harness, bootstrap) {
+function sandboxProfile(root, harness) {
   const quote = (value) => JSON.stringify(value);
   const allow = [root, path.dirname(path.dirname(fs.realpathSync(process.execPath))),
-    path.join(__dirname, "..", "node_modules"), path.join(__dirname, "..", "app", "agent-service")];
-  const literals = [fs.realpathSync(__filename), path.join(__dirname, "..", "package.json"), harness, ...(bootstrap ? [bootstrap] : [])];
+    path.join(__dirname, "..", "node_modules")];
+  const literals = [fs.realpathSync(__filename), path.join(__dirname, "..", "package.json"), harness];
   return `(version 1)\n(allow default)\n(deny file-read* (subpath ${quote(os.homedir())}))\n` +
     allow.map((item) => `(allow file-read* (subpath ${quote(item)}))\n`).join("") +
     literals.map((item) => `(allow file-read* (literal ${quote(item)}))\n`).join("") +
@@ -253,7 +251,7 @@ async function disconnectLikeSdk(ws, child, root) {
   return result;
 }
 
-async function probeCase({ root, harness, bootstrap, name, timeoutSeconds, delayMs, compat, harnessSandbox, catalogOnly }) {
+async function probeCase({ root, harness, harnessSandbox, name, timeoutSeconds, delayMs, catalogOnly }) {
   const WebSocket = require("ws");
   fs.mkdirSync(root, { mode: 0o700 });
   const environment = isolatedEnvironment(root);
@@ -261,28 +259,13 @@ async function probeCase({ root, harness, bootstrap, name, timeoutSeconds, delay
   const descriptor = { name: "shoggoth", command: fs.realpathSync(process.execPath), args: [fs.realpathSync(__filename), "--fake-mcp"],
     env: [{ name: "SHOGGOTH_SMOKE_MCP_LOG", value: log }, { name: "SHOGGOTH_SMOKE_MCP_DELAY_MS", value: String(delayMs) }] };
   const model = await fakeModel();
-  let bridge, child, ws, unregister;
+  let child, ws;
   let caseResult;
-  let bridgeSourceSha256 = null, bootstrapSha256 = null;
-  let bridgeFatal = null;
   let stderr = "";
   const events = [];
   const startedAt = Date.now();
   try {
-    let extraEnvironment = {};
-    if (compat) {
-      const bridgePath = require.resolve("../app/agent-service/antigravity-mcp-timeout-bridge");
-      const { AntigravityMcpTimeoutBridge } = require(bridgePath);
-      bridgeSourceSha256 = crypto.createHash("sha256").update(fs.readFileSync(bridgePath)).digest("hex");
-      bootstrapSha256 = crypto.createHash("sha256").update(fs.readFileSync(bootstrap)).digest("hex");
-      bridge = new AntigravityMcpTimeoutBridge({ paths: { trustedRoot: root, stateDir: path.join(root, "state"), runtimeDir: path.join(root, "runtime") },
-        server: { version: "1.4.3", serverPath: fs.realpathSync(process.execPath), harnessPath: harness }, bootstrapPath: bootstrap,
-        getAcpPid: () => process.pid, onFatal: (error) => { bridgeFatal = error.code || "BRIDGE_FATAL"; } });
-      extraEnvironment = { ...await bridge.start(), ANTIGRAVITY_HARNESS_PATH: bootstrap };
-      if (!catalogOnly) unregister = bridge.registerMcpServer(descriptor);
-    }
-    child = spawn(harnessSandbox ? "/usr/bin/sandbox-exec" : compat ? bootstrap : harness,
-      harnessSandbox ? ["-f", harnessSandbox, compat ? bootstrap : harness] : [], { cwd: root, env: { ...environment, ...extraEnvironment },
+    child = spawn("/usr/bin/sandbox-exec", ["-f", harnessSandbox, harness], { cwd: root, env: environment,
       stdio: ["pipe", "pipe", "pipe"], detached: true });
     children.add(child);
     child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-16384); });
@@ -316,20 +299,20 @@ async function probeCase({ root, harness, bootstrap, name, timeoutSeconds, delay
         { tool: "delayed_echo", serverName: "shoggoth", decision: "POLICY_DECISION_ALLOW" }] } } }));
     const deadline = Date.now() + delayMs + 60_000;
     while (!events.some((event) => event.kind === "initialized")) {
-      assert.ok(!interrupted && Date.now() < deadline && child.exitCode === null && !bridgeFatal, "Harness initialization failed");
+      assert.ok(!interrupted && Date.now() < deadline && child.exitCode === null, "Harness initialization failed");
       await sleep(25);
     }
     if (catalogOnly) {
       const sdkDisconnect = await disconnectLikeSdk(ws, child, root);
       assert.equal(model.observation.requests, 0, "Catalog initialization must not call even the fake model");
       assert.equal(fs.existsSync(log), false, "Catalog initialization must not spawn the fake MCP server");
-      caseResult = { name, actualHarness: true, compatibility: true, signedParParent: false, catalogOnly: true,
-        modelRequests: 0, mcpSpawned: false, sdkDisconnect, bridgeSourceSha256, bootstrapSha256, productionProcessObservers: true };
+      caseResult = { name, actualHarness: true, signedParParent: false, catalogOnly: true,
+        modelRequests: 0, mcpSpawned: false, sdkDisconnect };
       return caseResult;
     }
     ws.send(JSON.stringify({ userInput: { parts: [{ text: "Invoke the sole delayed_echo fixture tool once, then finish." }] } }));
     while (!(model.observation.requests >= 2 && events.findLast((event) => event.kind === "trajectory")?.state === "STATE_FULLY_IDLE")) {
-      assert.ok(!interrupted && Date.now() < deadline && child.exitCode === null && !bridgeFatal && !model.observation.fixtureError, "Offline harness probe did not finish");
+      assert.ok(!interrupted && Date.now() < deadline && child.exitCode === null && !model.observation.fixtureError, "Offline harness probe did not finish");
       await sleep(50);
     }
     const records = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
@@ -338,7 +321,7 @@ async function probeCase({ root, harness, bootstrap, name, timeoutSeconds, delay
     const cancelled = records.find((event) => event.event === "cancelled");
     assert.ok(called, "Real harness did not call the synthetic MCP server");
     assert.equal(records.filter((event) => event.event === "called").length, 1, "The fixture tool must execute exactly once");
-    const expectSuccess = compat || (timeoutSeconds === 0 ? 180 : timeoutSeconds) > delayMs / 1000;
+    const expectSuccess = (timeoutSeconds || 180) > delayMs / 1000;
     assert.equal(model.observation.toolReceiptObserved, expectSuccess, "Harness tool receipt did not match timeout expectation");
     if (expectSuccess) {
       assert.ok(completed && !cancelled, "A successful receipt requires completed MCP execution without cancellation");
@@ -347,39 +330,39 @@ async function probeCase({ root, harness, bootstrap, name, timeoutSeconds, delay
     } else {
       assert.ok(!completed && cancelled, "A timeout must cancel the actual pending MCP request");
       assert.ok(model.observation.timeoutObserved || events.some((event) => event.timeout), "Missing authoritative timeout evidence");
-      const expectedMs = (timeoutSeconds === 0 ? 180 : timeoutSeconds) * 1000;
+      const expectedMs = (timeoutSeconds || 180) * 1000;
       assert.ok(cancelled.at - called.at >= expectedMs - 250 && cancelled.at - called.at <= expectedMs + 5000,
         "MCP cancellation did not occur at the configured deadline");
     }
     let sdkDisconnect = null;
     if (flag("--sdk-disconnect")) sdkDisconnect = await disconnectLikeSdk(ws, child, root);
-    caseResult = { name, actualHarness: true, compatibility: !!compat, signedParParent: false, timeoutSeconds: compat ? 1800 : timeoutSeconds,
+    caseResult = { name, actualHarness: true, signedParParent: false, timeoutSeconds: timeoutSeconds || null,
       delayMs, elapsedMs: Date.now() - startedAt, toolReceiptObserved: model.observation.toolReceiptObserved,
       timeoutObserved: model.observation.timeoutObserved || events.some((event) => event.timeout),
       completedAfterMs: completed ? completed.at - called.at : null, cancelledAfterMs: cancelled ? cancelled.at - called.at : null,
-      modelRequests: model.observation.requests, bridgeSourceSha256, bootstrapSha256,
-      productionProcessObservers: !!compat, sdkDisconnect };
+      modelRequests: model.observation.requests, sdkDisconnect };
     return caseResult;
   } catch (error) {
     // All inputs are synthetic; retain only bounded diagnostic text in the
     // isolated directory, never stdout or application logs.
     await sleep(50);
-    fs.writeFileSync(path.join(root, "failure.txt"), `${error.message}\n${JSON.stringify({ bridgeFatal,
+    fs.writeFileSync(path.join(root, "failure.txt"), `${error.message}\n${JSON.stringify({
       exitCode: child?.exitCode, signalCode: child?.signalCode })}\n${stderr}\n${JSON.stringify(events)}\n`, { mode: 0o600 });
     throw new Error(`${name}: offline fixture failed; see isolated failure.txt`);
   } finally {
     ws?.terminate();
     const settled = await Promise.allSettled([
       terminateChild(child),
-      Promise.resolve().then(async () => { unregister?.(); await bridge?.close(); }),
       Promise.resolve().then(async () => {
         model.server.closeAllConnections();
         await new Promise((resolve) => model.server.close(resolve));
       }),
     ]);
-    const cleanup = settled[0].status === "fulfilled" ? settled[0].value : null;
+    const failure = settled.find((item) => item.status === "rejected");
+    if (failure) throw failure.reason;
+    const cleanup = settled[0].value;
     if (caseResult) caseResult.cleanup = cleanup;
-    assert.ok(settled.every((item) => item.status === "fulfilled") && cleanup?.childExited && cleanup?.processGroupGone,
+    assert.ok(cleanup.childExited && cleanup.processGroupGone,
       "Offline fixture cleanup did not confirm process-group exit");
   }
 }
@@ -387,40 +370,27 @@ async function probeCase({ root, harness, bootstrap, name, timeoutSeconds, delay
 async function inside() {
   const root = option("--root");
   const harness = fs.realpathSync(option("--harness"));
-  const bootstrap = option("--bootstrap") ? fs.realpathSync(option("--bootstrap")) : null;
-  const harnessSandbox = option("--harness-sandbox");
-  let blocked;
-  if (harnessSandbox) {
-    // macOS forbids executing setuid /bin/ps from inside a sandbox. The Service
-    // and its real process observer therefore stay outside, just as production;
-    // sandbox-exec execs the C/harness at the same PID with this Node parent.
-    const guard = `const n=require('node:net');const s=n.connect({host:'192.0.2.1',port:1});s.once('error',e=>{s.destroy();process.exit(['EPERM','EACCES'].includes(e.code)?0:2)});s.setTimeout(1000,()=>{s.destroy();process.exit(3)});`;
-    const check = spawnSync("/usr/bin/sandbox-exec", ["-f", harnessSandbox, fs.realpathSync(process.execPath), "-e", guard], {
-      cwd: root, env: isolatedEnvironment(root), timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
-    });
-    blocked = check.status === 0;
-  } else {
-    blocked = await new Promise((resolve) => {
-      const socket = net.connect({ host: "192.0.2.1", port: 1 });
-      socket.once("error", (error) => { socket.destroy(); resolve(["EPERM", "EACCES"].includes(error.code)); });
-      socket.setTimeout(1000, () => { socket.destroy(); resolve(false); });
-    });
-  }
-  assert.equal(blocked, true, "The sandbox must reject non-loopback network before harness startup");
+  const harnessSandbox = path.join(root, "offline.sb");
+  // Keep the process observer outside the macOS sandbox so it can inspect the
+  // harness process group after exit. The harness and its children stay isolated.
+  const guard = `const net=require('node:net');const socket=net.connect({host:'192.0.2.1',port:1});
+    socket.once('error',error=>{socket.destroy();process.exit(['EPERM','EACCES'].includes(error.code)?0:2)});
+    socket.setTimeout(1000,()=>{socket.destroy();process.exit(3)});`;
+  const check = spawnSync("/usr/bin/sandbox-exec", ["-f", harnessSandbox, fs.realpathSync(process.execPath), "-e", guard], {
+    cwd: root, env: isolatedEnvironment(root), timeout: 5000, stdio: "ignore",
+  });
+  assert.equal(check.status, 0, "The sandbox must reject non-loopback network before harness startup");
   const cases = (flag("--long") ? [
-    { name: "default-180s", timeoutSeconds: 0, delayMs: 190_000, compat: false },
-    { name: "compatibility-1800s", timeoutSeconds: 0, delayMs: 190_000, compat: true },
+    { name: "default-180s", delayMs: 190_000 },
   ] : [
-    { name: "default-short", timeoutSeconds: 0, delayMs: 3500, compat: false },
-    { name: "explicit-2s", timeoutSeconds: 2, delayMs: 3500, compat: false },
-    { name: "explicit-5s", timeoutSeconds: 5, delayMs: 3500, compat: false },
-    ...(bootstrap ? [{ name: "compatibility-short", timeoutSeconds: 0, delayMs: 3500, compat: true }] : []),
-    ...(bootstrap ? [{ name: "catalog-empty", timeoutSeconds: 0, delayMs: 0, compat: true, catalogOnly: true }] : []),
+    { name: "default-short", delayMs: 3500 },
+    { name: "explicit-2s", timeoutSeconds: 2, delayMs: 3500 },
+    { name: "explicit-5s", timeoutSeconds: 5, delayMs: 3500 },
+    { name: "catalog-empty", delayMs: 0, catalogOnly: true },
   ]).filter((entry) => !option("--only") || entry.name === option("--only"));
   assert.ok(cases.length > 0, "--only must name one of the selected suite cases");
-  const results = await Promise.all(cases.map((entry) => probeCase({ ...entry, root: path.join(root, entry.name), harness, bootstrap, harnessSandbox })));
-  return { offline: true, noProvider: true, noProviderCredentials: true, network: "sandbox-loopback-only",
-    sandboxBoundary: harnessSandbox ? "harness-and-descendants; real Service observer outside" : "entire fixture", results };
+  const results = await Promise.all(cases.map((entry) => probeCase({ ...entry, root: path.join(root, entry.name), harness, harnessSandbox })));
+  return { offline: true, noProvider: true, noProviderCredentials: true, network: "sandbox-loopback-only", results };
 }
 
 async function main() {
@@ -429,23 +399,17 @@ async function main() {
   if (flag("--inside-sandbox")) return inside();
   assert.ok(flag("--short") !== flag("--long"), "Choose exactly one of --short or --long");
   assert.ok(option("--harness") && option("--sdk-source-dir"), "Explicit --harness and --sdk-source-dir are required");
-  if ((flag("--long") && option("--only") !== "default-180s") || option("--only")?.startsWith("compatibility")) {
-    assert.ok(option("--bootstrap"), "The long compatibility case requires --bootstrap");
-  }
   const harness = fs.realpathSync(option("--harness"));
-  const bootstrap = option("--bootstrap") ? fs.realpathSync(option("--bootstrap")) : null;
   const root = fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-agy-mcp-timeout-offline-"));
   fs.chmodSync(root, 0o700);
   const reserve = path.join(root, "evidence-reserve.bin");
   fs.writeFileSync(reserve, Buffer.alloc(1024 * 1024), { mode: 0o600 });
   const descriptor = verifySdkShape(option("--sdk-source-dir"), isolatedEnvironment(root));
   const profile = path.join(root, "offline.sb");
-  fs.writeFileSync(profile, sandboxProfile(root, harness, bootstrap), { mode: 0o600 });
+  fs.writeFileSync(profile, sandboxProfile(root, harness), { mode: 0o600 });
   const args = process.argv.slice(2).filter((value) => value !== "--inside-sandbox");
-  const compat = (flag("--long") && option("--only") !== "default-180s") || !!bootstrap;
-  const child = spawn(compat ? fs.realpathSync(process.execPath) : "/usr/bin/sandbox-exec",
-    [...(compat ? [] : ["-f", profile, fs.realpathSync(process.execPath)]), fs.realpathSync(__filename),
-      ...args, "--inside-sandbox", "--root", root, ...(compat ? ["--harness-sandbox", profile] : [])],
+  const child = spawn(fs.realpathSync(process.execPath),
+    [fs.realpathSync(__filename), ...args, "--inside-sandbox", "--root", root],
     { cwd: root, env: isolatedEnvironment(root), stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.fixtureDriver = true;
   children.add(child);

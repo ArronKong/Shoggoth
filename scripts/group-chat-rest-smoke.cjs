@@ -246,6 +246,7 @@ async function run() {
     await settle(groupId);
     assert.deepEqual(state.calls.map((call) => call.profileId), [b.id], "only the failed member is asked, once");
     assert.match(state.calls[0].prompt, /Retry your previous unsuccessful reply/u);
+    assert.equal(state.calls[0].prompt.split("user: @all 大家看看").length - 1, 1, "retry carries the original request even after the member's input watermark advanced");
     messages = await history(groupId);
     assert.equal(messages.at(-1).body, "这次答上了");
     assert.equal(messages.filter((message) => message.author.kind === "user").length, usersBefore);

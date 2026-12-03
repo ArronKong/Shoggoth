@@ -166,11 +166,11 @@ export type {
 
 export { useGrokTheme, usePageTheme } from "./theme";
 export { Callout, Divider, Page, Section, TableOfContents, Text } from "./components/Shell";
+export { Checklist } from "./components/Checklist";
 export {
   Avatar,
   AvatarStack,
   BulletList,
-  Checklist,
   CodeBlock,
   LinkCards,
   Metrics,

@@ -231,6 +231,15 @@ if (!process.versions.electron) {
       const textarea = mode => mode === "normal" ? "textarea.chat-composer__input" : "[data-chat-composer-dock] textarea";
       async function send(mode, prompt, expectPending = true) {
         await until(() => js(`!!document.querySelector(${JSON.stringify(textarea(mode))})`), `${mode} composer input`);
+        const bindingId = service.chatSessionStore.getSession(session.sessionKey)?.runtimeBindingId;
+        const bindings = service.productStore.getAgentRuntimeBindings(f.profile.id).bindings;
+        if (bindings.some(binding => binding.id === bindingId && binding.runtime === "codex")) {
+          // The connection and history can load before Codex's model selection.
+          // Send once the renderer can submit with the fixture's chosen model.
+          await until(() => js(`Array.from(document.querySelectorAll('.chat-pill--model')).some(button =>
+            button.getClientRects().length && button.textContent.includes('fixture-model'))`),
+          `${mode} Codex model selection`);
+        }
         await js(`(() => {
           const input = document.querySelector(${JSON.stringify(textarea(mode))});
           input.focus();
@@ -849,6 +858,7 @@ if (!process.versions.electron) {
       if (win && !win.isDestroyed()) console.error("fixture renderer state", await win.webContents.executeJavaScript(`({
         hash: location.hash, pending: localStorage.getItem(${JSON.stringify(pendingKey)}),
         input: [...document.querySelectorAll('textarea')].map(input => ({ value: input.value, disabled: input.disabled, className: input.className })),
+        models: [...document.querySelectorAll('.chat-pill--model')].map(button => ({ label: button.textContent, visible: !!button.getClientRects().length })),
         send: [...document.querySelectorAll('[data-send-entry]')].map(button => ({ entry: button.dataset.sendEntry, disabled: button.disabled, visible: !!button.getClientRects().length })),
         notice: [...document.querySelectorAll('[data-tone]')].map(node => node.textContent),
         thread: document.querySelector('.chat-thread')?.textContent.slice(-500),

@@ -13,6 +13,7 @@ import "./manage-skin.css";
 import "./debug-overrides.css";
 import { initThemeFromCache, setTheme } from "./lib/theme";
 import { getConfig } from "./api/client";
+import type { AppConfig } from "./types";
 import { NavigationGuardProvider } from "./lib/navigation-guard";
 import { loadInspirationFonts } from "./pages/inspiration-fonts";
 const DesktopInspiration = lazy(async () => {
@@ -23,12 +24,22 @@ const DesktopInspiration = lazy(async () => {
 const desktopInspiration = window.location.hash.split('?')[0] === '#/desktop-inspiration';
 if (desktopInspiration) document.documentElement.setAttribute('data-desktop-inspiration', '');
 
+function getDesktopStartupAppearance() {
+  const desktop = (window as Window & { openclawDesktop?: { getConfig?: () => Partial<Pick<AppConfig, "theme" | "locale">> } }).openclawDesktop;
+  try {
+    // Electron preload already read the current config from Main for this window.
+    const appearance = desktop?.getConfig?.();
+    return appearance?.theme && typeof appearance.locale === "string"
+      ? { theme: appearance.theme, locale: appearance.locale } : null;
+  } catch { return null; }
+}
+
 // Apply the cached theme before first render (index.html already seeded the
 // attribute pre-paint); then re-sync from config — the source of truth.
 async function bootstrap() {
   initThemeFromCache();
   try {
-    const config = await getConfig();
+    const config = getDesktopStartupAppearance() ?? await getConfig();
     setTheme(config.theme || "system");
     await applyConfiguredLocale(config.locale);
   } catch {
