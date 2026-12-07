@@ -15,6 +15,26 @@ const { hasLocalizedRecallIntent } = require("./cjk-recall-intent.cjs");
 const { presentTriggerCandidates } = require("./trigger-presentation.cjs");
 const { isShortTerm } = require("./recall-signals.cjs");
 
+function resolveActiveRecallQueries({ allMessages, trailingPublishedNotices, latestUserMessage, config }) {
+  // When the latest visible message(s) directly above a short referential
+  // user prompt are out-of-band notices (e.g. Watching alerts), anchor
+  // Active Memory to those notices instead of reaching back over them to an
+  // earlier unrelated user turn.
+  const shortNoticeFollowUp = trailingPublishedNotices.length > 0 && latestUserMessage.trim().length < 12;
+  const messages = shortNoticeFollowUp ? trailingPublishedNotices : allMessages;
+  const recentTurns = core.extractActiveMemoryRecentTurns(messages);
+  const query = core.buildActiveMemoryQuery({ latestUserMessage, recentTurns, config });
+  let searchQuery = core.buildActiveMemorySearchQuery({ latestUserMessage, recentTurns });
+  if (shortNoticeFollowUp && recentTurns.length > 0) {
+    const latestNotice = recentTurns.at(-1).text.slice(0, 120).replace(/[\uD800-\uDBFF]$/u, "").trim();
+    if (latestNotice) {
+      searchQuery = `${latestNotice} ${searchQuery}`.replace(/\s+/gu, " ").trim()
+        .slice(0, 220).replace(/[\uD800-\uDBFF]$/u, "").trim();
+    }
+  }
+  return { messages, recentTurns, query, searchQuery };
+}
+
 // One turn's raw Runtime configuration with deep recall forced. The global
 // configuration and every other setting stay as they are.
 function withAlwaysMode(base) {
@@ -97,15 +117,29 @@ class ActiveMemory {
     // valid parent identities but cannot supply recalled conversation text.
     try { host.sessions.current(input.profile.id, session.id); }
     catch (error) {
-      if (error.code === "MEMORY_SESSION_REVOKED") return { session, messages: [], recentTurns: [] };
+      if (error.code === "MEMORY_SESSION_REVOKED") return { session, messages: [], trailingPublishedNotices: [] };
       throw error;
     }
-    const transcript = host.sessions.read(input.profile.id, session.id);
-    const messages = transcript.content.split("\n").flatMap(line => {
-      const match = /^(User|Assistant): (.*)$/u.exec(line);
-      return match && !hasSecret(match[2]) ? [{ role: match[1] === "User" ? "user" : "assistant", content: match[2] }] : [];
-    });
-    return { session, messages, recentTurns: core.extractActiveMemoryRecentTurns(messages) };
+    let rawMessages;
+    if (typeof host.sessions.readConversation === "function") {
+      rawMessages = host.sessions.readConversation(input.profile.id, session.id).messages
+        .filter(item => item && !hasSecret(item.content));
+    } else {
+      const transcript = host.sessions.read(input.profile.id, session.id);
+      rawMessages = transcript.content.split("\n").flatMap(line => {
+        const match = /^(User|Assistant): (.*)$/u.exec(line);
+        return match && !hasSecret(match[2])
+          ? [{ role: match[1] === "User" ? "user" : "assistant", content: match[2], publishedNotice: false }] : [];
+      });
+    }
+    const trailingPublishedNotices = [];
+    for (let index = rawMessages.length - 1; index >= 0; index--) {
+      const item = rawMessages[index];
+      if (!item.publishedNotice) break;
+      trailingPublishedNotices.unshift({ role: item.role, content: item.content });
+    }
+    const messages = rawMessages.map(({ role, content }) => ({ role, content }));
+    return { session, messages, trailingPublishedNotices };
   }
   queryProvenance(input, session) {
     const events = require("../transcript-read").readEvents(this.service.transcriptStore, input.profile.id, session.id);
@@ -304,7 +338,7 @@ class ActiveMemory {
       timed("memory_authority");
       if (beforeScan !== this.authority(profileId, null)) return null;
       check();
-      const { session, messages, recentTurns, queryProvenance } = fileProof.read(view => {
+      const { session, messages: allMessages, trailingPublishedNotices, queryProvenance } = fileProof.read(view => {
         const context = this.conversationContext(input, host);
         view.assertFilesCurrent();
         return { ...context, queryProvenance: this.queryProvenance(input, context.session) };
@@ -314,6 +348,9 @@ class ActiveMemory {
       borrowedMemoryDerived = queryProvenance.derived; borrowedMemoryRefs = queryProvenance.refs; check();
       if (borrowedMemoryRefs.length) service.sharing.registerDependencies(searchInput, borrowedMemoryRefs);
       const effectiveInput = { ...input, query: queryProvenance.query };
+      const { messages, query, searchQuery } = resolveActiveRecallQueries({
+        allMessages, trailingPublishedNotices, latestUserMessage: effectiveInput.query, config,
+      });
       sessionPolicy = await service.activeMemoryCommands.policy(session.sessionKey); check();
       if (sessionPolicy.disabled) return null;
       const sessionScope = service.activeMemoryCommands.scope(session.sessionKey, check);
@@ -329,8 +366,6 @@ class ActiveMemory {
       timed("memory_index_sync");
       check();
       modelContext = service.resolveModelContext?.({ profileId, ...(session ? { sessionKey: session.sessionKey } : {}) }); check();
-      const query = core.buildActiveMemoryQuery({ latestUserMessage: effectiveInput.query, recentTurns, config });
-      const searchQuery = core.buildActiveMemorySearchQuery({ latestUserMessage: effectiveInput.query, recentTurns });
       // Defaults and explicit aliases both need a current Runtime resolution.
       // Until the host freezes that route, its proof stays local to this run.
       let proof, proofKey;
@@ -573,4 +608,4 @@ class ActiveMemory {
   }
 }
 
-module.exports = { ActiveMemory };
+module.exports = { ActiveMemory, resolveActiveRecallQueries };

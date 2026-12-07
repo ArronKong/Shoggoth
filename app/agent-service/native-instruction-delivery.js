@@ -92,9 +92,10 @@ function blockLabel(key) {
 
 // Index of the blocks joined into one context projection: id, length and
 // whether the block is history that is delivered once and never recorded.
-function contextIndexFor(items) {
+function contextIndexFor(items, { onceKeys = null } = {}) {
+  const once = onceKeys ? new Set(onceKeys) : null;
   return items.map(item => ({ key: item.id, length: item.content.length,
-    ...(ONCE_SECTION_KINDS.has(item.kind) ? { once: true } : {}) }));
+    ...(ONCE_SECTION_KINDS.has(item.kind) || once?.has(item.id) ? { once: true } : {}) }));
 }
 
 // Split a joined context back into its blocks. Null when the text does not

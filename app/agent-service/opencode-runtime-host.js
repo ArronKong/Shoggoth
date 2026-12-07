@@ -1195,10 +1195,28 @@ class OpenCodeRuntimeHost {
     try {
       // The per-turn Run ID goes with the user message so the system prompt
       // stays identical across turns unless rules or memory actually change.
-      const turn = require("./native-instruction-delivery").splitTurnInstructions(
-        require("./native-instruction-delivery").turnInstructions(input));
+      // Fresh out-of-band published notices also travel with the current user
+      // turn so they sit chronologically after earlier dialogue instead of
+      // above the whole thread in the system prompt.
+      const delivery = require("./native-instruction-delivery");
+      const turn = delivery.splitTurnInstructions(delivery.turnInstructions(input));
+      let systemContext = typeof input.context === "string" ? input.context : "";
+      const noticeParts = [];
+      const sections = delivery.contextSections(systemContext, input.contextIndex ?? null);
+      if (sections) {
+        const retained = [];
+        for (const section of sections) {
+          if (section.retain) continue;
+          if (section.key === "published-notices" && section.once === true && section.text) {
+            noticeParts.push({ type: "text", text: section.text });
+          } else if (section.text) {
+            retained.push(section.text);
+          }
+        }
+        systemContext = retained.join("\n\n");
+      }
       const system = [this.sessionConfigs.get(session.id)?.developerInstructions,
-        turn.rules, input.context].filter(Boolean).join("\n\n");
+        turn.rules, systemContext].filter(Boolean).join("\n\n");
       if (this.protocolFeatures?.sessionEvents) {
         const nativeId = this.#nativeSessionId(session.id);
         active.observesEvents = await this.client.observeEvents(event => {
@@ -1219,7 +1237,7 @@ class OpenCodeRuntimeHost {
         ...(reference ? { model: { providerID: reference.providerID, modelID: reference.id } } : {}),
         ...(variant != null ? { variant } : {}),
         ...(system ? { system } : {}),
-        parts: [{ type: "text", text: input.prompt }, ...(turn.run ? [{ type: "text", text: turn.run }] : []), ...files],
+        parts: [...noticeParts, { type: "text", text: input.prompt }, ...(turn.run ? [{ type: "text", text: turn.run }] : []), ...files],
       }, { timeoutMs: 30_000 });
       if (response.status !== 204) {
         throw error("RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "OpenCode prompt receipt is invalid");

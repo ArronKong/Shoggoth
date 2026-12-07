@@ -427,12 +427,13 @@ class ConversationRecallService {
   // Internal background extraction uses this exact target-event gate. It does
   // not grant an Agent tool call or bypass the recall policy.
   scanEligibleSession({ profileId, sessionId, afterSeq = 0, limit = 100,
-    completedOnly = false }) {
+    completedOnly = false, includePublishedNotices = false }) {
     this.policy.assertReady(profileId);
     const policyView = this._policyView(profileId, true);
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0
       || !Number.isSafeInteger(limit) || limit < 1 || limit > 100
-      || typeof completedOnly !== "boolean") {
+      || typeof completedOnly !== "boolean"
+      || typeof includePublishedNotices !== "boolean") {
       throw recallError("CONVERSATION_SEARCH_INVALID", "扫描范围无效");
     }
     const session = findProfileSession(this.sessions, profileId, sessionId);
@@ -442,7 +443,7 @@ class ConversationRecallService {
     session.lastSeq = this.transcripts.getLastEventSeq?.(profileId, session.id)
       ?? this.transcripts.listEvents(profileId, session.id).at(-1)?.seq ?? 0;
     const page = this._loadPage(profileId, session, afterSeq, limit, policyView,
-      new Map(), completedOnly);
+      new Map(), completedOnly, includePublishedNotices);
     return { revision: this.transcripts.getRevision(profileId, session.id),
       throughSeq: page.throughSeq, hasMore: page.hasMore,
       events: page.rows.map((row) => ({ sessionId: session.id, eventId: row.eventId,
@@ -605,7 +606,7 @@ class ConversationRecallService {
   }
 
   _loadPage(profileId, session, afterSeq, limit, policyView, runCache,
-    completedOnly = false) {
+    completedOnly = false, includePublishedNotices = false) {
     if (afterSeq >= session.lastSeq) return { rows: [], throughSeq: afterSeq, hasMore: false };
     // The index builds against a captured session revision/lastSeq. A live
     // Runtime may append another event before this page is read; bound the
@@ -618,8 +619,10 @@ class ConversationRecallService {
     for (const event of events) {
       if (isPublishedNoticeEvent(event)) {
         // Public assistant reminders are history, not completed user turns
-        // from which background extraction may learn new user facts.
-        if (completedOnly) continue;
+        // from which background extraction may learn new user facts. Live
+        // Active Memory recall may opt in so follow-ups immediately after a
+        // watch/reminder notice resolve against that notice, not an older turn.
+        if (completedOnly && !includePublishedNotices) continue;
       } else {
         const key = `${session.id}\0${event.runId}`;
         if (!runCache.has(key)) runCache.set(key,
