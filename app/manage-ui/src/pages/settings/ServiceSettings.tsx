@@ -7,7 +7,7 @@ type ServiceAction = "install" | "start" | "stop" | "repair";
 // The background service is shared by every connection (tasks, schedules and
 // cross-agent collaboration for OpenClaw and Hermes run through it), so it
 // stays in its own card after the backend connections.
-export default function ServiceSettings({ status, error, busy, onRetry, onAction, dependents }: {
+export default function ServiceSettings({ status, error, busy, onRetry, onAction, dependents, quitSetting }: {
   status: ShoggothProductStatus | null;
   error: boolean;
   busy: ServiceAction | null;
@@ -15,6 +15,7 @@ export default function ServiceSettings({ status, error, busy, onRetry, onAction
   onAction: (action: ServiceAction) => void;
   /** The connections that rely on this service, shown as a row of chips. */
   dependents?: ReactNode;
+  quitSetting?: ReactNode;
 }) {
   const { t } = useTranslation();
   const background = status?.background;
@@ -60,10 +61,10 @@ export default function ServiceSettings({ status, error, busy, onRetry, onAction
         {recoveryRequired && <p className="ui-hint status-error" role="alert">{t("settings.serviceRecoveryHint")}</p>}
         {!recoveryRequired && locked && <p className="ui-hint status-error">{t("settings.shoggothLocked")}</p>}
         {!background?.supported && <p className="ui-hint">{t(background?.reason === "unstable-install-location" ? "settings.shoggothMoveToApplications" : background?.reason === "unsupported-platform" ? "settings.shoggothBackgroundUnsupported" : "settings.shoggothBackgroundUnavailable")}</p>}
-        <div className="settings-service-bottom">
-          {dependents && <div className="settings-service-dependents"><span>{t("settings.serviceSupports")}</span>{dependents}</div>}
-          <p>{t("settings.backgroundRunHint")}</p>
-        </div>
       </>}
+    {(quitSetting || (status && (!error || recoveryRequired))) && <div className="settings-service-bottom">
+      {dependents && <div className="settings-service-dependents"><span>{t("settings.serviceSupports")}</span>{dependents}</div>}
+      {quitSetting || <p>{t("settings.backgroundRunHint")}</p>}
+    </div>}
   </section>;
 }

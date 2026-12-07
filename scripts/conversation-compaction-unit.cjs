@@ -194,6 +194,31 @@ test("changing the configured summary model does not reuse a failed attempt for 
   } finally { await f.cleanup(); }
 });
 
+test("runtime context queries only its session's compaction runs and reports their state", async () => {
+  const f = await compactionFixture();
+  const listRuns = f.dispatcher.listRuns;
+  const queries = [];
+  try {
+    const sent = await f.coordinator.send({ operationId: "summary-context-query", sessionKey: SESSION_KEY, prompt: "continue" });
+    await waitUntil(() => f.calls() === 1, 2000, "summary started");
+    // Session lists read this for every row; copying every WorkRun per row cost ~10 ms each.
+    f.dispatcher.listRuns = query => { queries.push(query); return listRuns.call(f.dispatcher, query); };
+    const read = () => f.coordinator.getRuntimeContext(f.sessions.getSession(SESSION_KEY)).productContext;
+    const summary = listRuns.call(f.dispatcher, { source: "compaction" })[0];
+    assert.equal(read().pendingRunId, summary.id);
+    assert.equal(read().lastError, null);
+    f.reject(Object.assign(new Error("unsupported model"), { code: "RUNTIME_MODEL_UNAVAILABLE" }));
+    await waitUntil(() => f.dispatcher.getRun(summary.id).status === "failed", 2000, "summary failed");
+    queries.length = 0;
+    assert.equal(read().pendingRunId, null);
+    assert.equal(read().lastError, "PRODUCT_COMPACTION_MODEL_UNAVAILABLE");
+    assert.deepEqual(queries, [{ source: "compaction", sourceId: SESSION_KEY }, { source: "compaction", sourceId: SESSION_KEY }]);
+    f.dispatcher.listRuns = listRuns;
+    await waitUntil(() => f.dispatcher.getRun(sent.run.id).status === "running", 2000, "input fell back");
+    await finishRun(f, sent.run.id);
+  } finally { f.dispatcher.listRuns = listRuns; await f.cleanup(); }
+});
+
 test("an upgrade retains a failed legacy summary instead of silently starting it again, and the input falls back", async () => {
   const f = await compactionFixture();
   try {

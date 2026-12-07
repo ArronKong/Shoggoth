@@ -180,14 +180,24 @@ class ShoggothMemoryService {
     this.recallPolicy.memoryStore = this.legacy?.store || this.store; this.recallPolicy.open([]);
     try {
       this.blockedProfiles.clear();
-      for (const id of profileIds) {
+      const mapTwo = async (items, fn) => {
+        let next = 0;
+        const worker = async () => {
+          while (next < items.length) {
+            const item = items[next++];
+            await fn(item);
+          }
+        };
+        const width = Math.min(2, items.length);
+        await Promise.all(Array.from({ length: width }, worker));
+      };
+      await mapTwo(profileIds, async id => {
         try { await this.ensureProfile(id); }
         catch (error) { if (error.code !== "RECALL_POLICY_UNAVAILABLE") throw error; this.blockedProfiles.add(id); }
-      }
+      });
       this.recallPolicy.memoryStore = this.store;
-      for (const id of profileIds) if (!this.blockedProfiles.has(id)) {
-        await this.withAsyncMemoryReadView(id, undefined, () => this.recallPolicy.assertReady(id));
-      }
+      const unblocked = profileIds.filter(id => !this.blockedProfiles.has(id));
+      await mapTwo(unblocked, id => this.withAsyncMemoryReadView(id, undefined, () => this.recallPolicy.assertReady(id)));
       this.maintenance.open();
     } catch (error) { this.opened = false; throw error; }
   }

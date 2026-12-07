@@ -28,6 +28,34 @@ function openDb(): Promise<IDBDatabase> {
 const operationCacheKey = (session: string, operation: string) =>
   `attachments::${JSON.stringify([session, operation.replace(/:user$/u, "")])}`;
 
+const openReadStore = async () => (await openDb()).transaction(STORE, "readonly").objectStore(STORE);
+
+// Share one readonly transaction among the keys requested together for a
+// history page. Later reads open a fresh transaction so intervening writes
+// are visible. The batch belongs only to this caller.
+export function batchAttachmentReads(): typeof openReadStore {
+  let opening: ReturnType<typeof openReadStore> | undefined;
+  return () => {
+    if (!opening) {
+      opening = openReadStore();
+      const clear = () => { opening = undefined; };
+      void opening.then(clear, clear);
+    }
+    return opening;
+  };
+}
+
+async function readArray<T>(key: string, openStore: typeof openReadStore): Promise<T[] | undefined> {
+  try {
+    const store = await openStore();
+    return await new Promise<T[] | undefined>(resolve => {
+      const req = store.get(key);
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : undefined);
+      req.onerror = event => { event.preventDefault(); resolve(undefined); };
+    });
+  } catch { return undefined; }
+}
+
 export async function putOperationAttachments(session: string, operation: string, attachments: ChatAttachment[]): Promise<void> {
   if (!attachments.length) return;
   try {
@@ -41,15 +69,8 @@ export async function putOperationAttachments(session: string, operation: string
   } catch { /* An unavailable local cache must not block chat.send. */ }
 }
 
-export async function getOperationAttachments(session: string, operation: string): Promise<ChatAttachment[] | undefined> {
-  try {
-    const d = await openDb();
-    return await new Promise<ChatAttachment[] | undefined>((resolve) => {
-      const req = d.transaction(STORE, "readonly").objectStore(STORE).get(operationCacheKey(session, operation));
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : undefined);
-      req.onerror = () => resolve(undefined);
-    });
-  } catch { return undefined; }
+export function getOperationAttachments(session: string, operation: string, openStore = openReadStore) {
+  return readArray<ChatAttachment>(operationCacheKey(session, operation), openStore);
 }
 
 // Legacy key: session + normalized text.
@@ -81,18 +102,8 @@ export async function putImages(key: string, images: string[]): Promise<void> {
 }
 
 // loadHistory 还原时调用：按 key 取回该消息缓存的图片，没有则 undefined。
-export async function getImages(key: string): Promise<string[] | undefined> {
-  try {
-    const d = await openDb();
-    return await new Promise<string[] | undefined>((resolve) => {
-      const tx = d.transaction(STORE, "readonly");
-      const req = tx.objectStore(STORE).get(key);
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as string[]) : undefined);
-      req.onerror = () => resolve(undefined);
-    });
-  } catch {
-    return undefined;
-  }
+export function getImages(key: string, openStore = openReadStore) {
+  return readArray<string>(key, openStore);
 }
 
 // ---- 非图片附件（PDF/任意文件）----
@@ -136,21 +147,8 @@ export async function putFiles(key: string, files: CachedFileRef[]): Promise<voi
   }
 }
 
-export async function getFiles(key: string): Promise<CachedFileRef[] | undefined> {
-  try {
-    const d = await openDb();
-    return await new Promise<CachedFileRef[] | undefined>((resolve) => {
-      const tx = d.transaction(STORE, "readonly");
-      const req = tx.objectStore(STORE).get(key);
-      req.onsuccess = () => {
-        const v = req.result;
-        resolve(Array.isArray(v) && v.every((x) => x && typeof x === "object" && typeof x.name === "string" && !x.sourceAmbiguous)
-          ? (v as CachedFileRef[])
-          : undefined);
-      };
-      req.onerror = () => resolve(undefined);
-    });
-  } catch {
-    return undefined;
-  }
+export async function getFiles(key: string, openStore = openReadStore): Promise<CachedFileRef[] | undefined> {
+  const files = await readArray<CachedFileRef>(key, openStore);
+  return files?.every(x => x && typeof x === "object" && typeof x.name === "string" && !x.sourceAmbiguous)
+    ? files : undefined;
 }

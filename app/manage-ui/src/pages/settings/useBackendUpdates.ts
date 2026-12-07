@@ -20,31 +20,31 @@ export function useBackendUpdates() {
     return () => { active.current = false; ++versionsRead.current; ++statusRead.current; };
   }, []);
 
-  const readVersions = useCallback(async () => {
+  const readVersions = useCallback(async (signal?: AbortSignal) => {
     const ticket = ++versionsRead.current;
     try {
-      const next = await getVersions();
+      const next = await getVersions(signal);
       if (!active.current || ticket !== versionsRead.current) return;
       lastVersions = next;
       setVersions(next);
     } catch { /* Keep the last version snapshot during a connection loss. */ }
   }, []);
 
-  const readStatuses = useCallback(async () => {
+  const readStatuses = useCallback(async (signal?: AbortSignal) => {
     const ticket = ++statusRead.current;
     try {
-      const next = await getSelfUpdates();
+      const next = await getSelfUpdates(signal);
       if (!active.current || ticket !== statusRead.current) return;
       const finished = next.filter(row => !row.status?.running && previous.current.some(old => old.id === row.id && old.status?.running));
       previous.current = next;
-      if (finished.length) await readVersions();
+      if (finished.length) await readVersions(signal);
       if (active.current && ticket === statusRead.current) setUpdates(next);
     } catch { /* An active update keeps polling across a transient error. */ }
   }, [readVersions]);
 
-  const refresh = useCallback(() => {
-    void readVersions();
-    void readStatuses();
+  const refresh = useCallback((signal?: AbortSignal) => {
+    void readVersions(signal);
+    void readStatuses(signal);
   }, [readVersions, readStatuses]);
 
   const running = updates.some(row => row.status?.running);

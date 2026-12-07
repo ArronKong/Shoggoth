@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { PROTOCOL_VERSION } = require("../app/agent-service/server");
+const { SERVICE_PROTOCOL_VERSION: PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
 const {
   validateChatServiceRequest,
 } = require("../app/agent-service/chat-service-protocol");
@@ -15,6 +15,8 @@ const {
   LAUNCH_AGENT_LABEL,
   createLaunchAgentController,
 } = require("../app/agent-service/launch-agent");
+assert.equal(require.cache[require.resolve("../app/agent-service/server")], undefined,
+  "Loading the desktop LaunchAgent controller must not initialize the Service implementation");
 const {
   createProductHostController,
   projectSafeProvider,

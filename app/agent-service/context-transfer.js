@@ -1,12 +1,16 @@
 "use strict";
 const crypto = require("node:crypto");
+const { readEvents } = require("./transcript-read");
 
 // Receipts live with the source transcript, so a restart never invents an
 // accepted target request or loses the source/configuration revision.
 function readContextTransfer(store, session, active = false) {
   if (typeof store?.listEvents !== "function") return null;
-  const receipt = store.listEvents(session.profileId, session.id).findLast(event => event.kind === "status"
-    && event.contextExcluded && event.content?.transcriptType === "context.transfer")?.content.transfer ?? null;
+  const transfer = typeof store.getLatestContextTransfer === "function"
+    ? store.getLatestContextTransfer(session.profileId, session.id)
+    : readEvents(store, session.profileId, session.id).findLast(event => event.kind === "status"
+      && event.contextExcluded && event.content?.transcriptType === "context.transfer")?.content.transfer;
+  const receipt = transfer == null ? null : structuredClone(transfer);
   return receipt && !active && (receipt.state === "preparing"
     || (receipt.state === "ready" && session.revision === receipt.sourceSessionRevision))
     ? { ...receipt, state: "failed", errorCode: "CONTEXT_HANDOFF_INTERRUPTED" } : receipt;
@@ -71,7 +75,7 @@ function recordMaintenance(store, session, record) {
 }
 function workingRestorePolicy(store, session, profile) {
   if (!session || session.runtimeSessionId || !session.retiredRuntimeSessions?.length) return null;
-  const events = store.listEvents(session.profileId, session.id);
+  const events = readEvents(store, session.profileId, session.id);
   const transfer = readContextTransfer(store, session);
   const source = session.retiredRuntimeSessions.at(-1);
   const record = [...maintenanceRecords(events).values()].findLast(item => item.action === "session_renewal"
@@ -80,7 +84,7 @@ function workingRestorePolicy(store, session, profile) {
     && item.scope.runtime === source.runtime && item.scope.runtimeAccountId === source.runtimeAccountId
     && sameMaintenanceScope(item.scope, maintenanceScope({ ...session, runtimeSessionId: source.runtimeSessionId }, profile))
     && item.snapshotId === transfer?.snapshotId && item.sourceSessionRevision === transfer?.sourceSessionRevision);
-  return record?.restorePolicy ?? null;
+  return record?.restorePolicy ? structuredClone(record.restorePolicy) : null;
 }
 // First transcript seq a native thread may hold verbatim, for deciding whether
 // it holds superseded or expired memory sources. Only a recent-originals seed

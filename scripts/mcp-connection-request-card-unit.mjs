@@ -79,7 +79,7 @@ function fixture() {
     if (name === '../lib/useStickyState') return stickyState;
     if (name === '../lib/usePendingConnectors') return pendingConnectors;
     if (name === '../../../agent-service/data/mcp-featured-presets.json') return { __esModule: true, default: presets };
-    if (name === './McpConnectorIcon') return { __esModule: true, default: ({ iconId, identity }) => React.createElement('span', { 'data-icon': iconId || identity }) };
+    if (name === './ChatConnectorIcon') return { __esModule: true, default: ({ iconId, identity }) => React.createElement('span', { 'data-icon': iconId || identity }) };
     if (name === './Modal') return { __esModule: true, default: Modal };
     if (name === '../pages/McpConnectorDialog') return { __esModule: true, default: props => React.createElement('div', { 'data-setup-dialog': true, ...props }) };
     if (name.endsWith('.module.css')) return { __esModule: true, default: {} };

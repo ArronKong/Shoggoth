@@ -317,8 +317,6 @@ export function Diagram({
           {layout.nodes.map((ln) => {
             const spec = metaMap.get(ln.id)!;
             const kind = spec.kind ?? "box";
-            const accent =
-              spec.series !== undefined ? seriesColor(theme, spec.series) : theme.dataviz.categorical[0];
 
             if (kind === "decision") {
               const cx = ln.x + nodeW / 2;
@@ -410,7 +408,8 @@ export function Diagram({
               );
             }
 
-            const hasAccentBar = Boolean(spec.detail || spec.series !== undefined);
+            const leftAligned = Boolean(spec.detail || spec.series !== undefined);
+            const stroke = spec.series === undefined ? theme.border.default : seriesColor(theme, spec.series);
             return (
               <g key={ln.id}>
                 <rect
@@ -420,16 +419,13 @@ export function Diagram({
                   height={nodeH}
                   rx={10}
                   fill={theme.bg.base}
-                  stroke={theme.border.default}
+                  stroke={stroke}
                   strokeWidth={1.25}
                 />
-                {hasAccentBar ? (
-                  <rect x={ln.x + 1} y={ln.y + 8} width={3.5} height={nodeH - 16} rx={2} fill={accent} />
-                ) : null}
                 <text
-                  x={hasAccentBar ? ln.x + 14 : ln.x + nodeW / 2}
+                  x={leftAligned ? ln.x + 14 : ln.x + nodeW / 2}
                   y={spec.detail ? ln.y + 23 : ln.y + nodeH / 2 + 4}
-                  textAnchor={hasAccentBar ? "start" : "middle"}
+                  textAnchor={leftAligned ? "start" : "middle"}
                   fill={theme.text.primary}
                   fontSize={13}
                   fontWeight={500}
@@ -626,7 +622,7 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
 
   return (
     <ChartCard>
-      <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}>
+      <svg width="100%" viewBox={`0 0 ${w} ${h}`} fontSize={9} style={{ display: "block" }}>
         <rect
           x={padL}
           y={padT}
@@ -655,10 +651,10 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
 
         {quadrants ? (
           <>
-            <text x={padL + 10} y={padT + 18} fill={theme.text.tertiary} fontSize={11}>{quadrants[0]}</text>
-            <text x={padL + pw - 10} y={padT + 18} textAnchor="end" fill={theme.text.tertiary} fontSize={11}>{quadrants[1]}</text>
-            <text x={padL + 10} y={padT + ph - 10} fill={theme.text.tertiary} fontSize={11}>{quadrants[2]}</text>
-            <text x={padL + pw - 10} y={padT + ph - 10} textAnchor="end" fill={theme.text.tertiary} fontSize={11}>{quadrants[3]}</text>
+            <text x={padL + 10} y={padT + 18} fill={theme.text.tertiary}>{quadrants[0]}</text>
+            <text x={padL + pw - 10} y={padT + 18} textAnchor="end" fill={theme.text.tertiary}>{quadrants[1]}</text>
+            <text x={padL + 10} y={padT + ph - 10} fill={theme.text.tertiary}>{quadrants[2]}</text>
+            <text x={padL + pw - 10} y={padT + ph - 10} textAnchor="end" fill={theme.text.tertiary}>{quadrants[3]}</text>
           </>
         ) : null}
 
@@ -671,7 +667,7 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
               <circle
                 cx={cx}
                 cy={cy}
-                r={5.5}
+                r={4.5}
                 fill={theme.dataviz.categorical[0]}
                 stroke={theme.bg.base}
                 strokeWidth={1.5}
@@ -681,7 +677,7 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
                 y={cy + 4}
                 textAnchor={labelLeft ? "end" : "start"}
                 fill={theme.text.primary}
-                fontSize={12}
+                fontSize={9.5}
                 fontWeight={500}
               >
                 {pt.label}
@@ -691,8 +687,8 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
         })}
 
         {/* X Axis labels */}
-        <text x={padL} y={h - 8} fill={theme.text.tertiary} fontSize={11}>{axes.x[0]}</text>
-        <text x={padL + pw} y={h - 8} textAnchor="end" fill={theme.text.tertiary} fontSize={11}>{axes.x[1]} →</text>
+        <text x={padL} y={h - 8} fill={theme.text.tertiary}>{axes.x[0]}</text>
+        <text x={padL + pw} y={h - 8} textAnchor="end" fill={theme.text.tertiary}>{axes.x[1]} →</text>
 
         {/* Y Axis labels */}
         {axes.y ? (
@@ -701,7 +697,6 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
               x={12}
               y={padT + ph}
               fill={theme.text.tertiary}
-              fontSize={11}
               transform={`rotate(-90 12 ${padT + ph})`}
             >
               {axes.y[0]}
@@ -711,7 +706,6 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
               y={padT}
               textAnchor="end"
               fill={theme.text.tertiary}
-              fontSize={11}
               transform={`rotate(-90 12 ${padT})`}
             >
               {axes.y[1]} →
@@ -747,14 +741,14 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
             { x: 264, y: 118, anchor: "middle" },
           ]
         : [
-            { x: 84, y: 74, anchor: "middle" },
-            { x: 276, y: 74, anchor: "middle" },
+            { x: 102, y: 74, anchor: "middle" },
+            { x: 258, y: 74, anchor: "middle" },
             { x: 180, y: 206, anchor: "middle" },
           ];
 
   return (
     <ChartCard>
-      <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}>
+      <svg width="100%" viewBox={`0 0 ${w} ${h}`} fontSize={9} style={{ display: "block" }}>
         {visible.map((s, i) => {
           const [cx, cy] = centers[i];
           const color = seriesColor(theme, i);
@@ -767,7 +761,7 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
               fill={color}
               fillOpacity={theme.kind === "dark" ? 0.22 : 0.14}
               stroke={color}
-              strokeWidth={1.75}
+              strokeWidth={1.25}
             />
           );
         })}
@@ -781,7 +775,7 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
                 y={pos.y}
                 textAnchor={pos.anchor}
                 fill={theme.text.primary}
-                fontSize={12.5}
+                fontSize={9.5}
                 fontWeight={600}
               >
                 {s.label}
@@ -792,7 +786,6 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
                   y={pos.y + 15}
                   textAnchor={pos.anchor}
                   fill={theme.text.secondary}
-                  fontSize={11.5}
                 >
                   {typeof s.count === "number" ? s.count.toLocaleString("en-US") : s.count}
                 </text>
@@ -802,27 +795,15 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
         })}
 
         {overlap !== undefined && visible.length >= 2 ? (
-          <g>
-            <rect
-              x={144}
-              y={visible.length === 3 ? 112 : 114}
-              width={72}
-              height={22}
-              rx={11}
-              fill={theme.bg.elevated}
-              stroke={theme.border.default}
-            />
-            <text
-              x={180}
-              y={visible.length === 3 ? 127 : 129}
-              textAnchor="middle"
-              fill={theme.text.primary}
-              fontSize={11.5}
-              fontWeight={600}
-            >
-              {typeof overlap === "number" ? overlap.toLocaleString("en-US") : overlap}
-            </text>
-          </g>
+          <text
+            x={180}
+            y={visible.length === 3 ? 127 : 129}
+            textAnchor="middle"
+            fill={theme.text.primary}
+            fontWeight={600}
+          >
+            {typeof overlap === "number" ? overlap.toLocaleString("en-US") : overlap}
+          </text>
         ) : null}
       </svg>
     </ChartCard>

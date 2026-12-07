@@ -2325,6 +2325,8 @@ function createAgentService(options) {
   const MEMORY_CONSOLIDATION_IDLE_MS = 60_000;
   const memoryConsolidationTimers = new Map();
   let memoryCandidateBacklogTimer = null;
+  let prewarmMcpAuthTimer = null;
+  let memorySemanticWarmTimer = null;
   let memoryCandidateAbortController = null;
   let memoryReviewService = null;
   const scheduleMemoryCandidateBacklog = (delayMs) => {
@@ -2532,7 +2534,9 @@ function createAgentService(options) {
     }
     if (run?.source === "inspiration") inspirationService.onRunTerminal(run);
     if (isGroupChatRun(run)) {
-      const terminal = { ...run, status: payload?.status ?? run.status, errorCode: payload?.errorCode ?? run.errorCode ?? null };
+      const failure = runtimeFailureDetail(payload?.failure ?? null);
+      const terminal = { ...run, status: payload?.status ?? run.status, errorCode: payload?.errorCode ?? run.errorCode ?? null,
+        ...(failure ? { failure } : {}) };
       setImmediate(() => { try { groupChatDriver.onRunTerminal(terminal); } catch {} });
     }
     setImmediate(() => {
@@ -5766,144 +5770,290 @@ function createAgentService(options) {
             memoryProviderOwnerRpc.recoverStoppedOwners(acquiredLock.replacedOwner);
           }
           // 单实例锁取得后才打开 Store，确保整个产品状态只有 Service 这一位 writer。
-          runtimeMcpGateIssuerOpened = true;
-          await runtimeMcpGateIssuer.open();
-          assertStartGeneration(generation);
+          // 同步启动外部安全校验（mcpCryptoBroker 的 App codesign+mcp-crypto 进程、
+          // nativeMcpStore 的桌面预设异步 codesign），在已有 snapshot 的常规启动路径
+          // 上将无密钥依赖的 Store/记忆/SQLite 初始化与外部子进程校验并行重叠。
           mcpCryptoBrokerOpened = true;
-          await mcpCryptoBroker.open({ generation });
-          assertStartGeneration(generation);
-          secretStoreOpened = true;
-          await secretStore.open();
-          // Temporary projection failure does not close history/result services.
-          try { await temporarySecrets.open(); await secretExecution.open(); modelSecretGateway.reset(); externalModelProjection.reset(); }
-          catch (error) { runtimeTelemetry.record("secret.startup.unavailable", { code: error?.code || "SECRET_PROCESSING_UNAVAILABLE" }); }
-          assertStartGeneration(generation);
-          storeOpened = true;
-          productStore.open();
-          // Open before profile-retention recovery, which purges cross-store
-          // references. This does not activate learning or read task evidence.
-          try {
-            learningStore.open(); learningStoreOpened = true;
-            // Usage remains observable when learning is off. This watches
-            // terminal metadata only; it never scans content or requests a model.
-            unsubscribeLearningUsage = workDispatcher.subscribeChanges(run => {
-              if (learningStore.db) learningStore.settleRun(run.id, run.status);
-            });
-          }
-          catch (error) { console.error(`[agent-service] learning store unavailable: ${error?.code || "UNKNOWN"}`); }
-          automationWorkRunStore.open();
-          // OpenConnector state is retained byte-for-byte; no old store or sidecar is opened.
-          try { markOpenConnectorRetired(paths); }
-          catch (error) { console.error(`[agent-service] OpenConnector retirement receipt unavailable: ${error?.code || "UNKNOWN"}`); }
-          for (const entry of runtimeExtensions) {
-            const runtime = entry.envelope.manifest.runtime, id = `extension-${runtime}`;
-            if (!productStore.getRuntimeAccount(id)) productStore.putRuntimeAccount({ id, runtime,
-              kind: "shoggoth-managed", installationKind: "system", homeKind: "managed-shared",
-              providerRef: null, isDefault: false, createdAt: null, updatedAt: null });
-          }
-          nativeRuntimeConfig.open();
-          nativeMemoryConfig.open();
-          nativeMemorySharingConfig.open();
-          if (memoryProviderOwnerRpc) memoryProviderOwnerRpc.open(readProcessStartedAt(process.pid));
-          assertStartGeneration(generation);
-          // A damaged record only stops built-in Agent creation; recreating an
-          // Agent the user deleted would be worse than creating none.
-          try { builtinAgentState.open(); }
-          catch { console.error("[agent-service] built-in Agent state isolated: unavailable"); }
-          if (options.builtinCliProfiles === true && builtinAgentState.opened) {
-            ensureBuiltinCliAgentProfiles(productStore, installedBuiltinAccountIds(), builtinAgentState, {
-              beforeCreate: beforeCreateBuiltinAgentProfile,
-            });
-          }
-          await reconcileProviderCredentialSecrets({ productStore, secretStore });
-          assertStartGeneration(generation);
-          // Construct only after the Service created and validated its private
-          // state root. The optional factory is trusted Node composition for
-          // isolated tests, never an IPC parameter or product configuration.
-          const hostResourcesRoot = options.packaged === true
-            ? path.join(options.resourcesPath || process.resourcesPath, "external-plugin-host-patches")
-            : path.join(__dirname, "..", "..", "resources", "external-plugin-host-patches");
-          externalProviderWriterVerifier = (options.externalProviderWriterVerifierFactory || createExternalProviderWriterVerifier)({
-            paths, resourcesRoot: hostResourcesRoot,
-          });
-          if (!externalProviderWriterVerifier || typeof externalProviderWriterVerifier.verify !== "function"
-            || typeof externalProviderWriterVerifier.close !== "function") {
-            throw serviceError("EXTERNAL_PROVIDER_CREDENTIAL_VERIFIER_INVALID", "受管凭据核验未就绪");
-          }
-          externalProviderCredentialGeneration = generation;
-          externalProviderCredentialRpcOpened = true;
-          await externalProviderCredentialRpc.open();
-          await openClawAuthProfileCredentialRpc.open();
-          assertStartGeneration(generation);
-          runtimeSessionOwnershipStoreOpened = true;
-          runtimeSessionOwnershipStore.open();
-          if (typeof permissionEngine.open === "function") {
-            permissionEngine.open(
-              productStore.listAgentProfiles().map((profile) => profile.id),
-            );
-            permissionEngineOpened = true;
-          }
-          nativeSkillStoreOpened = true;
-          await nativeSkillStore.open(
-            productStore.listAgentProfiles().map((profile) => profile.id),
-          );
-          larkCliConnectorController.open();
+          const mcpCryptoOpening = (() => {
+            try { return Promise.resolve(mcpCryptoBroker.open({ generation })); }
+            catch (error) { return Promise.reject(error); }
+          })();
+          mcpCryptoOpening.catch(() => {});
           nativeMcpStoreOpened = true;
-          nativeMcpStore.open();
-          nativeMcpClientManager.open?.(); mcpOAuthClient.open?.();
-          mcpConnectorController.open();
-          officialSkillConnectorController.open();
-          await officialSkillConnectorController.retireRemovedProviders();
-          appleDeviceApprovalBroker.open(generation);
-          appleDeviceController.open();
-          browserUseControllerOpened = true;
-          await browserUseController.open();
-          if (computerUseController) {
-            computerUseControllerOpened = true;
-            await computerUseController.open();
-          }
-          assertStartGeneration(generation);
-          agentDefinitionStoreOpened = true;
-          await agentDefinitionStore.open();
-          agentFileStore.open();
-          if (typeof productStore.listAgentProfiles === "function") {
-            for (const profile of productStore.listAgentProfiles()) {
+          const nativeMcpOpening = typeof nativeMcpStore.openAsync === "function"
+            ? nativeMcpStore.openAsync()
+            : Promise.resolve().then(() => nativeMcpStore.open());
+          nativeMcpOpening.catch(() => {});
+          const canOverlapWithCrypto = !options.productStore && !options.secretStore
+            && typeof productStore.ensureDefaultProfile === "function"
+            && typeof paths.stateSnapshotPath === "string"
+            && Boolean(lstatIfExists(paths.stateSnapshotPath));
+          const syncToolsGeneratedView = (profileId, revision, content) => {
+            try {
+              if (typeof agentDefinitionStore.readGeneratedView === "function") {
+                const existing = agentDefinitionStore.readGeneratedView(profileId, "TOOLS");
+                if (existing && existing.revision === revision && existing.content === content) return;
+              }
+            } catch { /* missing or corrupt generated view -> rewrite below */ }
+            agentDefinitionStore.writeGeneratedView({ profileId, kind: "TOOLS", revision, content });
+          };
+          const toolsRevision = typeof toolRegistry.toolsMarkdown === "function"
+            && typeof toolRegistry.revision === "string" ? toolRegistry.revision : null;
+          const toolsContent = toolsRevision !== null ? toolRegistry.toolsMarkdown() : null;
+          const openProductBootstrap = ({ deferDefaultProfile }) => {
+            storeOpened = true;
+            if (deferDefaultProfile) productStore.open({ deferDefaultProfile: true });
+            else productStore.open();
+            // Open before profile-retention recovery, which purges cross-store
+            // references. This does not activate learning or read task evidence.
+            try {
+              learningStore.open(); learningStoreOpened = true;
+              // Usage remains observable when learning is off. This watches
+              // terminal metadata only; it never scans content or requests a model.
+              unsubscribeLearningUsage = workDispatcher.subscribeChanges(run => {
+                if (learningStore.db) learningStore.settleRun(run.id, run.status);
+              });
+            }
+            catch (error) { console.error(`[agent-service] learning store unavailable: ${error?.code || "UNKNOWN"}`); }
+            automationWorkRunStore.open();
+            // OpenConnector state is retained byte-for-byte; no old store or sidecar is opened.
+            try { markOpenConnectorRetired(paths); }
+            catch (error) { console.error(`[agent-service] OpenConnector retirement receipt unavailable: ${error?.code || "UNKNOWN"}`); }
+            nativeRuntimeConfig.open();
+            nativeMemoryConfig.open();
+            nativeMemorySharingConfig.open();
+            if (memoryProviderOwnerRpc) memoryProviderOwnerRpc.open(readProcessStartedAt(process.pid));
+            assertStartGeneration(generation);
+            // A damaged record only stops built-in Agent creation; recreating an
+            // Agent the user deleted would be worse than creating none.
+            try { builtinAgentState.open(); }
+            catch { console.error("[agent-service] built-in Agent state isolated: unavailable"); }
+          };
+          const openSecretStoresAndAccounts = async () => {
+            assertStartGeneration(generation);
+            secretStoreOpened = true;
+            await secretStore.open();
+            assertStartGeneration(generation);
+            // Temporary projection failure does not close history/result services.
+            try {
+              await temporarySecrets.open();
+              if (lifecycleGeneration !== generation) {
+                try { await temporarySecrets.close(); } catch {}
+                assertStartGeneration(generation);
+              }
+              await secretExecution.open();
+              if (lifecycleGeneration !== generation) {
+                try { await secretExecution.close(); } catch {}
+                try { await temporarySecrets.close(); } catch {}
+                assertStartGeneration(generation);
+              }
+              modelSecretGateway.reset();
+              externalModelProjection.reset();
+            } catch (error) {
+              if (lifecycleGeneration !== generation) throw error;
+              runtimeTelemetry.record("secret.startup.unavailable", { code: error?.code || "SECRET_PROCESSING_UNAVAILABLE" });
+            }
+            assertStartGeneration(generation);
+          };
+          const ensureProfileNonCryptoAssets = async (profiles, { initial }) => {
+            const profileIds = profiles.map((profile) => profile.id);
+            if (initial) {
+              runtimeSessionOwnershipStoreOpened = true;
+              runtimeSessionOwnershipStore.open();
+              if (typeof permissionEngine.open === "function") {
+                permissionEngine.open(profileIds);
+                permissionEngineOpened = true;
+              }
+              nativeSkillStoreOpened = true;
+              await nativeSkillStore.open(profileIds);
+              larkCliConnectorController.open();
+              officialSkillConnectorController.open();
+              appleDeviceApprovalBroker.open(generation);
+              appleDeviceController.open();
+              browserUseControllerOpened = true;
+              await browserUseController.open();
+              if (computerUseController) {
+                computerUseControllerOpened = true;
+                await computerUseController.open();
+              }
+              assertStartGeneration(generation);
+              agentDefinitionStoreOpened = true;
+              await agentDefinitionStore.open();
+              agentFileStore.open();
+            } else if (profileIds.length > 0) {
+              if (typeof permissionEngine.ensureProfile === "function") {
+                for (const id of profileIds) permissionEngine.ensureProfile(id);
+              }
+              if (typeof nativeSkillStore.ensureProfile === "function") {
+                for (const id of profileIds) nativeSkillStore.ensureProfile(id);
+              }
+            }
+            for (const profile of profiles) {
               agentDefinitionStore.ensureProfile({ profileId: profile.id, profileName: profile.name });
               try { agentFileStore.ensureProfile(profile.id); }
               catch { console.error("[agent-service] Agent file directory unavailable"); }
+              if (toolsRevision !== null) syncToolsGeneratedView(profile.id, toolsRevision, toolsContent);
             }
-          }
-          if (typeof toolRegistry.toolsMarkdown === "function"
-            && typeof toolRegistry.revision === "string") {
-            const toolsContent = toolRegistry.toolsMarkdown();
-            for (const profile of productStore.listAgentProfiles()) {
-              agentDefinitionStore.writeGeneratedView({
-                profileId: profile.id,
-                kind: "TOOLS",
-                revision: toolRegistry.revision,
-                content: toolsContent,
+          };
+          const yieldToStartupLoop = () => new Promise((resolve) => setImmediate(resolve));
+          const openNonCryptoRuntimeStores = async (memoryProfiles) => {
+            assertStartGeneration(generation);
+            memoryStoreOpened = true;
+            await memoryStore.open();
+            memoryProvenanceStoreOpened = true;
+            await memoryProvenanceStore.open();
+            memoryEngineOpened = true;
+            if (shoggothMemory) {
+              // Read owners must be ready before activating migrated facts.
+              chatSessionStoreOpened = true; await chatSessionStore.open();
+              inspirationStoreOpened = true; await inspirationStore.open();
+              transcriptStoreOpened = true; await transcriptStore.open();
+            }
+            // Yield to libuv I/O/SIGCHLD phase before heavy sync SQLite/memory opens so
+            // parallel codesign completions immediately spawn mcp-crypto without waiting.
+            await yieldToStartupLoop();
+            assertStartGeneration(generation);
+            await memoryEngine.open(memoryProfiles.map((profile) => profile.id));
+            contextSnapshotStoreOpened = true;
+            await contextSnapshotStore.open();
+            assertStartGeneration(generation);
+            tokenUsageStoreOpened = true;
+            await tokenUsageStore.open();
+            assertStartGeneration(generation);
+            if (!chatSessionStoreOpened) {
+              chatSessionStoreOpened = true;
+              await chatSessionStore.open();
+            }
+            if (!inspirationStoreOpened) {
+              inspirationStoreOpened = true;
+              inspirationStore.open();
+            }
+            await yieldToStartupLoop();
+            assertStartGeneration(generation);
+            proactiveStoreOpened = true;
+            proactiveStore.open();
+            await yieldToStartupLoop();
+            assertStartGeneration(generation);
+            try { conditionWatchStore.open(); conditionWatchStoreOpened = true; }
+            catch (error) { logConditionWatchError(error); }
+            // 群库打不开（损坏，或由更新版本的 App 写出）只让群聊不可用，不拖垮整个 Service：
+            // group.* 返回 GROUP_CHAT_UNAVAILABLE，驱动不启动，库文件保持原样。
+            try { groupChatStore.open(); groupChatStoreOpened = true; }
+            catch (error) { console.error(`[agent-service] group chat store unavailable: ${error?.code || "UNKNOWN"}`); }
+            hookStoreOpened = true;
+            hookStore.open();
+            hookProcessHost.open(); hookRunner.open();
+            await hookProcessHost.recoverWorkers();
+            await hookProcessHost.verify();
+            hookRunner.recoverObservers();
+            assertStartGeneration(generation);
+            if (!transcriptStoreOpened) {
+              transcriptStoreOpened = true;
+              await transcriptStore.open();
+            }
+            // Connection-request storage failure is isolated from ordinary chat.
+            try { chatUiStore.open(); chatUiStoreOpened = true; }
+            catch (error) { console.error(`[agent-service] chat UI store unavailable: ${error?.code || "UNKNOWN"}`); }
+            pageController.open();
+            assertStartGeneration(generation);
+            conversationCheckpointStoreOpened = true;
+            await conversationCheckpointStore.open();
+          };
+          const openExternalCredentialRpcs = async () => {
+            // Construct only after the Service created and validated its private
+            // state root. The optional factory is trusted Node composition for
+            // isolated tests, never an IPC parameter or product configuration.
+            const hostResourcesRoot = options.packaged === true
+              ? path.join(options.resourcesPath || process.resourcesPath, "external-plugin-host-patches")
+              : path.join(__dirname, "..", "..", "resources", "external-plugin-host-patches");
+            externalProviderWriterVerifier = (options.externalProviderWriterVerifierFactory || createExternalProviderWriterVerifier)({
+              paths, resourcesRoot: hostResourcesRoot,
+            });
+            if (!externalProviderWriterVerifier || typeof externalProviderWriterVerifier.verify !== "function"
+              || typeof externalProviderWriterVerifier.close !== "function") {
+              throw serviceError("EXTERNAL_PROVIDER_CREDENTIAL_VERIFIER_INVALID", "受管凭据核验未就绪");
+            }
+            externalProviderCredentialGeneration = generation;
+            externalProviderCredentialRpcOpened = true;
+            await externalProviderCredentialRpc.open();
+            await openClawAuthProfileCredentialRpc.open();
+            assertStartGeneration(generation);
+          };
+          const finalizeProductAccounts = async () => {
+            for (const entry of runtimeExtensions) {
+              const runtime = entry.envelope.manifest.runtime, id = `extension-${runtime}`;
+              if (!productStore.getRuntimeAccount(id)) productStore.putRuntimeAccount({ id, runtime,
+                kind: "shoggoth-managed", installationKind: "system", homeKind: "managed-shared",
+                providerRef: null, isDefault: false, createdAt: null, updatedAt: null });
+            }
+            if (options.builtinCliProfiles === true && builtinAgentState.opened) {
+              ensureBuiltinCliAgentProfiles(productStore, installedBuiltinAccountIds(), builtinAgentState, {
+                beforeCreate: beforeCreateBuiltinAgentProfile,
               });
             }
-          }
+            await reconcileProviderCredentialSecrets({ productStore, secretStore });
+            assertStartGeneration(generation);
+          };
+
+          runtimeMcpGateIssuerOpened = true;
+          await runtimeMcpGateIssuer.open();
           assertStartGeneration(generation);
-          memoryStoreOpened = true;
-          await memoryStore.open();
-          memoryProvenanceStoreOpened = true;
-          await memoryProvenanceStore.open();
-          memoryEngineOpened = true;
-          const memoryProfiles = productStore.listAgentProfiles();
-          if (shoggothMemory) {
-            // Read owners must be ready before activating migrated facts.
-            chatSessionStoreOpened = true; await chatSessionStore.open();
-            inspirationStoreOpened = true; await inspirationStore.open();
-            transcriptStoreOpened = true; await transcriptStore.open();
+
+          if (canOverlapWithCrypto) {
+            // Overlap mcp-crypto subprocess spawn + secret store decryption with
+            // non-crypto SQLite/memory/hook initialization so codesign #1, mcp-crypto,
+            // codesign #2, and gwscli codesign all finish in parallel.
+            const secretStoresOpening = mcpCryptoOpening.then(() => {
+              assertStartGeneration(generation);
+              return openSecretStoresAndAccounts();
+            });
+            secretStoresOpening.catch(() => {});
+            openProductBootstrap({ deferDefaultProfile: true });
+            const preCryptoProfiles = typeof productStore.listAgentProfiles === "function"
+              ? productStore.listAgentProfiles() : [];
+            const preCryptoProfileIds = new Set(preCryptoProfiles.map((profile) => profile.id));
+            await yieldToStartupLoop();
+            assertStartGeneration(generation);
+            await ensureProfileNonCryptoAssets(preCryptoProfiles, { initial: true });
+            await openNonCryptoRuntimeStores(preCryptoProfiles);
+            await Promise.all([secretStoresOpening, nativeMcpOpening]);
+            assertStartGeneration(generation);
+            productStore.ensureDefaultProfile();
+            await finalizeProductAccounts();
+            const postCryptoProfiles = typeof productStore.listAgentProfiles === "function"
+              ? productStore.listAgentProfiles() : [];
+            const newlyAddedProfiles = postCryptoProfiles.filter((profile) => !preCryptoProfileIds.has(profile.id));
+            if (newlyAddedProfiles.length > 0) {
+              await ensureProfileNonCryptoAssets(newlyAddedProfiles, { initial: false });
+              if (shoggothMemory) {
+                for (const profile of newlyAddedProfiles) {
+                  try { await shoggothMemory.ensureProfile(profile.id); }
+                  catch (error) { if (error?.code !== "RECALL_POLICY_UNAVAILABLE") throw error; }
+                }
+              }
+            }
+            await openExternalCredentialRpcs();
+            nativeMcpClientManager.open?.(); mcpOAuthClient.open?.();
+            mcpConnectorController.open();
+            await officialSkillConnectorController.retireRemovedProviders();
+          } else {
+            await mcpCryptoOpening;
+            assertStartGeneration(generation);
+            await openSecretStoresAndAccounts();
+            openProductBootstrap({ deferDefaultProfile: false });
+            await finalizeProductAccounts();
+            await openExternalCredentialRpcs();
+            const allProfiles = typeof productStore.listAgentProfiles === "function"
+              ? productStore.listAgentProfiles() : [];
+            await ensureProfileNonCryptoAssets(allProfiles, { initial: true });
+            await nativeMcpOpening;
+            assertStartGeneration(generation);
+            nativeMcpClientManager.open?.(); mcpOAuthClient.open?.();
+            mcpConnectorController.open();
+            await officialSkillConnectorController.retireRemovedProviders();
+            await openNonCryptoRuntimeStores(allProfiles);
           }
-          await memoryEngine.open(memoryProfiles.map((profile) => profile.id));
-          contextSnapshotStoreOpened = true;
-          await contextSnapshotStore.open();
-          assertStartGeneration(generation);
-          tokenUsageStoreOpened = true;
-          await tokenUsageStore.open();
+
           assertStartGeneration(generation);
           domainAvailability.kanban = { available: true, reason: null };
           domainAvailability.cron = { available: true, reason: null };
@@ -5982,40 +6132,12 @@ function createAgentService(options) {
           agentLifecycleServiceControllerOpened = true;
           await agentLifecycleServiceController.open();
           assertStartGeneration(generation);
-          chatSessionStoreOpened = true;
-          await chatSessionStore.open();
           // First start with the record: Agents that already have conversations
           // were not just created, so they never receive a first greeting.
           if (builtinAgentState.opened && builtinAgentState.firstRun) {
             try { builtinAgentState.markGreeted([...new Set(chatSessionStore.listSessions().map((session) => session.profileId))]); }
             catch { console.error("[agent-service] built-in Agent greeting record unavailable"); }
           }
-          inspirationStoreOpened = true;
-          inspirationStore.open();
-          proactiveStoreOpened = true;
-          proactiveStore.open();
-          try { conditionWatchStore.open(); conditionWatchStoreOpened = true; }
-          catch (error) { logConditionWatchError(error); }
-          // 群库打不开（损坏，或由更新版本的 App 写出）只让群聊不可用，不拖垮整个 Service：
-          // group.* 返回 GROUP_CHAT_UNAVAILABLE，驱动不启动，库文件保持原样。
-          try { groupChatStore.open(); groupChatStoreOpened = true; }
-          catch (error) { console.error(`[agent-service] group chat store unavailable: ${error?.code || "UNKNOWN"}`); }
-          hookStoreOpened = true;
-          hookStore.open();
-          hookProcessHost.open(); hookRunner.open();
-          await hookProcessHost.recoverWorkers();
-          await hookProcessHost.verify();
-          hookRunner.recoverObservers();
-          assertStartGeneration(generation);
-          transcriptStoreOpened = true;
-          await transcriptStore.open();
-          // Connection-request storage failure is isolated from ordinary chat.
-          try { chatUiStore.open(); chatUiStoreOpened = true; }
-          catch (error) { console.error(`[agent-service] chat UI store unavailable: ${error?.code || "UNKNOWN"}`); }
-          pageController.open();
-          assertStartGeneration(generation);
-          conversationCheckpointStoreOpened = true;
-          await conversationCheckpointStore.open();
           sessionRuntimeController.auditPending();
           // Complete a journaled partial purge before domain recovery inspects
           // WorkRun/Card/Session references that may have been removed already.
@@ -6028,7 +6150,11 @@ function createAgentService(options) {
           for (const session of chatSessionStore.listSessions()) {
             hookService.observeSession(session, "session.created", null);
             if (session.status === "archived") hookService.observeSession(session, "session.closed", null);
-            transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
+            if (typeof transcriptStore.registerExistingSession === "function") {
+              transcriptStore.registerExistingSession({ profileId: session.profileId, sessionId: session.id });
+            } else {
+              transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
+            }
           }
           // An accepted review receipt can survive a crash before its staged
           // MemoryStore items become active. Recover after session/transcript
@@ -6048,15 +6174,17 @@ function createAgentService(options) {
               }
             }
           }
-          // On first open, session evidence is not yet readable. A Profile
-          // with a previously forgotten and then reauthorized fact may have
-          // deferred generated-view rebuilding until this point.
-          for (const profile of productStore.listAgentProfiles()) {
-            const status = shoggothMemory ? await shoggothMemory.viewStatusAsync(profile.id) : memoryEngine.viewStatus(profile.id);
-            if (!status.stale) continue;
-            try { memoryEngine.rebuildViews(profile.id); }
-            catch (error) {
-              if (error?.code !== "RECALL_POLICY_UNAVAILABLE") throw error;
+          // On first open (legacy MemoryEngine only), session evidence is not yet
+          // readable. ShoggothMemoryService has no stale generated views (viewStatus
+          // is always stale=false for unblocked profiles) and was already opened above.
+          if (!shoggothMemory) {
+            for (const profile of productStore.listAgentProfiles()) {
+              const status = memoryEngine.viewStatus(profile.id);
+              if (!status.stale) continue;
+              try { memoryEngine.rebuildViews(profile.id); }
+              catch (error) {
+                if (error?.code !== "RECALL_POLICY_UNAVAILABLE") throw error;
+              }
             }
           }
           assertStartGeneration(generation);
@@ -6177,7 +6305,28 @@ function createAgentService(options) {
           }
           stallMonitor.start();
           // Model validation and indexing run off the launch/admission path.
-          void nativeMemorySemanticService.start().catch(() => {});
+          // In packaged mode, yield a short window after `started` so the UI's
+          // initial sessions/history burst finishes without embedding-worker or
+          // memory-indexing CPU contention.
+          const startMemorySemanticAndWarm = () => {
+            if (lifecycleState !== "started" || lifecycleGeneration !== generation) return;
+            void nativeMemorySemanticService.start().catch(() => {});
+            for (const profile of productStore.listAgentProfiles()) {
+              if (profile.enabled) {
+                nativeMemorySemanticService.scheduleMemory(profile.id);
+                conversationRecallService.scheduleWarm(profile.id);
+              }
+            }
+          };
+          if (options.packaged === true) {
+            memorySemanticWarmTimer = setTimeout(() => {
+              memorySemanticWarmTimer = null;
+              startMemorySemanticAndWarm();
+            }, 1_500);
+            memorySemanticWarmTimer.unref?.();
+          } else {
+            startMemorySemanticAndWarm();
+          }
           inspirationChatRecall.start();
           memoryCandidateAbortController = new AbortController();
           // Recover terminal callbacks lost at a crash, and page tails that
@@ -6186,12 +6335,6 @@ function createAgentService(options) {
           codexMemoryImportAbortController = new AbortController();
           scheduleCodexMemoryImport(options.codexMemoryImportDelayMs ?? CODEX_MEMORY_IMPORT_DELAY_MS);
           scheduleGrokMemoryImport();
-          for (const profile of productStore.listAgentProfiles()) {
-            if (profile.enabled) {
-              nativeMemorySemanticService.scheduleMemory(profile.id);
-              conversationRecallService.scheduleWarm(profile.id);
-            }
-          }
           if (typeof agentLifecycleServiceController.runMaintenance === "function") {
             agentArchiveRetention?.start(
               (action) => agentLifecycleServiceController.runMaintenance(action),
@@ -6217,11 +6360,24 @@ function createAgentService(options) {
             // 正式 App 首次打开后异步初始化后台凭据。crypto worker 与 Service
             // 事件循环隔离，因此系统钥匙串等待不会阻断 status/只读页面；失败
             // 仍由本 generation 的 sticky latch 保证只弹一次。
-            setImmediate(() => {
-              if (mcpAuthGenerationIsActive(generation)) {
-                void Promise.resolve(ensureMcpSessionManager()).catch(() => {});
-              }
-            });
+            // 打包模式下错开首屏连接窗口（350ms），避免刚就绪就拉起第二个
+            // mcp-crypto + codesign 抢占首屏 sessions/history 突发 CPU，同时
+            // 仍在打包态就绪契约窗口内完成凭据解锁。
+            if (options.packaged === true) {
+              prewarmMcpAuthTimer = setTimeout(() => {
+                prewarmMcpAuthTimer = null;
+                if (mcpAuthGenerationIsActive(generation)) {
+                  void Promise.resolve(ensureMcpSessionManager()).catch(() => {});
+                }
+              }, 350);
+              prewarmMcpAuthTimer.unref?.();
+            } else {
+              setImmediate(() => {
+                if (mcpAuthGenerationIsActive(generation)) {
+                  void Promise.resolve(ensureMcpSessionManager()).catch(() => {});
+                }
+              });
+            }
           }
           return api;
         } catch (error) {
@@ -6378,6 +6534,10 @@ function createAgentService(options) {
     try { await proactiveScheduler.waitForIdle(); } catch (error) { errors.push(error); }
     if (memoryCandidateBacklogTimer) clearTimeout(memoryCandidateBacklogTimer);
     memoryCandidateBacklogTimer = null;
+    if (prewarmMcpAuthTimer) clearTimeout(prewarmMcpAuthTimer);
+    prewarmMcpAuthTimer = null;
+    if (memorySemanticWarmTimer) clearTimeout(memorySemanticWarmTimer);
+    memorySemanticWarmTimer = null;
     for (const timer of memoryConsolidationTimers.values()) clearTimeout(timer);
     memoryConsolidationTimers.clear();
     if (codexMemoryImportTimer) clearTimeout(codexMemoryImportTimer);

@@ -125,6 +125,14 @@ function createWorkDispatcher(options = {}) {
     return store.getWorkRun(id);
   }
 
+  function getRunReadOnly(id) {
+    return typeof store.getWorkRunReadOnly === "function" ? store.getWorkRunReadOnly(id) : store.getWorkRun(id);
+  }
+
+  function getWorkRunsVersion() {
+    return typeof store.getWorkRunsVersion === "function" ? store.getWorkRunsVersion() : null;
+  }
+
   function listRuns(query = {}) {
     return store.listWorkRuns(query);
   }
@@ -455,6 +463,8 @@ function createWorkDispatcher(options = {}) {
     enqueueSkipped,
     recordArchivedChatCancellation,
     getRun,
+    getRunReadOnly,
+    getWorkRunsVersion,
     listRuns,
     subscribeChanges,
     recoverActiveRunAfterServiceRestart,

@@ -219,6 +219,18 @@ class ConditionWatchStore {
     return parse(this.db.prepare("SELECT data FROM watch_setups WHERE id=? AND destination_key=?").get(id, destinationKey(target)));
   }
 
+  setupForConfirmation(target, questionId) {
+    this.#ready();
+    return parse(this.db.prepare("SELECT data FROM watch_setups WHERE destination_key=? AND json_extract(data,'$.confirmationQuestionId')=?")
+      .get(destinationKey(target), questionId));
+  }
+
+  setupsForMessage(target, messageId) {
+    this.#ready();
+    return this.db.prepare("SELECT data FROM watch_setups WHERE destination_key=? AND json_extract(data,'$.refs[#-1].id')=? LIMIT 2")
+      .all(destinationKey(target), messageId).map(parse);
+  }
+
   pendingSetups(target) {
     this.#ready();
     return this.db.prepare("SELECT data FROM watch_setups WHERE destination_key=? AND json_extract(data,'$.state')='pending' ORDER BY updated_at")

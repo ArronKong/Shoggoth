@@ -95,6 +95,9 @@ function load(relative) {
       if (name.endsWith("/api/client") || name.endsWith("/api/groupReads") || name.endsWith("/api/groupMemberModel")) return api;
       if (name.endsWith("/group-journal-recovery")) return require(path.resolve(ui, "../group-journal-recovery.js"));
       if (name.endsWith("/agent-service/group-mentions")) return require(path.resolve(ui, "../agent-service/group-mentions.js"));
+      if (name.endsWith("/agent-service/chat-error-messages.json")) return { __esModule: true, default: require(path.resolve(ui, "../agent-service/chat-error-messages.json")) };
+      if (name.endsWith("/lib/gatewayErrors") || name === "./gatewayErrors") return load("src/lib/gatewayErrors.ts");
+      if (name.endsWith("/lib/groupErrorMessages")) return load("src/lib/groupErrorMessages.ts");
       if (name.endsWith("/lib/groupSendJournal")) return groupJournalMock;
       if (name.endsWith("/groupReply")) return load("src/lib/groupReply.ts");
       if (name.endsWith("/lib/groupMentions")) return load("src/lib/groupMentions.ts");
@@ -107,7 +110,7 @@ function load(relative) {
       if (name.endsWith("/lib/turnTimeline")) return load("src/lib/turnTimeline.ts");
       if (name.endsWith("/groupReferenceExcerpt")) return load("src/lib/groupReferenceExcerpt.ts");
       if (name.endsWith("/i18n/groupCollaborationResources") || name.endsWith("/i18n/groupComposerResources")) return {};
-      if (/\/i18n\/group(?:Reference|Search|Execution|Model|Files)Resources$/u.test(name)) return {};
+      if (/\/i18n\/(?:group(?:Reference|Search|Execution|Model|Files|Error)|chatError)Resources$/u.test(name)) return {};
       if (name.endsWith("/components/ui")) return { useToast: () => ({ error: (value) => calls.push({ name: "toast", args: [value] }) }),
         useConfirm: () => (options) => { calls.push({ name: "confirm", args: [options] }); return Promise.resolve(confirmAnswer); },
         usePrompt: () => (options) => { calls.push({ name: "prompt", args: [options] }); return Promise.resolve(promptAnswer); } };
@@ -139,6 +142,7 @@ function load(relative) {
       if (name.endsWith("/components/AgentSoulDocument")) return load("src/components/AgentSoulDocument.tsx");
       if (name.endsWith("/components/ChatMarkdown") || name === "./ChatMarkdown") return passthrough("p");
       if (name.endsWith("/components/ChatFileButton")) return load("src/components/ChatFileButton.tsx");
+      if (name.endsWith("/components/ChatPopupContainerContext")) return load("src/components/ChatPopupContainerContext.ts");
       if (name === "./GroupChatMarkdown") return { __esModule: true, default: props => React.createElement("p", null, props.lead, props.text),
         groupAttachmentsOutsideMarkdown: (_text, attachments) => attachments };
       if (name === "./ChatPromptCard") return { __esModule: true, default: () => null };
@@ -557,7 +561,7 @@ await act(async () => { finishRemoval(view); });
 assert.equal((await openMemberMenu("b")).props.disabled, false, "the removal action unlocks after the request settles");
 updateMembersResult = () => { throw new Error("REMOVE_FAILED"); };
 await click(await openMemberMenu("b"));
-assert.equal(named("toast").at(-1).args[0], "REMOVE_FAILED");
+assert.equal(named("toast").at(-1).args[0], "chat.gwErrors.requestFailedCode");
 assert.equal(detailMembers().length, 3, "a failed removal preserves the member");
 updateMembersResult = () => view;
 await click(await openMemberMenu("b"));

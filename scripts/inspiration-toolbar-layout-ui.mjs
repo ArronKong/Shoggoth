@@ -61,6 +61,13 @@ async function checkToolbar(browser, width, theme) {
     await assertSquare(notice, `${scenario}: growth notice button`);
     await assertSquare(search, `${scenario}: collapsed search button`);
 
+    const workbench = page.locator('[data-inspiration-workbench]');
+    for (const selector of ['[data-typewriter-housing]', '[data-paper]']) {
+      const bounds = await workbench.locator(selector).boundingBox();
+      assert.ok(bounds && Math.abs(bounds.x + bounds.width / 2 - width / 2) < 0.5,
+        `${scenario}: ${selector} must be centered in the window`);
+    }
+
     const glass = await focusAppearance(growth);
     await growth.focus();
     assert.deepEqual(await focusAppearance(growth), glass, `${scenario}: focused growth button keeps the glass surface`);

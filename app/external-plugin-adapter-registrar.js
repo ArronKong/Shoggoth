@@ -209,7 +209,9 @@ function createExternalPluginAdapterRegistrar(options = {}) {
   if (!options.paths?.stateDir || !options.paths?.trustedRoot
     || typeof options.resourcesRoot !== "string" || !path.isAbsolute(options.resourcesRoot)
     || (options.getHermesMode !== undefined && typeof options.getHermesMode !== "function")
-    || (options.getOpenClawMode !== undefined && typeof options.getOpenClawMode !== "function")) {
+    || (options.getOpenClawMode !== undefined && typeof options.getOpenClawMode !== "function")
+    || (options.isOpenClawEnabled !== undefined && typeof options.isOpenClawEnabled !== "function")
+    || (options.isHermesEnabled !== undefined && typeof options.isHermesEnabled !== "function")) {
     throw new TypeError("External plugin adapter registrar 配置无效");
   }
   const settings = { openclawBin: "openclaw", hermesBin: "hermes",
@@ -222,7 +224,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
     async reconcile() {
       if (settings.packaged !== true) return { skipped: "not-packaged", openclaw: false, hermes: [] };
       const outcome = { skipped: null, openclaw: false, hermes: [], errors: {} };
-      if (settings.getOpenClawMode?.() !== "managed") try {
+      if (settings.isOpenClawEnabled?.() !== false && settings.getOpenClawMode?.() !== "managed") try {
         // Respect explicit user refusals before registering paths or tool grants.
         const pluginAllow = await readPluginPolicy();
         const existing = await execute(settings.openclawBin, ["config", "get", "plugins.load.paths", "--json"])
@@ -279,7 +281,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         outcome.openclaw = true;
       } catch (error) { outcome.errors.openclaw = error.message; }
 
-      if (!["remote", "managed"].includes(settings.getHermesMode?.() || "local")) {
+      if (settings.isHermesEnabled?.() !== false && !["remote", "managed"].includes(settings.getHermesMode?.() || "local")) {
         try { await execute(settings.hermesBin, ["plugins", "--help"]); }
         catch (error) {
           outcome.errors.hermes = error.message;

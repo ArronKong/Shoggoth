@@ -1,8 +1,10 @@
 import '../i18n/groupModelResources';
+import '../i18n/groupErrorResources';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Field } from '../components/Field';
 import { getGroupChatMemberModels, setGroupChatMemberModel } from '../api/groupMemberModel';
+import { formatGroupError } from '../lib/groupErrorMessages';
 import type { GroupChatMember, GroupChatMemberModels, GroupChatModelSelection, GroupChatView } from '../types';
 import ChatModelMenu from './ChatModelMenu';
 import styles from './GroupChatPanel.module.css';
@@ -48,7 +50,7 @@ export default function GroupChatMemberModel({ member, view, onView, isCurrentSc
         expectedRosterRevision: view.group.rosterRevision, modelSelection: next });
       if (current()) { onView(updated); void refresh(); }
     } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : String(cause));
+      if (current()) setError(formatGroupError(cause, t));
     } finally {
       saving.current = false;
       if (current()) setBusy(false);

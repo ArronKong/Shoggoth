@@ -57,6 +57,10 @@ node scripts/picomatch-security.cjs apply app/manage-ui
 
 两份实时审计会保留 npm 的原始高危记录和退出码。至 2026-12-02 00:00 UTC，仅在补丁哈希、完整公告标识、开发依赖版本和传递关系均与复核结果一致时，才将这一项记作已修补。新增公告、额外安装位置或补丁缺失会使门禁失败。双架构 App 在签名前分别核对 ASAR 索引与实际分发的 Playwright 文件。源码 SBOM 记录原包完整性及修改后文件的 SHA-256。上游发布修复版后应复核升级，同时单独核对 Playwright 的内嵌副本。
 
+### glob，2026-12-07，范围复核于 2026-12-21 UTC 到期
+
+已复核 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) 在旧构建依赖中的适用范围。公告根因位于现代 `glob`（v9–v14）重写后的 `src/ignore.ts`（`Ignore.slashRoot` 未启用 `magicalBraces` 导致含花括号根路径的绝对 `ignore` 失效）；仓库中现代 `glob` 已通过 `"glob@>=9": "14.0.6"` 升级至修复版 `14.0.6`。剩余的 `node_modules/glob@7.2.3` 仅由 `electron-builder` 的旧版 `@electron/asar@3` 与 `rimraf@3` 作为 `dev: true` 构建依赖使用（不进入安装包），其 CommonJS 源码不含 `src/ignore.ts`、`slashRoot` 或 `PathScurry`。`dependency-audit-policy.cjs` 逐字节核对 `common.js` 与 `glob.js` 的精确 SHA-256、锁文件 `dev: true` 标记及到期时间；任何源码变动、新增公告、生产用途或到期均会阻止发布。
+
 ### minimatch，2026-11-02，范围复核已于 2026-11-16 UTC 到期
 
 此前复核了 [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249) 在旧构建依赖中的适用范围。维护者公告指向 minimatch 10.2.6 的 `optimizationLevel >= 2` 和 `firstPhasePreProcess` / `secondPhasePreProcess`；数据库的 `<11.0.1` 范围还涵盖没有该优化器的 3.1.5 与 5.1.9，[范围澄清问题](https://github.com/github/advisory-database/issues/10811) 尚未结案。这是根据维护者公告和固定源码所作的项目级范围复核。
@@ -75,12 +79,12 @@ Undici 分别固定为根依赖 7.30.1、node-gyp 的 6.29.1、记忆核心内�
 
 ## 内部预览包（开发目录或 worktree，不公证、不发布）
 
-内部候选只用于隔离验收，不安装到现有 App，不上传 Release。
+内部候选先完成隔离验收。安装到现有 App 需另有用户授权，产物留在本机。
 
 1. 冻结准确源码和改动范围。版本变化后同步 `package.json`、锁文件、发行元数据和 SBOM；保留并行任务修改。
 2. 根目录和 UI `node_modules` 使用与各自锁文件一致的真实目录。worktree 可 APFS 克隆后核对版本；符号链接会让 builder 丢失传递依赖。Electron binary 的实际版本也必须匹配 npm 包，不能只改 package.json。
-3. 准备固定 Runtime，运行 `npm run dist:arm64`。构建组件后执行 release preflight：依赖锁、私钥、MCP 合同和已退役资源缺席检查均须通过。
-4. `afterPack` 在签名前检查实际 App 的私钥、SQLite、依赖闭包、MCP 协议与已退役资源缺席，并拒绝已退役资源。签名后再次检查包内不含 OpenConnector 资源，并核对 Service 正常启停。
+3. 运行 `npm run dist:arm64`。入口先核对钥匙串里的 Developer ID，然后准备固定 Runtime 和构建组件。构建后检查依赖锁、私钥、MCP 合同和已退役资源缺席。
+4. `afterPack` 在签名前检查实际 App 的私钥、SQLite、依赖闭包、MCP 协议与已退役资源缺席。签名后检查 App 的 Developer ID、发行标记及完整签名，复核已退役资源缺席。
 5. 运行 `SHOGGOTH_SMOKE_DIST_DIR=<候选产物绝对目录> npm run test:mcp-connectors:app -- --spike-arm64`（必须明确提供候选路径）；包含 MCP 连接器、Service 持久化、无旧 writer、自然停止和退出。再做 ZIP CRC、实际解包后的 App 重验，记录各自证据。
 仅检查开发候选 App 目录时可用 `--app-arm64`；此模式仍执行完整 App 门禁，但不代表 ZIP CRC、解包或分发验收。ZIP 归档失败不能记为 ZIP 成功。
 
@@ -88,21 +92,13 @@ Undici 分别固定为根依赖 7.30.1、node-gyp 的 6.29.1、记忆核心内�
 
 7. 每次新包必须附更新清单：以上一份已交付包的实际构建来源为基线，对比本次固定提交，归纳全部用户可见新增、改进和修复，不能只列最后一次合入。记录对应版本与来源，把未实施计划和验收限制单列；清单与 App、ZIP 和验收记录一同交付，并写入 PROGRESS。
 
-### 稳定的本地签名身份（内部预览包）
+### 保持 macOS 升级签名一致
 
-ad-hoc 签名的 designated requirement 是 `cdhash`，每次重新打包都会变，macOS 里已开启的辅助功能/屏幕录制授权（以及钥匙串授权）就仍属于旧安装包。内部预览包改用一张固定的本地证书签名，要求变成 `identifier "ai.shoggoth.desktop" and certificate leaf = H"<证书指纹>"`，重装后授权保持有效。
+本机日常出包沿用 `Developer ID Application: Arron Kong (MK3JHXWR7H)`。给同一 Team 续签证书可保留原指定签名要求。`npm run dist` 和 `npm run dist:arm64` 都会在编译前检查有效身份。找不到签名身份、身份不符或有多个可用证书时立即停止。需选用指定证书时设置 `SHOGGOTH_CODESIGN_IDENTITY` 为证书指纹，使用专用钥匙串时设置 `SHOGGOTH_CODESIGN_KEYCHAIN` 为其绝对路径。
 
-```bash
-node scripts/local-signing.cjs setup     # 建专用钥匙串和证书（幂等；密码由脚本随机生成，存于 ~/.shoggoth-signing，权限 600）
-node scripts/local-signing.cjs trust     # 一次：macOS 弹出系统授权框，输入登录密码，把私有 CA 设为代码签名受信任
-node scripts/local-signing.cjs verify    # 签两个不同文件，确认无弹窗、要求稳定、运行时身份校验通过
-node scripts/local-signing.cjs run -- npm run dist:arm64   # 用该身份打包
-```
+直接运行 electron-builder 时也会在组装 App 前查验身份。完成签名后，`afterPack` 验证 Apple Developer ID 证书链、Team ID、`ai.shoggoth.desktop` 和 App 的完整签名。ZIP smoke 对解包后的 App 执行同一门禁，独立检查可运行 `node scripts/macos-release-signing.cjs verify /absolute/path/to/Shoggoth.app`。内部包保持 `internal/developer-id`，公证与自动更新由单独的正式发布流程管理。
 
-- 专用钥匙串 `~/Library/Keychains/shoggoth-internal-signing.keychain-db` 只含这一个身份；私钥导入时已授权 codesign，签名不会再弹出输入密码的框。CA 私钥在签发后立即删除。`run` 只在命令执行期间把该钥匙串加入搜索列表并解锁，结束后恢复原列表。
-- 早先手工建的 `shoggoth-local-signing` 钥匙串需要它自己的密码（不是登录密码），不要再用；不要用登录钥匙串里的其他身份签内部包。
-- 第一次换成该身份的 App 启动时，macOS 会就「Shoggoth Safe Storage」钥匙串项询问一次访问权限（旧项属于 ad-hoc 身份），选「始终允许」；之后重装不再询问。已有的辅助功能/屏幕录制授权也要在系统设置里移除再添加一次，之后重装保持有效。
-- 证书有效期 10 年；过期或需要重建时删除钥匙串（`security delete-keychain`）和 `~/.shoggoth-signing` 后重新 `setup` + `trust`，那时授权同样需要重新添加一次。
+本地签名脚本用于旧包排查。升级包遇到本地证书或 ad-hoc 请求时立即停止。CI 的隔离 DMG 预览显式设置 `SHOGGOTH_ISOLATED_PREVIEW=1` 和 `SHOGGOTH_CODESIGN_MODE=adhoc`，产物标为隔离预览，仅用于临时测试环境。
 
 ## GitHub Actions 自动发布路径
 

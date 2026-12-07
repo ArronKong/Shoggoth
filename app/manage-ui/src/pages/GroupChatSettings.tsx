@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Field, Option, Select, TextArea } from "../components/Field";
 import { updateGroupChat } from "../api/client";
+import { formatGroupError } from "../lib/groupErrorMessages";
 import type { GroupChatView } from "../types";
 import GroupChatFormModal from "./GroupChatFormModal";
 import styles from "./GroupChatFormModal.module.css";
@@ -27,7 +28,7 @@ export default function GroupChatSettings({ view, onView, onClose }: {
     try {
       onView(await updateGroupChat(view.group.id, { expectedMetadataRevision: revision.current, patch }));
       onClose();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(formatGroupError(cause, t)); }
     finally { sending.current = false; setBusy(false); }
   };
   return <GroupChatFormModal open title={t("groupChat.strategy.settings")} dismissible={!busy} onClose={onClose}

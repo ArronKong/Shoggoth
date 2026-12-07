@@ -92,6 +92,8 @@ function createFederationMcpRegistrar(options = {}) {
       && (!RUNTIME_ACCOUNT_PATTERN.test(options.runtimeAccountId)))
     || (options.getHermesMode !== undefined && typeof options.getHermesMode !== "function")
     || (options.getOpenClawMode !== undefined && typeof options.getOpenClawMode !== "function")
+    || (options.isOpenClawEnabled !== undefined && typeof options.isOpenClawEnabled !== "function")
+    || (options.isHermesEnabled !== undefined && typeof options.isHermesEnabled !== "function")
     || (options.listHermesProfiles !== undefined
       && typeof options.listHermesProfiles !== "function")) {
     throw new TypeError("Federation MCP registrar 配置无效");
@@ -114,7 +116,7 @@ function createFederationMcpRegistrar(options = {}) {
       if (options.packaged !== true) return { skipped: "not-packaged", openclaw: false, hermes: [] };
       ensureFederationMcpCredential(settings.paths);
       let openclaw = false;
-      if (settings.getOpenClawMode?.() !== "managed") try {
+      if (settings.isOpenClawEnabled?.() !== false && settings.getOpenClawMode?.() !== "managed") try {
         await execute(settings.openclawBin, [
           "mcp", "set", SERVER_NAME, JSON.stringify(openClawConfig(settings)),
         ]);
@@ -123,7 +125,7 @@ function createFederationMcpRegistrar(options = {}) {
       } catch {}
 
       const hermes = [];
-      if (!["remote", "managed"].includes(settings.getHermesMode?.() || "local")) {
+      if (settings.isHermesEnabled?.() !== false && !["remote", "managed"].includes(settings.getHermesMode?.() || "local")) {
         let profiles;
         try {
           profiles = settings.listHermesProfiles

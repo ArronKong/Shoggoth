@@ -9,7 +9,8 @@ import { createRequire } from "node:module";
 import { viteArtworkFixturePlugin } from "./fixtures/vite-artwork-esbuild.cjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const { build } = createRequire(path.join(root, "app/manage-ui/package.json"))("esbuild");
+const requireFromUi = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = requireFromUi("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-chat-copy-"));
 
 async function checkMouseSelection(window) {
@@ -76,6 +77,7 @@ let serving = false;
 try {
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-message-copy.tsx")], bundle: true, format: "esm",
+    alias: { react: path.dirname(requireFromUi.resolve("react/package.json")), "react-dom": path.dirname(requireFromUi.resolve("react-dom/package.json")) },
     define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",
     plugins: [viteArtworkFixturePlugin(root), ...(process.env.CHAT_COPY_SOURCE_REF ? [{ name: "baseline", setup(builder) {

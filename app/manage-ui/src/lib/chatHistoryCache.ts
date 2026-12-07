@@ -36,6 +36,15 @@ interface HistoryIndex {
 const DROP = Symbol("drop");
 let dbPromise: Promise<IDBDatabase> | null = null;
 let lastTimestamp = 0;
+let pendingTouch: Promise<void> = Promise.resolve();
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(text: string): number {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) > 0x7f) return utf8Encoder.encode(text).byteLength;
+  }
+  return text.length;
+}
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
@@ -131,7 +140,7 @@ function sanitize(value: unknown, seen: WeakSet<object>, key = "", mediaContext 
 }
 
 function jsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  return utf8ByteLength(JSON.stringify(value));
 }
 
 function prepareMessages(messages: unknown[]): { messages: unknown[]; byteSize: number } | undefined {
@@ -240,9 +249,11 @@ export async function getCachedChatHistory(scope: string, sessionKey: string): P
       request.onerror = () => resolve(undefined);
     });
     if (!isEnvelope(envelope, scope, sessionKey)) return undefined;
-    const messages = JSON.parse(JSON.stringify(envelope.messages)) as unknown[];
-    await touchEntry(key);
-    return messages;
+    // IndexedDB structured clone already returns a fresh object graph, so a
+    // second JSON round-trip is pure overhead. Refresh LRU recency in the
+    // background and serialize subsequent mutations behind pendingTouch.
+    pendingTouch = pendingTouch.then(() => touchEntry(key), () => touchEntry(key));
+    return envelope.messages;
   } catch {
     return undefined;
   }
@@ -259,6 +270,7 @@ export async function putCachedChatHistory(scope: string, sessionKey: string, me
   if (!prepared) return;
 
   try {
+    await pendingTouch;
     const database = await openDb();
     const transaction = database.transaction(STORE, "readwrite");
     const store = transaction.objectStore(STORE);
@@ -307,6 +319,7 @@ export async function putCachedChatHistory(scope: string, sessionKey: string, me
 export async function deleteCachedChatHistory(scope: string, sessionKey: string): Promise<void> {
   if (!isValidPart(scope) || !isValidPart(sessionKey)) return;
   try {
+    await pendingTouch;
     const database = await openDb();
     const transaction = database.transaction(STORE, "readwrite");
     const store = transaction.objectStore(STORE);
@@ -334,6 +347,7 @@ export async function deleteCachedChatHistory(scope: string, sessionKey: string)
 export async function clearCachedChatHistoryExcept(scope: string): Promise<void> {
   if (!isValidPart(scope)) return;
   try {
+    await pendingTouch;
     const database = await openDb();
     const transaction = database.transaction(STORE, "readwrite");
     const store = transaction.objectStore(STORE);

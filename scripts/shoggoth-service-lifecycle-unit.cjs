@@ -4955,13 +4955,39 @@ test("LaunchAgent stop 等待 bootout 的异步卸载完成后再返回成功", 
   assert.equal(JSON.parse(fs.readFileSync(controller.paths.statusPath, "utf8")).enabled, false);
 });
 
-test("LaunchAgent stop 默认确认预算覆盖真实 launchd 超过两秒的异步卸载", async () => {
+test("LaunchAgent stop 在 bootout 回执超时后仍能确认已禁用并卸载", async () => {
+  let bootoutRequested = false;
+  let unloadChecks = 0;
+  const fixture = launchFixture({
+    launchctlTimeoutMs: 20,
+    stopConfirmTimeoutMs: 100,
+    stopConfirmIntervalMs: 0,
+    onRunLaunchctl(args) {
+      if (args[0] === "bootout") {
+        bootoutRequested = true;
+        return new Promise(() => {});
+      }
+      if (args[0] === "print" && bootoutRequested && ++unloadChecks === 2) {
+        fixture.launchd.loaded = false;
+      }
+    },
+  });
+  await fixture.controller.start();
+  fixture.calls.length = 0;
+
+  assert.deepEqual(await fixture.controller.stop(), { supported: true, stopped: true });
+  assert.equal(unloadChecks, 2);
+  assert.deepEqual(launchMutations(fixture.calls).map((args) => args[0]), ["disable", "bootout"]);
+  assert.equal(JSON.parse(fs.readFileSync(fixture.controller.paths.statusPath, "utf8")).enabled, false);
+});
+
+test("LaunchAgent stop 默认确认预算覆盖真实 launchd 超过五秒的异步卸载", async () => {
   const fixture = launchFixture();
   let disabled = false;
   let unloadAt = Number.POSITIVE_INFINITY;
   const runner = async (_command, args) => {
     if (args[0] === "disable") disabled = true;
-    if (args[0] === "bootout") unloadAt = Date.now() + 2_200;
+    if (args[0] === "bootout") unloadAt = Date.now() + 5_200;
     if (args[0] === "print-disabled") {
       return { code: 0, stdout: `"${LAUNCH_AGENT_LABEL}" => ${disabled ? "true" : "false"}\n`, stderr: "" };
     }

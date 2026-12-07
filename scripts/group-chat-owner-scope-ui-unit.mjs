@@ -102,6 +102,9 @@ function load(relative) {
       if (name.endsWith("/api/client") || name.endsWith("/api/groupReads") || name.endsWith("/api/groupMemberModel")) return api;
       if (name.endsWith("/group-journal-recovery")) return require(path.resolve(ui, "../group-journal-recovery.js"));
       if (name.endsWith("/agent-service/group-mentions")) return require(path.resolve(ui, "../agent-service/group-mentions.js"));
+      if (name.endsWith("/agent-service/chat-error-messages.json")) return { __esModule: true, default: require(path.resolve(ui, "../agent-service/chat-error-messages.json")) };
+      if (name.endsWith("/lib/gatewayErrors") || name === "./gatewayErrors") return load("src/lib/gatewayErrors.ts");
+      if (name.endsWith("/lib/groupErrorMessages")) return load("src/lib/groupErrorMessages.ts");
       if (name.endsWith("/lib/groupSendJournal")) return groupJournalMock;
       if (name.endsWith("/lib/groupPanelObserver")) return { createGroupPanelObserver(options) {
         observers.push(options); return load("src/lib/groupPanelObserver.ts").createGroupPanelObserver(options);
@@ -116,7 +119,7 @@ function load(relative) {
       if (name.endsWith("/lib/chatClipboard")) return load("src/lib/chatClipboard.ts");
       if (name.endsWith("/lib/groupMessagePresentation")) return load("src/lib/groupMessagePresentation.ts");
       if (name.endsWith("/i18n/groupCollaborationResources") || name.endsWith("/i18n/groupComposerResources")) return {};
-      if (/\/i18n\/group(?:Reference|Search|Execution|Model|Files)Resources$/u.test(name)) return {};
+      if (/\/i18n\/(?:group(?:Reference|Search|Execution|Model|Files|Error)|chatError)Resources$/u.test(name)) return {};
       if (name.endsWith("/components/ui")) return { useToast: () => ({ error: (value) => calls.push({ name: "toast", args: [value] }) }),
         useConfirm: () => record("confirm", () => confirmAnswer),
         usePrompt: () => record("prompt", () => null) };
@@ -146,6 +149,7 @@ function load(relative) {
       if (name.endsWith("/components/TurnTimeline/TurnProcess")) return { getTurnProcessStats: () => ({}), TurnProcessSummary: () => null };
       if (name.endsWith("/components/TurnTimeline/trajectoryIcons")) return load("src/components/TurnTimeline/trajectoryIcons.tsx");
       if (name.endsWith("/components/ChatFileButton")) return load("src/components/ChatFileButton.tsx");
+      if (name.endsWith("/components/ChatPopupContainerContext")) return load("src/components/ChatPopupContainerContext.ts");
       if (name.endsWith("/components/AgentSoulDocument")) return load("src/components/AgentSoulDocument.tsx");
       if (name.endsWith("/components/ChatMarkdown") || name === "./ChatMarkdown") return passthrough("p");
       if (name === "./GroupChatMarkdown") return { __esModule: true, default: props => React.createElement("p", null, props.lead, props.text),

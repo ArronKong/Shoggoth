@@ -1,9 +1,12 @@
 "use strict";
 
-const { digest, fail } = require("./condition-watch-protocol");
+const { randomUUID } = require("node:crypto");
+const { digest, fail, validWatchQuote } = require("./condition-watch-protocol");
+const { truncateUtf8 } = require("./context-compiler");
 const { destinationKey } = require("./condition-watch-store");
 const { isUiActionSubmission } = require("./ui-input-provenance");
 const { transcriptEventId } = require("./transcript-store");
+const { normalizeInteractiveRequestV1, validInteractiveApprovalOptions } = require("../core/shoggoth-interaction-contract");
 
 // Desktop replies prefix quoted messages with Markdown blockquote markers.
 // Only the author's own prose can supply watch requirements.
@@ -35,10 +38,14 @@ function sourceRef(message, quote) {
   return { id: message.id, start, end: start + quote.length, hash: digest(quote) };
 }
 
+function setupIdFor(target, message, quote) {
+  return "setup-" + digest([destinationKey(target), message.id, quote]);
+}
+
 function replyDecision(text) {
   const reply = text.trim().replace(/[。.!！\s]+$/gu, "").toLowerCase();
-  if (/^(?:算了[，, ]*)?(?:先|暂时)?(?:算了|取消(?:这个)?(?:监控|守望|帮你盯|任务)?|(?:别|不要|不用)(?:再)?(?:建|创建|开启|启用|监控)?(?:它|这个监控)?了?|不启用|不确认|停下)$/u.test(reply)
-    || /^(?:cancel|stop|no|not now|do not (?:create|enable) it|don't (?:create|enable) it)$/u.test(reply)) return "cancel";
+  if (/^(?:算了[，, ]*)?(?:先|暂时)?(?:算了|取消(?:这个)?(?:监控|守望|帮你盯|任务)?|(?:别|不要|不用)(?:再)?(?:建|创建|开启|启用|监控)?(?:它|这个监控)?了?|(?:暂不|不)(?:配置|创建|启用|确认)|拒绝|停下)$/u.test(reply)
+    || /^(?:cancel|decline|deny|stop|no|not now|do not (?:create|enable) it|don't (?:create|enable) it)$/u.test(reply)) return "cancel";
   if (/^(?:好(?:的)?|是(?:的)?|可以|行|确认|同意|启用|继续|按(?:这个|刚才|上述)(?:方案|条件)?(?:来|启用|创建)|(?:可以|确认|同意)[，, ]*(?:启用|创建|继续)(?:吧)?|yes|ok(?:ay)?|confirm|enable(?: it)?|go ahead|proceed)$/u.test(reply)) return "confirm";
   return null;
 }
@@ -67,20 +74,139 @@ class WatchSetupRequests {
     return { id, seq: event.seq, text: authoredText(full.text, textMode === "conversation") };
   }
 
-  current(target, rawQuote) {
+  current(target, rawQuote, setupId) {
+    let choice = null, choiceSetup;
+    if (target.kind === "chat") {
+      const turn = this.#chatTurn(target);
+      if (turn.event?.id !== target.messageId) fail("WATCH_SETUP_STALE");
+      choice = turn.choice ?? turn.declined;
+      const fieldId = choice?.answers.length === 1 && choice.answers[0].fieldId;
+      if (fieldId && fieldId.startsWith("watch_confirm_")) {
+        choiceSetup = this.store.setupForConfirmation(target, fieldId);
+        if (!choiceSetup || setupId && setupId !== choiceSetup.id) fail("WATCH_SETUP_STALE");
+      }
+      if (turn.declined) {
+        if (!choiceSetup) fail("WATCH_SETUP_QUOTE");
+        if (choiceSetup.state === "created") fail("WATCH_SETUP_STALE");
+        return { declinedSetup: choiceSetup };
+      }
+    }
     const message = this.message(target, target.messageId);
-    const quote = authoredText(rawQuote);
-    if (!quote || !message.text.includes(quote)) fail("WATCH_SETUP_QUOTE");
-    return { message, quote };
+    let quote = authoredText(rawQuote);
+    const selected = choice?.answers.some(answer => answer.label === rawQuote || answer.value === rawQuote);
+    let saved = choiceSetup ?? (setupId && this.store.getSetup(target, setupId));
+    if (choice && !setupId && !saved) {
+      if (!selected) saved = this.store.getSetup(target, setupIdFor(target, message, quote));
+      if (!saved && (selected || quote === message.text)) {
+        // Preparation may have used a shorter excerpt of this same message.
+        const candidates = this.store.setupsForMessage(target, message.id);
+        if (candidates.length > 1) fail("WATCH_SETUP_AMBIGUOUS");
+        saved = candidates[0];
+      }
+    }
+    if (selected) {
+      // A verified selection identifies the request. Only the author's words
+      // can become a saved excerpt or support a review instruction.
+      const ref = saved?.refs.findLast(item => item.id === message.id);
+      if (validWatchQuote(message.text)) quote = message.text;
+      else if (ref) {
+        quote = message.text.slice(ref.start, ref.end);
+        if (digest(quote) !== ref.hash) fail("WATCH_SETUP_STALE");
+      } else quote = truncateUtf8(message.text, 2048).content;
+    }
+    if (!validWatchQuote(quote) || !message.text.includes(quote)) fail("WATCH_SETUP_QUOTE");
+    return { message, quote, requirements: selected ? message.text : quote, choice, setupId: saved?.id ?? setupId };
   }
 
   latestUser(target, before = Infinity) {
     if (target.kind === "group") return this.groups.store.latestUserMessage(target.groupId, Math.min(Number.MAX_SAFE_INTEGER, before - 1));
-    return this.transcripts.eventsView(target.profileId, target.sessionId).findLast(event => event.seq < before && event.kind === "user");
+    return this.#chatTurn(target, before).event;
   }
 
-  assertLatest(target) {
-    if (this.latestUser(target)?.id !== target.messageId) fail("WATCH_SETUP_STALE");
+  #chatTurn(target, before = Infinity) {
+    const events = this.transcripts.eventsView(target.profileId, target.sessionId);
+    let latest, choice = null;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i];
+      if (event.seq >= before || event.kind !== "user") continue;
+      if (latest && event.runId !== latest.runId) break;
+      latest ??= event;
+      if (event.content.transcriptType !== "interaction.response") {
+        return { event, choice: choice && choice.promptSeq > event.seq ? choice : null };
+      }
+      const response = this.#interaction(target, event);
+      if (!response) return { event, choice: null };
+      if (response.declined) return { event, choice: null, declined: response };
+      if (response.answers) choice ??= response;
+    }
+    return { event: latest, choice: null };
+  }
+
+  #interaction(target, event) {
+    if (!event.runId || event.content.redacted) return false;
+    let prompt;
+    try {
+      if (event.content.displayRef) event = this.transcripts.displayEvent(target.profileId, target.sessionId, event);
+      const { requestId } = event.content;
+      if (typeof requestId !== "string" || event.id !== transcriptEventId("interactive-response", requestId)) return false;
+      prompt = this.transcripts.getEvent(target.profileId, target.sessionId, transcriptEventId("chat-request", requestId));
+      if (!prompt || prompt.runId !== event.runId || prompt.sessionId !== event.sessionId || prompt.seq >= event.seq
+        || prompt.contextExcluded || prompt.content.redacted) return false;
+      if (prompt.content.displayRef) prompt = this.transcripts.displayEvent(target.profileId, target.sessionId, prompt);
+      if (prompt.content.requestId !== requestId || prompt.content.redacted || event.content.redacted) return false;
+    } catch { return false; }
+    const { text } = event.content;
+    if (prompt.kind === "approval" && prompt.content.transcriptType === "approval") {
+      if (prompt.content.approvalOptions !== undefined && !validInteractiveApprovalOptions(prompt.content.approvalOptions)) return false;
+      const options = prompt.content.approvalOptions;
+      if (!options) return text === "授权：仅本次允许" || (prompt.content.sessionApprovalAvailable === true && text === "授权：允许本次会话");
+      if (text === "授权：拒绝" || text === "授权：取消") return false;
+      const selected = options.filter(option => text === `授权：${option.label}`);
+      return selected.length === 1 && ["allow_once", "allow_always"].includes(selected[0].kind);
+    }
+    if (prompt.kind !== "input" || prompt.content.transcriptType !== "prompt" || event.contextExcluded
+      || !text?.startsWith("补充：")) return false;
+    let fields;
+    try { ({ fields } = normalizeInteractiveRequestV1({ runId: event.runId, eventType: "prompt", payload: prompt.content })); }
+    catch { return false; }
+    const remaining = new Map(fields.map(field => [field.id, field]));
+    const answers = [];
+    let submitted = text.slice("补充：".length);
+    while (submitted) {
+      const split = submitted.indexOf(": ");
+      const field = remaining.get(submitted.slice(0, split));
+      if (split < 0 || !field || field.secret) return false;
+      const rest = submitted.slice(split + 2);
+      const matches = field.options.filter(option => rest === option.value || rest.startsWith(option.value + "\n"));
+      if (matches.length !== 1) return false;
+      const { label, value } = matches[0];
+      answers.push({ fieldId: field.id, label, value });
+      remaining.delete(field.id);
+      submitted = rest.slice(value.length + 1);
+    }
+    if (!answers.length || [...remaining.values()].some(field => field.required)
+      || event.content.displayText !== undefined && event.content.displayText !== answers.map(answer => answer.label).join("\n")) return false;
+    if (fields.some(field => field.id === "confirm_product_action")) {
+      // The MCP helper uses this reserved field for an operation's permission.
+      // Its approval must preserve the preceding setup choice.
+      return answers.length === 1 && answers[0].fieldId === "confirm_product_action" && answers[0].value === "确认执行";
+    }
+    const declined = answers.some(answer => replyDecision(answer.label) === "cancel" || replyDecision(answer.value) === "cancel");
+    return { id: event.id, promptSeq: prompt.seq, answers, declined };
+  }
+
+  assertLatest(target, expectedChoiceId) {
+    const turn = target.kind === "chat" ? this.#chatTurn(target) : { event: this.latestUser(target) };
+    if (turn.event?.id !== target.messageId || expectedChoiceId !== undefined
+      && expectedChoiceId !== (turn.choice?.id ?? null)) fail("WATCH_SETUP_STALE");
+  }
+
+  confirmed(setup, { message, choice }) {
+    if (!setup.awaitingReplyTo) return true;
+    if (!setup.proposal) return false;
+    const selected = choice?.answers.length === 1 ? choice.answers[0] : null;
+    if (selected && selected.fieldId === setup.confirmationQuestionId && replyDecision(selected.label) === "confirm") return true;
+    return setup.awaitingReplyTo !== message.id && replyDecision(message.text) === "confirm";
   }
 
   previousSources(target, current, excerpts) {
@@ -132,7 +258,8 @@ class WatchSetupRequests {
     if (setup.state !== "pending") fail("WATCH_SETUP_STALE");
     return { setupId: id, state: setup.state, request: quotes[0], latest: quotes.at(-1), source: setup.source,
       reviewInstruction: setup.reviewInstruction, needsConfirmation: Boolean(setup.awaitingReplyTo),
-      ...(setup.proposal && { definition: setup.proposal }) };
+      ...(setup.proposal && { definition: setup.proposal }),
+      ...(setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }) };
   }
 
   // A retry of the same status reply after an interrupted run is still a
@@ -150,10 +277,10 @@ class WatchSetupRequests {
     }
   }
 
-  prepare(target, args, { message, quote }, runId) {
+  prepare(target, args, { message, quote, requirements = quote, choice }, runId) {
     this.assertLatest(target);
     if (args.connectToolkit && (target.kind !== "chat" || !runId)) fail("WATCH_ACCESS_DENIED");
-    const id = args.setupId ?? "setup-" + digest([destinationKey(target), message.id, quote]);
+    const id = args.setupId ?? setupIdFor(target, message, quote);
     const prior = this.store.getSetup(target, id);
     const cancel = args.cancel || replyDecision(message.text) === "cancel";
     if (args.setupId && !prior || prior && prior.state !== "pending") {
@@ -184,7 +311,7 @@ class WatchSetupRequests {
     if (!refs.some(item => item.id === ref.id && item.hash === ref.hash)) refs.push(ref);
     if (refs.length > 32) fail("WATCH_CAPACITY");
     const criteria = args.reviewInstruction ?? args.definition?.reviewInstruction ?? prior?.reviewInstruction ?? null;
-    if (!supportsCriteria(criteria, [prior?.reviewInstruction ?? "", ...history.map(item => item.quote), quote])) fail("WATCH_SETUP_CRITERIA");
+    if (!supportsCriteria(criteria, [prior?.reviewInstruction ?? "", ...history.map(item => item.quote), requirements])) fail("WATCH_SETUP_CRITERIA");
     // Explicit edits replace the stored source fields they name; later setup
     // replies can supply previously unknown identities without losing the slug.
     const source = args.source ? { ...(args.source.kind === prior?.source?.kind ? prior.source : {}), ...args.source } : prior?.source ?? null;
@@ -204,14 +331,25 @@ class WatchSetupRequests {
       }
     }
     const setup = { id, state: "pending", refs, source, reviewInstruction: criteria, awaitingReplyTo, proposal };
-    if (args.connectToolkit) setup.composioConnect = {
-      toolkit: args.connectToolkit, runId, messageId: message.id,
-    };
+    if (target.kind === "chat" && awaitingReplyTo && proposal) {
+      const sameProposal = prior?.confirmationQuestionId && prior.awaitingReplyTo === awaitingReplyTo
+        && digest(prior.proposal) === digest(proposal);
+      setup.confirmationQuestionId = sameProposal ? prior.confirmationQuestionId : "watch_confirm_" + randomUUID();
+    }
+    const connection = prior?.composioConnect;
+    if (connection && connection.runId === runId && connection.messageId === message.id
+      && (!args.connectToolkit || args.connectToolkit === connection.toolkit) && digest(prior.source) === digest(source)) {
+      setup.composioConnect = connection;
+    } else if (args.connectToolkit) {
+      setup.composioConnect = { toolkit: args.connectToolkit, runId, messageId: message.id };
+    }
     this.store.saveSetup(target, setup);
-    const needsConfirmation = Boolean(awaitingReplyTo && (awaitingReplyTo === message.id || replyDecision(message.text) !== "confirm"));
+    const needsConfirmation = !this.confirmed(setup, { message, choice });
     return { setupId: id, state: "pending", source, reviewInstruction: criteria, needsConfirmation,
+      ...(needsConfirmation && setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }),
       ...(awaitingReplyTo && !proposal && { needsDefinition: true }),
-      ...(setup.composioConnect && { connectionCard: { provider: "composio", toolkit: args.connectToolkit } }),
+      ...(setup.composioConnect && !setup.composioConnect.continued
+        && { connectionCard: { provider: "composio", toolkit: setup.composioConnect.toolkit } }),
       ...(proposal && { definition: proposal }) };
   }
 }

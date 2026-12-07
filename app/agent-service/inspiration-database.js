@@ -6,7 +6,7 @@ const { sqliteNativeBinding } = require("./sqlite-native-binding");
 
 // Use the Node runtime SQLite engine when available. Older runtimes fall back
 // to the pinned better-sqlite3 Node-API addon supplied for each architecture.
-function openDatabase(filePath, { readOnly = false } = {}) {
+function openDatabase(filePath, { readOnly = false, immutable = false } = {}) {
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     try { validatePrivateFileStat(fs.lstatSync(filePath + suffix), filePath + suffix); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -23,7 +23,10 @@ function openDatabase(filePath, { readOnly = false } = {}) {
     Database = require("better-sqlite3"); builtin = false;
   }
   const nativeBinding = !builtin ? sqliteNativeBinding() : null;
-  const db = new Database(filePath, { ...(process.versions.electron && nativeBinding && !builtin ? { nativeBinding } : {}),
+  const target = builtin && readOnly && immutable
+    ? `file:${encodeURI(filePath).replace(/\?/g, "%3F").replace(/#/g, "%23")}?mode=ro&immutable=1`
+    : filePath;
+  const db = new Database(target, { ...(process.versions.electron && nativeBinding && !builtin ? { nativeBinding } : {}),
     ...(readOnly ? { [builtin ? "readOnly" : "readonly"]: true } : {}) });
   if (readOnly) return db;
   try { db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL;"); }

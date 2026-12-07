@@ -75,12 +75,21 @@ function boundedCandidates(candidates, maxItems = 32, maxBytes = 48 * 1024) {
 }
 const monitorId = (kind, profileId) => kind === "inspiration" ? "inspiration-daily" : `heartbeat-${digest(profileId)}`;
 const validTimeOfDay = value => typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value);
+const VALID_TIMEZONE_CACHE = new Map();
+const MAX_VALID_TIMEZONE_CACHE = 256;
 function validTimezone(value) {
   if (value === "system") return true;
   if (!text(value, 128)) return false;
-  try { new Intl.DateTimeFormat("en", { timeZone: value }).format(0); return true; } catch { return false; }
+  if (VALID_TIMEZONE_CACHE.has(value)) return VALID_TIMEZONE_CACHE.get(value);
+  let ok = false;
+  try { new Intl.DateTimeFormat("en", { timeZone: value }).format(0); ok = true; } catch { ok = false; }
+  if (VALID_TIMEZONE_CACHE.size >= MAX_VALID_TIMEZONE_CACHE) {
+    VALID_TIMEZONE_CACHE.delete(VALID_TIMEZONE_CACHE.keys().next().value);
+  }
+  VALID_TIMEZONE_CACHE.set(value, ok);
+  return ok;
 }
-function validateConfig(value) {
+function validateConfig(value, { copy = true } = {}) {
   if (!exact(value, CONFIG_FIELDS) || !["heartbeat", "inspiration"].includes(value.kind)
     || !(value.profileId === null || id(value.profileId)) || (value.kind === "heartbeat" && !id(value.profileId))
     || value.id !== monitorId(value.kind, value.profileId) || typeof value.enabled !== "boolean"
@@ -116,7 +125,7 @@ function validateConfig(value) {
     || !Array.isArray(value.review.groups) || value.review.groups.length < 1 || value.review.groups.length > 3
     || !value.review.groups.every(group => GROUPS.includes(group)) || new Set(value.review.groups).size !== value.review.groups.length) fail();
   if (Buffer.byteLength(JSON.stringify(value)) > 16 * 1024) fail();
-  return structuredClone({ ...value, schedule });
+  return copy ? structuredClone({ ...value, schedule }) : value;
 }
 function defaultConfig(kind, profileId, now, timezone = kind === "heartbeat" ? "system" : Intl.DateTimeFormat().resolvedOptions().timeZone) {
   return validateConfig({ id: monitorId(kind, profileId), kind, profileId, enabled: kind === "heartbeat",
@@ -209,7 +218,7 @@ function validateOccurrence(value) {
     || !(value.reason === null || text(value.reason, 128)) || !(value.runId === null || id(value.runId))
     || ![value.finishedAt, value.deferredUntil].every(value => value === null || at(value)) || !Array.isArray(value.candidates)
     || value.candidates.length > 32 || Buffer.byteLength(JSON.stringify(value)) > 128 * 1024) fail("PROACTIVE_STORE_CORRUPT");
-  validateConfig(value.config); value.candidates.forEach(validateCandidate);
+  validateConfig(value.config, { copy: false }); value.candidates.forEach(validateCandidate);
   if (Object.hasOwn(value, "heartbeat")) {
     const h = value.heartbeat;
     if (value.config.kind !== "heartbeat" || !exact(h, ["revision", "content", "scratch", "web"])
@@ -243,7 +252,7 @@ function validateTarget(value) {
 function validateMonitor(value) {
   if (!exact(value, ["config", "revision", "nextRunAt", "createdAt", "updatedAt"]) || !at(value.revision)
     || !(value.nextRunAt === null || at(value.nextRunAt)) || !at(value.createdAt) || !at(value.updatedAt)) fail("PROACTIVE_STORE_CORRUPT");
-  validateConfig(value.config); return value;
+  validateConfig(value.config, { copy: false }); return value;
 }
 
 function validateResult(method, result) {

@@ -539,3 +539,56 @@ test("only pre-send context rejections renew a session", async (t) => {
   assert.equal(f.bodies().filter((body) => body === "[turn_failed]").length, 2);
   driver.stop();
 });
+
+test("terminal and startup failure details pass into turn_failed without leaking into later prompts", async (t) => {
+  const f = fixture(t, ["Chief", "写手"]);
+  const driver = f.driverFor(f.store); await driver.start(); t.after(() => driver.stop());
+  f.send("查一下天气"); driver.wake(f.groupId); await f.settle();
+  const owner = f.started("Chief")[0];
+  owner.run.status = "failed";
+  owner.run.errorCode = "RUNTIME_TURN_FAILED";
+  owner.run.failure = { message: "Insufficient Balance (request_id: req-1)", httpStatus: 402, upstreamCode: "QUOTA" };
+  driver.onRunTerminal(owner.run); await f.settle();
+  const failedMessage = f.store.listMessages({ groupId: f.groupId, limit: 20 }).messages
+    .find(message => message.system?.eventType === "turn_failed");
+  assert.equal(failedMessage.system.errorCode, "RUNTIME_TURN_FAILED");
+  assert.deepEqual(failedMessage.system.failure, {
+    message: "Insufficient Balance (request_id: req-1)", httpStatus: 402, upstreamCode: "QUOTA",
+  });
+  const writer = f.started("写手")[0];
+  assert.ok(writer, "owner fallback hands off to the next member");
+  assert.equal(writer.prompt.includes("Insufficient Balance"), false, "provider failure details never enter peer prompts");
+  assert.equal(writer.prompt.includes("req-1"), false);
+  // 502/503 classified as upstream outage upgrades RUNTIME_MODEL_UNAVAILABLE.
+  writer.run.status = "failed";
+  writer.run.errorCode = "RUNTIME_MODEL_UNAVAILABLE";
+  writer.run.failure = { message: "Model service temporarily unavailable.", httpStatus: 502 };
+  driver.onRunTerminal(writer.run); await f.settle();
+  const secondFailed = f.store.listMessages({ groupId: f.groupId, limit: 20 }).messages
+    .filter(message => message.system?.eventType === "turn_failed").at(-1);
+  assert.equal(secondFailed.system.errorCode, "RUNTIME_UPSTREAM_UNAVAILABLE");
+  assert.deepEqual(secondFailed.system.failure, { message: "Model service temporarily unavailable.", httpStatus: 502 });
+});
+
+test("startup failures with attached failure diagnostics persist sanitized failure details", async (t) => {
+  const f = fixture(t, ["Chief", "写手"]);
+  const originalStart = f.executor.start;
+  let failedOnce = false;
+  f.executor.start = async (args) => {
+    if (!failedOnce) {
+      failedOnce = true;
+      const err = Object.assign(new Error("start failed"), {
+        code: "RUNTIME_START_TURN_START_FAILED",
+        failure: { message: "Project verification required.\n    at internal (/Users/alice/app.js:1:1)", httpStatus: 403 },
+      });
+      throw err;
+    }
+    return originalStart(args);
+  };
+  const driver = f.driverFor(f.store); await driver.start(); t.after(() => driver.stop());
+  f.send("开始吧"); driver.wake(f.groupId); await f.settle();
+  const failedMessage = f.store.listMessages({ groupId: f.groupId, limit: 20 }).messages
+    .find(message => message.system?.eventType === "turn_failed");
+  assert.equal(failedMessage.system.errorCode, "RUNTIME_START_TURN_START_FAILED");
+  assert.deepEqual(failedMessage.system.failure, { message: "Project verification required.", httpStatus: 403 });
+});

@@ -4,7 +4,8 @@
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { validResponseMetadata } = require("../chat-response-metadata");
-const { publicCronTranscript } = require("./cron-output-policy");
+const { publicCronEventFilter } = require("./cron-output-policy");
+const { readEvents } = require("./transcript-read");
 const { isComposioWatchContinuation } = require("./condition-watch-protocol");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
 const { agentWorkspaceRoot, ensureAgentWorkspace, managedChatWorkspace } = require("./chat-workspace");
@@ -107,6 +108,18 @@ function transcriptMessageText(event) {
   if (typeof event.content?.resultSummary === "string") return event.content.resultSummary;
   if (typeof event.content?.errorCode === "string") return event.content.errorCode;
   return "";
+}
+
+function searchSnippet(text, match) {
+  let start = Math.min(text.length, Math.max(0, match - 60));
+  // The previous code-point offset rounded a UTF-16 split past the pair.
+  if (start > 0 && text.codePointAt(start - 1) > 0xffff) start++;
+  if (text.length - start <= 180) return (start ? "…" : "") + text.slice(start);
+  let end = start;
+  for (let count = 0; count < 180 && end < text.length; count++) {
+    end += text.codePointAt(end) > 0xffff ? 2 : 1;
+  }
+  return (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
 }
 
 function transcriptStructuredText(value) {
@@ -353,10 +366,10 @@ function transcriptHistoryItem(event, runSource, getBackgroundReportPages) {
 // Older command compactions wrote an unbound native receipt immediately
 // followed by a second command receipt. Hide only that exact producer pair;
 // keep the journal, distinct native cycles and all intervening turns intact.
-function withoutLegacyCompactionDuplicates(events) {
+function withoutLegacyCompactionDuplicates(events, precedingEvent) {
   const { transcriptEventId } = require("./transcript-store");
   return events.filter((event, index) => {
-    const previous = events[index - 1];
+    const previous = index === 0 ? precedingEvent : events[index - 1];
     return !(event.content?.transcriptType === "context.native.compacted" && event.contextExcluded === true
       && event.runId && event.id === transcriptEventId("native-context-compacted", event.runId, "command")
       && previous?.content?.transcriptType === "context.native.compacted" && previous.contextExcluded === true
@@ -452,8 +465,28 @@ function isArkDeepSeekFlashTurn(records, ref) {
     && record.provider === "volcengine" && record.model === ARK_DEEPSEEK_FLASH);
 }
 
+function transcriptHistoryPosition(params, cursorCodec) {
+  const query = {
+    method: "chat.history",
+    params: { sessionKey: params.sessionKey, limit: params.limit, ...(params.auditRunId ? { auditRunId: params.auditRunId } : {}) },
+  };
+  let beforeSeq = Number.MAX_SAFE_INTEGER, beforeIndex = 0;
+  if (params.cursor !== null) {
+    try {
+      const position = cursorCodec.decode(params.cursor, query).position;
+      if (!/^[1-9][0-9]*(?::[0-9]+)?$/u.test(position)) throw new Error("invalid cursor");
+      const [seq, index = "0"] = position.split(":"); beforeSeq = Number(seq); beforeIndex = Number(index);
+      if (!Number.isSafeInteger(beforeSeq) || beforeSeq < 1 || !Number.isSafeInteger(beforeIndex)
+        || beforeIndex < 0 || beforeIndex > 1024) throw new Error("invalid cursor");
+    } catch {
+      throw controllerError("CHAT_HISTORY_CURSOR_INVALID", "Transcript history cursor 无效");
+    }
+  }
+  return { query, beforeSeq, beforeIndex };
+}
+
 function paginateTranscriptEvents(options) {
-  const { params, responseId, cursorCodec } = options;
+  const { params, responseId, cursorCodec, position: { query, beforeSeq, beforeIndex } } = options;
   const retrySources = new Map();
   for (const event of options.events) {
     if (event.kind === "user" && event.contextExcluded && event.content?.transcriptType === "chat.context.resumed") {
@@ -488,22 +521,6 @@ function paginateTranscriptEvents(options) {
   const approvalRequests = new Set(options.events.filter(isApproval).map(requestKey));
   const inputRequests = new Map(options.events.filter(event => event.kind === "input" && !isApproval(event))
     .map(event => [requestKey(event), event]));
-  const query = {
-    method: "chat.history",
-    params: { sessionKey: params.sessionKey, limit: params.limit, ...(params.auditRunId ? { auditRunId: params.auditRunId } : {}) },
-  };
-  let beforeSeq = Number.MAX_SAFE_INTEGER, beforeIndex = 0;
-  if (params.cursor !== null) {
-    try {
-      const position = cursorCodec.decode(params.cursor, query).position;
-      if (!/^[1-9][0-9]*(?::[0-9]+)?$/u.test(position)) throw new Error("invalid cursor");
-      const [seq, index = "0"] = position.split(":"); beforeSeq = Number(seq); beforeIndex = Number(index);
-      if (!Number.isSafeInteger(beforeSeq) || beforeSeq < 1 || !Number.isSafeInteger(beforeIndex)
-        || beforeIndex < 0 || beforeIndex > 1024) throw new Error("invalid cursor");
-    } catch {
-      throw controllerError("CHAT_HISTORY_CURSOR_INVALID", "Transcript history cursor 无效");
-    }
-  }
   const selected = [];
   let hasMore = false;
   let bytes = Buffer.byteLength(`${JSON.stringify({ id: responseId, ok: true,
@@ -544,7 +561,7 @@ function paginateTranscriptEvents(options) {
     }
     if (item.type === "error") {
       const message = item.payload.message;
-      if (event.runId === options.summaryRecoveryRunId && message.errorCode === "PRODUCT_COMPACTION_TIMEOUT") {
+      if (message.errorCode === "PRODUCT_COMPACTION_TIMEOUT" && event.runId === options.getSummaryRecoveryRunId()) {
         message.shoggoth.canCompactAndContinue = true;
       }
       const originalRun = retrySources.get(event.runId);
@@ -662,6 +679,8 @@ function createChatServiceController(options = {}) {
   const randomUUID = options.randomUUID || crypto.randomUUID;
   const cursorCodec = createQueryCursorCodec({ secret: options.cursorSecret });
   let historyMapper = null;
+  const historyPageCache = new Map();
+  const MAX_HISTORY_PAGE_CACHE = 64;
   let lifecycleState = "constructed";
   let lifecycleGeneration = 0;
   let openPromise = null;
@@ -1035,10 +1054,13 @@ function createChatServiceController(options = {}) {
     if (!params.auditRunId && isGroupCronSession(session.sessionKey)) {
       throw controllerError("CHAT_SESSION_NOT_FOUND", "ChatSession 不存在");
     }
-    if (!params.startup) transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
-    const readEvents = () => transcriptStore.eventsView?.(session.profileId, session.id)
-      ?? transcriptStore.listEvents(session.profileId, session.id);
-    let events = readEvents();
+    let events;
+    if (!params.startup && typeof transcriptStore.ensureAndReadEventsView === "function") {
+      events = transcriptStore.ensureAndReadEventsView(session.profileId, session.id);
+    } else {
+      if (!params.startup) transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
+      events = readEvents(transcriptStore, session.profileId, session.id);
+    }
     // An empty or legacy conversation may still need its greeting or a Runtime
     // import. Its ordinary reader resumes when the full roster is ready.
     if (params.startup && events.length === 0) throw controllerError("BACKEND_NOT_READY", "正在准备会话历史");
@@ -1048,32 +1070,124 @@ function createChatServiceController(options = {}) {
       if (profile.runtime === "codex") {
         await importCodexHistory(session, generation);
         fence(generation);
-        events = readEvents();
+        events = readEvents(transcriptStore, session.profileId, session.id);
       }
     }
-    return paginateTranscriptEvents({
-      params, responseId, cursorCodec,
-      events: params.auditRunId ? events.filter(event => event.runId === params.auditRunId)
-        : publicCronTranscript(withoutLegacyCompactionDuplicates(events), runId => coordinator.getCronOutput?.(runId, events)),
-      resolveDisplay: event => transcriptStore.displayEvent(session.profileId, session.id, event),
-      getBackgroundReportPages: event => options.getBackgroundReportPages?.(session, event),
-      projectLegacyTool: createLegacyBorrowedToolProjector(options.paths),
-      getRunSource: runId => coordinator.getRun(runId)?.source,
-      summaryRecoveryRunId: params.auditRunId ? null : coordinator.summaryRecoveryRunId?.(session),
+    const position = transcriptHistoryPosition(params, cursorCodec);
+    const workRunsVersion = coordinator.getWorkRunsVersion?.() ?? null;
+    const canCachePage = !params.auditRunId
+      && workRunsVersion !== null
+      && typeof transcriptStore.getIndexSnapshot === "function"
+      && typeof transcriptStore.isContextContentCurrent === "function";
+    const transcriptSnapshot = canCachePage ? transcriptStore.getIndexSnapshot(session.profileId, session.id) : null;
+    const pageCacheKey = canCachePage
+      ? `${session.profileId}\0${session.id}\0${params.cursor ?? ""}\0${params.limit}`
+      : null;
+    if (pageCacheKey) {
+      const cached = historyPageCache.get(pageCacheKey);
+      if (cached
+        && cached.sessionRevision === session.revision
+        && cached.sourceIdentity === transcriptSnapshot.sourceIdentity
+        && cached.workRunsVersion === workRunsVersion
+        && cached.displayRefs.every(ref => transcriptStore.isContextContentCurrent(session.profileId, session.id, ref))
+        && (cached.resultBodyBytes + Buffer.byteLength(JSON.stringify(responseId), "utf8")) <= MAX_FRAME_BYTES) {
+        historyPageCache.delete(pageCacheKey);
+        historyPageCache.set(pageCacheKey, cached);
+        return cached.result;
+      }
+    }
+    const usedDisplayRefs = [];
+    let hasUncacheableProjection = false;
+    const readRun = runId => (coordinator.getRunReadOnly ? coordinator.getRunReadOnly(runId) : coordinator.getRun(runId));
+    const isPublic = publicCronEventFilter(runId => coordinator.getCronOutput?.(runId, events));
+    let recoveryChecked = false, recoveryRunId;
+    const getSummaryRecoveryRunId = () => {
+      if (!recoveryChecked) {
+        recoveryRunId = params.auditRunId ? null : coordinator.summaryRecoveryRunId?.(session);
+        recoveryChecked = true;
+      }
+      return recoveryRunId;
+    };
+    const legacyToolProjector = createLegacyBorrowedToolProjector(options.paths);
+    const page = (source, precedingEvent) => paginateTranscriptEvents({
+      params, responseId, cursorCodec, position,
+      events: params.auditRunId ? source : withoutLegacyCompactionDuplicates(source, precedingEvent).filter(isPublic),
+      resolveDisplay: event => {
+        if (event.content?.displayRef) usedDisplayRefs.push(event.content.displayRef);
+        return transcriptStore.displayEvent(session.profileId, session.id, event);
+      },
+      getBackgroundReportPages: event => {
+        const pages = options.getBackgroundReportPages?.(session, event);
+        if (pages?.length) hasUncacheableProjection = true;
+        return pages;
+      },
+      projectLegacyTool: event => {
+        const projected = legacyToolProjector(event);
+        if (projected !== event) hasUncacheableProjection = true;
+        return projected;
+      },
+      getRunSource: runId => readRun(runId)?.source,
+      getSummaryRecoveryRunId,
       getRunUsage: !params.auditRunId && !isInternalSession(session.sessionKey) && options.getRunUsage
         ? runId => {
           try { return options.getRunUsage(session.profileId, runId) ?? []; }
           catch { return []; }
         } : undefined,
       getTurnTiming: runId => {
-        const run = coordinator.getRun(runId);
+        const run = readRun(runId);
         if (!run || run.profileId !== session.profileId || runSessionKey(run) !== session.sessionKey
           || !Number.isSafeInteger(run.createdAt) || !Number.isSafeInteger(run.finishedAt)
           || run.createdAt < 0 || run.finishedAt < run.createdAt) return undefined;
         return { startedAt: run.createdAt, finishedAt: run.finishedAt };
       },
-      getResponseMetadata: runId => coordinator.getRunMessageMetadata?.(runId, { profileId: session.profileId, sessionKey: session.sessionKey }, events),
+      getResponseMetadata: runId => coordinator.getRunMessageMetadata?.(runId, { profileId: session.profileId, sessionKey: session.sessionKey }, source),
     });
+    const cacheAndReturn = (result) => {
+      if (pageCacheKey && !hasUncacheableProjection) {
+        const resultBodyBytes = Buffer.byteLength(`${JSON.stringify({ id: "", ok: true, result })}\n`, "utf8") - 2;
+        historyPageCache.delete(pageCacheKey);
+        historyPageCache.set(pageCacheKey, {
+          sessionRevision: session.revision,
+          sourceIdentity: transcriptSnapshot.sourceIdentity,
+          workRunsVersion,
+          displayRefs: usedDisplayRefs,
+          resultBodyBytes,
+          result,
+        });
+        while (historyPageCache.size > MAX_HISTORY_PAGE_CACHE) {
+          historyPageCache.delete(historyPageCache.keys().next().value);
+        }
+      }
+      return result;
+    };
+    if (params.auditRunId) {
+      const own = transcriptStore.runEventsView?.(session.profileId, session.id, params.auditRunId)
+        ?? events.filter(event => event.runId === params.auditRunId);
+      return page(own);
+    }
+    const count = 2 * (params.limit + 1);
+    if (events.length > count && transcriptStore.historyWindow) {
+      const { start, end } = transcriptStore.historyWindow(session.profileId, session.id, position.beforeSeq, count);
+      if (start > 0 || end < events.length) {
+        const window = events.slice(start, end);
+        // Unbound plain text has no cross-page relationships. Unbound
+        // interactions may share a request id, and a retry in a later Run
+        // may dismiss a compaction timeout in this window.
+        const needsFullHistory = window.some(event =>
+          (event.kind === "error" && event.content?.errorCode === "PRODUCT_COMPACTION_TIMEOUT")
+          || (!event.runId && !((event.kind === "user" || event.kind === "assistant")
+            && typeof event.content?.text === "string"
+            && (event.content.transcriptType == null || event.content.transcriptType === "text"))));
+        if (!needsFullHistory) {
+          const result = page(window, events[start - 1]);
+          // Only a real visible lookahead proves that another page exists.
+          if (result.hasMore || start === 0) return cacheAndReturn(result);
+          usedDisplayRefs.length = 0;
+          hasUncacheableProjection = false;
+        }
+      }
+    }
+    return cacheAndReturn(page(events));
   }
 
   function enabledProfile(profileId) {
@@ -1202,7 +1316,7 @@ function createChatServiceController(options = {}) {
   function searchChat(params, generation) {
     enabledProfile(params.profileId);
     if (!transcriptStore) throw controllerError("BACKEND_NOT_READY", "本地聊天记录不可用");
-    const sessions = chatSessionStore.listSessions()
+    const sessions = (chatSessionStore.listProfileSessions?.(params.profileId) ?? chatSessionStore.listSessions())
       .filter(session => session.profileId === params.profileId && !["archived", "delete_pending"].includes(session.status)
         && !isInternalSession(session.sessionKey))
       .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1212,26 +1326,27 @@ function createChatServiceController(options = {}) {
     for (const session of sessions) {
       fence(generation);
       if (Date.now() > deadline) return { results, truncated: true };
-      const allEvents = transcriptStore.listEvents(session.profileId, session.id);
-      const events = publicCronTranscript(allEvents, runId => coordinator.getCronOutput?.(runId, allEvents));
+      const events = readEvents(transcriptStore, session.profileId, session.id);
+      const isPublic = publicCronEventFilter(runId => coordinator.getCronOutput?.(runId, events));
       for (let index = events.length - 1; index >= 0; index--) {
         if (Date.now() > deadline) return { results, truncated: true };
         const event = events[index];
         if (!["user", "assistant"].includes(event.kind) && !event.content?.historyItem) continue;
+        // Native messages without files have one searchable text part. A
+        // miss needs no display DTO or Run lookup. Hits still pass both
+        // visibility checks, including hidden continuations in the mapper.
+        const nativeText = event.content?.historyItem || event.content?.attachments ? null : transcriptMessageText(event);
+        let match = nativeText?.toLocaleLowerCase().indexOf(needle);
+        if (match === -1 || !isPublic(event)) continue;
         const item = transcriptHistoryItem(event), message = item?.payload?.message;
         if (!message || !["user", "assistant"].includes(message.role)) continue;
-        const text = [...(message.content || []).filter(part => part.type === "text").map(part => part.text),
+        const text = nativeText ?? [...(message.content || []).filter(part => part.type === "text").map(part => part.text),
           ...(event.content?.attachments || []).map(file => file.name)].join("\n");
-        const match = text.toLocaleLowerCase().indexOf(needle);
+        match ??= text.toLocaleLowerCase().indexOf(needle);
         if (match < 0) continue;
         if (results.length === params.limit) return { results, truncated: true };
-        // Code points keep snippets valid UTF-8 even next to emoji.
-        const start = Math.max(0, match - 60);
-        const prefix = text.slice(0, start);
-        const chars = Array.from(text), offset = Array.from(prefix).length;
-        const snippet = `${offset ? "…" : ""}${chars.slice(offset, offset + 180).join("")}${chars.length > offset + 180 ? "…" : ""}`;
         results.push({ sessionKey: session.sessionKey, messageId: message.id || item.id,
-          role: message.role, ts: item.createdAt, snippet });
+          role: message.role, ts: item.createdAt, snippet: searchSnippet(text, match) });
       }
     }
     return { results, truncated: false };
@@ -1618,12 +1733,16 @@ function createChatServiceController(options = {}) {
     for (const profile of profiles) {
       const main = options.ensureMainSession?.(profile.id);
       if (main) {
-        transcriptStore?.ensureSession({ profileId: main.profileId, sessionId: main.id });
+        if (typeof transcriptStore?.registerExistingSession === "function") {
+          transcriptStore.registerExistingSession({ profileId: main.profileId, sessionId: main.id });
+        } else {
+          transcriptStore?.ensureSession({ profileId: main.profileId, sessionId: main.id });
+        }
         coordinator.adoptIdleChatWorkspace?.(main);
         continue;
       }
       // 群内部会话不算用户可见私聊：先入群的 Agent 仍要有默认私聊（群聊计划 §3.2 第 3 条）。
-      const hasSession = chatSessionStore.listSessions()
+      const hasSession = (chatSessionStore.listProfileSessions?.(profile.id) ?? chatSessionStore.listSessions())
         .some((session) => session.profileId === profile.id && !isInternalSession(session.sessionKey));
       if (hasSession) continue;
       const time = now();
@@ -1653,12 +1772,13 @@ function createChatServiceController(options = {}) {
     if (!transcriptStore) return { greeted, settled };
     for (const profileId of profileIds) {
       const profile = productStore.getAgentProfile(profileId);
-      const sessions = chatSessionStore.listSessions().filter((session) => session.profileId === profileId);
+      const sessions = chatSessionStore.listProfileSessions?.(profileId)
+        ?? chatSessionStore.listSessions().filter((session) => session.profileId === profileId);
       if (!profile?.enabled || sessions.length === 0) continue;
       const [session] = sessions;
       if (sessions.length === 1 && session.status !== "archived") {
-        transcriptStore.ensureSession({ profileId, sessionId: session.id });
-        if (transcriptStore.listEvents(profileId, session.id).length === 0) {
+        const manifest = transcriptStore.ensureSession({ profileId, sessionId: session.id });
+        if ((manifest?.eventCount ?? transcriptStore.listEvents(profileId, session.id).length) === 0) {
           const occurredAt = now();
           transcriptStore.appendEvent({ profileId, sessionId: session.id, id: "agent-greeting", runId: null,
             kind: "assistant", occurredAt, contextExcluded: false, content: { text: textFor(profile) } });
@@ -1733,6 +1853,7 @@ function createChatServiceController(options = {}) {
     const current = (async () => {
       if (pendingOpen) await pendingOpen.catch(() => {});
       await Promise.allSettled([...inFlight]);
+      historyPageCache.clear();
       lifecycleState = "closed";
     })();
     closePromise = current;
@@ -1744,4 +1865,11 @@ function createChatServiceController(options = {}) {
   return api;
 }
 
-module.exports = { createChatServiceController, resolveProfileWorkspace, transcriptHistoryItem };
+module.exports = {
+  createChatServiceController,
+  resolveProfileWorkspace,
+  transcriptHistoryItem,
+  paginateTranscriptEvents,
+  withoutLegacyCompactionDuplicates,
+  transcriptHistoryPosition,
+};

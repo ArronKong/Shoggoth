@@ -2139,6 +2139,13 @@ function explainMcpProductToolArguments(name, args) {
     if (name === "watch_prepare" && args.earlierUserQuotes !== undefined && !args.definition) {
       problems.push("从旧讨论恢复时，请同时提供待确认的完整 definition。");
     }
+    if (["watch_composio_triggers", "watch_connector_events"].includes(name) && args.account !== undefined
+      && !conditionWatch.accountAlias(args.account)) {
+      problems.push("account 需要使用此工具列出的账号 alias。先省略 account 查询可用别名。");
+    }
+    if (name === "watch_composio_triggers" && args.toolkit !== undefined && args.account !== undefined) {
+      problems.push("先单独传 toolkit 查询账号，再单独传 account 查询该账号的触发器。");
+    }
   }
   if (name === "memory_get" && ownDataObject(args)) {
     if (Object.hasOwn(args, "id") === Object.hasOwn(args, "path")) {

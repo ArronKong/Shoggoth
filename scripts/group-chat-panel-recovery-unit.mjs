@@ -78,12 +78,15 @@ async function harness(t, detail, messages = id => page(id), options = {}) {
       if (name.endsWith('/lib/turnTimeline')) return importModule('src/lib/turnTimeline.ts');
       if (name.endsWith('/groupReferenceExcerpt')) return importModule('src/lib/groupReferenceExcerpt.ts');
       if (name.endsWith('/agent-service/group-mentions')) return require(path.resolve(ui, '../agent-service/group-mentions.js'));
+      if (name.endsWith('/agent-service/chat-error-messages.json')) return { __esModule: true, default: require(path.resolve(ui, '../agent-service/chat-error-messages.json')) };
+      if (name.endsWith('/lib/gatewayErrors') || name === './gatewayErrors') return importModule('src/lib/gatewayErrors.ts');
+      if (name.endsWith('/lib/groupErrorMessages')) return importModule('src/lib/groupErrorMessages.ts');
       if (name.endsWith('/lib/groupReply')) return importModule('src/lib/groupReply.ts');
       if (name.endsWith('/lib/groupMentions')) return importModule('src/lib/groupMentions.ts');
       if (name.endsWith('/lib/chatClipboard')) return importModule('src/lib/chatClipboard.ts');
       if (name.endsWith('/lib/groupTimeline')) return importModule('src/lib/groupTimeline.ts');
       if (name.endsWith('/lib/groupMessagePresentation')) return importModule('src/lib/groupMessagePresentation.ts');
-      if (name.endsWith('/i18n/groupCollaborationResources') || name.endsWith('/i18n/groupComposerResources')) return {};
+      if (name.endsWith('/i18n/groupCollaborationResources') || name.endsWith('/i18n/groupComposerResources') || name.endsWith('/i18n/groupErrorResources') || name.endsWith('/i18n/chatErrorResources')) return {};
       if (name.endsWith('/lib/groupChat')) return { GROUP_MIN_MEMBERS: 2, GROUP_MAX_MEMBERS: 32,
         onGroupChanged: fn => { groupChanged.add(fn); return () => groupChanged.delete(fn); } };
       if (name.endsWith('/components/ui')) return { useToast: () => ({ error() {} }), useConfirm: () => async () => false, usePrompt: () => async () => null };

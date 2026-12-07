@@ -16,7 +16,17 @@
 .titleLayer { position: sticky; top: 36px; z-index: 12; height: 0; }
 .page :global(header.page-head) { position: absolute; top: 0; left: 0; align-items: center; margin: 0; }
 .page :global(.page-head .page-head-title) { color: var(--ui-text-1); font-size: 32px; font-weight: 300; letter-spacing: 0; line-height: 32px; }
-.workbench { --typewriter-width: 680px; --typewriter-height: 228px; --typewriter-paper-width: 71.470588%; padding-right: min(80px, calc(100% * 80 / 760)); }
+.workbench {
+  --typewriter-width: 680px;
+  --typewriter-height: 228px;
+  --typewriter-paper-width: 71.470588%;
+  --typewriter-center-offset: 0px;
+  /* Scale from the 760px footprint including the ejected storage card. */
+  --workbench-width: min(var(--typewriter-width), calc(100% * 680 / 760), calc(100vw - 2 * var(--nav-rail-width)));
+  inline-size: var(--workbench-width);
+  /* The workbench starts after the rail and shares the window's center. */
+  margin-inline-start: calc(50vw - var(--nav-rail-width) - var(--workbench-width) / 2);
+}
 /* Extend the native top gutter across the title line and the exposed casing. */
 :global(:root.electron-macos-hidden-inset) .page::before {
   content: '';

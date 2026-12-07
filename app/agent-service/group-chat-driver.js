@@ -6,6 +6,8 @@ const { redactGrantTokens } = require("./group-tool-grant");
 const { parseMemberReply } = require("./group-reply-format");
 const { validateInteractiveResponseV1 } = require("../core/shoggoth-interaction-contract");
 const { validText } = require("../group-result-content");
+const { runtimeFailureDetail, runtimeFailureFromError } = require("./runtime-failure-detail");
+const { classifyProviderFailureDetail } = require("./runtime-provider-errors");
 const crypto = require("node:crypto");
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "canceled", "interrupted", "skipped"]);
@@ -175,7 +177,9 @@ class GroupChatDriver {
       // 发送可能已被接受但响应丢失：先按幂等操作核对，再决定是否记失败。
       const run = (() => { try { return this.executor.findRun({ operationId: opportunity.operationId, sessionKey }); } catch { return null; } })();
       if (run) { await this.#track(opportunity.id, run, sessionKey); return; }
-      this.#complete(opportunity.id, { status: "failed", errorCode: error?.code || "GROUP_TURN_START_FAILED" });
+      const failure = runtimeFailureFromError(error);
+      this.#complete(opportunity.id, { status: "failed", errorCode: error?.code || "GROUP_TURN_START_FAILED",
+        ...(failure ? { failure } : {}) });
     }
   }
 
@@ -444,7 +448,15 @@ class GroupChatDriver {
     try { responseMetadata = this.executor.responseMetadata?.(run) ?? null; } catch {}
     let replyMessages = null;
     try { replyMessages = this.executor.replyMessages?.(run) ?? null; } catch {}
-    void this.#publishTurn(opportunity, { status: run.status, text, errorCode: run.errorCode ?? null, responseMetadata, replyMessages })
+    let failure = null;
+    if (run.status !== "completed" && !opportunity.abortReason) {
+      try { failure = this.executor.failureDetail?.(run) ?? runtimeFailureDetail(run?.failure); } catch {}
+    }
+    const errorCode = run.errorCode === "RUNTIME_MODEL_UNAVAILABLE"
+      && classifyProviderFailureDetail(failure) === "RUNTIME_UPSTREAM_UNAVAILABLE"
+      ? "RUNTIME_UPSTREAM_UNAVAILABLE" : (run.errorCode ?? null);
+    void this.#publishTurn(opportunity, { status: run.status, text, errorCode,
+      ...(failure ? { failure } : {}), responseMetadata, replyMessages })
       .catch((error) => this.onError(error));
   }
 

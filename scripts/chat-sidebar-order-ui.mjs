@@ -19,6 +19,7 @@ let serving = false, server;
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-sidebar-order.tsx")], bundle: true,
     format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+    alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
     nodePaths: [path.join(uiRoot, "node_modules")],
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), logLevel: "silent", plugins: [viteArtworkFixturePlugin(root)] });
@@ -49,7 +50,7 @@ try {
       try {
         const results = [];
         for (const test of scenario ? scenario.split(",") : ["session", "restored", "mixed", "unread", "unread-running", "unread-baseline", "background-approval",
-          "native-session-menu", "native-session-menu-immersive",
+          "native-session-menu", "native-session-menu-immersive", "native-session-menu-create",
           "cron-results-openclaw", "cron-results-hermes", "cron-results-shoggoth",
           "cron-results-openclaw-immersive", "cron-results-hermes-immersive", "cron-results-shoggoth-immersive",
           "sending-openclaw", "sending-hermes", "sending-shoggoth", "sending-shoggoth-main", "sending-shoggoth-main-immersive",

@@ -1,14 +1,12 @@
 "use strict";
-// electron-builder afterPack hook：无 Developer ID 时 builder 直接跳过签名，
-// 产物只剩 Electron 二进制的 linker 签名（Identifier=Electron、Info.plist 不
-// 绑定）。macOS usernoted 无法为这种 app 建立通知注册身份，ad-hoc 签名又会
-// 因每次构建的 cdhash 改变而反复触发钥匙串授权。开发/本机交付时允许通过
-// SHOGGOTH_CODESIGN_IDENTITY 指定一张固定本地证书；未指定时才退回 ad-hoc。
+// electron-builder afterPack owns signing. Upgrade packages use the existing
+// Developer ID. Isolated preview fixtures can explicitly request ad-hoc signing.
 const { execFileSync, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { releaseDistribution } = require("./release-distribution.cjs");
+const { resolveMacSigning, verifyMacAppSigning } = require("./macos-release-signing.cjs");
 
 function verifyPackagedSqlite(appPath) {
   const { extractFile } = require("@electron/asar");
@@ -217,19 +215,10 @@ exports.default = async function adhocSign(context) {
   console.log(`  • private-key check passed before signing (${fileCount} files)`);
   verifyPackagedSqlite(appPath);
   const entitlementsPath = path.resolve(__dirname, "..", "build", "entitlements.mac.plist");
-  const identity = process.env.SHOGGOTH_CODESIGN_IDENTITY || "-";
-  const keychainPath = process.env.SHOGGOTH_CODESIGN_KEYCHAIN || undefined;
-  const mode = process.env.SHOGGOTH_CODESIGN_MODE || (identity === "-" ? "adhoc" : "local");
-  const distribution = releaseDistribution(mode, process.env.SHOGGOTH_RELEASE_DISTRIBUTION);
-  if (!new Set(["adhoc", "local", "developer-id"]).has(mode)
-    || (mode === "adhoc") !== (identity === "-")
-    || (mode === "developer-id" && !keychainPath)) {
-    throw new TypeError("SHOGGOTH_CODESIGN_MODE/IDENTITY/KEYCHAIN combination is invalid");
-  }
+  const { identity, keychainPath, mode, distribution, timestamp } = resolveMacSigning();
   if (distribution === "official") {
     require("./connector-package-checks.cjs").checkPublicConnectorRelease();
   }
-  const timestamp = mode === "developer-id";
   // Electron 下载缓存可能把 com.apple.provenance 复制进 Framework；Ventura+
   // 的 codesign 会因此在子 Framework 上报 internal error。签名前只清理
   // 新产物的扩展属性，已安装 App 与用户文件不受影响。
@@ -317,6 +306,7 @@ exports.default = async function adhocSign(context) {
   packagedWorkspaceManifest(appPath);
   packagedLocalMediaManifest(appPath);
   require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, { arch: targetArch });
+  verifyMacAppSigning(appPath, { mode, distribution });
   // Verify retired resources remain absent after nested signing.
   await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, { arch: targetArch });
   console.log(`  • ${mode} signed  ${appPath}`);

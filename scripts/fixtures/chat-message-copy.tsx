@@ -5,6 +5,7 @@ import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import i18n from "../../app/manage-ui/src/i18n";
+import publicErrors from "../../app/agent-service/chat-error-messages.json";
 import "../../app/manage-ui/src/styles.css";
 
 // Exercise the real message grouping, Markdown DOM and context menu without
@@ -13,6 +14,8 @@ const state = window as any;
 const key = "agent:copy:main";
 const userTexts = ["请整理今天的日报。", "请保留每一步的进度说明。"];
 const errorText = "本轮运行失败，请稍后重试。";
+const interrupted = "错误：" + publicErrors.runtime.RUNTIME_TURN_INTERRUPTED;
+const detailed = interrupted + "\n上游原因：SECRET_MODEL_RESPONSE_INVALID\n错误码：RUNTIME_TURN_INTERRUPTED";
 const texts = [
   "收到，开始生成 **日报**。",
   "素材收集中——补充哨兵、20:00 任务、Neo 日志、备份等细节：",
@@ -21,6 +24,8 @@ const texts = [
 ];
 const sessions = [{ key, agentId: "copy", agentName: "复制检查", backendId: "openclaw", updatedAt: Date.now() }];
 const messages = [
+  { id: "interrupted", role: "system", content: interrupted, timestamp: Date.now() - 5000 },
+  { id: "provider-error", role: "assistant", content: detailed, stopReason: "error", timestamp: Date.now() - 4000 },
   ...userTexts.map((text, index) => ({ id: `user-${index}`, role: "user", content: text })),
   { id: "failed", role: "assistant", content: errorText, stopReason: "error" },
   { id: "start", role: "assistant", content: [
@@ -101,14 +106,38 @@ const copyFromMenu = async (element: Element, expected: string, label: string) =
   check(state.clipboardWrites.at(-1) === expected, `${label}: copy must contain only the clicked bubble's Markdown`);
   await wait(() => !document.querySelector(".chat-ctxmenu"), "menu closed");
 };
+
+async function checkLocalizedErrors(immersive: boolean) {
+  for (const locale of ["en", "zh-CN"]) {
+    await i18n.changeLanguage(locale);
+    const t = i18n.getFixedT(locale);
+    const summary = t("chatErrors:runtime.RUNTIME_TURN_INTERRUPTED");
+    const diagnostics = [summary, t("chat.gwErrors.providerReason", { detail: "SECRET_MODEL_RESPONSE_INVALID" }),
+      t("chat.gwErrors.errorCode", { code: "RUNTIME_TURN_INTERRUPTED" })].join("\n");
+    for (const body of [summary, diagnostics]) {
+      const expected = t("chat.errorPrefix", { msg: body });
+      const selector = immersive ? "[data-immersive-message] span" : ".chat-bubble.is-error";
+      const bubble = () => Array.from(document.querySelectorAll(selector)).find(el => el.textContent === expected);
+      await wait(bubble, `${locale} localized error bubble`);
+      await copyFromMenu(bubble()!, expected, `${locale} error menu`);
+      const group = bubble()!.closest(immersive ? "[data-immersive-message]" : ".chat-group")!;
+      const label = t(immersive ? "chat.copy" : "chat.copyAsMarkdown");
+      const before = state.clipboardWrites.length;
+      group.querySelector<HTMLButtonElement>(`button[title="${label}"]`)!.click();
+      await wait(() => state.clipboardWrites.length === before + 1, "error footer copy");
+      check(state.clipboardWrites.at(-1) === expected, `${locale} error footer must copy the displayed text`);
+    }
+  }
+}
 createRoot(document.getElementById("root")!).render(<HashRouter><UiProvider><ScrollbarProvider /><ChatPage /></UiProvider></HashRouter>);
 
 state.runFixture = async () => {
   const messageBubbles = () => Array.from(document.querySelectorAll<HTMLElement>(".chat-thread .chat-bubble.chat-md, .chat-thread .chat-bubble.is-error"));
-  await wait(() => messageBubbles().length === 7, "message history").catch(error => {
+  await wait(() => messageBubbles().length === 9, "message history").catch(error => {
     throw Error(`${error.message}; ${messageBubbles().length} bubbles; ${document.querySelector('.chat-thread')?.textContent?.slice(-240)}`);
   });
-  const bubbles = messageBubbles();
+  await checkLocalizedErrors(false);
+  const bubbles = messageBubbles().slice(2);
   const expected = [...userTexts, errorText, ...texts];
   for (const [index, bubble] of bubbles.entries()) {
     // Include nested Markdown elements, not only a bubble's outer container.
@@ -129,6 +158,7 @@ state.runFixture = async () => {
     .find((button) => button.title === i18n.t("chat.immersiveEnter"))!.click();
   const scope = '[data-testid="immersive-chat"]';
   await wait(() => document.querySelector(scope), "immersive chat");
+  await checkLocalizedErrors(true);
   const immersive = document.querySelector(scope)!;
   const error = Array.from(immersive.querySelectorAll("span")).find((element) => element.textContent === errorText)!;
   await copyFromMenu(error, errorText, "immersive error card");
@@ -143,7 +173,7 @@ state.runFixture = async () => {
   (document.querySelector(".chat-ctxmenu__backdrop") as HTMLElement).click();
   immersive.querySelector<HTMLButtonElement>(`[aria-label="${i18n.t("chat.immersiveExit")}"]`)!.click();
   await wait(() => !document.querySelector(scope), "normal chat restored");
-  return { passed: true, copies: state.clipboardWrites.length, checks: "grouped messages, multipart message, nested Markdown, user/error bubbles, full-response footer, immersive context/hover, fork hidden" };
+  return { passed: true, copies: state.clipboardWrites.length, checks: "English and Chinese errors with diagnostic codes, grouped messages, multipart message, nested Markdown, user/error bubbles, full-response footer, immersive context/hover, fork hidden" };
 };
 document.getElementById("run-fixture")!.onclick = async () => {
   const output = document.getElementById("fixture-result")!;

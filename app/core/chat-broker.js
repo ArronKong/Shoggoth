@@ -119,7 +119,6 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
     let ready = false;
     let attempt = 0;
     let pendingHandshake = null;
-    let initialAuthUsed = false;
     const backlog = [];
     const toClient = (s) => {
       if (client.readyState === WebSocket.OPEN) { try { client.send(s); } catch {} }
@@ -157,14 +156,9 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
       : loadOperatorAuth();
 
     async function connectGateway() {
-      // An explicitly unavailable managed namespace needs only the Proxy's local
-      // degraded handshake. Never read the legacy identity as a fallback.
-      const initialAuth = authResolver && initialNamespace.url === "" ? null : await resolveAuth(initialNamespace);
-      if (closed || client.readyState !== WebSocket.OPEN) return;
-      if (!transport.isCurrent(binding) || !namespaceCurrent(initialNamespace)) {
-        client.close(1011, "gateway configuration changed"); return;
-      }
-      if (!initialAuth && initialNamespace.url !== "") { client.close(1011, "no operator identity"); return; }
+      // Credentials are resolved only when the Proxy relays a real Gateway
+      // challenge. A disabled or unreachable Gateway gets the Proxy's local
+      // degraded handshake, so native chat never waits for a token reveal.
       upstream = new WebSocket(binding.url, origin ? { headers: { Origin: origin } } : undefined);
       upstream.on("message", (data) => {
         if (!transportCurrent()) return;
@@ -184,7 +178,6 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
             attempt: ++attempt, namespace, degraded, sourceDigest };
           pendingHandshake = handshake;
           if (degraded) {
-            initialAuthUsed = true;
             // This is an App-local handshake only; no token, disk identity or
             // signature is needed for the already Origin-gated native relay.
             try { upstream.send(JSON.stringify({ type: "req", id: handshake.id, method: "connect", params: {} })); }
@@ -192,9 +185,9 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
             return;
           }
           void (async () => {
-            const auth = !initialAuthUsed && namespaceCurrent(initialNamespace)
-              ? initialAuth : await resolveAuth(namespace);
-            initialAuthUsed = true;
+            // An explicitly unavailable managed namespace must not fall back to
+            // the legacy identity.
+            const auth = authResolver && namespace.url === "" ? null : await resolveAuth(namespace);
             if (pendingHandshake !== handshake || closed || !transportCurrent()
               || !namespaceCurrent(namespace)) return;
             if (!auth) { if (!ready) client.close(1011, "no operator identity"); return; }

@@ -1,8 +1,10 @@
+import "../i18n/groupErrorResources";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Field, TextArea, TextInput } from "../components/Field";
 import { createGroupChat } from "../api/client";
 import { GROUP_MIN_MEMBERS, GROUP_MAX_MEMBERS, type GroupCandidateAgent } from "../lib/groupChat";
+import { formatGroupError } from "../lib/groupErrorMessages";
 import GroupChatFormModal from "./GroupChatFormModal";
 import GroupChatMemberPicker, { groupCandidateKey } from "./GroupChatMemberPicker";
 import styles from "./GroupChatFormModal.module.css";
@@ -43,7 +45,7 @@ export default function GroupChatCreateModal({ initial, agents, backends, onClos
       onCreated(view.group.id);
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(formatGroupError(cause, t));
     } finally {
       submittingRef.current = false;
       setSaving(false);

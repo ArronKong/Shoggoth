@@ -5,10 +5,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { normalizeDefinition, toolArguments } = require("../app/agent-service/condition-watch-protocol");
+const { digest, normalizeDefinition, toolArguments } = require("../app/agent-service/condition-watch-protocol");
 const { probe, evaluate, previewSample, readFeed, elementText } = require("../app/agent-service/condition-watch-probe");
 const { requestPublic } = require("../app/agent-service/web-service");
 const { setupWebhook } = require("./configure-composio-watch.cjs");
+const { WatchSetupRequests } = require("../app/agent-service/condition-watch-setup");
+const { transcriptEventId } = require("../app/agent-service/transcript-store");
 
 test("watch requests accept multiline human excerpts and validate limits and proposal shapes", () => {
   const sourceQuote = "我希望收到提醒。\n\n账号已配置\t好了";
@@ -20,6 +22,84 @@ test("watch requests accept multiline human excerpts and validate limits and pro
     { source: { kind: "log_file", url: "https://example.com/" } }]) {
     assert.throws(() => toolArguments("watch_prepare", { sourceQuote, ...extra }));
   }
+});
+
+test("only a recorded choice can carry its own turn's watch request through an interaction", () => {
+  const target = { kind: "chat", profileId: "owner", sessionId: "chat" };
+  const identity = { runId: "run", sessionId: target.sessionId };
+  const author = { ...identity, seq: 1, id: "request", kind: "user", content: { text: "Watch my email" } };
+  const requestId = "delivery";
+  const prompt = { ...identity, seq: 2, id: transcriptEventId("chat-request", requestId), kind: "input",
+    content: { transcriptType: "prompt", requestId, mode: "form", message: "Delivery?",
+      requestedSchema: { type: "object", properties: { mode: { type: "string", enum: ["push", "cancel"] } } } } };
+  const answer = { ...identity, seq: 3, id: transcriptEventId("interactive-response", requestId), kind: "user",
+    content: { transcriptType: "interaction.response", requestId, text: "补充：mode: push" } };
+  let events = [author, prompt, answer];
+  let candidates = [];
+  const setup = new WatchSetupRequests({ store: {
+    getSetup: (_target, id) => candidates.find(row => row.id === id),
+    setupsForMessage: () => candidates,
+  }, transcripts: {
+    eventsView: () => events, getEvent: (_profile, _session, id) => events.find(row => row.id === id),
+    displayEvent: (_profile, _session, event) => {
+      if (event.content.displayRef === "missing") throw new Error("missing display body");
+      return event.id === prompt.id ? prompt : answer;
+    },
+  } });
+  assert.equal(setup.latestUser(target), author);
+  const bound = { ...target, messageId: author.id };
+  assert.equal(setup.current(bound, "push").quote, author.content.text);
+  assert.throws(() => setup.current(bound, "cancel"), { code: "WATCH_SETUP_QUOTE" });
+  const approvalId = "permission";
+  const approval = { ...prompt, seq: 4, id: transcriptEventId("chat-request", approvalId),
+    content: { ...prompt.content, requestId: approvalId, requestedSchema: { type: "object", properties: {
+      confirm_product_action: { type: "string", enum: ["确认执行", "取消"] },
+    } } } };
+  const granted = { ...answer, seq: 5, id: transcriptEventId("interactive-response", approvalId),
+    content: { ...answer.content, requestId: approvalId, text: "补充：confirm_product_action: 确认执行" } };
+  events = [author, prompt, answer, approval, granted];
+  assert.equal(setup.current(bound, "push").choice.id, answer.id);
+  assert.throws(() => setup.current(bound, "确认执行"), { code: "WATCH_SETUP_QUOTE" });
+  events = [author, prompt, answer];
+  const excerpt = "my email";
+  const saved = { id: "saved", refs: [{ id: author.id, start: 6, end: 14, hash: digest(excerpt) }] };
+  candidates = [saved];
+  assert.equal(setup.current(bound, "push").setupId, saved.id);
+  assert.equal(setup.current(bound, "push").quote, author.content.text);
+  const longText = author.content.text + "。".repeat(2500) + "Only urgent messages";
+  events = [{ ...author, content: { text: longText } }, prompt, answer];
+  assert.equal(setup.current(bound, "push").quote, excerpt);
+  candidates = [];
+  const longRequest = setup.current(bound, "push");
+  assert(Buffer.byteLength(longRequest.quote) <= 2048);
+  assert.equal(longRequest.requirements, longText);
+  events = [author, prompt, answer];
+  candidates = [saved];
+  candidates.push({ ...saved, id: "second" });
+  assert.throws(() => setup.current(bound, "push"), { code: "WATCH_SETUP_AMBIGUOUS" });
+  assert.equal(setup.current(bound, "push", saved.id).setupId, saved.id);
+  candidates = [];
+  const largePrompt = { ...prompt, content: { transcriptType: "prompt", displayRef: "prompt" } };
+  const largeAnswer = { ...answer, content: { transcriptType: "interaction.response", displayRef: "answer" } };
+  events = [author, largePrompt, largeAnswer];
+  assert.equal(setup.latestUser(target), author);
+  events = [author, { ...largePrompt, content: { ...largePrompt.content, displayRef: "missing" } }, largeAnswer];
+  assert.equal(setup.latestUser(target), largeAnswer);
+  for (const text of ["补充：mode: cancel", "补充：取消补充", "补充：mode: an edited answer"]) {
+    events = [author, prompt, { ...answer, content: { ...answer.content, text } }];
+    assert.equal(setup.latestUser(target), events.at(-1));
+  }
+  for (const barrier of [{ ...answer, contextExcluded: true }, { ...answer, id: "different-response" }]) {
+    events = [author, prompt, barrier];
+    assert.equal(setup.latestUser(target), barrier);
+  }
+  events = [{ ...author, runId: "previous" }, prompt, answer];
+  assert.equal(setup.latestUser(target), answer);
+  events = [author, { ...prompt, runId: "previous" }, answer];
+  assert.equal(setup.latestUser(target), answer);
+  events = [author, prompt, answer, { ...author, seq: 4, id: "amend", content: { transcriptType: "steer", text: "Cancel" } }];
+  assert.equal(setup.latestUser(target), events.at(-1));
+  assert.throws(() => setup.assertLatest({ ...target, messageId: author.id }), { code: "WATCH_SETUP_STALE" });
 });
 
 test("project setup reuses a matching V3 webhook, creates an empty project subscription and preserves a different destination", async () => {

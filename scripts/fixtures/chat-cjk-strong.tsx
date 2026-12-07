@@ -71,6 +71,9 @@ function renderSurfaces() {
 
 state.runFixture = async (width: number) => {
   await waitForWidth(width);
+  for (const line of ["聊天记录 002 · 完成。", "Résumé terminé.", "Hello, world!", "1.", "01.", "1. item"]) {
+    check(toSanitizedMarkdownHtml(line) === md.render(line), `single-line history preserves Markdown structure: ${line}`);
+  }
   const cases: [string, string][] = [
     ["**动作更熟练。**这些是陪玩的方向。", "动作更熟练。"],
     ["观察的是：**动作更熟练。**这些是陪玩的方向。", "动作更熟练。"],

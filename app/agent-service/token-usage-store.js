@@ -243,8 +243,29 @@ class TokenUsageStore {
       throw usageError("TOKEN_USAGE_INVALID_OPTIONS", "TokenUsageStore 配置无效");
     }
     this.records = new Map();
+    this.recordsVersion = 0;
+    this.recordsIndexVersion = -1;
+    this.recordsByRunId = new Map();
+    this.recordsByProfileId = new Map();
     this.opened = false;
     this.commitUncertain = false;
+  }
+
+  #ensureIndex() {
+    if (this.recordsIndexVersion === this.recordsVersion) return;
+    const byRunId = new Map();
+    const byProfileId = new Map();
+    for (const record of this.records.values()) {
+      let runBucket = byRunId.get(record.runId);
+      if (!runBucket) { runBucket = []; byRunId.set(record.runId, runBucket); }
+      runBucket.push(record);
+      let profileBucket = byProfileId.get(record.profileId);
+      if (!profileBucket) { profileBucket = []; byProfileId.set(record.profileId, profileBucket); }
+      profileBucket.push(record);
+    }
+    this.recordsByRunId = byRunId;
+    this.recordsByProfileId = byProfileId;
+    this.recordsIndexVersion = this.recordsVersion;
   }
 
   open() {
@@ -260,6 +281,7 @@ class TokenUsageStore {
       });
     }
     this.records.clear();
+    this.recordsVersion += 1;
     this.commitUncertain = false;
     const bytes = readPrivateFile(this.paths.tokenUsagePath, {
       fs: this.fs,
@@ -375,6 +397,7 @@ class TokenUsageStore {
       throw operationError || closeError;
     }
     this.records.set(normalized.id, normalized);
+    this.recordsVersion += 1;
     return clone(normalized);
   }
 
@@ -395,6 +418,7 @@ class TokenUsageStore {
       }
     }
     this.records = records;
+    this.recordsVersion += 1;
   }
 
   list(query = {}) {
@@ -404,12 +428,28 @@ class TokenUsageStore {
       || Object.keys(query).some((field) => !["threadId", "turnId", "profileId", "runId", "runtime", "runtimeAccountId"].includes(field))) {
       throw usageError("TOKEN_USAGE_INVALID", "Token usage 查询无效");
     }
-    let records = [...this.records.values()];
     for (const field of ["threadId", "turnId", "profileId", "runId", "runtime", "runtimeAccountId"]) {
-      if (query[field] !== undefined) {
-        safeString(query[field], field, 512);
-        records = records.filter((record) => record[field] === query[field]);
-      }
+      if (query[field] !== undefined) safeString(query[field], field, 512);
+    }
+    let base;
+    if (query.runId !== undefined) {
+      this.#ensureIndex();
+      base = this.recordsByRunId.get(query.runId) || [];
+    } else if (query.profileId !== undefined) {
+      this.#ensureIndex();
+      base = this.recordsByProfileId.get(query.profileId) || [];
+    } else {
+      base = this.records.values();
+    }
+    const records = [];
+    for (const record of base) {
+      if (query.threadId !== undefined && record.threadId !== query.threadId) continue;
+      if (query.turnId !== undefined && record.turnId !== query.turnId) continue;
+      if (query.profileId !== undefined && record.profileId !== query.profileId) continue;
+      if (query.runId !== undefined && record.runId !== query.runId) continue;
+      if (query.runtime !== undefined && record.runtime !== query.runtime) continue;
+      if (query.runtimeAccountId !== undefined && record.runtimeAccountId !== query.runtimeAccountId) continue;
+      records.push(record);
     }
     return records.sort((left, right) => left.createdAt - right.createdAt
       || left.id.localeCompare(right.id)).map(clone);

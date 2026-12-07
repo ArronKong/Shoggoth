@@ -522,6 +522,41 @@ test("trusted rebuilt context can replace stale dependencies while the dialogue 
 });
 
 
+test("appending and replaying a turn use only that event's historical borrowed sources", () => {
+  const f = contextFixture();
+  try {
+    const first = { id: "first-output", kind: "assistant", content: { text: "original" } };
+    const original = f.append(first);
+    const early = refs()[0];
+    const addSource = (id, ref) => f.append({ id, kind: "user", content: { text: "source" }, borrowedMemoryRefs: [ref] });
+    addSource("source-one", early);
+    f.transcripts.setContextExcluded({ profileId: f.profile.id, sessionId: f.transcriptSessionId,
+      eventId: "source-one", contextExcluded: true });
+    const middle = { id: "middle-output", kind: "assistant", content: { text: "earlier response" } };
+    const earlier = f.append(middle);
+    assert.deepEqual(earlier.content.borrowedMemoryRefs, [early]);
+    const updated = { ...early, ownerDisplayName: "Updated name", policyRevision: early.policyRevision + 1 };
+    const second = { ...early, ownerProfileId: "profile-3" };
+    addSource("source-one-update", updated);
+    addSource("source-two", second);
+    const save = { id: "save-references", kind: "user", content: { text: "记住上面这些内容" } };
+    assert.deepEqual(f.append(save).content.borrowedMemoryRefs, [updated, second]);
+    for (const reopen of [false, true]) {
+      if (reopen) { f.transcripts.close(); f.transcripts.open(); }
+      assert.deepEqual(f.append(first), original);
+      assert.deepEqual(f.append(middle), earlier);
+      const next = f.append({ id: reopen ? "after-reopen" : "after-retry", kind: "assistant", content: { text: "next" } });
+      assert.deepEqual(next.content.borrowedMemoryRefs, [updated, second]);
+      assert.equal(next.content.borrowedMemoryDerived, true);
+    }
+    const tooMany = Array.from({ length: 256 }, (_, i) => ({ ...early, ownerProfileId: "more-" + i }));
+    assert.throws(() => f.append({ id: "over-limit", kind: "assistant", content: { text: "discard" }, borrowedMemoryRefs: tooMany }),
+      { code: "BORROWED_MEMORY_PROVENANCE_LIMIT" });
+    assert.deepEqual(f.append({ id: "over-limit", kind: "assistant", content: { text: "valid retry" } }).content.borrowedMemoryRefs,
+      [updated, second]);
+  } finally { f.cleanup(); }
+});
+
 test("a native anchor accumulates dependencies until the native session is replaced", () => {
   const f = contextFixture(); let current = true;
   const store = new ConversationCheckpointStore({ paths: f.paths, transcriptStore: f.transcripts,

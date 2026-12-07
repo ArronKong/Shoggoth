@@ -1884,26 +1884,38 @@ function startProxyGateway({
           const agentId = agentIdFromSessionKey(sessionKey);
           const backend = owns(agentId) ? registry?.route(agentId) : null;
           if (backend?.getHistory) {
-            if (!historyWatchGenerations.has(sessionKey)
-              && historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES) {
-              sendToClient(JSON.stringify({
-                type: "res",
-                id: frame.id,
-                ok: false,
-                error: { code: "BACKEND_BUSY", message: "活动会话恢复请求过多，请稍后重试" },
-              }));
-              return;
+            const previewOnly = frame.params?.previewOnly === true
+              || (Number.isSafeInteger(frame.params?.maxChars) && frame.params.maxChars > 0 && frame.params.maxChars <= 1024);
+            let watchGeneration = null;
+            if (!previewOnly) {
+              if (!historyWatchGenerations.has(sessionKey)
+                && historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES) {
+                sendToClient(JSON.stringify({
+                  type: "res",
+                  id: frame.id,
+                  ok: false,
+                  error: { code: "BACKEND_BUSY", message: "活动会话恢复请求过多，请稍后重试" },
+                }));
+                return;
+              }
+              watchGeneration = ++historyWatchSequence;
+              historyWatchGenerations.set(sessionKey, watchGeneration);
             }
-            const watchGeneration = ++historyWatchSequence;
-            historyWatchGenerations.set(sessionKey, watchGeneration);
+            const historyOptions = {
+              cursor: frame.params?.cursor,
+              limit: frame.params?.limit,
+              ...(Number.isSafeInteger(frame.params?.maxChars) && frame.params.maxChars > 0
+                ? { maxChars: frame.params.maxChars } : {}),
+            };
             // getHistory is async — historical sessions hit the backend
             // for messages on first access. Don't forward upstream either way.
             Promise.resolve()
-              .then(() => backend.getHistory(sessionKey, { cursor: frame.params?.cursor, limit: frame.params?.limit }))
+              .then(() => backend.getHistory(sessionKey, historyOptions))
               .then((payload) => {
                 sendToClient(
                   JSON.stringify({ type: "res", id: frame.id, ok: true, payload }),
                 );
+                if (previewOnly) return;
                 // An authoritative in-process queue can contain several pending
                 // Hermes requests. The connection-local cache holds only one.
                 const prompts = typeof backend.getPendingChatPrompts === "function"
@@ -1923,7 +1935,7 @@ function startProxyGateway({
                 }
               })
               .catch((err) => {
-                if (historyWatchGenerations.get(sessionKey) === watchGeneration) {
+                if (!previewOnly && historyWatchGenerations.get(sessionKey) === watchGeneration) {
                   historyWatchGenerations.delete(sessionKey);
                 }
                 sendToClient(

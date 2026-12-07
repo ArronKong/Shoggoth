@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useTranslation } from "react-i18next";
 import { filterLegacyHostSettings, type ManagedPluginHostModes } from "../lib/managedPluginHostSettings";
 import type {
@@ -97,6 +98,7 @@ const EMPTY: AppConfig = {
   hermesMode: "local",
   hermesRemotes: [],
   hermesKeepAlive: true,
+  stopBackendOnQuit: false,
   disabledBackends: [],
   notifications: { chat: true, cron: true, task: true, proactive: true },
   setupCompletedAt: 0,
@@ -185,6 +187,7 @@ export default function SettingsPage() {
   const lifecycleGuardRef = useRef<ReturnType<typeof createSettingsLifecycleGuard> | null>(null);
   if (!lifecycleGuardRef.current) lifecycleGuardRef.current = createSettingsLifecycleGuard();
   const lifecycleGuard = lifecycleGuardRef.current;
+  const refreshReads = useRef<AbortController>();
 
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -278,9 +281,27 @@ export default function SettingsPage() {
     }
   };
 
+  const changeStopBackendOnQuit = async (enabled: boolean) => {
+    if (enabled && !await confirm({
+      title: t("settings.stopBackendOnQuitConfirmTitle"),
+      message: <AlertDialog.Description render={<ul className="settings-quit-impact" />}>
+        <li>{t("settings.stopBackendOnQuitInterrupt")}</li>
+        <li>{t("settings.stopBackendOnQuitPause")}</li>
+        <li>{t("settings.stopBackendOnQuitRetain")}</li>
+      </AlertDialog.Description>,
+      confirmLabel: t("settings.stopBackendOnQuitConfirm"),
+      confirmVariant: "dark",
+      focusCancel: true,
+    })) return;
+    if (lifecycleGuard.isMounted()) await persistSettings({ stopBackendOnQuit: enabled });
+  };
+
   const refresh = useCallback(async () => {
     if (!lifecycleGuard.isMounted()) return;
     const refreshTicket = lifecycleGuard.beginRefresh();
+    refreshReads.current?.abort();
+    const reads = new AbortController();
+    refreshReads.current = reads;
     serviceRetrySequence.current += 1;
     setTests({});
     setStandingGrants({});
@@ -298,7 +319,7 @@ export default function SettingsPage() {
       flushConnectionChanges();
       await settingsSaveQueue;
       if (!isCurrentRefresh()) return;
-      const c = await getConfig();
+      const c = await getConfig(reads.signal);
       if (!isCurrentRefresh()) return;
       const nextConfig = { ...EMPTY, ...c };
       lastConnectionModes = { hermesPluginHostMode: c.hermesPluginHostMode, openclawPluginHostMode: c.openclawPluginHostMode };
@@ -320,13 +341,13 @@ export default function SettingsPage() {
     // Status + versions fill in asynchronously; neither blocks editing/saving.
     setRuntimesLoading(true);
     setRuntimesError(false);
-    getRuntimeStatuses().then((items) => {
+    getRuntimeStatuses({ signal: reads.signal }).then((items) => {
       if (!isCurrentRefresh()) return;
       setRuntimes(items);
     })
       .catch(() => { if (isCurrentRefresh()) setRuntimesError(true); })
       .finally(() => { if (isCurrentRefresh()) setRuntimesLoading(false); });
-    getStatus()
+    getStatus(reads.signal)
       .then((next) => {
         if (!isCurrentRefresh()) return;
         setBackends(next.map((backend) => ({ ...backend,
@@ -336,7 +357,7 @@ export default function SettingsPage() {
         setConnectionStatus("ready");
         void Promise.all(next.filter((backend) => !backend.disabled).map(async (backend) => {
           try {
-            return [backend.id, await listStandingGrants(backend.id)] as const;
+            return [backend.id, await listStandingGrants(backend.id, undefined, reads.signal)] as const;
           } catch {
             return null;
           }
@@ -346,7 +367,7 @@ export default function SettingsPage() {
         });
       })
       .catch(() => { if (isCurrentRefresh()) setConnectionStatus("failed"); });
-    getShoggothProductStatus()
+    getShoggothProductStatus(reads.signal)
       .then((nextStatus) => {
         if (!isCurrentRefresh()) return;
         setShoggothStatus(nextStatus);
@@ -355,7 +376,7 @@ export default function SettingsPage() {
       .catch(() => {
         if (isCurrentRefresh()) setShoggothError(true);
       });
-    refreshVersions();
+    refreshVersions(reads.signal);
   }, [flushConnectionChanges, lifecycleGuard, refreshVersions]);
 
   const shoggothRetry = useCallback(() => {
@@ -423,6 +444,7 @@ export default function SettingsPage() {
     void refresh();
     return () => {
       lifecycleGuard.unmount();
+      refreshReads.current?.abort();
       // Navigation must not discard the last debounced edit. The queue finishes
       // without writing component state after unmount.
       flushConnectionChanges();
@@ -988,6 +1010,12 @@ export default function SettingsPage() {
                 status={shoggothStatus} error={shoggothError} busy={shoggothBusy}
                 onRetry={shoggothRetry} onAction={(action) => void runShoggothAction(action)}
                 dependents={dependentChips}
+                quitSetting={(shoggothStatus?.background.supported || cfg.stopBackendOnQuit) && <div className="settings-service-quit">
+                  <Switch checked={cfg.stopBackendOnQuit === true} disabled={loading || configFailed || saving}
+                    onChange={(enabled) => void changeStopBackendOnQuit(enabled)} ariaLabel={t("settings.stopBackendOnQuit")}
+                    label={<span className="settings-switch-copy"><span>{t("settings.stopBackendOnQuit")}</span>
+                      <small>{t("settings.stopBackendOnQuitHint")}</small></span>} />
+                </div>}
               />
             </section>
           </div>

@@ -11,17 +11,16 @@ const { resolveServicePaths, resolveCanonicalServicePaths, systemHome } = requir
 const { MAX_SCUTIL_PROXY_BYTES, normalizeProxyEnvironment,
   parseMacSystemProxyOutput: parseSystemProxyOutput } = require("./proxy-environment");
 const { claudeLaunchAgentEnvironment } = require("./claude-code-privacy");
-const { PROTOCOL_VERSION } = require("./server");
+const { SERVICE_PROTOCOL_VERSION: PROTOCOL_VERSION } = require("./service-protocol-version");
 const { ensurePrivateDirectory, lstatIfExists, rejectSymlink, serviceError } = require("./security");
 
 const LAUNCH_AGENT_LABEL = "com.shoggoth.agent-service";
 const ROLE_ARGUMENT = "--shoggoth-internal-role=agent-service";
 const DEFAULT_LAUNCHCTL_TIMEOUT_MS = 5_000;
 const DEFAULT_HEALTH_TIMEOUT_MS = 45_000;
-// bootout 返回成功后，真实 launchd 在带 Electron/Codex 子进程的 App 上可用
-// 两秒以上才从 print 域消失。保留有界五秒确认窗，避免 Service 已停止但 UI
-// 收到 503；权限错误仍由 disable/bootout 原样 fail closed。
-const DEFAULT_STOP_CONFIRM_TIMEOUT_MS = 5_000;
+// bootout 返回成功后，真实 launchd 可能等进程收尾超过五秒才卸载 job。
+// 确认窗独立于单个命令的超时，服务卸载后立即结束等待。
+const DEFAULT_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const DEFAULT_STOP_CONFIRM_INTERVAL_MS = 50;
 
 function boundedHealthOption(value, fallback, min, max, name) {
@@ -67,8 +66,16 @@ function parseMacSystemProxyOutput(output) {
   return parseSystemProxyOutput(output, proxyError);
 }
 
+let cachedMacSystemProxy = null;
+let cachedMacSystemProxyAt = 0;
+const MAC_SYSTEM_PROXY_CACHE_TTL_MS = 2_000;
+
 function readMacSystemProxyEnvironment(options = {}) {
   if ((options.platform || process.platform) !== "darwin") return {};
+  const useDefaultRunner = !options.execFileSync && !options.platform;
+  if (useDefaultRunner && cachedMacSystemProxy && (Date.now() - cachedMacSystemProxyAt) < MAC_SYSTEM_PROXY_CACHE_TTL_MS) {
+    return { ...cachedMacSystemProxy };
+  }
   const run = options.execFileSync || execFileSync;
   try {
     const output = run("/usr/sbin/scutil", ["--proxy"], {
@@ -76,7 +83,12 @@ function readMacSystemProxyEnvironment(options = {}) {
       maxBuffer: MAX_SCUTIL_PROXY_BYTES,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    return parseMacSystemProxyOutput(output);
+    const parsed = parseMacSystemProxyOutput(output);
+    if (useDefaultRunner) {
+      cachedMacSystemProxy = parsed;
+      cachedMacSystemProxyAt = Date.now();
+    }
+    return { ...parsed };
   } catch {
     return {};
   }
@@ -246,7 +258,7 @@ function createLaunchAgentController(options = {}) {
     });
     return {
       ...stablePaths,
-      runtimePath: options.runtimePath,
+      runtimePath: typeof options.runtimePath === "function" ? options.runtimePath() : options.runtimePath,
       proxyEnvironment: normalizeLaunchAgentProxyEnvironment(resolveProxyEnvironment()),
     };
   }
@@ -494,7 +506,7 @@ function createLaunchAgentController(options = {}) {
       };
     },
 
-    async install() {
+    async install(preparedDesired = null) {
       if (platform !== "darwin") return unsupported();
       config();
       ensurePrivateDirectory(paths.stateDir);
@@ -504,7 +516,7 @@ function createLaunchAgentController(options = {}) {
       fs.mkdirSync(launchAgentsDir, { recursive: true, mode: 0o700 });
       rejectSymlink(paths.plistPath);
       rejectSymlink(paths.statusPath);
-      writePrivateFile(paths.plistPath, desiredPlist());
+      writePrivateFile(paths.plistPath, typeof preparedDesired === "string" ? preparedDesired : desiredPlist());
       clearExtendedAttributes(paths.plistPath);
       if (!lstatIfExists(paths.statusPath)) writeStatus(false);
       return { supported: true, label: LAUNCH_AGENT_LABEL, ...paths };
@@ -524,7 +536,7 @@ function createLaunchAgentController(options = {}) {
       // 先查询 launchd 的实际 job，再写 plist。否则查询失败会抹掉仍在运行的旧配置证据。
       let state = await queryLaunchState();
       if (state.loaded && configUnchanged && state.loadedExecutable === current.executablePath) {
-        const installed = await rawController.install();
+        const installed = await rawController.install(desired);
         if (state.disabled) {
           await runLaunchctl(["enable", `${domain}/${LAUNCH_AGENT_LABEL}`]);
           state = await queryLaunchState();
@@ -558,7 +570,7 @@ function createLaunchAgentController(options = {}) {
       if (state.loaded) {
         await rawController.stop();
       }
-      const installed = await rawController.install();
+      const installed = await rawController.install(desired);
       // install 不应凭磁盘配置推断运行态；完成新 job 健康确认前保持 disabled 状态。
       writeStatus(false);
       return bootstrapAndConfirm(current, domain, installed, budget.deadline);
@@ -569,6 +581,7 @@ function createLaunchAgentController(options = {}) {
       const domain = `gui/${uid}`;
       // 必须先禁用再 bootout；否则 KeepAlive 可在两个命令之间重新拉起 job。
       const errors = [];
+      let bootoutTimeout;
       for (const args of [
         ["disable", `${domain}/${LAUNCH_AGENT_LABEL}`],
         ["bootout", `${domain}/${LAUNCH_AGENT_LABEL}`],
@@ -576,7 +589,11 @@ function createLaunchAgentController(options = {}) {
         try {
           await runLaunchctl(args);
         } catch (error) {
-          if (!isLaunchctlNotFound(error)) errors.push(error);
+          if (args[0] === "bootout" && error?.code === "LAUNCHCTL_TIMEOUT") {
+            bootoutTimeout = error;
+          } else if (!isLaunchctlNotFound(error)) {
+            errors.push(error);
+          }
         }
       }
       let state = null;
@@ -587,7 +604,10 @@ function createLaunchAgentController(options = {}) {
       } catch (error) {
         errors.push(error);
       }
-      if (state && (!state.disabled || state.loaded)) {
+      const stopped = state?.disabled === true && state.loaded === false;
+      // bootout 客户端超时后，launchd 仍可能完成已经接受的卸载请求。
+      if (bootoutTimeout && !stopped) errors.push(bootoutTimeout);
+      if (state && !stopped) {
         errors.push(serviceError("STOP_NOT_CONFIRMED", "LaunchAgent 未确认 disabled+unloaded"));
       }
       throwCollectedStopErrors(errors);

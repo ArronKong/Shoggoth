@@ -65,16 +65,20 @@ function cronOutputDecision(run, events, resolveDisplay = event => event, isDupl
   return { version: VERSION, disposition: "deliver", reason: null };
 }
 
-function publicCronTranscript(events, getDecision) {
+function publicCronEventFilter(getDecision) {
   const decisions = new Map();
-  return events.filter(event => {
+  return event => {
     if (!event.runId) return true;
     if (!decisions.has(event.runId)) decisions.set(event.runId, getDecision(event.runId));
     const disposition = decisions.get(event.runId)?.disposition;
     return !["pending", "silent"].includes(disposition)
       || ["approval", "input", "error"].includes(event.kind);
-  });
+  };
+}
+
+function publicCronTranscript(events, getDecision) {
+  return events.filter(publicCronEventFilter(getDecision));
 }
 
 module.exports = { CRON_OUTPUT_VERSION: VERSION, cronOutputDecision, cronFinalAnswer, isCronWatch,
-  publicCronTranscript, validCronOutput, cronUnattendedCompletionError };
+  publicCronEventFilter, publicCronTranscript, validCronOutput, cronUnattendedCompletionError };

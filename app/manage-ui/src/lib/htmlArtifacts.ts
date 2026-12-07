@@ -181,8 +181,28 @@ export function installHtmlArtifacts(): void {
     if (timer !== undefined) window.clearTimeout(timer);
     timer = window.setTimeout(sweep, MOUNT_SETTLE_MS);
   };
-  new MutationObserver(() => {
-    remountKnown(); // sync, before paint → re-renders of known artifacts don't flash source
+  new MutationObserver((records) => {
+    // Only scan when an added element subtree actually contains an unmounted
+    // HTML artifact, avoiding whole-document querySelectorAll on every keystroke
+    // or unrelated UI update.
+    let foundUnmounted = false;
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        const el = node as HTMLElement;
+        if (el.classList?.contains("chat-html-artifact") && !el.hasAttribute("data-mounted")) {
+          foundUnmounted = true;
+          break;
+        }
+        if (el.firstElementChild !== null && el.querySelector(".chat-html-artifact:not([data-mounted])")) {
+          foundUnmounted = true;
+          break;
+        }
+      }
+      if (foundUnmounted) break;
+    }
+    if (!foundUnmounted) return;
+    if (mountedKeys.size > 0) remountKnown(); // sync, before paint → re-renders of known artifacts don't flash source
     schedule(); // debounced → new/streaming artifacts mount once settled
   }).observe(document.body, { childList: true, subtree: true });
 

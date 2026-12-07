@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import FilterTabs from "../components/FilterTabs";
 import type { CodexDesktopWriterState } from "../lib/codexDesktopWriter";
 import { SESSION_CATEGORY_ORDER, isVisibleSession, sessionCategoryOf, type SessionCategory, type SessionCategoryRow } from "../lib/sessionKind";
-import { IconSearch } from "./chatIcons";
+import { IconPlus, IconSearch } from "./chatIcons";
 import "./ChatModelMenu.css";
 
 export interface SessionMenuRow extends SessionCategoryRow {
@@ -27,14 +27,17 @@ export default function ChatSessionMenu({
   activeKey,
   mainSessionKey,
   onSelect,
+  onCreate,
 }: {
   sessions: SessionMenuRow[];
   activeKey: string;
   mainSessionKey?: string;
   onSelect: (key: string) => void;
+  onCreate: () => void;
 }) {
   const sessions = useMemo(() => allSessions.filter(isVisibleSession), [allSessions]);
   const { t } = useTranslation();
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   // null = 全部；否则只显示该类型。与搜索框叠加生效。
@@ -135,6 +138,7 @@ export default function ChatSessionMenu({
         title={t("chat.switchAgentSession")}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
       >
         <span className="session-menu__selected-title">{active?.title || t("chat.switchAgentSession")}
           {active?.time ? ` · ${active.time}` : ""}</span>
@@ -145,20 +149,32 @@ export default function ChatSessionMenu({
           className="model-menu model-menu--catalog chat-composer-menu-surface session-menu ui-floating-surface"
           ref={popupRef}
           style={popupStyle}
-          role="listbox"
-          aria-label={t("chat.switchAgentSession")}
         >
           <div className="model-menu__head">
-            <div className="model-menu__search-field">
-              <span className="model-menu__search-icon" aria-hidden="true"><IconSearch /></span>
-              <input
-                className="model-menu__search"
-                aria-label={t("chat.sessionSearchPlaceholder")}
-                placeholder={t("chat.sessionSearchPlaceholder")}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                autoFocus
-              />
+            <div className="session-menu__search-row">
+              <div className="model-menu__search-field">
+                <span className="model-menu__search-icon" aria-hidden="true"><IconSearch /></span>
+                <input
+                  className="model-menu__search"
+                  aria-label={t("chat.sessionSearchPlaceholder")}
+                  placeholder={t("chat.sessionSearchPlaceholder")}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <button
+                type="button"
+                className="session-menu__create"
+                title={t("chat.createTopic")}
+                aria-label={t("chat.createTopic")}
+                onClick={() => {
+                  setOpen(false);
+                  onCreate();
+                }}
+              >
+                <IconPlus />
+              </button>
             </div>
             {kinds.length > 1 && (
               <FilterTabs
@@ -179,7 +195,7 @@ export default function ChatSessionMenu({
               />
             )}
           </div>
-          <div className="model-menu__list" ref={listRef}>
+          <div className="model-menu__list" ref={listRef} id={listId} role="listbox" aria-label={t("chat.switchAgentSession")}>
             {visible.length === 0 && <div className="model-menu__empty">{t("chat.noSessionMatch")}</div>}
             {visible.map((s) => {
               const isActive = s.key === activeKey;
@@ -205,8 +221,8 @@ export default function ChatSessionMenu({
                   <span className="model-menu__name session-menu__name">
                     <span className="session-menu__title">{s.title}</span>
                   </span>
-                  {s.time && <span className="model-menu__price">{s.time}</span>}
                   {s.unread && <span className="chat-agent__unread-dot" role="img" aria-label={t("chat.unread")} />}
+                  {s.time && <span className="model-menu__price">{s.time}</span>}
                 </button>
               );
             })}

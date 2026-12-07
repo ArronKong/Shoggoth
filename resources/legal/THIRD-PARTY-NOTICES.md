@@ -46,7 +46,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | define-data-property | 1.1.4 | MIT | [LICENSE](licenses/npm/define-data-property@1.1.4/LICENSE) |
 | define-properties | 1.2.1 | MIT | [LICENSE](licenses/npm/define-properties@1.2.1/LICENSE) |
 | detect-node | 2.1.0 | MIT | [LICENSE](licenses/npm/detect-node@2.1.0/LICENSE) |
-| dompurify | 3.4.17 | Apache-2.0 | [LICENSE](licenses/npm/dompurify@3.4.17/LICENSE), [LICENSE-MPL](licenses/npm/dompurify@3.4.17/LICENSE-MPL) |
+| dompurify | 3.5.1 | Apache-2.0 | [LICENSE](licenses/npm/dompurify@3.5.1/LICENSE), [LICENSE-MPL](licenses/npm/dompurify@3.5.1/LICENSE-MPL) |
 | electron-updater | 6.8.9 | MIT | [LICENSE](licenses/npm/electron-updater@6.8.9/LICENSE) |
 | electron | 44.9.3 | MIT | [LICENSE](licenses/npm/electron@44.9.3/LICENSE) |
 | entities | 4.5.0 | BSD-2-Clause | [LICENSE](licenses/npm/entities@4.5.0/LICENSE) |

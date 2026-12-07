@@ -13,6 +13,7 @@ export function chatContentTop(thread: HTMLElement): number {
 export class ChatReplyScroll {
   private armed = false;
   private atLimit = false;
+  private pausedByReader = false;
   private lastPosition: { top: number; height: number; viewport: number } | null = null;
 
   get active() { return this.armed; }
@@ -26,12 +27,16 @@ export class ChatReplyScroll {
   reset() {
     this.armed = false;
     this.atLimit = false;
+    this.pausedByReader = false;
     this.lastPosition = null;
   }
 
   cancelForScroll(upward: boolean): boolean {
     const interrupted = this.armed && (upward || this.atLimit);
-    if (interrupted) this.reset();
+    if (interrupted) {
+      this.reset();
+      this.pausedByReader = true;
+    }
     return interrupted;
   }
 
@@ -57,6 +62,11 @@ export class ChatReplyScroll {
       return true;
     }
     const gap = scrollHeight - scrollTop - clientHeight;
+    // A small deliberate scroll is still an instruction to hold the viewport.
+    if (this.pausedByReader) {
+      if (gap >= 2) return false;
+      this.pausedByReader = false;
+    }
     if (this.atLimit) {
       this.reset();
       return gap < 2;

@@ -17,14 +17,11 @@ import pluginsIcon from "./assets/nav-icons/plugins.svg";
 import settingsIcon from "./assets/nav-icons/settings.svg";
 import skillsIcon from "./assets/nav-icons/skills.svg";
 import tokenIcon from "./assets/nav-icons/token.svg";
-import AppUpdateReminder from "./components/AppUpdateReminder";
 import FusionLoader from "./components/FusionLoader";
-import Notifier from "./components/Notifier";
 import ScrollbarProvider from "./components/ScrollbarProvider";
-import SetupOverlay from "./components/SetupOverlay";
 import { useToast } from "./components/ui";
 import UiResourceBoundary from "./components/UiResourceBoundary";
-import { getShoggothProductStatus } from "./api/client";
+import { getConfig, getShoggothProductStatus } from "./api/client";
 import { useDebugEnabled } from "./components/debug/store";
 import {
   INITIAL_AGENT_SERVICE_RESTART_STATE,
@@ -40,25 +37,72 @@ import { loadInspirationFonts } from "./pages/inspiration-fonts";
 // routes. A direct Dashboard/Settings launch therefore does not download the
 // markdown/chat runtime, while leaving and returning to Chat still preserves its
 // WebSocket/session state.
-const ChatPage = lazy(() => import("./pages/ChatPage"));
-const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const navigationPages = {
+  "/chat": () => import("./pages/ChatPage"),
+  "/dashboard": () => import("./pages/DashboardPage"),
+  "/inspirations": () => import("./pages/InspirationPage"),
+  "/cron": () => import("./pages/CronPage"),
+  "/agents": () => import("./pages/AgentsPage"),
+  "/token": () => import("./pages/UsagePage"),
+  "/models": () => import("./pages/ModelsPage"),
+  "/skills": () => import("./pages/SkillsPage"),
+  "/connectors": () => import("./pages/ConnectorsPage"),
+  "/settings": () => import("./pages/SettingsPage"),
+};
+
+export function preloadNavigationPage(route: string) {
+  const pathname = route.split(/[?#]/u, 1)[0] || "/";
+  const key = pathname === "/" ? "/chat" : pathname;
+  if (Object.hasOwn(navigationPages, key)) {
+    // Speculation only loads the module. The router still owns navigation,
+    // config changes, API reads and any error shown on the actual visit.
+    void navigationPages[key as keyof typeof navigationPages]().catch(() => {});
+  }
+}
+
+const ChatPage = lazy(navigationPages["/chat"]);
+const DashboardPage = lazy(navigationPages["/dashboard"]);
 const InspirationPage = lazy(async () => {
-  const page = await import("./pages/InspirationPage");
-  await loadInspirationFonts();
+  const [page] = await Promise.all([navigationPages["/inspirations"](), loadInspirationFonts()]);
   return page;
 });
-const CronPage = lazy(() => import("./pages/CronPage"));
+const CronPage = lazy(navigationPages["/cron"]);
 const PinnedPageView = lazy(() => import("./pages/PinnedPageView"));
 const ComponentsPage = lazy(() => import("./pages/ComponentsPage"));
 const TasksPage = lazy(() => import("./pages/FederatedTasksPage"));
-const ModelsPage = lazy(() => import("./pages/ModelsPage"));
-const UsagePage = lazy(() => import("./pages/UsagePage"));
-const SkillsPage = lazy(() => import("./pages/SkillsPage"));
+const ModelsPage = lazy(navigationPages["/models"]);
+const UsagePage = lazy(navigationPages["/token"]);
+const SkillsPage = lazy(navigationPages["/skills"]);
 const McpApprovalInbox = lazy(() => import("./components/McpApprovalInbox"));
 const DebugInspector = lazy(() => import("./components/debug/DebugInspector"));
+const SetupOverlay = lazy(() => import("./components/SetupOverlay"));
+const Notifier = lazy(() => import("./components/Notifier"));
+const AppUpdateReminder = lazy(() => import("./components/AppUpdateReminder"));
+const SETUP_SEEN_KEY = "shoggoth.setup.seen";
+function readSetupSeen(): boolean {
+  try {
+    return window.localStorage.getItem(SETUP_SEEN_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+function SetupOverlayGate() {
+  const [mountSetup, setMountSetup] = useState(() => !readSetupSeen());
+  useEffect(() => {
+    if (mountSetup) return;
+    let alive = true;
+    void getConfig()
+      .then((cfg) => {
+        if (alive && !cfg.setupCompletedAt && !cfg.token) setMountSetup(true);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [mountSetup]);
+  return mountSetup ? <Suspense fallback={null}><SetupOverlay /></Suspense> : null;
+}
 const ConnectorsPage = lazy(async () => {
   const [page, { officialConnectorResources }] = await Promise.all([
-    import("./pages/ConnectorsPage"),
+    navigationPages["/connectors"](),
     import("./i18n/officialConnectorResources"),
   ]);
   for (const [language, officialConnectors] of Object.entries(officialConnectorResources)) {
@@ -67,10 +111,10 @@ const ConnectorsPage = lazy(async () => {
   return page;
 });
 const CliPage = lazy(() => import("./pages/CliPage"));
-const AgentsPage = lazy(() => import("./pages/AgentsPage"));
+const AgentsPage = lazy(navigationPages["/agents"]);
 const GlassLab = lazy(() => import("./pages/GlassLab"));
 const TurnLabPage = lazy(() => import("./pages/turnlab/TurnLabPage"));
-const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const SettingsPage = lazy(navigationPages["/settings"]);
 
 type NavEntry = { to: string; labelKey: string; iconSrc: string };
 
@@ -224,6 +268,7 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
   const inspirationDestination = useInspirationReturnTarget(pathname, search);
   const destination = entry.to === "/inspirations" ? inspirationDestination : entry.to;
   const busyRef = useRef(false);
+  const hoverPreload = useRef<number>();
   const [minPlay, setMinPlay] = useState(false);
   // "/" 会被重定向到 /chat，两者都算聊天页的「当前」态。
   const isCurrent = pathname === entry.to || (entry.to === "/chat" && pathname === "/");
@@ -268,6 +313,7 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
   useEffect(() => () => {
     minPlayGenerationRef.current += 1;
     clearMinPlayTimer();
+    window.clearTimeout(hoverPreload.current);
   }, [clearMinPlayTimer]);
 
   // 切到这一页就播一轮（R373 用户定案：切 tab 也要有反馈）。数据还没到位的话，
@@ -339,6 +385,14 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
     <NavLink
       key={entry.to}
       to={destination}
+      onPointerEnter={event => {
+        if (!isCurrent && !pinId && event.pointerType === "mouse" && !event.buttons) {
+          hoverPreload.current = window.setTimeout(() => preloadNavigationPage(entry.to), 100);
+        }
+      }}
+      onPointerLeave={() => window.clearTimeout(hoverPreload.current)}
+      onPointerDown={event => { if (!isCurrent && event.button === 0) preloadNavigationPage(entry.to); }}
+      onFocus={() => { if (!isCurrent) preloadNavigationPage(entry.to); }}
       ref={pinNoticeAnchor}
       data-pin-id={pinId}
       draggable={pinId ? false : undefined}
@@ -480,6 +534,11 @@ export default function App() {
   }, [t, toast]);
   // ChatPage 在路由间保活：切到别的功能时只隐藏不卸载，WS 连接与列表/排序等内存态全部冻结，
   // 切回零重建（不再重拉 sessions.list / chat.history，左侧列表也不会重排跳动）。其余页面仍按需挂载/卸载。
+  const [deferredShellReady, setDeferredShellReady] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDeferredShellReady(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
   const location = useLocation();
   const onChat = location.pathname === "/chat" || location.pathname === "/";
   const [chatMounted, setChatMounted] = useState(onChat);
@@ -500,8 +559,8 @@ export default function App() {
   return (
     <div className="app">
       <ScrollbarProvider />
-      <Notifier />
-      <SetupOverlay />
+      {deferredShellReady && <Suspense fallback={null}><Notifier /></Suspense>}
+      <SetupOverlayGate />
       {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
       <aside className="sidebar" aria-label={t("a11y.mainNav")}>
         <nav className="nav" aria-label={t("a11y.mainNav")}>
@@ -513,7 +572,7 @@ export default function App() {
             <PinnedPageLinks pages={pinnedPages} label={t("chat.pageArtifact.pinnedPages")} />
           </div>
           <div className="nav-bottom">
-            <AppUpdateReminder />
+            {deferredShellReady && <Suspense fallback={null}><AppUpdateReminder /></Suspense>}
             {BOTTOM_NAV.map((entry) => <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />)}
           </div>
         </nav>

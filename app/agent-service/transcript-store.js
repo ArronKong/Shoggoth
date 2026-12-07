@@ -36,7 +36,7 @@ const MAX_CACHED_JOURNAL_BYTES = 256 * 1024 * 1024;
 const MAX_CACHED_CONTEXT_CONTENT_BYTES = 64 * 1024 * 1024;
 const MAX_USAGE_TOOL_ROWS = 32;
 const MAX_USAGE_ACTIVITY_ROWS = 240;
-const { normalizeBorrowedMemoryRefs, extractBorrowedMemoryRefs, mergeBorrowedMemoryRefs, refsFromEvents,
+const { normalizeBorrowedMemoryRefs, extractBorrowedMemoryRefs, mergeBorrowedMemoryRefs,
   isReferentialMemoryRequest, sanitizeBorrowedToolContent } = require("./shoggoth-memory/borrowed-memory-provenance.cjs");
 
 function transcriptError(code, message) {
@@ -139,8 +139,8 @@ function exactKeys(value, fields) {
     && fields.every((field) => Object.hasOwn(value, field));
 }
 
-function validateRuntimeRef(value) {
-  if (value === null) return null;
+function assertRuntimeRef(value) {
+  if (value === null) return;
   if (!value || typeof value !== "object" || Array.isArray(value)
     || Object.getPrototypeOf(value) !== Object.prototype) {
     throw transcriptError("TRANSCRIPT_EVENT_INVALID", "runtimeRef 无效");
@@ -158,10 +158,9 @@ function validateRuntimeRef(value) {
       || value.turnId.length > 512 || !value.turnId.isWellFormed()))) {
     throw transcriptError("TRANSCRIPT_EVENT_INVALID", "runtimeRef 无效");
   }
-  return cloneJson(value);
 }
 
-function validateEvent(input, expectedSessionId = null, options = {}) {
+function assertEventFields(input, expectedSessionId) {
   const fields = [
     "id", "sessionId", "runId", "seq", "kind", "content", "runtimeRef",
     "contextExcluded", "occurredAt",
@@ -180,19 +179,35 @@ function validateEvent(input, expectedSessionId = null, options = {}) {
     || !Number.isSafeInteger(input.occurredAt) || input.occurredAt < 0) {
     throw transcriptError("TRANSCRIPT_EVENT_INVALID", "Transcript event 值无效");
   }
-  const event = {
-    ...input,
-    content: cloneJson(input.content),
-    runtimeRef: validateRuntimeRef(input.runtimeRef),
-  };
+}
+
+function validateEvent(input, expectedSessionId = null) {
+  assertEventFields(input, expectedSessionId);
+  const content = cloneJson(input.content);
+  assertRuntimeRef(input.runtimeRef);
+  const event = { ...input, content,
+    runtimeRef: input.runtimeRef === null ? null : cloneJson(input.runtimeRef) };
   cloneJson(event);
   return event;
 }
 
-function recordChecksum(record) {
-  const copy = { ...record };
-  delete copy.checksum;
-  return sha256(stableJson(copy));
+// The journal writer emits sorted object keys. V8 can serialize a parsed
+// record directly when every object is already in that order. Imported
+// records and integer-like property names still use the canonical sorter.
+function hasSortedJsonKeys(value) {
+  if (!value || typeof value !== "object") return true;
+  if (Array.isArray(value)) return value.every(hasSortedJsonKeys);
+  let previous;
+  for (const key of Object.keys(value)) {
+    if ((previous !== undefined && previous > key) || !hasSortedJsonKeys(value[key])) return false;
+    previous = key;
+  }
+  return true;
+}
+
+function recordChecksum({ payload, schemaVersion, seq, type }) {
+  const record = { payload, schemaVersion, seq, type };
+  return sha256(hasSortedJsonKeys(payload) ? JSON.stringify(record) : stableJson(record));
 }
 
 function manifestChecksum(manifest) {
@@ -428,6 +443,9 @@ class TranscriptStore {
       visibleUserEventsByRun: new Map(),
       visibleNoticeCount: 0,
       indexDigests: [INDEX_CHAIN_SEED],
+      derivedTitleRevision: -1,
+      derivedTitle: null,
+      contextTransferEvents: [],
     };
   }
 
@@ -453,7 +471,7 @@ class TranscriptStore {
     });
   }
 
-  _validateRecord(record, expectedSeq, state, options = {}) {
+  _validateRecord(record, expectedSeq, state) {
     if (!exactKeys(record, ["schemaVersion", "seq", "type", "payload", "checksum"])
       || record.schemaVersion !== TRANSCRIPT_SCHEMA_VERSION || record.seq !== expectedSeq
       || !["event.append", "event.context.set"].includes(record.type)
@@ -462,7 +480,13 @@ class TranscriptStore {
       throw transcriptError("TRANSCRIPT_LOG_CORRUPT", "Transcript journal record 无效");
     }
     if (record.type === "event.append") {
-      const event = validateEvent(record.payload, state.sessionId, options);
+      const payload = record.payload;
+      assertEventFields(payload, state.sessionId);
+      assertRuntimeRef(payload.runtimeRef);
+      // Parsed journal records already contain only JSON. One size-checked
+      // round trip normalizes both nested fields just as a new append does.
+      const copy = cloneJson(payload);
+      const event = { ...payload, content: copy.content, runtimeRef: copy.runtimeRef };
       if (event.seq !== state.lastEventSeq + 1 || state.byId.has(event.id)) {
         throw transcriptError("TRANSCRIPT_LOG_CORRUPT", "Transcript event seq/id 冲突");
       }
@@ -481,6 +505,9 @@ class TranscriptStore {
       state.lastEventSeq = event.seq;
       this._updateVisibleUserRun(state, event, 1);
       if (isPublishedNoticeEvent(event)) state.visibleNoticeCount++;
+      if (event.kind === "status" && event.content?.transcriptType === "context.transfer") {
+        state.contextTransferEvents.push(event);
+      }
     } else {
       if (!exactKeys(record.payload, ["eventId", "contextExcluded"])
         || !ID_PATTERN.test(record.payload.eventId)
@@ -497,6 +524,10 @@ class TranscriptStore {
       state.byId.set(event.id, event);
       this._updateVisibleUserRun(state, event, 1);
       if (isPublishedNoticeEvent(event) && !event.contextExcluded) state.visibleNoticeCount++;
+      if (event.kind === "status" && event.content?.transcriptType === "context.transfer") {
+        const idx = state.contextTransferEvents.findIndex(item => item.id === event.id);
+        if (idx >= 0) state.contextTransferEvents[idx] = event;
+      }
     }
     // A hash chain over validated journal records lets a derived index prove
     // that its old prefix is still present before taking the append fast path.
@@ -636,6 +667,58 @@ class TranscriptStore {
     return this._manifest(state);
   }
 
+  // Startup fast path: register an already-settled session's identity without
+  // synchronously reading, parsing, SHA-256 hashing, and caching hundreds of MB
+  // of historical events.jsonl into RAM before service.sock listens. Any
+  // missing file, oversized file, or unsettled partial crash tail (missing
+  // trailing LF) falls back immediately to full _load() + _repairPartialTail().
+  // First actual read or write on the session still performs full _load() verification.
+  registerExistingSession(input) {
+    this._assertOpen(true);
+    const profileId = assertId(input?.profileId, "profileId");
+    const sessionId = assertId(input?.sessionId, "sessionId");
+    const key = this._sessionKey(profileId, sessionId);
+    if (this.sessions.has(key)) return;
+    const targets = this._paths(profileId, sessionId);
+    const dirStat = lstatIfExists(targets.dir);
+    const logStat = lstatIfExists(targets.log);
+    const manifestStat = lstatIfExists(targets.manifest);
+    if (!dirStat || !dirStat.isDirectory() || dirStat.isSymbolicLink()
+      || !logStat || !manifestStat) {
+      this._load(profileId, sessionId);
+      return;
+    }
+    validatePrivateStat(logStat, targets.log);
+    validatePrivateStat(manifestStat, targets.manifest);
+    if (logStat.size > this.maxLogBytes || manifestStat.size > 16 * 1024) {
+      this._load(profileId, sessionId);
+      return;
+    }
+    if (logStat.size > 0) {
+      const noFollow = this.fs.constants.O_NOFOLLOW || 0;
+      const fd = this.fs.openSync(targets.log, this.fs.constants.O_RDONLY | noFollow);
+      let lastByte = 0;
+      try {
+        validatePrivateStat(this.fs.fstatSync(fd), targets.log);
+        const tail = Buffer.alloc(1);
+        const bytesRead = this.fs.readSync(fd, tail, 0, 1, logStat.size - 1);
+        lastByte = bytesRead === 1 ? tail[0] : 0;
+      } finally {
+        this.fs.closeSync(fd);
+      }
+      if (lastByte !== 0x0a) {
+        this._load(profileId, sessionId);
+        return;
+      }
+    }
+    this.sessionIdentities.set(key, { profileId, sessionId });
+  }
+
+  ensureAndReadEventsView(profileId, sessionId) {
+    this._assertOpen(true);
+    return this._load(profileId, sessionId).events;
+  }
+
   _appendRecord(state, type, payload) {
     this._assertOpen(true);
     const targets = this._paths(state.profileId, state.sessionId);
@@ -712,6 +795,25 @@ class TranscriptStore {
     return record;
   }
 
+  // Borrowed provenance includes excluded events. Their bodies and sequence
+  // numbers are immutable, even when a context flag is changed. Advance the
+  // verified prefix on demand; a retry sees only its original prefix.
+  _borrowedHistory(state, throughSeq) {
+    const cached = state.borrowedHistory;
+    if (cached?.throughSeq === throughSeq) return cached;
+    const prefix = cached && cached.throughSeq < throughSeq ? cached : null;
+    let refs = prefix?.refs ?? [], derived = prefix?.derived ?? false;
+    for (let index = prefix?.throughSeq ?? 0; index < throughSeq; index++) {
+      const event = state.events[index];
+      const added = extractBorrowedMemoryRefs(event);
+      if (added.length) refs = mergeBorrowedMemoryRefs(refs, added);
+      if (event.content?.borrowedMemoryDerived === true) derived = true;
+    }
+    const history = { throughSeq, refs, derived };
+    if (!cached || prefix) state.borrowedHistory = history;
+    return history;
+  }
+
   appendEvent(input) {
     this._assertOpen(true);
     const state = this._load(input.profileId, input.sessionId);
@@ -719,10 +821,9 @@ class TranscriptStore {
     let content = input.content;
     let contextContent = input.contextContent;
     const output = ["assistant", "tool_call", "tool_result", "artifact"].includes(input.kind);
-    const past = state.events.filter(event => event.seq <= (existing?.seq ?? Infinity));
-    const historicalRefs = output || (input.kind === "user" && isReferentialMemoryRequest(content?.text))
-      ? refsFromEvents(past) : [];
-    let inherited = historicalRefs;
+    const history = output || (input.kind === "user" && isReferentialMemoryRequest(content?.text))
+      ? this._borrowedHistory(state, existing?.seq ?? state.lastEventSeq) : null;
+    let inherited = history?.refs ?? [];
     let derived = content?.borrowedMemoryDerived === true;
     if (input.borrowedMemoryProjection !== undefined) {
       const projection = input.borrowedMemoryProjection;
@@ -733,8 +834,7 @@ class TranscriptStore {
       // Invalid old sources remain in their original events, while a rebuilt
       // native session can record newly read versions without inheriting them.
       inherited = normalizeBorrowedMemoryRefs(projection.refs);
-      derived ||= projection.derived || historicalRefs.length > 0
-        || past.some(event => event.content?.borrowedMemoryDerived === true);
+      derived ||= projection.derived || history.refs.length > 0 || history.derived;
     }
     const borrowedMemoryRefs = mergeBorrowedMemoryRefs(inherited, input.borrowedMemoryRefs,
       extractBorrowedMemoryRefs(content), extractBorrowedMemoryRefs(contextContent));
@@ -785,8 +885,7 @@ class TranscriptStore {
       contextExcluded: input.contextExcluded === true,
       occurredAt: input.occurredAt ?? existing?.occurredAt ?? this.now(),
     };
-    const event = validateEvent(candidate, input.sessionId, {
-    });
+    const event = validateEvent(candidate, input.sessionId);
     // This private store owns the user's conversation, including credentials
     // or verification codes they ask the Agent to read. Scan control metadata,
     // not the conversation body. Memory admission has its own secret policy.
@@ -844,6 +943,35 @@ class TranscriptStore {
 
   runEventsView(profileId, sessionId, runId) {
     return this._eventsForRun(this._load(profileId, sessionId), runId);
+  }
+
+  // History footers, replaced segments and prompt responses can refer to
+  // either end of a Run. Include every event of each Run touching the page,
+  // including any interleaved Runs reached while expanding its boundaries.
+  historyWindow(profileId, sessionId, beforeSeq, count) {
+    const state = this._load(profileId, sessionId);
+    if (!Number.isSafeInteger(beforeSeq) || beforeSeq < 1 || !Number.isSafeInteger(count) || count < 1) {
+      throw transcriptError("TRANSCRIPT_EVENT_INVALID", "Transcript history window 范围无效");
+    }
+    let end = Math.min(beforeSeq, state.events.length);
+    let start = Math.max(0, end - count);
+    const includeRuns = (from, to) => {
+      for (let index = from; index < to; index++) {
+        const ids = state.eventIdsByRun.get(state.events[index].runId);
+        if (!ids) continue;
+        start = Math.min(start, state.byId.get(ids[0]).seq - 1);
+        end = Math.max(end, state.byId.get(ids.at(-1)).seq);
+      }
+    };
+    let checkedStart = end, checkedEnd = end;
+    while ((start > 0 || end < state.events.length) && (start < checkedStart || end > checkedEnd)) {
+      const from = start, to = end;
+      includeRuns(from, checkedStart);
+      includeRuns(checkedEnd, to);
+      checkedStart = from;
+      checkedEnd = to;
+    }
+    return { start, end };
   }
 
   // Read-only snapshot of the whole session for hot paths (context compile,
@@ -961,7 +1089,7 @@ class TranscriptStore {
   }
 
   displayEvent(profileId, sessionId, event) {
-    const display = this._contentEvent(profileId, sessionId, event, event.content?.displayRef);
+    const display = this._contentEvent(profileId, sessionId, event, event.content?.displayRef, true);
     const tool = display.content?.tool;
     if (!["tool_call", "tool_result"].includes(display.kind) || display.contextExcluded
       || !["execute", "commandExecution"].includes(tool?.kind)
@@ -1000,6 +1128,18 @@ class TranscriptStore {
   contextEventView(profileId, sessionId, event) {
     if (event.contextExcluded) return event;
     return this._contentEvent(profileId, sessionId, event, event.content?.contextRef, true);
+  }
+
+  isContextContentCurrent(profileId, sessionId, ref) {
+    if (!ref || ref.version !== 1 || !HASH_PATTERN.test(ref.hash)) return false;
+    const file = path.join(this._sessionDir(profileId, sessionId), "context-content", `${ref.hash}.json`);
+    const cached = this.contextContents.get(file);
+    if (!cached || cached.bytes !== ref.bytes) return false;
+    try {
+      return this._fileIdentity(file) === cached.identity;
+    } catch {
+      return false;
+    }
   }
 
   _contentEvent(profileId, sessionId, event, ref, shared = false) {
@@ -1091,7 +1231,23 @@ class TranscriptStore {
 
   getSessionDerivedTitle(profileId, sessionId) {
     this._assertOpen();
-    return deriveSessionTitleFromEvents(this._load(profileId, sessionId).events);
+    const state = this._load(profileId, sessionId);
+    if (state.derivedTitleRevision !== state.revision) {
+      state.derivedTitle = deriveSessionTitleFromEvents(state.events);
+      state.derivedTitleRevision = state.revision;
+    }
+    return state.derivedTitle;
+  }
+
+  getLatestContextTransfer(profileId, sessionId) {
+    this._assertOpen();
+    const state = this._load(profileId, sessionId);
+    const list = state.contextTransferEvents;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const event = list[i];
+      if (event.contextExcluded) return event.content.transfer;
+    }
+    return null;
   }
 
   getRevision(profileId, sessionId) {

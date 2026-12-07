@@ -45,9 +45,14 @@ const sanitizeOptions = {
 let hooksInstalled = false;
 const MARKDOWN_CHAR_LIMIT = 140_000;
 const MARKDOWN_PARSE_LIMIT = 40_000;
-const MARKDOWN_CACHE_LIMIT = 200;
+const MARKDOWN_CACHE_LIMIT = 1000;
 const MARKDOWN_CACHE_MAX_CHARS = 50_000;
+const HIGHLIGHT_CACHE_LIMIT = 500;
+const HIGHLIGHT_CACHE_MAX_CHARS = 16_384;
+const SESSION_IMAGE_LINKS_CACHE_LIMIT = 500;
 const markdownCache = new Map<string, string>();
+const highlightCache = new Map<string, string>();
+const sessionImageLinksCache = new Map<string, SessionImageLink[]>();
 // Cached HTML includes translated copy/JSON controls, so a live locale switch
 // must regenerate them even when the message text has not changed.
 i18n.on("languageChanged", () => markdownCache.clear());
@@ -434,8 +439,26 @@ md.renderer.rules.image = (tokens, idx, _options, env) => {
 // emits <span class="hljs-*"> which the DOMPurify allowlist already permits.
 function highlightCode(text: string, lang: string): string {
   if (lang && hljs.getLanguage(lang)) {
+    const cacheable = text.length <= HIGHLIGHT_CACHE_MAX_CHARS;
+    const cacheKey = cacheable ? `${lang}\0${text}` : "";
+    if (cacheable) {
+      const cached = highlightCache.get(cacheKey);
+      if (cached !== undefined) {
+        highlightCache.delete(cacheKey);
+        highlightCache.set(cacheKey, cached);
+        return cached;
+      }
+    }
     try {
-      return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+      const value = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+      if (cacheable) {
+        highlightCache.set(cacheKey, value);
+        if (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+          const oldest = highlightCache.keys().next().value;
+          if (oldest !== undefined) highlightCache.delete(oldest);
+        }
+      }
+      return value;
     } catch {
       /* unknown grammar edge case — fall back to escaped plain text */
     }
@@ -522,16 +545,37 @@ function canonicalSessionImageKey(ref: string, imageContext: AgentMediaContext):
   return mediaRefToSrc(trimmed, imageContext);
 }
 
+const IMAGE_LINK_HINT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)|%/i;
+const EMPTY_SESSION_IMAGE_LINKS: SessionImageLink[] = [];
+
 /** Extract explicit Markdown links to local images in an assistant reply, deduplicated against inline/MEDIA images. */
 export function sessionImageLinksInMarkdown(
   parts: readonly string[],
   imageContext?: AgentMediaContext,
 ): SessionImageLink[] {
-  if (!imageContext) return [];
+  if (!imageContext || !parts.length) return EMPTY_SESSION_IMAGE_LINKS;
+  let hasCandidate = false;
+  for (const part of parts) {
+    if (part && (part.includes("](") || part.includes("]:")) && IMAGE_LINK_HINT_RE.test(part)) {
+      hasCandidate = true;
+      break;
+    }
+  }
+  if (!hasCandidate) return EMPTY_SESSION_IMAGE_LINKS;
+  const cacheable = parts.length === 1 && parts[0].length <= MARKDOWN_CACHE_MAX_CHARS;
+  const cacheKey = cacheable ? `${imageContext.backendId}\0${imageContext.sessionKey}\0${parts[0]}` : "";
+  if (cacheable) {
+    const cached = sessionImageLinksCache.get(cacheKey);
+    if (cached !== undefined) {
+      sessionImageLinksCache.delete(cacheKey);
+      sessionImageLinksCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
   const alreadyRendered = new Set<string>();
   const parsedTokens: ReturnType<typeof md.parse>[] = [];
   for (const part of parts) {
-    if (!part || !part.includes("[")) continue;
+    if (!part || !(part.includes("](") || part.includes("]:"))) continue;
     const input = part.trim();
     if (!input || input.length > MARKDOWN_PARSE_LIMIT) continue;
     for (const src of extractAgentMedia(input, imageContext).srcs) {
@@ -579,15 +623,35 @@ export function sessionImageLinksInMarkdown(
       }
     }
   }
-  return results;
+  const finalResults = results.length ? results : EMPTY_SESSION_IMAGE_LINKS;
+  if (cacheable) {
+    sessionImageLinksCache.set(cacheKey, finalResults);
+    if (sessionImageLinksCache.size > SESSION_IMAGE_LINKS_CACHE_LIMIT) {
+      const oldest = sessionImageLinksCache.keys().next().value;
+      if (oldest !== undefined) sessionImageLinksCache.delete(oldest);
+    }
+  }
+  return finalResults;
 }
+
+const SIMPLE_PROSE_RE = /^[\p{L}\p{M}\p{N} ,!?，。！？、：；·（）“”‘’《》【】「」『』—…]+\.?$/u;
 
 export function toSanitizedMarkdownHtml(markdown: string, localFiles = false, imageContext?: AgentMediaContext,
   htmlArtifactPolicy: HtmlArtifactPolicy = "source", showLinkIcons = true, inspirationSources?: InspirationCitation[]): string {
   const input = markdown.trim();
   if (!input) return "";
+  // A single paragraph of ordinary prose has no Markdown tokens, links or
+  // file references. Keep the same HTML (including markdown-it's newline)
+  // without running two parsers for every short bubble opened from history.
+  if (input.length <= MARKDOWN_PARSE_LIMIT && SIMPLE_PROSE_RE.test(input)
+    && !/^\d{1,9}\.$/u.test(input)) {
+    return `<p>${escapeHtml(input)}</p>\n`;
+  }
   installHooks();
-  const cacheKey = `${localFiles ? "local:" : "standard:"}${JSON.stringify(imageContext ?? null)}:${JSON.stringify(htmlArtifactPolicy)}:${showLinkIcons}:${JSON.stringify(inspirationSources ?? null)}:${input}`;
+  const imgKey = imageContext ? `${imageContext.backendId}\x1f${imageContext.sessionKey}` : "";
+  const artKey = htmlArtifactPolicy === "source" ? "s" : `l\x1f${htmlArtifactPolicy.scope}`;
+  const citeKey = inspirationSources?.length ? JSON.stringify(inspirationSources) : "";
+  const cacheKey = `${localFiles ? "1" : "0"}\x1e${imgKey}\x1e${artKey}\x1e${showLinkIcons ? "1" : "0"}\x1e${citeKey}\x1e${input}`;
   if (input.length <= MARKDOWN_CACHE_MAX_CHARS) {
     const cached = getCachedMarkdown(cacheKey);
     if (cached !== null) return cached;
@@ -597,8 +661,7 @@ export function toSanitizedMarkdownHtml(markdown: string, localFiles = false, im
     ? i18n.t("markdown.truncated", { total: truncated.total, shown: truncated.text.length })
     : "";
   if (truncated.text.length > MARKDOWN_PARSE_LIMIT) {
-    const html = renderEscapedPlainTextHtml(`${truncated.text}${suffix}`);
-    const sanitized = DOMPurify.sanitize(html, sanitizeOptions);
+    const sanitized = renderEscapedPlainTextHtml(`${truncated.text}${suffix}`);
     if (input.length <= MARKDOWN_CACHE_MAX_CHARS) setCachedMarkdown(cacheKey, sanitized);
     return sanitized;
   }

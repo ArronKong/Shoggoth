@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   cancelComposioWatchCard, formatMcpError, listComposioWatchCards, startComposioWatchCard, type ComposioWatchCard,
 } from "../api/mcpConnectors";
-import McpConnectorIcon from "./McpConnectorIcon";
+import McpConnectorIcon from "./ChatConnectorIcon";
 import McpConnectionRequests from "./McpConnectionRequests";
 import s from "../pages/ConnectorsPage.module.css";
 

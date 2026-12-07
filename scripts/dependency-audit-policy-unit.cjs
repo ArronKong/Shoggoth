@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { evaluateAudit, ADVISORY, REVIEW_EXPIRES } = require("./dependency-audit-policy.cjs");
+const { evaluateAudit, ADVISORY, REVIEW_EXPIRES, GLOB_ADVISORY, GLOB_REVIEW_EXPIRES } = require("./dependency-audit-policy.cjs");
 const root = path.resolve(__dirname, "..");
 const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
 const legacy = Object.entries(lock.packages).find(([name, pkg]) =>
@@ -67,4 +67,42 @@ test("network errors and malformed reports do not become passes", t => {
 
 test("the separately pinned legacy v5 source is verified as well", t => {
   const f = fixture(t, "5.1.9"); assert.equal(evaluateAudit(f.report, f.options).passed, true);
+});
+
+function globFixture(t) {
+  const legacyGlob = Object.entries(lock.packages).find(([name, pkg]) =>
+    name === "node_modules/glob" && pkg.version === "7.2.3" && pkg.dev);
+  assert(legacyGlob, "fixture requires the real locked legacy dev glob@7.2.3");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-audit-glob-"));
+  t.after(() => fs.rmSync(directory, { recursive: true }));
+  const installed = path.join(directory, legacyGlob[0]); fs.mkdirSync(installed, { recursive: true });
+  for (const name of ["package.json", "common.js", "glob.js"]) {
+    fs.copyFileSync(path.join(root, legacyGlob[0], name), path.join(installed, name));
+  }
+  fs.writeFileSync(path.join(directory, "package-lock.json"), JSON.stringify({ packages: { [legacyGlob[0]]: legacyGlob[1] } }));
+  const report = { auditReportVersion: 2, vulnerabilities: {
+    glob: { severity: "moderate", range: "<=14.0.5", nodes: [legacyGlob[0]],
+      via: [{ url: GLOB_ADVISORY, name: "glob", severity: "moderate", range: "<=14.0.5" }] },
+    rimraf: { severity: "moderate", via: ["glob"] },
+    builder: { severity: "moderate", via: ["rimraf", "dmg"] },
+    dmg: { severity: "moderate", via: ["builder"] },
+  } };
+  return { directory, installed, legacyGlob, report, options: { root: directory, now: Date.parse("2026-12-07T00:00:00Z") } };
+}
+
+test("accepts verified dev-only legacy glob@7.2.3 and blocks tampered, production, or expired cases", t => {
+  const f = globFixture(t);
+  const ok = evaluateAudit(f.report, f.options);
+  assert.equal(ok.passed, true);
+  assert.equal(ok.reviewedAdvisory, GLOB_ADVISORY);
+  assert.equal(ok.reviewedBuildRecords.length, 4);
+  assert.equal(evaluateAudit(f.report, { ...f.options, now: GLOB_REVIEW_EXPIRES }).passed, false);
+
+  fs.appendFileSync(path.join(f.installed, "common.js"), "\n// tampered\n");
+  assert.equal(evaluateAudit(f.report, f.options).passed, false);
+
+  const fProd = globFixture(t);
+  const prodEntry = structuredClone(fProd.legacyGlob[1]); delete prodEntry.dev;
+  fs.writeFileSync(path.join(fProd.directory, "package-lock.json"), JSON.stringify({ packages: { [fProd.legacyGlob[0]]: prodEntry } }));
+  assert.equal(evaluateAudit(fProd.report, fProd.options).passed, false);
 });

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import mediaTypes from "../../../managed-agent-file-media-types.json";
 import { getManagedAgentFile, managedAgentFileUrl } from "../api/client";
@@ -174,10 +174,22 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
   );
 }
 
-export default function ChatPublishedMedia({ markdownParts, onOpen }: {
+type ChatPublishedMediaProps = {
   markdownParts: readonly string[];
   onOpen: (src: string, kind: MediaKind) => void;
-}) {
+};
+
+function arePublishedMediaPropsEqual(prev: ChatPublishedMediaProps, next: ChatPublishedMediaProps): boolean {
+  if (prev.onOpen !== next.onOpen) return false;
+  if (prev.markdownParts === next.markdownParts) return true;
+  if (prev.markdownParts.length !== next.markdownParts.length) return false;
+  for (let i = 0; i < prev.markdownParts.length; i += 1) {
+    if (prev.markdownParts[i] !== next.markdownParts[i]) return false;
+  }
+  return true;
+}
+
+const ChatPublishedMedia = memo(function ChatPublishedMedia({ markdownParts, onOpen }: ChatPublishedMediaProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
   const imageContext = useContext(ChatMediaContext);
@@ -208,4 +220,6 @@ export default function ChatPublishedMedia({ markdownParts, onOpen }: {
       {nearViewport && sessionImages.map(image => <SessionImageMedia key={image.src} image={image} onOpen={onOpen} />)}
     </div>
   );
-}
+}, arePublishedMediaPropsEqual);
+
+export default ChatPublishedMedia;

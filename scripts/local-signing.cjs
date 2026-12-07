@@ -28,7 +28,7 @@
 //   node scripts/local-signing.cjs trust     mark the CA trusted for code signing (once)
 //   node scripts/local-signing.cjs verify    sign two scratch files and check the requirement
 //   node scripts/local-signing.cjs run -- <command...>
-//                                            run a build with the SHOGGOTH_CODESIGN_* environment set
+//                                            run a legacy signing check with the SHOGGOTH_CODESIGN_* environment set
 //   node scripts/local-signing.cjs env       print those exports (the keychain still has to be in the
 //                                            search list while signing; `run` does that for you)
 const crypto = require("node:crypto");

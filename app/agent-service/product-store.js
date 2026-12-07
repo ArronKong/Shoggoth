@@ -855,6 +855,42 @@ class JsonlProductStore extends ProductStore {
     this.workRunIdempotency = new Map();
     this.runNotes = new Map();
     this.mcpToolCalls = new Map();
+    this.workRunsVersion = 0;
+    this.workRunsIndexVersion = -1;
+    this.workRunsBySourceAndId = new Map();
+    this.workRunsBySource = new Map();
+    this.workRunsByProfile = new Map();
+    this.workRunReadOnlyCache = new Map();
+    this.runNoteCountByRun = new Map();
+  }
+
+  #bumpWorkRunsVersion(mutatedId = null) {
+    this.workRunsVersion += 1;
+    if (mutatedId === null) this.workRunReadOnlyCache.clear();
+    else this.workRunReadOnlyCache.delete(mutatedId);
+  }
+
+  #ensureWorkRunsIndex() {
+    if (this.workRunsIndexVersion === this.workRunsVersion) return;
+    const bySourceAndId = new Map();
+    const bySource = new Map();
+    const byProfile = new Map();
+    for (const run of this.workRuns.values()) {
+      const composite = `${run.source}\0${run.sourceId}`;
+      let list = bySourceAndId.get(composite);
+      if (!list) { list = []; bySourceAndId.set(composite, list); }
+      list.push(run);
+      let sList = bySource.get(run.source);
+      if (!sList) { sList = []; bySource.set(run.source, sList); }
+      sList.push(run);
+      let pList = byProfile.get(run.profileId);
+      if (!pList) { pList = []; byProfile.set(run.profileId, pList); }
+      pList.push(run);
+    }
+    this.workRunsBySourceAndId = bySourceAndId;
+    this.workRunsBySource = bySource;
+    this.workRunsByProfile = byProfile;
+    this.workRunsIndexVersion = this.workRunsVersion;
   }
 
   openReadOnly() {
@@ -862,7 +898,8 @@ class JsonlProductStore extends ProductStore {
     if (this.opened) return this;
     this.agentProfiles.clear(); this.modelProviders.clear(); this.runtimeAccounts.clear();
     this.runtimeAccountTombstones.clear(); this.workRuns.clear(); this.workRunIdempotency.clear();
-    this.runNotes.clear(); this.mcpToolCalls.clear(); this.lastEventSeq = 0;
+    this.runNotes.clear(); this.runNoteCountByRun.clear(); this.mcpToolCalls.clear(); this.lastEventSeq = 0;
+    this.#bumpWorkRunsVersion();
     this.commitUncertain = false; this.commitError = null;
     this.#readSnapshot(); this.#ensureDefaultRuntimeAccounts();
     this.#replayEventLog(); this.#assertAllReferences();
@@ -870,7 +907,7 @@ class JsonlProductStore extends ProductStore {
     return this;
   }
 
-  open() {
+  open({ deferDefaultProfile = false } = {}) {
     if (this.readOnly) return this.openReadOnly();
     if (this.opened) return this;
     this.fs.mkdirSync(this.paths.stateDir, { recursive: true, mode: 0o700 });
@@ -881,7 +918,9 @@ class JsonlProductStore extends ProductStore {
     this.workRuns.clear();
     this.workRunIdempotency.clear();
     this.runNotes.clear();
+    this.runNoteCountByRun.clear();
     this.mcpToolCalls.clear();
+    this.#bumpWorkRunsVersion();
     this.lastEventSeq = 0;
     this.commitUncertain = false;
     this.commitError = null;
@@ -898,6 +937,14 @@ class JsonlProductStore extends ProductStore {
       this.legacySourceFiles.clear();
     });
     this.opened = true;
+    if (!deferDefaultProfile) {
+      this.ensureDefaultProfile();
+    }
+    return this;
+  }
+
+  ensureDefaultProfile() {
+    this.#assertOpen();
     if (!this.agentProfiles.has(DEFAULT_AGENT_PROFILE_ID)) {
       const profile = defaultAgentProfile(this.now());
       this.beforeCreateDefaultAgentProfile?.(profile);
@@ -946,8 +993,14 @@ class JsonlProductStore extends ProductStore {
       this.workRunIdempotency.delete(this.workRuns.get(id).idempotencyKey);
       this.workRuns.delete(id);
     }
+    if (runs.size) this.#bumpWorkRunsVersion();
     for (const [id, note] of this.runNotes) {
-      if (note.profileId === profileId || runs.has(note.runId)) this.runNotes.delete(id);
+      if (note.profileId === profileId || runs.has(note.runId)) {
+        this.runNotes.delete(id);
+        const nextCount = (this.runNoteCountByRun.get(note.runId) || 1) - 1;
+        if (nextCount <= 0) this.runNoteCountByRun.delete(note.runId);
+        else this.runNoteCountByRun.set(note.runId, nextCount);
+      }
     }
     for (const [id, call] of this.mcpToolCalls) {
       if (ownsCall(call)) this.mcpToolCalls.delete(id);
@@ -1329,24 +1382,61 @@ class JsonlProductStore extends ProductStore {
 
   listWorkRuns(query = {}) {
     this.#assertOpen();
-    let runs = [...this.workRuns.values()];
-    for (const field of ["source", "sourceId", "profileId", "workspace", "status", "retryOf"]) {
-      if (query[field] !== undefined) runs = runs.filter((run) => run[field] === query[field]);
+    let base;
+    if (query.source !== undefined && query.sourceId !== undefined) {
+      this.#ensureWorkRunsIndex();
+      base = this.workRunsBySourceAndId.get(`${query.source}\0${query.sourceId}`) || [];
+    } else if (query.source !== undefined) {
+      this.#ensureWorkRunsIndex();
+      base = this.workRunsBySource.get(query.source) || [];
+    } else if (query.profileId !== undefined) {
+      this.#ensureWorkRunsIndex();
+      base = this.workRunsByProfile.get(query.profileId) || [];
+    } else {
+      base = this.workRuns.values();
     }
-    if (query.profileIds !== undefined) runs = runs.filter(run => query.profileIds.has(run.profileId));
-    if (query.sinceMs !== undefined) {
-      runs = runs.filter(run => (run.finishedAt ?? run.startedAt ?? run.createdAt) >= query.sinceMs);
+    const results = [];
+    for (const run of base) {
+      if (query.source !== undefined && run.source !== query.source) continue;
+      if (query.sourceId !== undefined && run.sourceId !== query.sourceId) continue;
+      if (query.profileId !== undefined && run.profileId !== query.profileId) continue;
+      if (query.workspace !== undefined && run.workspace !== query.workspace) continue;
+      if (query.status !== undefined && run.status !== query.status) continue;
+      if (query.retryOf !== undefined && run.retryOf !== query.retryOf) continue;
+      if (query.profileIds !== undefined && !query.profileIds.has(run.profileId)) continue;
+      if (query.sinceMs !== undefined && (run.finishedAt ?? run.startedAt ?? run.createdAt) < query.sinceMs) continue;
+      if (query.activeOnly === true && !ACTIVE_WORK_RUN_STATUSES.has(run.status)) continue;
+      if (query.runtimeSessionId !== undefined && run.runtimeSessionRef?.sessionId !== query.runtimeSessionId) continue;
+      results.push(workRunView(run));
     }
-    if (query.activeOnly === true) runs = runs.filter(run => ACTIVE_WORK_RUN_STATUSES.has(run.status));
-    if (query.runtimeSessionId !== undefined) {
-      runs = runs.filter((run) => run.runtimeSessionRef?.sessionId === query.runtimeSessionId);
-    }
-    return runs.map(workRunView);
+    return results;
   }
 
   getWorkRun(id) {
     this.#assertOpen();
     return workRunView(this.workRuns.get(id) || null);
+  }
+
+  getWorkRunReadOnly(id) {
+    this.#assertOpen();
+    const run = this.workRuns.get(id);
+    if (!run) return null;
+    let cached = this.workRunReadOnlyCache.get(id);
+    if (!cached) {
+      cached = Object.freeze({
+        ...run,
+        ...(run.runtimeSessionRef ? { runtimeSessionRef: Object.freeze({ ...run.runtimeSessionRef }) } : {}),
+        ...(run.runtimeTurnRef ? { runtimeTurnRef: Object.freeze({ ...run.runtimeTurnRef }) } : {}),
+        ...(run.runtimeAttemptRef ? { runtimeAttemptRef: Object.freeze({ ...run.runtimeAttemptRef }) } : {}),
+      });
+      this.workRunReadOnlyCache.set(id, cached);
+    }
+    return cached;
+  }
+
+  getWorkRunsVersion() {
+    this.#assertOpen();
+    return this.workRunsVersion;
   }
 
   *iterateWorkRuns() {
@@ -1419,13 +1509,13 @@ class JsonlProductStore extends ProductStore {
         && (run.source !== "kanban" || run.sourceId !== note.cardId))) {
       throw storeError("RUN_NOTE_REFERENCE_INVALID", "RunNote 的 Profile/Run/Card 引用无效");
     }
-    if (this.runNotes.size >= this.maxRunNotes
-      || [...this.runNotes.values()].filter((candidate) => candidate.runId === note.runId).length
-        >= this.maxRunNotesPerRun) {
+    const perRun = this.runNoteCountByRun.get(note.runId) || 0;
+    if (this.runNotes.size >= this.maxRunNotes || perRun >= this.maxRunNotesPerRun) {
       throw storeError("RUN_NOTE_CAPACITY", "RunNote 容量已满");
     }
     this.#append("run_note.add", note.id, { note });
     this.runNotes.set(note.id, note);
+    this.runNoteCountByRun.set(note.runId, perRun + 1);
     return clone(note);
   }
 
@@ -1632,6 +1722,7 @@ class JsonlProductStore extends ProductStore {
     this.#append("work_run.put", run.id, { run });
     this.workRuns.set(run.id, run);
     this.workRunIdempotency.set(run.idempotencyKey, run.id);
+    this.#bumpWorkRunsVersion(run.id);
     return workRunView(run);
   }
 
@@ -1685,6 +1776,7 @@ class JsonlProductStore extends ProductStore {
     this.#assertActiveThreadUnique(run, "THREAD_ACTIVE_TURN_CONFLICT");
     this.#append("work_run.put", run.id, { run }, false);
     this.workRuns.set(run.id, run);
+    this.#bumpWorkRunsVersion(run.id);
     return workRunView(run);
   }
 
@@ -2025,6 +2117,7 @@ class JsonlProductStore extends ProductStore {
     this.#assertActiveThreadUnique(run, corruptCode);
     this.workRuns.set(run.id, run);
     this.workRunIdempotency.set(run.idempotencyKey, run.id);
+    this.#bumpWorkRunsVersion(run.id);
   }
 
   #applyRunNoteFromDisk(note, source) {
@@ -2036,12 +2129,12 @@ class JsonlProductStore extends ProductStore {
         && (run.source !== "kanban" || run.sourceId !== note.cardId))) {
       throw storeError(corruptCode, `${source} 的 RunNote 引用或身份无效`);
     }
-    if (this.runNotes.size >= this.maxRunNotes
-      || [...this.runNotes.values()].filter((candidate) => candidate.runId === note.runId).length
-        >= this.maxRunNotesPerRun) {
+    const perRun = this.runNoteCountByRun.get(note.runId) || 0;
+    if (this.runNotes.size >= this.maxRunNotes || perRun >= this.maxRunNotesPerRun) {
       throw storeError(corruptCode, `${source} 的 RunNote 超过容量`);
     }
     this.runNotes.set(note.id, note);
+    this.runNoteCountByRun.set(note.runId, perRun + 1);
   }
 
   #applyMcpToolCallFromDisk(call, source) {

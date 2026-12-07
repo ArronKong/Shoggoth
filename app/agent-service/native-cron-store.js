@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { types: utilTypes } = require("node:util");
-const { CronExpressionParser } = require("cron-parser");
+const { CronExpressionParser, CronDate } = require("cron-parser");
 const {
   atomicWritePrivateFile,
   preparePrivateParent,
@@ -141,6 +141,29 @@ function validWorkspace(value) {
   return value === null || (validText(value, 4096) && path.isAbsolute(value));
 }
 
+const CRON_EXPRESSION_CACHE = new Map();
+const MAX_CRON_EXPRESSION_CACHE = 256;
+const NEXT_CRON_OCCURRENCE_CACHE = new Map();
+const MAX_NEXT_CRON_OCCURRENCE_CACHE = 1024;
+
+function getCachedCronExpression(expr, tz, currentDate) {
+  const key = `${tz}\0${expr}`;
+  const cached = CRON_EXPRESSION_CACHE.get(key);
+  if (cached) {
+    if (currentDate !== undefined) cached.reset(new CronDate(currentDate, tz));
+    return cached;
+  }
+  const parsed = CronExpressionParser.parse(expr, {
+    currentDate: currentDate ?? new Date(0),
+    tz,
+  });
+  if (CRON_EXPRESSION_CACHE.size >= MAX_CRON_EXPRESSION_CACHE) {
+    CRON_EXPRESSION_CACHE.delete(CRON_EXPRESSION_CACHE.keys().next().value);
+  }
+  CRON_EXPRESSION_CACHE.set(key, parsed);
+  return parsed;
+}
+
 function scheduleError(corrupt = false) {
   return cronError(
     corrupt ? "CRON_STORE_CORRUPT" : "CRON_SCHEDULE_INVALID",
@@ -171,7 +194,7 @@ function normalizeScheduleData(value, corrupt = false) {
     }
     try {
       // Cron 语义（字段范围、组合约束和 IANA timezone）只由固定版本 parser 判定。
-      CronExpressionParser.parse(value.expr, { currentDate: new Date(0), tz: value.tz });
+      getCachedCronExpression(value.expr, value.tz);
     } catch {
       throw scheduleError(corrupt);
     }
@@ -188,11 +211,11 @@ function normalizeSchedule(value, corrupt = false) {
   return normalizeScheduleData(snapshot, corrupt);
 }
 
-function computeNextOccurrence(schedule, afterMs) {
+function computeNextOccurrence(schedule, afterMs, options = {}) {
   if (!validTimestamp(afterMs)) {
     throw cronError("CRON_TIMESTAMP_INVALID", "next occurrence 基准时间无效");
   }
-  const normalized = normalizeSchedule(schedule);
+  const normalized = options?.normalized === true ? schedule : normalizeSchedule(schedule);
   if (normalized.kind === "at") return normalized.at > afterMs ? normalized.at : null;
   if (normalized.kind === "every") {
     const anchor = BigInt(normalized.anchorMs);
@@ -203,17 +226,26 @@ function computeNextOccurrence(schedule, afterMs) {
       : anchor + (((after - anchor) / every) + 1n) * every;
     return occurrence <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(occurrence) : null;
   }
+  const cacheKey = `${normalized.tz}\0${normalized.expr}\0${afterMs}`;
+  if (NEXT_CRON_OCCURRENCE_CACHE.has(cacheKey)) {
+    return NEXT_CRON_OCCURRENCE_CACHE.get(cacheKey);
+  }
   const currentDate = new Date(afterMs);
   if (!Number.isFinite(currentDate.getTime())) return null;
+  let result = null;
   try {
-    const occurrence = CronExpressionParser.parse(normalized.expr, {
-      currentDate,
-      tz: normalized.tz,
-    }).next().getTime();
-    return validTimestamp(occurrence) && occurrence > afterMs ? occurrence : null;
+    const parsed = getCachedCronExpression(normalized.expr, normalized.tz, currentDate);
+    const occurrence = parsed.next().getTime();
+    result = validTimestamp(occurrence) && occurrence > afterMs ? occurrence : null;
   } catch {
-    return null;
+    CRON_EXPRESSION_CACHE.delete(`${normalized.tz}\0${normalized.expr}`);
+    result = null;
   }
+  if (NEXT_CRON_OCCURRENCE_CACHE.size >= MAX_NEXT_CRON_OCCURRENCE_CACHE) {
+    NEXT_CRON_OCCURRENCE_CACHE.delete(NEXT_CRON_OCCURRENCE_CACHE.keys().next().value);
+  }
+  NEXT_CRON_OCCURRENCE_CACHE.set(cacheKey, result);
+  return result;
 }
 
 function jobError(corrupt = false) {
@@ -264,7 +296,7 @@ function normalizeJob(value, corrupt = false) {
     return result;
   }
   let expected;
-  try { expected = computeNextOccurrence(schedule, result.updatedAt); } catch {
+  try { expected = computeNextOccurrence(schedule, result.updatedAt, { normalized: true }); } catch {
     throw nextRunError(corrupt);
   }
   if (expected === null || result.nextRunAt !== expected) throw nextRunError(corrupt);
@@ -933,7 +965,7 @@ class NativeCronStore {
   #refreshWindow(time, persist = true) {
     const candidate = this.#windowCandidate(time, persist);
     if (candidate === this.container) return;
-    this.container = persist ? this.#write(candidate) : validateContainer(candidate);
+    this.container = persist ? this.#write(candidate, { prevalidated: true }) : candidate;
   }
 
   #windowCandidate(time, persist = false) {
@@ -967,10 +999,12 @@ class NativeCronStore {
     }
   }
 
-  #write(candidate) {
-    const validated = validateContainer(candidate);
-    this.#assertExternalReferences(validated);
-    assertNoSensitive(validated, this.isSensitiveValue);
+  #write(candidate, { prevalidated = false } = {}) {
+    const validated = prevalidated ? candidate : validateContainer(candidate);
+    if (!prevalidated) {
+      this.#assertExternalReferences(validated);
+      assertNoSensitive(validated, this.isSensitiveValue);
+    }
     const serialized = `${JSON.stringify(validated)}\n`;
     if (Buffer.byteLength(serialized, "utf8") > MAX_NATIVE_CRON_STORE_BYTES) {
       throw cronError("CRON_CAPACITY", "Native Cron 文件容量已满");

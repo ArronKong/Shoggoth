@@ -100,9 +100,9 @@ export default function App() {
         direction: "horizontal",
         nodeWidth: 96,
         nodeHeight: 40,
-        rankGap: 72,
+        rankGap: 52,
         nodeGap: 32,
-        padding: 20,
+        padding: 12,
       }),
     [],
   );
@@ -878,7 +878,9 @@ width: wide`}</CodeBlock>
         <Legend names={["示例步骤"] } dots />
         <svg
           width="100%"
+          height={dag.height}
           viewBox={`0 0 ${dag.width} ${dag.height}`}
+          preserveAspectRatio="xMinYMid meet"
           role="img"
           aria-label="用 computeDAGLayout 和 SvgArrow 绘制的示例流程"
         >
@@ -904,7 +906,8 @@ width: wide`}</CodeBlock>
               />
               <text
                 x={node.x + 48}
-                y={node.y + 26}
+                y={node.y + 20}
+                dominantBaseline="central"
                 textAnchor="middle"
                 fill={theme.text.primary}
                 fontFamily={theme.font.family}

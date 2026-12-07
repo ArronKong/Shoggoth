@@ -149,6 +149,10 @@
   background: var(--ui-surface-1);
 }
 .management-page.settings-page .settings-service-hero .settings-service-bottom p { flex: 1 1 220px; margin: 0; color: var(--settings-muted-surface-1); font-size: 12px; line-height: 18px; text-align: right; }
+.management-page.settings-page .settings-service-quit { flex: 1 1 100%; min-width: 0; }
+.management-page.settings-page .settings-service-quit > label { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 16px; }
+.settings-quit-impact { margin: 8px 0 0; padding-inline-start: 1.2em; }
+.settings-quit-impact li + li { margin-top: 6px; }
 
 /* ── Backend cards ──────────────────────────────────────────────────── */
 

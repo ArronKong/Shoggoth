@@ -522,18 +522,18 @@
     },
     {
       "name": "dompurify",
-      "version": "3.4.17",
+      "version": "3.5.1",
       "license": "(MPL-2.0 OR Apache-2.0)",
-      "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+      "integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
       "distributed": true,
       "scopes": [
         "frontend"
       ],
       "licenseFiles": [
-        "licenses/npm/dompurify@3.4.17/LICENSE",
-        "licenses/npm/dompurify@3.4.17/LICENSE-MPL"
+        "licenses/npm/dompurify@3.5.1/LICENSE",
+        "licenses/npm/dompurify@3.5.1/LICENSE-MPL"
       ],
-      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz",
+      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
       "selectedLicense": "Apache-2.0"
     },
     {

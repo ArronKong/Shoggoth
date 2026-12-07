@@ -163,7 +163,6 @@ export function PageHero({ children, eyebrow, eyebrowMark }: PageHeroProps): Rea
 
 export function Gallery({ photos, height = 340 }: GalleryProps): React.JSX.Element | null {
   const host = useContext(PageHostContext);
-  const theme = useGrokTheme();
   const [index, setIndex] = useState(0);
   const list = photos.slice(0, 8);
   if (list.length === 0) return null;
@@ -188,45 +187,25 @@ export function Gallery({ photos, height = 340 }: GalleryProps): React.JSX.Eleme
         <>
           <button
             type="button"
+            className="spk-gallery-arrow spk-gallery-arrow--previous"
             aria-label="上一张"
             onClick={() => setIndex((i) => (i - 1 + list.length) % list.length)}
-            style={{
-              position: "absolute",
-              left: 12,
-              top: "50%",
-              transform: "translateY(-50%)",
-              width: 32,
-              height: 32,
-              borderRadius: 999,
-              border: `1px solid ${theme.border.default}`,
-              background: theme.bg.elevated,
-              color: theme.text.primary,
-              cursor: "pointer",
-              opacity: 0.9,
-            }}
           >
-            ‹
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">
+              <path d="M15.5 5 8.5 12l7 7" fill="none" stroke="currentColor"
+                strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
           <button
             type="button"
+            className="spk-gallery-arrow spk-gallery-arrow--next"
             aria-label="下一张"
             onClick={() => setIndex((i) => (i + 1) % list.length)}
-            style={{
-              position: "absolute",
-              right: 12,
-              top: "50%",
-              transform: "translateY(-50%)",
-              width: 32,
-              height: 32,
-              borderRadius: 999,
-              border: `1px solid ${theme.border.default}`,
-              background: theme.bg.elevated,
-              color: theme.text.primary,
-              cursor: "pointer",
-              opacity: 0.9,
-            }}
           >
-            ›
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">
+              <path d="M8.5 5 15.5 12l-7 7" fill="none" stroke="currentColor"
+                strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
           <div
             style={{

@@ -15,9 +15,12 @@ function readableFrame(frame) {
   return frame;
 }
 function encodeNativeChatFrames(raw, supported = true) {
+  if (typeof raw === "string" && !raw.includes('"nativeUiVersion":1')) return [raw];
   const frame = typeof raw === "string" ? JSON.parse(raw) : raw;
   if (!nativeChatFrame(frame)) return [typeof raw === "string" ? raw : JSON.stringify(raw)];
-  let serialized = JSON.stringify(supported ? frame : readableFrame(frame));
+  let serialized = supported && typeof raw === "string"
+    ? raw
+    : JSON.stringify(supported ? frame : readableFrame(frame));
   if (!supported && Buffer.byteLength(serialized) > MAX_FRAME) {
     // A client that did not opt into fragmentation gets bounded text summaries.
     // It cannot be sent an unrecognized fragment or an oversized JSON frame.

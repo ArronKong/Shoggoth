@@ -1,9 +1,11 @@
 import '../i18n/groupReferenceResources';
+import '../i18n/groupErrorResources';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Modal from '../components/Modal';
 import { searchGlobalChats } from '../api/client';
 import type { GlobalChatSearchHit, GlobalChatSearchResult } from '../types';
+import { formatGroupError } from '../lib/groupErrorMessages';
 import { groupReferenceExcerpt } from '../lib/groupReferenceExcerpt';
 import styles from './GroupChatReference.module.css';
 
@@ -31,7 +33,7 @@ export default function GroupChatReference({ onClose, onInsert }: { onClose(): v
       if (next.query !== q || !Array.isArray(next.results)) throw new Error(t('groupChat.reference.invalid'));
       setPage(previous => ({ ...next, results: more && previous?.query === q ? [...previous.results, ...next.results] : next.results }));
     } catch (cause) {
-      if (token === generation.current && !abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+      if (token === generation.current && !abort.signal.aborted) setError(formatGroupError(cause, t));
     } finally { if (token === generation.current) setLoading(false); }
   };
   const excerpt = selected ? groupReferenceExcerpt(selected.hit, text, selected.collectedAt, {

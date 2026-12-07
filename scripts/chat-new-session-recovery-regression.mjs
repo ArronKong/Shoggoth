@@ -104,17 +104,17 @@ assert.doesNotMatch(
 );
 assert.match(
   pageSource,
-  /case "new":[\s\S]{0,3000}send\("sessions\.create"/,
-  "/new 必须通过 sessions.create 创建独立会话",
+  /case "new":\s*await createChatSession\(key, args\)/,
+  "/new 必须复用新会话创建流程",
 );
 assert.doesNotMatch(
   pageSource,
-  /case "new":[\s\S]{0,1800}requestPrompt\(/,
+  /const createChatSession =[\s\S]{0,1800}requestPrompt\(/,
   "裸 /new 不得弹出工作区输入框",
 );
 assert.match(
   pageSource,
-  /case "new":[\s\S]{0,3000}send\("sessions\.create",\s*\{[\s\S]{0,500}parentSessionKey:\s*key/,
+  /const createChatSession =[\s\S]{0,3000}send\("sessions\.create",\s*\{[\s\S]{0,500}parentSessionKey:\s*key/,
   "/new 必须保留当前会话关联及模型选择",
 );
 assert.match(
@@ -129,7 +129,7 @@ assert.match(
 );
 assert.match(
   pageSource,
-  /ensureSessionRow\(newKey,\s*Date\.now\(\),\s*\{[\s\S]{0,500}model:\s*active\?\.model[\s\S]{0,500}\}\);[\s\S]{0,120}openSession\(newKey\)/,
+  /ensureSessionRow\(newKey,\s*Date\.now\(\),\s*\{[\s\S]{0,500}model:\s*active\?\.model[\s\S]{0,500}\}\);[\s\S]{0,220}openSession\(newKey\)/,
   "/new 必须先登记带模型元数据的 canonical synthetic row，再打开会话",
 );
 assert.match(
@@ -143,18 +143,18 @@ assert.doesNotMatch(
   "ChatPage 的 /new 模型 hints 不得特判 Hermes",
 );
 
-// Execute the production /new branch so null (Agent default) cannot silently
+// Execute the production creation handler so null (Agent default) cannot silently
 // become an omitted workspace (parent inheritance) in the actual request.
 const pageAst = ts.createSourceFile("ChatPage.tsx", pageSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let newClause;
+let createHandler;
 const findNew = node => {
-  if (ts.isCaseClause(node) && ts.isStringLiteral(node.expression) && node.expression.text === "new") newClause = node;
+  if (ts.isVariableDeclaration(node) && node.name.getText(pageAst) === "createChatSession") createHandler = node.initializer;
   ts.forEachChild(node, findNew);
 };
 findNew(pageAst);
-assert.ok(newClause, "必须能执行真实 /new 分支");
+assert.ok(createHandler, "必须能执行真实会话创建流程");
 const handlerSource = ts.transpileModule(
-  `globalThis.runNew = async (key, args) => { ${newClause.statements.map(node => node.getText(pageAst)).join("\n")} };`,
+  `globalThis.runNew = ${createHandler.getText(pageAst)};`,
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
 ).outputText;
 for (const [backendId, native, args, expectedWorkspace] of [
@@ -183,8 +183,10 @@ for (const [backendId, native, args, expectedWorkspace] of [
       agentOf: () => `${backendId}-fixture`, backendOfSession: () => backendId,
       chatBackendDescriptors: new Map([[backendId, { surfaces: { agentHarness: native } }]]),
       models: [], active, modelsBackendRef: { current: backendId }, inheritedModelChoice: () => undefined,
-      setToast: value => toasts.push(value), t: value => value,
-      pushLocal: () => assert.fail("/new 不应要求输入工作区或报告缺失 key"),
+      creatingSessionKeys: { current: new Set() }, sessionOpenIntentRef: { current: 0 },
+      activeKeyRef: { current: key }, activeGroupIdRef: { current: null },
+      setToast: update => toasts.push(typeof update === "function" ? update(toasts.at(-1)) : update), t: value => value,
+      focusComposer: () => {},
       send: async (method, params) => { requests.push({ method, params }); return { payload: { key: newKey, permissionMode: createdPermissionMode } }; },
       ensureSessionRow: (rowKey, updatedAt, seed) => { registered.push(rowKey); syntheticRow = seed; },
       openSession: rowKey => {
@@ -195,7 +197,7 @@ for (const [backendId, native, args, expectedWorkspace] of [
       setTimeout: () => {},
     };
     vm.runInNewContext(handlerSource, context);
-    assert.equal(await context.runNew(key, args), true);
+    await context.runNew(key, args);
     assert.equal(requests.length, 1, "/new 只创建一次会话，不发送模型请求");
     const [{ method, params }] = requests;
     assert.equal(method, "sessions.create");

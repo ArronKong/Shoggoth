@@ -2615,6 +2615,7 @@ export interface AppConfig {
   hermesRemotes: HermesRemote[];
   /** 退出 app 时保留本地 spawn 的 Hermes dashboard 进程，留给下次启动复用（默认 true）。 */
   hermesKeepAlive: boolean;
+  stopBackendOnQuit?: boolean;
   /** 多 Agent 群聊入口开关（默认开）；关闭后群与历史保留。旧配置没有这个字段时视为开。 */
   groupChatEnabled?: boolean;
   /** Gate for admitting new cooperative requests; accepted executions retain their recovery identity. */
@@ -3963,6 +3964,12 @@ export interface WatchMessageDetails {
   sources: Array<{ label: string; href?: string; detail?: string }>;
 }
 
+export interface RuntimeFailureDetail {
+  message: string;
+  httpStatus?: number;
+  upstreamCode?: string;
+}
+
 export interface GroupChatMessage {
   id: string;
   groupId: string;
@@ -3973,7 +3980,7 @@ export interface GroupChatMessage {
   mentions: { memberIds: string[]; broadcast: boolean; unresolved: string[]; unsupportedBroadcast?: boolean };
   // 旧机制留下的事件（任务、协调者等）仍在历史里，统一显示成一行「群状态更新」。
   system?: { eventType: "renamed" | "member_added" | "member_removed" | "turn_failed" | "turn_stopped" | "work_done" | "session_renewed" | string;
-    memberId?: string; name?: string; previousName?: string; errorCode?: string };
+    memberId?: string; name?: string; previousName?: string; errorCode?: string; failure?: RuntimeFailureDetail };
   fullResult?: { bytes: number; digest: string };
   watchDetails?: WatchMessageDetails;
   handoffs?: Array<{ memberId: string; excerpt: string }>;

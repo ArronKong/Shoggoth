@@ -61,6 +61,10 @@ function syncDocumentLocale(lng: string) {
 i18next.on("languageChanged", syncDocumentLocale);
 syncDocumentLocale(initialLng);
 
+export async function ensureLocaleLoaded(_locale?: string | null): Promise<void> {
+  /* Node/esbuild bundle already includes all locales synchronously. */
+}
+
 // Electron preload 会先写 localStorage；standalone 浏览器没有 preload，必须在首个
 // React render 前把 config.locale 应用到同一缓存与 i18next，避免一直沿用旧缓存/系统值。
 export async function applyConfiguredLocale(locale: string | null | undefined): Promise<void> {
