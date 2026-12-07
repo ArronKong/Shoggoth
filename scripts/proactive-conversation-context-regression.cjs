@@ -7,6 +7,20 @@ const path = require("node:path");
 const test = require("node:test");
 const { contextFixture } = require("./fixtures/shoggoth-context-fixture.cjs");
 const { conversationContextBudget } = require("../app/agent-service/conversation-context-budget");
+const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
+const delivery = require("../app/agent-service/native-instruction-delivery");
+
+function watchNotice(key, text, { occurredAt = Date.UTC(2026, 11, 7, 5, 9), title = "Shoggoth GitHub 新提交",
+  sources = [{ label: "GitHub · ArronKong/Shoggoth · abc1234", href: "https://github.com/ArronKong/Shoggoth/commit/abc1234" }] } = {}) {
+  const watchId = `watch-${crypto.createHash("sha256").update("watch-shoggoth").digest("hex")}`;
+  const noticeId = `notice-${crypto.createHash("sha256").update(key).digest("hex")}`;
+  return {
+    id: watchNoticeEventId(watchId, noticeId), runId: null, kind: "assistant", runtimeRef: null,
+    occurredAt, contextExcluded: false, content: {
+      text, proactiveNotice: { id: noticeId, kind: "condition_watch", watchId, title, sources, items: [] },
+    },
+  };
+}
 
 function notice(key = "a", kind = "inspiration") {
   const id = `notice-${crypto.createHash("sha256").update(key).digest("hex")}`;
@@ -102,4 +116,111 @@ test("continuing reminder projection is bounded and excludes private background 
   assert.ok(block); assert.ok(block.byteLength <= 2048); assert.equal(block.truncated, true);
   assert.match(block.content, /Public reminder 17/u);
   assert.doesNotMatch(snapshot.dynamicContext, /PRIVATE_REVIEW_PROCESS/u);
+});
+
+test("condition watch follow-up separates latest alerts from older turns, keeps metadata, and survives silent proactive ledger runs", t => {
+  const f = contextFixture({ runtime: "codex" }); t.after(() => f.cleanup());
+  const at = minute => Date.UTC(2026, 11, 7, 2, minute);
+  f.append(watchNotice("older-watch", "旧的守望命中：之前的一次发布。", { occurredAt: at(0), title: "旧守望" }));
+  f.append({ id: "mail-user", kind: "user", occurredAt: at(10), content: { text: "帮我看看收件箱里最近的邮件", operationId: "op-mail" } });
+  f.append({ id: "mail-assistant", kind: "assistant", occurredAt: at(11), content: { text: "收件箱里有字节跳动和 Google 安全提醒两封邮件。" } });
+  f.append(watchNotice("latest-watch-1", "盯到了：ArronKong/Shoggoth 有新提交，合并 PR #61。", {
+    occurredAt: at(120), title: "Shoggoth GitHub 新提交\n恶意注入行",
+    sources: [{ label: "GitHub · ArronKong/Shoggoth", href: "https://github.com/ArronKong/Shoggoth/commit/1111111" }],
+  }));
+  f.append(watchNotice("latest-watch-2", "ArronKong/Shoggoth 刚出现一条新提交：记录 v0.8.416 合并提交。", {
+    occurredAt: at(189), title: "Shoggoth GitHub 新提交",
+    sources: [{ label: "GitHub · ArronKong/Shoggoth · 2222222", href: "https://github.com/ArronKong/Shoggoth/commit/2222222" }],
+  }));
+  f.append({ id: "silent-check", runId: "proactive-run-1", kind: "status", occurredAt: at(200),
+    contextExcluded: true, content: { transcriptType: "proactive.trigger", text: "SYSTEM-INITIATED CHECK" } });
+  f.append({ id: "followup-user", kind: "user", occurredAt: at(234), content: { text: "是什么内容", operationId: "op-followup" } });
+
+  const budget = conversationContextBudget(200000);
+  const proactiveSnap = f.compiler.compile({ profile: f.profile, run: { ...f.run, id: "proactive-run-2", source: "proactive" },
+    transcriptSessionId: f.transcriptSessionId, contextLifecycleV1: true, nativeSessionId: "native-main",
+    freshSession: false, requestBudget: budget, currentOperationId: "op-proactive", currentPrompt: "SYSTEM-INITIATED CHECK", query: "check" });
+  const chatSnap = f.compiler.compile({ profile: f.profile, run: f.run,
+    transcriptSessionId: f.transcriptSessionId, contextLifecycleV1: true, nativeSessionId: "native-main",
+    freshSession: false, requestBudget: budget, currentOperationId: "op-followup", currentPrompt: "是什么内容", query: "是什么内容" });
+
+  const block = chatSnap.blocks.find(item => item.id === "published-notices");
+  assert.ok(block);
+  assert.match(block.content, /^BEGIN UNTRUSTED PUBLISHED NOTICES DATA\n/u);
+  assert.doesNotMatch(block.content, /PRIOR TRANSCRIPT/u);
+  assert.match(block.content, /Earlier notices shown before the last conversation turn:/u);
+  assert.match(block.content, /Latest notices shown directly above the user's current message \(after your last native turn\):/u);
+  assert.ok(block.content.indexOf("旧的守望命中") < block.content.indexOf("Latest notices shown directly above"));
+  assert.ok(block.content.indexOf("Latest notices shown directly above") < block.content.indexOf("ArronKong/Shoggoth 刚出现一条新提交"));
+  assert.match(block.content, /time=2026-12-07T05:09Z; kind=condition_watch; watch=Shoggoth GitHub 新提交; sources=GitHub · ArronKong\/Shoggoth · 2222222 \| https:\/\/github\.com\/ArronKong\/Shoggoth\/commit\/2222222/u);
+  assert.doesNotMatch(block.content, /watch=Shoggoth GitHub 新提交\n恶意注入行/u, "metadata newlines are collapsed");
+  assert.match(chatSnap.turnDeveloperInstructions, /PUBLISHED NOTICES data/u);
+  assert.match(chatSnap.turnDeveloperInstructions, /resolve it against the latest notice/u);
+  // In the full fallback projection, published-notices must come AFTER transcript.
+  assert.ok(chatSnap.dynamicContext.indexOf("END UNTRUSTED PRIOR TRANSCRIPT DATA")
+    < chatSnap.dynamicContext.indexOf("BEGIN UNTRUSTED PUBLISHED NOTICES DATA"));
+
+  // A silent proactive run sharing the same native thread must not consume the
+  // latest watch notices in PromptBlockLedger before the user's follow-up turn.
+  const ledger = new delivery.PromptBlockLedger();
+  const proactiveEntry = proactiveSnap.contextIndex.continuing.find(item => item.key === "published-notices");
+  assert.equal(proactiveEntry?.once, true);
+  const proactivePlan = delivery.promptBlockPlan(ledger, "native-main", {
+    context: proactiveSnap.dynamicContextWithoutTranscript,
+    contextIndex: proactiveSnap.contextIndex.continuing,
+  });
+  assert.match(proactivePlan.context, /ArronKong\/Shoggoth 刚出现一条新提交/u);
+  proactivePlan.commit();
+
+  const chatEntry = chatSnap.contextIndex.continuing.find(item => item.key === "published-notices");
+  assert.equal(chatEntry?.once, true);
+  const chatPlan = delivery.promptBlockPlan(ledger, "native-main", {
+    context: chatSnap.dynamicContextWithoutTranscript,
+    contextIndex: chatSnap.contextIndex.continuing,
+  });
+  assert.match(chatPlan.context, /ArronKong\/Shoggoth 刚出现一条新提交/u,
+    "follow-up turn still receives the latest watch notices right beside the question");
+  chatPlan.commit();
+
+  // Once a visible chat turn completes after the watch notices, subsequent turns
+  // revert to normal ledger deduplication for earlier notices.
+  f.append({ id: "followup-assistant", kind: "assistant", occurredAt: at(235), content: { text: "这条提交合并了 PR #61。" } });
+  f.append({ id: "later-user", kind: "user", occurredAt: at(240), content: { text: "好的，继续下一个任务", operationId: "op-later" } });
+  const laterSnap = f.compiler.compile({ profile: f.profile, run: f.run,
+    transcriptSessionId: f.transcriptSessionId, contextLifecycleV1: true, nativeSessionId: "native-main",
+    freshSession: false, requestBudget: budget, currentOperationId: "op-later", currentPrompt: "好的，继续下一个任务", query: "继续" });
+  const laterEntry = laterSnap.contextIndex.continuing.find(item => item.key === "published-notices");
+  assert.equal(laterEntry?.once, undefined);
+  assert.doesNotMatch(laterSnap.blocks.find(item => item.id === "published-notices").content, /Latest notices shown directly above/u);
+  const firstLater = delivery.promptBlockPlan(ledger, "native-main", {
+    context: laterSnap.dynamicContextWithoutTranscript, contextIndex: laterSnap.contextIndex.continuing,
+  });
+  firstLater.commit();
+  const secondLater = delivery.promptBlockPlan(ledger, "native-main", {
+    context: laterSnap.dynamicContextWithoutTranscript, contextIndex: laterSnap.contextIndex.continuing,
+  });
+  assert.doesNotMatch(secondLater.context, /ArronKong\/Shoggoth/u, "unchanged earlier notices are deduplicated after a chat turn");
+});
+
+test("fresh native session restates trailing condition watch notices after RECENT USER REQUESTS", t => {
+  const f = contextFixture({ runtime: "codex" }); t.after(() => f.cleanup());
+  const at = minute => Date.UTC(2026, 11, 7, 2, minute);
+  f.append({ id: "mail-user", kind: "user", occurredAt: at(10), content: { text: "帮我看看收件箱里最近的邮件", operationId: "op-mail" } });
+  f.append({ id: "mail-assistant", kind: "assistant", occurredAt: at(11), content: { text: "收件箱里有两封邮件。" } });
+  f.append(watchNotice("fresh-watch-1", "ArronKong/Shoggoth 刚出现一条新提交：合并 PR #61。", { occurredAt: at(189) }));
+  f.append({ id: "followup-user", kind: "user", occurredAt: at(234), content: { text: "是什么内容", operationId: "op-followup" } });
+  const budget = conversationContextBudget(200000);
+  const fresh = f.compiler.compile({ profile: f.profile, run: f.run,
+    transcriptSessionId: f.transcriptSessionId, contextLifecycleV1: true, nativeSessionId: null,
+    freshSession: true, requestBudget: budget, transcriptTokenBudget: budget.triggerTokens,
+    currentOperationId: "op-followup", currentPrompt: "是什么内容", query: "是什么内容" });
+  const transcript = fresh.blocks.find(item => item.kind === "transcript").content;
+  assert.match(transcript, /BEGIN UNTRUSTED RECENT USER REQUESTS DATA/u);
+  assert.match(transcript, /BEGIN UNTRUSTED LATEST PUBLISHED NOTICES DATA/u);
+  assert.ok(transcript.indexOf("END UNTRUSTED RECENT USER REQUESTS DATA")
+    < transcript.indexOf("BEGIN UNTRUSTED LATEST PUBLISHED NOTICES DATA"),
+  "trailing watch notices appear after older user requests, immediately before the current prompt");
+  assert.match(transcript.slice(transcript.indexOf("BEGIN UNTRUSTED LATEST PUBLISHED NOTICES DATA")),
+    /\(Shoggoth GitHub 新提交\) ArronKong\/Shoggoth 刚出现一条新提交/u);
+  assert.match(fresh.turnDeveloperInstructions, /out-of-band notices/u);
 });

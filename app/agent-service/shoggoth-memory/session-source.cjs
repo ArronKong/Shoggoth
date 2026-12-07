@@ -88,6 +88,38 @@ class ProductMemorySessions {
     }
     return value;
   }
+  // Live conversation view for Active Memory recall. Unlike read(), which feeds
+  // memory indexing and extraction and excludes runless reminders, this includes
+  // visible published notices in chronological order so short follow-ups right
+  // below a watch/reminder card do not fall back to an older unrelated topic.
+  readConversation(profileId, sessionId) {
+    this.current(profileId, sessionId);
+    const stamp = this.stamp(profileId, sessionId);
+    const messages = [];
+    let throughSeq = 0, size = 0;
+    for (;;) {
+      const afterSeq = throughSeq;
+      const page = this.recall.scanEligibleSession({ profileId, sessionId, afterSeq, limit: 100,
+        completedOnly: true, includePublishedNotices: true });
+      for (const event of page.events) {
+        if (isBorrowedMemoryDerived(event) || isUiActionSubmission(event)) continue;
+        const publishedNotice = event.runId === null && event.kind === "assistant";
+        if (!publishedNotice) {
+          try { this.recall.assertCandidateSourceCurrent(profileId, event); }
+          catch (error) { if (error.code === "MEMORY_CANDIDATE_SOURCE_OUTDATED") continue; throw error; }
+        }
+        const text = event.text.replace(/\s+/gu, " ").trim();
+        if (!text) continue;
+        size += Buffer.byteLength(text) + 16;
+        if (size > 16 * 1024 * 1024) throw serviceError("MEMORY_TRANSCRIPT_TOO_LARGE", "会话超过记忆扫描上限");
+        messages.push({ role: event.kind === "user" ? "user" : "assistant", content: text, publishedNotice });
+      }
+      throughSeq = page.throughSeq;
+      if (!page.hasMore || throughSeq <= afterSeq) break;
+    }
+    if (stamp !== this.stamp(profileId, sessionId)) throw serviceError("MEMORY_SESSION_CHANGED", "会话在读取期间发生变化");
+    return { messages };
+  }
   stat(profileId, sessionId) { return this.read(profileId, sessionId); }
   transcriptStats(profileId, sessionId) {
     const value = this.read(profileId, sessionId);

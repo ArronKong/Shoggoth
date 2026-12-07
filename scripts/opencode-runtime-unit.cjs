@@ -501,6 +501,53 @@ test("the per-turn Run ID rides with the user message so the system prompt stays
   } finally { host.state = "stopped"; fixture.cleanup(); }
 });
 
+test("fresh published notices travel with the OpenCode user turn rather than the system prompt", async () => {
+  const delivery = require("../app/agent-service/native-instruction-delivery");
+  const fixture = openCodeFixture("shoggoth-opencode-watch-notice-");
+  const sessionId = "ses_watchnotice123456";
+  const ledger = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
+  ledger.update(data => data.sessions.push({ id: sessionId, source: "test", cwd: fixture.workspace,
+    title: null, archived: false, created: true, createdAt: 1, updatedAt: 1, turns: [] }));
+  const bodies = [];
+  const host = fixture.host(ledger, async (method, route, body) => {
+    if (method === "POST" && route.endsWith("/prompt_async")) { bodies.push(body); return { status: 204, data: null }; }
+    if (method === "GET" && route.startsWith(`/session/${sessionId}/message?`)) {
+      const user = bodies.at(-1).messageID;
+      return { data: [{ info: { id: user, sessionID: sessionId, role: "user" }, parts: [] },
+        { info: { id: `msg_reply${bodies.length}watch1234`, sessionID: sessionId, role: "assistant", parentID: user,
+          time: { completed: Date.now() } }, parts: [{ type: "text", id: `prt_reply${bodies.length}watch12`, text: "ok" }] }] };
+    }
+    if (route === "/permission" || route === "/question") return { data: [] };
+    if (route === "/session/status") return { data: { [sessionId]: { type: "idle" } } };
+    throw new Error(`unexpected ${method} ${route}`);
+  });
+  try {
+    const items = [
+      { id: "memory", kind: "memory", content: "MEMORY_BLOCK" },
+      { id: "published-notices", kind: "notice", content: "BEGIN UNTRUSTED PUBLISHED NOTICES DATA\nASSISTANT: ArronKong/Shoggoth 新提交\nEND UNTRUSTED PUBLISHED NOTICES DATA" },
+    ];
+    const context = items.map(item => item.content).join("\n\n");
+    const freshIndex = delivery.contextIndexFor(items, { onceKeys: ["published-notices"] });
+    const earlierIndex = delivery.contextIndexFor(items);
+    const firstDone = completion(host).settled;
+    await host.turnStart({ sessionId, operationId: "op-watch-1", prompt: "是什么内容", context, contextIndex: freshIndex,
+      turnDeveloperInstructions: "RULES\n\nCurrent Shoggoth Run ID: run-1", cwd: fixture.workspace, permissionPolicy: POLICY });
+    await firstDone;
+    const secondDone = completion(host).settled;
+    await host.turnStart({ sessionId, operationId: "op-watch-2", prompt: "继续", context, contextIndex: earlierIndex,
+      turnDeveloperInstructions: "RULES\n\nCurrent Shoggoth Run ID: run-2", cwd: fixture.workspace, permissionPolicy: POLICY });
+    await secondDone;
+    assert.equal(bodies[0].system, "RULES\n\nMEMORY_BLOCK");
+    assert.deepEqual(bodies[0].parts.filter(part => part.type === "text").map(part => part.text), [
+      items[1].content, "是什么内容", "Current Shoggoth Run ID: run-1",
+    ]);
+    assert.equal(bodies[1].system, `RULES\n\n${context}`);
+    assert.deepEqual(bodies[1].parts.filter(part => part.type === "text").map(part => part.text), [
+      "继续", "Current Shoggoth Run ID: run-2",
+    ]);
+  } finally { host.state = "stopped"; fixture.cleanup(); }
+});
+
 test("native provider failures keep upstream availability distinct from limits and client errors", async (t) => {
   const privateTrace = "private-provider-error-canary";
   const unavailable = "Error from provider (Console): Upstream request failed: Endpoint is unavailable.";

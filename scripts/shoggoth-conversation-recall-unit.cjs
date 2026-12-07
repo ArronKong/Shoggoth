@@ -197,6 +197,68 @@ test("published reminders do not become completed user evidence for background l
     completedOnly: true });
   assert.deepEqual(result.events, []);
   assert.equal(result.throughSeq, 1);
+  const withNotices = f.service.scanEligibleSession({ profileId: "agent-a", sessionId: SESSION_A,
+    completedOnly: true, includePublishedNotices: true });
+  assert.equal(withNotices.events.length, 1);
+  assert.equal(withNotices.events[0].runId, null);
+  assert.match(withNotices.events[0].text, /周末随机任务/u);
+});
+
+test("ProductMemorySessions keeps published watch notices out of indexing while exposing them to Active Memory conversation reads", t => {
+  const nodeCrypto = require("node:crypto");
+  const { ProductMemorySessions } = require("../app/agent-service/shoggoth-memory/session-source.cjs");
+  const { ActiveMemory, resolveActiveRecallQueries } = require("../app/agent-service/shoggoth-memory/active-memory.cjs");
+  const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
+  const f = storedFixture(t);
+  const mailRun = f.addRun("run-mail", KEY_A);
+  mailRun.status = "completed";
+  f.append(SESSION_A, mailRun.id, "mail-user", "user", { text: "帮我看看最近邮件" });
+  f.append(SESSION_A, mailRun.id, "mail-assistant", "assistant", { text: "你收到了字节跳动面试通知和 Google 安全提醒。" });
+  const watchId = `watch-${nodeCrypto.createHash("sha256").update("watch-shoggoth").digest("hex")}`;
+  const noticeId = `notice-${nodeCrypto.createHash("sha256").update("hit-pr-61").digest("hex")}`;
+  f.append(SESSION_A, null, watchNoticeEventId(watchId, noticeId), "assistant", {
+    text: "ArronKong/Shoggoth 刚出现一条新提交：ArronKong 合并了 PR #61。",
+    proactiveNotice: { id: noticeId, kind: "condition_watch", watchId, title: "Shoggoth GitHub 新提交", items: [] },
+  });
+  const memorySessions = new ProductMemorySessions({
+    sessions: f.service.sessions, transcripts: f.transcripts, recall: f.service,
+    database: { tombstones: () => [], hasSessionTombstone: () => false }, assertProfile: () => {},
+  });
+  const indexed = memorySessions.read("agent-a", SESSION_A);
+  assert.match(indexed.content, /帮我看看最近邮件/u);
+  assert.doesNotMatch(indexed.content, /ArronKong\/Shoggoth/u, "background indexing still excludes runless notices");
+  const conversation = memorySessions.readConversation("agent-a", SESSION_A);
+  assert.equal(conversation.messages.length, 3);
+  assert.equal(conversation.messages.at(-1).role, "assistant");
+  assert.equal(conversation.messages.at(-1).publishedNotice, true);
+  assert.match(conversation.messages.at(-1).content, /ArronKong\/Shoggoth 刚出现一条新提交/u);
+
+  const active = new ActiveMemory({ chatSessionStore: f.service.sessions });
+  const ctx = active.conversationContext({
+    profile: { id: "agent-a" },
+    run: { sourceId: KEY_A, workspace: "/workspace-a" },
+  }, { sessions: memorySessions });
+  assert.equal(ctx.trailingPublishedNotices.length, 1);
+  assert.match(ctx.trailingPublishedNotices[0].content, /ArronKong\/Shoggoth 刚出现一条新提交/u);
+  assert.equal(ctx.messages.length, 3);
+  const config = { queryMode: "recent", recentUserTurns: 2, recentAssistantTurns: 1,
+    recentUserChars: 220, recentAssistantChars: 180 };
+  const shortFollowUp = resolveActiveRecallQueries({
+    allMessages: ctx.messages, trailingPublishedNotices: ctx.trailingPublishedNotices,
+    latestUserMessage: "是什么内容", config,
+  });
+  assert.equal(shortFollowUp.messages.length, 1);
+  assert.match(shortFollowUp.query, /ArronKong\/Shoggoth 刚出现一条新提交/u);
+  assert.doesNotMatch(shortFollowUp.query, /帮我看看最近邮件|字节跳动/u);
+  assert.match(shortFollowUp.searchQuery, /ArronKong\/Shoggoth.*是什么内容/u);
+  assert.doesNotMatch(shortFollowUp.searchQuery, /帮我看看最近邮件/u);
+  const explicitRequest = resolveActiveRecallQueries({
+    allMessages: ctx.messages, trailingPublishedNotices: ctx.trailingPublishedNotices,
+    latestUserMessage: "帮我回忆一下上次那封字节跳动面试邮件的时间", config,
+  });
+  assert.equal(explicitRequest.messages.length, 3);
+  assert.match(explicitRequest.query, /帮我看看最近邮件/u);
+  assert.match(explicitRequest.query, /ArronKong\/Shoggoth 刚出现一条新提交/u);
 });
 
 test("upgrading a legacy derived index rebuilds previously omitted reminders without new transcript writes", async t => {
