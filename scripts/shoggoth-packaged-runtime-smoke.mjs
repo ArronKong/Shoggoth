@@ -1069,13 +1069,18 @@ async function verifySourceContract(onlyArch = null) {
   const packageJson = JSON.parse(await readFile(path.join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(packageJson.dependencies?.["electron-updater"], "6.8.9");
   assert.equal(packageJson.repository?.url, "https://github.com/ArronKong/Shoggoth.git");
-  assert.equal(
-    packageJson.scripts?.dist,
-    "node scripts/shoggoth-host-capability-coverage-unit.cjs && npm run build:manage && npm run prepare:runtimes && node scripts/release-package-checks.cjs preflight && npm run release:metadata && electron-builder --mac",
-    "dist must check capabilities, build the UI/runtimes, then validate complete inputs before packaging",
-  );
-  assert.match(packageJson.scripts?.["dist:arm64"] || "", /^node scripts\/shoggoth-host-capability-coverage-unit\.cjs && npm run build:manage && npm run prepare:runtimes:arm64 && node scripts\/release-package-checks\.cjs preflight &&/u,
-    "dist:arm64 must validate prepared UI and runtime inputs before packaging");
+  const commonPreflight = [
+    "node scripts/macos-release-signing.cjs preflight",
+    "node scripts/shoggoth-host-capability-coverage-unit.cjs",
+    "npm run build:manage",
+  ];
+  const preparedInputs = ["node scripts/release-package-checks.cjs preflight", "npm run release:metadata"];
+  assert.equal(packageJson.scripts?.dist, [
+    ...commonPreflight, "npm run prepare:runtimes", ...preparedInputs, "electron-builder --mac --publish never",
+  ].join(" && "), "dist must verify the signing identity and validate complete inputs before packaging");
+  const arm64Preflight = [...commonPreflight, "npm run prepare:runtimes:arm64", ...preparedInputs, ""].join(" && ");
+  assert.ok(packageJson.scripts?.["dist:arm64"]?.startsWith(arm64Preflight),
+    "dist:arm64 must verify the signing identity and validate complete inputs before packaging");
   const agentService = require(path.join(REPO_ROOT, "app", "agent-service.js"));
   const agentServiceServer = require(path.join(REPO_ROOT, "app", "agent-service", "server.js"));
   assert.equal(typeof agentService.startAgentServiceProcess, "function");
@@ -1083,6 +1088,7 @@ async function verifySourceContract(onlyArch = null) {
   const builder = await readFile(path.join(REPO_ROOT, "electron-builder.yml"), "utf8");
   assert.match(builder, /files:[\s\S]*\n\s*- schemas\/\*\*\/\*/);
   const builderConfig = require("js-yaml").load(builder);
+  assert.equal(builderConfig.beforePack, "scripts/macos-release-signing.cjs");
   assert.ok(builderConfig.files.includes("node_modules/@anthropic-ai/claude-agent-sdk/**/*"));
   assert.ok(builderConfig.files.includes("!node_modules/@anthropic-ai/claude-agent-sdk-*/**/*"));
   assert.equal(packageJson.dependencies?.["@anthropic-ai/claude-agent-sdk"], CLAUDE_AGENT_SDK_VERSION);
@@ -1434,6 +1440,11 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: package`);
   const appStat = await lstat(appPath);
   assert.equal(appStat.isDirectory(), true, `${appPath} must exist`);
+  const { macSigningPolicy, verifyMacAppSigning } = require("./macos-release-signing.cjs");
+  const { mode } = macSigningPolicy();
+  const distribution = process.env.SHOGGOTH_EXPECT_NOTARIZED === "1" ? "official" : "internal";
+  const releaseMarker = verifyMacAppSigning(appPath, { mode, distribution });
+  assert.equal(releaseMarker.version, require(path.join(REPO_ROOT, "package.json")).version);
   require("./packaged-renderer-signature.cjs").verifyPackagedRendererSignature(appPath, expected.binaryArch);
   assert.deepEqual(JSON.parse(require("node:child_process").execFileSync("/usr/bin/plutil", ["-extract",
     "CFBundleLocalizations", "json", "-o", "-", path.join(appPath, "Contents", "Info.plist")], { encoding: "utf8" })),
@@ -1452,20 +1463,6 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   assert.equal(JSON.parse(extractAsarFile(
     archivePath, "node_modules/electron-updater/package.json",
   ).toString("utf8")).version, "6.8.9");
-  const releaseMarker = JSON.parse(await readFile(path.join(
-    appPath, "Contents", "Resources", "shoggoth-release.json",
-  ), "utf8"));
-  assert.equal(releaseMarker.schemaVersion, 1);
-  assert.equal(releaseMarker.version, require(path.join(REPO_ROOT, "package.json")).version);
-  if (process.env.SHOGGOTH_EXPECT_NOTARIZED === "1") {
-    assert.deepEqual({
-      distribution: releaseMarker.distribution,
-      signingMode: releaseMarker.signingMode,
-      updateChannel: releaseMarker.updateChannel,
-    }, { distribution: "official", signingMode: "developer-id", updateChannel: "stable" });
-  } else {
-    assert.equal(releaseMarker.distribution, "internal");
-  }
   await access(path.join(appPath, "Contents", "Resources", "app-update.yml"));
   const schemaManifest = JSON.parse(extractAsarFile(
     archivePath, `schemas/codex-app-server/${CODEX_VERSION}/schema-manifest.json`,
@@ -1522,8 +1519,6 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   } finally {
     await rm(scratchPath, { recursive: true, force: true });
   }
-  const appSignature = await runCaptured("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath]);
-  assert.equal(appSignature.code, 0, `${appPath} deep signature is invalid`);
   const signatureDetails = await runCaptured("/usr/bin/codesign", ["-d", "--verbose=4", appPath]);
   assert.equal(signatureDetails.code, 0, `${appPath} signature details are unavailable`);
   assert.match(signatureDetails.stderr, /flags=.*\bruntime\b/, `${appPath} must enable hardened runtime`);

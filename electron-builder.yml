@@ -205,8 +205,8 @@ extraResources:
   - from: build/release-sbom.cdx.json
     to: legal/release-sbom.cdx.json
 
-# 无 Developer ID 时 builder 跳过签名，产物只剩 linker 签名 → macOS 通知中心
-# 拒绝注册（原生通知静默丢弃）。afterPack 补 ad-hoc 深签名（详见脚本头注释）。
+# 在组装产物前检查身份，afterPack 负责签名和验签。
+beforePack: scripts/macos-release-signing.cjs
 afterPack: scripts/adhoc-sign.cjs
 afterSign: scripts/notarize.cjs
 

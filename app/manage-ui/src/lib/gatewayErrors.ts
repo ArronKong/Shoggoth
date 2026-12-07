@@ -25,20 +25,53 @@ publicErrorKeys.set(
   "当前会话的原生历史只恢复了一部分。查看原文可发送「查看 [eventId=事件ID]」。继续执行可恢复完整历史，或发送结构化接续请求（首行 /continue-task，下一行填写本轮目标、限制、已选决定和依赖引用的 JSON）。",
   "chatErrors:productContext.CONTEXT_CONTINUATION_DETAILS_REQUIRED",
 );
+publicErrorKeys.set(
+  "启动 Shoggoth Helper 失败，请重试或重启 App",
+  "chatErrors:runtime.RUNTIME_START_BOOTSTRAP_ROLE_FAILED",
+);
+publicErrorKeys.set(
+  "初始化 Shoggoth 工具失败，请重试或重启 App",
+  "chatErrors:runtime.RUNTIME_START_MCP_INITIALIZE_FAILED",
+);
+
+const CODE_GROUP_ORDER = [
+  "runtime", "productContext", "chatSecrets", "chatRequests",
+  "chatOperational", "renderer", "chatUi", "learning",
+] as const;
+const publicErrorCodeKeys = new Map<string, string>();
+for (const group of CODE_GROUP_ORDER) {
+  for (const code of Object.keys(publicErrors[group])) {
+    if (!publicErrorCodeKeys.has(code)) publicErrorCodeKeys.set(code, `chatErrors:${group}.${code}`);
+  }
+}
+const BARE_ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
+
+export function translateKnownErrorCode(code: string, t: TFn): string | null {
+  if (!code) return null;
+  const summaryKey = FAILURE_SUMMARIES[code];
+  if (summaryKey) return t(`chat.gwErrors.${summaryKey}`);
+  const catalogKey = publicErrorCodeKeys.get(code);
+  if (catalogKey) return t(catalogKey, { defaultValue: code });
+  return null;
+}
 
 function productErrorMessage(raw: string, t: TFn): string | null {
   const key = publicErrorKeys.get(raw);
   if (key) return t(key, { defaultValue: raw });
   const fallback = /^Shoggoth (任务未完成|请求失败) \(([A-Z][A-Z0-9_]{0,127})\)$/u.exec(raw);
-  if (!fallback) return null;
-  // Older live events and cached errors carried only this fallback envelope.
-  // Present the recovery action without rewriting the saved transcript.
-  if ((fallback[2].startsWith("RUNTIME_COMPACTION_") || ["CONTEXT_COMPACTION_REQUIRED", "CONTEXT_INPUT_TOO_LARGE", "CONTEXT_INPUT_TRANSPORT_TOO_LARGE"].includes(fallback[2]))
-    && Object.hasOwn(publicErrors.runtime, fallback[2])) {
-    return t(`chatErrors:runtime.${fallback[2]}`);
+  if (fallback) {
+    const known = translateKnownErrorCode(fallback[2], t);
+    if (known !== null) return known;
+    return t(fallback[1] === "任务未完成" ? "chat.gwErrors.taskFailedCode" : "chat.gwErrors.requestFailedCode", { code: fallback[2] });
   }
-  if (fallback[2] === "EXECUTION_CONTRACT_STALE") return t("chat.gwErrors.runtimeSettingsChanged");
-  return t(fallback[1] === "任务未完成" ? "chat.gwErrors.taskFailedCode" : "chat.gwErrors.requestFailedCode", { code: fallback[2] });
+  if (BARE_ERROR_CODE.test(raw)) {
+    return translateKnownErrorCode(raw, t);
+  }
+  return null;
+}
+
+export function isBareErrorCode(value: string): boolean {
+  return BARE_ERROR_CODE.test(value.trim());
 }
 
 export function translateProductError(raw: string, t: TFn): string {
@@ -95,7 +128,7 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/^(?:错误：)?(?:ANTIGRAVITY_REGION_UNSUPPORTED|Google 模型接口不支持当前请求所在地区，本次任务未完成；请检查服务的地区支持范围和当前网络出口)$/, "regionUnsupported"],
   [/^(?:错误：)?(?:ANTIGRAVITY_TURN_FAILED|Antigravity 本次任务执行失败，上游未提供可展示的具体原因；未自动重放，请查看原生会话后决定是否重试|Antigravity 本次任务执行失败，未自动重放；请重试，若持续失败请在「模型」中检查登录状态)$/, "runtimeFailureNoDetails"],
   [/^(?:错误：)?(?:ANTIGRAVITY_NETWORK_UNAVAILABLE|Antigravity 无法连接 Google 服务，本次任务未完成；请检查代理与网络后重试)$/, "providerNetworkUnavailable"],
-  [/^(?:错误：)?(?:ANTIGRAVITY_MCP_UNAVAILABLE|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请重启 App)$/, "runtimeToolsUnavailable"],
+  [/^(?:错误：)?(?:ANTIGRAVITY_MCP_UNAVAILABLE|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请重启 App|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请在「设置 → 后台服务」重启后台（或从菜单栏「退出后端」后重开）)$/, "runtimeToolsUnavailable"],
   [/^(?:错误：)?(?:AUTH_REQUIRED|RUNTIME_AUTH_REQUIRED|当前 Agent 登录验证失败，请前往「模型」检查账号状态或重新登录后重试)$/, "runtimeAuthRequired"],
   [/^(?:错误：)?(?:RUNTIME_QUOTA_EXHAUSTED|当前账号额度已用尽，本次请求已停止，不会继续排队。请等待额度恢复、补充额度或更换账号后重试)$/, "runtimeQuotaExceeded"],
   [/^(?:错误：)?(?:RUNTIME_RATE_LIMITED|模型服务限流，本次回复未完成。请稍后重试，或更换模型)$/, "runtimeRateLimited"],
@@ -125,6 +158,15 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/^initialization conflicted[.!]?$/i, "initConflicted"],
   [/^\W*overloaded\W*$/i, "overloaded"], // Anthropic 透传的单词全串；锚定防误伤含 overloaded 的具体文案
   [/^(?:The )?request was aborted[.!]?$/i, "aborted"],
+  // 常见浏览器/网络/传输层固定短错（精确锚定，不压扁上游具体诊断）
+  [/^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up)[.!]?$/i, "networkFailed"],
+  [/^(?:WebSocket is not open|Not connected|Connection closed|socket closed)[.!]?$/i, "socketClosed"],
+  [/^(?:Request timed out|ETIMEDOUT)[.!]?$/i, "requestTimeout"],
+  [/^HTTP 401$/i, "httpUnauthorized"],
+  [/^HTTP 402$/i, "httpPaymentRequired"],
+  [/^HTTP 403$/i, "httpForbidden"],
+  [/^HTTP 404$/i, "httpNotFound"],
+  [/^HTTP 429$/i, "httpRateLimited"],
 ];
 
 export function translateGatewayError(raw: string, t: TFn): string {
@@ -145,10 +187,17 @@ export function translateGatewayError(raw: string, t: TFn): string {
       : t("chat.gwErrors.providerModelUnavailable");
     return unavailable[1] ? t("chat.errorPrefix", { msg: message }) : message;
   }
+  const trimmed = raw.trim();
+  const body = trimmed.startsWith("错误：") ? trimmed.slice("错误：".length) : trimmed;
+  const httpServer = /^HTTP (50[0234])$/i.exec(body);
+  if (httpServer) {
+    const message = t("chat.gwErrors.httpServerError", { status: httpServer[1] });
+    return trimmed.startsWith("错误：") ? t("chat.errorPrefix", { msg: message }) : message;
+  }
   for (const [re, key] of PATTERNS) {
-    if (re.test(raw.trim())) {
+    if (re.test(trimmed) || (trimmed !== body && re.test(body))) {
       const message = t(`chat.gwErrors.${key}`);
-      return raw.startsWith("错误：") ? t("chat.errorPrefix", { msg: message }) : message;
+      return trimmed.startsWith("错误：") ? t("chat.errorPrefix", { msg: message }) : message;
     }
   }
   return translateProductError(raw, t);

@@ -59,7 +59,7 @@ async function readCodexPaginatedThread(host, response, options) {
 // Scan the complete native item stream to prove an operation's presence or
 // absence, but retain only its user markers and the accepted terminal turn.
 // Unrelated tool output must not inflate the RuntimeHandle V1 response.
-async function readCodexOperationThread(host, response, { operationId, turnId = null }, options) {
+async function readCodexOperationThread(host, response, { operationId, turnId = null, verifyRolloutTerminal = false }, options) {
   const turns = await readCodexHistoryTurns(host, response.thread.id, options);
   for (const turn of turns.values()) turn.itemsView = turn.id === turnId ? "full" : "notLoaded";
   for await (const entry of readCodexHistoryItems(host, response.thread.id, "asc", options)) {
@@ -70,8 +70,17 @@ async function readCodexOperationThread(host, response, { operationId, turnId = 
       if (turn.id !== turnId) turn.itemsView = "summary";
     }
   }
-  return { ...response, thread: { ...response.thread, turns: [...turns.values()],
-    historyScope: { operationId, complete: true, turnId } } };
+  const historyScope = { operationId, complete: true, turnId };
+  if (verifyRolloutTerminal && turnId) {
+    const target = turns.get(turnId);
+    const firstClientId = target?.items.find(item => item.type === "userMessage")?.clientId;
+    if ((!firstClientId || firstClientId === operationId) && (!firstClientId || target.status === "inProgress")) {
+      const { readCodexRolloutTerminal } = require("./codex-rollout-terminal");
+      const proof = await readCodexRolloutTerminal(host.runtimeEnvironment?.home, response.thread, turnId, operationId, MAX_HISTORY_BYTES);
+      if (proof) historyScope.rolloutTerminal = proof;
+    }
+  }
+  return { ...response, thread: { ...response.thread, turns: [...turns.values()], historyScope } };
 }
 
 function readLegacyTurnToolMetadata(paths, { sessionId, turnId }) {

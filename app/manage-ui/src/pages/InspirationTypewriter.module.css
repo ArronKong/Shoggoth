@@ -9,6 +9,7 @@
 .typewriter {
   --machine-height: var(--typewriter-height, 228px);
   --machine-radius: var(--typewriter-radius, 32px 32px 102px 102px);
+  --machine-center-offset: var(--typewriter-center-offset, 1px);
   --paper-overlap: 5px;
   position: relative;
   width: var(--typewriter-width);
@@ -30,7 +31,7 @@
   inset: var(--typewriter-housing-top, calc(var(--machine-height) * 24 / 228)) 0 auto;
   height: calc(var(--machine-height) * 204 / 228);
   border-radius: var(--machine-radius);
-  transform: translateX(1px);
+  transform: translateX(var(--machine-center-offset));
 }
 /* Layered drop shadow: a tight contact edge, then a soft ambient falloff. */
 .chassis {
@@ -57,7 +58,7 @@
 .branding {
   position: absolute;
   top: calc(var(--machine-height) * 189.85 / 228);
-  left: calc(50% + 1px);
+  left: calc(50% + var(--machine-center-offset));
   display: block;
   width: 68px;
   height: 9.645px;
@@ -68,7 +69,8 @@
 /* The screen well: a lighter upper wall and a crisper lower chamfer. */
 .displayFrame {
   position: absolute;
-  inset: calc(var(--machine-height) * 82 / 228) 8.82353% auto 9.11765%;
+  inset: calc(var(--machine-height) * 82 / 228) 8.970588% auto;
+  transform: translateX(var(--machine-center-offset));
   height: calc(var(--machine-height) * 84 / 228);
   margin: 0;
   padding: 8px;
@@ -189,7 +191,7 @@
 .displayValue:has([data-phase="typing"]) .cursor { animation: none; }
 .paperWindow {
   position: relative;
-  left: -1px;
+  left: calc(-1 * var(--machine-center-offset));
   z-index: 1;
   width: var(--typewriter-paper-width);
   margin-inline: auto;

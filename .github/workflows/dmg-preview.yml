@@ -1,4 +1,4 @@
-name: Build macOS DMG previews
+name: Build isolated macOS DMG previews
 
 on:
   workflow_dispatch:
@@ -20,6 +20,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     env:
+      SHOGGOTH_ISOLATED_PREVIEW: "1"
       SHOGGOTH_CODESIGN_MODE: adhoc
       SHOGGOTH_RELEASE_DISTRIBUTION: internal
     steps:
@@ -66,7 +67,7 @@ jobs:
       - name: Upload checked preview images
         uses: actions/upload-artifact@v4
         with:
-          name: Shoggoth-${{ github.sha }}-${{ matrix.arch }}-internal-DMG
+          name: Shoggoth-${{ github.sha }}-${{ matrix.arch }}-isolated-preview-DMG
           path: dist/Shoggoth-*-${{ matrix.arch }}.dmg
           if-no-files-found: error
           retention-days: 7
@@ -84,7 +85,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: Shoggoth-${{ github.sha }}-*-internal-DMG
+          pattern: Shoggoth-${{ github.sha }}-*-isolated-preview-DMG
           path: dist
           merge-multiple: true
 
@@ -106,7 +107,7 @@ jobs:
       - name: Upload paired DMGs
         uses: actions/upload-artifact@v4
         with:
-          name: Shoggoth-${{ github.sha }}-internal-DMGs
+          name: Shoggoth-${{ github.sha }}-isolated-preview-DMGs
           path: |
             dist/Shoggoth-*-arm64.dmg
             dist/Shoggoth-*-x64.dmg

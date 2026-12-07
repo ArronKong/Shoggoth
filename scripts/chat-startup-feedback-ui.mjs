@@ -10,7 +10,9 @@ const root=path.resolve(import.meta.dirname,".."),ui=path.join(root,"app/manage-
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"shoggoth-startup-feedback-ui-"));
 let server;
 try {
- await requireUi("esbuild").build({plugins:[viteArtworkFixturePlugin(root)],entryPoints:[path.join(root,"scripts/fixtures/chat-startup-feedback.tsx")],bundle:true,format:"esm",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},loader:{".woff2":"dataurl",".woff":"dataurl",".png":"dataurl",".webp":"dataurl",".svg":"dataurl"},nodePaths:[path.join(ui,"node_modules")],outfile:path.join(temp,"fixture.js"),logLevel:"silent"});
+ await requireUi("esbuild").build({plugins:[viteArtworkFixturePlugin(root)],entryPoints:[path.join(root,"scripts/fixtures/chat-startup-feedback.tsx")],
+  alias:{react:path.dirname(requireUi.resolve("react/package.json")),"react-dom":path.dirname(requireUi.resolve("react-dom/package.json"))},
+  bundle:true,format:"esm",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},loader:{".woff2":"dataurl",".woff":"dataurl",".png":"dataurl",".webp":"dataurl",".svg":"dataurl"},nodePaths:[path.join(ui,"node_modules")],outfile:path.join(temp,"fixture.js"),logLevel:"silent"});
  fs.writeFileSync(path.join(temp,"index.html"),'<!doctype html><meta charset="utf-8"><title>Shoggoth 启动提示 · 隔离测试</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{height:100%;min-height:0}#root{height:100vh}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
  server=http.createServer((req,res)=>{const name=new URL(req.url,"http://fixture").pathname.slice(1)||"index.html";if(!["index.html","fixture.js","fixture.css"].includes(name)){res.writeHead(404).end();return;}res.setHeader("Content-Type",name.endsWith("js")?"text/javascript":name.endsWith("css")?"text/css":"text/html");res.end(fs.readFileSync(path.join(temp,name)));});
  await new Promise(r=>server.listen(0,"127.0.0.1",r));const url=`http://127.0.0.1:${server.address().port}/`;

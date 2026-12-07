@@ -75,6 +75,50 @@ test("append fsync 后跨重启保留单调 seq/revision", () => {
   } finally { value.cleanup(); }
 });
 
+test("cold replay preserves JSON normalization and checks the full event's UTF-8 size", () => {
+  const value = fixture();
+  try {
+    const store = value.create(); store.open();
+    const saved = append(store, { id: "utf8", content: { text: "🪐", nested: [null, -0, Infinity] } });
+    assert.deepEqual(saved.content.nested, [null, 0, null]);
+    store.close(); store.open();
+    assert.deepEqual(store.listEvents("profile-1", "session-1"), [saved]);
+    store.close();
+    const log = path.join(value.paths.agentsDir, "profile-1", "transcripts", "session-1", "events.jsonl");
+    const record = JSON.parse(fs.readFileSync(log, "utf8"));
+    // The body itself fits; the surrounding event takes it over the limit.
+    record.payload.content = { text: "🪐".repeat(16380) };
+    assert(Buffer.byteLength(JSON.stringify(record.payload.content)) < 64 * 1024);
+    record.checksum = checksumRecord(record);
+    fs.writeFileSync(log, stableJson(record) + "\n");
+    store.open();
+    assert.throws(() => store.listEvents("profile-1", "session-1"), { code: "TRANSCRIPT_EVENT_TOO_LARGE" });
+    store.close();
+  } finally { value.cleanup(); }
+});
+
+test("journal checksum is independent of nested and integer-like property order", () => {
+  const value = fixture(), store = value.create();
+  try {
+    store.open();
+    const saved = append(store, { content: { text: "ordered", details: { z: 3, a: [{ 2: true, 10: false }] } } });
+    store.close();
+    const log = path.join(value.paths.agentsDir, "profile-1", "transcripts", "session-1", "events.jsonl");
+    const record = JSON.parse(fs.readFileSync(log, "utf8"));
+    assert.equal(record.checksum, checksumRecord(record));
+    record.payload.content = { text: "ordered", details: { z: 3, a: [{ 2: true, 10: false }] } };
+    fs.writeFileSync(log, JSON.stringify(record) + "\n");
+    store.open();
+    assert.deepEqual(store.listEvents("profile-1", "session-1"), [saved]);
+    store.close();
+    record.payload.content.details.z = 4;
+    fs.writeFileSync(log, JSON.stringify(record) + "\n");
+    store.open();
+    assert.throws(() => store.listEvents("profile-1", "session-1"), { code: "TRANSCRIPT_LOG_CORRUPT" });
+    store.close();
+  } finally { value.cleanup(); }
+});
+
 test("journal fsync uncertain poisons writes until cold replay resolves the event", () => {
   let failAfterDurableFsync = false;
   const injectedFs = new Proxy(fs, { get(target, key) {
@@ -309,6 +353,32 @@ test("a valid same-length journal rewrite with restored mtime is still rejected 
     assert.notEqual(fresh.getIndexSnapshot("profile-1", "session-1").sourceIdentity, snapshot.sourceIdentity); fresh.close();
     assert.throws(() => store.listEvents("profile-1", "session-1"), { code: "TRANSCRIPT_SOURCE_CHANGED" });
     assert.throws(() => append(store, { id: "after-rewrite", text: "must not append" }), { code: "TRANSCRIPT_SOURCE_CHANGED" });
+    store.close();
+  } finally { value.cleanup(); }
+});
+
+test("transfer state follows the latest eligible receipt and returns caller-owned nested data", () => {
+  const { readContextTransfer } = require("../app/agent-service/context-transfer");
+  const value = fixture();
+  try {
+    const store = value.create(); store.open();
+    const session = { profileId: "profile-1", id: "session-1", revision: 3 };
+    const read = active => readContextTransfer(store, session, active);
+    const record = (id, state) => store.appendEvent({ profileId: session.profileId, sessionId: session.id,
+      id, kind: "status", contextExcluded: true, content: { transcriptType: "context.transfer",
+        transfer: { state, sourceSessionRevision: 3, details: { ids: [id] } } } });
+    assert.equal(read(), null);
+    record("prior-receipt", "ready");
+    record("new-receipt", "preparing");
+    const active = read(true);
+    assert.equal(active.state, "preparing");
+    active.details.ids.push("caller-only");
+    assert.deepEqual(read().details.ids, ["new-receipt"]);
+    assert.equal(read().errorCode, "CONTEXT_HANDOFF_INTERRUPTED");
+    store.setContextExcluded({ profileId: session.profileId, sessionId: session.id, eventId: "new-receipt", contextExcluded: false });
+    store.close(); store.open();
+    assert.deepEqual(read(true).details.ids, ["prior-receipt"]);
+    assert.equal(read(true).state, "ready");
     store.close();
   } finally { value.cleanup(); }
 });

@@ -4,6 +4,7 @@ import Modal from "../components/Modal";
 import GroupChatMarkdown from "./GroupChatMarkdown";
 import FusionLoader from "../components/FusionLoader";
 import { readGroupChatMessage } from "../api/groupReads";
+import { formatGroupError } from "../lib/groupErrorMessages";
 import type { GroupChatMember, GroupChatMessage, GroupResultPage } from "../types";
 import { groupReplyBody } from "../lib/groupReply";
 import { groupWatchMessage } from "../lib/watchMessage";
@@ -50,7 +51,7 @@ export default function GroupChatFullMessage({ groupId, message, onClose = () =>
         }
       }
       if (alive) { version.current = { digest: page.digest, bytes: page.totalBytes }; pages.current.set(offset, page.text); setResult({ page, text }); }
-    })().catch((cause) => { if (alive) setError(cause instanceof Error ? cause.message : String(cause)); })
+    })().catch((cause) => { if (alive) setError(formatGroupError(cause, t)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [groupId, message.id, message.seq, expectedDigest, expectedBytes, offset, t]);

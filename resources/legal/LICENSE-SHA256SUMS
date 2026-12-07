@@ -35,8 +35,8 @@ aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1  licenses/npm/c
 b41d08bc3624d8c436fc80237d73ebb361985a67f4504bbcd703e5ca2b27254c  licenses/npm/define-data-property@1.1.4/LICENSE
 210549bd75abec340599f291e5ecd95b9acd0d8a713543838ab42f6f462b16bc  licenses/npm/define-properties@1.2.1/LICENSE
 54b32293ea560d22cd9b62af9b2cda1a030d910a48c6601d227c5ff2338d95f8  licenses/npm/detect-node@2.1.0/LICENSE
-cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  licenses/npm/dompurify@3.4.17/LICENSE
-fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85  licenses/npm/dompurify@3.4.17/LICENSE-MPL
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  licenses/npm/dompurify@3.5.1/LICENSE
+fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85  licenses/npm/dompurify@3.5.1/LICENSE-MPL
 3f13dd7700ec33a0af7df671aa19452b3a3d9034f16621d72544d6a2821624a1  licenses/npm/electron-updater@6.8.9/LICENSE
 5154e165bd6c2cc0cfbcd8916498c7abab0497923bafcd5cb07673fe8480087d  licenses/npm/electron@44.9.3/LICENSE
 cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164  licenses/npm/entities@4.5.0/LICENSE

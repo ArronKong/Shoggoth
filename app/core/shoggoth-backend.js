@@ -185,7 +185,7 @@ const DEFAULT_MAX_POLL_ERRORS = 5;
 const DEFAULT_SERVICE_EVENT_POLL_MS = 500;
 const MAX_SERVICE_EVENT_POLL_MS = 5_000;
 const MAX_SERVICE_EVENTS = 1_024;
-const MAX_PROFILE_SESSION_CONCURRENCY = 4;
+const MAX_PROFILE_SESSION_CONCURRENCY = 8;
 const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
 const MAX_HISTORY_ITEMS = 8_192;
 const MAX_FRAGMENT_COUNT = 2_048;
@@ -245,6 +245,9 @@ const RUN_RECONCILE_STREAM_IDS = Object.freeze([
 ]);
 // The public catalog includes retired terminal codes for saved chat history.
 const RUNTIME_START_MESSAGES = Object.freeze({
+  ...require("../agent-service/chat-error-messages.json").chatOperational,
+  ...require("./chat-secret-contract").SECRET_MESSAGES,
+  ...require("../agent-service/chat-error-messages.json").chatRequests,
   ...PRODUCT_CONTEXT_PUBLIC_MESSAGES,
   ...require("../agent-service/chat-error-messages.json").runtime,
 });
@@ -1463,6 +1466,7 @@ class ShoggothBackend extends AgentBackend {
     this.getRuntimeCliAuth = options.getRuntimeCliAuth || null;
     this.runtimeModelCache = options.runtimeModelCache || null;
     this.prewarmRuntimeModels = options.prewarmRuntimeModels === true;
+    this.coldPreviewEnabled = options.coldPreview === true;
     if (options.getLocale !== undefined && typeof options.getLocale !== "function") {
       throw new TypeError("ShoggothBackend getLocale must be a function");
     }
@@ -1509,6 +1513,7 @@ class ShoggothBackend extends AgentBackend {
     this._serviceEventStreamId = null;
     this._serviceEventPollTimer = null;
     this._serviceEventPollGeneration = null;
+    this._prewarmModelsTimer = null;
     this._retryOnStatus = false;
     this._polls = new Set();
     this._activeBySession = new Map();
@@ -1524,6 +1529,42 @@ class ShoggothBackend extends AgentBackend {
     this._codexDesktopReconcileAt = 0;
     this._codexDesktopSourceError = null;
     this._builtinAgentsSignature = null;
+    this._coldPreview = null;
+    this._coldPreviewAttempted = false;
+  }
+
+  _clearColdPreview() {
+    if (this._coldPreview) {
+      try { this._coldPreview.close(); } catch { /* read-only handles are isolated */ }
+      this._coldPreview = null;
+    }
+    this._coldPreviewAttempted = false;
+  }
+
+  _ensureColdPreview({ allowOpen = true } = {}) {
+    if (!this.coldPreviewEnabled) return null;
+    if (this._state !== "starting" || this._serviceRecoveryCode || this._stopPromise) return null;
+    if (this._coldPreview) return this._coldPreview;
+    if (!allowOpen || this._coldPreviewAttempted || this._serviceInstanceNonce) return null;
+    this._coldPreviewAttempted = true;
+    // Only open cold preview before Agent Service binds its socket; warm launches
+    // already have a live socket and crash leftovers must wait for Service recovery.
+    if (this.paths?.socketPath && fs.existsSync(this.paths.socketPath)) return null;
+    const { createShoggothColdPreview } = require("./shoggoth-cold-preview");
+    this._coldPreview = createShoggothColdPreview({
+      paths: this.paths,
+      backendId: this.id,
+      compareProfiles: compareNativeAgentProfiles,
+      runtimeAccountReferenceCounts,
+      profileToAgent,
+      profileAtRuntimeBinding,
+      sessionToRow,
+      parseGatewaySessionKey,
+      reassembleHistory,
+      projectNativeHistory,
+      now: this.now,
+    });
+    return this._coldPreview;
   }
 
   get id() { return this.backendId; }
@@ -1584,7 +1625,13 @@ class ShoggothBackend extends AgentBackend {
     return typeof agentId === "string" && this._profilesByAgent.has(agentId);
   }
 
-  getAgents() { return [...this._agents]; }
+  getAgents() {
+    if (this._state !== "started") {
+      const preview = this._ensureColdPreview();
+      if (preview) return [...preview.agents];
+    }
+    return [...this._agents];
+  }
 
   getAgentsSnapshot() { return { agents: this.getAgents(), complete: this._complete }; }
 
@@ -1684,10 +1731,10 @@ class ShoggothBackend extends AgentBackend {
     return this.runtimeCliAuth;
   }
 
-  async _connectedCliAccounts() {
-    const descriptors = await this._refreshRuntimeCliAuth({ readService: true });
+  async _connectedCliAccounts(descriptors = null) {
+    const map = descriptors || await this._refreshRuntimeCliAuth({ readService: true });
     return DEFAULT_RUNTIME_ACCOUNTS.filter(account => account.kind === "native-user"
-      && descriptors.get(account.id)?.binaryPath
+      && map.get(account.id)?.binaryPath
       && this._bindingAvailability("", account.runtime, account.id).available).map(account => account.id);
   }
 
@@ -1705,7 +1752,7 @@ class ShoggothBackend extends AgentBackend {
   // requires the CLI on this Mac, creates each built-in Agent once and never
   // again after the user deletes it, and greets new Agents. Unchanged inputs
   // skip the request unless forced. Failures keep the current roster.
-  async _ensureBuiltinAgents({ force = false } = {}) {
+  async _ensureBuiltinAgents({ force = false, descriptors = null } = {}) {
     let disabled = [];
     try { disabled = this._getDisabledBackendIds?.() || []; } catch { /* configuration unavailable */ }
     const runtimeAccountIds = DEFAULT_RUNTIME_ACCOUNTS.filter((account) => account.kind === "native-user"
@@ -1713,7 +1760,8 @@ class ShoggothBackend extends AgentBackend {
       .map((account) => account.id);
     let installed = [];
     try {
-      installed = [...(await this._refreshRuntimeCliAuth()).values()]
+      const authMap = descriptors || await this._refreshRuntimeCliAuth();
+      installed = [...authMap.values()]
         .filter((descriptor) => descriptor.binaryPath).map((descriptor) => descriptor.runtimeAccountId);
     } catch { /* the Service resolves installation itself */ }
     const locale = this._greetingLocale();
@@ -2001,6 +2049,7 @@ class ShoggothBackend extends AgentBackend {
     if (generation !== this._generation) return;
     if (safeError(error).code === "SERVICE_RECOVERY_REQUIRED") {
       this._serviceRecoveryCode = "SERVICE_RECOVERY_REQUIRED";
+      this._clearColdPreview();
     }
   }
 
@@ -2102,6 +2151,10 @@ class ShoggothBackend extends AgentBackend {
     this._serviceInstanceNonce = null;
     this._statusUncertain = true;
     this._stopServiceEventPolling();
+    if (this._prewarmModelsTimer) {
+      clearTimeout(this._prewarmModelsTimer);
+      this._prewarmModelsTimer = null;
+    }
     for (const poll of this._polls) poll.cancelled = true;
     this._polls.clear();
     this._profilesByAgent = new Map();
@@ -2114,6 +2167,7 @@ class ShoggothBackend extends AgentBackend {
     // Terminal settlement, transport failure, delete, and stop still clear them.
     this._complete = false;
     this._state = "recovering";
+    this._clearColdPreview();
     this._retryOnStatus = true;
     return true;
   }
@@ -4033,7 +4087,13 @@ class ShoggothBackend extends AgentBackend {
     };
   }
 
-  getSessionRows() { return [...this._rows]; }
+  getSessionRows() {
+    if (this._state !== "started") {
+      const preview = this._ensureColdPreview();
+      if (preview) return [...preview.rows];
+    }
+    return [...this._rows];
+  }
 
   getSessionRowsSnapshot() {
     if (this._state === "started" && this.now() - this._codexDesktopRefreshedAt >= 5_000) {
@@ -4569,23 +4629,28 @@ class ShoggothBackend extends AgentBackend {
   async _reconcileFederationInteractions(generation) {
     const pendingRuns = [];
     let aggregate = { bytes: 0, items: 0 };
+    const queries = [];
     for (const profile of this._profilesById.values()) {
-      for (const status of ["waiting_approval", "waiting_input"]) {
-        const scoped = await this._page("run.list", {
-          profileId: profile.id,
-          sessionKey: null,
-          status,
-        }, "runs", {
-          maxBytes: MAX_DOMAIN_AGGREGATE_BYTES,
-          maxItems: MAX_DOMAIN_AGGREGATE_ITEMS,
-        });
-        if (scoped.some((run) => run.profileId !== profile.id || run.status !== status)) {
-          throw safeError(null, "CHAT_RESPONSE_INVALID");
-        }
-        aggregate = this._assertDomainAggregate(scoped, aggregate.bytes, aggregate.items);
-        pendingRuns.push(...scoped.filter((run) => ["inspiration", "cron"].includes(run.source) || (run.source === "chat"
-          && NATIVE_FEDERATION_CHAT_RUN_PATTERN.test(run.idempotencyKey))));
+      queries.push({ profile, status: "waiting_approval" }, { profile, status: "waiting_input" });
+    }
+    const batches = await mapBounded(queries, MAX_PROFILE_SESSION_CONCURRENCY, async ({ profile, status }) => {
+      const scoped = await this._page("run.list", {
+        profileId: profile.id,
+        sessionKey: null,
+        status,
+      }, "runs", {
+        maxBytes: MAX_DOMAIN_AGGREGATE_BYTES,
+        maxItems: MAX_DOMAIN_AGGREGATE_ITEMS,
+      });
+      if (scoped.some((run) => run.profileId !== profile.id || run.status !== status)) {
+        throw safeError(null, "CHAT_RESPONSE_INVALID");
       }
+      return scoped;
+    });
+    for (const scoped of batches) {
+      aggregate = this._assertDomainAggregate(scoped, aggregate.bytes, aggregate.items);
+      pendingRuns.push(...scoped.filter((run) => ["inspiration", "cron"].includes(run.source) || (run.source === "chat"
+        && NATIVE_FEDERATION_CHAT_RUN_PATTERN.test(run.idempotencyKey))));
     }
 
     const gathered = [];
@@ -4999,11 +5064,9 @@ class ShoggothBackend extends AgentBackend {
       if (remainingAfterSample < 0) return false;
       if (ready) return true;
       if (attempts + 1 >= this.readinessMaxAttempts || remainingAfterSample <= 0) return false;
-      const delayMs = Math.min(
-        this.readinessIntervalMs,
-        DEFAULT_READINESS_INTERVAL_MS,
-        remainingAfterSample,
-      );
+      const earlyCap = attempts < 25 ? 150 : DEFAULT_READINESS_INTERVAL_MS;
+      const rampDelay = Math.min(25 * (2 ** Math.min(attempts, 3)), earlyCap, this.readinessIntervalMs, DEFAULT_READINESS_INTERVAL_MS);
+      const delayMs = Math.min(rampDelay, remainingAfterSample);
       if (delayMs > 0) await this.delay(delayMs);
     }
     return false;
@@ -5014,6 +5077,7 @@ class ShoggothBackend extends AgentBackend {
     const recovering = this._state === "recovering";
     const generation = ++this._generation;
     this._state = recovering ? "recovering" : "starting";
+    if (recovering) this._clearColdPreview();
     this._activeMemoryCommands = false;
     this._chatAcceptanceV1 = false;
     this._nativeCliDiscovery = false;
@@ -5026,22 +5090,21 @@ class ShoggothBackend extends AgentBackend {
       if (!ready) {
         this._complete = false;
         this._state = "stopped";
+        this._clearColdPreview();
         this._retryOnStatus = true;
         return false;
       }
-      if (this.getNativeRuntimeConfig) {
-        await this.applyNativeRuntimeConfig(this.getNativeRuntimeConfig());
+      const configApplies = [];
+      if (this.getNativeRuntimeConfig) configApplies.push(this.applyNativeRuntimeConfig(this.getNativeRuntimeConfig()));
+      if (this.getNativeMemoryConfig) configApplies.push(this.applyNativeMemoryConfig(this.getNativeMemoryConfig()));
+      if (this.getNativeMemorySharingConfig) configApplies.push(this.applyNativeMemorySharingConfig(this.getNativeMemorySharingConfig()));
+      if (configApplies.length) {
+        await Promise.all(configApplies);
         if (!this._startGenerationActive(generation)) return false;
       }
-      if (this.getNativeMemoryConfig) {
-        await this.applyNativeMemoryConfig(this.getNativeMemoryConfig());
-        if (!this._startGenerationActive(generation)) return false;
-      }
-      if (this.getNativeMemorySharingConfig) {
-        await this.applyNativeMemorySharingConfig(this.getNativeMemorySharingConfig());
-        if (!this._startGenerationActive(generation)) return false;
-      }
-      await this._ensureBuiltinAgents({ force: true });
+      const cliDescriptors = await this._refreshRuntimeCliAuth({ readService: true }).catch(() => null);
+      if (!this._startGenerationActive(generation)) return false;
+      await this._ensureBuiltinAgents({ force: true, descriptors: cliDescriptors });
       if (!this._startGenerationActive(generation)) return false;
       const profiles = await this._page(
         "profile.list", { backendId: this.id, enabledOnly: false }, "profiles", {
@@ -5054,31 +5117,36 @@ class ShoggothBackend extends AgentBackend {
         throw safeError(null, "PROFILE_NOT_FOUND");
       }
       const enabled = profiles.filter((value) => value.enabled);
-      const connectedAccounts = await this._connectedCliAccounts();
+      const connectedAccounts = await this._connectedCliAccounts(cliDescriptors);
       let snapshotItems = 0;
       let snapshotBytes = 0;
-      const sessionsByProfile = await mapBounded(
-        enabled, MAX_PROFILE_SESSION_CONCURRENCY, async (value) => {
-          if (!this._startGenerationActive(generation)) {
-            throw safeError(null, "BACKEND_START_CANCELLED");
-          }
-          await this._syncCliBindings(value.id, connectedAccounts);
-          const sessions = await this._page("chat.session.list", {
-            profileId: value.id,
-            includeArchived: false,
-          }, "sessions", {
-            maxBytes: MAX_HISTORY_BYTES,
-            maxItems: MAX_HISTORY_ITEMS,
-          });
-          const rows = sessions.map((session) => sessionToRow(this._profileForSession(value, session), session, this.id));
-          snapshotItems += rows.length;
-          for (const row of rows) snapshotBytes += encodedBytes(row);
-          if (snapshotItems > MAX_HISTORY_ITEMS || snapshotBytes > MAX_HISTORY_BYTES) {
-            throw safeError(null, "RESPONSE_TOO_LARGE");
-          }
-          return { profile: value, sessions, rows };
-        },
-      );
+      const [sessionsByProfile] = await Promise.all([
+        mapBounded(
+          enabled, MAX_PROFILE_SESSION_CONCURRENCY, async (value) => {
+            if (!this._startGenerationActive(generation)) {
+              throw safeError(null, "BACKEND_START_CANCELLED");
+            }
+            const [, sessions] = await Promise.all([
+              this._syncCliBindings(value.id, connectedAccounts),
+              this._page("chat.session.list", {
+                profileId: value.id,
+                includeArchived: false,
+              }, "sessions", {
+                maxBytes: MAX_HISTORY_BYTES,
+                maxItems: MAX_HISTORY_ITEMS,
+              }),
+            ]);
+            const rows = sessions.map((session) => sessionToRow(this._profileForSession(value, session), session, this.id));
+            snapshotItems += rows.length;
+            for (const row of rows) snapshotBytes += encodedBytes(row);
+            if (snapshotItems > MAX_HISTORY_ITEMS || snapshotBytes > MAX_HISTORY_BYTES) {
+              throw safeError(null, "RESPONSE_TOO_LARGE");
+            }
+            return { profile: value, sessions, rows };
+          },
+        ),
+        this._refreshCodexAutomationOwner(),
+      ]);
       if (!this._startGenerationActive(generation)) return false;
       const profilesByAgent = new Map(enabled.map((value) => [value.agentId, value]));
       const profilesById = new Map(enabled.map((value) => [value.id, value]));
@@ -5090,7 +5158,6 @@ class ShoggothBackend extends AgentBackend {
         }
         rows.push(...entry.rows);
       }
-      await this._refreshCodexAutomationOwner();
       if (!this._startGenerationActive(generation)) return false;
       this._profilesByAgent = profilesByAgent;
       this._profilesById = profilesById;
@@ -5105,6 +5172,7 @@ class ShoggothBackend extends AgentBackend {
       this._rows = rows;
       this._complete = true;
       this._state = "started";
+      this._clearColdPreview();
       void this._refreshCodexDesktopSessions();
       this._consecutiveStatusTimeouts = 0;
       this._serviceBusy = false;
@@ -5114,13 +5182,22 @@ class ShoggothBackend extends AgentBackend {
       try { this._readyNotifier?.(); } catch { /* registry listener failures are isolated */ }
       this._serviceEventCursor = 0;
       this._scheduleServiceEventPoll(generation, 0);
-      if (this.prewarmRuntimeModels) void this._prewarmSessionRuntimeModels(generation);
+      if (this.prewarmRuntimeModels) {
+        if (this._prewarmModelsTimer) clearTimeout(this._prewarmModelsTimer);
+        this._prewarmModelsTimer = setTimeout(() => {
+          this._prewarmModelsTimer = null;
+          if (generation !== this._generation || this._state !== "started") return;
+          void this._prewarmSessionRuntimeModels(generation);
+        }, 4_000);
+        this._prewarmModelsTimer.unref?.();
+      }
       return true;
     } catch (error) {
       this._observeServiceRecovery(error, generation);
       if (generation === this._generation) {
         this._complete = false;
         this._state = "stopped";
+        this._clearColdPreview();
         this._retryOnStatus = true;
       }
       return false;
@@ -5171,6 +5248,10 @@ class ShoggothBackend extends AgentBackend {
     ++this._generation;
     this._codexDesktopRefresh = null;
     this._stopServiceEventPolling();
+    if (this._prewarmModelsTimer) {
+      clearTimeout(this._prewarmModelsTimer);
+      this._prewarmModelsTimer = null;
+    }
     this._serviceEventStreamId = null;
     try {
       this._sessionActivityNotifier?.({ kind: "federation.chat.interaction.reset" });
@@ -5178,6 +5259,7 @@ class ShoggothBackend extends AgentBackend {
       // Registry/UI listeners are observers and cannot block backend shutdown.
     }
     this._state = "stopping";
+    this._clearColdPreview();
     this._activeMemoryCommands = false;
     this._chatAcceptanceV1 = false;
     this._nativeCliDiscovery = false;
@@ -6072,7 +6154,11 @@ class ShoggothBackend extends AgentBackend {
     return validateResult(method, result, canonical);
   }
 
-  listGroupChats({ includeArchived = false } = {}) {
+  async listGroupChats({ includeArchived = false } = {}) {
+    if (this._state === "starting") {
+      const preview = this._ensureColdPreview()?.listGroupChats({ includeArchived });
+      if (preview) return preview;
+    }
     return this._groupChatCall("group.list", { includeArchived });
   }
   getRecentGroupArtifacts({ sinceMs, limit, backendIds }) {
@@ -6080,7 +6166,13 @@ class ShoggothBackend extends AgentBackend {
   }
   listGroupChatHostMembers() { return this._groupChatCall("group.hosts.list", {}); }
   testGroupChatHost(peer) { return this._groupChatCall("group.host.test", { peer }); }
-  getGroupChat(groupId) { return this._groupChatCall("group.get", { groupId }); }
+  async getGroupChat(groupId) {
+    if (this._state === "starting") {
+      const preview = this._ensureColdPreview()?.getGroupChat(groupId);
+      if (preview) return preview;
+    }
+    return this._groupChatCall("group.get", { groupId });
+  }
   createGroupChat(input) {
     return this._groupChatCall("group.create", { operationId: input?.operationId, name: input?.name,
       purpose: input?.purpose ?? "", members: input?.members });
@@ -6118,7 +6210,11 @@ class ShoggothBackend extends AgentBackend {
   getGroupChatMemberRoleHistory(groupId, memberId, query = {}) {
     return this._groupChatCall("group.member.role.history", { groupId, memberId, before: query.before ?? null, limit: query.limit ?? 20 });
   }
-  listGroupChatMessages(groupId, query = {}) {
+  async listGroupChatMessages(groupId, query = {}) {
+    if (this._state === "starting") {
+      const preview = this._ensureColdPreview()?.listGroupChatMessages(groupId, query);
+      if (preview) return preview;
+    }
     return this._groupChatCall("group.history", { groupId, afterSeq: query.afterSeq ?? null,
       beforeSeq: query.beforeSeq ?? null, limit: query.limit ?? 50,
       ...(query.afterRevision === undefined ? {} : { afterRevision: query.afterRevision }) });
@@ -7548,18 +7644,50 @@ class ShoggothBackend extends AgentBackend {
     this._clearSessionRuntime(sessionKey);
   }
 
-  async _getHistoryItems(key, target = this._sessionTarget(key)) {
+  async _getHistoryItems(key, target = this._sessionTarget(key), options = {}) {
     const { profile, sessionKey, session } = target;
     const desktop = this._codexDesktopEntries.get(sessionKey);
     if (desktop) return this._page("codex.desktop.history", { profileId: profile.id, threadId: desktop.threadId, homeIdentity: desktop.homeIdentity }, "messages", {
       newestFirst: true, maxBytes: MAX_HISTORY_BYTES, maxItems: MAX_HISTORY_ITEMS,
     });
+    const requestedLimit = Number.isSafeInteger(options.limit) && options.limit > 0
+      ? Math.min(options.limit, MAX_HISTORY_ITEMS) : null;
     try {
-      return await this._page("chat.history", { sessionKey }, "messages", {
-        newestFirst: true,
-        maxBytes: MAX_HISTORY_BYTES,
-        maxItems: MAX_HISTORY_ITEMS,
-      });
+      if (requestedLimit === null) {
+        return await this._page("chat.history", { sessionKey }, "messages", {
+          newestFirst: true,
+          maxBytes: MAX_HISTORY_BYTES,
+          maxItems: MAX_HISTORY_ITEMS,
+        });
+      }
+      const items = [];
+      const seen = new Set();
+      let cursor = options.cursor ?? null;
+      let bytes = 0;
+      let completeMessages = 0;
+      const pageLimit = Math.min(100, requestedLimit);
+      for (let pageIndex = 0; pageIndex < this.maxPages; pageIndex += 1) {
+        const result = await this._call("chat.history", { sessionKey, cursor, limit: pageLimit });
+        if (!Array.isArray(result?.messages)) throw safeError(null, "CHAT_HISTORY_INVALID");
+        items.unshift(...result.messages);
+        for (const item of result.messages) {
+          bytes += encodedBytes(item);
+          if (!item?.fragment || item.fragment.index === 0) completeMessages += 1;
+        }
+        if (bytes > MAX_HISTORY_BYTES || items.length > MAX_HISTORY_ITEMS) {
+          throw safeError(null, "CHAT_HISTORY_TOO_LARGE");
+        }
+        const complete = !items[0]?.fragment || items[0].fragment.index === 0;
+        if (!result.hasMore || (complete && completeMessages >= requestedLimit)) {
+          return items;
+        }
+        if (!result.nextCursor || seen.has(result.nextCursor) || result.nextCursor === cursor) {
+          throw safeError(null, "CURSOR_NOT_ADVANCING");
+        }
+        seen.add(result.nextCursor);
+        cursor = result.nextCursor;
+      }
+      throw safeError(null, "PAGE_LIMIT_EXCEEDED");
     } catch (error) {
       const code = error && typeof error === "object"
         ? Object.getOwnPropertyDescriptor(error, "code")?.value : null;
@@ -7804,8 +7932,14 @@ class ShoggothBackend extends AgentBackend {
   async getStartupHistoryPage(key, options = {}) {
     const generation = this._generation;
     const { agentId, sessionKey } = parseGatewaySessionKey(key);
-    if (!this._startGenerationActive(generation) || !this.claimsAgentId(agentId)
-      || !await this._startupServiceReady || generation !== this._generation) throw safeError(null, "BACKEND_NOT_READY");
+    if (!this._startGenerationActive(generation) || !this.claimsAgentId(agentId)) {
+      throw safeError(null, "BACKEND_NOT_READY");
+    }
+    if (!this._serviceInstanceNonce) {
+      const coldPage = this._ensureColdPreview()?.getHistoryPage(key, options, this);
+      if (coldPage) return coldPage;
+    }
+    if (!await this._startupServiceReady || generation !== this._generation) throw safeError(null, "BACKEND_NOT_READY");
     if (this._state === "started") return this.getHistoryPage(key, options);
     const instanceNonce = this._serviceInstanceNonce;
     if (!instanceNonce || !this._startGenerationActive(generation) || this._codexDesktopEntries.has(sessionKey)) {
@@ -7818,8 +7952,16 @@ class ShoggothBackend extends AgentBackend {
         || (this._state !== "started" && !this._startGenerationActive(generation))) throw safeError(null, "BACKEND_NOT_READY");
       return { profile: { id: profileId }, session: { runtimeBindingId }, sessionKey, startup: { ...startup, profileId, runtimeBindingId } };
     };
+    const initialTarget = await resolveTarget();
+    // Service validates `startup` ownership/binding atomically on every chat.history
+    // RPC; avoid issuing a second chat.history.target RPC after each frame.
+    const verifyStartupGeneration = () => {
+      if (generation !== this._generation || instanceNonce !== this._serviceInstanceNonce
+        || (this._state !== "started" && !this._startGenerationActive(generation))) throw safeError(null, "BACKEND_NOT_READY");
+      return initialTarget;
+    };
     try {
-      return await this._getHistoryPageForTarget(key, options, await resolveTarget(), resolveTarget);
+      return await this._getHistoryPageForTarget(key, options, initialTarget, verifyStartupGeneration);
     } catch (error) {
       // A ready event can reach Chat while this early read is still pending,
       // e.g. an empty session just acquired its greeting. Use the published route.
@@ -7851,42 +7993,54 @@ class ShoggothBackend extends AgentBackend {
     // Service cursors bind the limit. After a byte-limited page, keep asking
     // for the same number until any split message is complete.
     const serviceLimit = desktop ? Math.min(20, limit) : limit;
-    try {
-      for (let pageIndex = 0; pageIndex < this.maxPages; pageIndex++) {
-        const result = await this._call(desktop ? "codex.desktop.history" : "chat.history", {
-          ...(desktop ? { profileId: profile.id, threadId: desktop.threadId, homeIdentity: desktop.homeIdentity } : { sessionKey }),
-          ...(target.startup ? { startup: target.startup } : {}),
-          cursor, limit: desktop && (items.length >= limit || bytes >= 128 * 1024) ? 1 : serviceLimit,
-        });
-        if (generation !== this._generation) throw historyError();
-        const current = await resolveTarget(), currentDesktop = this._codexDesktopEntries.get(sessionKey);
-        if (generation !== this._generation || sourceId !== historySource(this.id, key, current.profile.id, current.session.runtimeBindingId,
-          currentDesktop?.threadId, currentDesktop?.homeIdentity)) throw historyError();
-        if (!Array.isArray(result?.messages) || typeof result.hasMore !== "boolean"
-          || (!desktop && result.messages.length > serviceLimit)
-          || (result.hasMore && (typeof result.nextCursor !== "string" || !result.nextCursor
-            || result.nextCursor === cursor || seen.has(result.nextCursor)))) throw historyError("CHAT_HISTORY_INVALID");
-        items.unshift(...result.messages);
-        for (const item of result.messages) bytes += Buffer.byteLength(JSON.stringify(item));
-        if (bytes > MAX_HISTORY_BYTES || items.length > MAX_HISTORY_ITEMS) throw historyError("CHAT_HISTORY_TOO_LARGE");
-        const complete = !items[0]?.fragment || items[0].fragment.index === 0;
-        if (!result.hasMore || (complete && (items.length >= limit || bytes >= 128 * 1024))) {
-          return historyPage(project(reassembleHistory(items)), result.hasMore,
-            result.hasMore ? encodeHistoryCursor(this, cursorScope, { cursor: result.nextCursor }) : null, sourceId);
+    const pageByteBudget = desktop ? 128 * 1024 : 512 * 1024;
+    const inFlightKey = `${generation}\0${sourceId}\0${wireCursor ?? ""}\0${limit}\0${target.startup ? "1" : "0"}`;
+    const inFlightMap = (this._historyPageInFlight ||= new Map());
+    const existingInFlight = inFlightMap.get(inFlightKey);
+    if (existingInFlight) return existingInFlight;
+    const run = (async () => {
+      try {
+        for (let pageIndex = 0; pageIndex < this.maxPages; pageIndex++) {
+          const result = await this._call(desktop ? "codex.desktop.history" : "chat.history", {
+            ...(desktop ? { profileId: profile.id, threadId: desktop.threadId, homeIdentity: desktop.homeIdentity } : { sessionKey }),
+            ...(target.startup ? { startup: target.startup } : {}),
+            cursor, limit: desktop && (items.length >= limit || bytes >= pageByteBudget) ? 1 : serviceLimit,
+          });
+          if (generation !== this._generation) throw historyError();
+          const current = await resolveTarget(), currentDesktop = this._codexDesktopEntries.get(sessionKey);
+          if (generation !== this._generation || sourceId !== historySource(this.id, key, current.profile.id, current.session.runtimeBindingId,
+            currentDesktop?.threadId, currentDesktop?.homeIdentity)) throw historyError();
+          if (!Array.isArray(result?.messages) || typeof result.hasMore !== "boolean"
+            || (!desktop && result.messages.length > serviceLimit)
+            || (result.hasMore && (typeof result.nextCursor !== "string" || !result.nextCursor
+              || result.nextCursor === cursor || seen.has(result.nextCursor)))) throw historyError("CHAT_HISTORY_INVALID");
+          items.unshift(...result.messages);
+          for (const item of result.messages) bytes += Buffer.byteLength(JSON.stringify(item));
+          if (bytes > MAX_HISTORY_BYTES || items.length > MAX_HISTORY_ITEMS) throw historyError("CHAT_HISTORY_TOO_LARGE");
+          const complete = !items[0]?.fragment || items[0].fragment.index === 0;
+          if (!result.hasMore || (complete && (items.length >= limit || bytes >= pageByteBudget))) {
+            return historyPage(project(reassembleHistory(items)), result.hasMore,
+              result.hasMore ? encodeHistoryCursor(this, cursorScope, { cursor: result.nextCursor }) : null, sourceId);
+          }
+          if (!result.nextCursor || seen.has(result.nextCursor) || result.nextCursor === cursor) throw historyError("CURSOR_NOT_ADVANCING");
+          seen.add(result.nextCursor); cursor = result.nextCursor;
         }
-        if (!result.nextCursor || seen.has(result.nextCursor) || result.nextCursor === cursor) throw historyError("CURSOR_NOT_ADVANCING");
-        seen.add(result.nextCursor); cursor = result.nextCursor;
+        throw historyError("PAGE_LIMIT_EXCEEDED");
+      } catch (error) {
+        if (session.status === "draft" && error?.code === "CHAT_SESSION_NOT_READY") return historyPage([], false, null, sourceId);
+        if (/CURSOR/.test(error?.code || "")) throw historyError();
+        throw error;
       }
-      throw historyError("PAGE_LIMIT_EXCEEDED");
-    } catch (error) {
-      if (session.status === "draft" && error?.code === "CHAT_SESSION_NOT_READY") return historyPage([], false, null, sourceId);
-      if (/CURSOR/.test(error?.code || "")) throw historyError();
-      throw error;
-    }
+    })();
+    inFlightMap.set(inFlightKey, run);
+    return run.finally(() => {
+      if (inFlightMap.get(inFlightKey) === run) inFlightMap.delete(inFlightKey);
+    });
   }
 
   async getHistory(key, options = {}) {
-    const { profile, sessionKey } = this._sessionTarget(key);
+    const target = this._sessionTarget(key);
+    const { profile, sessionKey } = target;
     const desktop = this._codexDesktopEntries.get(sessionKey);
     if (desktop) {
       const limit = Number.isSafeInteger(options.limit) ? Math.max(1, Math.min(100, options.limit)) : 100;
@@ -7910,7 +8064,23 @@ class ShoggothBackend extends AgentBackend {
       }
       throw safeError(null, "PAGE_LIMIT_EXCEEDED");
     }
-    return { messages: projectNativeHistory(reassembleHistory(await this._getHistoryItems(key))) };
+    const maxChars = Number.isSafeInteger(options.maxChars) && options.maxChars > 0 ? options.maxChars : null;
+    let messages = projectNativeHistory(reassembleHistory(await this._getHistoryItems(key, target, options)));
+    if (maxChars !== null) {
+      messages = messages.map((message) => {
+        if (!Array.isArray(message?.content)) return message;
+        let changed = false;
+        const content = message.content.map((part) => {
+          if (part?.type === "text" && typeof part.text === "string" && part.text.length > maxChars) {
+            changed = true;
+            return { ...part, text: part.text.slice(0, maxChars) };
+          }
+          return part;
+        });
+        return changed ? { ...message, content } : message;
+      });
+    }
+    return { messages };
   }
 
   async getChatOperation(key, clientKey) {

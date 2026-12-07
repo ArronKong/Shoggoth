@@ -16,6 +16,7 @@ const outputDir = process.env.CHAT_CJK_OUTPUT_DIR && path.resolve(process.env.CH
 try {
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-cjk-strong.tsx")], bundle: true, format: "esm",
+    alias: { react: path.join(ui, "node_modules/react"), "react-dom": path.join(ui, "node_modules/react-dom") },
     define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     nodePaths: [path.join(ui, "node_modules")], outfile: path.join(temp, "fixture.js"), logLevel: "silent",

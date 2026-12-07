@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { completeMcpRequest, listMcpConnectors, listMcpRequests, MCP_CHANGE_EVENT, formatMcpError, searchMcpRegistry, type McpConnectionRequest, type McpRegistryItem, type McpServer } from "../api/mcpConnectors";
 import { mcpRecommendationText, mcpRecommendationForTarget, mcpRemoteUrlsMatch, mcpRequestFields, mcpRequestStatus, type McpRecommendation } from "../lib/mcpConnectorUi";
@@ -6,10 +6,11 @@ import { mcpBrandId, mcpConnectorName, mcpRegistrySummary } from "../lib/mcpReco
 import { useStickyState } from "../lib/useStickyState";
 import { usePendingConnectors } from "../lib/usePendingConnectors";
 import featuredPresets from "../../../agent-service/data/mcp-featured-presets.json";
-import McpConnectorIcon from "./McpConnectorIcon";
+import McpConnectorIcon from "./ChatConnectorIcon";
 import Modal from "./Modal";
-import McpConnectorDialog from "../pages/McpConnectorDialog";
 import s from "../pages/ConnectorsPage.module.css";
+
+const McpConnectorDialog = lazy(() => import("../pages/McpConnectorDialog"));
 
 type ConnectionDialog = { item?: McpRegistryItem; recommendation?: McpRecommendation; initialUrl?: string; servers: McpServer[]; serverId?: string };
 type SetupDialog = { serverId: string; completeOnReady: boolean };
@@ -309,23 +310,27 @@ export default function McpConnectionRequests({ backendId, agentId, sessionKey, 
         <div className={s.actions}><button type="button" className="btn-dark btn-sm" disabled={busy} onClick={() => void complete()}>{tr(busy ? "working" : "finish")}</button></div>
       </div>
     </Modal>
-    {activeConnection && <McpConnectorDialog key={`${selectedId}:${activeConnection.serverId || "new"}`}
-      server={activeServer} recommendation={activeRecommendation}
-      item={activeConnection.item} initialUrl={activeConnection.initialUrl}
-      catalogEntry={!!pendingKey} pending={!!pendingKey && pending.ids.includes(pendingKey)} autoAdd={!!pendingKey}
-      onStage={pendingKey ? () => pending.add(pendingKey) : undefined} onUnstage={pendingKey ? () => pending.remove(pendingKey) : undefined}
-      connectionRequest={{
-        busy, error, servers: activeConnection.servers,
-        onSelect: serverId => { setError(""); setConnection({ ...activeConnection, serverId }); },
-      }}
-      onClose={closeRequest} onChanged={() => setReload(value => value + 1)}
-      onReady={server => void complete(server.id)} />}
-    {setupDialog && setupServer && <McpConnectorDialog key={`${selectedId}:${setupServer.id}`} server={setupServer}
-      serverSelection={!setupDialog.completeOnReady && selectedTargets.length > 1 ? {
-        servers: selectedTargets,
-        onSelect: serverId => setSetupDialog({ ...setupDialog, serverId }),
-      } : undefined}
-      onClose={closeRequest} onChanged={() => setReload(value => value + 1)}
-      onReady={setupDialog.completeOnReady ? () => void complete() : undefined} />}
+    {(activeConnection || (setupDialog && setupServer)) && <Suspense fallback={
+      <Modal open title={request?.title} onClose={closeRequest}><p role="status">{t("common.loading")}</p></Modal>
+    }>
+      {activeConnection && <McpConnectorDialog key={`${selectedId}:${activeConnection.serverId || "new"}`}
+        server={activeServer} recommendation={activeRecommendation}
+        item={activeConnection.item} initialUrl={activeConnection.initialUrl}
+        catalogEntry={!!pendingKey} pending={!!pendingKey && pending.ids.includes(pendingKey)} autoAdd={!!pendingKey}
+        onStage={pendingKey ? () => pending.add(pendingKey) : undefined} onUnstage={pendingKey ? () => pending.remove(pendingKey) : undefined}
+        connectionRequest={{
+          busy, error, servers: activeConnection.servers,
+          onSelect: serverId => { setError(""); setConnection({ ...activeConnection, serverId }); },
+        }}
+        onClose={closeRequest} onChanged={() => setReload(value => value + 1)}
+        onReady={server => void complete(server.id)} />}
+      {setupDialog && setupServer && <McpConnectorDialog key={`${selectedId}:${setupServer.id}`} server={setupServer}
+        serverSelection={!setupDialog.completeOnReady && selectedTargets.length > 1 ? {
+          servers: selectedTargets,
+          onSelect: serverId => setSetupDialog({ ...setupDialog, serverId }),
+        } : undefined}
+        onClose={closeRequest} onChanged={() => setReload(value => value + 1)}
+        onReady={setupDialog.completeOnReady ? () => void complete() : undefined} />}
+    </Suspense>}
   </>;
 }

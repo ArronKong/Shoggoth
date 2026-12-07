@@ -294,6 +294,7 @@ function normalizeConfig(parsed) {
     theme: p.theme === "dark" || p.theme === "system" ? p.theme : "light",
     appIcon: APP_ICON_IDS.includes(p.appIcon) ? p.appIcon : DEFAULT_APP_ICON,
     autoAppUpdates: p.autoAppUpdates === true,
+    stopBackendOnQuit: p.stopBackendOnQuit === true,
     telemetry: normalizeTelemetryPreferences(p.telemetry),
     hermesMode: p.hermesMode === "remote" ? "remote" : "local",
     hermesRemotes: sanitizeRemotes(p.hermesRemotes),

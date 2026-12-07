@@ -14,7 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
 const { UI_CONTENT_SECURITY_POLICY } = require("./ui-content-security");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { SYSTEM_ISSUE_CODES, storageIssueCode } = require("./system-issue");
 const { createChatAttachmentRevealer, validAttachmentName, MAX_OPEN_ATTACHMENT_BYTES } = require("./chat-attachment-open");
 const {
@@ -1459,7 +1459,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           : /CONFLICT|ARCHIVED|DUPLICATE|NOTHING|EXPIRED|LIMIT|FORBIDDEN/u.test(code) ? 409
             : /UNAVAILABLE|CORRUPT/u.test(code) ? 503 : 400;
         return sendJson(res, status, { code,
-          error: recovery ? "群聊记录需要恢复，请重新启动 Shoggoth 后核对原消息" : PUBLIC_MESSAGES[code],
+          error: recovery ? "群聊记录需要恢复，请在「设置 → 后台服务」修复或重启后台（或按 ⌘Q 退出并重开 Shoggoth）后核对原消息" : PUBLIC_MESSAGES[code],
           ...(systemIssue ? { systemIssue } : {}),
         });
       }
@@ -4360,7 +4360,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
 // Serve a built SPA directory with a hash-router-friendly fallback: unknown
 // non-asset paths resolve to index.html. `relPath` is the request path already
 // stripped of any route prefix. Shows a build hint when the bundle is missing.
-function serveSpaDir(res, baseDir, relPath, { buildHint = "", onSystemIssue } = {}) {
+function serveSpaDir(req, res, baseDir, relPath, { buildHint = "", onSystemIssue } = {}) {
   const rel = (relPath || "").replace(/^\/+/, "");
   let target = rel ? path.resolve(baseDir, rel) : path.join(baseDir, "index.html");
   // Path-traversal guard: resolved file must stay within baseDir.
@@ -4424,10 +4424,25 @@ function serveSpaDir(res, baseDir, relPath, { buildHint = "", onSystemIssue } = 
       res.end(status === 404 ? "Not Found" : "Unable to read UI resource");
       return;
     }
+    const relativeFile = path.relative(baseDir, target);
+    const fingerprinted = /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?)$/u.test(relativeFile);
+    // These public font URLs survive upgrades. Validate the actual bytes:
+    // Electron's virtual ASAR stats do not reliably identify a replaced font.
+    let etag;
+    if (relativeFile.startsWith("fonts/") && /\.(?:ttf|otf|woff2?)$/u.test(relativeFile)) {
+      etag = '"' + createHash("sha256").update(bytes).digest("base64url") + '"';
+      const validators = req.headers["if-none-match"]?.split(",").map(tag => tag.trim().replace(/^W\//u, ""));
+      if ((req.method === "GET" || req.method === "HEAD") && (validators?.includes(etag) || validators?.includes("*"))) {
+        res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+        res.end();
+        return;
+      }
+    }
     res.writeHead(200, {
       "Content-Type": contentTypeFor(target),
       "Content-Length": bytes.length,
-      "Cache-Control": "no-cache",
+      "Cache-Control": fingerprinted ? "private, max-age=31536000, immutable" : "no-cache",
+      ...(etag ? { ETag: etag } : {}),
       "X-Content-Type-Options": "nosniff",
       ...(path.extname(target) === ".html"
         ? { "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY } : {}),
@@ -4761,7 +4776,7 @@ function startStaticServer(
     }
 
     // React control-plane UI at the loopback root; the React app owns its shell.
-    serveSpaDir(res, MANAGE_DIR, pathname, { buildHint: "npm run build:manage", onSystemIssue });
+    serveSpaDir(req, res, MANAGE_DIR, pathname, { buildHint: "npm run build:manage", onSystemIssue });
   });
 
   const activeUpgradePaths = new Set();

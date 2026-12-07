@@ -37,13 +37,18 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+let cachedSelfProcessIdentity = null;
+
 function defaultProcessIdentity(pid) {
+  if (pid === process.pid && cachedSelfProcessIdentity) return cachedSelfProcessIdentity;
   try {
-    return execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    const identity = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
       timeout: 500,
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
+    if (pid === process.pid && identity) cachedSelfProcessIdentity = identity;
+    return identity;
   } catch {
     return "";
   }

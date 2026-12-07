@@ -120,16 +120,44 @@ if (process.versions.electron) {
       assert.equal(temporaryOpens, 0);
       assert.equal(response.headers.get("content-type"), "text/javascript; charset=utf-8");
       assert.equal(response.headers.get("content-length"), String(Buffer.byteLength(assetBody)));
-      assert.equal(response.headers.get("cache-control"), "no-cache");
+      assert.equal(response.headers.get("cache-control"), "private, max-age=31536000, immutable");
       assert.equal(response.headers.get("x-content-type-options"), "nosniff");
       const fallback = await read(f.server.url, "/agents");
       assert.equal(fallback.response.status, 200);
       assert.equal(fallback.body, htmlBody);
+      assert.equal(fallback.response.headers.get("cache-control"), "no-cache");
       assert.equal(fallback.response.headers.get("content-security-policy"), UI_CONTENT_SECURITY_POLICY);
       assert.equal((await read(f.server.url, "/assets/missing.js")).response.status, 404);
     } finally {
       fs.open = open;
     }
+  });
+
+  test("stable assets revalidate and a replaced same-sized font is returned in full", async t => {
+    const f = await startFixture(t);
+    for (const name of ["theme-init.js", "assets/stable.js", "assets/logo-not-a-hash.js"]) {
+      fs.writeFileSync(path.join(f.uiDirectory, name), "stable");
+      const { response } = await read(f.server.url, "/" + name);
+      assert.equal(response.headers.get("cache-control"), "no-cache");
+    }
+    fs.mkdirSync(path.join(f.uiDirectory, "fonts"));
+    const font = path.join(f.uiDirectory, "fonts", "paper.ttf");
+    fs.writeFileSync(font, "first");
+    const url = new URL("/fonts/paper.ttf", f.server.url);
+    const first = await fetch(url);
+    assert.equal(await first.text(), "first");
+    const etag = first.headers.get("etag");
+    assert.ok(etag);
+    const conditional = () => fetch(url, { headers: { "If-None-Match": '"old", W/' + etag } });
+    const same = await conditional();
+    assert.equal(same.status, 304);
+    assert.equal(same.headers.get("etag"), etag);
+    assert.equal(await same.text(), "");
+    fs.writeFileSync(font, "other");
+    const changed = await conditional();
+    assert.equal(changed.status, 200);
+    assert.equal(await changed.text(), "other");
+    assert.notEqual(changed.headers.get("etag"), etag);
   });
 
   for (const [code, status] of [["ENOENT", 404], ["ENOTDIR", 404], ["ENOSPC", 500], ["EIO", 500]]) {

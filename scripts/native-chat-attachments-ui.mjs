@@ -10,6 +10,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const { build } = createRequire(path.join(root, "app/manage-ui/package.json"))("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-native-attachments-ui-"));
 await build({ entryPoints: [path.join(root, "scripts/fixtures/native-chat-attachments.tsx")], bundle: true, format: "esm",
+  alias: { react: path.join(root, "app/manage-ui/node_modules/react"), "react-dom": path.join(root, "app/manage-ui/node_modules/react-dom") },
   define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
   outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",
   plugins: [viteArtworkFixturePlugin(root)] });

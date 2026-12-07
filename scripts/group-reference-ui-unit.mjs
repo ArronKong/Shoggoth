@@ -24,6 +24,12 @@ function load(file, imports = {}) {
   return module.exports;
 }
 const excerpt = load('app/manage-ui/src/lib/groupReferenceExcerpt.ts');
+const gatewayErrors = load('app/manage-ui/src/lib/gatewayErrors.ts', {
+  '../../../agent-service/chat-error-messages.json': { __esModule: true, default: require(path.join(root, 'app/agent-service/chat-error-messages.json')) },
+});
+const groupErrors = load('app/manage-ui/src/lib/groupErrorMessages.ts', {
+  './gatewayErrors': gatewayErrors,
+});
 const hit = { backendId: 'shoggoth', agentId: 'agent-a', agentName: 'Alpha', key: 'private-session', messageId: 'source-1', snippet: 'source @all\n@beta second line', ts: 1 };
 const labels = { title: 'Confirmed excerpt', scope: 'Search excerpt; completeness unknown', source: 'Source', session: 'Session', message: 'Message', time: 'Time', unknown: 'Unknown' };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -32,6 +38,7 @@ async function harness(t) {
   const calls = [], inserted = []; let closed = 0, renderer;
   const Component = load('app/manage-ui/src/pages/GroupChatReference.tsx', {
     '../lib/groupReferenceExcerpt': excerpt,
+    '../lib/groupErrorMessages': groupErrors,
     '../api/client': { searchGlobalChats: (q, options) => { const pending = deferred(); calls.push({ q, options, ...pending }); return pending.promise; } },
     '../components/Modal': { __esModule: true, default: props => React.createElement('section', null, props.children, props.footer) },
     'react-i18next': { useTranslation: () => ({ t: key => key }) },

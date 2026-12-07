@@ -297,7 +297,7 @@ class ConditionWatchService {
     return target;
   }
 
-  #caller(run, sourceQuote) {
+  #caller(run, sourceQuote, creating) {
     if (run?.source !== "chat" || !SETUP_RUN_STATES.has(run.status)
       || /^shoggoth:chat-send:federation-(?:send|message)-/u.test(run.idempotencyKey || "")) fail("WATCH_ACCESS_DENIED");
     if (isGroupChatRun(run)) {
@@ -308,10 +308,11 @@ class ConditionWatchService {
     const target = this.#chatTarget(this.getRunSessionKey(run));
     if (target.profileId !== run.profileId) fail("WATCH_ACCESS_DENIED");
     if (!sourceQuote) return target;
-    const origin = bindConversationSource({ args: { sourceQuote }, run, transcriptStore: this.transcripts,
-      chatSessionStore: this.sessions, getRunSessionKey: this.getRunSessionKey, requireQuote: true, latestUserOnly: true });
+    const origin = bindConversationSource({ args: creating ? {} : { sourceQuote }, run, transcriptStore: this.transcripts,
+      chatSessionStore: this.sessions, getRunSessionKey: this.getRunSessionKey, requireQuote: !creating, latestUserOnly: true,
+      ...(creating && { latestUserEvent: () => this.setupRequests.latestUser(target) }) });
     const message = this.transcripts.getEvent(target.profileId, target.sessionId, origin.source.eventId);
-    if (message?.content?.transcriptType === "interaction.response") fail("WATCH_ACCESS_DENIED");
+    if (!creating && message?.content?.transcriptType === "interaction.response") fail("WATCH_ACCESS_DENIED");
     return { ...target, messageId: origin.source.eventId };
   }
 
@@ -320,7 +321,7 @@ class ConditionWatchService {
     if (sourceQuote) {
       const quotes = evidence?.quotes ?? [sourceQuote];
       if (definition.reviewInstruction && definition.reviewInstruction !== previous?.reviewInstruction
-        && !supportsCriteria(definition.reviewInstruction, quotes)) fail("WATCH_ACCESS_DENIED");
+        && !supportsCriteria(definition.reviewInstruction, quotes)) fail("WATCH_SETUP_CRITERIA");
       if (isEventSource(source)) {
         if (target.kind !== "chat") fail("WATCH_ACCESS_DENIED");
       } else if (isLocalSource(source)) {
@@ -552,14 +553,25 @@ class ConditionWatchService {
     assertCurrent();
     const creating = name === "watch_create" || name === "watch_prepare";
     let target;
-    try { target = this.#caller(run, args.sourceQuote); }
+    try { target = this.#caller(run, args.sourceQuote, creating); }
     catch (error) {
       if (creating && error.code === "CONVERSATION_SOURCE_INVALID") fail("WATCH_SETUP_QUOTE");
       throw error;
     }
     this.#target(target);
-    const current = () => { assertCurrent(); this.#target(target); };
-    if (name === "watch_prepare") return this.setupRequests.prepare(target, args, this.setupRequests.current(target, args.sourceQuote), run.id);
+    const request = creating ? this.setupRequests.current(target, args.sourceQuote, args.setupId) : null;
+    if (request?.declinedSetup) {
+      const setup = request.declinedSetup;
+      if (setup.state === "pending") this.store.saveSetup(target, { ...setup, state: "canceled" });
+      if (name === "watch_create") fail("WATCH_CANCELED");
+      return { setupId: setup.id, state: "canceled" };
+    }
+    const current = () => {
+      assertCurrent();
+      this.#target(target);
+      if (request && target.kind === "chat") this.setupRequests.assertLatest(target, request.choice?.id ?? null);
+    };
+    if (name === "watch_prepare") return this.setupRequests.prepare(target, { ...args, setupId: request.setupId }, request, run.id);
     if (name === "watch_list") {
       if (args.setupId) return { pendingSetup: this.setupRequests.detail(target, args.setupId) };
       const result = this.handle("watch.list", args, { target, assertCurrent: current, signal });
@@ -576,8 +588,9 @@ class ConditionWatchService {
       return result;
     }
     if (name === "watch_create") {
-      const { message, quote } = this.setupRequests.current(target, args.sourceQuote);
-      const pending = args.setupId ? this.setupRequests.read(target, args.setupId) : null;
+      const { message, quote } = request;
+      const pending = request.setupId ? this.setupRequests.read(target, request.setupId) : null;
+      if (!pending && replyDecision(message.text) === "cancel") fail("WATCH_CANCELED");
       let definition = args.definition;
       let verify = current;
       let completeSetup;
@@ -597,25 +610,25 @@ class ConditionWatchService {
           if (setup.definitionHash !== digest(definition)) fail("WATCH_SETUP_STALE");
           return { watch: this.#projection(this.store.require(setup.watchId, target)) };
         }
-        if (setup.awaitingReplyTo && (!setup.proposal || setup.awaitingReplyTo === message.id || decision !== "confirm")) fail("WATCH_SETUP_CONFIRM");
+        if (!this.setupRequests.confirmed(setup, request)) fail("WATCH_SETUP_CONFIRM");
         this.setupRequests.assertContinuation(target, setup, message);
         target = { ...target, sourceMessageIds: [...new Set(setup.refs.map(ref => ref.id))] };
         const version = digest(setup);
         verify = () => {
           current();
-          this.setupRequests.assertLatest(target);
+          if (target.kind === "group") this.setupRequests.assertLatest(target);
           if (digest(this.store.getSetup(target, setup.id)) !== version) fail("WATCH_SETUP_STALE");
         };
         completeSetup = watchId => this.store.completeSetup(target, setup, watchId, digest(definition));
       }
-      this.#authorizeSource(definition, target, quote, null, { quotes: [...(pending?.quotes ?? []), quote], currentText: message.text });
+      this.#authorizeSource(definition, target, quote, null, { quotes: [...(pending?.quotes ?? []), request.requirements], currentText: message.text });
       const identity = [destinationKey(target), target.messageId, definition];
       if (pending) identity.push(pending.setup.id);
       const id = `watch-${digest(identity)}`;
       if (this.setups.has(id)) return this.setups.get(id);
-      const request = this.#setup(id, definition, target, verify, signal, completeSetup);
-      this.setups.set(id, request);
-      try { return await request; } finally { this.setups.delete(id); }
+      const creation = this.#setup(id, definition, target, verify, signal, completeSetup);
+      this.setups.set(id, creation);
+      try { return await creation; } finally { this.setups.delete(id); }
     }
     const { sourceQuote, ...params } = args;
     if (name === "watch_update") this.#authorizeSource(params.definition, target, sourceQuote,

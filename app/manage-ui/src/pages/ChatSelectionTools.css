@@ -18,6 +18,8 @@
 .chat-excerpt-mark-layer { position:absolute; inset:0 auto auto 0; width:0; height:0; z-index:2; pointer-events:none; }
 .chat-excerpt-mark { position:absolute; pointer-events:auto; background:#000; color:#fff; min-width:20px; height:18px;
   padding:0 4px; border-radius:8px 8px 8px 2px; font-size:11px; font-weight:650; line-height:18px; }
+.chat-excerpt-mark.is-chat { display:grid; place-items:center; background:var(--nav-active); color:#000; }
+.chat-excerpt-mark.is-chat svg { width:12px; height:auto; }
 .chat-excerpt-popup { position:fixed; z-index:60; box-sizing:border-box; display:flex; align-items:center; max-width:calc(100vw - 12px);
   background:var(--ui-surface-1); color:var(--ui-text-1); border:1px solid color-mix(in srgb,currentColor 12%,transparent);
   border-radius:12px; box-shadow:0 3px 12px rgb(0 0 0 / 12%); font-size:14px; line-height:1.4; }

@@ -18,6 +18,52 @@ const {
   inspectCodeSignature,
 } = require("./adhoc-sign.cjs");
 
+const { macSigningPolicy, resolveMacSigning, verifyMacAppSigning } = require("./macos-release-signing.cjs");
+
+const expectedFingerprint = "A".repeat(40);
+const otherFingerprint = "B".repeat(40);
+const oldFingerprint = "C".repeat(40);
+const expectedName = "Developer ID Application: Arron Kong (MK3JHXWR7H)";
+const identityListing = [
+  '  1) ' + expectedFingerprint + ' "' + expectedName + '"',
+  '  2) ' + otherFingerprint + ' "Developer ID Application: Another Team (AB12345678)"',
+  '  3) ' + oldFingerprint + ' "Shoggoth Internal Signing"',
+  "     3 valid identities found",
+].join("\n");
+const keychain = "/tmp/release.keychain-db";
+const listIdentities = (file, args) => {
+  assert.equal(file, "/usr/bin/security");
+  assert.deepEqual(args, ["find-identity", "-v", "-p", "codesigning"]);
+  return identityListing;
+};
+assert.deepEqual(resolveMacSigning({}, listIdentities), {
+  mode: "developer-id", distribution: "internal", identity: expectedFingerprint,
+  keychainPath: undefined, timestamp: false,
+});
+assert.deepEqual(resolveMacSigning({
+  SHOGGOTH_CODESIGN_IDENTITY: expectedFingerprint.toLowerCase(),
+  SHOGGOTH_RELEASE_DISTRIBUTION: "official",
+  SHOGGOTH_CODESIGN_KEYCHAIN: keychain,
+}, (file, args) => {
+  assert.equal(file, "/usr/bin/security");
+  assert.deepEqual(args, ["find-identity", "-v", "-p", "codesigning", keychain]);
+  return identityListing;
+}), { mode: "developer-id", distribution: "official", identity: expectedFingerprint, keychainPath: keychain, timestamp: true });
+assert.throws(() => resolveMacSigning({}, () => "     0 valid identities found"), /Expected one valid signing identity/u);
+assert.throws(() => resolveMacSigning({ SHOGGOTH_CODESIGN_IDENTITY: otherFingerprint }, listIdentities),
+  /Expected one valid signing identity/u);
+assert.throws(() => resolveMacSigning({ SHOGGOTH_CODESIGN_IDENTITY: oldFingerprint }, listIdentities),
+  /Expected one valid signing identity/u);
+assert.throws(() => resolveMacSigning({}, () => identityListing + '\n  4) ' + "D".repeat(40) + ' "' + expectedName + '"'),
+  /Expected one valid signing identity/u);
+assert.throws(() => macSigningPolicy({ SHOGGOTH_CODESIGN_MODE: "local" }), /upgrade packages require/u);
+assert.throws(() => macSigningPolicy({ SHOGGOTH_CODESIGN_MODE: "adhoc" }), /upgrade packages require/u);
+const isolatedPreview = { SHOGGOTH_ISOLATED_PREVIEW: "1", SHOGGOTH_CODESIGN_MODE: "adhoc" };
+assert.deepEqual(resolveMacSigning(isolatedPreview, () => assert.fail("an isolated preview uses no keychain")), {
+  mode: "adhoc", distribution: "internal", identity: "-", timestamp: false,
+});
+assert.throws(() => macSigningPolicy({ ...isolatedPreview, SHOGGOTH_RELEASE_DISTRIBUTION: "official" }), TypeError);
+
 assert.equal(typeof buildCodesignArgs, "function", "签名脚本必须导出可测试的参数构造器");
 
 assert.deepEqual(buildCodesignArgs({
@@ -135,6 +181,23 @@ try {
     platform: "darwin", isPackaged: true,
     resourcesPath: path.dirname(markerPath), existsSync: () => true,
   }), { supported: false, reason: "internal-build" });
+  const commands = [];
+  const verify = (file, args) => commands.push([file, args]);
+  assert.deepEqual(verifyMacAppSigning(releaseFixture, {}, verify), internalSigned);
+  const [[identityTool, identityArgs], [integrityTool, integrityArgs]] = commands;
+  assert.equal(identityTool, "/usr/bin/codesign");
+  assert.deepEqual(identityArgs.slice(0, 2), ["--verify", "--strict"]);
+  assert.match(identityArgs[2], /^-R=identifier "ai\.shoggoth\.desktop" and anchor apple generic/u);
+  assert.match(identityArgs[2], /certificate leaf\[field\.1\.2\.840\.113635\.100\.6\.1\.13\]/u);
+  assert.match(identityArgs[2], /certificate leaf\[subject\.OU\] = MK3JHXWR7H$/u);
+  assert.equal(identityArgs[3], releaseFixture);
+  assert.equal(integrityTool, "/usr/bin/codesign");
+  assert.deepEqual(integrityArgs, ["--verify", "--deep", "--strict", releaseFixture]);
+  assert.throws(() => verifyMacAppSigning(releaseFixture, {}, () => { throw new Error("wrong signer"); }),
+    /Developer ID upgrade requirement/u);
+  writeReleaseMarker(releaseFixture, { mode: "local", version: "0.8.127" });
+  assert.throws(() => verifyMacAppSigning(releaseFixture, {}, () => assert.fail("a local marker must be rejected")),
+    /release marker/u);
   assert.throws(() => writeReleaseMarker(releaseFixture, {
     mode: "adhoc", distribution: "official", version: "0.8.127",
   }), TypeError);
@@ -208,6 +271,15 @@ assert.equal(
 
 const hookSource = fs.readFileSync(path.join(__dirname, "adhoc-sign.cjs"), "utf8");
 const firstCodesign = hookSource.indexOf('execFileSync("codesign"');
+const packageScripts = require("../package.json").scripts;
+for (const script of ["dist", "dist:arm64"]) {
+  assert.match(packageScripts[script], /^node scripts\/macos-release-signing\.cjs preflight &&/u);
+}
+assert.match(builderConfig, /^beforePack: scripts\/macos-release-signing\.cjs$/mu);
+assert.match(builderConfig, /^afterPack: scripts\/adhoc-sign\.cjs$/mu);
+assert.ok(hookSource.indexOf("resolveMacSigning()") < firstCodesign);
+assert.ok(hookSource.lastIndexOf('execFileSync("codesign"') < hookSource.indexOf("verifyMacAppSigning(appPath"));
+
 for (const check of ["checkPackagedDependencies(", "checkPackagedConnector("]) {
   assert.ok(hookSource.indexOf(check) > 0 && hookSource.indexOf(check) < firstCodesign,
     `${check} must reject an incomplete App before any signing command`);

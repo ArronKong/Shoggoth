@@ -14,7 +14,7 @@ function latestConversationUserEvent(transcriptStore, profileId, sessionId, runI
 }
 
 function bindConversationSource({ args, run, transcriptStore, chatSessionStore, getRunSessionKey,
-  requireQuote = false, latestUserOnly = false }) {
+  requireQuote = false, latestUserOnly = false, latestUserEvent = latestConversationUserEvent }) {
   if (!["chat", "inspiration"].includes(run.source)
     || /^shoggoth:chat-send:federation-(?:send|message)-/u.test(run.idempotencyKey || "")) {
     throw serviceError("MCP_TOOL_FORBIDDEN", "该操作需要当前用户对话");
@@ -26,7 +26,7 @@ function bindConversationSource({ args, run, transcriptStore, chatSessionStore, 
   }
   // Product session keys route requests; transcripts are stored under the distinct session ID.
   const sourceEvents = latestUserOnly
-    ? [latestConversationUserEvent(transcriptStore, run.profileId, session.id, run.id)].filter(Boolean)
+    ? [latestUserEvent(transcriptStore, run.profileId, session.id, run.id)].filter(event => event && event.runId === run.id && !event.contextExcluded)
     : transcriptStore.listEvents(run.profileId, session.id)
       .filter(event => event.runId === run.id && event.kind === "user" && !event.contextExcluded);
   const events = sourceEvents

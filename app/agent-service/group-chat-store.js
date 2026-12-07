@@ -4,16 +4,18 @@ const { validResponseMetadata } = require("../chat-response-metadata");
 const { groupReplyMessages } = require("../group-reply-messages");
 const { GroupActivityProjection, groupTurnActivityBinding, completedGroupActivity } = require("./group-activity");
 
+const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { parseReplyHeader } = require("./group-reply-format");
 const { openDatabase, transaction } = require("./inspiration-database");
-const { preparePrivateParent, fsyncPrivateParent } = require("./private-file");
+const { preparePrivateParent, fsyncPrivateParent, statIfExists } = require("./private-file");
 const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const { fail, MAX_GROUP_MEMBERS, MIN_GROUP_MEMBERS, MIN_GROUP_MEMBERS_ON_CREATE } = require("./group-chat-protocol");
 const { GROUP_TURN_OPERATION_PREFIX } = require("./group-chat-run");
 const { isPassReply, parseMentions, uniqueHandle } = require("./group-mentions");
-const { parseGrantToken, sameDigest } = require("./group-tool-grant");
+const { parseGrantToken, redactGrantTokens, sameDigest } = require("./group-tool-grant");
+const { runtimeFailureDetail } = require("./runtime-failure-detail");
 const { resultPage, sha256, validText } = require("../group-result-content");
 const { groupSendPayloadDigest } = require("../group-send-payload");
 const { attachmentDescriptor } = require("./inspiration-media");
@@ -30,6 +32,13 @@ const MAIN_THREAD = "main";
 const DISCUSSION_PURPOSE = "group_discussion";
 const MAX_MEMBER_REPLY_BYTES = 64 * 1024;
 const MAX_REPLY_EXCERPT_BYTES = 600;
+
+function sanitizedFailure(value) {
+  const detail = runtimeFailureDetail(value);
+  if (!detail) return null;
+  const message = redactGrantTokens(detail.message)?.trim();
+  return message ? { ...detail, message } : null;
+}
 
 function replySnapshot(quoted) {
   return { seq: quoted.seq, messageId: quoted.id, author: quoted.author,
@@ -159,12 +168,13 @@ const holdsFloor = (turn) => ACTIVE_TURN.includes(turn.state) && turn.floor && !
 const waitingForSlot = (turn) => turn.state === "queued" && !turn.released;
 
 class GroupChatStore {
-  constructor({ paths, now = Date.now, randomUUID = crypto.randomUUID, database = openDatabase, limits = {} }) {
+  constructor({ paths, now = Date.now, randomUUID = crypto.randomUUID, database = openDatabase, limits = {}, readOnly = false }) {
     this.paths = paths;
     this.now = now;
     this.randomUUID = randomUUID;
     this.openDatabase = database;
     this.limits = Object.freeze({ ...DEFAULT_LIMITS, ...limits });
+    this.readOnly = readOnly === true;
     this.filePath = path.join(paths.stateDir, "group-chats.sqlite");
     this.db = null;
     this.lease = null;
@@ -173,7 +183,35 @@ class GroupChatStore {
     this.internalSessionKeys = new Set();
   }
 
+  openReadOnly() {
+    if (!this.readOnly) fail("GROUP_CHAT_UNAVAILABLE");
+    if (this.db) return this;
+    if (!statIfExists(fs, this.filePath)) fail("GROUP_CHAT_UNAVAILABLE");
+    const writerLock = path.join(this.paths.stateDir, "group-chats.writer.lock");
+    if (statIfExists(fs, writerLock)
+      || statIfExists(fs, `${this.filePath}-wal`)
+      || statIfExists(fs, `${this.filePath}-journal`)) {
+      fail("GROUP_CHAT_UNAVAILABLE");
+    }
+    try {
+      this.db = this.openDatabase(this.filePath, { readOnly: true, immutable: true });
+      const version = this.db.prepare("PRAGMA user_version").get().user_version;
+      if (version !== 10) fail("GROUP_CHAT_STORE_CORRUPT");
+      if (!this.db.prepare("SELECT value FROM meta WHERE key='authorityId'").get()) fail("GROUP_CHAT_UNAVAILABLE");
+      this.tables = new Set(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => row.name));
+      this.internalSessionKeys = new Set(this.db.prepare("SELECT session_key, external FROM session_bindings").all()
+        .flatMap((row) => [row.session_key, ...retiredSessions(row.external)].filter(Boolean)));
+      this.poisoned = false;
+      return this;
+    } catch (error) {
+      this.db?.close();
+      this.db = null;
+      throw error;
+    }
+  }
+
   open() {
+    if (this.readOnly) return this.openReadOnly();
     if (this.db) return this;
     preparePrivateParent(this.filePath, this.paths.trustedRoot);
     const lease = acquirePrivateWriterLease({
@@ -269,7 +307,8 @@ class GroupChatStore {
   close() {
     try {
       if (this.db) {
-        try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { this.db.close(); }
+        if (this.readOnly) this.db.close();
+        else { try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } finally { this.db.close(); } }
       }
     } finally {
       this.db = null;
@@ -279,10 +318,11 @@ class GroupChatStore {
   }
 
   #ready() {
-    if (!this.db || !this.lease || this.poisoned) fail("GROUP_CHAT_UNAVAILABLE");
+    if (!this.db || (!this.readOnly && !this.lease) || this.poisoned) fail("GROUP_CHAT_UNAVAILABLE");
   }
 
   #write(action) {
+    if (this.readOnly) fail("GROUP_CHAT_UNAVAILABLE");
     this.#ready();
     try { return transaction(this.db, action); } catch (error) {
       if (/^SQLITE_(IOERR|CORRUPT|NOTADB|FULL)/u.test(error.code || "")) this.poisoned = true;
@@ -2070,7 +2110,7 @@ class GroupChatStore {
    *   attachments?: object[], replyToSeq?: number|null}} input attachments / replyToSeq：成员随回复发的文件
    *   （已存进媒体库）与它引用的消息序号，由驱动从回复文本里解析并核对
    */
-  completeTurn({ opportunityId, fence, status, text = null, errorCode = null, attachments = [], replyToSeq = null, responseMetadata = null,
+  completeTurn({ opportunityId, fence, status, text = null, errorCode = null, failure = null, attachments = [], replyToSeq = null, responseMetadata = null,
     replyMessages = [], activity = null }) {
     return this.#write(() => {
       const turn = this.#turn(opportunityId);
@@ -2113,9 +2153,11 @@ class GroupChatStore {
         }
       } else if (turn.abortReason || status !== "completed") {
         const code = turn.abortReason ?? errorCode ?? `GROUP_TURN_${String(status).toUpperCase()}`;
+        const safeFailure = turn.abortReason ? null : sanitizedFailure(failure);
         finish("failed", { errorCode: code });
         preserveVisibleReplies();
-        message = this.#systemMessage(group, { eventType: "turn_failed", memberId: member.id, errorCode: code }, `turn:${turn.id}`);
+        message = this.#systemMessage(group, { eventType: "turn_failed", memberId: member.id, errorCode: code,
+          ...(safeFailure ? { failure: safeFailure } : {}) }, `turn:${turn.id}`);
         this.#ownerFallback(group, round, turn);
       } else if (attachments.length === 0 && (typeof text !== "string" || !text.trim()) && !turn.postedText) {
         turn.recovery = { type: "result", reason: "GROUP_TURN_RESULT_EMPTY", since: this.now(), cancelRequested: false };

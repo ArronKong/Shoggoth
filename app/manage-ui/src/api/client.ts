@@ -1722,9 +1722,9 @@ export async function taskAction(
 }
 
 // Host-level CLI scan (local-only, no backend).
-export async function getRuntimeStatuses({ forAgentCreation = false } = {}): Promise<import("../types").RuntimeStatus[]> {
+export async function getRuntimeStatuses({ forAgentCreation = false, signal }: { forAgentCreation?: boolean; signal?: AbortSignal } = {}): Promise<import("../types").RuntimeStatus[]> {
   const query = forAgentCreation ? "?view=agent-create" : "";
-  const { runtimes } = await jsonFetch<{ runtimes: import("../types").RuntimeStatus[] }>(`/__api/runtime-status${query}`);
+  const { runtimes } = await jsonFetch<{ runtimes: import("../types").RuntimeStatus[] }>(`/__api/runtime-status${query}`, { signal });
   return runtimes.filter((runtime) => isVisibleRuntime(runtime.runtime));
 }
 
@@ -2529,17 +2529,37 @@ export async function grantSessionBoardWidget(
   });
 }
 
+// In-flight deduplication for concurrent read-only boot queries (e.g. multiple
+// mounted shells requesting /__api/config or /__api/status on the same tick).
+// Cleared immediately on settlement so sequential calls after mutations always
+// read fresh data.
+const inFlightReadRequests = new Map<string, Promise<unknown>>();
+function coalesceRead<T>(key: string, fetcher: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal) return fetcher();
+  const existing = inFlightReadRequests.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = fetcher().finally(() => {
+    if (inFlightReadRequests.get(key) === promise) inFlightReadRequests.delete(key);
+  });
+  inFlightReadRequests.set(key, promise);
+  return promise;
+}
+
 // Per-backend connection / overview status (the 设置 page).
-export async function getStatus(): Promise<BackendStatus[]> {
-  const { backends } = await jsonFetch<{ backends: BackendStatus[] }>(`/__api/status`);
-  return backends || [];
+export async function getStatus(signal?: AbortSignal): Promise<BackendStatus[]> {
+  return coalesceRead("status", async () => {
+    const { backends } = await jsonFetch<{ backends: BackendStatus[] }>(`/__api/status`, { signal });
+    return backends || [];
+  }, signal);
 }
 
 // Registry-owned UI catalog. Pages filter by surfaces instead of knowing which
 // concrete backend happens to implement a capability.
 export async function getBackendDescriptors(): Promise<BackendDescriptor[]> {
-  const { backends } = await jsonFetch<{ backends: BackendDescriptor[] }>(`/__api/backends`);
-  return Array.isArray(backends) ? backends : [];
+  return coalesceRead("backends", async () => {
+    const { backends } = await jsonFetch<{ backends: BackendDescriptor[] }>(`/__api/backends`);
+    return Array.isArray(backends) ? backends : [];
+  });
 }
 
 // 聊天面能力（附件种类/上限）：composer 按 agent 查询并缓存。
@@ -2680,7 +2700,7 @@ export async function getDashboardSection<K extends keyof DashboardSections>(sec
 }
 
 export async function getShoggothProductStatus(signal?: AbortSignal): Promise<ShoggothProductStatus> {
-  return jsonFetch<ShoggothProductStatus>(`/__api/shoggoth/status`, { signal });
+  return coalesceRead("shoggoth:status", () => jsonFetch<ShoggothProductStatus>(`/__api/shoggoth/status`, { signal }), signal);
 }
 
 export async function getRuntimeAccounts(): Promise<RuntimeAccountSnapshot> {
@@ -2936,14 +2956,14 @@ export function dashboardPreviewUrl(backend: string, path: string): string {
 }
 
 // 设置页版本检查：后端负责查询官方 latest，前端只消费结构化结果。
-export async function getVersions(): Promise<BackendVersionStatus[]> {
-  const { versions } = await jsonFetch<{ versions: BackendVersionStatus[] }>(`/__api/versions`);
+export async function getVersions(signal?: AbortSignal): Promise<BackendVersionStatus[]> {
+  const { versions } = await jsonFetch<{ versions: BackendVersionStatus[] }>(`/__api/versions`, { signal });
   return versions || [];
 }
 
 // 设置页「立即更新」：触发官方自更新（后台执行），进度靠轮询 getSelfUpdates。
-export async function getSelfUpdates(): Promise<BackendSelfUpdate[]> {
-  const { updates } = await jsonFetch<{ updates: BackendSelfUpdate[] }>(`/__api/updates`);
+export async function getSelfUpdates(signal?: AbortSignal): Promise<BackendSelfUpdate[]> {
+  const { updates } = await jsonFetch<{ updates: BackendSelfUpdate[] }>(`/__api/updates`, { signal });
   return updates || [];
 }
 export async function runSelfUpdate(
@@ -2963,9 +2983,10 @@ export async function runSelfUpdate(
 export async function listStandingGrants(
   backendId: string,
   limit = 100,
+  signal?: AbortSignal,
 ): Promise<StandingGrantList> {
   const query = new URLSearchParams({ backend: backendId, limit: String(limit) });
-  return jsonFetch<StandingGrantList>(`/__api/approval-grants?${query.toString()}`);
+  return jsonFetch<StandingGrantList>(`/__api/approval-grants?${query.toString()}`, { signal });
 }
 
 export async function revokeStandingGrant(
@@ -2989,9 +3010,11 @@ export function mergeChatReadState(installationId: string, read: Record<string, 
   });
 }
 
-export async function getConfig(): Promise<AppConfig> {
-  const { config } = await jsonFetch<{ config: AppConfig }>(`/__api/config`);
-  return config;
+export async function getConfig(signal?: AbortSignal): Promise<AppConfig> {
+  return coalesceRead("config", async () => {
+    const { config } = await jsonFetch<{ config: AppConfig }>(`/__api/config`, { signal });
+    return config;
+  }, signal);
 }
 export async function updateConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
   const { config } = await jsonFetch<{ config: AppConfig }>(`/__api/config`, {

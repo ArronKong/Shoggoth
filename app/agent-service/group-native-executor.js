@@ -11,6 +11,7 @@ const { nativeCapabilities, groupCapabilities } = require("./group-capabilities"
 const { isRuntimeAvailable } = require("../runtime-availability");
 const { CHAT_PERMISSION_MODES, resolveRuntimePermissionMode } = require("./runtime-permission-modes");
 const { assertModelCatalog, assertModelSelection, modelError } = require("../group-member-model");
+const { runtimeFailureDetail } = require("./runtime-failure-detail");
 
 // 原生成员的群回合：沿用 chat.session.create / chat.send / chat.abort，
 // 会话是群内部会话（不进入用户的会话列表，见 chat-service-controller 的 isInternalSession）。
@@ -299,6 +300,22 @@ class GroupNativeExecutor {
 
   responseMetadata(run) {
     return this.getWorkRunCoordinator().getRunMessageMetadata?.(run.id, { profileId: run.profileId, sessionKey: run.sourceId }) ?? null;
+  }
+
+  failureDetail(run) {
+    const direct = runtimeFailureDetail(run?.failure);
+    if (direct) return direct;
+    const session = run?.sourceId ? this.chatSessionStore.getSession(run.sourceId) : null;
+    if (!session || session.profileId !== run.profileId) return null;
+    const events = this.transcriptStore.listEvents(session.profileId, session.id, { runId: run.id });
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index];
+      if (event.kind !== "error" || event.content?.transcriptType !== "terminal" || !event.content?.failure) continue;
+      const displayed = this.transcriptStore.displayEvent?.(session.profileId, session.id, event) ?? event;
+      const detail = runtimeFailureDetail(displayed?.content?.failure);
+      if (detail) return detail;
+    }
+    return null;
   }
 }
 

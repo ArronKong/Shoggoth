@@ -59,6 +59,53 @@ const LEGACY_SOURCES = Object.freeze({
   "5.1.9": "1339bca8b70e33847860daa8fc3ccfa62487e143670da01a3b718d40d5fd424f",
 });
 
+const GLOB_ADVISORY = "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g";
+const GLOB_REVIEW_EXPIRES = Date.parse("2026-12-21T00:00:00Z");
+// GHSA-c6wh-w8c3-cv3g affects modern glob's TypeScript Ignore.slashRoot rewrite
+// (already overridden to 14.0.6 via "glob@>=9"). Legacy CommonJS glob 7.2.3 is
+// dev-only under electron-builder/@electron/asar@3/rimraf@3 and has no slashRoot
+// or Ignore path-pasting implementation.
+const LEGACY_GLOB_SOURCES = Object.freeze({
+  "7.2.3": Object.freeze({
+    "common.js": "b867e089ab5d4ab19a83e5b34da3dd7f4018fdf255fcacc681aab87d41dc77e8",
+    "glob.js": "b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1",
+  }),
+});
+
+function reviewedLegacyGlobFinding(record, root, now) {
+  if (now >= GLOB_REVIEW_EXPIRES || record.severity !== "moderate"
+    || record.range !== "<=14.0.5" || record.via.length !== 1
+    || !Array.isArray(record.nodes) || record.nodes.length === 0) return false;
+  const advisory = record.via[0];
+  if (!advisory || typeof advisory !== "object" || advisory.url !== GLOB_ADVISORY
+    || advisory.name !== "glob" || advisory.severity !== "moderate"
+    || advisory.range !== "<=14.0.5") return false;
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
+    return record.nodes.every(location => {
+      if (typeof location !== "string" || !location.startsWith("node_modules/")
+        || location.split("/").includes("..") || !location.endsWith("/glob")) return false;
+      const entry = lock.packages?.[location];
+      const expectedHashes = LEGACY_GLOB_SOURCES[entry?.version];
+      if (!expectedHashes || entry.dev !== true || !entry.integrity?.startsWith("sha512-")) return false;
+      const directory = fs.realpathSync(path.join(root, location));
+      if (!directory.startsWith(fs.realpathSync(root) + path.sep)) return false;
+      const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+      if (pkg.name !== "glob" || pkg.version !== entry.version) return false;
+      if (fs.existsSync(path.join(directory, "dist"))) return false;
+      let combined = "";
+      for (const [filename, expectedHash] of Object.entries(expectedHashes)) {
+        const file = path.join(directory, filename);
+        if (!fs.lstatSync(file).isFile()) return false;
+        const source = fs.readFileSync(file);
+        if (crypto.createHash("sha256").update(source).digest("hex") !== expectedHash) return false;
+        combined += source.toString("utf8");
+      }
+      return !/slashRoot|PathScurry|magicalBraces/u.test(combined);
+    });
+  } catch { return false; }
+}
+
 function reviewedLegacyFinding(record, root, now) {
   if (now >= REVIEW_EXPIRES || record.severity !== "moderate"
     || record.range !== "<11.0.1" || record.via.length !== 1
@@ -99,6 +146,8 @@ function evaluateAudit(report, { root, now = Date.now() }) {
   const records = Object.fromEntries(Object.entries(report.vulnerabilities).filter(([name]) => !patchedBuildRecords.includes(name)));
   const blocked = new Set();
   const reviewed = new Set();
+  const reviewedAdvisories = new Set();
+  let earliestReviewExpires = null;
   const low = new Set();
   for (const [name, record] of Object.entries(records)) {
     if (!record || !Array.isArray(record.via) || record.via.length === 0
@@ -107,7 +156,16 @@ function evaluateAudit(report, { root, now = Date.now() }) {
     }
     if (["info", "low"].includes(record.severity)) { low.add(name); continue; }
     if (name === "minimatch" && reviewedLegacyFinding(record, root, now)) {
-      reviewed.add(name); continue;
+      reviewed.add(name);
+      reviewedAdvisories.add(ADVISORY);
+      earliestReviewExpires = earliestReviewExpires === null ? REVIEW_EXPIRES : Math.min(earliestReviewExpires, REVIEW_EXPIRES);
+      continue;
+    }
+    if (name === "glob" && reviewedLegacyGlobFinding(record, root, now)) {
+      reviewed.add(name);
+      reviewedAdvisories.add(GLOB_ADVISORY);
+      earliestReviewExpires = earliestReviewExpires === null ? GLOB_REVIEW_EXPIRES : Math.min(earliestReviewExpires, GLOB_REVIEW_EXPIRES);
+      continue;
     }
     if (record.severity !== "moderate" || record.via.some(item =>
       typeof item !== "string" || !Object.hasOwn(records, item))) blocked.add(name);
@@ -129,13 +187,14 @@ function evaluateAudit(report, { root, now = Date.now() }) {
   } while (changed);
   const unresolved = Object.keys(records).filter(name => !low.has(name)
     && (blocked.has(name) || !reviewed.has(name)));
+  const advisoryList = [...reviewedAdvisories];
   return { passed: unresolved.length === 0, unresolved,
     patchedBuildRecords,
     ...(patchedBuildRecords.length ? { patchedAdvisory: picomatchFix.advisory,
       patchReviewExpires: new Date(PICOMATCH_REVIEW_EXPIRES).toISOString() } : {}),
     reviewedBuildRecords: [...reviewed].filter(name => !blocked.has(name)),
-    reviewedAdvisory: reviewed.size ? ADVISORY : null,
-    reviewExpires: reviewed.size ? new Date(REVIEW_EXPIRES).toISOString() : null };
+    reviewedAdvisory: advisoryList.length === 1 ? advisoryList[0] : (advisoryList.length > 1 ? advisoryList : null),
+    reviewExpires: earliestReviewExpires !== null ? new Date(earliestReviewExpires).toISOString() : null };
 }
 
 if (require.main === module) {
@@ -167,4 +226,7 @@ if (require.main === module) {
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 
-module.exports = { evaluateAudit, ADVISORY, LEGACY_SOURCES, REVIEW_EXPIRES, PICOMATCH_REVIEW_EXPIRES };
+module.exports = {
+  evaluateAudit, ADVISORY, LEGACY_SOURCES, REVIEW_EXPIRES, PICOMATCH_REVIEW_EXPIRES,
+  GLOB_ADVISORY, LEGACY_GLOB_SOURCES, GLOB_REVIEW_EXPIRES,
+};

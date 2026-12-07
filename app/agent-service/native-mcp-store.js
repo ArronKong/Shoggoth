@@ -4,7 +4,7 @@ const path = require("node:path");
 const { atomicWritePrivateFile, readPrivateFile } = require("./private-file");
 const { ensurePrivateDirectoryTree, lstatIfExists, serviceError } = require("./security");
 const { validatePackageTransport } = require("./mcp-package-launcher");
-const { desktopPreset, validateDesktopPreset } = require("./mcp-desktop-presets");
+const { desktopPreset, validateDesktopPreset, validateDesktopPresetAsync } = require("./mcp-desktop-presets");
 const { matchOfficialSkillBridgeLaunch, validateOfficialSkillBridgeLaunch } = require("./official-skill-mcp-launch");
 const { matchTicketmasterBridgeLaunch, validateTicketmasterBridgeLaunch } = require("./ticketmaster-mcp-launch");
 const { matchFlightawareBridgeLaunch, validateFlightawareBridgeLaunch } = require("./flightaware-mcp-launch");
@@ -48,8 +48,12 @@ function publicServer(r) {
 class NativeMcpStore {
   constructor(options = {}) {
     if (!options.paths?.nativeMcpDir || !options.paths?.nativeMcpRegistryPath || !options.paths?.defaultWorkspaceDir || !options.paths?.trustedRoot) throw new TypeError("NativeMcpStore requires Service MCP paths");
-    this.paths = options.paths; this.fs = options.fs || fs; this.now = options.now || Date.now; this.registry = null; this.opened = false;
+    this.paths = options.paths; this.fs = options.fs || fs; this.now = options.now || Date.now; this.registry = null; this.opened = false; this._openGeneration = 0;
     this.validateDesktopPreset = options.validateDesktopPreset || validateDesktopPreset;
+    this.validateDesktopPresetAsync = options.validateDesktopPresetAsync
+      || (options.validateDesktopPreset
+        ? (command, args, real) => Promise.resolve().then(() => options.validateDesktopPreset(command, args, real))
+        : validateDesktopPresetAsync);
     try { this.trustedRootReal = this.fs.realpathSync(this.paths.trustedRoot); } catch { this.trustedRootReal = path.resolve(this.paths.trustedRoot); }
   }
   _assertOpen() { if (!this.opened) throw mcpError("MCP_REGISTRY_CLOSED"); }
@@ -89,6 +93,54 @@ class NativeMcpStore {
     }
     if (desktop && (desktop.identifier || !inside(this.paths.trustedRoot, command) || !inside(this.trustedRootReal, real))) {
       this.validateDesktopPreset(command, args, real);
+      return;
+    }
+    if (!inside(this.trustedRootReal, real)) {
+      const runtime = /^(?:python(?:\d+(?:\.\d+)*)?|node)$/u.test(executable);
+      if (!runtime) throw mcpError("MCP_SERVER_PATH_INVALID", "MCP 命令解析到不受支持的外部程序");
+      if (/^python/u.test(executable)
+        && (args.length < 2 || args[0] !== "-m" || !/^[A-Za-z0-9_.-]{1,256}$/u.test(args[1]))) {
+        throw mcpError("MCP_SERVER_COMMAND_FORBIDDEN", "工作区 Python MCP 必须使用 python -m module 启动");
+      }
+    }
+  }
+
+  async _validateExecutableAsync(command, args) {
+    const desktop = desktopPreset(command, args);
+    const officialSkill = matchOfficialSkillBridgeLaunch(command, args, { paths: this.paths });
+    const ticketmaster = matchTicketmasterBridgeLaunch(command, args);
+    const flightaware = matchFlightawareBridgeLaunch(command, args);
+    if (!path.isAbsolute(command) || !inside(this.paths.trustedRoot, command) && !desktop && !officialSkill && !ticketmaster && !flightaware) {
+      throw mcpError("MCP_SERVER_PATH_INVALID", "MCP 启动命令必须位于当前用户的受信目录");
+    }
+    let stat;
+    let real;
+    try {
+      stat = this.fs.statSync(command);
+      real = this.fs.realpathSync(command);
+      this.fs.accessSync(command, fs.constants.X_OK);
+    } catch {
+      throw mcpError("MCP_SERVER_PATH_INVALID", "MCP 启动命令不存在或不可执行");
+    }
+    if (!stat.isFile()) throw mcpError("MCP_SERVER_PATH_INVALID", "MCP 启动命令不是文件");
+    const executable = path.basename(real).toLowerCase();
+    if (FORBIDDEN_EXECUTABLES.has(executable)) {
+      throw mcpError("MCP_SERVER_COMMAND_FORBIDDEN", "不能把 shell 注册为 MCP Server");
+    }
+    if (officialSkill) {
+      validateOfficialSkillBridgeLaunch(command, args, { paths: this.paths, fsModule: this.fs });
+      return;
+    }
+    if (ticketmaster) {
+      validateTicketmasterBridgeLaunch(command, args, { fsModule: this.fs });
+      return;
+    }
+    if (flightaware) {
+      validateFlightawareBridgeLaunch(command, args, { fsModule: this.fs });
+      return;
+    }
+    if (desktop && (desktop.identifier || !inside(this.paths.trustedRoot, command) || !inside(this.trustedRootReal, real))) {
+      await this.validateDesktopPresetAsync(command, args, real);
       return;
     }
     if (!inside(this.trustedRootReal, real)) {
@@ -173,6 +225,7 @@ class NativeMcpStore {
     return {...value,schemaVersion:2,servers};
   }
   open() {
+    this._openGeneration += 1;
     ensurePrivateDirectoryTree(this.paths.nativeMcpDir,this.paths.trustedRoot);
     if (!lstatIfExists(this.paths.nativeMcpRegistryPath)) atomicWritePrivateFile(this.paths.nativeMcpRegistryPath,`${JSON.stringify({schemaVersion:2,revision:1,updatedAt:this.now(),servers:[]})}\n`,{fs:this.fs,trustedRoot:this.paths.trustedRoot});
     try {
@@ -182,7 +235,56 @@ class NativeMcpStore {
     } catch(error) { this.registry=null;this.opened=false;if(error?.code)throw error;throw mcpError("MCP_REGISTRY_CORRUPT"); }
     return this;
   }
-  close() { this.registry=null;this.opened=false; }
+  // Async startup variant: performs identical registry validation while running
+  // desktop-preset codesign checks asynchronously via execFile so startup can
+  // overlap them with other external verifiers without blocking the event loop.
+  async openAsync() {
+    const generation = ++this._openGeneration;
+    ensurePrivateDirectoryTree(this.paths.nativeMcpDir, this.paths.trustedRoot);
+    if (!lstatIfExists(this.paths.nativeMcpRegistryPath)) {
+      atomicWritePrivateFile(this.paths.nativeMcpRegistryPath, `${JSON.stringify({ schemaVersion: 2, revision: 1, updatedAt: this.now(), servers: [] })}\n`, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
+    }
+    try {
+      const raw = JSON.parse(readPrivateFile(this.paths.nativeMcpRegistryPath, { fs: this.fs, maxBytes: MAX_REGISTRY_BYTES }).toString("utf8"));
+      const validated = this._validateRegistry(raw, { inertAll: true });
+      await Promise.all(validated.servers.map(async (prepared) => {
+        if (prepared.status === "checking") {
+          prepared.status = "failed";
+          prepared.lastCheck = { at: this.now(), toolCount: 0, errorCode: "MCP_CHECK_INTERRUPTED" };
+        }
+        if (prepared.enabled && prepared.transport.kind === "stdio-command") {
+          try {
+            const t = prepared.transport;
+            await this._validateExecutableAsync(t.command, t.args);
+            if (!inside(this.paths.trustedRoot, t.cwd) || !this.fs.statSync(t.cwd).isDirectory()
+              || !inside(this.trustedRootReal, this.fs.realpathSync(t.cwd))) {
+              throw mcpError("MCP_SERVER_PATH_INVALID");
+            }
+          } catch (error) {
+            prepared.status = "failed";
+            prepared.lastCheck = {
+              at: this.now(),
+              toolCount: 0,
+              errorCode: error?.code === "MCP_SERVER_COMMAND_FORBIDDEN" ? error.code : "MCP_SERVER_PATH_INVALID",
+            };
+          }
+        }
+      }));
+      if (this._openGeneration !== generation) return this;
+      this.registry = validated;
+      this.opened = true;
+      if (raw.schemaVersion === 1) this._commit(this.registry.servers);
+    } catch (error) {
+      if (this._openGeneration === generation) {
+        this.registry = null;
+        this.opened = false;
+      }
+      if (error?.code) throw error;
+      throw mcpError("MCP_REGISTRY_CORRUPT");
+    }
+    return this;
+  }
+  close() { this._openGeneration += 1; this.registry=null;this.opened=false; }
   get revision() { this._assertOpen();return this.registry.revision; }
   list() { this._assertOpen();return {revision:this.registry.revision,servers:this.registry.servers.map(publicServer)}; }
   get(id) { const r=this.getPrivate(id);return r?publicServer(r):null; }

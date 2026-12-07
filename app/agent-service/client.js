@@ -18,9 +18,24 @@ const { attachMcpArgumentValidation } = require("./mcp-argument-error");
 const DEFAULT_TIMEOUT_MS = 2000;
 const PROACTIVE_VERIFY_TIMEOUT_MS = 120_000;
 const CLIENT_MAX_RESPONSE_BYTES = 64 * 1024;
+const tokenCache = new Map();
+
+function statIdentity(stat) {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.mode}:${stat.uid}`;
+}
 
 function readClientToken(paths) {
-  assertPrivateDirectory(paths.runtimeDir);
+  const dirStat = assertPrivateDirectory(paths.runtimeDir);
+  const preStat = rejectSymlink(paths.tokenPath);
+  if (preStat) {
+    validatePrivateFileStat(preStat, paths.tokenPath);
+    const cached = tokenCache.get(paths.tokenPath);
+    const dirId = statIdentity(dirStat);
+    const fileId = statIdentity(preStat);
+    if (cached && cached.dirId === dirId && cached.fileId === fileId) {
+      return cached.token;
+    }
+  }
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   let fd;
   try {
@@ -29,10 +44,14 @@ function readClientToken(paths) {
     const token = fs.readFileSync(fd, "utf8").trim();
     const current = rejectSymlink(paths.tokenPath);
     if (!current || opened.dev !== current.dev || opened.ino !== current.ino) {
+      tokenCache.delete(paths.tokenPath);
       throw serviceError("UNSAFE_TOKEN_CHANGED", "token 路径在读取期间被替换");
     }
+    tokenCache.set(paths.tokenPath, { dirId: statIdentity(dirStat), fileId: statIdentity(current), token });
+    if (tokenCache.size > 16) tokenCache.delete(tokenCache.keys().next().value);
     return token;
   } catch (error) {
+    tokenCache.delete(paths.tokenPath);
     if (error.code === "ELOOP") throw serviceError("UNSAFE_SYMLINK", "拒绝 token symlink");
     throw error;
   } finally {
@@ -89,7 +108,8 @@ function requestService(paths, request, options = {}) {
     let phase = "connect";
     const socket = net.createConnection(paths.socketPath);
     let settled = false;
-    let buffered = Buffer.alloc(0);
+    const chunks = [];
+    let bufferedBytes = 0;
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
@@ -103,7 +123,7 @@ function requestService(paths, request, options = {}) {
     const timer = setTimeout(() => {
       const error = serviceError("REQUEST_TIMEOUT", `Service 请求在 ${timeoutMs}ms 内未响应`);
       error.serviceRequestDiagnostic = Object.freeze({ phase, timeoutMs,
-        elapsedMs: Math.max(0, Math.round(performance.now() - started)), responseBytes: buffered.length });
+        elapsedMs: Math.max(0, Math.round(performance.now() - started)), responseBytes: bufferedBytes });
       finish(error);
     }, timeoutMs === null ? 30_000 : timeoutMs);
     options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -120,14 +140,16 @@ function requestService(paths, request, options = {}) {
       socket.write(`${JSON.stringify(payload)}\n`);
     });
     socket.on("data", (chunk) => {
-      buffered = Buffer.concat([buffered, chunk]);
-      if (buffered.length > maxResponseBytes) {
+      chunks.push(chunk);
+      bufferedBytes += chunk.length;
+      if (bufferedBytes > maxResponseBytes) {
         finish(serviceError("RESPONSE_TOO_LARGE", "Service 响应超过上限"));
       }
     });
     socket.on("error", (error) => finish(error));
     socket.on("end", () => {
       if (settled) return;
+      const buffered = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bufferedBytes);
       const newline = buffered.indexOf(0x0a);
       if (newline < 0) {
         finish(serviceError("INCOMPLETE_RESPONSE", "Service 在完整 JSONL 响应前断开"));

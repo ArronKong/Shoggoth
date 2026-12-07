@@ -8,6 +8,7 @@ import { updateGroupChatMembers } from "../api/client";
 import GroupChatRoleDocument from "./GroupChatRoleDocument";
 import GroupChatMemberModel from "./GroupChatMemberModel";
 import { GROUP_MEMBER_BACKEND_IDS, GROUP_MIN_MEMBERS, GROUP_MAX_MEMBERS, type GroupCandidateAgent } from "../lib/groupChat";
+import { formatGroupError } from "../lib/groupErrorMessages";
 import type { GroupChatMember, GroupChatView } from "../types";
 import GroupChatFormModal from "./GroupChatFormModal";
 import GroupChatMemberPicker, { groupCandidateKey } from "./GroupChatMemberPicker";
@@ -46,7 +47,7 @@ export default function GroupChatMemberModal({ groupId, member, view, onView, on
       onView(next);
       onClose();
     } catch (cause) {
-      if (isCurrentScope()) setError(cause instanceof Error ? cause.message : String(cause));
+      if (isCurrentScope()) setError(formatGroupError(cause, t));
     } finally {
       removingRef.current = false;
       if (isCurrentScope()) setRemoving(false);
@@ -158,7 +159,7 @@ export function GroupChatAddMemberModal({ view, candidates, backends, onView, on
       }
     } catch (cause) {
       if (isCurrentScope()) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError(formatGroupError(cause, t));
         onRefresh();
       }
     } finally {

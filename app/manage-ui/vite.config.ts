@@ -52,6 +52,23 @@ const SHARED_COMMONJS = new Set([
   fileURLToPath(new URL("../group-journal-recovery.js", import.meta.url)),
   fileURLToPath(new URL("../agent-service/group-mentions.js", import.meta.url)),
 ]);
+const I18N_INDEX_PATH = fileURLToPath(new URL("./src/i18n/index.ts", import.meta.url));
+const I18N_BROWSER_PATH = fileURLToPath(new URL("./src/i18n/browser.ts", import.meta.url));
+
+function dynamicLocaleBundle(): Plugin {
+  return {
+    name: "shoggoth-dynamic-locale-bundle",
+    enforce: "pre",
+    async resolveId(source, importer, options) {
+      if (importer && importer.split("?", 1)[0] === I18N_BROWSER_PATH) return null;
+      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      if (resolved && resolved.id.split("?", 1)[0] === I18N_INDEX_PATH) {
+        return I18N_BROWSER_PATH;
+      }
+      return null;
+    },
+  };
+}
 function sharedCommonJsDevExports(): Plugin {
   return {
     name: "shoggoth-shared-commonjs-dev",
@@ -74,7 +91,7 @@ export default defineConfig(async ({ mode }) => {
     : [debugInspectorSource(), devAgentWorkspace(DESKTOP_TARGET)];
   return {
     base: "/",
-    plugins: [react(), ...plugins, sharedCommonJsDevExports()],
+    plugins: [dynamicLocaleBundle(), react(), ...plugins, sharedCommonJsDevExports()],
     server: {
       host: "127.0.0.1",
       proxy: preview ? undefined : {

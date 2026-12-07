@@ -1,5 +1,5 @@
 "use strict";
-const { spawnSync } = require("node:child_process");
+const { execFile, spawnSync } = require("node:child_process");
 const path = require("node:path");
 const { serviceError } = require("./security");
 
@@ -22,14 +22,18 @@ function desktopPreset(command, args) {
     && value.args.length === args.length && value.args.every((arg, index) => args[index] === arg));
 }
 
+function desktopPresetRequirement(preset) {
+  // A TeamIdentifier string alone is insufficient: require an Apple-trusted
+  // signature with the pinned publisher as well as the exact MCP arguments.
+  return `=anchor apple generic and certificate leaf[subject.OU] = "${preset.team}"`
+    + (preset.identifier ? ` and identifier "${preset.identifier}"` : "");
+}
+
 function validateDesktopPreset(command, args, realPath, options = {}) {
   const preset = desktopPreset(command, args);
   if (!preset || (options.platform || process.platform) !== "darwin") throw serviceError("MCP_SERVER_PATH_INVALID");
   const run = options.spawnSync || spawnSync;
-  // A TeamIdentifier string alone is insufficient: require an Apple-trusted
-  // signature with the pinned publisher as well as the exact MCP arguments.
-  const requirement = `=anchor apple generic and certificate leaf[subject.OU] = "${preset.team}"`
-    + (preset.identifier ? ` and identifier "${preset.identifier}"` : "");
+  const requirement = desktopPresetRequirement(preset);
   let result;
   try {
     result = run("/usr/bin/codesign", ["--verify", "--strict", "--test-requirement", requirement, realPath], {
@@ -39,4 +43,25 @@ function validateDesktopPreset(command, args, realPath, options = {}) {
   if (!result || result.error || result.status !== 0) throw serviceError("MCP_SERVER_PATH_INVALID");
 }
 
-module.exports = { DESKTOP_PRESETS, desktopPreset, validateDesktopPreset };
+function validateDesktopPresetAsync(command, args, realPath, options = {}) {
+  const preset = desktopPreset(command, args);
+  if (!preset || (options.platform || process.platform) !== "darwin") {
+    return Promise.reject(serviceError("MCP_SERVER_PATH_INVALID"));
+  }
+  const run = options.execFile || execFile;
+  const requirement = desktopPresetRequirement(preset);
+  return new Promise((resolve, reject) => {
+    try {
+      run("/usr/bin/codesign", ["--verify", "--strict", "--test-requirement", requirement, realPath], {
+        encoding: "utf8", timeout: 20000, maxBuffer: 64 * 1024,
+      }, (error) => {
+        if (error) reject(serviceError("MCP_SERVER_PATH_INVALID"));
+        else resolve();
+      });
+    } catch {
+      reject(serviceError("MCP_SERVER_PATH_INVALID"));
+    }
+  });
+}
+
+module.exports = { DESKTOP_PRESETS, desktopPreset, validateDesktopPreset, validateDesktopPresetAsync };

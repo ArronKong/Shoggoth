@@ -380,3 +380,25 @@ test("a fresh session sees the latest messages including its own; later turns se
     "the owner's session already has the first line and its own reply");
   assert.equal(ownerAgain.spokeThisRound, true);
 });
+
+test("turn_failed persists sanitized upstream failure details and strips secrets, stacks, and grant tokens", (t) => {
+  const f = fixture(t);
+  f.send("@写手 试试");
+  const writer = f.claim(); f.run(writer);
+  f.store.completeTurn({
+    opportunityId: writer.opportunity.id, fence: f.fence, status: "failed", errorCode: "RUNTIME_TURN_FAILED",
+    failure: {
+      message: "Authorization: Bearer secret-token-value\nContact alice@example.com /Users/alice/secret.key\nProvider denied\n    at secretFn (/Users/alice/app.js:9:1)",
+      httpStatus: 401, upstreamCode: "invalid_api_key", stack: "private stack",
+    },
+  });
+  const failed = f.store.listMessages({ groupId: f.groupId, limit: 20 }).messages
+    .find(message => message.system?.eventType === "turn_failed");
+  assert.equal(failed.system.errorCode, "RUNTIME_TURN_FAILED");
+  assert.equal(failed.system.failure.httpStatus, 401);
+  assert.equal(failed.system.failure.upstreamCode, "invalid_api_key");
+  assert.equal(JSON.stringify(failed.system.failure).includes("secret-token-value"), false);
+  assert.equal(JSON.stringify(failed.system.failure).includes("alice@example.com"), false);
+  assert.equal(JSON.stringify(failed.system.failure).includes("secret.key"), false);
+  assert.equal(JSON.stringify(failed.system.failure).includes("private stack"), false);
+});

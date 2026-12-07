@@ -130,6 +130,8 @@ async function start({ preview = false } = {}) {
       const draft = await tool(active, "watch_prepare", { sourceQuote, connectToolkit: toolkit,
         source: { kind: "composio_trigger", slug: slugs[toolkit] } });
       assert.deepEqual(draft.connectionCard, { provider: "composio", toolkit });
+      const resumed = await tool(active, "watch_prepare", { setupId: draft.setupId, sourceQuote });
+      assert.deepEqual(resumed.connectionCard, draft.connectionCard);
       await control(active, "点一下下方的授权卡。浏览器中完成授权后，我会继续设置这条守望。");
       return { draft, run };
     };

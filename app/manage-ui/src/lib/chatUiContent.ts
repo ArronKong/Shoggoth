@@ -54,9 +54,20 @@ const canonicalId = (value: unknown): string | undefined => typeof value === "st
 // Display grouping keeps each assistant text's canonical source alongside
 // Shoggoth Page artifacts emitted in the same native run.
 export function groupNativeUiHistory(raw: any[]): any[] {
-  const pageRuns = new Set(raw.filter(message => message?.role === "assistant"
-    && message.content?.some?.((part: unknown) => normalizeNativePagePart(part)))
-    .map(message => message.shoggoth?.runId).filter(Boolean));
+  let pageRuns: Set<string> | null = null;
+  for (const message of raw) {
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    const runId = message.shoggoth?.runId;
+    if (!runId) continue;
+    for (const part of message.content) {
+      if ((part as { type?: unknown } | null)?.type === "page_artifact" && normalizeNativePagePart(part)) {
+        if (!pageRuns) pageRuns = new Set<string>();
+        pageRuns.add(runId);
+        break;
+      }
+    }
+  }
+  if (!pageRuns) return raw;
   const output: any[] = [];
   for (const message of raw) {
     const runId = message?.shoggoth?.runId;

@@ -1,11 +1,11 @@
 import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import { HashRouter } from "react-router-dom";
-import App from "./App";
+import App, { preloadNavigationPage } from "./App";
 import { UiProvider } from "./components/ui";
 import SystemIssueToasts from "./components/SystemIssueToasts";
 import LocalFileLinks from "./components/LocalFileLinks";
-import { applyConfiguredLocale } from "./i18n";
+import { applyConfiguredLocale, ensureLocaleLoaded, resolveInitialLng } from "./i18n";
 import "./styles.css";
 // 管理面聊天质感皮肤（R68）：靠 import 顺序覆盖 styles.css，须在其后。
 import "./manage-skin.css";
@@ -17,8 +17,7 @@ import type { AppConfig } from "./types";
 import { NavigationGuardProvider } from "./lib/navigation-guard";
 import { loadInspirationFonts } from "./pages/inspiration-fonts";
 const DesktopInspiration = lazy(async () => {
-  const page = await import("./pages/DesktopInspiration");
-  await loadInspirationFonts();
+  const [page] = await Promise.all([import("./pages/DesktopInspiration"), loadInspirationFonts()]);
   return page;
 });
 const desktopInspiration = window.location.hash.split('?')[0] === '#/desktop-inspiration';
@@ -38,12 +37,15 @@ function getDesktopStartupAppearance() {
 // attribute pre-paint); then re-sync from config — the source of truth.
 async function bootstrap() {
   initThemeFromCache();
+  const localePreload = ensureLocaleLoaded(resolveInitialLng());
+  if (!desktopInspiration) preloadNavigationPage(window.location.hash.slice(1));
   try {
     const config = getDesktopStartupAppearance() ?? await getConfig();
     setTheme(config.theme || "system");
     await applyConfiguredLocale(config.locale);
   } catch {
     // Config 不可读时沿用 HTML/cache 已建立的主题与语言，页面仍然可用。
+    await localePreload.catch(() => {});
   }
 
   ReactDOM.createRoot(document.getElementById("root")!).render(

@@ -25,6 +25,7 @@ try {
   ({ attachChatBroker } = require("../app/core/chat-broker"));
 } finally { Module._load = originalLoad; }
 const { generateIdentity } = require("../app/core/device-auth");
+const { endpointDigest } = require("../app/core/upstream-endpoint-generation");
 const identity = generateIdentity();
 const auth = { ...identity, token: "isolated-fixture-token", scopes: ["operator.read"] };
 const hello = { type: "hello-ok", protocol: 4, server: { version: "2026.9.1" },
@@ -127,31 +128,70 @@ function brokerFixture(t) {
   server.emit("upgrade", { url: "/__chatws", headers: { host: "127.0.0.1:12345", origin: "http://127.0.0.1:12345" } }, { client }, Buffer.alloc(0));
   return { ...f, client, changeEndpoint(url = "ws://gateway-b.invalid", value = null) { gatewayUrl = url; generation = value; } };
 }
-test("broker queues browser frames during auth and freezes the real gateway token namespace", async t => {
+async function authenticateBroker(f, socket) {
+  socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "nonce" } });
+  await tick(); f.pending.at(-1).resolve(auth); await tick();
+  const request = socket.sent.find(frame => frame.method === "connect");
+  assert.ok(request);
+  socket.receive({ type: "res", id: request.id, ok: true, payload: hello });
+  await tick();
+}
+test("broker opens the proxy at once and resolves gateway auth only for a real challenge", async t => {
   const f = brokerFixture(t);
   f.client.emit("message", Buffer.from(JSON.stringify({ type: "req", id: "early", method: "sessions.list", params: {} })));
-  f.pending[0].resolve(auth); await tick(); const socket = Socket.instances[0];
-  assert.equal(socket.url, "ws://proxy.invalid"); assert.deepEqual(f.urls, ["ws://gateway-a.invalid"]);
-  await authenticate(socket);
+  const socket = Socket.instances[0];
+  assert.equal(socket.url, "ws://proxy.invalid"); assert.equal(f.pending.length, 0);
+  await authenticateBroker(f, socket);
+  assert.deepEqual(f.urls, ["ws://gateway-a.invalid"]);
   assert.equal(socket.sent.at(-1).id, "early");
   assert.deepEqual(f.stored, [["issued-fixture-token", 1, "ws://gateway-a.invalid"]]);
 });
-test("broker creates no upstream after browser closes or gateway changes during auth", async t => {
+test("broker answers the proxy's degraded challenge without resolving gateway auth", async t => {
+  const f = brokerFixture(t);
+  f.client.emit("message", Buffer.from(JSON.stringify({ type: "req", id: "early", method: "sessions.list", params: {} })));
+  const socket = Socket.instances[0];
+  socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "degraded-1", degraded: true } });
+  const request = socket.sent.find(frame => frame.method === "connect");
+  assert.deepEqual(request.params, {});
+  socket.receive({ type: "res", id: request.id, ok: true, payload: { degraded: true } }); await tick();
+  assert.deepEqual(f.client.sent.find(frame => frame.event === "gateway.ready")?.payload, { degraded: true });
+  assert.equal(socket.sent.at(-1).id, "early");
+  assert.equal(f.pending.length, 0); assert.deepEqual(f.urls, []); assert.deepEqual(f.stored, []);
+});
+test("broker sends no credential after browser closes or gateway changes during auth", async t => {
   for (const action of ["close", "endpoint"]) {
-    const f = brokerFixture(t); if (action === "close") f.client.close(); else f.changeEndpoint();
-    f.pending[0].resolve(auth); await tick(); assert.equal(Socket.instances.length, 0);
-    if (action === "endpoint") assert.equal(f.client.closeReason, "gateway configuration changed");
+    const f = brokerFixture(t); const socket = Socket.instances[0];
+    socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "nonce" } }); await tick();
+    if (action === "close") f.client.close(); else f.changeEndpoint();
+    f.pending[0].resolve(auth); await tick();
+    assert.equal(socket.sent.some(frame => frame.method === "connect"), false);
+    if (action === "close") assert.equal(socket.readyState, 3);
+    else assert.equal(f.client.readyState, 1);
   }
 });
+test("a real challenge without an identity still closes the browser socket", async t => {
+  const f = brokerFixture(t); const socket = Socket.instances[0];
+  socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "nonce" } }); await tick();
+  f.pending[0].resolve(null); await tick();
+  assert.equal(f.client.closeReason, "no operator identity");
+  assert.equal(socket.sent.some(frame => frame.method === "connect"), false);
+});
+test("an explicitly unavailable managed namespace never reads a legacy identity", async t => {
+  const f = brokerFixture(t); f.changeEndpoint(""); const socket = Socket.instances[0];
+  socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "nonce", gatewayBinding: endpointDigest("", null) } });
+  await tick();
+  assert.equal(f.pending.length, 0); assert.equal(f.client.closeReason, "no operator identity");
+});
 test("broker refuses an old auth challenge after the real endpoint changes behind a fixed proxy", async t => {
-  const f = brokerFixture(t); f.pending[0].resolve(auth); await tick(); const socket = Socket.instances[0];
+  const f = brokerFixture(t); const socket = Socket.instances[0];
   f.changeEndpoint(); socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "nonce" } });
-  assert.equal(socket.sent.length, 0); assert.equal(socket.readyState, 1); assert.equal(f.client.readyState, 1); assert.deepEqual(f.stored, []);
+  await tick();
+  assert.equal(socket.sent.length, 0); assert.equal(f.pending.length, 0);
+  assert.equal(socket.readyState, 1); assert.equal(f.client.readyState, 1); assert.deepEqual(f.stored, []);
 });
 
-const { endpointDigest } = require("../app/core/upstream-endpoint-generation");
 test("broker refresh rejects a late old resolver without closing native transport or sending the old credential", async t => {
-  const f = brokerFixture(t); f.pending[0].resolve(auth); await tick(); const socket = Socket.instances[0]; await authenticate(socket);
+  const f = brokerFixture(t); const socket = Socket.instances[0]; await authenticateBroker(f, socket);
   f.changeEndpoint("ws://gateway-b.invalid", 2);
   socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "b", gatewayBinding: endpointDigest("ws://gateway-b.invalid", 2) } });
   await tick(); assert.equal(f.pending.length, 2);
@@ -164,7 +204,7 @@ test("broker refresh rejects a late old resolver without closing native transpor
   assert.equal(JSON.stringify(socket.sent).includes("must-not-be-sent-after-change"), false);
 });
 test("broker ignores an old hello and forged source generation before persisting the exact new namespace token", async t => {
-  const f = brokerFixture(t); f.pending[0].resolve(auth); await tick(); const socket = Socket.instances[0]; await authenticate(socket);
+  const f = brokerFixture(t); const socket = Socket.instances[0]; await authenticateBroker(f, socket);
   f.changeEndpoint("ws://gateway-b.invalid", 2);
   socket.receive({ type: "event", event: "connect.challenge", payload: { nonce: "b", gatewayBinding: endpointDigest("ws://gateway-b.invalid", 2) } });
   await tick(); f.pending[1].resolve(auth); await tick(); const oldRequest = socket.sent.at(-1);

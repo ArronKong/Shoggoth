@@ -390,7 +390,6 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
 
   return (
     <nav ref={navRef} className="spk-toc" aria-label={title || "On this page"}>
-      {title ? <span className="spk-toc-title" aria-hidden="true">{title}</span> : null}
       <div ref={setRow} className={`spk-toc-list ${filterTabs.scrollable}`} data-scrollbar="hidden" {...fade}>
         <div className="spk-toc-track" data-instant={!animate || undefined}>
           <LiquidPill value={activeId ?? ""} activeSelector={CURRENT_TOC_LINK}

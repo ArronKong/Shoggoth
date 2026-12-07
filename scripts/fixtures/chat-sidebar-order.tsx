@@ -25,6 +25,7 @@ const alphaBackend = cronResults ? scenario.split("-")[2] : "openclaw";
 const queued = scenario.startsWith("queued-");
 const steering = scenario.startsWith("steering-");
 const nativeSessionMenu = scenario.startsWith("native-session-menu");
+const creatingTopic = scenario === "native-session-menu-create";
 const nativeMain = nativeSessionMenu || scenario.startsWith("sending-shoggoth-main");
 const sending = scenario.startsWith("sending-") || steering;
 const backgroundApprovalFixture = scenario === "background-approval";
@@ -101,6 +102,7 @@ const wait = async (check: () => unknown, label: string) => {
 const check = (condition: unknown, message: string) => { if (!condition) throw Error(message); };
 const sent: Array<{ sessionKey: string; message: string }> = [];
 const steered: Array<{ sessionKey: string; message: string }> = [];
+const createRequests: Array<Record<string, unknown>> = [];
 class FixtureSocket {
   static OPEN = 1;
   readyState = 1;
@@ -109,6 +111,16 @@ class FixtureSocket {
   emit(frame: unknown) { this.onmessage?.({ data: JSON.stringify(frame) }); }
   send(raw: string) {
     const request = JSON.parse(raw);
+    if (creatingTopic && request.method === "sessions.create") {
+      writes++;
+      createRequests.push(request.params);
+      // Return the canonical key before sessions.list knows about it.
+      const result = createRequests.length === 1
+        ? { ok: false, error: { message: "Fixture create error" } }
+        : { ok: true, payload: { key: betaAppKey } };
+      setTimeout(() => this.emit({ type: "res", id: request.id, ...result }), 80);
+      return;
+    }
     if (sending && request.method === "chat.send") {
       writes++;
       sent.push(request.params);
@@ -122,7 +134,7 @@ class FixtureSocket {
       setTimeout(() => this.emit({ type: "res", id: request.id, ok: true, payload: {} }), 0);
       return;
     }
-    if (["chat.send", "sessions.patch", "sessions.delete", "sessions.reset"].includes(request.method)) {
+    if (["chat.send", "sessions.create", "sessions.patch", "sessions.delete", "sessions.reset"].includes(request.method)) {
       writes++; throw Error("Unexpected Agent write: " + request.method);
     }
     const payload = request.method === "sessions.list" ? { sessions, hasMore: false }
@@ -164,7 +176,7 @@ state.fetch = async (input: unknown, init: RequestInit = {}) => {
     backgroundTasks: backgroundApprovalFixture && url.searchParams.get("agentId") === beta,
   };
   else if (url.pathname === "/__api/background-tasks/approvals") payload = { approvals };
-  else if (url.pathname === "/__api/connectors/mcp/requests") payload = { items: [] };
+  else if (["/__api/connectors/mcp/requests", "/__api/connectors/mcp/watch-connect"].includes(url.pathname)) payload = { items: [] };
   else if (url.pathname === "/__api/background-tasks") payload = { supported: true, tasks: [] };
   else if (url.pathname === "/__api/background-tasks/detail" && backgroundApprovalFixture) {
     check(url.searchParams.get("sessionKey") === betaKey && url.searchParams.get("taskId") === approvalTaskId,
@@ -286,6 +298,7 @@ state.runSidebarOrderFixture = async () => {
     check(otherAgentSelected() && !dialog() && writes === 0, "the indicator must not switch chats or write by itself");
     return { scenario, language, order: names() };
   }
+  if (creatingTopic) return runCreateTopicFixture();
   if (nativeSessionMenu) return runNativeSessionMenuFixture();
   if (queued) return runQueuedFixture();
   if (sending) return runSendingFixture();
@@ -420,6 +433,19 @@ async function runNativeSessionMenuFixture() {
   await wait(() => items().length === topics.length + 1, "session picker did not update");
   check(JSON.stringify(items().map(item => item.title)) === JSON.stringify([betaKey, ...topics.map(topic => topic.key)]),
     "Main must precede all topics, which remain ordered newest first");
+  if (!immersive) {
+    const newestTopic = topics[0];
+    const row = () => items().find(item => item.title === newestTopic.key)!;
+    const dot = () => row()?.querySelector(".chat-agent__unread-dot");
+    const message = { id: "new-topic-reply", role: "assistant", content: "A new reply in a different topic", timestamp: Date.now() };
+    histories.get(newestTopic.key)!.push(message);
+    state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: newestTopic.key, state: "final", message } });
+    await wait(dot, "a background reply must show the unread dot in the topic picker");
+    const time = row().querySelector(".model-menu__price")!.getBoundingClientRect();
+    check(dot()!.getBoundingClientRect().right < time.left
+      && row().getBoundingClientRect().right - time.right === 14,
+      "the unread dot must sit before the date while the date keeps its standard row inset");
+  }
   const oldestTopic = topics.at(-1)!;
   items().at(-1)!.click();
   await wait(() => showing(oldestTopic.key), "topic history did not load after switching");
@@ -431,6 +457,61 @@ async function runNativeSessionMenuFixture() {
   items()[0].click();
   await wait(() => showing(betaKey), "Main history did not load after switching back");
   check(writes === 0, "opening conversations must not make Agent writes");
+  return { scenario, language, passed: true, writes };
+}
+
+async function runCreateTopicFixture() {
+  const trigger = () => document.querySelector<HTMLButtonElement>(".chat-session-select");
+  const composer = () => document.querySelector<HTMLTextAreaElement>(".chat-composer textarea");
+  const popup = () => document.querySelector(".session-menu");
+  const create = () => popup()?.querySelector<HTMLButtonElement>(".session-menu__create");
+  const originalHistory = () => document.querySelector(".chat-thread")?.textContent?.includes("History for " + betaKey);
+  const draft = "An unsent draft in the original session";
+
+  await wait(() => originalHistory() && composer(), "the original conversation did not load");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer(), draft);
+  composer()!.dispatchEvent(new Event("input", { bubbles: true }));
+  trigger()!.click();
+  await wait(create, "the new topic button must be available with only the Main session");
+  const button = create()!;
+  const icon = button.querySelector("svg")!;
+  const searchIcon = popup()!.querySelector(".model-menu__search-icon svg")!;
+  const sidebarPlus = document.querySelector('.chat-aside__action[aria-haspopup="menu"] svg');
+  check(icon.outerHTML === sidebarPlus?.outerHTML && icon.getAttribute("stroke-width") === searchIcon.getAttribute("stroke-width")
+    && icon.getBoundingClientRect().width === searchIcon.getBoundingClientRect().width
+    && button.getAttribute("aria-label") === (language === "zh-CN" ? "新建话题" : "New topic"),
+    "the new topic button must reuse the sidebar glyph and match the search icon's size and stroke");
+  const search = popup()!.querySelector("input")!.getBoundingClientRect();
+  const bounds = button.getBoundingClientRect();
+  const style = getComputedStyle(button);
+  check(bounds.left > search.right && bounds.top === search.top && bounds.height === search.height
+    && bounds.width === bounds.height && style.borderTopLeftRadius === "50%" && style.borderTopWidth === "1px"
+    && style.borderTopColor === (language === "zh-CN" ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)"),
+    "the search and the outlined circular button must align across themes and widths");
+  const row = popup()!.querySelector(".model-menu__item")!.getBoundingClientRect();
+  const time = popup()!.querySelector(".model-menu__price")!.getBoundingClientRect();
+  check(row.right === bounds.right && row.right - time.right === 14,
+    "short session lists must align with the search row and use the normal date inset without empty gutters");
+  button.click();
+  button.click();
+  await wait(() => document.body.textContent?.includes("Fixture create error"), "creation failure must be visible");
+  check(!popup() && originalHistory() && composer()!.value === draft && writes === 1,
+    "failure must preserve the original conversation and draft, and repeated activation must not duplicate the request");
+
+  trigger()!.click();
+  await wait(create, "the button must be available to retry");
+  create()!.click();
+  await wait(() => !popup() && !originalHistory() && composer() === document.activeElement,
+    "creation must close the menu and focus the new conversation's composer");
+  check(composer()!.value === "" && createRequests.every(request =>
+    request.agentId === beta && request.parentSessionKey === betaKey && request.workspace === null),
+    "the new conversation must start empty, with the current Agent and its default workspace");
+  trigger()!.click();
+  await wait(() => popup()?.querySelector(`button[title="${betaAppKey}"][aria-selected="true"]`),
+    "the newly created conversation must appear immediately as the active topic");
+  popup()!.querySelector<HTMLButtonElement>(`button[title="${betaKey}"]`)!.click();
+  await wait(() => originalHistory() && composer()!.value === draft, "switching back must restore history and draft");
+  check(writes === 2, "one failed attempt and one retry must each make exactly one create request");
   return { scenario, language, passed: true, writes };
 }
 

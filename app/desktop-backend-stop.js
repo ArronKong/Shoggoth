@@ -53,4 +53,41 @@ function createDesktopBackendStopAction({ dialog, productHost, getLocale }) {
   };
 }
 
-module.exports = { createDesktopBackendStopAction };
+// Wait for windows to accept quit before interrupting tasks. A window with an
+// unsaved edit can prevent Electron from reaching will-quit.
+function createDesktopBackendQuitGate({ app, launchAgent, suspendBackgroundActions, shouldStop, onFailure }) {
+  let pending = null;
+  let complete = false;
+  let requested = false;
+  const stopThenQuit = async () => {
+    let release;
+    try {
+      release = suspendBackgroundActions();
+      await launchAgent.whenIdle();
+      const background = await launchAgent.status();
+      if (background.supported && (await launchAgent.stop()).stopped !== true) {
+        throw new Error("Backend stop was not confirmed");
+      }
+    } catch {
+      release?.();
+      onFailure();
+      return;
+    }
+    // Hold the maintenance lock through quit so a start cannot race the exit.
+    complete = true;
+    app.quit();
+  };
+  return {
+    deferCleanup() {
+      requested = !complete && (pending !== null || shouldStop());
+      return requested;
+    },
+    handleWillQuit(event) {
+      if (!requested) return;
+      event.preventDefault();
+      if (!pending) pending = Promise.resolve().then(stopThenQuit).finally(() => { pending = null; });
+    },
+  };
+}
+
+module.exports = { createDesktopBackendQuitGate, createDesktopBackendStopAction };

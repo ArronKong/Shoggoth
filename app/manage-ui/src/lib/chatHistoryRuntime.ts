@@ -2,8 +2,25 @@ import type { ChatBackendId } from "./chatBackend";
 
 const INITIAL_HISTORY_RETRY_WINDOW_MS = 30_000;
 const INITIAL_HISTORY_RETRY_INTERVAL_MS = 2_000;
-const MAX_MEMORY_HISTORY_SESSIONS = 8;
-const MAX_MEMORY_HISTORY_BYTES = 1024 * 1024;
+const MAX_MEMORY_HISTORY_SESSIONS = 48;
+const MAX_MEMORY_HISTORY_BYTES = 8 * 1024 * 1024;
+const memoryEncoder = new TextEncoder();
+const memoryMessageByteCache = new WeakMap<object, number>();
+function measureMemoryMessageBytes(message: unknown): number {
+  if (message && typeof message === "object") {
+    const cached = memoryMessageByteCache.get(message);
+    if (cached !== undefined) return cached;
+    const raw = JSON.stringify(message);
+    let len = raw.length;
+    for (let i = 0; i < raw.length; i += 1) {
+      if (raw.charCodeAt(i) > 0x7f) { len = memoryEncoder.encode(raw).byteLength; break; }
+    }
+    memoryMessageByteCache.set(message, len);
+    return len;
+  }
+  const raw = JSON.stringify(message);
+  return memoryEncoder.encode(raw).byteLength;
+}
 const HISTORY_SOURCE_ERRORS = new Set(["CHAT_SESSION_NOT_FOUND", "CHAT_SESSION_DELETED", "CHAT_SESSION_INVALID", "TRANSCRIPT_SOURCE_CHANGED",
   "CODEX_DESKTOP_OWNER_UNAVAILABLE", "CODEX_DESKTOP_NOT_FOUND"]);
 
@@ -191,11 +208,10 @@ export function createChatHistoryController<TMessage>(
   const rememberMemoryHistory = (key: string, scope: string, prepared: TMessage[]) => {
     memorySnapshots.delete(key);
     const messages: TMessage[] = [];
-    const encoder = new TextEncoder();
     let bytes = 2;
     for (let index = prepared.length - 1; index >= 0; index--) {
       const message = prepared[index];
-      bytes += encoder.encode(JSON.stringify(message)).byteLength + (messages.length ? 1 : 0);
+      bytes += measureMemoryMessageBytes(message) + (messages.length ? 1 : 0);
       if (bytes > MAX_MEMORY_HISTORY_BYTES) break;
       messages.push(message);
     }
@@ -376,6 +392,7 @@ export function createChatHistoryController<TMessage>(
     const backendId = deps.backendOfSession(key);
     const binding = await bindScope(backendId, key);
     if (generation !== openGeneration || deletedKeys.has(key)) return;
+    let canonicalScope: ScopeBinding | undefined = binding?.memoryOnly ? binding : undefined;
     if (binding?.memoryOnly) {
       const snapshot = memorySnapshots.get(key);
       memorySnapshots.delete(key);
@@ -392,6 +409,7 @@ export function createChatHistoryController<TMessage>(
         if (generation === openGeneration && !deletedKeys.has(key)) await open(key);
         return;
       }
+      canonicalScope = verified;
       if (Array.isArray(cached)) {
         prepared = await deps.prepare(key, cached);
         visible = prepared.length > 0;
@@ -403,7 +421,7 @@ export function createChatHistoryController<TMessage>(
     if (visible) cacheVisible.add(key);
     else cacheVisible.delete(key);
     deps.commitOpen(key, prepared, visible);
-    void canonical(key, openGeneration, binding?.memoryOnly ? binding : undefined);
+    void canonical(key, openGeneration, canonicalScope);
   };
 
   return {

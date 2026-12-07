@@ -543,6 +543,7 @@ class CodexRuntimeHandle {
     if (input.includeTurns === true && (input.includeItems === false || input.operationId)
       && typeof this.host.threadTurnsList === "function" && typeof this.host.threadItemsList === "function") {
       const response = await this.host.threadRead({ threadId: input.sessionId, includeTurns: false });
+      if (response.thread?.id !== input.sessionId) throw adapterError("CODEX_THREAD_READ_MISMATCH", "Unexpected history session");
       // Inline/ephemeral histories do not have a persisted item cursor. Keep
       // the existing complete read as the stronger operation proof there.
       if (response.thread.historyMode !== "paginated") {
@@ -551,7 +552,7 @@ class CodexRuntimeHandle {
       const reader = require("./codex-thread-history-reader");
       if (input.operationId) {
         return mapThreadEnvelope(await reader.readCodexOperationThread(this.host, response,
-          { operationId: input.operationId, turnId: input.turnId ?? null }));
+          { operationId: input.operationId, turnId: input.turnId ?? null, verifyRolloutTerminal: input.verifyRolloutTerminal === true }));
       }
       const turns = await reader.readCodexHistoryTurns(this.host, input.sessionId);
       return mapThreadEnvelope({ ...response, thread: { ...response.thread,

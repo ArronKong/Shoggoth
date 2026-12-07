@@ -4,6 +4,7 @@ export interface HistoryTransportPage<T> {
   hasMore: boolean;
   nextCursor: string | null;
   sourceId: string;
+  provisional?: boolean;
 }
 export interface HistoryWindow {
   start: number;
@@ -17,10 +18,28 @@ interface HistoryState<T> {
   cursor: string | null;
   exhausted: boolean;
   sourceId: string;
+  provisional: boolean;
   expanded: boolean;
   token: string;
 }
 const failure = () => new Error("无法完整读取历史，请重试");
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 /**
  * Backend pages contain transport records. A display projection decides where
@@ -65,7 +84,7 @@ export function createChatHistoryPager<T>(deps: {
   };
   const empty = (key: string): HistoryState<T> => ({
     key, messages: [], buffer: [], cursor: null, exhausted: false,
-    sourceId: "", expanded: false, token: "",
+    sourceId: "", provisional: false, expanded: false, token: "",
   });
   const context = () => ({ bytes: 0, pages: 0, cursors: new Set<string>(), operation });
   type ReadContext = ReturnType<typeof context>;
@@ -78,11 +97,12 @@ export function createChatHistoryPager<T>(deps: {
       || typeof page.sourceId !== "string" || !page.sourceId
       || (page.hasMore ? typeof page.nextCursor !== "string" || !page.nextCursor : page.nextCursor !== null)) throw failure();
     if (state.sourceId && state.sourceId !== page.sourceId) throw Object.assign(failure(), { code: "CHAT_HISTORY_CURSOR_INVALID" });
-    read.bytes += new TextEncoder().encode(JSON.stringify(page.messages)).byteLength;
+    read.bytes += utf8ByteLength(JSON.stringify(page.messages));
     if (read.bytes > 8 * 1024 * 1024) throw failure();
     if (page.hasMore && (page.nextCursor === state.cursor || read.cursors.has(page.nextCursor!))) throw failure();
     if (page.nextCursor) read.cursors.add(page.nextCursor);
     state.sourceId = page.sourceId;
+    state.provisional = state.provisional || page.provisional === true;
     state.buffer = [...page.messages, ...state.buffer];
     state.cursor = page.nextCursor;
     state.exhausted = !page.hasMore;
@@ -138,6 +158,7 @@ export function createChatHistoryPager<T>(deps: {
     },
     get current() { return committed; },
     sourceOf(messages: T[]) { return candidates.get(messages)?.sourceId; },
+    isProvisional(messages: T[]) { return candidates.get(messages)?.provisional === true; },
     latestWindow(messages: T[]) { return latestWindows.get(messages) ?? messages; },
     get hasMore() { return !!committed && (committed.buffer.length > 0 || !committed.exhausted); },
     async findEarlier(key: string, matches: (message: T) => boolean): Promise<T | undefined> {

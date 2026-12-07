@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { createHash, createHmac, randomUUID } = require("node:crypto");
 const { createServer } = require("node:net");
 const { verifyReceiver } = require("../configure-composio-watch.cjs");
+const { encodeInputChoicesDescription } = require("../../app/core/shoggoth-interaction-contract");
 
 const gmail = "GMAIL_NEW_GMAIL_MESSAGE", github = "GITHUB_COMMIT_EVENT", githubPr = "GITHUB_PULL_REQUEST_EVENT";
 const triggerIds = { [gmail]: "ti_mail", [github]: "ti_git", [githubPr]: "ti_git_pr" };
@@ -69,7 +70,7 @@ async function freePort() {
   return port;
 }
 
-async function checkChat({ service, profile, now, ipc, directRun, directTool, viaHelper, finish, tick, host, waitCheck, history, watch, api, useTimers }) {
+async function checkChat({ service, profile, now, ipc, directRun, directTool, viaHelper, finish, tick, host, waitCheck, history, watch, api, useTimers, until }) {
   const port = await freePort();
   const post = async (slug, messageId, data, { meta = {}, age = 0, key = webhookSecret, time = now() } = {}) => {
     if (slug === gmail) data = { message_id: createHash("sha256").update(messageId).digest("hex").slice(0,16),
@@ -96,6 +97,20 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   } });
   const session = async () => (await ipc("chat.session.create", { operationId: randomUUID(), profileId: profile.id, workspace: null, createdAt: now() })).session;
   const mailChat = await session(), gitChat = await session();
+  async function selectMailDelivery(run) {
+    const prompt = host.request("mcpServer/elicitation/request", {
+      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId, serverName: "shoggoth",
+      message: "选择监控方式", requestedSchema: { type: "object", properties: { gmail_watch_mode: {
+        type: "string", description: encodeInputChoicesDescription("选择监控方式", [
+          { label: "定时检查", description: "" }, { label: "配置事件推送", description: "" },
+        ]),
+      } }, required: ["gmail_watch_mode"] },
+    });
+    const requestId = await until(() => service.workDispatcher.getRun(run.id).waitingRequestId, "Gmail delivery choice");
+    await ipc("run.input.respond", { operationId: randomUUID(), createdAt: now(), runId: run.id, requestId,
+      action: "submit", answers: { gmail_watch_mode: "配置事件推送" } });
+    await prompt;
+  }
   const original = "帮我通过 Composio 盯着邮件，\n有重要信息的时候提醒我";
   const originalRun = await directRun(mailChat, original);
   assert.deepEqual((await viaHelper(originalRun, "watch_composio_triggers", {})).accounts, []);
@@ -106,9 +121,18 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   assert.match(setupGuide.setupCommand, /--connect --toolkit gmail$/u);
   await assert.rejects(directTool(originalRun, "watch_composio_triggers", { toolkit: "gmail", account: "mail" }), { code: "MCP_TOOL_INVALID_ARGUMENTS" });
   const source = { kind: "composio_trigger", slug: gmail };
+  const approval = host.approve(originalRun);
+  const requestId = await until(() => service.workDispatcher.getRun(originalRun.id).waitingRequestId, "connector permission");
+  await ipc("run.approval.respond", { operationId: randomUUID(), createdAt: now(), runId: originalRun.id, requestId, choice: "once" });
+  await approval;
+  await selectMailDelivery(originalRun);
+  await assert.rejects(directTool(originalRun, "watch_prepare", { sourceQuote: "定时检查", source }), { code: "WATCH_SETUP_QUOTE" });
+  await assert.rejects(directTool(originalRun, "watch_prepare", { sourceQuote: "配置事件推送", reviewInstruction: "配置事件推送", source }),
+    { code: "WATCH_SETUP_CRITERIA" });
   const { setupId, state } = await viaHelper(originalRun, "watch_prepare", {
-    sourceQuote: original, reviewInstruction: "有重要信息的时候提醒我", source,
+    sourceQuote: "配置事件推送", reviewInstruction: "有重要信息的时候提醒我", source,
   });
+  assert.equal((await viaHelper(originalRun, "watch_prepare", { sourceQuote: original, source })).setupId, setupId);
   assert.equal(state, "pending");
   assert.deepEqual((await viaHelper(originalRun, "watch_list", {})).watches, []);
   assert.deepEqual(api.posts, []);
@@ -139,6 +163,7 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   const mailRule = { name: "新邮件", source: { kind: "composio_trigger", account: "mail", slug: gmail, select: ["sender", "subject"] },
     predicate: { op: "new_event", field: "sender", contains: "@example.org" }, action: "agent_review", reviewInstruction: criteria, stopAfterDelivery: true };
   const request = { setupId, sourceQuote: "终端好了", definition: mailRule };
+  await selectMailDelivery(mailRun);
   await assert.rejects(directTool(mailRun, "watch_create", { ...request, definition: { ...mailRule, reviewInstruction: "有重要信息的时候提醒我" } }), { code: "WATCH_SETUP_CRITERIA" });
   await assert.rejects(directTool(mailRun, "watch_create", { ...request, sourceQuote: "请配置完后告诉我" }), { code: "WATCH_SETUP_QUOTE" });
   await assert.rejects(directTool(mailRun, "watch_create", { ...request, definition: { ...mailRule, source: { ...mailRule.source, slug: github } } }), { code: "WATCH_SETUP_STALE" });
@@ -146,7 +171,7 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   const { reviewInstruction, ...withoutCriteria } = mailRule;
   await assert.rejects(directTool(mailRun, "watch_create", { ...request,
     definition: { ...mailRule, reviewInstruction: "提醒我一次" } }), { code: "WATCH_SETUP_CRITERIA" });
-  const mail = (await viaHelper(mailRun, "watch_create", { ...request, definition: withoutCriteria })).watch;
+  const mail = (await viaHelper(mailRun, "watch_create", { ...request, sourceQuote: "配置事件推送", definition: withoutCriteria })).watch;
   assert.equal(mail.definition.reviewInstruction, criteria);
   assert.equal((await viaHelper(mailRun, "watch_create", request)).watch.id, mail.id);
   assert.equal((await viaHelper(mailRun, "watch_list", {})).pendingSetups, undefined);

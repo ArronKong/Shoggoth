@@ -104,6 +104,7 @@ const MAX_RESULT_SUMMARY_BYTES = 16 * 1024;
 // observing the accepted turn through a bounded 15.9-second backoff window.
 // These retries only read history; they never start or replay a turn.
 const DEFAULT_TERMINAL_RETRY_DELAYS_MS = Object.freeze([50, 100, 250, 500, 1_000, 2_000, 4_000, 8_000]);
+const CODEX_FINAL_OBSERVATION_DELAYS_MS = Object.freeze([2_000, 4_000, 8_000]);
 // Native compaction has not been dispatched while authentication is being read.
 // Keep its waiting input queued through a short, bounded recovery window.
 const NATIVE_COMPACTION_AUTH_RETRY_DELAYS_MS = Object.freeze([500, 1_500, 3_000]);
@@ -1357,6 +1358,7 @@ class WorkRunCoordinator {
           this.state = "closed";
           this.lifecycleGeneration += 1;
         }
+        for (const context of this.runContexts.values()) clearTimeout(context.finalObservationTimer);
         this.runContexts.clear(); this.preparedRunContexts.clear();
         this.#releaseAllRuntimeAccountAdmissions();
         this.runExecutionContracts.clear();
@@ -1412,6 +1414,7 @@ class WorkRunCoordinator {
     this.compactionTargets.clear();
     for (const entry of this.summaryWaits.values()) clearTimeout(entry.timer);
     this.summaryWaits.clear();
+    for (const context of this.runContexts.values()) clearTimeout(context.finalObservationTimer);
     for (const entry of this.automaticSummaries.values()) entry.controller.abort();
     this.automaticSummaries.clear();
     this.contextRecoveryLimits.clear();
@@ -1489,6 +1492,16 @@ class WorkRunCoordinator {
   getRun(runId) {
     this.#assertOpen(true);
     return this.dispatcher.getRun(runId);
+  }
+
+  getRunReadOnly(runId) {
+    this.#assertOpen(true);
+    return this.dispatcher.getRunReadOnly ? this.dispatcher.getRunReadOnly(runId) : this.dispatcher.getRun(runId);
+  }
+
+  getWorkRunsVersion() {
+    this.#assertOpen(true);
+    return this.dispatcher.getWorkRunsVersion ? this.dispatcher.getWorkRunsVersion() : null;
   }
 
   // Internal group recovery only; never exposed as an RPC or a new execution.
@@ -1624,14 +1637,21 @@ class WorkRunCoordinator {
       return project({ includeCheckpoint: false });
     };
     return Promise.resolve().then(() => {
-      const owners = new Set(sessions.flatMap(session =>
-        (this.conversationCheckpointStore?.get?.(profileId, session.id)?.borrowedMemoryRefs ?? [])
-          .map(ref => ref.ownerProfileId)));
-      return this.#withCheckpointMemory(profileId, () => project(), undefined, owners);
+      const preloadedCheckpoints = new Map();
+      const owners = new Set();
+      if (this.conversationCheckpointStore?.get) {
+        for (const session of sessions) {
+          const checkpoint = this.conversationCheckpointStore.get(profileId, session.id);
+          if (!checkpoint) continue;
+          preloadedCheckpoints.set(session.id, checkpoint);
+          for (const ref of checkpoint.borrowedMemoryRefs ?? []) owners.add(ref.ownerProfileId);
+        }
+      }
+      return this.#withCheckpointMemory(profileId, () => project({ preloadedCheckpoints }), undefined, owners);
     }).catch(unavailable);
   }
 
-  getRuntimeContext(session, { measurementOnly = false, includeCheckpoint = true } = {}) {
+  getRuntimeContext(session, { measurementOnly = false, includeCheckpoint = true, preloadedCheckpoints = null } = {}) {
     const enabled = this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 === true;
     if (!enabled && !this.getNativeRuntimeConfig()?.flags?.runtimeConversationHandoff) return null;
     const profile = this.productStore.resolveAgentRuntimeProfile?.(session.profileId, session.runtimeBindingId ?? undefined)
@@ -1643,7 +1663,7 @@ class WorkRunCoordinator {
     const restored = !cached && key ? this.runtimeContextCache?.get(key) : null;
     const recoverGrok = enabled && sessionId && session.status === "ready" && profile.runtime === "grok-build"
       && this.readStoredGrokContext && !cached && (restored?.usedTokens == null || restored.contextWindow == null);
-    const sessionRuns = !measurementOnly || recoverGrok ? this.listSessionRuns(session.sessionKey) : [];
+    const sessionRuns = recoverGrok ? this.listSessionRuns(session.sessionKey) : [];
     const stored = recoverGrok ? this.readStoredGrokContext(session, profile, sessionRuns, restored, this.now()) : null;
     const usage = cached?.usage ?? stored ?? restored ?? (sessionId ? unknownRuntimeContextUsage(sessionId, { observedAt: this.now() }) : null);
     if (measurementOnly) {
@@ -1651,8 +1671,18 @@ class WorkRunCoordinator {
     }
     const capabilities = runtimeContextCapabilities(profile.runtime);
     const summaryProfile = this.#summaryProfile(session);
-    const checkpoint = includeCheckpoint ? this.conversationCheckpointStore?.compatible(session.profileId, session.id) : null;
-    const runs = sessionRuns.filter(run => run.source === "compaction");
+    let checkpoint = null;
+    if (includeCheckpoint && this.conversationCheckpointStore) {
+      const preloaded = preloadedCheckpoints
+        ? (preloadedCheckpoints.get(session.id) ?? null)
+        : undefined;
+      checkpoint = this.conversationCheckpointStore.compatible(session.profileId, session.id, undefined, preloaded);
+    }
+    // A compaction run belongs to the session named by its sourceId (see
+    // getRunSessionKey). Session lists call this for every row, so query those
+    // runs directly instead of copying every WorkRun once per session.
+    const runs = recoverGrok ? sessionRuns.filter(run => run.source === "compaction")
+      : this.dispatcher.listRuns({ source: "compaction", sourceId: session.sessionKey });
     const pending = runs.find(run => !TERMINAL_RUN_STATES.has(run.status));
     const last = runs.at(-1);
     return { contextCapabilities: capabilities, contextUsage: usage,
@@ -5682,8 +5712,9 @@ class WorkRunCoordinator {
       if (scope.sessionKey && scope.sessionKey !== sessionKey) return null;
       const session = sessionKey && this.chatSessionStore.getSession(sessionKey);
       if (!session || session.profileId !== run.profileId) return null;
-      const saved = (transcriptEvents ?? this.transcriptStore?.listEvents?.(run.profileId, session.id) ?? [])
-        .filter(event => event.runId === runId && event.content?.transcriptType === "terminal").at(-1)?.content?.responseMetadata;
+      const events = transcriptEvents ?? this.transcriptStore?.runEventsView?.(run.profileId, session.id, runId)
+        ?? this.transcriptStore?.listEvents?.(run.profileId, session.id) ?? [];
+      const saved = events.findLast(event => event.runId === runId && event.content?.transcriptType === "terminal")?.content?.responseMetadata;
       if (validResponseMetadata(saved)) return structuredClone(saved);
       const records = this.usageStore?.list?.({ profileId: run.profileId, runId }) || [];
       return nativeResponseMetadata({ records, selectedModel: this.runExecutionContracts.get(runId)?.defaultModel,
@@ -6092,6 +6123,7 @@ class WorkRunCoordinator {
   }
 
   #releaseTerminalRun(runId) {
+    clearTimeout(this.runContexts.get(runId)?.finalObservationTimer);
     clearTimeout(this.summaryWaits.get(runId)?.timer);
     this.summaryWaits.delete(runId);
     this.automaticSummaries.delete(runId);
@@ -7762,6 +7794,8 @@ class WorkRunCoordinator {
       return;
     }
     if (event.type === "complete") {
+      context.completionSignaled = true;
+      clearTimeout(context.finalObservationTimer);
       if (context.prepared) { context.pendingComplete = event; return; }
       if (["failed", "interrupted"].includes(event.status)) {
         context.failure ??= runtimeFailureDetail(event.failure, host.registeredSecrets || []);
@@ -7992,9 +8026,31 @@ class WorkRunCoordinator {
     if (run.source !== "proactive") require("./chat-text-fragments").appendChatText(this.#streamFor(runId), type, publicPayload);
     if (type === "text" && event.method !== "item/started" && event.phase !== "commentary" && event.delivery !== "async") {
       context.lastPublishedAnswer = { id: event.itemId, phase: event.phase, text: originalText };
+      if (event.method === "item/completed" && event.phase === "final_answer" && context.runtimeBinding?.runtime === "codex"
+        && !context.prepared) this.#observeCodexFinal(runId, context, 0);
     } else if (type === "text.delta" && context.lastPublishedAnswer?.id === event.itemId) {
       context.lastPublishedAnswer = null;
     }
+  }
+
+  // A final item can precede the durable task_complete or outlive a lost
+  // notification. Observe history without holding the run queue between reads.
+  #observeCodexFinal(runId, context, attempt) {
+    const current = () => this.state === "open" && this.runContexts.get(runId) === context
+      && !context.cancelRequested && !context.completionSignaled;
+    const delay = CODEX_FINAL_OBSERVATION_DELAYS_MS[attempt];
+    if (delay === undefined || context.finalObservationTimer || !current()) return;
+    context.finalObservationTimer = setTimeout(() => {
+      context.finalObservationTimer = null;
+      if (!current()) return;
+      this.#chainRunTask(runId, async () => {
+        if (!current()) return;
+        try { await this.#reconcileTerminal(runId, context, { verifyRolloutTerminal: true }); }
+        catch (error) { if (this.poisonError || !this.#retryableTerminalError(error)) return; }
+        this.#observeCodexFinal(runId, context, attempt + 1);
+      });
+    }, delay);
+    context.finalObservationTimer.unref();
   }
 
   #flushPendingHostEvents(host, context) {
@@ -10423,7 +10479,7 @@ class WorkRunCoordinator {
         profileId: run.profileId };
       this.runContexts.set(runId, context);
       this.hostCapabilityIssuer.bind(this.runCapabilityLeases.get(runId), { sessionId: threadId, turnId });
-      const terminal = await this.#reconcileTerminal(runId, context);
+      const terminal = await this.#reconcileTerminal(runId, context, { verifyRolloutTerminal: true });
       if (!TERMINAL_RUN_STATES.has(terminal?.status)) {
         // History alone cannot prove that a new CLI process owns the old live
         // worker or approval callback. Keep an explicit unknown terminal.
@@ -10677,7 +10733,7 @@ class WorkRunCoordinator {
     };
   }
 
-  async #reconcileTerminal(runId, context, { useNativeTerminal = false, capacityHistory = null } = {}) {
+  async #reconcileTerminal(runId, context, { useNativeTerminal = false, capacityHistory = null, verifyRolloutTerminal = false, afterSignal = false } = {}) {
     const token = {
       lifecycle: this.lifecycleGeneration,
       run: context.generation,
@@ -10694,7 +10750,7 @@ class WorkRunCoordinator {
     if (!ACTIVE_RUN_STATES.has(run.status)
       || runtimeSessionIdOf(run) !== context.threadId
       || runtimeTurnIdOf(run) !== context.turnId) return run;
-    let turn;
+    let turn, usedRollout = false;
     if (useNativeTerminal) {
       // Ephemeral sessions have no rollout. Persistent sessions reach this
       // branch only after bounded history observation. Explicit native proof
@@ -10707,46 +10763,65 @@ class WorkRunCoordinator {
       }
       turn = { ...context.nativeTerminal, error: { ...context.failure, ...context.nativeTerminal.error } };
     } else {
-      const thread = capacityHistory ?? await this.#readThread(context.host, context.threadId, token, { turnId: context.turnId });
+      const thread = capacityHistory ?? await this.#readThread(context.host, context.threadId, token, {
+        turnId: context.turnId, verifyRolloutTerminal,
+      });
       const turns = thread?.turns;
       if (!Array.isArray(turns)) {
         throw coordinatorError("CODEX_THREAD_HISTORY_INCOMPLETE", "terminal thread/read 缺少 turns");
       }
-      const matches = turns.filter((turn) => turn?.id === context.turnId);
-      if (matches.length !== 1) {
+      const operationId = this.#operationIdForRun(run);
+      const scopedCodex = context.runtimeBinding?.runtime === "codex" && thread.historyScope?.turnId === context.turnId
+        && thread.historyScope.operationId === operationId && thread.historyScope.complete === true;
+      const matches = turns.filter(turn => turn?.id === context.turnId);
+      if (matches.length > 1 || (!matches.length && !scopedCodex)) {
         throw coordinatorError(
           matches.length === 0 ? "CODEX_TERMINAL_TURN_NOT_FOUND" : "CODEX_TERMINAL_TURN_CONFLICT",
           `terminal thread/read 无法唯一定位 turn ${context.turnId}`,
         );
       }
       turn = matches[0];
-      if ((turn.itemsView ?? "full") !== "full" || !Array.isArray(turn.items)) {
+      if (turn && ((turn.itemsView ?? "full") !== "full" || !Array.isArray(turn.items))) {
         throw coordinatorError("CODEX_THREAD_HISTORY_INCOMPLETE", "terminal thread/read 不是 full history");
       }
-      const operationId = this.#operationIdForRun(run);
       if (context.host.capabilities?.["turn.start.prepare"] === true) {
         if (operationId !== run.runtimeAttemptRef?.operationId
           || !confirmedAcpExecution(turn.execution, run.runtimeAttemptRef, turn)) {
           throw coordinatorError("RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "ACP operation terminal could not be verified");
         }
       } else {
-      assertHistoryCanProveAbsence(thread, operationId);
-      let operationTurns;
-      try {
-        operationTurns = userMessageTurnIds(thread, operationId);
-      } catch (error) {
-        if (error?.code !== "CODEX_CLIENT_MESSAGE_ID_CONFLICT") throw error;
-        throw coordinatorError(
-          "CODEX_TERMINAL_OPERATION_MISMATCH",
-          `terminal turn ${context.turnId} 的 operation binding 不唯一`,
-        );
-      }
-      if (operationTurns.length !== 1 || operationTurns[0] !== context.turnId) {
-        throw coordinatorError(
-          "CODEX_TERMINAL_OPERATION_MISMATCH",
-          `terminal turn ${context.turnId} 不属于当前 operation`,
-        );
-      }
+        assertHistoryCanProveAbsence(thread, operationId);
+        let operationTurns;
+        try {
+          operationTurns = userMessageTurnIds(thread, operationId);
+        } catch (error) {
+          if (error?.code !== "CODEX_CLIENT_MESSAGE_ID_CONFLICT") throw error;
+          throw coordinatorError("CODEX_TERMINAL_OPERATION_MISMATCH", "Terminal operation appears more than once");
+        }
+        const firstClientId = turn?.items.find(item => item?.type === "userMessage")?.clientId;
+        if ((operationTurns.length && operationTurns[0] !== context.turnId)
+          || (scopedCodex && firstClientId && firstClientId !== operationId)
+          || (!scopedCodex && !operationTurns.length)) {
+          throw coordinatorError("CODEX_TERMINAL_OPERATION_MISMATCH", "Terminal turn belongs to a different operation");
+        }
+        const proof = scopedCodex && verifyRolloutTerminal && thread.historyScope.rolloutTerminal;
+        if (proof?.conflict) {
+          throw coordinatorError("CODEX_TERMINAL_OPERATION_MISMATCH", "Conflicting operation evidence in native history");
+        }
+        if (proof && proof.id === context.turnId && ["completed", "failed", "interrupted"].includes(proof.status)
+          && Array.isArray(proof.items)) {
+          if ((TERMINAL_RUN_STATES.has(turn?.status) && turn.status !== proof.status)
+            || (context.nativeTerminal && context.nativeTerminal.status !== proof.status)) {
+            throw coordinatorError("CODEX_TERMINAL_TURN_CONFLICT", "Conflicting native terminal states");
+          }
+          turn = { ...proof, error: context.nativeTerminal?.error ?? turn?.error };
+          usedRollout = true;
+        } else if (!turn || !operationTurns.length) {
+          // An empty SQLite projection is common immediately after acceptance.
+          // Only a real completion signal starts the bounded unreconciled path.
+          if (!afterSignal) return run;
+          throw coordinatorError("CODEX_TERMINAL_OPERATION_NOT_INDEXED", "Native history has not indexed the accepted operation");
+        }
       }
     }
     const mapping = {
@@ -10862,6 +10937,11 @@ class WorkRunCoordinator {
           return current;
         }
       }
+      if (usedRollout) {
+        this.#fenceRuntimeAccount(token);
+        this.#assertRuntimeSessionOwned(token, context.threadId);
+        if (context.cancelRequested || this.#chatCancellationPending(this.dispatcher.getRun(runId))) return this.dispatcher.getRun(runId);
+      }
       return this.#withTerminalizing(runId, publishTerminal);
     };
     const sharing = this.contextCompiler?.memoryEngine?.sharing;
@@ -10898,19 +10978,24 @@ class WorkRunCoordinator {
       run: context.generation,
       runId,
     };
+    let missingOperation = false;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const result = await this.#reconcileTerminal(runId, context);
+        const result = await this.#reconcileTerminal(runId, context, {
+          afterSignal: true, verifyRolloutTerminal: attempt === this.terminalRetryDelaysMs.length,
+        });
         if (!result || TERMINAL_RUN_STATES.has(result.status) || this.borrowedMemoryStops.has(runId)) return result;
+        missingOperation = false;
       } catch (error) {
         if (!this.#retryableTerminalError(error)) throw error;
+        if (error?.code === "CODEX_TERMINAL_OPERATION_NOT_INDEXED") missingOperation = true;
       }
       if (attempt >= this.terminalRetryDelaysMs.length) {
         this.#fence(token);
         if (context.hostTerminationCode === "RUNTIME_OUTPUT_LIMIT_EXCEEDED") {
           return this.#interruptForHostTermination(runId, token, context.hostTerminationCode);
         }
-        if (context.nativeTerminal) {
+        if (context.nativeTerminal && !missingOperation) {
           const terminal = await this.#reconcileTerminal(runId, context, { useNativeTerminal: true });
           if (!terminal || TERMINAL_RUN_STATES.has(terminal.status) || this.borrowedMemoryStops.has(runId)) return terminal;
         }
@@ -12183,7 +12268,7 @@ class WorkRunCoordinator {
     return turnId;
   }
 
-  async #readThread(host, threadId, token, { metadataOnly = false, turnId = null } = {}) {
+  async #readThread(host, threadId, token, { metadataOnly = false, turnId = null, verifyRolloutTerminal = false } = {}) {
     this.#assertRuntimeSessionOwned(token, threadId);
     const scoped = host.capabilities?.["session.read.scoped"] === true;
     const operationId = !metadataOnly && scoped ? this.#operationIdForRun(this.dispatcher.getRun(token.runId)) : null;
@@ -12195,7 +12280,9 @@ class WorkRunCoordinator {
         token,
         () => host.sessionRead({ sessionId: threadId, includeTurns: true,
           ...(scoped && metadataOnly ? { includeItems: false } : {}),
-          ...(operationId ? { operationId, turnId } : {}) }),
+          ...(operationId ? { operationId, turnId } : {}),
+          ...(operationId && verifyRolloutTerminal && this.runHostAssignments.get(token.runId)?.runtime === "codex"
+            ? { verifyRolloutTerminal: true } : {}) }),
       ),
     );
     this.#fence(token);

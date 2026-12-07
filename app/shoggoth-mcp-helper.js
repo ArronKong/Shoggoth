@@ -447,6 +447,7 @@ function publicServiceErrorCode(error) {
       || code === "PAGE_LIMIT_EXCEEDED"
       || code.startsWith("PAGE_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("WEB_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
+      || code.startsWith("WATCH_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("PROACTIVE_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("APPLE_DEVICE_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
       || code.startsWith("LARK_CLI_") && Object.hasOwn(MCP_PRODUCT_PUBLIC_MESSAGES, code)
@@ -470,7 +471,7 @@ function toolFailureResponse(id, error, name = null) {
     ? MEMORY_WRITE_CONFLICT_HINT : null;
   return jsonRpcResult(id, {
     content: [{ type: "text", text: hint ? `${message}（${name}）：${hint} (${code})` : `${message} (${code})` }],
-    structuredContent: { error: { code } },
+    structuredContent: { error: { code, ...(code.startsWith("WATCH_") && { message }) } },
     isError: true,
   });
 }

@@ -30,7 +30,12 @@ function prepareBackgroundRoleActivation(options = {}) {
       && arg !== "--shoggoth-internal-role=ui")) return false;
   // This only changes presentation. Role authentication still runs separately,
   // including for malformed/rejected launches, which must also remain silent.
+  // Headless background roles never open a BrowserWindow, so disable GPU
+  // compositing before ready to avoid spawning a ~57MB GPU helper per daemon.
   const electronApp = options.electronApp || require("electron").app;
+  if (typeof electronApp?.disableHardwareAcceleration === "function") {
+    try { electronApp.disableHardwareAcceleration(); } catch {}
+  }
   return prohibitBackgroundActivation(electronApp, platform);
 }
 

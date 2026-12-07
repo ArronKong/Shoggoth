@@ -413,6 +413,28 @@ state.runConnectionsFixture = async () => {
   await wait(() => count() === "已连接 3 / 3", "all connection statuses restored");
   check(!document.querySelector('.settings-page [role="tablist"], .settings-page [role="tabpanel"]'), "settings must not require category tabs");
   await wait(() => document.querySelector("#settings-shoggoth.settings-service-hero--ready"), "shared service card ready");
+  const quitSwitch = document.querySelector<HTMLButtonElement>('#settings-shoggoth [role="switch"][aria-label="退出 App 时停止后台"]')!;
+  const quitDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]:not([inert])');
+  const quitAction = (label: string) => [...quitDialog()!.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => button.textContent?.trim() === label)!;
+  const writesBeforeQuit = state.fixtureWrites;
+  check(quitSwitch?.getAttribute("aria-checked") === "false", "legacy config defaults to leaving the backend running");
+  quitSwitch.click();
+  await wait(quitDialog, "stop-on-quit disclosure");
+  check(["请求会失效", "定时任务和守望会暂停", "会话记录、任务和设置会保留"].every(text => quitDialog()?.textContent?.includes(text)),
+    "the dialog explains interruption, scheduling, and saved data");
+  check(state.fixtureWrites === writesBeforeQuit && quitSwitch.getAttribute("aria-checked") === "false", "opening the dialog must not enable or save");
+  quitAction("取消").click();
+  await wait(() => !quitDialog(), "cancel stop-on-quit disclosure");
+  check(state.fixtureWrites === writesBeforeQuit, "cancelling must not save");
+  quitSwitch.click();
+  await wait(quitDialog, "reopen stop-on-quit disclosure");
+  quitAction("确认开启").click();
+  await wait(() => config.stopBackendOnQuit === true && quitSwitch.getAttribute("aria-checked") === "true", "confirmed stop-on-quit preference saved");
+  check(state.fixtureWrites === writesBeforeQuit + 1 && quitSwitch.getAttribute("aria-checked") === "true", "confirmation saves exactly once");
+  quitSwitch.click();
+  await wait(() => config.stopBackendOnQuit === false && quitSwitch.getAttribute("aria-checked") === "false", "disable stop on quit immediately");
+  check(!quitDialog() && state.fixtureWrites === writesBeforeQuit + 2, "turning off needs no confirmation");
   check(!document.getElementById("settings-local-runtimes"), "local tools must stay inside their dialog");
   const localToolsButton = document.querySelector<HTMLButtonElement>('[data-manage="shoggoth"]');
   check(localToolsButton, "built-in connection must expose Local tools");
@@ -489,5 +511,5 @@ state.runConnectionsFixture = async () => {
   editInput(draft, "ws://127.0.0.1:9");
   await wait(() => config.gatewayUrl === draft.value, "corrected endpoint auto-saved");
   check(row("openclaw").textContent!.includes("未连接"), "endpoint save must keep the saved connection switch");
-  return { disabledBackends: config.disabledBackends, writes: state.fixtureWrites, checks: "hidden UI Polish / connection order / stable first paint and reopen / failed read and recovery / in-place disconnect / delayed reconnect / incomplete endpoint / automatic correction / stacked sections / expansion / scroll / failure / mounted selectors" };
+  return { disabledBackends: config.disabledBackends, writes: state.fixtureWrites, checks: "hidden UI Polish / connection order / stable first paint and reopen / failed read and recovery / in-place disconnect / delayed reconnect / incomplete endpoint / automatic correction / stacked sections / expansion / scroll / failure / mounted selectors / stop-on-quit confirmation" };
 };

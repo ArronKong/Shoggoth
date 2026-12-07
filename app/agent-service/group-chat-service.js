@@ -505,4 +505,4 @@ class GroupChatService {
   }
 }
 
-module.exports = { GroupChatService, NATIVE_BACKEND_ID };
+module.exports = { GroupChatService, NATIVE_BACKEND_ID, publicGroupView, publicMessage };

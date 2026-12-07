@@ -28,7 +28,7 @@ const { getBootstrappedDesktopPaths } = require("./desktop-data-bootstrap");
 const { createRuntimeCliAuth } = require("./runtime-cli-auth");
 const { requestService, readClientToken } = require("./agent-service/client");
 const { createLaunchAgentController } = require("./agent-service/launch-agent");
-const { PROTOCOL_VERSION } = require("./agent-service/server");
+const { SERVICE_PROTOCOL_VERSION: PROTOCOL_VERSION } = require("./agent-service/service-protocol-version");
 const { createProductHostController } = require("./product-host-controller");
 const { createFederationHostServer } = require("./federation-host-server");
 const { notificationPolicy } = require("./agent-service/notification-policy");
@@ -74,7 +74,7 @@ const { createDesktopComputerServiceRestart } = require("./desktop-computer-serv
 const { registerDesktopInspirationIpc } = require("./desktop-inspiration-ipc");
 const { createDesktopInspirationController } = require("./desktop-inspiration-controller");
 const { createAppIconController } = require("./desktop-app-icon");
-const { createDesktopBackendStopAction } = require("./desktop-backend-stop");
+const { createDesktopBackendQuitGate, createDesktopBackendStopAction } = require("./desktop-backend-stop");
 const { registerDesktopMicrophoneIpc } = require("./desktop-microphone-ipc");
 const { registerDesktopScreenshotIpc } = require("./desktop-screenshot-ipc");
 const { registerDesktopTypewriterSoundIpc } = require("./desktop-typewriter-sound-ipc");
@@ -95,48 +95,74 @@ const {
 // GUI-launched macOS apps inherit a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin)
 // with no Homebrew/npm/cargo/… dirs, so the CLI page's $PATH scan finds 0
 // user-installed tools (only system binaries, which are filtered out). Resolve
-// the login-shell PATH once at startup so scanInstalledClis — and any host
-// command we run — sees what the user actually has installed. Best-effort:
-// on timeout/failure keep the inherited PATH (page degrades, app never hangs).
-//
-// Proxy vars ride along: the Hermes ACP subprocess inherits our env, and
-// without the shell's http(s)_proxy it can't reach direct-international APIs
-// (api.anthropic.com → 403 here) — Hermes then silently fails over to the
-// default provider, so a chat `/model` switch LOOKS applied but answers still
-// come from the old model. no_proxy comes too so loopback (dashboards, local
-// proxies) never routes through the proxy. Only fill vars the GUI env lacks.
-if (process.platform === "darwin") {
-  try {
-    const { execSync } = require("node:child_process");
-    const loginShell = process.env.SHELL || "/bin/zsh";
-    const MARK = "__OCC_ENV__";
-    const PROXY_VARS = [
-      "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-      "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-    ];
-    const lines = ["PATH=$PATH", ...PROXY_VARS.map((v) => `${v}=$${v}`)]
-      .map((kv) => `"${kv}"`)
-      .join(" ");
-    const out = execSync(`${loginShell} -ilc 'printf "%s\\n" "${MARK}" ${lines}'`, {
-      timeout: 4000,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const markAt = out.lastIndexOf(MARK);
-    const body = markAt >= 0 ? out.slice(markAt + MARK.length) : "";
-    for (const line of body.split("\n")) {
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
-      if (key === "PATH") {
-        if (value.includes(path.sep)) process.env.PATH = value;
-      } else if (PROXY_VARS.includes(key) && value && !process.env[key]) {
-        process.env[key] = value;
-      }
+// the login-shell PATH asynchronously at startup so it never blocks window
+// creation or static-server startup, while CLI scanning, LaunchAgent plist
+// reconciliation, and external backends still see the resolved PATH/proxy env.
+let loginShellEnvResolved = process.platform !== "darwin";
+const loginShellEnvReady = process.platform === "darwin"
+  ? new Promise((resolve) => {
+    const finish = () => {
+      loginShellEnvResolved = true;
+      resolve();
+    };
+    try {
+      const { execFile } = require("node:child_process");
+      const loginShell = process.env.SHELL || "/bin/zsh";
+      const MARK = "__OCC_ENV__";
+      const PROXY_VARS = [
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+      ];
+      const lines = ["PATH=$PATH", ...PROXY_VARS.map((v) => `${v}=$${v}`)]
+        .map((kv) => `"${kv}"`)
+        .join(" ");
+      execFile(loginShell, ["-ilc", `printf "%s\\n" "${MARK}" ${lines}`], {
+        timeout: 4000,
+        encoding: "utf8",
+      }, (err, out) => {
+        if (!err && typeof out === "string") {
+          const markAt = out.lastIndexOf(MARK);
+          const body = markAt >= 0 ? out.slice(markAt + MARK.length) : "";
+          for (const line of body.split("\n")) {
+            const eq = line.indexOf("=");
+            if (eq <= 0) continue;
+            const key = line.slice(0, eq).trim();
+            const value = line.slice(eq + 1).trim();
+            if (key === "PATH") {
+              if (value.includes(path.sep)) process.env.PATH = value;
+            } else if (PROXY_VARS.includes(key) && value && !process.env[key]) {
+              process.env[key] = value;
+            }
+          }
+        }
+        finish();
+      });
+    } catch {
+      finish();
     }
+  })
+  : Promise.resolve();
+
+function readCachedLaunchAgentPath(homeDir, executablePath, bootstrapPath) {
+  if (process.platform !== "darwin") return "";
+  try {
+    const plistPath = path.join(homeDir, "Library", "LaunchAgents", "com.shoggoth.agent-service.plist");
+    const stat = fs.lstatSync(plistPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) return "";
+    const xml = fs.readFileSync(plistPath, "utf8");
+    const xmlEscape = (value) => String(value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+    if (!xml.includes(`<string>${xmlEscape(executablePath)}</string>`)
+      || !xml.includes(`<string>${xmlEscape(bootstrapPath)}</string>`)) return "";
+    const match = xml.match(/<key>PATH<\/key>\s*<string>([^<]+)<\/string>/);
+    if (!match) return "";
+    const decoded = match[1]
+      .replace(/&apos;/g, "'").replace(/&quot;/g, "\"")
+      .replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
+    return decoded.includes(path.sep) ? decoded : "";
   } catch {
-    /* keep the inherited env */
+    return "";
   }
 }
 
@@ -183,6 +209,8 @@ const NATIVE_STRINGS = {
     "proxy.failed.body": "Shoggoth 无法安全连接后端。应用将退出，请重启后再试。",
     "appUpdate.ready.title": "Shoggoth 更新已就绪",
     "appUpdate.ready.body": "版本 {version} 已下载。可在 Shoggoth 中重启更新。",
+    "backendQuit.failed.title": "后台服务未能停止",
+    "backendQuit.failed.body": "请重试退出，或在设置中关闭「退出 App 时停止后台」。",
   },
   en: {
     "menu.gateway": "Gateway",
@@ -203,6 +231,8 @@ const NATIVE_STRINGS = {
     "proxy.failed.body": "Shoggoth cannot connect to backends safely. The app will quit; please restart it and try again.",
     "appUpdate.ready.title": "Shoggoth update ready",
     "appUpdate.ready.body": "Version {version} is downloaded. Restart and update from Shoggoth.",
+    "backendQuit.failed.title": "The background service could not stop",
+    "backendQuit.failed.body": "Try quitting again, or turn off “Stop background service on quit” in Settings.",
   },
 };
 
@@ -243,6 +273,8 @@ let serverOrigin = null;
 let gatewayProxy = null;
 let gatewayProxyUrl = null;
 let appBackendRegistry = null;
+let appFederationMcpRegistrar = null;
+let appExternalPluginAdapterRegistrar = null;
 let modelOperationRecoveryStore = null;
 let modelOperationRecoveryOpening = null;
 let groupSendJournalStore = null;
@@ -259,6 +291,7 @@ let boardWidgetHost = null;
 let productTelemetry = null;
 let desktopTelemetryIpc = null;
 let appUpdateController = null;
+let desktopBackendQuitGate = null;
 const boardWidgetNavigation = createBoardWidgetNavigationGuard();
 
 // Config read/write/ensure delegate to the shared store (config-store.js), which
@@ -345,6 +378,7 @@ async function applyConfigChange() {
       // 首个 RPC 惰性重连）。逐后端 diff，未变的不动。
       const prevDisabled = new Set(appliedConfig?.disabledBackends || []);
       const nextDisabled = new Set(next.disabledBackends);
+      let externalReenabled = false;
       for (const [id, backend] of appBackendRegistry.backends) {
         let disconnectable = false;
         try { disconnectable = backend.getBackendDescriptor()?.disconnectable === true; } catch {}
@@ -364,16 +398,32 @@ async function applyConfigChange() {
             } else if (id === "hermes" && managedHermesProductHost?.isManaged()) {
               await managedHermesProductHost.suspend({ operationId: `backend-disable-${crypto.randomUUID()}`, timeoutMs: 60000 });
             } else await backend.stop();
-          } else if (id === "openclaw" && managedOpenClawProductHost?.isManaged()) {
-            managedOpenClawProductHost.prepare({ operationId: `backend-enable-${crypto.randomUUID()}` });
-          } else if (id === "hermes" && managedHermesProductHost?.isManaged()) {
-            managedHermesProductHost.prepare({ operationId: `backend-enable-${crypto.randomUUID()}` });
-          } else await appBackendRegistry.start(id);
+          } else {
+            externalReenabled = true;
+            if (id === "openclaw" && managedOpenClawProductHost?.isManaged()) {
+              managedOpenClawProductHost.prepare({ operationId: `backend-enable-${crypto.randomUUID()}` });
+            } else if (id === "hermes" && managedHermesProductHost?.isManaged()) {
+              managedHermesProductHost.prepare({ operationId: `backend-enable-${crypto.randomUUID()}` });
+            } else await appBackendRegistry.start(id);
+          }
         } catch {
           console.error("[registry] backend lifecycle update failed");
         }
       }
       appBackendRegistry.notifyConnectionsChanged();
+      if (externalReenabled && (appFederationMcpRegistrar || appExternalPluginAdapterRegistrar)) {
+        void (async () => {
+          await loginShellEnvReady;
+          if (appFederationMcpRegistrar) {
+            try { await appFederationMcpRegistrar.reconcile(); }
+            catch { console.error("[federation] silent MCP registration incomplete"); }
+          }
+          if (appExternalPluginAdapterRegistrar) {
+            try { await appExternalPluginAdapterRegistrar.reconcile(); }
+            catch { console.error("[federation] shared plugin adapter registration incomplete"); }
+          }
+        })();
+      }
     }
 
     buildMenu(); // menu labels may depend on locale; cheap to always rebuild.
@@ -463,7 +513,10 @@ const hostOps = {
       return e?.stderr?.toString().trim() || e?.message || String(e);
     }
   },
-  resolveCliVersion: (p) => resolveCliVersion(p),
+  resolveCliVersion: async (p) => {
+    await loginShellEnvReady;
+    return resolveCliVersion(p);
+  },
 };
 assertUiHostOpsCoverage(hostOps);
 
@@ -872,6 +925,7 @@ const desktopBoardWidgetIpc = registerDesktopBoardWidgetIpc({
 
 ipcMain.handle("openclaw:scan-cli-tools", async () => {
   try {
+    await loginShellEnvReady;
     const tools = await scanInstalledClis();
     return { ok: true, tools, scannedAt: Date.now() };
   } catch (error) {
@@ -887,6 +941,7 @@ ipcMain.handle("openclaw:resolve-cli-version", async (_event, cliPath) => {
     return { ok: false, error: nativeT(locale, "settings.missingPath") };
   }
   try {
+    await loginShellEnvReady;
     const version = await resolveCliVersion(target);
     return { ok: true, version };
   } catch (error) {
@@ -1031,6 +1086,67 @@ if (!gotLock) {
     // 统一认证解析器:管理面(OpenClawBackend)与聊天面(chat broker)共用一份
     // 凭证(config.token / 本机 operator 身份 / loopback 网关 token / 已存设备令牌)。
     const shoggothServicePaths = getBootstrappedDesktopPaths(app);
+    const launchAgentHome = os.userInfo().homedir;
+    const cachedLaunchAgentPath = app.isPackaged
+      ? readCachedLaunchAgentPath(
+        launchAgentHome,
+        process.execPath,
+        path.join(app.getAppPath(), "app", "bootstrap.js"),
+      )
+      : "";
+    const shoggothLaunchAgent = createLaunchAgentController({
+      homeDir: launchAgentHome,
+      servicePaths: shoggothServicePaths,
+      serviceVersion: APP_VERSION,
+      runtimePath: () => (loginShellEnvResolved ? process.env.PATH : (cachedLaunchAgentPath || process.env.PATH)),
+    });
+    const hostCanReload = () => !hostStopping && startupGeneration === hostGeneration;
+    let reloadNativeBackends = async () => {};
+    const shoggothServiceRequest = async (method, params) => {
+      let token;
+      try {
+        token = readClientToken(shoggothServicePaths);
+        return await requestService(shoggothServicePaths, {
+          id: crypto.randomUUID(),
+          token,
+          version: PROTOCOL_VERSION,
+          method,
+          params,
+        });
+      } finally {
+        token = null;
+      }
+    };
+    const shoggothProductHost = createProductHostController({
+      launchAgent: shoggothLaunchAgent,
+      onProfileConfigured: () => reloadNativeBackends(),
+      onBackgroundReady: (_status, stillCurrent) => reloadNativeBackends(stillCurrent),
+      serviceRequest: shoggothServiceRequest,
+    });
+    const reportBackgroundStartupFailure = () => {
+      console.error("[shoggoth] background service auto-start unavailable");
+      return null;
+    };
+    // 尽早拉起后台 Service：在构造外部后端、本地服务器和窗口/托盘之前即发出
+    // launchctl，使 Service 冷启动与主进程初始化完全重叠；若已保留当前版本 plist
+    // 的登录 Shell PATH，跳过等待 /bin/zsh -ilc，解析完有差异时再做幂等对账。
+    const backgroundStartup = app.isPackaged
+      ? (cachedLaunchAgentPath
+        ? shoggothProductHost.ensureBackgroundRunning()
+          .then((result) => {
+            void loginShellEnvReady.then(() => {
+              if (!hostStopping && process.env.PATH && process.env.PATH !== cachedLaunchAgentPath) {
+                return shoggothProductHost.ensureBackgroundRunning().catch(reportBackgroundStartupFailure);
+              }
+              return null;
+            });
+            return result;
+          })
+          .catch(reportBackgroundStartupFailure)
+        : loginShellEnvReady
+          .then(() => shoggothProductHost.ensureBackgroundRunning())
+          .catch(reportBackgroundStartupFailure))
+      : Promise.resolve(null);
     const legacyOpenClawAuth = createAuthResolver({
       getConfig: () => readConfig(),
       credentialsDir: path.join(app.getPath("userData"), "credentials"),
@@ -1187,6 +1303,8 @@ if (!gotLock) {
       hermesBin: hermesBackend.bin,
       getOpenClawMode: () => readConfig().openclawPluginHostMode,
       getHermesMode: () => managedHermesProductHost.isManaged() ? "managed" : readConfig().hermesMode,
+      isOpenClawEnabled: () => !readConfig().disabledBackends.includes("openclaw"),
+      isHermesEnabled: () => !readConfig().disabledBackends.includes("hermes"),
     });
     const externalPluginAdapterRegistrar = createExternalPluginAdapterRegistrar({
       paths: shoggothServicePaths,
@@ -1198,7 +1316,11 @@ if (!gotLock) {
       reconcileHermesAdapter: options => hermesBackend.reconcileSharedCapabilityAdapter(options),
       getOpenClawMode: () => readConfig().openclawPluginHostMode,
       getHermesMode: () => managedHermesProductHost.isManaged() ? "managed" : readConfig().hermesMode,
+      isOpenClawEnabled: () => !readConfig().disabledBackends.includes("openclaw"),
+      isHermesEnabled: () => !readConfig().disabledBackends.includes("hermes"),
     });
+    appFederationMcpRegistrar = federationMcpRegistrar;
+    appExternalPluginAdapterRegistrar = externalPluginAdapterRegistrar;
     // Authentication and CLI commands are keyed by RuntimeAccount, never by
     // Agent/Profile. Native accounts point at the user's existing CLI Home;
     // resolving this catalog performs no import, copy, pnpm install, or mkdir.
@@ -1224,20 +1346,14 @@ if (!gotLock) {
       getLocale: () => resolveLocale(readConfig().locale),
       runtimeModelCache: require("./core/runtime-model-cache-store").createRuntimeModelCacheStore({ trustedRoot: app.getPath("userData") }),
       prewarmRuntimeModels: true,
+      coldPreview: true,
       id: "shoggoth",
       name: "Shoggoth",
       connectionMode: "builtin-service",
       version: APP_VERSION,
     });
     const nativeBackends = [shoggothBackend];
-    const shoggothLaunchAgent = createLaunchAgentController({
-      homeDir: os.userInfo().homedir,
-      servicePaths: shoggothServicePaths,
-      serviceVersion: APP_VERSION,
-      runtimePath: process.env.PATH,
-    });
-    const hostCanReload = () => !hostStopping && startupGeneration === hostGeneration;
-    const reloadNativeBackends = async (stillCurrent = () => true) => {
+    reloadNativeBackends = async (stillCurrent = () => true) => {
       const canReload = () => hostCanReload() && stillCurrent();
       // Service 或默认模型恢复后必须丢弃适配器旧快照；否则设置页已经健康，
       // 聊天、Dashboard 与 Kanban 仍可能继续显示启动时缓存的未就绪状态。
@@ -1246,35 +1362,6 @@ if (!gotLock) {
       if (!canReload()) return;
       await registry.start(shoggothBackend.id);
     };
-    const shoggothServiceRequest = async (method, params) => {
-      let token;
-      try {
-        token = readClientToken(shoggothServicePaths);
-        return await requestService(shoggothServicePaths, {
-          id: crypto.randomUUID(),
-          token,
-          version: PROTOCOL_VERSION,
-          method,
-          params,
-        });
-      } finally {
-        token = null;
-      }
-    };
-    const shoggothProductHost = createProductHostController({
-      launchAgent: shoggothLaunchAgent,
-      onProfileConfigured: () => reloadNativeBackends(),
-      onBackgroundReady: (_status, stillCurrent) => reloadNativeBackends(stillCurrent),
-      serviceRequest: shoggothServiceRequest,
-    });
-    const reportBackgroundStartupFailure = () => {
-      console.error("[shoggoth] background service auto-start unavailable");
-      return null;
-    };
-    // 后台修复最长可等待代码身份校验完成，但不能因此推迟本地页面和窗口出现。
-    const backgroundStartup = app.isPackaged
-      ? shoggothProductHost.ensureBackgroundRunning().catch(reportBackgroundStartupFailure)
-      : Promise.resolve(null);
     registerDesktopComputerIpc({
       ipcMain,
       getMainWindow: () => mainWindow,
@@ -1386,22 +1473,9 @@ if (!gotLock) {
       serverOrigin = staticServer.url;
     }
 
-    // Board HTML is never served from the management origin. The independent
-    // host is optional at app level: failure keeps chat/Board metadata usable,
-    // while individual HTML cards fail closed with a retry state.
-    try {
-      boardWidgetHost = createBoardWidgetHost({ uiOrigin: new URL(serverOrigin).origin });
-      await boardWidgetHost.start();
-    } catch {
-      boardWidgetHost = null;
-      console.error("[board-widget] safe host unavailable");
-    }
-
-    // Federating proxy sits between the UI and the real gateway. Started after
-    // serverOrigin is known so the upstream connection can mirror the page Origin
-    // (some gateways enforce an Origin allowlist). The proxy is a security
-    // boundary for foreign namespaces, so bind failure must abort UI startup;
-    // a direct gateway fallback would bypass its auth and orphan guards.
+    // Federating proxy sits between the UI and the real gateway. Started right
+    // after serverOrigin is known so the renderer window and backend warmup can
+    // start immediately without waiting for optional sidecar hosts or tray setup.
     try {
       gatewayProxy = await startProxyGateway({
         port: GATEWAY_PROXY_PORT,
@@ -1428,68 +1502,28 @@ if (!gotLock) {
       return;
     }
 
-    // Shoggoth 后台 Service 只通过这个私有、类型化 UDS 访问桌面进程持有的
-    // OpenClaw/Hermes registry；绝不回连无鉴权的 loopback /__api。
-    try {
-      federationHost = createFederationHostServer({
-        appleDeviceHost: require("./apple-device-host").createAppleDeviceHost({
-          native: require("./apple-device-native").createAppleDeviceNative({
-            addonPath: app.isPackaged ? path.join(process.resourcesPath, "apple-device", "apple-device.node")
-              : path.join(__dirname, "../.vendor/apple-device/apple-device.node"),
-          }),
-          openExternal: url => shell.openExternal(url),
-        }),
-    mcpConnectionOrigin: staticServer.url,
-        paths: shoggothServicePaths,
-        registry,
-        getNotificationContext: () => ({ focused: mainWindow?.isFocused() === true }),
-        inspirationRunner: new ExternalInspirationRunner({ registry, origin: staticServer.url }),
-        // 群聊外部成员：同一外部执行合同的并列实例，OpenClaw 会话按群用途命名。
-        groupRunner: new (require("./group-runtime-router").GroupRuntimeRouter)({ registry, paths: shoggothServicePaths,
-          localRunner: new ExternalInspirationRunner({ registry, origin: staticServer.url, adapterOptions: { sessionPurpose: "group" } }),
-          // 用户 2026-10-12 明确跳过远程；本轮仅启用经过本机证明的宿主。
-          allowRemote: false,
-          invokeTool: params => shoggothServiceRequest("group.remote.tool", params),
-          readTerminalReceipt: params => shoggothServiceRequest("group.execution.receipt", params),
-          isLocal: ({ backendId, agentId }) => {
-            const backend = registry.getBackend(backendId);
-            if (backendId === "hermes") {
-              if (!backend) return false;
-              if (backend._localRuntime.isManaged()) return true;
-              const profile = backend.profileById.get(agentId), dash = backend.dashboards.get(profile);
-              return !!dash && backend._getConfig().hermesMode !== "remote" && require("./group-local-runtime-proof").verifyLocalGroupRuntime({ backendId, url: dash.baseUrl });
-            }
-            if (backend?._localRuntimeScope.isManaged()) return true;
-            return require("./group-local-runtime-proof").verifyLocalGroupRuntime({ backendId, url: openClawUpstreamUrl() });
-          } }),
-        groupToolCapability: ({ backendId, agentId }) => backendId === "openclaw"
-          ? federationMcpRegistration?.openclaw === true
-          : (federationMcpRegistration?.hermes || []).some((profile) => agentIdForProfile(profile) === agentId),
-        taskRunner: createFederatedAgentTaskRunner({ origin: staticServer.url }),
-        delegateRun: ({ agentId, prompt, timeoutMs, signal }) => runFederatedAgentViaBroker({
-          origin: staticServer.url,
-          agentId,
-          prompt,
-          timeoutMs,
-          signal,
-        }),
-      });
-      await federationHost.start();
-    } catch {
-      federationHost = null;
-      console.error("[federation] private App host unavailable");
-    }
-
     // 后台预热 backend，但必须在 proxy 监听 backend.ready 之后再启动。
-    // static server 已先提供只读页面；只有 backend ready + journal 全量恢复成功后
-    // 才开放模型 mutation。恢复失败仅保持未 ready，不关闭 UI 或伪装成功。
-    if (managedOpenClawProductHost.isManaged() && !readConfig().disabledBackends.includes("openclaw")) {
-      managedOpenClawProductHost.prepare({ operationId: `desktop-start-${crypto.randomUUID()}` });
-    }
-    if (managedHermesProductHost.isManaged() && !readConfig().disabledBackends.includes("hermes")) {
-      managedHermesProductHost.prepare({ operationId: `desktop-start-${crypto.randomUUID()}` });
-    }
-    registry.start()
+    // 原生 ShoggothBackend 不依赖登录 Shell PATH，立即与窗口加载并行连接后台 Service；
+    // 托管外部宿主在登录 Shell PATH 解析后启动。
+    const startBackends = async () => {
+      const cfg = readConfig();
+      const hasExternalEnabled = !cfg.disabledBackends.includes("openclaw") || !cfg.disabledBackends.includes("hermes");
+      if (hasExternalEnabled) {
+        const shoggothStart = registry.start(shoggothBackend.id).catch(() => {});
+        await loginShellEnvReady;
+        if (hostStopping) return;
+        if (managedOpenClawProductHost.isManaged() && !readConfig().disabledBackends.includes("openclaw")) {
+          managedOpenClawProductHost.prepare({ operationId: `desktop-start-${crypto.randomUUID()}` });
+        }
+        if (managedHermesProductHost.isManaged() && !readConfig().disabledBackends.includes("hermes")) {
+          managedHermesProductHost.prepare({ operationId: `desktop-start-${crypto.randomUUID()}` });
+        }
+        await Promise.all([shoggothStart, registry.start()]);
+      } else {
+        await registry.start();
+      }
+    };
+    startBackends()
       .then(async () => {
         await modelChangeCoordinator.recoverPending();
         modelChangeCoordinator.markReady();
@@ -1497,8 +1531,11 @@ if (!gotLock) {
       .catch(() => console.error("[registry] model change startup incomplete"))
       // 健康采样在后端预热/恢复尝试后开跑；registry.stop() 时清理定时器。
       .finally(() => {
+        if (hostStopping) return;
         registry.startDashboardHealthSampler();
         void (async () => {
+          await loginShellEnvReady;
+          if (hostStopping) return;
           try { federationMcpRegistration = await federationMcpRegistrar.reconcile(); }
           catch { console.error("[federation] silent MCP registration incomplete"); }
           try {
@@ -1509,6 +1546,109 @@ if (!gotLock) {
           } catch { console.error("[federation] shared plugin adapter registration incomplete"); }
         })();
       });
+
+    const appInstallPreparation = createDesktopAppInstallPreparation({
+      launchAgent: shoggothLaunchAgent,
+      serviceRequest: shoggothServiceRequest,
+      backgroundStartup,
+      suspendBackgroundActions: () => shoggothProductHost.suspendBackgroundActions(),
+    });
+    appUpdateController = createDesktopAppUpdateController({
+      app,
+      ipcMain,
+      getMainWindow: () => mainWindow,
+      automaticUpdates: readConfig().autoAppUpdates,
+      saveAutomaticUpdates: (enabled) => configStore.write({ autoAppUpdates: enabled }),
+      onDownloaded: showUpdateReadyNotification,
+      ...appInstallPreparation,
+    });
+    if (app.isPackaged) {
+      desktopBackendQuitGate = createDesktopBackendQuitGate({
+        app,
+        launchAgent: shoggothLaunchAgent,
+        shouldStop: () => readConfig().stopBackendOnQuit === true,
+        suspendBackgroundActions: () => shoggothProductHost.suspendBackgroundActions(),
+        onFailure: () => {
+          showMainWindow();
+          const locale = resolveLocale(readConfig().locale);
+          dialog.showErrorBox(nativeT(locale, "backendQuit.failed.title"), nativeT(locale, "backendQuit.failed.body"));
+        },
+      });
+    }
+
+    // Create and navigate the main window immediately so Chromium begins parsing
+    // HTML/JS in parallel with optional hosts, menu, tray, and secondary IPCs.
+    createMainWindow();
+
+    // Board HTML is never served from the management origin. The independent
+    // host is optional at app level: start concurrently after window creation.
+    void (async () => {
+      try {
+        const host = createBoardWidgetHost({ uiOrigin: new URL(serverOrigin).origin });
+        await host.start();
+        if (hostStopping) { await host.close().catch(() => {}); return; }
+        boardWidgetHost = host;
+      } catch {
+        boardWidgetHost = null;
+        console.error("[board-widget] safe host unavailable");
+      }
+    })();
+
+    // Shoggoth 后台 Service 只通过这个私有、类型化 UDS 访问桌面进程持有的
+    // OpenClaw/Hermes registry；绝不回连无鉴权的 loopback /__api。
+    void (async () => {
+      try {
+        const host = createFederationHostServer({
+          appleDeviceHost: require("./apple-device-host").createAppleDeviceHost({
+            native: require("./apple-device-native").createAppleDeviceNative({
+              addonPath: app.isPackaged ? path.join(process.resourcesPath, "apple-device", "apple-device.node")
+                : path.join(__dirname, "../.vendor/apple-device/apple-device.node"),
+            }),
+            openExternal: url => shell.openExternal(url),
+          }),
+          mcpConnectionOrigin: staticServer.url,
+          paths: shoggothServicePaths,
+          registry,
+          getNotificationContext: () => ({ focused: mainWindow?.isFocused() === true }),
+          inspirationRunner: new ExternalInspirationRunner({ registry, origin: staticServer.url }),
+          // 群聊外部成员：同一外部执行合同的并列实例，OpenClaw 会话按群用途命名。
+          groupRunner: new (require("./group-runtime-router").GroupRuntimeRouter)({ registry, paths: shoggothServicePaths,
+            localRunner: new ExternalInspirationRunner({ registry, origin: staticServer.url, adapterOptions: { sessionPurpose: "group" } }),
+            // 用户 2026-10-12 明确跳过远程；本轮仅启用经过本机证明的宿主。
+            allowRemote: false,
+            invokeTool: params => shoggothServiceRequest("group.remote.tool", params),
+            readTerminalReceipt: params => shoggothServiceRequest("group.execution.receipt", params),
+            isLocal: ({ backendId, agentId }) => {
+              const backend = registry.getBackend(backendId);
+              if (backendId === "hermes") {
+                if (!backend) return false;
+                if (backend._localRuntime.isManaged()) return true;
+                const profile = backend.profileById.get(agentId), dash = backend.dashboards.get(profile);
+                return !!dash && backend._getConfig().hermesMode !== "remote" && require("./group-local-runtime-proof").verifyLocalGroupRuntime({ backendId, url: dash.baseUrl });
+              }
+              if (backend?._localRuntimeScope.isManaged()) return true;
+              return require("./group-local-runtime-proof").verifyLocalGroupRuntime({ backendId, url: openClawUpstreamUrl() });
+            } }),
+          groupToolCapability: ({ backendId, agentId }) => backendId === "openclaw"
+            ? federationMcpRegistration?.openclaw === true
+            : (federationMcpRegistration?.hermes || []).some((profile) => agentIdForProfile(profile) === agentId),
+          taskRunner: createFederatedAgentTaskRunner({ origin: staticServer.url }),
+          delegateRun: ({ agentId, prompt, timeoutMs, signal }) => runFederatedAgentViaBroker({
+            origin: staticServer.url,
+            agentId,
+            prompt,
+            timeoutMs,
+            signal,
+          }),
+        });
+        await host.start();
+        if (hostStopping) { await host.stop().catch(() => {}); return; }
+        federationHost = host;
+      } catch {
+        federationHost = null;
+        console.error("[federation] private App host unavailable");
+      }
+    })();
 
     buildMenu();
     desktopInspiration = createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeImage, globalShortcut, screen, ipcMain,
@@ -1531,22 +1671,6 @@ if (!gotLock) {
     disposeChatClipboardIpc = registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem,
       getWindows: () => [mainWindow], getUiOrigin: () => serverOrigin,
       referenceLocalFile: input => registry.referenceChatLocalFile(input) });
-    const appInstallPreparation = createDesktopAppInstallPreparation({
-      launchAgent: shoggothLaunchAgent,
-      serviceRequest: shoggothServiceRequest,
-      backgroundStartup,
-      suspendBackgroundActions: () => shoggothProductHost.suspendBackgroundActions(),
-    });
-    appUpdateController = createDesktopAppUpdateController({
-      app,
-      ipcMain,
-      getMainWindow: () => mainWindow,
-      automaticUpdates: readConfig().autoAppUpdates,
-      saveAutomaticUpdates: (enabled) => configStore.write({ autoAppUpdates: enabled }),
-      onDownloaded: showUpdateReadyNotification,
-      ...appInstallPreparation,
-    });
-    createMainWindow();
     void backgroundStartup.then(async (status) => {
       if (!hostCanReload()) return;
       const stillCurrent = () => shoggothProductHost.isBackgroundStartupCurrent(status);
@@ -1583,6 +1707,7 @@ if (!gotLock) {
   app.on("before-quit", async (event) => {
     if ([managedOpenClawProductHost, managedHermesProductHost].some(host => host?.isManaged()) && !managedQuitGate.complete()) return;
     if (appUpdateController?.handleBeforeQuit(event)) return;
+    if (appUpdateController?.getState().status !== "installing" && desktopBackendQuitGate?.deferCleanup()) return;
     appIsQuitting = true;
     desktopTelemetryIpc?.dispose();
     productTelemetry?.close();
@@ -1632,5 +1757,8 @@ if (!gotLock) {
       await staticServer.close().catch(() => {});
       staticServer = null;
     }
+  });
+  app.on("will-quit", (event) => {
+    if (!appIsQuitting) desktopBackendQuitGate?.handleWillQuit(event);
   });
 }

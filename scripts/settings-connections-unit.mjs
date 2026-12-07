@@ -42,8 +42,12 @@ assert.equal(FALLBACK_BACKEND_DESCRIPTORS.find(d => d.id === "shoggoth")?.discon
 const BackendTabIcon = load("app/manage-ui/src/components/BackendTabIcon.tsx", {
   "./BackendTabIcon.module.css": {},
 });
+const translations = { useTranslation: () => ({ t: key => key }) };
 const Overview = load("app/manage-ui/src/pages/settings/BackendOverview.tsx", {
-  "react-i18next": { useTranslation: () => ({ t: key => key }) },
+  "react-i18next": translations,
+  "./SettingsUpdateButton": load("app/manage-ui/src/pages/settings/SettingsUpdateButton.tsx", {
+    "react-i18next": translations,
+  }),
   "../../lib/connectionOptions": { REMOTE_CONNECTIONS_ENABLED: false },
   "../../components/BackendTabIcon": BackendTabIcon,
 }).default;

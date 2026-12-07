@@ -37,6 +37,19 @@ test("model catalog retains only runtime-advertised effort and speed capabilitie
   assert.throws(() => validateChatServiceParams("chat.session.settings.set", { sessionKey: id(), patch: { fastMode: "yes" } }), { code: "INVALID_PARAMS" });
 });
 
+test("onboarding sends one greeting only to an empty conversation and keeps an existing history intact", async t => {
+  const f = await fixture(t), session = makeSession(f), controller = await controllerFor(t, f);
+  const verify = () => controller.ensureGreetings({ profileIds: [f.profile.id], textFor: () => "Hello" });
+  assert.deepEqual(verify(), { greeted: [f.profile.id], settled: [f.profile.id] });
+  const journal = () => f.transcript.listEvents(f.profile.id, session.id);
+  const initial = journal();
+  assert.equal(initial.length, 1);
+  assert.equal(initial[0].content.text, "Hello");
+  f.transcript.close(); f.transcript.open();
+  assert.deepEqual(verify(), { greeted: [], settled: [f.profile.id] });
+  assert.deepEqual(journal(), initial);
+});
+
 test("session settings validate the profile catalog, persist across reopen, and reset on model change", async t => {
   const f = await fixture(t), session = makeSession(f), controller = await controllerFor(t, f);
   const set = patch => controller.handle("chat.session.settings.set", { sessionKey: session.sessionKey, patch });
@@ -112,6 +125,15 @@ test("native search returns durable message anchors and filenames, respects prof
   const first = append(session, "user", "🙂".repeat(45) + "中文需求 alpha");
   append(session, "assistant", "确认 ALPHA 中文需求");
   const fileId = append(session, "user", "", [{ id: id(), name: "附件说明.pdf", mimeType: "application/pdf", size: 5 }]);
+  f.transcript.importHistoryItems({ profileId: session.profileId, sessionId: session.id, items: [{
+    id: "imported-message", runId: null, role: "assistant", type: "text", fragment: null, createdAt: 30,
+    payload: { message: { id: "imported-message", role: "assistant", content: [
+      { type: "text", text: "legacy line" }, { type: "thinking", thinking: "unsearchable thought" },
+      { type: "text", text: "second line" },
+    ] } },
+  }] });
+  f.transcript.appendEvent({ id: id(), profileId: session.profileId, sessionId: session.id, kind: "user",
+    contextExcluded: true, content: { text: "hidden resume token", transcriptType: "chat.context.resumed" } });
   const find = (query, limit = 50) => controller.handle("chat.search", { profileId: f.profile.id, query, limit });
   const result = await find("中文需求");
   assert.equal(result.results.length, 2); assert.equal(result.truncated, false);
@@ -119,8 +141,87 @@ test("native search returns durable message anchors and filenames, respects prof
   assert.ok(result.results.some(item => item.messageId === first));
   assert.equal((await find("alpha", 1)).truncated, true);
   assert.equal((await find("附件说明")).results[0].messageId, fileId);
+  assert.equal((await find("legacy line\nsecond line")).results[0].messageId, "imported-message");
+  assert.deepEqual((await find("unsearchable thought")).results, []);
+  assert.deepEqual((await find("hidden resume token")).results, []);
   assert.deepEqual((await find("cannot find")).results, []);
   assert.equal(f.host.turnStarts, 0);
+});
+
+test("search checks only visited Runs, rechecks Cron visibility and preserves Unicode snippet boundaries", async t => {
+  const f = await fixture(t), session = makeSession(f);
+  const visited = new Set();
+  let disposition = "silent";
+  const controller = await controllerFor(t, f, { coordinator: {
+    listRuns: () => [], getRun() {}, send() {}, subscribeRun() {},
+    getCronOutput(runId) { visited.add(runId); return runId === "cron" ? { disposition } : null; },
+  } });
+  const append = (runId, text) => f.transcript.appendEvent({ id: runId, runId, profileId: session.profileId,
+    sessionId: session.id, kind: "user", content: { text } });
+  for (let i = 0; i < 12; i++) append(`old-${i}`, "needle");
+  const text = "head🙂" + "a".repeat(59) + "needle" + "🙂ab".repeat(150);
+  append("newest-chat", text);
+  append("cron", "needle");
+  const search = () => controller.handle("chat.search", { profileId: session.profileId, query: "needle", limit: 1 });
+  f.transcript.listEvents = () => assert.fail("search cloned the whole transcript");
+  const first = await search();
+  const offset = Array.from(text.slice(0, text.indexOf("needle") - 60)).length;
+  assert.equal(first.results[0].snippet, `…${Array.from(text).slice(offset, offset + 180).join("")}…`);
+  assert.equal(first.truncated, true);
+  assert.deepEqual([...visited], ["cron", "newest-chat", "old-11"]);
+  disposition = "deliver"; visited.clear();
+  assert.equal((await search()).results[0].messageId, "cron");
+  assert.deepEqual([...visited], ["cron", "newest-chat"]);
+});
+
+test("Run-aligned history pages match full-journal pagination across retries, interleaved Runs and hidden tails", async t => {
+  const f = await fixture(t), session = makeSession(f);
+  const transcript = f.transcript;
+  const full = Object.create(transcript);
+  full.historyWindow = undefined;
+  let disposition = "silent";
+  const visited = new Set();
+  const coordinator = { listRuns: () => [], send() {}, subscribeRun() {}, getRun: () => null,
+    getCronOutput(runId) { visited.add(runId); return runId === "scheduled" ? { disposition } : null; } };
+  const paged = await controllerFor(t, f, { coordinator });
+  const reference = await controllerFor(t, f, { coordinator, transcriptStore: full });
+  let seq = 0;
+  const append = (runId, kind, content, contextExcluded = false) => transcript.appendEvent({
+    id: `edge-${++seq}`, runId, profileId: session.profileId, sessionId: session.id, kind, content, contextExcluded,
+  });
+  const message = runId => append(runId, "user", { text: `Message ${seq}` });
+  message(null);
+  for (let i = 0; i < 10; i++) message(`early-${i}`);
+  append("timeout", "error", { transcriptType: "terminal", text: "timed out", errorCode: "PRODUCT_COMPACTION_TIMEOUT" });
+  append("interleaved", "assistant", { text: "old snapshot", segmentId: "shared" });
+  for (let i = 0; i < 10; i++) message(`middle-${i}`);
+  append("crossing", "assistant", { text: "commentary", phase: "commentary" });
+  append("interleaved", "assistant", { text: "updated snapshot", segmentId: "shared" });
+  append("retry", "user", { transcriptType: "chat.context.resumed", retryOf: "timeout", text: "resume" }, true);
+  append("crossing", "assistant", { text: "final", phase: "final_answer" });
+  for (let i = 0; i < 15; i++) message("scheduled");
+  for (let i = 0; i < 15; i++) message(`recent-${i}`);
+  const read = (controller, cursor, limit) => controller.handle("chat.history", { sessionKey: session.sessionKey, cursor, limit }, "page");
+  await read(paged, null, 5);
+  assert(visited.size <= 12 && !visited.has("early-0"), "a full recent page should read only nearby Runs");
+  for (const visible of ["silent", "deliver"]) {
+    disposition = visible;
+    for (const limit of [1, 5, 12]) {
+      let cursor = null;
+      const ids = new Set();
+      do {
+        const page = await read(paged, cursor, limit);
+        assert.deepEqual(page, await read(reference, cursor, limit));
+        for (const row of page.messages) {
+          assert(!ids.has(row.id)); ids.add(row.id);
+          assert.notEqual(row.runId, "timeout");
+          if (visible === "silent") assert.notEqual(row.runId, "scheduled");
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+      assert(ids.has("edge-1"));
+    }
+  }
 });
 
 test("backend exposes settings and native search through existing generic chat routes", async t => {

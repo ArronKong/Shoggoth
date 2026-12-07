@@ -15,6 +15,7 @@ import { assertDmgBackgrounds, dmgBuildSettings } from "./macos-dmg-layout.cjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const { downloadBuilderToolset } = require("app-builder-lib/out/util/electronGet");
+const { macSigningPolicy, verifyMacAppSigning } = require("./macos-release-signing.cjs");
 const usage = "Usage: node scripts/create-macos-dmg.mjs --arch arm64|x64 --distribution internal|official [--dist path]";
 
 function option(name) {
@@ -47,15 +48,13 @@ const version = execFileSync("/usr/libexec/PlistBuddy", [
 ], { encoding: "utf8" }).trim();
 assert.equal(version, packageJson.version, "App version differs from package.json");
 
-const marker = JSON.parse(await readFile(path.join(app, "Contents", "Resources", "shoggoth-release.json"), "utf8"));
+const { mode } = macSigningPolicy();
+const marker = verifyMacAppSigning(app, { mode, distribution });
 assert.equal(marker.version, version, "release marker version differs from App");
-assert.equal(marker.distribution, distribution, "release marker distribution differs from requested DMG");
-if (distribution === "official") assert.equal(marker.signingMode, "developer-id");
 
 const expectedArch = arch === "x64" ? "x86_64" : "arm64";
 const actualArchs = execFileSync("/usr/bin/lipo", ["-archs", executable], { encoding: "utf8" }).trim().split(/\s+/u);
 assert.deepEqual(actualArchs, [expectedArch], "App executable has an unexpected architecture");
-execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit", timeout: 180_000 });
 
 mkdirSync(dist, { recursive: true });
 const dmgName = `Shoggoth-${version}-${arch}.dmg`;

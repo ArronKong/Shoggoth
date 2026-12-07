@@ -5,6 +5,7 @@ import ChatMarkdown from "../components/ChatMarkdown";
 import AgentSoulDocument from "../components/AgentSoulDocument";
 import FusionLoader from "../components/FusionLoader";
 import { getGroupChatMemberRole, getGroupChatMemberRoleHistory } from "../api/client";
+import { formatGroupError } from "../lib/groupErrorMessages";
 import type { GroupChatMemberRole, GroupChatMemberRoleRevision } from "../types";
 import styles from "./GroupChatPanel.module.css";
 import documentStyles from "./GroupChatRoleDocument.module.css";
@@ -64,7 +65,7 @@ export default function GroupChatRoleDocument({ groupId, memberId, variant = "de
         state.current.result = { page, text, verified }; setResult(state.current.result);
       }
     } catch (cause) {
-      if (state.current.generation === generation) setError(cause instanceof Error ? cause.message : String(cause));
+      if (state.current.generation === generation) setError(formatGroupError(cause, t));
     } finally {
       if (state.current.generation === generation) { state.current.busy = false; setLoading(false); }
     }

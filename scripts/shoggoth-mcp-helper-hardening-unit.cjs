@@ -580,6 +580,14 @@ test("condition-watch validation explains the failed GitHub release calls and ad
       assert.match(result.content[0].text, pattern);
       assert.match(result.content[0].text, /Example arguments/u);
     }
+    for (const [args, problem] of [
+      [{ toolkit: "gmail", account: "gmail" }, /单独传 toolkit/u],
+      [{ account: "owner@example.test" }, /账号 alias/u],
+    ]) {
+      const { result } = await call("watch_composio_triggers", args);
+      assert.equal(result.isError, true);
+      assert.match(result.structuredContent.error.problems.join(" "), problem);
+    }
     assert.equal(calls.length, 0);
     for (const tool of ["watch_create", "watch_get", "watch_update", "watch_test", "watch_set_enabled"]) {
       const example = catalog.find(entry => entry.name === tool).inputSchema.examples[0];
@@ -742,6 +750,23 @@ test("known credential errors retain their safe guidance and unknown credential 
       assert.equal(response.result.structuredContent.error.code, message ? code : "SERVICE_REQUEST_FAILED");
       if (message) assert.equal(response.result.content[0].text, `${message} (${code})`);
       assert.doesNotMatch(JSON.stringify(response), /private-credential-path-canary|SECRET_PRIVATE_DETAIL_CANARY/u);
+    } finally { handler.close(); }
+  }
+});
+
+test("Watching errors return their public reason in both MCP result formats", async () => {
+  const { MESSAGES } = require("../app/agent-service/condition-watch-protocol");
+  for (const [code, message] of [...Object.entries(MESSAGES), ["WATCH_PRIVATE_DETAIL_CANARY", null]]) {
+    const handler = await initializedHandler({ requestService: async () => {
+      throw Object.assign(new Error("private-provider-detail"), { code });
+    } });
+    try {
+      const response = await handler({ jsonrpc: "2.0", id: 2, method: "tools/call",
+        params: { name: "watch_prepare", arguments: { sourceQuote: "盯一下邮件" } } });
+      assert.equal(response.result.isError, true);
+      assert.deepEqual(response.result.structuredContent.error, message ? { code, message } : { code: "SERVICE_REQUEST_FAILED" });
+      if (message) assert.equal(response.result.content[0].text, `${message} (${code})`);
+      assert.doesNotMatch(JSON.stringify(response), /private-provider-detail|WATCH_PRIVATE_DETAIL_CANARY/u);
     } finally { handler.close(); }
   }
 });

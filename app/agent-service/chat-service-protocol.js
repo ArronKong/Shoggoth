@@ -841,11 +841,24 @@ function validateRunSubscribeResult(value) {
   };
 }
 
+const VALIDATED_CHAT_RESULTS = new WeakMap();
+
+function markValidatedChatResult(method, value) {
+  if (value && typeof value === "object") {
+    Object.freeze(value);
+    VALIDATED_CHAT_RESULTS.set(value, method);
+  }
+  return value;
+}
+
 function validateChatServiceResult(method, result) {
   if (!CHAT_SERVICE_METHOD_SET.has(method)) failResponse();
-  if (method === "profile.list") return validatePageResult(result, "profiles", validateProfile);
+  if (result && typeof result === "object" && VALIDATED_CHAT_RESULTS.get(result) === method) {
+    return result;
+  }
+  if (method === "profile.list") return markValidatedChatResult(method, validatePageResult(result, "profiles", validateProfile));
   if (method === "chat.session.list") {
-    return validatePageResult(result, "sessions", validateListedSession);
+    return markValidatedChatResult(method, validatePageResult(result, "sessions", validateListedSession));
   }
   if (method === "chat.session.create") {
     if (!exactObject(result, ["session"])) failResponse();
@@ -871,7 +884,7 @@ function validateChatServiceResult(method, result) {
       || !(result.runtimeBindingId === null || validUuid(result.runtimeBindingId))) failResponse();
     return { profileId: result.profileId, runtimeBindingId: result.runtimeBindingId };
   }
-  if (method === "chat.history") return validatePageResult(result, "messages", validateHistoryItem);
+  if (method === "chat.history") return markValidatedChatResult(method, validatePageResult(result, "messages", validateHistoryItem));
   if (method === "chat.continuation.group.get") {
     if (!exactObject(result, ["target"]) || (result.target !== null
       && !require("./continuation-interaction-evidence").validGroupContinuationTarget(result.target))) failResponse();
@@ -950,7 +963,7 @@ function validateChatServiceResult(method, result) {
     if (!exactObject(result, ["run"])) failResponse();
     return { run: result.run === null ? null : validateRun(result.run) };
   }
-  if (method === "run.list") return validatePageResult(result, "runs", validateRun);
+  if (method === "run.list") return markValidatedChatResult(method, validatePageResult(result, "runs", validateRun));
   if (method === "run.get") {
     if (!exactObject(result, ["run"])) failResponse();
     return { run: validateRun(result.run) };
@@ -1088,35 +1101,68 @@ function paginateChatServiceItems(options = {}) {
   }
   const available = position === null ? entries : entries.filter((entry) => entry.key > position);
   const candidates = available.slice(0, params.limit).map(entry => entry.item);
-  const render = current => {
-    if (!Array.isArray(current) || current.length !== candidates.length) failResponse();
-    const selected = [];
-    for (let index = 0; index < current.length; index += 1) {
-      const item = options.projectPage ? validateListItem(options.method, current[index]) : current[index];
-      const candidateItems = [...selected, item];
-      const hasMore = index + 1 < available.length;
+  const emptyFrameBytes = responseFrameBytes(options.responseId, pageResult(field, [], null, false));
+  // Reserve headroom for cursor + `"hasMore":true` delta so we stop cleanly near MAX_FRAME_BYTES.
+  const finalize = selected => {
+    while (selected.length > 0) {
+      const hasMore = selected.length < available.length;
       const nextCursor = hasMore
-        ? options.cursorCodec.encode({ query, position: available[index].key }) : null;
-      const candidate = pageResult(field, candidateItems, nextCursor, hasMore);
-      if (responseFrameBytes(options.responseId, candidate) > MAX_FRAME_BYTES) break;
-      selected.push(item);
+        ? options.cursorCodec.encode({ query, position: available[selected.length - 1].key }) : null;
+      const result = pageResult(field, selected, nextCursor, hasMore);
+      if (responseFrameBytes(options.responseId, result) <= MAX_FRAME_BYTES) {
+        return validateChatServiceResult(options.method, result);
+      }
+      selected.pop();
     }
-    if (selected.length === 0 && available.length > 0) {
+    if (available.length > 0) {
       if (options.method === "chat.history") failResponse("CHAT_HISTORY_ITEM_TOO_LARGE");
       failResponse();
     }
-    const hasMore = selected.length < available.length;
-    const nextCursor = hasMore
-      ? options.cursorCodec.encode({ query, position: available[selected.length - 1].key }) : null;
-    const result = validateChatServiceResult(options.method, pageResult(field, selected, nextCursor, hasMore));
+    const result = validateChatServiceResult(options.method, pageResult(field, [], null, false));
     if (responseFrameBytes(options.responseId, result) > MAX_FRAME_BYTES) {
       throw protocolError("RESPONSE_TOO_LARGE");
     }
     return result;
   };
-  if (!options.projectPage || !candidates.length) return render(candidates);
-  const projected = options.projectPage(candidates);
-  return projected?.then ? projected.then(render) : render(projected);
+  const appendBatch = (selected, state, batch, validateItems) => {
+    for (let index = 0; index < batch.length; index += 1) {
+      const item = validateItems ? validateListItem(options.method, batch[index]) : batch[index];
+      const itemBytes = Buffer.byteLength(JSON.stringify(item), "utf8") + (selected.length ? 1 : 0);
+      const nextEstimated = state.bytes + itemBytes;
+      if (nextEstimated > MAX_FRAME_BYTES) return true;
+      selected.push(item);
+      state.bytes = nextEstimated;
+    }
+    return false;
+  };
+  if (!options.projectPage || !candidates.length) {
+    const selected = [];
+    appendBatch(selected, { bytes: emptyFrameBytes }, candidates, false);
+    return finalize(selected);
+  }
+  const PROJECTION_CHUNK_SIZE = 20;
+  if (candidates.length <= PROJECTION_CHUNK_SIZE) {
+    const projected = options.projectPage(candidates);
+    const finish = current => {
+      if (!Array.isArray(current) || current.length !== candidates.length) failResponse();
+      const selected = [];
+      appendBatch(selected, { bytes: emptyFrameBytes }, current, true);
+      return finalize(selected);
+    };
+    return projected?.then ? projected.then(finish) : finish(projected);
+  }
+  const runChunked = async () => {
+    const selected = [];
+    const state = { bytes: emptyFrameBytes };
+    for (let offset = 0; offset < candidates.length; offset += PROJECTION_CHUNK_SIZE) {
+      const slice = candidates.slice(offset, offset + PROJECTION_CHUNK_SIZE);
+      const current = await options.projectPage(slice);
+      if (!Array.isArray(current) || current.length !== slice.length) failResponse();
+      if (appendBatch(selected, state, current, true)) break;
+    }
+    return finalize(selected);
+  };
+  return runChunked();
 }
 
 function validateRawSubscription(subscription) {

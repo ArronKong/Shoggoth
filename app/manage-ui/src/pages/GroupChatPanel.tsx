@@ -1,10 +1,13 @@
 import { retainTelemetryOperation, startTelemetryOperation, useTelemetryOperations } from "../lib/productTelemetry";
 import '../i18n/groupCollaborationResources';
 import '../i18n/groupComposerResources';
+import '../i18n/groupErrorResources';
 import '../i18n/groupFilesResources';
 import { type ClipboardEvent, type KeyboardEvent, type MouseEvent, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import GroupMemberAvatar from "./GroupMemberAvatar";
+import { GroupChatAvatar } from "./GroupChatAvatar";
+export { GroupChatAvatar };
 import { GroupMentionAvatarStack } from "./GroupChatMention";
 import ChatSelectionTools from "./ChatSelectionTools";
 import { markExcerptsSent, readableAnnotationText, useChatExcerpts } from "../lib/chatExcerpts";
@@ -56,6 +59,7 @@ import { ChatMessageContextMenu, ChatPinnedMessages, IconCopy, IconPin, IconQuot
 import { chatSelectionAt, pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
 import ChatResponseMetadata from "./ChatResponseMetadata";
 import { useGroupMessagePresentation } from "../lib/groupMessagePresentation";
+import { formatGroupError, formatGroupJournalError, formatGroupTurnFailure } from "../lib/groupErrorMessages";
 import "./ChatModelMenu.css";
 import styles from "./GroupChatPanel.module.css";
 
@@ -63,21 +67,6 @@ const PAGE = 100;
 const GroupChatAddMemberModal = lazy(() => import('./GroupChatMemberModal').then(module => ({ default: module.GroupChatAddMemberModal })));
 const GroupChatDetails = lazy(() => import('./GroupChatDetails'));
 const GroupChatFiles = lazy(() => import('./GroupChatFiles'));
-
-// 回合失败原因里有专门说明的那些；其余显示错误码。
-const TURN_FAILURE_KEYS: Record<string, string> = {
-  GROUP_TURN_INTERACTION_UNSUPPORTED: "groupChat.event.needsInteraction",
-  GROUP_TURN_NO_ANSWER: "groupChat.event.noAnswer",
-  GROUP_TURN_TIMEOUT: "groupChat.event.timeout",
-  RUNTIME_ATTACHMENT_UNSUPPORTED: "groupChat.event.attachmentUnsupported",
-  CHAT_LOCAL_FILE_UNREADABLE: "groupChat.event.localAttachmentUnreadable",
-  RUNTIME_ATTACHMENT_RECOVERY_REQUIRED: "groupChat.event.attachmentRecoveryRequired",
-  GROUP_EXTERNAL_START_UNCONFIRMED: "groupChat.event.unconfirmed",
-  GROUP_EXTERNAL_RUN_LOST: "groupChat.event.runLost",
-  HERMES_EXECUTION_FAILED: "groupChat.event.backendFailed",
-  OPENCLAW_RUN_FAILED: "groupChat.event.backendFailed",
-  OPENCLAW_RUN_TIMED_OUT: "groupChat.event.backendFailed",
-};
 
 function normalize(value: string) {
   return value.normalize("NFKC").toLocaleLowerCase();
@@ -734,7 +723,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       }, (cause) => {
         if (!alive()) return;
         setFiles((prev) => prev.map((item) => item.id === id ? { ...item, status: "error" } : item));
-        toast.error(local ? t("chat.localAttachmentUnavailable", { name: input.name }) : cause instanceof Error ? cause.message : String(cause));
+        toast.error(local ? t("chat.localAttachmentUnavailable", { name: input.name }) : formatGroupError(cause, t));
       });
     }
   };
@@ -802,7 +791,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       retainTelemetryOperation(telemetrySends, record.key, startTelemetryOperation("group_chat_send", "shoggoth"));
       await dispatchRecord(record, session, generation);
     } catch (cause) {
-      if (currentScope() && generation === generationRef.current) { setJournalError(cause instanceof Error ? cause.message : String(cause)); toast.error(cause instanceof Error ? cause.message : String(cause)); }
+      if (currentScope() && generation === generationRef.current) { setJournalError(cause instanceof Error ? cause.message : String(cause)); toast.error(formatGroupError(cause, t)); }
     } finally {
       if (currentScope() && generation === generationRef.current) { setSending(false); void refreshSendRecords(); }
     }
@@ -857,7 +846,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         await groupSendJournal.update(submitting, { phase: refused ? "rejected" : "needs_verification",
           lastError: cause instanceof Error ? cause.message : String(cause), lastCheckedAt: Date.now() });
         if (currentScope() && generation === generationRef.current) toast.error(refused
-          ? cause instanceof Error ? cause.message : String(cause)
+          ? formatGroupError(cause, t)
           : t("groupChat.sendJournal.uncertainToast"));
       }
     } finally { dispatchingRef.current.delete(record.key); }
@@ -990,7 +979,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     if (!currentScope()) return;
     mutationRevisionRef.current++;
     try { applyView(await action()); } catch (cause) {
-      if (currentScope()) toast.error(cause instanceof Error ? cause.message : String(cause));
+      if (currentScope()) toast.error(formatGroupError(cause, t));
     }
   };
   const stopDiscussion = async () => {
@@ -999,7 +988,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     mutationRevisionRef.current++;
     try { applyView(await stopGroupChatDiscussion(groupId)); }
     catch (cause) {
-      if (currentScope()) { toast.error(cause instanceof Error ? cause.message : String(cause)); void pull(); }
+      if (currentScope()) { toast.error(formatGroupError(cause, t)); void pull(); }
     } finally {
       if (stoppingScopeRef.current === scopeKey) {
         stoppingScopeRef.current = null;
@@ -1039,7 +1028,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     } catch (cause) {
       if (!currentScope()) return;
       if ((cause as { code?: string })?.code === "GROUP_CHAT_DELETED") { cache?.delete(groupId); onArchived(); return; }
-      toast.error(cause instanceof Error ? cause.message : String(cause)); void pull();
+      toast.error(formatGroupError(cause, t)); void pull();
     } finally {
       if (deletingScopeRef.current === scopeKey) { deletingScopeRef.current = null; if (currentScope()) setDeletingScope(null); }
     }
@@ -1064,7 +1053,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         expectedRosterRevision: latest.group.rosterRevision, addMembers: [], removeMemberIds: [member.id],
       }));
     } catch (cause) {
-      if (currentScope()) { toast.error(cause instanceof Error ? cause.message : String(cause)); void pull(); }
+      if (currentScope()) { toast.error(formatGroupError(cause, t)); void pull(); }
     } finally {
       if (removingMemberScopeRef.current === scopeKey) {
         removingMemberScopeRef.current = null;
@@ -1073,24 +1062,25 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     }
   };
 
-  const systemText = (message: GroupChatMessage) => {
+  const systemEntry = (message: GroupChatMessage): { text: string; title?: string } => {
     const system = message.system;
     const who = (id?: string) => (id && membersById.get(id)?.displayName) || t("groupChat.someMember");
-    if (system?.eventType === "renamed") return t("groupChat.event.renamed", { name: system.name });
-    if (system?.eventType === "member_added") return t("groupChat.event.memberAdded", { name: who(system.memberId) });
-    if (system?.eventType === "member_removed") return t("groupChat.event.memberRemoved", { name: who(system.memberId) });
-    if (system?.eventType === "turn_failed") {
-      const key = TURN_FAILURE_KEYS[system.errorCode ?? ""] ?? "groupChat.event.turnFailed";
-      return t(key, { name: who(system.memberId), code: system.errorCode ?? "" });
-    }
-    if (system?.eventType === "turn_stopped") return t("groupChat.event.turnStopped", { name: who(system.memberId) });
-    if (system?.eventType === "work_done") return t("groupChat.event.workDone", { name: who(system.memberId) });
-    if (system?.eventType === "session_renewed") return t("groupChat.event.sessionRenewed", { name: who(system.memberId) });
-    return t("groupChat.event.updated");
+    if (system?.eventType === "renamed") return { text: t("groupChat.event.renamed", { name: system.name }) };
+    if (system?.eventType === "member_added") return { text: t("groupChat.event.memberAdded", { name: who(system.memberId) }) };
+    if (system?.eventType === "member_removed") return { text: t("groupChat.event.memberRemoved", { name: who(system.memberId) }) };
+    if (system?.eventType === "turn_failed") return formatGroupTurnFailure(system, who(system.memberId), t);
+    if (system?.eventType === "turn_stopped") return { text: t("groupChat.event.turnStopped", { name: who(system.memberId) }) };
+    if (system?.eventType === "work_done") return { text: t("groupChat.event.workDone", { name: who(system.memberId) }) };
+    if (system?.eventType === "session_renewed") return { text: t("groupChat.event.sessionRenewed", { name: who(system.memberId) }) };
+    return { text: t("groupChat.event.updated") };
   };
 
-  if (loadError && !view) return <div className={styles.panel}><div className={styles.empty} role="status">{t("groupChat.sync.recovering")} · {loadError}
-    <button type="button" className="btn-sm" onClick={() => void pull()}>{t("groupChat.sync.check")}</button></div></div>;
+  if (loadError && !view) {
+    const formattedLoad = formatGroupJournalError(loadError, t);
+    return <div className={styles.panel}><div className={styles.empty} role="status" title={formattedLoad.title}>
+      {t("groupChat.sync.recovering")} · {formattedLoad.text}
+      <button type="button" className="btn-sm" onClick={() => void pull()}>{t("groupChat.sync.check")}</button></div></div>;
+  }
   if (!view) return <div className={styles.panel}><div className={styles.empty}><FusionLoader size="sm" /></div></div>;
 
   const respond = async (opportunityId: string, requestId: string, response: ChatPromptResponse) => {
@@ -1106,7 +1096,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         response: response as Record<string, unknown>, operationId: operation.id }));
     } catch (cause) {
       if (!currentScope()) return;
-      toast.error(cause instanceof Error ? cause.message : String(cause));
+      toast.error(formatGroupError(cause, t));
       void pull();
       throw cause;
     }
@@ -1278,7 +1268,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       if (!alive()) return;
       if (!found) { toast.error(t("chat.pinnedMessageUnavailable")); return; }
       setPinJumpTarget({ scope: scopeKey, jump, seq: pin.seq });
-    } catch (cause) { if (alive()) toast.error(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { if (alive()) toast.error(formatGroupError(cause, t)); }
   };
   const quotePreview = (text: string, attachments: InspirationAttachment[] = []) => {
     const photos = attachments.filter(item => item.mimeType.startsWith("image/"));
@@ -1316,7 +1306,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           data-chat-attachment={item.id}
           title={`${t("chat.artifactsRevealInFolder")} · ${item.name}`}
           onClick={() => void revealAttachment(item.name, inspirationMediaUrl(item.id, false, item.local))
-            .catch((cause) => toast.error(t("chat.artifactsRevealFailed", { msg: cause instanceof Error ? cause.message : String(cause) })))} />
+            .catch((cause) => toast.error(t("chat.artifactsRevealFailed", { msg: formatGroupError(cause, t) })))} />
       ))}
     </div>
   );
@@ -1353,8 +1343,10 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         <div data-group-send-records>
         {!ownerScope && <p className={styles.scopeHint} role="status">{t("groupChat.sendJournal.scopeUnavailable")}</p>}
         {syncStatus}
-        {journalError && <div className={styles.scopeHint} role="alert">
-          {t("groupChat.sendJournal.storageError", { code: journalError })}
+        {journalError && (() => {
+          const formattedJournal = formatGroupJournalError(journalError, t);
+          return <div className={styles.scopeHint} role="alert" title={formattedJournal.title}>
+          {t("groupChat.sendJournal.storageError", { reason: formattedJournal.text, code: formattedJournal.text })}
           <button type="button" className="btn-sm" disabled={!ownerScope} onClick={() => setJournalRecoveryOpen(true)}>{t("groupChat.sendJournal.recoveryOpen")}</button>
           <button type="button" className="btn-sm" onClick={() => void journalObserverRef.current?.invalidate()}>{t("groupChat.sendJournal.checkStorage")}</button>
           {draftSessionRef.current && <button type="button" className="btn-sm" onClick={() => {
@@ -1363,7 +1355,8 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
               if (generation === generationRef.current) setJournalError(cause instanceof Error ? cause.message : String(cause));
             });
           }}>{t("groupChat.sendJournal.saveDraft")}</button>}
-        </div>}
+        </div>;
+        })()}
         {foreignPending > 0 && <p className={styles.scopeHint} role="status">{t("groupChat.sendJournal.otherOwner", { count: foreignPending })}</p>}
         {sendRecords.length > 0 && <div className={styles.sendJournal} data-group-send-journal>
           <span role="status">{t("groupChat.sendJournal.pending", { count: sendRecords.length })}</span>
@@ -1374,7 +1367,10 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
             <summary>{t(`groupChat.sendJournal.${record.phase}`)} · {excerptOf(record.inputSnapshot.body || record.inputSnapshot.attachments?.map(file => file.name).join("、") || "", 70)}</summary>
             <p data-selectable-text>{record.inputSnapshot.body}</p>
             {record.inputSnapshot.attachments?.map(file => <p key={file.id}>{file.name}</p>)}
-            {record.lastError && <p>{t("groupChat.sendJournal.detail", { code: record.lastError })}</p>}
+            {record.lastError && (() => {
+              const formattedDetail = formatGroupJournalError(record.lastError, t);
+              return <p title={formattedDetail.title}>{t("groupChat.sendJournal.detail", { reason: formattedDetail.text, code: formattedDetail.text })}</p>;
+            })()}
             {archived && <p>{t("groupChat.sendJournal.archived")}</p>}
             <button type="button" className="btn-sm" disabled={sending} onClick={() => void verifyRecord(record)}>{t("groupChat.sendJournal.check")}</button>
             {record.phase !== "rejected" && <button type="button" className="btn-sm" disabled={sending || archived || !journalReady || !!journalError}
@@ -1550,9 +1546,10 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           }
           const { message } = entry;
           if (message.author.kind === "system") {
+            const entryView = systemEntry(message);
             return (
-              <div key={message.seq} className={styles.system}>
-                {systemText(message)}
+              <div key={message.seq} className={styles.system} title={entryView.title}>
+                {entryView.text}
                 {canRetry(message) && (
                   <button type="button" className={`btn-sm ${styles.retry}`} onClick={() => void retry(message)}>
                     {t("groupChat.retry")}
@@ -1737,17 +1734,5 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       </div>
       {lightbox && <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />}
     </div>
-  );
-}
-
-/** 群头像：两人横叠、三人三角、四人及以上四角叠放；沿用真实成员头像。 */
-export function GroupChatAvatar({ view, className }: { view: GroupChatView; className?: string }) {
-  const shown = view.members.filter((member) => member.state === "active").slice(0, 4);
-  return (
-    <span className={`${styles.groupAvatar}${className ? ` ${className}` : ""}`} data-group-avatar-count={shown.length} aria-hidden="true">
-      {shown.map((member) => (
-        <GroupMemberAvatar key={member.id} member={member} className={styles.groupAvatarItem} />
-      ))}
-    </span>
   );
 }

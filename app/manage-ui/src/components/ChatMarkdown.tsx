@@ -10,10 +10,7 @@ import "./ChatMarkdown.css";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export const ChatInspirationOpenContext = createContext<((citation: InspirationCitation) => void) | null>(null);
 
-// Keep settled HTML with its mounted message. The shared Markdown LRU can evict
-// old entries, but typing, opening a menu or streaming another reply must not
-// reparse the entire transcript. Locale changes still refresh code-block controls.
-const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactPolicy = "source", showLinkIcons = true, streamingCursor = false, excerptSource, sentNotes, replyNotes, inspirationSources, "data-qp": quotePart }: {
+type ChatMarkdownProps = {
   text: string;
   className: string;
   "data-qp"?: number;
@@ -24,7 +21,37 @@ const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactP
   htmlArtifactPolicy?: HtmlArtifactPolicy;
   showLinkIcons?: boolean;
   streamingCursor?: boolean;
-}) {
+};
+
+function sameExcerptSource(a?: ExcerptSource, b?: ExcerptSource): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.scope === b.scope && a.eventId === b.eventId && a.part === b.part && a.background === b.background;
+}
+
+function sameHtmlArtifactPolicy(a?: HtmlArtifactPolicy, b?: HtmlArtifactPolicy): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a === "string" || typeof b === "string") return false;
+  return a.mode === b.mode && a.scope === b.scope;
+}
+
+function areChatMarkdownPropsEqual(prev: ChatMarkdownProps, next: ChatMarkdownProps): boolean {
+  return prev.text === next.text
+    && prev.className === next.className
+    && prev["data-qp"] === next["data-qp"]
+    && prev.showLinkIcons === next.showLinkIcons
+    && prev.streamingCursor === next.streamingCursor
+    && prev.sentNotes === next.sentNotes
+    && prev.replyNotes === next.replyNotes
+    && prev.inspirationSources === next.inspirationSources
+    && sameExcerptSource(prev.excerptSource, next.excerptSource)
+    && sameHtmlArtifactPolicy(prev.htmlArtifactPolicy, next.htmlArtifactPolicy);
+}
+
+// Keep settled HTML with its mounted message. The shared Markdown LRU can evict
+// old entries, but typing, opening a menu or streaming another reply must not
+// reparse the entire transcript. Locale changes still refresh code-block controls.
+const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactPolicy = "source", showLinkIcons = true, streamingCursor = false, excerptSource, sentNotes, replyNotes, inspirationSources, "data-qp": quotePart }: ChatMarkdownProps) {
   const { i18n } = useTranslation();
   const imageContext = useContext(ChatMediaContext);
   const openInspiration = useContext(ChatInspirationOpenContext);
@@ -91,6 +118,6 @@ const ChatMarkdown = memo(function ChatMarkdown({ text, className, htmlArtifactP
       setTimeout(() => button.classList.remove("copied"), 1500);
     }).catch(() => {});
   }} {...body} />;
-});
+}, areChatMarkdownPropsEqual);
 
 export default ChatMarkdown;

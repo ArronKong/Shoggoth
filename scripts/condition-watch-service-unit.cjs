@@ -568,7 +568,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const reviewDefinition = stock(REVIEW_URL, { action: "agent_review", reviewInstruction: criteria, stopAfterDelivery: true });
   await assert.rejects(directTool(reviewRun, "watch_create", {
     definition: { ...reviewDefinition, reviewInstruction: "Other instructions" }, sourceQuote: reviewQuote,
-  }), { code: "WATCH_ACCESS_DENIED" });
+  }), { code: "WATCH_SETUP_CRITERIA" });
   const reviewed = (await viaHelper(reviewRun, "watch_create", { definition: reviewDefinition, sourceQuote: reviewQuote })).watch;
   assert.equal(reviewed.state, "enabled");
   assert.equal(reviewed.reviewAvailable, true);
@@ -762,7 +762,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   await t.test("Gmail and GitHub webhooks from direct chat, duplicate delivery, restart and permission revocation", async () => {
     const bindings = service.productStore.getAgentRuntimeBindings(gemini.id);
     service.productStore.setAgentDefaultModel(gemini.id, bindings.defaultBindingId, { revision: bindings.revision, model: "fixture-review-model" });
-    await composioFixture.checkChat({ service, profile: gemini, now: () => now, ipc, directRun, directTool, viaHelper, finish, tick,
+    await composioFixture.checkChat({ service, profile: gemini, now: () => now, ipc, directRun, directTool, viaHelper, finish, tick, until,
       host, waitCheck, history, watch, api: composioApi, useTimers: enabled => {
         useWatchTimers = enabled;
         service.conditionWatchService.wake();
@@ -826,6 +826,53 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     const withdrawn = await directRun(session, "看看当前的监控");
     assert.equal((await viaHelper(withdrawn, "watch_get", { watchId: enabled.watch.id })).watch.target.unavailable, true);
     await finish(withdrawn);
+  });
+
+  await t.test("a saved proposal resumes from its own confirmation choice and rejects superseded choices", async () => {
+    const profile = await createReviewAgent("Watch choices");
+    const session = (await ipc("chat.session.create", { operationId: id(), profileId: profile.id, workspace: null, createdAt: now })).session;
+    const original = quote(CHAT_URL);
+    const initial = await directRun(session, original);
+    await finish(initial);
+    const resume = "按刚才的要求创建";
+    const run = await directRun(session, resume);
+    const definition = stock(CHAT_URL);
+    const prepare = { sourceQuote: resume, earlierUserQuotes: [original], definition };
+    const pending = await viaHelper(run, "watch_prepare", prepare);
+    const { setupId, confirmationQuestionId } = pending;
+    assert.equal(pending.needsConfirmation, true);
+    assert.match(confirmationQuestionId, /^watch_confirm_/u);
+    assert.equal((await viaHelper(run, "watch_list", { setupId })).pendingSetup.confirmationQuestionId, confirmationQuestionId);
+    async function choose(run, fieldId, answer) {
+      const waiting = host.request("mcpServer/elicitation/request", { threadId: run.runtimeSessionRef.sessionId,
+        turnId: run.runtimeTurnRef.turnId, serverName: "shoggoth", message: "确认启用这份库存提醒？",
+        requestedSchema: { type: "object", properties: { [fieldId]: { type: "string", enum: ["确认启用", "取消"] } }, required: [fieldId] } });
+      const requestId = await until(() => service.workDispatcher.getRun(run.id).waitingRequestId, "watch confirmation");
+      await ipc("run.input.respond", { operationId: id(), createdAt: now, runId: run.id, requestId, action: "submit", answers: { [fieldId]: answer } });
+      await waiting;
+    }
+    const create = { setupId, sourceQuote: "确认启用", definition };
+    await choose(run, "other_setting", "确认启用");
+    await assert.rejects(directTool(run, "watch_create", create), { code: "WATCH_SETUP_CONFIRM" });
+    await choose(run, confirmationQuestionId, "确认启用");
+    const amended = { ...definition, stopAfterDelivery: true };
+    const change = await viaHelper(run, "watch_prepare", { setupId, sourceQuote: resume, definition: amended });
+    assert.notEqual(change.confirmationQuestionId, confirmationQuestionId);
+    await assert.rejects(directTool(run, "watch_create", { ...create, definition: amended }), { code: "WATCH_SETUP_STALE" });
+    await choose(run, change.confirmationQuestionId, "确认启用");
+    const enabled = await viaHelper(run, "watch_create", { sourceQuote: "确认启用", definition: amended });
+    assert.equal(enabled.watch.state, "enabled");
+    assert.equal((await viaHelper(run, "watch_create", { setupId, sourceQuote: resume, definition: amended })).watch.id, enabled.watch.id);
+    assert.equal((await viaHelper(run, "watch_list", {})).pendingSetups, undefined);
+    await finish(run);
+
+    const cancelRun = await directRun(session, "另建一条提醒");
+    const other = await viaHelper(cancelRun, "watch_prepare", { sourceQuote: "另建一条提醒", earlierUserQuotes: [resume], definition });
+    await choose(cancelRun, other.confirmationQuestionId, "取消");
+    assert.equal((await viaHelper(cancelRun, "watch_prepare", { setupId: other.setupId, sourceQuote: "取消", cancel: true })).state, "canceled");
+    await assert.rejects(directTool(cancelRun, "watch_create", { setupId: other.setupId, sourceQuote: "取消", definition }), { code: "WATCH_CANCELED" });
+    assert.equal((await viaHelper(cancelRun, "watch_list", {})).watches.length, 1);
+    await finish(cancelRun);
   });
 
   await service.stop({ notify: false });

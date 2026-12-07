@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const { releaseDistribution } = require("./release-distribution.cjs");
+const { macSigningPolicy } = require("./macos-release-signing.cjs");
 const { runStapler } = require("./release-stapler.cjs");
 
 const PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -149,24 +149,18 @@ async function notarizeArchive(archive, receiptPath, profile, keychain, {
 
 exports.default = function notarize(context) {
   if (context.electronPlatformName !== "darwin") return;
-  const mode = process.env.SHOGGOTH_CODESIGN_MODE
-    || (process.env.SHOGGOTH_CODESIGN_IDENTITY ? "local" : "adhoc");
+  const { distribution } = macSigningPolicy();
   const keychainProfile = process.env.SHOGGOTH_NOTARY_KEYCHAIN_PROFILE;
   const keychainPath = process.env.SHOGGOTH_NOTARY_KEYCHAIN;
-  const distribution = releaseDistribution(mode, process.env.SHOGGOTH_RELEASE_DISTRIBUTION);
   if (distribution === "internal") {
     if (keychainProfile) throw new Error("Internal builds must not configure notarization");
     console.log("  • notarization skipped (internal preview; signing identity retained)");
     return;
   }
   if (!keychainProfile) {
-    if (mode === "developer-id") {
-      throw new Error("Developer ID release requires SHOGGOTH_NOTARY_KEYCHAIN_PROFILE");
-    }
-    console.log("  • notarization skipped (internal preview)");
-    return;
+    throw new Error("Developer ID release requires SHOGGOTH_NOTARY_KEYCHAIN_PROFILE");
   }
-  if (mode !== "developer-id" || !PROFILE_PATTERN.test(keychainProfile)) {
+  if (!PROFILE_PATTERN.test(keychainProfile)) {
     throw new TypeError("Notarization requires Developer ID mode and a valid keychain profile");
   }
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);

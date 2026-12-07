@@ -38,8 +38,8 @@ const zhCN = {
       "newHint": "先核对原发送；作为新请求发送会创建一次新的群执行。",
       "otherOwner": "另有 {{count}} 条记录属于原服务，恢复原连接后核对。",
       "scopeUnavailable": "尚未确认群服务身份，原输入已保留。",
-      "storageError": "发送日志暂不可写，原输入已保留（{{code}}）。",
-      "detail": "核对状态：{{code}}",
+      "storageError": "发送日志暂不可写（{{reason}}），原输入已保留。",
+      "detail": "核对说明：{{reason}}",
       "archived": "群已归档，可以核对原发送；恢复群后才能重试。",
       "previous": "较新记录",
       "next": "较早记录"
@@ -124,8 +124,8 @@ const en: TranslationShape<typeof zhCN> = {
       "newHint": "Check the original send first. Sending as a new request creates another group execution.",
       "otherOwner": "{{count}} records belong to the original service. Restore that connection to verify them.",
       "scopeUnavailable": "The group service identity is unconfirmed. Your input is preserved.",
-      "storageError": "The send journal cannot be written. Your input is preserved ({{code}}).",
-      "detail": "Verification status: {{code}}",
+      "storageError": "The send journal cannot be written ({{reason}}). Your input is preserved.",
+      "detail": "Verification details: {{reason}}",
       "archived": "This group is archived. Verify the original send now; restore the group before retrying.",
       "previous": "Newer records",
       "next": "Older records"

@@ -119,7 +119,7 @@ const server = createServer(async (request, response) => {
       : p === "/__api/status" ? { backends: ["openclaw", "hermes", "shoggoth"].map(id => ({ id, connected: true,
         info: { readyAgentIds: fixture.cases.filter(row => row.backendId === id).map(row => row.agentId) } })) }
       : p === "/__api/backends" ? { backends: [] }
-      : p === "/__api/connectors/mcp/requests" ? { items: [] }
+      : ["/__api/connectors/mcp/requests", "/__api/connectors/mcp/watch-connect"].includes(p) ? { items: [] }
       : p.includes("/groups") ? { groups: [] } : {};
     return json(response, value, value == null ? 404 : 200);
   }
@@ -209,6 +209,7 @@ try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-history-pagination.tsx")],
     bundle: true, format: "esm", define: { "process.env.NODE_ENV": '"production"', __HISTORY_CASES__: JSON.stringify(fixture.cases),
       __HISTORY_NAVIGATION_PREVIEW__: JSON.stringify(navigationPreview) },
+    alias: { react: path.join(root, "app/manage-ui/node_modules/react"), "react-dom": path.join(root, "app/manage-ui/node_modules/react-dom") },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",
     plugins: [viteArtworkFixturePlugin(root)] });

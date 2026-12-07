@@ -2,7 +2,7 @@ import { createChatReadStateFixture } from "./chat-read-state";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
-import ChatPage, { chatHistoryWindow } from "../../app/manage-ui/src/pages/ChatPage";
+import ChatPage, { chatHistoryPageStart, chatHistoryWindow } from "../../app/manage-ui/src/pages/ChatPage";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import { runPageRefresh } from "../../app/manage-ui/src/lib/page-refresh";
@@ -262,6 +262,21 @@ state.runHistoryFixture = async () => {
   const partialRun = chatHistoryWindow(rename.slice(1), 2, cases[0].key);
   check(partialRun.count === 2 && partialRun.start === 0 && partialRun.needsEarlier,
     "an in-run confirmation at the page edge still loads the preceding part of its run");
+  const archive = [
+    { __archiveDivider: { sealedAt: 1, fromReset: true } }, ...boundary, ...rename, ...boundary, ...boundary,
+  ];
+  const archiveKey = "archive-boundary-fixture";
+  for (const hidden of [[], ["rename-final", "prior-9"]]) {
+    localStorage.setItem("shoggoth.chat.hidden." + archiveKey, JSON.stringify(hidden));
+    for (const end of [1, 40, 100, 145, archive.length]) {
+      const prefix = archive.slice(0, end);
+      const { start } = chatHistoryWindow(prefix, 50, archiveKey);
+      check(chatHistoryPageStart(archive, end, archiveKey) === start, "cached window matches full projection");
+      const first = chatHistoryWindow(prefix.slice(0, start), 1, archiveKey).count ? start : 0;
+      check(chatHistoryPageStart(archive, end, archiveKey, true) === first, "archive retains dividers and complete turns");
+    }
+  }
+  localStorage.removeItem("shoggoth.chat.hidden." + archiveKey);
   const results = [];
   for (const row of cases) {
     select(row.key);

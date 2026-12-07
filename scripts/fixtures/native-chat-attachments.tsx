@@ -104,7 +104,8 @@ state.fetch = async (url: unknown, init?: RequestInit) => {
     });
   }
   if (pathname.includes("/slash/exec")) slash.push(String(init?.body));
-  const payload = pathname.endsWith("/chat/secrets/prepare") ? { text: JSON.parse(String(init?.body)).text, references: [], version: 1 }
+  const payload = /^\/__api\/connectors\/mcp\/(?:watch-connect|requests)\?/u.test(pathname) ? { items: [] }
+    : pathname.endsWith("/chat/secrets/prepare") ? { text: JSON.parse(String(init?.body)).text, references: [], version: 1 }
     : pathname.includes("/chat/capabilities") ? { attachments: { image: { maxBytes: 26214400 }, pdf: { maxBytes: 52428800 },
       file: { maxBytes: 52428800, maxAudioBytes: 26214400 } },
     slash: true, maxPromptBytes: 61440, maxAttachments: 8, maxAttachmentBytes: 52428800 }

@@ -377,6 +377,45 @@ test("native history resolves a bounded page from the verified journal view", as
   }
 });
 
+test("unbound text reads only its page while an unbound response checks older approval requests", async () => {
+  const session = { id: "legacy", profileId: "fixture", status: "draft",
+    sessionKey: "22222222-2222-4222-8222-222222222222" };
+  let oldestReads = 0;
+  const events = Array.from({ length: 120 }, (_, i) => ({
+    id: `e${i}`, seq: i + 1, occurredAt: i + 1, kind: i % 2 ? "assistant" : "user",
+    runId: null, contextExcluded: false, content: { text: `message ${i}` },
+  }));
+  events[0] = { ...events[0], kind: "approval", get content() { oldestReads++; return { requestId: "legacy-request" }; } };
+  const store = {
+    ensureSession() {}, eventsView: () => events, listEvents: () => events,
+    importHistoryItems: assert.fail, getSessionDerivedTitle: assert.fail,
+    displayEvent: (_profile, _session, event) => event,
+    historyWindow(_profile, _session, before, count) {
+      const end = Math.min(before, events.length);
+      return { start: Math.max(0, end - count), end };
+    },
+  };
+  const controller = createChatServiceController({
+    paths: { trustedRoot: temp, defaultWorkspaceDir: temp }, cursorSecret: Buffer.alloc(32, 1),
+    productStore: { listAgentProfiles: () => [], getAgentProfile: () => ({ id: session.profileId }) },
+    chatSessionStore: { listSessions: () => [session], listPendingRemoteOperations: () => [], getSession: () => session, createSession: assert.fail },
+    coordinator: { listRuns: () => [], getRun: () => null, send: assert.fail, subscribeRun: assert.fail },
+    transcriptStore: store,
+  });
+  await controller.open();
+  const page = (cursor = null) => controller.handle("chat.history", { sessionKey: session.sessionKey, cursor, limit: 10 }, "legacy-page");
+  try {
+    const first = await page();
+    const older = await page(first.nextCursor);
+    assert.deepEqual([...older.messages, ...first.messages].map(item => item.id), events.slice(-20).map(event => event.id));
+    assert.equal(oldestReads, 0);
+    events.push({ ...events.at(-1), id: "approval-reply", seq: 121, kind: "user",
+      content: { transcriptType: "interaction.response", requestId: "legacy-request", text: "decision" } });
+    assert.deepEqual(await page(), first);
+    assert.ok(oldestReads > 0);
+  } finally { await controller.close(); }
+});
+
 test("completed Ark DeepSeek Flash tool preambles use chat activity across history pages", async () => {
   const { backend } = nativeFixture([]);
   const profile = { id: "fixture-profile" };

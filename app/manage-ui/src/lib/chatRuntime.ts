@@ -381,6 +381,9 @@ function stableHash(value: unknown): string {
   return (hash >>> 0).toString(36);
 }
 
+const settledMessageBaseKeyCache = new WeakMap<RenderMessage, string>();
+const settledChildHashCache = new WeakMap<object, string>();
+
 // 消息基础身份优先采用服务端 id；缺失时使用 reset 元数据或稳定内容。
 function chatMessageBaseKey(message: RenderMessage): string {
   if (message.nativeDisplayId) return `message:${message.nativeDisplayId}`;
@@ -391,13 +394,17 @@ function chatMessageBaseKey(message: RenderMessage): string {
     return `divider:${message.divider.sealedAt ?? "unknown"}:${message.divider.fromReset ? 1 : 0}:${message.divider.truncated ? 1 : 0}`;
   }
   if (message.pending) return `message:pending:${message.role ?? "assistant"}`;
+  const cached = settledMessageBaseKeyCache.get(message);
+  if (cached !== undefined) return cached;
   const imageIdentity = (message.images ?? []).map((src) => `${src.length}:${stableHash(sampleString(src))}`);
-  return `message:${message.role ?? "unknown"}:${message.ts ?? "no-ts"}:${stableHash({
+  const computed = `message:${message.role ?? "unknown"}:${message.ts ?? "no-ts"}:${stableHash({
     model: message.model,
     provider: message.provider,
     parts: message.parts ?? [],
     images: imageIdentity,
   })}`;
+  settledMessageBaseKeyCache.set(message, computed);
+  return computed;
 }
 
 // 视觉组基础身份锚定首个带 id 的消息；全组无 id 时锚定首条稳定消息身份。
@@ -492,15 +499,26 @@ export function keyedChatChildren<T>(
   children: readonly T[],
 ): KeyedChatValue<T>[] {
   const parentKey = chatMessageBaseKey(message);
+  const settled = !message.pending && !message.openclawPreambleKey;
   return keyedByOccurrence(children, (child) => {
-    const type = child && typeof child === "object" ? (child as RenderPart).type : undefined;
-    if (kind === "part" && child && typeof child === "object") {
+    const isObj = child !== null && typeof child === "object";
+    const type = isObj ? (child as RenderPart).type : undefined;
+    if (kind === "part" && isObj) {
       const part = child as RenderPart;
       if (part.segmentId) return `${parentKey}:${kind}:${part.sourceEventId || ""}:${part.segmentId}`;
     }
-    const liveSlot = (message.pending || !!message.openclawPreambleKey) && kind === "part"
+    const liveSlot = !settled && kind === "part"
       && (type === "text" || type === "thinking" || type === "plan");
-    return `${parentKey}:${kind}:${liveSlot ? `live:${type}` : stableHash(child)}`;
+    if (liveSlot) return `${parentKey}:${kind}:live:${type}`;
+    if (settled && isObj) {
+      let hash = settledChildHashCache.get(child as object);
+      if (hash === undefined) {
+        hash = stableHash(child);
+        settledChildHashCache.set(child as object, hash);
+      }
+      return `${parentKey}:${kind}:${hash}`;
+    }
+    return `${parentKey}:${kind}:${stableHash(child)}`;
   });
 }
 

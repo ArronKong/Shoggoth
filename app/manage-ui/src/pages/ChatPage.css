@@ -2198,9 +2198,6 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 /* 类型、标题和时间保持单行、垂直居中；长标题省略。 */
 .session-menu__name { min-width: 0; }
 .session-menu__title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-menu.session-menu .model-menu__item { position: relative; padding-right: 30px; }
-/* 每行只预留固定红点位置，未读出现/清除时不推移时间。 */
-.session-menu .chat-agent__unread-dot { position: absolute; right: 14px; }
 .session-menu .model-menu__price {
   background: var(--model-menu-hover);
   line-height: 16px;

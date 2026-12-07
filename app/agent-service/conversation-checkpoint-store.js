@@ -132,9 +132,14 @@ class ConversationCheckpointStore {
     this.historicalMemory = memoryStore && recallPolicy?.getMemoryReason
       ? new HistoricalMemoryAnnotations({ memoryStore, recallPolicy, now }) : null;
     this.now = now; this.opened = false; this.memoryStates = new Map();
+    this.checkpointCache = new Map();
+    this.coveredHashCache = new Map();
   }
   open() { ensurePrivateDirectoryTree(this.paths.agentsDir, this.paths.trustedRoot); this.opened = true; }
-  close() { this.opened = false; this.memoryStates.clear(); this.historicalMemory?.clear(); }
+  close() {
+    this.opened = false; this.memoryStates.clear(); this.historicalMemory?.clear();
+    this.checkpointCache.clear(); this.coveredHashCache.clear();
+  }
   get supportsAsyncMemoryView() { return typeof this.memoryStore?.withAsyncReadView === "function"; }
   withFreshMemory(profileId, read, signal) {
     let readStarted = false;
@@ -432,30 +437,72 @@ class ConversationCheckpointStore {
       { trustedRoot: this.paths.trustedRoot });
     return true;
   }
-  #file(profileId, sessionId) {
+  #filePath(profileId, sessionId) {
     if (!this.opened) fail("CHECKPOINT_STORE_CLOSED");
     if (typeof profileId !== "string" || !ID.test(profileId) || typeof sessionId !== "string" || !ID.test(sessionId)) fail();
     const directory = path.join(this.paths.agentsDir, profileId, "conversation-checkpoints");
+    return { directory, file: path.join(directory, `${sha256(sessionId)}.json`) };
+  }
+  #file(profileId, sessionId) {
+    const { directory, file } = this.#filePath(profileId, sessionId);
     ensurePrivateDirectoryTree(directory, this.paths.trustedRoot);
-    return path.join(directory, `${sha256(sessionId)}.json`);
+    return file;
+  }
+  #statIdentity(stat) {
+    return stat ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : "missing";
   }
   get(profileId, sessionId) {
-    const file = this.#file(profileId, sessionId);
+    const { directory, file } = this.#filePath(profileId, sessionId);
+    const dirStatBefore = lstatIfExists(directory);
+    if (!dirStatBefore) return null;
+    const fileStatBefore = lstatIfExists(file);
+    const dirIdBefore = this.#statIdentity(dirStatBefore);
+    const fileIdBefore = this.#statIdentity(fileStatBefore);
+    const cached = this.checkpointCache.get(file);
+    if (cached && cached.dirIdentity === dirIdBefore && cached.fileIdentity === fileIdBefore) {
+      return cached.record ? structuredClone(cached.record) : null;
+    }
+    ensurePrivateDirectoryTree(directory, this.paths.trustedRoot);
     if (recoverInterruptedPrivateFile(file, { trustedRoot: this.paths.trustedRoot }) === "uncertain") fail("CHECKPOINT_COMMIT_UNCERTAIN");
-    if (!lstatIfExists(file)) return null;
+    const fileStatAfter = lstatIfExists(file);
+    const dirIdAfter = this.#statIdentity(lstatIfExists(directory));
+    const fileIdAfter = this.#statIdentity(fileStatAfter);
+    if (!fileStatAfter) {
+      this.checkpointCache.set(file, { dirIdentity: dirIdAfter, fileIdentity: fileIdAfter, record: null });
+      if (this.checkpointCache.size > 512) this.checkpointCache.delete(this.checkpointCache.keys().next().value);
+      return null;
+    }
     let record;
     try { record = validateCheckpoint(JSON.parse(readPrivateFile(file, { maxBytes: MAX_CHECKPOINT_BYTES }))); }
     catch { fail("CHECKPOINT_STORE_CORRUPT"); }
     if (record.profileId !== profileId || record.sessionId !== sessionId) fail("CHECKPOINT_STORE_CORRUPT");
-    return record;
+    this.checkpointCache.set(file, { dirIdentity: dirIdAfter, fileIdentity: fileIdAfter, record });
+    if (this.checkpointCache.size > 512) this.checkpointCache.delete(this.checkpointCache.keys().next().value);
+    return structuredClone(record);
   }
-  compatible(profileId, sessionId, events = readEvents(this.transcriptStore, profileId, sessionId)) {
-    const record = this.get(profileId, sessionId);
+  compatible(profileId, sessionId, events, preloadedRecord) {
+    const record = preloadedRecord !== undefined ? preloadedRecord : this.get(profileId, sessionId);
     if (!record || !this.#memoryCompatible(profileId, record)) return null;
     const throughSeq = record.partial?.seq ?? record.coveredThroughSeq;
     // Historical sources were omitted when it was made. A source that became
     // historical later changed the memory anchor, failing #memoryCompatible.
-    try { return coveredTranscript(events, throughSeq).hash === record.coveredHash ? record : null; }
+    if (events === undefined && typeof this.transcriptStore.getIndexSnapshot === "function") {
+      try {
+        const snapshot = this.transcriptStore.getIndexSnapshot(profileId, sessionId);
+        const cacheKey = `${profileId}\0${sessionId}\0${throughSeq}`;
+        const cached = this.coveredHashCache.get(cacheKey);
+        if (cached && cached.sourceIdentity === snapshot.sourceIdentity) {
+          return cached.hash === record.coveredHash ? record : null;
+        }
+        const loadedEvents = readEvents(this.transcriptStore, profileId, sessionId);
+        const hash = coveredTranscript(loadedEvents, throughSeq).hash;
+        this.coveredHashCache.set(cacheKey, { sourceIdentity: snapshot.sourceIdentity, hash });
+        if (this.coveredHashCache.size > 512) this.coveredHashCache.delete(this.coveredHashCache.keys().next().value);
+        return hash === record.coveredHash ? record : null;
+      } catch { return null; }
+    }
+    const targetEvents = events !== undefined ? events : readEvents(this.transcriptStore, profileId, sessionId);
+    try { return coveredTranscript(targetEvents, throughSeq).hash === record.coveredHash ? record : null; }
     catch { return null; }
   }
   generations(profileId, sessionId, events = readEvents(this.transcriptStore, profileId, sessionId)) {
@@ -571,6 +618,7 @@ class ConversationCheckpointStore {
       } else atomicWritePrivateFile(anchorFile, `${stable(anchor)}\n`, { trustedRoot: this.paths.trustedRoot });
     }
     atomicWritePrivateFile(file, `${stable(record)}\n`, { trustedRoot: this.paths.trustedRoot });
+    this.checkpointCache.delete(file);
     return record;
   }
 }

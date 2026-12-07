@@ -1,5 +1,6 @@
 [
   "shoggoth-work-run-coordinator-unit.cjs",
+  "codex-rollout-terminal-unit.cjs",
   "chat-reliability-admission-unit.cjs",
   "cron-report-index-unit.cjs",
   "codex-desktop-discovery-cache-unit.cjs",
@@ -28,5 +29,6 @@
   "shoggoth-memory-flush-deadline-unit.cjs",
   "shoggoth-memory-review-regression.cjs",
   "core-test-runner-unit.cjs",
-  "native-prompt-ledger-unit.cjs"
+  "native-prompt-ledger-unit.cjs",
+  "backend-name-branch-ratchet-unit.cjs"
 ]

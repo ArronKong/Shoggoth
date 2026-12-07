@@ -8,6 +8,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
+const { createConfigStore } = require("../app/core/config-store");
+const { createDesktopBackendQuitGate } = require("../app/desktop-backend-stop");
 const { createEventBuffer } = require(path.join(ROOT, "app", "agent-service", "event-buffer.js"));
 const {
   DEFAULT_AGENT_PROFILE_ID,
@@ -402,14 +404,74 @@ test("窗口 closed 回调不再读取已销毁 BrowserWindow 的 webContents", 
   assert.doesNotMatch(closedHandler, /windowForRecovery\.webContents/u);
 });
 
+test("退出后台偏好等待 LaunchAgent 完成，失败可重试", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-quit-config-"));
+  try {
+    const config = createConfigStore(path.join(dir, "config.json"));
+    const startup = deferred();
+    let stop = deferred();
+    let stopCalls = 0;
+    let quitCalls = 0;
+    let prevented = 0;
+    let failures = 0;
+    let locked = false;
+    const event = { preventDefault: () => { prevented += 1; } };
+    const gate = createDesktopBackendQuitGate({
+      app: { quit: () => { quitCalls += 1; assert.equal(gate.deferCleanup(), false); } },
+      shouldStop: () => config.read().stopBackendOnQuit === true,
+      suspendBackgroundActions: () => {
+        assert.equal(locked, false);
+        locked = true;
+        return () => { locked = false; };
+      },
+      launchAgent: {
+        whenIdle: () => startup.promise,
+        async status() { return { supported: true }; },
+        stop: () => { stopCalls += 1; return stop.promise; },
+      },
+      onFailure: () => { failures += 1; },
+    });
+    assert.equal(gate.deferCleanup(), false, "legacy configs keep the backend running");
+    config.write({ stopBackendOnQuit: "true" });
+    assert.equal(gate.deferCleanup(), false, "invalid values cannot enable stopping");
+    config.write({ stopBackendOnQuit: true });
+    config.write({ locale: "en" });
+    assert.equal(gate.deferCleanup(), true);
+    await Promise.resolve();
+    assert.equal(locked, false, "a window can still cancel quit before will-quit");
+    gate.handleWillQuit(event);
+    gate.handleWillQuit(event);
+    await Promise.resolve();
+    assert.equal(locked, true);
+    assert.equal(stopCalls, 0, "wait for an already queued startup before stopping");
+    startup.resolve();
+    await waitFor(() => stopCalls === 1);
+    assert.equal(quitCalls, 0);
+    stop.resolve({ supported: true, stopped: false });
+    await waitFor(() => failures === 1);
+    assert.equal(locked, false);
+    assert.equal(quitCalls, 0, "an unconfirmed stop must keep the App open");
+    stop = deferred();
+    assert.equal(gate.deferCleanup(), true);
+    gate.handleWillQuit(event);
+    await waitFor(() => stopCalls === 2);
+    stop.resolve({ supported: true, stopped: true });
+    await waitFor(() => quitCalls === 1);
+    assert.equal(prevented, 3);
+    assert.equal(locked, true, "hold the backend fence while handing off to Electron quit");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("应用退出期间 renderer 消失不再显示崩溃弹窗", async () => {
   const source = fs.readFileSync(path.join(ROOT, "app", "ui-entry.js"), "utf8");
   assert.match(source, /let appIsQuitting = false;/u);
-  const quitMarker = 'app.on("before-quit", async () => {';
+  const quitMarker = 'app.on("before-quit", async (event) => {';
   const quitStart = source.indexOf(quitMarker);
   assert.notEqual(quitStart, -1);
   assert.equal(source.indexOf(quitMarker, quitStart + quitMarker.length), -1);
-  const firstCleanup = source.indexOf("groupSendJournalIpc.dispose();", quitStart);
+  const firstCleanup = source.indexOf("desktopTelemetryIpc?.dispose();", quitStart);
   assert.ok(firstCleanup > quitStart);
   const quitPrelude = source.slice(quitStart, firstCleanup);
   assert.match(quitPrelude, /appIsQuitting = true;/u);
@@ -420,6 +482,9 @@ test("应用退出期间 renderer 消失不再显示崩溃弹窗", async () => {
     { name: "both managed gates complete", openclaw: true, hermes: true, complete: true, quitting: true },
     { name: "unmanaged hosts", openclaw: false, hermes: false, complete: false, quitting: true },
     { name: "absent hosts", openclaw: null, hermes: null, complete: false, quitting: true },
+    { name: "background stop pending", backgroundPending: true, quitting: false },
+    { name: "automatic update preparing", updatePending: true, backgroundPending: true, quitting: false },
+    { name: "installer already stopped the backend", installing: true, backgroundPending: true, quitting: true },
   ]) {
     let handler;
     const host = (managed) => managed === null ? null : { isManaged: () => managed };
@@ -428,6 +493,9 @@ test("应用退出期间 renderer 消失不再显示崩溃弹窗", async () => {
       managedOpenClawProductHost: host(scenario.openclaw),
       managedHermesProductHost: host(scenario.hermes),
       managedQuitGate: { complete: () => scenario.complete },
+      appUpdateController: { handleBeforeQuit: () => scenario.updatePending,
+        getState: () => ({ status: scenario.installing ? "installing" : "idle" }) },
+      desktopBackendQuitGate: { deferCleanup: () => scenario.backgroundPending },
       appIsQuitting: false,
       cleanupCalls: 0,
     };

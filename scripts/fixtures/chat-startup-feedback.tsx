@@ -83,8 +83,7 @@ window.fetch=async (input,init) => {
   // Real ChatPage also loads group state and MCP request cards. Return their
   // actual empty-list DTOs; a generic {} is not a successful list response.
   if(url.pathname==="/__api/group-chats") payload={groups:[],enabled:true,internalSessions:[]};
-  if(url.pathname==="/__api/connectors/mcp/requests") payload={items:[]};
-  if(url.pathname==="/__api/connectors/mcp/requests") payload={items:[]};
+  if(["/__api/connectors/mcp/requests", "/__api/connectors/mcp/watch-connect"].includes(url.pathname)) payload={items:[]};
   if(url.pathname==="/__api/chat/capabilities") payload=caps;
   if(url.pathname==="/__api/models") payload={models,catalogRevision:"a".repeat(64)};
   if(url.pathname==="/__api/chat/cache-scope") payload={backendId:backend,cacheScope:`startup-${runtime}-${immersive}`};
@@ -147,10 +146,10 @@ const stage=async(value:string,statusKind="starting")=>{
     check(bounds.bottom <= visibleBottom + 1, "the loader is visible above the composer fade");
   }
 };
-const send=async(byButton=false)=>{
+const send=async(byButton=false, message = `继续检查项目进展 ${requests.filter(r=>r.method==="chat.send").length+1}`)=>{
   await wait(()=>{const input=visible<HTMLTextAreaElement>("textarea");return input&&!input.disabled&&sockets.size;},"composer ready");
   await tick();const input=visible<HTMLTextAreaElement>("textarea")!;
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,`继续检查项目进展 ${requests.filter(r=>r.method==="chat.send").length+1}`);
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,message);
   input.dispatchEvent(new Event("input",{bubbles:true}));await tick();
   // A visible composer can precede the asynchronous Agent/status readiness.
   // Dispatch Enter only when the same send gate presented to a user is ready.
@@ -172,16 +171,93 @@ const send=async(byButton=false)=>{
   check(!!releaseSend,"request must still await acceptance");releaseSend!();releaseSend=null;
   emit({state:"accepted",backendId:backend,agentId});await tick();
 };
-const finish=async(state="final")=>{
+const finish=async(state="final", text="这次检查已完成。")=>{
   currentRunStatus=state==="final"?"completed":state==="aborted"?"canceled":"failed";
-  if(state==="final")history.push({role:"assistant",content:"这次检查已完成。",timestamp:Date.now()});
-  emit({state,message:state==="final"?{role:"assistant",content:[{type:"text",text:"这次检查已完成。"}]}:undefined,errorMessage:state==="error"?"Fixture failure":undefined});
+  if(state==="final")history.push({role:"assistant",content:text,timestamp:Date.now()});
+  emit({state,message:state==="final"?{role:"assistant",content:[{type:"text",text}]}:undefined,errorMessage:state==="error"?"Fixture failure":undefined});
   await wait(() => !document.querySelector(loadingSelector) && !waitNode(), "terminal clears waiting"); await tick();
   check(!document.querySelector(loadingSelector),"terminal removes the reply loading animation");
   check(!document.querySelector('.chat-thread .chat-cursor'),"terminal removes the reply cursor");
 };
+async function checkCompletedReplyScroll(onStage?: (name: string) => Promise<void>) {
+  const thread = document.querySelector<HTMLElement>(".chat-thread")!;
+  const bottomGap = () => thread.scrollHeight - thread.clientHeight - thread.scrollTop;
+  const opening = "我会对照两个岗位的日常工作、交付内容和发展方向。";
+  const openingGap = () => {
+    const bubble = thread.querySelector("[data-chat-reply-message] > .chat-bubble.chat-md");
+    if (bubble?.textContent?.trim() !== opening) return NaN;
+    return bubble.getBoundingClientRect().top - document.querySelector(".chat-header")!.getBoundingClientRect().bottom;
+  };
+  const addReport = async (id: string, text: string) => {
+    history.push({ id, role: "assistant", timestamp: Date.now(), content: text,
+      shoggoth: { backgroundTaskReport: { taskId: id, title: "岗位研究", status: "completed", generation: 1 } } });
+    sockets.forEach(socket => socket.emit({ type: "event", event: "background.tasks.changed", payload: { sessionKey: key } }));
+    const lastLine = text.slice(text.lastIndexOf("\n") + 1);
+    await wait(() => thread.textContent?.includes(lastLine), "background report rendered from refreshed history");
+    await tick();
+  };
+
+  await send(true, "设计工程师和产品设计师平时分别做什么？");
+  const interim = { role: "assistant", timestamp: Date.now(), content: [{ type: "text", text: opening }] };
+  history.push(interim);
+  emit({ state: "interim", message: interim });
+  await wait(() => openingGap() > 24 && bottomGap() < 2, "opening is below the reading limit");
+  const answer = "**设计工程师**会把交互原型做成可运行的组件，验证键盘、触控和动画在实际产品中的表现。\n\n**产品设计师**会明确用户问题，梳理流程和例外状态，并和工程师一起验收上线体验。";
+  // Both frames arrive before React commits the longer body.
+  emit({ state: "delta", replyPhase: "final_answer", message: { role: "assistant", content: answer } });
+  await finish("final", answer);
+  await wait(() => thread.textContent?.includes("验收上线体验。") && openingGap() > 24 && bottomGap() < 2,
+    "completed answer remains above the composer before the reading limit");
+  await onStage?.("completed-reply");
+
+  const findings = [
+    "1. **确定问题**　产品设计师通过访谈，找出用户在哪一步放弃搜索。",
+    "2. **选择方案**　两人一起试用原型，比较直接搜索和先选分类两种流程。",
+    "3. **实现组件**　设计工程师把选定方案做成组件，接入真实数据。",
+    "4. **键盘操作**　用方向键切换结果，Enter 确认，Esc 返回输入框。",
+    "5. **异常状态**　两人逐项验收加载、无结果、断网和重试时的反馈。",
+    "6. **小屏适配**　在触屏上检查弹层高度、手势和长标题换行。",
+    "7. **上线验收**　产品设计师看搜索完成率，设计工程师核对响应速度。",
+    "8. **沉淀规范**　把验证过的交互、组件用法和测试写入设计系统。",
+  ];
+  await addReport("report-1", ["**后台研究结果**", ...findings, "岗位比较已整理完成。"].join("\n\n"));
+  await wait(() => Math.abs(openingGap() - 24) <= 1 && bottomGap() > 0, "late report follows up to the first bubble's 24px limit");
+  await onStage?.("background-report");
+  const atLimit = thread.scrollTop;
+  await addReport("report-2", "补充资料已整理完成。");
+  check(Math.abs(thread.scrollTop - atLimit) <= 1 && Math.abs(openingGap() - 24) <= 1,
+    "another report preserves the first bubble at the reading limit");
+  thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  thread.scrollTop -= 120;
+  await tick();
+  const readingTop = thread.scrollTop;
+  await addReport("report-3", "最后一份岗位说明已送达。");
+  check(Math.abs(thread.scrollTop - readingTop) <= 1, "late reports preserve manual reading position");
+
+  await send(true, "怎么验收搜索框的键盘操作？");
+  emit({ state: "delta", message: { role: "assistant", content: "可以从输入焦点开始检查。" } });
+  await wait(() => thread.textContent?.includes("可以从输入焦点开始检查。") && bottomGap() < 2, "next turn follows again");
+  thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -16, bubbles: true }));
+  thread.scrollTop -= 16;
+  await tick();
+  const beforeFinal = thread.scrollTop;
+  await finish("final", "按方向键切换结果，按 Enter 选中当前项，再用 Esc 检查焦点是否回到输入框。");
+  check(Math.abs(thread.scrollTop - beforeFinal) <= 1, "finishing preserves even a small intentional upward scroll");
+  thread.scrollTop = thread.scrollHeight;
+  await tick();
+  await addReport("report-4", "键盘操作示例已补齐。");
+  check(bottomGap() < 2, "returning to the bottom resumes following new reports");
+
+  await send(true, "请用一句话总结验收标准。");
+  const settledAnswer = "全程用键盘完成搜索、选择和退出，焦点始终可见。";
+  emit({ state: "delta", message: { role: "assistant", content: settledAnswer } });
+  await wait(() => thread.textContent?.includes(settledAnswer) && bottomGap() < 2, "entire reply is already visible");
+  const settledTop = thread.scrollTop;
+  await finish("final", settledAnswer);
+  check(Math.abs(thread.scrollTop - settledTop) <= 4, "an already visible reply stays in place when finalized");
+}
 const preview=async()=>{await send();if(!query.has("all-stages"))await stage("restoring");};
-Object.assign(window,{startupFeedbackFixture:{runtime,backend,immersive,requests,preview},runStartupFeedbackFixture:async()=>{
+Object.assign(window,{startupFeedbackFixture:{runtime,backend,immersive,requests,preview,checkCompletedReplyScroll},runStartupFeedbackFixture:async()=>{
   await send(true);
   for(const value of ["context","capabilities","compacting","reconnecting","compacting","connecting","restoring","opening"])await stage(value);
   check(!document.querySelector('.chat-header .chat-status__label')?.textContent?.includes(i18n.t("chat.liveStatus.queued")),"context maintenance must not claim a queue");
@@ -290,6 +366,7 @@ Object.assign(window,{startupFeedbackFixture:{runtime,backend,immersive,requests
   visible<HTMLButtonElement>('button[title="'+i18n.t("chat.stopGenerating")+'"]')!.click();
   await wait(()=>requests.some(r=>r.method==="chat.abort"),"stop request");await finish("aborted");
   await send();await finish("error");
+  if (runtime === "codex" && !immersive && innerWidth >= 900) await checkCompletedReplyScroll();
   return {runtime,immersive,lang:i18n.language,width:innerWidth,immediate:true,replyLoadingBubble:true,activityReplacesLoader:true,firstReplyTopGap:24,splitReply,manualScrollPreserved:true,stages:true,emptyEvents:true,firstOutput:true,lateStatus:true,accountWaitVisible:true,sessionQueueHidden:true,retry:true,blockingPrompts:true,stopQueued:true,error:true};
 }});
 // Preview-only comparison: reuse the real activity renderer without inventing

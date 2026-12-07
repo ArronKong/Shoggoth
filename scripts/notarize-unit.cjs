@@ -38,13 +38,15 @@ assert.equal(releaseDistribution("developer-id", "internal"), "internal");
 assert.equal(releaseDistribution("adhoc"), "internal");
 assert.throws(() => releaseDistribution("developer-id", "typo"), TypeError);
 assert.throws(() => releaseDistribution("adhoc", "official"), TypeError);
-const keys = ["SHOGGOTH_CODESIGN_MODE", "SHOGGOTH_RELEASE_DISTRIBUTION", "SHOGGOTH_NOTARY_KEYCHAIN_PROFILE"];
+const keys = ["SHOGGOTH_CODESIGN_MODE", "SHOGGOTH_RELEASE_DISTRIBUTION", "SHOGGOTH_ISOLATED_PREVIEW",
+  "SHOGGOTH_NOTARY_KEYCHAIN_PROFILE"];
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 try {
-  process.env.SHOGGOTH_CODESIGN_MODE = "developer-id";
-  delete process.env.SHOGGOTH_NOTARY_KEYCHAIN_PROFILE;
-  delete process.env.SHOGGOTH_RELEASE_DISTRIBUTION;
+  for (const key of keys) delete process.env[key];
   const notarize = require("./notarize.cjs").default;
+  assert.doesNotThrow(() => notarize({ electronPlatformName: "darwin" }));
+  process.env.SHOGGOTH_CODESIGN_MODE = "developer-id";
+  process.env.SHOGGOTH_RELEASE_DISTRIBUTION = "official";
   assert.throws(() => notarize({ electronPlatformName: "darwin" }), /requires SHOGGOTH_NOTARY/u);
   process.env.SHOGGOTH_RELEASE_DISTRIBUTION = "internal";
   assert.doesNotThrow(() => notarize({ electronPlatformName: "darwin" }));
