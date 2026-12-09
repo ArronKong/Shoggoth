@@ -136,7 +136,7 @@ const stubs = {
   },
   './ChatPromptCard': host('aside'),
   './ChatModelMenu': host('span'),
-  './chatIcons': { IconAttachmentFolder: host('i'), IconExcerptMessage: host('i'), IconModel: host('i'), IconSend: host('i'), IconStop: host('i') },
+  './chatIcons': { IconAttachmentFolder: host('i'), IconModel: host('i'), IconSend: host('i'), IconStop: host('i') },
   './InspirationStatusIcon': { __esModule: true, default: host('i') },
   './InspirationActionIcon': host('i'),
   './InspirationMedia': (props) => React.createElement('div', { 'data-media-editor': true }, React.createElement('textarea', {

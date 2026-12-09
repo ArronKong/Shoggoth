@@ -29,7 +29,7 @@ import { getInspiration, getInspirationAgents, getIdleInspirationAgents, getInsp
 import type { InspirationAgent, InspirationAttachment, InspirationExecution, InspirationIdea, InspirationModels, InspirationModelSelection } from '../types';
 import ChatPromptCard, { type ChatPromptResponse } from './ChatPromptCard';
 import ChatModelMenu from './ChatModelMenu';
-import { IconExcerptMessage, IconModel, IconSend, IconStop } from './chatIcons';
+import { IconModel, IconSend, IconStop } from './chatIcons';
 import InspirationStatusIcon from './InspirationStatusIcon';
 import InspirationActionIcon from './InspirationActionIcon';
 import InspirationMediaEditor from './InspirationMedia';
@@ -638,7 +638,7 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
       {headButton(t(idea.favorite ? 'inspiration.unfavorite' : 'inspiration.favorite'), favorite,
         <InspirationActionIcon name="favorite" filled={idea.favorite} toolbar />, busy || Boolean(edit), idea.favorite)}
       {headButton(t(idea.chatRecallHidden ? 'inspirationRecall:allow' : 'inspirationRecall:hide'),
-        changeChatRecall, <IconExcerptMessage />, busy || Boolean(edit), !idea.chatRecallHidden)}
+        changeChatRecall, <InspirationActionIcon name={idea.chatRecallHidden ? 'recallOff' : 'recall'} />, busy || Boolean(edit), !idea.chatRecallHidden)}
       {sessionExecution?.sessionHref && <Link className={styles.headButton} to={sessionExecution.sessionHref}
         title={t('inspiration.thread.openSession')} aria-label={t('inspiration.thread.openSession')}
         onClick={() => rememberInspirationReturn(id, sessionExecution.sessionHref!, params.get('filter') || 'saved')}>
