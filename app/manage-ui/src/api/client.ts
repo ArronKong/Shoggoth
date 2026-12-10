@@ -1,4 +1,3 @@
-import i18next from "../i18n";
 import type {
   AgentManagedFile,
   BackgroundTask, BackgroundTaskApproval, BackgroundTaskControl, BackgroundTaskDetail, BackgroundTaskList,
@@ -425,12 +424,12 @@ export function toModelCatalogSnapshot(
   now = Date.now(),
 ): ModelCatalogSnapshot {
   if (!backend || !CATALOG_REVISION_RE.test(String(wire?.catalogRevision || ""))) {
-    throw Object.assign(new Error(i18next.t("apiErrors.modelCatalogRevisionInvalid")), {
+    throw Object.assign(new Error(i18n.t("apiErrors.modelCatalogRevisionInvalid")), {
       code: "MODEL_CATALOG_REVISION_INVALID",
     });
   }
   if (!Number.isFinite(now) || !Array.isArray(wire.models)) {
-    throw Object.assign(new Error(i18next.t("apiErrors.modelCatalogModelsMissing")), {
+    throw Object.assign(new Error(i18n.t("apiErrors.modelCatalogModelsMissing")), {
       code: "MODEL_CATALOG_MODELS_MISSING",
     });
   }
@@ -439,7 +438,7 @@ export function toModelCatalogSnapshot(
       || typeof raw.id !== "string" || !raw.id.trim()
       || typeof raw.name !== "string" || !raw.name.trim()
       || typeof raw.provider !== "string" || !raw.provider.trim()) {
-      throw Object.assign(new Error(i18next.t("apiErrors.modelCatalogEntryInvalid")), {
+      throw Object.assign(new Error(i18n.t("apiErrors.modelCatalogEntryInvalid")), {
         code: "MODEL_CATALOG_ENTRY_INVALID",
       });
     }
@@ -974,7 +973,7 @@ export async function revealModelProviderKey(
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const reveal = desktopSecretBridge()?.revealModelProviderKey;
   if (!reveal) {
-    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopCredentialsOnly"));
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopCredentialsOnly"));
   }
   const result = await reveal(backend, providerKey);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
@@ -1075,7 +1074,7 @@ export async function deleteEnvVar(
 export async function revealEnvVar(backend: string, key: string): Promise<string> {
   const reveal = desktopSecretBridge()?.revealEnvVar;
   if (!reveal) {
-    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopCredentialsOnly"));
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopCredentialsOnly"));
   }
   const result = await reveal(backend, key);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
@@ -1242,7 +1241,7 @@ export async function listSkillsPage(backend: string, agentId: string | undefine
   if (options.expectedRevision) qs.set("revision", options.expectedRevision);
   const { page } = await jsonFetch<{ page: NativeSkillPage }>(`/__api/skills?${qs.toString()}`);
   if (!page || page.supported !== true) {
-    throw Object.assign(new Error(i18next.t("apiErrors.skillsPaginationUnavailable")), {
+    throw Object.assign(new Error(i18n.t("apiErrors.skillsPaginationUnavailable")), {
       code: "SKILLS_PAGINATION_UNAVAILABLE",
     });
   }
@@ -2217,7 +2216,7 @@ export async function getDesktopComputerPermissions(): Promise<{
   accessibility: boolean; screenRecording: boolean;
 }> {
   const invoke = desktopSecretBridge()?.getComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2230,14 +2229,14 @@ export function desktopBrowserAvailable(): boolean {
 }
 export async function getDesktopBrowserState(): Promise<import("../types").BrowserUseState> {
   const invoke = desktopSecretBridge()?.getBrowserState;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopBrowserUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopBrowserUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function getDesktopComputerState(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.getComputerState;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2247,14 +2246,14 @@ export function desktopBackgroundRestartAvailable(): boolean {
 }
 export async function reloadDesktopComputerPermissions(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.reloadComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function openDesktopComputerAccessibilitySettings(): Promise<void> {
   const invoke = desktopSecretBridge()?.openComputerAccessibilitySettings;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
 }
@@ -2262,14 +2261,14 @@ export async function requestDesktopComputerPermissions(): Promise<{
   accessibility: boolean; screenRecording: boolean;
 }> {
   const invoke = desktopSecretBridge()?.requestComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function openDesktopComputerScreenRecordingSettings(): Promise<void> {
   const invoke = desktopSecretBridge()?.openComputerScreenRecordingSettings;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
 }
@@ -2623,7 +2622,7 @@ export function listChatSecretResults(sessionKey: string) {
 }
 export async function localSpeechStatus(request = false): Promise<LocalSpeechStatus> {
   const bridge = desktopSecretBridge(), invoke = request ? bridge?.requestLocalSpeech : bridge?.getLocalSpeechStatus;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopLocalSpeechOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopLocalSpeechOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2635,14 +2634,14 @@ export function listChatSecretDisclosures(sessionKey: string) {
 }
 export async function decideChatSecretDisclosure(sessionKey: string, disclosureId: string, choice: "original" | "retry" | "cancel") {
   const invoke = desktopSecretBridge()?.decideChatSecretDisclosure;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopConfirmSendOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopConfirmSendOnly"));
   const result = await invoke(sessionKey, disclosureId, choice);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function readChatSecretResult(sessionKey: string, receiptId: string) {
   const invoke = desktopSecretBridge()?.readChatSecretResult;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopSecretResultOnly"));
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18n.t("apiErrors.desktopSecretResultOnly"));
   const result = await invoke(sessionKey, receiptId);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
