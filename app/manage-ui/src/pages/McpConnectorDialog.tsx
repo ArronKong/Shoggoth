@@ -522,7 +522,21 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     if (recommendation?.setup === "restricted") return;
     if (!notebookClient && !useSharedGoogleClient && recommendationMissingSetup) throw Object.assign(new Error("MCP_SETUP_REQUIRED"), { code: "MCP_SETUP_REQUIRED" });
     const snapshot = await listMcpConnectors();
-    if (!server && !item && mode === "paste") { const result = await measureTelemetry("connector_add", "shoggoth", () => importMcpConnectors(config, snapshot.revision), result => result.errors?.length ? "error" : "success"); clearValues(); onChanged(); if (result.errors?.length) setError(result.errors.map(value => formatMcpError({ code: value.errorCode }, t)).join(" · ")); else onClose(); return; }
+    if (!server && !item && mode === "paste") {
+      const result = await measureTelemetry("connector_add", "shoggoth", () => importMcpConnectors(config, snapshot.revision), result => result.errors?.length ? "error" : "success");
+      if (!mounted.current) return;
+      onChanged();
+      if (result.errors?.length) {
+        setError(result.errors.map(value => {
+          const message = formatMcpError({ code: value.errorCode }, t);
+          return value.name ? `${value.name}: ${message}` : message;
+        }).join("\n"));
+      } else {
+        clearValues();
+        onClose();
+      }
+      return;
+    }
     const fields: McpFields = notebookClient ? { oauthClient: notebookClient } : useSharedGoogleClient ? {} : fieldValues();
     const packageArgumentsChanged = !!presetPackage && Object.keys(fields.arguments || {}).length > 0;
     const resolvedPackage = presetPackage && (!server || packageArgumentsChanged)
@@ -571,7 +585,8 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     if (!credentials) { setError(tr("geminiNotebook.invalidClient")); return; }
     await save(credentials);
   });
-  const input = (label: string, value: string, set: (value: string) => void, secret = false, multiline = false) => <label className={s.field}><span>{label}</span>{multiline ? <textarea className={secret && !showSecrets ? s.masked : undefined} rows={4} value={value} disabled={locked} autoComplete="off" spellCheck={false} onChange={event => set(event.target.value)} /> : <input type={secret && !showSecrets ? "password" : "text"} value={value} disabled={locked} autoComplete="off" spellCheck={false} onChange={event => set(event.target.value)} />}</label>;
+  const input = (label: string, value: string, set: (value: string) => void, secret = false, multiline = false, rows = 4, className?: string) => <label className={s.field}><span>{label}</span>{multiline ? <textarea className={[secret && !showSecrets ? s.masked : "", className || ""].filter(Boolean).join(" ") || undefined} rows={rows} value={value} disabled={locked} autoComplete="off" spellCheck={false} onChange={event => set(event.target.value)} /> : <input type={secret && !showSecrets ? "password" : "text"} value={value} disabled={locked} autoComplete="off" spellCheck={false} onChange={event => set(event.target.value)} />}</label>;
+  const customMode = !server && !item && !recommendation;
   const transport = server?.transport || option?.transport || presetPackage;
   const isRemote = server && repair && server.transport.kind !== "stdio-package" ? mode === "remote" : transport ? transport.kind === "remote" : mode === "remote";
   const presetFields = recommendation?.fields || (recommendation?.envKey ? [{ name: recommendation.envKey, location: "env" as const, required: true, secret: true }] : []);
@@ -770,25 +785,38 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         ? <label className={s.field}><span>{tr("url")}</span><select value={url} disabled={locked} onChange={event => setUrl(event.target.value)}>{recommendation.endpoints.map(endpoint => <option key={endpoint.url} value={endpoint.url}>{mcpRecommendationText(endpoint.label, language)}</option>)}</select></label>
         : input(tr(recommendation?.setup === "instance" ? "instanceUrl" : "url"), url, setUrl))}
       {flightaware && !managed && !credentialsOnly && <><label className={s.choice}><input type="checkbox" checked={meteredConsent} disabled={locked} onChange={event => { setMeteredConsent(event.target.checked); setMeteredChanged(true); }} /><span>{tr("flightawareMetered")}</span></label><p className={s.notice}>{tr("flightawareMeteredHint")}</p></>}
-      {!managed && !geminiNotebook && <details className={s.clientSetup} open={(!recommendation && !item && !server) || repair || credentialsOpen || undefined} onToggle={event => setCredentialsOpen(event.currentTarget.open)}><summary>{tr("flow.advanced")}</summary>
+      {!managed && customMode && <>
+        <div className={s.modeTabs} role="group" aria-label={tr("custom")}>{(["remote", "command", "paste"] as const).map(value => <button type="button" key={value} disabled={locked} aria-pressed={mode === value} className={mode === value ? "btn-dark btn-sm" : "btn-secondary btn-sm"} onClick={() => { setMode(value); setAccessToken(""); setError(""); }}>{tr(value)}</button>)}</div>
+        <div className={s.fields}>
+          {mode !== "paste" && input(tr("name"), name, setName)}
+          {mode === "remote" && input(tr("url"), url, setUrl)}
+          {mode === "command" && <>{input(tr("commandLabel"), command, setCommand)}{input(tr("args"), args, setArgs, false, true)}{input(tr("cwd"), cwd, setCwd)}</>}
+          {mode === "paste" && input(tr("config"), config, setConfig, false, true, 8, s.codeArea)}
+          {mode === "remote" && <>{input(tr("accessToken"), accessToken, setAccessToken, true)}<p className={s.muted}>{tr("accessTokenHint")}</p></>}
+          {mode !== "paste" && <>{input(tr("headers"), headers, setHeaders, true, true)}{input(tr("env"), env, setEnv, true, true)}</>}
+          {mode === "remote" && <><label className={s.choice}><input type="checkbox" disabled={locked} checked={oauthClient} onChange={event => setOAuthClient(event.target.checked)} /><span>{tr("oauthClient")}</span></label>
+          {oauthClient && <>{input(tr("clientId"), clientId, setClientId)}{input(tr("clientSecret"), clientSecret, setClientSecret, true)}</>}</>}
+        </div>
+      </>}
+      {!managed && !geminiNotebook && !customMode && <details className={s.clientSetup} open={repair || credentialsOpen || undefined} onToggle={event => setCredentialsOpen(event.currentTarget.open)}><summary>{tr("flow.advanced")}</summary>
         {item && <><p className={s.muted}>{item.registryName} · {tr("version")} {item.version}</p>{!server && <label className={s.field}><span>{tr("transport")}</span><select value={optionId} onChange={event => { setOptionId(event.target.value); setValues({}); setAccessToken(""); }} disabled={locked}>{item.options.map(value => <option key={value.id} value={value.id} disabled={value.available === false}>{value.transport.kind === "remote" ? value.transport.url : value.transport.kind === "stdio-package" ? `${value.transport.registryType} · ${value.transport.identifier}@${value.transport.version}` : value.transport.command}</option>)}</select></label>}</>}
-        {!builtinQuery && !server && !item && input(tr("name"), name, setName)}
+        {!builtinQuery && !server && !item && mode !== "paste" && input(tr("name"), name, setName)}
         {!builtinQuery && (!server && !item && !presetPackage || server && repair && server.transport.kind !== "stdio-package") && <>
-          {<div className={s.modeTabs}>{(["remote", "command", "paste"] as const).filter(value => recommendation?.setup === "local" ? value === "command" : !server || value !== "paste").map(value => <button type="button" key={value} disabled={locked} aria-pressed={mode === value} className={mode === value ? "btn-dark btn-sm" : "btn-secondary btn-sm"} onClick={() => { setMode(value); setAccessToken(""); }}>{tr(value)}</button>)}</div>}
+          {<div className={s.modeTabs}>{(["remote", "command", "paste"] as const).filter(value => recommendation?.setup === "local" ? value === "command" : !server || value !== "paste").map(value => <button type="button" key={value} disabled={locked} aria-pressed={mode === value} className={mode === value ? "btn-dark btn-sm" : "btn-secondary btn-sm"} onClick={() => { setMode(value); setAccessToken(""); setError(""); }}>{tr(value)}</button>)}</div>}
           {mode === "remote" && !(recommendation && ["instance", "endpoint"].includes(recommendation.setup || "") && !server) && input(tr("url"), url, setUrl)}
           {mode === "command" && <>{recommendation?.setup !== "local" && input(tr("commandLabel"), command, setCommand)}{input(tr("args"), args, setArgs, false, true)}{input(tr("cwd"), cwd, setCwd)}</>}
-          {mode === "paste" && input(tr("config"), config, setConfig, true, true)}
+          {mode === "paste" && input(tr("config"), config, setConfig, false, true, 8, s.codeArea)}
         </>}
         {transport?.kind === "stdio-package" && <p><code>{transport.registryType} · {transport.identifier} · {transport.version}</code></p>}
         {!builtinQuery && !credentialsOnly && server?.source.kind === "custom" && <label className={s.choice}><input type="checkbox" checked={repair} disabled={locked || server.status === "disabled"} onChange={event => setRepair(event.target.checked)} /><span>{tr("repair")}</span></label>}
         {isRemote && !explicitAuthorization && recommendation?.setup !== "token" && <>{input(tr("accessToken"), accessToken, setAccessToken, true)}<p className={s.muted}>{tr("accessTokenHint")}</p></>}
-        {!builtinQuery && <>{input(tr("headers"), headers, setHeaders, true, true)}{input(tr("env"), env, setEnv, true, true)}</>}
+        {!builtinQuery && mode !== "paste" && <>{input(tr("headers"), headers, setHeaders, true, true)}{input(tr("env"), env, setEnv, true, true)}</>}
         {isRemote && <><label className={s.choice}><input type="checkbox" disabled={locked} checked={oauthClient} onChange={event => setOAuthClient(event.target.checked)} /><span>{tr("oauthClient")}</span></label>
         {oauthClient && <>{input(tr("clientId"), clientId, setClientId)}{input(tr(recommendation?.clientSecretRequired ? "clientSecretRequired" : "clientSecret"), clientSecret, setClientSecret, true)}</>}</>}
         {maintenance}
       </details>}
       {!builtinQuery && !managed && (transport && transport.kind !== "remote" || !server && !item && mode === "command") && <p className={s.notice}>{tr("localWarning")} {!recommendation && tr("trustedCommand")}</p>}
-      {!managed && (geminiNotebook ? notebookManual && !signingIn && !verifying : needsForm || credentialsOpen) && <><p className={s.muted}>{tr("secretsHint")}</p><button type="button" className={s.textButton} aria-pressed={showSecrets} onClick={() => setShowSecrets(value => !value)}>{tr(showSecrets ? "hideValue" : "showValue")}</button></>}
+      {!managed && (geminiNotebook ? notebookManual && !signingIn && !verifying : needsForm || credentialsOpen) && <><p className={s.muted}>{tr("secretsHint")}</p>{!(customMode && mode === "paste") && <button type="button" className={s.textButton} aria-pressed={showSecrets} onClick={() => setShowSecrets(value => !value)}>{tr(showSecrets ? "hideValue" : "showValue")}</button>}</>}
       {!geminiNotebook && (signIn?.redirectUri || oauthClient && redirectUri) && <p className={s.muted}>{tr("callbackHint")} <code>{signIn?.redirectUri || redirectUri}</code></p>}
       {signIn?.flow === "device" && signIn.userCode && signingIn && <div className={s.notice} role="status"><p>{tr("deviceCodeHint")}</p><p><code data-device-user-code>{signIn.userCode}</code></p><p className={s.muted}>{tr("deviceWaiting")}{signIn.expiresAt ? ` · ${t("mcpConnectors.expires", { time: new Date(signIn.expiresAt).toLocaleTimeString() })}` : ""}</p></div>}
       {authUrl && /^https?:\/\//i.test(authUrl) && signingIn && <p><a href={authUrl} target="_blank" rel="noreferrer">{tr("openSignin")}</a> <button className={s.textButton} type="button" disabled={busy || verifying} onClick={() => void act(async () => { await cancelMcpSignIn(signIn!.signInId); setSignIn(null); })}>{tr("cancelSignin")}</button></p>}
