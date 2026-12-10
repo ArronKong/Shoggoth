@@ -163,8 +163,8 @@
 }
 .item[data-selected] {
   border-radius: 999px;
-  background: #000000;
-  color: #ffffff;
+  background: light-dark(#000000, #ffffff);
+  color: light-dark(#ffffff, #171717);
   font-weight: 500;
 }
 .item[data-disabled] {
@@ -173,7 +173,7 @@
   opacity: 1;
 }
 .item[data-selected][data-disabled] {
-  color: #b3b3b3;
+  color: light-dark(#b3b3b3, #52525b);
 }
 .indicator {
   flex-shrink: 0;

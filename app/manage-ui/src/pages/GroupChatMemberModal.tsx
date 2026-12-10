@@ -65,7 +65,7 @@ export default function GroupChatMemberModal({ groupId, member, view, onView, on
     footer={<>
       {canRemove && <button type="button" className="btn btn-danger" disabled={removing} onClick={() => void remove()}>
         {t("groupChat.members.remove")}</button>}
-      <button type="button" className="btn" onClick={onClose}>{t("common.close")}</button>
+      <button type="button" className="btn-secondary btn-sm" onClick={onClose}>{t("common.close")}</button>
     </>}>
     <div className={styles.cardBody}>
       {member.state === "active" && view.group.status === "active" && <GroupChatMemberModel
