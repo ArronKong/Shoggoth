@@ -6957,37 +6957,76 @@ class ShoggothBackend extends AgentBackend {
 
   async getRecentKanbanActivities({ sinceMs = 0 } = {}) {
     this._assertDomainReady();
-    const items = [];
-    let aggregate = { bytes: 0, items: 0 };
-    for (const profile of await this._dashboardProfiles()) {
-      const boards = await this._listBoardsForProfile(profile);
-      for (const board of boards) {
-        const cards = await this._domainPage("kanban.card.list", { boardId: board.id, status: null }, "cards");
-        aggregate = this._assertDomainAggregate(cards, aggregate.bytes, aggregate.items);
-        for (const card of cards) {
-          if (card.profileId !== profile.id || card.boardId !== board.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
-          const activity = (action, at, identity, summary) => ({
-            id: `kanban:${this.id}:${card.id}:${identity}`, backendId: this.id, kind: "kanban",
-            occurredAt: at, severity: action === "completed" ? "success" : "error",
-            title: card.title, agentId: profile.agentId,
-            ...(summary ? { summary } : {}),
-            kanban: { taskId: card.id, board: board.id, action },
-          });
-          if (card.completion && card.completion.at >= sinceMs) {
-            items.push(activity("completed", card.completion.at, `completed:${card.completion.at}`, card.completion.note));
-          }
-          if (card.updatedAt < sinceMs) continue;
-          const runs = await this._domainPage("kanban.run.list", { cardId: card.id, status: null }, "runs");
-          aggregate = this._assertDomainAggregate(runs, aggregate.bytes, aggregate.items);
-          for (const run of runs) {
-            if (run.profileId !== profile.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
-            if (run.status === "failed" && run.finishedAt >= sinceMs) {
-              items.push(activity("failed", run.finishedAt, run.id, run.errorCode));
-            }
-          }
-        }
+    const activity = (cardId, boardId, agentId, title, action, at, identity, summary) => ({
+      id: `kanban:${this.id}:${cardId}:${identity}`, backendId: this.id, kind: "kanban",
+      occurredAt: at, severity: action === "completed" ? "success" : "error",
+      title, agentId,
+      ...(summary ? { summary } : {}),
+      kanban: { taskId: cardId, board: boardId, action },
+    });
+    if (Number.isSafeInteger(sinceMs) && sinceMs >= 0) {
+      try {
+        const scoped = await this._domainPage("kanban.activities", { backendId: this.id, sinceMs }, "items");
+        return {
+          supported: true,
+          items: scoped.map((item) => activity(
+            item.cardId,
+            item.boardId,
+            item.agentId,
+            item.title,
+            item.action,
+            item.occurredAt,
+            item.action === "completed" ? `completed:${item.occurredAt}` : item.runId,
+            item.summary,
+          )),
+        };
+      } catch (error) {
+        // Older Services on the same wire version do not know kanban.activities.
+        if (error?.code !== "INVALID_PARAMS") throw error;
       }
     }
+    const items = [];
+    let aggregate = { bytes: 0, items: 0 };
+    const profiles = await this._dashboardProfiles();
+    const profileBoards = (await mapBounded(profiles, MAX_PROFILE_SESSION_CONCURRENCY, async (profile) => {
+      const boards = await this._listBoardsForProfile(profile);
+      return boards.map((board) => ({ profile, board }));
+    })).flat();
+    const boardCards = (await mapBounded(profileBoards, MAX_PROFILE_SESSION_CONCURRENCY, async ({ profile, board }) => {
+      const cards = await this._domainPage("kanban.card.list", { boardId: board.id, status: null }, "cards");
+      aggregate = this._assertDomainAggregate(cards, aggregate.bytes, aggregate.items);
+      for (const card of cards) {
+        if (card.profileId !== profile.id || card.boardId !== board.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
+      }
+      return cards.map((card) => ({ profile, board, card }));
+    })).flat();
+    const recentCards = [];
+    for (const entry of boardCards) {
+      const { profile, board, card } = entry;
+      if (card.completion && card.completion.at >= sinceMs) {
+        items.push(activity(
+          card.id, board.id, profile.agentId, card.title,
+          "completed", card.completion.at, `completed:${card.completion.at}`, card.completion.note,
+        ));
+      }
+      if (card.updatedAt >= sinceMs) recentCards.push(entry);
+    }
+    const failedItems = (await mapBounded(recentCards, MAX_PROFILE_SESSION_CONCURRENCY, async ({ profile, board, card }) => {
+      const runs = await this._domainPage("kanban.run.list", { cardId: card.id, status: null }, "runs");
+      aggregate = this._assertDomainAggregate(runs, aggregate.bytes, aggregate.items);
+      const cardItems = [];
+      for (const run of runs) {
+        if (run.profileId !== profile.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
+        if (run.status === "failed" && run.finishedAt >= sinceMs) {
+          cardItems.push(activity(
+            card.id, board.id, profile.agentId, card.title,
+            "failed", run.finishedAt, run.id, run.errorCode,
+          ));
+        }
+      }
+      return cardItems;
+    })).flat();
+    items.push(...failedItems);
     return { supported: true, items };
   }
 

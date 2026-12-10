@@ -208,6 +208,9 @@ class NativeDomainServiceController {
     if (options.describeCronRun !== undefined && typeof options.describeCronRun !== "function") {
       throw new TypeError("NativeDomainServiceController describeCronRun 必须是函数");
     }
+    if (options.getProfilesByBackend !== undefined && typeof options.getProfilesByBackend !== "function") {
+      throw new TypeError("NativeDomainServiceController getProfilesByBackend 必须是函数");
+    }
     if (options.now !== undefined && typeof options.now !== "function") {
       throw new TypeError("NativeDomainServiceController now 必须是函数");
     }
@@ -228,6 +231,7 @@ class NativeDomainServiceController {
     this.getDomainAvailability = options.getDomainAvailability;
     this.onFatalDomainError = options.onFatalDomainError || null;
     this.describeCronRun = options.describeCronRun || null;
+    this.getProfilesByBackend = options.getProfilesByBackend || null;
     this.getRunSessionKey = options.getRunSessionKey || (() => null);
     this.getCronOutput = options.getCronOutput || (() => null);
     this.getCronFailure = options.getCronFailure || (() => null);
@@ -388,6 +392,83 @@ class NativeDomainServiceController {
     return result;
   }
 
+  #listKanbanActivities(params) {
+    if (!this.getProfilesByBackend) throw internalError("KANBAN_UNAVAILABLE");
+    const rawProfiles = this.getProfilesByBackend(params.backendId);
+    if (!Array.isArray(rawProfiles)) throw internalError("DOMAIN_RESPONSE_INVALID");
+    const profilesById = new Map();
+    for (const profile of rawProfiles) {
+      if (!ownDataObject(profile) || typeof profile.id !== "string"
+        || typeof profile.agentId !== "string") {
+        throw internalError("DOMAIN_RESPONSE_INVALID");
+      }
+      if (Object.hasOwn(profile, "backendId") && profile.backendId !== params.backendId) {
+        throw internalError("KANBAN_PROFILE_MISMATCH");
+      }
+      profilesById.set(profile.id, profile);
+    }
+    const boardsById = new Map();
+    for (const boardValue of this.kanbanStore.listBoards()) {
+      if (profilesById.has(boardValue.profileId)) {
+        boardsById.set(boardValue.id, boardValue);
+      }
+    }
+    const entries = [];
+    for (const cardValue of this.kanbanStore.listCards()) {
+      const boardValue = boardsById.get(cardValue.boardId);
+      if (!boardValue) {
+        if (profilesById.has(cardValue.profileId)) throw internalError("KANBAN_PROFILE_MISMATCH");
+        continue;
+      }
+      if (cardValue.profileId !== boardValue.profileId) throw internalError("KANBAN_PROFILE_MISMATCH");
+      const profile = profilesById.get(boardValue.profileId);
+      if (cardValue.completion && cardValue.completion.at >= params.sinceMs) {
+        entries.push({
+          key: `${stableTimestampKey(cardValue.completion.at, cardValue.id)}:completed`,
+          item: {
+            cardId: cardValue.id,
+            boardId: boardValue.id,
+            profileId: profile.id,
+            agentId: profile.agentId,
+            action: "completed",
+            occurredAt: cardValue.completion.at,
+            title: cardValue.title,
+            runId: null,
+            summary: cardValue.completion.note ?? null,
+          },
+        });
+      }
+      if (cardValue.updatedAt < params.sinceMs) continue;
+      for (const linkValue of this.kanbanStore.listCardRunLinks(cardValue.id)) {
+        const runValue = requireEntity(
+          this.workDispatcher.getRun(linkValue.runId), "WORK_RUN_NOT_FOUND",
+        );
+        if (runValue.profileId !== profile.id
+          || runValue.source !== "kanban"
+          || runValue.sourceId !== cardValue.id) {
+          throw internalError("KANBAN_PROFILE_MISMATCH");
+        }
+        if (runValue.status === "failed" && runValue.finishedAt >= params.sinceMs) {
+          entries.push({
+            key: `${stableTimestampKey(runValue.finishedAt, cardValue.id)}:failed:${runValue.id}`,
+            item: {
+              cardId: cardValue.id,
+              boardId: boardValue.id,
+              profileId: profile.id,
+              agentId: profile.agentId,
+              action: "failed",
+              occurredAt: runValue.finishedAt,
+              title: cardValue.title,
+              runId: runValue.id,
+              summary: runValue.errorCode ?? null,
+            },
+          });
+        }
+      }
+    }
+    return this.#page("kanban.activities", params, entries);
+  }
+
   #listCronRuns(params) {
     if (!this.describeCronRun) throw internalError("CRON_UNAVAILABLE");
     const job = requireEntity(this.cronStore.getJob(params.jobId) || this.cronStore.getJobTombstone?.(params.jobId), "CRON_JOB_NOT_FOUND");
@@ -543,6 +624,9 @@ class NativeDomainServiceController {
         ? await this.kanbanRunService.dispatchCard(params)
         : await this.kanbanRunService.retryCard(params);
       return this.#authoritativeKanbanDispatch(method, params, dispatched);
+    }
+    if (method === "kanban.activities") {
+      return this.#listKanbanActivities(params);
     }
     if (method === "cron.job.list") {
       const query = { profileId: params.profileId };
