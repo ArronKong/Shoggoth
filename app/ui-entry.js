@@ -1477,6 +1477,13 @@ if (!gotLock) {
     // after serverOrigin is known so the renderer window and backend warmup can
     // start immediately without waiting for optional sidecar hosts or tray setup.
     try {
+      const allowedOriginPorts = [staticServer.port];
+      try {
+        const uiOriginPort = Number(new URL(serverOrigin).port);
+        if (Number.isInteger(uiOriginPort) && uiOriginPort > 0 && !allowedOriginPorts.includes(uiOriginPort)) {
+          allowedOriginPorts.push(uiOriginPort);
+        }
+      } catch { /* ignore non-URL serverOrigin */ }
       gatewayProxy = await startProxyGateway({
         port: GATEWAY_PROXY_PORT,
         getUpstreamGeneration: () => openClawCredentialGeneration.current(),
@@ -1487,6 +1494,7 @@ if (!gotLock) {
           return cfg.disabledBackends.includes("openclaw") ? "" : openClawUpstreamUrl();
         },
         origin: serverOrigin,
+        allowedOriginPorts,
         registry,
         workAdmissionGate,
       });

@@ -44,20 +44,51 @@ const SAFE_INTERACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const WS_CLOSE_GRACE_MS = 100;
 
+function extractExplicitLoopbackPort(origin) {
+  if (typeof origin !== "string" || !origin || origin === "null") return null;
+  try {
+    const url = new URL(origin);
+    if (!LOOPBACK_HOSTS.has(url.hostname.toLowerCase()) || !url.port) return null;
+    const port = Number(url.port);
+    return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeAllowedPorts(allowedPorts) {
+  if (allowedPorts === undefined || allowedPorts === null) return null;
+  const list = Array.isArray(allowedPorts) || allowedPorts instanceof Set
+    ? [...allowedPorts]
+    : [allowedPorts];
+  const ports = new Set();
+  for (const entry of list) {
+    const port = Number(entry);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) ports.add(port);
+  }
+  return ports.size > 0 ? ports : null;
+}
+
 // A loopback WebSocket is reachable from ANY page — the same-origin policy does
 // not gate WS handshakes. Since this proxy answers foreign-backend RPCs locally
 // (chat.send to a Hermes agent runs tools), a cross-site page must not get in.
 // Browsers always send Origin; native clients (the broker, the smokes) don't and
 // stay allowed. "null" (sandboxed iframe / file://) is a known bypass → refused.
-// Port isn't checked: the broker presents DEFAULT_ORIGIN ("http://127.0.0.1").
-function isAllowedInboundOrigin(origin) {
+// When allowedPorts is configured, browser origins must also match an expected port.
+function isAllowedInboundOrigin(origin, allowedPorts) {
   if (origin === undefined) return true; // native client, not a browser
   if (!origin || origin === "null") return false;
+  let url;
   try {
-    return LOOPBACK_HOSTS.has(new URL(origin).hostname.toLowerCase());
+    url = new URL(origin);
   } catch {
     return false;
   }
+  if (!LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return false;
+  const ports = normalizeAllowedPorts(allowedPorts);
+  if (!ports) return true;
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+  return ports.has(port);
 }
 
 // Foreign-owned RPCs that this proxy short-circuits and serves locally. They
@@ -451,14 +482,21 @@ function startProxyGateway({
   getUpstreamUrl,
   getUpstreamGeneration,
   origin,
+  allowedOriginPorts,
   registry,
   workAdmissionGate,
   getInjectAgents,
   upstreamRetryMs = 4000,
   upstreamHandshakeTimeoutMs = 8000,
 }) {
+  const resolvedAllowedPorts = allowedOriginPorts !== undefined
+    ? normalizeAllowedPorts(allowedOriginPorts)
+    : normalizeAllowedPorts(extractExplicitLoopbackPort(origin));
   const server = http.createServer();
-  const wss = new WebSocketServer({ server, verifyClient: (info) => isAllowedInboundOrigin(info.origin) });
+  const wss = new WebSocketServer({
+    server,
+    verifyClient: (info) => isAllowedInboundOrigin(info.origin, resolvedAllowedPorts),
+  });
   const clients = new Set();
   const authenticatedClients = new WeakSet();
   const terminalDeliveries = new WeakMap();
@@ -2579,6 +2617,7 @@ function startProxyGateway({
 
 module.exports = {
   startProxyGateway,
+  isAllowedInboundOrigin,
   createClientFrameSender,
   OPENCLAW_START_RPC_METHODS,
   injectIntoAgentsList,

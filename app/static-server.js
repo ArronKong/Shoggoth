@@ -496,10 +496,10 @@ function isLoopbackHost(hostHeader) {
 }
 
 // Shoggoth 原生 Service/LaunchAgent mutation 比旧管理面更高权：只接受真实
-// 浏览器 loopback Origin。全局管理面为兼容本机 CLI 允许缺 Origin；这里不能沿用。
-function hasShoggothMutationOrigin(req) {
+// 浏览器 loopback Origin（且必须精确匹配当前监听端口）。全局管理面为兼容本机 CLI 允许缺 Origin；这里不能沿用。
+function hasShoggothMutationOrigin(req, selfPort = req?.socket?.localPort) {
   return typeof req.headers.origin === "string"
-    && isAllowedBrowserOrigin(req.headers.origin);
+    && isAllowedBrowserOrigin(req.headers.origin, selfPort);
 }
 
 const SHOGGOTH_PROFILE_PUBLIC_CODES = new Set([
@@ -720,9 +720,29 @@ async function handleWidgetResourceRequest(req, res, rawTarget, registry) {
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
-// 读取不超过 1 MiB 的 JSON body；畸形或中断输入返回 null，字节超限立即 reject。
+function isJsonContentType(contentType) {
+  if (typeof contentType !== "string") return false;
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "application/json" || mediaType.endsWith("+json");
+}
+
+function unsupportedMediaTypeError() {
+  const error = new Error("Content-Type must be application/json");
+  error.code = "UNSUPPORTED_MEDIA_TYPE";
+  error.status = 415;
+  return error;
+}
+
+// 读取不超过 1 MiB 的 JSON body；畸形或中断输入返回 null，字节超限或非 JSON Content-Type 立即 reject。
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
+    const hasHeaders = Boolean(req && typeof req.headers === "object" && req.headers !== null);
+    const contentType = hasHeaders ? req.headers["content-type"] : undefined;
+    if (hasHeaders && contentType !== undefined && !isJsonContentType(contentType)) {
+      try { req.resume(); } catch { /* 排空失败交给请求自身 close/error 收尾 */ }
+      reject(unsupportedMediaTypeError());
+      return;
+    }
     const chunks = [];
     let bytes = 0;
     let settled = false;
@@ -753,6 +773,9 @@ function readJsonBody(req) {
       if (settled) return;
       const data = Buffer.concat(chunks, bytes).toString("utf8");
       if (!data) return settle(resolve, {});
+      if (hasHeaders && !isJsonContentType(contentType)) {
+        return settle(reject, unsupportedMediaTypeError());
+      }
       try {
         settle(resolve, JSON.parse(data));
       } catch {
@@ -4340,7 +4363,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         ? 400
         : err?.code === "BODY_TOO_LARGE"
           ? 413
-          : 500);
+          : err?.code === "UNSUPPORTED_MEDIA_TYPE"
+            ? 415
+            : 500);
     const safeDetails = modelChangeError ? safeModelChangeDetails(err.details) : undefined;
     return sendJson(res, status, {
       error: systemIssue ? "Disk space is insufficient" : err?.message || String(err),
@@ -4605,11 +4630,15 @@ function startStaticServer(
 
     // Management REST plane (cron/tasks/agents). Async; manages its own response.
     if (pathname.startsWith("/__api/")) {
-      // CSRF guard: Host 检查挡不住 evil.com 直接 POST 本机(它发的正是本机 Host)。
-      // 这里故意不锁端口:dev 下 UI 跑在 vite(5173)并把 /__api 代理到本服务,
-      // 转发过来的 Origin 是 5173,锁端口会打断 dev 链路;非环回一律拒。
-      const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-      if (!isAllowedBrowserOrigin(req.headers.origin) || fetchSite === "cross-site") {
+      // CSRF guard: Host 检查挡不住 evil.com 或本机其它端口页面直接 POST 本机
+      // (它们发的正是本机 Host)。这里锁定当前监听端口，并拒绝 same-site / cross-site
+      // 的浏览器 Fetch 元数据；dev 下由 Vite 代理校验 Vite 自身 Origin 后再改写为目标 Origin。
+      const selfPort = server.address()?.port;
+      const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+      if (
+        !isAllowedBrowserOrigin(req.headers.origin, selfPort)
+        || (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none")
+      ) {
         res.writeHead(403);
         res.end("Forbidden");
         return;
@@ -4788,7 +4817,7 @@ function startStaticServer(
   if (chatUpstreamUrl) {
     brokerServers.push(attachChatBroker(server, {
       getUpstreamUrl: () => chatUpstreamUrl,
-      getOrigin: () => chatOrigin,
+      getOrigin: () => chatOrigin || (server.address()?.port ? `http://127.0.0.1:${server.address().port}` : undefined),
       authResolver,
     }));
     activeUpgradePaths.add(CHAT_WS_PATH);

@@ -28,6 +28,45 @@ function isAllowedDevWsUpgrade(req: IncomingMessage): boolean {
   }
 }
 
+function isAllowedDevHost(host: string | undefined): boolean {
+  return typeof host === "string" && /^127\.0\.0\.1:\d+$/u.test(host);
+}
+
+function isAllowedDevFetchSite(req: IncomingMessage): boolean {
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  return !fetchSite || fetchSite === "same-origin" || fetchSite === "none";
+}
+
+function isAllowedDevApiRequest(req: IncomingMessage): boolean {
+  if (!isAllowedDevFetchSite(req)) return false;
+  if (req.headers.origin !== undefined) return isAllowedDevWsUpgrade(req);
+  return isAllowedDevHost(req.headers.host);
+}
+
+function devApiProxy(): ProxyOptions {
+  return {
+    target: DESKTOP_TARGET,
+    changeOrigin: true,
+    bypass: (req) => (isAllowedDevApiRequest(req) ? undefined : false),
+    configure: (proxy, options) => {
+      const targetOrigin = typeof options?.target === "string" ? options.target : DESKTOP_TARGET;
+      proxy.on("proxyReq", (proxyReq, req, res) => {
+        if (!isAllowedDevApiRequest(req)) {
+          proxyReq.destroy();
+          if (!res.headersSent) {
+            res.writeHead(403);
+            res.end("Forbidden");
+          }
+          return;
+        }
+        if (typeof req.headers.origin === "string") {
+          proxyReq.setHeader("origin", targetOrigin);
+        }
+      });
+    },
+  };
+}
+
 function devWsProxy(): ProxyOptions {
   return {
     target: DESKTOP_TARGET,
@@ -95,7 +134,7 @@ export default defineConfig(async ({ mode }) => {
     server: {
       host: "127.0.0.1",
       proxy: preview ? undefined : {
-        "/__api": DESKTOP_TARGET,
+        "/__api": devApiProxy(),
         "/__widget": DESKTOP_TARGET,
         "/avatar": DESKTOP_TARGET,
         "/__chatws": devWsProxy(),
