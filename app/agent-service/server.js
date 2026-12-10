@@ -240,6 +240,7 @@ const {
 } = require("./chat-service-controller");
 const { createProfileServiceController } = require("./profile-service-controller");
 const { CustomEndpointService } = require("./custom-endpoint-service");
+const { CustomProtocolAdapter } = require("./custom-protocol-adapter");
 const {
   createAgentLifecycleServiceController,
 } = require("./agent-lifecycle-service-controller");
@@ -996,10 +997,12 @@ function createAgentService(options) {
     fs: options.runtimeConfigFs,
     mcpHelperLaunch,
   });
+  const customProtocolAdapter = options.customProtocolAdapter || new CustomProtocolAdapter();
   const providerRuntimeBridge = options.providerRuntimeBridge || new ProviderRuntimeBridge({
     productStore,
     secretStore,
     configWriter: runtimeConfigWriter,
+    protocolAdapter: customProtocolAdapter,
     parentEnv: options.parentEnv,
   });
   const runtimePool = options.runtimePool || new CodexRuntimePool({
@@ -6650,6 +6653,7 @@ function createAgentService(options) {
     mcpAuthStorageFailureCode = null;
     if (mcpCryptoBrokerOpened) {
       externalModelProjection.close();
+      try { await customProtocolAdapter.close(); } catch (error) { errors.push(error); }
       try { await modelSecretGateway.close(); } catch (error) { errors.push(error); }
       try { await secretExecution.close(); } catch (error) { errors.push(error); }
       try { await temporarySecrets.close(); } catch (error) { errors.push(error); }
@@ -6804,6 +6808,7 @@ function createAgentService(options) {
     try { await webSettings.close(); } catch (error) { errors.push(error); }
     if (secretStoreOpened) {
       externalModelProjection.close();
+      try { await customProtocolAdapter.close(); } catch (error) { errors.push(error); }
       try { await modelSecretGateway.close(); } catch (error) { errors.push(error); }
       try { await secretExecution.close(); } catch (error) { errors.push(error); }
       try { await temporarySecrets.close(); } catch (error) { errors.push(error); }

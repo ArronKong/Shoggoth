@@ -1619,7 +1619,7 @@ test("Provider IPC 严格分派 list/save/delete/secret set-clear/protocol valid
     });
     assert.equal(endpoints.supported, true);
     assert.deepEqual(endpoints.endpoints, []);
-    assert.deepEqual(endpoints.form.apiOptions, ["openai-responses"]);
+    assert.deepEqual(endpoints.form.apiOptions, ["openai-responses", "openai-completions", "anthropic-messages"]);
     const invalidEndpoint = await requestService(paths, {
       ...base, method: "provider.endpoints.discover", params: { profileId: null, endpoint: { baseUrl: "file:///tmp/models" } },
     });

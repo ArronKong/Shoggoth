@@ -6,6 +6,13 @@ const text = (value, max = 512) => typeof value === "string" && value.isWellForm
 const strings = (value, maxCount = 500) => Array.isArray(value) && value.length <= maxCount
   && value.every((item) => text(item));
 
+const SUPPORTED_CUSTOM_ENDPOINT_APIS = Object.freeze([
+  "openai-responses",
+  "openai-completions",
+  "anthropic-messages",
+]);
+const SUPPORTED_CUSTOM_ENDPOINT_API_SET = new Set(SUPPORTED_CUSTOM_ENDPOINT_APIS);
+
 function validateCustomEndpointResult(method, value) {
   if (method === "provider.endpoints.discover") {
     if (!value || typeof value.ok !== "boolean" || typeof value.reachable !== "boolean"
@@ -23,7 +30,7 @@ function validateCustomEndpointResult(method, value) {
       || !text(entry.name) || !text(entry.baseUrl, 4096) || normalizedApiRoot(entry.baseUrl) !== entry.baseUrl
       || !text(entry.model) || !strings(entry.models) || !entry.models.includes(entry.model)
       || !strings(entry.profiles) || !strings(entry.activeIn)
-      || entry.api !== "openai-responses" || typeof entry.hasApiKey !== "boolean"
+      || !SUPPORTED_CUSTOM_ENDPOINT_API_SET.has(entry.api) || typeof entry.hasApiKey !== "boolean"
       || typeof entry.isCurrent !== "boolean" || entry.discoverModels !== false) throw new TypeError("Invalid endpoint entry");
     return { id: entry.id, name: entry.name, baseUrl: entry.baseUrl, model: entry.model,
       models: [...entry.models], api: entry.api, hasApiKey: entry.hasApiKey, isCurrent: entry.isCurrent,
@@ -31,7 +38,7 @@ function validateCustomEndpointResult(method, value) {
   });
   return { supported: true, profiles: [...value.profiles], endpoints,
     // Saving adds models to the chat menu; it does not choose the assistant default.
-    form: { apiOptions: ["openai-responses"], defaultApi: "openai-responses", nameEditable: false, firstModelIsDefault: false } };
+    form: { apiOptions: [...SUPPORTED_CUSTOM_ENDPOINT_APIS], defaultApi: "openai-responses", nameEditable: false, firstModelIsDefault: false } };
 }
 
 module.exports = { validateCustomEndpointResult };
