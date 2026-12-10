@@ -218,10 +218,33 @@ class DesktopGroupSendJournalStore {
     return guarded;
   }
   bounded(state, prune = true) {
-    if (prune) state.sends = state.sends.filter(row => !terminal(row) || Date.now() - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
-    if (state.sends.length > this.limits.records || state.drafts.length > this.limits.drafts
-      || [...state.sends, ...state.drafts].some(row => Buffer.byteLength(JSON.stringify(row)) > this.limits.entryBytes)
-      || Buffer.byteLength(JSON.stringify(state)) > this.limits.bytes) throw failure("GROUP_JOURNAL_FULL");
+    let sends = state.sends;
+    if (prune) {
+      const now = Date.now();
+      sends = sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
+      let totalBytes = Buffer.byteLength(JSON.stringify({ ...state, sends }));
+      if (sends.length > this.limits.records || totalBytes > this.limits.bytes) {
+        const byAge = (a, b) => (a.lastCheckedAt ?? a.createdAt) - (b.lastCheckedAt ?? b.createdAt);
+        const candidates = [
+          ...sends.filter(row => row.phase === "observed").sort(byAge),
+          ...sends.filter(row => row.phase === "rejected").sort(byAge),
+        ];
+        const evicted = new Set();
+        let remaining = sends.length;
+        for (const row of candidates) {
+          if (remaining <= this.limits.records && totalBytes <= this.limits.bytes) break;
+          evicted.add(row.key);
+          totalBytes -= Buffer.byteLength(JSON.stringify(row)) + (remaining > 1 ? 1 : 0);
+          remaining--;
+        }
+        if (evicted.size > 0) sends = sends.filter(row => !evicted.has(row.key));
+      }
+    }
+    const next = sends === state.sends ? state : { ...state, sends };
+    if (next.sends.length > this.limits.records || next.drafts.length > this.limits.drafts
+      || [...next.sends, ...next.drafts].some(row => Buffer.byteLength(JSON.stringify(row)) > this.limits.entryBytes)
+      || Buffer.byteLength(JSON.stringify(next)) > this.limits.bytes) throw failure("GROUP_JOURNAL_FULL");
+    state.sends = sends;
     return state;
   }
   commit(value) {

@@ -210,6 +210,62 @@ test("bounded storage retains originals and ENOSPC before commit preserves input
     assert.equal((await f.store.read(scope)).draft.composer.text,"A");assert.deepEqual(fs.readFileSync(f.file),original);
   }finally{await f.cleanup()}
 });
+test("capacity eviction drops oldest observed before rejected and preserves unconfirmed sends", async () => {
+  const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+  const f = await fixture({ limits: { records: 3 } }); let reopened;
+  try {
+    const draft = await f.save("A");
+    const obsOld = await f.store.prepare({ ...scope, inputSnapshot: input("obs-old"), draft });
+    await f.store.accepted({ record: obsOld, message: { id: "m1", groupId: "g", seq: 1 }, discussionId: "d1" });
+    await tick();
+    const rejOld = await f.store.prepare({ ...scope, inputSnapshot: input("rej-old"), draft });
+    await f.store.update({ record: rejOld, patch: { phase: "rejected", lastCheckedAt: Date.now(), lastError: "denied" } });
+    await tick();
+    const obsNew = await f.store.prepare({ ...scope, inputSnapshot: input("obs-new"), draft });
+    await f.store.accepted({ record: obsNew, message: { id: "m2", groupId: "g", seq: 2 }, discussionId: "d2" });
+    const ids = async () => (await f.store.read(scope)).sends.map(row => row.clientMessageId).sort();
+    await f.store.prepare({ ...scope, inputSnapshot: input("pending-1"), draft });
+    assert.deepEqual(await ids(), ["obs-new", "pending-1", "rej-old"], "evicts oldest observed first");
+    await f.store.prepare({ ...scope, inputSnapshot: input("pending-2"), draft });
+    assert.deepEqual(await ids(), ["pending-1", "pending-2", "rej-old"], "evicts remaining observed before older rejected");
+    await f.store.prepare({ ...scope, inputSnapshot: input("pending-3"), draft });
+    assert.deepEqual(await ids(), ["pending-1", "pending-2", "pending-3"], "falls back to evicting rejected after observed exhausted");
+    const before = fs.readFileSync(f.file);
+    await assert.rejects(f.store.prepare({ ...scope, inputSnapshot: input("pending-4"), draft }), { code: "GROUP_JOURNAL_FULL" });
+    assert.deepEqual(await ids(), ["pending-1", "pending-2", "pending-3"], "never evicts unconfirmed sends");
+    assert.deepEqual(fs.readFileSync(f.file), before, "failed write leaves disk unchanged");
+    await f.store.close();
+    reopened = new DesktopGroupSendJournalStore({ userDataRoot: f.root, limits: { records: 2 } });
+    await assert.rejects(reopened.open(), { code: "GROUP_JOURNAL_CORRUPT" }, "open() keeps strict non-pruning validation");
+  } finally { await reopened?.close(); await f.cleanup(); }
+});
+test("byte cap eviction drops oldest observed then rejected while preserving unconfirmed sends", async () => {
+  const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+  const big = "x".repeat(3000);
+  const f = await fixture({ limits: { records: 20, bytes: 12000 } });
+  try {
+    const draft = await f.save("A");
+    const obsOld = await f.store.prepare({ ...scope, inputSnapshot: { ...input("obs-old"), body: big }, draft });
+    await f.store.accepted({ record: obsOld, message: { id: "m1", groupId: "g", seq: 1 }, discussionId: "d1" });
+    await tick();
+    const rejOld = await f.store.prepare({ ...scope, inputSnapshot: { ...input("rej-old"), body: big }, draft });
+    await f.store.update({ record: rejOld, patch: { phase: "rejected", lastCheckedAt: Date.now(), lastError: "denied" } });
+    await tick();
+    const obsNew = await f.store.prepare({ ...scope, inputSnapshot: { ...input("obs-new"), body: big }, draft });
+    await f.store.accepted({ record: obsNew, message: { id: "m2", groupId: "g", seq: 2 }, discussionId: "d2" });
+    const ids = async () => (await f.store.read(scope)).sends.map(row => row.clientMessageId).sort();
+    await f.store.prepare({ ...scope, inputSnapshot: { ...input("pending-1"), body: big }, draft });
+    assert.deepEqual(await ids(), ["obs-new", "pending-1", "rej-old"], "byte cap evicts oldest observed first");
+    await f.store.prepare({ ...scope, inputSnapshot: { ...input("pending-2"), body: big }, draft });
+    assert.deepEqual(await ids(), ["pending-1", "pending-2", "rej-old"], "byte cap evicts remaining observed before rejected");
+    await f.store.prepare({ ...scope, inputSnapshot: { ...input("pending-3"), body: big }, draft });
+    assert.deepEqual(await ids(), ["pending-1", "pending-2", "pending-3"], "byte cap falls back to evicting rejected");
+    const before = fs.readFileSync(f.file);
+    await assert.rejects(f.store.prepare({ ...scope, inputSnapshot: { ...input("pending-4"), body: big }, draft }), { code: "GROUP_JOURNAL_FULL" });
+    assert.deepEqual(await ids(), ["pending-1", "pending-2", "pending-3"], "byte cap never evicts unconfirmed sends");
+    assert.deepEqual(fs.readFileSync(f.file), before, "failed byte-cap write leaves disk unchanged");
+  } finally { await f.cleanup(); }
+});
 test("replacement/uncertain write fences later operations and independent reopen revalidates disk",async()=>{
   const fileSystem=Object.create(fs);let uncertain=false;fileSystem.renameSync=(...args)=>{const result=fs.renameSync(...args);if(uncertain)throw Object.assign(Error("post rename failure"),{code:"EIO"});return result};
   const f=await fixture({fs:fileSystem});try{const draft=await f.save("A");uncertain=true;await assert.rejects(f.save("B",2,draft.storageRevision),{code:"GROUP_JOURNAL_COMMIT_UNKNOWN"});
