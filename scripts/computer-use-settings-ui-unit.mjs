@@ -71,18 +71,25 @@ for (const language of ["zh-CN", "en"]) {
     }
     return buttons().find(node => node.children.join("") === translator.t(`settings.computerUse.${key}`));
   };
+  const permissions = () => renderer.root.findAll(node => !!node.props["data-permission"]);
+  const rowButtons = () => permissions().flatMap(node => node.parent.findAllByType("button"));
+  const footerButtonCount = () => buttons().length - rowButtons().length;
   assert.equal(renderer.root.findAllByType("details").length, 0, "session details stay hidden even with active sessions");
   assert.equal(JSON.stringify(renderer.toJSON()).includes("Invalid Date"), false);
-  const permissions = () => renderer.root.findAll(node => !!node.props["data-permission"]);
+  assert.equal(button("refresh"), undefined, "standalone Check again button is removed");
+  assert.equal(footerButtonCount(), 1, "footer renders one primary action");
+  assert.ok(button("grant"), "initial ungranted footer action is Request permissions");
   assert.deepEqual(permissions().map(node => node.props["data-state"]), ["false", "false"]);
   await act(async () => { button("grant").props.onClick(); });
   assert.equal(prompts, 1);
   assert.deepEqual(permissions().map(node => node.props["data-state"]), ["false", "false"], "prompt response cannot become a Service grant");
+  assert.ok(button("reload"), "footer action switches to Restart background service after requesting permissions");
+  assert.equal(button("grant"), undefined, "Request permissions is replaced once restart is needed");
   await act(async () => { button("accessibilitySettings").props.onClick(); });
   await act(async () => { button("screenRecordingSettings").props.onClick(); });
   assert.deepEqual(links, ["accessibility", "screenRecording"]);
   readError = true;
-  await act(async () => { button("refresh").props.onClick(); });
+  await act(async () => { listeners.get("focus")(); });
   assert.deepEqual(permissions().map(node => node.props["data-state"]), ["unknown", "unknown"]);
   assert.equal(renderer.root.findByProps({ role: "status" }).children.join(""), translator.t("settings.computerUse.serviceUnavailable"));
   readError = false;
@@ -102,12 +109,16 @@ for (const language of ["zh-CN", "en"]) {
   delayedRead = null;
   assert.deepEqual(permissions().map(node => node.props["data-state"]), ["true", "true"], "pre-restart status cannot overwrite the new generation");
   assert.equal(renderer.root.findByProps({ role: "status" }).children.join(""), translator.t("settings.computerUse.ready"));
+  assert.equal(rowButtons().length, 0, "granted rows hide per-row System Settings buttons");
+  assert.equal(footerButtonCount(), 1, "granted state still renders one footer action");
   assert.equal(prompts, 1, "focus and visibility checks never prompt");
   assert.equal(reloads, 2);
   current = status(false);
   await act(async () => { listeners.get("focus")(); });
   assert.equal(renderer.root.findByProps({ role: "status" }).children.join(""), translator.t("settings.computerUse.grantHint"),
     "revocation must clear a previous permission-ready message");
+  assert.ok(button("grant"), "revocation restores Request permissions footer action");
+  assert.equal(rowButtons().length, 2, "ungranted rows show per-row System Settings buttons");
   await act(async () => { renderer.unmount(); });
   assert.equal(listeners.size, 0);
   const before = reads;

@@ -167,18 +167,130 @@
 :is(.management-page.settings-page, .settings-manage-modal) .settings-subsection { padding: 16px; }
 
 /* ── Sections stack: heading above its settings, a hairline between sections ── */
-.management-page.settings-page .settings-workspace > .settings-stack,
+.management-page.settings-page .settings-workspace > .settings-stack {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
 .management-page.settings-page .settings-group,
 .management-page.settings-page .settings-preferences,
-.management-page.settings-page .settings-tools-grid { gap: 28px; }
-/* Connections open the card, so they carry no divider above them. */
-.management-page.settings-page .settings-stack .settings-section:not(#settings-conn) {
-  padding-top: 28px;
-  border-top: 1px solid var(--ui-hairline);
+.management-page.settings-page .settings-tools-grid { gap: 24px; }
+
+.management-page.settings-page .settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 6px 28px 0;
+  border-bottom: 1px solid var(--ui-hairline);
+  flex-shrink: 0;
+  overflow-x: auto;
 }
-.management-page.settings-page .settings-stack .settings-section { gap: 14px; }
+.management-page.settings-page .settings-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--settings-muted-surface-1);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+.management-page.settings-page .settings-tab:hover {
+  color: var(--ui-text-1);
+}
+.management-page.settings-page .settings-tab--active {
+  color: var(--ui-text-1);
+  font-weight: 600;
+  border-bottom-color: var(--ui-text-1);
+}
+.management-page.settings-page .settings-tab:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.management-page.settings-page .settings-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-warning);
+  flex-shrink: 0;
+}
+
+.management-page.settings-page .settings-tabpanel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 20px 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* First section inside each tab panel carries no divider above it. */
+.management-page.settings-page .settings-stack .settings-section {
+  padding-top: 20px;
+  border-top: 1px solid var(--ui-hairline);
+  gap: 12px;
+}
+.management-page.settings-page .settings-stack .settings-tabpanel > .settings-section:first-child,
+.management-page.settings-page .settings-stack .settings-group > .settings-section:first-child,
+.management-page.settings-page .settings-stack .settings-preferences > .settings-section:first-child,
+.management-page.settings-page .settings-stack .settings-tools-grid > .settings-section:first-child,
+.management-page.settings-page .settings-stack #settings-shoggoth {
+  padding-top: 0;
+  border-top: 0;
+}
 .management-page.settings-page .settings-stack .settings-section-head { padding-inline: 0; }
 .management-page.settings-page .settings-advanced-group { margin-top: 0; }
+
+/* Collapsible service diagnostics inside ServiceSettings */
+.management-page.settings-page .settings-service-details {
+  border-top: 1px solid var(--ui-hairline);
+  padding-top: 12px;
+}
+.management-page.settings-page .settings-service-details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--settings-muted-surface-1);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.management-page.settings-page .settings-service-details-summary::-webkit-details-marker { display: none; }
+.management-page.settings-page .settings-service-details-summary:hover { color: var(--ui-text-1); }
+.management-page.settings-page .settings-service-details-summary > svg {
+  transition: transform 150ms ease;
+}
+.management-page.settings-page .settings-service-details[open] > .settings-service-details-summary > svg {
+  transform: rotate(180deg);
+}
+.management-page.settings-page .settings-service-details[open] > .settings-service-facts {
+  margin-top: 12px;
+}
+
+.settings-manage-modal .settings-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
 
 @container settingsContent (max-width: 540px) {
   .management-page.settings-page .settings-card { padding-inline: 18px; }

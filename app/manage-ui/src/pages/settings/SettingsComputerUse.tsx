@@ -31,13 +31,21 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const mounted = useRef(false), sequence = useRef(0), operation = useRef(false);
+  const [restartNeeded, setRestartNeeded] = useState(false);
+  const mounted = useRef(false), sequence = useRef(0), operation = useRef(false), wasReady = useRef(false);
 
   const refresh = useCallback(async () => {
     const ticket = ++sequence.current;
     try {
       const value = await getDesktopComputerState();
-      if (mounted.current && ticket === sequence.current) { setState(value); setError(null); setNote(null); }
+      if (mounted.current && ticket === sequence.current) {
+        const nextReady = Boolean(value.available && value.permissions.accessibility && value.permissions.screenRecording);
+        if (wasReady.current && !nextReady) setRestartNeeded(false);
+        wasReady.current = nextReady;
+        setState(value);
+        setError(null);
+        setNote(null);
+      }
       return value;
     } catch (cause) {
       if (mounted.current && ticket === sequence.current) { setState(null); setError(errorKey(cause)); }
@@ -59,7 +67,7 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
     };
   }, [desktop, refresh]);
 
-  const run = async (action: "grant" | "reload" | "refresh" | "accessibility" | "screenRecording") => {
+  const run = async (action: "grant" | "reload" | "accessibility" | "screenRecording") => {
     if (!desktop || operation.current) return;
     operation.current = true;
     sequence.current += 1;
@@ -68,17 +76,28 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
       if (action === "grant") {
         await requestDesktopComputerPermissions();
         const value = await refresh();
-        if (mounted.current) setNote(value?.permissions.accessibility && value?.permissions.screenRecording ? "ready" : "grantHint");
+        if (mounted.current) {
+          const granted = Boolean(value?.permissions.accessibility && value?.permissions.screenRecording);
+          setRestartNeeded(!granted);
+          setNote(granted ? "ready" : "grantHint");
+        }
       } else if (action === "reload") {
         const value = await reloadDesktopComputerPermissions();
         if (mounted.current) {
+          const granted = Boolean(value.permissions.accessibility && value.permissions.screenRecording);
+          wasReady.current = Boolean(value.available && granted);
           setState(value);
-          setNote(value.permissions.accessibility && value.permissions.screenRecording ? "ready" : "reloadIncomplete");
+          setRestartNeeded(!granted);
+          setNote(granted ? "ready" : "reloadIncomplete");
           onServiceRestarted?.();
         }
-      } else if (action === "refresh") await refresh();
-      else if (action === "accessibility") await openDesktopComputerAccessibilitySettings();
-      else await openDesktopComputerScreenRecordingSettings();
+      } else if (action === "accessibility") {
+        await openDesktopComputerAccessibilitySettings();
+        if (mounted.current) setRestartNeeded(true);
+      } else {
+        await openDesktopComputerScreenRecordingSettings();
+        if (mounted.current) setRestartNeeded(true);
+      }
     } catch (cause) {
       if (mounted.current) { setError(errorKey(cause)); if (action === "reload") setState(null); }
     } finally {
@@ -87,9 +106,10 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
     }
   };
 
-  const ready = state?.available && state.permissions.accessibility && state.permissions.screenRecording;
+  const ready = Boolean(state?.available && state.permissions.accessibility && state.permissions.screenRecording);
   const label = (value: boolean | null) => t(`settings.computerUse.${value === null ? "unknown" : value ? "granted" : "notGranted"}`);
   const unavailable = error || (state?.reason ? errorKey({ code: state.reason }) : null);
+  const footerAction: "grant" | "reload" = restartNeeded || ready ? "reload" : "grant";
   const button = (action: Parameters<typeof run>[0], key: string, primary = false) => <button
     type="button" className={`${primary ? "btn-dark" : "btn-secondary"} btn-sm`}
     disabled={!desktop || busy !== null} onClick={() => void run(action)}>
@@ -110,7 +130,7 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
           <span className={`${s.status} ${value === true ? s.granted : ""}`} data-permission={kind} data-state={value === null ? "unknown" : String(value)}>
             <i aria-hidden="true" />{label(value)}
           </span>
-          {button(kind, `${kind}Settings`)}
+          {value !== true && button(kind, `${kind}Settings`)}
         </div>;
       })}
       <div className={s.footer}>
@@ -119,9 +139,9 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
           : note ? t(`settings.computerUse.${note}`)
           : !state ? t("settings.serviceWorking") : t(`settings.computerUse.${ready ? "ready" : "grantHint"}`)}</p>
         <div className={s.actions}>
-          {button("grant", "grant", true)}{button("refresh", "refresh")}{button("reload", "reload")}
+          {button(footerAction, footerAction, true)}
         </div>
-        <p className={`ui-hint ${s.reloadHint}`}>{t("settings.computerUse.reloadHint")}</p>
+        {footerAction === "reload" && <p className={`ui-hint ${s.reloadHint}`}>{t("settings.computerUse.reloadHint")}</p>}
         {state?.available && <span className={s.version}>{t("settings.computerUse.driver", { version: state.driverVersion || "—" })}</span>}
       </div>
       {SHOW_SESSION_DETAILS && state && <details className={s.sessions}>
