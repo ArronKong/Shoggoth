@@ -1,5 +1,5 @@
 "use strict";
-const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');const {EventEmitter}=require('node:events');
+const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const assert=require('node:assert/strict');const {EventEmitter}=require('node:events');const {Worker,MessageChannel}=require('node:worker_threads');
 const {createManagedHermesHostClient,_protocol:p}=require('../app/managed-hermes-host-client');
 const root=fs.realpathSync(fs.mkdtempSync('/private/tmp/sg-managed-worker-unit-'));fs.chmodSync(root,0o700);
 const repo=path.resolve(__dirname,'..');const options=name=>({serviceUserDataRoot:root,stateDir:path.join(root,name),resourcesRoot:path.join(repo,'resources/external-plugin-host-patches'),
@@ -99,6 +99,37 @@ async function main(){const cases=[];const cleanup=[];try{
   const recovered=await actual.controller.recover({});assert.equal(recovered.adoptionSupported,false);assert.equal(recovered.active,null);
   await actual.close({operationId:'actual-close',timeoutMs:1000});assert.equal(actual.getStatus().state,'closed');
   cases.push('actual node Worker returns genuine absent manager/supervisor state; read-only recovery never fabricates adoption and owned close terminates only after absent proof');
+  assert.equal(Object.isFrozen(p),true);assert.equal(p.MAX_COMMAND_TIMEOUT_MS,3600000);assert.equal(p.DEADLINE_SKEW_MS,1000);
+  assert.equal(p.maxDeadlineMsFor('stopOwned'),61000+p.DEADLINE_SKEW_MS);assert.equal(p.maxDeadlineMsFor('request'),61000+p.DEADLINE_SKEW_MS);
+  assert.equal(p.maxDeadlineMsFor('normalizeInput'),p.MAX_COMMAND_TIMEOUT_MS+p.DEADLINE_SKEW_MS);
+  assert.equal(p.maxDeadlineMsFor('prepareCandidate'),p.MAX_COMMAND_TIMEOUT_MS+p.DEADLINE_SKEW_MS);
+  const emptySource=path.join(root,'empty-hermes-source');fs.mkdirSync(emptySource,{mode:0o700});
+  const defaultTimeoutOptions={...options('default-timeout'),sourceRoot:emptySource};fs.mkdirSync(defaultTimeoutOptions.stateDir,{mode:0o700});
+  const defaultTimeoutClient=createManagedHermesHostClient(defaultTimeoutOptions);
+  await defaultTimeoutClient.ready;
+  const normalized=await defaultTimeoutClient.controller.normalizeInput({});
+  assert.equal(normalized.inputMode,'normalized');assert.equal(normalized.sourceRoot,emptySource);
+  await assert.rejects(defaultTimeoutClient.controller.prepareCandidate({}),e=>e.code!=='MANAGED_WORKER_PROTOCOL_INVALID'&&e.code!=='MANAGED_WORKER_DISCONNECTED'&&e.code!=='MANAGED_WORKER_COMMAND_TIMEOUT');
+  assert.notEqual(defaultTimeoutClient.getStatus().state,'needs_verification');
+  assert.equal((await defaultTimeoutClient.controller.observe({})).ownership,'absent');
+  await defaultTimeoutClient.close({operationId:'default-timeout-close',timeoutMs:1000});assert.equal(defaultTimeoutClient.getStatus().state,'closed');
+  for(const [label,cmd,args] of [['stopOwned','stopOwned',{operationId:'over-deadline-stop',timeoutMs:1000}],['normalizeInput','normalizeInput',{}],['prepareCandidate','prepareCandidate',{}]]){
+    const overOptions={...options('over-deadline-'+label),sourceRoot:emptySource};fs.mkdirSync(overOptions.stateDir,{mode:0o700});
+    const channelId=crypto.randomBytes(32).toString('hex');const {port1,port2}=new MessageChannel();
+    const worker=new Worker(path.join(repo,'app/managed-hermes-host-worker.js'),{workerData:{version:1,channelId,init:p.initFor(overOptions),port:port2},transferList:[port2]});
+    try{
+      await new Promise((resolve,reject)=>{port1.once('message',frame=>{if(frame.type==='ready')resolve();else reject(Error('unexpected ready frame'));});worker.once('error',reject);});
+      const result=await new Promise((resolve,reject)=>{
+        let protoError=null,portClosed=false;const timer=setTimeout(()=>reject(Error('timed out waiting for protocol-error and port close')),5000);
+        const done=()=>{if(protoError&&portClosed){clearTimeout(timer);resolve(protoError);}};
+        port1.on('message',frame=>{if(frame.type==='protocol-error'){protoError=frame;done();}});
+        port1.once('close',()=>{portClosed=true;done();});
+        port1.postMessage({type:'command',channelId,id:'host-1',command:cmd,args,deadlineAt:Date.now()+p.maxDeadlineMsFor(cmd)+5000});
+      });
+      assert.equal(result.code,'MANAGED_WORKER_PROTOCOL_INVALID');
+    }finally{port1.close();await worker.terminate();}
+  }
+  cases.push('real Worker accepts default 1800000ms normalizeInput and prepareCandidate deadlines without protocol error and rejects frames exceeding maxDeadlineMsFor(command) by closing the port');
   process.stdout.write(JSON.stringify({status:'PASS',groups:cases.length,cases,hostStarts:0,globalWrites:0})+'\n');
 }finally{for(const item of cleanup)try{item.port?.close();}catch{}fs.rmSync(root,{recursive:true,force:true});}}
 main().catch(error=>{process.stderr.write(error.stack+'\n');process.exitCode=1;});

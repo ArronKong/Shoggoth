@@ -156,7 +156,7 @@ function handleFrame(frame){
       else{canceled.add(frame.id);if(canceled.size>128)throw failure("MANAGED_WORKER_PROTOCOL_INVALID");}return;
     }
     if(frame.type!=='command'||!p.exact(frame,['type','channelId','id','command','args','deadlineAt'])||typeof frame.id!=='string'
-      ||!/^host-\d+$/.test(frame.id)||!Number.isSafeInteger(frame.deadlineAt)||frame.deadlineAt>Date.now()+601000)
+      ||!/^host-\d+$/.test(frame.id)||!Number.isSafeInteger(frame.deadlineAt)||frame.deadlineAt>Date.now()+p.maxDeadlineMsFor(frame.command))
       throw failure("MANAGED_WORKER_PROTOCOL_INVALID");
     p.argsFor(frame.command,frame.args);
     if(frame.deadlineAt<=Date.now()){send({type:'response',id:frame.id,ok:false,result:null,error:{code:'MANAGED_WORKER_OPERATION_RETIRED'},snapshot:snapshot()});return;}
