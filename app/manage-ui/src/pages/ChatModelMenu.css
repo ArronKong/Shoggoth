@@ -105,6 +105,40 @@
   grid-template-columns: minmax(0, 1fr) 40px;
   gap: 8px;
 }
+.session-menu__search-row--with-export {
+  grid-template-columns: minmax(0, 1fr) 40px 40px;
+}
+.session-menu__create:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.session-menu__create.is-active {
+  background: color-mix(in srgb, var(--model-menu-ink) 12%, transparent);
+}
+.session-menu__export-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.session-menu__export-option {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--model-menu-ink) 18%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--model-menu-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.session-menu__export-option:hover,
+.session-menu__export-option:focus-visible {
+  background: var(--model-menu-hover);
+  outline: none;
+}
 .session-menu__create {
   display: grid;
   place-items: center;

@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import FilterTabs from "../components/FilterTabs";
 import type { CodexDesktopWriterState } from "../lib/codexDesktopWriter";
 import { SESSION_CATEGORY_ORDER, isVisibleSession, sessionCategoryOf, type SessionCategory, type SessionCategoryRow } from "../lib/sessionKind";
-import { IconPlus, IconSearch } from "./chatIcons";
+import type { ChatExportFormat } from "../lib/chatExport";
+import { IconDownload, IconPlus, IconSearch } from "./chatIcons";
 import "./ChatModelMenu.css";
 
 export interface SessionMenuRow extends SessionCategoryRow {
@@ -28,17 +29,22 @@ export default function ChatSessionMenu({
   mainSessionKey,
   onSelect,
   onCreate,
+  canExport = false,
+  onExport,
 }: {
   sessions: SessionMenuRow[];
   activeKey: string;
   mainSessionKey?: string;
   onSelect: (key: string) => void;
   onCreate: () => void;
+  canExport?: boolean;
+  onExport?: (format: ChatExportFormat) => void;
 }) {
   const sessions = useMemo(() => allSessions.filter(isVisibleSession), [allSessions]);
   const { t } = useTranslation();
   const listId = useId();
   const [open, setOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [query, setQuery] = useState("");
   // null = 全部；否则只显示该类型。与搜索框叠加生效。
   const [kindFilter, setKindFilter] = useState<SessionCategory | null>(null);
@@ -73,6 +79,7 @@ export default function ChatSessionMenu({
     if (!open) {
       setQuery("");
       setKindFilter(null);
+      setExportOpen(false);
       return;
     }
     const onDown = (e: MouseEvent) => {
@@ -151,7 +158,7 @@ export default function ChatSessionMenu({
           style={popupStyle}
         >
           <div className="model-menu__head">
-            <div className="session-menu__search-row">
+            <div className={onExport ? "session-menu__search-row session-menu__search-row--with-export" : "session-menu__search-row"}>
               <div className="model-menu__search-field">
                 <span className="model-menu__search-icon" aria-hidden="true"><IconSearch /></span>
                 <input
@@ -163,6 +170,20 @@ export default function ChatSessionMenu({
                   autoFocus
                 />
               </div>
+              {onExport && (
+                <button
+                  type="button"
+                  className={`session-menu__create session-menu__export${exportOpen ? " is-active" : ""}`}
+                  data-session-menu-export
+                  title={t("chat.exportConversation")}
+                  aria-label={t("chat.exportConversation")}
+                  aria-expanded={exportOpen}
+                  disabled={!canExport}
+                  onClick={() => setExportOpen((current) => !current)}
+                >
+                  <IconDownload />
+                </button>
+              )}
               <button
                 type="button"
                 className="session-menu__create"
@@ -176,6 +197,34 @@ export default function ChatSessionMenu({
                 <IconPlus />
               </button>
             </div>
+            {onExport && exportOpen && canExport && (
+              <div className="session-menu__export-options" role="menu" aria-label={t("chat.exportConversation")}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="session-menu__export-option"
+                  data-session-menu-export-format="markdown"
+                  onClick={() => {
+                    setOpen(false);
+                    onExport("markdown");
+                  }}
+                >
+                  {t("chat.exportMarkdown")}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="session-menu__export-option"
+                  data-session-menu-export-format="json"
+                  onClick={() => {
+                    setOpen(false);
+                    onExport("json");
+                  }}
+                >
+                  {t("chat.exportJson")}
+                </button>
+              </div>
+            )}
             {kinds.length > 1 && (
               <FilterTabs
                 className="model-menu__tabs"

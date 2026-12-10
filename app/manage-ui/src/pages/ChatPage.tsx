@@ -124,6 +124,14 @@ import {
 import ChatModelMenu from "./ChatModelMenu";
 import ChatRecoveryActions, { chatRecoveryCode, chatRecoveryCopy, type ChatRecoveryAction } from "../components/ChatRecoveryActions";
 import ChatSessionMenu from "./ChatSessionMenu";
+import ChatExportMenu from "./ChatExportMenu";
+import {
+  formatDirectChatJson,
+  formatDirectChatMarkdown,
+  sanitizeChatExportFilename,
+  saveChatExport,
+  type ChatExportFormat,
+} from "../lib/chatExport";
 import ChatMessageNavigator, { type ChatMessageNavigationEntry } from "./ChatMessageNavigator";
 import { sessionReadAt, hasUnreadReply,
   observeSessionReply, readSessionThrough, supportsSessionUnread, anchorUnreadMessage } from "../lib/chatUnread";
@@ -4419,6 +4427,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   // （广播早于切换），只能自己退避重试。每 agent 最多 3 次，成功即停。
   const capsRetryRef = useRef<Record<string, number>>({});
   const [listening, setListening] = useState(false);
+  const [exportingChat, setExportingChat] = useState(false);
   const [toast, setToast] = useState<ChatToastNotice | null>(null);
   useEffect(() => {
     if (toast?.kind !== "error") return;
@@ -9181,26 +9190,37 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     }
   };
 
-  // export the open conversation as a markdown file (client-side, no backend).
-  const exportChat = () => {
-    if (!activeKey || !messages.length) return;
-    const lines = messages.map((m) => {
-      const who = m.role === "user" ? "🧑 User" : m.role === "assistant" ? "🤖 Assistant" : m.role;
-      const body = m.parts.map((p) => p.text || "").join("\n").trim();
-      return `### ${who}${m.ts ? ` · ${new Date(m.ts).toLocaleString()}` : ""}\n\n${body}\n`;
-    });
-    const blob = new Blob([`# ${activeKey}\n\n${lines.join("\n")}`], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${activeKey.replace(/[^\w.-]+/g, "_")}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+  // Export the active conversation as Markdown or JSON (atomic desktop save with browser fallback).
+  const handleExportChat = async (format: ChatExportFormat) => {
+    if (!activeKey || !messages.length || exportingChat) return;
+    setExportingChat(true);
+    try {
+      const currentSession = sessions.find((s) => s.key === activeKey);
+      const title = currentSession ? sessionName(currentSession) : activeKey;
+      const input = {
+        sessionKey: activeKey,
+        title,
+        agentName: currentSession ? sessionName(currentSession) : undefined,
+        backend: backendOfSession(activeKey),
+        messages,
+      };
+      const content = format === "json"
+        ? formatDirectChatJson(input)
+        : formatDirectChatMarkdown(input);
+      const name = sanitizeChatExportFilename(title || activeKey, format);
+      const result = await saveChatExport({ name, content, format });
+      if (result.saved) {
+        const successToast = { text: t("chat.exportSuccess"), kind: "success" as const };
+        setToast(successToast);
+        window.setTimeout(() => setToast((current) => current === successToast ? null : current), 3200);
+      }
+    } catch {
+      const failureToast = { text: t("chat.exportFailed"), kind: "error" as const };
+      setToast(failureToast);
+    } finally {
+      setExportingChat(false);
+    }
   };
-  // Export button was removed from the composer to match the Figma design, but the
-  // logic is intentionally kept for future re-wiring. Reference it so noUnusedLocals
-  // stays happy without deleting the feature.
-  void exportChat;
 
   // attachments: read picked files to base64 data URLs (FileReader). Kinds are
   // capability-driven (getChatCapabilities): image is the universal baseline;
@@ -12122,6 +12142,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                     mainSessionKey={mainSessionKey}
                     onSelect={openSession}
                     onCreate={() => { void createChatSession(active.key); }}
+                    canExport={Boolean(activeKey && messages.length > 0 && !exportingChat)}
+                    onExport={(format) => { void handleExportChat(format); }}
                   />
                 ) : (
                   <div className="chat-header__meta" title={sessionSub(active)}>{friendlySessionLabel(active, t)}</div>
@@ -12164,6 +12186,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                   aria-expanded={activeAgentHeaderPanel === "inspiration"} aria-controls="chat-agent-panel"
                   onClick={event => toggleAgentHeaderPanel("inspiration", event.currentTarget, event.detail === 0)}>
                   {activeAgentHeaderPanel === "inspiration" ? <img src={headerPanelCloseIcon} alt="" /> : <img src={headerNoteIcon} alt="" />}</button>
+                <ChatExportMenu
+                  disabled={!activeKey || messages.length === 0}
+                  exporting={exportingChat}
+                  onExport={(format) => { void handleExportChat(format); }}
+                />
                 <button type="button" className="chat-headbtn" data-chat-agent-details
                   title={t("chat.agentOpenDetails")} aria-label={t("chat.agentOpenDetails")}
                   onClick={() => {

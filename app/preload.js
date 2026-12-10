@@ -173,6 +173,7 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
     setShortcut: value => ipcRenderer.invoke("shoggoth:desktop-inspiration:set-shortcut", value),
   },
   saveInspirationArchive: input => ipcRenderer.invoke("shoggoth:inspiration:save-archive", input),
+  saveChatExport: input => ipcRenderer.invoke("shoggoth:chat:save-export", input),
   getConfig: () => ({ ...currentConfig }),
   // Main validates frame ownership, preferences, epochs and the signal schema.
   productTelemetry: {

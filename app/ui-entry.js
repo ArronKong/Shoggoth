@@ -72,6 +72,7 @@ const { registerDesktopComputerIpc } = require("./desktop-computer-ipc");
 const { registerDesktopBrowserIpc } = require("./desktop-browser-ipc");
 const { createDesktopComputerServiceRestart } = require("./desktop-computer-service-restart");
 const { registerDesktopInspirationIpc } = require("./desktop-inspiration-ipc");
+const { registerDesktopChatExportIpc } = require("./desktop-chat-export-ipc");
 const { createDesktopInspirationController } = require("./desktop-inspiration-controller");
 const { createAppIconController } = require("./desktop-app-icon");
 const { createDesktopBackendQuitGate, createDesktopBackendStopAction } = require("./desktop-backend-stop");
@@ -914,6 +915,8 @@ registerDesktopSecretIpc({
   getRegistry: () => appBackendRegistry,
 });
 registerDesktopInspirationIpc({ ipcMain, dialog, getMainWindow: () => mainWindow,
+  getDesktopWindow: () => desktopInspiration?.getWindow() });
+registerDesktopChatExportIpc({ ipcMain, dialog, getMainWindow: () => mainWindow,
   getDesktopWindow: () => desktopInspiration?.getWindow() });
 const desktopBoardWidgetIpc = registerDesktopBoardWidgetIpc({
   ipcMain,
