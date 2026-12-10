@@ -10,6 +10,5 @@
 .icon.darkImage { background: light-dark(#242428, #242428); }
 .icon img { position: absolute; inset: 6px; display: block; width: 28px; height: 28px; object-fit: contain; }
 .icon[data-bundled-icon="quark-drive"] img { transform: scale(2); }
-.icon[data-bundled-icon="wind"] img { object-view-box: inset(7% 55% 7% 3%); clip-path: polygon(0 0, 100% 0, 100% 28%, 83% 28%, 83% 100%, 0 100%); }
 .compact { width: 28px; height: 28px; flex-basis: 28px; border-radius: 8px; font-size: 10px; }
 .compact img { inset: 4px; width: 20px; height: 20px; }

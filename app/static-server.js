@@ -1238,7 +1238,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
       }
       if (segs.length !== 3 || segs[1] !== "mcp") return sendJson(res, 410, { code: "OPEN_CONNECTOR_RETIRED", error: "OpenConnector has been retired; use MCP connectors", legacyDataPreserved: true });
-      const reads = { registry: "connector.mcp.registry.list", list: "connector.mcp.list", tools: "connector.mcp.tools.list", subjects: "connector.mcp.agents.list",
+      const reads = { registry: "connector.mcp.registry.list", "registry-featured": "connector.mcp.registry.featured", list: "connector.mcp.list", tools: "connector.mcp.tools.list", subjects: "connector.mcp.agents.list",
         "oauth-info": "connector.mcp.oauth.info", "signin-status": "connector.mcp.signin.get", approvals: "connector.mcp.approvals.list", requests: "connector.mcp.requests.list",
         "watch-connect": "connector.mcp.watch-connect.list" };
       const writes = { add: "connector.mcp.add", import: "connector.mcp.import", verify: "connector.mcp.verify", rebind: "connector.mcp.rebind",

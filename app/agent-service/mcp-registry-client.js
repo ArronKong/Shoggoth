@@ -122,7 +122,7 @@ async function readJson(response) {
   try{return JSON.parse(data);}catch{fail();}
 }
 class McpRegistryClient {
-  constructor(options={}) {this.fetch=options.fetch||require("./mcp-http-fetch").getMcpFetch();this.now=options.now||Date.now;this.ttlMs=options.ttlMs??5*60*1000;this.baseUrl=BASE;this.packageLauncher=options.packageLauncher||new McpPackageLauncher();this.cache=new Map();this.seenCursors=new Map();}
+  constructor(options={}) {this.fetch=options.fetch||require("./mcp-http-fetch").getMcpFetch();this.now=options.now||Date.now;this.ttlMs=options.ttlMs??5*60*1000;this.baseUrl=BASE;this.packageLauncher=options.packageLauncher||new McpPackageLauncher();this.cache=new Map();this.seenCursors=new Map();this.featured=Array.isArray(options.featured)?[...options.featured]:FEATURED;this.featuredConcurrency=Number.isInteger(options.featuredConcurrency)&&options.featuredConcurrency>0?options.featuredConcurrency:4;this.featuredCache=null;this.featuredInFlight=null;}
   async _fetch(url) {const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);try{return await readJson(await this.fetch(url,{signal:controller.signal,redirect:"error",headers:{accept:"application/json"}}));}catch(e){if(typeof e?.code==="string"&&e.code.startsWith("MCP_"))throw e;fail("MCP_REGISTRY_UNAVAILABLE");}finally{clearTimeout(timer);}}
   async _availability(item) {
     for(const option of item.options) {
@@ -144,6 +144,35 @@ class McpRegistryClient {
     if(nextCursor&&edges.has(nextCursor))fail("MCP_REGISTRY_CURSOR_INVALID");edges.set(cursor,nextCursor);
     const result={items,nextCursor,featured:[...FEATURED],cachedAt:this.now()};
     this.cache.set(key,result);if(this.cache.size>128)this.cache.delete(this.cache.keys().next().value);return clone(result);
+  }
+  async listFeatured() {
+    if(this.featuredCache&&this.now()-this.featuredCache.cachedAt<this.ttlMs)return clone(this.featuredCache);
+    if(this.featuredInFlight)return this.featuredInFlight.then(clone);
+    const run=(async()=>{
+      const names=[...this.featured];
+      const matched=new Array(names.length).fill(null);
+      let cursor=0,hadFailure=false;
+      const workerCount=Math.min(this.featuredConcurrency,names.length);
+      await Promise.all(Array.from({length:workerCount},async()=>{
+        while(cursor<names.length){
+          const index=cursor++;
+          const name=names[index];
+          try{
+            const page=await this.list({search:name});
+            matched[index]=page.items.find(item=>item.registryName===name)||null;
+          }catch{
+            hadFailure=true;
+          }
+        }
+      }));
+      const items=matched.filter(Boolean);
+      if(!items.length&&hadFailure)fail("MCP_REGISTRY_UNAVAILABLE");
+      const result={items,nextCursor:null,featured:names,cachedAt:this.now()};
+      this.featuredCache=result;
+      return result;
+    })();
+    this.featuredInFlight=run;
+    try{return clone(await run);}finally{if(this.featuredInFlight===run)this.featuredInFlight=null;}
   }
   async get(name,version) {
     if(!text(name,256)||!text(version,256)||!name||!version)fail("MCP_REGISTRY_REQUEST_INVALID");

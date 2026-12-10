@@ -3,6 +3,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
 const {McpRegistryClient,parseRegistryEntry,resolveOption}=require("../app/agent-service/mcp-registry-client");
 const {McpPackageLauncher}=require("../app/agent-service/mcp-package-launcher");
+const {validateConnectorParams,validateConnectorResult}=require("../app/core/connector-dto");
 const dir=path.join(__dirname,"fixtures/mcp-registry/classes"),manifest=require("./fixtures/mcp-registry/classes/manifest.json");
 const read=file=>JSON.parse(fs.readFileSync(path.join(dir,file),"utf8"));
 test("registry numeric abort errors remain safe retryable failures without poisoning the cache",async()=>{
@@ -60,4 +61,67 @@ test("malformed, floating and secret-argument records cannot produce executable 
  assert.throws(()=>parseRegistryEntry(read("synthetic-invalid-shape.json")),{code:"MCP_REGISTRY_RESPONSE_INVALID"});
  for(const file of["synthetic-invalid-versions.json","synthetic-secret-argv.json"])assert.deepEqual(parseRegistryEntry(read(file)).options,[]);
  const original=read("recorded-fork.json");for(const patch of[{status:"deleted"},{isLatest:false}]){const entry=structuredClone(original);Object.assign(entry._meta["io.modelcontextprotocol.registry/official"],patch);assert.equal(parseRegistryEntry(entry),null);}
+});
+test("listFeatured aggregates exact registryName matches with bounded concurrency, TTL cache and in-flight deduplication",async()=>{
+ const base=read("../io.github.github__github-mcp-server.json");
+ const names=["com.example/a","com.example/b","com.example/c","com.example/d","com.example/e","com.example/f"];
+ const makeEntry=name=>{const e=structuredClone(base);e.server.name=name;e.server.title=`Title ${name}`;return e;};
+ let now=1000,calls=0,inFlight=0,maxInFlight=0;
+ const client=new McpRegistryClient({featured:names,featuredConcurrency:2,ttlMs:5*60*1000,now:()=>now,fetch:async raw=>{
+  const search=new URL(raw).searchParams.get("search");
+  calls++;inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);
+  await new Promise(resolve=>setTimeout(resolve,15));
+  inFlight--;
+  // Return an unrelated noise entry alongside the exact match to verify exact registryName filtering.
+  const noise=makeEntry(`${search}-unrelated`);
+  return new Response(JSON.stringify({servers:[noise,makeEntry(search)],metadata:{}}));
+ }});
+ const [first,second]=await Promise.all([client.listFeatured(),client.listFeatured()]);
+ assert.equal(calls,names.length,"concurrent listFeatured calls share a single in-flight batch");
+ assert.ok(maxInFlight<=2,`bounded concurrency exceeded: ${maxInFlight}`);
+ assert.deepEqual(first.items.map(i=>i.registryName),names);
+ assert.deepEqual(second,first);
+ assert.notEqual(first,second,"deduplicated callers receive independent clones");
+ first.items[0].name="mutated";
+ const cached=await client.listFeatured();
+ assert.equal(calls,names.length,"TTL cache avoids upstream calls");
+ assert.equal(cached.items[0].name,"Title com.example/a","mutating caller result cannot poison cache");
+ assert.equal(cached.nextCursor,null);
+ assert.deepEqual(cached.featured,names);
+ assert.deepEqual(validateConnectorParams("connector.mcp.registry.featured",{}),{});
+ assert.throws(()=>validateConnectorParams("connector.mcp.registry.featured",{search:"x"}));
+ assert.deepEqual(validateConnectorResult("connector.mcp.registry.featured",cached),cached);
+ // After TTL expires, listFeatured fetches fresh data.
+ now+=5*60*1000;
+ const refreshed=await client.listFeatured();
+ assert.equal(calls,names.length*2,"expired TTL triggers refresh");
+ assert.equal(refreshed.cachedAt,now);
+});
+test("listFeatured degrades gracefully on partial failures and throws MCP_REGISTRY_UNAVAILABLE without caching on total failure",async()=>{
+ const base=read("../io.github.github__github-mcp-server.json");
+ const names=["com.example/ok","com.example/fail"];
+ const makeEntry=name=>{const e=structuredClone(base);e.server.name=name;return e;};
+ // Partial failure: one fails, one succeeds -> returns available entry.
+ const partialClient=new McpRegistryClient({featured:names,fetch:async raw=>{
+  const search=new URL(raw).searchParams.get("search");
+  if(search==="com.example/fail")throw new DOMException("timeout","TimeoutError");
+  return new Response(JSON.stringify({servers:[makeEntry(search)],metadata:{}}));
+ }});
+ const partial=await partialClient.listFeatured();
+ assert.deepEqual(partial.items.map(i=>i.registryName),["com.example/ok"]);
+ assert.deepEqual(validateConnectorResult("connector.mcp.registry.featured",partial),partial);
+ // Total failure: throws MCP_REGISTRY_UNAVAILABLE and does not cache the failure so retry succeeds.
+ let failAll=true,attempts=0;
+ const retryClient=new McpRegistryClient({featured:names,fetch:async raw=>{
+  attempts++;
+  if(failAll)throw new DOMException("offline","AbortError");
+  const search=new URL(raw).searchParams.get("search");
+  return new Response(JSON.stringify({servers:[makeEntry(search)],metadata:{}}));
+ }});
+ await assert.rejects(retryClient.listFeatured(),{code:"MCP_REGISTRY_UNAVAILABLE",message:"MCP_REGISTRY_UNAVAILABLE"});
+ assert.equal(attempts,names.length);
+ failAll=false;
+ const recovered=await retryClient.listFeatured();
+ assert.deepEqual(recovered.items.map(i=>i.registryName),names);
+ assert.equal(attempts,names.length*2,"total failure must not poison cache");
 });

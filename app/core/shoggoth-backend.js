@@ -4342,7 +4342,7 @@ class ShoggothBackend extends AgentBackend {
       // Discovery/registration can perform several sequential network requests.
       if (method === "connector.mcp.signin.start") timeoutMs = 10 * 60_000;
       // Registry fetches have their own 15-second deadline; IPC must allow that request to settle.
-      if (method === "connector.mcp.registry.list") timeoutMs = MCP_REGISTRY_TIMEOUT_MS;
+      if (method === "connector.mcp.registry.list" || method === "connector.mcp.registry.featured") timeoutMs = MCP_REGISTRY_TIMEOUT_MS;
       if (LARK_CLI_METHODS.includes(method)) timeoutMs = method === "connector.lark.install" ? 90 * 60 * 1000 + 10_000
         : method === "connector.lark.setup.status" ? 130_000 : 30_000;
       if (OFFICIAL_SKILL_METHODS.includes(method)) timeoutMs = method === "connector.official.install" ? 90 * 60 * 1000 + 10_000
