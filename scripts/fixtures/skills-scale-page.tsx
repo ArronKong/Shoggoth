@@ -135,7 +135,8 @@ scope.runSkillsScalePage = async (width: number, backend: string) => {
   await wait(() => cardNames().length === batchSize && cardNames()[0] === expectedName(0), "first " + backend + " batch");
   await frame();
   checked(!document.querySelector(".skill-pagination"), "pagination must be absent");
-  checked(!document.querySelector('input[type="search"]'), "search must be hidden");
+  checked(!!document.querySelector('input[type="search"]'), "search capsule must be visible");
+  checked(!!document.querySelector('.ui-toolbar [role="tablist"][aria-label="Skill status filter"]'), "status filter tabs must be visible");
   checked(!document.querySelector('.ui-toolbar [role="combobox"]'), "Agent filter must be hidden");
   checked(!document.querySelector('[aria-label="自动学习"]'), "automatic learning card must be hidden");
   checked(![...document.querySelectorAll(".ui-toolbar button")].some(button => button.textContent?.includes("Install")),
@@ -230,7 +231,7 @@ scope.runStandaloneMcpRepair = async (width: number) => {
   document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')?.click();
   showDisabledMcp = true;
   const shoggothTab = document.querySelector<HTMLElement>('[role="tab"][aria-label="Shoggoth"]')!;
-  const otherTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab !== shoggothTab)!;
+  const otherTab = document.querySelector<HTMLElement>('[role="tab"][aria-label="OpenClaw"]')!;
   checked(Boolean(otherTab), "missing secondary backend tab for MCP remount");
   otherTab.click();
   await frame();

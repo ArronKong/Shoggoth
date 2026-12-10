@@ -47,10 +47,11 @@ export function OfficialSkillRecommendation({ definition, model, onOpen, onAdd }
     {!data?.canRemove && <ConnectorAddButton name={definition.name} disabled={model.busy || !data || !!model.error} onClick={onAdd || onOpen} />}
   </div>;
 }
-export function OfficialSkillInstalledRows({ model, servers, onOpen }: { model: Model; servers?: McpServer[]; onOpen: (id: OfficialConnectorId) => void }) {
+export function OfficialSkillInstalledRows({ model, servers, onOpen, filter }: { model: Model; servers?: McpServer[]; onOpen: (id: OfficialConnectorId) => void; filter?: (definition: OfficialConnectorDefinition) => boolean }) {
   const { t } = useTranslation();
   return <>{model.data?.items.filter(item => item.canRemove).map(item => {
     const definition = officialConnectorDefinitions.find(value => value.id === item.id)!;
+    if (filter && !filter(definition)) return null;
     const ready = item.state === "installed" && servers?.some(server => server.id === item.serverId && server.status === "ready");
     return <li key={item.id} className={s.installedItem} data-official-installed={item.id}>
       <button type="button" className={s.installedOpen} aria-label={`${t("mcpConnectors.manage")} ${definition.name}`} onClick={() => onOpen(item.id)}>

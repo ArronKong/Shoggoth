@@ -595,6 +595,9 @@ console.log('PASS installed dialog identities: registry, eight official componen
   if(name==='../components/AppleDeviceConnectors')return {AppleDeviceRows:()=>null,useAppleDeviceConnectors:()=>({count:0})};
   if(name==='../components/McpConnectorIcon')return {__esModule:true,default:props=>React.createElement('i',{'data-icon':props.iconId||props.identity})};
   if(name==='../components/PageHead')return {PageHead:()=>null};
+  if(name==='../components/SearchCapsule')return {__esModule:true,default:()=>null};
+  if(name==='../components/FilterTabs')return {__esModule:true,default:()=>null};
+  if(name==='../lib/catalogFilter')return load('../app/manage-ui/src/lib/catalogFilter.ts',uiRequire,{TextEncoder});
   if(name==='../components/Modal')return {__esModule:true,default:({children, footer, subtitle,title})=>React.createElement('section',{'data-unavailable-dialog':true},React.createElement('header',{},title), children, React.createElement("p", {}, subtitle), footer)};
   if(name==='../../../core/flightaware-connector-policy.json')return {__esModule:true,default:JSON.parse(fs.readFileSync(new URL('../app/core/flightaware-connector-policy.json',import.meta.url),'utf8'))};
  if(name.endsWith('.module.css'))return {__esModule:true,default:{}};

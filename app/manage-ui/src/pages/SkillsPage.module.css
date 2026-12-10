@@ -139,6 +139,18 @@
   background: var(--ui-text-1);
 }
 
+.emptyFilter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.emptyFilter > p {
+  margin: 0;
+}
+
 @media (max-width: 600px) {
   .detailModal {
     max-width: calc(100vw - 32px);

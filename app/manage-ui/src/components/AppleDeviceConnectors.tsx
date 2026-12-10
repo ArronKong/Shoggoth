@@ -83,7 +83,7 @@ const operations = {
   reminders: [["lists", "listReminderLists"], ["search", "readReminders"], ["get", "readReminder"], ["create", "createReminder"], ["update", "changeReminder"], ["delete", "deleteReminder"]],
 };
 
-export function AppleDeviceRows({ model, installed }: { model: Model; installed: boolean }) {
+export function AppleDeviceRows({ model, installed, filter, renderModal = installed }: { model: Model; installed: boolean; filter?: (id: AppleDeviceResource) => boolean; renderModal?: boolean }) {
   const { t } = useTranslation(), confirm = useConfirm();
   const tr = (key: string, values?: Record<string, unknown>) => t(`appleDevices.${key}`, values);
   const { status, loading, loadError, busy, actionError, refresh, mutate, policy, selected, setSelected, pending, added, storageError, setStorageError } = model;
@@ -110,11 +110,12 @@ export function AppleDeviceRows({ model, installed }: { model: Model; installed:
   return <>{resources.map(id => {
     const entry = status?.resources.find(item => item.id === id) || unconnected(id);
     if (added(entry) !== installed) return null;
+    if (filter && !filter(id)) return null;
     const entryName = tr(`resources.${id}.name`), ready = available && entry.enabled && entry.authorization === "fullAccess";
     return installed ? <li className={c.installedItem} key={id} data-device-installed={id}><button type="button" className={c.installedOpen} aria-label={`${t("mcpConnectors.manage")} ${entryName}`} onClick={() => setSelected(id)}><DeviceIcon resource={id} /><span className={c.installedLabel}><strong>{entryName}</strong>{!ready && <small className={c.connectionHint}>{t("mcpConnectors.flow.notConnected")}</small>}</span></button></li>
       : <div className={c.service} key={id} data-device-recommendation={id}><button type="button" className={c.serviceOpen} onClick={() => setSelected(id)}><DeviceIcon resource={id} /><span className={c.serviceText}><strong>{entryName}</strong><small>{tr(`resources.${id}.description`)}</small></span></button><ConnectorAddButton name={entryName} onClick={() => stage(id)} /></div>;
   })}
-  {installed && resource && <Modal open title={<span className={c.dialogIdentity}><DeviceIcon resource={resource.id} />{name}</span>} onClose={() => setSelected(null)} dismissible={!busy} width={640} variant="connector" subtitle={tr(`resources.${resource.id}.description`)} footer={footer}>
+  {renderModal && resource && <Modal open title={<span className={c.dialogIdentity}><DeviceIcon resource={resource.id} />{name}</span>} onClose={() => setSelected(null)} dismissible={!busy} width={640} variant="connector" subtitle={tr(`resources.${resource.id}.description`)} footer={footer}>
     <article className={c.detail} data-resource={resource.id} aria-label={name}>
       <ConnectorTools overview description={tr(`resources.${resource.id}.description`)} items={operations[resource.id].map(([operation, label]) => ({ name: `apple_${resource.id}_${operation}`, description: tr(`approvalActions.${label}`) }))} />
       <section className={c.connectionPanel}>

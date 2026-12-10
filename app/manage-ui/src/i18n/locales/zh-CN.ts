@@ -2838,6 +2838,8 @@ const zhCN = {
     filterOn: "已启用",
     filterOff: "已停用",
     noMatch: "没有匹配的技能。",
+    clearFilters: "清除筛选",
+    matchingStatLine: "匹配 {{matched}} / {{total}} 个技能",
     paginationAria: "技能分页",
     scrollToLoad: "继续向下滚动加载更多技能",
     retryLoad: "重试加载",
