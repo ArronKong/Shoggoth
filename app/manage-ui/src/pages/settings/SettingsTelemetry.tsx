@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "../../components/Field";
-import { getDesktopProductTelemetry } from "../../api/client";
+import { canOpenDesktopLogsFolder, getDesktopProductTelemetry, openDesktopLogsFolder } from "../../api/client";
 import { changeTelemetrySetting, useTelemetrySettings } from "../../lib/productTelemetry";
 
 export default function SettingsTelemetry() {
@@ -9,6 +9,7 @@ export default function SettingsTelemetry() {
   const { settings, saving, error } = useTelemetrySettings();
   const [diagnostic, setDiagnostic] = useState<"saving" | "saved" | "failed" | null>(null);
   const bridge = getDesktopProductTelemetry();
+  const canOpenLogs = canOpenDesktopLogsFolder();
   const text = (key: string) => t("settings.telemetry." + key);
   const disabled = saving || !settings?.available || Boolean(settings.disabledReason);
   const hint = settings?.disabledReason ?? (settings?.detailedEnabled === false ? "basicOnly" : "enabledHint");
@@ -42,8 +43,12 @@ export default function SettingsTelemetry() {
           <p role="status">{text(diagnostic === "saved" ? "diagnosticSaved"
             : diagnostic === "failed" ? "diagnosticFailed" : "diagnosticHint")}</p>
         </div>
-        <button type="button" className="btn-secondary btn-sm" disabled={!bridge?.saveDiagnosticFile || diagnostic === "saving"}
-          onClick={() => void saveDiagnostic()}>{text("createDiagnostic")}</button>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", flexShrink: 0 }}>
+          <button type="button" className="btn-secondary btn-sm" disabled={!canOpenLogs}
+            onClick={() => void openDesktopLogsFolder()}>{text("openLogsFolder")}</button>
+          <button type="button" className="btn-secondary btn-sm" disabled={!bridge?.saveDiagnosticFile || diagnostic === "saving"}
+            onClick={() => void saveDiagnostic()}>{text("createDiagnostic")}</button>
+        </div>
       </div>
     </div>
     {error && <p className="field-error" role="alert">{text(error)}</p>}

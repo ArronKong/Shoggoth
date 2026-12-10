@@ -130,7 +130,9 @@ test("ordinary resource errors stay generic, and failed lazy pages preserve the 
   assert.equal(f.manager.notices.at(-1).title, f.t("common.uiResourceUnavailable"));
   assert.equal(f.manager.notices.at(-1).id, "system-UI_RESOURCE_UNAVAILABLE");
   assert.equal(f.subscriptions(), 1, "notification bridge remains mounted after page failure");
-  const button = tree.root.findByType("button");
+  const buttons = tree.root.findAllByType("button");
+  const button = buttons.find(b => b.props["data-crash-action"] === "reload");
+  assert.ok(button, "Reload Window button must be rendered");
   assert.equal(button.props.children, f.t("common.reloadPage"));
   act(() => button.props.onClick()); assert.equal(f.window.reloads, 1);
   act(() => tree.update(render("/settings", React.createElement(Healthy))));

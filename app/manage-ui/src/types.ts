@@ -30,11 +30,20 @@ export type TelemetryPayload =
   | { kind: "onboarding_step"; payload: { step: TelemetryStep } };
 export type TelemetrySignal = TelemetryPayload & { collectionEpoch: string };
 
+export interface DesktopUiCrashPayload {
+  message: string;
+  stack?: string;
+  componentStack?: string;
+  route?: string;
+}
+
 export interface DesktopProductTelemetryBridge {
   record: (signal: TelemetrySignal) => void;
   getSettings: () => Promise<TelemetrySettings | null>;
   setEnabled: (enabled: boolean) => Promise<TelemetrySettingResult | null>;
   saveDiagnosticFile: () => Promise<"saved" | "canceled" | "failed">;
+  openLogsFolder?: (relativeFile?: string) => Promise<"opened" | "failed">;
+  recordUiCrash?: (payload: DesktopUiCrashPayload) => Promise<boolean>;
 }
 
 // The backends pass OpenClaw's CronSchedule through as a superset, so a few

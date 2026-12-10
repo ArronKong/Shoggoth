@@ -80,6 +80,9 @@ const { registerDesktopScreenshotIpc } = require("./desktop-screenshot-ipc");
 const { registerDesktopTypewriterSoundIpc } = require("./desktop-typewriter-sound-ipc");
 const { registerDesktopChatClipboardIpc } = require("./desktop-chat-clipboard-ipc");
 const { registerDesktopTelemetryIpc } = require("./desktop-telemetry-ipc");
+const { buildHelpMenuTemplate } = require("./help-menu");
+const { ensureLogsDir } = require("./core/rotating-log");
+const { writeDesktopExport } = require("./desktop-export-file");
 const { createDesktopAppUpdateController, readReleaseMarker } = require("./desktop-app-update");
 const { createDesktopAppInstallPreparation } = require("./desktop-app-install-preparation");
 const { createProductTelemetry } = require("./core/product-telemetry");
@@ -202,6 +205,13 @@ const NATIVE_STRINGS = {
     "menu.edit": "编辑",
     "menu.view": "视图",
     "menu.window": "窗口",
+    "menu.help": "帮助",
+    "menu.help.documentation": "文档",
+    "menu.help.reportIssue": "报告问题",
+    "menu.help.openLogsFolder": "打开日志文件夹",
+    "menu.help.saveDiagnosticReport": "保存诊断报告…",
+    "menu.help.troubleshooting": "故障排除",
+    "menu.help.toggleDevTools": "切换开发者工具",
     "settings.missingPath": "缺少 CLI 路径",
     "controlUi.missing.title": "Control UI 缺失",
     "controlUi.missing.body": "未找到 {path}/index.html。\n请先运行: npm run build:manage",
@@ -223,6 +233,13 @@ const NATIVE_STRINGS = {
     "menu.edit": "Edit",
     "menu.view": "View",
     "menu.window": "Window",
+    "menu.help": "Help",
+    "menu.help.documentation": "Documentation",
+    "menu.help.reportIssue": "Report an Issue",
+    "menu.help.openLogsFolder": "Open Logs Folder",
+    "menu.help.saveDiagnosticReport": "Save Diagnostic Report…",
+    "menu.help.troubleshooting": "Troubleshooting",
+    "menu.help.toggleDevTools": "Toggle Developer Tools",
     "settings.missingPath": "Missing CLI path",
     "controlUi.missing.title": "Control UI missing",
     "controlUi.missing.body":
@@ -833,13 +850,35 @@ function buildMenu() {
         { role: "zoomOut" },
         { type: "separator" },
         { role: "togglefullscreen" },
-        ...(!app.isPackaged ? [{ role: "toggleDevTools" }] : []),
       ],
     },
     {
       label: T("menu.window"),
       submenu: [{ role: "minimize" }, { role: "zoom" }, ...(isMac ? [{ role: "front" }] : [])],
     },
+    buildHelpMenuTemplate({
+      T,
+      openExternal: (url) => { void shell.openExternal(url); },
+      openLogsFolder: () => {
+        const logsDir = getBootstrappedDesktopPaths(app).logsDir;
+        if (ensureLogsDir(logsDir)) void shell.openPath(logsDir);
+      },
+      saveDiagnosticReport: async () => {
+        try {
+          const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+          const choice = await dialog.showSaveDialog(owner, {
+            defaultPath: "Shoggoth-diagnostics.txt",
+            filters: [{ name: "Shoggoth", extensions: ["txt"] }],
+            properties: ["createDirectory", "showOverwriteConfirmation"],
+          });
+          if (choice.canceled || !choice.filePath) return;
+          const summary = localDiagnosticSummary(getBootstrappedDesktopPaths(app).runtimeDir, APP_VERSION, process.platform);
+          await writeDesktopExport(choice.filePath, summary);
+        } catch {
+          /* best-effort */
+        }
+      },
+    }),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -1061,7 +1100,8 @@ if (!gotLock) {
       });
       desktopTelemetryIpc = registerDesktopTelemetryIpc({
         ipcMain, getMainWindow: () => mainWindow, getUiOrigin: () => serverOrigin,
-        powerMonitor, telemetry: productTelemetry, dialog,
+        powerMonitor, telemetry: productTelemetry, dialog, shell,
+        getLogsDir: () => getBootstrappedDesktopPaths(app).logsDir,
         diagnosticSummary: () => localDiagnosticSummary(getBootstrappedDesktopPaths(app).runtimeDir, APP_VERSION, process.platform),
       });
     } catch {
@@ -1159,7 +1199,7 @@ if (!gotLock) {
     const workAdmissionGate = createWorkAdmissionGate();
     const openclawHostController = createOpenclawHostController();
     const hermesModelMutationGate = createHermesModelMutationGate();
-    const registry = new BackendRegistry();
+    const registry = new BackendRegistry({ logsDir: shoggothServicePaths.logsDir });
     proactiveUiRegistry = registry;
     let openclawBackend, managedOpenClawModelChange;
     const withdrawOpenClawEndpoint = async () => {
