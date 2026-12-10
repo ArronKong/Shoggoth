@@ -73,7 +73,7 @@ function resolveLocalRef(root, reference) {
   let cursor = root;
   for (const rawSegment of reference.slice(2).split("/")) {
     const segment = decodePointerSegment(rawSegment);
-    if (!cursor || typeof cursor !== "object" || !Object.prototype.hasOwnProperty.call(cursor, segment)) {
+    if (!cursor || typeof cursor !== "object" || !Object.hasOwn(cursor, segment)) {
       return null;
     }
     cursor = cursor[segment];
@@ -124,7 +124,7 @@ function validateSchemaValue(schema, value, root = schema, location = "$", state
     context.refs.delete(refKey);
     return context.errors;
   }
-  if (Object.prototype.hasOwnProperty.call(schema, "const") && !deepEqual(schema.const, value)) fail("const");
+  if (Object.hasOwn(schema, "const") && !deepEqual(schema.const, value)) fail("const");
   if (Array.isArray(schema.enum) && !schema.enum.some((entry) => deepEqual(entry, value))) fail("enum");
   if (schema.type) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
@@ -214,14 +214,14 @@ function validateSchemaValue(schema, value, root = schema, location = "$", state
     if (Number.isInteger(schema.minProperties) && keys.length < schema.minProperties) fail("minProperties");
     if (Number.isInteger(schema.maxProperties) && keys.length > schema.maxProperties) fail("maxProperties");
     for (const required of schema.required || []) {
-      if (!Object.prototype.hasOwnProperty.call(value, required)) fail("required", `${location}.${required}`);
+      if (!Object.hasOwn(value, required)) fail("required", `${location}.${required}`);
     }
     const properties = schema.properties || {};
     const patternProperties = schema.patternProperties || {};
     for (const key of keys) {
       const childLocation = `${location}.${key}`;
       let covered = false;
-      if (Object.prototype.hasOwnProperty.call(properties, key)) {
+      if (Object.hasOwn(properties, key)) {
         covered = true;
         validateSchemaValue(properties[key], value[key], root, childLocation, context);
       }

@@ -106,7 +106,7 @@ function providerState(parsed, providerKey) {
 function mergeModelEntry(before, model) {
   const next = before && typeof before === "object" ? clone(before) : {};
   for (const field of ["id", "name", "contextWindow", "maxTokens", "reasoning"]) {
-    if (Object.prototype.hasOwnProperty.call(model || {}, field)) next[field] = clone(model[field]);
+    if (Object.hasOwn(model || {}, field)) next[field] = clone(model[field]);
   }
   if (!next.name) next.name = next.id;
   if (!Array.isArray(next.input)) next.input = ["text"];
@@ -548,10 +548,10 @@ function createOpenClawModelChange({
           afterDigest: providerPublicDigest({
             ...provider,
             ...(safeSpec.patch?.clearBaseUrl === true ? { baseUrl: "" } : {}),
-            ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "baseUrl")
+            ...(Object.hasOwn(safeSpec.patch || {}, "baseUrl")
               ? { baseUrl: safeSpec.patch.baseUrl }
               : {}),
-            ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "api")
+            ...(Object.hasOwn(safeSpec.patch || {}, "api")
               ? { api: safeSpec.patch.api }
               : {}),
           }),
@@ -654,7 +654,7 @@ function createOpenClawModelChange({
       const providerPatch = {};
       if (safeSpec.patch?.clearBaseUrl === true) providerPatch.baseUrl = null;
       for (const field of ["baseUrl", "api"]) {
-        if (Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, field)) providerPatch[field] = safeSpec.patch[field];
+        if (Object.hasOwn(safeSpec.patch || {}, field)) providerPatch[field] = safeSpec.patch[field];
       }
       if (safeSpec.patch?.clearApiKey === true) providerPatch.apiKey = null;
       else if (secretEnvelope?.apiKey) providerPatch.apiKey = secretEnvelope.apiKey;
@@ -937,7 +937,7 @@ function createOpenClawModelChange({
   const modelMatchesJournal = (current, expected) => {
     if (!current || !expected) return false;
     for (const field of ["id", "name", "contextWindow", "maxTokens", "reasoning"]) {
-      if (Object.prototype.hasOwnProperty.call(expected, field)
+      if (Object.hasOwn(expected, field)
         && stableJson(current[field]) !== stableJson(expected[field])) return false;
     }
     return true;

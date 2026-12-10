@@ -170,6 +170,8 @@ jobs:
           node scripts/third-party-licenses-unit.mjs
       - name: Isolated release-policy and transport checks
         run: |
+          node scripts/check-object-hasown.cjs
+          node scripts/check-object-hasown-unit.cjs
           node --test scripts/static-ui-assets-regression.cjs
           node --test scripts/system-issue-unit.cjs
           node scripts/system-issue-ui-unit.mjs

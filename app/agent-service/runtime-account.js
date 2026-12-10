@@ -167,7 +167,7 @@ function exactRuntimeAccount(record) {
   }
   for (const field of fields) {
     const descriptor = descriptors[field];
-    if (!descriptor?.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")) {
       throw invalidRuntimeAccount(`RuntimeAccount.${field} must be an enumerable data property`);
     }
   }
@@ -284,7 +284,7 @@ function profileRuntime(profile) {
       "AgentProfile cannot be inspected safely",
     );
   }
-  if (!descriptor?.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, "value")
+  if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")
     || !validRuntime(descriptor.value)) {
     throw runtimeAccountError("RUNTIME_ACCOUNT_PROFILE_INVALID", "AgentProfile.runtime is invalid");
   }

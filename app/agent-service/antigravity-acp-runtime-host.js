@@ -709,7 +709,7 @@ class AntigravityAcpRuntimeHost {
 
   _acpMode(permissionMode) {
     if (permissionMode !== undefined && permissionMode !== null) {
-      if (!Object.prototype.hasOwnProperty.call(ACP_MODES, permissionMode)) {
+      if (!Object.hasOwn(ACP_MODES, permissionMode)) {
         throw hostError("RUNTIME_PERMISSION_POLICY_INVALID", "Antigravity permission mode is invalid");
       }
       return ACP_MODES[permissionMode];

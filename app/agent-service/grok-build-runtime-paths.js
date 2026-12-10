@@ -71,7 +71,7 @@ function resolveGrokBuildBinary(options = {}) {
 function normalizeGrokBuildPermissionPolicy(value = DEFAULT_GROK_BUILD_PERMISSION_POLICY) {
   if (!value || typeof value !== "object" || Array.isArray(value)
     || !new Set(["untrusted", "on-failure", "on-request", "never"]).has(value.approvalPolicy)
-    || !Object.prototype.hasOwnProperty.call(SANDBOX_PROFILES, value.sandbox)) {
+    || !Object.hasOwn(SANDBOX_PROFILES, value.sandbox)) {
     throw runtimeError(
       "GROK_BUILD_PERMISSION_POLICY_INVALID",
       "Grok Build permission policy is invalid",

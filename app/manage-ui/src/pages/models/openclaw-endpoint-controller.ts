@@ -193,7 +193,7 @@ function sameModels(endpoint: CustomEndpoint | undefined, expected: string[]): b
 function endpointMatches(plan: FrozenPlan, endpoint: CustomEndpoint | undefined): boolean {
   if (!endpoint || !sameModels(endpoint, plan.target.models ?? [])) return false;
   if (endpoint.baseUrl !== plan.target.baseUrl) return false;
-  if (Object.prototype.hasOwnProperty.call(plan.target, "api") && endpoint.api !== plan.target.api) {
+  if (Object.hasOwn(plan.target, "api") && endpoint.api !== plan.target.api) {
     return false;
   }
   if (plan.secret && !endpoint.hasApiKey) return false;
@@ -527,7 +527,7 @@ export function createOpenClawEndpointController(
       if (id !== plan.source.id) patch.renameTo = id;
       if (plan.target.baseUrl !== plan.source.baseUrl) patch.baseUrl = plan.target.baseUrl;
       if (
-        Object.prototype.hasOwnProperty.call(plan.target, "api")
+        Object.hasOwn(plan.target, "api")
         && plan.target.api !== plan.source.api
       ) {
         patch.api = plan.target.api;

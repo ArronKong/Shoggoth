@@ -41,7 +41,7 @@ function assertExactKeys(value, keys) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === keys.length
-    && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+    && keys.every((key) => Object.hasOwn(value, key));
 }
 
 function decodeCiphertext(value) {
@@ -381,7 +381,7 @@ class EncryptedSecretStore {
       } finally {
         if (plaintextBytes) plaintextBytes.fill(0);
       }
-      if (!Object.prototype.hasOwnProperty.call(this.container.credentials, credentialRef)
+      if (!Object.hasOwn(this.container.credentials, credentialRef)
         && Object.keys(this.container.credentials).length >= MAX_CREDENTIALS) {
         throw secretError("SECRET_STORE_CAPACITY", "密文容器已满");
       }

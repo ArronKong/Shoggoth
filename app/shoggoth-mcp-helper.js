@@ -150,7 +150,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function isCanonicalBase64Url(value, bytes) {
@@ -430,7 +430,7 @@ function dataErrorCode(error) {
       seen.add(current);
       const descriptor = Object.getOwnPropertyDescriptor(current, "code");
       if (descriptor) {
-        return Object.prototype.hasOwnProperty.call(descriptor, "value")
+        return Object.hasOwn(descriptor, "value")
           && typeof descriptor.value === "string" ? descriptor.value : "";
       }
       current = Object.getPrototypeOf(current);
@@ -518,7 +518,7 @@ function cloneMcpServiceResult(value, state = { nodes: 0 }, depth = 0) {
     } catch {
       throw helperError("MCP_HELPER_RESPONSE_INVALID", "mcp_helper_response_invalid");
     }
-    const length = lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, "value")
+    const length = lengthDescriptor && Object.hasOwn(lengthDescriptor, "value")
       ? lengthDescriptor.value : -1;
     if (keys.some((key) => key !== "length"
       && !(typeof key === "string" && /^(?:0|[1-9][0-9]*)$/u.test(key)))
@@ -532,7 +532,7 @@ function cloneMcpServiceResult(value, state = { nodes: 0 }, depth = 0) {
         throw helperError("MCP_HELPER_RESPONSE_INVALID", "mcp_helper_response_invalid");
       }
       if (!descriptor || descriptor.enumerable !== true
-        || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+        || !Object.hasOwn(descriptor, "value")) {
         throw helperError("MCP_HELPER_RESPONSE_INVALID", "mcp_helper_response_invalid");
       }
       result.push(cloneMcpServiceResult(descriptor.value, state, depth + 1));
@@ -556,7 +556,7 @@ function cloneMcpServiceResult(value, state = { nodes: 0 }, depth = 0) {
     try { descriptor = Object.getOwnPropertyDescriptor(value, key); } catch {
       throw helperError("MCP_HELPER_RESPONSE_INVALID", "mcp_helper_response_invalid");
     }
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, "value")
+    if (!descriptor || !Object.hasOwn(descriptor, "value")
       || descriptor.enumerable !== true) {
       throw helperError("MCP_HELPER_RESPONSE_INVALID", "mcp_helper_response_invalid");
     }
@@ -571,7 +571,7 @@ function cloneMcpServiceResult(value, state = { nodes: 0 }, depth = 0) {
 }
 
 function validateInitializeParams(params) {
-  const hasMeta = params && Object.prototype.hasOwnProperty.call(params, "_meta");
+  const hasMeta = params && Object.hasOwn(params, "_meta");
   const clientInfo = params?.clientInfo;
   const clientInfoFields = ["name", "version", ...["title", "description", "websiteUrl"]
     .filter((field) => Object.hasOwn(clientInfo ?? {}, field))];
@@ -581,7 +581,7 @@ function validateInitializeParams(params) {
   const extensionCapabilitiesValid = capabilityKeys
     .filter((key) => !knownCapabilities.has(key))
     .every((key) => boundedJsonObject(capabilities[key], MCP_INITIALIZE_CAPABILITIES_MAX_BYTES));
-  const experimentalValid = !Object.prototype.hasOwnProperty.call(capabilities || {}, "experimental")
+  const experimentalValid = !Object.hasOwn(capabilities || {}, "experimental")
     || (boundedJsonObject(capabilities.experimental, MCP_INITIALIZE_CAPABILITIES_MAX_BYTES)
       && Object.values(capabilities.experimental).every(
         (value) => boundedJsonObject(value, MCP_INITIALIZE_CAPABILITIES_MAX_BYTES),
@@ -590,15 +590,15 @@ function validateInitializeParams(params) {
     capabilities, MCP_INITIALIZE_CAPABILITIES_MAX_BYTES,
   ) && extensionCapabilitiesValid
     && experimentalValid
-    && (!Object.prototype.hasOwnProperty.call(capabilities, "roots")
+    && (!Object.hasOwn(capabilities, "roots")
       || exactObject(capabilities.roots,
-        Object.prototype.hasOwnProperty.call(capabilities.roots || {}, "listChanged")
+        Object.hasOwn(capabilities.roots || {}, "listChanged")
           ? ["listChanged"] : [])
       && (capabilities.roots.listChanged === undefined
         || typeof capabilities.roots.listChanged === "boolean"))
-    && (!Object.prototype.hasOwnProperty.call(capabilities, "sampling")
+    && (!Object.hasOwn(capabilities, "sampling")
       || boundedJsonObject(capabilities.sampling, MCP_INITIALIZE_CAPABILITIES_MAX_BYTES))
-    && (!Object.prototype.hasOwnProperty.call(capabilities, "elicitation")
+    && (!Object.hasOwn(capabilities, "elicitation")
       || boundedJsonObject(capabilities.elicitation, MCP_INITIALIZE_CAPABILITIES_MAX_BYTES));
   return exactObject(params, hasMeta
     ? ["protocolVersion", "capabilities", "clientInfo", "_meta"]
@@ -682,12 +682,12 @@ function normalizeElicitationResult(value, questions, allowFreeText = false) {
     || Object.getPrototypeOf(value) !== Object.prototype
     || Object.keys(value).some((key) => !allowedKeys.has(key))
     || !["accept", "decline", "cancel"].includes(value.action)
-    || (Object.prototype.hasOwnProperty.call(value, "_meta")
+    || (Object.hasOwn(value, "_meta")
       && !boundedJsonObject(value._meta, 4 * 1024))) {
     throw helperError("MCP_HELPER_ELICITATION_INVALID", "mcp_helper_elicitation_invalid");
   }
   if (value.action !== "accept") {
-    if (Object.prototype.hasOwnProperty.call(value, "content")) {
+    if (Object.hasOwn(value, "content")) {
       throw helperError("MCP_HELPER_ELICITATION_INVALID", "mcp_helper_elicitation_invalid");
     }
     return { answers: {} };
@@ -1162,7 +1162,7 @@ function createMcpStdioHandler(options = {}) {
       || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
       return jsonRpcError(message?.id, -32600, "Invalid Request");
     }
-    const hasId = Object.prototype.hasOwnProperty.call(message, "id");
+    const hasId = Object.hasOwn(message, "id");
     if (hasId && !validJsonRpcId(message.id)) return jsonRpcError(null, -32600, "Invalid Request");
 
     if (message.method === "initialize") {
@@ -1170,7 +1170,7 @@ function createMcpStdioHandler(options = {}) {
         return jsonRpcError(message.id, -32602, "Invalid params");
       }
       initialized = true;
-      supportsElicitation = Object.prototype.hasOwnProperty.call(
+      supportsElicitation = Object.hasOwn(
         message.params.capabilities, "elicitation",
       );
       return jsonRpcResult(message.id, {
@@ -1255,7 +1255,7 @@ function createMcpStdioHandler(options = {}) {
         || exactObject(message.params, ["name", "arguments", "_meta"]);
       const omittedArguments = exactObject(message.params, ["name"])
         || exactObject(message.params, ["name", "_meta"]);
-      const hasMeta = message.params && Object.prototype.hasOwnProperty.call(message.params, "_meta");
+      const hasMeta = message.params && Object.hasOwn(message.params, "_meta");
       if ((!hasArguments && !omittedArguments)
         || (hasMeta && !boundedJsonObject(message.params._meta, 4 * 1024))
         || !allowedTools.has(message.params?.name)) {
@@ -1638,7 +1638,7 @@ async function runMcpStdioSession(options = {}) {
     return true;
   };
   const dispatch = (message) => {
-    const hasId = message && Object.prototype.hasOwnProperty.call(message, "id");
+    const hasId = message && Object.hasOwn(message, "id");
     if (message?.jsonrpc === "2.0" && message.method === "notifications/cancelled" && !hasId) {
       const params = message.params;
       const fields = ["requestId", "reason", "_meta"].filter(key => Object.hasOwn(params || {}, key));

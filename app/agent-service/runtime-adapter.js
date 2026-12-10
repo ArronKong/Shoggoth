@@ -45,7 +45,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validRuntime(value) {
@@ -125,7 +125,7 @@ function ownDataValue(value, key) {
     if (!value || typeof value !== "object" || Array.isArray(value)
       || Object.getPrototypeOf(value) !== Object.prototype) return undefined;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    return descriptor && Object.hasOwn(descriptor, "value")
       ? descriptor.value : undefined;
   } catch {
     return undefined;
@@ -144,7 +144,7 @@ function authenticationReadError(cause) {
   try {
     const descriptor = cause && (typeof cause === "object" || typeof cause === "function")
       ? Object.getOwnPropertyDescriptor(cause, "code") : null;
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")) code = descriptor.value;
+    if (descriptor && Object.hasOwn(descriptor, "value")) code = descriptor.value;
   } catch {}
   if (typeof code === "string" && /^[A-Z][A-Z0-9_]{0,95}$/u.test(code)) {
     Object.defineProperty(error, "cause", { value: Object.freeze({ code }) });

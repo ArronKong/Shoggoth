@@ -300,7 +300,7 @@ function normalizeConfig(parsed) {
     hermesRemotes: sanitizeRemotes(p.hermesRemotes),
     hermesKeepAlive: typeof p.hermesKeepAlive === "boolean"
       ? p.hermesKeepAlive
-      : !Object.prototype.hasOwnProperty.call(p, "hermesKeepAlive"),
+      : !Object.hasOwn(p, "hermesKeepAlive"),
     groupChatEnabled: true,
     groupRuntimeHosts: normalizeGroupRuntimeHosts(p.groupRuntimeHosts),
     disabledBackends: sanitizeDisabledBackends(p.disabledBackends),

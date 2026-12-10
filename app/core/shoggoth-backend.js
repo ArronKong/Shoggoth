@@ -505,14 +505,14 @@ function ownDataObject(value) {
   return Reflect.ownKeys(value).every((key) => {
     if (typeof key !== "string") return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
   });
 }
 
 function exactObject(value, fields) {
   return ownDataObject(value)
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function boundedIntegerOption(options, name, fallback, min, max) {
@@ -774,7 +774,7 @@ function safeError(error, fallback = "SERVICE_UNAVAILABLE") {
   try {
     const descriptor = error && (typeof error === "object" || typeof error === "function")
       ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    if (descriptor && Object.hasOwn(descriptor, "value")
       && typeof descriptor.value === "string") candidate = descriptor.value;
   } catch { /* hostile errors always collapse to the fixed fallback */ }
   const code = candidate !== null && (locallyCreated || PUBLIC_SERVICE_ERROR_CODES.has(candidate))
@@ -5289,7 +5289,7 @@ class ShoggothBackend extends AgentBackend {
   }
 
   _optionalSelector(value, key, code) {
-    if (!Object.prototype.hasOwnProperty.call(value || {}, key)) return undefined;
+    if (!Object.hasOwn(value || {}, key)) return undefined;
     const selector = value[key];
     if (typeof selector !== "string" || selector.length === 0) {
       throw safeError(null, code);
@@ -5737,7 +5737,7 @@ class ShoggothBackend extends AgentBackend {
     ]), "KANBAN_TASK_PATCH_UNSUPPORTED");
     const status = patch.status || patch.column || null;
     const dataKeys = ["title", "body", "position"].filter(
-      (key) => Object.prototype.hasOwnProperty.call(patch, key),
+      (key) => Object.hasOwn(patch, key),
     );
     if (status !== null) {
       if (dataKeys.length > 0) throw safeError(null, "KANBAN_PATCH_MIXED_UNSUPPORTED");
@@ -5760,11 +5760,11 @@ class ShoggothBackend extends AgentBackend {
     const scalarUpdate = { ...update };
     delete scalarUpdate.body;
     if (!fieldsMatch(result.card, scalarUpdate)
-      || (Object.prototype.hasOwnProperty.call(update, "body")
+      || (Object.hasOwn(update, "body")
         && !contentMetaMatches(result.card.bodyMeta, update.body))) {
       throw safeError(null, "KANBAN_MUTATION_BINDING_INVALID");
     }
-    const body = Object.prototype.hasOwnProperty.call(update, "body")
+    const body = Object.hasOwn(update, "body")
       ? update.body || "" : result.card.bodyMeta?.preview || "";
     return this._mapTaskDetail(result.card, body, target.profile);
   }
@@ -6700,7 +6700,7 @@ class ShoggothBackend extends AgentBackend {
     const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
     if (keys.length === 0) throw safeError(null, "CRON_PATCH_INVALID");
     const createdAt = this.now();
-    if (Object.prototype.hasOwnProperty.call(patch, "enabled")) {
+    if (Object.hasOwn(patch, "enabled")) {
       if (keys.length !== 1) throw safeError(null, "CRON_PATCH_MIXED_UNSUPPORTED");
       const result = await this._call("cron.job.enabled.set", {
         operationId: `cron-enabled-${this.randomUUID()}`,
@@ -6721,9 +6721,9 @@ class ShoggothBackend extends AgentBackend {
         ? this._cronScheduleFromUi(patch.schedule, createdAt, target.job.schedule)
         : patch[key];
     }
-    if (Object.prototype.hasOwnProperty.call(update, "threadPolicy")) {
+    if (Object.hasOwn(update, "threadPolicy")) {
       if (update.threadPolicy === "new") update.threadId = null;
-      else if (!Object.prototype.hasOwnProperty.call(update, "threadId")) {
+      else if (!Object.hasOwn(update, "threadId")) {
         if (target.job.threadPolicy === update.threadPolicy && target.job.threadId !== null) {
           update.threadId = target.job.threadId;
         } else {

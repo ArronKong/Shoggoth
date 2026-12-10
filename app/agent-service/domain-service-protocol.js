@@ -198,7 +198,7 @@ const CONTENT_CHUNK_FIELDS = Object.freeze([
 ]);
 
 function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
+  const safeCode = Object.hasOwn(PUBLIC_MESSAGES, code)
     ? code : "INTERNAL_ERROR";
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
@@ -220,7 +220,7 @@ function ownDataObject(value) {
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
+      && Object.hasOwn(descriptor, "value")
       && descriptor.value !== undefined;
   });
 }
@@ -231,7 +231,7 @@ function probeOwnDataValue(value, key) {
       return { ok: true, found: false, value: undefined };
     }
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) {
       return { ok: true, found: false, value: undefined };
     }
     return { ok: true, found: true, value: descriptor.value };
@@ -243,7 +243,7 @@ function probeOwnDataValue(value, key) {
 function exactObject(value, fields) {
   return ownDataObject(value)
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validString(value, maxBytes, options = {}) {
@@ -439,8 +439,8 @@ function validCronPatch(value) {
   if (!validPatch(value, Object.keys(CRON_PATCH_VALIDATORS), CRON_PATCH_VALIDATORS)) {
     return false;
   }
-  const hasThreadPolicy = Object.prototype.hasOwnProperty.call(value, "threadPolicy");
-  const hasThreadId = Object.prototype.hasOwnProperty.call(value, "threadId");
+  const hasThreadPolicy = Object.hasOwn(value, "threadPolicy");
+  const hasThreadId = Object.hasOwn(value, "threadId");
   if (!hasThreadPolicy || !hasThreadId) return true;
   return value.threadPolicy === "new"
     ? value.threadId === null
@@ -632,7 +632,7 @@ function validateCompletionRequest(value) {
 
 function validateCompletion(value) {
   if (value === null) return null;
-  if (!ownDataObject(value) || !Object.prototype.hasOwnProperty.call(value, "mode")) failResponse();
+  if (!ownDataObject(value) || !Object.hasOwn(value, "mode")) failResponse();
   const mode = Object.getOwnPropertyDescriptor(value, "mode").value;
   if (mode === "run") {
     if (!exactObject(value, ["mode", "runId", "actorId", "at"])
@@ -875,7 +875,7 @@ function denseDataArray(value) {
     if (key !== String(index)) return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
+      && Object.hasOwn(descriptor, "value")
       && descriptor.value !== undefined;
   });
 }
@@ -1289,7 +1289,7 @@ function mapDomainServiceError(error, context = {}) {
   }
   const internalCode = codeProbe.found && typeof codeProbe.value === "string"
     ? codeProbe.value : "";
-  let publicCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, internalCode)
+  let publicCode = Object.hasOwn(PUBLIC_MESSAGES, internalCode)
     ? internalCode : DIRECT_INTERNAL_ERROR_MAP[internalCode];
   if (!publicCode && internalCode.endsWith("_COMMIT_UNCERTAIN")) {
     const methodProbe = probeOwnDataValue(context, "method");
@@ -1329,7 +1329,7 @@ function mapDomainServiceError(error, context = {}) {
     || internalCode.endsWith("_STORE_CORRUPT") || internalCode.endsWith("_WRITE_FAILED")
     || internalCode.endsWith("_STORE_CLOSED")
     || internalCode === "LEASE_RELEASE_FAILED")) publicCode = "SERVICE_UNAVAILABLE";
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
+  if (!Object.hasOwn(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
   return Object.freeze({ code: publicCode, message: PUBLIC_MESSAGES[publicCode] });
 }
 

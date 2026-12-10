@@ -55,8 +55,8 @@ export function nativeTaskEditPlan(
   current: Pick<UnifiedTaskDetail, "column">,
 ): TaskInput[] {
   const fields: TaskInput = {};
-  if (Object.prototype.hasOwnProperty.call(spec, "title")) fields.title = spec.title;
-  if (Object.prototype.hasOwnProperty.call(spec, "body")) fields.body = spec.body;
+  if (Object.hasOwn(spec, "title")) fields.title = spec.title;
+  if (Object.hasOwn(spec, "body")) fields.body = spec.body;
   const plan = Object.keys(fields).length > 0 ? [fields] : [];
   const status = spec.status || spec.column;
   if (status && status !== current.column) plan.push({ column: status });
