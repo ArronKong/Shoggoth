@@ -162,5 +162,75 @@ async function bytes(url, options) {
   assert.deepEqual(fs.readFileSync(path.join(partialPaths.avatarDir, "main.png")), png);
   assert.equal(fs.readFileSync(path.join(partialPaths.immersiveBgDir, "idle.mp4"), "utf8"), "latest video");
   console.log("PASS interrupted copy: atomic publication, no partial files, clean retry");
+
+  // Cross-site browser requests to /avatar/<agentId> must be rejected with 403
+  // before touching disk or deleting existing non-PNG variants, while
+  // same-origin and headerless native PUT uploads continue to succeed.
+  const csrfHome = path.join(temporary, "csrf-home");
+  const csrfRoot = path.join(temporary, "csrf-data");
+  const csrfPaths = resolveDesktopAssetPaths({ homeDir: csrfHome, userDataRoot: csrfRoot });
+  put(csrfPaths.avatarDir, "csrf-test.webp", "existing webp avatar");
+  const csrfPayload = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from("INERT-CSRF-MARKER"),
+  ]);
+  const csrfServer = await startStaticServer(0, { homeDir: csrfHome, userDataRoot: csrfRoot });
+  try {
+    const blockedHeaderSets = [
+      { Origin: "https://example.invalid", "Sec-Fetch-Site": "cross-site", "Content-Type": "text/plain" },
+      { Origin: "https://example.invalid" },
+      { Origin: "null" },
+      { "Sec-Fetch-Site": "cross-site" },
+      { Origin: csrfServer.url, "Sec-Fetch-Site": "cross-site" },
+    ];
+    for (const method of ["POST", "PUT"]) {
+      for (const headers of blockedHeaderSets) {
+        const res = await fetch(`${csrfServer.url}/avatar/csrf-test`, {
+          method,
+          headers,
+          body: csrfPayload,
+        });
+        assert.equal(res.status, 403, `${method} with ${JSON.stringify(headers)} must return 403`);
+      }
+    }
+    assert.equal(fs.existsSync(path.join(csrfPaths.avatarDir, "csrf-test.png")), false,
+      "rejected cross-site uploads must not write a PNG avatar");
+    assert.equal(fs.readFileSync(path.join(csrfPaths.avatarDir, "csrf-test.webp"), "utf8"), "existing webp avatar",
+      "rejected cross-site uploads must preserve existing non-PNG variants");
+
+    const sameOriginUpload = await fetch(`${csrfServer.url}/avatar/csrf-test`, {
+      method: "PUT",
+      headers: {
+        Origin: csrfServer.url,
+        "Sec-Fetch-Site": "same-origin",
+        "Content-Type": "image/png",
+      },
+      body: uploadedPng,
+    });
+    assert.equal(sameOriginUpload.status, 200);
+    assert.deepEqual(fs.readFileSync(path.join(csrfPaths.avatarDir, "csrf-test.png")), uploadedPng);
+    assert.equal(fs.existsSync(path.join(csrfPaths.avatarDir, "csrf-test.webp")), false);
+
+    const nativeUpload = await fetch(`${csrfServer.url}/avatar/csrf-native`, {
+      method: "PUT",
+      body: png,
+    });
+    assert.equal(nativeUpload.status, 200);
+    assert.deepEqual(fs.readFileSync(path.join(csrfPaths.avatarDir, "csrf-native.png")), png);
+  } finally { await csrfServer.close(); }
+
+  const untouchedHome = path.join(temporary, "csrf-untouched-home");
+  const untouchedRoot = path.join(temporary, "csrf-untouched-data");
+  const untouchedServer = await startStaticServer(0, { homeDir: untouchedHome, userDataRoot: untouchedRoot });
+  try {
+    const res = await fetch(`${untouchedServer.url}/avatar/csrf-test`, {
+      method: "POST",
+      headers: { Origin: "https://example.invalid", "Sec-Fetch-Site": "cross-site", "Content-Type": "text/plain" },
+      body: csrfPayload,
+    });
+    assert.equal(res.status, 403);
+    assert.equal(fs.existsSync(untouchedRoot), false, "rejected upload must not touch disk");
+  } finally { await untouchedServer.close(); }
+  console.log("PASS avatar upload CSRF guard: rejects cross-site/null Origin and cross-site fetch metadata, allows same-origin and native PUT");
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(() => fs.rmSync(temporary, { recursive: true, force: true }));

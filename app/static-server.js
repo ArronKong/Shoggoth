@@ -4714,12 +4714,21 @@ function startStaticServer(
 
     // Agent avatars belong to Shoggoth, independently of the agent's backend.
     if (pathname.startsWith("/avatar/")) {
-      prepareDesktopAssets();
       const agentId = pathname.slice("/avatar/".length);
       if (req.method === "PUT" || req.method === "POST") {
+        // CSRF guard matching /__api/: reject cross-site browser requests before
+        // touching disk or reading the request body.
+        const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+        if (!isAllowedBrowserOrigin(req.headers.origin) || fetchSite === "cross-site") {
+          res.writeHead(403);
+          res.end("Forbidden");
+          return;
+        }
+        prepareDesktopAssets();
         handleAvatarUpload(req, res, agentId, assetPaths.avatarDir, () => avatarPool.release(agentId));
         return;
       }
+      prepareDesktopAssets();
       const avatarPath = resolveAgentAvatarFile(agentId, assetPaths, avatarPool);
       if (!avatarPath) {
         res.writeHead(404);
