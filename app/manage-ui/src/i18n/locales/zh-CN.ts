@@ -982,6 +982,8 @@ const zhCN = {
     start: "开始使用",
     configureModel: "配置模型",
     skip: "暂不使用",
+    builtinProviders: "内置模型商",
+    customEndpoint: "自定义端点",
     // 助理列表行尾状态
     status: { ready: "已就绪", action: "需处理", error: "异常", unavailable: "不可用" },
     // 助理列表说明文字

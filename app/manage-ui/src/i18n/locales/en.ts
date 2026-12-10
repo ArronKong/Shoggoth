@@ -990,6 +990,8 @@ const en: Dict & {
     start: "Get started",
     configureModel: "Set up model",
     skip: "Not now",
+    builtinProviders: "Built-in Providers",
+    customEndpoint: "Custom Endpoint",
     // Status at the end of each assistant row
     status: { ready: "Ready", action: "Needs attention", error: "Error", unavailable: "Unavailable" },
     // Assistant row descriptions

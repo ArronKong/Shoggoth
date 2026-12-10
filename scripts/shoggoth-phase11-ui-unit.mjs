@@ -305,9 +305,11 @@ async function compileClient() {
     settings.indexOf("const runShoggothAction"),
     settings.indexOf("useEffect", settings.indexOf("const runShoggothAction")),
   );
-  const reloadStart = uiEntry.indexOf("const reloadNativeBackends = async (");
-  const reloadEnd = uiEntry.indexOf("const shoggothProductHost =", reloadStart);
-  const reloadBody = uiEntry.slice(reloadStart, reloadEnd);
+  const reloadStart = uiEntry.indexOf("reloadNativeBackends = async (stillCurrent");
+  const reloadEnd = uiEntry.indexOf("registerDesktopComputerIpc(", reloadStart);
+  const reloadBody = reloadStart >= 0 && reloadEnd > reloadStart
+    ? `const ${uiEntry.slice(reloadStart, reloadEnd)}`
+    : "";
   const backgroundStart = uiEntry.indexOf("const backgroundStartup = app.isPackaged");
   const staticServerStart = uiEntry.indexOf("staticServer = await startStaticServer", backgroundStart);
   const registryStart = uiEntry.indexOf("registry.start()", staticServerStart);
@@ -379,30 +381,43 @@ async function compileClient() {
   check("首启明确识别原生 Shoggoth 而不落入 Hermes 远程表单", /b\.id\s*===\s*["']shoggoth["']/.test(setup) && /getShoggothProductStatus/.test(setup));
   check("首启就绪口径不再要求所有外部后端全绿", !/statuses\.every\(\(b\)\s*=>\s*b\.connected\)/.test(setup));
   {
-    // 首启整页：没装的后端不显示；识别中视频静音循环；自定义配置走端点通道；
-    // 恒浅色靠逐字照抄 styles.css :root 的 light-dark token，照抄必须与源头一致。
-    const setupCss = fs.readFileSync(path.join(UI_ROOT, "src/components/SetupOverlay.module.css"), "utf8");
-    const stylesCss = fs.readFileSync(path.join(UI_ROOT, "src/styles.css"), "utf8");
-    const tokenLines = (css) => new Map([...css.matchAll(/^\s*(--[a-z0-9-]+):\s*(light-dark\([^;]*\));/gm)].map((m) => [m[1], m[2]]));
-    const rootBlock = /^:root \{([\s\S]*?)^\}/m.exec(stylesCss)?.[1] ?? "";
-    const mirrorBlock = /^\.root \{\n  color-scheme: light;([\s\S]*?)^\}/m.exec(setupCss)?.[1] ?? "";
-    const source = tokenLines(rootBlock);
-    const mirror = tokenLines(mirrorBlock);
-    check("首启页照抄的主题 token 与 styles.css :root 逐字一致且无遗漏",
-      source.size > 0 && source.size === mirror.size && [...source].every(([name, value]) => mirror.get(name) === value));
-    check("首启列表隐藏未安装的 Hermes / OpenClaw",
-      /const shownExternals = externals\.filter\(installed\)/.test(setup)
-      && /b\.id === "openclaw" \? Boolean\(ocHost\?\.binPath\) : !missing\.current\[b\.id\]/.test(setup));
-    check("首启列表变成什么都没有时（持续一段时间）回到「没找到」页",
-      /outcome !== "setup"[\s\S]{0,160}setTimeout\([\s\S]{0,120}if \(phase === "found"\) setPhase\("setup"\)[\s\S]{0,40}NOTHING_LEFT_MS/.test(setup));
-    check("首启识别中视频静音循环播放", /<video[^>]*\bloop\b[^>]*\bmuted\b[^>]*\bplaysInline\b/.test(setup.replace(/\s+/g, " ")));
-    check("首启自定义配置不挂旧的模型来源表单",
-      !/ShoggothProviderSetup/.test(setup) && !/onboarding/.test(providerSetup));
+    // 非阻塞首启：移除全屏 SetupOverlayGate，后台异步检测，使用主题语义 token 渲染内联横幅与右侧抽屉。
+    const appSource = fs.readFileSync(path.join(UI_ROOT, "src/App.tsx"), "utf8");
+    const hookSource = fs.readFileSync(path.join(UI_ROOT, "src/lib/useOnboardingSetup.ts"), "utf8");
+    const bannerSource = fs.readFileSync(path.join(UI_ROOT, "src/components/SetupBanner.tsx"), "utf8");
+    const bannerCss = fs.readFileSync(path.join(UI_ROOT, "src/components/SetupBanner.module.css"), "utf8");
+    const drawerSource = fs.readFileSync(path.join(UI_ROOT, "src/components/SetupProviderDrawer.tsx"), "utf8");
+    const drawerCss = fs.readFileSync(path.join(UI_ROOT, "src/components/SetupProviderDrawer.module.css"), "utf8");
+    const customFormSource = fs.readFileSync(path.join(UI_ROOT, "src/components/CustomEndpointForm.tsx"), "utf8");
+    const customFormCss = fs.readFileSync(path.join(UI_ROOT, "src/components/CustomEndpointForm.module.css"), "utf8");
+    const combinedCss = `${bannerCss}\n${drawerCss}\n${customFormCss}`;
+
+    check("App 壳层不再挂载全屏阻塞的 SetupOverlayGate",
+      !/SetupOverlayGate/.test(appSource) && !/<SetupOverlay\b/.test(appSource)
+      && /useOnboardingSetup/.test(appSource) && /<SetupBanner\b/.test(appSource) && /<SetupProviderDrawer\b/.test(appSource));
+    check("后台首启检测不使用强制延迟计时器，并行查询状态并持久化 setupCompletedAt 与 shoggoth.setup.seen",
+      !/SPLASH_MS|DETECT_MIN_MS/.test(hookSource)
+      && /getConfig\(/.test(hookSource)
+      && /getShoggothProductStatus\(/.test(hookSource)
+      && /getShoggothProviders\(/.test(hookSource)
+      && /getStatus\(/.test(hookSource)
+      && /updateConfig\(\{\s*setupCompletedAt:\s*Date\.now\(\)\s*\}\)/.test(hookSource)
+      && /shoggoth\.setup\.seen/.test(hookSource));
+    check("非阻塞横幅复用既有中英文文案并提供跳过入口",
+      /settings\.shoggothNoProvider/.test(bannerSource)
+      && /setup\.configureModel/.test(bannerSource)
+      && /setup\.skip/.test(bannerSource));
+    check("首启横幅与抽屉遵循主题 token 且不强行覆写 color-scheme: light",
+      !/color-scheme:\s*light/.test(combinedCss)
+      && /var\(--ui-surface-1\)/.test(bannerCss)
+      && /var\(--ui-surface-1\)/.test(drawerCss));
+    check("首启右侧抽屉同时承载全部内置模型商与自定义端点表单",
+      /ShoggothProviderSetup/.test(drawerSource) && /CustomEndpointForm/.test(drawerSource));
     check("首启自定义配置走自定义端点通道：填 URL 自动拉取模型，多选全部存进端点，第一个选中的绑定为默认",
-      /validateCustomEndpoint\("shoggoth"/.test(setup)
-      && /await saveCustomEndpoint\("shoggoth"[\s\S]{0,600}await bindShoggothEndpoint\(/.test(setup)
-      && /models: \[\.\.\.selected,/.test(setup)
-      && /defaultModel: selected\[0\]/.test(setup));
+      /validateCustomEndpoint\("shoggoth"/.test(customFormSource)
+      && /await saveCustomEndpoint\("shoggoth"[\s\S]{0,600}await bindShoggothEndpoint\(/.test(customFormSource)
+      && /models: \[\.\.\.selected,/.test(customFormSource)
+      && /defaultModel: selected\[0\]/.test(customFormSource));
   }
   check("设置有独立 Shoggoth Service 分区和错误重试", /id=["']settings-shoggoth["']/.test(serviceSettings) && /getShoggothProductStatus/.test(settings) && /onRetry=\{shoggothRetry\}/.test(settings));
   check("后台 loaded 但 Service 断开时显示重新连接且仍可停止", /background\.loaded\s*&&\s*!status\.service\.healthy/.test(serviceSettings) && /action\("repair", "settings\.reconnect"/.test(serviceSettings) && /background\.loaded\s*&&\s*action\("stop", "settings\.shoggothStop"/.test(serviceSettings) && /onAction=\{\(action\) => void runShoggothAction\(action\)\}/.test(settings));

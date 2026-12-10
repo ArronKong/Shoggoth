@@ -1,0 +1,73 @@
+.form {
+  align-self: stretch;
+  display: grid;
+  gap: 12px;
+}
+
+.models {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chips {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 198px;
+  overflow-y: auto;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-control-border);
+  border-radius: 999px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text-1);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-text-1) 10%, var(--ui-surface-2));
+}
+
+.chip[aria-pressed="true"],
+.chip[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--ui-text-1);
+  border-color: var(--ui-text-1);
+  color: var(--ui-surface-1);
+}
+
+.chipDefault {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.manualRow {
+  display: flex;
+  gap: 8px;
+}
+
+.manualRow > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.formActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.submit {
+  width: 100%;
+}
