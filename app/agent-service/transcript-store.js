@@ -1360,10 +1360,13 @@ class TranscriptStore {
 
   getCachedEvent(profileId, sessionId, eventId) {
     this._assertOpen();
-    const state = this.sessions.get(this._sessionKey(profileId, sessionId));
+    const key = this._sessionKey(profileId, sessionId);
+    const state = this.sessions.get(key);
     if (!state) return undefined;
-    const source = this.cachedJournalIdentity(profileId, sessionId);
-    if (!source) return undefined;
+    if (this.poisonError || !this._hasPendingWrites(key)) {
+      const source = this.cachedJournalIdentity(profileId, sessionId);
+      if (!source) return undefined;
+    }
     return state.byId.get(assertId(eventId, "eventId")) ?? null;
   }
 

@@ -5914,6 +5914,7 @@ class WorkRunCoordinator {
 
   #appendTranscriptRecord(payload) {
     if (payload.kind !== "user"
+      && payload.content?.transcriptType !== "terminal"
       && typeof this.transcriptStore._enqueueEvent === "function"
       && !Object.hasOwn(this.transcriptStore, "appendEvent")) {
       const { event, promise } = this.transcriptStore._enqueueEvent(payload);
@@ -6266,9 +6267,13 @@ class WorkRunCoordinator {
     }
     this.terminalizingRuns.add(runId);
     try {
-      const result = await callback();
-      await this.#flushTranscriptForRun(this.dispatcher.getRun(runId));
-      return result;
+      try {
+        await this.#flushTranscriptForRun(this.dispatcher.getRun(runId));
+      } catch (error) {
+        if (error?.code === "TRANSCRIPT_COMMIT_UNCERTAIN" || error?.committedUncertain) this.#poison(error);
+        throw error;
+      }
+      return await callback();
     } finally {
       this.terminalizingRuns.delete(runId);
     }

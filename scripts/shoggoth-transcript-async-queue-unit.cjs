@@ -279,6 +279,71 @@ test("worker error and unexpected worker exit poison TranscriptStore with TRANSC
   }
 });
 
+test("getCachedEvent stays readable while async batch writes are in-flight and still rejects tampering after flush", async () => {
+  const f = fixture();
+  try {
+    let releaseBatch;
+    let onWriteStarted;
+    const writeStarted = new Promise((resolve) => { onWriteStarted = resolve; });
+    const delayedWriter = {
+      writeBatch(batch) {
+        // Simulate worker already mutating events.jsonl before replying with new identity.
+        fs.appendFileSync(batch.logPath, batch.lines);
+        onWriteStarted();
+        return new Promise((resolve) => {
+          releaseBatch = () => resolve({
+            journalIdentity: f.store._fileIdentity(batch.logPath),
+            manifestIdentity: f.store._fileIdentity(batch.manifestPath),
+          });
+        });
+      },
+      async close() {},
+    };
+    const store = f.create({ writer: delayedWriter });
+    f.store = store;
+
+    store.appendEvent({
+      profileId: "profile-1",
+      sessionId: "session-1",
+      id: "committed-baseline",
+      runId: "run-1",
+      kind: "assistant",
+      content: { text: "baseline answer", transcriptType: "text", phase: "final_answer" },
+      occurredAt: 1000,
+    });
+
+    const inflight = store.appendEventAsync({
+      profileId: "profile-1",
+      sessionId: "session-1",
+      id: "inflight-event",
+      runId: "run-2",
+      kind: "assistant",
+      content: { text: "in-flight answer", transcriptType: "text", phase: "final_answer" },
+      occurredAt: 2000,
+    });
+    await writeStarted;
+
+    // On-disk events.jsonl identity has changed while the worker batch is still in-flight,
+    // so cachedJournalIdentity is null, yet getCachedEvent must still serve the live cache.
+    assert.equal(store.hasPendingWrites("profile-1", "session-1"), true);
+    assert.equal(store.cachedJournalIdentity("profile-1", "session-1"), null);
+    assert.equal(store.getCachedEvent("profile-1", "session-1", "committed-baseline")?.id, "committed-baseline");
+    assert.equal(store.getCachedEvent("profile-1", "session-1", "inflight-event")?.id, "inflight-event");
+
+    releaseBatch();
+    await inflight;
+    assert.equal(store.hasPendingWrites("profile-1", "session-1"), false);
+    assert.equal(store.getCachedEvent("profile-1", "session-1", "committed-baseline")?.id, "committed-baseline");
+
+    // After flush, external tampering on disk must still invalidate getCachedEvent.
+    const logPath = path.join(f.paths.agentsDir, "profile-1", "transcripts", "session-1", "events.jsonl");
+    fs.appendFileSync(logPath, "\n");
+    assert.equal(store.getCachedEvent("profile-1", "session-1", "committed-baseline"), undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 (async () => {
   let passed = 0;
   for (const { name, fn } of tests) {
