@@ -396,6 +396,7 @@ const zhCN = {
     delete: "删除",
     edit: "编辑",
     close: "关闭",
+    dialog: "弹窗",
     loading: "加载中…",
     retry: "重试",
     error: "错误",
@@ -1010,6 +1011,8 @@ const zhCN = {
     urlHint: "兼容 OpenAI Responses API 的接口地址",
     apiKey: "API Key",
     apiKeyHint: "本机或无需鉴权的接口可留空",
+    pauseAnimation: "暂停动画",
+    playAnimation: "播放动画",
   },
   settings: {
     telemetry: {

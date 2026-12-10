@@ -1,8 +1,8 @@
-/* 沉浸浮层壳：右侧竖版玻璃面板。 */
+/* 沉浸浮层壳：右侧竖版玻璃面板。Portaled 至 body 后需高于沉浸主层(1000)，低于 SetupOverlay(1099) 与 Modal(1100)。 */
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 15;
+  z-index: 1015;
   background: rgba(0, 0, 0, 0.15);
 }
 .panel {
@@ -10,7 +10,7 @@
   top: 48px;
   right: 44px;
   bottom: 48px;
-  z-index: 16;
+  z-index: 1016;
   width: min(430px, 42vw);
   display: flex;
   flex-direction: column;
@@ -30,6 +30,7 @@
   padding: 16px 18px 10px;
 }
 .title {
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.5px;

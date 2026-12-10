@@ -1,4 +1,5 @@
 import AgentAvatarView from "../components/AgentAvatar";
+import { Dialog } from '@base-ui/react/dialog';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -62,20 +63,17 @@ export default forwardRef<InspirationAgentDockHandle, { active: boolean; onPick?
       }),
   }), [prepare, byIdentity]);
 
+  const picking = Boolean(onPick);
   useEffect(() => {
-    if (!active || !onCancel) return;
+    if (!active || !onCancel || picking) return;
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') onCancel(); };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [active, onCancel]);
+  }, [active, onCancel, picking]);
 
-  if (!active) return null;
-  const picking = Boolean(onPick);
   const labelOf = (agent: InspirationDockAgent) => `${agent.name}${agent.capabilities.execute ? ''
     : ` · ${t(agent.capabilities.reason === 'backend-unavailable' ? 'inspiration.unavailable' : 'inspiration.unsupported')}`}`;
-  return createPortal(<>
-    {picking && <div className={styles.scrim} aria-hidden="true" onClick={onCancel} />}
-    <aside className={styles.dock} data-inspiration-agent-dock data-picking={picking || undefined} aria-label={t('inspiration.agentDock.label')}>
+  const dockContent = <>
     <div className={styles.track} ref={track} data-inspiration-agent-scroll role="list" aria-label={t('inspiration.agentDock.label')}>
       {agents?.map(agent => {
         const face = <>
@@ -96,5 +94,33 @@ export default forwardRef<InspirationAgentDockHandle, { active: boolean; onPick?
         : failed ? 'inspiration.agentDock.failed' : 'inspiration.agentDock.loading')}</p>}
     </div>
     <p className={styles.dragHint} role="status">{t(picking ? 'inspiration.agentDock.pickHint' : 'inspiration.agentDock.dragHint')}</p>
-  </aside></>, document.body);
+  </>;
+
+  if (picking) {
+    return (
+      <Dialog.Root
+        open={active}
+        modal
+        onOpenChange={(open) => {
+          if (!open) onCancel?.();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className={styles.scrim} />
+          <Dialog.Popup className={styles.dock} aria-modal="true" data-inspiration-agent-dock data-picking="true">
+            <Dialog.Title className={styles.srOnly}>{t('inspiration.agentDock.label')}</Dialog.Title>
+            {dockContent}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+    );
+  }
+
+  if (!active) return null;
+  return createPortal(
+    <aside className={styles.dock} data-inspiration-agent-dock aria-label={t('inspiration.agentDock.label')}>
+      {dockContent}
+    </aside>,
+    document.body,
+  );
 });

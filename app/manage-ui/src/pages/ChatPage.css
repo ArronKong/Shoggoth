@@ -2001,6 +2001,17 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
   background: rgba(0, 0, 0, 0.8);
   cursor: zoom-out;
 }
+.chat-lightbox__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .chat-lightbox__close {
   position: absolute;
   top: 20px;

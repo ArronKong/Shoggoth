@@ -402,6 +402,7 @@ const en: Dict & {
     delete: "Delete",
     edit: "Edit",
     close: "Close",
+    dialog: "Dialog",
     loading: "Loading…",
     retry: "Retry",
     error: "Error",
@@ -1018,6 +1019,8 @@ const en: Dict & {
     urlHint: "An OpenAI Responses API compatible endpoint",
     apiKey: "API Key",
     apiKeyHint: "Leave empty for local or keyless endpoints",
+    pauseAnimation: "Pause animation",
+    playAnimation: "Play animation",
   },
   settings: {
     telemetry: {

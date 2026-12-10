@@ -11,6 +11,7 @@ import styles from "./Modal.module.css";
 export default function Modal({
   open,
   title,
+  ariaLabel,
   subtitle,
   onClose,
   onOpenChangeComplete,
@@ -30,6 +31,7 @@ export default function Modal({
 }: {
   open: boolean;
   title?: ReactNode;
+  ariaLabel?: string;
   subtitle?: ReactNode;
   onClose: () => void;
   // Base UI 在入场/退场过渡结束后调用；页面可据此延后重内容加载或状态清理。
@@ -54,7 +56,7 @@ export default function Modal({
   const { t } = useTranslation();
   const isReader = variant === "reader";
   const wasOpenRef = useRef(false);
-  const currentContent = { title, subtitle, children, footer, actions, tone };
+  const currentContent = { title, ariaLabel, subtitle, children, footer, actions, tone };
   const retainedContent = useRef(currentContent);
   // React 18 尚未把 inert 当布尔属性处理；空字符串既符合 HTML 的 presence
   // 语义，也能避免 inert={true} 被 React 丢弃而让退场表单继续响应键盘。
@@ -63,6 +65,11 @@ export default function Modal({
   // open 时始终读取最新 props，保证受控表单和异步内容实时更新；只有退场阶段
   // 才回放最后一次已提交的内容，避免调用方立即清空 payload 导致面板先坍缩再淡出。
   const visibleContent = open ? currentContent : retainedContent.current;
+  const hasVisibleTitle = visibleContent.title !== undefined
+    && visibleContent.title !== null
+    && visibleContent.title !== false
+    && (typeof visibleContent.title !== "string" || visibleContent.title.trim().length > 0);
+  const fallbackAriaLabel = visibleContent.ariaLabel?.trim();
 
   useLayoutEffect(() => {
     if (open) {
@@ -81,6 +88,7 @@ export default function Modal({
       if (!nextOpen) {
         retainedContent.current = {
           title: undefined,
+          ariaLabel: undefined,
           subtitle: undefined,
           children: undefined,
           footer: undefined,
@@ -111,6 +119,7 @@ export default function Modal({
         <Dialog.Popup
           {...closingInteractionProps}
           {...(initialFocus === undefined ? {} : { initialFocus })}
+          aria-label={!hasVisibleTitle && fallbackAriaLabel ? fallbackAriaLabel : undefined}
           className={[styles.panel, variant && styles[variant], nestedBackdrop && styles.nested, className].filter(Boolean).join(' ')}
           data-modal-variant={variant}
           data-tone={visibleContent.tone}
@@ -118,7 +127,11 @@ export default function Modal({
         >
           <header className={styles.head}>
             <div className={styles.titles}>
-              <Dialog.Title className={styles.title}>{visibleContent.title}</Dialog.Title>
+              {hasVisibleTitle ? (
+                <Dialog.Title className={styles.title}>{visibleContent.title}</Dialog.Title>
+              ) : !fallbackAriaLabel ? (
+                <Dialog.Title className={styles.srOnly}>{t("common.dialog")}</Dialog.Title>
+              ) : null}
               {visibleContent.subtitle && (
                 <Dialog.Description className={styles.subtitle}>
                   {visibleContent.subtitle}

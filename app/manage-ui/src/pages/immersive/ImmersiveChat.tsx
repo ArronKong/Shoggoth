@@ -201,7 +201,7 @@ export interface ImmersiveBundle {
   onRenameSubmit: (label: string) => void; // sessions.patch；结果 toast（z 高于本层）可见
   onDelete: () => void;
   // 灯箱：复用 ChatPage 的（其 z-index 高于本层）。kind 缺省 image；视频附件传 "video"。
-  openLightbox: (src: string, kind?: "image" | "video") => void;
+  openLightbox: (src: string, kind?: "image" | "video", alt?: string) => void;
   revealAttachmentFile?: (file: { name: string; src?: string; path?: string }) => void;
   lightboxOpen: boolean;
   // 回答阻塞式 agent 请求卡（approval/clarify/sudo/secret）→ ChatPage 的 chat.respond
@@ -869,7 +869,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 {files.map((f, i) =>
                   // 视频（带 src）= 可播放预览窗，点击进灯箱；其余 = 文件 chip（与普通模式同规则）
                   f.kind === "video" && f.src ? (
-                    <span key={`f${i}`} className={styles.attVideo} title={f.name} onClick={() => openLightbox(f.src as string, "video")}
+                    <span key={`f${i}`} className={styles.attVideo} title={f.name} onClick={() => openLightbox(f.src as string, "video", f.name)}
                       onContextMenu={event => m.onAttachmentContextMenu?.(event, "file", i)}>
                       <video className={styles.attThumb} src={f.src} preload="metadata" muted playsInline />
                       <span className={styles.attPlay}>▶</span>
