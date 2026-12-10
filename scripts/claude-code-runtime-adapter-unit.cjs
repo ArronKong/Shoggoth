@@ -23,6 +23,8 @@ const {
 const {
   ClaudeCodeRuntimeLedger,
 } = require("../app/agent-service/claude-code-runtime-ledger");
+const claudeCodeNativeImport = require("../app/agent-service/claude-code-native-import");
+const { trustedImportedSettingSources } = claudeCodeNativeImport;
 const {
   NATIVE_CLAUDE_CODE_RUNTIME_ACCOUNT_ID,
 } = require("../app/agent-service/runtime-account");
@@ -1300,4 +1302,107 @@ test("Claude Code ledger 重启将已接收的 inProgress turn 收敛为 interru
   assert.equal(reopened.sessions[0].turns[0].status, "interrupted");
   assert.equal(reopened.sessions[0].turns[0].errorCode, "RUNTIME_HOST_RESTARTED");
   fs.rmSync(trustedRoot, { recursive: true, force: true });
+});
+
+test("trustedImportedSettingSources validates imported user source markers and rejects untrusted profiles", () => {
+  assert.deepEqual(Object.keys(claudeCodeNativeImport), ["trustedImportedSettingSources"]);
+
+  const markerName = ".shoggoth-imported-user-source-v1.json";
+  const sha256Hex = (value) => crypto.createHash("sha256").update(value).digest("hex");
+  const withHome = (fn) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-claude-native-import-"));
+    fs.chmodSync(home, 0o700);
+    try {
+      fn(home);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  };
+  const writePrivate = (filePath, content) => {
+    fs.writeFileSync(filePath, content, { mode: 0o600 });
+    fs.chmodSync(filePath, 0o600);
+  };
+
+  // Valid marker with matching hashes and empty files map.
+  withHome((home) => {
+    const claudeMd = "# User instructions\n";
+    const settingsJson = '{"theme":"dark"}\n';
+    writePrivate(path.join(home, "CLAUDE.md"), claudeMd);
+    writePrivate(path.join(home, "settings.json"), settingsJson);
+    writePrivate(path.join(home, markerName), JSON.stringify({
+      schemaVersion: 1,
+      files: {
+        "CLAUDE.md": sha256Hex(claudeMd),
+        "settings.json": sha256Hex(settingsJson),
+      },
+    }));
+    assert.deepEqual(trustedImportedSettingSources(home), ["user"]);
+  });
+
+  withHome((home) => {
+    writePrivate(path.join(home, markerName), JSON.stringify({ schemaVersion: 1, files: {} }));
+    assert.deepEqual(trustedImportedSettingSources(home), ["user"]);
+  });
+
+  // Missing or invalid markers return [] without throwing.
+  assert.deepEqual(trustedImportedSettingSources(path.join(os.tmpdir(), `nonexistent-${crypto.randomUUID()}`)), []);
+  withHome((home) => {
+    assert.deepEqual(trustedImportedSettingSources(home), []);
+    for (const invalidContent of [
+      "{not-json",
+      JSON.stringify({ schemaVersion: 2, files: {} }),
+      JSON.stringify({ schemaVersion: 1, files: {}, extra: true }),
+      JSON.stringify({ schemaVersion: 1, files: [] }),
+      JSON.stringify({ schemaVersion: 1, files: { "unknown.json": "a".repeat(64) } }),
+      JSON.stringify({ schemaVersion: 1, files: { "CLAUDE.md": "not-a-sha256" } }),
+    ]) {
+      writePrivate(path.join(home, markerName), invalidContent);
+      assert.deepEqual(trustedImportedSettingSources(home), []);
+    }
+    // Overly permissive marker file is rejected by readPrivateFile without throwing.
+    writePrivate(path.join(home, markerName), JSON.stringify({ schemaVersion: 1, files: {} }));
+    fs.chmodSync(path.join(home, markerName), 0o644);
+    assert.deepEqual(trustedImportedSettingSources(home), []);
+  });
+
+  // Hash mismatch or missing tracked file returns [].
+  withHome((home) => {
+    const claudeMd = "# Original\n";
+    writePrivate(path.join(home, "CLAUDE.md"), claudeMd);
+    writePrivate(path.join(home, markerName), JSON.stringify({
+      schemaVersion: 1,
+      files: { "CLAUDE.md": sha256Hex(claudeMd) },
+    }));
+    assert.deepEqual(trustedImportedSettingSources(home), ["user"]);
+
+    writePrivate(path.join(home, "CLAUDE.md"), "# Tampered\n");
+    assert.deepEqual(trustedImportedSettingSources(home), []);
+
+    fs.unlinkSync(path.join(home, "CLAUDE.md"));
+    assert.deepEqual(trustedImportedSettingSources(home), []);
+  });
+
+  // Untracked user source file present on disk returns [].
+  withHome((home) => {
+    const claudeMd = "# Tracked\n";
+    writePrivate(path.join(home, "CLAUDE.md"), claudeMd);
+    writePrivate(path.join(home, markerName), JSON.stringify({
+      schemaVersion: 1,
+      files: { "CLAUDE.md": sha256Hex(claudeMd) },
+    }));
+    assert.deepEqual(trustedImportedSettingSources(home), ["user"]);
+
+    writePrivate(path.join(home, "settings.local.json"), '{"extra":true}\n');
+    assert.deepEqual(trustedImportedSettingSources(home), []);
+  });
+
+  // Presence of any authority directory rejects the profile.
+  for (const authorityEntry of ["agents", "commands", "hooks", "plugins"]) {
+    withHome((home) => {
+      writePrivate(path.join(home, markerName), JSON.stringify({ schemaVersion: 1, files: {} }));
+      assert.deepEqual(trustedImportedSettingSources(home), ["user"]);
+      fs.mkdirSync(path.join(home, authorityEntry), { mode: 0o700 });
+      assert.deepEqual(trustedImportedSettingSources(home), [], `authority entry ${authorityEntry} must be rejected`);
+    });
+  }
 });
