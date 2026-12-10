@@ -13,7 +13,7 @@ export type ThemePref = "system" | "light" | "dark";
 export const THEME_KEY = "openclaw.theme";
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
-let pref: ThemePref = "light"; // default matches config-store's schema default
+let pref: ThemePref = "system"; // default matches config-store's schema default
 
 function resolve(p: ThemePref): "light" | "dark" {
   return p === "system" ? (media.matches ? "dark" : "light") : p;
@@ -40,7 +40,7 @@ export function applyTheme(p: ThemePref) {
 export function setTheme(p: ThemePref) {
   applyTheme(p);
   try {
-    if (p === "light") localStorage.removeItem(THEME_KEY); // default needs no seed
+    if (p === "system") localStorage.removeItem(THEME_KEY); // default needs no seed
     else localStorage.setItem(THEME_KEY, p);
   } catch {
     /* ignore */
@@ -49,10 +49,10 @@ export function setTheme(p: ThemePref) {
 
 /** Boot: apply the cached preference immediately (config re-syncs it later). */
 export function initThemeFromCache() {
-  let cached: ThemePref = "light";
+  let cached: ThemePref = "system";
   try {
     const raw = localStorage.getItem(THEME_KEY);
-    if (raw === "dark" || raw === "system") cached = raw;
+    if (raw === "light" || raw === "dark" || raw === "system") cached = raw;
   } catch {
     /* ignore */
   }

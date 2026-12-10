@@ -348,7 +348,10 @@ async function applyConfigChange() {
     // Native chrome (titlebar, scrollbars, dialogs) tracks the theme every time —
     // cheap, and needs neither a reconnect nor a reload.
     try {
-      nativeTheme.themeSource = next.theme || "light";
+      nativeTheme.themeSource = next.theme || "system";
+      if (typeof mainWindow !== "undefined" && mainWindow && !mainWindow.isDestroyed?.() && typeof mainWindow.setBackgroundColor === "function") {
+        mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#18181b" : "#f8f8f8");
+      }
     } catch {
       /* ignore */
     }
@@ -542,7 +545,7 @@ function createMainWindow() {
     minHeight: MIN_WINDOW_BOUNDS.height,
     // Hide the native title string; macOS uses a transparent inset title bar.
     title: "",
-    backgroundColor: "#ffffff",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#18181b" : "#f8f8f8",
     ...(isMac
       ? {
           titleBarStyle: "hiddenInset",
@@ -1075,7 +1078,16 @@ if (!gotLock) {
     // (see applyConfigChange) instead of reconnecting everything unconditionally.
     appliedConfig = configStore.read();
     try {
-      nativeTheme.themeSource = configStore.read().theme || "light";
+      nativeTheme.themeSource = configStore.read().theme || "system";
+      nativeTheme.on("updated", () => {
+        try {
+          if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.setBackgroundColor === "function") {
+            mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#18181b" : "#f8f8f8");
+          }
+        } catch {
+          /* ignore */
+        }
+      });
     } catch {
       /* ignore */
     }

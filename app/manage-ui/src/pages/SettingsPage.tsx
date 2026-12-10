@@ -93,7 +93,7 @@ const EMPTY: AppConfig = {
   gatewayUrl: "",
   token: "",
   locale: "",
-  theme: "light",
+  theme: "system",
   appIcon: "shoggoth-ip",
   hermesMode: "local",
   hermesRemotes: [],
