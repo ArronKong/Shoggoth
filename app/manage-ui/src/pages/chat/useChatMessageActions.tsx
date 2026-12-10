@@ -171,8 +171,12 @@ export function useChatMessageActions(params: UseChatMessageActionsParams) {
     setToast({ text: t("chat.retryNoSource"), kind: "error" });
     setTimeout(() => setToast(null), 2200);
   };
-  const renderErrorRecovery = (group: Group, message: ChatMsg) => {
-    const { footerActivityFor, activityByOwner } = getDeferredDerived();
+  const renderErrorRecovery = (
+    group: Group,
+    message: ChatMsg,
+    derivedActivity?: { footerActivityFor: (group: Group, message?: ChatMsg) => any; activityByOwner: Map<string, any> },
+  ) => {
+    const { footerActivityFor, activityByOwner } = derivedActivity ?? getDeferredDerived();
     const code = chatRecoveryCode(message.errorCode, !!message.contextRecoverySourceRunId);
     if (!code || activeBackendDescriptor?.surfaces.agentHarness !== true || message.pending || message.automation === "cron"
       || (message.role !== "system" && !isErrorTurn(message))) return null;

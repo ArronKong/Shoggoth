@@ -780,7 +780,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
           if (!segText && !m0.errPrefix) return;
           const error = chatErrorPresentation(m0, segText, t);
           const activity = footerActivityFor(g, m0);
-          const recovery = renderErrorRecovery(g, m0);
+          const recovery = renderErrorRecovery(g, m0, { footerActivityFor, activityByOwner });
           entries.push({
             id: segId,
             role: String(m0.role),
