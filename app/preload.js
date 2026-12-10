@@ -256,4 +256,13 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
     ipcRenderer.on("openclaw:navigate", handler);
     return () => ipcRenderer.removeListener("openclaw:navigate", handler);
   },
+  // Menu commands (Cmd+K, Cmd+N, Cmd+F, Cmd+1..9) dispatch here so native menu
+  // clicks invoke the exact same renderer handlers as in-app keyboard shortcuts.
+  onCommand: (cb) => {
+    const handler = (_e, command) => {
+      try { cb(command); } catch { /* best-effort */ }
+    };
+    ipcRenderer.on("openclaw:command", handler);
+    return () => ipcRenderer.removeListener("openclaw:command", handler);
+  },
 });

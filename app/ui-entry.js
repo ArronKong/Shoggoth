@@ -193,6 +193,9 @@ const SUPPORTED_LOCALES = new Set(["", "zh-CN", "en"]);
 const NATIVE_STRINGS = {
   "zh-CN": {
     "menu.gateway": "Gateway",
+    "menu.gateway.commandPalette": "命令面板…",
+    "menu.gateway.newAssistant": "新建 AI 助理…",
+    "menu.gateway.createGroup": "创建群组…",
     "menu.gateway.settings": "设置连接…",
     "menu.gateway.reload": "重新连接 / 刷新",
     "menu.language": "语言 / Language",
@@ -200,7 +203,17 @@ const NATIVE_STRINGS = {
     "menu.language.zh": "简体中文",
     "menu.language.en": "English",
     "menu.edit": "编辑",
+    "menu.edit.searchChats": "搜索聊天…",
     "menu.view": "视图",
+    "menu.view.dashboard": "总览",
+    "menu.view.chat": "聊天",
+    "menu.view.inspiration": "灵感便签",
+    "menu.view.cron": "定时任务",
+    "menu.view.agents": "AI 助理",
+    "menu.view.token": "Token 用量",
+    "menu.view.models": "模型",
+    "menu.view.skills": "技能",
+    "menu.view.connectors": "连接器",
     "menu.window": "窗口",
     "settings.missingPath": "缺少 CLI 路径",
     "controlUi.missing.title": "Control UI 缺失",
@@ -214,6 +227,9 @@ const NATIVE_STRINGS = {
   },
   en: {
     "menu.gateway": "Gateway",
+    "menu.gateway.commandPalette": "Command Palette…",
+    "menu.gateway.newAssistant": "New Assistant…",
+    "menu.gateway.createGroup": "Create Group…",
     "menu.gateway.settings": "Connection Settings…",
     "menu.gateway.reload": "Reconnect / Reload",
     "menu.language": "Language / 语言",
@@ -221,7 +237,17 @@ const NATIVE_STRINGS = {
     "menu.language.zh": "简体中文",
     "menu.language.en": "English",
     "menu.edit": "Edit",
+    "menu.edit.searchChats": "Search Chats…",
     "menu.view": "View",
+    "menu.view.dashboard": "Dashboard",
+    "menu.view.chat": "Chat",
+    "menu.view.inspiration": "Spark Notes",
+    "menu.view.cron": "Scheduled tasks",
+    "menu.view.agents": "Agents",
+    "menu.view.token": "Token Usage",
+    "menu.view.models": "Models",
+    "menu.view.skills": "Skills",
+    "menu.view.connectors": "Connectors",
     "menu.window": "Window",
     "settings.missingPath": "Missing CLI path",
     "controlUi.missing.title": "Control UI missing",
@@ -724,6 +750,22 @@ function openGatewaySettings() {
   mainWindow.webContents.send("openclaw:navigate", "/settings");
 }
 
+function sendRendererCommand(command) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    mainWindow.webContents.once("did-finish-load", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("openclaw:command", command);
+      }
+    });
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send("openclaw:command", command);
+}
+
 function showUpdateReadyNotification(state) {
   if (!Notification.isSupported() || mainWindow?.isFocused()) return;
   const locale = resolveLocale(readConfig().locale);
@@ -778,6 +820,22 @@ function buildMenu() {
       label: T("menu.gateway"),
       submenu: [
         {
+          label: T("menu.gateway.commandPalette"),
+          accelerator: "CmdOrCtrl+K",
+          click: () => sendRendererCommand({ type: "toggle-command-palette" }),
+        },
+        {
+          label: T("menu.gateway.newAssistant"),
+          accelerator: "CmdOrCtrl+N",
+          click: () => sendRendererCommand({ type: "new-assistant" }),
+        },
+        {
+          label: T("menu.gateway.createGroup"),
+          accelerator: "CmdOrCtrl+Shift+N",
+          click: () => sendRendererCommand({ type: "create-group" }),
+        },
+        { type: "separator" },
+        {
           label: T("menu.gateway.settings"),
           accelerator: "CmdOrCtrl+,",
           click: () => openGatewaySettings(),
@@ -823,11 +881,33 @@ function buildMenu() {
         { role: "copy" },
         { role: "paste" },
         { role: "selectAll" },
+        { type: "separator" },
+        {
+          label: T("menu.edit.searchChats"),
+          accelerator: "CmdOrCtrl+F",
+          click: () => sendRendererCommand({ type: "search-chats" }),
+        },
       ],
     },
     {
       label: T("menu.view"),
       submenu: [
+        ...[
+          { key: "menu.view.dashboard", path: "/dashboard", accelerator: "CmdOrCtrl+1" },
+          { key: "menu.view.chat", path: "/chat", accelerator: "CmdOrCtrl+2" },
+          { key: "menu.view.inspiration", path: "/inspirations", accelerator: "CmdOrCtrl+3" },
+          { key: "menu.view.cron", path: "/cron", accelerator: "CmdOrCtrl+4" },
+          { key: "menu.view.agents", path: "/agents", accelerator: "CmdOrCtrl+5" },
+          { key: "menu.view.token", path: "/token", accelerator: "CmdOrCtrl+6" },
+          { key: "menu.view.models", path: "/models", accelerator: "CmdOrCtrl+7" },
+          { key: "menu.view.skills", path: "/skills", accelerator: "CmdOrCtrl+8" },
+          { key: "menu.view.connectors", path: "/connectors", accelerator: "CmdOrCtrl+9" },
+        ].map((view) => ({
+          label: T(view.key),
+          accelerator: view.accelerator,
+          click: () => sendRendererCommand({ type: "navigate", path: view.path }),
+        })),
+        { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
         { role: "zoomOut" },
