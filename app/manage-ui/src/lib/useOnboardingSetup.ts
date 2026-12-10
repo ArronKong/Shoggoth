@@ -31,7 +31,7 @@ export function isAssistantOrProviderReady(
 ): boolean {
   const shoggothReady = providers?.profile?.ready === true;
   const localAssistantReady = (statuses ?? []).some(
-    (backend) => backend.id !== "shoggoth" && backend.connected === true,
+    (backend) => backend.info?.connectionMode !== "builtin-service" && backend.connected === true,
   );
   return shoggothReady || localAssistantReady;
 }
@@ -85,7 +85,7 @@ export function useOnboardingSetup() {
       setShowBanner(true);
 
       const hasStartingLocal = (nextStatuses ?? []).some(
-        (backend) => backend.id !== "shoggoth" && backend.info?.starting === true,
+        (backend) => backend.info?.connectionMode !== "builtin-service" && backend.info?.starting === true,
       );
       if (allowRecheck && hasStartingLocal) {
         recheckTimer = window.setTimeout(() => {
