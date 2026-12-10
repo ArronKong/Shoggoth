@@ -39,11 +39,14 @@ test("resolveServicePaths defines canonical logsDir under userDataRoot", () => {
 
 test("redactLogText strips API keys, bearer tokens, auth headers, and secret env values", () => {
   const secretVal = "super-secret-env-value-98765";
+  const fakeOpenAiKey = `sk-proj-${"A".repeat(20)}`;
+  const fakeGithubToken = `ghp_${"B".repeat(20)}`;
+  const fakeAnthropicKey = `sk-ant-api03-${"C".repeat(20)}`;
   const input = [
     "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def",
-    "x-api-key: sk-ant-api03-abcdef1234567890",
-    "OPENAI_API_KEY=sk-proj-1234567890abcdef1234",
-    "GITHUB_TOKEN=ghp_1234567890abcdefghij",
+    `x-api-key: ${fakeAnthropicKey}`,
+    `OPENAI_API_KEY=${fakeOpenAiKey}`,
+    `GITHUB_TOKEN=${fakeGithubToken}`,
     `custom=${secretVal}`,
     "api_key=my_raw_secret_key_value",
   ].join("\n");
@@ -51,8 +54,8 @@ test("redactLogText strips API keys, bearer tokens, auth headers, and secret env
   const output = redactLogText(input, [secretVal]);
   assert.doesNotMatch(output, /eyJhbGciOi/);
   assert.doesNotMatch(output, /sk-ant-api03/);
-  assert.doesNotMatch(output, /sk-proj-12345/);
-  assert.doesNotMatch(output, /ghp_12345/);
+  assert.doesNotMatch(output, /sk-proj-AAAAA/);
+  assert.doesNotMatch(output, /ghp_BBBBB/);
   assert.doesNotMatch(output, /super-secret-env-value-98765/);
   assert.doesNotMatch(output, /my_raw_secret_key_value/);
   assert.match(output, /\[REDACTED\]/);
