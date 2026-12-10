@@ -11,7 +11,7 @@ const {
   MAX_OPERATION_FUTURE_SKEW_MS,
   computeNextOccurrence,
 } = require("./native-cron-store");
-const { validCronModelSelection, cronModelIdentity } = require("./native-cron-model");
+const { validCronModelSelection, cronModelIdentity, sameCronModel } = require("./native-cron-model");
 const {
   ACTIVE_WORK_RUN_STATUSES,
   TERMINAL_WORK_RUN_STATUSES,
@@ -101,6 +101,14 @@ function baseIntentFingerprint(kind, intent) {
   ]));
 }
 
+const EDITABLE_EXECUTION_FINGERPRINT_FIELDS = Object.freeze([
+  "workspace",
+  "prompt",
+  "threadPolicy",
+  "threadId",
+  "modelSelection",
+]);
+
 function executionFingerprint(execution) {
   return sha256(JSON.stringify([
     execution.profileId,
@@ -111,6 +119,24 @@ function executionFingerprint(execution) {
     ...(execution.groupDelivery ? [execution.groupDelivery] : []),
     ...(execution.modelSelection === undefined ? [] : [cronModelIdentity(execution.modelSelection)]),
   ]));
+}
+
+function changedCronExecutionBindingFields(job, patch) {
+  if (!job || !patch || typeof patch !== "object") return [];
+  const changed = [];
+  for (const field of EDITABLE_EXECUTION_FINGERPRINT_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(patch, field) || patch[field] === undefined) continue;
+    if (field === "modelSelection") {
+      if (!sameCronModel(patch.modelSelection, job.modelSelection)) changed.push(field);
+    } else if (patch[field] !== job[field]) {
+      changed.push(field);
+    }
+  }
+  return changed;
+}
+
+function changesCronExecutionBinding(job, patch) {
+  return changedCronExecutionBindingFields(job, patch).length > 0;
 }
 
 function occurrenceKey(jobId, scheduledAt, execution, disposition = "run") {
@@ -1523,6 +1549,7 @@ class NativeCronScheduler {
 }
 
 module.exports = {
+  EDITABLE_EXECUTION_FINGERPRINT_FIELDS,
   MAX_CRON_RUN_SCAN,
   MAX_CRON_SCAN_STEPS,
   MAX_INFLIGHT_TASKS,
@@ -1530,6 +1557,8 @@ module.exports = {
   MAX_TIMER_DELAY_MS,
   TIMER_RETRY_DELAY_MS,
   NativeCronScheduler,
+  changedCronExecutionBindingFields,
+  changesCronExecutionBinding,
   describeCronRun,
   dueOccurrences,
   occurrenceKey,

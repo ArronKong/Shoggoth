@@ -93,6 +93,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   CRON_JOB_NOT_FOUND: "Cron Job 不存在",
   CRON_MODEL_UNAVAILABLE: "所选模型在此助理的运行环境中不可用，请重新选择",
   CRON_MODEL_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后更改模型",
+  CRON_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后修改执行配置",
   CRON_CONNECTOR_MIGRATION_REQUIRED: "此任务依赖旧插件，请编辑任务并重新选择连接器账号",
   WORK_RUN_NOT_FOUND: "Run 不存在",
   STATE_CONFLICT: "当前状态不允许该操作",

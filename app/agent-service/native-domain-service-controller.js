@@ -14,6 +14,7 @@ const {
 } = require("./domain-service-protocol");
 const { computeNextOccurrence, normalizeSchedule } = require("./native-cron-store");
 const { sameCronModel } = require("./native-cron-model");
+const { changedCronExecutionBindingFields } = require("./native-cron-scheduler");
 const { TERMINAL_WORK_RUN_STATUSES } = require("./work-run");
 
 const TRUSTED_LOCAL_ACTOR_ID = "shoggoth-local-user";
@@ -584,11 +585,17 @@ class NativeDomainServiceController {
       const value = await this.#mutateCronAndTick(
         () => {
           // Cron recovery binds in-flight runs to the saved execution definition.
-          if (requestedModel !== undefined && !this.cronStore.getOperation?.(params.operationId)
-            && !sameCronModel(requestedModel, this.cronStore.getJob(params.jobId)?.modelSelection)
-            && this.workDispatcher.listRuns({ source: "cron", sourceId: params.jobId })
-              .some(run => !TERMINAL_WORK_RUN_STATUSES.has(run.status))) {
-            throw internalError("CRON_MODEL_UPDATE_BUSY");
+          if (!this.cronStore.getOperation?.(params.operationId)) {
+            const changedFields = changedCronExecutionBindingFields(
+              this.cronStore.getJob(params.jobId),
+              params.patch,
+            );
+            if (changedFields.length > 0
+              && this.workDispatcher.listRuns({ source: "cron", sourceId: params.jobId })
+                .some(run => !TERMINAL_WORK_RUN_STATUSES.has(run.status))) {
+              const onlyModelChanged = changedFields.length === 1 && changedFields[0] === "modelSelection";
+              throw internalError(onlyModelChanged ? "CRON_MODEL_UPDATE_BUSY" : "CRON_UPDATE_BUSY");
+            }
           }
           return this.cronStore.updateJobDerived(params);
         },

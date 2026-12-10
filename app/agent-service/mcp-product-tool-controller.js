@@ -231,6 +231,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   MCP_TOOL_UNAVAILABLE: "MCP 产品工具暂时不可用",
   CRON_MODEL_UNAVAILABLE: "所选模型在此助理的运行环境中不可用，请用 cron_models 重新查询",
   CRON_MODEL_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后更改模型",
+  CRON_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后修改执行配置",
   MCP_TOOL_FORBIDDEN: "当前 Profile 或 Run 无权调用该工具",
   MCP_TOOL_CONFIRMATION_REQUIRED: "该工具需要本次用户确认",
   APP_HOST_UNAVAILABLE: "Shoggoth App 进程未运行，连接状态查询和跨 Agent 派发暂不可用",

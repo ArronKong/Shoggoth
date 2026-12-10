@@ -224,10 +224,49 @@ async function run() {
     assert.equal(f.transport.hosts.get("pi").lastTurnStartParams.model, "pi-only");
     const cronSession = coordinator.getRunSessionKey(first);
     const busy = await cronRequest("PUT", { modelSelection: null }, task.id);
+    assert.equal(busy.status, 409, JSON.stringify(busy.body));
     assert.equal(busy.body.code, "CRON_MODEL_UPDATE_BUSY");
     assert.deepEqual(f.service.nativeCronStore.getJob(jobId).modelSelection, piModel);
+
+    const busyPrompt = await cronRequest("PUT", { prompt: "Mutated while running" }, task.id);
+    assert.equal(busyPrompt.status, 409, JSON.stringify(busyPrompt.body));
+    assert.equal(busyPrompt.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).prompt, "Fixture only");
+
+    const busyWorkspace = await cronRequest("PUT", { workspace: null }, task.id);
+    assert.equal(busyWorkspace.status, 409, JSON.stringify(busyWorkspace.body));
+    assert.equal(busyWorkspace.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).workspace, f.workspace);
+
+    const busyThreadPolicy = await cronRequest("PUT", { threadPolicy: "new" }, task.id);
+    assert.equal(busyThreadPolicy.status, 409, JSON.stringify(busyThreadPolicy.body));
+    assert.equal(busyThreadPolicy.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).threadPolicy, "continue");
+
+    const busyCombined = await cronRequest("PUT", { prompt: "Mutated with model", modelSelection: null }, task.id);
+    assert.equal(busyCombined.status, 409, JSON.stringify(busyCombined.body));
+    assert.equal(busyCombined.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).prompt, "Fixture only");
+    assert.deepEqual(f.service.nativeCronStore.getJob(jobId).modelSelection, piModel);
+    assert.notEqual(f.service.nativeCronScheduler.state, "poisoned");
+
+    const allowedMetadata = await cronRequest("PUT", {
+      name: "Cron model fixture renamed",
+      prompt: "Fixture only",
+      workspace: f.workspace,
+      threadPolicy: "continue",
+      modelSelection: piModel,
+    }, task.id);
+    assert.equal(allowedMetadata.status, 200, JSON.stringify(allowedMetadata.body));
+    assert.equal(f.service.nativeCronStore.getJob(jobId).name, "Cron model fixture renamed");
+    assert.notEqual(f.service.nativeCronScheduler.state, "poisoned");
+
     await f.complete(first);
     await f.service.nativeCronScheduler.waitForIdle(first.id);
+
+    const editedPromptAfterIdle = await cronRequest("PUT", { prompt: "Fixture updated after idle" }, task.id);
+    assert.equal(editedPromptAfterIdle.status, 200, JSON.stringify(editedPromptAfterIdle.body));
+    assert.equal(f.service.nativeCronStore.getJob(jobId).prompt, "Fixture updated after idle");
 
     const endpointModel = { bindingId: harness.id, model: "fixture-model", modelProviderRef: endpoint.id };
     const edited = await cronRequest("PUT", { modelSelection: endpointModel }, task.id);
