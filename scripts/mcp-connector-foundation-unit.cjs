@@ -146,8 +146,9 @@ test('McpPackageLauncher resolves host runtimes from runtimeEnv while forwarding
   SSL_CERT_DIR:'/etc/ssl/macos-certs',
   SSL_CERT_FILE:'/etc/ssl/macos-cert.pem',
  };
- const secretValue='super-secret-token-canary-98765';
- const connectorEnv={API_KEY:secretValue,OTHER_SECRET:'other-secret-canary-4321'};
+ const secretValue='test-canary-alpha';
+ const otherValue='test-canary-beta';
+ const connectorEnv={API_KEY:secretValue,OTHER_SECRET:otherValue};
  const launcher=new McpPackageLauncher({env:{PATH:'/empty-default-path'}});
 
  const oci=await launcher.resolve(
@@ -160,7 +161,7 @@ test('McpPackageLauncher resolves host runtimes from runtimeEnv while forwarding
   assert.equal(oci.args.includes(hostKey),false,`host key ${hostKey} must not be forwarded to OCI container`);
  }
  assert.equal(JSON.stringify(oci.args).includes(secretValue),false);
- assert.equal(JSON.stringify(oci.args).includes('other-secret-canary-4321'),false);
+ assert.equal(JSON.stringify(oci.args).includes(otherValue),false);
 
  const npm=await launcher.resolve(
   {kind:'stdio-package',registryType:'npm',identifier:'@mcp/server',version:'1.2.3',packageArgs:['--stdio']},
