@@ -4502,6 +4502,7 @@ function createAgentService(options) {
         paths,
         runtimeProfileId,
         runtimeAccountId,
+        toolExposure: gateAuthority.toolExposure,
         sessionToken: session.token,
         sessionExpiresAt: session.expiresAt,
         serviceVersion,
