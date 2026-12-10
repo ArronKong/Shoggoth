@@ -26,13 +26,23 @@
 1. 固定 `output/public-source` 中已通过 CI 的提交和 `package.json` 版本。打包前再次从该提交导出到新的空目录，运行 `node scripts/check-release-private-keys.cjs /absolute/path/to/new-export`；命中即停止。用两份锁文件安装依赖，完成 `build:manage`、`prepare:runtimes`、`release:metadata`、`licenses:check`。构建输入必须是该公开提交，不得混入开发目录未公开的改动。
 2. 分别构建 Apple Silicon（arm64）和 Intel（x64）ZIP。Electron 组装每个 App 后，`afterPack` 会扫描完整 App（包括 `app.asar` 与附加资源），私钥命中即停止，**此时尚未签名、公证或上传**。使用 `SHOGGOTH_CODESIGN_MODE=developer-id`、指定的 Developer ID Application 身份与受控钥匙串、公证凭据。确认两个 App 的签名、Team ID、公证结果为 `Accepted`，并已附加和验证公证票据。签名私钥与公证凭据不能放入源码或安装包。
 3. 对两个已签名 App 分别运行 `node scripts/create-macos-dmg.mjs --arch arm64 --distribution official` 和 `--arch x64 --distribution official`。两个 DMG 各自提交 Apple 公证，要求 `Accepted`，再执行 `stapler staple`、`stapler validate` 和 `hdiutil verify`。
-4. 生成并验证 `SHA256SUMS.txt`。正式 Release 的资产是两个 DMG、两个 ZIP、两个对应的 `.blockmap`、`latest-mac.yml` 和 `SHA256SUMS.txt`。`Shoggoth-<version>-mac.zip` 是 Intel 更新包；`Shoggoth-<version>-arm64-mac.zip` 是 Apple Silicon 更新包。
+4. 生成并验证 `SHA256SUMS.txt`。正式 Release 的资产是两个 DMG、两个 ZIP、两个对应的 `.blockmap`、`latest-mac.yml` 和 `SHA256SUMS.txt`。`Shoggoth-<version>-mac.zip` 是 Intel 更新包；`Shoggoth-<version>-arm64-mac.zip` 是 Apple Silicon 更新包。云端 `.github/workflows/release.yml` 路径在核对全部已上传字节后，还会为这八项文件生成 SLSA Build Provenance v1 证明并写入 GitHub Artifact Attestations API，不向 Release 额外增加资产。
 
 ## 4. 草稿验收、公开发布与回查
 
 1. 确认版本标签指向上述公开源码提交，创建草稿 Release 并上传全部资产。逐个核对名称、大小、SHA-256、架构、版本、Developer ID 签名、App/DMG 公证票据、Gatekeeper、DMG 中的 App、ZIP 更新元数据和源码一致性。运行打包后 Runtime 烟测。
 2. 在原生 Intel 和 Apple Silicon runner 分别验收对应 ZIP 和 DMG；`verify-signed-draft.yml` 按双架构矩阵检查实际硬件、Runtime、离线 E5 与分发资产。它还在空的一次性 GitHub-hosted 账号上，将精确草稿 App 复制到该 runner 的 `/Applications`（已有 App 即停止），重核哈希、签名和公证后设置下载隔离标记，并通过 LaunchServices 正常启动，要求 Gatekeeper 已启用、可见窗口、Renderer、私有 Service 和正常退出，保存截图与结果。仅可确认标准下载的“打开”提示，不绕过“已损坏”或隐私权限提示。该受控隔离标记不等于实际浏览器下载，也不证明此前报告问题的用户设备已复测。本机已有用户数据的账号不得运行此首次启动脚本。公开源码 CI 和全部安装包验收成功后，才将草稿公开。任一门禁失败就保留草稿，不发布或覆盖已有正式资产。
-3. 发布后核对仓库公开状态、标签指向、Release 状态、八项资产及下载链接，并保存导出清单、哈希、签名、公证与验收记录。若公开后的下载核对失败，版本可能已公开；必须按发布收据读取现状，不能重新签名、替换资产或把它误记为仍在草稿。下一版本重新执行整套审核；不得沿用上次的检查结论。
+3. 发布后核对仓库公开状态、标签指向、Release 状态、八项资产及下载链接，并保存导出清单、哈希、签名、公证与验收记录。用户与发布操作者可使用 `gh attestation verify` 验证任意已下载发布文件的构建来源证明（期望签名工作流身份为 `ArronKong/Shoggoth/.github/workflows/release.yml`，对应标签引用 `refs/tags/v<VERSION>` 及该标签指向的提交 SHA；本机手动构建 `scripts/release-local.cjs` 不产生 GitHub OIDC 构建证明）：
+
+```bash
+gh attestation verify <file> --repo ArronKong/Shoggoth
+gh attestation verify <file> \
+  --repo ArronKong/Shoggoth \
+  --signer-workflow ArronKong/Shoggoth/.github/workflows/release.yml \
+  --source-ref refs/tags/v<VERSION>
+```
+
+若公开后的下载核对失败，版本可能已公开；必须按发布收据读取现状，不能重新签名、替换资产或把它误记为仍在草稿。下一版本重新执行整套审核；不得沿用上次的检查结论。
 
 票据查询与附加只对 `stapler` 退出码 68 且明确包含 Apple 网络超时（-1001）或连接断开（-1005）的情况做最多四次尝试，间隔 3/6/12 秒。票据缺失、无效、撤销、TLS 信任错误及其他未知失败不自动重试，最终仍必须返回成功。它不会重新提交公证。App 的 Accepted 公证编号会立即保存，后续票据校验失败也保留原提交证据；最终 build-receipt 仍需全部门禁通过后才能生成。
 
@@ -123,7 +133,7 @@ gh workflow run release.yml --repo ArronKong/Shoggoth --ref v<VERSION> \
 1. 固定源码 SHA，核对草稿归属及公开状态，再重新扫描源码。优先复用同仓库已合并 PR 的 CI。GitHub 最新一次尝试的作业列表必须显示 Linux 和 macOS 均成功。局部重跑可以沿用 GitHub 保留的成功作业。两项作业都必须记录实际测试的 PR 合并树，且与标签提交的 Git 树完全一致。只有标签提交属于公开 `main` 才复用该运行。若无法复用 PR，则查对应精确 SHA 的 `main` push CI，最多等待至其创建后 40 分钟。缺少有效证据时，发布工作流运行完整 CI。签名前必须取得有效源码 CI 结果，正式公开前再次核对记录的运行与尝试编号。
 2. 在 `macos-latest` arm64 与 `macos-15-intel` x64 上并行安装锁定依赖、构建、签名及公证。固定选择 Xcode 26.3，先验证 Icon Composer 工具链。临时钥匙串加入搜索列表，Apple 公开中间证书核对固定摘要后导入，不改变系统信任设置；验证指定 Developer ID、Team ID 并实际签名一个临时探针后才打包。保留 App 和 DMG 的四次独立公证、Accepted、staple/validate、许可证、包内私钥和源码一致性门禁。凭据仅用于签名 job，退出时恢复钥匙串搜索列表并清理临时文件和钥匙串。
 3. 汇总两个架构的构建收据，核对源码 SHA、运行编号、架构和资产摘要。合并 `latest-mac.yml` 的两个 ZIP 条目并保留 Intel fallback，重新计算 SHA-512 与全部七项资产的 SHA-256 清单。
-4. 创建带操作标记的草稿，通过 Release ID 上传八项资产并读取远端字节核对。部分上传可以重试，只有同源码、同归属、同字节的已有资产才能复用。冲突、来源不明或已公开的资产会停止流程，需先调查。
+4. 创建带操作标记的草稿，通过 Release ID 上传八项资产并读取远端字节核对。部分上传可以重试，只有同源码、同归属、同字节的已有资产才能复用。冲突、来源不明或已公开的资产会停止流程，需先调查。字节核对通过后，`draft` 作业使用仅授予该作业的 `id-token: write` 与 `attestations: write` 权限，调用固定完整提交 SHA 的 `actions/attest-build-provenance` 为 `dist/` 中的全部八项发布文件生成 SLSA Build Provenance v1 证明并存入 GitHub Artifact Attestations API（保持 Release 的八项资产清单不变）。草稿或正式发布后，均可通过 `gh attestation verify <file> --repo ArronKong/Shoggoth --signer-workflow ArronKong/Shoggoth/.github/workflows/release.yml --source-ref refs/tags/v<VERSION>` 核验文件摘要、工作流路径 `.github/workflows/release.yml` 与标签提交 SHA。
 5. 调用 `verify-signed-draft.yml` 进行双架构原生验收。两个架构分别下载并核对草稿资产，临时传输故障只重读受影响的资产，大小或摘要不符即停止。原生验收覆盖 ZIP、Runtime、离线 E5、签名、公证、Gatekeeper、DMG、隔离首次启动、窗口、Renderer、Service 与自然退出，并保存截图。最后将草稿状态和资产 ID、大小、摘要与已验字节收据再次核对，生成 `accepted-draft` artifact。
 6. 仅 `publish` 模式在 Linux 作业刷新两份依赖审计。复核源码 CI、双架构签名公证、草稿和双架构原生验收，确认标签未移动、源码属于已合并公开 PR 和 main、提交使用 noreply 邮箱，以及草稿资产与验收收据完全相同。使用已审核双语说明公开同一个 Release ID 并设为 Latest，保存 `publication-attempt-*`。
 7. 独立只读作业 `verify-public` 按已公开的 Release ID 复核资产，再匿名核对 Latest 跳转、八个下载链接及大小、双架构更新元数据和七项 SHA-256，保存 `public-verification-attempt-*`。失败时汇总显示「已公开，下载回查待完成」，可单独重跑该作业。

@@ -54,6 +54,28 @@ assert.equal(release.jobs.validate.outputs.source_ci_run_id, "${{ steps.existing
 assert.equal(release.jobs.validate.steps.find(step => step.id === "existing-ci").run, "node scripts/release-source-ci.cjs");
 assert.match(release.jobs.build.if, /needs\.source-ci\.result == 'skipped' && needs\.validate\.outputs\.source_ci_run_id != ''/u);
 assert.equal(release.jobs["native-verification"].uses, "./.github/workflows/verify-signed-draft.yml");
+assert.deepEqual(release.jobs.draft.permissions, { contents: "write", "id-token": "write", attestations: "write" });
+for (const [name, job] of Object.entries(release.jobs)) {
+  if (name === "draft") continue;
+  assert.equal(job.permissions?.["id-token"], undefined, `${name} must not grant id-token permission`);
+  assert.equal(job.permissions?.attestations, undefined, `${name} must not grant attestations permission`);
+}
+const draftSteps = release.jobs.draft.steps;
+const verifyBytesIndex = draftSteps.findIndex(step => step.name === "Verify all uploaded bytes");
+const attestStepIndex = draftSteps.findIndex(step => step.uses?.startsWith("actions/attest-build-provenance@"));
+assert.ok(verifyBytesIndex >= 0 && attestStepIndex > verifyBytesIndex,
+  "Build provenance attestation must run after byte verification in draft");
+const attestStep = draftSteps[attestStepIndex];
+assert.match(attestStep.uses, /^actions\/attest-build-provenance@[a-f0-9]{40}$/u);
+assert.notEqual(attestStep["continue-on-error"], true, "Attestation failures must fail the draft job");
+const attestedSubjects = String(attestStep.with?.["subject-path"] || "").trim().split(/\r?\n/u).map(line => line.trim());
+assert.deepEqual(attestedSubjects, [
+  "dist/*.dmg",
+  "dist/*.zip",
+  "dist/*.zip.blockmap",
+  "dist/latest-mac.yml",
+  "dist/SHA256SUMS.txt",
+]);
 assert.deepEqual(release.jobs["accepted-draft"].needs, ["validate", "draft", "native-verification"]);
 assert.equal(release.on.workflow_dispatch.inputs.release_mode.default, "draft");
 assert.deepEqual(release.on.workflow_dispatch.inputs.release_mode.options, ["draft", "publish"]);

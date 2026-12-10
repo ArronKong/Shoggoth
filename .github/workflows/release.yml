@@ -350,6 +350,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     outputs:
       release_id: ${{ steps.upload.outputs.release_id }}
     env:
@@ -381,6 +383,15 @@ jobs:
         env:
           RELEASE_ID: ${{ steps.upload.outputs.release_id }}
         run: node scripts/release-draft.cjs verify draft-upload.json
+      - name: Attest build provenance for release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.zip.blockmap
+            dist/latest-mac.yml
+            dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: draft-upload
