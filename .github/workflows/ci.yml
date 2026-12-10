@@ -203,6 +203,7 @@ jobs:
           node scripts/proxy-smoke.mjs
           node scripts/proxy-chat-smoke.mjs
           node scripts/hermes-start-smoke.cjs
+          node --test scripts/managed-plugin-host-runtime-pins-unit.cjs
       - name: Prepare pinned memory assets and verify core
         run: |
           node scripts/fetch-e5-model.mjs

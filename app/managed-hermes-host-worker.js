@@ -1,10 +1,10 @@
 "use strict";
 const fs=require("node:fs");const path=require("node:path");const crypto=require("node:crypto");
 const {workerData,MessagePort,receiveMessageOnPort}=require("node:worker_threads");
-const {createManagedPluginHostRuntimeManager,createManagedHostRuntimeAuthority}=require("./managed-plugin-host-runtime");
+const {createManagedPluginHostRuntimeManager,createManagedHostRuntimeAuthority,defaultInputPins}=require("./managed-plugin-host-runtime");
 const {createManagedHermesHostSupervisor}=require("./managed-hermes-host-supervisor");
 const {_protocol:p}=require("./managed-hermes-host-client");
-const pins=require("./managed-hermes-runtime-pins.json");
+const pins=defaultInputPins();
 const {prepareManagedHermesProductInput}=require("./managed-hermes-product-inputs");
 const failure=code=>Object.assign(new Error(code),{code});
 if(!p.exact(workerData,['version','channelId','init','port'])||workerData.version!==1||!/^[a-f0-9]{64}$/.test(workerData.channelId)

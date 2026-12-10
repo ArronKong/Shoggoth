@@ -133,36 +133,74 @@ function freeze(value) {
 }
 function defaultInputPins() {
   const target = path.join(__dirname, "managed-plugin-host-runtime-pins.json");
-  return fs.existsSync(target) ? loadJson(target) : { version: 1, hosts: {} };
-}
-function validatePin(value, id) {
-  requireValue(plain(value) && value.backendId === id && value.version === 1
-    && typeof value.hostVersion === "string" && value.hostVersion.length <= 80
-    && [value.inputTreeSha256, value.outputTreeSha256, value.dependencyTreeSha256, value.payloadTreeSha256,
-      value.payloadManifestSha256, value.identityFileSha256, value.interpreter?.sha256].every(item => HEX.test(item)),
-  "RUNTIME_INPUT_UNPINNED");
-  relative(value.identityFile);
-  relative(value.dependencyPath);
-  relative(value.entryRelative);
-  relative(value.payloadRelative);
-  relative(value.manifestFile);
-  requireValue(Array.isArray(value.licenseFiles) && value.licenseFiles.length > 0
-    && value.licenseFiles.every(item => plain(item) && HEX.test(item.sha256)), "RUNTIME_LICENSE_UNPINNED");
-  for (const item of value.licenseFiles) relative(item.path);
-  requireValue(plain(value.interpreter) && /^(arm64|x64)$/.test(value.interpreter.architecture)
-    && /^(darwin|linux|win32)$/.test(value.interpreter.platform)
-    && /^\d+\.\d+\.\d+$/.test(value.interpreter.version), "RUNTIME_INTERPRETER_UNPINNED");
-  return value;
+  return fs.existsSync(target) ? loadJson(target) : { version: 2, catalog: {} };
 }
 function nodeEngineSupported(version) {
   const parts = version.split(".").map(Number);
   return parts[0] === 24 && parts[1] >= 16 || parts[0] > 26 || parts[0] === 26 && parts[1] >= 1;
 }
+function pythonEngineSupported(version) {
+  return /^3\.(11|12|13)\.\d+$/.test(version);
+}
+function validatePin(value, id, expected = {}) {
+  requireValue(plain(value) && value.backendId === id && value.version === 2
+    && typeof value.hostVersion === "string" && value.hostVersion.length > 0 && value.hostVersion.length <= 80
+    && /^(arm64|x64)$/.test(value.architecture)
+    && /^(darwin|linux|win32)$/.test(value.platform)
+    && [value.payloadTreeSha256, value.payloadManifestSha256, value.identityFileSha256].every(item => HEX.test(item)),
+  "RUNTIME_INPUT_UNPINNED");
+  if (expected.architecture) requireValue(value.architecture === expected.architecture, "RUNTIME_INPUT_UNPINNED");
+  if (expected.platform) requireValue(value.platform === expected.platform, "RUNTIME_INPUT_UNPINNED");
+  if (expected.hostVersion) requireValue(value.hostVersion === expected.hostVersion, "RUNTIME_INPUT_UNPINNED");
+  relative(value.identityFile);
+  relative(value.dependencyPath);
+  relative(value.entryRelative);
+  relative(value.payloadRelative);
+  relative(value.manifestFile);
+  if (value.selectionPayloadRelative !== undefined) {
+    relative(value.selectionPayloadRelative);
+    requireValue(HEX.test(value.selectionPayloadManifestSha256), "RUNTIME_INPUT_UNPINNED");
+  }
+  requireValue(Array.isArray(value.licenseFiles) && value.licenseFiles.length > 0
+    && value.licenseFiles.every(item => plain(item) && HEX.test(item.sha256)), "RUNTIME_LICENSE_UNPINNED");
+  for (const item of value.licenseFiles) relative(item.path);
+  requireValue(plain(value.interpreter) && /^(arm64|x64)$/.test(value.interpreter.architecture)
+    && /^(darwin|linux|win32)$/.test(value.interpreter.platform)
+    && value.interpreter.architecture === value.architecture
+    && value.interpreter.platform === value.platform
+    && Array.isArray(value.interpreter.allowlist) && value.interpreter.allowlist.length > 0,
+  "RUNTIME_INTERPRETER_UNPINNED");
+  const seen = new Set();
+  for (const entry of value.interpreter.allowlist) {
+    requireValue(plain(entry) && /^\d+\.\d+\.\d+$/.test(entry.version)
+      && HEX.test(entry.sha256) && !seen.has(entry.sha256), "RUNTIME_INTERPRETER_UNPINNED");
+    seen.add(entry.sha256);
+  }
+  return value;
+}
+function resolvePinFromCatalog(catalog, { backendId, architecture = process.arch, platform = "darwin", hostVersion } = {}) {
+  const id = backend(backendId);
+  requireValue(plain(catalog) && catalog.version === 2 && plain(catalog.catalog), "RUNTIME_INPUT_UNPINNED");
+  requireValue(/^(arm64|x64)$/.test(architecture), "RUNTIME_ARCHITECTURE_UNSUPPORTED");
+  requireValue(/^(darwin|linux|win32)$/.test(platform), "RUNTIME_INPUT_UNPINNED");
+  const hostCatalog = catalog.catalog[id];
+  requireValue(plain(hostCatalog) && plain(hostCatalog.targets), "RUNTIME_INPUT_UNPINNED");
+  const targetKey = `${platform}-${architecture}`;
+  const versions = hostCatalog.targets[targetKey];
+  requireValue(plain(versions), "RUNTIME_INPUT_UNPINNED");
+  const resolvedVersion = hostVersion || hostCatalog.defaultHostVersion;
+  requireValue(typeof resolvedVersion === "string" && resolvedVersion.length > 0, "RUNTIME_INPUT_UNPINNED");
+  return validatePin(versions[resolvedVersion], id, { architecture, platform, hostVersion: resolvedVersion });
+}
+function isInterpreterAllowlisted(pin, sha256) {
+  return Boolean(pin?.interpreter?.allowlist?.some(entry => entry.sha256 === sha256));
+}
 function checkedInterpreter({ backendId, interpreterPath, pin, architecture, sourceRoot }) {
   requireValue(typeof interpreterPath === "string" && path.isAbsolute(interpreterPath), "RUNTIME_INTERPRETER_REQUIRED");
   const executable = fs.realpathSync(interpreterPath);
   const before = hashFile(executable);
-  requireValue(before === pin.interpreter.sha256, "RUNTIME_INTERPRETER_HASH_MISMATCH");
+  const allowed = pin.interpreter.allowlist.find(entry => entry.sha256 === before);
+  requireValue(Boolean(allowed), "RUNTIME_INTERPRETER_HASH_MISMATCH");
   let actual;
   try {
     const args = backendId === "openclaw" ? ["-p",
@@ -173,11 +211,11 @@ function checkedInterpreter({ backendId, interpreterPath, pin, architecture, sou
         PYTHONPATH: "", PYTHONHOME: "", PYTHONDONTWRITEBYTECODE: "1" }, stdio: ["ignore", "pipe", "ignore"] }).trim());
   } catch { throw failure("RUNTIME_INTERPRETER_PROBE_FAILED"); }
   requireValue(hashFile(executable) === before, "RUNTIME_INTERPRETER_CHANGED");
-  requireValue(actual.version === pin.interpreter.version && actual.architecture === architecture
+  requireValue(actual.version === allowed.version && actual.architecture === architecture
     && actual.architecture === pin.interpreter.architecture && actual.platform === pin.interpreter.platform,
   "RUNTIME_INTERPRETER_PLATFORM_MISMATCH");
   if (backendId === "openclaw") requireValue(nodeEngineSupported(actual.version), "RUNTIME_NODE_ENGINE_UNSUPPORTED");
-  else requireValue(/^3\.(11|12|13)\./.test(actual.version) && actual.uvicorn,
+  else requireValue(pythonEngineSupported(actual.version) && actual.uvicorn,
     "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
   return { path: interpreterPath, realPath: executable, sha256: before, ...actual };
 }
@@ -269,14 +307,13 @@ function inspectInput(args, pin, resourcesRoot) {
   const interpreter = checkedInterpreter({ backendId: id, interpreterPath: args.interpreterPath,
     pin, architecture, sourceRoot });
   const input = snapshotRuntimeTree(sourceRoot);
-  requireValue(input.sha256 === pin.inputTreeSha256, "RUNTIME_INPUT_TREE_MISMATCH");
-  requireValue(patchedTreeDigest(input, changes) === pin.outputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
+  const expectedOutputTreeSha256 = patchedTreeDigest(input, changes);
   const dependency = snapshotRuntimeTree(path.join(sourceRoot, pin.dependencyPath), { containmentRoot: sourceRoot });
-  requireValue(dependency.sha256 === pin.dependencyTreeSha256, "RUNTIME_DEPENDENCY_TREE_MISMATCH");
   if (id === "hermes") requireValue(fs.existsSync(path.join(sourceRoot, "venv", "pyvenv.cfg"))
     && fs.existsSync(path.join(sourceRoot, "hermes_cli", "web_dist", "index.html")),
   "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
-  return { backendId: id, sourceRoot, payloadRoot, architecture, interpreter, input, dependency, changes };
+  return { backendId: id, sourceRoot, payloadRoot, architecture, platform: pin.platform,
+    hostVersion: pin.hostVersion, interpreter, input, dependency, changes, expectedOutputTreeSha256 };
 }
 
 function privateDir(target) {
@@ -375,7 +412,8 @@ function createManagedPluginHostRuntimeManager(options = {}) {
   requireValue(Number.isSafeInteger(stageTimeoutMs) && stageTimeoutMs >= 25 && stageTimeoutMs <= 60000,
     "RUNTIME_STAGE_TIMEOUT_INVALID");
   const pins = freeze(JSON.parse(JSON.stringify(options.inputPins || defaultInputPins())));
-  requireValue(pins.version === 1 && plain(pins.hosts), "RUNTIME_INPUT_UNPINNED");
+  requireValue(pins.version === 2 && plain(pins.catalog), "RUNTIME_INPUT_UNPINNED");
+  const defaultPlatform = options.platform || process.platform;
   const token = Object.freeze({});
   const verifiedActivations = new Set();
   let authority = null;
@@ -385,7 +423,8 @@ function createManagedPluginHostRuntimeManager(options = {}) {
     authority.manager = token;
   }
   const root = path.join(stateDir, "external-plugin-host-runtimes");
-  const pinFor = id => validatePin(pins.hosts[backend(id)], id);
+  const pinFor = (id, { architecture = process.arch, platform = defaultPlatform, hostVersion } = {}) =>
+    resolvePinFromCatalog(pins, { backendId: id, architecture, platform, hostVersion });
   const dirs = id => ({ backendRoot: path.join(root, id), candidates: path.join(root, id, "candidates"),
     candidate: path.join(root, id, "candidate.json"), active: path.join(root, id, "active.json"),
     journal: path.join(root, id, "activation.json") });
@@ -416,26 +455,40 @@ function createManagedPluginHostRuntimeManager(options = {}) {
   };
   const candidateById = (id, candidateId) => {
     requireValue(HEX.test(candidateId), "RUNTIME_CANDIDATE_INVALID");
-    const pin = pinFor(id);
     const dir = path.join(dirs(id).candidates, candidateId);
     requireValue(safeDirectory(dir) === dir, "RUNTIME_CANDIDATE_PATH_UNSAFE");
     const descriptor = loadJson(path.join(dir, "descriptor.json"), true);
     requireValue(plain(descriptor) && descriptor.version === 1 && descriptor.backendId === id
-      && descriptor.candidateId === candidateId && descriptor.policyDigest === sha(jsonBytes(pin))
-      && descriptor.inputTreeSha256 === pin.inputTreeSha256 && descriptor.runtimeTreeSha256 === pin.outputTreeSha256
-      && descriptor.architecture === pin.interpreter.architecture && descriptor.interpreter?.sha256 === pin.interpreter.sha256,
+      && descriptor.candidateId === candidateId && typeof descriptor.hostVersion === "string"
+      && /^(arm64|x64)$/.test(descriptor.architecture) && /^(darwin|linux|win32)$/.test(descriptor.platform || defaultPlatform)
+      && [descriptor.inputTreeSha256, descriptor.dependencyTreeSha256, descriptor.runtimeTreeSha256,
+        descriptor.policyDigest, descriptor.interpreter?.sha256].every(item => HEX.test(item)),
     "RUNTIME_DESCRIPTOR_INVALID");
-    requireValue(sha(jsonBytes({ backendId: id, policyDigest: sha(jsonBytes(pin)),
-      runtimeTreeSha256: pin.outputTreeSha256, interpreterSha256: pin.interpreter.sha256,
-      architecture: pin.interpreter.architecture })) === candidateId, "RUNTIME_CANDIDATE_ID_MISMATCH");
+    const pin = pinFor(id, { architecture: descriptor.architecture,
+      platform: descriptor.platform || defaultPlatform, hostVersion: descriptor.hostVersion });
+    const policyDigest = sha(jsonBytes(pin));
+    requireValue(descriptor.policyDigest === policyDigest
+      && descriptor.payloadTreeSha256 === pin.payloadTreeSha256
+      && isInterpreterAllowlisted(pin, descriptor.interpreter.sha256),
+    "RUNTIME_DESCRIPTOR_INVALID");
+    requireValue(sha(jsonBytes({ backendId: id, policyDigest,
+      inputTreeSha256: descriptor.inputTreeSha256, dependencyTreeSha256: descriptor.dependencyTreeSha256,
+      runtimeTreeSha256: descriptor.runtimeTreeSha256, interpreterSha256: descriptor.interpreter.sha256,
+      architecture: descriptor.architecture })) === candidateId, "RUNTIME_CANDIDATE_ID_MISMATCH");
     const runtimeRoot = path.join(dir, "runtime");
     requireValue(snapshotRuntimeTree(runtimeRoot, { immutable: true }).sha256 === descriptor.runtimeTreeSha256,
       "RUNTIME_CANDIDATE_TREE_MISMATCH");
+    requireValue(hashFile(path.join(runtimeRoot, pin.identityFile)) === pin.identityFileSha256,
+      "RUNTIME_SOURCE_IDENTITY_MISMATCH");
+    for (const notice of pin.licenseFiles) {
+      requireValue(hashFile(path.join(runtimeRoot, notice.path)) === notice.sha256, "RUNTIME_LICENSE_MISMATCH");
+    }
     if (id === "hermes") relative(descriptor.interpreterRelative);
     const interpreterPath = id === "hermes" ? path.join(runtimeRoot, descriptor.interpreterRelative)
       : descriptor.interpreter.path;
     const interpreter = checkedInterpreter({ backendId: id, interpreterPath, pin,
       architecture: descriptor.architecture, sourceRoot: runtimeRoot });
+    requireValue(interpreter.sha256 === descriptor.interpreter.sha256, "RUNTIME_INTERPRETER_HASH_MISMATCH");
     if (id === "hermes") assertHermesOwnedDependencies(runtimeRoot, interpreter);
     return freeze({ ...descriptor, runtimeRoot, descriptorDigest: sha(jsonBytes(descriptor)),
       launch: { executable: interpreterPath, args: id === "openclaw" ? [path.join(runtimeRoot, pin.entryRelative)]
@@ -474,9 +527,12 @@ function createManagedPluginHostRuntimeManager(options = {}) {
   };
   async function inspectSource(args) {
     requireValue(plain(args), "RUNTIME_REQUEST_INVALID");
-    const result = inspectInput(args, pinFor(args.backendId), resourcesRoot);
-    return freeze({ backendId: result.backendId, hostVersion: pinFor(args.backendId).hostVersion,
+    const pin = pinFor(args.backendId, { architecture: args.architecture, platform: args.platform, hostVersion: args.hostVersion });
+    const result = inspectInput(args, pin, resourcesRoot);
+    return freeze({ backendId: result.backendId, hostVersion: pin.hostVersion,
+      architecture: result.architecture, platform: result.platform,
       inputTreeSha256: result.input.sha256, dependencyTreeSha256: result.dependency.sha256,
+      outputTreeSha256: result.expectedOutputTreeSha256,
       files: result.input.files, links: result.input.links, bytes: result.input.bytes,
       interpreter: result.interpreter, dependencyMode: result.backendId === "hermes"
         ? inside(result.sourceRoot, result.interpreter.realPath) && inside(result.sourceRoot, result.interpreter.prefix)
@@ -487,7 +543,7 @@ function createManagedPluginHostRuntimeManager(options = {}) {
   async function prepareCandidate(args) {
     requireValue(plain(args), "RUNTIME_REQUEST_INVALID");
     const id = backend(args.backendId);
-    const pin = pinFor(id);
+    const pin = pinFor(id, { architecture: args.architecture, platform: args.platform, hostVersion: args.hostVersion });
     // All read checks precede state creation/copy. An unsupported update leaves
     // the existing active and candidate pointers exactly as they were.
     const result = inspectInput(args, pin, resourcesRoot);
@@ -524,11 +580,13 @@ function createManagedPluginHostRuntimeManager(options = {}) {
           assertHermesOwnedDependencies(runtime, probe);
         }
         const runtimeTreeSha256 = snapshotRuntimeTree(runtime).sha256;
-        requireValue(runtimeTreeSha256 === pin.outputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
-        const candidateId = sha(jsonBytes({ backendId: id, policyDigest: sha(jsonBytes(pin)),
+        requireValue(runtimeTreeSha256 === result.expectedOutputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
+        const policyDigest = sha(jsonBytes(pin));
+        const candidateId = sha(jsonBytes({ backendId: id, policyDigest,
+          inputTreeSha256: result.input.sha256, dependencyTreeSha256: result.dependency.sha256,
           runtimeTreeSha256, interpreterSha256: result.interpreter.sha256, architecture: result.architecture }));
         const descriptor = { version: 1, backendId: id, candidateId, hostVersion: pin.hostVersion,
-          policyDigest: sha(jsonBytes(pin)), inputTreeSha256: result.input.sha256,
+          platform: pin.platform, policyDigest, inputTreeSha256: result.input.sha256,
           dependencyTreeSha256: result.dependency.sha256, payloadTreeSha256: pin.payloadTreeSha256,
           runtimeTreeSha256, architecture: result.architecture, interpreter: result.interpreter,
           interpreterRelative, dependencyMode: id === "hermes" ? "candidate-owned" : "verified-external-node",
@@ -696,4 +754,5 @@ function createManagedPluginHostRuntimeManager(options = {}) {
     getCandidate: id => current(id, "candidate"), getActive: id => current(id, "active") });
 }
 module.exports = { createManagedPluginHostRuntimeManager, createManagedHostRuntimeAuthority,
-  snapshotRuntimeTree, hashFile, nodeEngineSupported, patchedTreeDigest };
+  snapshotRuntimeTree, hashFile, nodeEngineSupported, pythonEngineSupported, patchedTreeDigest,
+  defaultInputPins, resolvePinFromCatalog, validatePin, isInterpreterAllowlisted };

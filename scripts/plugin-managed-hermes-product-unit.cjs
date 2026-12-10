@@ -109,7 +109,9 @@ async function main() {
     fs.writeFileSync(path.join(source, "hermes_cli/main.py"), "fake-not-run"); fs.writeFileSync(path.join(source, "hermes_cli/web_dist/index.html"), "local");
     const found = resolveManagedHermesProductInputs({ homeDir: root, architecture: "arm64", runtimePath: "", hermesBin: "hermes" });
     assert.equal(found.sourceRoot, source); assert.equal(found.inputMode, "original"); assert(Object.isFrozen(found));
-    assert.throws(() => resolveManagedHermesProductInputs({ homeDir: root, architecture: "x64" }), { code: "MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE" });
+    const foundX64 = resolveManagedHermesProductInputs({ homeDir: root, architecture: "x64", runtimePath: "", hermesBin: "hermes" });
+    assert.equal(foundX64.sourceRoot, source); assert.equal(foundX64.architecture, "x64"); assert.equal(foundX64.inputMode, "original"); assert(Object.isFrozen(foundX64));
+    assert.throws(() => resolveManagedHermesProductInputs({ homeDir: root, architecture: "ia32" }), { code: "MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE" });
     assert.throws(() => resolveManagedHermesProductInputs({ homeDir: path.join(root, "missing"), architecture: "arm64" }), { code: "MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE" });
     await assert.rejects(prepareManagedHermesProductInput({ sourceRoot: source }), { code: "MANAGED_HERMES_NORMALIZATION_WORKER_REQUIRED" });
     await assert.rejects(materializeManagedHermesInput({ sourceRoot: source }), { code: "MANAGED_HERMES_NORMALIZATION_WORKER_REQUIRED" });

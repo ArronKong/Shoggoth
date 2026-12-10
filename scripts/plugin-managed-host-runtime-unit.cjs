@@ -74,17 +74,17 @@ function fixture(name, host = 'openclaw') {
   const probe = host === 'openclaw' ? JSON.parse(execFileSync(NODE, ['-p',
     'JSON.stringify({version:process.versions.node,architecture:process.arch,platform:process.platform})'], { encoding: 'utf8' }))
     : JSON.parse(execFileSync(PYTHON, ['-I', '-B', '-c', "import json,platform,sys; print(json.dumps({'version':platform.python_version(),'architecture':'arm64' if platform.machine() in ('arm64','aarch64') else 'x64','platform':sys.platform}))"], { encoding: 'utf8' }));
-  const pin = { version: 1, backendId: host, hostVersion, inputTreeSha256: snapshotRuntimeTree(source).sha256,
-    outputTreeSha256: patchedTreeDigest(snapshotRuntimeTree(source), [{ path: entryRelative, bytes: Buffer.from(changed) }]),
-    dependencyTreeSha256: snapshotRuntimeTree(path.join(source, dependencyPath), { containmentRoot: source }).sha256,
+  const targetKey = `${probe.platform}-${probe.architecture}`;
+  const pin = { version: 2, backendId: host, platform: probe.platform, architecture: probe.architecture, hostVersion,
     payloadTreeSha256: snapshotRuntimeTree(payload).sha256, payloadManifestSha256: hashFile(path.join(payload, manifestFile)),
     identityFile, identityFileSha256: hashFile(path.join(source, identityFile)), dependencyPath,
     entryRelative, payloadRelative, manifestFile, licenseFiles: [{ path: 'LICENSE', sha256: sha(license) }],
-    interpreter: { ...probe, sha256: hashFile(fs.realpathSync(interpreterPath)) } };
-  const inputPins = { version: 1, hosts: { [host]: pin } };
-  const args = { backendId: host, sourceRoot: source, interpreterPath, architecture: probe.architecture };
-  const options = { stateDir: state, resourcesRoot: resources, inputPins };
-  return { base, source, resources, state, payload, pin, inputPins, args, options, host };
+    interpreter: { platform: probe.platform, architecture: probe.architecture,
+      allowlist: [{ version: probe.version, sha256: hashFile(fs.realpathSync(interpreterPath)) }] } };
+  const inputPins = { version: 2, catalog: { [host]: { defaultHostVersion: hostVersion, targets: { [targetKey]: { [hostVersion]: pin } } } } };
+  const args = { backendId: host, sourceRoot: source, interpreterPath, architecture: probe.architecture, platform: probe.platform, hostVersion };
+  const options = { stateDir: state, resourcesRoot: resources, inputPins, platform: probe.platform };
+  return { base, source, resources, state, payload, pin, inputPins, args, options, host, targetKey, hostVersion };
 }
 function actualController(f) {
   const dataRoot = path.join(f.base, 'data');
@@ -204,17 +204,23 @@ function actualController(f) {
     assert.throws(() => createManagedPluginHostRuntimeManager({ ...f.options, activationAuthority: handle }), e => e.code === 'RUNTIME_ACTIVATION_AUTHORITY_INVALID');
     assert.throws(() => createManagedPluginHostRuntimeManager({ ...f.options, activationAuthority: JSON.parse(JSON.stringify(handle)) }), e => e.code === 'RUNTIME_ACTIVATION_AUTHORITY_INVALID');
   });
-  await check('full tree catches extra/modified dependency; unsupported update preserves pointers', async () => {
+  await check('layered verification catches modified source/identity; benign dependency update seals new candidate; unsupported update preserves pointers', async () => {
     const pointerPath = path.join(f.state, 'external-plugin-host-runtimes/openclaw/candidate.json');
     const pointer = fs.readFileSync(pointerPath, 'utf8');
-    write(path.join(f.source, '.unreviewed-input'), 'polluted');
-    await rejects('RUNTIME_INPUT_TREE_MISMATCH', () => manager.prepareCandidate(f.args)); fs.unlinkSync(path.join(f.source, '.unreviewed-input'));
-    write(path.join(f.source, 'node_modules/dependency.txt'), 'polluted dependency');
-    await rejects('RUNTIME_INPUT_TREE_MISMATCH', () => manager.prepareCandidate(f.args)); write(path.join(f.source, 'node_modules/dependency.txt'), 'fixed dependency\n');
+    const entryPath = path.join(f.source, 'openclaw.mjs');
+    const originalEntry = fs.readFileSync(entryPath);
+    write(entryPath, 'tampered source');
+    await rejects('RUNTIME_PATCH_SOURCE_MISMATCH', () => manager.prepareCandidate(f.args));
+    write(entryPath, originalEntry);
     const pkg = fs.readFileSync(path.join(f.source, 'package.json'));
     write(path.join(f.source, 'package.json'), plainJson({ name: 'openclaw', version: '2026.10.0', engines: { node: '>=24.16.0 <25 || >=26.1.0' } }));
     await rejects('RUNTIME_SOURCE_IDENTITY_MISMATCH', () => manager.prepareCandidate(f.args)); write(path.join(f.source, 'package.json'), pkg);
     assert.equal(fs.readFileSync(pointerPath, 'utf8'), pointer); assert.equal(manager.getActive('openclaw'), null);
+    write(path.join(f.source, 'node_modules/dependency.txt'), 'updated benign dependency\n');
+    const updated = await manager.prepareCandidate(f.args);
+    assert.notEqual(updated.candidateId, candidate.candidateId);
+    write(path.join(f.source, 'node_modules/dependency.txt'), 'fixed dependency\n');
+    candidate = await manager.prepareCandidate(f.args);
   });
   await check('escaping and broken symlinks are rejected; internal links relocate', async () => {
     fs.symlinkSync(process.execPath, path.join(f.source, 'escape'));
@@ -226,16 +232,20 @@ function actualController(f) {
   await check('license/payload corruption and unpinned inputs are rejected before state write', async () => {
     const notice = fs.readFileSync(path.join(f.payload, 'LICENSE'));
     write(path.join(f.payload, 'LICENSE'), 'different'); await rejects('RUNTIME_PAYLOAD_TREE_MISMATCH', () => manager.inspectSource(f.args)); write(path.join(f.payload, 'LICENSE'), notice);
-    await rejects('RUNTIME_INPUT_UNPINNED', () => createManagedPluginHostRuntimeManager({ ...f.options, inputPins: { version: 1, hosts: {} } }).inspectSource(f.args));
-    const wrongLicense = JSON.parse(JSON.stringify(f.inputPins)); wrongLicense.hosts.openclaw.licenseFiles[0].sha256 = '0'.repeat(64);
+    await rejects('RUNTIME_INPUT_UNPINNED', () => createManagedPluginHostRuntimeManager({ ...f.options, inputPins: { version: 2, catalog: {} } }).inspectSource(f.args));
+    const wrongLicense = JSON.parse(JSON.stringify(f.inputPins)); wrongLicense.catalog.openclaw.targets[f.targetKey][f.hostVersion].licenseFiles[0].sha256 = '0'.repeat(64);
     await rejects('RUNTIME_LICENSE_MISMATCH', () => createManagedPluginHostRuntimeManager({ ...f.options, inputPins: wrongLicense }).inspectSource(f.args));
   });
   await check('actual interpreter hash/architecture/engine mismatch refuses execution eligibility', async () => {
-    await rejects('RUNTIME_INTERPRETER_PLATFORM_MISMATCH', () => manager.inspectSource({ ...f.args, architecture: f.args.architecture === 'arm64' ? 'x64' : 'arm64' }));
+    await rejects('RUNTIME_INPUT_UNPINNED', () => manager.inspectSource({ ...f.args, architecture: f.args.architecture === 'arm64' ? 'x64' : 'arm64' }));
     await rejects('RUNTIME_INTERPRETER_HASH_MISMATCH', () => manager.inspectSource({ ...f.args, interpreterPath: process.execPath }));
     const old = JSON.parse(execFileSync(process.execPath, ['-p', 'JSON.stringify({version:process.versions.node,architecture:process.arch,platform:process.platform})'], { encoding: 'utf8' }));
-    const pins = JSON.parse(JSON.stringify(f.inputPins)); pins.hosts.openclaw.interpreter = { ...old, sha256: hashFile(fs.realpathSync(process.execPath)) };
-    await rejects('RUNTIME_NODE_ENGINE_UNSUPPORTED', () => createManagedPluginHostRuntimeManager({ ...f.options, inputPins: pins }).inspectSource({ ...f.args, interpreterPath: process.execPath }));
+    const pins = JSON.parse(JSON.stringify(f.inputPins));
+    const oldTarget = `${old.platform}-${old.architecture}`;
+    pins.catalog.openclaw.targets[oldTarget] = { [f.hostVersion]: { ...pins.catalog.openclaw.targets[f.targetKey][f.hostVersion],
+      platform: old.platform, architecture: old.architecture,
+      interpreter: { platform: old.platform, architecture: old.architecture, allowlist: [{ version: old.version, sha256: hashFile(fs.realpathSync(process.execPath)) }] } } };
+    await rejects('RUNTIME_NODE_ENGINE_UNSUPPORTED', () => createManagedPluginHostRuntimeManager({ ...f.options, inputPins: pins, platform: old.platform }).inspectSource({ ...f.args, interpreterPath: process.execPath, architecture: old.architecture, platform: old.platform }));
   });
   await check('candidate reuse is deterministic and validates full output again', async () => {
     assert.equal((await manager.prepareCandidate(f.args)).candidateId, candidate.candidateId);
@@ -250,7 +260,7 @@ function actualController(f) {
     const original = fs.readFileSync(file);
     const descriptor = JSON.parse(original); descriptor.runtimeTreeSha256 = '0'.repeat(64);
     fs.chmodSync(file, 0o600); fs.writeFileSync(file, plainJson(descriptor)); fs.chmodSync(file, 0o400);
-    assert.throws(() => manager.getCandidate('openclaw'), e => e.code === 'RUNTIME_DESCRIPTOR_INVALID');
+    assert.throws(() => manager.getCandidate('openclaw'), e => e.code === 'RUNTIME_CANDIDATE_ID_MISMATCH');
     fs.chmodSync(file, 0o600); fs.writeFileSync(file, original); fs.chmodSync(file, 0o400);
     const forgedId = '1'.repeat(64); const copied = path.join(path.dirname(path.dirname(candidate.runtimeRoot)), forgedId);
     fs.cpSync(path.dirname(candidate.runtimeRoot), copied, { recursive: true, dereference: false });

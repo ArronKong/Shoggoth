@@ -8,8 +8,9 @@ const net = require("node:net");
 const { spawn, spawnSync } = require("node:child_process");
 const { WebSocket } = require("ws");
 const { generateIdentity, buildConnectParams } = require("./core/device-auth");
-const { createManagedHostRuntimeAuthority, hashFile, snapshotRuntimeTree } = require("./managed-plugin-host-runtime");
-const pins = require("./managed-openclaw-runtime-pins.json");
+const { createManagedHostRuntimeAuthority, hashFile, snapshotRuntimeTree, defaultInputPins,
+  resolvePinFromCatalog, isInterpreterAllowlisted } = require("./managed-plugin-host-runtime");
+const pins = defaultInputPins();
 const modelPolicy=require("./managed-openclaw-model-policy");
 const credentialPolicy=require("./managed-openclaw-provider-credential");
 const credentialSchema=require("./managed-openclaw-provider-credential-schema");
@@ -138,7 +139,6 @@ function createManagedOpenClawHostSupervisor(options={}) {
     requireValue(s.isFile()&&!s.isSymbolicLink()&&(s.mode&0o002)===0,"MANAGED_HOST_ADAPTER_RESOURCE_INVALID");
     return [name,fs.readFileSync(file)];
   }));
-  const pin=pins.hosts.openclaw;
   const fencePath=path.join(dataRoot,"writer.fence");
   const descriptorPath=path.join(dataRoot,"managed-control.json");
   let writer=null;let fenceFd=null;let fenceStat=null;let fenceNonce=null;let drainLease=null;let state="absent";
@@ -238,11 +238,19 @@ function createManagedOpenClawHostSupervisor(options={}) {
       return {assertValid:async ctx=>assertFence(ctx),release:async()=>{if(!live())releaseFence();}};
     },
     async startPaused(context) {
-      guard(context);assertServiceRoot();assertFence(context);requireValue(!live() && context.candidate.backendId==="openclaw"
-        && context.candidate.runtimeTreeSha256===pin.outputTreeSha256
-        && context.candidate.launch.executable && hashFile(context.candidate.launch.executable)===pin.interpreter.sha256,
+      guard(context);assertServiceRoot();assertFence(context);
+      let pin;
+      try {
+        pin = resolvePinFromCatalog(pins, { backendId: "openclaw", architecture: context.candidate.architecture,
+          platform: context.candidate.platform || process.platform, hostVersion: context.candidate.hostVersion });
+      } catch { throw fail("MANAGED_HOST_CANDIDATE_UNSUPPORTED"); }
+      const exeHash = context.candidate.launch.executable ? hashFile(context.candidate.launch.executable) : null;
+      requireValue(!live() && context.candidate.backendId==="openclaw"
+        && HASH.test(context.candidate.runtimeTreeSha256)
+        && exeHash && exeHash === context.candidate.interpreter?.sha256
+        && isInterpreterAllowlisted(pin, exeHash),
       "MANAGED_HOST_CANDIDATE_UNSUPPORTED");
-      requireValue(snapshotRuntimeTree(context.candidate.runtimeRoot,{immutable:true}).sha256===pin.outputTreeSha256,
+      requireValue(snapshotRuntimeTree(context.candidate.runtimeRoot,{immutable:true}).sha256===context.candidate.runtimeTreeSha256,
         "MANAGED_HOST_CANDIDATE_CHANGED");guard(context);
       const home=path.join(dataRoot,"home");privateDir(home);const hostState=path.join(dataRoot,"state");privateDir(hostState);
       const workspace=path.join(dataRoot,"workspace");privateDir(workspace);const plugins=path.join(dataRoot,"plugins");privateDir(plugins);
@@ -484,7 +492,7 @@ function createManagedOpenClawHostSupervisor(options={}) {
         terminalBound(lease,binding,context);return true;}};
       try{
         terminalBound(lease,binding,bounded);
-        requireValue(snapshotRuntimeTree(writer.runtimeRoot,{immutable:true}).sha256===pin.outputTreeSha256,'MANAGED_HOST_CANDIDATE_CHANGED');
+        requireValue(snapshotRuntimeTree(writer.runtimeRoot,{immutable:true}).sha256===writer.runtimeTreeSha256,'MANAGED_HOST_CANDIDATE_CHANGED');
         terminalBound(lease,binding,bounded);
         const expected={candidate:record.candidate,previous:record.previous||null};
         const observe=async writerState=>{
