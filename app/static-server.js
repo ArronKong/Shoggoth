@@ -2756,17 +2756,219 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       return sendJson(res, 404, { error: "unknown oauth action" });
     }
-    if (segs[0] === "usage" && (segs.length === 1 || (segs.length === 2 && segs[1] === "breakdown"))) {
-      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+    if (segs[0] === "usage" && (
+      segs.length === 1
+      || (segs.length === 2 && ["breakdown", "export", "alerts"].includes(segs[1]))
+    )) {
+      const {
+        sanitizeCsvCell,
+        validateSpendAlertRule,
+        validateUsageFilter,
+        validateUsageRange,
+      } = require("./agent-service/token-usage-protocol");
+      const { SpendAlertStore, evaluateSpendAlerts, localMonthKey } = require("./agent-service/spend-alerts");
       const url = new URL(req.url, "http://127.0.0.1");
+      const parseUsageFilters = () => {
+        const rawModels = url.searchParams.getAll("model")
+          .flatMap((v) => v.split(","))
+          .map((v) => v.trim())
+          .filter(Boolean);
+        return validateUsageFilter({
+          from: url.searchParams.get("from") || undefined,
+          to: url.searchParams.get("to") || undefined,
+          ...(rawModels.length > 0 ? { models: rawModels } : {}),
+          agentId: url.searchParams.get("agentId") || undefined,
+        });
+      };
+      const getFallbackAlertStore = () => {
+        if (!configStore?.path) return null;
+        const dir = path.dirname(configStore.path);
+        return new SpendAlertStore({
+          filePath: path.join(dir, "usage-alerts", "spend-alerts.json"),
+          trustedRoot: dir,
+        }).open();
+      };
+
+      if (segs.length === 2 && segs[1] === "alerts") {
+        const backendId = url.searchParams.get("backend") || "shoggoth";
+        if (!/^[a-z][a-z0-9-]{0,63}$/u.test(backendId)) {
+          return sendJson(res, 400, { error: "invalid backend" });
+        }
+        const shoggothService = typeof registry?.getServiceBackend === "function"
+          ? registry.getServiceBackend("shoggoth")
+          : getActiveBackend(registry, "shoggoth");
+        const evaluateNonShoggoth = async (rule, notified = {}) => {
+          const now = Date.now();
+          const monthPrefix = localMonthKey(now);
+          const [todaySeries, monthSeries] = await Promise.all([
+            registry.getUsageSeries(backendId, "today").catch(() => null),
+            registry.getUsageSeries(backendId, "30d").catch(() => null),
+          ]);
+          const daily = todaySeries?.totals || { totalCost: 0, estimatedCostEntries: 0, missingCostEntries: 0 };
+          const monthRows = Array.isArray(monthSeries?.daily)
+            ? monthSeries.daily.filter((d) => typeof d.date === "string" && d.date.startsWith(monthPrefix))
+            : [];
+          const monthly = monthRows.reduce(
+            (acc, d) => {
+              acc.totalCost += Number(d.totalCost) || 0;
+              acc.estimatedCostEntries += Number(d.estimatedCostEntries) || 0;
+              acc.missingCostEntries += Number(d.missingCostEntries) || 0;
+              return acc;
+            },
+            { totalCost: 0, estimatedCostEntries: 0, missingCostEntries: 0 },
+          );
+          if (monthly.estimatedCostEntries === 0 && (monthSeries?.totals?.estimatedCostEntries || 0) > 0 && monthRows.length > 0) {
+            monthly.estimatedCostEntries = monthSeries.totals.estimatedCostEntries;
+          }
+          if (monthly.missingCostEntries === 0 && (monthSeries?.totals?.missingCostEntries || 0) > 0 && monthRows.length > 0) {
+            monthly.missingCostEntries = monthSeries.totals.missingCostEntries;
+          }
+          return evaluateSpendAlerts({ backendId, rule, daily, monthly, notified, now });
+        };
+
+        if (method === "GET") {
+          try {
+            if (shoggothService && typeof shoggothService.getSpendAlerts === "function") {
+              const serviceRes = await shoggothService.getSpendAlerts(backendId);
+              if (backendId === "shoggoth") {
+                return sendJson(res, 200, { alerts: serviceRes });
+              }
+              return sendJson(res, 200, {
+                alerts: await evaluateNonShoggoth(serviceRes.rule, serviceRes.notified || {}),
+              });
+            }
+            const fallbackStore = getFallbackAlertStore();
+            const rule = fallbackStore ? fallbackStore.getRule(backendId) : undefined;
+            const notified = fallbackStore ? fallbackStore.getNotified(backendId) : {};
+            return sendJson(res, 200, { alerts: await evaluateNonShoggoth(rule, notified) });
+          } catch (error) {
+            return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 500, {
+              error: error?.message || "failed to load spend alerts",
+            });
+          }
+        }
+        if (method === "PUT") {
+          const body = await readJsonBody(req);
+          if (!body || typeof body !== "object") {
+            return sendJson(res, 400, { error: "invalid JSON body" });
+          }
+          const targetBackend = typeof body.backend === "string" && body.backend ? body.backend : backendId;
+          if (!/^[a-z][a-z0-9-]{0,63}$/u.test(targetBackend)) {
+            return sendJson(res, 400, { error: "invalid backend" });
+          }
+          try {
+            const rule = validateSpendAlertRule({
+              dailyLimitUsd: body.dailyLimitUsd,
+              monthlyLimitUsd: body.monthlyLimitUsd,
+              warningPercent: body.warningPercent,
+              desktopNotifications: body.desktopNotifications,
+            });
+            if (shoggothService && typeof shoggothService.setSpendAlerts === "function") {
+              const serviceRes = await shoggothService.setSpendAlerts(targetBackend, rule);
+              if (targetBackend === "shoggoth") {
+                return sendJson(res, 200, { alerts: serviceRes });
+              }
+              return sendJson(res, 200, {
+                alerts: await evaluateNonShoggoth(serviceRes.rule, serviceRes.notified || {}),
+              });
+            }
+            const fallbackStore = getFallbackAlertStore();
+            if (!fallbackStore) {
+              return sendJson(res, 501, { error: "spend alert storage unavailable" });
+            }
+            const savedRule = fallbackStore.setRule(targetBackend, rule);
+            return sendJson(res, 200, {
+              alerts: await evaluateNonShoggoth(savedRule, fallbackStore.getNotified(targetBackend)),
+            });
+          } catch (error) {
+            return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 500, {
+              error: error?.message || "failed to save spend alerts",
+            });
+          }
+        }
+        return sendJson(res, 405, { error: "method not allowed" });
+      }
+
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const backendId = url.searchParams.get("backend") || "openclaw";
-      const range = url.searchParams.get("range") || undefined;
-      if (segs.length === 2) {
+      let range;
+      let filters;
+      try {
+        range = validateUsageRange(url.searchParams.get("range") || "all");
+        filters = parseUsageFilters();
+      } catch (error) {
+        return sendJson(res, 400, { error: error?.message || "invalid usage query parameters" });
+      }
+
+      if (segs.length === 2 && segs[1] === "export") {
+        const format = (url.searchParams.get("format") || "csv").toLowerCase();
+        if (format !== "csv" && format !== "json") {
+          return sendJson(res, 400, { error: "format must be csv or json" });
+        }
+        const records = await registry.exportUsageRecords(backendId, range, filters);
+        if (records === null) {
+          return sendJson(res, 404, { error: "backend unavailable" });
+        }
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        const safeBackend = backendId.replace(/[^a-z0-9-]/gu, "");
+        if (format === "json") {
+          const payload = Buffer.from(JSON.stringify({
+            backend: backendId,
+            range,
+            filters,
+            exportedAt: new Date().toISOString(),
+            totalCount: records.length,
+            records,
+          }, null, 2));
+          res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": payload.length,
+            "Content-Disposition": `attachment; filename="shoggoth-usage-${safeBackend}-${dateStamp}.json"`,
+            "Cache-Control": "no-store",
+          });
+          return res.end(payload);
+        }
+        const header = [
+          "timestamp", "backend", "agent", "model", "provider", "source",
+          "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
+          "reasoning_tokens", "total_tokens", "cost_usd", "cost_status",
+        ].join(",");
+        const lines = [header];
+        for (const row of records) {
+          const costStatus = row.costMissing ? "missing" : row.costEstimated ? "estimated" : "reported";
+          lines.push([
+            sanitizeCsvCell(row.timestamp),
+            sanitizeCsvCell(row.backend),
+            sanitizeCsvCell(row.agentName || row.agentId),
+            sanitizeCsvCell(row.model),
+            sanitizeCsvCell(row.provider ?? ""),
+            sanitizeCsvCell(row.source),
+            sanitizeCsvCell(row.inputTokens),
+            sanitizeCsvCell(row.outputTokens),
+            sanitizeCsvCell(row.cacheReadTokens),
+            sanitizeCsvCell(row.cacheWriteTokens),
+            sanitizeCsvCell(row.reasoningTokens),
+            sanitizeCsvCell(row.totalTokens),
+            sanitizeCsvCell(Number(row.costUsd || 0).toFixed(6)),
+            sanitizeCsvCell(costStatus),
+          ].join(","));
+        }
+        const csv = Buffer.from(`${lines.join("\n")}\n`, "utf8");
+        res.writeHead(200, {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Length": csv.length,
+          "Content-Disposition": `attachment; filename="shoggoth-usage-${safeBackend}-${dateStamp}.csv"`,
+          "Cache-Control": "no-store",
+        });
+        return res.end(csv);
+      }
+
+      if (segs.length === 2 && segs[1] === "breakdown") {
         return sendJson(res, 200, {
-          breakdown: await registry.getUsageBreakdown(backendId, range || "all"),
+          breakdown: await registry.getUsageBreakdown(backendId, range, filters),
         });
       }
-      return sendJson(res, 200, { series: await registry.getUsageSeries(backendId, range || "all") });
+      return sendJson(res, 200, { series: await registry.getUsageSeries(backendId, range, filters) });
     }
     if (segs[0] === "plugins" && segs.length >= 3 && segs[1] === "host-runtime") {
       const invalid = () => sendJson(res, 400, { error: "invalid managed Host request", code: "MANAGED_HOST_OPERATION_INVALID" });

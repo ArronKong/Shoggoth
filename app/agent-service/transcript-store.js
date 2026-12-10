@@ -1179,13 +1179,35 @@ class TranscriptStore {
     return { ...event, content };
   }
 
-  summarizeUsageActivity(rawRange = "30d", profileIds) {
+  summarizeUsageActivity(rawRange = "30d", profileIds, filters = null) {
     this._assertOpen();
     const range = validateUsageRange(rawRange);
     if (!(profileIds instanceof Set) || [...profileIds].some((profileId) => !ID_PATTERN.test(profileId))) {
       throw transcriptError("TRANSCRIPT_USAGE_SCOPE_INVALID", "Transcript usage Profile 范围无效");
     }
-    const cutoff = usageRangeStart(range, this.now());
+    const now = this.now();
+    let cutoff = range === "custom" ? 0 : usageRangeStart(range, now);
+    let endMs = Infinity;
+    let bucketRange = range;
+    if (filters && (filters.from || filters.to)) {
+      if (filters.from) {
+        const [y, m, d] = filters.from.split("-").map(Number);
+        cutoff = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+      } else {
+        cutoff = 0;
+      }
+      if (filters.to) {
+        const [y, m, d] = filters.to.split("-").map(Number);
+        endMs = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+      }
+      const spanDays = Number.isFinite(endMs) && cutoff > 0
+        ? Math.ceil((endMs - cutoff) / 86_400_000)
+        : 30;
+      bucketRange = spanDays > 365 ? "all" : spanDays > 90 ? "1y" : "30d";
+    } else if (range === "custom") {
+      cutoff = usageRangeStart("30d", now);
+      bucketRange = "30d";
+    }
     const toolCounts = new Map();
     const daily = new Map();
     const messages = { total: 0, user: 0, assistant: 0, toolCalls: 0, errors: 0 };
@@ -1193,8 +1215,8 @@ class TranscriptStore {
       if (!profileIds.has(profileId)) continue;
       const state = this._load(profileId, sessionId);
       for (const event of state.events) {
-        if (event.occurredAt < cutoff) continue;
-        const date = usageTimelineDate(event.occurredAt, range);
+        if (event.occurredAt < cutoff || event.occurredAt > endMs) continue;
+        const date = usageTimelineDate(event.occurredAt, bucketRange);
         const day = daily.get(date) || { date, messages: 0, toolCalls: 0, errors: 0 };
         if (event.kind === "user" || event.kind === "assistant") {
           messages.total += 1;

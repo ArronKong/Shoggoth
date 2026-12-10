@@ -1,6 +1,7 @@
 "use strict";
 
 const { EventEmitter } = require("node:events");
+const { validateUsageFilter } = require("../agent-service/token-usage-protocol");
 const {
   agentIdentity,
   buildCanonicalColumns,
@@ -1162,18 +1163,93 @@ class BackendRegistry extends EventEmitter {
     };
   }
 
+  _hasUsageFilters(filter) {
+    return Boolean(filter && (filter.from || filter.to || filter.models.length > 0 || filter.agentId));
+  }
+
+  _sumSeriesTotals(daily) {
+    return daily.reduce(
+      (acc, d) => {
+        acc.totalTokens += Number(d.totalTokens) || 0;
+        acc.totalCost += Number(d.totalCost) || 0;
+        acc.inputTokens += Number(d.inputTokens) || 0;
+        acc.outputTokens += Number(d.outputTokens) || 0;
+        acc.cacheReadTokens += Number(d.cacheReadTokens) || 0;
+        acc.cacheWriteTokens += Number(d.cacheWriteTokens) || 0;
+        acc.reasoningTokens += Number(d.reasoningTokens) || 0;
+        acc.missingCostEntries += Number(d.missingCostEntries) || 0;
+        acc.estimatedCostEntries += Number(d.estimatedCostEntries) || 0;
+        return acc;
+      },
+      {
+        totalTokens: 0, totalCost: 0, inputTokens: 0, outputTokens: 0,
+        cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
+        missingCostEntries: 0, estimatedCostEntries: 0,
+      },
+    );
+  }
+
+  _inDateRange(dateStr, filter) {
+    if (!dateStr) return false;
+    if (filter.from && dateStr < filter.from) return false;
+    if (filter.to && dateStr > filter.to) return false;
+    return true;
+  }
+
+  async _fetchFallbackUsageRange(backend, method, range, filter) {
+    const queryRange = (filter.from || filter.to || range === "custom") ? "all" : (range || "30d");
+    let data = await backend[method](queryRange);
+    let customDateFallback = false;
+    if ((filter.from || filter.to || range === "custom")
+      && (!data || data.availability === "unavailable")
+      && data?.availabilityReason === "unsupported-range") {
+      data = await backend[method]("1y");
+      customDateFallback = true;
+    }
+    return { data, customDateFallback };
+  }
+
   /**
    * Token-usage daily series for one backend (the token dashboard curve).
    * @param {string} backendId
    * @param {string} [range]
+   * @param {object|null} [filters]
    * @returns {Promise<object|null>}
    */
-  async getUsageSeries(backendId, range) {
+  async getUsageSeries(backendId, range, filters = null) {
     const backend = this._activeGet(backendId);
     if (!backend) return null;
     try {
-      return await backend.getUsageSeries(range);
+      const filter = validateUsageFilter(filters);
+      if (backendId === "shoggoth") {
+        return await backend.getUsageSeries(range, filter);
+      }
+      if (!this._hasUsageFilters(filter) && range !== "custom") {
+        return await backend.getUsageSeries(range);
+      }
+      const { data, customDateFallback } = await this._fetchFallbackUsageRange(backend, "getUsageSeries", range, filter);
+      if (!data) return null;
+      let daily = Array.isArray(data.daily) ? data.daily : [];
+      if (filter.from || filter.to) {
+        daily = daily.filter((row) => this._inDateRange(row.date, filter));
+      }
+      const totals = this._sumSeriesTotals(daily);
+      // Preserve estimated/missing cost counts if daily rows omit them.
+      if (totals.missingCostEntries === 0 && (data.totals?.missingCostEntries || 0) > 0 && daily.length > 0) {
+        totals.missingCostEntries = data.totals.missingCostEntries;
+      }
+      if (totals.estimatedCostEntries === 0 && (data.totals?.estimatedCostEntries || 0) > 0 && daily.length > 0) {
+        totals.estimatedCostEntries = data.totals.estimatedCostEntries;
+      }
+      return {
+        ...data,
+        daily,
+        totals,
+        filterMode: "fallback",
+        ...(customDateFallback ? { filterNotice: "custom-date-fallback" } : {}),
+      };
     } catch (err) {
+      if (err?.code === "INVALID_PARAMS") throw err;
       console.error(`[registry] ${backendId} getUsageSeries failed:`, err?.message || err);
       return null;
     }
@@ -1183,17 +1259,151 @@ class BackendRegistry extends EventEmitter {
    * Token-usage rankings for one backend (the token dashboard breakdown).
    * @param {string} backendId
    * @param {string} [range]
+   * @param {object|null} [filters]
    * @returns {Promise<object|null>}
    */
-  async getUsageBreakdown(backendId, range) {
+  async getUsageBreakdown(backendId, range, filters = null) {
     const backend = this._activeGet(backendId);
     if (!backend) return null;
     try {
-      return await backend.getUsageBreakdown(range);
+      const filter = validateUsageFilter(filters);
+      if (backendId === "shoggoth") {
+        return await backend.getUsageBreakdown(range, filter);
+      }
+      if (!this._hasUsageFilters(filter) && range !== "custom") {
+        return await backend.getUsageBreakdown(range);
+      }
+      const { data, customDateFallback } = await this._fetchFallbackUsageRange(backend, "getUsageBreakdown", range, filter);
+      if (!data) return null;
+      const modelSet = filter.models.length > 0 ? new Set(filter.models) : null;
+      const byModel = Array.isArray(data.byModel)
+        ? (modelSet ? data.byModel.filter((row) => modelSet.has(row.model)) : data.byModel)
+        : [];
+      const byAgent = Array.isArray(data.byAgent)
+        ? (filter.agentId ? data.byAgent.filter((row) => row.agentId === filter.agentId) : data.byAgent)
+        : [];
+      const bySource = Array.isArray(data.bySource)
+        ? (filter.agentId ? data.bySource.filter((row) => row.id === filter.agentId) : data.bySource)
+        : [];
+      let modelDaily = Array.isArray(data.modelDaily) ? data.modelDaily : [];
+      if (filter.from || filter.to) {
+        modelDaily = modelDaily.filter((row) => this._inDateRange(row.date, filter));
+      }
+      if (modelSet) {
+        modelDaily = modelDaily.filter((row) => modelSet.has(row.model));
+      }
+      let dailyActivity = Array.isArray(data.dailyActivity) ? data.dailyActivity : undefined;
+      if (dailyActivity && (filter.from || filter.to)) {
+        dailyActivity = dailyActivity.filter((row) => this._inDateRange(row.date, filter));
+      }
+      let topSessions = Array.isArray(data.topSessions) ? data.topSessions : [];
+      if (filter.agentId) {
+        topSessions = topSessions.filter((s) => s.agentId === filter.agentId);
+      }
+      if (modelSet) {
+        topSessions = topSessions.filter((s) => (
+          (s.model && modelSet.has(s.model))
+          || (Array.isArray(s.models) && s.models.some((m) => modelSet.has(m.model)))
+        ));
+      }
+      if (filter.from || filter.to) {
+        topSessions = topSessions.filter((s) => {
+          if (!s.updatedAt) return true;
+          const d = new Date(s.updatedAt);
+          const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          return this._inDateRange(ds, filter);
+        });
+      }
+      return {
+        ...data,
+        byModel,
+        byAgent,
+        bySource,
+        modelDaily,
+        topSessions,
+        ...(dailyActivity !== undefined ? { dailyActivity } : {}),
+        filterMode: "fallback",
+        ...(customDateFallback ? { filterNotice: "custom-date-fallback" } : {}),
+      };
     } catch (err) {
+      if (err?.code === "INVALID_PARAMS") throw err;
       console.error(`[registry] ${backendId} getUsageBreakdown failed:`, err?.message || err);
       return null;
     }
+  }
+
+  /**
+   * Export filtered token usage records for one backend.
+   * For Shoggoth, fetches bounded IPC pages (<= 60 KB each).
+   * For OpenClaw/Hermes, synthesizes rows from filtered breakdown/series.
+   */
+  async exportUsageRecords(backendId, range = "30d", filters = null) {
+    const backend = this._activeGet(backendId);
+    if (!backend) return null;
+    const filter = validateUsageFilter(filters);
+    if (backendId === "shoggoth" && typeof backend.exportUsagePage === "function") {
+      const records = [];
+      let cursor = 0;
+      for (let pageIndex = 0; pageIndex < 500; pageIndex += 1) {
+        const page = await backend.exportUsagePage(range, filter, cursor);
+        records.push(...page.records);
+        if (page.nextCursor === null) break;
+        cursor = page.nextCursor;
+      }
+      return records;
+    }
+    const [series, breakdown] = await Promise.all([
+      this.getUsageSeries(backendId, range, filter),
+      this.getUsageBreakdown(backendId, range, filter),
+    ]);
+    const records = [];
+    const agentLabel = filter.agentId || "all";
+    if (Array.isArray(breakdown?.modelDaily) && breakdown.modelDaily.length > 0) {
+      for (const row of breakdown.modelDaily) {
+        records.push({
+          timestamp: `${row.date}T00:00:00.000Z`,
+          date: row.date,
+          backend: backendId,
+          agentId: agentLabel,
+          agentName: agentLabel,
+          source: "aggregated",
+          model: row.model || "unknown",
+          provider: row.provider || null,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: Number(row.tokens) || 0,
+          costUsd: Number(row.cost) || 0,
+          costEstimated: (series?.totals?.estimatedCostEntries || 0) > 0,
+          costMissing: (series?.totals?.missingCostEntries || 0) > 0,
+        });
+      }
+    } else if (Array.isArray(series?.daily)) {
+      for (const row of series.daily) {
+        records.push({
+          timestamp: `${row.date}T00:00:00.000Z`,
+          date: row.date,
+          backend: backendId,
+          agentId: agentLabel,
+          agentName: agentLabel,
+          source: "aggregated",
+          model: filter.models.length === 1 ? filter.models[0] : "all",
+          provider: null,
+          inputTokens: Number(row.inputTokens) || 0,
+          outputTokens: Number(row.outputTokens) || 0,
+          cacheReadTokens: Number(row.cacheReadTokens) || 0,
+          cacheWriteTokens: Number(row.cacheWriteTokens) || 0,
+          reasoningTokens: Number(row.reasoningTokens) || 0,
+          totalTokens: Number(row.totalTokens) || 0,
+          costUsd: Number(row.totalCost) || 0,
+          costEstimated: (row.estimatedCostEntries || 0) > 0,
+          costMissing: (row.missingCostEntries || 0) > 0,
+        });
+      }
+    }
+    return records;
   }
 
   /**

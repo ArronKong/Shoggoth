@@ -54,6 +54,9 @@ import type {
   BackendSkillUsage,
   UsageSeries,
   UsageBreakdown,
+  UsageFilterParams,
+  SpendAlertRule,
+  SpendAlertsSnapshot,
   TaskBoard,
   FederatedTaskBoard,
   FederatedKanbanProject,
@@ -1155,21 +1158,71 @@ export function runProviderCommandInTerminal(backend: string, provider: string, 
 }
 
 // token dashboard: fast daily series + slow by-model/by-agent rankings.
-export async function getUsageSeries(backend: string, range?: string): Promise<UsageSeries | null> {
+function appendUsageFilters(qs: URLSearchParams, filters?: UsageFilterParams) {
+  if (!filters) return;
+  if (filters.from) qs.set("from", filters.from);
+  if (filters.to) qs.set("to", filters.to);
+  if (filters.models && filters.models.length > 0) {
+    for (const model of filters.models) qs.append("model", model);
+  }
+  if (filters.agentId) qs.set("agentId", filters.agentId);
+}
+export async function getUsageSeries(
+  backend: string,
+  range?: string,
+  filters?: UsageFilterParams,
+): Promise<UsageSeries | null> {
   const qs = new URLSearchParams({ backend });
   if (range) qs.set("range", range);
+  appendUsageFilters(qs, filters);
   const { series } = await jsonFetch<{ series: UsageSeries | null }>(
     `/__api/usage?${qs.toString()}`,
   );
   return series;
 }
-export async function getUsageBreakdown(backend: string, range?: string): Promise<UsageBreakdown | null> {
+export async function getUsageBreakdown(
+  backend: string,
+  range?: string,
+  filters?: UsageFilterParams,
+): Promise<UsageBreakdown | null> {
   const qs = new URLSearchParams({ backend });
   if (range) qs.set("range", range);
+  appendUsageFilters(qs, filters);
   const { breakdown } = await jsonFetch<{ breakdown: UsageBreakdown | null }>(
     `/__api/usage/breakdown?${qs.toString()}`,
   );
   return breakdown;
+}
+export function getUsageExportUrl(
+  backend: string,
+  range: string,
+  format: "csv" | "json",
+  filters?: UsageFilterParams,
+): string {
+  const qs = new URLSearchParams({ backend, range, format });
+  appendUsageFilters(qs, filters);
+  return `/__api/usage/export?${qs.toString()}`;
+}
+export async function getSpendAlerts(backend: string): Promise<SpendAlertsSnapshot | null> {
+  const qs = new URLSearchParams({ backend });
+  const { alerts } = await jsonFetch<{ alerts: SpendAlertsSnapshot | null }>(
+    `/__api/usage/alerts?${qs.toString()}`,
+  );
+  return alerts;
+}
+export async function saveSpendAlerts(
+  backend: string,
+  rule: SpendAlertRule,
+): Promise<SpendAlertsSnapshot> {
+  const { alerts } = await jsonFetch<{ alerts: SpendAlertsSnapshot }>(
+    `/__api/usage/alerts?${new URLSearchParams({ backend }).toString()}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backend, ...rule }),
+    },
+  );
+  return alerts;
 }
 
 // Retired plugin audit projection, for historical tool cards only.
