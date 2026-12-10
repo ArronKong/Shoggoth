@@ -19,18 +19,11 @@ interface ForkMessageCandidate {
   id?: string;
   local?: boolean;
   pending?: boolean;
+  automation?: string;
+  cronJobId?: string;
 }
 
-/** Return only the persisted id of the exact user message under the pointer. */
-export function forkEntryIdAt(
-  messages: readonly ForkMessageCandidate[],
-  messageIndex: number | undefined,
-  methods: AdvancedSessionMethodMap | null | undefined,
-): string | null {
-  if (methods?.["sessions.fork"] !== true || !Number.isInteger(messageIndex)) return null;
-  const message = messages[messageIndex as number];
-  if (message?.role !== "user" || message.local === true || message.pending === true) return null;
-  const id = message.id;
+function validForkEntryId(id: unknown): string | null {
   return typeof id === "string"
     && id.length > 0
     && id === id.trim()
@@ -38,6 +31,42 @@ export function forkEntryIdAt(
     && !/[\0\r\n]/.test(id)
     ? id
     : null;
+}
+
+function isCronForkMessage(message: ForkMessageCandidate | undefined): boolean {
+  return message?.automation === "cron" || Boolean(message?.cronJobId);
+}
+
+/**
+ * Return the persisted user-entry id for a fork target.
+ * - For a persisted, non-local, non-pending, non-cron user message, returns its own id.
+ * - For a completed assistant message, walks backwards to the nearest preceding
+ *   persisted user message (stopping at a scheduled cron turn).
+ */
+export function forkEntryIdAt(
+  messages: readonly ForkMessageCandidate[],
+  messageIndex: number | undefined,
+  methods: AdvancedSessionMethodMap | null | undefined,
+): string | null {
+  if (methods?.["sessions.fork"] !== true || !Number.isInteger(messageIndex)) return null;
+  const idx = messageIndex as number;
+  if (idx < 0 || idx >= messages.length) return null;
+  const message = messages[idx];
+  if (!message || message.local === true || message.pending === true || isCronForkMessage(message)) return null;
+  if (message.role === "user") {
+    return validForkEntryId(message.id);
+  }
+  if (message.role === "assistant") {
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      const candidate = messages[i];
+      if (!candidate) continue;
+      if (candidate.role === "user") {
+        if (candidate.local === true || candidate.pending === true || isCronForkMessage(candidate)) return null;
+        return validForkEntryId(candidate.id);
+      }
+    }
+  }
+  return null;
 }
 
 export function shouldApplySessionResult(

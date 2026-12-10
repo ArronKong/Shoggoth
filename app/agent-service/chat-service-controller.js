@@ -33,6 +33,12 @@ const activeMemoryCommand = require("./active-memory-command-protocol");
 const { normalizeInteractiveRequestV1, mcpElicitationUsesApprovalWait } = require("../core/shoggoth-interaction-contract");
 const { groupContinuationFromAnswer } = require("./continuation-interaction-evidence");
 const { isBackgroundTaskReportEvent } = require("./background-task-protocol");
+const {
+  FORK_ATTACHMENT_MAX_COUNT,
+  FORK_ATTACHMENT_MAX_BASE64_BYTES,
+  FORK_ATTACHMENTS_MAX_BASE64_BYTES,
+} = require("../core/session-advanced-projection");
+const { readPrivateFile } = require("./private-file");
 
 const RESTART_INTERRUPTION_CODES = new Set([
   "SERVICE_RESTARTED", "EXECUTION_CONTRACT_LOST", "RUNTIME_HOST_RESTARTED",
@@ -46,6 +52,7 @@ const IMPLEMENTED_METHODS = new Set([
   "profile.list",
   "chat.session.list",
   "chat.session.create",
+  "chat.session.fork",
   "chat.session.model.set",
   "chat.session.settings.set",
   "chat.session.permission.set",
@@ -1526,6 +1533,102 @@ function createChatServiceController(options = {}) {
       // Opening a new conversation ends the Agent's others (memory excerpts).
       try { options.onSessionCreated?.(session); } catch {}
       result = { session };
+    } else if (method === "chat.session.fork") {
+      if (!transcriptStore) {
+        throw controllerError("CHAT_SESSION_NOT_READY", "TranscriptStore 不可用");
+      }
+      requireMethods(chatSessionStore, ["getSession", "createSession"], "ChatSessionStore fork");
+      const source = chatSessionStore.getSession(params.sessionKey);
+      if (!source || source.status === "delete_pending" || isGroupCronSession(source.sessionKey)) {
+        throw controllerError("CHAT_SESSION_NOT_FOUND", "ChatSession 不存在");
+      }
+      const profile = enabledProfile(source.profileId);
+      const events = readEvents(transcriptStore, source.profileId, source.id);
+      const targetIndex = events.findIndex((event) => {
+        if (event.kind !== "user") return false;
+        if (event.id === params.entryId) return true;
+        return event.content?.importedFrom === "codex" && event.content?.historyItem?.id === params.entryId;
+      });
+      if (targetIndex < 0) {
+        throw controllerError("CHAT_SESSION_INVALID", "未找到可分叉的用户消息");
+      }
+      const targetEvent = events[targetIndex];
+      const forked = chatSessionStore.createSession({
+        operationId: params.operationId,
+        profileId: profile.id,
+        permissionMode: source.permissionMode ?? require("./runtime-permission-modes").initialRuntimePermissionMode(profile.runtime || "codex"),
+        workspace: source.workspace,
+        createdAt: params.createdAt,
+        parentSessionKey: source.sessionKey,
+        forkSource: { sessionKey: source.sessionKey, entryId: params.entryId },
+      });
+      transcriptStore.ensureSession({
+        profileId: forked.profileId,
+        sessionId: forked.id,
+      });
+      const existingForkEvents = readEvents(transcriptStore, forked.profileId, forked.id);
+      if (existingForkEvents.length === 0) {
+        for (const event of events.slice(0, targetIndex)) {
+          transcriptStore.appendEvent({
+            profileId: forked.profileId,
+            sessionId: forked.id,
+            id: event.id,
+            runId: null,
+            kind: event.kind,
+            content: structuredClone(event.content),
+            runtimeRef: null,
+            contextExcluded: event.contextExcluded === true,
+            occurredAt: event.occurredAt,
+          });
+        }
+      }
+      const editorText = targetEvent.content?.importedFrom === "codex" && targetEvent.content?.historyItem
+        ? (Array.isArray(targetEvent.content.historyItem?.payload?.message?.content)
+          ? targetEvent.content.historyItem.payload.message.content
+            .filter((part) => part?.type === "text" && typeof part.text === "string")
+            .map((part) => part.text)
+            .join("\n")
+          : "")
+        : transcriptMessageText(targetEvent);
+      const rawAttachments = Array.isArray(targetEvent.content?.attachments)
+        ? targetEvent.content.attachments : [];
+      const editorAttachments = [];
+      let totalBase64Bytes = 0;
+      let attachmentsOmitted = rawAttachments.length > FORK_ATTACHMENT_MAX_COUNT;
+      const mediaStore = coordinator.getMediaStore?.();
+      const maxDecodedBytes = Math.floor((FORK_ATTACHMENT_MAX_BASE64_BYTES / 4) * 3);
+      for (const item of rawAttachments.slice(0, FORK_ATTACHMENT_MAX_COUNT)) {
+        const mimeType = typeof item?.mimeType === "string" ? item.mimeType : "";
+        if (!mimeType || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/u.test(mimeType)) {
+          attachmentsOmitted = true;
+          continue;
+        }
+        try {
+          let base64 = null;
+          if (typeof item.data === "string" && item.data.length > 0) {
+            base64 = item.data;
+          } else if (mediaStore && typeof item.id === "string" && typeof mediaStore.path === "function") {
+            const filePath = mediaStore.path(source.sessionKey, item.id);
+            base64 = readPrivateFile(filePath, { maxBytes: maxDecodedBytes }).toString("base64");
+          }
+          if (!base64 || base64.length > FORK_ATTACHMENT_MAX_BASE64_BYTES
+            || totalBase64Bytes + base64.length > FORK_ATTACHMENTS_MAX_BASE64_BYTES) {
+            attachmentsOmitted = true;
+            continue;
+          }
+          totalBase64Bytes += base64.length;
+          editorAttachments.push({ mimeType, data: base64 });
+        } catch {
+          attachmentsOmitted = true;
+        }
+      }
+      try { options.onSessionCreated?.(forked); } catch {}
+      result = {
+        session: forked,
+        editorText,
+        ...(editorAttachments.length ? { editorAttachments } : {}),
+        ...(attachmentsOmitted ? { attachmentsOmitted: true } : {}),
+      };
     } else if (method === "chat.session.model.set" || method === "chat.session.settings.set") {
       const update = method === "chat.session.model.set" ? setSessionModel : setSessionSettings;
       const change = () => update(params, generation);

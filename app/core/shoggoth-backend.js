@@ -118,6 +118,12 @@ const { readSessionImage, resolveImageReference, normalizeRelativeSessionRef, re
 const { grokSessionDirectory } = require("../agent-service/grok-build-session-context");
 const { CONNECTOR_METHODS, validateConnectorParams, validateConnectorResult } = require("./connector-dto");
 const { CONNECTOR_PUBLIC_MESSAGES } = require("./connector-errors");
+const {
+  advancedSessionMethodMap,
+  unsupportedAdvancedSessionResult,
+  projectSessionDescribeResult,
+  projectSessionForkResult,
+} = require("./session-advanced-projection");
 const { LARK_CLI_METHODS, LARK_CLI_PUBLIC_MESSAGES,
   validateLarkCliParams, validateLarkCliResult } = require("./lark-cli-contract");
 const { OFFICIAL_SKILL_METHODS, OFFICIAL_SKILL_PUBLIC_MESSAGES,
@@ -7499,6 +7505,92 @@ class ShoggothBackend extends AgentBackend {
     if (result.session.profileId !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
     this._upsertSession(profile, result.session);
     return gatewaySessionKey(agentId, result.session.sessionKey);
+  }
+
+  _advancedSessionMethods(target = null) {
+    const forkable = Boolean(
+      target
+      && target.session?.source !== "codex-desktop"
+      && !target.session?.cronJobId
+      && target.session?.status !== "delete_pending",
+    );
+    return advancedSessionMethodMap({
+      "sessions.describe": Boolean(target),
+      "sessions.fork": forkable,
+    });
+  }
+
+  async describeSession(agentId, key) {
+    let target;
+    try {
+      target = this._sessionTarget(key);
+    } catch {
+      return { ...unsupportedAdvancedSessionResult("invalid-request"), session: null };
+    }
+    const methods = this._advancedSessionMethods(target);
+    if (!agentId || target.agentId !== agentId) {
+      return { ...unsupportedAdvancedSessionResult("invalid-request", methods), session: null };
+    }
+    const { session, profile } = target;
+    const forkSource = session.forkSource?.sessionKey && session.forkSource?.entryId
+      ? {
+        sessionKey: gatewaySessionKey(agentId, session.forkSource.sessionKey),
+        entryId: session.forkSource.entryId,
+      }
+      : undefined;
+    return projectSessionDescribeResult({
+      session: {
+        key: gatewaySessionKey(agentId, session.sessionKey),
+        agentId,
+        kind: "direct",
+        ...(session.title ? { label: session.title } : {}),
+        ...(session.derivedTitle ? { derivedTitle: session.derivedTitle } : {}),
+        ...(session.status ? { status: session.status } : {}),
+        ...(session.modelOverride || profile.defaultModel ? { model: session.modelOverride || profile.defaultModel } : {}),
+        ...(profile.providerRef || profile.runtime ? { modelProvider: profile.providerRef || profile.runtime } : {}),
+        archived: session.status === "archived",
+        ...(Number.isSafeInteger(session.createdAt) ? { createdAt: session.createdAt } : {}),
+        ...(Number.isSafeInteger(session.updatedAt) ? { updatedAt: session.updatedAt } : {}),
+        ...(forkSource ? { parentSessionKey: forkSource.sessionKey, forkSource } : {}),
+      },
+    }, methods);
+  }
+
+  async forkSessionAtEntry(agentId, key, entryId) {
+    let target;
+    try {
+      target = this._sessionTarget(key);
+    } catch {
+      return unsupportedAdvancedSessionResult("invalid-request");
+    }
+    const methods = this._advancedSessionMethods(target);
+    if (!methods["sessions.fork"]) {
+      return unsupportedAdvancedSessionResult("unsupported", methods);
+    }
+    if (!agentId || target.agentId !== agentId || typeof entryId !== "string"
+      || !entryId.trim() || entryId !== entryId.trim() || entryId.length > 1024 || /[\0\r\n]/u.test(entryId)) {
+      return unsupportedAdvancedSessionResult("invalid-request", methods);
+    }
+    try {
+      const result = await this._call("chat.session.fork", {
+        operationId: `fork-${this.randomUUID()}`,
+        sessionKey: target.sessionKey,
+        entryId,
+        createdAt: this.now(),
+      });
+      if (result.session.profileId !== target.profile.id) {
+        return unsupportedAdvancedSessionResult("error", methods);
+      }
+      this._upsertSession(target.profile, result.session);
+      return projectSessionForkResult({
+        sessionKey: gatewaySessionKey(agentId, result.session.sessionKey),
+        editorText: result.editorText,
+        ...(result.editorAttachments ? { editorAttachments: result.editorAttachments } : {}),
+        ...(result.attachmentsOmitted === true ? { attachmentsOmitted: true } : {}),
+      }, methods);
+    } catch {
+      return unsupportedAdvancedSessionResult("error", methods);
+    }
   }
 
   _upsertSession(profile, value, { metadataEdit = false } = {}) {

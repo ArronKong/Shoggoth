@@ -1284,3 +1284,83 @@
   margin-left: 0;
   transform: translateY(-50%);
 }
+
+/* ── 分叉会话父链条 + 用户消息内联编辑 ── */
+.forkBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 24, 34, 0.45);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+}
+.forkBannerText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forkBannerLink {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: #9ec5ff;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.forkBannerLink:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.inlineEdit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 280px;
+  max-width: 100%;
+}
+.inlineEditInput {
+  width: 100%;
+  min-height: 72px;
+  max-height: 220px;
+  resize: vertical;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(10, 14, 22, 0.55);
+  color: #f3f5f9;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  outline: none;
+}
+.inlineEditInput:focus {
+  border-color: rgba(158, 197, 255, 0.7);
+}
+.inlineEditFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inlineEditHint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.6);
+}
+.inlineEditActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+

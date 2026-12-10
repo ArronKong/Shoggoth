@@ -9310,8 +9310,11 @@ class WorkRunCoordinator {
         && this.conversationCheckpointStore?.compatible(boundSession.profileId, boundSession.id);
       return !!checkpoint && !checkpoint.partial;
     };
-    const allowRecentHistoryRestore = previousRuntime !== null && previousRuntime.bindingId === boundSession.runtimeBindingId
-      && previousRuntime.runtime === profile.runtime && previousRuntime.runtimeAccountId === profile.runtimeAccountId
+    const allowRecentHistoryRestore = (
+      (previousRuntime !== null && previousRuntime.bindingId === boundSession.runtimeBindingId
+        && previousRuntime.runtime === profile.runtime && previousRuntime.runtimeAccountId === profile.runtimeAccountId)
+      || (!!boundSession?.forkSource && runtimeSessionIdOf(boundSession) === null)
+    )
       && conversationTurn && command?.prompt !== "/compact"
       && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 === true && !restorePolicy
       && typeof this.transcriptStore?.getIndexSnapshot === "function" && !completeCheckpoint();

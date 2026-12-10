@@ -17,7 +17,7 @@ import { SESSION_CATEGORY_ORDER, isVisibleSession, sessionCategoryOf, type Sessi
 import ChatModelMenu, { type ModelMenuChoice } from "../ChatModelMenu";
 import WatchMessageAttribution from "../WatchMessageAttribution";
 import type { WatchMessageDetails } from "../../types";
-import { ChatTaskDetailsButton, IconQuote, MESSAGE_DELETION_ENABLED } from "../ChatMessageActions";
+import { ChatTaskDetailsButton, IconQuote, IconRegenerate, MESSAGE_DELETION_ENABLED } from "../ChatMessageActions";
 import ChatPermissionMenu from "../ChatPermissionMenu";
 import ChatThinkFastMenu from "../ChatThinkFastMenu";
 import type { ChatPermissionModeOption } from "../../types";
@@ -91,6 +91,17 @@ export interface ImmersiveMessage {
   // 悬浮操作 / 右键（无参闭包捕获 Group，动作与普通模式同一套 handler）
   onCopy?: () => void;
   onQuote?: () => void;
+  onEdit?: () => void;
+  editDisabled?: boolean;
+  onRegenerate?: () => void;
+  regenerateDisabled?: boolean;
+  inlineEdit?: {
+    text: string;
+    submitting: boolean;
+    onChange: (value: string) => void;
+    onCancel: () => void;
+    onSubmit: () => void;
+  };
   onOpenActivity?: () => void;
   onOpenTaskDetails?: () => void;
   watchDetails?: WatchMessageDetails;
@@ -206,6 +217,7 @@ export interface ImmersiveBundle {
   lightboxOpen: boolean;
   // 回答阻塞式 agent 请求卡（approval/clarify/sudo/secret）→ ChatPage 的 chat.respond
   onRespondPrompt: (entry: ChatPromptEntry, data: ChatPromptResponse) => void;
+  forkParent?: { label: string; onOpen(): void } | null;
 }
 
 export default function ImmersiveChat(props: ImmersiveBundle) {
@@ -218,7 +230,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     attachments, removeAttachment, quoteText, quoteImages, clearQuote,
     sessionTitle, sessionMeta, liveStatusKind, recoveryNotice, statusNotices, activeAgentId, activeBackendId, avatarVersion, sessions: allSessions, openSession,
     onRefresh, sessionLabel, onRenameSubmit, onDelete,
-    openLightbox, revealAttachmentFile, lightboxOpen, onRespondPrompt,
+    openLightbox, revealAttachmentFile, lightboxOpen, onRespondPrompt, forkParent,
   } = props;
   const sessions = useMemo(() => allSessions.filter(isVisibleSession), [allSessions]);
   const { t } = useTranslation();
@@ -516,8 +528,10 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
   const actionsFor = (m: ImmersiveMessage) => {
     const onOpenActivity = m.footer && m.onCopy && !m.pending && !m.loadingReply ? m.onOpenActivity : undefined;
     const onQuote = !m.pending && !m.loadingReply ? m.onQuote : undefined;
+    const onEdit = !m.pending && !m.loadingReply && !m.inlineEdit ? m.onEdit : undefined;
+    const onRegenerate = !m.pending && !m.loadingReply ? m.onRegenerate : undefined;
     const onDelete = MESSAGE_DELETION_ENABLED ? m.onDelete : undefined;
-    return m.onCopy || onQuote || m.onOpenTaskDetails || m.onPin || onDelete ? (
+    return m.onCopy || onQuote || onEdit || onRegenerate || m.onOpenTaskDetails || m.onPin || onDelete ? (
       <div className={styles.rowActions}>
         {onOpenActivity && (
           <button type="button" className={styles.actBtn} data-chat-footer-icon="" onClick={onOpenActivity}
@@ -535,6 +549,20 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
           <button type="button" className={styles.actBtn} data-chat-footer-icon="" onClick={onQuote}
             aria-label={t("chat.quote")} title={t("chat.quote")}>
             <IconQuote />
+          </button>
+        )}
+        {onEdit && (
+          <button type="button" className={styles.actBtn} data-chat-footer-icon="" onClick={onEdit}
+            disabled={m.editDisabled || sending}
+            aria-label={t("chat.edit")} title={t("chat.edit")}>
+            <IconPencil />
+          </button>
+        )}
+        {onRegenerate && (
+          <button type="button" className={styles.actBtn} data-chat-footer-icon="" onClick={onRegenerate}
+            disabled={m.regenerateDisabled || sending}
+            aria-label={t("chat.regenerate")} title={t("chat.regenerate")}>
+            <IconRegenerate />
           </button>
         )}
         {m.onPin && (
@@ -772,6 +800,14 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       {view === "chat" && statusNotices && (
         <div className={`chat-status-notices ${styles.statusNotices}`}>{statusNotices}</div>
       )}
+      {view === "chat" && forkParent && (
+        <div className={styles.forkBanner} data-testid="immersive-fork-banner">
+          <span className={styles.forkBannerText}>{t("chat.advanced.forkedFrom", { title: forkParent.label })}</span>
+          <button type="button" className={styles.forkBannerLink} onClick={forkParent.onOpen}>
+            {t("chat.advanced.openOriginal")}
+          </button>
+        </div>
+      )}
 
       {/* 中央：消息流。assistant 卡 = data-glass-panel（WebGL 折射）；user 气泡 = CSS 半透明。
           data-glass-clip：卡片的玻璃背景在本容器边界截断（与 overflow 裁掉的文字同步）。 */}
@@ -888,7 +924,34 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               <div key={m.id} className={styles.userRow} data-user-row="" data-immersive-message={m.id} data-unread-start={m.unreadStart || undefined} onContextMenu={m.onCtx}>
                 {attRow}
                 {m.connectorSelectionLabel && <div className={styles.connectorSelectionBadge} title={m.connectorSelectionHint || t("chat.connectorChosenHint")}>{m.connectorSelectionLabel}</div>}
-                {(m.content?.length || m.html) ? (
+                {m.inlineEdit ? (
+                  <div className={styles.inlineEdit} data-testid="immersive-inline-edit">
+                    <textarea
+                      className={styles.inlineEditInput}
+                      rows={2}
+                      value={m.inlineEdit.text}
+                      disabled={m.inlineEdit.submitting}
+                      autoFocus
+                      onChange={e => m.inlineEdit?.onChange(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); m.inlineEdit?.onCancel(); }
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); m.inlineEdit?.onSubmit(); }
+                      }}
+                    />
+                    <div className={styles.inlineEditFooter}>
+                      <span className={styles.inlineEditHint}>{t("chat.advanced.savesAsNewBranch")}</span>
+                      <div className={styles.inlineEditActions}>
+                        <button type="button" className={styles.renameBtn} disabled={m.inlineEdit.submitting} onClick={m.inlineEdit.onCancel}>
+                          {t("common.cancel")}
+                        </button>
+                        <button type="button" className={`${styles.renameBtn} ${styles.renameBtnPrimary}`}
+                          disabled={m.inlineEdit.submitting || !m.inlineEdit.text.trim()} onClick={m.inlineEdit.onSubmit}>
+                          {t("chat.advanced.saveAndSend")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (m.content?.length || m.html) ? (
                   <div className={styles.userBubble} data-glass-panel>
                     {m.content?.length ? <div className={styles.md}>{m.content}</div> :
                       <div {...excerptAttributes(m.excerptSource)} data-selectable-text className={styles.md} dangerouslySetInnerHTML={{ __html: m.html! }} />}
