@@ -32,16 +32,16 @@ function supportsEnvelope(archive, version) {
   // than assuming equal Service protocol or package version means compatibility.
   const sharedParser =
     V2.test(source) &&
-    /^function envelopeFields\(value\) \{\n\s+if \([^\n]+\n\s+\|\| !\[PENDING_COMMAND_INBOX_VERSION, RECOVERABLE_PENDING_COMMAND_INBOX_VERSION\]\.includes\(value\.version\)$/mu.test(
+    /^function envelopeFields\(value\) \{\s+if \(\s*!exactObject\(value,\s*\["version",\s*"revision",\s*"ciphertext"\]\)\s*\|\|\s*!\[PENDING_COMMAND_INBOX_VERSION,\s*RECOVERABLE_PENDING_COMMAND_INBOX_VERSION\]\.includes\(\s*value\.version,?\s*\)/mu.test(
       source,
     ) &&
-    /^function validateEnvelope\(value\) \{\n\s+const envelope = envelopeFields\(value\);$/mu.test(
+    /^function validateEnvelope\(value\) \{\s+const envelope = envelopeFields\(value\);$/mu.test(
       source,
     );
   if (sharedParser) return version === 1 || version === 2;
   return (
     version === 1 &&
-    /^function validateEnvelope\(value\) \{\n\s+if \([^\n]+\n\s+\|\| value\.version !== PENDING_COMMAND_INBOX_VERSION$/mu.test(
+    /^function validateEnvelope\(value\) \{\s+if \(\s*!exactObject\(value,\s*\["version",\s*"revision",\s*"ciphertext"\]\)\s*\|\|\s*value\.version !== PENDING_COMMAND_INBOX_VERSION\b/mu.test(
       source,
     )
   );

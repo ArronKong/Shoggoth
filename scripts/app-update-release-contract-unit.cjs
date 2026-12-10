@@ -267,6 +267,7 @@ for (const name of ["isolated-checks", "macos-hook-checks"]) {
 assert.ok(ci.on.workflow_call !== undefined && ci.on.pull_request !== undefined);
 assert.match(workflow, /node scripts\/release-build\.cjs/u);
 const build = fs.readFileSync(path.join(root, "scripts/release-build.cjs"), "utf8");
+const normalizedBuild = build.replace(/\s+/gu, " ").replace(/\(\s+/gu, "(");
 for (const gate of [
   "electron-builder",
   '"--publish", "never"',
@@ -280,7 +281,7 @@ for (const gate of [
   '"/usr/bin/hdiutil", ["verify"',
   "recordBuild(",
 ])
-  assert.ok(build.includes(gate));
+  assert.ok(normalizedBuild.includes(gate));
 assert.match(workflow, /release-draft\.cjs confirm/u);
 assert.doesNotMatch(workflow, /--draft=false|--publish always|--clobber/u);
 const native = yaml.load(

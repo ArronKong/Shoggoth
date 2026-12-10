@@ -407,7 +407,10 @@
   );
 
   const hookSource = fs.readFileSync(path.join(__dirname, "adhoc-sign.cjs"), "utf8");
-  const firstCodesign = hookSource.indexOf('execFileSync("codesign"');
+  const codesignCalls = [...hookSource.matchAll(/execFileSync\(\s*"codesign"/gu)];
+  assert.ok(codesignCalls.length > 0, "adhoc-sign.cjs must invoke codesign");
+  const firstCodesign = codesignCalls[0].index;
+  const lastCodesign = codesignCalls.at(-1).index;
   const packageScripts = require("../package.json").scripts;
   for (const script of ["dist", "dist:arm64"]) {
     assert.match(packageScripts[script], /^node scripts\/macos-release-signing\.cjs preflight &&/u);
@@ -415,10 +418,7 @@
   assert.match(builderConfig, /^beforePack: scripts\/macos-release-signing\.cjs$/mu);
   assert.match(builderConfig, /^afterPack: scripts\/adhoc-sign\.cjs$/mu);
   assert.ok(hookSource.indexOf("resolveMacSigning()") < firstCodesign);
-  assert.ok(
-    hookSource.lastIndexOf('execFileSync("codesign"') <
-      hookSource.indexOf("verifyMacAppSigning(appPath"),
-  );
+  assert.ok(lastCodesign < hookSource.indexOf("verifyMacAppSigning(appPath"));
 
   for (const check of ["checkPackagedDependencies(", "checkPackagedConnector("]) {
     assert.ok(
