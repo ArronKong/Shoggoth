@@ -81,6 +81,8 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
   MCP_PACKAGE_INVALID: "本机连接器包配置无效",
   MCP_PACKAGE_VERSION_INVALID: "连接器包必须使用精确版本",
   MCP_PACKAGE_RUNTIME_MISSING: "缺少连接器需要的 npx、uvx 或 Docker",
+  MCP_DOCKER_DAEMON_UNAVAILABLE: "Docker 守护进程未运行或无法连接，请启动 Docker 后重试",
+  MCP_PACKAGE_IMAGE_UNAVAILABLE: "无法拉取连接器容器镜像，请检查网络或镜像权限后重试",
   MCP_REGISTRY_UNAVAILABLE: "官方 MCP 目录暂时不可用，请重试",
   MCP_REGISTRY_RESPONSE_INVALID: "官方 MCP 目录返回的数据无法验证",
   MCP_REGISTRY_REQUEST_INVALID: "MCP 目录查询无效",

@@ -125,7 +125,7 @@ test('connection acknowledgement error survives product and IPC boundaries witho
  const {connectorPublicError,CONNECTOR_PUBLIC_MESSAGES}=require('../app/core/connector-errors');
  const {mapChatServiceError}=require('../app/agent-service/chat-service-protocol');
  const {PUBLIC_MESSAGES}=require('../app/agent-service/mcp-product-tool-controller');
- for(const code of ['MCP_REQUEST_ACK_UNKNOWN','MCP_CONNECTION_HOST_UNAVAILABLE','MCP_CONNECTION_OWNER_UNCONFIRMED','MCP_CONNECTION_ACK_UNKNOWN','MCP_CONNECTION_ACK_CAPACITY']){
+ for(const code of ['MCP_REQUEST_ACK_UNKNOWN','MCP_CONNECTION_HOST_UNAVAILABLE','MCP_CONNECTION_OWNER_UNCONFIRMED','MCP_CONNECTION_ACK_UNKNOWN','MCP_CONNECTION_ACK_CAPACITY','MCP_DOCKER_DAEMON_UNAVAILABLE','MCP_PACKAGE_IMAGE_UNAVAILABLE']){
   const internal={code,message:'credential-canary-must-not-cross'};
   for(const result of [connectorPublicError(internal),mapChatServiceError(internal)]){
    assert.equal(result.code,code);assert.equal(result.message,CONNECTOR_PUBLIC_MESSAGES[code]);assert.ok(!JSON.stringify(result).includes('credential-canary'));
@@ -133,4 +133,54 @@ test('connection acknowledgement error survives product and IPC boundaries witho
   assert.equal(PUBLIC_MESSAGES[code],CONNECTOR_PUBLIC_MESSAGES[code]);
  }
  assert.match(CONNECTOR_PUBLIC_MESSAGES.MCP_REQUEST_ACK_UNKNOWN,/不会重复发送/);
+});
+
+test('McpPackageLauncher resolves host runtimes from runtimeEnv while forwarding only options.env keys to docker without leaking secrets in argv',async t=>{
+ const {root}=temp(t);
+ const binDir=path.join(root,'bin');fs.mkdirSync(binDir,{recursive:true,mode:0o700});
+ for(const name of ['docker','npx','uvx']){const p=path.join(binDir,name);fs.writeFileSync(p,'#!/bin/sh\n',{mode:0o700});}
+ const runtimeEnv={
+  PATH:binDir,
+  HOME:'/Users/macos-host-user',
+  TMPDIR:'/var/folders/macos/tmp',
+  SSL_CERT_DIR:'/etc/ssl/macos-certs',
+  SSL_CERT_FILE:'/etc/ssl/macos-cert.pem',
+ };
+ const secretValue='super-secret-token-canary-98765';
+ const connectorEnv={API_KEY:secretValue,OTHER_SECRET:'other-secret-canary-4321'};
+ const launcher=new McpPackageLauncher({env:{PATH:'/empty-default-path'}});
+
+ const oci=await launcher.resolve(
+  {kind:'stdio-package',registryType:'oci',identifier:'ghcr.io/example/mcp:1.2.3',version:'1.2.3',packageArgs:['--readonly']},
+  {runtimeEnv,env:connectorEnv}
+ );
+ assert.equal(oci.command,fs.realpathSync(path.join(binDir,'docker')));
+ assert.deepEqual(oci.args,['run','-i','--rm','--env','API_KEY','--env','OTHER_SECRET','ghcr.io/example/mcp:1.2.3','--readonly']);
+ for(const hostKey of ['HOME','PATH','TMPDIR','SSL_CERT_DIR','SSL_CERT_FILE']){
+  assert.equal(oci.args.includes(hostKey),false,`host key ${hostKey} must not be forwarded to OCI container`);
+ }
+ assert.equal(JSON.stringify(oci.args).includes(secretValue),false);
+ assert.equal(JSON.stringify(oci.args).includes('other-secret-canary-4321'),false);
+
+ const npm=await launcher.resolve(
+  {kind:'stdio-package',registryType:'npm',identifier:'@mcp/server',version:'1.2.3',packageArgs:['--stdio']},
+  {runtimeEnv,env:connectorEnv}
+ );
+ assert.equal(npm.command,fs.realpathSync(path.join(binDir,'npx')));
+ assert.deepEqual(npm.args,['--yes','@mcp/server@1.2.3','--stdio']);
+ assert.equal(JSON.stringify(npm.args).includes(secretValue),false);
+
+ const pypi=await launcher.resolve(
+  {kind:'stdio-package',registryType:'pypi',identifier:'server-mcp',version:'1.2.3',packageArgs:['--stdio']},
+  {runtimeEnv,env:connectorEnv}
+ );
+ assert.equal(pypi.command,fs.realpathSync(path.join(binDir,'uvx')));
+ assert.deepEqual(pypi.args,['server-mcp==1.2.3','--stdio']);
+ assert.equal(JSON.stringify(pypi.args).includes(secretValue),false);
+
+ // Registry availability probe contract: prepare(transport) with no options still uses launcher.env
+ const probeLauncher=new McpPackageLauncher({env:runtimeEnv});
+ const probeOci=await probeLauncher.prepare({kind:'stdio-package',registryType:'oci',identifier:'ghcr.io/example/mcp:1.2.3',version:'1.2.3',packageArgs:[]});
+ assert.equal(probeOci.command,fs.realpathSync(path.join(binDir,'docker')));
+ assert.deepEqual(probeOci.args,['run','-i','--rm','ghcr.io/example/mcp:1.2.3']);
 });

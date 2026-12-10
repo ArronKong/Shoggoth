@@ -27,7 +27,56 @@ const CALL_TIMEOUT_MS = 120_000;
 const MAX_STDOUT_BYTES = 1024 * 1024;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_TOOLS = 256;
+const MAX_STARTUP_PREAMBLE_LINES = 64;
+const MAX_STARTUP_PREAMBLE_BYTES = 16 * 1024;
+const MAX_STDERR_BYTES = 8 * 1024;
+const STDERR_FLUSH_WAIT_MS = 50;
+const DOCKER_DAEMON_UNAVAILABLE_PATTERN = /(?:cannot connect to the docker daemon|is the docker daemon running|docker daemon is not running|failed to connect to the docker api|error during connect:.*(?:docker\.sock|dockerdesktoplinuxengine|docker_engine))/iu;
+const DOCKER_IMAGE_UNAVAILABLE_PATTERN = /(?:pull access denied|manifest (?:for .+ not found|unknown)|repository does not exist or may require 'docker login')/iu;
 const OFFICIAL_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+class BoundedUtf8RingBuffer {
+  constructor(maxBytes = MAX_STDERR_BYTES) {
+    this.maxBytes = maxBytes;
+    this.chunks = [];
+    this.bytes = 0;
+    this.truncated = false;
+  }
+  push(chunk) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    if (!buf.length) return;
+    if (buf.length >= this.maxBytes) {
+      this.chunks = [Buffer.from(buf.subarray(buf.length - this.maxBytes))];
+      this.bytes = this.maxBytes;
+      this.truncated = true;
+      return;
+    }
+    this.chunks.push(buf);
+    this.bytes += buf.length;
+    while (this.bytes > this.maxBytes && this.chunks.length > 0) {
+      const overflow = this.bytes - this.maxBytes;
+      const head = this.chunks[0];
+      if (head.length <= overflow) {
+        this.chunks.shift();
+        this.bytes -= head.length;
+      } else {
+        this.chunks[0] = head.subarray(overflow);
+        this.bytes -= overflow;
+      }
+      this.truncated = true;
+    }
+  }
+  toString() {
+    if (!this.chunks.length) return "";
+    let combined = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.bytes);
+    if (this.truncated) {
+      let start = 0;
+      while (start < combined.length && (combined[start] & 0xc0) === 0x80) start += 1;
+      if (start > 0) combined = combined.subarray(start);
+    }
+    return combined.toString("utf8");
+  }
+}
 
 function clientError(code, message) { return serviceError(code, message); }
 function isInvalidParamsReply(message, requestId) {
@@ -80,6 +129,9 @@ function boundedJson(value) {
 class StdioMcpClient {
   constructor(spec, options = {}) {
     this.spec = spec;
+    this.connectorSpec = options.connectorSpec || null;
+    this.secretValues = options.secretValues || null;
+    this.logger = options.logger || console;
     this.spawn = options.spawn || spawn;
     this.env = options.env || process.env;
     this.secretEnv = options.secretEnv || {};
@@ -95,6 +147,70 @@ class StdioMcpClient {
     this.pending = new Map();
     this.ready = null;
     this.closed = false;
+    this.initialized = false;
+    this.startupPreamble = [];
+    this.startupPreambleLines = 0;
+    this.startupPreambleBytes = 0;
+    this.stderrBuffer = new BoundedUtf8RingBuffer(options.maxStderrBytes || MAX_STDERR_BYTES);
+    this.stderrEnded = false;
+    this.exitHandled = false;
+  }
+  _scrub(value) {
+    const envelopes = [];
+    if (this.secretValues) envelopes.push(this.secretValues);
+    if (this.secretEnv && Object.keys(this.secretEnv).length) envelopes.push({ env: this.secretEnv });
+    return scrub(value, this.connectorSpec || this.spec, ...envelopes);
+  }
+  scrubbedStderr() {
+    return this._scrub(this.stderrBuffer.toString());
+  }
+  scrubbedStartupPreamble() {
+    return this._scrub(this.startupPreamble.join("\n"));
+  }
+  _diagnostics() {
+    const stderr = this.scrubbedStderr();
+    const startupPreamble = this.scrubbedStartupPreamble();
+    if (!stderr && !startupPreamble) return null;
+    return { stderr, startupPreamble };
+  }
+  _error(code, message, diagnostics = null) {
+    const error = clientError(code, message);
+    if (diagnostics && (diagnostics.stderr || diagnostics.startupPreamble)) error.diagnostics = diagnostics;
+    return error;
+  }
+  _classifyStartupFailure(defaultCode, defaultMessage) {
+    if (!this.initialized) {
+      const stderr = this.scrubbedStderr();
+      if (DOCKER_DAEMON_UNAVAILABLE_PATTERN.test(stderr)) {
+        return { code: "MCP_DOCKER_DAEMON_UNAVAILABLE", message: CONNECTOR_PUBLIC_MESSAGES.MCP_DOCKER_DAEMON_UNAVAILABLE };
+      }
+      if (DOCKER_IMAGE_UNAVAILABLE_PATTERN.test(stderr)) {
+        return { code: "MCP_PACKAGE_IMAGE_UNAVAILABLE", message: CONNECTOR_PUBLIC_MESSAGES.MCP_PACKAGE_IMAGE_UNAVAILABLE };
+      }
+    }
+    return { code: defaultCode, message: defaultMessage };
+  }
+  _logDiagnostics(code, { exitCode = null, signal = null, reason = null } = {}) {
+    if (this.closed) return;
+    const diagnostics = this._diagnostics();
+    const stderr = diagnostics?.stderr?.trim() || "";
+    const preamble = diagnostics?.startupPreamble?.trim() || "";
+    if (!stderr && !preamble) return;
+    const meta = [code];
+    if (reason) meta.push(`reason=${reason}`);
+    if (exitCode !== null && exitCode !== undefined) meta.push(`exitCode=${exitCode}`);
+    if (signal) meta.push(`signal=${signal}`);
+    const parts = [`[mcp-stdio] ${meta.join(" ")}`];
+    if (stderr) parts.push(`stderr=${stderr}`);
+    if (preamble) parts.push(`preamble=${preamble}`);
+    this.logger?.warn?.(parts.join(" | "));
+  }
+  _handleExit(exitCode, signal) {
+    if (this.exitHandled || this.closed) return;
+    this.exitHandled = true;
+    const classified = this._classifyStartupFailure("MCP_SERVER_EXITED", "MCP Server 已退出");
+    this._logDiagnostics(classified.code, { exitCode, signal });
+    this._failAll(classified.code, classified.message, this._diagnostics());
   }
   start() {
     if (this.ready) return this.ready;
@@ -116,11 +232,39 @@ class StdioMcpClient {
       throw clientError("MCP_SERVER_START_FAILED", "MCP Server 无法启动");
     }
     this.exitPromise = new Promise(resolve => { this.child.once("exit", resolve); this.child.once("error", resolve); });
+    this.child.stdin?.on("error", () => {});
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk) => this._consume(chunk));
-    this.child.stderr?.resume();
-    this.child.on("error", () => this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败"));
-    this.child.on("exit", () => this._failAll("MCP_SERVER_EXITED", "MCP Server 已退出"));
+    if (this.child.stderr) {
+      this.child.stderr.on("data", (chunk) => this.stderrBuffer.push(chunk));
+      this.child.stderr.once("end", () => { this.stderrEnded = true; });
+    } else {
+      this.stderrEnded = true;
+    }
+    this.child.on("error", () => {
+      this._logDiagnostics("MCP_SERVER_START_FAILED", { reason: "spawn-error" });
+      this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败", this._diagnostics());
+    });
+    this.child.on("exit", (exitCode, signal) => {
+      if (this.closed) return;
+      if (this.stderrEnded) {
+        this._handleExit(exitCode, signal);
+        return;
+      }
+      let settled = false;
+      const finishExit = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(flushTimer);
+        this.child?.stderr?.removeListener("end", finishExit);
+        this.child?.removeListener("close", finishExit);
+        this._handleExit(exitCode, signal);
+      };
+      const flushTimer = setTimeout(finishExit, STDERR_FLUSH_WAIT_MS);
+      flushTimer.unref?.();
+      this.child.stderr?.once("end", finishExit);
+      this.child.once("close", finishExit);
+    });
     const initialized = await this.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
@@ -130,6 +274,7 @@ class StdioMcpClient {
       || typeof initialized.protocolVersion !== "string") {
       throw clientError("MCP_SERVER_RESPONSE_INVALID", "MCP Server 初始化响应无效");
     }
+    this.initialized = true;
     this.supportsResourceRead = !!initialized.capabilities?.resources;
     this.supportsResourceWatch = initialized.capabilities?.resources?.subscribe === true;
     this.notify("notifications/initialized", {});
@@ -139,7 +284,8 @@ class StdioMcpClient {
     if (this.closed) return;
     this.buffer += chunk;
     if (Buffer.byteLength(this.buffer, "utf8") > MAX_STDOUT_BYTES) {
-      this._failAll("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP Server 输出超过容量上限");
+      this._logDiagnostics("MCP_SERVER_RESPONSE_TOO_LARGE", { reason: "stdout-limit" });
+      this._failAll("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP Server 输出超过容量上限", this._diagnostics());
       void this.close();
       return;
     }
@@ -150,13 +296,26 @@ class StdioMcpClient {
       this.buffer = this.buffer.slice(newline + 1);
       if (!line) continue;
       let message;
-      try { message = JSON.parse(line); } catch {
-        this._failAll("MCP_SERVER_RESPONSE_INVALID", "MCP Server 输出不是 JSON-RPC");
+      let validJsonRpc = true;
+      try { message = JSON.parse(line); } catch { validJsonRpc = false; }
+      if (validJsonRpc && (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0")) {
+        validJsonRpc = false;
+      }
+      if (!validJsonRpc) {
+        if (!this.initialized) {
+          const lineBytes = Buffer.byteLength(line, "utf8");
+          if (this.startupPreambleLines + 1 <= MAX_STARTUP_PREAMBLE_LINES
+            && this.startupPreambleBytes + lineBytes <= MAX_STARTUP_PREAMBLE_BYTES) {
+            this.startupPreambleLines += 1;
+            this.startupPreambleBytes += lineBytes;
+            this.startupPreamble.push(line);
+            continue;
+          }
+        }
+        this._logDiagnostics("MCP_SERVER_RESPONSE_INVALID", { reason: this.initialized ? "invalid-jsonrpc" : "preamble-limit-exceeded" });
+        this._failAll("MCP_SERVER_RESPONSE_INVALID", "MCP Server 输出不是 JSON-RPC", this._diagnostics());
         void this.close();
         return;
-      }
-      if (!message || typeof message !== "object" || Array.isArray(message) || message.jsonrpc !== "2.0") {
-        this._failAll("MCP_SERVER_RESPONSE_INVALID", "MCP Server 输出不是 JSON-RPC 消息"); void this.close(); return;
       }
       if (Object.hasOwn(message, "id") && Object.hasOwn(message, "method")) {
         this._write({ jsonrpc: "2.0", id: message.id,
@@ -207,7 +366,16 @@ class StdioMcpClient {
           pending.reject(clientError(message.error.message, message.error.message));
         } else pending.reject(clientError("MCP_SERVER_CALL_FAILED", "MCP Server 调用失败"));
       }
-      else { try { pending.resolve(boundedJson(message.result)); } catch (error) { pending.reject(error); } }
+      else {
+        try {
+          const result = boundedJson(message.result);
+          if (pending.method === "initialize" && result && typeof result === "object"
+            && !Array.isArray(result) && typeof result.protocolVersion === "string") {
+            this.initialized = true;
+          }
+          pending.resolve(result);
+        } catch (error) { pending.reject(error); }
+      }
     }
   }
   _write(message) {
@@ -235,7 +403,9 @@ class StdioMcpClient {
       };
       if (timeoutMs !== null) timer = setTimeout(() => {
         this.pending.delete(String(id));
-        finish(clientError("MCP_SERVER_TIMEOUT", "MCP Server 调用超时"));
+        const diagnostics = this._diagnostics();
+        if (!this.initialized) this._logDiagnostics("MCP_SERVER_TIMEOUT", { reason: "startup-timeout" });
+        finish(this._error("MCP_SERVER_TIMEOUT", "MCP Server 调用超时", diagnostics));
         void this.close();
       }, timeoutMs);
       timer?.unref?.();
@@ -251,11 +421,11 @@ class StdioMcpClient {
     });
   }
   notify(method, params) { this._write({ jsonrpc: "2.0", method, params }); }
-  _failAll(code, message) {
+  _failAll(code, message, diagnostics = null) {
     this.onResourceClose?.();
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
-      pending.reject(clientError(code, message));
+      pending.reject(this._error(code, message, diagnostics));
     }
     this.pending.clear();
   }
@@ -535,6 +705,7 @@ class NativeMcpClientManager {
     this.oauth = options.oauth || null; this.fetch = options.fetch || require("./mcp-http-fetch").getMcpFetch();
     this.googleDesktopClient = options.googleDesktopClient;
     this.readinessTimeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
+    this.logger = options.logger || console;
     this.clients = new Map(); this.closed = false;
   }
   open() { if(this.clients.size) throw clientError("MCP_SERVER_STOP_UNCONFIRMED", "MCP 子进程退出尚未确认"); this.closed=false; return this; }
@@ -561,7 +732,7 @@ class NativeMcpClientManager {
       let launch = spec.transport?.kind === "stdio-command" ? spec.transport : spec;
       if (spec.transport?.kind === "stdio-package") {
         if (!this.packageLauncher) throw clientError("MCP_PACKAGE_RUNTIME_MISSING", "MCP 包运行时不可用");
-        launch = await this.packageLauncher.prepare(withChromeBrowserProfile(spec, this.store.paths), { env: { ...safeEnvironment(this.env), ...(secret.env || {}) } });
+        launch = await this.packageLauncher.prepare(withChromeBrowserProfile(spec, this.store.paths), { runtimeEnv: safeEnvironment(this.env), env: secret.env || {} });
       }
       const env = secret.env || {};
       if (Object.entries(env).some(([key, value]) => !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key) || typeof value !== "string" || value.includes("\0") || value.length > 16384)) throw clientError("MCP_SECRET_INVALID", "MCP 环境变量无效");
@@ -571,6 +742,7 @@ class NativeMcpClientManager {
       const ticketmasterEnv = ticketmasterBridgeEnvironment(launch.command, launch.args);
       const flightawareEnv = flightawareBridgeEnvironment(launch.command, launch.args);
       client = new StdioMcpClient({ ...launch, args: launch.args || [] }, { spawn: this.spawn, env: this.env, secretEnv: env, trustedEnv: { ...officialEnv, ...ticketmasterEnv, ...flightawareEnv },
+        connectorSpec: spec, secretValues: secret, logger: this.logger,
         trustedOfficialBridge: officialEnv.ELECTRON_RUN_AS_NODE === "1", trustedTicketmasterBridge: ticketmasterEnv.ELECTRON_RUN_AS_NODE === "1", trustedFlightawareBridge: flightawareEnv.ELECTRON_RUN_AS_NODE === "1", readinessTimeoutMs: this.readinessTimeoutMs });
     }
     client.secretValues = secret; return client;

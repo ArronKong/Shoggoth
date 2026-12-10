@@ -58,7 +58,7 @@ class McpPackageLauncher {
   async resolve(input, options = {}) {
     const t = validatePackageTransport(input?.transport || input);
     const runtime = { npm: "npx", pypi: "uvx", oci: "docker" }[t.registryType];
-    const command = await this.resolveRuntime(runtime, options.env || this.env);
+    const command = await this.resolveRuntime(runtime, options.runtimeEnv || this.env);
     if (!text(command) || !path.isAbsolute(command)) fail("MCP_PACKAGE_RUNTIME_MISSING");
     let args;
     if (runtime === "npx") args = ["--yes", `${t.identifier}@${t.version}`, ...t.packageArgs];
