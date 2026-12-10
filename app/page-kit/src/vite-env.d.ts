@@ -2,3 +2,13 @@ declare module "*.css?inline" {
   const css: string;
   export default css;
 }
+
+declare module "*.module.css" {
+  const classes: Record<string, string>;
+  export default classes;
+}
+
+declare module "*.svg?raw" {
+  const svg: string;
+  export default svg;
+}

@@ -2,6 +2,7 @@
 
 // Run on a fresh public-source export before pushing, and on the assembled App
 // from electron-builder's afterPack hook before any signing or publication.
+const { execFileSync } = require("node:child_process");
 const { createPrivateKey } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -96,6 +97,34 @@ function scanAsar(archive, relative, findings) {
   return count;
 }
 
+function formatFindingsError(findings) {
+  const summary = findings.slice(0, 20).map(({ path: file, reason }) => `${file} (${reason})`).join("; ");
+  return new Error(`PRIVATE_KEY_MATERIAL_FOUND: ${findings.length} finding(s): ${summary}`);
+}
+
+function scanStaged(repoRoot = process.cwd()) {
+  const cwd = path.resolve(repoRoot);
+  const rawPaths = execFileSync(
+    "git",
+    ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+    { cwd, maxBuffer: 16 * 1024 * 1024 }
+  );
+  const stagedPaths = rawPaths.toString("utf8").split("\0").filter(Boolean);
+  const findings = [];
+  for (const relative of stagedPaths) {
+    const blob = execFileSync(
+      "git",
+      ["show", `:${relative}`],
+      { cwd, maxBuffer: 64 * 1024 * 1024 }
+    );
+    inspectFile(relative, blob, findings);
+  }
+  if (findings.length) {
+    throw formatFindingsError(findings);
+  }
+  return { fileCount: stagedPaths.length };
+}
+
 function scanDirectory(root) {
   const absoluteRoot = path.resolve(root);
   if (!fs.statSync(absoluteRoot).isDirectory() || fs.lstatSync(absoluteRoot).isSymbolicLink()) {
@@ -130,20 +159,24 @@ function scanDirectory(root) {
   };
   visit(absoluteRoot);
   if (findings.length) {
-    const summary = findings.slice(0, 20).map(({ path: file, reason }) => `${file} (${reason})`).join("; ");
-    throw new Error(`PRIVATE_KEY_MATERIAL_FOUND: ${findings.length} finding(s): ${summary}`);
+    throw formatFindingsError(findings);
   }
   return { fileCount };
 }
 
 if (require.main === module) {
   if (process.argv.length !== 3) {
-    console.error("Usage: node scripts/check-release-private-keys.cjs <public-source-export-or-App>");
+    console.error("Usage: node scripts/check-release-private-keys.cjs <public-source-export-or-App> | --staged");
     process.exitCode = 2;
   } else {
     try {
-      const { fileCount } = scanDirectory(process.argv[2]);
-      console.log(`Private-key check passed: ${fileCount} files`);
+      if (process.argv[2] === "--staged") {
+        const { fileCount } = scanStaged();
+        console.log(`Private-key check passed (staged): ${fileCount} files`);
+      } else {
+        const { fileCount } = scanDirectory(process.argv[2]);
+        console.log(`Private-key check passed: ${fileCount} files`);
+      }
     } catch (error) {
       console.error(error.message);
       process.exitCode = 1;
@@ -151,4 +184,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { scanDirectory };
+module.exports = { scanDirectory, scanStaged };

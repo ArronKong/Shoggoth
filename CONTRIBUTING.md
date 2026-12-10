@@ -8,8 +8,26 @@ its existing stores and route management through `app/core/backend-registry.js`.
 unrelated local work intact and add targeted regression coverage when behavior
 or a security boundary changes.
 
-Install both dependency trees with `npm ci`, following `README.md`. Run the
-relevant isolated checks and the production UI build. Backend smoke tests that
+Install both dependency trees with `npm ci`, following `README.md`. Running `npm ci`
+at the repository root invokes `npm run prepare` (`node scripts/setup-git-hooks.cjs`),
+which sets `git config core.hooksPath scripts/hooks` when inside a Git checkout (and
+exits cleanly when `.git` is absent, such as in a source export). To configure hooks
+manually at any time, run `npm run prepare` or `git config core.hooksPath scripts/hooks`.
+
+`scripts/hooks/pre-commit` runs automatically on every commit and fails closed if
+`app/manage-ui` dependencies are missing, if TypeScript checks fail for `app/manage-ui`
+or `app/page-kit`, or if staged files contain private keys or secrets. Install
+`gitleaks` locally (for example, `brew install gitleaks` on macOS) for full parity with
+the CI secret scan in `.github/workflows/ci.yml`. To run the pre-commit checks manually:
+
+```sh
+app/manage-ui/node_modules/.bin/tsc --noEmit --project app/manage-ui/tsconfig.json
+app/manage-ui/node_modules/.bin/tsc --noEmit --project app/page-kit/tsconfig.json
+node scripts/check-release-private-keys.cjs --staged
+gitleaks protect --staged --config .gitleaks.toml --redact --no-banner
+```
+
+Run the relevant isolated checks and the production UI build. Backend smoke tests that
 write to real OpenClaw, Hermes or account state require a disposable test setup;
 do not run them against personal data just to obtain a green result.
 

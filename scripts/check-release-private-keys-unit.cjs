@@ -1,12 +1,13 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const { generateKeyPairSync } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const asar = require("@electron/asar");
-const { scanDirectory } = require("./check-release-private-keys.cjs");
+const { scanDirectory, scanStaged } = require("./check-release-private-keys.cjs");
 
 (async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-private-key-check-"));
@@ -85,6 +86,44 @@ const { scanDirectory } = require("./check-release-private-keys.cjs");
     await asar.createPackage(source, path.join(blockedApp, "app.asar"));
     assert.throws(() => scanDirectory(path.join(scratch, "Blocked.app")),
       /PRIVATE_KEY_MATERIAL_FOUND.*app\.asar:notes\.txt.*private key block/u);
+
+    // --staged mode inspects only Git index blobs, ignoring unstaged working-tree edits.
+    const repo = path.join(scratch, "staged-repo");
+    fs.mkdirSync(repo);
+    const git = (args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+    git(["init"]);
+    git(["config", "user.name", "Test"]);
+    git(["config", "user.email", "test@example.com"]);
+
+    fs.writeFileSync(path.join(repo, "clean.txt"), "hello world\n");
+    git(["add", "clean.txt"]);
+    // Unstaged private key in working tree must not cause a false positive when clean content is staged.
+    fs.writeFileSync(path.join(repo, "clean.txt"), pem);
+    fs.writeFileSync(path.join(repo, ".env"), "UNSTAGED_SECRET=1\n");
+    assert.equal(scanStaged(repo).fileCount, 1, "unstaged working-tree secrets are ignored in --staged mode");
+
+    // Staged PEM key must be rejected even if the working tree was later overwritten with clean text.
+    fs.writeFileSync(path.join(repo, "staged-key.txt"), pem);
+    git(["add", "staged-key.txt"]);
+    fs.writeFileSync(path.join(repo, "staged-key.txt"), "cleaned in working tree only\n");
+    assert.throws(() => scanStaged(repo),
+      /PRIVATE_KEY_MATERIAL_FOUND.*staged-key\.txt.*private key block/u,
+      "staged PEM key in index is caught even when working tree is clean");
+    git(["reset", "HEAD", "--", "staged-key.txt"]);
+
+    // Staged .env file must be rejected.
+    git(["add", ".env"]);
+    assert.throws(() => scanStaged(repo),
+      /PRIVATE_KEY_MATERIAL_FOUND.*\.env.*credential file name/u,
+      "staged .env file is rejected");
+    git(["reset", "HEAD", "--", ".env"]);
+
+    // CLI --staged invocation passes when only clean files are staged.
+    const cliOut = execFileSync(process.execPath, [path.join(__dirname, "check-release-private-keys.cjs"), "--staged"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    assert.match(cliOut, /Private-key check passed \(staged\): 1 files/u);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
