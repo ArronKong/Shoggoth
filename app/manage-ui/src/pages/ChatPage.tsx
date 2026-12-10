@@ -124,6 +124,7 @@ import {
 import ChatModelMenu from "./ChatModelMenu";
 import ChatRecoveryActions, { chatRecoveryCode, chatRecoveryCopy, type ChatRecoveryAction } from "../components/ChatRecoveryActions";
 import ChatSessionMenu from "./ChatSessionMenu";
+import ChatSessionRenameModal, { type SessionRenameTarget } from "./ChatSessionRenameModal";
 import ChatMessageNavigator, { type ChatMessageNavigationEntry } from "./ChatMessageNavigator";
 import { sessionReadAt, hasUnreadReply,
   observeSessionReply, readSessionThrough, supportsSessionUnread, anchorUnreadMessage } from "../lib/chatUnread";
@@ -3943,6 +3944,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const immersiveRef = useRef(immersive);
   immersiveRef.current = immersive;
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<SessionRenameTarget | null>(null);
   const [citedIdea, setCitedIdea] = useState<InspirationCitation | null>(null);
   const [citedIdeaOpen, setCitedIdeaOpen] = useState(false);
   const openCitedIdea = useCallback((citation: InspirationCitation) => {
@@ -8797,9 +8799,10 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     }
   };
 
-  // Delete / archive the active session (sessions.delete), then fall back to auto-select.
-  const deleteActiveSession = async () => {
-    const key = activeKeyRef.current;
+  // Delete / archive a session (sessions.delete), defaulting to the active session.
+  // Only switch to a sibling session or clear messages when the deleted key is currently active.
+  const deleteActiveSession = async (targetKey?: string) => {
+    const key = targetKey ?? activeKeyRef.current;
     if (!key) return;
     if (!window.confirm(t("chat.deleteSessionConfirm"))) return;
     try {
@@ -8822,16 +8825,19 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     }
     progressCardsRef.current.delete(key);
     progressEventEpochRef.current.delete(key);
+    setRenameTarget((current) => (current?.key === key ? null : current));
     setSessions((prev) => prev.filter((s) => s.key !== key));
-    // Stay with the SAME agent: land on its next most-recent session instead of
-    // bouncing to whichever other agent was last active (the old auto-land).
-    const sibling = activeAgentSessions.find((s) => s.key !== key);
-    if (sibling) {
-      openSession(sibling.key);
-    } else {
-      setActiveKey(null);
-      activeKeyRef.current = null;
-      setMessages([]);
+    if (key === activeKeyRef.current) {
+      // Stay with the SAME agent: land on its next most-recent session instead of
+      // bouncing to whichever other agent was last active (the old auto-land).
+      const sibling = activeAgentSessions.find((s) => s.key !== key);
+      if (sibling) {
+        openSession(sibling.key);
+      } else {
+        setActiveKey(null);
+        activeKeyRef.current = null;
+        setMessages([]);
+      }
     }
     setToast({ text: t("chat.sessionDeleted"), kind: "success" });
     setTimeout(() => setToast(null), 1600);
@@ -11363,6 +11369,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           codexDesktopSourceError: s.codexDesktopSourceError,
           codexDesktopWriter: s.codexDesktopWriter,
           inspirationId: s.inspirationId,
+          label: s.label,
           title,
           sub: sessionDisplayPreview(s, title),
           time: ts ? relTime(ts, t("chat.justNow")) : "",
@@ -12115,17 +12122,15 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                     <span className="chat-status__label">{t(activeRecoveryRequired ? "settings.serviceRecoveryRequired" : `chat.liveStatus.${activeHeaderStatus}`)}</span>
                   </span>
                 )}
-                {activeAgentSessions.length > 1 || mainSessionKey ? (
-                  <ChatSessionMenu
-                    sessions={sessionMenuRows}
-                    activeKey={activeKey || ""}
-                    mainSessionKey={mainSessionKey}
-                    onSelect={openSession}
-                    onCreate={() => { void createChatSession(active.key); }}
-                  />
-                ) : (
-                  <div className="chat-header__meta" title={sessionSub(active)}>{friendlySessionLabel(active, t)}</div>
-                )}
+                <ChatSessionMenu
+                  sessions={sessionMenuRows}
+                  activeKey={activeKey || ""}
+                  mainSessionKey={mainSessionKey}
+                  onSelect={openSession}
+                  onCreate={() => { void createChatSession(active.key); }}
+                  onRename={(key, label) => setRenameTarget({ key, label })}
+                  onDelete={(key) => { void deleteActiveSession(key); }}
+                />
                 </div>
                 {SHOW_CHAT_CONTEXT_USAGE && active.contextCapabilities && <ChatContextUsage usage={active.contextUsage ?? null}
                   capabilities={active.contextCapabilities} product={active.productContext} busy={!connected || activeRunInFlight}
@@ -12563,6 +12568,14 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           supportsAttachments={supportsActiveAttachments}
         />
       </Suspense>
+    )}
+    {renameTarget && (
+      <ChatSessionRenameModal
+        key={renameTarget.key}
+        target={renameTarget}
+        onClose={() => setRenameTarget(null)}
+        onSubmit={(key, label) => renameSessionTo(label, key)}
+      />
     )}
     </ChatMediaContext.Provider>
     </ChatInspirationOpenContext.Provider>
