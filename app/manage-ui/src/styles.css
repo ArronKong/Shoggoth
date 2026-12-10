@@ -121,9 +121,10 @@
   .ui-activity-indicator { animation: none; }
 }
 
-/* Suppress the browser's keyboard outline and let controls style focus locally. */
+/* Default keyboard focus ring using the shared focus token; controls may refine locally. */
 :where(:focus-visible) {
-  outline: none;
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
 }
 
 body {
@@ -356,6 +357,11 @@ body:has(.nav-pinned[data-reordering]) .nav-pin-notice { display: none; }
 }
 .nav-link.active {
   color: #000000;
+}
+.nav-link:focus-visible,
+.nav-link.active:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
 }
 .nav-link:active {
   transform: scale(0.96);
@@ -2184,6 +2190,10 @@ button:disabled {
 :is(.btn-primary, .btn-secondary, .btn-dark, .btn-subtle, .btn-danger):disabled {
   opacity: 0.3;
 }
+:is(.btn-primary, .btn-secondary, .btn-dark, .btn-subtle, .btn-danger):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
 /* 尺寸档：Medium 40（14/22，内边距 9/16）、Small 32（12/18，内边距 7/8），
    纵向同样各减 1 抵描边。 */
 :is(.btn-primary, .btn-secondary, .btn-dark, .btn-subtle, .btn-danger).btn-md {
@@ -2406,7 +2416,14 @@ input.field-input {
 }
 input.field-input:where(:focus),
 textarea.field-textarea:where(:focus) {
-  border-color: #000;
+  border-color: var(--ui-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-focus) 24%, transparent);
+}
+input.field-input:where(:focus-visible),
+textarea.field-textarea:where(:focus-visible) {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .field-input:not(input):focus-visible,
 [data-modal-variant="connector"] :is(input:not(.field-input):not([type="checkbox"]):not([type="radio"]), textarea:not(.field-textarea), select):focus-visible {
