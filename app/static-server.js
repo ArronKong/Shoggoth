@@ -3220,6 +3220,23 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
+    if (segs[0] === "tasks" && segs.length === 3 && segs[2] === "run") {
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const url = new URL(req.url, "http://127.0.0.1");
+      const backendId = url.searchParams.get("backend") || "openclaw";
+      const backend = getActiveBackend(registry, backendId);
+      if (!backend) return sendJson(res, 400, { error: `unknown backend ${backendId}` });
+      const board = url.searchParams.get("board") || undefined;
+      const bOpts = board ? { board } : undefined;
+      const body = (await readJsonBody(req)) || {};
+      const result = await withWorkAdmission(
+        workAdmissionGate,
+        backendId,
+        "task.run",
+        () => backend.runTaskCard(segs[1], { ...(bOpts || {}), ...body }),
+      );
+      return sendJson(res, 200, { result });
+    }
     if (segs[0] === "tasks" && segs.length === 1) {
       // Item ops use ?backend=&id= (OpenClaw task ids contain "/", so they can't
       // be a path segment). No id on GET → return the whole board.
@@ -3287,7 +3304,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
               workAdmissionGate,
               backendId,
               "task.run",
-              () => backend.runTaskCard(id, body),
+              () => backend.runTaskCard(id, { ...(bOpts || {}), ...body }),
             );
             return sendJson(res, 200, { result });
           }

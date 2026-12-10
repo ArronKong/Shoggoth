@@ -34,6 +34,8 @@ const { collectSessionOutputArtifacts, sessionArtifactHistory } = require("./ses
 const { assertHttpUrl, normalizeOptionalString } = require("./model-validation");
 const { createHermesModelMutationGate } = require("./hermes-model-mutation");
 const { gatewayRpc, modelSwitchValue, HermesGatewaySocket } = require("./hermes-gateway-rpc");
+const hermesServerRequests = require("./hermes-server-requests");
+const { MAX_WINDOWS, quotaScopeDigest, quotaSnapshot } = require("./oauth-account-quota");
 const {
   buildHermesModelCatalogState,
   commitHermesModelCatalogState,
@@ -1135,7 +1137,8 @@ class HermesBackend extends AgentBackend {
         skills: true,
         usage: true,
         oauth: true,
-        dashboardRuns: false,
+        oauthAccountQuota: true,
+        dashboardRuns: true,
         agentHarness: false,
         cron: { kind: "hermes" },
         kanban: { kind: "hermes" },
@@ -1207,6 +1210,9 @@ class HermesBackend extends AgentBackend {
     this.gwRuntimeByKey = new Map();  // sessionKey -> { profile, runtimeId, storedId, generation }
     this.gwKeyByRuntime = new Map();  // runtimeId -> sessionKey (event routing)
     this.gwTurns = new Map();         // runtimeId -> live turn state (hooks, accumulators)
+    this._legacyPromptSeq = 0;
+    this._consumedLegacyPromptIds = new Set(); // single-use tombstones for legacy FIFO approval.request IDs
+    this._recentDashboardRuns = new Map();     // runId -> bounded terminal snapshot for current lifecycle generation
     this.gwSessionObservers = new Map(); // sessionKey -> passive browser observers, across continuation turns
     this.gwUsageByKey = new Map();    // sessionKey -> last cumulative usage snapshot (per-turn deltas)
     this.gwChatFailures = new Map(); // typed terminal diagnostics; never model context or execution authority
@@ -5020,6 +5026,16 @@ class HermesBackend extends AgentBackend {
     if (!profile) return this._envDash();
     return this.dashboards.get(profile) || null;
   }
+  _oauthQuotaScope(profile, dash, providerId, status = {}) {
+    return quotaScopeDigest(
+      "hermes",
+      profile || "default",
+      dash?.baseUrl || "",
+      String(providerId || ""),
+      status?.source || null,
+      status?.token_preview || status?.tokenPreview || null,
+    );
+  }
   _oauthStatus(s = {}) {
     return {
       loggedIn: !!s.logged_in,
@@ -5043,7 +5059,7 @@ class HermesBackend extends AgentBackend {
         }).catch(() => ({ status: 0, body: "" }));
         if (status !== 200) return null; // 铁律 4：该 dashboard 读挂 → 静默降级
         try {
-          return { profile: dash.profile || "default", providers: JSON.parse(body).providers || [] };
+          return { profile: dash.profile || "default", dash, providers: JSON.parse(body).providers || [] };
         } catch {
           return null;
         }
@@ -5055,6 +5071,8 @@ class HermesBackend extends AgentBackend {
       for (const p of entry.providers) {
         let row = byId.get(p.id);
         if (!row) {
+          const st = this._oauthStatus(p.status);
+          const eligible = st.loggedIn && !st.error && p.can_read_quota !== false && p.quota_supported !== false;
           row = {
             id: p.id,
             name: p.name || p.id,
@@ -5064,7 +5082,8 @@ class HermesBackend extends AgentBackend {
             disconnectHint: p.disconnect_hint || null,
             disconnectCommand: p.disconnect_command || null,
             disconnectable: p.disconnectable !== false,
-            status: this._oauthStatus(p.status),
+            ...(eligible ? { canReadQuota: true, quotaScope: this._oauthQuotaScope(entry.profile, entry.dash, p.id, p.status) } : {}),
+            status: st,
             connectedProfiles: [],
           };
           byId.set(p.id, row);
@@ -5072,11 +5091,141 @@ class HermesBackend extends AgentBackend {
         if (p.status?.logged_in) {
           row.connectedProfiles.push(entry.profile);
           // 已登录那份状态信息更全（token 预览 / 过期时间），优先留它
-          if (!row.status.loggedIn) row.status = this._oauthStatus(p.status);
+          if (!row.status.loggedIn) {
+            row.status = this._oauthStatus(p.status);
+            if (!row.status.error && p.can_read_quota !== false && p.quota_supported !== false) {
+              row.canReadQuota = true;
+              row.quotaScope = this._oauthQuotaScope(entry.profile, entry.dash, p.id, p.status);
+            }
+          }
         }
       }
     }
     return { providers: [...byId.values()], profiles: dashes.map((d) => d.profile || "default") };
+  }
+  _normalizeOAuthQuotaTimestamp(value) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      return value < 1e12 ? Math.round(value * 1000) : Math.round(value);
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = Date.parse(value);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return null;
+  }
+  _normalizeOAuthQuotaCredits(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.kind === "present" || raw.kind === "unlimited") return { kind: raw.kind };
+    if (raw.kind === "balance" && Number.isFinite(Number(raw.amount)) && ["credits", "USD", "CNY"].includes(raw.unit)) {
+      return { kind: "balance", amount: Number(raw.amount), unit: raw.unit };
+    }
+    if (raw.kind === "wallets" && Array.isArray(raw.wallets)) {
+      const wallets = raw.wallets
+        .filter((w) => w && typeof w === "object" && ["recharge", "bonus"].includes(w.kind)
+          && ["USD", "CNY"].includes(w.unit) && Number.isFinite(Number(w.amount)))
+        .slice(0, 4)
+        .map((w) => ({ kind: w.kind, amount: Number(w.amount), unit: w.unit }));
+      return wallets.length > 0 ? { kind: "wallets", wallets } : null;
+    }
+    return null;
+  }
+  _normalizeHermesOAuthQuota(raw, { quotaScope } = {}) {
+    if (!raw || typeof raw !== "object") return { status: "unavailable" };
+    if (raw.status === "unsupported") return { status: "unsupported" };
+    if (raw.status === "unavailable") return { status: "unavailable" };
+    const rawWindows = Array.isArray(raw.windows) ? raw.windows : [];
+    const windows = rawWindows.slice(0, MAX_WINDOWS).map((w) => {
+      const used = Number.isFinite(Number(w?.usedPercent))
+        ? Number(w.usedPercent)
+        : Number.isFinite(Number(w?.used_percent))
+          ? Number(w.used_percent)
+          : Number.isFinite(Number(w?.remainingPercent ?? w?.remaining_percent))
+            ? Math.max(0, 100 - Number(w.remainingPercent ?? w.remaining_percent))
+            : null;
+      const durMin = Number.isFinite(Number(w?.durationMinutes))
+        ? Math.round(Number(w.durationMinutes))
+        : Number.isFinite(Number(w?.duration_minutes))
+          ? Math.round(Number(w.duration_minutes))
+          : Number.isFinite(Number(w?.duration_seconds))
+            ? Math.round(Number(w.duration_seconds) / 60)
+            : null;
+      return {
+        label: typeof w?.label === "string" ? w.label : typeof w?.name === "string" ? w.name : null,
+        durationMinutes: durMin,
+        usedPercent: used,
+        resetsAt: this._normalizeOAuthQuotaTimestamp(w?.resetsAt ?? w?.resets_at),
+      };
+    });
+    const accountName = raw.accountName ?? raw.account_name ?? raw.email ?? raw.account?.email;
+    const credits = this._normalizeOAuthQuotaCredits(raw.credits);
+    const resetCredits = Number.isSafeInteger(raw.resetCredits)
+      ? raw.resetCredits
+      : Number.isSafeInteger(raw.reset_credits)
+        ? raw.reset_credits
+        : undefined;
+    const checkedAt = this._normalizeOAuthQuotaTimestamp(raw.checkedAt ?? raw.checked_at) ?? Date.now();
+    return quotaSnapshot(windows, { accountName, credits, resetCredits, quotaScope, checkedAt });
+  }
+  async getOAuthProviderQuota(providerId) {
+    const id = String(providerId || "").trim();
+    if (!id) return { status: "unsupported" };
+    const generation = this._lifecycleGeneration;
+    const dashes = this._envDashes();
+    if (dashes.length === 0) return { status: "unavailable" };
+    const perDash = await Promise.all(
+      dashes.map(async (dash) => {
+        const { status, body } = await this._dashFetch(dash, "GET", "/api/providers/oauth", {
+          timeoutMs: 25000,
+        }).catch(() => ({ status: 0, body: "" }));
+        if (status !== 200) return null;
+        try {
+          return { profile: dash.profile || "default", dash, providers: JSON.parse(body).providers || [] };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (this._lifecycleGeneration !== generation) return { status: "unavailable" };
+    const validEntries = perDash.filter(Boolean);
+    if (validEntries.length === 0) return { status: "unavailable" };
+    let matched = null;
+    let sawProvider = false;
+    for (const entry of validEntries) {
+      const found = entry.providers.find((p) => p?.id === id);
+      if (!found) continue;
+      sawProvider = true;
+      if (found.status?.logged_in && !found.status?.error) {
+        matched = { profile: entry.profile, dash: entry.dash, provider: found };
+        break;
+      }
+    }
+    if (!sawProvider || !matched) return { status: "unsupported" };
+    if (matched.provider.can_read_quota === false || matched.provider.quota_supported === false) {
+      return { status: "unsupported" };
+    }
+    const quotaScope = this._oauthQuotaScope(matched.profile, matched.dash, id, matched.provider.status);
+    const { status, body } = await this._dashFetch(
+      matched.dash,
+      "GET",
+      `/api/providers/oauth/${encodeURIComponent(id)}/quota`,
+      { timeoutMs: 15000 },
+    ).catch(() => ({ status: 0, body: "" }));
+    if (this._lifecycleGeneration !== generation) return { status: "unavailable" };
+    if (status === 200) {
+      try {
+        const parsed = JSON.parse(body);
+        return this._normalizeHermesOAuthQuota(parsed, { quotaScope });
+      } catch {
+        return { status: "unavailable" };
+      }
+    }
+    if (status === 404 || status === 405 || status === 501) {
+      if (matched.provider.quota && typeof matched.provider.quota === "object") {
+        return this._normalizeHermesOAuthQuota(matched.provider.quota, { quotaScope });
+      }
+      return { status: "unavailable" };
+    }
+    return { status: "unavailable" };
   }
   // 登出：不带 profile = 广播全部（同 deleteEnvVar，避免只清 default 时别的 profile 复活）。
   async disconnectOAuthProvider(providerId, profile) {
@@ -6550,6 +6699,190 @@ class HermesBackend extends AgentBackend {
       spawnErrors: Number(j.spawn_errors || 0),
       oldestReadyAgeSeconds: typeof j.oldest_ready_age_seconds === "number" ? j.oldest_ready_age_seconds : undefined,
     };
+  }
+
+  _kanbanCardPrompt(card) {
+    const lines = [`Execute Kanban task ${card.id}: ${card.title || "(untitled)"}`];
+    if (card.body && String(card.body).trim()) {
+      lines.push("", String(card.body).trim());
+    }
+    return lines.join("\n");
+  }
+
+  async _patchKanbanCardStatus(dash, id, status, boardOpts) {
+    return this._httpRequest(
+      "PATCH",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(boardOpts)}`),
+      { token: dash.token, body: { status } },
+      dash,
+    );
+  }
+
+  _agentIdForKanbanProfile(profile) {
+    for (const [agentId, mappedProfile] of this.profileById) {
+      if (mappedProfile === profile) return agentId;
+    }
+    return agentIdForProfile(profile);
+  }
+
+  // Start a single Hermes Kanban card without triggering unrelated ready cards.
+  // Validates card on _kanbanDash(), transitions state, launches a targeted run/session,
+  // and reverts card status cleanly if launch fails.
+  async runTaskCard(id, opts = {}) {
+    const cardId = String(id || "").trim();
+    if (!cardId) throw new Error("hermes: 缺少任务 ID");
+    const dash = this._kanbanDash();
+    if (!dash) throw new Error("hermes: 没有可用的看板");
+    const generation = this._lifecycleGeneration;
+    const boardOpts = opts?.board ? { board: opts.board } : undefined;
+    const mode = opts?.mode === "manual" ? "manual" : "autonomous";
+    const card = await this.getTask(cardId, boardOpts);
+    if (this._lifecycleGeneration !== generation) throw new Error("hermes: 看板连接已切换，任务启动已取消");
+    if (card.column === "running") throw new Error(`hermes: 任务 ${cardId} 已在运行中`);
+    if (card.column === "done" || card.column === "archived") {
+      throw new Error(`hermes: 任务 ${cardId} 状态为 ${card.column}，无法启动`);
+    }
+    const previousStatus = card.column || "todo";
+
+    // Manual mode opens/binds a session for the targeted card without submitting a prompt.
+    if (mode === "manual") {
+      const profile = card.assignee || dash.profile || "default";
+      const agentId = this._agentIdForKanbanProfile(profile);
+      const sessionKey = await this.createSession(agentId);
+      return { task: card, sessionKey, runStarted: false };
+    }
+
+    // Prefer native single-card run endpoint when exposed by the upstream Kanban plugin.
+    const nativeResp = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(cardId)}/run${kanbanBoardQ(boardOpts)}`),
+      { token: dash.token, body: { mode, ...(opts?.engine ? { engine: opts.engine } : {}) } },
+      dash,
+    ).catch((err) => ({ status: 0, body: err?.message || String(err) }));
+    if (this._lifecycleGeneration !== generation) throw new Error("hermes: 看板连接已切换，任务启动已取消");
+    if (nativeResp.status >= 200 && nativeResp.status < 300) {
+      let parsed = {};
+      try { parsed = JSON.parse(nativeResp.body); } catch { /* tolerate empty body */ }
+      const task = parsed.task ? { ...card, column: parsed.task.status || "running" } : await this.getTask(cardId, boardOpts).catch(() => ({ ...card, column: "running" }));
+      return {
+        task,
+        runId: parsed.run_id || parsed.runId || undefined,
+        sessionKey: parsed.session_key || parsed.sessionKey || undefined,
+        runStarted: true,
+      };
+    }
+    if (nativeResp.status !== 404 && nativeResp.status !== 405 && nativeResp.status !== 501 && nativeResp.status !== 0) {
+      throw new Error(kanbanDetail(nativeResp.body) || `hermes run task failed: ${nativeResp.status}`);
+    }
+
+    // Fallback for standard Hermes Kanban plugin: transition this targeted card and
+    // start a dedicated gateway turn without invoking board-wide /dispatch.
+    let mutatedStatus = false;
+    const revertCard = async () => {
+      if (!mutatedStatus) return;
+      await this._patchKanbanCardStatus(dash, cardId, previousStatus, boardOpts).catch(() => {});
+    };
+
+    try {
+      const runningPatch = await this._patchKanbanCardStatus(dash, cardId, "running", boardOpts);
+      if (runningPatch.status >= 200 && runningPatch.status < 300) {
+        mutatedStatus = true;
+      } else if (runningPatch.status === 400 || runningPatch.status === 422) {
+        if (previousStatus !== "ready") {
+          const readyPatch = await this._patchKanbanCardStatus(dash, cardId, "ready", boardOpts);
+          if (readyPatch.status >= 300) {
+            throw new Error(kanbanDetail(readyPatch.body) || `hermes move task failed: ${readyPatch.status}`);
+          }
+          mutatedStatus = true;
+        }
+      } else {
+        throw new Error(kanbanDetail(runningPatch.body) || `hermes move task failed: ${runningPatch.status}`);
+      }
+
+      const profile = card.assignee || dash.profile || "default";
+      const agentId = this._agentIdForKanbanProfile(profile);
+      const sessionKey = await this.createSession(agentId);
+      if (this._lifecycleGeneration !== generation) throw new Error("hermes: 看板连接已切换，任务启动已取消");
+      const runId = `kanban-${cardId}-${randomUUID().slice(0, 8)}`;
+      const prompt = this._kanbanCardPrompt(card);
+      await this._launchTargetedGatewayTurn({
+        sessionKey,
+        profile,
+        message: prompt,
+        runId,
+        source: "kanban",
+        title: card.title || cardId,
+        taskId: cardId,
+        generation,
+      });
+
+      // Best-effort metadata binding onto the card (ignore if upstream rejects unknown metadata).
+      await this._httpRequest(
+        "PATCH",
+        this._kanbanUrl(dash, `/tasks/${encodeURIComponent(cardId)}${kanbanBoardQ(boardOpts)}`),
+        { token: dash.token, body: { metadata: { sessionKey, runId } } },
+        dash,
+      ).catch(() => {});
+
+      const updatedCard = await this.getTask(cardId, boardOpts).catch(() => ({ ...card, column: "running" }));
+      return {
+        task: updatedCard,
+        runId,
+        sessionKey,
+        runStarted: true,
+      };
+    } catch (err) {
+      await revertCard();
+      throw err;
+    }
+  }
+
+  async _launchTargetedGatewayTurn({ sessionKey, profile, message, runId, source, title, taskId, generation }) {
+    const assertCurrentGeneration = () => {
+      if (this._lifecycleGeneration !== generation) throw new Error("hermes: send lifecycle changed while running");
+    };
+    const dash = this.dashboards.get(profile) || this._kanbanDash();
+    if (!dash) throw new Error("hermes: 没有可用的 dashboard");
+    const sock = this._gwSocket(profile, dash);
+    await sock.ensureConnected();
+    assertCurrentGeneration();
+    const mapping = this.gwRuntimeByKey.get(sessionKey);
+    if (!mapping || mapping.profile !== profile || mapping.generation !== sock.generation) {
+      throw new Error("hermes: 无法绑定任务执行会话");
+    }
+    const transcript = this.transcripts.get(sessionKey) || [];
+    transcript.push({ role: "user", content: [{ type: "text", text: message }], timestamp: Date.now() });
+    this.transcripts.set(sessionKey, transcript);
+    mapping.observeContinuations = false;
+    const turn = this._gwCreateTurn(sessionKey, {}, {
+      userTimestamp: Date.now(),
+      operationId: runId,
+      runId,
+      source,
+      title,
+      taskId,
+    });
+    const doneP = new Promise((resolve) => { turn.resolve = resolve; });
+    turn.timer = null;
+    this.gwTurns.set(mapping.runtimeId, turn);
+    sock.restoreServerRequests(mapping.openRequests, mapping.runtimeId);
+    delete mapping.openRequests;
+    sock.replayServerRequests(mapping.runtimeId);
+    try {
+      const ack = await sock.request("prompt.submit", { session_id: mapping.runtimeId, text: message }, { operationId: runId });
+      assertCurrentGeneration();
+      if (ack && typeof ack === "object" && ack.status && ack.status !== "streaming" && ack.status !== "accepted" && ack.status !== "ok") {
+        throw new Error(`hermes: 任务提交被拒绝 (${ack.status})`);
+      }
+      this.freshSessionKeys.delete(sessionKey);
+      this.freshSessionTransports.delete(sessionKey);
+    } catch (err) {
+      this._gwEndTurn(mapping.runtimeId, turn, { status: "failed", error: err?.message || String(err) });
+      throw err;
+    }
+    // Keep turn alive in background without blocking runTaskCard response.
+    doneP.catch(() => {});
+    return { runId: turn.runId, runtimeId: mapping.runtimeId, sessionKey };
   }
 
   async createTask(spec, opts) {
@@ -9121,9 +9454,17 @@ class HermesBackend extends AgentBackend {
   }
 
   _gwCreateTurn(sessionKey, hooks = {}, fields = {}) {
+    const now = Date.now();
     const turn = { sessionKey, accumulated: "", thought: "", sealed: 0, resolve: null, timer: null,
       usageBefore: this.gwUsageByKey.get(sessionKey) || null, toolSnapshot: new Map(),
-      observers: this._gwObserversFor(sessionKey), ...fields };
+      observers: this._gwObserversFor(sessionKey),
+      startedAt: fields.startedAt || now,
+      createdAt: fields.createdAt || fields.userTimestamp || now,
+      runId: fields.runId || fields.operationId || null,
+      source: fields.source || "agent",
+      title: fields.title || undefined,
+      legacyApprovals: [],
+      ...fields };
     turn.hooks = Object.fromEntries(CHAT_HOOK_METHODS.map(name => [name, (...args) => {
       if (name === "tool" && args[0]?.toolCallId) {
         const tool = args[0], previous = turn.toolSnapshot.get(tool.toolCallId);
@@ -9308,15 +9649,33 @@ class HermesBackend extends AgentBackend {
           choices: Array.isArray(payload.choices) && payload.choices.length ? payload.choices.map(String) : undefined,
         });
         break;
-      case "approval.request":
+      case "approval.request": {
         // Approvals resolve FIFO per session — no request_id on the wire.
-        hooks.prompt?.({
+        const choices = Array.isArray(payload.choices) && payload.choices.length
+          ? [...new Set(payload.choices.map(String).filter((c) => ["once", "session", "always", "deny"].includes(c)))]
+          : ["once", "deny"];
+        const requestId = `legacy-approval-${++this._legacyPromptSeq}`;
+        const entry = {
+          requestId,
           kind: "approval",
           command: typeof payload.command === "string" ? payload.command : undefined,
           description: typeof payload.description === "string" ? payload.description : undefined,
-          choices: Array.isArray(payload.choices) && payload.choices.length ? payload.choices.map(String) : ["once", "deny"],
+          choices: choices.length ? choices : ["once", "deny"],
+          createdAtMs: Date.now(),
+        };
+        if (Array.isArray(turn.legacyApprovals)) {
+          turn.legacyApprovals.push(entry);
+          if (turn.legacyApprovals.length > 64) turn.legacyApprovals.shift();
+        }
+        hooks.prompt?.({
+          kind: "approval",
+          requestId,
+          command: entry.command,
+          description: entry.description,
+          choices: entry.choices,
         });
         break;
+      }
       case "sudo.request":
         hooks.prompt?.({ kind: "sudo", requestId: String(payload.request_id || "") });
         break;
@@ -9441,10 +9800,15 @@ class HermesBackend extends AgentBackend {
     return messages;
   }
 
-  _gwEndTurn(runtimeId, turn) {
+  _gwEndTurn(runtimeId, turn, terminal = null) {
     if (!turn || turn.ended) return;
     const mapping = this.gwRuntimeByKey.get(turn.sessionKey);
     if (mapping?.runtimeId === runtimeId) this.gwSockets.get(mapping.profile)?.forgetServerRequestsForSession?.(runtimeId);
+    if (Array.isArray(turn.legacyApprovals)) {
+      for (const item of turn.legacyApprovals) this._rememberLegacyPromptId(item.requestId);
+      turn.legacyApprovals.length = 0;
+    }
+    this._archiveDashboardRun(runtimeId, turn, mapping, terminal);
     turn.ended = true;
     if (turn.timer) clearTimeout(turn.timer);
     turn.timer = null;
@@ -9522,7 +9886,7 @@ class HermesBackend extends AgentBackend {
       // 红气泡只是内存态，下一次 loadHistory 会被这里的转录行整体替换。
       transcript?.push({ role: "assistant", content: [{ type: "text", text: `[${reason}]` }], timestamp: Date.now(), stopReason: "error" });
       turn.hooks.error?.(reason);
-      this._gwEndTurn(runtimeId, turn);
+      this._gwEndTurn(runtimeId, turn, { status: "failed", error: reason });
       return;
     }
     if (status === "interrupted") {
@@ -9530,7 +9894,7 @@ class HermesBackend extends AgentBackend {
       transcript?.push({ role: "assistant", content: [{ type: "text", text: note }], timestamp: Date.now(), ...stamp });
       this._gwInvalidateTranscript(sessionKey);
       turn.hooks.final?.(note, false, { ...meta, stopReason: "cancelled" });
-      this._gwEndTurn(runtimeId, turn);
+      this._gwEndTurn(runtimeId, turn, { status: "interrupted", summary: note });
       return;
     }
     if (!text.trim() && !turn.sealed) {
@@ -9540,7 +9904,7 @@ class HermesBackend extends AgentBackend {
       if (!turn.observationOnly) this._rememberChatFailure(sessionKey, turn, payload, "empty");
       transcript?.push({ role: "assistant", content: [{ type: "text", text: `[${reason}]` }], timestamp: Date.now(), stopReason: "error" });
       turn.hooks.error?.(reason);
-      this._gwEndTurn(runtimeId, turn);
+      this._gwEndTurn(runtimeId, turn, { status: "failed", error: reason });
       return;
     }
     if (text.trim()) {
@@ -9552,7 +9916,7 @@ class HermesBackend extends AgentBackend {
     }
     this._gwInvalidateTranscript(sessionKey);
     turn.hooks.final?.(text, false, meta);
-    this._gwEndTurn(runtimeId, turn);
+    this._gwEndTurn(runtimeId, turn, { status: "completed", summary: text });
   }
 
   _gwTurnError(sessionKey, runtimeId, turn, message) {
@@ -9560,7 +9924,7 @@ class HermesBackend extends AgentBackend {
     if (HERMES_TYPED_CHAT_FAILURES.has(code)) message = HERMES_CHAT_FAILURE_COPY[code];
     if (!turn.observationOnly) this.transcripts.get(sessionKey)?.push({ role: "assistant", content: [{ type: "text", text: `[${message}]` }], timestamp: Date.now(), stopReason: "error" });
     turn.hooks.error?.(message);
-    this._gwEndTurn(runtimeId, turn);
+    this._gwEndTurn(runtimeId, turn, { status: "failed", error: message });
   }
 
   // Answer a blocking agent prompt (approval / clarify / sudo / secret) —
@@ -9585,6 +9949,22 @@ class HermesBackend extends AgentBackend {
       return sock.respondServerRequest(m.runtimeId, data);
     }
     if (kind === "approval") {
+      const turn = this.gwTurns.get(m.runtimeId);
+      if (turn && Array.isArray(turn.legacyApprovals) && !data._legacyAlreadyConsumed) {
+        if (data.all === true) {
+          for (const item of turn.legacyApprovals) this._rememberLegacyPromptId(item.requestId);
+          turn.legacyApprovals.length = 0;
+        } else if (data.requestId) {
+          const idx = turn.legacyApprovals.findIndex((item) => item.requestId === data.requestId);
+          if (idx >= 0) {
+            const [removed] = turn.legacyApprovals.splice(idx, 1);
+            this._rememberLegacyPromptId(removed.requestId);
+          }
+        } else if (turn.legacyApprovals.length > 0) {
+          const removed = turn.legacyApprovals.shift();
+          this._rememberLegacyPromptId(removed.requestId);
+        }
+      }
       return sock.request("approval.respond", {
         session_id: m.runtimeId,
         choice: String(data.choice || "deny"),
@@ -9597,6 +9977,440 @@ class HermesBackend extends AgentBackend {
     if (kind === "sudo") return sock.request("sudo.respond", { request_id: requestId, password: String(data.value ?? "") });
     if (kind === "secret") return sock.request("secret.respond", { request_id: requestId, value: String(data.value ?? "") });
     throw new Error(`hermes: 未知的 prompt 类型「${kind}」`);
+  }
+
+  // ---- dashboard live work, approvals, run detail & prompt responses ----
+
+  _boundedDashboardText(value, maxLen = 2048) {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed;
+  }
+
+  _rememberLegacyPromptId(requestId) {
+    if (typeof requestId !== "string" || !requestId) return;
+    this._consumedLegacyPromptIds.add(requestId);
+    while (this._consumedLegacyPromptIds.size > 256) {
+      this._consumedLegacyPromptIds.delete(this._consumedLegacyPromptIds.values().next().value);
+    }
+  }
+
+  _turnRunId(runtimeId, turn) {
+    return String(turn?.runId || turn?.operationId || runtimeId || "");
+  }
+
+  _turnAgentId(turn, mapping) {
+    const fromKey = /^agent:([^:]+):/u.exec(String(turn?.sessionKey || ""))?.[1];
+    if (fromKey) return fromKey;
+    return mapping?.profile ? agentIdForProfile(mapping.profile) : undefined;
+  }
+
+  _turnTitle(turn) {
+    if (typeof turn?.title === "string" && turn.title.trim()) return this._boundedDashboardText(turn.title, 256);
+    const row = this.sessionRows.find((r) => r.key === turn?.sessionKey);
+    return this._boundedDashboardText(row?.displayName || row?.label, 256);
+  }
+
+  _resolveActiveGwTurn(runtimeId, turn) {
+    if (!turn || turn.ended || turn.submissionState === "rejected") return null;
+    const mapping = this.gwRuntimeByKey.get(turn.sessionKey);
+    if (!mapping || mapping.runtimeId !== runtimeId) return null;
+    if (!this.dashboards.has(mapping.profile)) return null;
+    const sock = this.gwSockets.get(mapping.profile);
+    if (!sock || sock._closed || sock._retired || mapping.generation !== sock.generation) return null;
+    return { runtimeId, turn, mapping, sock };
+  }
+
+  _findActiveGwTurnByRunId(runId) {
+    for (const [runtimeId, turn] of this.gwTurns) {
+      const ctx = this._resolveActiveGwTurn(runtimeId, turn);
+      if (!ctx) continue;
+      if (this._turnRunId(runtimeId, turn) === runId || turn.operationId === runId || runtimeId === runId) {
+        return ctx;
+      }
+    }
+    return null;
+  }
+
+  _pendingPromptsForTurn(ctx) {
+    const { runtimeId, turn, sock } = ctx;
+    const v7 = sock.pendingServerRequestPrompts(runtimeId).map((prompt) => ({ ...prompt, _protocol: "v7" }));
+    const seenIds = new Set(v7.map((p) => p.requestId).filter(Boolean));
+    const legacy = (Array.isArray(turn.legacyApprovals) ? turn.legacyApprovals : [])
+      .filter((item) => item?.requestId && !seenIds.has(item.requestId) && !this._consumedLegacyPromptIds.has(item.requestId))
+      .map((item) => ({ ...item, _protocol: "legacy" }));
+    return [...v7, ...legacy];
+  }
+
+  _dashboardApprovalItem(ctx, prompt) {
+    const runId = this._turnRunId(ctx.runtimeId, ctx.turn);
+    const agentId = this._turnAgentId(ctx.turn, ctx.mapping);
+    const source = ctx.turn.source || "agent";
+    const requestId = String(prompt.requestId || "");
+    const id = `${this.id}:${runId}:${requestId}`;
+    if (prompt.kind === "approval") {
+      const choices = Array.isArray(prompt.choices) && prompt.choices.length ? [...prompt.choices] : ["once", "deny"];
+      const commandText = this._boundedDashboardText(prompt.command, 8192);
+      const commandPreview = this._boundedDashboardText(prompt.command, 256);
+      const message = this._boundedDashboardText(prompt.description || prompt.command, 4096) || "Approval required";
+      const uiChoices = choices.filter((c) => ["once", "session", "deny", "cancel"].includes(c));
+      return {
+        id,
+        backendId: this.id,
+        kind: "approval",
+        runId,
+        requestId,
+        agentId,
+        source,
+        allowedDecisions: choices,
+        message,
+        ...(commandText ? { commandText, commandPreview } : {}),
+        ...(typeof prompt.createdAtMs === "number" ? { createdAtMs: prompt.createdAtMs } : {}),
+        interactiveRequest: {
+          version: 1,
+          requestId,
+          runId,
+          kind: "runtime_approval",
+          title: "",
+          message,
+          fields: [],
+          approvalChoices: uiChoices.length ? uiChoices : ["once", "deny"],
+          approvalDetails: commandText ? { command: commandText } : {},
+          expiresAt: null,
+        },
+      };
+    }
+    const questions = Array.isArray(prompt.questions) && prompt.questions.length
+      ? prompt.questions.map((q) => ({
+          id: String(q.id || "value"),
+          type: "text",
+          label: this._boundedDashboardText(q.question, 2048) || "",
+          description: this._boundedDashboardText(q.description, 1024) || "",
+          required: q.required !== false,
+          secret: false,
+          options: [],
+        }))
+      : [{
+          id: "value",
+          type: "text",
+          label: this._boundedDashboardText(prompt.question, 2048)
+            || (prompt.kind === "sudo" ? "Sudo password" : "Secret value"),
+          description: "",
+          required: true,
+          secret: prompt.kind === "sudo" || prompt.kind === "secret",
+          options: [],
+        }];
+    const message = this._boundedDashboardText(prompt.question, 4096) || questions[0]?.label || "Input required";
+    return {
+      id,
+      backendId: this.id,
+      kind: "input",
+      runId,
+      requestId,
+      agentId,
+      source,
+      allowedDecisions: ["submit", "cancel"],
+      message,
+      questions,
+      interactiveRequest: {
+        version: 1,
+        requestId,
+        runId,
+        kind: "user_input",
+        title: "",
+        message,
+        fields: questions,
+        approvalChoices: [],
+        approvalDetails: {},
+        expiresAt: null,
+      },
+    };
+  }
+
+  _dashboardEventsForTurn(turn, pendingPrompts = [], terminal = null) {
+    const events = [];
+    let seq = 0;
+    if (turn.statusSnapshot && typeof turn.statusSnapshot === "object") {
+      const status = this._boundedDashboardText(turn.statusSnapshot.kind, 128);
+      const message = this._boundedDashboardText(turn.statusSnapshot.text, 2048);
+      if (status || message) {
+        events.push({ seq: ++seq, type: "status", ...(status ? { status } : {}), ...(message ? { message } : {}) });
+      }
+    }
+    if (Array.isArray(turn.planSnapshot) && turn.planSnapshot.length > 0) {
+      const plan = turn.planSnapshot.slice(0, 100)
+        .map((entry) => ({
+          content: this._boundedDashboardText(entry?.content ?? entry?.step, 2048),
+          status: this._boundedDashboardText(entry?.status, 64),
+        }))
+        .filter((entry) => entry.content);
+      if (plan.length > 0) events.push({ seq: ++seq, type: "plan", plan });
+    }
+    if (turn.toolSnapshot instanceof Map) {
+      let count = 0;
+      for (const [toolCallId, tool] of turn.toolSnapshot) {
+        if (++count > 64) break;
+        const type = tool?.phase === "result" ? "tool.result" : tool?.phase === "update" ? "tool.update" : "tool.start";
+        const projected = {
+          name: this._boundedDashboardText(tool?.name, 512) || "tool",
+          status: tool?.phase === "result" ? (tool?.isError ? "failed" : "completed") : "running",
+        };
+        if (tool?.phase === "result" && typeof tool.isError === "boolean") projected.isError = tool.isError;
+        if (Number.isFinite(tool?.durationS) && tool.durationS >= 0) {
+          projected.durationMs = Math.round(tool.durationS * 1000);
+        }
+        if (typeof tool?.result === "string") {
+          const resultSummary = this._boundedDashboardText(tool.result, 2048);
+          if (resultSummary) projected.resultSummary = resultSummary;
+        }
+        events.push({
+          seq: ++seq,
+          type,
+          toolCallId: this._boundedDashboardText(String(toolCallId || ""), 256),
+          tool: projected,
+        });
+      }
+    }
+    const thought = this._boundedDashboardText(turn.thought, 16 * 1024);
+    if (thought) events.push({ seq: ++seq, type: "reasoning", text: thought });
+    const accumulated = this._boundedDashboardText(turn.accumulated, 16 * 1024);
+    if (accumulated) {
+      const phase = ["commentary", "final_answer"].includes(turn.deltaMeta?.replyPhase) ? turn.deltaMeta.replyPhase : undefined;
+      events.push({ seq: ++seq, type: "text", text: accumulated, ...(phase ? { phase } : {}) });
+    }
+    for (const prompt of pendingPrompts.slice(0, 16)) {
+      const requestId = this._boundedDashboardText(prompt.requestId, 128);
+      const message = this._boundedDashboardText(prompt.description || prompt.command || prompt.question, 4096);
+      events.push({
+        seq: ++seq,
+        type: prompt.kind === "approval" ? "approval" : "prompt",
+        ...(requestId ? { requestId } : {}),
+        ...(message ? { message } : {}),
+      });
+    }
+    if (terminal) {
+      events.push({
+        seq: ++seq,
+        type: "terminal",
+        status: terminal.status,
+        ...(terminal.summary ? { summary: this._boundedDashboardText(terminal.summary, 4096) } : {}),
+        ...(terminal.error ? { error: this._boundedDashboardText(terminal.error, 1024) } : {}),
+      });
+    }
+    return events;
+  }
+
+  _archiveDashboardRun(runtimeId, turn, mapping, terminal) {
+    if (!terminal || !this._recentDashboardRuns) return;
+    const runId = this._turnRunId(runtimeId, turn);
+    if (!runId) return;
+    const snapshot = {
+      generation: this._lifecycleGeneration,
+      detail: {
+        id: `${this.id}:${runId}`,
+        backendId: this.id,
+        runId,
+        source: turn.source || "agent",
+        ...(this._turnTitle(turn) ? { title: this._turnTitle(turn) } : {}),
+        runtime: "hermes",
+        status: terminal.status || "completed",
+        agentId: this._turnAgentId(turn, mapping),
+        createdAt: turn.createdAt,
+        startedAt: turn.startedAt,
+        finishedAt: Date.now(),
+        ...(terminal.summary ? { summary: this._boundedDashboardText(terminal.summary, 4096) } : {}),
+        ...(terminal.error ? { error: this._boundedDashboardText(terminal.error, 1024) } : {}),
+        events: this._dashboardEventsForTurn(turn, [], terminal),
+        artifacts: [],
+      },
+    };
+    this._recentDashboardRuns.delete(runId);
+    this._recentDashboardRuns.set(runId, snapshot);
+    while (this._recentDashboardRuns.size > 32) {
+      this._recentDashboardRuns.delete(this._recentDashboardRuns.keys().next().value);
+    }
+  }
+
+  async getRunningWork() {
+    const generation = this._lifecycleGeneration;
+    if (this.dashboards.size === 0) return { supported: false, reason: "unavailable", items: [] };
+    const items = [];
+    for (const [runtimeId, turn] of this.gwTurns) {
+      const ctx = this._resolveActiveGwTurn(runtimeId, turn);
+      if (!ctx) continue;
+      const runId = this._turnRunId(runtimeId, turn);
+      const pending = this._pendingPromptsForTurn(ctx);
+      const firstPending = pending[0] || null;
+      const status = firstPending
+        ? (firstPending.kind === "approval" ? "waiting_approval" : "waiting_input")
+        : "running";
+      let progressSummary = this._boundedDashboardText(turn.statusSnapshot?.text, 256);
+      if (!progressSummary && turn.toolSnapshot instanceof Map && turn.toolSnapshot.size > 0) {
+        const lastTool = [...turn.toolSnapshot.values()].at(-1);
+        if (lastTool?.name) progressSummary = this._boundedDashboardText(`${lastTool.phase === "result" ? "Finished" : "Running"} ${lastTool.name}`, 256);
+      }
+      if (!progressSummary && turn.accumulated) {
+        progressSummary = this._boundedDashboardText(turn.accumulated, 256);
+      }
+      items.push({
+        id: `${this.id}:${runId}`,
+        backendId: this.id,
+        title: this._turnTitle(turn),
+        kind: turn.source || "agent",
+        runtime: "hermes",
+        status,
+        agentId: this._turnAgentId(turn, ctx.mapping),
+        sessionKey: turn.sessionKey,
+        runId,
+        createdAt: turn.createdAt,
+        startedAt: turn.startedAt,
+        ...(progressSummary ? { progressSummary } : {}),
+        waitingRequestId: firstPending?.requestId || null,
+      });
+    }
+    if (this._lifecycleGeneration !== generation) return { supported: false, reason: "unavailable", items: [] };
+    items.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0) || a.id.localeCompare(b.id));
+    return { supported: true, items };
+  }
+
+  async getPendingApprovals() {
+    const generation = this._lifecycleGeneration;
+    if (this.dashboards.size === 0) return { supported: false, reason: "unavailable", items: [] };
+    const items = [];
+    for (const [runtimeId, turn] of this.gwTurns) {
+      const ctx = this._resolveActiveGwTurn(runtimeId, turn);
+      if (!ctx) continue;
+      for (const prompt of this._pendingPromptsForTurn(ctx)) {
+        if (!prompt.requestId) continue;
+        items.push(this._dashboardApprovalItem(ctx, prompt));
+      }
+    }
+    if (this._lifecycleGeneration !== generation) return { supported: false, reason: "unavailable", items: [] };
+    items.sort((a, b) => a.id.localeCompare(b.id));
+    return { supported: true, items };
+  }
+
+  async getDashboardRunDetail(runId) {
+    if (typeof runId !== "string" || !runId.trim() || runId.length > 256) {
+      throw new Error("hermes: invalid runId");
+    }
+    const generation = this._lifecycleGeneration;
+    if (this.dashboards.size === 0) throw new Error("hermes: dashboard unavailable");
+    const ctx = this._findActiveGwTurnByRunId(runId);
+    if (ctx) {
+      const canonicalRunId = this._turnRunId(ctx.runtimeId, ctx.turn);
+      const pending = this._pendingPromptsForTurn(ctx);
+      const status = pending[0]
+        ? (pending[0].kind === "approval" ? "waiting_approval" : "waiting_input")
+        : "running";
+      const detail = {
+        id: `${this.id}:${canonicalRunId}`,
+        backendId: this.id,
+        runId: canonicalRunId,
+        source: ctx.turn.source || "agent",
+        ...(this._turnTitle(ctx.turn) ? { title: this._turnTitle(ctx.turn) } : {}),
+        runtime: "hermes",
+        status,
+        agentId: this._turnAgentId(ctx.turn, ctx.mapping),
+        createdAt: ctx.turn.createdAt,
+        startedAt: ctx.turn.startedAt,
+        events: this._dashboardEventsForTurn(ctx.turn, pending),
+        artifacts: [],
+      };
+      if (this._lifecycleGeneration !== generation) throw new Error("hermes: dashboard generation changed");
+      return detail;
+    }
+    const archived = this._recentDashboardRuns.get(runId);
+    if (archived && archived.generation === generation) {
+      return archived.detail;
+    }
+    throw new Error(`hermes: run ${runId} not found`);
+  }
+
+  async respondDashboardPrompt(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new Error("hermes: invalid prompt response");
+    }
+    const runId = typeof input.runId === "string" && input.runId.trim() && input.runId.length <= 256 ? input.runId : "";
+    const requestId = typeof input.requestId === "string" && input.requestId.trim() && input.requestId.length <= 256 ? input.requestId : "";
+    const kind = input.kind;
+    if (!runId || !requestId || (kind !== "approval" && kind !== "input")) {
+      throw new Error("hermes: invalid prompt response parameters");
+    }
+    if (input.all === true) throw new Error("Hermes 审批需要逐项确认");
+    const generation = this._lifecycleGeneration;
+    if (this.dashboards.size === 0) throw new Error("hermes: dashboard unavailable");
+    const ctx = this._findActiveGwTurnByRunId(runId);
+    if (!ctx) throw new Error("Hermes 请求所属轮次已失效");
+    const canonicalRunId = this._turnRunId(ctx.runtimeId, ctx.turn);
+    const { sock, mapping, turn } = ctx;
+
+    // v7 JSON-RPC server request path
+    if (sock.serverRequestsSupported || requestId.startsWith("srq-")) {
+      const entry = sock._serverRequests?.get(requestId);
+      if (!entry || !entry.delivered || entry.ws !== sock._ws || entry.generation !== sock.generation
+        || entry.frame?.params?.session_id !== mapping.runtimeId) {
+        throw new Error("Hermes 请求已失效或不属于当前会话");
+      }
+      let payload;
+      if (kind === "approval") {
+        if (entry.frame.method !== "approval") throw new Error("Hermes 请求类型不匹配");
+        const choice = input.choice === "cancel" ? "deny" : input.choice;
+        payload = { kind: "approval", requestId, choice, all: false };
+      } else {
+        const method = entry.frame.method;
+        if (!["clarify", "sudo", "secret"].includes(method)) throw new Error("Hermes 请求类型不匹配");
+        if (!["submit", "cancel"].includes(input.action)) throw new Error("Hermes 请求动作无效");
+        if (method === "clarify") {
+          payload = {
+            kind: "clarify",
+            requestId,
+            action: input.action,
+            ...(input.action === "cancel" ? {} : { answers: input.answers && typeof input.answers === "object" ? input.answers : {} }),
+          };
+        } else {
+          if (input.action === "cancel") throw new Error("Hermes 敏感输入请求不支持取消动作");
+          const answers = input.answers && typeof input.answers === "object" ? input.answers : {};
+          const value = typeof answers.value === "string" ? answers.value : Object.values(answers)[0];
+          payload = { kind: method, requestId, value };
+        }
+      }
+      // Validate strictly via hermes-server-requests before routing to respondChatPrompt.
+      hermesServerRequests.responseForRequest(entry.frame, payload);
+      await this.respondChatPrompt(turn.sessionKey, payload);
+      if (this._lifecycleGeneration !== generation) throw new Error("Hermes 请求所属轮次已失效");
+      return { run: { id: canonicalRunId, status: "running" }, requestId };
+    }
+
+    // Legacy FIFO approval.request path
+    if (kind !== "approval") throw new Error("Hermes 旧协议仅支持审批响应");
+    if (this._consumedLegacyPromptIds.has(requestId)) {
+      throw new Error("Hermes 审批请求已处理，不能重复提交");
+    }
+    const list = Array.isArray(turn.legacyApprovals) ? turn.legacyApprovals : [];
+    const idx = list.findIndex((item) => item.requestId === requestId);
+    if (idx < 0) throw new Error("Hermes 请求已失效或不属于当前会话");
+    const entry = list[idx];
+    const choice = input.choice === "cancel" ? "deny" : input.choice;
+    const syntheticFrame = {
+      id: requestId,
+      method: "approval",
+      params: { session_id: mapping.runtimeId, choices: entry.choices },
+    };
+    hermesServerRequests.responseForRequest(syntheticFrame, { kind: "approval", choice, all: false });
+    // Consume single-use ID before dispatch so retried/concurrent calls never approve twice.
+    list.splice(idx, 1);
+    this._rememberLegacyPromptId(requestId);
+    await this.respondChatPrompt(turn.sessionKey, {
+      kind: "approval",
+      requestId,
+      choice,
+      all: false,
+      _legacyAlreadyConsumed: true,
+    });
+    if (this._lifecycleGeneration !== generation) throw new Error("Hermes 请求所属轮次已失效");
+    return { run: { id: canonicalRunId, status: "running" }, requestId };
   }
 
   // Ensure a runtime session binding for non-send operations (compact / slash
@@ -11063,6 +11877,8 @@ class HermesBackend extends AgentBackend {
     this.gwRuntimeByKey.clear();
     this.gwKeyByRuntime.clear();
     this.gwTurns.clear();
+    this._consumedLegacyPromptIds.clear();
+    this._recentDashboardRuns.clear();
     this.gwUsageByKey.clear();
     this.gwChatFailures.clear();
     this.gwChatDisabledUntil.clear();
