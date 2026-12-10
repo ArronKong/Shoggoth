@@ -38,6 +38,7 @@ jobs:
     needs: reviewed-pr-ci
     if: ${{ !cancelled() && (needs.reviewed-pr-ci.result != 'success' || needs.reviewed-pr-ci.outputs.run_id == '') }}
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Identify PR merge checkout
@@ -80,6 +81,7 @@ jobs:
       - name: Borrowed-memory Hook isolation in the real macOS sandbox
         run: node --test scripts/native-memory-sharing-hook-no-copy-unit.cjs
       - name: Native chat recovery and group re-entry in Electron
+        timeout-minutes: 15
         run: |
           node --test scripts/runtime-upgrade-compatible-service-unit.cjs
           node --test scripts/runtime-install-inbox-compatibility-unit.cjs
@@ -93,6 +95,7 @@ jobs:
       - name: Install the version-pinned Pi test SDK without lifecycle scripts
         run: npm install --prefix "$RUNNER_TEMP/shoggoth-hooks-pi" --ignore-scripts --no-audit --no-fund --save-exact @earendil-works/pi-coding-agent@0.84.4
       - name: Actual Pi tool loop with controlled model input
+        timeout-minutes: 10
         env:
           SHOGGOTH_HOOKS_PI_PACKAGE: ${{ runner.temp }}/shoggoth-hooks-pi/node_modules/@earendil-works/pi-coding-agent
         run: npm run test:hooks:pi
@@ -106,6 +109,7 @@ jobs:
     needs: reviewed-pr-ci
     if: ${{ !cancelled() && (needs.reviewed-pr-ci.result != 'success' || needs.reviewed-pr-ci.outputs.run_id == '') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Identify PR merge checkout
@@ -136,6 +140,7 @@ jobs:
           npm --prefix app/manage-ui ci --ignore-scripts
           node scripts/picomatch-security.cjs apply app/manage-ui
       - name: Prepare sandboxed Linux desktop fixtures
+        timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
@@ -212,6 +217,7 @@ jobs:
       - name: Active Memory direct chat stall regression
         run: node --test scripts/native-service-active-memory-stall-unit.cjs
       - name: Native context handoff and lifecycle recovery
+        timeout-minutes: 20
         run: |
           node --test --test-concurrency=1 scripts/context-window-handoff-unit.cjs scripts/native-cli-compaction-unit.cjs
           node scripts/shoggoth-agent-lifecycle-integration.mjs --rounds 50 --crash-points all
