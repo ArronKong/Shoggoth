@@ -77,7 +77,9 @@ const AgentInspirationPanel = lazy(() => import("./InspirationPage").then(module
 const AgentFilesPanel = lazy(() => import("./agents/AgentFilesPanel"));
 
 type Tab = "overview" | "setup" | "memory" | "history" | "tools" | "computer" | "cron" | "inspiration" | "artifacts";
-const HIDDEN_NATIVE_TABS = new Set<Tab>(["memory", "history", "tools", "computer"]);
+type ToolRiskFilter = "all" | "low" | "medium" | "high";
+const HIDDEN_NATIVE_TABS = new Set<Tab>(["computer"]);
+const NATIVE_ONLY_TABS = new Set<Tab>(["memory", "history", "tools"]);
 // Keep definition persistence and editing available while hiding version management.
 const SHOW_DEFINITION_MANAGEMENT = false;
 // Keep the saved fallback chain while showing only the primary model in overview.
@@ -88,6 +90,18 @@ const SETUP_FILE_ORDER = new Map([
   ["USER.MD", 1],
   ["HEARTBEAT.MD", 2],
 ]);
+const NON_HARNESS_SETUP_FILE_ORDER = new Map([
+  ["SOUL.MD", 0],
+  ["USER.MD", 1],
+  ["HEARTBEAT.MD", 2],
+  ["MEMORY.MD", 3],
+]);
+
+function toolRiskLevel(risk: string): Exclude<ToolRiskFilter, "all"> {
+  if (risk === "read" || risk === "low") return "low";
+  if (risk === "write" || risk === "medium") return "medium";
+  return "high";
+}
 
 // agent 的 model 字段是 "<provider>/<modelId>"（modelId 自身可能还含 "/"，如
 // modelscope/deepseek-ai/DeepSeek-V4-Pro）——只在第一个斜杠处切开。
@@ -110,6 +124,7 @@ export default function AgentsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedBackend = searchParams.get("backend") || undefined;
   const requestedAgent = searchParams.get("agent");
+  const requestedTab = searchParams.get("tab");
   const backendCatalog = useBackendCatalog("agents");
   const [backend, setBackend, availableBackends] = useBackendState("agents", requestedBackend, { surface: "agents" });
   const backendDescriptors = useMemo(
@@ -132,13 +147,24 @@ export default function AgentsPage() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<UnifiedAgentDetail | null>(null);
+  const setupFileOrder = hasAgentHarness ? SETUP_FILE_ORDER : NON_HARNESS_SETUP_FILE_ORDER;
   const setupFiles = useMemo(() => (detail?.setupFiles ?? detail?.files ?? [])
-    .filter((file) => SETUP_FILE_ORDER.has(file.name.toUpperCase()))
-    .sort((left, right) => SETUP_FILE_ORDER.get(left.name.toUpperCase())! - SETUP_FILE_ORDER.get(right.name.toUpperCase())!), [detail]);
+    .filter((file) => setupFileOrder.has(file.name.toUpperCase()))
+    .sort((left, right) => setupFileOrder.get(left.name.toUpperCase())! - setupFileOrder.get(right.name.toUpperCase())!), [detail, setupFileOrder]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [savedTab, setTab] = useStickyState<Tab>("agents.tab", "overview");
-  // 旧缓存也先回到概览，避免隐藏页签的内容闪现或触发数据加载。
-  const tab = HIDDEN_NATIVE_TABS.has(savedTab) ? "overview" : savedTab;
+  const isSupportedTab = (value: string | null): value is Tab => {
+    if (!value) return false;
+    const candidate = value as Tab;
+    if (HIDDEN_NATIVE_TABS.has(candidate)) return false;
+    if (NATIVE_ONLY_TABS.has(candidate)) return hasAgentHarness;
+    return candidate === "overview" || candidate === "setup" || candidate === "cron"
+      || candidate === "inspiration" || candidate === "artifacts";
+  };
+  // 旧缓存或非 native 后端先回到概览，避免隐藏/不支持页签的内容闪现或触发数据加载。
+  const tab = HIDDEN_NATIVE_TABS.has(savedTab) || (!hasAgentHarness && NATIVE_ONLY_TABS.has(savedTab))
+    ? "overview"
+    : savedTab;
 
   // overview edit
   const [form, setForm] = useState<{ name: string; model: string; fallbacks: string[] }>({
@@ -179,6 +205,9 @@ export default function AgentsPage() {
   const [transcriptRevision, setTranscriptRevision] = useState(0);
   const [harnessLoadingMore, setHarnessLoadingMore] = useState(false);
   const [toolsState, setToolsState] = useState<AgentToolsState | null>(null);
+  const [toolSearch, setToolSearch] = useState("");
+  const [toolRiskFilter, setToolRiskFilter] = useState<ToolRiskFilter>("all");
+  const [togglingTool, setTogglingTool] = useState<string | null>(null);
   const harnessImportRef = useRef<HTMLInputElement>(null);
 
   // 定时任务按需加载。
@@ -246,13 +275,13 @@ export default function AgentsPage() {
   // ——高亮 B、面板却是 A，此时点保存会写到 A。
   const detailReqRef = useRef(0);
 
-  const openDetail = async (id: string) => {
+  const openDetail = async (id: string, initialTab: Tab = "overview") => {
     const seq = ++detailReqRef.current;
     setOverviewNameConflict(null);
     fileRequestGuard.invalidate();
     fileTargetRef.current = null;
     fileOrigRef.current = "";
-    setTab("overview");
+    setTab(initialTab);
     setDetail(null);
     setActiveFile(null);
     setFileLoading(false);
@@ -267,6 +296,9 @@ export default function AgentsPage() {
     setTranscriptEventsCursor(0);
     setTranscriptEventsHasMore(false);
     setToolsState(null);
+    setToolSearch("");
+    setToolRiskFilter("all");
+    setTogglingTool(null);
     setAgentCron(null);
     setDetailLoading(true);
     try {
@@ -286,9 +318,9 @@ export default function AgentsPage() {
     }
   };
 
-  const selectAgent = (id: string) => {
+  const selectAgent = (id: string, initialTab?: Tab) => {
     setSelectedId(id);
-    openDetail(id);
+    openDetail(id, initialTab);
   };
 
   // Chat's details shortcut carries both identities. Never open a same-named
@@ -301,15 +333,26 @@ export default function AgentsPage() {
     }
     if (backend === requestedBackend && agents.some(agent => agent.id === requestedAgent)) {
       setClosing(false);
-      selectAgent(requestedAgent);
+      selectAgent(requestedAgent, isSupportedTab(requestedTab) ? requestedTab : "overview");
     } else toast.error(t("chat.agentDetailsUnavailable"));
     setSearchParams(previous => {
       const next = new URLSearchParams(previous);
       next.delete("agent");
       next.delete("backend");
+      next.delete("tab");
       return next;
     }, { replace: true });
-  }, [requestedBackend, requestedAgent, backend, availableBackends, loading, agentsData]);
+  }, [requestedBackend, requestedAgent, requestedTab, backend, availableBackends, loading, agentsData, hasAgentHarness]);
+
+  useEffect(() => {
+    if (requestedAgent || !requestedTab) return;
+    if (isSupportedTab(requestedTab)) setTab(requestedTab);
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete("tab");
+      return next;
+    }, { replace: true });
+  }, [requestedAgent, requestedTab, hasAgentHarness]);
 
   // 主模型改完后只把 detail 的服务端真值刷新一遍（左侧卡片的模型/提供方跟着变）。
   // 故意不复用 openDetail：那会 setDetail(null) 并清空其他页签状态，
@@ -683,7 +726,8 @@ export default function AgentsPage() {
   };
 
   const toggleToolPermission = async (toolName: string, effect: "allow" | "deny") => {
-    if (!detail || !toolsState) return;
+    if (!detail || !toolsState || togglingTool) return;
+    setTogglingTool(toolName);
     try {
       await setAgentToolPermission(backend, detail.id, {
         toolName, effect, expectedRevision: toolsState.revision,
@@ -691,6 +735,8 @@ export default function AgentsPage() {
       setToolsState(await listAgentTools(backend, detail.id));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTogglingTool(null);
     }
   };
 
@@ -849,11 +895,16 @@ export default function AgentsPage() {
     () => [
       { key: "overview", label: t("agents.tabOverview") },
       { key: "setup", label: t("agents.tabSetup") },
+      ...(hasAgentHarness ? [
+        { key: "memory" as const, label: t("agents.tabMemory") },
+        { key: "tools" as const, label: t("agents.tabTools") },
+        { key: "history" as const, label: t("agents.tabHistory") },
+      ] : []),
       { key: "cron", label: t("agents.tabCron") },
       { key: "inspiration", label: t("agents.tabInspiration") },
       { key: "artifacts", label: t("agents.tabArtifacts") },
     ],
-    [t],
+    [hasAgentHarness, t],
   );
 
   useEffect(() => {
@@ -1775,28 +1826,96 @@ export default function AgentsPage() {
               </div>
             )}
 
-            {detail && tab === "tools" && (
-              <div className={s.tabPane}>
-                <p className={s.paneNote}>
-                  {toolsState ? t("agents.toolRevision", { registry: toolsState.registryRevision.slice(0, 8), permission: toolsState.revision }) : t("common.loading")}
-                </p>
-                {toolsState && <div className={s.rowList}>
-                  {toolsState.tools.map((tool) => (
-                    <div key={tool.name} className={s.row}>
-                      <span className={s.rowTitle}>{tool.name}</span>
-                      <span className={s.chip}>{tool.risk}</span>
-                      <span className={s.rowMeta}>{tool.description}</span>
-                      <span className={s.rowSpacer} />
-                      <Switch
-                        checked={tool.effect === "allow"}
-                        onChange={(allowed) => void toggleToolPermission(tool.name, allowed ? "allow" : "deny")}
-                        label={tool.effect === "allow" ? t("agents.toolAllowed") : t("agents.toolDenied")}
-                      />
-                    </div>
-                  ))}
-                </div>}
-              </div>
-            )}
+            {detail && tab === "tools" && (() => {
+              const allTools = toolsState?.tools ?? [];
+              const allowedCount = allTools.filter((tool) => tool.effect === "allow").length;
+              const query = toolSearch.trim().toLowerCase();
+              const filteredTools = allTools.filter((tool) => {
+                if (toolRiskFilter !== "all" && toolRiskLevel(tool.risk) !== toolRiskFilter) return false;
+                if (!query) return true;
+                return tool.name.toLowerCase().includes(query)
+                  || tool.description.toLowerCase().includes(query)
+                  || tool.domain.toLowerCase().includes(query)
+                  || tool.risk.toLowerCase().includes(query);
+              });
+              const riskOptions: { value: ToolRiskFilter; label: string }[] = [
+                { value: "all", label: t("agents.toolRiskAll") },
+                { value: "low", label: t("agents.toolRiskLow") },
+                { value: "medium", label: t("agents.toolRiskMedium") },
+                { value: "high", label: t("agents.toolRiskHigh") },
+              ];
+              return (
+                <div className={s.tabPane}>
+                  <div className={s.toolsToolbar}>
+                    <p className={s.toolsCaption}>
+                      {toolsState
+                        ? `${t("agents.toolRevision", { registry: toolsState.registryRevision.slice(0, 8), permission: toolsState.revision })} · ${t("agents.toolAllowedCount", { allowed: allowedCount, total: allTools.length })}`
+                        : t("common.loading")}
+                    </p>
+                    {toolsState && (
+                      <div className={s.toolsControls}>
+                        <div className={s.toolsSearchWrap}>
+                          <svg className={s.toolsSearchIcon} viewBox="0 0 16 16" aria-hidden="true">
+                            <circle cx="7" cy="7" r="4.5" />
+                            <path d="M10.5 10.5L14 14" />
+                          </svg>
+                          <input
+                            type="search"
+                            className={s.toolsSearchInput}
+                            value={toolSearch}
+                            onChange={(e) => setToolSearch(e.target.value)}
+                            placeholder={t("agents.toolFilterPlaceholder")}
+                            aria-label={t("agents.toolFilterPlaceholder")}
+                          />
+                        </div>
+                        <div className={s.riskPills} role="group" aria-label={t("agents.toolRiskFilter")}>
+                          {riskOptions.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={toolRiskFilter === opt.value}
+                              className={toolRiskFilter === opt.value ? `${s.riskPill} ${s.riskPillActive}` : s.riskPill}
+                              onClick={() => setToolRiskFilter(opt.value)}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  {toolsState && (
+                    allTools.length === 0 ? (
+                      <p className={s.dim}>{t("agents.toolsEmpty")}</p>
+                    ) : filteredTools.length === 0 ? (
+                      <p className={s.dim}>{t("agents.toolsNoMatch")}</p>
+                    ) : (
+                      <div className={`${s.rowList} ${s.toolList}`}>
+                        {filteredTools.map((tool) => (
+                          <div key={tool.name} className={`${s.row} ${s.toolRow}`}>
+                            <div className={s.toolInfo}>
+                              <div className={s.toolHead}>
+                                <span className={s.toolName}>{tool.name}</span>
+                                <span className={`${s.chip} ${s.toolRiskChip}`}>{tool.risk}</span>
+                              </div>
+                              <span className={s.toolDesc}>{tool.description}</span>
+                            </div>
+                            <div className={s.toolControl}>
+                              <Switch
+                                checked={tool.effect === "allow"}
+                                disabled={togglingTool === tool.name}
+                                onChange={(allowed) => void toggleToolPermission(tool.name, allowed ? "allow" : "deny")}
+                                label={tool.effect === "allow" ? t("agents.toolAllowed") : t("agents.toolDenied")}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+                </div>
+              );
+            })()}
 
             {detail && tab === "cron" && (
               <div className={s.tabPane}>

@@ -12179,6 +12179,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                 <Suspense fallback={null}>
                   <ChatAgentPanel key={agentHeaderScope} kind={activeAgentHeaderPanel} backendId={activeBackend}
                     backendName={activeBackendDescriptor?.name ?? activeBackend} agentId={agentOf(active.key)} name={sessionName(active)}
+                    hasAgentHarness={activeBackendDescriptor?.surfaces.agentHarness === true}
+                    onClose={() => setAgentHeaderPanel(null)}
                     onRenamed={activeBackendDescriptor?.agentLifecycle?.update ? onProfileRenamed : undefined}
                     avatarVersion={avatarVersion} onEditAvatar={() => setAgentHeaderPanel({ scope: agentHeaderScope, kind: "avatar" })}
                     onAvatarSavingChange={setAgentAvatarSaving} onAvatarSaved={returnToProfile => {
