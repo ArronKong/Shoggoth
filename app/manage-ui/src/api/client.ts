@@ -183,7 +183,19 @@ export class ApiError extends Error {
 
 // 所有 JSON 请求共用结构化错误映射，调用方可以稳定定位字段与阶段。
 export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  let fetchInit = init;
+  if (typeof init?.body === "string") {
+    const headers = new Headers(init.headers);
+    if (!headers.has("content-type")) {
+      if (!init.headers) {
+        fetchInit = { ...init, headers: { "Content-Type": "application/json" } };
+      } else {
+        headers.set("Content-Type", "application/json");
+        fetchInit = { ...init, headers };
+      }
+    }
+  }
+  const res = await fetch(url, fetchInit);
   const text = await res.text();
   let data: unknown = {};
   try {
