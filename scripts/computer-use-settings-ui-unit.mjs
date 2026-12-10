@@ -34,7 +34,7 @@ for (const language of ["zh-CN", "en"]) {
     removeEventListener: name => listeners.delete(name) };
   let current = status(), readError = false, reloadBusy = false, reads = 0, prompts = 0, reloads = 0;
   let delayedRead = null, notified = 0;
-  const links = [];
+  const links = [], closedIds = [];
   const api = {
     desktopComputerAvailable: () => true,
     getDesktopComputerState: async () => {
@@ -42,6 +42,11 @@ for (const language of ["zh-CN", "en"]) {
       if (delayedRead) return delayedRead;
       if (readError) throw Object.assign(new Error("not granted is unknown"), { code: "COMPUTER_SERVICE_UNAVAILABLE" });
       return current;
+    },
+    closeDesktopComputerSession: async (sessionId) => {
+      closedIds.push(sessionId);
+      current = { ...current, sessions: current.sessions.filter(item => item.id !== sessionId) };
+      return { closed: true, sessionId };
     },
     requestDesktopComputerPermissions: async () => { prompts += 1; return { accessibility: true, screenRecording: true }; },
     reloadDesktopComputerPermissions: async () => {
@@ -71,7 +76,13 @@ for (const language of ["zh-CN", "en"]) {
     }
     return buttons().find(node => node.children.join("") === translator.t(`settings.computerUse.${key}`));
   };
-  assert.equal(renderer.root.findAllByType("details").length, 0, "session details stay hidden even with active sessions");
+  assert.equal(renderer.root.findAllByType("details").length, 1, "active computer sessions are visible by default");
+  assert.equal(renderer.root.findAll(node => node.props["data-computer-session-id"] === "computer-a").length, 1);
+  await act(async () => { renderer.root.find(node => node.props["data-computer-inspect"] === "computer-a").props.onClick(); });
+  assert.equal(renderer.root.findAll(node => node.props["data-computer-session-details"] === "computer-a").length, 1);
+  await act(async () => { renderer.root.find(node => node.props["data-computer-close"] === "computer-a").props.onClick(); });
+  assert.deepEqual(closedIds, ["computer-a"]);
+  assert.equal(renderer.root.findAll(node => node.props["data-computer-session-id"] === "computer-a").length, 0);
   assert.equal(JSON.stringify(renderer.toJSON()).includes("Invalid Date"), false);
   const permissions = () => renderer.root.findAll(node => !!node.props["data-permission"]);
   assert.deepEqual(permissions().map(node => node.props["data-state"]), ["false", "false"]);

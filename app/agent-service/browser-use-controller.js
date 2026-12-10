@@ -5,10 +5,45 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const Ajv = require("ajv/dist/2020");
 const { ensurePrivateDirectoryTree } = require("./security");
-const { browserError, BROWSER_PUBLIC_MESSAGES } = require("./browser-use-protocol");
+const { browserError, BROWSER_PUBLIC_MESSAGES, BROWSER_PREVIEW_MAX_BYTES } = require("./browser-use-protocol");
 const { browserExecutable, loadPlaywrightMcp, createPlaywrightMcpClient } = require("./playwright-mcp-client");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
+const MAX_RECENT_ACTIONS = 20;
+
+function summarizeBrowserAction(toolName, args, hasSecret = false) {
+  if (hasSecret) return `${toolName} (masked)`;
+  if (toolName === "browser_navigate" && typeof args?.url === "string") {
+    try {
+      const parsed = new URL(args.url);
+      return `Navigate to ${parsed.host}${parsed.pathname}`.slice(0, 200);
+    } catch {
+      return "Navigate";
+    }
+  }
+  if (toolName === "browser_click") return "Click element";
+  if (toolName === "browser_type" || toolName === "browser_fill_form") return "Fill form field";
+  if (toolName === "browser_snapshot") return "Capture page snapshot";
+  if (toolName === "browser_press_key") return typeof args?.key === "string" ? `Press ${args.key.slice(0, 32)}` : "Press key";
+  if (toolName === "browser_select_option") return "Select option";
+  if (toolName === "browser_navigate_back") return "Navigate back";
+  if (toolName === "browser_tabs") return "Manage tabs";
+  if (toolName === "browser_wait_for") return "Wait for page";
+  return String(toolName || "action").slice(0, 128);
+}
+
+function recordAction(record, toolName, summary, status = "ok") {
+  if (!Array.isArray(record.recentActions)) record.recentActions = [];
+  record.recentActions.push({
+    toolName: String(toolName).slice(0, 128),
+    summary: String(summary).slice(0, 256),
+    timestamp: Date.now(),
+    status,
+  });
+  if (record.recentActions.length > MAX_RECENT_ACTIONS) {
+    record.recentActions.splice(0, record.recentActions.length - MAX_RECENT_ACTIONS);
+  }
+}
 // Browser scripts run in the page sandbox; arbitrary Node code, package installation,
 // and Browser.close are not proxied. Session.close owns the browser lifecycle.
 const BROWSER_TOOLS = new Set([
@@ -71,7 +106,7 @@ class BrowserUseController {
   }
   _assert(record) {
     if (this.closed || !this.getSettings().enabled) throw browserError("BROWSER_DISABLED");
-    if (!record || this.sessions.get(record.id) !== record || !["starting", "ready"].includes(record.status)) throw browserError("BROWSER_SESSION_NOT_FOUND");
+    if (!record || this.sessions.get(record.id) !== record || !["starting", "ready", "paused_by_user"].includes(record.status)) throw browserError("BROWSER_SESSION_NOT_FOUND");
     if (!this.isAuthorized(record)) throw browserError("BROWSER_SESSION_FORBIDDEN");
     if (!this._secretsCurrent(record)) throw browserError("BROWSER_SESSION_FORBIDDEN");
   }
@@ -84,6 +119,13 @@ class BrowserUseController {
     const record = this.sessions.get(input.sessionId);
     if (!record) throw browserError("BROWSER_SESSION_NOT_FOUND");
     if (record.profileId !== input.profileId || record.workRunId !== input.workRunId) throw browserError("BROWSER_SESSION_FORBIDDEN");
+    this._assert(record);
+    return record;
+  }
+  _recordById(sessionId) {
+    if (typeof sessionId !== "string" || !ID.test(sessionId)) throw browserError("BROWSER_ARGUMENTS_INVALID");
+    const record = this.sessions.get(sessionId);
+    if (!record) throw browserError("BROWSER_SESSION_NOT_FOUND");
     this._assert(record);
     return record;
   }
@@ -105,8 +147,9 @@ class BrowserUseController {
     catch { throw browserError("BROWSER_ARGUMENTS_INVALID"); }
     const id = crypto.randomUUID();
     if (profileDirectory) ensurePrivateDirectoryTree(profileDirectory, this.paths.trustedRoot);
-    const record = { id, profileId, workRunId, settings, profileDirectory, status: "starting", client: null,
-      busy: false, tools: null, validators: new Map() };
+    const record = { id, profileId, workRunId, workspace: canonicalWorkspace, settings, profileDirectory,
+      status: "starting", client: null, busy: false, tools: null, validators: new Map(),
+      recentActions: [], lastResumeSnapshot: null };
     this.sessions.set(id, record);
     try {
       this._assert(record);
@@ -120,6 +163,7 @@ class BrowserUseController {
       if (!record.tools.length) throw browserError("BROWSER_ENGINE_UNAVAILABLE");
       for (const tool of record.tools) record.validators.set(tool.name, this.ajv.compile(tool.inputSchema));
       record.status = "ready";
+      recordAction(record, "browser_session_open", settings.isolated ? "Opened temporary Chrome session" : "Opened persistent Chrome session", "ok");
       return publicSession(record);
     } catch (error) {
       await this._close(record).catch(() => {});
@@ -129,11 +173,13 @@ class BrowserUseController {
   }
   listTools(input) {
     const record = this._record(input);
+    if (record.status === "paused_by_user") throw browserError("BROWSER_SESSION_PAUSED_BY_USER");
     if (record.status !== "ready") throw browserError("BROWSER_SESSION_BUSY");
     return { sessionId: record.id, tools: structuredClone(record.tools), untrusted: true };
   }
   async callTool(input, { resolveArguments = null, secretContext = null } = {}) {
     const record = this._record(input);
+    if (record.status === "paused_by_user") throw browserError("BROWSER_SESSION_PAUSED_BY_USER");
     if (record.status !== "ready" || record.busy) throw browserError("BROWSER_SESSION_BUSY");
     const validate = record.validators.get(input.toolName);
     if (!validate) throw browserError("BROWSER_TOOL_FORBIDDEN");
@@ -160,12 +206,170 @@ class BrowserUseController {
       }
       const value = await record.client.callTool(input.toolName, actual);
       this._assert(record);
+      recordAction(record, input.toolName, summarizeBrowserAction(input.toolName, input.arguments, Boolean(record.secretContext || secretContext)), value?.isError ? "error" : "ok");
       return { sessionId: record.id, toolName: input.toolName, ...boundedBrowserResult(value) };
     } catch (error) {
       void this._close(record).catch(() => {});
       if (["BROWSER_DISABLED", "BROWSER_SESSION_FORBIDDEN", "BROWSER_SESSION_NOT_FOUND"].includes(error?.code)) throw error;
       throw browserError("BROWSER_CALL_OUTCOME_UNKNOWN");
     } finally { record.busy = false; record.pending = null; release(); }
+  }
+  async takeover(sessionId) {
+    const record = this._recordById(sessionId);
+    if (record.settings.headless) throw browserError("BROWSER_USER_WAIT_UNAVAILABLE");
+    if (record.status === "paused_by_user") {
+      let focused = false;
+      try { focused = Boolean(await record.client?.focusWindow?.()); } catch {}
+      return { session: publicSession(record), focused };
+    }
+    if (record.status !== "ready" || record.busy) throw browserError("BROWSER_SESSION_BUSY");
+    record.status = "paused_by_user";
+    recordAction(record, "browser_takeover", "Paused by user takeover", "paused");
+    let focused = false;
+    try { focused = Boolean(await record.client?.focusWindow?.()); } catch {}
+    return { session: publicSession(record), focused };
+  }
+  async resume(sessionId) {
+    const record = this._recordById(sessionId);
+    if (record.status === "ready") {
+      return { session: publicSession(record), snapshot: record.lastResumeSnapshot ? structuredClone(record.lastResumeSnapshot) : null };
+    }
+    if (record.status !== "paused_by_user" || record.busy) throw browserError("BROWSER_SESSION_BUSY");
+    record.busy = true;
+    let release;
+    record.pending = new Promise(resolve => { release = resolve; });
+    try {
+      this._assert(record);
+      const rawSnapshot = await record.client.callTool("browser_snapshot", {});
+      this._assert(record);
+      const snapshot = boundedBrowserResult(rawSnapshot);
+      record.lastResumeSnapshot = snapshot;
+      record.status = "ready";
+      recordAction(record, "browser_resume", "Returned control to agent", "ok");
+      return { session: publicSession(record), snapshot };
+    } catch (error) {
+      if (["BROWSER_DISABLED", "BROWSER_SESSION_FORBIDDEN", "BROWSER_SESSION_NOT_FOUND"].includes(error?.code)) throw error;
+      throw browserError("BROWSER_CALL_OUTCOME_UNKNOWN");
+    } finally { record.busy = false; record.pending = null; release(); }
+  }
+  async reopenHeaded(sessionId) {
+    const record = this._recordById(sessionId);
+    if (record.busy || (record.status !== "ready" && record.status !== "paused_by_user")) {
+      throw browserError("BROWSER_SESSION_BUSY");
+    }
+    if (!record.settings.headless) {
+      return { session: (await this.takeover(sessionId)).session };
+    }
+    record.busy = true;
+    let release;
+    record.pending = new Promise(resolve => { release = resolve; });
+    let savedUrl = "";
+    let failure = null, reopened = null;
+    try {
+      this._assert(record);
+      if (typeof record.client?.capturePreview === "function") {
+        try {
+          const snap = await record.client.capturePreview({ maxBytes: BROWSER_PREVIEW_MAX_BYTES });
+          if (typeof snap?.url === "string" && /^https?:\/\//u.test(snap.url)) savedUrl = snap.url;
+        } catch {}
+      }
+      const previousClient = record.client;
+      record.status = "starting";
+      record.client = null;
+      if (previousClient) await previousClient.close();
+      this._assert(record);
+      const nextSettings = { ...record.settings, headless: false };
+      record.settings = nextSettings;
+      record.starting = this.clientFactory({
+        settings: nextSettings,
+        workspace: record.workspace,
+        profileDirectory: record.profileDirectory,
+        sessionId: record.id,
+        assertCurrent: () => this._assert(record),
+      });
+      record.client = await record.starting;
+      this._assert(record);
+      const tools = await record.client.listTools();
+      this._assert(record);
+      record.tools = tools.filter(tool => BROWSER_TOOLS.has(tool.name));
+      if (!record.tools.length) throw browserError("BROWSER_ENGINE_UNAVAILABLE");
+      record.validators = new Map();
+      for (const tool of record.tools) record.validators.set(tool.name, this.ajv.compile(tool.inputSchema));
+      if (savedUrl && record.validators.has("browser_navigate")) {
+        try {
+          const parsed = new URL(savedUrl);
+          if (["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+            await record.client.callTool("browser_navigate", { url: savedUrl });
+          }
+        } catch {}
+      }
+      this._assert(record);
+      record.status = "paused_by_user";
+      recordAction(record, "browser_reopen_headed", "Reopened in visible Chrome window", "paused");
+      try { await record.client.focusWindow?.(); } catch {}
+      reopened = { session: publicSession(record) };
+    } catch (error) {
+      failure = ["BROWSER_DISABLED", "BROWSER_SESSION_FORBIDDEN", "BROWSER_SESSION_NOT_FOUND", "BROWSER_ENGINE_UNAVAILABLE"].includes(error?.code)
+        ? error : browserError("BROWSER_REOPEN_FAILED");
+    } finally { record.busy = false; record.pending = null; release(); }
+    if (failure) {
+      await this._close(record).catch(() => {});
+      throw failure;
+    }
+    return reopened;
+  }
+  async preview(sessionId) {
+    const record = this._recordById(sessionId);
+    const recentActions = structuredClone(record.recentActions || []);
+    const base = {
+      sessionId: record.id,
+      status: record.status,
+      headless: record.settings.headless,
+      isolated: record.settings.isolated,
+      url: "",
+      title: "",
+      mimeType: null,
+      imageBase64: null,
+      width: 1280,
+      height: 800,
+      secretMasked: false,
+      recentActions,
+      updatedAt: Date.now(),
+    };
+    // Secret safety: never capture screenshot previews while secretContext is active.
+    if (record.secretContext) {
+      return { ...base, secretMasked: true };
+    }
+    if (!record.client || typeof record.client.capturePreview !== "function") {
+      return base;
+    }
+    try {
+      const captured = await record.client.capturePreview({ maxBytes: BROWSER_PREVIEW_MAX_BYTES });
+      this._assert(record);
+      const imageBase64 = typeof captured?.imageBase64 === "string"
+        && Buffer.byteLength(captured.imageBase64, "base64") <= BROWSER_PREVIEW_MAX_BYTES
+        ? captured.imageBase64 : null;
+      return {
+        ...base,
+        url: typeof captured?.url === "string" ? captured.url.slice(0, 2048) : "",
+        title: typeof captured?.title === "string" ? captured.title.slice(0, 512) : "",
+        mimeType: imageBase64 ? "image/jpeg" : null,
+        imageBase64,
+        width: Number.isSafeInteger(captured?.width) && captured.width > 0 ? captured.width : 1280,
+        height: Number.isSafeInteger(captured?.height) && captured.height > 0 ? captured.height : 800,
+        updatedAt: Date.now(),
+      };
+    } catch (error) {
+      if (["BROWSER_DISABLED", "BROWSER_SESSION_FORBIDDEN", "BROWSER_SESSION_NOT_FOUND"].includes(error?.code)) throw error;
+      return base;
+    }
+  }
+  async closeSessionById(sessionId) {
+    if (typeof sessionId !== "string" || !ID.test(sessionId)) throw browserError("BROWSER_ARGUMENTS_INVALID");
+    const record = this.sessions.get(sessionId);
+    if (!record) return { closed: true, sessionId };
+    await this._close(record);
+    return { closed: true, sessionId: record.id };
   }
   async waitForUser(input, requestInput) {
     const record = this._record(input);

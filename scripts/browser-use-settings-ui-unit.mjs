@@ -26,14 +26,22 @@ for (const language of ["zh-CN", "en"]) {
   await translator.init({ lng: language, resources: { [language]: { translation: load(`app/manage-ui/src/i18n/locales/${language}.ts`).default } }, interpolation: { escapeValue: false } });
   const listeners = new Map();
   const surface = { visibilityState: "visible", addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name) };
-  let desktop = true, readError = false, delayed = null, reads = 0;
+  let desktop = true, readError = false, delayed = null, reads = 0, closedIds = [];
   let current = { available: true, reason: null, browser: "chrome", engineVersion: "0.0.82", sessions: [{
     id: "browser-a", profileId: "agent-a", workRunId: "run-a", browser: "chrome",
     headless: false, isolated: true, status: "ready", expiresAt: null,
   }] };
-  const api = { desktopBrowserAvailable: () => desktop, getDesktopBrowserState: async () => {
-    reads++; if (delayed) return delayed; if (readError) throw new Error("service unavailable"); return current;
-  } };
+  const api = {
+    desktopBrowserAvailable: () => desktop,
+    getDesktopBrowserState: async () => {
+      reads++; if (delayed) return delayed; if (readError) throw new Error("service unavailable"); return current;
+    },
+    closeDesktopBrowserSession: async (sessionId) => {
+      closedIds.push(sessionId);
+      current = { ...current, sessions: current.sessions.filter(item => item.id !== sessionId) };
+      return { closed: true, sessionId };
+    },
+  };
   const Field = props => React.createElement("field", props, props.children);
   const Switch = props => React.createElement("switch", props);
   const Select = props => React.createElement("select", props, props.children);
@@ -49,8 +57,15 @@ for (const language of ["zh-CN", "en"]) {
   const render = async disabled => { await act(async () => { tree = create(React.createElement(Component, { cfg, onChange: change, disabled })); }); };
   await render(false);
   const status = () => tree.root.find(node => node.props["data-browser-state"] !== undefined).props["data-browser-state"];
+  const refreshBtn = () => tree.root.find(node => node.props["data-browser-refresh"] !== undefined);
   const switches = () => tree.root.findAllByType("switch");
-  assert.equal(tree.root.findAllByType("details").length, 0, "session details stay hidden even with active sessions");
+  assert.equal(tree.root.findAllByType("details").length, 1, "active browser sessions are visible by default");
+  assert.equal(tree.root.findAll(node => node.props["data-browser-session-id"] === "browser-a").length, 1);
+  await act(async () => tree.root.find(node => node.props["data-browser-inspect"] === "browser-a").props.onClick());
+  assert.equal(tree.root.findAll(node => node.props["data-browser-session-details"] === "browser-a").length, 1);
+  await act(async () => tree.root.find(node => node.props["data-browser-close"] === "browser-a").props.onClick());
+  assert.deepEqual(closedIds, ["browser-a"]);
+  assert.equal(tree.root.findAll(node => node.props["data-browser-session-id"] === "browser-a").length, 0);
   checks++;
   assert.equal(status(), "ready"); assert.equal(switches().length, 3); assert.equal(reads > 0, true); checks++;
   await act(async () => switches()[1].props.onChange(true));
@@ -59,7 +74,7 @@ for (const language of ["zh-CN", "en"]) {
   assert.equal(cfg.browserUse.isolated, false); assert.equal(switches().length, 3);
   assert.match(translator.t("settings.browserUse.persistentHint"), language === "zh-CN" ? /所有助手/u : /all Agents/u); checks++;
   current = { ...current, available: false, reason: "BROWSER_EXECUTABLE_UNAVAILABLE" };
-  await act(async () => tree.root.findByType("button").props.onClick());
+  await act(async () => refreshBtn().props.onClick());
   assert.equal(status(), "browserMissing"); assert.equal(cfg.browserUse.browser, "chrome");
   assert.equal(tree.root.findAllByType("select").length, 0); checks++;
   await act(async () => switches()[0].props.onChange(false));
@@ -68,11 +83,11 @@ for (const language of ["zh-CN", "en"]) {
   cfg = { browserUse: { ...cfg.browserUse, enabled: true, browser: "chrome" } };
   await act(async () => tree.update(React.createElement(Component, { cfg, onChange: change, disabled: false })));
   readError = true;
-  await act(async () => tree.root.findByType("button").props.onClick());
+  await act(async () => refreshBtn().props.onClick());
   assert.equal(status(), "serviceUnavailable"); assert.equal(tree.root.findAllByType("details").length, 0); checks++;
   let release;
   delayed = new Promise(resolve => { release = resolve; }); readError = false;
-  await act(async () => tree.root.findByType("button").props.onClick());
+  await act(async () => refreshBtn().props.onClick());
   delayed = null;
   current = { ...current, available: false, reason: "BROWSER_ENGINE_UNAVAILABLE" };
   await act(async () => listeners.get("focus")());
@@ -80,7 +95,7 @@ for (const language of ["zh-CN", "en"]) {
   assert.equal(status(), "engineMissing", "a stale read cannot overwrite current engine failure"); checks++;
   await act(async () => tree.unmount()); assert.equal(listeners.size, 0);
   desktop = false; await render(false);
-  assert.equal(status(), "desktopOnly"); assert.equal(tree.root.findByType("button").props.disabled, true); checks++;
+  assert.equal(status(), "desktopOnly"); assert.equal(refreshBtn().props.disabled, true); checks++;
   await act(async () => tree.unmount());
   desktop = true; await render(true);
   assert.equal(switches().every(node => node.props.disabled), true); checks++;

@@ -5,11 +5,13 @@ const { mapComputerServiceError, validateComputerServiceResult } = require("./ag
 const CHANNELS = Object.freeze({
   status: "shoggoth:computer:permissions-status",
   state: "shoggoth:computer:state",
+  closeSession: "shoggoth:computer:session-close",
   request: "shoggoth:computer:permissions-request",
   reload: "shoggoth:computer:permissions-reload",
   openAccessibility: "shoggoth:computer:open-accessibility-settings",
   openScreenRecording: "shoggoth:computer:open-screen-recording-settings",
 });
+const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 
 function failure(code, message) {
   return { ok: false, error: { code, message } };
@@ -52,6 +54,27 @@ function registerDesktopComputerIpc(options = {}) {
     }
   });
   register(CHANNELS.state, state);
+  ipcMain.handle(CHANNELS.closeSession, async (event, ...args) => {
+    if (!trustedRenderer(event, getMainWindow)) {
+      return failure("PRIVILEGED_RENDERER_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+    }
+    const payload = args[0];
+    if (args.length !== 1 || !payload || Object.getPrototypeOf(payload) !== Object.prototype
+      || Object.keys(payload).length !== 1 || typeof payload.sessionId !== "string"
+      || !SAFE_SESSION_ID.test(payload.sessionId)) {
+      return failure("INVALID_PARAMS", "请求参数无效");
+    }
+    try {
+      return {
+        ok: true,
+        value: validateComputerServiceResult("computer.session.close",
+          await options.serviceRequest("computer.session.close", { sessionId: payload.sessionId })),
+      };
+    } catch (error) {
+      const mapped = mapComputerServiceError(error);
+      return failure(mapped.code, mapped.message);
+    }
+  });
   register(CHANNELS.status, async () => {
     const permissions = (await state()).permissions;
     if (typeof permissions.accessibility !== "boolean" || typeof permissions.screenRecording !== "boolean") {

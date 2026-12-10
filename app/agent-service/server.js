@@ -195,8 +195,8 @@ const { authorizeAdapter: authorizeExternalHostAdapter } = require("./external-h
 const { SystemHostController } = require("./system-host-controller");
 const { ComputerUseController } = require("./computer-use-controller");
 const { BrowserUseController } = require("./browser-use-controller");
-const { BROWSER_SERVICE_METHODS, BROWSER_PUBLIC_MESSAGES,
-  validateBrowserState } = require("./browser-use-protocol");
+const { BROWSER_SERVICE_METHODS, BROWSER_PUBLIC_MESSAGES, BROWSER_PREVIEW_MAX_RESPONSE_BYTES,
+  validateBrowserServiceParams, validateBrowserServiceResult } = require("./browser-use-protocol");
 const { COMPUTER_SERVICE_METHODS, handleComputerServiceRequest,
   mapComputerServiceError } = require("./computer-service-protocol");
 const { PermissionEngine } = require("./permission-engine");
@@ -5211,10 +5211,18 @@ function createAgentService(options) {
       }
     } else if (BROWSER_SERVICE_METHODS.includes(request.method)) {
       try {
-        if (!exactObject(request, [...baseFields, "params"]) || !exactObject(request.params, [])) {
+        if (!exactObject(request, [...baseFields, "params"])) {
           throw serviceError("INVALID_PARAMS", "Browser Use request envelope is invalid");
         }
-        result = validateBrowserState(await browserUseController.status());
+        const params = validateBrowserServiceParams(request.method, request.params);
+        let rawResult;
+        if (request.method === "browser.status") rawResult = await browserUseController.status();
+        else if (request.method === "browser.close") rawResult = await browserUseController.closeSessionById(params.sessionId);
+        else if (request.method === "browser.takeover") rawResult = await browserUseController.takeover(params.sessionId);
+        else if (request.method === "browser.resume") rawResult = await browserUseController.resume(params.sessionId);
+        else if (request.method === "browser.reopen_headed") rawResult = await browserUseController.reopenHeaded(params.sessionId);
+        else if (request.method === "browser.preview") rawResult = await browserUseController.preview(params.sessionId);
+        result = validateBrowserServiceResult(request.method, rawResult);
       } catch (error) {
         const code = Object.hasOwn(BROWSER_PUBLIC_MESSAGES, error?.code || "") ? error.code
           : error?.code === "INVALID_PARAMS" ? "INVALID_PARAMS" : "BROWSER_SERVICE_UNAVAILABLE";
@@ -5451,7 +5459,8 @@ function createAgentService(options) {
       agents: result.agents.map(item => ({ ...item, profile: publicProfile(item.profile) })) };
     else if ((AGENT_LIFECYCLE_METHOD_SET.has(request.method) || PROFILE_SERVICE_METHOD_SET.has(request.method))
       && result.profile) result = { ...result, profile: publicProfile(result.profile) };
-    const maxFrameBytes = request.method === "inspiration.executions" ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES : MAX_FRAME_BYTES;
+    const maxFrameBytes = request.method === "inspiration.executions" ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES
+      : request.method === "browser.preview" ? BROWSER_PREVIEW_MAX_RESPONSE_BYTES : MAX_FRAME_BYTES;
     writeResponse(socket, { id, ok: true, result }, true, maxFrameBytes);
     if (request.method === "service.stop") {
       setImmediate(() => { void api.stop().catch(reportStopFailure); });

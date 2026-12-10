@@ -14,7 +14,7 @@ import styles from "./ChatAgentPanel.module.css";
 const AgentInspirationPanel = lazy(() => import("./ChatAgentNotes"));
 const AgentCronDialog = lazy(() => import("./CronPage").then(module => ({ default: module.CronJobDialog })));
 
-export type ChatAgentPanelKind = "profile" | "avatar" | "cron" | "inspiration" | "artifacts";
+export type ChatAgentPanelKind = "profile" | "avatar" | "cron" | "inspiration" | "artifacts" | "browser";
 
 type ProfileProps = {
   backendId: string; backendName: string; agentId: string; name: string; avatarVersion: number;
@@ -143,16 +143,17 @@ export default function ChatAgentPanel({ kind, children, ...profile }: ProfilePr
   const title = kind === "profile" ? t("chat.agentPanelProfile")
     : kind === "avatar" ? t("chat.changeAvatar")
       : kind === "cron" ? t("chat.agentPanelCron")
-        : kind === "artifacts" ? t("chat.agentArtifactsTitle") : t("agents.tabInspiration");
+        : kind === "browser" ? t("chat.agentPanelBrowser")
+          : kind === "artifacts" ? t("chat.agentArtifactsTitle") : t("agents.tabInspiration");
   return <div id="chat-agent-panel" className={styles.expansion} data-open={Boolean(kind)}
     role="region" aria-label={title} aria-hidden={!kind} {...(!kind ? { inert: "" } : {})}>
     <div className={styles.clip}>
       {kind === "profile" || kind === "avatar" ? <Profile {...profile} editingAvatar={kind === "avatar"} />
         : kind && <div key={kind} className={styles.body}>
-        {kind !== "artifacts" && <div className={styles.toolbar}>
+        {kind !== "artifacts" && kind !== "browser" && <div className={styles.toolbar}>
           <h2 className={styles.title}>{title}</h2>
         </div>}
-        {kind === "artifacts" ? children
+        {kind === "artifacts" || kind === "browser" ? children
           : kind === "cron" ? <Cron backendId={backendId} agentId={agentId} />
             : <Suspense fallback={<p className={styles.note} role="status">{t("common.loading")}</p>}>
               <AgentInspirationPanel key={JSON.stringify([backendId, agentId])} backendId={backendId} agentId={agentId} />

@@ -863,6 +863,15 @@ class ComputerUseController {
     return { sessionId: record.id, closed: true };
   }
 
+  async closeSessionById(sessionId) {
+    this.#assertOpen();
+    if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) throw computerError("INVALID_PARAMS", "Computer Use 请求参数无效");
+    const record = this.sessions.get(sessionId);
+    if (!record) return { sessionId, closed: true };
+    await this.#closeRecord(record);
+    return { sessionId: record.id, closed: true };
+  }
+
   async closeForWorkRun(profileId, workRunId) {
     if (!this.opened) return;
     await Promise.allSettled([...this.sessions.values()].filter(record => record.profileId === profileId

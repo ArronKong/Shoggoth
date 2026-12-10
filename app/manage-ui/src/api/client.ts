@@ -936,7 +936,13 @@ type DesktopSecretBridge = {
     accessibility: boolean; screenRecording: boolean;
   }>>;
   getComputerState?: () => Promise<DesktopSecretEnvelope<import("../types").AgentComputerState>>;
+  closeComputerSession?: (sessionId: string) => Promise<DesktopSecretEnvelope<{ closed: boolean; sessionId: string }>>;
   getBrowserState?: () => Promise<DesktopSecretEnvelope<import("../types").BrowserUseState>>;
+  closeBrowserSession?: (sessionId: string) => Promise<DesktopSecretEnvelope<import("../types").BrowserCloseResult>>;
+  takeoverBrowserSession?: (sessionId: string) => Promise<DesktopSecretEnvelope<import("../types").BrowserTakeoverResult>>;
+  resumeBrowserSession?: (sessionId: string) => Promise<DesktopSecretEnvelope<import("../types").BrowserResumeResult>>;
+  reopenBrowserSessionHeaded?: (sessionId: string) => Promise<DesktopSecretEnvelope<import("../types").BrowserReopenResult>>;
+  getBrowserSessionPreview?: (sessionId: string) => Promise<DesktopSecretEnvelope<import("../types").BrowserSessionPreview>>;
   reloadComputerPermissions?: () => Promise<DesktopSecretEnvelope<import("../types").AgentComputerState>>;
   openComputerAccessibilitySettings?: () => Promise<DesktopSecretEnvelope<{ opened: boolean }>>;
   requestComputerPermissions?: () => Promise<DesktopSecretEnvelope<{
@@ -2224,10 +2230,52 @@ export async function getDesktopBrowserState(): Promise<import("../types").Brows
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
+export async function closeDesktopBrowserSession(sessionId: string): Promise<import("../types").BrowserCloseResult> {
+  const invoke = desktopSecretBridge()?.closeBrowserSession;
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Browser Use 会话");
+  const result = await invoke(sessionId);
+  if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
+  return result.value;
+}
+export async function takeoverDesktopBrowserSession(sessionId: string): Promise<import("../types").BrowserTakeoverResult> {
+  const invoke = desktopSecretBridge()?.takeoverBrowserSession;
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可接管 Browser Use 会话");
+  const result = await invoke(sessionId);
+  if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
+  return result.value;
+}
+export async function resumeDesktopBrowserSession(sessionId: string): Promise<import("../types").BrowserResumeResult> {
+  const invoke = desktopSecretBridge()?.resumeBrowserSession;
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可恢复 Browser Use 会话");
+  const result = await invoke(sessionId);
+  if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
+  return result.value;
+}
+export async function reopenDesktopBrowserSessionHeaded(sessionId: string): Promise<import("../types").BrowserReopenResult> {
+  const invoke = desktopSecretBridge()?.reopenBrowserSessionHeaded;
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可重新打开可见浏览器窗口");
+  const result = await invoke(sessionId);
+  if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
+  return result.value;
+}
+export async function getDesktopBrowserSessionPreview(sessionId: string): Promise<import("../types").BrowserSessionPreview> {
+  const invoke = desktopSecretBridge()?.getBrowserSessionPreview;
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取 Browser Use 实时预览");
+  const result = await invoke(sessionId);
+  if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
+  return result.value;
+}
 export async function getDesktopComputerState(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.getComputerState;
   if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
+  if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
+  return result.value;
+}
+export async function closeDesktopComputerSession(sessionId: string): Promise<{ closed: boolean; sessionId: string }> {
+  const invoke = desktopSecretBridge()?.closeComputerSession;
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 会话");
+  const result = await invoke(sessionId);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }

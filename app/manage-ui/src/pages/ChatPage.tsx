@@ -24,7 +24,9 @@ import { useSessionRuntimeModels } from "../lib/useSessionRuntimeModels";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
 import type { RuntimeContextUsage, RuntimeContextCapabilities, ProductContextState, ChatResponseMetadata as ResponseMetadata } from "../types";
 import ChatResponseMetadata from "./ChatResponseMetadata";
-import { compactConversation, resumeChatAfterSummaryTimeout, runShoggothBackgroundAction, getShoggothProductStatus } from "../api/client";
+import { compactConversation, resumeChatAfterSummaryTimeout, runShoggothBackgroundAction, getShoggothProductStatus,
+  desktopBrowserAvailable, getDesktopBrowserState } from "../api/client";
+import type { BrowserUseSession } from "../types";
 import { prepareChatInputForSend, prewarmChatSession } from "../api/client";
 import { listBackgroundTaskApprovals, listBackgroundTasks } from "../api/client";
 import type { BackgroundTask, BackgroundTaskReportMeta, BackgroundTaskStatus } from "../types";
@@ -131,6 +133,7 @@ import { useChatUnread } from "../lib/useChatUnread";
 import { CHAT_MEDIA_READY_EVENT, ChatReplyScroll, chatContentTop } from "../lib/chatReplyScroll";
 import type { ChatAgentPanelKind } from "./ChatAgentPanel";
 const ChatAgentPanel = lazy(() => import("./ChatAgentPanel"));
+const ChatBrowserDrawer = lazy(() => import("./ChatBrowserDrawer"));
 import headerPanelCloseIcon from "../assets/figma/group-chat/group-details-close.svg";
 import headerFilesIcon from "../assets/figma/group-chat/group-files-trigger.svg";
 import { ChatFileCard, ChatFileGrid } from "../components/ChatFileGrid";
@@ -9863,7 +9866,33 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     moveRenamedAgentDrafts(attachmentDraftsRef.current, activeAgentId, nextId);
   };
   const agentArtifactsOpen = activeAgentHeaderPanel === "artifacts";
+  const agentBrowserOpen = activeAgentHeaderPanel === "browser";
   const agentAvatarEditing = activeAgentHeaderPanel === "avatar";
+  const desktopBrowser = desktopBrowserAvailable();
+  const [desktopBrowserSessions, setDesktopBrowserSessions] = useState<BrowserUseSession[]>([]);
+  useEffect(() => {
+    if (!desktopBrowser) return;
+    let alive = true;
+    const poll = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const state = await getDesktopBrowserState();
+        if (alive) setDesktopBrowserSessions(state.sessions);
+      } catch {}
+    };
+    void poll();
+    const timer = setInterval(() => { void poll(); }, 4000);
+    const onFocus = () => { void poll(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [desktopBrowser]);
+  const activeBrowserSessionCount = desktopBrowserSessions.length;
   const agentProfileButtonLabel = t(agentAvatarEditing ? "chat.avatarPicker.back"
     : activeAgentHeaderPanel === "profile" ? "common.close" : "chat.agentPanelProfile");
   const backToAgentProfile = useCallback(() => {
@@ -12164,6 +12193,30 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                   aria-expanded={activeAgentHeaderPanel === "inspiration"} aria-controls="chat-agent-panel"
                   onClick={event => toggleAgentHeaderPanel("inspiration", event.currentTarget, event.detail === 0)}>
                   {activeAgentHeaderPanel === "inspiration" ? <img src={headerPanelCloseIcon} alt="" /> : <img src={headerNoteIcon} alt="" />}</button>
+                {desktopBrowser && (
+                  <button
+                    type="button"
+                    className={`chat-headbtn chat-browser-trigger${agentBrowserOpen ? " is-active" : ""}${activeBrowserSessionCount > 0 ? " has-sessions" : ""}`}
+                    data-testid="chat-browser-trigger"
+                    title={t(agentBrowserOpen ? "common.close" : "chat.agentPanelBrowser")}
+                    aria-label={t(agentBrowserOpen ? "common.close" : "chat.agentPanelBrowser")}
+                    aria-expanded={agentBrowserOpen}
+                    aria-controls="chat-agent-panel"
+                    onClick={event => toggleAgentHeaderPanel("browser", event.currentTarget, event.detail === 0)}
+                  >
+                    {agentBrowserOpen ? <img src={headerPanelCloseIcon} alt="" /> : (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+                      </svg>
+                    )}
+                    {activeBrowserSessionCount > 0 && (
+                      <span className="chat-browser-badge" data-testid="chat-browser-badge" aria-hidden="true">
+                        {activeBrowserSessionCount}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button type="button" className="chat-headbtn" data-chat-agent-details
                   title={t("chat.agentOpenDetails")} aria-label={t("chat.agentOpenDetails")}
                   onClick={() => {
@@ -12187,6 +12240,16 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                     }}>
                     {agentArtifactsOpen && activeAgentId && <ChatAgentArtifacts backend={activeBackend} agentId={activeAgentId}
                       running={activeRunInFlight} setToast={setToast} />}
+                    {agentBrowserOpen && activeAgentId && (
+                      <Suspense fallback={null}>
+                        <ChatBrowserDrawer
+                          agentId={activeAgentId}
+                          open={agentBrowserOpen}
+                          sessions={desktopBrowserSessions}
+                          onSessionsChange={setDesktopBrowserSessions}
+                        />
+                      </Suspense>
+                    )}
                   </ChatAgentPanel>
                 </Suspense>
               )}

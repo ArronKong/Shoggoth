@@ -2634,21 +2634,63 @@ export interface BrowserUseSettings {
   headless: boolean;
   isolated: boolean;
 }
+export interface BrowserUseSession {
+  id: string;
+  profileId: string;
+  workRunId: string;
+  browser: BrowserUseSettings["browser"];
+  headless: boolean;
+  isolated: boolean;
+  status: "starting" | "ready" | "paused_by_user" | "closing" | "close_failed";
+  expiresAt: number | null;
+}
 export interface BrowserUseState {
   available: boolean;
   reason: string | null;
   engineVersion: string | null;
   browser: BrowserUseSettings["browser"];
-  sessions: Array<{
-    id: string;
-    profileId: string;
-    workRunId: string;
-    browser: BrowserUseSettings["browser"];
-    headless: boolean;
-    isolated: boolean;
-    status: "starting" | "ready" | "closing" | "close_failed";
-    expiresAt: number | null;
-  }>;
+  sessions: BrowserUseSession[];
+}
+export interface BrowserPreviewAction {
+  toolName: string;
+  summary: string;
+  timestamp: number;
+  status: "ok" | "paused" | "error";
+}
+export interface BrowserSessionPreview {
+  sessionId: string;
+  status: BrowserUseSession["status"];
+  headless: boolean;
+  isolated: boolean;
+  url: string;
+  title: string;
+  mimeType: "image/jpeg" | null;
+  imageBase64: string | null;
+  width: number;
+  height: number;
+  secretMasked: boolean;
+  recentActions: BrowserPreviewAction[];
+  updatedAt: number;
+}
+export interface BrowserTakeoverResult {
+  session: BrowserUseSession;
+  focused: boolean;
+}
+export interface BrowserResumeResult {
+  session: BrowserUseSession;
+  snapshot: {
+    content: Array<{ type: "text"; text: string }>;
+    isError: boolean;
+    untrusted: true;
+    outputTruncated: boolean;
+  } | null;
+}
+export interface BrowserReopenResult {
+  session: BrowserUseSession;
+}
+export interface BrowserCloseResult {
+  closed: boolean;
+  sessionId: string;
 }
 export interface RuntimeContextUsage {
   runtimeSessionId: string;
