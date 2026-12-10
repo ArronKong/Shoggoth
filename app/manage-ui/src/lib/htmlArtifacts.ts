@@ -24,6 +24,8 @@
 // message — React rewrites the bubble's innerHTML on every delta — isn't mounted
 // mid-stream and restarted repeatedly.
 
+import i18next from "../i18n";
+
 let installed = false;
 let sendPromptHandler: ((text: string, scope: string) => void) | null = null;
 let currentScope: string | null = null;
@@ -119,6 +121,21 @@ function buildSrcdoc(rawHtml: string, theme: "light" | "dark"): string {
   return `<!doctype html><html><head>${head}</head><body>${rawHtml}${BODY_SCRIPT}</body></html>`;
 }
 
+function toggleLabel(showingSource: boolean): string {
+  return i18next.t(showingSource ? "chat.htmlArtifact.preview" : "chat.htmlArtifact.source");
+}
+
+function syncArtifactLocale(): void {
+  const title = i18next.t("chat.htmlArtifact.previewTitle");
+  document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach((art) => {
+    const showingSource = art.getAttribute("data-view") === "source";
+    const toggle = art.querySelector<HTMLElement>(".chat-html-toggle");
+    if (toggle) toggle.textContent = toggleLabel(showingSource);
+    const frame = art.querySelector<HTMLIFrameElement>("iframe.chat-html-frame");
+    if (frame) frame.setAttribute("title", title);
+  });
+}
+
 function mount(el: HTMLElement) {
   if (!currentScope || el.dataset.htmlScope !== currentScope) return;
   el.setAttribute("data-mounted", "1");
@@ -133,7 +150,7 @@ function mount(el: HTMLElement) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "chat-html-toggle";
-  toggle.textContent = "源码";
+  toggle.textContent = toggleLabel(false);
   bar.appendChild(label);
   bar.appendChild(toggle);
 
@@ -141,7 +158,7 @@ function mount(el: HTMLElement) {
   iframe.className = "chat-html-frame";
   iframe.setAttribute("sandbox", "allow-scripts");
   iframe.setAttribute("loading", "lazy");
-  iframe.setAttribute("title", "HTML preview");
+  iframe.setAttribute("title", i18next.t("chat.htmlArtifact.previewTitle"));
   iframe.style.height = `${INITIAL_H}px`;
   iframe.srcdoc = buildSrcdoc(raw, currentTheme());
 
@@ -234,6 +251,9 @@ export function installHtmlArtifacts(): void {
     });
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
+  // Live language sync: update mounted toolbars and iframe titles when locale changes.
+  i18next.on("languageChanged", syncArtifactLocale);
+
   // Preview / source toggle (delegated, mirrors the code-block copy button).
   document.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement)?.closest?.(".chat-html-toggle") as HTMLElement | null;
@@ -242,7 +262,7 @@ export function installHtmlArtifacts(): void {
     if (!art) return;
     const showingSource = art.getAttribute("data-view") === "source";
     art.setAttribute("data-view", showingSource ? "preview" : "source");
-    btn.textContent = showingSource ? "源码" : "预览";
+    btn.textContent = toggleLabel(!showingSource);
   });
 
   sweep(); // messages already in the DOM (e.g. loaded from history)

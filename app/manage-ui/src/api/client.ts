@@ -1,3 +1,4 @@
+import i18next from "../i18n";
 import type {
   AgentManagedFile,
   BackgroundTask, BackgroundTaskApproval, BackgroundTaskControl, BackgroundTaskDetail, BackgroundTaskList,
@@ -424,17 +425,23 @@ export function toModelCatalogSnapshot(
   now = Date.now(),
 ): ModelCatalogSnapshot {
   if (!backend || !CATALOG_REVISION_RE.test(String(wire?.catalogRevision || ""))) {
-    throw new Error("模型目录 revision 无效");
+    throw Object.assign(new Error(i18next.t("apiErrors.modelCatalogRevisionInvalid")), {
+      code: "MODEL_CATALOG_REVISION_INVALID",
+    });
   }
   if (!Number.isFinite(now) || !Array.isArray(wire.models)) {
-    throw new Error("模型目录响应缺少完整 models");
+    throw Object.assign(new Error(i18next.t("apiErrors.modelCatalogModelsMissing")), {
+      code: "MODEL_CATALOG_MODELS_MISSING",
+    });
   }
   const models = wire.models.map((raw) => {
     if (!raw || typeof raw !== "object"
       || typeof raw.id !== "string" || !raw.id.trim()
       || typeof raw.name !== "string" || !raw.name.trim()
       || typeof raw.provider !== "string" || !raw.provider.trim()) {
-      throw new Error("模型目录包含非法条目");
+      throw Object.assign(new Error(i18next.t("apiErrors.modelCatalogEntryInvalid")), {
+        code: "MODEL_CATALOG_ENTRY_INVALID",
+      });
     }
     return { ...raw, backendId: backend };
   });
@@ -967,7 +974,7 @@ export async function revealModelProviderKey(
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const reveal = desktopSecretBridge()?.revealModelProviderKey;
   if (!reveal) {
-    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取凭据");
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopCredentialsOnly"));
   }
   const result = await reveal(backend, providerKey);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
@@ -1068,7 +1075,7 @@ export async function deleteEnvVar(
 export async function revealEnvVar(backend: string, key: string): Promise<string> {
   const reveal = desktopSecretBridge()?.revealEnvVar;
   if (!reveal) {
-    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取凭据");
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopCredentialsOnly"));
   }
   const result = await reveal(backend, key);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
@@ -1234,7 +1241,11 @@ export async function listSkillsPage(backend: string, agentId: string | undefine
   if (agentId) qs.set("agentId", agentId);
   if (options.expectedRevision) qs.set("revision", options.expectedRevision);
   const { page } = await jsonFetch<{ page: NativeSkillPage }>(`/__api/skills?${qs.toString()}`);
-  if (!page || page.supported !== true) throw new Error("Skill 分页暂不可用");
+  if (!page || page.supported !== true) {
+    throw Object.assign(new Error(i18next.t("apiErrors.skillsPaginationUnavailable")), {
+      code: "SKILLS_PAGINATION_UNAVAILABLE",
+    });
+  }
   return page;
 }
 
@@ -2206,7 +2217,7 @@ export async function getDesktopComputerPermissions(): Promise<{
   accessibility: boolean; screenRecording: boolean;
 }> {
   const invoke = desktopSecretBridge()?.getComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2219,14 +2230,14 @@ export function desktopBrowserAvailable(): boolean {
 }
 export async function getDesktopBrowserState(): Promise<import("../types").BrowserUseState> {
   const invoke = desktopSecretBridge()?.getBrowserState;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取 Browser Use 状态");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopBrowserUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function getDesktopComputerState(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.getComputerState;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2236,14 +2247,14 @@ export function desktopBackgroundRestartAvailable(): boolean {
 }
 export async function reloadDesktopComputerPermissions(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.reloadComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function openDesktopComputerAccessibilitySettings(): Promise<void> {
   const invoke = desktopSecretBridge()?.openComputerAccessibilitySettings;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
 }
@@ -2251,14 +2262,14 @@ export async function requestDesktopComputerPermissions(): Promise<{
   accessibility: boolean; screenRecording: boolean;
 }> {
   const invoke = desktopSecretBridge()?.requestComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function openDesktopComputerScreenRecordingSettings(): Promise<void> {
   const invoke = desktopSecretBridge()?.openComputerScreenRecordingSettings;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopComputerUseOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
 }
@@ -2612,7 +2623,7 @@ export function listChatSecretResults(sessionKey: string) {
 }
 export async function localSpeechStatus(request = false): Promise<LocalSpeechStatus> {
   const bridge = desktopSecretBridge(), invoke = request ? bridge?.requestLocalSpeech : bridge?.getLocalSpeechStatus;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "请在桌面应用中开启本机语音识别");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopLocalSpeechOnly"));
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2624,14 +2635,14 @@ export function listChatSecretDisclosures(sessionKey: string) {
 }
 export async function decideChatSecretDisclosure(sessionKey: string, disclosureId: string, choice: "original" | "retry" | "cancel") {
   const invoke = desktopSecretBridge()?.decideChatSecretDisclosure;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "请在桌面应用中确认这次发送");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopConfirmSendOnly"));
   const result = await invoke(sessionKey, disclosureId, choice);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function readChatSecretResult(sessionKey: string, receiptId: string) {
   const invoke = desktopSecretBridge()?.readChatSecretResult;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取原始操作结果");
+  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", i18next.t("apiErrors.desktopSecretResultOnly"));
   const result = await invoke(sessionKey, receiptId);
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
