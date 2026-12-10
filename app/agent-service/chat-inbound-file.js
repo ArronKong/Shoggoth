@@ -2,9 +2,12 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFile, execFileSync } = require("node:child_process");
+const { promisify } = require("node:util");
 const { ensureAgentWorkspace } = require("./chat-workspace");
 const { serviceError } = require("./security");
+
+const execFileAsync = promisify(execFile);
 
 const unsafe = () => serviceError("UNSAFE_PATH", "Agent 附件接收路径无效");
 
@@ -78,9 +81,47 @@ function deliverInboundFile(workspaceOrPaths, ...args) {
   return deliverToWorkspace(root, attachment, original);
 }
 
+async function existingCopyAsync(target) {
+  let stat;
+  try {
+    stat = await fs.promises.lstat(target);
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+  if (!stat.isFile() || stat.nlink !== 1 || await fs.promises.realpath(target) !== target) throw unsafe();
+  return true;
+}
+
+async function deliverToWorkspaceAsync(root, attachment, original) {
+  const name = path.basename(original);
+  const target = inboundTarget(root, attachment.id, name);
+  if (!await existingCopyAsync(target)) {
+    try {
+      await execFileAsync(process.execPath, [__filename, root, attachment.id, name, original], {
+        cwd: root, env: { ELECTRON_RUN_AS_NODE: "1" }, timeout: 30_000,
+      });
+    } catch (error) {
+      if (error.stderr?.toString().trim() === "UNSAFE_PATH") throw unsafe();
+      throw serviceError("CHAT_ATTACHMENT_DELIVERY_FAILED", "附件未能写入 Agent 的 inbound 目录", error);
+    }
+  }
+  return target;
+}
+
+async function deliverInboundFileAsync(workspaceOrPaths, ...args) {
+  if (typeof workspaceOrPaths === "string") {
+    const [attachment, original] = args;
+    return deliverToWorkspaceAsync(workspaceOrPaths, attachment, original);
+  }
+  const [profileId, attachment, original] = args;
+  const root = await fs.promises.realpath(ensureAgentWorkspace(workspaceOrPaths, profileId));
+  return deliverToWorkspaceAsync(root, attachment, original);
+}
+
 if (require.main === module) {
   try { publish(...process.argv.slice(2)); }
   catch (error) { process.stderr.write(error.code || "CHAT_ATTACHMENT_DELIVERY_FAILED"); process.exitCode = 1; }
 }
 
-module.exports = { deliverInboundFile };
+module.exports = { deliverInboundFile, deliverInboundFileAsync };
