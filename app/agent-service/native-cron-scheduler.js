@@ -17,6 +17,7 @@ const {
   TERMINAL_WORK_RUN_STATUSES,
 } = require("./work-run");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const TIMER_RETRY_DELAY_MS = 1_000;
@@ -162,13 +163,6 @@ function parseOccurrenceIntentKey(value) {
     disposition: match[3],
     scheduledAt,
   });
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validOpaqueId(value, maxLength = 128) {

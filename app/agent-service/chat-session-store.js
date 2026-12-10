@@ -14,6 +14,7 @@ const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const { serviceError } = require("./security");
 const { agentWorkspaceRoot, ensureAgentWorkspace, managedChatWorkspace, isMainCreation, wasChatWorkspaceMigrated } = require("./chat-workspace");
 const { validModelSettings } = require("./chat-model-settings");
+const { exactObject } = require("../core/object-json-helpers");
 
 const CHAT_SESSION_STORE_VERSION = 8;
 const MAX_RETIRED_RUNTIME_SESSIONS = 4096;
@@ -67,13 +68,6 @@ const CREATE_OPERATION_FIELDS = Object.freeze([
 
 function chatSessionError(code, message) {
   return serviceError(code, message);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function clone(value) {

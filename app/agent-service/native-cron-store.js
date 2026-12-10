@@ -17,6 +17,7 @@ const { serviceError } = require("./security");
 const { CronAuthorizationStore } = require("./cron-authorization-store");
 const { validCronModelSelection, sameCronModel } = require("./native-cron-model");
 const { NativeCronRecoveryStore } = require("./native-cron-recovery-store");
+const { exactObject, stableJson: canonicalJson } = require("../core/object-json-helpers");
 
 const NATIVE_CRON_STORE_VERSION = 3;
 const MAX_NATIVE_CRON_STORE_BYTES = 64 * 1024 * 1024;
@@ -113,13 +114,6 @@ function snapshotOwnJson(value, ancestors = new Set()) {
   } finally {
     ancestors.delete(value);
   }
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => own(value, field));
 }
 
 function validOpaqueId(value, maxLength = 128) {
@@ -408,14 +402,6 @@ function validateContainerShape(value, version, operationNormalizer) {
 
 function validateContainer(value) {
   return validateContainerShape(value, NATIVE_CRON_STORE_VERSION, normalizeOperation);
-}
-
-function canonicalJson(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(value).sort().map((key) => (
-    `${JSON.stringify(key)}:${canonicalJson(value[key])}`
-  )).join(",")}}`;
 }
 
 function fingerprintOperation(kind, input) {

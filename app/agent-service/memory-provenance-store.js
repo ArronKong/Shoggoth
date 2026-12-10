@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { readPrivateFile, validatePrivateStat, validateDirectoryStat, writeFully } = require("./private-file");
 const { ensurePrivateDirectoryTree, lstatIfExists, serviceError } = require("./security");
+const { stableJson } = require("../core/object-json-helpers");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
@@ -17,13 +18,6 @@ function error(code, message) { return serviceError(code, message); }
 function hash(value) { return crypto.createHash("sha256").update(value, "utf8").digest("hex"); }
 function fileIdentity(stat) {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-}
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 function same(a, b) { return stableJson(a) === stableJson(b); }
 function optionalId(value) { return value === null || (typeof value === "string" && ID.test(value)); }

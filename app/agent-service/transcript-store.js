@@ -38,6 +38,7 @@ const MAX_USAGE_TOOL_ROWS = 32;
 const MAX_USAGE_ACTIVITY_ROWS = 240;
 const { normalizeBorrowedMemoryRefs, extractBorrowedMemoryRefs, mergeBorrowedMemoryRefs,
   isReferentialMemoryRequest, sanitizeBorrowedToolContent } = require("./shoggoth-memory/borrowed-memory-provenance.cjs");
+const { stableJson } = require("../core/object-json-helpers");
 
 function transcriptError(code, message) {
   return serviceError(code, message);
@@ -53,16 +54,6 @@ const INDEX_CHAIN_SEED = sha256("shoggoth-transcript-index-v2-published-notices"
 
 function fileIdentity(stat) {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-}
-
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => (
-      `${JSON.stringify(key)}:${stableJson(value[key])}`
-    )).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 // Journal events and saved context bodies are plain JSON trees.

@@ -30,5 +30,6 @@
   "shoggoth-memory-review-regression.cjs",
   "core-test-runner-unit.cjs",
   "native-prompt-ledger-unit.cjs",
-  "backend-name-branch-ratchet-unit.cjs"
+  "backend-name-branch-ratchet-unit.cjs",
+  "object-json-helpers-unit.cjs"
 ]

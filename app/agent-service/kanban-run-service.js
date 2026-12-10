@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { serviceError } = require("./security");
 const { canonicalWorkspace } = require("./work-run");
+const { exactObject } = require("../core/object-json-helpers");
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
@@ -73,13 +74,6 @@ function probeDataProperty(target, property) {
   } catch {
     return { ok: false, found: false, value: undefined };
   }
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validOpaqueId(value, maxLength = 128) {

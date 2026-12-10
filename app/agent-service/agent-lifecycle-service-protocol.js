@@ -2,6 +2,9 @@
 
 const { MAX_FRAME_BYTES, validateChatServiceResult } = require("./chat-service-protocol");
 const { GREETING_LOCALES } = require("./agent-greeting");
+const { ownDataObject: isOwnDataObject, exactObject: isExactObject } = require("../core/object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectNonEnumerable: true });
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true, rejectNonEnumerable: true });
 
 const AGENT_LIFECYCLE_METHODS = Object.freeze([
   "agent.create",
@@ -50,21 +53,6 @@ function protocolError(code) {
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
   return error;
-}
-
-function ownDataObject(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Reflect.ownKeys(value).every((key) => {
-      if (typeof key !== "string") return false;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
-    });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validString(value, maxBytes, nullable = false) {

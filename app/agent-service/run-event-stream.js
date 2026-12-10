@@ -8,6 +8,7 @@ const {
   jsonlBytes,
 } = require("./event-buffer");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
@@ -23,13 +24,6 @@ function streamError(code, message) {
 function validOpaqueId(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 128
     && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function requirePositiveLimit(value, name) {

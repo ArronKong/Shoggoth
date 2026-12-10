@@ -13,6 +13,7 @@ const {
 const { runtimeBinding } = require("./runtime-adapter");
 const { serviceError } = require("./security");
 const { canonicalWorkspace } = require("./work-run");
+const { exactObject } = require("../core/object-json-helpers");
 
 const OWNERSHIP_VERSION = 2;
 const MAX_OWNERSHIP_BYTES = 8 * 1024 * 1024;
@@ -34,13 +35,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 function ownershipError(code, message) {
   return serviceError(code, message);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function clone(value) {

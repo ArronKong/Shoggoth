@@ -2,6 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const { assertHttpUrl, normalizeOptionalString } = require("./model-validation");
+const { stableJson } = require("./object-json-helpers");
 
 const PROVIDER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MODEL_BASIC_FIELDS = new Set(["id", "name", "contextWindow", "maxTokens", "reasoning", "catalogId"]);
@@ -219,15 +220,6 @@ function normalizeModelDeleteSpec(input = {}) {
     sourceKey: sourceModelId ? modelIdentityKey(providerKey, sourceModelId) : modelIdentityKey(providerKey, "*"),
     target: null,
   });
-}
-
-/** 递归排序对象键，生成与对象插入顺序无关的确定性 JSON 文本。 */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /** 计算 safeSpec 的稳定 SHA-256 摘要，并防止凭证进入可记录对象。 */

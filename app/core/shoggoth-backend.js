@@ -125,6 +125,9 @@ const { OFFICIAL_SKILL_METHODS, OFFICIAL_SKILL_PUBLIC_MESSAGES,
 const { APPLE_DEVICE_METHODS, APPLE_DEVICE_PUBLIC_MESSAGES,
   validateAppleDeviceParams, validateAppleDeviceResult } = require("./apple-device-contract");
 const { validateExternalPluginAuditPage } = require("./plugin-external-audit-dto");
+const { ownDataObject: isOwnDataObject, exactObject: isExactObject } = require("./object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectNonEnumerable: true });
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true, rejectNonEnumerable: true });
 
 const SERVICE_TIMEOUT_MS = 5_000;
 const MCP_REGISTRY_TIMEOUT_MS = 20_000;
@@ -497,22 +500,6 @@ function observeRunProgress(state, run, now, madeProgress) {
     : state.progressTools?.size ? "tool" : state.lastStartupStage === "compacting" ? "compaction"
       : ["queued", "starting"].includes(state.lastStatus ?? run.status) ? "preparation" : "runtime";
   return { stage: `client_observer_quiet_${stage}`, durationMs: now - previous.since };
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  return Reflect.ownKeys(value).every((key) => {
-    if (typeof key !== "string") return false;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function boundedIntegerOption(options, name, fallback, min, max) {

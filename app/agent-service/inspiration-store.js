@@ -18,6 +18,7 @@ const { MEDIA_SCHEMA, InspirationMediaStore, validAttachments, validInspirationA
 const { readInspirationArchive } = require("./inspiration-archive");
 const { EXTERNAL_BACKENDS, EXTERNAL_STATUSES, EXTERNAL_TERMINAL,
   validExternalSnapshot, validateExternalInspirationResult } = require("../external-inspiration-protocol");
+const { stableJson: canonicalJson } = require("../core/object-json-helpers");
 
 const INSPIRATION_STORE_VERSION = 3;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -47,13 +48,6 @@ const textValue = (value, max, empty = false) => typeof value === "string"
   && (empty || value.trim().length > 0) && value.isWellFormed() && !value.includes("\0")
   && Buffer.byteLength(JSON.stringify(value), "utf8") <= max;
 const fail = (code, message) => { throw serviceError(code, message); };
-
-function canonicalJson(value) {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
 
 function fingerprint(kind, input) {
   return crypto.createHash("sha256").update(canonicalJson({ kind, input })).digest("hex");

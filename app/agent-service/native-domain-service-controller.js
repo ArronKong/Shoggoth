@@ -15,6 +15,8 @@ const {
 const { computeNextOccurrence, normalizeSchedule } = require("./native-cron-store");
 const { sameCronModel } = require("./native-cron-model");
 const { TERMINAL_WORK_RUN_STATUSES } = require("./work-run");
+const { ownDataObject: isOwnDataObject } = require("../core/object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectUndefined: true });
 
 const TRUSTED_LOCAL_ACTOR_ID = "shoggoth-local-user";
 // 合法 request id 最坏可由 256 个 JSON `\uXXXX` 控制字符组成。
@@ -40,18 +42,6 @@ function requireMethods(value, methods, name) {
   if (!value || methods.some((method) => typeof value[method] !== "function")) {
     throw new TypeError(`NativeDomainServiceController 需要 ${name}`);
   }
-}
-
-function ownDataObject(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
-  });
 }
 
 function probeOwnDataValue(value, key) {

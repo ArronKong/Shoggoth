@@ -72,6 +72,7 @@ const { FEDERATION_TASK_MAX_TIMEOUT_MS, validFederationTaskTimeout } = require("
 const { searchProductHelp } = require("./product-help-catalog");
 const { ProductHelpService } = require("./product-help-service");
 const { validCronModelSelection } = require("./native-cron-model");
+const { stableJson: canonicalJson } = require("../core/object-json-helpers");
 // MCP helper 进程只需要工具 schema 与参数校验，不能因为共享常量而加载
 // Native Store / ProductStore。这里固定的值就是对外 MCP 协议上限；领域
 // Controller 仍在 Service 侧做第二次权威校验。
@@ -2304,14 +2305,6 @@ function compactComputerSnapshotForFrame(result) {
 
 function sameJson(left, right) {
   try { return JSON.stringify(left) === JSON.stringify(right); } catch { return false; }
-}
-
-function canonicalJson(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(value).sort().map((key) => (
-    `${JSON.stringify(key)}:${canonicalJson(value[key])}`
-  )).join(",")}}`;
 }
 
 function fingerprintMcpToolCall(name, args) {

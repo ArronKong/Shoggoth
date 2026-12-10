@@ -21,6 +21,7 @@ const {
 
 const { AppStateHostReader } = require("./app-state-host-reader");
 const { AppManagementHost } = require("./app-management-host");
+const { exactObject } = require("./core/object-json-helpers");
 
 const MAX_OPERATIONS = 1024;
 const PUBLIC_ERROR_CODES = new Set([
@@ -33,13 +34,6 @@ const PUBLIC_ERROR_CODES = new Set([
   "FEDERATION_TASK_NOT_FOUND", "FEDERATION_TASK_STATE_CONFLICT",
   "FEDERATION_COMMIT_UNCERTAIN", "APP_MANAGE_RESOURCE_CHANGED", "APP_MANAGE_OUTCOME_UNKNOWN", "APP_MANAGE_CAPACITY", "APP_MANAGE_OPERATION_UNSUPPORTED", "APP_STATE_CURSOR_INVALID", "APP_STATE_CURSOR_EXPIRED", "APP_STATE_RESPONSE_TOO_LARGE",
 ]);
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
 
 function hostError(code) {
   return serviceError(PUBLIC_ERROR_CODES.has(code) ? code : "AGENT_OPERATION_FAILED", code);
