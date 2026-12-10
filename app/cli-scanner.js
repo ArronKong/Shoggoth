@@ -368,8 +368,59 @@ async function resolveCliInfo(name, cliPath) {
   return { version, summary: summary || null, help };
 }
 
+const CLI_EXECUTION_LIMIT = 2;
+
+function canonicalExecutablePath(candidate) {
+  if (typeof candidate !== "string" || !path.isAbsolute(candidate)) return null;
+  try {
+    const canonical = fs.realpathSync.native(candidate);
+    const stat = fs.statSync(canonical);
+    fs.accessSync(canonical, fs.constants.X_OK);
+    return stat.isFile() ? canonical : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 维护最近一次 CLI 扫描的可执行文件白名单与并发上限，供 HTTP 与 IPC 共享。 */
+function createCliExecutionGate() {
+  let allowlist = new Map();
+  let active = 0;
+  return {
+    remember(tools) {
+      const next = new Map();
+      for (const tool of Array.isArray(tools) ? tools : []) {
+        const canonical = canonicalExecutablePath(tool?.path);
+        if (!canonical || next.has(canonical)) continue;
+        next.set(canonical, {
+          name: String(tool?.name || path.basename(canonical)),
+          path: canonical,
+        });
+      }
+      allowlist = next;
+    },
+    resolve(candidate) {
+      const canonical = canonicalExecutablePath(candidate);
+      return canonical ? allowlist.get(canonical) || null : null;
+    },
+    acquire() {
+      if (active >= CLI_EXECUTION_LIMIT) return null;
+      active += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        active -= 1;
+      };
+    },
+  };
+}
+
 module.exports = {
   CLI_CATEGORIES,
+  CLI_EXECUTION_LIMIT,
+  canonicalExecutablePath,
+  createCliExecutionGate,
   categorizeCli,
   scanInstalledClis,
   resolveCliVersion,
