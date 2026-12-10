@@ -360,7 +360,7 @@ test("OpenClaw fingerprint binds selected authority and kernel capabilities with
                 sourceConfigSha256: "c".repeat(64),
                 method:
                   "deny-default-seatbelt-original-auth-sqlite-read-only-no-original-write-no-network-no-fork-no-keychain;anonymous-FD3-only-selected-key",
-                credentialChannel: "private-anonymous-FD3;no-stdout-stderr-env-file",
+                credentialChannel: "private-anonymous-FD3;no-stdout-stderr-env-file", // gitleaks:allow -- Non-secret transport description
                 sourceOriginalWriteAllowed: false,
                 networkAllowed: false,
                 keychainAllowed: false,
@@ -385,7 +385,7 @@ test("OpenClaw fingerprint binds selected authority and kernel capabilities with
           },
         ],
       },
-    }; // gitleaks:allow -- Non-secret transport description
+    };
   };
   const left = make("left"),
     right = make("right"),

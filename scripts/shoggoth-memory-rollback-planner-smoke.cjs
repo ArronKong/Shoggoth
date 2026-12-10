@@ -393,8 +393,8 @@ test("legacy search must not gain visibility of restricted or secret text hidden
   const f = fixture(t);
   await f.store.upsert(item("restricted", { sensitivity: "restricted" }));
   await f.store.upsert(
-    item("synthetic-secret", { content: "api_key = sk-test1234567890abcdef1234567890abcdef" }),
-  ); // gitleaks:allow -- Synthetic test-only marker
+    item("synthetic-secret", { content: "api_key = sk-test1234567890abcdef1234567890abcdef" }), // gitleaks:allow -- Synthetic test-only marker
+  );
   f.stop();
   const plan = f.plan();
   assert.deepEqual(

@@ -131,10 +131,14 @@ async function fixture() {
     value.rpc.dispatch(PREFIX + method, params, context);
   value.openOwner = (input, holderEpoch = "fixture-main-holder") =>
     value.call("owner.open", { scope: input, holderEpoch });
-  value.prepare = (input, action = "set", secret = "fixture-private-key-canary-0001") =>
+  value.prepare = (
+    input,
+    action = "set",
+    secret = "fixture-private-key-canary-0001", // gitleaks:allow -- synthetic canary
+  ) =>
     value.call("prepare", {
       scope: input,
-      action, // gitleaks:allow -- synthetic canary
+      action,
       ...(action === "set" ? { secret } : {}),
     });
   value.read = (input, owner, recovery) =>
@@ -346,8 +350,8 @@ test("wire capture freezes original operation before asynchronous authorization"
     input.operationId = "mutated-operation";
     input.requestDigest = digest("mutated");
     input.baseUrl = "https://foreign.invalid/v1";
-    params.secret = "fixture-mutated-wire-key-canary-0002";
-    params.action = "clear"; // gitleaks:allow -- synthetic canary
+    params.secret = "fixture-mutated-wire-key-canary-0002"; // gitleaks:allow -- synthetic canary
+    params.action = "clear";
     const dto = await pending;
     assert.equal(dto.operationId, original.operationId);
     const owner = await value.openOwner(original);

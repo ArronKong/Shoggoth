@@ -54,7 +54,7 @@ const { scanDirectory } = require("./check-release-private-keys.cjs");
     );
     for (const setting of [
       "//registry.npmjs.org/:_authToken=${NPM_TOKEN}",
-      "_auth=cGxhY2Vob2xkZXI=",
+      "_auth=cGxhY2Vob2xkZXI=", // gitleaks:allow -- placeholder npm credentials that the scanner fixture must reject
       "_password=cGxhY2Vob2xkZXI=", // gitleaks:allow -- placeholder npm credentials that the scanner fixture must reject
       "registry=https://user:pass@registry.example/",
       "email=user@example.com",

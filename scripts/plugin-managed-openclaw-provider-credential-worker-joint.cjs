@@ -555,8 +555,13 @@ async function setup(label = "main", providerKey = "local") {
     health: () => read(path.join(client.getStatus().dataRoot, "controlled-health.json")),
   };
 }
-async function acquire(f, id, name, action = "set", secret = "synthetic-joint-key-1") {
-  // gitleaks:allow -- synthetic fixture key
+async function acquire(
+  f,
+  id,
+  name,
+  action = "set",
+  secret = "synthetic-joint-key-1", // gitleaks:allow -- synthetic fixture key
+) {
   const safeSpec = normalizeModelChangeRequest({
     providerKey: f.providerKey,
     sourceModelId: "old",
@@ -652,10 +657,10 @@ async function main() {
     ),
     true,
   );
-  assert.equal(read(f.file).models.providers.local.apiKey, "synthetic-joint-key-1");
+  assert.equal(read(f.file).models.providers.local.apiKey, "synthetic-joint-key-1"); // gitleaks:allow -- synthetic fixture key
   await restart(f, first);
   const status = await finish(f, first);
-  assert.equal(status.hasSecret, true); // gitleaks:allow -- synthetic fixture key
+  assert.equal(status.hasSecret, true);
   assert.equal(
     fs.readFileSync(paths.encryptedSecretsPath, "utf8").includes("synthetic-joint-key-1"),
     false,

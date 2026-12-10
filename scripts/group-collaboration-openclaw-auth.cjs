@@ -392,7 +392,7 @@ function selectExistingAuthority({
       ownedHelperSource: ownedHelper,
       ownedCodeByteEquality: true,
       helperSourceSha256: helperHash,
-      credentialChannel: "private-anonymous-FD3;no-stdout-stderr-env-file",
+      credentialChannel: "private-anonymous-FD3;no-stdout-stderr-env-file", // gitleaks:allow -- Non-secret transport description
       sourceOriginalWriteAllowed: false,
       networkAllowed: false,
       keychainAllowed: false,
@@ -405,7 +405,7 @@ function selectExistingAuthority({
       },
       canaryChecks: reply.canaryChecks,
     },
-  }); // gitleaks:allow -- Non-secret transport description
+  });
   return Object.freeze({
     evidence,
     applyToProvider: (target) => {

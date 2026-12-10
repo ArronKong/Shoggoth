@@ -1191,9 +1191,13 @@ test("locked/missing/kind mismatch/未知 profile 都返回结构化错误且不
       }),
     );
     putProfile(mismatch.productStore, "runtime-mismatch", "provider-mismatch");
-    await mismatch.secretStore.put("credential-mismatch", "mismatch-secret-canary-0001", {
-      kind: "ollama",
-    }); // gitleaks:allow -- synthetic test fixture; not a usable credential
+    await mismatch.secretStore.put(
+      "credential-mismatch",
+      "mismatch-secret-canary-0001", // gitleaks:allow -- synthetic test fixture; not a usable credential
+      {
+        kind: "ollama",
+      },
+    );
     const codexHome = prepareCodexHome(mismatch.paths, "runtime-mismatch");
     await assert.rejects(
       mismatch.bridge.prepareRuntime({

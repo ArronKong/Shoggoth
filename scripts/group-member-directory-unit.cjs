@@ -28,8 +28,8 @@ const RESEARCH_IDENTITY = [
   "- 发现约束",
   "",
   "<!-- 私密备注：只给自己看 -->",
-  "api_key = sk-live-abcdefghijklmnopqrstuvwx1234567890",
-  "", // gitleaks:allow -- Synthetic test-only marker
+  "api_key = sk-live-abcdefghijklmnopqrstuvwx1234567890", // gitleaks:allow -- Synthetic test-only marker
+  "",
 ].join("\n");
 
 function fixture(t, options = {}) {

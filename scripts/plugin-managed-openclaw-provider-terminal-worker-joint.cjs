@@ -617,8 +617,13 @@ async function setup(label = "main", providerKey = "local", relayRecovery = fals
         .map((line) => JSON.parse(line)),
   };
 }
-async function acquire(f, id, name, action = "set", secret = "synthetic-joint-key-1") {
-  // gitleaks:allow -- synthetic fixture key
+async function acquire(
+  f,
+  id,
+  name,
+  action = "set",
+  secret = "synthetic-joint-key-1", // gitleaks:allow -- synthetic fixture key
+) {
   const safeSpec = normalizeModelChangeRequest({
     providerKey: f.providerKey,
     sourceModelId: "old",

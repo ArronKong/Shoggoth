@@ -887,9 +887,8 @@ test("missing/invalid JWTs and native API keys are never treated as ChatGPT logi
     {},
     { authMethod: "apikey", authToken: token() },
     { authMethod: "chatgpt", authToken: "bad" },
-    { authMethod: "chatgpt", authToken: "a.eyJleHAiOjEyM30.b" },
+    { authMethod: "chatgpt", authToken: "a.eyJleHAiOjEyM30.b" }, // gitleaks:allow -- synthetic test fixture; not a usable credential
   ]) {
-    // gitleaks:allow -- synthetic test fixture; not a usable credential
     assert.equal(nativeChatGptTokens(input), null);
   }
 });

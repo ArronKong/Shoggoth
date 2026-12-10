@@ -3207,8 +3207,8 @@ test("OpenClaw 授权 profile 管理：脱敏列表 / api_key 写入 / oauth 拒
           "openrouter:default": {
             type: "api_key",
             provider: "openrouter",
-            key: "sk-or-v1-secret-tail",
-          }, // gitleaks:allow -- synthetic test fixture; not a usable credential
+            key: "sk-or-v1-secret-tail", // gitleaks:allow -- synthetic test fixture; not a usable credential
+          },
           "mm:default": {
             type: "oauth",
             provider: "mm",
@@ -3247,10 +3247,10 @@ test("OpenClaw 授权 profile 管理：脱敏列表 / api_key 写入 / oauth 拒
         [
           "openrouter:default",
           {
-            profile: { type: "api_key", provider: "openrouter", key: "sk-or-v1-secret-tail" },
+            profile: { type: "api_key", provider: "openrouter", key: "sk-or-v1-secret-tail" }, // gitleaks:allow -- synthetic test fixture; not a usable credential
             agents: ["main"],
           },
-        ], // gitleaks:allow -- synthetic test fixture; not a usable credential
+        ],
       ]);
 
     const listed = await backend.listModelAuthProfiles();

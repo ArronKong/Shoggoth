@@ -1359,9 +1359,12 @@ test("dynamic public header names cannot carry new or existing keys into ledger"
   using({}, async (f) => {
     await rejected(
       () =>
-        create(f, { secret: "fixtureKeyABC_12345", headers: { "X-fixtureKeyABC_12345": "ok" } }),
+        create(f, {
+          secret: "fixtureKeyABC_12345", // gitleaks:allow -- Synthetic test-only marker
+          headers: { "X-fixtureKeyABC_12345": "ok" },
+        }),
       "MEMORY_OWNER_INVALID",
-    ); // gitleaks:allow -- Synthetic test-only marker
+    );
     assert.equal(f.secretStore.puts, 0);
     assert.equal(fs.existsSync(f.controller.file), false);
   }));
