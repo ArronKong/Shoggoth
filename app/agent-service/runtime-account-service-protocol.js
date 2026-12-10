@@ -2,6 +2,16 @@
 
 const { RUNTIME_ACCOUNT_RUNTIMES } = require("./runtime-account");
 const { validQuotaSnapshot } = require("../core/oauth-account-quota");
+const {
+  cloneShallowOwnData: cloneObject,
+  createProtocolErrorFactory,
+  createPublicErrorMapper,
+  exactObject,
+  ownDataObject,
+  validInteger,
+  validOpaqueId: validId,
+  validString,
+} = require("./service-protocol-common");
 const RUNTIME_ACCOUNT_QUOTA_RUNTIMES = new Set(["codex", "grok-build", "deepseek-harness", "claude-code"]);
 
 const RUNTIME_ACCOUNT_SERVICE_METHODS = Object.freeze([
@@ -32,7 +42,6 @@ const PROMPT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
 const LOGIN_STAGES = new Set(["starting", "installing", "waiting"]);
 const RUNTIME_ACCOUNT_SERVICE_METHOD_SET = new Set(RUNTIME_ACCOUNT_SERVICE_METHODS);
 const RUNTIME_SET = new Set(RUNTIME_ACCOUNT_RUNTIMES);
-const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const AUTH_STATUSES = new Set([
   "starting", "waiting", "succeeded", "failed", "canceling", "canceled",
   "timed_out", "interrupted", "unknown",
@@ -59,49 +68,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   INTERNAL_ERROR: "Service 内部请求处理失败",
 });
 
-function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
-  const error = new Error(PUBLIC_MESSAGES[safeCode]);
-  error.code = safeCode;
-  return error;
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
-
-function validString(value, maxBytes, nullable = false) {
-  if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
-}
-
-function validId(value, nullable = false) {
-  return validString(value, 128, nullable) && (value === null || ID_PATTERN.test(value));
-}
-
-function validInteger(value, nullable = false) {
-  return (nullable && value === null) || (Number.isSafeInteger(value) && value >= 0);
-}
-
-function cloneObject(value) {
-  return Object.fromEntries(Object.keys(value).map((key) => [
-    key, Object.getOwnPropertyDescriptor(value, key).value,
-  ]));
-}
+const protocolError = createProtocolErrorFactory(PUBLIC_MESSAGES);
 
 function validatePageParams(params, includeAccount) {
   const fields = includeAccount
@@ -117,8 +84,7 @@ function validatePageParams(params, includeAccount) {
 
 // Text that may be empty (an option value, a condition, an optional input).
 function validText(value, maxBytes) {
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return validString(value, maxBytes, { allowEmpty: true });
 }
 
 function validProviderId(value) {
@@ -427,17 +393,7 @@ function validateRuntimeAccountServiceResult(method, result) {
   throw protocolError("RUNTIME_ACCOUNT_RESPONSE_INVALID");
 }
 
-function mapRuntimeAccountServiceError(error) {
-  let code = null;
-  try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && typeof descriptor.value === "string") code = descriptor.value;
-  } catch {}
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
-  return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });
-}
+const mapRuntimeAccountServiceError = createPublicErrorMapper(PUBLIC_MESSAGES);
 
 module.exports = {
   RUNTIME_ACCOUNT_QUOTA_RUNTIMES,

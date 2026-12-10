@@ -25,13 +25,27 @@ const {
 const { WORK_RUN_STATUSES } = require("./work-run");
 const { validScheduleRecovery } = require("./native-cron-recovery-store");
 const { validCronModelSelection } = require("./native-cron-model");
+const {
+  createCanonicalCloner,
+  createProtocolErrorFactory,
+  createPublicErrorMapper,
+  createResponseFrameSizer,
+  exactObject: sharedExactObject,
+  jsonlBytes: sharedJsonlBytes,
+  ownDataObject: sharedOwnDataObject,
+  probeOwnDataValue,
+  queryForPage,
+  validOpaqueId,
+  validRequestId,
+  validString,
+  validTimestamp,
+  validUuid,
+} = require("./service-protocol-common");
 
 const MAX_CONTENT_PREVIEW_BYTES = 512;
 const MAX_CONTENT_READ_BYTES = 32 * 1024;
 const MAX_QUERY_POSITION_BYTES = 256;
 const MAX_TEXT_BYTES = 1024 * 1024;
-const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 
@@ -197,13 +211,7 @@ const CONTENT_CHUNK_FIELDS = Object.freeze([
   "text", "offsetBytes", "totalBytes", "sha256", "nextCursor", "hasMore",
 ]);
 
-function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
-  const error = new Error(PUBLIC_MESSAGES[safeCode]);
-  error.code = safeCode;
-  return error;
-}
+const protocolError = createProtocolErrorFactory(PUBLIC_MESSAGES);
 
 function failParams(code = "INVALID_PARAMS") {
   throw protocolError(code);
@@ -213,59 +221,9 @@ function failResponse(code = "DOMAIN_RESPONSE_INVALID") {
   throw protocolError(code);
 }
 
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
-  });
-}
-
-function probeOwnDataValue(value, key) {
-  try {
-    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-      return { ok: true, found: false, value: undefined };
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
-      return { ok: true, found: false, value: undefined };
-    }
-    return { ok: true, found: true, value: descriptor.value };
-  } catch {
-    return { ok: false, found: false, value: undefined };
-  }
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
-
-function validString(value, maxBytes, options = {}) {
-  if (options.nullable && value === null) return true;
-  return typeof value === "string"
-    && (options.allowEmpty === true || value.length > 0)
-    && value.isWellFormed()
-    && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
-}
-
-function validOpaqueIdWithLimit(value, maxBytes) {
-  return validString(value, maxBytes) && OPAQUE_ID_PATTERN.test(value);
-}
-
-function validOpaqueId(value) {
-  return validOpaqueIdWithLimit(value, 128);
-}
-
-function validUuid(value) {
-  return typeof value === "string" && UUID_PATTERN.test(value);
-}
+const ownDataObject = (value) => sharedOwnDataObject(value, { rejectUndefined: true });
+const exactObject = (value, fields) => sharedExactObject(value, fields, { rejectUndefined: true });
+const validOpaqueIdWithLimit = (value, maxBytes) => validOpaqueId(value, { maxBytes });
 
 function validSlug(value) {
   return validString(value, 64) && SLUG_PATTERN.test(value);
@@ -274,10 +232,6 @@ function validSlug(value) {
 function validWorkRunId(value, nullable = false) {
   if (nullable && value === null) return true;
   return validOpaqueId(value);
-}
-
-function validTimestamp(value, nullable = false) {
-  return (nullable && value === null) || (Number.isSafeInteger(value) && value >= 0);
 }
 
 function validLimit(value) {
@@ -296,50 +250,12 @@ function validSha256(value) {
   return typeof value === "string" && SHA256_PATTERN.test(value);
 }
 
-function cloneCanonical(value, depth = 0, ancestors = new Set()) {
-  if (depth > 64) failResponse();
-  if (value === null || typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    if (!value.isWellFormed()) failResponse();
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) failResponse();
-    return value;
-  }
-  if (!value || typeof value !== "object" || ancestors.has(value)) failResponse();
-  ancestors.add(value);
-  try {
-    if (Array.isArray(value)) {
-      const keys = Object.keys(value);
-      if (keys.length !== value.length) failResponse();
-      return keys.map((key, index) => {
-        if (key !== String(index)) failResponse();
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        if (!descriptor || descriptor.get || descriptor.set || !descriptor.enumerable
-          || descriptor.value === undefined) failResponse();
-        return cloneCanonical(descriptor.value, depth + 1, ancestors);
-      });
-    }
-    if (!ownDataObject(value)) failResponse();
-    const output = {};
-    for (const key of Object.keys(value)) {
-      Object.defineProperty(output, key, {
-        configurable: true,
-        enumerable: true,
-        writable: true,
-        value: cloneCanonical(
-          Object.getOwnPropertyDescriptor(value, key).value,
-          depth + 1,
-          ancestors,
-        ),
-      });
-    }
-    return output;
-  } finally {
-    ancestors.delete(value);
-  }
-}
+const cloneCanonical = createCanonicalCloner({
+  maxDepth: 64,
+  onInvalid: failResponse,
+  ownDataObjectOptions: { rejectUndefined: true },
+  rejectUndefinedArrayItems: true,
+});
 
 function cloneParams(value) {
   try {
@@ -349,16 +265,10 @@ function cloneParams(value) {
   }
 }
 
-function jsonlBytes(value) {
-  let encoded;
-  try {
-    encoded = JSON.stringify(value);
-  } catch {
-    failResponse();
-  }
-  if (typeof encoded !== "string") failResponse();
-  return Buffer.byteLength(`${encoded}\n`, "utf8");
-}
+const jsonlBytes = (value) => sharedJsonlBytes(value, {
+  onInvalid: failResponse,
+  requireString: true,
+});
 
 function validOperationBase(value, fields) {
   return exactObject(value, fields)
@@ -588,11 +498,6 @@ function validateDomainServiceParams(method, params) {
   }
   if (!valid) failParams();
   return cloneParams(params);
-}
-
-function validRequestId(value) {
-  return (typeof value === "string" && validString(value, 256))
-    || (typeof value === "number" && Number.isFinite(value));
 }
 
 function validateDomainServiceRequest(request) {
@@ -1055,22 +960,17 @@ const PAGED_METHOD_FIELDS = Object.freeze({
   "cron.run.list": "runs",
 });
 
-function queryForPage(method, params) {
-  const queryParams = { ...params };
-  delete queryParams.cursor;
-  return { method, params: queryParams };
-}
-
 function validResponseId(value) {
   return value === null || validRequestId(value);
 }
 
-function responseFrameBytes(responseId, result) {
-  const bytes = jsonlBytes({ id: responseId, ok: true, result });
-  if (bytes > MAX_FRAME_BYTES) failResponse("RESPONSE_TOO_LARGE");
-  if (!validResponseId(responseId)) failResponse();
-  return bytes;
-}
+const responseFrameBytes = createResponseFrameSizer({
+  maxFrameBytes: MAX_FRAME_BYTES,
+  onInvalid: failResponse,
+  onTooLarge: () => failResponse("RESPONSE_TOO_LARGE"),
+  checkResponseIdFirst: false,
+  requireString: true,
+});
 
 function validateListItem(method, item, params) {
   if (method === "kanban.board.list") return validateBoard(item);
@@ -1141,12 +1041,6 @@ function paginateDomainServiceItems(options = {}) {
   }, params);
   responseFrameBytes(options.responseId, result);
   return result;
-}
-
-function contentQuery(method, params) {
-  const queryParams = { ...params };
-  delete queryParams.cursor;
-  return { method, params: queryParams };
 }
 
 function contentCursorPosition(offsetBytes, meta) {
@@ -1224,7 +1118,7 @@ function chunkDomainContent(options = {}) {
     || typeof options.cursorCodec.decode !== "function") failResponse();
   const params = validateDomainServiceParams(options.method, options.params);
   const meta = createContentMeta(options.content);
-  const query = contentQuery(options.method, params);
+  const query = queryForPage(options.method, params);
   let offsetBytes = 0;
   if (params.cursor !== null) {
     let position;
@@ -1282,56 +1176,51 @@ function chunkDomainContent(options = {}) {
   return result;
 }
 
-function mapDomainServiceError(error, context = {}) {
-  const codeProbe = probeOwnDataValue(error, "code");
-  if (!codeProbe.ok) {
-    return Object.freeze({ code: "INTERNAL_ERROR", message: PUBLIC_MESSAGES.INTERNAL_ERROR });
-  }
-  const internalCode = codeProbe.found && typeof codeProbe.value === "string"
-    ? codeProbe.value : "";
-  let publicCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, internalCode)
-    ? internalCode : DIRECT_INTERNAL_ERROR_MAP[internalCode];
-  if (!publicCode && internalCode.endsWith("_COMMIT_UNCERTAIN")) {
-    const methodProbe = probeOwnDataValue(context, "method");
-    if (!methodProbe.ok) {
-      return Object.freeze({ code: "INTERNAL_ERROR", message: PUBLIC_MESSAGES.INTERNAL_ERROR });
+const mapDomainServiceError = createPublicErrorMapper(PUBLIC_MESSAGES, {
+  codeReadMode: "ownDescriptor",
+  directMap: DIRECT_INTERNAL_ERROR_MAP,
+  resolveCode: (internalCode, context = {}) => {
+    if (internalCode.endsWith("_COMMIT_UNCERTAIN")) {
+      const methodProbe = probeOwnDataValue(context, "method");
+      if (!methodProbe.ok) return "INTERNAL_ERROR";
+      if (methodProbe.found && typeof methodProbe.value === "string"
+        && DOMAIN_SERVICE_METHOD_SET.has(methodProbe.value)) {
+        if (methodProbe.value.startsWith("kanban.")) return "KANBAN_COMMIT_UNCERTAIN";
+        if (methodProbe.value.startsWith("cron.")) return "CRON_COMMIT_UNCERTAIN";
+      }
     }
-    if (methodProbe.found && typeof methodProbe.value === "string"
-      && DOMAIN_SERVICE_METHOD_SET.has(methodProbe.value)) {
-      if (methodProbe.value.startsWith("kanban.")) publicCode = "KANBAN_COMMIT_UNCERTAIN";
-      if (methodProbe.value.startsWith("cron.")) publicCode = "CRON_COMMIT_UNCERTAIN";
+    if (internalCode.startsWith("KANBAN_") && internalCode.endsWith("_CAPACITY")) return "KANBAN_CAPACITY";
+    if (internalCode.startsWith("CRON_") && internalCode.endsWith("_CAPACITY")) return "CRON_CAPACITY";
+    if (DOMAIN_INPUT_ERROR_CODES.has(internalCode)) return "INVALID_PARAMS";
+    if ((internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_"))
+      && (internalCode.endsWith("_NOT_FOUND") || internalCode.includes("REFERENCE_INVALID"))) {
+      return "STATE_CONFLICT";
     }
-  }
-  if (!publicCode && internalCode.startsWith("KANBAN_")
-    && internalCode.endsWith("_CAPACITY")) publicCode = "KANBAN_CAPACITY";
-  if (!publicCode && internalCode.startsWith("CRON_")
-    && internalCode.endsWith("_CAPACITY")) publicCode = "CRON_CAPACITY";
-  if (!publicCode && DOMAIN_INPUT_ERROR_CODES.has(internalCode)) publicCode = "INVALID_PARAMS";
-  if (!publicCode && (internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_"))
-    && (internalCode.endsWith("_NOT_FOUND") || internalCode.includes("REFERENCE_INVALID"))) {
-    publicCode = "STATE_CONFLICT";
-  }
-  if (!publicCode && (internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_"))
-    && (DOMAIN_STATE_ERROR_CODES.has(internalCode) || internalCode.endsWith("_CONFLICT")
-      || internalCode.endsWith("_STALE"))) publicCode = "STATE_CONFLICT";
-  if (!publicCode && internalCode.startsWith("KANBAN_")
-    && (internalCode.endsWith("_CLOSED") || internalCode.endsWith("_CLOSING")
-      || internalCode.endsWith("_POISONED") || internalCode.endsWith("_RUN_CORRUPT"))) {
-    publicCode = "KANBAN_UNAVAILABLE";
-  }
-  if (!publicCode && internalCode.startsWith("CRON_")
-    && (internalCode.endsWith("_CLOSED") || internalCode.endsWith("_CLOSING")
-      || internalCode.endsWith("_POISONED") || internalCode.endsWith("_RUN_CORRUPT"))) {
-    publicCode = "CRON_UNAVAILABLE";
-  }
-  if (!publicCode && (internalCode.startsWith("WRITER_LEASE_")
-    || internalCode.startsWith("PRIVATE_FILE_") || internalCode.startsWith("UNSAFE_")
-    || internalCode.endsWith("_STORE_CORRUPT") || internalCode.endsWith("_WRITE_FAILED")
-    || internalCode.endsWith("_STORE_CLOSED")
-    || internalCode === "LEASE_RELEASE_FAILED")) publicCode = "SERVICE_UNAVAILABLE";
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
-  return Object.freeze({ code: publicCode, message: PUBLIC_MESSAGES[publicCode] });
-}
+    if ((internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_"))
+      && (DOMAIN_STATE_ERROR_CODES.has(internalCode) || internalCode.endsWith("_CONFLICT")
+        || internalCode.endsWith("_STALE"))) {
+      return "STATE_CONFLICT";
+    }
+    if (internalCode.startsWith("KANBAN_")
+      && (internalCode.endsWith("_CLOSED") || internalCode.endsWith("_CLOSING")
+        || internalCode.endsWith("_POISONED") || internalCode.endsWith("_RUN_CORRUPT"))) {
+      return "KANBAN_UNAVAILABLE";
+    }
+    if (internalCode.startsWith("CRON_")
+      && (internalCode.endsWith("_CLOSED") || internalCode.endsWith("_CLOSING")
+        || internalCode.endsWith("_POISONED") || internalCode.endsWith("_RUN_CORRUPT"))) {
+      return "CRON_UNAVAILABLE";
+    }
+    if (internalCode.startsWith("WRITER_LEASE_")
+      || internalCode.startsWith("PRIVATE_FILE_") || internalCode.startsWith("UNSAFE_")
+      || internalCode.endsWith("_STORE_CORRUPT") || internalCode.endsWith("_WRITE_FAILED")
+      || internalCode.endsWith("_STORE_CLOSED")
+      || internalCode === "LEASE_RELEASE_FAILED") {
+      return "SERVICE_UNAVAILABLE";
+    }
+    return undefined;
+  },
+});
 
 module.exports = {
   DOMAIN_SERVICE_METHODS,
