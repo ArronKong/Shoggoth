@@ -8,10 +8,19 @@ its existing stores and route management through `app/core/backend-registry.js`.
 unrelated local work intact and add targeted regression coverage when behavior
 or a security boundary changes.
 
-Install both dependency trees with `npm ci`, following `README.md`. Run the
-relevant isolated checks and the production UI build. Backend smoke tests that
-write to real OpenClaw, Hermes or account state require a disposable test setup;
-do not run them against personal data just to obtain a green result.
+Install both dependency trees with `npm ci`, following `README.md`. Before
+pushing or opening a pull request, run the local lint and format checks that
+match CI:
+
+- `npm run check` — run Biome lint and format checks across `app/`, `app/manage-ui/`, `app/page-kit/`, `scripts/`, and root `.js` files (matches `.github/workflows/ci.yml`).
+- `npm run lint` — run Biome lint rules only.
+- `npm run format:check` — verify formatting without modifying files.
+- `npm run format` — auto-format files in place with Biome.
+
+Run the relevant isolated checks, `app/manage-ui` type checking, and the
+production UI build. Backend smoke tests that write to real OpenClaw, Hermes or
+account state require a disposable test setup; do not run them against personal
+data just to obtain a green result.
 
 When adding a dependency, check its actual version's license and retain the
 lockfile. When copying or adapting code, record the upstream URL, revision,
