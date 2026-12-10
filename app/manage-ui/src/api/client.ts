@@ -181,19 +181,35 @@ export class ApiError extends Error {
   }
 }
 
+function hasContentTypeHeader(headers?: HeadersInit): boolean {
+  if (!headers) return false;
+  if (typeof Headers !== "undefined" && headers instanceof Headers) {
+    return headers.has("content-type");
+  }
+  if (Array.isArray(headers)) {
+    return headers.some(([name]) => String(name).toLowerCase() === "content-type");
+  }
+  return Object.keys(headers).some((name) => name.toLowerCase() === "content-type");
+}
+
+function withDefaultJsonContentType(headers?: HeadersInit): HeadersInit {
+  if (!headers) return { "Content-Type": "application/json" };
+  if (typeof Headers !== "undefined" && headers instanceof Headers) {
+    const next = new Headers(headers);
+    next.set("Content-Type", "application/json");
+    return next;
+  }
+  if (Array.isArray(headers)) {
+    return [...headers, ["Content-Type", "application/json"]];
+  }
+  return { ...headers, "Content-Type": "application/json" };
+}
+
 // 所有 JSON 请求共用结构化错误映射，调用方可以稳定定位字段与阶段。
 export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   let fetchInit = init;
-  if (typeof init?.body === "string") {
-    const headers = new Headers(init.headers);
-    if (!headers.has("content-type")) {
-      if (!init.headers) {
-        fetchInit = { ...init, headers: { "Content-Type": "application/json" } };
-      } else {
-        headers.set("Content-Type", "application/json");
-        fetchInit = { ...init, headers };
-      }
-    }
+  if (typeof init?.body === "string" && !hasContentTypeHeader(init.headers)) {
+    fetchInit = { ...init, headers: withDefaultJsonContentType(init.headers) };
   }
   const res = await fetch(url, fetchInit);
   const text = await res.text();
