@@ -979,12 +979,41 @@ export default function SettingsPage() {
     setManageId(id);
   };
 
-  const manageEntry = (id: string): { title: string; body: ReactNode; label: string; attention?: boolean; hasFooter?: boolean } | null => {
+  const manageEntry = (id: string): {
+    title: string;
+    body: ReactNode;
+    label: string;
+    attention?: boolean;
+    hasFooter?: boolean;
+    isDirty?: (draft: ConnectionModalDraft) => boolean;
+    prepareSave?: (draft: ConnectionModalDraft) => { error: string } | { patch: Partial<AppConfig> };
+  } | null => {
     if (isManagedPluginHost(id)) return null;
-    if (id === "openclaw") return { title: openclawBackend?.name || "OpenClaw", label: t("common.edit"),
-      attention: openclawNeedsAttention, hasFooter: true,
-      body: <>{renderOpenclawGateway()}{renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}</> };
-    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return { title: "Hermes", label: t("common.edit"), hasFooter: true, body: renderHermesRemotes() };
+    if (id === "openclaw") return {
+      title: openclawBackend?.name || "OpenClaw",
+      label: t("common.edit"),
+      attention: openclawNeedsAttention,
+      hasFooter: true,
+      isDirty: (draft) => draft.gatewayUrl !== cfg.gatewayUrl || draft.token !== cfg.token,
+      prepareSave: (draft) => (!REMOTE_CONNECTIONS_ENABLED && !isLocalGatewayUrl(draft.gatewayUrl))
+        ? { error: t("settings.localGatewayUrlRequired") }
+        : { patch: { gatewayUrl: draft.gatewayUrl, token: draft.token } },
+      body: <>{renderOpenclawGateway()}{renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}</>,
+    };
+    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return {
+      title: "Hermes",
+      label: t("common.edit"),
+      hasFooter: true,
+      isDirty: (draft) => draft.hermesMode !== cfg.hermesMode
+        || JSON.stringify(draft.hermesRemotes) !== JSON.stringify(cfg.hermesRemotes),
+      prepareSave: (draft) => {
+        const remoteError = validateRemotes(draft);
+        return remoteError
+          ? { error: remoteError }
+          : { patch: { hermesMode: draft.hermesMode, hermesRemotes: draft.hermesRemotes } };
+      },
+      body: renderHermesRemotes(),
+    };
     // Local CLIs run inside the built-in backend; nothing to switch while it is disconnected.
     const builtin = backends.find((b) => b.id === id && isBuiltinBackend(b));
     if ((builtin ? !builtin.disabled : id === "shoggoth" && !hasShoggothCard) && showRuntimeStatus) {
@@ -999,17 +1028,7 @@ export default function SettingsPage() {
   };
   const openManage = manageId ? manageEntry(manageId) : null;
 
-  const isModalDirty = (() => {
-    if (!manageId || !modalDraft) return false;
-    if (manageId === "openclaw") {
-      return modalDraft.gatewayUrl !== cfg.gatewayUrl || modalDraft.token !== cfg.token;
-    }
-    if (manageId === "hermes") {
-      return modalDraft.hermesMode !== cfg.hermesMode
-        || JSON.stringify(modalDraft.hermesRemotes) !== JSON.stringify(cfg.hermesRemotes);
-    }
-    return false;
-  })();
+  const isModalDirty = Boolean(openManage?.isDirty && modalDraft && openManage.isDirty(modalDraft));
 
   const clearManageModal = () => {
     setManageId(null);
@@ -1039,24 +1058,16 @@ export default function SettingsPage() {
 
   const saveManageModal = async () => {
     if (!manageId || !modalDraft || loading || configFailed || modalSaving) return;
-    let patch: Partial<AppConfig> = {};
-    if (manageId === "openclaw") {
-      if (!REMOTE_CONNECTIONS_ENABLED && !isLocalGatewayUrl(modalDraft.gatewayUrl)) {
-        setModalValidationError(t("settings.localGatewayUrlRequired"));
-        return;
-      }
-      patch = { gatewayUrl: modalDraft.gatewayUrl, token: modalDraft.token };
-    } else if (manageId === "hermes") {
-      const remoteError = validateRemotes(modalDraft);
-      if (remoteError) {
-        setModalValidationError(remoteError);
-        return;
-      }
-      patch = { hermesMode: modalDraft.hermesMode, hermesRemotes: modalDraft.hermesRemotes };
-    } else {
+    if (!openManage?.prepareSave) {
       clearManageModal();
       return;
     }
+    const prepared = openManage.prepareSave(modalDraft);
+    if ("error" in prepared) {
+      setModalValidationError(prepared.error);
+      return;
+    }
+    const patch = prepared.patch;
     if (!isModalDirty) {
       clearManageModal();
       return;
