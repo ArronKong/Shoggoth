@@ -270,7 +270,7 @@ export default function CronRunReportModal({
   editDisabled?: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const locale = i18n.resolvedLanguage || i18n.language;
+  const locale = i18n?.resolvedLanguage || i18n?.language;
   const effectiveJobId = jobId ?? rerun?.jobId;
 
   const [activeTab, setActiveTab] = useState<CronReportTab>(initialTab);
@@ -396,9 +396,16 @@ export default function CronRunReportModal({
     }
 
     try {
-      const nextDelivery = backendId === "shoggoth" && item.runId
-        ? await getNativeCronRunDelivery(effectiveJobId, item.runId)
-        : await getCronLatestDelivery(effectiveJobId, item.startedAt ?? undefined);
+      let nextDelivery: CronDelivery;
+      if (item.runId) {
+        try {
+          nextDelivery = await getNativeCronRunDelivery(effectiveJobId, item.runId);
+        } catch {
+          nextDelivery = await getCronLatestDelivery(effectiveJobId, item.startedAt ?? undefined);
+        }
+      } else {
+        nextDelivery = await getCronLatestDelivery(effectiveJobId, item.startedAt ?? undefined);
+      }
       if (!asyncController.isCurrent(deliveryTicket, context)) return;
       setSelectedDelivery(nextDelivery);
       if (!item.sessionKey && !item.runId && (nextDelivery.sessionKey || nextDelivery.runId)) {
@@ -412,7 +419,7 @@ export default function CronRunReportModal({
         setSelectedLoading(false);
       }
     }
-  }, [effectiveJobId, selectedRunKey, backendId, asyncController]);
+  }, [effectiveJobId, selectedRunKey, asyncController]);
 
   const activeRun = selectedRun ? (selectedDelivery ?? selectedRun) : run;
   const activeRunId = selectedRun ? (selectedDelivery?.runId ?? selectedRun.runId) : runId;
@@ -543,7 +550,7 @@ export default function CronRunReportModal({
     const summaryText = selectedDelivery?.summary || selectedRun.summary;
     return (
       <>
-        {errText && <ReportNote error>{backendId === "shoggoth" ? translateGatewayError(errText, t) : errText}</ReportNote>}
+        {errText && <ReportNote error>{translateGatewayError(errText, t)}</ReportNote>}
         {selectedDelivery?.outputDisposition === "silent" ? (
           <ReportNote>{t("cron.silentDelivery")}</ReportNote>
         ) : selectedDelivery?.outputDisposition === "pending" ? (
@@ -648,7 +655,7 @@ export default function CronRunReportModal({
                                   <div className={styles.detailError}>
                                     <ErrorGlyph />
                                     <span data-selectable-text>
-                                      {backendId === "shoggoth" ? translateGatewayError(detailError, t) : detailError}
+                                      {translateGatewayError(detailError, t)}
                                     </span>
                                   </div>
                                 )}

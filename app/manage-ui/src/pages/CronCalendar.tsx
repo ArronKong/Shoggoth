@@ -204,7 +204,7 @@ export default function CronCalendar({
   runWillResumePaused?: (job: UnifiedCronJob) => boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const locale = i18n.resolvedLanguage || i18n.language;
+  const locale = i18n?.resolvedLanguage || i18n?.language;
   const [now, setNow] = useState(() => new Date());
   const nowRef = useRef(now);
   nowRef.current = now;
