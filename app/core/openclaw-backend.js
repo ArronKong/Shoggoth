@@ -813,6 +813,13 @@ class OpenClawBackend extends AgentBackend {
       },
       surfaces: {
         chat: true,
+        agentModelCatalog: true,
+        optimisticHistory: true,
+        sessionArchive: true,
+        legacyThinkingDefaults: true,
+        chatOperationKind: true,
+        defaultAttachments: true,
+        clientBuiltinSlash: true,
         agents: true,
         models: true,
         skills: true,
@@ -825,6 +832,36 @@ class OpenClawBackend extends AgentBackend {
         kanban: { kind: "workboard" },
       },
     };
+  }
+
+  supportsExternalInspirationSession() { return true; }
+
+  async getExternalInspirationHistory(sessionKey, params) {
+    if (typeof this.request !== "function") {
+      throw new Error("External Session history unavailable");
+    }
+    return this.request("chat.history", params ?? { sessionKey }, 15_000);
+  }
+
+  async getChatOperation(sessionKey, idempotencyKey, options = {}) {
+    if (options?.operationKind === "chat" && typeof options.requestHost === "function") {
+      try {
+        const payload = await require("./openclaw-chat-operation").getOpenClawChatOperation(
+          sessionKey,
+          idempotencyKey,
+          { requestHost: options.requestHost },
+        );
+        options.assertConnection?.();
+        return payload;
+      } catch {
+        throw Object.assign(new Error("暂时无法核验原消息，请稍后查询，不能自动重发"), {
+          code: "UPSTREAM_NEEDS_VERIFICATION",
+        });
+      }
+    }
+    throw Object.assign(new Error("旧账号选择回执已退役；原结果仍待核实，不能自动重发"), {
+      code: "OPEN_CONNECTOR_RETIRED",
+    });
   }
 
   // Chat-surface capabilities. OpenClaw chat is a straight passthrough to the
@@ -856,6 +893,8 @@ class OpenClawBackend extends AgentBackend {
       },
       ...(maxPayloadBytes !== undefined ? { maxPayloadBytes } : {}),
       gatewayPolicy: true,
+      clientBuiltinSlash: true,
+      operationPollMode: "gateway",
       // queueMode:"steer" is available in the verified 2026.9.6 protocol.
       steer: supportsOpenClawSteering(this._gatewayHello?.server?.version),
       permissions: {

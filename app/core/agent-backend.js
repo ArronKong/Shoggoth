@@ -881,6 +881,14 @@ class AgentBackend {
    */
   async getHistory(sessionKey, options = {}) { return { messages: [] }; }
 
+  /** Whether this backend can own external inspiration chat sessions. */
+  supportsExternalInspirationSession() { return false; }
+
+  /** Read session history for an external inspiration session owned by this backend. */
+  async getExternalInspirationHistory(sessionKey, _params) {
+    throw new Error("External Session history unavailable");
+  }
+
   /**
    * Bounded, backward history transport for the shared chat reader. Unlike
    * getHistory (also used by previews/audits), this must never read the entire
