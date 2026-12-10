@@ -9,6 +9,7 @@ export interface AgentServiceRestartState {
 }
 
 export type AgentServiceRestartNotice = "recovering" | "restarted" | null;
+export type AgentServiceHealthState = "healthy" | "degraded" | "outage";
 
 export const INITIAL_AGENT_SERVICE_RESTART_STATE: AgentServiceRestartState = {
   startedAt: null,
@@ -27,7 +28,7 @@ export function observeAgentService(
   service: ShoggothServiceProductStatus | null,
   background?: ShoggothBackgroundStatus,
   now = Date.now(),
-): { state: AgentServiceRestartState; notice: AgentServiceRestartNotice } {
+): { state: AgentServiceRestartState; notice: AgentServiceRestartNotice; health: AgentServiceHealthState } {
   // Disabled is authoritative user intent, including the disable → bootout gap.
   // An enabled but unloaded job can be a crash and must still report a fault.
   const intentionallyStopped = background?.supported === true
@@ -35,7 +36,7 @@ export function observeAgentService(
   const unavailableHere = previous.wasHealthy === null && background?.supported === false
     && (background.reason === "unsupported-platform" || background.reason === "unstable-install-location");
   if (intentionallyStopped || unavailableHere) {
-    return { state: INITIAL_AGENT_SERVICE_RESTART_STATE, notice: null };
+    return { state: INITIAL_AGENT_SERVICE_RESTART_STATE, notice: null, health: "healthy" };
   }
 
   // MCP credentials initialize on demand, independently of Service health.
@@ -53,10 +54,11 @@ export function observeAgentService(
     const notifyAt = confirmedFailure && previous.hasBeenHealthy ? now
       : previous.notifyAt ?? now + grace;
     const shouldNotify = !previous.recoveringNotified && now >= notifyAt;
+    const recoveringNotified = previous.recoveringNotified || shouldNotify;
     return {
-      state: { ...previous, wasHealthy: false, notifyAt,
-        recoveringNotified: previous.recoveringNotified || shouldNotify },
+      state: { ...previous, wasHealthy: false, notifyAt, recoveringNotified },
       notice: shouldNotify ? "recovering" : null,
+      health: recoveringNotified ? "outage" : "degraded",
     };
   }
 
@@ -67,5 +69,6 @@ export function observeAgentService(
     state: { startedAt: startedAt ?? previous.startedAt, wasHealthy: true, hasBeenHealthy: true,
       recoveringNotified: false, notifyAt: null },
     notice: restarted ? "restarted" : null,
+    health: "healthy",
   };
 }

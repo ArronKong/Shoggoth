@@ -24,6 +24,7 @@ const offline = { healthy: false, domainAvailability: { kanban: false, cron: fal
   pendingCommandsLocked: true, mcpCredentialsLocked: true };
 const ready = observe(initial, healthy, background, 0);
 assert.equal(ready.notice, null, "Healthy first observation is silent");
+assert.equal(ready.health, "healthy", "Healthy first observation reports healthy");
 const lazyMcp = { ...healthy, mcpCredentialsLocked: true };
 assert.equal(observe(initial, lazyMcp, background, 0).state.wasHealthy, true,
   "Lazy MCP credential initialization must not make startup unhealthy");
@@ -34,14 +35,19 @@ let sample;
 for (const failure of [offline, null]) {
   sample = observe(ready.state, failure, failure ? background : undefined, 5_000);
   assert.equal(sample.notice, null, "One failed health read must not report a running Service as unavailable");
+  assert.equal(sample.health, "degraded", "Health read within grace window reports degraded");
   assert.equal(sample.state.startedAt, 100, "Uncertain health reads must preserve the confirmed generation");
   assert.equal(observe(sample.state, healthy, background, 10_000).notice, null,
     "Recovery within the verification window must stay silent");
   sample = observe(sample.state, failure, failure ? background : undefined, 14_999);
   assert.equal(sample.notice, null, "Repeated uncertain samples must preserve the verification deadline");
+  assert.equal(sample.health, "degraded", "Before grace deadline health remains degraded");
   sample = observe(sample.state, failure, failure ? background : undefined, 15_000);
   assert.equal(sample.notice, "recovering", "Persistent health read failures must still notify");
-  assert.equal(observe(sample.state, failure, failure ? background : undefined, 20_000).notice, null);
+  assert.equal(sample.health, "outage", "Expired grace transitions health to outage");
+  const continued = observe(sample.state, failure, failure ? background : undefined, 20_000);
+  assert.equal(continued.notice, null);
+  assert.equal(continued.health, "outage", "Ongoing outage keeps health=outage while notice stays null");
 }
 sample = observe(ready.state, null, undefined, 5_000);
 assert.equal(observe(sample.state, offline, unloadedBackground, 6_000).notice, "recovering",

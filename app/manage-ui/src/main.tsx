@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import App, { preloadNavigationPage } from "./App";
 import { UiProvider } from "./components/ui";
+import RootErrorBoundary from "./components/RootErrorBoundary";
 import SystemIssueToasts from "./components/SystemIssueToasts";
 import LocalFileLinks from "./components/LocalFileLinks";
 import { applyConfiguredLocale, ensureLocaleLoaded, resolveInitialLng } from "./i18n";
@@ -50,15 +51,17 @@ async function bootstrap() {
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
-      <HashRouter>
-        <NavigationGuardProvider>
-          <UiProvider>
-            <SystemIssueToasts />
-            <LocalFileLinks />
-            {desktopInspiration ? <Suspense fallback={null}><DesktopInspiration /></Suspense> : <App />}
-          </UiProvider>
-        </NavigationGuardProvider>
-      </HashRouter>
+      <RootErrorBoundary>
+        <HashRouter>
+          <NavigationGuardProvider>
+            <UiProvider>
+              <SystemIssueToasts />
+              <LocalFileLinks />
+              {desktopInspiration ? <Suspense fallback={null}><DesktopInspiration /></Suspense> : <App />}
+            </UiProvider>
+          </NavigationGuardProvider>
+        </HashRouter>
+      </RootErrorBoundary>
     </React.StrictMode>,
   );
 
