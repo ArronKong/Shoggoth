@@ -1917,10 +1917,8 @@ button.chat-quote-ref:hover { background: var(--bg-hover); }
   overflow: auto;
 }
 .chat-ctxmenu--agent {
-  --chat-ctxmenu-width: min(144px, calc(100vw - 16px));
-  left: min(var(--chat-ctxmenu-x), calc(100vw - var(--chat-ctxmenu-width) - 16px));
-  width: var(--chat-ctxmenu-width);
-  min-width: 0;
+  position: relative;
+  min-width: 144px;
 }
 body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 .chat-ctxmenu__item {
@@ -1942,10 +1940,12 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 .chat-ctxmenu__item svg { width: 16px; height: 16px; flex: 0 0 auto; opacity: 0.75; }
 .chat-ctxmenu__item:hover:not(:disabled, [aria-disabled="true"]),
 .chat-ctxmenu--create .chat-ctxmenu__item[data-highlighted],
+.chat-ctxmenu--agent .chat-ctxmenu__item[data-highlighted],
 .chat-ctxmenu--agent .chat-ctxmenu__item:focus-visible,
 .chat-ctxmenu.ui-floating-surface[data-keyboard] .chat-ctxmenu__item:focus-visible { background: var(--ui-surface-2); }
 .chat-ctxmenu__item:disabled,
-.chat-ctxmenu--create .chat-ctxmenu__item[aria-disabled="true"] { cursor: not-allowed; opacity: 0.45; }
+.chat-ctxmenu--create .chat-ctxmenu__item[aria-disabled="true"],
+.chat-ctxmenu--agent .chat-ctxmenu__item[aria-disabled="true"] { cursor: not-allowed; opacity: 0.45; }
 .chat-ctxmenu[data-message-menu]:not([data-keyboard]) .chat-ctxmenu__item:focus-visible { outline: none; }
 .chat-ctxmenu__item.is-danger { color: #e5484d; }
 .chat-ctxmenu__item.is-danger svg { opacity: 1; }
@@ -1971,10 +1971,15 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
 .chat-att-row--pending { align-items: center; padding: 0 0 10px; }
 .chat-att-thumb { max-width: 240px; max-height: 220px; border-radius: 16px; border: 1px solid var(--border); display: block; cursor: zoom-in; }
 /* Keep each image at its intrinsic ratio when a row mixes heights. */
-.chat-group .chat-att-row > img.chat-att-thumb {
+.chat-group .chat-att-row > img.chat-att-thumb,
+.chat-group .chat-att-row > button:has(> img.chat-att-thumb) {
   align-self: flex-start;
   flex: 0 0 auto;
   max-width: min(240px, 100%);
+}
+.chat-group .chat-att-row > img.chat-att-thumb,
+.chat-group .chat-att-row > button > img.chat-att-thumb {
+  max-width: 100%;
   object-fit: contain;
 }
 /* 已发送的视频预览：与图片缩略图同尺寸/同圆角，中央一个播放角标示意可点开播放

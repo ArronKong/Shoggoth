@@ -4,12 +4,14 @@ import { CHAT_MEDIA_READY_EVENT, ChatReplyScroll } from "../../lib/chatReplyScro
 import AgentAvatarView from "../../components/AgentAvatar";
 import { ChatRunWait } from "../../components/ChatRunWait";
 import ChatFileButton from "../../components/ChatFileButton";
+import MediaThumbnailButton from "../../components/MediaThumbnailButton";
+import ResizeSeparator from "../../components/ResizeSeparator";
 import ChatPublishedMedia from "../../components/ChatPublishedMedia";
 import FusionLoader from "../../components/FusionLoader";
 import ChatLiveActivityBubble, { type ChatLiveActivityBubbleProps } from "../../components/ChatLiveActivityBubble";
 import { IconTrajectory } from "../../components/TurnTimeline/trajectoryIcons";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps, CSSProperties, ClipboardEvent, DragEvent, KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject, WheelEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ComponentProps, CSSProperties, ClipboardEvent, DragEvent, KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject, WheelEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useGlassRenderer } from "./useGlassRenderer";
 import FilterTabs from "../../components/FilterTabs";
@@ -249,8 +251,15 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       return null;
     }
   });
+  const colId = useId();
   const [colDragging, setColDragging] = useState(false);
-  const colDragRef = useRef(false);
+  const [measuredColW, setMeasuredColW] = useState(() =>
+    typeof window !== "undefined" ? Math.max(400, Math.round(Math.min(617, window.innerWidth * 0.46))) : 617,
+  );
+  const [maxColW, setMaxColW] = useState(() =>
+    typeof window !== "undefined" ? Math.max(400, Math.round(window.innerWidth / 2)) : 617,
+  );
+  const colDragStartWasDefault = useRef(false);
   useEffect(() => {
     try {
       if (colW == null) localStorage.removeItem(COL_W_KEY);
@@ -259,23 +268,24 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       /* ignore */
     }
   }, [colW]);
-  const onColDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    colDragRef.current = true;
-    setColDragging(true);
-  };
-  const onColMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!colDragRef.current) return;
-    // 列左缘固定 112px；JS 侧同款 clamp 让落盘值本身就干净。上限取半窗但不低于下限
-    //（窗口未布局时 innerWidth 可为 0，别把 0 落盘）。
-    const cap = Math.max(400, window.innerWidth / 2);
-    setColW(Math.round(Math.min(Math.max(400, e.clientX - 112), cap)));
-  };
-  const onColUp = () => {
-    colDragRef.current = false;
-    setColDragging(false);
-  };
+  useEffect(() => {
+    const syncMax = () => setMaxColW(Math.max(400, Math.round(window.innerWidth / 2)));
+    syncMax();
+    window.addEventListener("resize", syncMax);
+    return () => window.removeEventListener("resize", syncMax);
+  }, []);
+  useLayoutEffect(() => {
+    const el = threadRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setMeasuredColW(w);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [view]);
   // 注入伪 user 灰条（kind=injected）的展开集合——按条目 id 记，切会话时消息 id 全换,自然收起。
   const [injectedOpen, setInjectedOpen] = useState<Set<string>>(new Set());
   const toggleInjected = (id: string) =>
@@ -777,6 +787,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
           data-glass-clip：卡片的玻璃背景在本容器边界截断（与 overflow 裁掉的文字同步）。 */}
       {view === "chat" && (
       <div
+        id={colId}
         className={styles.thread}
         ref={threadRef}
         data-chat-media-viewport
@@ -863,17 +874,31 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             m.images.length > 0 || files.length > 0 ? (
               <div className={styles.attRow} data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                 {m.images.map((src, i) => (
-                  <img key={`i${i}`} className={styles.attThumb} src={src} alt="" onClick={() => openLightbox(src)}
-                    onContextMenu={event => m.onAttachmentContextMenu?.(event, "image", i)} />
+                  <MediaThumbnailButton
+                    key={`i${i}`}
+                    kind="image"
+                    src={src}
+                    label={t("chat.imageAttachmentOpen")}
+                    mediaClassName={styles.attThumb}
+                    onClick={() => openLightbox(src)}
+                    onContextMenu={event => m.onAttachmentContextMenu?.(event, "image", i)}
+                  />
                 ))}
                 {files.map((f, i) =>
                   // 视频（带 src）= 可播放预览窗，点击进灯箱；其余 = 文件 chip（与普通模式同规则）
                   f.kind === "video" && f.src ? (
-                    <span key={`f${i}`} className={styles.attVideo} title={f.name} onClick={() => openLightbox(f.src as string, "video")}
-                      onContextMenu={event => m.onAttachmentContextMenu?.(event, "file", i)}>
-                      <video className={styles.attThumb} src={f.src} preload="metadata" muted playsInline />
-                      <span className={styles.attPlay}>▶</span>
-                    </span>
+                    <MediaThumbnailButton
+                      key={`f${i}`}
+                      kind="video"
+                      src={f.src}
+                      label={t("chat.publishedVideoPlay", { name: f.name })}
+                      title={f.name}
+                      className={styles.attVideo}
+                      mediaClassName={styles.attThumb}
+                      playClassName={styles.attPlay}
+                      onClick={() => openLightbox(f.src as string, "video")}
+                      onContextMenu={event => m.onAttachmentContextMenu?.(event, "file", i)}
+                    />
                   ) : (
                     <ChatFileButton key={`f${i}`} name={f.name}
                       title={`${t("chat.artifactsRevealInFolder")} · ${f.name}`}
@@ -950,18 +975,29 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
         )}
       </div>
       )}
-      {/* 聊天列宽拖拽把手：悬停在列右缘浮现细条，拖动改宽（400px ~ 半窗），双击复位默认 */}
+      {/* 聊天列宽拖拽把手：悬停或聚焦在列右缘浮现细条，拖动/方向键改宽（400px ~ 半窗），双击或回车复位默认 */}
       {view === "chat" && (
-        <div
+        <ResizeSeparator
+          orientation="vertical"
+          controls={colId}
+          label={t("chat.immersiveColResize")}
+          min={400}
+          max={maxColW}
+          value={colW ?? measuredColW}
+          valueText={t("chat.immersiveColWidth", { width: Math.round(colW ?? measuredColW) })}
           className={colDragging ? `${styles.colHandle} ${styles.colHandleActive}` : styles.colHandle}
-          role="separator"
-          aria-orientation="vertical"
-          title={t("chat.immersiveColResize")}
-          onPointerDown={onColDown}
-          onPointerMove={onColMove}
-          onPointerUp={onColUp}
-          onPointerCancel={onColUp}
-          onDoubleClick={() => setColW(null)}
+          onChange={setColW}
+          onReset={() => setColW(null)}
+          onDraggingChange={setColDragging}
+          getDragStart={() => {
+            colDragStartWasDefault.current = colW === null;
+            const currentWidth = threadRef.current?.getBoundingClientRect().width;
+            return { value: currentWidth && currentWidth > 0 ? currentWidth : (colW ?? measuredColW), scale: 1 };
+          }}
+          onCancelDrag={(startValue) => {
+            if (colDragStartWasDefault.current) setColW(null);
+            else setColW(Math.round(startValue));
+          }}
         />
       )}
 

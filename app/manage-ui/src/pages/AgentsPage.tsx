@@ -1,3 +1,4 @@
+import { Popover } from "@base-ui/react/popover";
 import { measureTelemetry, runtimeTelemetryType, telemetryCount, telemetryList, telemetryModel, useTelemetrySnapshot } from "../lib/productTelemetry";
 import AgentAvatarView from "../components/AgentAvatar";
 import agentCardBrand from "../assets/agent-card-brand.svg";
@@ -188,8 +189,9 @@ export default function AgentsPage() {
   const [creating, setCreating] = useState(false);
   const archiveOperationRef = useRef<LifecycleRetryOperation | null>(null);
 
-  // 左上角头像的悬浮 agent 列表（进入头像展开、移出浮层收起）
+  // 左上角头像的悬浮/点击 agent 切换列表
   const [holoOpen, setHoloOpen] = useState(false);
+  const editBtnRef = useRef<HTMLButtonElement>(null);
 
   // 展开/收起形变的开关（实现在下方 openFromCard / closeDetail 与各自的
   // useLayoutEffect）。声明必须放在这里——下面的 deck 副作用依赖 closing。
@@ -1348,41 +1350,91 @@ export default function AgentsPage() {
           data-agent-overview-panel
         >
           <header className={s.panelHead}>
-            {/* 左上角头像：悬浮展开 agent 切换列表，移出收起 */}
-            <div
-              className={s.holo}
-              ref={holoRef}
-              onMouseEnter={() => !morphing && setHoloOpen(true)}
-              onMouseLeave={() => setHoloOpen(false)}
-            >
-              <AgentAvatar
-                id={selectedId}
-                emoji={detail?.emoji}
-                className={`${s.avatar} ${s.holoAvatar}`}
-              />
-              {holoOpen && (
-                <div className={s.holoList} role="listbox" aria-label={t("agents.pageTitle")}>
-                  {agents.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      role="option"
-                      aria-selected={a.id === selectedId}
-                      className={a.id === selectedId ? `${s.holoItem} ${s.holoItemOn}` : s.holoItem}
-                      onClick={() => {
-                        setHoloOpen(false);
-                        if (a.id !== selectedId) requestSelectAgent(a.id);
-                      }}
+            {/* 左上角头像：支持点击、键盘与悬浮展开的 agent 切换浮层 */}
+            <div className={s.holo} ref={holoRef}>
+              <Popover.Root
+                open={holoOpen && !morphing}
+                onOpenChange={(next) => {
+                  if (!morphing) setHoloOpen(next);
+                }}
+                modal={false}
+              >
+                <Popover.Trigger
+                  type="button"
+                  className={s.holoTrigger}
+                  openOnHover
+                  delay={120}
+                  closeDelay={150}
+                  aria-label={t("agents.switchAgent")}
+                  aria-haspopup="listbox"
+                >
+                  <AgentAvatar
+                    id={selectedId}
+                    emoji={detail?.emoji}
+                    className={`${s.avatar} ${s.holoAvatar}`}
+                  />
+                  <span className={s.holoBadge} aria-hidden="true">
+                    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 4.5 6 7.5 9 4.5" />
+                    </svg>
+                  </span>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Positioner
+                    side="bottom"
+                    align="start"
+                    sideOffset={8}
+                    collisionPadding={8}
+                    className={s.holoPositioner}
+                  >
+                    <Popover.Popup
+                      className={s.holoList}
+                      aria-label={t("agents.switchAgent")}
                     >
-                      <AgentAvatar id={a.id} className={s.avatar} />
-                      <span className={s.holoText}>
-                        <span className={s.holoName}>{a.name}</span>
-                        <span className={s.holoModel}>{a.model || a.id}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                      <div
+                        className={s.holoListInner}
+                        role="listbox"
+                        aria-label={t("agents.pageTitle")}
+                        onKeyDown={(event) => {
+                          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                          const items = Array.from(
+                            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)'),
+                          );
+                          if (!items.length) return;
+                          event.preventDefault();
+                          const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+                          let nextIndex = 0;
+                          if (event.key === "Home") nextIndex = 0;
+                          else if (event.key === "End") nextIndex = items.length - 1;
+                          else if (event.key === "ArrowDown") nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+                          else nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+                          items[nextIndex]?.focus();
+                        }}
+                      >
+                        {agents.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            role="option"
+                            aria-selected={a.id === selectedId}
+                            className={a.id === selectedId ? `${s.holoItem} ${s.holoItemOn}` : s.holoItem}
+                            onClick={() => {
+                              setHoloOpen(false);
+                              if (a.id !== selectedId) requestSelectAgent(a.id);
+                            }}
+                          >
+                            <AgentAvatar id={a.id} className={s.avatar} />
+                            <span className={s.holoText}>
+                              <span className={s.holoName}>{a.name}</span>
+                              <span className={s.holoModel}>{a.model || a.id}</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </Popover.Popup>
+                  </Popover.Positioner>
+                </Popover.Portal>
+              </Popover.Root>
             </div>
 
             {/* 与 Dashboard 筛选、模型菜单同一个 FilterTabs：胶囊在项间流动 */}
@@ -1656,6 +1708,17 @@ export default function AgentsPage() {
                             <span className={s.suFileDesc}>{fileDesc(activeFile)}</span>
                           </span>
                         </FileHeading>
+                        {!fileEditing && !fileReadOnly && (
+                          <button
+                            ref={editBtnRef}
+                            type="button"
+                            className={s.suEditBtn}
+                            onClick={() => setFileEditing(true)}
+                            disabled={fileLoading}
+                          >
+                            {t("common.edit")}
+                          </button>
+                        )}
                         {fileEditing && !fileReadOnly && (
                           <button
                             type="button"
@@ -1678,10 +1741,13 @@ export default function AgentsPage() {
                           value={fileContent}
                           onChange={(e) => setFileContent(e.target.value)}
                           onKeyDown={(e) => {
-                            // Esc 放弃本次编辑，回到阅读态
+                            // Esc 放弃本次编辑，回到阅读态并将焦点还给 Edit 按钮
                             if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
                               setFileContent(fileOrigRef.current);
                               setFileEditing(false);
+                              requestAnimationFrame(() => editBtnRef.current?.focus());
                             }
                           }}
                           autoFocus

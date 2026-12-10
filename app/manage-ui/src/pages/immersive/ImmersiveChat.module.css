@@ -1137,9 +1137,15 @@
   bottom: 36px;
   left: calc(112px + var(--imm-colw) - 5px);
   width: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: col-resize;
   z-index: 6;
   touch-action: none;
+}
+.colHandle:focus-visible {
+  outline: none;
 }
 .colHandle::after {
   content: "";
@@ -1154,8 +1160,13 @@
   transition: opacity 0.15s ease;
 }
 .colHandle:hover::after,
+.colHandle:focus-visible::after,
 .colHandleActive::after {
   opacity: 1;
+}
+.colHandle:focus-visible::after {
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.3);
 }
 
 .jump {
