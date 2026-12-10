@@ -157,7 +157,7 @@ jobs:
           exit 1
       - name: Type check and production UI build
         run: |
-          npm --prefix app/manage-ui exec -- tsc --noEmit --project app/manage-ui/tsconfig.json
+          npm run typecheck
           npm run build:manage
       - name: MCP connector contracts and retained plugin history
         run: |
