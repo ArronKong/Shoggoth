@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { ChatUiStore } = require("./chat-ui-store");
 const { PageController } = require("./page-controller");
+const { SessionBoardStore } = require("./session-board-store");
 const { PAGE_RPC_METHODS, PAGE_PUBLIC_MESSAGES } = require("./page-contract");
 const { syncAgentNameLinks } = require("./agent-name-links");
 const { AgentFileStore } = require("./agent-file-store");
@@ -2841,6 +2842,9 @@ function createAgentService(options) {
     now: options.now,
     randomUUID: options.randomUUID,
   });
+  const sessionBoardStore = options.sessionBoardStore || new SessionBoardStore({
+    storageDir: path.join(paths.stateDir, "session-boards"),
+  });
   if (shoggothMemory) {
     shoggothMemory.sharing.onRevoked = runId => workRunCoordinator.stopBorrowedMemoryRun?.(runId);
     shoggothMemory.sharing.onBorrowed = (runId, refs) => workRunCoordinator.recordBorrowedMemoryDependencies?.(runId, refs);
@@ -4615,6 +4619,210 @@ function createAgentService(options) {
         const code = Object.hasOwn(PAGE_PUBLIC_MESSAGES, error?.code) ? error.code : "PAGE_REQUEST_INVALID";
         errorResponse(socket, id, code, PAGE_PUBLIC_MESSAGES[code]); return;
       }
+    } else if ([
+      "board.get",
+      "board.update",
+      "board.widget.pinCanvas",
+      "board.widget.put",
+      "board.widget.grant",
+      "board.widget.html",
+    ].includes(request.method)) {
+      try {
+        const p = request.params && typeof request.params === "object" && !Array.isArray(request.params)
+          ? request.params : {};
+        if (request.method === "board.get") {
+          result = { snapshot: sessionBoardStore.getBoard(p.sessionKey) };
+        } else if (request.method === "board.update") {
+          result = { snapshot: sessionBoardStore.updateBoard(p.sessionKey, p.ops) };
+        } else if (request.method === "board.widget.pinCanvas") {
+          const page = await pageController.store.getPage(p.docId);
+          if (!page) throw Object.assign(new Error("Canvas page not found"), { code: "BOARD_PAGE_NOT_FOUND" });
+          result = sessionBoardStore.pinCanvas(p.sessionKey, {
+            name: p.name,
+            docId: p.docId,
+            ...(p.title !== undefined ? { title: p.title } : {}),
+            ...(p.placement !== undefined ? { placement: p.placement } : {}),
+          }, page);
+        } else if (request.method === "board.widget.put") {
+          result = sessionBoardStore.putWidget(p.sessionKey, p.widget);
+        } else if (request.method === "board.widget.grant") {
+          result = {
+            snapshot: sessionBoardStore.decideGrant(p.sessionKey, {
+              name: p.name,
+              revision: p.revision,
+              instanceId: p.instanceId,
+              decision: p.decision,
+            }),
+          };
+        } else if (request.method === "board.widget.html") {
+          const fetched = sessionBoardStore.getHtmlWidget(p.sessionKey, {
+            name: p.name,
+            revision: p.revision,
+            instanceId: p.instanceId,
+          });
+          if (!fetched || !fetched.ok) {
+            result = { ok: false, reason: fetched?.reason || "not-found" };
+          } else {
+            result = {
+              ok: true,
+              htmlBase64: fetched.html.toString("base64"),
+              boardRevision: fetched.boardRevision,
+              widgetIdentity: fetched.widgetIdentity,
+              viewGeneration: fetched.viewGeneration,
+            };
+          }
+        }
+      } catch (error) {
+        errorResponse(socket, id, error?.code || "BOARD_REQUEST_FAILED", error?.message || "Board request failed");
+        return;
+      }
+    } else if (request.method === "permission.grants.list" || request.method === "permission.grants.revoke") {
+      try {
+        const p = request.params && typeof request.params === "object" && !Array.isArray(request.params)
+          ? request.params : {};
+        if (request.method === "permission.grants.list") {
+          result = { grants: permissionEngine.listStandingGrants({ limit: p.limit }) };
+        } else {
+          result = permissionEngine.revokeStandingGrant(p.grantId);
+        }
+      } catch (error) {
+        errorResponse(socket, id, error?.code || "PERMISSION_GRANTS_FAILED", error?.message || "Standing grants request failed");
+        return;
+      }
+    } else if ([
+      "chat.session.describe",
+      "chat.session.branches.list",
+      "chat.session.fork",
+    ].includes(request.method)) {
+      try {
+        const p = request.params && typeof request.params === "object" && !Array.isArray(request.params)
+          ? request.params : {};
+        const extractText = (content) => {
+          if (typeof content === "string") return content;
+          if (content && typeof content === "object" && typeof content.text === "string") return content.text;
+          if (Array.isArray(content)) {
+            return content
+              .map((part) => (typeof part === "string" ? part : typeof part?.text === "string" ? part.text : ""))
+              .filter(Boolean)
+              .join("\n");
+          }
+          return "";
+        };
+        const safeListEvents = (profileId, sessionId) => {
+          try { return transcriptStore.listEvents(profileId, sessionId) || []; }
+          catch { return []; }
+        };
+        if (request.method === "chat.session.describe") {
+          const session = chatSessionStore.getSession(p.sessionKey);
+          if (!session) {
+            result = { session: null };
+          } else {
+            const events = safeListEvents(session.profileId, session.id);
+            const activeLeafEntryId = events.length ? events[events.length - 1].id : undefined;
+            let lastMessagePreview;
+            for (let i = events.length - 1; i >= 0; i -= 1) {
+              const ev = events[i];
+              if (ev.kind === "user" || ev.kind === "assistant") {
+                const text = extractText(ev.content).trim();
+                if (text) { lastMessagePreview = text.slice(0, 400); break; }
+              }
+            }
+            const derivedTitle = transcriptStore.getSessionDerivedTitle(session.profileId, session.id) || undefined;
+            result = {
+              session,
+              ...(activeLeafEntryId ? { activeLeafEntryId } : {}),
+              ...(lastMessagePreview ? { lastMessagePreview } : {}),
+              ...(derivedTitle ? { derivedTitle } : {}),
+            };
+          }
+        } else if (request.method === "chat.session.branches.list") {
+          const session = chatSessionStore.getSession(p.sessionKey);
+          if (!session) {
+            result = { branches: [] };
+          } else {
+            const allProfileSessions = chatSessionStore.listProfileSessions(session.profileId);
+            const byKey = new Map(allProfileSessions.map((item) => [item.sessionKey, item]));
+            const findRoot = (item) => {
+              let cursor = item;
+              const seen = new Set();
+              while (cursor?.parentSessionKey && byKey.has(cursor.parentSessionKey) && !seen.has(cursor.sessionKey)) {
+                seen.add(cursor.sessionKey);
+                cursor = byKey.get(cursor.parentSessionKey);
+              }
+              return cursor?.sessionKey || item.sessionKey;
+            };
+            const targetRoot = findRoot(session);
+            const lineage = allProfileSessions.filter((item) => findRoot(item) === targetRoot);
+            const branches = lineage.map((item) => {
+              const events = safeListEvents(item.profileId, item.id);
+              const messageCount = events.filter((ev) => ev.kind === "user" || ev.kind === "assistant").length;
+              const leafEntryId = events.length ? events[events.length - 1].id : item.sessionKey;
+              const derivedTitle = transcriptStore.getSessionDerivedTitle(item.profileId, item.id);
+              const headline = item.title || derivedTitle || item.sessionKey;
+              const updatedMs = typeof item.updatedAt === "number" ? item.updatedAt : item.createdAt;
+              return {
+                leafEntryId,
+                headline,
+                messageCount,
+                ...(Number.isFinite(updatedMs) ? { updatedAt: new Date(updatedMs).toISOString() } : {}),
+                active: item.sessionKey === session.sessionKey,
+              };
+            });
+            result = { branches };
+          }
+        } else if (request.method === "chat.session.fork") {
+          const source = chatSessionStore.getSession(p.sessionKey);
+          if (!source) throw Object.assign(new Error("Session not found"), { code: "SESSION_NOT_FOUND" });
+          const entryId = typeof p.entryId === "string" ? p.entryId.trim() : "";
+          if (!entryId) throw Object.assign(new Error("entryId is required"), { code: "INVALID_PARAMS" });
+          const targetEvent = transcriptStore.getEvent(source.profileId, source.id, entryId);
+          if (!targetEvent || targetEvent.kind !== "user") {
+            throw Object.assign(new Error("Fork entry must be a persisted user message"), { code: "INVALID_PARAMS" });
+          }
+          const operationId = typeof p.operationId === "string" && p.operationId.trim()
+            ? p.operationId.trim()
+            : `fork-${crypto.randomUUID()}`;
+          const createdAt = Number.isSafeInteger(p.createdAt) && p.createdAt >= 0
+            ? p.createdAt
+            : Date.now();
+          const forkedSession = chatSessionStore.createSession({
+            operationId,
+            profileId: source.profileId,
+            workspace: source.workspace ?? null,
+            createdAt,
+            parentSessionKey: source.sessionKey,
+            forkSource: { sessionKey: source.sessionKey, entryId },
+          });
+          transcriptStore.clonePrefix({
+            profileId: source.profileId,
+            sourceSessionId: source.id,
+            targetSessionId: forkedSession.id,
+            beforeEventId: entryId,
+          });
+          const editorText = extractText(targetEvent.content);
+          const editorAttachments = [];
+          let attachmentsOmitted = false;
+          if (Array.isArray(targetEvent.content)) {
+            for (const part of targetEvent.content) {
+              if (!part || typeof part !== "object" || part.type === "text") continue;
+              if (typeof part.mimeType === "string" && typeof part.data === "string") {
+                editorAttachments.push({ mimeType: part.mimeType, data: part.data });
+              } else {
+                attachmentsOmitted = true;
+              }
+            }
+          }
+          result = {
+            session: forkedSession,
+            editorText,
+            ...(editorAttachments.length ? { editorAttachments } : {}),
+            ...(attachmentsOmitted ? { attachmentsOmitted: true } : {}),
+          };
+        }
+      } catch (error) {
+        errorResponse(socket, id, error?.code || "SESSION_ADVANCED_FAILED", error?.message || "Session operation failed");
+        return;
+      }
     } else     if (externalProviderCredentialRpc.isMethod(request.method) || openClawAuthProfileCredentialRpc.isMethod(request.method)) {
       // A closed ASCII id also bounds worst-case JSON response escaping.
       if (!exactObject(request, [...baseFields, "params"])
@@ -5955,6 +6163,7 @@ function createAgentService(options) {
             try { chatUiStore.open(); chatUiStoreOpened = true; }
             catch (error) { console.error(`[agent-service] chat UI store unavailable: ${error?.code || "UNKNOWN"}`); }
             pageController.open();
+            sessionBoardStore.open();
             assertStartGeneration(generation);
             conversationCheckpointStoreOpened = true;
             await conversationCheckpointStore.open();
@@ -6716,6 +6925,7 @@ function createAgentService(options) {
       try { await conversationCheckpointStore.close(); } catch (error) { errors.push(error); }
     }
     await pageController.close();
+    try { sessionBoardStore.close(); } catch (error) { errors.push(error); }
     if (chatUiStoreOpened) {
       chatUiStoreOpened = false;
       try { chatUiStore.close(); } catch (error) { errors.push(error); }

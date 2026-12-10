@@ -572,10 +572,26 @@ function withoutRuntimeModelSource(value) {
   return session;
 }
 
+function validateParentSessionKeyField(value, recurse) {
+  const { parentSessionKey, ...session } = value;
+  if (!validUuid(parentSessionKey)) failResponse();
+  return { ...recurse(session), parentSessionKey };
+}
+
+function validateForkSourceField(value, recurse) {
+  const { forkSource, ...session } = value;
+  if (!exactObject(forkSource, ["sessionKey", "entryId"])
+    || !validUuid(forkSource.sessionKey)
+    || !validString(forkSource.entryId, 256)) failResponse();
+  return { ...recurse(session), forkSource: cloneCanonical(forkSource) };
+}
+
 function validateSession(value) {
   if (Object.hasOwn(value || {}, "runtimeModelSource")) return validateSession(withoutRuntimeModelSource(value));
   if (Object.hasOwn(value || {}, "nextRuntimeSelection")) return validateNextRuntimeSelection(value, validateSession);
   if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateSession);
+  if (Object.hasOwn(value || {}, "parentSessionKey")) return validateParentSessionKeyField(value, validateSession);
+  if (Object.hasOwn(value || {}, "forkSource")) return validateForkSourceField(value, validateSession);
   if (hasRuntimeSessionFields(value)) return validateRuntimeSessionFields(value, validateSession);
   if (Object.hasOwn(value || {}, "modelSettings")) {
     const { modelSettings, ...session } = value;
@@ -600,6 +616,8 @@ function validateListedSession(value) {
   if (Object.hasOwn(value || {}, "runtimeModelSource")) return validateListedSession(withoutRuntimeModelSource(value));
   if (Object.hasOwn(value || {}, "nextRuntimeSelection")) return validateNextRuntimeSelection(value, validateListedSession);
   if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateListedSession);
+  if (Object.hasOwn(value || {}, "parentSessionKey")) return validateParentSessionKeyField(value, validateListedSession);
+  if (Object.hasOwn(value || {}, "forkSource")) return validateForkSourceField(value, validateListedSession);
   if (value?.source === "codex-desktop") {
     const { source, codexDesktopWriter, ...session } = value;
     let writer;

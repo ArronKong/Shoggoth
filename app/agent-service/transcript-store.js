@@ -1319,6 +1319,41 @@ class TranscriptStore {
       events: state.events.map((event) => structuredClone(event)),
     };
   }
+
+  clonePrefix({ profileId, sourceSessionId, targetSessionId, beforeEventId }) {
+    this._assertOpen(true);
+    const sourceState = this._load(profileId, sourceSessionId);
+    const targetIndex = sourceState.events.findIndex((event) => event.id === beforeEventId);
+    if (targetIndex < 0) {
+      throw transcriptError("TRANSCRIPT_EVENT_NOT_FOUND", "找不到目标分叉消息");
+    }
+    const targetEvent = sourceState.events[targetIndex];
+    if (targetEvent.kind !== "user") {
+      throw transcriptError("TRANSCRIPT_EVENT_INVALID", "只能从用户消息分叉会话");
+    }
+    this.ensureSession({ profileId, sessionId: targetSessionId });
+    let copiedCount = 0;
+    for (let index = 0; index < targetIndex; index += 1) {
+      const event = sourceState.events[index];
+      const content = structuredClone(event.content);
+      this.appendEvent({
+        profileId,
+        sessionId: targetSessionId,
+        id: event.id,
+        runId: event.runId ?? null,
+        kind: event.kind,
+        content,
+        runtimeRef: event.runtimeRef ? structuredClone(event.runtimeRef) : null,
+        contextExcluded: event.contextExcluded === true,
+        occurredAt: event.occurredAt,
+      });
+      copiedCount += 1;
+    }
+    return {
+      copiedCount,
+      targetEvent: structuredClone(targetEvent),
+    };
+  }
 }
 
 module.exports = {

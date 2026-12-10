@@ -47,6 +47,11 @@ const HERMES_CLI_TOOLS = new Set(["terminal", "bash", "shell", "exec"]);
 // 增删，不算「用过」。
 const HERMES_SKILL_VIEW_TOOL = "skill_view";
 const { AgentBackend, dirCreatedAtMs, existingLocalDirectory, sortAgentsByCreatedAt } = require("./agent-backend");
+const {
+  projectEnvironmentInventory,
+  projectSessionDescribeResult,
+  unsupportedAdvancedSessionResult,
+} = require("./session-advanced-projection");
 const { SelfUpdater } = require("./self-updater");
 const { createHermesLocalRuntimeScope } = require("./hermes-local-runtime-scope");
 const {
@@ -11110,6 +11115,109 @@ class HermesBackend extends AgentBackend {
     }
     this.acpClients.clear();
     await Promise.all(exits);
+  }
+
+  _hermesAdvancedMethods() {
+    return {
+      "environments.list": true,
+      "sessions.describe": true,
+      "sessions.branches.list": false,
+      "sessions.fork": false,
+    };
+  }
+
+  async listEnvironments() {
+    const methods = this._hermesAdvancedMethods();
+    const environments = [];
+    const profiles = [];
+    const seenEnvIds = new Set();
+    const seenProfileIds = new Set();
+
+    const profileNames = new Set([
+      ...this.dashboards.keys(),
+      ...this.profileById.values(),
+      ...(Array.isArray(this._profileNames) ? this._profileNames : []),
+    ]);
+    if (profileNames.size === 0) {
+      profileNames.add("default");
+    }
+
+    for (const profileName of profileNames) {
+      const dash = this.dashboards.get(profileName);
+      const envId = `hermes:profile:${profileName}`;
+      if (!seenEnvIds.has(envId)) {
+        seenEnvIds.add(envId);
+        environments.push({
+          id: envId,
+          type: "hermes-profile",
+          status: dash ? "connected" : "ready",
+          label: profileName === "default" ? "Hermes (default)" : `Hermes (${profileName})`,
+          platform: process.platform,
+          sessionHost: true,
+          trust: "local",
+          desktop: true,
+        });
+      }
+      if (!seenProfileIds.has(profileName)) {
+        seenProfileIds.add(profileName);
+        profiles.push({
+          id: profileName,
+          providerId: "hermes",
+          trust: "local",
+          executionMode: "local",
+          executionModes: ["local"],
+        });
+      }
+    }
+
+    return projectEnvironmentInventory({ environments, profiles }, methods);
+  }
+
+  async describeSession(agentId, key) {
+    const methods = this._hermesAdvancedMethods();
+    const rawKey = key !== undefined ? key : agentId;
+    const sessionKey = typeof rawKey === "string" ? rawKey.trim() : "";
+    if (!sessionKey) {
+      return unsupportedAdvancedSessionResult("invalid-request", methods);
+    }
+
+    const row = Array.isArray(this.sessionRows)
+      ? this.sessionRows.find((item) => item?.key === sessionKey)
+      : null;
+    const liveMeta = this.sessionLiveMeta?.get?.(sessionKey) || null;
+    if (!row && !liveMeta) {
+      return projectSessionDescribeResult({ session: null }, methods);
+    }
+
+    const resolvedAgentId = row?.agentId
+      || (key !== undefined && typeof agentId === "string" && agentId.trim() ? agentId.trim() : null)
+      || (/^agent:([^:]+):/.exec(sessionKey)?.[1])
+      || "hermes";
+    const profileName = this.profileById.get(resolvedAgentId) || "default";
+    const createdAt = Number.isFinite(row?.createdAt) ? Math.floor(row.createdAt) : undefined;
+    const updatedAt = Number.isFinite(row?.updatedAt) ? Math.floor(row.updatedAt) : undefined;
+    const session = {
+      key: sessionKey,
+      agentId: resolvedAgentId,
+      kind: row?.kind || "chat",
+      ...(row?.label ? { label: row.label } : {}),
+      ...(row?.displayName ? { displayName: row.displayName } : {}),
+      ...(row?.derivedTitle ? { derivedTitle: row.derivedTitle } : {}),
+      ...(row?.lastMessagePreview ? { lastMessagePreview: row.lastMessagePreview } : {}),
+      status: row?.archived ? "archived" : "active",
+      ...(liveMeta?.model || row?.model ? { model: liveMeta?.model || row?.model } : {}),
+      ...(row?.modelProvider ? { modelProvider: row.modelProvider } : {}),
+      ...(createdAt !== undefined && createdAt >= 0 ? { createdAt } : {}),
+      ...(updatedAt !== undefined && updatedAt >= 0 ? { updatedAt } : {}),
+      ...(typeof row?.archived === "boolean" ? { archived: row.archived } : {}),
+      placement: {
+        state: this.dashboards.has(profileName) ? "connected" : "local",
+        environmentId: `hermes:profile:${profileName}`,
+        providerId: "hermes",
+        profileId: profileName,
+      },
+    };
+    return projectSessionDescribeResult({ session }, methods);
   }
 }
 

@@ -18,6 +18,22 @@ const path = require("node:path");
 const { performance } = require("node:perf_hooks");
 const { isDeepStrictEqual } = require("node:util");
 const { AgentBackend, existingLocalDirectory } = require("./agent-backend");
+const {
+  projectEnvironmentInventory,
+  projectSessionDescribeResult,
+  projectSessionBranchesResult,
+  projectSessionForkResult,
+  unsupportedAdvancedSessionResult,
+} = require("./session-advanced-projection");
+const {
+  CANVAS_DOCUMENT_CAPABILITY,
+  normalizeSessionBoardSessionKey,
+  normalizeSessionBoardOps,
+  normalizeSessionBoardCanvasSpec,
+  normalizeSessionBoardGrantSpec,
+  projectSessionBoardResult,
+  unsupportedSessionBoardResult,
+} = require("./session-board-projection");
 const { validateCustomEndpointResult } = require("../agent-service/custom-endpoint-protocol");
 const { inspirationExecutionToActivity } = require("./dashboard-activity");
 const {
@@ -1044,6 +1060,22 @@ function validateServiceResult(method, value, params) {
       if (!exactObject(value, ["supported", "state"]) || typeof value.supported !== "boolean"
         || !["ready", "scheduled", "busy", "unavailable", "unsupported"].includes(value.state)) throw new TypeError("Invalid preparation response");
       return { ...value };
+    }
+    if ([
+      "chat.session.describe",
+      "chat.session.branches.list",
+      "chat.session.fork",
+      "board.get",
+      "board.update",
+      "board.widget.pinCanvas",
+      "board.widget.put",
+      "board.widget.grant",
+      "board.widget.html",
+      "permission.grants.list",
+      "permission.grants.revoke",
+    ].includes(method)) {
+      if (!ownDataObject(value)) throw new TypeError(`Invalid ${method} response`);
+      return value;
     }
     if (require("./chat-secret-contract").SECRET_METHODS.includes(method)) return require("./chat-secret-contract").validateSecretResult(method, value);
     if (method === "runtime.extension.status.get") return require("../agent-service/runtime-extension-status-protocol").validateResult(value);
@@ -9414,6 +9446,351 @@ class ShoggothBackend extends AgentBackend {
     } finally {
       removeAbort?.();
       this._polls.delete(poll);
+    }
+  }
+
+  _shoggothAdvancedMethods() {
+    return {
+      "environments.list": true,
+      "sessions.describe": true,
+      "sessions.branches.list": true,
+      "sessions.fork": true,
+    };
+  }
+
+  _shoggothBoardMethods() {
+    return {
+      "board.get": true,
+      "board.update": true,
+      "board.widget.put": true,
+      "board.widget.grant": true,
+    };
+  }
+
+  _shoggothBoardCapabilities() {
+    return {
+      [CANVAS_DOCUMENT_CAPABILITY]: true,
+    };
+  }
+
+  _parseSessionKeyLoose(key) {
+    const raw = typeof key === "string" ? key.trim() : "";
+    if (!raw) return null;
+    try {
+      return parseGatewaySessionKey(raw);
+    } catch {
+      const existing = this._sessionsByKey.get(raw);
+      if (existing) {
+        return { agentId: existing.agentId || "shoggoth", sessionKey: existing.session?.sessionKey || raw };
+      }
+      return { agentId: null, sessionKey: raw };
+    }
+  }
+
+  async listEnvironments() {
+    const methods = this._shoggothAdvancedMethods();
+    const environments = [{
+      id: "shoggoth:local",
+      type: "local",
+      status: this._state === "ready" ? "connected" : "ready",
+      label: this.backendName || "Shoggoth Local",
+      platform: process.platform,
+      sessionHost: true,
+      trust: "local",
+      desktop: true,
+    }];
+    const profiles = [];
+    const seenEnvIds = new Set(["shoggoth:local"]);
+    const seenProfileIds = new Set();
+
+    for (const profile of this._profilesById.values()) {
+      const envId = `shoggoth:workspace:${profile.id}`;
+      if (!seenEnvIds.has(envId)) {
+        seenEnvIds.add(envId);
+        environments.push({
+          id: envId,
+          type: "workspace",
+          status: profile.enabled === false ? "disabled" : "ready",
+          label: profile.name || profile.agentId || profile.id,
+          platform: process.platform,
+          sessionHost: true,
+          trust: "local",
+          desktop: true,
+        });
+      }
+      if (!seenProfileIds.has(profile.id)) {
+        seenProfileIds.add(profile.id);
+        profiles.push({
+          id: profile.id,
+          providerId: profile.runtime || "codex",
+          trust: "local",
+          executionMode: "local",
+          executionModes: ["local"],
+        });
+      }
+    }
+
+    const cliSource = typeof this.getRuntimeCliAuth === "function"
+      ? (this.getRuntimeCliAuth() || this.runtimeCliAuth)
+      : this.runtimeCliAuth;
+    const cliEntries = cliSource instanceof Map
+      ? [...cliSource.values()]
+      : Array.isArray(cliSource)
+        ? cliSource
+        : [];
+    for (const info of cliEntries) {
+      if (!info || typeof info !== "object" || typeof info.runtime !== "string") continue;
+      const runtime = info.runtime;
+      const envId = `shoggoth:cli:${runtime}`;
+      if (!seenEnvIds.has(envId)) {
+        seenEnvIds.add(envId);
+        environments.push({
+          id: envId,
+          type: "cli-runtime",
+          status: info.binaryPath ? "ready" : "missing",
+          label: info.name || `${runtime} CLI`,
+          platform: process.platform,
+          sessionHost: false,
+          trust: "local",
+          desktop: true,
+        });
+      }
+      const profileId = info.runtimeAccountId || `cli:${runtime}`;
+      if (!seenProfileIds.has(profileId)) {
+        seenProfileIds.add(profileId);
+        profiles.push({
+          id: profileId,
+          providerId: runtime,
+          trust: "local",
+          executionMode: "local",
+          executionModes: ["local"],
+        });
+      }
+    }
+
+    return projectEnvironmentInventory({ environments, profiles }, methods);
+  }
+
+  async describeSession(agentId, sessionKey) {
+    const key = sessionKey !== undefined ? sessionKey : agentId;
+    const methods = this._shoggothAdvancedMethods();
+    const parsed = this._parseSessionKeyLoose(key);
+    if (!parsed) return unsupportedAdvancedSessionResult("invalid-request", methods);
+    try {
+      const result = await this._call("chat.session.describe", { sessionKey: parsed.sessionKey });
+      const rawSession = result?.session || this._sessionsByKey.get(parsed.sessionKey)?.session || null;
+      if (!rawSession) {
+        return projectSessionDescribeResult({ session: null }, methods);
+      }
+      const resolvedAgentId = parsed.agentId || (sessionKey !== undefined ? agentId : null);
+      const profile = this._profilesById.get(rawSession.profileId)
+        || (resolvedAgentId ? this._profilesByAgent.get(resolvedAgentId) : null);
+      const finalAgentId = profile?.agentId || resolvedAgentId || rawSession.profileId || "shoggoth";
+      const fullKey = gatewaySessionKey(finalAgentId, rawSession.sessionKey);
+      const createdAtMs = typeof rawSession.createdAt === "number" ? rawSession.createdAt : Date.parse(rawSession.createdAt);
+      const updatedAtMs = typeof rawSession.updatedAt === "number" ? rawSession.updatedAt : Date.parse(rawSession.updatedAt);
+      const session = {
+        key: fullKey,
+        agentId: finalAgentId,
+        kind: "chat",
+        ...(rawSession.title ? { label: rawSession.title, displayName: rawSession.title } : {}),
+        ...(result?.derivedTitle ? { derivedTitle: result.derivedTitle } : {}),
+        ...(result?.lastMessagePreview ? { lastMessagePreview: result.lastMessagePreview } : {}),
+        status: rawSession.archived ? "archived" : "active",
+        ...(rawSession.modelOverride || profile?.defaultModel
+          ? { model: rawSession.modelOverride || profile?.defaultModel }
+          : {}),
+        ...(profile?.runtime ? { modelProvider: profile.runtime } : {}),
+        ...(result?.activeLeafEntryId ? { activeLeafEntryId: result.activeLeafEntryId } : {}),
+        ...(rawSession.parentSessionKey
+          ? { parentSessionKey: gatewaySessionKey(finalAgentId, rawSession.parentSessionKey) }
+          : {}),
+        ...(rawSession.forkSource
+          ? {
+              forkSource: {
+                sessionKey: gatewaySessionKey(finalAgentId, rawSession.forkSource.sessionKey),
+                entryId: rawSession.forkSource.entryId,
+              },
+            }
+          : {}),
+        ...(Number.isFinite(createdAtMs) && createdAtMs >= 0 ? { createdAt: Math.floor(createdAtMs) } : {}),
+        ...(Number.isFinite(updatedAtMs) && updatedAtMs >= 0 ? { updatedAt: Math.floor(updatedAtMs) } : {}),
+        archived: Boolean(rawSession.archived),
+        placement: {
+          state: "local",
+          environmentId: `shoggoth:workspace:${rawSession.profileId}`,
+          providerId: profile?.runtime || "codex",
+          profileId: rawSession.profileId,
+        },
+      };
+      return projectSessionDescribeResult({ session }, methods);
+    } catch {
+      return unsupportedAdvancedSessionResult("error", methods);
+    }
+  }
+
+  async listSessionBranches(agentId, sessionKey) {
+    const key = sessionKey !== undefined ? sessionKey : agentId;
+    const methods = this._shoggothAdvancedMethods();
+    const parsed = this._parseSessionKeyLoose(key);
+    if (!parsed) return unsupportedAdvancedSessionResult("invalid-request", methods);
+    try {
+      const result = await this._call("chat.session.branches.list", { sessionKey: parsed.sessionKey });
+      return projectSessionBranchesResult({ branches: result?.branches || [] }, methods);
+    } catch {
+      return unsupportedAdvancedSessionResult("error", methods);
+    }
+  }
+
+  async forkSessionAtEntry(agentId, sessionKey, entryId) {
+    const methods = this._shoggothAdvancedMethods();
+    const parsed = this._parseSessionKeyLoose(sessionKey);
+    const normalizedEntryId = typeof entryId === "string" ? entryId.trim() : "";
+    if (!parsed || !normalizedEntryId) {
+      return unsupportedAdvancedSessionResult("invalid-request", methods);
+    }
+    try {
+      const result = await this._call("chat.session.fork", {
+        operationId: `fork-${this.randomUUID()}`,
+        sessionKey: parsed.sessionKey,
+        entryId: normalizedEntryId,
+      });
+      if (!result?.session?.sessionKey) {
+        return unsupportedAdvancedSessionResult("invalid-response", methods);
+      }
+      const resolvedAgentId = parsed.agentId || agentId;
+      const profile = this._profilesById.get(result.session.profileId)
+        || (resolvedAgentId ? this._profilesByAgent.get(resolvedAgentId) : null);
+      if (profile) {
+        this._upsertSession(profile, result.session);
+      }
+      const finalAgentId = profile?.agentId || resolvedAgentId || result.session.profileId || "shoggoth";
+      return projectSessionForkResult({
+        sessionKey: gatewaySessionKey(finalAgentId, result.session.sessionKey),
+        editorText: result.editorText,
+        editorAttachments: result.editorAttachments,
+        attachmentsOmitted: result.attachmentsOmitted,
+      }, methods);
+    } catch (error) {
+      if (error?.code === "INVALID_PARAMS") {
+        return unsupportedAdvancedSessionResult("invalid-request", methods);
+      }
+      return unsupportedAdvancedSessionResult("error", methods);
+    }
+  }
+
+  async getSessionBoard(_agentId, key) {
+    const methods = this._shoggothBoardMethods();
+    const capabilities = this._shoggothBoardCapabilities();
+    const sessionKey = normalizeSessionBoardSessionKey(key);
+    if (!sessionKey) return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
+    try {
+      const result = await this._call("board.get", { sessionKey });
+      return projectSessionBoardResult(result, methods, capabilities, sessionKey);
+    } catch {
+      return unsupportedSessionBoardResult("error", methods, capabilities);
+    }
+  }
+
+  async updateSessionBoard(_agentId, key, ops) {
+    const methods = this._shoggothBoardMethods();
+    const capabilities = this._shoggothBoardCapabilities();
+    const sessionKey = normalizeSessionBoardSessionKey(key);
+    const normalizedOps = normalizeSessionBoardOps(ops);
+    if (!sessionKey || !normalizedOps) {
+      return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
+    }
+    try {
+      const result = await this._call("board.update", { sessionKey, ops: normalizedOps });
+      return projectSessionBoardResult(result, methods, capabilities, sessionKey);
+    } catch {
+      return unsupportedSessionBoardResult("error", methods, capabilities);
+    }
+  }
+
+  async pinSessionBoardCanvas(_agentId, key, spec) {
+    const methods = this._shoggothBoardMethods();
+    const capabilities = this._shoggothBoardCapabilities();
+    const sessionKey = normalizeSessionBoardSessionKey(key);
+    const normalizedSpec = normalizeSessionBoardCanvasSpec(spec);
+    if (!sessionKey || !normalizedSpec) {
+      return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
+    }
+    try {
+      const result = await this._call("board.widget.pinCanvas", { sessionKey, ...normalizedSpec });
+      return projectSessionBoardResult(result, methods, capabilities, sessionKey);
+    } catch {
+      return unsupportedSessionBoardResult("error", methods, capabilities);
+    }
+  }
+
+  async decideSessionBoardWidgetGrant(_agentId, key, spec) {
+    const methods = this._shoggothBoardMethods();
+    const capabilities = this._shoggothBoardCapabilities();
+    const sessionKey = normalizeSessionBoardSessionKey(key);
+    const normalizedSpec = normalizeSessionBoardGrantSpec(spec);
+    if (!sessionKey || !normalizedSpec) {
+      return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
+    }
+    try {
+      const result = await this._call("board.widget.grant", { sessionKey, ...normalizedSpec });
+      return projectSessionBoardResult(result, methods, capabilities, sessionKey);
+    } catch {
+      return unsupportedSessionBoardResult("error", methods, capabilities);
+    }
+  }
+
+  async fetchSessionBoardHtmlWidget(_agentId, key, spec) {
+    const sessionKey = normalizeSessionBoardSessionKey(key);
+    if (!sessionKey || !spec || typeof spec !== "object") {
+      return { supported: false, reason: "invalid-request" };
+    }
+    try {
+      const result = await this._call("board.widget.html", {
+        sessionKey,
+        name: spec.name,
+        revision: spec.revision,
+        instanceId: spec.instanceId,
+      });
+      if (!result?.ok) {
+        return { supported: true, ok: false, reason: result?.reason || "widget-not-found" };
+      }
+      return {
+        supported: true,
+        ok: true,
+        html: Buffer.from(String(result.htmlBase64 || ""), "base64"),
+        boardRevision: result.boardRevision,
+        widgetIdentity: result.widgetIdentity,
+        viewGeneration: result.viewGeneration,
+      };
+    } catch {
+      return { supported: true, ok: false, reason: "upstream-error" };
+    }
+  }
+
+  async listStandingGrants(opts = {}) {
+    try {
+      const result = await this._call("permission.grants.list", { limit: opts?.limit });
+      return {
+        supported: true,
+        grants: Array.isArray(result?.grants) ? result.grants : [],
+      };
+    } catch {
+      return { supported: true, grants: [] };
+    }
+  }
+
+  async revokeStandingGrant(grantId) {
+    const raw = typeof grantId === "string" ? grantId.trim() : "";
+    if (!raw) return { supported: true, outcome: "not-found" };
+    try {
+      const result = await this._call("permission.grants.revoke", { grantId: raw });
+      return {
+        supported: true,
+        outcome: result?.outcome || "not-found",
+      };
+    } catch {
+      return { supported: true, outcome: "not-found" };
     }
   }
 }

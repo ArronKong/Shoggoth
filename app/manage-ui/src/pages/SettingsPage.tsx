@@ -939,11 +939,23 @@ export default function SettingsPage() {
     if (id === "openclaw") return { title: openclawBackend?.name || "OpenClaw", label: t("common.edit"),
       attention: openclawNeedsAttention,
       body: <>{renderOpenclawGateway()}{renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}</> };
-    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return { title: "Hermes", label: t("common.edit"), body: renderHermesRemotes() };
+    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return { title: "Hermes", label: t("common.edit"),
+      body: <>{renderHermesRemotes()}{renderStandingGrants({ id, name: "Hermes" })}</> };
     // Local CLIs run inside the built-in backend; nothing to switch while it is disconnected.
     const builtin = backends.find((b) => b.id === id && isBuiltinBackend(b));
-    if ((builtin ? !builtin.disabled : id === "shoggoth" && !hasShoggothCard) && showRuntimeStatus) {
-      return { title: builtin?.name || "Shoggoth", label: t("settings.localRuntimes"), body: renderShoggothBody() };
+    if ((builtin ? !builtin.disabled : id === "shoggoth" && !hasShoggothCard)
+      && (showRuntimeStatus || standingGrants[id]?.supported === true)) {
+      const name = builtin?.name || "Shoggoth";
+      return {
+        title: name,
+        label: t("settings.localRuntimes"),
+        body: <>{renderShoggothBody()}{renderStandingGrants({ id, name })}</>,
+      };
+    }
+    if (standingGrants[id]?.supported === true) {
+      const target = backends.find((b) => b.id === id);
+      const name = target?.name || id;
+      return { title: name, label: t("common.edit"), body: renderStandingGrants({ id, name }) };
     }
     return null;
   };

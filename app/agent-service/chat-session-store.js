@@ -100,6 +100,12 @@ function validNullableText(value, maxLength) {
     && value.length <= maxLength && !value.includes("\0"));
 }
 
+function validForkSource(value) {
+  return exactObject(value, ["sessionKey", "entryId"])
+    && UUID_PATTERN.test(value.sessionKey)
+    && validNullableText(value.entryId, 256) && value.entryId !== null;
+}
+
 function normalizeSession(input, corrupt = false) {
   const fail = () => {
     throw chatSessionError(
@@ -118,6 +124,12 @@ function normalizeSession(input, corrupt = false) {
   const hasSource = Object.hasOwn(input || {}, "runtimeModelSource");
   if (hasSource) fields = [...fields, "runtimeModelSource"];
   if (hasSource && !validRuntimeModelSource(input.runtimeModelSource)) fail();
+  const hasParentSessionKey = Object.hasOwn(input || {}, "parentSessionKey");
+  if (hasParentSessionKey) fields = [...fields, "parentSessionKey"];
+  if (hasParentSessionKey && (typeof input.parentSessionKey !== "string" || !UUID_PATTERN.test(input.parentSessionKey))) fail();
+  const hasForkSource = Object.hasOwn(input || {}, "forkSource");
+  if (hasForkSource) fields = [...fields, "forkSource"];
+  if (hasForkSource && !validForkSource(input.forkSource)) fail();
   const next = input?.nextRuntimeSelection;
   const nextHasProvider = hasNext && Object.hasOwn(next || {}, "modelProviderRef");
   if (nextHasProvider && !validModelProviderSelection(next.modelProviderRef)) fail();
@@ -635,12 +647,14 @@ class ChatSessionStore {
     if (!exactObject(input, ["operationId", "profileId", "workspace", "createdAt",
       ...(Object.hasOwn(input || {}, "permissionMode") ? ["permissionMode"] : []),
       ...(Object.hasOwn(input || {}, "defaultBindingId") ? ["defaultBindingId"] : []),
-      ...(Object.hasOwn(input || {}, "parentSessionKey") ? ["parentSessionKey"] : [])])
+      ...(Object.hasOwn(input || {}, "parentSessionKey") ? ["parentSessionKey"] : []),
+      ...(Object.hasOwn(input || {}, "forkSource") ? ["forkSource"] : [])])
       || !validOpaqueId(input.operationId) || !validOpaqueId(input.profileId)
       || !validNullableText(input.workspace, 4096)
       || (Object.hasOwn(input, "permissionMode") && !validNullableText(input.permissionMode, 64))
       || (Object.hasOwn(input, "parentSessionKey") && (typeof input.parentSessionKey !== "string"
         || !UUID_PATTERN.test(input.parentSessionKey)))
+      || (Object.hasOwn(input, "forkSource") && !validForkSource(input.forkSource))
       || !Number.isSafeInteger(input.createdAt) || input.createdAt < 0) {
       throw chatSessionError("CHAT_SESSION_INVALID", "createSession 输入无效");
     }
@@ -672,8 +686,9 @@ class ChatSessionStore {
     }
     // Copy the parent's current selection as creation defaults, just like the
     // Agent's default Binding. A replay returns the already-created snapshot.
-    const parent = input.parentSessionKey ? this.container.sessions[input.parentSessionKey] : null;
-    if (input.parentSessionKey && (!parent || parent.profileId !== input.profileId
+    const effectiveParentKey = input.parentSessionKey ?? input.forkSource?.sessionKey ?? null;
+    const parent = effectiveParentKey ? this.container.sessions[effectiveParentKey] : null;
+    if (effectiveParentKey && (!parent || parent.profileId !== input.profileId
       || parent.status === "delete_pending")) {
       throw chatSessionError("CHAT_SESSION_INVALID", "新会话的来源会话不可用");
     }
@@ -689,6 +704,8 @@ class ChatSessionStore {
       modelOverride: parent?.modelOverride ?? null,
       ...(parent?.modelProviderRef ? { modelProviderRef: parent.modelProviderRef } : {}),
       ...(parent?.modelSettings ? { modelSettings: clone(parent.modelSettings) } : {}),
+      ...(effectiveParentKey ? { parentSessionKey: effectiveParentKey } : {}),
+      ...(input.forkSource ? { forkSource: clone(input.forkSource) } : {}),
       permissionMode: parent?.permissionMode ?? input.permissionMode ?? null,
       status: "draft",
       createdAt: time,
