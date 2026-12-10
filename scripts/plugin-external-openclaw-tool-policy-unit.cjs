@@ -1,7 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { planOpenClawToolGrants } = require("../app/external-plugin-openclaw-tool-policy");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { loadOpenClawPluginTools, planOpenClawToolGrants, reconcileManagedOpenClawToolGrants } = require("../app/external-plugin-openclaw-tool-policy");
 
 const toolNames = ["mcp_server_list", "mcp_server_call"];
 const agentEntries = {
@@ -72,5 +75,96 @@ Object.defineProperty(accessor, "globalAlsoAllow", { enumerable: true, get() { t
 assert.throws(() => planOpenClawToolGrants(accessor), /snapshot invalid/);
 const overCapacity = Array.from({ length: 1024 }, (_, index) => `existing_${index}`);
 assert.throws(() => planOpenClawToolGrants({ globalAlsoAllow: overCapacity, toolNames }), /capacity/);
+
+const canonicalTools = loadOpenClawPluginTools();
+const manifestTools = JSON.parse(fs.readFileSync(
+  path.join(__dirname, "../resources/external-plugin-adapters/openclaw/openclaw.plugin.json"), "utf8")).contracts.tools;
+assert.equal(canonicalTools.length, 29);
+assert.equal(Object.isFrozen(canonicalTools), true);
+assert.deepEqual(canonicalTools, manifestTools);
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-openclaw-tool-policy-"));
+try {
+  fs.mkdirSync(path.join(tempRoot, "openclaw"), { recursive: true });
+  const manifestPath = path.join(tempRoot, "openclaw", "openclaw.plugin.json");
+  for (const badManifest of [
+    "{not-json",
+    JSON.stringify({ contracts: { tools: [] } }),
+    JSON.stringify({ contracts: { tools: ["mcp_server_list", "mcp_server_list"] } }),
+    JSON.stringify({ contracts: { tools: ["*"] } }),
+    JSON.stringify({ contracts: { tools: ["group:plugins"] } }),
+  ]) {
+    fs.writeFileSync(manifestPath, badManifest);
+    assert.throws(() => loadOpenClawPluginTools(tempRoot), /snapshot invalid/);
+  }
+} finally {
+  fs.rmSync(tempRoot, { recursive: true, force: true });
+}
+
+// Upgraded managed OpenClaw config: 13 previous tools -> 29 canonical tools without altering models/auth/meta/deny.
+const legacyThirteenTools = [
+  ...canonicalTools.filter(name => name.startsWith("mcp_server_")),
+  "shoggoth_capability_search", "shoggoth_skill_read", "shoggoth_skill_file_read",
+];
+assert.equal(legacyThirteenTools.length, 13);
+const upgradedConfig = {
+  models: { providers: { openai: { baseUrl: "https://api.openai.com/v1" } } },
+  agents: {
+    defaults: { workspace: "/managed/workspace", model: { primary: "openai/gpt-4o" } },
+    entries: {
+      main: { tools: { alsoAllow: ["custom_agent_tool", ...legacyThirteenTools], deny: ["mcp_server_remove"] } },
+      inherited: { tools: { profile: "minimal" } },
+    },
+  },
+  tools: {
+    alsoAllow: [...legacyThirteenTools, "custom_global_tool"],
+    deny: ["exec"],
+    allow: ["read"],
+  },
+  auth: { profiles: { default: { mode: "api_key" } } },
+  meta: { schemaVersion: 1 },
+};
+const beforeUpgraded = JSON.parse(JSON.stringify(upgradedConfig));
+reconcileManagedOpenClawToolGrants(upgradedConfig, { tools: { alsoAllow: [...canonicalTools] } });
+assert.equal(upgradedConfig.tools.alsoAllow.length, 30);
+assert.equal(upgradedConfig.tools.alsoAllow[13], "custom_global_tool");
+for (const name of canonicalTools) {
+  assert.ok(upgradedConfig.tools.alsoAllow.includes(name), `global alsoAllow missing ${name}`);
+  assert.ok(upgradedConfig.agents.entries.main.tools.alsoAllow.includes(name), `agent alsoAllow missing ${name}`);
+}
+assert.deepEqual(upgradedConfig.models, beforeUpgraded.models);
+assert.deepEqual(upgradedConfig.auth, beforeUpgraded.auth);
+assert.deepEqual(upgradedConfig.meta, beforeUpgraded.meta);
+assert.deepEqual(upgradedConfig.agents.defaults, beforeUpgraded.agents.defaults);
+assert.deepEqual(upgradedConfig.agents.entries.main.tools.deny, ["mcp_server_remove"]);
+assert.deepEqual(upgradedConfig.agents.entries.inherited, beforeUpgraded.agents.entries.inherited);
+assert.deepEqual(upgradedConfig.tools.deny, ["exec"]);
+assert.deepEqual(upgradedConfig.tools.allow, ["read"]);
+
+const snapshotAfterFirst = JSON.stringify(upgradedConfig);
+reconcileManagedOpenClawToolGrants(upgradedConfig, { tools: { alsoAllow: [...canonicalTools] } });
+assert.equal(JSON.stringify(upgradedConfig), snapshotAfterFirst, "managed reconciliation must be idempotent");
+
+const listConfig = {
+  agents: {
+    defaults: { workspace: "/managed/workspace" },
+    list: [
+      { id: "coder", tools: { alsoAllow: [...legacyThirteenTools], deny: ["apple_calendar_delete"] } },
+      { id: "viewer", tools: { profile: "minimal" } },
+    ],
+  },
+  tools: { deny: ["exec"] },
+};
+reconcileManagedOpenClawToolGrants(listConfig, { tools: { alsoAllow: [...canonicalTools] } });
+assert.deepEqual(listConfig.tools.alsoAllow, [...canonicalTools]);
+assert.deepEqual(listConfig.tools.deny, ["exec"]);
+assert.equal(listConfig.agents.list[0].tools.alsoAllow.length, 29);
+assert.deepEqual(listConfig.agents.list[0].tools.deny, ["apple_calendar_delete"]);
+assert.deepEqual(listConfig.agents.list[1], { id: "viewer", tools: { profile: "minimal" } });
+assert.deepEqual(listConfig.agents.defaults, { workspace: "/managed/workspace" });
+
+const untouched = { models: { providers: {} } };
+reconcileManagedOpenClawToolGrants(untouched, {});
+assert.deepEqual(untouched, { models: { providers: {} } });
 
 console.log("plugin-external-openclaw-tool-policy-unit: ok");
