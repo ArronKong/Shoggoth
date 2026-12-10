@@ -718,6 +718,364 @@ test("shared context bodies stay frozen when the body cache is disabled", () => 
   } finally { value.cleanup(); }
 });
 
+test("cold-start usage aggregation reads sidecars without loading historical journals or evicting active sessions", () => {
+  const current = new Date(2026, 8, 21, 14, 30, 0).getTime();
+  const value = fixture({ now: () => current });
+  try {
+    const seed = value.create();
+    seed.open();
+    const historicalCount = 12;
+    for (let s = 0; s < historicalCount; s += 1) {
+      const sessionId = `hist-${s}`;
+      const baseTime = current - (35 + s) * 86400_000;
+      for (let i = 0; i < 4; i += 1) {
+        seed.appendEvent({
+          profileId: "profile-1",
+          sessionId,
+          id: `h-${s}-${i}`,
+          runId: `run-${s}`,
+          kind: i % 2 === 0 ? "user" : "assistant",
+          content: { text: `historical message ${s}-${i} ${"x".repeat(256)}` },
+          runtimeRef: null,
+          occurredAt: baseTime + i * 1000,
+        });
+      }
+      seed.appendEvent({
+        profileId: "profile-1",
+        sessionId,
+        id: `h-${s}-tool`,
+        runId: `run-${s}`,
+        kind: "tool_call",
+        content: { tool: { name: "command" } },
+        runtimeRef: null,
+        occurredAt: baseTime + 5000,
+      });
+    }
+    for (let i = 0; i < 5; i += 1) {
+      seed.appendEvent({
+        profileId: "profile-1",
+        sessionId: "current-session",
+        id: `cur-${i}`,
+        runId: "run-cur",
+        kind: i % 2 === 0 ? "user" : "assistant",
+        content: { text: `today message ${i} ${"y".repeat(256)}` },
+        runtimeRef: null,
+        occurredAt: current - (5 - i) * 1000,
+      });
+    }
+    const currentLogSize = fs.statSync(
+      path.join(value.paths.agentsDir, "profile-1", "transcripts", "current-session", "events.jsonl"),
+    ).size;
+    seed.close();
+
+    // Reopen with a tight cache cap that can hold only ~1.5 sessions.
+    const store = new TranscriptStore({
+      paths: value.paths,
+      now: () => current,
+      maxCachedJournalBytes: Math.floor(currentLogSize * 1.5),
+    });
+    store.open();
+    for (let s = 0; s < historicalCount; s += 1) {
+      store.registerExistingSession({ profileId: "profile-1", sessionId: `hist-${s}` });
+    }
+    store.registerExistingSession({ profileId: "profile-1", sessionId: "current-session" });
+    assert.equal(store.sessions.size, 0, "registerExistingSession must stay lazy");
+
+    // Preload the active current session into RAM.
+    assert.equal(store.listEvents("profile-1", "current-session").length, 5);
+    assert.deepEqual([...store.sessions.keys()], ["profile-1\0current-session"]);
+
+    let validateCalls = 0;
+    const origValidate = store._validateRecord.bind(store);
+    store._validateRecord = (...args) => { validateCalls += 1; return origValidate(...args); };
+
+    let evictCalls = 0;
+    const origEvict = store._evictIdleSessions.bind(store);
+    store._evictIdleSessions = (...args) => { evictCalls += 1; return origEvict(...args); };
+
+    const scope = new Set(["profile-1"]);
+    const todayCold = store.summarizeUsageActivity("today", scope);
+    assert.equal(todayCold.messages.total, 5);
+    assert.equal(todayCold.messages.user, 3);
+    assert.equal(todayCold.messages.assistant, 2);
+    assert.equal(todayCold.messages.toolCalls, 0);
+    assert.equal(validateCalls, 0, "cold sidecar aggregation must not replay events.jsonl");
+    assert.equal(evictCalls, 0, "cold sidecar aggregation must not trigger LRU evictions");
+    assert.deepEqual([...store.sessions.keys()], ["profile-1\0current-session"],
+      "historical sessions must not be inserted into store.sessions and active session must stay cached");
+
+    const todayWarm = store.summarizeUsageActivity("today", scope);
+    assert.deepEqual(todayWarm, todayCold);
+
+    const allWarm = store.summarizeUsageActivity("all", scope);
+    assert.equal(allWarm.messages.total, historicalCount * 4 + 5);
+    assert.equal(allWarm.messages.toolCalls, historicalCount);
+    assert.equal(validateCalls, 0, "warm aggregation across all ranges must not replay events.jsonl");
+    assert.equal(evictCalls, 0, "warm aggregation must not evict active session");
+    assert.deepEqual([...store.sessions.keys()], ["profile-1\0current-session"]);
+    assert.equal(store.sessionUsageSummaries.size, historicalCount + 1);
+    store.close();
+  } finally { value.cleanup(); }
+});
+
+test("usage rollups match full-scan reference across all ranges, out-of-order timestamps, contextExcluded, and forgetProfile", () => {
+  const current = new Date(2026, 8, 21, 15, 0, 0).getTime();
+  const value = fixture({ now: () => current });
+
+  function referenceSummarize(eventsList, range, now) {
+    const daysMap = { today: 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
+    let cutoff = 0;
+    if (range !== "all") {
+      const start = new Date(now);
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - Math.max(0, daysMap[range] - 1));
+      cutoff = start.getTime();
+    }
+    const timelineDate = (ts) => {
+      const d = new Date(ts);
+      d.setHours(0, 0, 0, 0);
+      if (range === "1y") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      else if (range === "all") d.setDate(1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+    const toolCounts = new Map();
+    const daily = new Map();
+    const messages = { total: 0, user: 0, assistant: 0, toolCalls: 0, errors: 0 };
+    for (const event of eventsList) {
+      if (event.occurredAt < cutoff) continue;
+      const date = timelineDate(event.occurredAt);
+      const day = daily.get(date) || { date, messages: 0, toolCalls: 0, errors: 0 };
+      if (event.kind === "user" || event.kind === "assistant") {
+        messages.total += 1;
+        messages[event.kind] += 1;
+        day.messages += 1;
+      } else if (event.kind === "tool_call") {
+        const name = event.content?.tool?.name || event.content?.toolName || "unknown";
+        messages.toolCalls += 1;
+        day.toolCalls += 1;
+        toolCounts.set(name, (toolCounts.get(name) || 0) + 1);
+      } else if (event.kind === "error") {
+        messages.errors += 1;
+        day.errors += 1;
+      }
+      daily.set(date, day);
+    }
+    const tools = [...toolCounts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return {
+      tools: { totalCalls: messages.toolCalls, uniqueTools: tools.length, tools: tools.slice(0, 32) },
+      messages,
+      dailyActivity: [...daily.values()]
+        .filter((d) => d.messages > 0 || d.toolCalls > 0 || d.errors > 0)
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(-240),
+    };
+  }
+
+  try {
+    const store = value.create();
+    store.open();
+    const dayMs = 86400_000;
+    // Out-of-order session: first event is today, last event is 420 days ago
+    // so manifest.updatedAt is far before today/7d/30d/90d/1y cutoffs.
+    const e1 = store.appendEvent({
+      profileId: "profile-1", sessionId: "ooo-session", id: "ooo-today-user",
+      runId: "r1", kind: "user", content: { text: "recent" }, runtimeRef: null,
+      occurredAt: current - 3600_000,
+    });
+    store.appendEvent({
+      profileId: "profile-1", sessionId: "ooo-session", id: "ooo-tool-proto",
+      runId: "r1", kind: "tool_call", content: { tool: { name: "constructor" } }, runtimeRef: null,
+      occurredAt: current - 3 * dayMs,
+    });
+    store.appendEvent({
+      profileId: "profile-1", sessionId: "ooo-session", id: "ooo-15d-assistant",
+      runId: "r1", kind: "assistant", content: { text: "15d" }, runtimeRef: null,
+      occurredAt: current - 15 * dayMs,
+    });
+    store.appendEvent({
+      profileId: "profile-1", sessionId: "ooo-session", id: "ooo-60d-error",
+      runId: "r1", kind: "error", content: { message: "boom" }, runtimeRef: null,
+      occurredAt: current - 60 * dayMs,
+    });
+    store.appendEvent({
+      profileId: "profile-1", sessionId: "ooo-session", id: "ooo-200d-tool",
+      runId: "r1", kind: "tool_call", content: { tool: { name: "webSearch" } }, runtimeRef: null,
+      occurredAt: current - 200 * dayMs,
+    });
+    store.appendEvent({
+      profileId: "profile-1", sessionId: "ooo-session", id: "ooo-420d-old",
+      runId: "r1", kind: "user", content: { text: "ancient" }, runtimeRef: null,
+      occurredAt: current - 420 * dayMs,
+    });
+    // Toggle contextExcluded; usage counts must remain unchanged and sidecar manifestChecksum updated.
+    store.setContextExcluded({
+      profileId: "profile-1", sessionId: "ooo-session", eventId: e1.id, contextExcluded: true,
+    });
+    store.setContextExcluded({
+      profileId: "profile-1", sessionId: "ooo-session", eventId: e1.id, contextExcluded: false,
+    });
+
+    // Second profile to test forgetProfile isolation.
+    store.appendEvent({
+      profileId: "profile-2", sessionId: "other-session", id: "p2-user",
+      runId: "r2", kind: "user", content: { text: "other" }, runtimeRef: null,
+      occurredAt: current - 1000,
+    });
+
+    const p1Events = store.listEvents("profile-1", "ooo-session");
+    const ranges = ["today", "7d", "30d", "90d", "1y", "all"];
+    const scope = new Set(["profile-1"]);
+    for (const range of ranges) {
+      assert.deepEqual(
+        store.summarizeUsageActivity(range, scope),
+        referenceSummarize(p1Events, range, current),
+        `warm rollup mismatch for range=${range}`,
+      );
+    }
+
+    // Reopen cold via registerExistingSession and verify all 6 ranges from sidecar.
+    store.close();
+    const cold = value.create();
+    cold.open();
+    cold.registerExistingSession({ profileId: "profile-1", sessionId: "ooo-session" });
+    cold.registerExistingSession({ profileId: "profile-2", sessionId: "other-session" });
+    for (const range of ranges) {
+      assert.deepEqual(
+        cold.summarizeUsageActivity(range, scope),
+        referenceSummarize(p1Events, range, current),
+        `cold sidecar mismatch for range=${range}`,
+      );
+    }
+    assert.equal(cold.sessions.size, 0, "cold sidecar checks across all 6 ranges must not load journals");
+
+    // Verify forgetProfile clears sessionUsageSummaries only for forgotten profile.
+    cold.summarizeUsageActivity("all", new Set(["profile-2"]));
+    assert.equal(cold.sessionUsageSummaries.size, 2);
+    cold.forgetProfile("profile-1");
+    assert.equal(cold.sessionUsageSummaries.size, 1);
+    assert.equal(cold.summarizeUsageActivity("all", scope).messages.total, 0);
+    assert.equal(cold.summarizeUsageActivity("all", new Set(["profile-2"])).messages.total, 1);
+    cold.close();
+  } finally { value.cleanup(); }
+});
+
+test("missing or corrupt usage-summary.json rebuilds without evicting active sessions and readOnly never writes sidecars", () => {
+  const current = new Date(2026, 8, 21, 16, 0, 0).getTime();
+  const value = fixture({ now: () => current });
+  try {
+    const seed = value.create();
+    seed.open();
+    seed.appendEvent({
+      profileId: "profile-1", sessionId: "hist-session", id: "hist-1",
+      runId: "r1", kind: "user", content: { text: "legacy" }, runtimeRef: null,
+      occurredAt: current - 10 * 86400_000,
+    });
+    seed.appendEvent({
+      profileId: "profile-1", sessionId: "active-session", id: "act-1",
+      runId: "r2", kind: "assistant", content: { text: "active" }, runtimeRef: null,
+      occurredAt: current - 1000,
+    });
+    seed.close();
+
+    const histSummaryPath = path.join(
+      value.paths.agentsDir, "profile-1", "transcripts", "hist-session", "usage-summary.json",
+    );
+    assert.equal(fs.existsSync(histSummaryPath), true);
+
+    // 1. Missing sidecar fallback rebuild without evicting active session.
+    fs.unlinkSync(histSummaryPath);
+    let store = new TranscriptStore({ paths: value.paths, now: () => current, maxCachedJournalBytes: 1 });
+    store.open();
+    store.registerExistingSession({ profileId: "profile-1", sessionId: "hist-session" });
+    store.registerExistingSession({ profileId: "profile-1", sessionId: "active-session" });
+    store.listEvents("profile-1", "active-session");
+    assert.deepEqual([...store.sessions.keys()], ["profile-1\0active-session"]);
+
+    const rebuilt = store.summarizeUsageActivity("all", new Set(["profile-1"]));
+    assert.equal(rebuilt.messages.total, 2);
+    assert.deepEqual([...store.sessions.keys()], ["profile-1\0active-session"],
+      "missing-sidecar fallback must not evict active session or cache hist-session");
+    assert.equal(fs.existsSync(histSummaryPath), true, "fallback must persist rebuilt sidecar");
+    store.close();
+
+    // 2. Corrupt sidecar fallback rebuild.
+    fs.writeFileSync(histSummaryPath, "{corrupt json", { mode: 0o600 });
+    store = new TranscriptStore({ paths: value.paths, now: () => current, maxCachedJournalBytes: 1 });
+    store.open();
+    store.registerExistingSession({ profileId: "profile-1", sessionId: "hist-session" });
+    store.registerExistingSession({ profileId: "profile-1", sessionId: "active-session" });
+    store.listEvents("profile-1", "active-session");
+    const repaired = store.summarizeUsageActivity("all", new Set(["profile-1"]));
+    assert.equal(repaired.messages.total, 2);
+    assert.deepEqual([...store.sessions.keys()], ["profile-1\0active-session"]);
+    const parsedSummary = JSON.parse(fs.readFileSync(histSummaryPath, "utf8"));
+    assert.equal(parsedSummary.schemaVersion, 1);
+    store.close();
+
+    // 3. readOnly mode never writes missing sidecars.
+    fs.unlinkSync(histSummaryPath);
+    const ro = new TranscriptStore({ paths: value.paths, now: () => current, readOnly: true });
+    ro.openReadOnly();
+    ro.listEvents("profile-1", "hist-session");
+    assert.equal(ro.summarizeUsageActivity("all", new Set(["profile-1"])).messages.total, 1);
+    assert.equal(fs.existsSync(histSummaryPath), false, "readOnly store must not write usage-summary.json");
+    ro.close();
+  } finally { value.cleanup(); }
+});
+
+test("external manifest.json modification invalidates cached rollups and sidecars", () => {
+  const current = new Date(2026, 8, 21, 17, 0, 0).getTime();
+  const value = fixture({ now: () => current });
+  try {
+    const seed = value.create();
+    seed.open();
+    seed.appendEvent({
+      profileId: "profile-1", sessionId: "session-1", id: "ev-1",
+      runId: "r1", kind: "user", content: { text: "first" }, runtimeRef: null,
+      occurredAt: current - 2000,
+    });
+    seed.close();
+
+    const dir = path.join(value.paths.agentsDir, "profile-1", "transcripts", "session-1");
+    const manifestPath = path.join(dir, "manifest.json");
+    const summaryPath = path.join(dir, "usage-summary.json");
+    const oldSummaryBytes = fs.readFileSync(summaryPath);
+
+    // Warm up reader store's in-memory sessionUsageSummaries via sidecar.
+    const reader = value.create();
+    reader.open();
+    reader.registerExistingSession({ profileId: "profile-1", sessionId: "session-1" });
+    assert.equal(reader.summarizeUsageActivity("all", new Set(["profile-1"])).messages.total, 1);
+
+    // Another writer appends a second event; simulate stale sidecar on disk.
+    const writer = value.create();
+    writer.open();
+    writer.appendEvent({
+      profileId: "profile-1", sessionId: "session-1", id: "ev-2",
+      runId: "r1", kind: "assistant", content: { text: "second" }, runtimeRef: null,
+      occurredAt: current - 1000,
+    });
+    writer.close();
+    fs.writeFileSync(summaryPath, oldSummaryBytes, { mode: 0o600 });
+
+    // Reader detects manifestIdentity change and stale manifestChecksum, rebuilds accurately.
+    assert.equal(reader.summarizeUsageActivity("all", new Set(["profile-1"])).messages.total, 2);
+
+    // Tamper manifest.json externally without updating events.jsonl -> must fail closed.
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifest.eventCount = 99;
+    manifest.checksum = checksumRecord(manifest);
+    fs.writeFileSync(manifestPath, `${stableJson(manifest)}\n`, { mode: 0o600 });
+    assert.throws(
+      () => reader.summarizeUsageActivity("all", new Set(["profile-1"])),
+      (error) => error.code === "TRANSCRIPT_MANIFEST_CORRUPT",
+    );
+    reader.close();
+  } finally { value.cleanup(); }
+});
+
 (async () => {
   let passed = 0;
   for (const item of tests) {
