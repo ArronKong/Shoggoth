@@ -8,6 +8,7 @@
   "shoggoth-codex-startup-unit.cjs",
   "mcp-role-isolation-unit.cjs",
   "shoggoth-transcript-store-unit.cjs",
+  "shoggoth-transcript-async-queue-unit.cjs",
   "shoggoth-context-compiler-unit.cjs",
   "inspiration-chat-recall-unit.cjs",
   "continuation-interaction-evidence-unit.cjs",

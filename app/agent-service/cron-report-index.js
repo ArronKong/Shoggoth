@@ -184,6 +184,18 @@ class CronReportIndex {
           if (!previous || after(candidate, previous)) batch.push(candidate);
         }
         if (batch.length) {
+          if (typeof this.transcripts?.flush === "function") {
+            const seen = new Set();
+            for (const candidate of batch) {
+              const key = `${candidate.profileId}\0${candidate.sessionId}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              if (this.transcripts.hasPendingWrites?.(candidate.profileId, candidate.sessionId)) {
+                await this.transcripts.flush(candidate.profileId, candidate.sessionId);
+              }
+            }
+            if (this.current !== flight) return;
+          }
           const results = await this.readBatch(flight, batch);
           if (this.current !== flight) return;
           for (const [index, report] of results.entries()) {

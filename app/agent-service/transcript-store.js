@@ -17,6 +17,7 @@ const {
 const { deriveSessionTitleFromEvents } = require("./session-display-projection");
 const { validateUsageRange } = require("./token-usage-protocol");
 const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
+const { TranscriptWriter, executeTranscriptBatch } = require("./transcript-write-worker");
 
 const TRANSCRIPT_SCHEMA_VERSION = 1;
 const TRANSCRIPT_KINDS = Object.freeze([
@@ -243,12 +244,42 @@ class TranscriptStore {
     this.invalidationRevisions = new Map();
     this.changeSubscriptions = new Set();
     this.poisonError = null;
+    this.writerFactory = options.writerFactory || null;
+    this.writer = options.writer || null;
+    this.ownsWriter = !options.writer;
+    this.closing = false;
+    this.sessionQueues = new Map();
+    this.pendingEventCommits = new Map();
+    this.pendingContextContents = new Map();
   }
 
   _assertOpen(write = false) {
-    if (!this.opened) throw transcriptError("TRANSCRIPT_STORE_CLOSED", "Transcript Store 未打开");
+    if (!this.opened || (write && this.closing)) {
+      throw transcriptError("TRANSCRIPT_STORE_CLOSED", "Transcript Store 未打开");
+    }
     if (write && this.readOnly) throw transcriptError("TRANSCRIPT_READ_ONLY", "只读来源禁止写入");
     if (write && this.poisonError) throw this.poisonError;
+  }
+
+  _hasPendingWrites(key) {
+    return this.sessionQueues.has(key);
+  }
+
+  _hasAnyPendingWrites() {
+    return this.sessionQueues.size > 0;
+  }
+
+  hasPendingWrites(profileId, sessionId) {
+    this._assertOpen();
+    return this._hasPendingWrites(this._sessionKey(profileId, sessionId));
+  }
+
+  _getWriter() {
+    if (!this.writer) {
+      this.writer = this.writerFactory ? this.writerFactory() : new TranscriptWriter();
+      this.ownsWriter = !this.writerFactory;
+    }
+    return this.writer;
   }
 
   _sessionKey(profileId, sessionId) {
@@ -270,6 +301,7 @@ class TranscriptStore {
   }
 
   _assertCachedFilesCurrent(state) {
+    if (this._hasPendingWrites(this._sessionKey(state.profileId, state.sessionId))) return;
     // In-memory events are only a cache of the private journal. A removed or
     // modified journal must not keep supplying supposedly verified user text
     // to conversation recall, candidate review, or memory_explain.
@@ -311,6 +343,10 @@ class TranscriptStore {
     if (this.opened) return this;
     this.sessions.clear(); this.sessionIdentities.clear();
     this.changeRevisions.clear(); this.invalidationRevisions.clear(); this.poisonError = null;
+    this.closing = false;
+    this.sessionQueues.clear();
+    this.pendingEventCommits.clear();
+    this.pendingContextContents.clear();
     this._clearContextContents();
     this.opened = true;
     return this;
@@ -326,18 +362,55 @@ class TranscriptStore {
     this.changeRevisions.clear();
     this.invalidationRevisions.clear();
     this.poisonError = null;
+    this.closing = false;
+    this.sessionQueues.clear();
+    this.pendingEventCommits.clear();
+    this.pendingContextContents.clear();
     this.opened = true;
   }
 
-  close() {
+  _teardownSync() {
     for (const subscription of this.changeSubscriptions) subscription.unsubscribe();
     this.sessions.clear();
     this.sessionIdentities.clear();
     this._clearContextContents();
+    this.sessionQueues.clear();
+    this.pendingEventCommits.clear();
+    this.pendingContextContents.clear();
     this.changeRevisions.clear();
     this.invalidationRevisions.clear();
     this.poisonError = null;
+    this.closing = false;
     this.opened = false;
+  }
+
+  close() {
+    if (!this._hasAnyPendingWrites()) {
+      const writer = this.ownsWriter ? this.writer : null;
+      if (this.ownsWriter) this.writer = null;
+      this._teardownSync();
+      if (writer) return writer.close().catch(() => {});
+      return;
+    }
+    this.closing = true;
+    return (async () => {
+      let flushError = null;
+      try {
+        if (this.opened && this._hasAnyPendingWrites() && !this.poisonError) {
+          await this.flushAll();
+        }
+      } catch (error) {
+        flushError = error;
+      } finally {
+        const writer = this.writer;
+        if (this.ownsWriter) this.writer = null;
+        if (writer && this.ownsWriter) {
+          try { await writer.close(); } catch {}
+        }
+        this._teardownSync();
+      }
+      if (flushError) throw flushError;
+    })();
   }
 
   subscribeChanges(listener, { signal } = {}) {
@@ -358,16 +431,16 @@ class TranscriptStore {
     return unsubscribe;
   }
 
-  _queueChange(state, record) {
+  _queueChange(state, record, meta = null) {
     if (this.changeSubscriptions.size === 0) return;
     const change = Object.freeze({
       type: record.type,
       profileId: state.profileId,
       sessionId: state.sessionId,
       eventId: record.type === "event.append" ? record.payload.id : record.payload.eventId,
-      revision: state.revision,
-      lastEventSeq: state.lastEventSeq,
-      sourceIdentity: state.indexDigests.at(-1),
+      revision: meta ? meta.revision : state.revision,
+      lastEventSeq: meta ? meta.lastEventSeq : state.lastEventSeq,
+      sourceIdentity: meta ? meta.sourceIdentity : state.indexDigests.at(-1),
     });
     // Capture current subscriptions, rather than giving a later subscriber an
     // old commit. Membership checks also discard queued events after close,
@@ -655,7 +728,7 @@ class TranscriptStore {
     for (const session of this.sessions.values()) total += session.journalBytes;
     for (const [key, session] of this.sessions) {
       if (total <= this.maxCachedJournalBytes) break;
-      if (key === keepKey) continue;
+      if (key === keepKey || this._hasPendingWrites(key)) continue;
       this.sessions.delete(key);
       total -= session.journalBytes;
     }
@@ -814,9 +887,224 @@ class TranscriptStore {
     return history;
   }
 
-  appendEvent(input) {
-    this._assertOpen(true);
-    const state = this._load(input.profileId, input.sessionId);
+  _makePoisonError(cause) {
+    if (cause?.code === "TRANSCRIPT_COMMIT_UNCERTAIN" && cause.committedUncertain === true) {
+      return cause;
+    }
+    const uncertain = transcriptError(
+      "TRANSCRIPT_COMMIT_UNCERTAIN",
+      cause?.message || "Transcript async write commit uncertain",
+    );
+    uncertain.cause = cause;
+    uncertain.committedUncertain = true;
+    return uncertain;
+  }
+
+  _poisonAsync(cause, failingItems = []) {
+    const poison = this.poisonError || this._makePoisonError(cause);
+    this.poisonError = poison;
+    for (const item of failingItems) {
+      if (item.eventKey) this.pendingEventCommits.delete(item.eventKey);
+      this._releasePendingContextContents(item.contextEntries);
+      item.reject(poison);
+    }
+    const queues = [...this.sessionQueues.values()];
+    this.sessionQueues.clear();
+    this.pendingEventCommits.clear();
+    this.pendingContextContents.clear();
+    for (const queue of queues) {
+      for (const item of queue.pending) item.reject(poison);
+      queue.pending.length = 0;
+      for (const waiter of queue.waiters) waiter.reject(poison);
+      queue.waiters.length = 0;
+    }
+    return poison;
+  }
+
+  _retainPendingContextContents(entries) {
+    for (const entry of entries) {
+      const existing = this.pendingContextContents.get(entry.file);
+      if (existing) existing.refCount += 1;
+      else this.pendingContextContents.set(entry.file, { ...entry, refCount: 1 });
+    }
+  }
+
+  _releasePendingContextContents(entries) {
+    for (const entry of entries) {
+      const existing = this.pendingContextContents.get(entry.file);
+      if (!existing) continue;
+      existing.refCount -= 1;
+      if (existing.refCount <= 0) this.pendingContextContents.delete(entry.file);
+    }
+  }
+
+  _stageRecord(state, type, payload) {
+    const record = {
+      schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
+      seq: state.revision + 1,
+      type,
+      payload,
+    };
+    record.checksum = recordChecksum(record);
+    const line = `${stableJson(record)}\n`;
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    if (state.journalBytes + lineBytes > this.maxLogBytes) {
+      throw transcriptError("TRANSCRIPT_LOG_TOO_LARGE", "Transcript journal 超过容量限制");
+    }
+    this._validateRecord(record, state.revision + 1, state);
+    state.journalBytes += lineBytes;
+    this._bumpChangeRevision(state.profileId);
+    if (type !== "event.append") this._bumpInvalidationRevision(state.profileId);
+    const changeMeta = {
+      revision: state.revision,
+      lastEventSeq: state.lastEventSeq,
+      sourceIdentity: state.indexDigests.at(-1),
+    };
+    return { record, line, lineBytes, changeMeta };
+  }
+
+  _enqueueRecord(state, type, payload, contextEntries = [], resultId = null) {
+    const key = this._sessionKey(state.profileId, state.sessionId);
+    const { record, line, changeMeta } = this._stageRecord(state, type, payload);
+    this._retainPendingContextContents(contextEntries);
+    let queue = this.sessionQueues.get(key);
+    if (!queue) {
+      queue = { state, pending: [], inFlight: null, scheduled: false, waiters: [] };
+      this.sessionQueues.set(key, queue);
+    }
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const result = resultId ? state.byId.get(resultId) : record;
+    const eventKey = type === "event.append" ? `${key}\0${payload.id}` : null;
+    if (eventKey) this.pendingEventCommits.set(eventKey, promise);
+    queue.pending.push({
+      record,
+      line,
+      contextEntries,
+      changeMeta,
+      result,
+      resolve,
+      reject,
+      eventKey,
+    });
+    if (!queue.inFlight && !queue.scheduled) {
+      queue.scheduled = true;
+      queueMicrotask(() => this._dispatchSessionQueue(key));
+    }
+    return { event: structuredClone(result), promise };
+  }
+
+  _dispatchSessionQueue(key) {
+    const queue = this.sessionQueues.get(key);
+    if (!queue || queue.inFlight || queue.pending.length === 0) return;
+    queue.scheduled = false;
+    if (!this.opened) return;
+    if (this.poisonError) {
+      this._poisonAsync(this.poisonError);
+      return;
+    }
+    const state = queue.state;
+    const items = queue.pending.splice(0);
+    const targets = this._paths(state.profileId, state.sessionId);
+    const contextContents = [];
+    for (const item of items) {
+      for (const entry of item.contextEntries) {
+        contextContents.push({ file: entry.file, hash: entry.hash, encoded: entry.encoded });
+      }
+    }
+    const batch = {
+      trustedRoot: this.paths.trustedRoot,
+      sessionDir: targets.dir,
+      logPath: targets.log,
+      manifestPath: targets.manifest,
+      maxLogBytes: this.maxLogBytes,
+      contextContentDir: contextContents.length > 0 ? path.join(targets.dir, "context-content") : null,
+      contextContents,
+      lines: items.map((item) => item.line).join(""),
+      manifestContent: `${stableJson(this._manifest(state))}\n`,
+    };
+    const writePromise = (this.fs !== fs && !this.writer && !this.writerFactory)
+      ? Promise.resolve().then(() => executeTranscriptBatch(batch, this.fs))
+      : this._getWriter().writeBatch(batch);
+    queue.inFlight = writePromise;
+    writePromise.then((committed) => {
+      if (this.sessionQueues.get(key) !== queue) return;
+      queue.inFlight = null;
+      for (const item of items) {
+        if (item.eventKey && this.pendingEventCommits.get(item.eventKey) === item.promise) {
+          this.pendingEventCommits.delete(item.eventKey);
+        } else if (item.eventKey) {
+          this.pendingEventCommits.delete(item.eventKey);
+        }
+        this._releasePendingContextContents(item.contextEntries);
+      }
+      if (!this.opened || this.poisonError) {
+        const err = this.poisonError || transcriptError("TRANSCRIPT_STORE_CLOSED", "Transcript Store 已关闭");
+        for (const item of items) item.reject(err);
+        return;
+      }
+      state.journalIdentity = committed.journalIdentity;
+      state.manifestIdentity = committed.manifestIdentity;
+      for (const item of items) {
+        this._queueChange(state, item.record, item.changeMeta);
+        item.resolve(structuredClone(item.result));
+      }
+      if (queue.pending.length > 0) {
+        this._dispatchSessionQueue(key);
+      } else {
+        this.sessionQueues.delete(key);
+        this._evictIdleSessions(key);
+        const waiters = queue.waiters.splice(0);
+        for (const waiter of waiters) waiter.resolve();
+      }
+    }, (error) => {
+      if (this.sessionQueues.get(key) !== queue) {
+        for (const item of items) item.reject(this.poisonError || this._makePoisonError(error));
+        return;
+      }
+      queue.inFlight = null;
+      this._poisonAsync(error, items);
+    });
+  }
+
+  async flush(profileId, sessionId) {
+    this._assertOpen();
+    const key = this._sessionKey(profileId, sessionId);
+    if (this.poisonError) throw this.poisonError;
+    while (this.sessionQueues.has(key)) {
+      const queue = this.sessionQueues.get(key);
+      if (!queue.inFlight && queue.pending.length > 0) {
+        this._dispatchSessionQueue(key);
+      }
+      if (!this.sessionQueues.has(key)) break;
+      const { promise, resolve, reject } = Promise.withResolvers();
+      queue.waiters.push({ resolve, reject });
+      await promise;
+    }
+    if (this.poisonError) throw this.poisonError;
+  }
+
+  async flushAll() {
+    this._assertOpen();
+    if (this.poisonError) throw this.poisonError;
+    while (this.sessionQueues.size > 0) {
+      const entries = [...this.sessionQueues.entries()];
+      const promises = [];
+      for (const [key, queue] of entries) {
+        if (!queue.inFlight && queue.pending.length > 0) {
+          this._dispatchSessionQueue(key);
+        }
+        if (this.sessionQueues.get(key) === queue) {
+          const { promise, resolve, reject } = Promise.withResolvers();
+          queue.waiters.push({ resolve, reject });
+          promises.push(promise);
+        }
+      }
+      if (promises.length > 0) await Promise.all(promises);
+    }
+    if (this.poisonError) throw this.poisonError;
+  }
+
+  _prepareAppend(state, input, { asyncContextContent = false } = {}) {
     const existing = state.byId.get(input.id);
     let content = input.content;
     let contextContent = input.contextContent;
@@ -856,11 +1144,20 @@ class TranscriptStore {
     }
     const displayContent = content;
     const displayLarge = Buffer.byteLength(JSON.stringify(content) || "") > 44 * 1024;
+    const contextEntries = [];
+    const saveOrPrepareContext = (value) => {
+      if (asyncContextContent) {
+        const prepared = this._prepareContextContent(input.profileId, input.sessionId, value);
+        contextEntries.push(prepared.entry);
+        return prepared.ref;
+      }
+      return this.saveContextContent(input.profileId, input.sessionId, value);
+    };
     const contextRef = contextContent !== undefined || displayLarge
-      ? this.saveContextContent(input.profileId, input.sessionId, contextContent ?? content) : null;
+      ? saveOrPrepareContext(contextContent ?? content) : null;
     if (displayLarge) {
       const displayRef = contextContent === undefined ? contextRef
-        : this.saveContextContent(input.profileId, input.sessionId, displayContent);
+        : saveOrPrepareContext(displayContent);
       // Keep authority/provenance metadata in the journal, and resolve the full
       // display object independently of the model-context projection. A sealed
       // prefix may be contextExcluded and still has complete readable history.
@@ -902,14 +1199,49 @@ class TranscriptStore {
       if (stableJson(existing) !== stableJson(event)) {
         throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript event id 输入冲突");
       }
-      return structuredClone(existing);
+      return { existing, event: existing, contextEntries: [] };
     }
+    return { existing: null, event, contextEntries };
+  }
+
+  _enqueueEvent(input) {
+    this._assertOpen(true);
+    const state = this._load(input.profileId, input.sessionId);
+    const { existing, event, contextEntries } = this._prepareAppend(state, input, { asyncContextContent: true });
+    if (existing) {
+      const key = this._sessionKey(input.profileId, input.sessionId);
+      const pendingPromise = this.pendingEventCommits.get(`${key}\0${existing.id}`);
+      const cloned = structuredClone(existing);
+      return {
+        event: cloned,
+        promise: pendingPromise ? pendingPromise.then(() => structuredClone(existing)) : Promise.resolve(cloned),
+      };
+    }
+    return this._enqueueRecord(state, "event.append", event, contextEntries, event.id);
+  }
+
+  appendEventAsync(input) {
+    return this._enqueueEvent(input).promise;
+  }
+
+  appendEvent(input) {
+    this._assertOpen(true);
+    const key = this._sessionKey(input.profileId, input.sessionId);
+    if (this._hasPendingWrites(key)) {
+      const { event, promise } = this._enqueueEvent(input);
+      promise.catch(() => {});
+      return event;
+    }
+    const state = this._load(input.profileId, input.sessionId);
+    const { existing, event } = this._prepareAppend(state, input, { asyncContextContent: false });
+    if (existing) return structuredClone(existing);
     this._appendRecord(state, "event.append", event);
     return structuredClone(state.byId.get(event.id));
   }
 
   setContextExcluded(input) {
     this._assertOpen(true);
+    const key = this._sessionKey(input.profileId, input.sessionId);
     const state = this._load(input.profileId, input.sessionId);
     const event = state.byId.get(input.eventId);
     if (!event) throw transcriptError("TRANSCRIPT_EVENT_NOT_FOUND", "Transcript event 不存在");
@@ -917,6 +1249,14 @@ class TranscriptStore {
       throw transcriptError("TRANSCRIPT_EVENT_INVALID", "contextExcluded 无效");
     }
     if (event.contextExcluded === input.contextExcluded) return structuredClone(event);
+    if (this._hasPendingWrites(key)) {
+      const { event: updated, promise } = this._enqueueRecord(state, "event.context.set", {
+        eventId: input.eventId,
+        contextExcluded: input.contextExcluded,
+      }, [], input.eventId);
+      promise.catch(() => {});
+      return updated;
+    }
     this._appendRecord(state, "event.context.set", {
       eventId: input.eventId,
       contextExcluded: input.contextExcluded,
@@ -1065,8 +1405,7 @@ class TranscriptStore {
       .map((item) => structuredClone(item));
   }
 
-  saveContextContent(profileId, sessionId, content) {
-    this._assertOpen(true);
+  _prepareContextContent(profileId, sessionId, content) {
     if (content?.tool && extractBorrowedMemoryRefs(content).length) {
       content = sanitizeBorrowedToolContent(content);
     }
@@ -1074,18 +1413,40 @@ class TranscriptStore {
     if (!encoded || Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES) {
       throw transcriptError("TRANSCRIPT_EVENT_TOO_LARGE", "可迁移正文超过单个对象容量");
     }
+    const hash = sha256(encoded);
+    const bytes = Buffer.byteLength(encoded);
+    const file = path.join(this._sessionDir(profileId, sessionId), "context-content", `${hash}.json`);
+    return {
+      ref: {
+        version: 1,
+        hash,
+        bytes,
+        characters: encoded.length,
+        complete: content?.contextComplete !== false,
+        estimatedTokens: require("./conversation-context-budget").estimateContextTokens(encoded),
+      },
+      entry: { file, hash, bytes, encoded },
+    };
+  }
+
+  saveContextContent(profileId, sessionId, content) {
+    this._assertOpen(true);
+    const { ref, entry } = this._prepareContextContent(profileId, sessionId, content);
     // Preserve the original conversation for history and context replay. The
     // private-file, size and integrity checks still apply to every saved body.
-    const hash = sha256(encoded), bytes = Buffer.byteLength(encoded);
-    const dir = path.join(this._sessionDir(profileId, sessionId), "context-content");
+    const dir = path.dirname(entry.file);
     ensurePrivateDirectoryTree(dir, this.paths.trustedRoot);
-    const file = path.join(dir, `${hash}.json`);
-    if (lstatIfExists(file)) {
-      const saved = readPrivateFile(file, { fs: this.fs, maxBytes: MAX_CONTEXT_CONTENT_BYTES });
-      if (sha256(saved) !== hash) throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文校验失败");
-    } else atomicWritePrivateFile(file, encoded, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
-    return { version: 1, hash, bytes, characters: encoded.length, complete: content?.contextComplete !== false,
-      estimatedTokens: require("./conversation-context-budget").estimateContextTokens(encoded) };
+    if (lstatIfExists(entry.file)) {
+      const saved = readPrivateFile(entry.file, { fs: this.fs, maxBytes: MAX_CONTEXT_CONTENT_BYTES });
+      if (sha256(saved) !== entry.hash) throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文校验失败");
+    } else {
+      atomicWritePrivateFile(entry.file, entry.encoded, {
+        fs: this.fs,
+        trustedRoot: this.paths.trustedRoot,
+        parentPrepared: true,
+      });
+    }
+    return ref;
   }
 
   displayEvent(profileId, sessionId, event) {
@@ -1149,6 +1510,15 @@ class TranscriptStore {
       throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文引用无效");
     }
     const file = path.join(this._sessionDir(profileId, sessionId), "context-content", `${ref.hash}.json`);
+    const pending = this.pendingContextContents.get(file);
+    if (pending) {
+      if (pending.bytes !== ref.bytes || pending.hash !== ref.hash) {
+        throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文校验失败");
+      }
+      const content = JSON.parse(pending.encoded);
+      if (shared) deepFreeze(content);
+      return { ...event, content };
+    }
     let identity = null;
     if (shared) {
       try { identity = this._fileIdentity(file); } catch { /* the verified read below reports it */ }
@@ -1272,16 +1642,17 @@ class TranscriptStore {
     return this._load(profileId, sessionId).lastEventSeq;
   }
 
-  importHistoryItems(input) {
-    this._assertOpen(true);
+  _parseImportHistoryItems(input) {
     if (!Array.isArray(input.items)) {
       throw transcriptError("TRANSCRIPT_IMPORT_INVALID", "Transcript import items 无效");
     }
-    const imported = [];
     const items = require("./chat-history-adapter").reassembleHistoryItems(input.items);
+    const payloads = [];
     for (const item of items) {
       const encoded = JSON.stringify(item);
-      if (Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES) throw transcriptError("TRANSCRIPT_IMPORT_INVALID", "Codex history item 超过容量");
+      if (Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES) {
+        throw transcriptError("TRANSCRIPT_IMPORT_INVALID", "Codex history item 超过容量");
+      }
       const canonical = JSON.parse(encoded);
       if (!canonical || typeof canonical.id !== "string" || !ID_PATTERN.test(canonical.id)
         || !["user", "assistant", "toolResult", "system"].includes(canonical.role)
@@ -1293,7 +1664,7 @@ class TranscriptStore {
           : canonical.role === "toolResult" ? "tool_result"
             : canonical.type === "prompt" ? "input"
               : canonical.type === "error" ? "error" : "status";
-      imported.push(this.appendEvent({
+      payloads.push({
         profileId: input.profileId,
         sessionId: input.sessionId,
         id: transcriptEventId("codex-import", canonical.id),
@@ -1303,7 +1674,82 @@ class TranscriptStore {
         runtimeRef: input.runtimeRef ?? null,
         contextExcluded: false,
         occurredAt: canonical.createdAt ?? this.now(),
-      }));
+      });
+    }
+    return payloads;
+  }
+
+  async importHistoryItemsAsync(input) {
+    this._assertOpen(true);
+    const payloads = this._parseImportHistoryItems(input);
+    const imported = [];
+    for (const payload of payloads) {
+      const { event, promise } = this._enqueueEvent(payload);
+      promise.catch(() => {});
+      imported.push(event);
+    }
+    if (payloads.length > 0) {
+      await this.flush(input.profileId, input.sessionId);
+    }
+    return imported;
+  }
+
+  importHistoryItems(input) {
+    this._assertOpen(true);
+    const payloads = this._parseImportHistoryItems(input);
+    if (payloads.length === 0) return [];
+    const key = this._sessionKey(input.profileId, input.sessionId);
+    if (this._hasPendingWrites(key)) {
+      const imported = [];
+      for (const payload of payloads) {
+        const { event, promise } = this._enqueueEvent(payload);
+        promise.catch(() => {});
+        imported.push(event);
+      }
+      return imported;
+    }
+    const state = this._load(input.profileId, input.sessionId);
+    const imported = [];
+    const staged = [];
+    const contextContents = [];
+    for (const payload of payloads) {
+      const { existing, event, contextEntries } = this._prepareAppend(state, payload, { asyncContextContent: true });
+      if (existing) {
+        imported.push(structuredClone(existing));
+        continue;
+      }
+      const recordInfo = this._stageRecord(state, "event.append", event);
+      for (const entry of contextEntries) {
+        contextContents.push({ file: entry.file, hash: entry.hash, encoded: entry.encoded });
+      }
+      staged.push(recordInfo);
+      imported.push(structuredClone(state.byId.get(event.id)));
+    }
+    if (staged.length === 0) return imported;
+    const targets = this._paths(state.profileId, state.sessionId);
+    const batch = {
+      trustedRoot: this.paths.trustedRoot,
+      sessionDir: targets.dir,
+      logPath: targets.log,
+      manifestPath: targets.manifest,
+      maxLogBytes: this.maxLogBytes,
+      contextContentDir: contextContents.length > 0 ? path.join(targets.dir, "context-content") : null,
+      contextContents,
+      lines: staged.map((item) => item.line).join(""),
+      manifestContent: `${stableJson(this._manifest(state))}\n`,
+    };
+    try {
+      const committed = executeTranscriptBatch(batch, this.fs);
+      state.journalIdentity = committed.journalIdentity;
+      state.manifestIdentity = committed.manifestIdentity;
+    } catch (cause) {
+      const poison = this._makePoisonError(cause);
+      this.poisonError = poison;
+      throw poison;
+    }
+    this._evictIdleSessions(key);
+    for (const item of staged) {
+      this._queueChange(state, item.record, item.changeMeta);
     }
     return imported;
   }
