@@ -1,4 +1,8 @@
 .panel { min-width: 0; }
 .panel + .panel { margin-block-start: 24px; }
 .status { margin-block: 14px; font-size: 14px; }
+.diagnostic { margin-block: 10px; font-size: 13px; line-height: 1.5; }
+.diagnosticTitle { margin: 0 0 4px; font-weight: 500; }
+.diagnosticGuide { margin: 0; }
+.code { font-size: 12px; opacity: 0.8; margin-inline-start: 6px; word-break: break-word; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }

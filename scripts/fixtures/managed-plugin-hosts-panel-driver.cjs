@@ -24,7 +24,7 @@ app.whenReady().then(async () => {
     const store = createConfigStore(path.join(temp, "config.json")); store.ensure();
     for (const backendId of ["openclaw", "hermes"]) {
       const control = controls[backendId] = { state: "absent", candidate: null, clients: 0, copies: 0, activations: 0, stops: 0,
-        releasePreparation: null, stopFailure: false, dropAfterAccept: false, dropBeforeAccept: false, holdNextRead: null, readHeld: false };
+        releasePreparation: null, prepareError: null, stopFailure: false, dropAfterAccept: false, dropBeforeAccept: false, holdNextRead: null, readHeld: false };
       const dataRoot = path.join(temp, `${backendId}-private-data`), runtimeRoot = path.join(temp, `${backendId}-immutable-runtime`);
       const identity = { pid: 1234, nonce: hash(`${backendId}-synthetic-owned-nonce`), startIdentity: "synthetic-not-real-process" };
       const endpoint = { baseUrl: "http://127.0.0.1:9", url: "ws://127.0.0.1:9", token: hash(`${backendId}-private-fixture-token`),
@@ -41,7 +41,10 @@ app.whenReady().then(async () => {
             getExecution: () => control.state === "running" ? { home: dataRoot, stateDir: dataRoot, runtimeRoot,
               interpreterPath: endpoint.interpreterPath, entryPath: endpoint.entryPath } : null,
             controller: { getCandidate: async () => control.candidate,
-              prepareCandidate: async () => { control.copies++; await new Promise(resolve => { control.releasePreparation = resolve; }); return control.candidate = { candidateId: hash(`${backendId}-fixture-candidate`) }; },
+              prepareCandidate: async () => {
+                if (control.prepareError) { const err = control.prepareError; control.prepareError = null; throw err; }
+                control.copies++; await new Promise(resolve => { control.releasePreparation = resolve; }); return control.candidate = { candidateId: hash(`${backendId}-fixture-candidate`) };
+              },
               activateCandidate: async () => { control.activations++; await delay(50); control.state = "running"; return { healthVerified: true }; },
               stopOwned: async () => { control.stops++; await delay(50); if (control.stopFailure) { control.state = "unknown_writer"; throw Object.assign(new Error("PRIVATE_ONLY"), { code: "MANAGED_HOST_WRITER_OWNER_UNKNOWN" }); } control.state = "absent"; return { ownership: "absent" }; },
             }, close: async () => { control.state = "closed"; },
@@ -145,8 +148,32 @@ app.whenReady().then(async () => {
     await evaluate("window.setManagedHostLocale('zh-CN')");
     await wait("document.querySelector('#managed-hermes-title')?.textContent==='Hermes 运行环境'", "Chinese locale restoration absent");
     checks.push("both backend titles and actions localize to English without mobile overflow");
+    await click("openclaw", "停止运行"); await wait(status("openclaw", "已停止"), "OpenClaw stop absent");
+    const savedCandidates = { openclaw: controls.openclaw.candidate, hermes: controls.hermes.candidate };
+    controls.openclaw.candidate = null; controls.hermes.candidate = null;
+    controls.openclaw.prepareError = Object.assign(new Error("source mismatch"), { code: "RUNTIME_SOURCE_IDENTITY_MISMATCH" });
+    controls.hermes.prepareError = Object.assign(new Error("rpath escape"), { code: "HERMES_NATIVE_RPATH_ESCAPE" });
+    await click("openclaw", "启动运行环境"); await wait(status("openclaw", "准备失败"), "OpenClaw diagnostic failed state absent");
+    await click("hermes", "启动运行环境"); await wait(status("hermes", "准备失败"), "Hermes diagnostic failed state absent");
+    assert.equal(await evaluate(`${section("openclaw")}?.querySelector('[data-diagnostic-kind]')?.dataset.diagnosticKind`), "host_version_mismatch");
+    assert.equal(await evaluate(`${section("hermes")}?.querySelector('[data-diagnostic-kind]')?.dataset.diagnosticKind`), "dependency_not_self_contained");
+    assert.equal(await evaluate(`${section("openclaw")}?.querySelector('code')?.textContent`), "RUNTIME_SOURCE_IDENTITY_MISMATCH");
+    assert.equal(await evaluate(`${section("hermes")}?.querySelector('code')?.textContent`), "HERMES_NATIVE_RPATH_ESCAPE");
+    assert.equal(await evaluate(`(${button("openclaw", "启动运行环境")}) && !(${button("openclaw", "启动运行环境")}).disabled`), true);
+    assert.equal(await evaluate(`(${button("hermes", "启动运行环境")}) && !(${button("hermes", "启动运行环境")}).disabled`), true);
+    win.setContentSize(900, 1000);
+    await evaluate("window.captureManagedHostPanels('light')");
+    fs.writeFileSync("/tmp/managed-hosts-diagnostics-zh.png", (await win.webContents.capturePage()).toPNG());
+    await evaluate("window.setManagedHostLocale('en')");
+    await wait("document.querySelector('#managed-hermes-title')?.textContent==='Hermes runtime'", "English diagnostic locale absent");
+    const diagEn = await evaluate("window.captureManagedHostPanels('light')");
+    assert.deepEqual(diagEn.errors, []); assert(diagEn.scrollWidth <= 900);
+    fs.writeFileSync("/tmp/managed-hosts-diagnostics-en.png", (await win.webContents.capturePage()).toPNG());
+    await evaluate("window.setManagedHostLocale('zh-CN')");
+    await wait("document.querySelector('#managed-hermes-title')?.textContent==='Hermes 运行环境'", "Chinese diagnostic locale restoration absent");
+    controls.openclaw.candidate = savedCandidates.openclaw; controls.hermes.candidate = savedCandidates.hermes;
+    checks.push("pre-activation diagnostic failures render localized cause/remediation/code in failed state with retry enabled");
     for (const backendId of ["hermes", "openclaw"]) {
-      if (backendId === "openclaw") { await click(backendId, "停止运行"); await wait(status(backendId, "已停止"), "OpenClaw stop absent"); }
       const before = actions.length, activations = controls[backendId].activations;
       controls[backendId].dropBeforeAccept = true; await click(backendId, "启动运行环境"); await wait(status(backendId, "状态待确认"), `${backendId} unknown action not held`);
       await delay(1650); await click(backendId, "重新检查"); await delay(100);

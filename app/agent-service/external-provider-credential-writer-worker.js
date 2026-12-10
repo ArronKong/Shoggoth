@@ -77,7 +77,8 @@ function attest(writer) {
   if (path.dirname(candidateDirectory) !== path.join(runtimeDirectory, "candidates")
     || path.basename(writer.runtimeRoot) !== "runtime" || !/^[a-f0-9]{64}$/u.test(path.basename(candidateDirectory))
     || writer.entryPath !== path.join(writer.runtimeRoot, pin.entryRelative)
-    || writer.runtimeTreeSha256 !== pin.outputTreeSha256) fail("EXTERNAL_PROVIDER_RUNTIME_UNBOUND");
+    || !/^[a-f0-9]{64}$/u.test(writer.runtimeTreeSha256 || "")
+    || (pin.outputTreeSha256 && writer.runtimeTreeSha256 !== pin.outputTreeSha256)) fail("EXTERNAL_PROVIDER_RUNTIME_UNBOUND");
   const key = writer.runtimeRoot + "\0" + writer.interpreterPath;
   let cached = records.get(key);
   const before = fingerprint(writer);

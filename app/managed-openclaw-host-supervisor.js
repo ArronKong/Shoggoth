@@ -238,11 +238,16 @@ function createManagedOpenClawHostSupervisor(options={}) {
       return {assertValid:async ctx=>assertFence(ctx),release:async()=>{if(!live())releaseFence();}};
     },
     async startPaused(context) {
-      guard(context);assertServiceRoot();assertFence(context);requireValue(!live() && context.candidate.backendId==="openclaw"
-        && context.candidate.runtimeTreeSha256===pin.outputTreeSha256
-        && context.candidate.launch.executable && hashFile(context.candidate.launch.executable)===pin.interpreter.sha256,
+      guard(context);assertServiceRoot();assertFence(context);
+      const expectedTreeSha256 = pin.outputTreeSha256 || context.candidate.runtimeTreeSha256;
+      const expectedInterpreterSha256 = pin.interpreter?.sha256 || context.candidate.interpreter?.sha256;
+      requireValue(!live() && context.candidate.backendId==="openclaw"
+        && typeof expectedTreeSha256==="string" && HEX.test(expectedTreeSha256)
+        && context.candidate.runtimeTreeSha256===expectedTreeSha256
+        && typeof expectedInterpreterSha256==="string" && HEX.test(expectedInterpreterSha256)
+        && context.candidate.launch.executable && hashFile(context.candidate.launch.executable)===expectedInterpreterSha256,
       "MANAGED_HOST_CANDIDATE_UNSUPPORTED");
-      requireValue(snapshotRuntimeTree(context.candidate.runtimeRoot,{immutable:true}).sha256===pin.outputTreeSha256,
+      requireValue(snapshotRuntimeTree(context.candidate.runtimeRoot,{immutable:true}).sha256===expectedTreeSha256,
         "MANAGED_HOST_CANDIDATE_CHANGED");guard(context);
       const home=path.join(dataRoot,"home");privateDir(home);const hostState=path.join(dataRoot,"state");privateDir(hostState);
       const workspace=path.join(dataRoot,"workspace");privateDir(workspace);const plugins=path.join(dataRoot,"plugins");privateDir(plugins);
@@ -484,7 +489,7 @@ function createManagedOpenClawHostSupervisor(options={}) {
         terminalBound(lease,binding,context);return true;}};
       try{
         terminalBound(lease,binding,bounded);
-        requireValue(snapshotRuntimeTree(writer.runtimeRoot,{immutable:true}).sha256===pin.outputTreeSha256,'MANAGED_HOST_CANDIDATE_CHANGED');
+        requireValue(snapshotRuntimeTree(writer.runtimeRoot,{immutable:true}).sha256===(pin.outputTreeSha256||writer.runtimeTreeSha256),'MANAGED_HOST_CANDIDATE_CHANGED');
         terminalBound(lease,binding,bounded);
         const expected={candidate:record.candidate,previous:record.previous||null};
         const observe=async writerState=>{

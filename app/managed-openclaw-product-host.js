@@ -18,6 +18,20 @@ function publicError(error) {
   return typeof error?.code === "string" && /^(?:RUNTIME|MANAGED_HOST)_[A-Z0-9_]{1,80}$/u.test(error.code)
     ? error.code : "MANAGED_HOST_ACTION_FAILED";
 }
+function classifyManagedHostError(code) {
+  if (typeof code !== "string" || !code) return null;
+  if (code === "RUNTIME_ARCHITECTURE_UNSUPPORTED") return "architecture_unsupported";
+  if (/^RUNTIME_(?:INTERPRETER_|NODE_ENGINE_)/u.test(code)) return "interpreter_incompatible";
+  if (/^(?:RUNTIME_(?:SOURCE_IDENTITY|PATCH_VERSION|PATCH_SOURCE|PATCH_ANCHOR|HOST_VERSION|SOURCE_ALREADY_PATCHED)|HERMES_ORIGINAL_(?:VERSION|SOURCE)_UNPINNED)/u.test(code)) {
+    return "host_version_mismatch";
+  }
+  if (/^(?:RUNTIME_(?:DEPENDENCY_|LINK_|WORLD_WRITABLE|SPECIAL_FILE|HERMES_)|HERMES_(?:RUNTIME_NOT_SELF_CONTAINED|BASE_OUTSIDE_SOURCE|DEPENDENCY_LINK_ESCAPE|NATIVE_|EDITABLE_|INPUT_(?:WORLD_WRITABLE|SPECIAL_FILE)))/u.test(code)) {
+    return "dependency_not_self_contained";
+  }
+  if (/^(?:RUNTIME_(?:PAYLOAD_|LICENSE_)|HERMES_SELECTION_PAYLOAD_CHANGED)/u.test(code)) return "integrity_mismatch";
+  if (/^MANAGED_(?:HOST|HERMES)_LOCAL_RUNTIME_UNAVAILABLE$/u.test(code)) return "local_runtime_unavailable";
+  return null;
+}
 function projectManagedOpenClawHostStatus(value = {}) {
   const state = STATES.has(value.state) ? value.state : "needs_verification";
   return Object.freeze({ version: 1, backendId: "openclaw", mode: value.mode === "managed" ? "managed" : "existing",
@@ -131,7 +145,10 @@ function createManagedOpenClawProductHost({ getMode, setManagedMode, createClien
       await onReady();
       return status();
     }).catch(async error => {
-      state = "needs_verification"; errorCode = publicError(error);
+      const code = publicError(error);
+      state = kind !== "stop" && state === "preparing" && classifyManagedHostError(code) !== null
+        ? "failed" : "needs_verification";
+      errorCode = code;
       try { await onUnavailable(); } catch { /* original failure remains */ }
       return status();
     }).finally(() => { if (busy === task) busy = null; });
@@ -211,4 +228,4 @@ function createManagedOpenClawProductHost({ getMode, setManagedMode, createClien
     },
   });
 }
-module.exports = { createManagedOpenClawProductHost, projectManagedOpenClawHostStatus };
+module.exports = { createManagedOpenClawProductHost, projectManagedOpenClawHostStatus, classifyManagedHostError };
