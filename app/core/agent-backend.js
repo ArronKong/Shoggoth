@@ -17,8 +17,9 @@ function dirCreatedAtMs(dir) {
   if (typeof dir !== "string" || !dir) return null;
   try {
     const stat = fs.statSync(dir);
-    const ms = [stat.birthtimeMs, stat.ctimeMs, stat.mtimeMs]
-      .find((value) => Number.isFinite(value) && value > 0);
+    const ms = [stat.birthtimeMs, stat.ctimeMs, stat.mtimeMs].find(
+      (value) => Number.isFinite(value) && value > 0,
+    );
     return ms == null ? null : Math.round(ms);
   } catch {
     return null;
@@ -30,7 +31,8 @@ function sortAgentsByCreatedAt(agents) {
   return [...(Array.isArray(agents) ? agents : [])].sort((a, b) => {
     const aCreated = Number.isFinite(a?.createdAt) ? a.createdAt : null;
     const bCreated = Number.isFinite(b?.createdAt) ? b.createdAt : null;
-    if (aCreated == null && bCreated == null) return String(a?.id || "").localeCompare(String(b?.id || ""));
+    if (aCreated == null && bCreated == null)
+      return String(a?.id || "").localeCompare(String(b?.id || ""));
     if (aCreated == null) return 1;
     if (bCreated == null) return -1;
     if (aCreated !== bCreated) return aCreated - bCreated;
@@ -84,31 +86,35 @@ function isPlainRecord(value) {
 function normalizeSessionBoardHtmlWidgetSpec(value) {
   if (!isPlainRecord(value)) return null;
   const keys = Object.keys(value);
-  if (keys.length !== 3 || !keys.includes("name")
-    || !keys.includes("revision") || !keys.includes("instanceId")) return null;
-  const name = typeof value.name === "string"
-    && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value.name)
-    ? value.name
-    : null;
-  const revision = Number.isSafeInteger(value.revision) && value.revision >= 1
-    ? value.revision
-    : null;
-  const instanceId = typeof value.instanceId === "string"
-    && value.instanceId.length >= 1
-    && value.instanceId.length <= 1024
-    && value.instanceId === value.instanceId.trim()
-    && !/[\p{Cc}\p{Cf}]/u.test(value.instanceId)
-    ? value.instanceId
-    : null;
-  return name && revision !== null && instanceId
-    ? { name, revision, instanceId }
-    : null;
+  if (
+    keys.length !== 3 ||
+    !keys.includes("name") ||
+    !keys.includes("revision") ||
+    !keys.includes("instanceId")
+  )
+    return null;
+  const name =
+    typeof value.name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value.name)
+      ? value.name
+      : null;
+  const revision =
+    Number.isSafeInteger(value.revision) && value.revision >= 1 ? value.revision : null;
+  const instanceId =
+    typeof value.instanceId === "string" &&
+    value.instanceId.length >= 1 &&
+    value.instanceId.length <= 1024 &&
+    value.instanceId === value.instanceId.trim() &&
+    !/[\p{Cc}\p{Cf}]/u.test(value.instanceId)
+      ? value.instanceId
+      : null;
+  return name && revision !== null && instanceId ? { name, revision, instanceId } : null;
 }
 
 function hasStrictUtf8WithinLimit(value) {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(value).length
-      <= SESSION_BOARD_HTML_MAX_BYTES;
+    return (
+      new TextDecoder("utf-8", { fatal: true }).decode(value).length <= SESSION_BOARD_HTML_MAX_BYTES
+    );
   } catch {
     return false;
   }
@@ -137,18 +143,26 @@ function projectSessionBoardHtmlWidgetResult(result, expectedSpec) {
 
   const identity = normalizeSessionBoardHtmlWidgetSpec(result.widgetIdentity);
   const html = Buffer.isBuffer(result.html) ? result.html : null;
-  const boardRevision = Number.isSafeInteger(result.boardRevision) && result.boardRevision >= 0
-    ? result.boardRevision
-    : null;
-  const viewGeneration = typeof result.viewGeneration === "string"
-    && /^[a-f0-9]{32}$/.test(result.viewGeneration)
-    ? result.viewGeneration
-    : null;
-  if (!identity || identity.name !== expected.name || identity.revision !== expected.revision
-    || identity.instanceId !== expected.instanceId || !html
-    || html.length > SESSION_BOARD_HTML_MAX_BYTES || boardRevision === null
-    || !viewGeneration || viewGeneration !== identity.instanceId
-    || !hasStrictUtf8WithinLimit(html)) {
+  const boardRevision =
+    Number.isSafeInteger(result.boardRevision) && result.boardRevision >= 0
+      ? result.boardRevision
+      : null;
+  const viewGeneration =
+    typeof result.viewGeneration === "string" && /^[a-f0-9]{32}$/.test(result.viewGeneration)
+      ? result.viewGeneration
+      : null;
+  if (
+    !identity ||
+    identity.name !== expected.name ||
+    identity.revision !== expected.revision ||
+    identity.instanceId !== expected.instanceId ||
+    !html ||
+    html.length > SESSION_BOARD_HTML_MAX_BYTES ||
+    boardRevision === null ||
+    !viewGeneration ||
+    viewGeneration !== identity.instanceId ||
+    !hasStrictUtf8WithinLimit(html)
+  ) {
     return { supported: true, ok: false, reason: "invalid-response" };
   }
   return {
@@ -185,12 +199,14 @@ function normalizeWidgetResourceContentType(value) {
 function projectWidgetResourceResult(result, method = "GET") {
   if (result?.supported !== true) {
     const reason = WIDGET_RESOURCE_FAILURE_REASONS.has(result?.reason)
-      ? result.reason : "unsupported";
+      ? result.reason
+      : "unsupported";
     return { supported: false, reason };
   }
   if (result?.ok !== true) {
     const reason = WIDGET_RESOURCE_FAILURE_REASONS.has(result?.reason)
-      ? result.reason : "upstream-error";
+      ? result.reason
+      : "upstream-error";
     return { supported: true, ok: false, reason };
   }
 
@@ -199,9 +215,7 @@ function projectWidgetResourceResult(result, method = "GET") {
   const isHead = method === "HEAD";
   const body = Buffer.isBuffer(result.body) ? result.body : null;
   if (!isHead && !body) return { supported: true, ok: false, reason: "upstream-error" };
-  const contentLength = isHead
-    ? result.contentLength
-    : body.length;
+  const contentLength = isHead ? result.contentLength : body.length;
   if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
     return { supported: true, ok: false, reason: "upstream-error" };
   }
@@ -225,12 +239,13 @@ function projectWidgetResourceResult(result, method = "GET") {
  */
 function projectStandingGrantForBrowser(grant, backendId) {
   const source = grant && typeof grant === "object" ? grant : {};
-  const nullableString = (value) => typeof value === "string" ? value : null;
-  const nullableInteger = (value) => Number.isSafeInteger(value) ? value : null;
+  const nullableString = (value) => (typeof value === "string" ? value : null);
+  const nullableInteger = (value) => (Number.isSafeInteger(value) ? value : null);
   return {
     backendId: String(backendId || ""),
     grantId: typeof source.grantId === "string" ? source.grantId : "",
-    mintedByApprovalId: typeof source.mintedByApprovalId === "string" ? source.mintedByApprovalId : "",
+    mintedByApprovalId:
+      typeof source.mintedByApprovalId === "string" ? source.mintedByApprovalId : "",
     agentId: typeof source.agentId === "string" ? source.agentId : "",
     cronJobId: typeof source.cronJobId === "string" ? source.cronJobId : "",
     cronJobName: nullableString(source.cronJobName),
@@ -260,9 +275,7 @@ function projectStandingGrantListForBrowser(result, backendId) {
 }
 
 function projectStandingGrantRevokeResult(result) {
-  return STANDING_GRANT_REVOKE_OUTCOMES.has(result?.outcome)
-    ? { outcome: result.outcome }
-    : {};
+  return STANDING_GRANT_REVOKE_OUTCOMES.has(result?.outcome) ? { outcome: result.outcome } : {};
 }
 
 function projectStandingGrantRevokeForBrowser(result) {
@@ -299,10 +312,14 @@ class AgentBackend {
   }
 
   /** @returns {string} unique backend id, e.g. "openclaw", "hermes" */
-  get id() { throw new Error("AgentBackend subclass must implement get id()"); }
+  get id() {
+    throw new Error("AgentBackend subclass must implement get id()");
+  }
 
   /** @returns {string} human-readable name for logging */
-  get name() { return this.id; }
+  get name() {
+    return this.id;
+  }
 
   /**
    * Static product descriptor. This is deliberately independent of runtime
@@ -326,7 +343,9 @@ class AgentBackend {
   }
 
   /** Service-wide native execution capacity; expose only with surfaces.nativeCapacity. */
-  async getNativeCapacity() { throw new Error(`${this.id}: getNativeCapacity() not supported`); }
+  async getNativeCapacity() {
+    throw new Error(`${this.id}: getNativeCapacity() not supported`);
+  }
 
   /** Local CLI inventory, separate from backend/Agent ownership. The creation
    * view uses installed executables and existing readiness evidence without
@@ -337,13 +356,21 @@ class AgentBackend {
    * @param {{forAgentCreation?:boolean}} [_options]
    * @returns {Promise<Array<{runtime:string,name:string,runtimeAccountId:string,enabled:boolean,releaseEnabled:boolean,installation:"available"|"unavailable"|"unknown",installsOnSignIn:boolean,serviceConnected:boolean}>>}
    */
-  async getRuntimeStatuses(_options) { return []; }
+  async getRuntimeStatuses(_options) {
+    return [];
+  }
 
-  async getRuntimeCliVersion(_params) { throw new Error("CLI version checks unavailable"); }
-  async updateRuntimeCli(_params) { throw new Error("CLI updates unavailable"); }
+  async getRuntimeCliVersion(_params) {
+    throw new Error("CLI version checks unavailable");
+  }
+  async updateRuntimeCli(_params) {
+    throw new Error("CLI updates unavailable");
+  }
 
   /** Private desktop settings detail. Implementations scope paths to known CLI accounts. */
-  async getRuntimeCliLocations() { return []; }
+  async getRuntimeCliLocations() {
+    return [];
+  }
 
   /**
    * Called after Settings saved a change to the disconnected backends or local
@@ -354,14 +381,24 @@ class AgentBackend {
   /** Reconcile a locally registered shared capability adapter with a live Host.
    * Registration alone does not prove a long-lived Host loaded the new tools.
    * Never starts a model turn or interrupts an active task. */
-  async reconcileSharedCapabilityAdapter(_options) { return { state: "unsupported" }; }
+  async reconcileSharedCapabilityAdapter(_options) {
+    return { state: "unsupported" };
+  }
 
   /** Apply a validated revisioned core config projection to the native Service. */
-  async applyNativeRuntimeConfig(projection) { throw new Error(`${this.id}: applyNativeRuntimeConfig() not supported`); }
-  async applyNativeMemoryConfig(projection) { throw new Error(`${this.id}: applyNativeMemoryConfig() not supported`); }
+  async applyNativeRuntimeConfig(projection) {
+    throw new Error(`${this.id}: applyNativeRuntimeConfig() not supported`);
+  }
+  async applyNativeMemoryConfig(projection) {
+    throw new Error(`${this.id}: applyNativeMemoryConfig() not supported`);
+  }
   /** Independent read-only sharing policy; only native Profiles can participate. */
-  async applyNativeMemorySharingConfig(projection) { throw new Error(`${this.id}: applyNativeMemorySharingConfig() not supported`); }
-  async getNativeMemorySharingContext() { throw new Error(`${this.id}: getNativeMemorySharingContext() not supported`); }
+  async applyNativeMemorySharingConfig(projection) {
+    throw new Error(`${this.id}: applyNativeMemorySharingConfig() not supported`);
+  }
+  async getNativeMemorySharingContext() {
+    throw new Error(`${this.id}: getNativeMemorySharingContext() not supported`);
+  }
 
   /**
    * Start the backend. Called once during app boot.
@@ -381,7 +418,9 @@ class AgentBackend {
    *   onSessionActivity?: (activity: object) => void}} [hooks]
    * @returns {Promise<boolean>} true if ready, false if unavailable
    */
-  async start(hooks) { return true; }
+  async start(hooks) {
+    return true;
+  }
 
   /**
    * Stop the backend and release resources.
@@ -406,7 +445,9 @@ class AgentBackend {
    * @param {string} agentId
    * @returns {boolean}
    */
-  ownsAgentId(agentId) { return false; }
+  ownsAgentId(agentId) {
+    return false;
+  }
 
   /**
    * Does this agent id fall in this backend's STATIC namespace, regardless of
@@ -423,7 +464,9 @@ class AgentBackend {
    * @param {string} agentId
    * @returns {boolean}
    */
-  claimsAgentId(agentId) { return this.ownsAgentId(agentId); }
+  claimsAgentId(agentId) {
+    return this.ownsAgentId(agentId);
+  }
 
   /**
    * Read-only resource ownership probe used by BackendRegistry when an id does
@@ -433,14 +476,18 @@ class AgentBackend {
    * @param {string} id
    * @returns {Promise<boolean>}
    */
-  async ownsResourceId(_kind, _id) { return false; }
+  async ownsResourceId(_kind, _id) {
+    return false;
+  }
 
   /**
    * Return the list of agents this backend provides.
    * Each agent: { id: string, name: string, model?: string, fallbacks?: string[] }
    * @returns {Array<{id: string, name: string}>}
    */
-  getAgents() { return []; }
+  getAgents() {
+    return [];
+  }
 
   /**
    * Current chat roster and whether absence proves an Agent was removed.
@@ -448,13 +495,17 @@ class AgentBackend {
    * its last known membership instead of treating a partial list as deletion.
    * @returns {{agents: Array<object>, complete: boolean}}
    */
-  getAgentsSnapshot() { return { agents: this.getAgents(), complete: true }; }
+  getAgentsSnapshot() {
+    return { agents: this.getAgents(), complete: true };
+  }
 
   /**
    * Return available model choices for the UI dropdown.
    * @returns {Array<{id: string, name: string, provider: string}>}
    */
-  getModelChoices() { return []; }
+  getModelChoices() {
+    return [];
+  }
 
   /**
    * Return this backend's full model catalog as UnifiedModel[]:
@@ -469,7 +520,9 @@ class AgentBackend {
    * Powers the 模型 management page (per-backend tab). Default: none.
    * @returns {Promise<Array<object>>}
    */
-  async getModels() { return []; }
+  async getModels() {
+    return [];
+  }
 
   // ---- token usage (management UI) ----
   //
@@ -539,10 +592,14 @@ class AgentBackend {
    * @param {object} [opts]
    * @returns {Promise<Array<object>>}
    */
-  async getSkills(_opts = {}) { return []; }
+  async getSkills(_opts = {}) {
+    return [];
+  }
 
   /** Bounded management page. Legacy backends retain getSkills(). */
-  async getSkillsPage(_opts = {}) { return { supported: false, reasonCode: "SKILL_PAGE_UNSUPPORTED" }; }
+  async getSkillsPage(_opts = {}) {
+    return { supported: false, reasonCode: "SKILL_PAGE_UNSUPPORTED" };
+  }
 
   /**
    * Return this backend's kanban board for the tasks page:
@@ -562,45 +619,75 @@ class AgentBackend {
    *   Callers that only *display* a board (agent 页 Kanban tab) pass it.
    * @returns {Promise<{columns: Array<object>, capabilities?: object}>}
    */
-  async getTaskBoard(_opts) { return { columns: [] }; }
+  async getTaskBoard(_opts) {
+    return { columns: [] };
+  }
   /**
    * Multi-board inventory (slug/name/total/current). Default: none.
    * @param {{strict?: boolean}} [opts] strict reports upstream read failures.
    */
-  async getBoards(_opts = {}) { return []; }
-  async createBoard(_spec) { throw new Error(`${this.id}: createBoard() not supported`); }
-  async switchBoard(_slug) { throw new Error(`${this.id}: switchBoard() not supported`); }
-  async deleteBoard(_slug, _hard) { throw new Error(`${this.id}: deleteBoard() not supported`); }
+  async getBoards(_opts = {}) {
+    return [];
+  }
+  async createBoard(_spec) {
+    throw new Error(`${this.id}: createBoard() not supported`);
+  }
+  async switchBoard(_slug) {
+    throw new Error(`${this.id}: switchBoard() not supported`);
+  }
+  async deleteBoard(_slug, _hard) {
+    throw new Error(`${this.id}: deleteBoard() not supported`);
+  }
   /** Hermes orchestration settings (auto-decompose / orchestrator profile / default assignee). */
-  async getOrchestration() { return { autoDecompose: false, autoPromoteChildren: false }; }
-  async setOrchestration(_patch) { throw new Error(`${this.id}: setOrchestration() not supported`); }
+  async getOrchestration() {
+    return { autoDecompose: false, autoPromoteChildren: false };
+  }
+  async setOrchestration(_patch) {
+    throw new Error(`${this.id}: setOrchestration() not supported`);
+  }
   /**
    * Detail-drawer extras (Hermes): dependency links, reassign/reclaim, worker log.
    * 尾参 opts（可选）：{ board?: string } —— Hermes 多板的目标板 slug，缺省 =
    * 服务端 current 板（下同，KAN-005/006）。
    */
-  async addTaskLink(_parent, _child, _opts) { throw new Error(`${this.id}: addTaskLink() not supported`); }
-  async removeTaskLink(_parent, _child, _opts) { throw new Error(`${this.id}: removeTaskLink() not supported`); }
-  async reassignTask(_id, _assignee, _reclaim, _opts) { throw new Error(`${this.id}: reassignTask() not supported`); }
-  async reclaimTask(_id, _opts) { throw new Error(`${this.id}: reclaimTask() not supported`); }
+  async addTaskLink(_parent, _child, _opts) {
+    throw new Error(`${this.id}: addTaskLink() not supported`);
+  }
+  async removeTaskLink(_parent, _child, _opts) {
+    throw new Error(`${this.id}: removeTaskLink() not supported`);
+  }
+  async reassignTask(_id, _assignee, _reclaim, _opts) {
+    throw new Error(`${this.id}: reassignTask() not supported`);
+  }
+  async reclaimTask(_id, _opts) {
+    throw new Error(`${this.id}: reclaimTask() not supported`);
+  }
   /**
    * Worker 日志。@param {{board?: string, tail?: number}} [_opts]
    * @returns {Promise<{content: string, exists: boolean, sizeBytes?: number,
    *                    truncated?: boolean, path?: string}>}
    */
-  async getTaskLog(_id, _opts) { return { content: "", exists: false }; }
+  async getTaskLog(_id, _opts) {
+    return { content: "", exists: false };
+  }
   /**
    * Bulk update many tasks at once (status/assignee/priority/archive/model override).
    * 返回 `{ ok, total, failed, failedIds?, errors? }`——`failedIds` 让 UI 标红出错的卡。
    */
-  async bulkUpdateTasks(_ids, _patch, _opts) { throw new Error(`${this.id}: bulkUpdateTasks() not supported`); }
+  async bulkUpdateTasks(_ids, _patch, _opts) {
+    throw new Error(`${this.id}: bulkUpdateTasks() not supported`);
+  }
   /** 批量永久删除（与单条 deleteTask 同语义，逐条扇出）。返回同 bulkUpdateTasks。 */
-  async bulkDeleteTasks(_ids, _opts) { throw new Error(`${this.id}: bulkDeleteTasks() not supported`); }
+  async bulkDeleteTasks(_ids, _opts) {
+    throw new Error(`${this.id}: bulkDeleteTasks() not supported`);
+  }
   /**
    * 板级诊断列表（有活跃诊断的任务）。不支持的后端返回 null（UI 据 capability
    * 隐藏入口）。@param {{board?: string, severity?: string}} [_opts]
    */
-  async getTaskDiagnostics(_opts) { return null; }
+  async getTaskDiagnostics(_opts) {
+    return null;
+  }
 
   /**
    * 看板前端偏好（Hermes `GET /config`）：默认租户 / 默认分泳道 / 默认显示归档 /
@@ -608,42 +695,64 @@ class AgentBackend {
    * @returns {Promise<{defaultTenant?: string, laneByProfile?: boolean,
    *                    includeArchivedByDefault?: boolean, renderMarkdown?: boolean}|null>}
    */
-  async getTaskBoardConfig() { return null; }
+  async getTaskBoardConfig() {
+    return null;
+  }
   /** 看板元数据修改：显示名 / 描述 / 图标 / 项目目录（新任务工作区默认值）。 */
-  async updateBoard(_slug, _patch) { throw new Error(`${this.id}: updateBoard() not supported`); }
+  async updateBoard(_slug, _patch) {
+    throw new Error(`${this.id}: updateBoard() not supported`);
+  }
   /**
    * 编排可用的 profile 名单（比 board.assignees 多带描述与默认标记）。
    * @returns {Promise<Array<{name: string, description?: string,
    *                          descriptionAuto?: boolean, isDefault?: boolean}>>}
    */
-  async getBoardProfiles() { return []; }
+  async getBoardProfiles() {
+    return [];
+  }
   /** 改 profile 描述（描述指导分解器的路由决策）。 */
-  async updateBoardProfile(_name, _patch) { throw new Error(`${this.id}: updateBoardProfile() not supported`); }
+  async updateBoardProfile(_name, _patch) {
+    throw new Error(`${this.id}: updateBoardProfile() not supported`);
+  }
   /** 由 profile 的技能/模型自动生成描述（LLM 调用，可能较慢）。 */
-  async describeBoardProfileAuto(_name, _overwrite) { throw new Error(`${this.id}: describeBoardProfileAuto() not supported`); }
+  async describeBoardProfileAuto(_name, _overwrite) {
+    throw new Error(`${this.id}: describeBoardProfileAuto() not supported`);
+  }
   /**
    * 任务级模型覆盖的候选目录（按 provider 分组）。
    * @returns {Promise<{providers: Array<{slug: string, label: string, models: string[]}>}>}
    */
-  async getTaskModelOptions() { return { providers: [] }; }
+  async getTaskModelOptions() {
+    return { providers: [] };
+  }
 
   /**
    * 任务附件：列表 / 上传 / 读取（下载）/ 删除。上传收原始字节，由后端自行组装
    * 上游要求的传输格式（Hermes = multipart）。
    * @param {{filename: string, contentType?: string, data: Buffer}} _file
    */
-  async listTaskAttachments(_id, _opts) { return []; }
-  async addTaskAttachment(_id, _file, _opts) { throw new Error(`${this.id}: addTaskAttachment() not supported`); }
+  async listTaskAttachments(_id, _opts) {
+    return [];
+  }
+  async addTaskAttachment(_id, _file, _opts) {
+    throw new Error(`${this.id}: addTaskAttachment() not supported`);
+  }
   /** @returns {Promise<{filename: string, contentType?: string, data: Buffer}>} */
-  async readTaskAttachment(_attachmentId, _opts) { throw new Error(`${this.id}: readTaskAttachment() not supported`); }
-  async deleteTaskAttachment(_attachmentId, _opts) { throw new Error(`${this.id}: deleteTaskAttachment() not supported`); }
+  async readTaskAttachment(_attachmentId, _opts) {
+    throw new Error(`${this.id}: readTaskAttachment() not supported`);
+  }
+  async deleteTaskAttachment(_attachmentId, _opts) {
+    throw new Error(`${this.id}: deleteTaskAttachment() not supported`);
+  }
 
   /**
    * 每任务的「通知到 home 频道」开关：列出已配置 home 的平台 + 本任务是否已订阅。
    * @returns {Promise<Array<{platform: string, name?: string, chatId?: string,
    *                          threadId?: string, subscribed: boolean}>>}
    */
-  async getTaskHomeChannels(_id, _opts) { return []; }
+  async getTaskHomeChannels(_id, _opts) {
+    return [];
+  }
   async setTaskHomeSubscription(_id, _platform, _subscribed, _opts) {
     throw new Error(`${this.id}: setTaskHomeSubscription() not supported`);
   }
@@ -654,7 +763,9 @@ class AgentBackend {
    * { id, name, model?, provider?, fallbacks?, workspace?, isDefault?, createdAt?, backendId }.
    * @returns {Promise<Array<object>>}
    */
-  async listAgents() { return []; }
+  async listAgents() {
+    return [];
+  }
 
   /**
    * Connection / overview status for the 设置 page:
@@ -689,7 +800,9 @@ class AgentBackend {
   }
 
   /** Can this installation be updated without starting a disconnected service? */
-  get supportsDisconnectedSelfUpdate() { return false; }
+  get supportsDisconnectedSelfUpdate() {
+    return false;
+  }
 
   /**
    * 触发该后端的官方自更新命令（后台异步执行，重复调用幂等返回进行中状态）。
@@ -740,7 +853,9 @@ class AgentBackend {
    * Agent-installed connector continuations; unknown activity must omit it.
    * @returns {Promise<{sessionKey:string,kind:"direct",idle?:boolean}|null>}
    */
-  async resolveMcpConnectionSession({ agentId, sessionId }) { return null; }
+  async resolveMcpConnectionSession({ agentId, sessionId }) {
+    return null;
+  }
 
   /** Resolve model-input ownership using the backend's current native session
    * identity. Implementations verify the enabled Agent and uniquely resolve the
@@ -749,7 +864,9 @@ class AgentBackend {
    * owned derived sessions; it never authorizes a tool call or a continuation.
    * @returns {Promise<{sessionKey:string}|null>}
    */
-  async resolveModelProjectionSession({ agentId, sessionId }) { return null; }
+  async resolveModelProjectionSession({ agentId, sessionId }) {
+    return null;
+  }
 
   /** Read one exact session's advanced metadata projection. */
   async describeSession(agentId, sessionKey) {
@@ -838,7 +955,9 @@ class AgentBackend {
    * Return session rows for the sessions.list response.
    * @returns {Array<object>} GatewaySessionRow[]
    */
-  getSessionRows() { return []; }
+  getSessionRows() {
+    return [];
+  }
 
   /**
    * Return the current session-row snapshot together with its authority state.
@@ -879,7 +998,9 @@ class AgentBackend {
    *        previously loaded. Backends without pagination keep their full result.
    * @returns {Promise<{messages: Array<{role: string, id?: string, notice?: string, model?: string, provider?: string, content: Array<{type: string, text: string}>}>, hasMore?: boolean, nextCursor?: string|null}>}
    */
-  async getHistory(sessionKey, options = {}) { return { messages: [] }; }
+  async getHistory(sessionKey, options = {}) {
+    return { messages: [] };
+  }
 
   /**
    * Bounded, backward history transport for the shared chat reader. Unlike
@@ -914,7 +1035,9 @@ class AgentBackend {
    *   normalizes both forms so durable Service backends may finish persistence
    *   before publishing a key.
    */
-  createSession(agentId, options) { throw new Error("AgentBackend subclass must implement createSession()"); }
+  createSession(agentId, options) {
+    throw new Error("AgentBackend subclass must implement createSession()");
+  }
 
   /**
    * Send a message and stream the response.
@@ -992,16 +1115,28 @@ class AgentBackend {
    * Returned text is the only text a client may persist or send to a Runtime.
    * No method on this contract returns a credential's plaintext.
    */
-  setChatSecretOwner(owner) { this._chatSecretOwner = owner || null; }
+  setChatSecretOwner(owner) {
+    this._chatSecretOwner = owner || null;
+  }
 
   getChatSecretCapabilities() {
-    return require("./chat-secret-contract").secretCapability({ input: !!this._chatSecretOwner,
-      productTools: !!this._chatSecretOwner });
+    return require("./chat-secret-contract").secretCapability({
+      input: !!this._chatSecretOwner,
+      productTools: !!this._chatSecretOwner,
+    });
   }
 
   async prepareChatInput(agentId, sessionKey, input) {
-    if (!this._chatSecretOwner) throw Object.assign(new Error("Local credential processing is unavailable"), { code: "SECRET_PROCESSING_UNAVAILABLE" });
-    return this._chatSecretOwner.chatSecretRequest("prepare", { ...input, backendId: this.id, agentId, sessionKey });
+    if (!this._chatSecretOwner)
+      throw Object.assign(new Error("Local credential processing is unavailable"), {
+        code: "SECRET_PROCESSING_UNAVAILABLE",
+      });
+    return this._chatSecretOwner.chatSecretRequest("prepare", {
+      ...input,
+      backendId: this.id,
+      agentId,
+      sessionKey,
+    });
   }
 
   // Automatic sends can continue with their original input on local masking
@@ -1009,17 +1144,30 @@ class AgentBackend {
   async prepareChatSendInput(agentId, sessionKey, input) {
     return require("./chat-secret-fallback").processOrOriginal(
       () => this.prepareChatInput(agentId, sessionKey, input),
-      { text: input.text, references: [], version: 1 });
+      { text: input.text, references: [], version: 1 },
+    );
   }
 
   async listChatSecrets(agentId, sessionKey) {
     if (!this._chatSecretOwner) return { items: [] };
-    return this._chatSecretOwner.chatSecretRequest("list", { backendId: this.id, agentId, sessionKey });
+    return this._chatSecretOwner.chatSecretRequest("list", {
+      backendId: this.id,
+      agentId,
+      sessionKey,
+    });
   }
 
   async revokeChatSecret(agentId, sessionKey, reference) {
-    if (!this._chatSecretOwner) throw Object.assign(new Error("Local credential processing is unavailable"), { code: "SECRET_PROCESSING_UNAVAILABLE" });
-    return this._chatSecretOwner.chatSecretRequest("revoke", { backendId: this.id, agentId, sessionKey, reference });
+    if (!this._chatSecretOwner)
+      throw Object.assign(new Error("Local credential processing is unavailable"), {
+        code: "SECRET_PROCESSING_UNAVAILABLE",
+      });
+    return this._chatSecretOwner.chatSecretRequest("revoke", {
+      backendId: this.id,
+      agentId,
+      sessionKey,
+      reference,
+    });
   }
 
   /**
@@ -1068,16 +1216,32 @@ class AgentBackend {
 
   /** Durable Shoggoth Page Component artifacts live in the native Agent Service
    * management plane; non-supporting backends remain unsupported without error. */
-  async listPages(opts = {}) { return { supported: false }; }
+  async listPages(opts = {}) {
+    return { supported: false };
+  }
   /** An optional positive revision selects that exact publication, including for chunked reads. */
-  async getPage(id, opts = {}) { return { supported: false }; }
-  async compilePage(source) { return { supported: false }; }
-  async savePage(spec) { return { supported: false }; }
+  async getPage(id, opts = {}) {
+    return { supported: false };
+  }
+  async compilePage(source) {
+    return { supported: false };
+  }
+  async savePage(spec) {
+    return { supported: false };
+  }
   /** Render saved content by id and optional revision, or preview unpublished source. */
-  async readPageSource(spec) { return { supported: false }; }
-  async renderPage(spec) { return { supported: false }; }
-  async getPageSdk(topic) { return { supported: false }; }
-  async deletePage(id) { return { supported: false }; }
+  async readPageSource(spec) {
+    return { supported: false };
+  }
+  async renderPage(spec) {
+    return { supported: false };
+  }
+  async getPageSdk(topic) {
+    return { supported: false };
+  }
+  async deletePage(id) {
+    return { supported: false };
+  }
 
   /**
    * Read one backend-owned, sandboxed inline-widget document. The browser never
@@ -1102,7 +1266,9 @@ class AgentBackend {
    * @param {string} [sessionKey] exact session for a session-scoped cache
    * @returns {string|{scope: string, memoryOnly: true}|null} lowercase SHA-256 identity
    */
-  getChatCacheScope(sessionKey) { return null; }
+  getChatCacheScope(sessionKey) {
+    return null;
+  }
 
   /**
    * Slash-command catalog for one agent (composer palette). Backends without a
@@ -1114,7 +1280,9 @@ class AgentBackend {
    * @param {string} [sessionKey]
    * @returns {Promise<{supported: boolean, reason?: string, commands: Array<{name: string, description: string, args?: string|null, category?: string, aliases?: string[], allowWhileRunning?: boolean}>}>}
    */
-  async listSlashCommands(agentId, sessionKey) { return { supported: false, commands: [] }; }
+  async listSlashCommands(agentId, sessionKey) {
+    return { supported: false, commands: [] };
+  }
 
   /**
    * Argument-stage completion for a partially-typed slash command.
@@ -1122,7 +1290,9 @@ class AgentBackend {
    * @param {string} text  the full composer text (e.g. "/skin da")
    * @returns {Promise<{supported: boolean, items: Array<{value: string, label?: string, group?: string}>, replaceFrom?: number}>}
    */
-  async completeSlash(agentId, text) { return { supported: false, items: [] }; }
+  async completeSlash(agentId, text) {
+    return { supported: false, items: [] };
+  }
 
   /**
    * Execute a slash command server-side. Typed result tells the UI what to do:
@@ -1134,7 +1304,9 @@ class AgentBackend {
    * @param {string} text  full command incl. leading slash
    * @returns {Promise<{kind: "output"|"send"|"prefill", text?: string, warning?: string, executionUncertain?: boolean}>}
    */
-  async execSlash(agentId, sessionKey, text) { throw new Error(`${this.id}: execSlash() not supported`); }
+  async execSlash(agentId, sessionKey, text) {
+    throw new Error(`${this.id}: execSlash() not supported`);
+  }
 
   /**
    * Answer a blocking agent prompt previously surfaced via the sendMessage
@@ -1151,7 +1323,9 @@ class AgentBackend {
    * @param {{kind: string, requestId?: string, choice?: string, all?: boolean, value?: string}} data
    * @returns {Promise<object>}
    */
-  async respondChatPrompt(sessionKey, data) { throw new Error(`${this.id}: respondChatPrompt() not supported`); }
+  async respondChatPrompt(sessionKey, data) {
+    throw new Error(`${this.id}: respondChatPrompt() not supported`);
+  }
 
   /**
    * Switch the model a chat session uses.
@@ -1171,10 +1345,14 @@ class AgentBackend {
    *        scope must report what they actually did in the result.
    * @returns {Promise<{model: string, scope: "session"|"persist", warning?: string}>}
    */
-  async setSessionModel(sessionKey, opts) { throw new Error(`${this.id}: setSessionModel() not supported`); }
+  async setSessionModel(sessionKey, opts) {
+    throw new Error(`${this.id}: setSessionModel() not supported`);
+  }
 
   /** Persist the permission mode used by subsequent turns in this session. */
-  async setSessionPermission(sessionKey, opts) { throw new Error(`${this.id}: setSessionPermission() not supported`); }
+  async setSessionPermission(sessionKey, opts) {
+    throw new Error(`${this.id}: setSessionPermission() not supported`);
+  }
 
   /**
    * Set a chat session's thinking/reasoning level. The proxy routes the UI's
@@ -1186,7 +1364,9 @@ class AgentBackend {
    * @param {{level?: string|null}} opts
    * @returns {Promise<{level: string, scope: "session"|"persist"}>}
    */
-  async setSessionThinking(sessionKey, opts) { throw new Error(`${this.id}: setSessionThinking() not supported`); }
+  async setSessionThinking(sessionKey, opts) {
+    throw new Error(`${this.id}: setSessionThinking() not supported`);
+  }
 
   /**
    * Toggle a chat session's fast mode (provider speed/service tier). The proxy
@@ -1195,7 +1375,9 @@ class AgentBackend {
    * @param {{fast: boolean}} opts
    * @returns {Promise<{fast: boolean, scope: "session"|"persist"}>}
    */
-  async setSessionFast(sessionKey, opts) { throw new Error(`${this.id}: setSessionFast() not supported`); }
+  async setSessionFast(sessionKey, opts) {
+    throw new Error(`${this.id}: setSessionFast() not supported`);
+  }
 
   /**
    * Rename a chat session (its display label). The proxy routes the UI's
@@ -1204,7 +1386,9 @@ class AgentBackend {
    * @param {string|null} label  empty/null clears the name
    * @returns {Promise<void>}
    */
-  async renameSession(sessionKey, label) { throw new Error(`${this.id}: renameSession() not supported`); }
+  async renameSession(sessionKey, label) {
+    throw new Error(`${this.id}: renameSession() not supported`);
+  }
 
   /**
    * Delete a chat session. The proxy routes the UI's `sessions.delete` here
@@ -1212,7 +1396,9 @@ class AgentBackend {
    * @param {string} sessionKey
    * @returns {Promise<void>}
    */
-  async deleteSession(sessionKey) { throw new Error(`${this.id}: deleteSession() not supported`); }
+  async deleteSession(sessionKey) {
+    throw new Error(`${this.id}: deleteSession() not supported`);
+  }
 
   /**
    * Abort the in-flight generation of a session (the UI's Stop button →
@@ -1222,10 +1408,14 @@ class AgentBackend {
    * @param {string|undefined} runId
    * @returns {Promise<void>}
    */
-  async abortChat(sessionKey, runId) { throw new Error(`${this.id}: abortChat() not supported`); }
+  async abortChat(sessionKey, runId) {
+    throw new Error(`${this.id}: abortChat() not supported`);
+  }
 
   /** Add text to the active turn. When supplied, expectedRunId must still own the turn. */
-  async steerChat(_sessionKey, _message, _expectedRunId) { throw new Error(`${this.id}: steerChat() not supported`); }
+  async steerChat(_sessionKey, _message, _expectedRunId) {
+    throw new Error(`${this.id}: steerChat() not supported`);
+  }
 
   /**
    * Compress/compact a chat session's context (the UI's /compact →
@@ -1235,7 +1425,9 @@ class AgentBackend {
    * @param {string} sessionKey
    * @returns {Promise<{headline?: string, tokenLine?: string}>}
    */
-  async compactSession(sessionKey) { throw new Error(`${this.id}: compactSession() not supported`); }
+  async compactSession(sessionKey) {
+    throw new Error(`${this.id}: compactSession() not supported`);
+  }
 
   /**
    * Full-text search across this backend's chat sessions for one agent.
@@ -1247,7 +1439,9 @@ class AgentBackend {
    * @param {{ limit?: number, excludeSessionKeys?: string[] }} [opts] excludeSessionKeys 由群 owner 提供，检索候选和结果均须排除。
    * @returns {Promise<{ supported: boolean, reason?: string, truncated?: boolean, results: Array<{ key: string, sessionId?: string, messageId?: string, snippet: string, ts?: number|null, role?: string }> }>}
    */
-  async searchChat(agentId, query, opts) { return { supported: false, results: [] }; }
+  async searchChat(agentId, query, opts) {
+    return { supported: false, results: [] };
+  }
 
   // ---- Cron (management UI) ----
   //
@@ -1257,7 +1451,9 @@ class AgentBackend {
   // cron optional: a backend that doesn't support it returns [] / throws.
 
   /** Read the selected Agent's Cron model catalog and its defaultSelection, with absolute source IDs when applicable. */
-  async getCronModels(_agentId) { throw new Error("Cron model catalog unavailable"); }
+  async getCronModels(_agentId) {
+    throw new Error("Cron model catalog unavailable");
+  }
 
   /**
    * Return this backend's cron jobs, normalized to UnifiedCronJob.
@@ -1277,48 +1473,83 @@ class AgentBackend {
   }
 
   getInspirationCapabilities() {
-    if (["openclaw", "hermes"].includes(this.id)
-      && typeof this._inspirationOwner?.startExternalInspiration === "function") {
+    if (
+      ["openclaw", "hermes"].includes(this.id) &&
+      typeof this._inspirationOwner?.startExternalInspiration === "function"
+    ) {
       // The shared Inspiration service outlives the Shoggoth agent connection.
       // startExternalInspiration checks Service readiness before creating a run.
       return { execute: true, session: true, respond: true, cancel: true, reason: null };
     }
     return { execute: false, session: false, respond: false, cancel: false, reason: "unsupported" };
   }
-  async listInspirations(_query) { throw new Error(`${this.id}: Inspiration storage not supported`); }
-  async getInspirationCounts() { throw new Error(`${this.id}: Inspiration storage not supported`); }
-  async getInspirationAgentStats(_agents) { throw new Error(`${this.id}: Inspiration statistics not supported`); }
+  async listInspirations(_query) {
+    throw new Error(`${this.id}: Inspiration storage not supported`);
+  }
+  async getInspirationCounts() {
+    throw new Error(`${this.id}: Inspiration storage not supported`);
+  }
+  async getInspirationAgentStats(_agents) {
+    throw new Error(`${this.id}: Inspiration statistics not supported`);
+  }
   /** Dashboard execution history, queried once on the shared product owner. */
-  async getRecentInspirationActivities(_opts = {}) { return { supported: false, reason: "unsupported", items: [] }; }
-  async getInspirationGrowth() { throw new Error(`${this.id}: Inspiration growth not supported`); }
-  async updateInspirationGrowth(_input) { throw new Error(`${this.id}: Inspiration growth not supported`); }
-  async getInspiration(_id) { throw new Error(`${this.id}: Inspiration storage not supported`); }
-  async createInspiration(_input) { throw new Error(`${this.id}: Inspiration storage not supported`); }
-  async updateInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration storage not supported`); }
-  async deleteInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration deletion not supported`); }
+  async getRecentInspirationActivities(_opts = {}) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
+  async getInspirationGrowth() {
+    throw new Error(`${this.id}: Inspiration growth not supported`);
+  }
+  async updateInspirationGrowth(_input) {
+    throw new Error(`${this.id}: Inspiration growth not supported`);
+  }
+  async getInspiration(_id) {
+    throw new Error(`${this.id}: Inspiration storage not supported`);
+  }
+  async createInspiration(_input) {
+    throw new Error(`${this.id}: Inspiration storage not supported`);
+  }
+  async updateInspiration(_id, _input) {
+    throw new Error(`${this.id}: Inspiration storage not supported`);
+  }
+  async deleteInspiration(_id, _input) {
+    throw new Error(`${this.id}: Inspiration deletion not supported`);
+  }
   /** Models and configured default identity before an inspiration seed has a conversation. */
   async getInspirationModels(_agentId) {
-    throw Object.assign(new Error("所选助理暂不支持选择灵感模型"), { code: "INSPIRATION_UNSUPPORTED" });
+    throw Object.assign(new Error("所选助理暂不支持选择灵感模型"), {
+      code: "INSPIRATION_UNSUPPORTED",
+    });
   }
   async startInspiration(id, input) {
-    if (!["openclaw", "hermes"].includes(this.id) || input.backendId !== this.id
-      || typeof this._inspirationOwner?.startExternalInspiration !== "function"
-      || !this.getInspirationCapabilities().execute) {
+    if (
+      !["openclaw", "hermes"].includes(this.id) ||
+      input.backendId !== this.id ||
+      typeof this._inspirationOwner?.startExternalInspiration !== "function" ||
+      !this.getInspirationCapabilities().execute
+    ) {
       const error = new Error(`${this.id}: Inspiration execution not supported`);
       error.code = "INSPIRATION_UNSUPPORTED";
       throw error;
     }
     return this._inspirationOwner.startExternalInspiration(id, input);
   }
-  async respondInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration response not supported`); }
-  async cancelInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration cancellation not supported`); }
-  async getInspirationExecutions(_id, _query) { throw new Error(`${this.id}: Inspiration history not supported`); }
+  async respondInspiration(_id, _input) {
+    throw new Error(`${this.id}: Inspiration response not supported`);
+  }
+  async cancelInspiration(_id, _input) {
+    throw new Error(`${this.id}: Inspiration cancellation not supported`);
+  }
+  async getInspirationExecutions(_id, _query) {
+    throw new Error(`${this.id}: Inspiration history not supported`);
+  }
   /**
    * Optional run-scoped Chat history projection; null keeps the adapter's normal history path.
    * errorMessage is the same display text as Chat, from a canonical error in this exact run.
    * @returns {Promise<{messages: Array<object>, exactRun: boolean, errorMessage?: string | null, runtimeHome?: string} | null>}
    */
-  async getInspirationHistory(_execution) { return null; }
+  async getInspirationHistory(_execution) {
+    return null;
+  }
 
   /**
    * 多 Agent 群聊（共享产品 owner 提供；群里的成员可以来自不同后端）。
@@ -1326,78 +1557,136 @@ class AgentBackend {
    * @returns {Promise<{groups: Array<object>, internalSessions: Array<{backendId: string, key: string}>}>}
    * internalSessions 包含所有已登记的群内部会话（含归档群与已换新的旧会话），不受群列表数量限制。
    */
-  async listGroupChats(_opts = {}) { throw groupChatUnsupported(this.id); }
+  async listGroupChats(_opts = {}) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Published member attachments, newest first, from the shared group owner.
    * Filter enabled backendIds before limiting; user uploads and deleted/archived groups are excluded.
    * Items retain the saved attachment plus group/member identity and message publication time.
    * @param {{sinceMs: number, limit: number, backendIds: string[]}} _opts
    */
-  async getRecentGroupArtifacts(_opts) { return { supported: false, reason: "unsupported", items: [] }; }
+  async getRecentGroupArtifacts(_opts) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
   /** 已配对群执行宿主的可用成员；这里只返回公开身份与能力。 */
-  async listGroupChatHostMembers() { throw groupChatUnsupported(this.id); }
-  async testGroupChatHost(_peer) { throw groupChatUnsupported(this.id); }
-  async getGroupChat(_id) { throw groupChatUnsupported(this.id); }
+  async listGroupChatHostMembers() {
+    throw groupChatUnsupported(this.id);
+  }
+  async testGroupChatHost(_peer) {
+    throw groupChatUnsupported(this.id);
+  }
+  async getGroupChat(_id) {
+    throw groupChatUnsupported(this.id);
+  }
   /** @param {{operationId: string, name: string, purpose: string, members: Array<{backendId: string, agentId: string}>}} _input */
-  async createGroupChat(_input) { throw groupChatUnsupported(this.id); }
+  async createGroupChat(_input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** ownerMemberId：群主（没有 @ 的消息先交给它）。
    * @param {{expectedMetadataRevision: number, patch: {name?: string, purpose?: string, status?: "active"|"archived", ownerMemberId?: string}}} _input */
-  async updateGroupChat(_id, _input) { throw groupChatUnsupported(this.id); }
+  async updateGroupChat(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** @param {{expectedMetadataRevision: number, force?: true, ownerScope?: string}} _input Force is only for a confirmed, pending deletion. */
-  async deleteGroupChat(_id, _input) { throw groupChatUnsupported(this.id); }
+  async deleteGroupChat(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Supply either a legacy single member or a batch that must join together.
    * @param {{expectedRosterRevision: number, member?: {backendId: string, agentId: string, peerId?: string},
    * members?: Array<{backendId: string, agentId: string, peerId?: string}>}} _input */
-  async addGroupChatMember(_id, _input) { throw groupChatUnsupported(this.id); }
+  async addGroupChatMember(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Apply the confirmed additions and removals together against one roster revision. */
-  async updateGroupChatMembers(_id, _input) { throw groupChatUnsupported(this.id); }
+  async updateGroupChatMembers(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Read the member-scoped catalog; never create a session or start a turn. */
-  async getGroupChatMemberModels(_id, _memberId) { throw groupChatUnsupported(this.id); }
+  async getGroupChatMemberModels(_id, _memberId) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Persist a group-only {model, provider} override. null follows the Agent default. */
-  async setGroupChatMemberModel(_id, _input) { throw groupChatUnsupported(this.id); }
+  async setGroupChatMemberModel(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** External host contract: fresh, Agent-scoped {models:[{id,name,provider}], defaultModel}. */
-  async getGroupMemberModels(_agentId) { throw groupChatUnsupported(this.id); }
+  async getGroupMemberModels(_agentId) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Apply only to an already owned group session; null resolves the current Agent default. */
-  async applyGroupSessionModel(_agentId, _sessionKey, _selection) { throw groupChatUnsupported(this.id); }
+  async applyGroupSessionModel(_agentId, _sessionKey, _selection) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Remove with roster revision CAS; retain at least two active members, without partial writes or stopping their runs on refusal. */
-  async removeGroupChatMember(_id, _input) { throw groupChatUnsupported(this.id); }
+  async removeGroupChatMember(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 成员可共享的角色设定（当前版本、已过滤）；query.document="SOUL.md" 只读 SOUL。移除的成员返回 access_revoked。 */
-  async getGroupChatMemberRole(_id, _memberId, _query = {}) { throw groupChatUnsupported(this.id); }
+  async getGroupChatMemberRole(_id, _memberId, _query = {}) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 该成员已保存的公开角色版本，不包含私有原文；before 为上页末尾的版本 id。 */
-  async getGroupChatMemberRoleHistory(_id, _memberId, _query = {}) { throw groupChatUnsupported(this.id); }
+  async getGroupChatMemberRoleHistory(_id, _memberId, _query = {}) {
+    throw groupChatUnsupported(this.id);
+  }
   /** @param {{afterSeq: number|null, beforeSeq: number|null, limit: number}} _query */
-  async listGroupChatMessages(_id, _query) { throw groupChatUnsupported(this.id); }
+  async listGroupChatMessages(_id, _query) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Search saved public group history; opaque cursor pins scope and maximum seq. */
-  async searchGroupChatMessages(_id, _query) { throw groupChatUnsupported(this.id); }
+  async searchGroupChatMessages(_id, _query) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Read public message text (UTF-8 offset + digest), or `part: "activity"` for a saved reply (ownerScope + messageId). */
-  async readGroupChatMessage(_id, _query) { throw groupChatUnsupported(this.id); }
+  async readGroupChatMessage(_id, _query) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 核对原执行或重新读取其结果，不启动新的执行。target 与交互回应使用同一身份格式。 */
-  async reconcileGroupChatExecution(_id, _input) { throw groupChatUnsupported(this.id); }
+  async reconcileGroupChatExecution(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 没有 @ 的消息先交给群主；@ 了谁就是谁，@all 是全员。replyTo：引用回复的那条消息的序号，引用某位成员
    * 而没有另外 @ 别人时只请它回答。attachments：已上传到媒体库的附件（最多 8 个，上传走 /__api/inspirations/media）；
    * 有附件时 body 可以为空。
    * @param {{clientMessageId: string, body: string, mentions: string[], replyTo?: number|null,
    *   attachments?: Array<{id: string, name: string, mimeType: string, size: number}>}} _input */
-  async sendGroupChatMessage(_id, _input) { throw groupChatUnsupported(this.id); }
+  async sendGroupChatMessage(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** Read the original send identity without submitting work or waking the group driver. */
-  async lookupGroupChatSend(_id, _query) { throw groupChatUnsupported(this.id); }
+  async lookupGroupChatSend(_id, _query) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 停止全群：清空排队，中止正在发言和在后台干活的成员。 */
-  async stopGroupChatDiscussion(_id, _input = {}) { throw groupChatUnsupported(this.id); }
+  async stopGroupChatDiscussion(_id, _input = {}) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 单独停下一位成员：取消它排着的发言，中止它正在跑的回合。@param {{memberId: string}} _input */
-  async stopGroupChatMember(_id, _input) { throw groupChatUnsupported(this.id); }
+  async stopGroupChatMember(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 让最近一次失败的成员补答（不产生新的用户消息；同一 operationId 只生效一次）。
    * @param {{memberId: string, operationId: string}} _input */
-  async retryGroupChatTurn(_id, _input) { throw groupChatUnsupported(this.id); }
+  async retryGroupChatTurn(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 用户回应群内交互卡（审批或补充输入）；答案只交给原运行，不进群消息。
    * @param {{target: {kind: "turn", opportunityId: string}, requestId: string, response: object, operationId: string}} _input */
-  async respondGroupChatInteraction(_id, _input) { throw groupChatUnsupported(this.id); }
+  async respondGroupChatInteraction(_id, _input) {
+    throw groupChatUnsupported(this.id);
+  }
   /** 群聊运行诊断：库版本、驱动状态与各类计数，不含消息正文。
    * @returns {Promise<{schemaVersion: number, driverFence: number, driverRunning: boolean, groups: Record<string, number>,
    *   rounds: Record<string, number>, turns: Record<string, number>, externalTurns: number, messages: number,
    *   internalSessions: number}>} */
-  async getGroupChatDiagnostics() { throw groupChatUnsupported(this.id); }
+  async getGroupChatDiagnostics() {
+    throw groupChatUnsupported(this.id);
+  }
 
   /** @param {{strict?: boolean}} [opts] strict reports upstream read failures. */
-  async getCronJobs(_opts = {}) { return []; }
+  async getCronJobs(_opts = {}) {
+    return [];
+  }
 
   /**
    * Create a cron job from a unified spec (includes agentId to target a scope).
@@ -1405,7 +1694,9 @@ class AgentBackend {
    * @param {object} spec
    * @returns {Promise<object>} created job, normalized
    */
-  async createCronJob(spec) { throw new Error(`${this.id}: createCronJob() not supported`); }
+  async createCronJob(spec) {
+    throw new Error(`${this.id}: createCronJob() not supported`);
+  }
 
   /**
    * Update a cron job by full unified id.
@@ -1414,14 +1705,18 @@ class AgentBackend {
    * @param {object} patch
    * @returns {Promise<object>} updated job, normalized
    */
-  async updateCronJob(id, patch) { throw new Error(`${this.id}: updateCronJob() not supported`); }
+  async updateCronJob(id, patch) {
+    throw new Error(`${this.id}: updateCronJob() not supported`);
+  }
 
   /**
    * Delete a cron job by full unified id.
    * @param {string} id
    * @returns {Promise<void>}
    */
-  async deleteCronJob(id) { throw new Error(`${this.id}: deleteCronJob() not supported`); }
+  async deleteCronJob(id) {
+    throw new Error(`${this.id}: deleteCronJob() not supported`);
+  }
 
   /**
    * Trigger a cron job to run now.
@@ -1429,7 +1724,9 @@ class AgentBackend {
    * @param {string} [mode]
    * @returns {Promise<object>}
    */
-  async runCronJob(id, mode) { throw new Error(`${this.id}: runCronJob() not supported`); }
+  async runCronJob(id, mode) {
+    throw new Error(`${this.id}: runCronJob() not supported`);
+  }
 
   /**
    * Recent run history for a cron job (newest first).
@@ -1441,7 +1738,9 @@ class AgentBackend {
    * @param {object} [options] backend-specific query filters
    * @returns {Promise<{runs: Array<{startedAt?: number|null, finishedAt?: number|null, status?: string, error?: string, sessionKey?: string}>}>}
    */
-  async getCronRuns(id, options) { return { runs: [] }; }
+  async getCronRuns(id, options) {
+    return { runs: [] };
+  }
 
   /**
    * Delivered content for a cron job run. Without `atMs`, the most recent
@@ -1457,7 +1756,9 @@ class AgentBackend {
    * @param {number} [atMs] occurrence epoch ms to resolve a specific past run
    * @returns {Promise<{status?: string, startedAt?: number|null, finishedAt?: number|null, model?: string, provider?: string, durationMs?: number, summary?: string, fullText?: string|null, source?: "transcript"|"summary"|"none", sessionKey?: string, error?: string, deliveryStatus?: string}>}
    */
-  async getCronLatestDelivery(id, atMs) { return { source: "none" }; }
+  async getCronLatestDelivery(id, atMs) {
+    return { source: "none" };
+  }
 
   /**
    * R342: Agent Trajectory for one cron run — the ordered process parts
@@ -1470,7 +1771,9 @@ class AgentBackend {
    * @param {{sessionKey?: string}} [options] the run's sessionKey (from getCronRuns/getCronLatestDelivery)
    * @returns {Promise<{supported: boolean, reason?: string, parts: Array<{type: "thinking"|"toolCall"|"toolResult"|"text", text?: string, toolName?: string, toolArgs?: object, toolCallId?: string, isError?: boolean, ts?: number}>}>}
    */
-  async getCronRunTrajectory(id, options) { return { supported: false, reason: "unsupported", parts: [] }; }
+  async getCronRunTrajectory(id, options) {
+    return { supported: false, reason: "unsupported", parts: [] };
+  }
 
   /**
    * Recent cron runs ACROSS ALL JOBS (newest first) — the dashboard's today
@@ -1528,7 +1831,9 @@ class AgentBackend {
    * @param {{board?: string}} [opts]
    * @returns {Promise<object>} { id, title, body, column, assignee?, priority?, comments?, ... }
    */
-  async getTask(id, opts) { throw new Error(`${this.id}: getTask() not supported`); }
+  async getTask(id, opts) {
+    throw new Error(`${this.id}: getTask() not supported`);
+  }
 
   /**
    * Create a task. spec: { title, body?, column?, assignee?, priority? }.
@@ -1536,7 +1841,9 @@ class AgentBackend {
    * @param {{board?: string}} [opts]
    * @returns {Promise<object>} created task
    */
-  async createTask(spec, opts) { throw new Error(`${this.id}: createTask() not supported`); }
+  async createTask(spec, opts) {
+    throw new Error(`${this.id}: createTask() not supported`);
+  }
 
   /**
    * Update a task. patch may include { title, body, column/status, assignee, priority }.
@@ -1544,14 +1851,18 @@ class AgentBackend {
    * @param {object} patch
    * @returns {Promise<object>} updated task
    */
-  async updateTask(id, patch, opts) { throw new Error(`${this.id}: updateTask() not supported`); }
+  async updateTask(id, patch, opts) {
+    throw new Error(`${this.id}: updateTask() not supported`);
+  }
 
   /**
    * Delete (or archive) a task.
    * @param {string} id
    * @returns {Promise<void>}
    */
-  async deleteTask(id, opts) { throw new Error(`${this.id}: deleteTask() not supported`); }
+  async deleteTask(id, opts) {
+    throw new Error(`${this.id}: deleteTask() not supported`);
+  }
 
   /**
    * Move a task to a column + set its intra-column order.
@@ -1560,7 +1871,9 @@ class AgentBackend {
    * @param {number} position intra-column rank
    * @returns {Promise<object>} updated task
    */
-  async moveTask(id, status, position, opts) { throw new Error(`${this.id}: moveTask() not supported`); }
+  async moveTask(id, status, position, opts) {
+    throw new Error(`${this.id}: moveTask() not supported`);
+  }
 
   /**
    * Archive (soft-delete) or un-archive a task.
@@ -1568,7 +1881,9 @@ class AgentBackend {
    * @param {boolean} [archived=true]
    * @returns {Promise<object>}
    */
-  async archiveTask(id, archived = true, opts) { throw new Error(`${this.id}: archiveTask() not supported`); }
+  async archiveTask(id, archived = true, opts) {
+    throw new Error(`${this.id}: archiveTask() not supported`);
+  }
 
   /**
    * Append a comment to a task's thread.
@@ -1577,7 +1892,9 @@ class AgentBackend {
    * @param {string} [author]
    * @returns {Promise<object>}
    */
-  async addTaskComment(id, body, author, opts) { throw new Error(`${this.id}: addTaskComment() not supported`); }
+  async addTaskComment(id, body, author, opts) {
+    throw new Error(`${this.id}: addTaskComment() not supported`);
+  }
 
   /**
    * Run a task-level action (Hermes: "specify"/"decompose"; OpenClaw: "unblock",
@@ -1586,7 +1903,9 @@ class AgentBackend {
    * @param {string} action
    * @returns {Promise<object>} backend outcome ({ ok, reason?, ... })
    */
-  async taskAction(id, action, opts) { throw new Error(`${this.id}: taskAction() not supported`); }
+  async taskAction(id, action, opts) {
+    throw new Error(`${this.id}: taskAction() not supported`);
+  }
   /**
    * Board-level (no task id) dispatch. Hermes ("Nudge dispatcher"): claim + spawn up
    * to `opts.max` ready tasks → {claimed, spawned, spawnErrors, oldestReadyAgeSeconds?}.
@@ -1595,26 +1914,48 @@ class AgentBackend {
    * @param {{max?: number, dryRun?: boolean}} [opts]
    * @returns {Promise<object>}
    */
-  async nudgeDispatcher(_opts) { throw new Error(`${this.id}: nudgeDispatcher() not supported`); }
+  async nudgeDispatcher(_opts) {
+    throw new Error(`${this.id}: nudgeDispatcher() not supported`);
+  }
 
   /**
    * Start an agent run on a board card (workboard). opts: { engine?: "codex"|"claude", mode: "autonomous"|"manual" }.
    * @returns {Promise<{sessionKey?: string, runId?: string, runStarted?: boolean, status?: string, runError?: any}>}
    */
-  async runTaskCard(id, opts) { throw new Error(`${this.id}: runTaskCard() not supported`); }
+  async runTaskCard(id, opts) {
+    throw new Error(`${this.id}: runTaskCard() not supported`);
+  }
 
   // ---- skills (management UI) ----
 
   /** Profile-owned background skill learning. Unsupported backends expose no settings or writes. */
-  async getSelfImprovement(_agentId) { return { supported: false, reason: "LEARNING_UNSUPPORTED" }; }
-  async configureSelfImprovement(_agentId, _input) { throw new Error(`${this.id}: self improvement not supported`); }
-  async requestSelfImprovement(_agentId, _input) { throw new Error(`${this.id}: self improvement not supported`); }
-  async getLearningHistory(_agentId, _query = {}) { return { supported: false, items: [], nextCursor: null }; }
-  async readLearningProposal(_agentId, _input) { throw new Error(`${this.id}: learning proposals not supported`); }
-  async getLearnedSkills(_agentId, _query = {}) { return { supported: false, items: [], nextCursor: null }; }
-  async readLearnedSkill(_agentId, _input) { throw new Error(`${this.id}: learned skills not supported`); }
-  async changeLearnedSkill(_agentId, _input) { throw new Error(`${this.id}: learned skills not supported`); }
-  async resolveLearningProposal(_agentId, _input) { throw new Error(`${this.id}: learning proposals not supported`); }
+  async getSelfImprovement(_agentId) {
+    return { supported: false, reason: "LEARNING_UNSUPPORTED" };
+  }
+  async configureSelfImprovement(_agentId, _input) {
+    throw new Error(`${this.id}: self improvement not supported`);
+  }
+  async requestSelfImprovement(_agentId, _input) {
+    throw new Error(`${this.id}: self improvement not supported`);
+  }
+  async getLearningHistory(_agentId, _query = {}) {
+    return { supported: false, items: [], nextCursor: null };
+  }
+  async readLearningProposal(_agentId, _input) {
+    throw new Error(`${this.id}: learning proposals not supported`);
+  }
+  async getLearnedSkills(_agentId, _query = {}) {
+    return { supported: false, items: [], nextCursor: null };
+  }
+  async readLearnedSkill(_agentId, _input) {
+    throw new Error(`${this.id}: learned skills not supported`);
+  }
+  async changeLearnedSkill(_agentId, _input) {
+    throw new Error(`${this.id}: learned skills not supported`);
+  }
+  async resolveLearningProposal(_agentId, _input) {
+    throw new Error(`${this.id}: learning proposals not supported`);
+  }
 
   /**
    * Enable/disable a skill by name.
@@ -1622,7 +1963,9 @@ class AgentBackend {
    * @param {boolean} enabled
    * @returns {Promise<object>} updated skill (best-effort)
    */
-  async setSkillEnabled(name, enabled, _opts = {}) { throw new Error(`${this.id}: setSkillEnabled() not supported`); }
+  async setSkillEnabled(name, enabled, _opts = {}) {
+    throw new Error(`${this.id}: setSkillEnabled() not supported`);
+  }
 
   /**
    * Update a skill's config. patch: { enabled?, apiKey?, env?, id?, source?, version?, expectedRevision? }.
@@ -1630,19 +1973,29 @@ class AgentBackend {
    * @param {object} patch
    * @returns {Promise<object>}
    */
-  async updateSkill(name, patch, _opts = {}) { throw new Error(`${this.id}: updateSkill() not supported`); }
+  async updateSkill(name, patch, _opts = {}) {
+    throw new Error(`${this.id}: updateSkill() not supported`);
+  }
 
   /** Install a Shoggoth-owned local Skill package selected by the trusted App host. */
-  async installSkill(_sourcePath, _opts = {}) { throw new Error(`${this.id}: installSkill() not supported`); }
+  async installSkill(_sourcePath, _opts = {}) {
+    throw new Error(`${this.id}: installSkill() not supported`);
+  }
   /** Remove a user-installed Skill package. opts: {agentId?, id?, source?, version?, expectedRevision?}.
    * Built-in packages remain read-only; ambiguous identities must be rejected. */
-  async uninstallSkill(_name, _opts = {}) { throw new Error(`${this.id}: uninstallSkill() not supported`); }
+  async uninstallSkill(_name, _opts = {}) {
+    throw new Error(`${this.id}: uninstallSkill() not supported`);
+  }
   /** Read bounded Skill instructions without recording runtime usage.
    * opts: {agentId?, id?, source?, version?}; ambiguous identities must be rejected. */
-  async previewSkill(_name, _opts = {}) { throw new Error(`${this.id}: previewSkill() not supported`); }
+  async previewSkill(_name, _opts = {}) {
+    throw new Error(`${this.id}: previewSkill() not supported`);
+  }
 
   /** Shared Service management surface, also available while native Agents are hidden. */
-  async getConnectorSelectionReadiness(_input) { return false; }
+  async getConnectorSelectionReadiness(_input) {
+    return false;
+  }
 
   /** Shared MCP, official Skill/CLI and Apple device connector management, including read-only discovered tool descriptions. Legacy OpenConnector methods are retired. */
   async connectorRequest(_method, _params = {}) {
@@ -1659,7 +2012,9 @@ class AgentBackend {
     return { supported: false, reasonCode: "PLUGIN_UNSUPPORTED", items: [] };
   }
   /** Retired call history is projected by the shared Service only. */
-  async getPluginExternalCalls(_query = {}) { throw new Error(`${this.id}: retired call history not supported`); }
+  async getPluginExternalCalls(_query = {}) {
+    throw new Error(`${this.id}: retired call history not supported`);
+  }
 
   // ---- models (management UI) ----
 
@@ -1667,7 +2022,9 @@ class AgentBackend {
    * Currently-active model(s) for this backend (per scope where applicable).
    * @returns {Promise<{active?: string, byScope?: object}>}
    */
-  async getActiveModel() { return {}; }
+  async getActiveModel() {
+    return {};
+  }
 
   /**
    * Set the active model. opts may include { scope } (agentId/profile).
@@ -1675,7 +2032,9 @@ class AgentBackend {
    * @param {object} [opts]
    * @returns {Promise<object>}
    */
-  async setActiveModel(modelId, opts) { throw new Error(`${this.id}: setActiveModel() not supported`); }
+  async setActiveModel(modelId, opts) {
+    throw new Error(`${this.id}: setActiveModel() not supported`);
+  }
 
   // ---- auxiliary models (management UI; Hermes-only) ----
 
@@ -1685,7 +2044,9 @@ class AgentBackend {
    * @param {{profile?: string}} [opts] 目标 profile（缺省 default）
    * @returns {Promise<{slots: Array<{task: string, provider: string, model: string}>, main: {provider: string, model: string}}>}
    */
-  async getAuxiliaryModels(opts) { return { slots: [], main: {} }; }
+  async getAuxiliaryModels(opts) {
+    return { slots: [], main: {} };
+  }
 
   /**
    * Assign a model to one auxiliary task slot. task "__reset__" resets all to main.
@@ -1696,7 +2057,9 @@ class AgentBackend {
    * @param {{profile?: string}} [opts]
    * @returns {Promise<object>}
    */
-  async setAuxiliaryModel(task, provider, model, opts) { throw new Error(`${this.id}: setAuxiliaryModel() not supported`); }
+  async setAuxiliaryModel(task, provider, model, opts) {
+    throw new Error(`${this.id}: setAuxiliaryModel() not supported`);
+  }
 
   // ---- model settings（官方「模型」+「提供方」设置整合面；Hermes-only）----
 
@@ -1719,7 +2082,9 @@ class AgentBackend {
    *   fallbacks?: Array<{provider: string, model: string}>,
    *   moa?: object|null}>}
    */
-  async getModelSettings(opts) { return { supported: false }; }
+  async getModelSettings(opts) {
+    return { supported: false };
+  }
 
   /**
    * 应用主模型（官方 POST /api/model/set scope:"main" 同款）。
@@ -1727,7 +2092,9 @@ class AgentBackend {
    * @returns {Promise<{ok: boolean, provider: string, model: string,
    *   staleAux: Array<{task: string, provider: string, model: string}>}>}
    */
-  async applyMainModel(opts) { throw new Error(`${this.id}: applyMainModel() not supported`); }
+  async applyMainModel(opts) {
+    throw new Error(`${this.id}: applyMainModel() not supported`);
+  }
 
   /**
    * 写全局默认参数（agent.reasoning_effort / agent.service_tier）。
@@ -1735,7 +2102,9 @@ class AgentBackend {
    * @param {{profile?: string, reasoningEffort?: string, serviceTier?: string}} opts
    * @returns {Promise<{ok: boolean}>}
    */
-  async setModelDefaults(opts) { throw new Error(`${this.id}: setModelDefaults() not supported`); }
+  async setModelDefaults(opts) {
+    throw new Error(`${this.id}: setModelDefaults() not supported`);
+  }
 
   /**
    * 写 fallback_providers 链（顺序即优先级；list 深合并=整体替换）。
@@ -1743,7 +2112,9 @@ class AgentBackend {
    * @param {{profile?: string}} [opts]
    * @returns {Promise<{ok: boolean}>}
    */
-  async setFallbackModels(entries, opts) { throw new Error(`${this.id}: setFallbackModels() not supported`); }
+  async setFallbackModels(entries, opts) {
+    throw new Error(`${this.id}: setFallbackModels() not supported`);
+  }
 
   /**
    * MoA（Mixture of Agents）配置整份保存（官方 PUT /api/model/moa 同款，
@@ -1752,7 +2123,9 @@ class AgentBackend {
    * @param {{profile?: string}} [opts]
    * @returns {Promise<object>} 保存后的权威配置（camelCase）
    */
-  async saveMoaConfig(config, opts) { throw new Error(`${this.id}: saveMoaConfig() not supported`); }
+  async saveMoaConfig(config, opts) {
+    throw new Error(`${this.id}: saveMoaConfig() not supported`);
+  }
 
   /**
    * 新激活 provider 的推荐默认模型（官方 /api/model/recommended-default 同款；
@@ -1761,7 +2134,9 @@ class AgentBackend {
    * @param {{profile?: string}} [opts]
    * @returns {Promise<{provider: string, model: string, freeTier: boolean|null}>}
    */
-  async getRecommendedDefaultModel(provider, opts) { return { provider, model: "", freeTier: null }; }
+  async getRecommendedDefaultModel(provider, opts) {
+    return { provider, model: "", freeTier: null };
+  }
 
   // ---- custom endpoints（官方「提供方 → 自定义端点」；OpenAI 兼容自建端点）----
 
@@ -1775,7 +2150,9 @@ class AgentBackend {
    */
   // Hermes 侧端点是**跨 profile 同步**的（R296）：不传 profile 时聚合全部 profile
   // 并回 profiles/activeIn；save/delete 广播到每个 profile，make_default 除外。
-  async listCustomEndpoints(opts) { return { supported: false, endpoints: [] }; }
+  async listCustomEndpoints(opts) {
+    return { supported: false, endpoints: [] };
+  }
 
   /**
    * 新建/更新自定义端点（id 缺省=新建；编辑时 apiKey 留空=保持原 key）。
@@ -1784,29 +2161,37 @@ class AgentBackend {
    * @param {{profile?: string}} [opts]
    * @returns {Promise<object>} 官方响应：{ok, id, endpoints, current}
    */
-  async saveCustomEndpoint(endpoint, opts) { throw new Error(`${this.id}: saveCustomEndpoint() not supported`); }
+  async saveCustomEndpoint(endpoint, opts) {
+    throw new Error(`${this.id}: saveCustomEndpoint() not supported`);
+  }
 
   /**
    * 连通性校验（副作用只有对目标 URL 的探测）：返回可达性 + 发现的模型列表。
    * @returns {Promise<{ok: boolean, reachable: boolean, message: string, models: string[]}>}
    */
-  async validateCustomEndpoint(endpoint, opts) { throw new Error(`${this.id}: validateCustomEndpoint() not supported`); }
+  async validateCustomEndpoint(endpoint, opts) {
+    throw new Error(`${this.id}: validateCustomEndpoint() not supported`);
+  }
 
   /**
    * 激活某端点为该 profile 的主模型。
    * @returns {Promise<{ok: boolean, provider: string, model: string}>}
    */
-  async activateCustomEndpoint(id, opts) { throw new Error(`${this.id}: activateCustomEndpoint() not supported`); }
+  async activateCustomEndpoint(id, opts) {
+    throw new Error(`${this.id}: activateCustomEndpoint() not supported`);
+  }
 
   /**
    * 删除自定义端点（source:"direct-config" 的条目由 config 直管，不可删）。
    * @returns {Promise<object>} 官方响应：{ok, endpoints}
    */
-  async deleteCustomEndpoint(id, opts) { throw new Error(`${this.id}: deleteCustomEndpoint() not supported`); }
+  async deleteCustomEndpoint(id, opts) {
+    throw new Error(`${this.id}: deleteCustomEndpoint() not supported`);
+  }
 
   // ---- custom model config (management UI) ----
 
-   /**
+  /**
    * 可编辑的 provider 配置。两类：
    *   source:"config" —— 用户自定义 provider（端点+模型都在配置文件里），models 非空，
    *                      可增删模型；
@@ -1824,7 +2209,9 @@ class AgentBackend {
    *   models: Array<{id: string, name?: string, contextWindow?: number,
    *     maxTokens?: number, reasoning?: boolean, catalogId: string}>}>}>}
    */
-  async getModelConfig() { return { providers: [] }; }
+  async getModelConfig() {
+    return { providers: [] };
+  }
 
   /**
    * 模型变更能力声明。默认后端不支持任何写操作，调用方不得据缓存推断可用性。
@@ -1847,7 +2234,16 @@ class AgentBackend {
    * @returns {Promise<{supported: boolean, create: boolean, update: boolean, rename: boolean, delete: boolean, updateProvider: boolean, configurationDraft?: boolean, mutationSemantics?: string, credentialManagement?: boolean, perAgentModelSettings?: boolean, manageAuthProfiles?: boolean, providerManagedCatalog?: boolean, blockers: string[]}>}
    */
   async getModelChangeCapabilities() {
-    return { supported: false, create: false, update: false, rename: false, delete: false, updateProvider: false, manageAuthProfiles: false, blockers: ["unsupported"] };
+    return {
+      supported: false,
+      create: false,
+      update: false,
+      rename: false,
+      delete: false,
+      updateProvider: false,
+      manageAuthProfiles: false,
+      blockers: ["unsupported"],
+    };
   }
 
   /**
@@ -1859,13 +2255,19 @@ class AgentBackend {
   }
 
   /** 预览模型变更；具体后端必须覆盖并提供真实的影响分析。 */
-  async previewModelChange() { throw new Error(`${this.id}: previewModelChange() not supported`); }
+  async previewModelChange() {
+    throw new Error(`${this.id}: previewModelChange() not supported`);
+  }
 
   /** 应用模型变更；具体后端必须覆盖并执行实际写入。 */
-  async applyModelChange() { throw new Error(`${this.id}: applyModelChange() not supported`); }
+  async applyModelChange() {
+    throw new Error(`${this.id}: applyModelChange() not supported`);
+  }
 
   /** 恢复中断的模型变更；具体后端必须覆盖并实现可恢复语义。 */
-  async recoverModelChange() { throw new Error(`${this.id}: recoverModelChange() not supported`); }
+  async recoverModelChange() {
+    throw new Error(`${this.id}: recoverModelChange() not supported`);
+  }
 
   /**
    * 仅写配置（不做运行态收敛）的降级写能力声明。完整立即应用不可用时，
@@ -1880,14 +2282,22 @@ class AgentBackend {
    */
   async getModelConfigWriteCapabilities() {
     return {
-      supported: false, create: false, update: false, delete: false, updateProvider: false,
-      activation: null, bypassBlockerCodes: [], blockers: ["unsupported"],
+      supported: false,
+      create: false,
+      update: false,
+      delete: false,
+      updateProvider: false,
+      activation: null,
+      bypassBlockerCodes: [],
+      blockers: ["unsupported"],
     };
   }
 
   /** 仅写配置的模型变更；同 spec 重放必须幂等，外部写入成功后须经 context
    * checkpoint secretStep，且可用 fingerprints 保存无敏感原文的读回判据。 */
-  async applyModelChangeConfigOnly() { throw new Error(`${this.id}: applyModelChangeConfigOnly() not supported`); }
+  async applyModelChangeConfigOnly() {
+    throw new Error(`${this.id}: applyModelChangeConfigOnly() not supported`);
+  }
 
   /**
    * 批量仅写配置变更：把多个已归一化 spec 按序合并成【一次】配置写入
@@ -1895,7 +2305,9 @@ class AgentBackend {
    * 支持方在 getModelConfigWriteCapabilities 声明 batch:true 才可用;
    * 整批必须重放幂等(已完成的子操作跳过收敛)。
    */
-  async applyModelChangeConfigOnlyBatch() { throw new Error(`${this.id}: applyModelChangeConfigOnlyBatch() not supported`); }
+  async applyModelChangeConfigOnlyBatch() {
+    throw new Error(`${this.id}: applyModelChangeConfigOnlyBatch() not supported`);
+  }
 
   /**
    * 恢复中断的 config-only 变更：只读回配置验证目标是否已写入，返回
@@ -1903,29 +2315,41 @@ class AgentBackend {
    * code=config_write_not_applied 允许同请求重新预检；其它 partial 只等待恢复。
    * 绝不在缺少原始请求字段时盲目重放。
    */
-  async recoverModelChangeConfigOnly() { throw new Error(`${this.id}: recoverModelChangeConfigOnly() not supported`); }
+  async recoverModelChangeConfigOnly() {
+    throw new Error(`${this.id}: recoverModelChangeConfigOnly() not supported`);
+  }
 
   /** 让已保存的 config-only 变更生效（如重启网关）；仅 activation 非空的后端需要实现。 */
-  async activateModelConfig() { throw new Error(`${this.id}: activateModelConfig() not supported`); }
+  async activateModelConfig() {
+    throw new Error(`${this.id}: activateModelConfig() not supported`);
+  }
 
   /**
    * 授权登录 provider 的凭证 profile 列表（脱敏投影，绝不返回完整 key/token）。
    * @returns {Promise<{supported: boolean, reason?: string, profiles: Array<{id: string,
    *   provider: string, type: string, keyTail?: string, email?: string, expires?: number}>}>}
    */
-  async listModelAuthProfiles() { return { supported: false, profiles: [] }; }
+  async listModelAuthProfiles() {
+    return { supported: false, profiles: [] };
+  }
 
   /** 写入/更新某 provider 的 api_key 型授权 profile（重新授权）；oauth 型拒绝覆盖。 */
-  async setModelAuthProfileKey() { throw new Error(`${this.id}: setModelAuthProfileKey() not supported`); }
+  async setModelAuthProfileKey() {
+    throw new Error(`${this.id}: setModelAuthProfileKey() not supported`);
+  }
 
   /** 删除一条授权 profile（登出）；生效通常需要重启网关。 */
-  async deleteModelAuthProfile() { throw new Error(`${this.id}: deleteModelAuthProfile() not supported`); }
+  async deleteModelAuthProfile() {
+    throw new Error(`${this.id}: deleteModelAuthProfile() not supported`);
+  }
 
   /**
    * 清除某 provider 的全部 api_key 型授权（所有 Agent 都不再持有）；OAuth/Token 登录不动。
    * @returns {Promise<{ok: boolean, provider: string, removed?: number, activation?: object|null}>}
    */
-  async clearModelAuthProviderKeys() { throw new Error(`${this.id}: clearModelAuthProviderKeys() not supported`); }
+  async clearModelAuthProviderKeys() {
+    throw new Error(`${this.id}: clearModelAuthProviderKeys() not supported`);
+  }
 
   /**
    * 新增（同 id 覆盖）一个自定义模型。provider 不存在时必须带 baseUrl
@@ -1935,14 +2359,18 @@ class AgentBackend {
    *   reasoning?: boolean}}} spec
    * @returns {Promise<{warnings?: string[]}>} 部分 profile 失败时给 warnings（Hermes）
    */
-  async addModelConfig(spec) { throw new Error(`${this.id}: addModelConfig() not supported`); }
+  async addModelConfig(spec) {
+    throw new Error(`${this.id}: addModelConfig() not supported`);
+  }
 
   /**
    * 删除一个自定义模型；provider 最后一个模型删掉后连 provider 条目一起移除。
    * @param {{providerKey: string, modelId: string}} ref
    * @returns {Promise<{warnings?: string[]}>}
    */
-  async removeModelConfig(ref) { throw new Error(`${this.id}: removeModelConfig() not supported`); }
+  async removeModelConfig(ref) {
+    throw new Error(`${this.id}: removeModelConfig() not supported`);
+  }
 
   /**
    * 更新一个 provider 的端点字段。只写传入的非空字段（apiKey 留空 = 不改）；
@@ -1953,7 +2381,9 @@ class AgentBackend {
    * @param {{baseUrl?: string, apiKey?: string, api?: string, clearBaseUrl?: boolean}} patch
    * @returns {Promise<{warnings?: string[]}>}
    */
-  async updateModelProvider(providerKey, patch) { throw new Error(`${this.id}: updateModelProvider() not supported`); }
+  async updateModelProvider(providerKey, patch) {
+    throw new Error(`${this.id}: updateModelProvider() not supported`);
+  }
 
   /**
    * 删除一个 provider。source:"config" → 连同它的模型一起从配置里移除；
@@ -1962,7 +2392,9 @@ class AgentBackend {
    * @param {string} providerKey
    * @returns {Promise<{warnings?: string[]}>}
    */
-  async removeModelProvider(providerKey) { throw new Error(`${this.id}: removeModelProvider() not supported`); }
+  async removeModelProvider(providerKey) {
+    throw new Error(`${this.id}: removeModelProvider() not supported`);
+  }
 
   /**
    * 该 provider 的凭证池条目（轮换 key，脱敏）。Hermes 的 credential_pool——凭证
@@ -1973,7 +2405,9 @@ class AgentBackend {
    *   source?: string, lastStatus?: string, requestCount?: number, hasRefresh?: boolean,
    *   tokenPreview?: string}>>}
    */
-  async listProviderCredentials(providerKey) { return []; }
+  async listProviderCredentials(providerKey) {
+    return [];
+  }
 
   /**
    * 删除一条凭证池条目。index 用 listProviderCredentials 返回的值（1-based）。
@@ -1981,7 +2415,9 @@ class AgentBackend {
    * @param {number} index
    * @returns {Promise<object>}
    */
-  async removeProviderCredential(providerKey, index) { throw new Error(`${this.id}: removeProviderCredential() not supported`); }
+  async removeProviderCredential(providerKey, index) {
+    throw new Error(`${this.id}: removeProviderCredential() not supported`);
+  }
 
   /**
    * 取一个 provider 的 API Key（及 source:"env" 时的端点覆盖）明文。loopback 管理面
@@ -1991,7 +2427,9 @@ class AgentBackend {
    * @param {string} providerKey
    * @returns {Promise<{apiKey: string|null, baseUrl?: string, reason?: "none"|"env"|"managed"|"remote", envVar?: string}>}
    */
-  async revealModelProviderKey(providerKey) { return { apiKey: null, reason: "none" }; }
+  async revealModelProviderKey(providerKey) {
+    return { apiKey: null, reason: "none" };
+  }
 
   /**
    * Provider 目录卡（管理面「提供方」页签）：内置已知 provider 目录 ∪ 已配置项。
@@ -2003,7 +2441,9 @@ class AgentBackend {
    *   configured: boolean, modelsCount: number,
    *   oauth: Array<{choiceId: string, method: string, label: string}>}>}>}
    */
-  async getProviderDirectory() { return { supported: false }; }
+  async getProviderDirectory() {
+    return { supported: false };
+  }
 
   // ---- env / provider credentials (management UI; Hermes-only) ----
 
@@ -2013,19 +2453,29 @@ class AgentBackend {
    * `custom` = 用户自己加的、不在任何目录里的键。
    * @returns {Promise<Array<{key: string, isSet: boolean, redactedValue: string|null, description: string, url: string|null, category: string, isPassword: boolean, advanced: boolean, tools?: string[], channelManaged?: boolean, custom?: boolean}>>}
    */
-  async listEnvVars() { return []; }
+  async listEnvVars() {
+    return [];
+  }
 
   /** Set an env var / API key. @returns {Promise<object>} */
-  async setEnvVar(key, value) { throw new Error(`${this.id}: setEnvVar() not supported`); }
+  async setEnvVar(key, value) {
+    throw new Error(`${this.id}: setEnvVar() not supported`);
+  }
 
   /** Delete an env var / API key. @returns {Promise<object>} */
-  async deleteEnvVar(key) { throw new Error(`${this.id}: deleteEnvVar() not supported`); }
+  async deleteEnvVar(key) {
+    throw new Error(`${this.id}: deleteEnvVar() not supported`);
+  }
 
   /** Reveal the unredacted value of one env var. @returns {Promise<{value: string}>} */
-  async revealEnvVar(key) { throw new Error(`${this.id}: revealEnvVar() not supported`); }
+  async revealEnvVar(key) {
+    throw new Error(`${this.id}: revealEnvVar() not supported`);
+  }
 
   /** Live-probe a provider credential (best-effort). @returns {Promise<{supported: boolean, valid?: boolean}>} */
-  async validateProviderCredential(key, value) { return { supported: false }; }
+  async validateProviderCredential(key, value) {
+    return { supported: false };
+  }
 
   // ---- OAuth provider logins (management UI) ----
   //
@@ -2044,13 +2494,19 @@ class AgentBackend {
    * @param {{quotaOnly?: boolean}} [_options] Optional startup inventory for quota-capable accounts.
    * @returns {Promise<{providers: Array<object>, profiles: string[]}>}
    */
-  async listOAuthProviders(_options) { return { providers: [], profiles: [] }; }
+  async listOAuthProviders(_options) {
+    return { providers: [], profiles: [] };
+  }
 
   /** Read the signed-in account's quota for a row advertising canReadQuota. */
-  async getOAuthProviderQuota(providerId) { return { status: "unsupported" }; }
+  async getOAuthProviderQuota(providerId) {
+    return { status: "unsupported" };
+  }
 
   /** 断开一个 OAuth provider（不带 profile = 全部 profile 广播）。@returns {Promise<object>} */
-  async disconnectOAuthProvider(providerId, profile) { throw new Error(`${this.id}: disconnectOAuthProvider() not supported`); }
+  async disconnectOAuthProvider(providerId, profile) {
+    throw new Error(`${this.id}: disconnectOAuthProvider() not supported`);
+  }
 
   /**
    * 发起 OAuth 登录（pkce 返回 auth_url，device_code 返回 user_code，browser 由后端在应用内发起）。
@@ -2058,25 +2514,37 @@ class AgentBackend {
    * { providerId, method, inputs } —— 选中的服务商、登录方式序号与填写的参数。
    * @returns {Promise<object>}
    */
-  async startOAuthLogin(providerId, profile, target) { throw new Error(`${this.id}: startOAuthLogin() not supported`); }
+  async startOAuthLogin(providerId, profile, target) {
+    throw new Error(`${this.id}: startOAuthLogin() not supported`);
+  }
 
   /**
    * flow = "providers"：可登录的服务商、各自的登录方式与需要填写的参数。
    * @returns {Promise<{providers: Array<object>}>}
    */
-  async listOAuthLoginOptions(providerId) { throw new Error(`${this.id}: listOAuthLoginOptions() not supported`); }
+  async listOAuthLoginOptions(providerId) {
+    throw new Error(`${this.id}: listOAuthLoginOptions() not supported`);
+  }
 
   /** flow = "providers"：为 target 指定的服务商保存 API Key。@returns {Promise<{ok: boolean}>} */
-  async saveOAuthApiKey(providerId, target, key) { throw new Error(`${this.id}: saveOAuthApiKey() not supported`); }
+  async saveOAuthApiKey(providerId, target, key) {
+    throw new Error(`${this.id}: saveOAuthApiKey() not supported`);
+  }
 
   /** 提交 PKCE 授权码。@returns {Promise<object>} */
-  async submitOAuthCode(providerId, sessionId, code, profile) { throw new Error(`${this.id}: submitOAuthCode() not supported`); }
+  async submitOAuthCode(providerId, sessionId, code, profile) {
+    throw new Error(`${this.id}: submitOAuthCode() not supported`);
+  }
 
   /** 轮询 device-code 会话状态。@returns {Promise<object>} */
-  async pollOAuthSession(providerId, sessionId, profile) { throw new Error(`${this.id}: pollOAuthSession() not supported`); }
+  async pollOAuthSession(providerId, sessionId, profile) {
+    throw new Error(`${this.id}: pollOAuthSession() not supported`);
+  }
 
   /** 取消一个待定的 OAuth 会话。@returns {Promise<object>} */
-  async cancelOAuthSession(sessionId, profile) { throw new Error(`${this.id}: cancelOAuthSession() not supported`); }
+  async cancelOAuthSession(sessionId, profile) {
+    throw new Error(`${this.id}: cancelOAuthSession() not supported`);
+  }
 
   // ---- agents (management UI, 代理 page parity) ----
 
@@ -2087,17 +2555,23 @@ class AgentBackend {
    * @param {string} id
    * @returns {Promise<object>} { id, name, model?, fallbacks?, workspace?, identity?, files?, setupFiles?, ... }
    */
-  async getAgent(id) { throw new Error(`${this.id}: getAgent() not supported`); }
+  async getAgent(id) {
+    throw new Error(`${this.id}: getAgent() not supported`);
+  }
 
   /**
    * Create an agent. Native initialModel identifies its runtimeAccountId, model and optional absolute modelProviderRef.
    * @param {object} spec
    * @returns {Promise<object>}
    */
-  async createAgent(spec) { throw new Error(`${this.id}: createAgent() not supported`); }
+  async createAgent(spec) {
+    throw new Error(`${this.id}: createAgent() not supported`);
+  }
 
   /** Model choices a new Agent can use before it has an identity or runtime bindings. */
-  async getAgentCreationModels() { return { models: await this.getModels(), runtimes: [] }; }
+  async getAgentCreationModels() {
+    return { models: await this.getModels(), runtimes: [] };
+  }
 
   /**
    * Update an agent (name, model, identity {emoji/avatar/color}, workspace, ...).
@@ -2111,7 +2585,9 @@ class AgentBackend {
    *   a profile re-keys its agent), so callers must re-select on the RETURNED id
    *   rather than the one they passed in.
    */
-  async updateAgent(id, patch) { throw new Error(`${this.id}: updateAgent() not supported`); }
+  async updateAgent(id, patch) {
+    throw new Error(`${this.id}: updateAgent() not supported`);
+  }
 
   /**
    * 该 agent 的「产出文件」（Agent 页文件 tab / Chat 顶栏）。外部后端复用
@@ -2127,15 +2603,21 @@ class AgentBackend {
    * @returns {Promise<{supported: boolean, reason?: string, partial?: boolean, total?: number, items: Array<{path: string,
    *   fileId?: string, missing?: boolean, name: string, area: string, size: number, mtimeMs: number, ext?: string, kind: string}>}>}
    */
-  async listAgentArtifacts(_agentId, _opts) { return { supported: false, reason: "unsupported", items: [] }; }
+  async listAgentArtifacts(_agentId, _opts) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
 
   // Managed files are owned by the backend's Agent. Workspace references
   // returned by listAgentArtifacts do not grant mutation rights. "locate"
   // resolves a verified local copy for an explicit Finder or copy-path action.
   async agentFiles(_agentId, _action, _input) {
-    throw Object.assign(new Error("Agent file library is unavailable"), { code: "AGENT_FILE_UNSUPPORTED" });
+    throw Object.assign(new Error("Agent file library is unavailable"), {
+      code: "AGENT_FILE_UNSUPPORTED",
+    });
   }
-  async listRunArtifacts(_agentId, _runId) { return []; }
+  async listRunArtifacts(_agentId, _runId) {
+    return [];
+  }
 
   /**
    * AI output files attributable to one chat session's successful write events.
@@ -2159,7 +2641,9 @@ class AgentBackend {
    * @param {object} [opts]
    * @returns {Promise<void>}
    */
-  async deleteAgent(id, opts) { throw new Error(`${this.id}: deleteAgent() not supported`); }
+  async deleteAgent(id, opts) {
+    throw new Error(`${this.id}: deleteAgent() not supported`);
+  }
 
   /**
    * Restore a recoverably archived agent within its retention period. Backends that only support permanent
@@ -2168,41 +2652,83 @@ class AgentBackend {
    * @param {object} [opts]
    * @returns {Promise<object>}
    */
-  async restoreAgent(id, opts) { throw new Error(`${this.id}: restoreAgent() not supported`); }
+  async restoreAgent(id, opts) {
+    throw new Error(`${this.id}: restoreAgent() not supported`);
+  }
 
-  async getAgentRuntimeBindings(_id) { throw new Error(`${this.id}: runtime bindings not supported`); }
-  async getAgentRuntimePolicy(_id) { throw new Error(`${this.id}: runtime policy not supported`); }
-  async compactConversation(_id, _key, _operationId) { throw new Error(`${this.id}: product context not supported`); }
-  async resumeChatAfterSummaryTimeout(_id, _key, _runId) { throw new Error(`${this.id}: product context not supported`); }
+  async getAgentRuntimeBindings(_id) {
+    throw new Error(`${this.id}: runtime bindings not supported`);
+  }
+  async getAgentRuntimePolicy(_id) {
+    throw new Error(`${this.id}: runtime policy not supported`);
+  }
+  async compactConversation(_id, _key, _operationId) {
+    throw new Error(`${this.id}: product context not supported`);
+  }
+  async resumeChatAfterSummaryTimeout(_id, _key, _runId) {
+    throw new Error(`${this.id}: product context not supported`);
+  }
   /** Shoggoth's token estimate of one reply's request parts, from that run's immutable context snapshot. */
-  async getContextBreakdown(_id, _key, _runId) { throw new Error(`${this.id}: product context not supported`); }
-  async setAgentRuntimePolicy(_id, _policy) { throw new Error(`${this.id}: runtime policy not supported`); }
-  async addAgentRuntimeBinding(_id, _spec, _options) { throw new Error(`${this.id}: runtime bindings not supported`); }
-  async updateAgentRuntimeBinding(_id, _bindingId, _patch, _options) { throw new Error(`${this.id}: runtime bindings not supported`); }
-  async removeAgentRuntimeBinding(_id, _bindingId, _options) { throw new Error(`${this.id}: runtime bindings not supported`); }
-  async setAgentDefaultBinding(_id, _bindingId, _options) { throw new Error(`${this.id}: runtime bindings not supported`); }
+  async getContextBreakdown(_id, _key, _runId) {
+    throw new Error(`${this.id}: product context not supported`);
+  }
+  async setAgentRuntimePolicy(_id, _policy) {
+    throw new Error(`${this.id}: runtime policy not supported`);
+  }
+  async addAgentRuntimeBinding(_id, _spec, _options) {
+    throw new Error(`${this.id}: runtime bindings not supported`);
+  }
+  async updateAgentRuntimeBinding(_id, _bindingId, _patch, _options) {
+    throw new Error(`${this.id}: runtime bindings not supported`);
+  }
+  async removeAgentRuntimeBinding(_id, _bindingId, _options) {
+    throw new Error(`${this.id}: runtime bindings not supported`);
+  }
+  async setAgentDefaultBinding(_id, _bindingId, _options) {
+    throw new Error(`${this.id}: runtime bindings not supported`);
+  }
   /** Read the Agent's effective default and model choices. `defaultBindingOnly` limits the read to its current Runtime. */
-  async getAgentDefaultModels(_id, _options) { throw new Error(`${this.id}: agent default models not supported`); }
+  async getAgentDefaultModels(_id, _options) {
+    throw new Error(`${this.id}: agent default models not supported`);
+  }
   /** Configured choices for one Agent, including temporarily unavailable models. */
-  async getAgentModels(_id) { throw Object.assign(new Error(`${this.id}: agent model catalog not supported`), { statusCode: 501 }); }
+  async getAgentModels(_id) {
+    throw Object.assign(new Error(`${this.id}: agent model catalog not supported`), {
+      statusCode: 501,
+    });
+  }
   /** Save an Agent's default Runtime and model together, without switching a conversation. */
-  async selectAgentDefaultModel(_id, _input) { throw new Error(`${this.id}: agent default models not supported`); }
-  async getSessionRuntime(_id, _key) { throw new Error(`${this.id}: session runtime switching not supported`); }
+  async selectAgentDefaultModel(_id, _input) {
+    throw new Error(`${this.id}: agent default models not supported`);
+  }
+  async getSessionRuntime(_id, _key) {
+    throw new Error(`${this.id}: session runtime switching not supported`);
+  }
   /** Best-effort preparation without creating a Run, session or model turn.
    * Capabilities advertise support; callers must never wait for this to send. */
-  async prewarmChatSession(_id, _key) { return { supported: false, state: "unsupported" }; }
+  async prewarmChatSession(_id, _key) {
+    return { supported: false, state: "unsupported" };
+  }
   /** Read the current session's memory recall state. Details require an explicit
    * includeTrace request and current source authorization; never starts a model.
    * Unsupported backends return supported:false through this shared contract. */
-  async getSessionMemoryStatus(_id, _key, _includeTrace = false) { return { supported: false }; }
-  async switchSessionRuntime(_id, _key, _input) { throw new Error(`${this.id}: session runtime switching not supported`); }
+  async getSessionMemoryStatus(_id, _key, _includeTrace = false) {
+    return { supported: false };
+  }
+  async switchSessionRuntime(_id, _key, _input) {
+    throw new Error(`${this.id}: session runtime switching not supported`);
+  }
   /** Connected CLI catalogs for this Agent's conversation; choices retain their Runtime Binding identity.
    * A choice may carry `modelProviderRef` when one Binding offers several model sources; it is
    * opaque to the UI and is echoed back on selection (the snapshot reports the current one). */
-  async getSessionRuntimeModels(_id, _key) { throw new Error(`${this.id}: session runtime models not supported`); }
+  async getSessionRuntimeModels(_id, _key) {
+    throw new Error(`${this.id}: session runtime models not supported`);
+  }
   /** Atomically select the conversation's Runtime and model, without changing the Agent default.
    * input: `{ bindingId, model, revision, acceptAdjustments, modelProviderRef? }`. */
-  async selectSessionRuntimeModel(_id, _key, _input) { throw new Error(`${this.id}: session runtime models not supported`); }
+  async selectSessionRuntimeModel(_id, _key, _input) {
+    throw new Error(`${this.id}: session runtime models not supported`);
+  }
 
   /**
    * List the agent's editable workspace files.
@@ -2211,7 +2737,9 @@ class AgentBackend {
    * @param {string} id
    * @returns {Promise<Array<{name: string, size?: number, modifiedAt?: number}>>}
    */
-  async listAgentFiles(id) { return []; }
+  async listAgentFiles(id) {
+    return [];
+  }
 
   /**
    * Read one of the agent's workspace files.
@@ -2223,7 +2751,9 @@ class AgentBackend {
    * localDirectory is the existing folder that contains this document on this host.
    * @returns {Promise<{name: string, content: string, revision?: number|string, readOnly?: boolean, localDirectory?: string}>}
    */
-  async getAgentFile(id, file) { throw new Error(`${this.id}: getAgentFile() not supported`); }
+  async getAgentFile(id, file) {
+    throw new Error(`${this.id}: getAgentFile() not supported`);
+  }
 
   /**
    * Write one of the agent's workspace files.
@@ -2234,24 +2764,43 @@ class AgentBackend {
    * @param {string} content
    * @returns {Promise<object>}
    */
-  async setAgentFile(id, file, content, options = {}) { throw new Error(`${this.id}: setAgentFile() not supported`); }
+  async setAgentFile(id, file, content, options = {}) {
+    throw new Error(`${this.id}: setAgentFile() not supported`);
+  }
 
   /** Structured persistent-Agent controls. External backends remain unsupported. */
-  async getAgentDefinition(_id) { return { supported: false, reason: "unsupported" }; }
+  async getAgentDefinition(_id) {
+    return { supported: false, reason: "unsupported" };
+  }
   async restoreAgentDefinition(_id, _revision, _expectedRevision) {
     throw new Error(`${this.id}: restoreAgentDefinition() not supported`);
   }
-  async exportAgentDefinition(_id) { throw new Error(`${this.id}: exportAgentDefinition() not supported`); }
+  async exportAgentDefinition(_id) {
+    throw new Error(`${this.id}: exportAgentDefinition() not supported`);
+  }
   async importAgentDefinition(_id, _bundle, _expectedRevision) {
     throw new Error(`${this.id}: importAgentDefinition() not supported`);
   }
-  async listAgentMemories(_id, _opts) { return { supported: false, reason: "unsupported", items: [] }; }
+  async listAgentMemories(_id, _opts) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
   /** One-time import of the user's Codex memories into the main Agent. */
-  async getAgentMemoryImport(_id) { return { supported: false, reason: "unsupported" }; }
-  async getAgentMemoryImportReport(_id, _options) { return { supported: false, reason: "unsupported" }; }
+  async getAgentMemoryImport(_id) {
+    return { supported: false, reason: "unsupported" };
+  }
+  async getAgentMemoryImportReport(_id, _options) {
+    return { supported: false, reason: "unsupported" };
+  }
   async listAgentMemoryCandidates(_id, _opts) {
-    return { supported: false, reason: "unsupported", revision: 0, items: [],
-      nextCursor: 0, hasMore: false, usage: { day: null, calls: 0, inputTokens: 0, outputTokens: 0 } };
+    return {
+      supported: false,
+      reason: "unsupported",
+      revision: 0,
+      items: [],
+      nextCursor: 0,
+      hasMore: false,
+      usage: { day: null, calls: 0, inputTokens: 0, outputTokens: 0 },
+    };
   }
   async mutateAgentMemoryCandidate(_id, _action, _input) {
     throw new Error(`${this.id}: mutateAgentMemoryCandidate() not supported`);
@@ -2259,11 +2808,15 @@ class AgentBackend {
   async mutateAgentMemory(_id, _action, _input) {
     throw new Error(`${this.id}: mutateAgentMemory() not supported`);
   }
-  async listAgentTranscripts(_id, _opts) { return { supported: false, reason: "unsupported", items: [] }; }
+  async listAgentTranscripts(_id, _opts) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
   async setAgentTranscriptContext(_id, _input) {
     throw new Error(`${this.id}: setAgentTranscriptContext() not supported`);
   }
-  async listAgentTools(_id) { return { supported: false, reason: "unsupported", tools: [] }; }
+  async listAgentTools(_id) {
+    return { supported: false, reason: "unsupported", tools: [] };
+  }
   async setAgentToolPermission(_id, _input) {
     throw new Error(`${this.id}: setAgentToolPermission() not supported`);
   }
@@ -2276,7 +2829,9 @@ class AgentBackend {
    * @param {string} id
    * @returns {Promise<Array<object>>}
    */
-  async getAgentChannels(id) { return []; }
+  async getAgentChannels(id) {
+    return [];
+  }
 
   /**
    * Archived (rotated-out) transcript segments that preceded a session's CURRENT
@@ -2290,7 +2845,9 @@ class AgentBackend {
    * @param {string} sessionKey  e.g. "agent:sara:main"
    * @returns {Promise<{ supported: boolean, reason?: string, segments: Array<{ sessionId: string, sealedAt: number|null, fromReset: boolean, truncated?: boolean, messages: Array<object> }> }>}
    */
-  async getSessionArchive(agentId, sessionKey) { return { supported: false, segments: [] }; }
+  async getSessionArchive(agentId, sessionKey) {
+    return { supported: false, segments: [] };
+  }
 
   /**
    * Head-of-transcript preview for a usage top-session — answers「这个会话在聊
@@ -2306,7 +2863,9 @@ class AgentBackend {
    * @returns {Promise<{supported: boolean, reason?: string, title?: string, totalMessages?: number, offset?: number, truncated?: boolean, messages: Array<{role: string, text: string, timestamp?: number, model?: string}>}>}
    *   truncated = offset+messages.length 之后还有更多（UI 据此续拉）
    */
-  async getSessionPreview(agentId, sessionKey, opts) { return { supported: false, reason: "unsupported", messages: [] }; }
+  async getSessionPreview(agentId, sessionKey, opts) {
+    return { supported: false, reason: "unsupported", messages: [] };
+  }
 
   /**
    * Aggregate which host CLI commands this backend's agents have actually
@@ -2319,7 +2878,9 @@ class AgentBackend {
    * only the newest N sessions (older ones skipped for performance).
    * @returns {Promise<{ supported: boolean, reason?: string, commands: Record<string, Record<string, number>>, scanLimit?: number }>}
    */
-  async getCliUsage() { return { supported: false, commands: {} }; }
+  async getCliUsage() {
+    return { supported: false, commands: {} };
+  }
 
   /**
    * Aggregate which SKILLS this backend's agents have actually loaded, as
@@ -2332,7 +2893,9 @@ class AgentBackend {
    * { supported:false }。scanLimit 语义同 getCliUsage。
    * @returns {Promise<{ supported: boolean, reason?: string, skills: Record<string, Record<string, number>>, scanLimit?: number }>}
    */
-  async getSkillUsage() { return { supported: false, skills: {} }; }
+  async getSkillUsage() {
+    return { supported: false, skills: {} };
+  }
 
   // ---- dashboard 总览 (management UI) ----
   //
@@ -2348,7 +2911,9 @@ class AgentBackend {
    *         runId?, createdAt?, startedAt?, progressSummary? }
    * @returns {Promise<{supported: boolean, reason?: string, items: Array<object>}>}
    */
-  async getRunningWork() { return { supported: false, reason: "unsupported", items: [] }; }
+  async getRunningWork() {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
 
   /**
    * Dashboard WorkRun snapshot; unsupported unless surfaces.dashboardRuns.
@@ -2371,7 +2936,9 @@ class AgentBackend {
    *         createdAtMs?, expiresAtMs? }
    * @returns {Promise<{supported: boolean, reason?: string, items: Array<object>}>}
    */
-  async getPendingApprovals() { return { supported: false, reason: "unsupported", items: [] }; }
+  async getPendingApprovals() {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
 
   /**
    * Recently produced work-product files (reports, media), newest first. Only
@@ -2386,7 +2953,9 @@ class AgentBackend {
    * @param {{limit?: number, sinceMs?: number}} [opts]
    * @returns {Promise<{supported: boolean, reason?: string, partial?: boolean, items: Array<object>}>}
    */
-  async getRecentArtifacts(opts) { return { supported: false, reason: "unsupported", items: [] }; }
+  async getRecentArtifacts(opts) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
 
   /**
    * 看板活动源（统一动态流 kind:"kanban"）：sinceMs 以来的生命周期事件，由
@@ -2396,10 +2965,14 @@ class AgentBackend {
    * @param {{sinceMs?: number}} [opts]
    * @returns {Promise<{supported: boolean, reason?: string, truncated?: boolean, items: Array<object>}>}
    */
-  async getRecentKanbanActivities(_opts = {}) { return { supported: false, reason: "unsupported", items: [] }; }
+  async getRecentKanbanActivities(_opts = {}) {
+    return { supported: false, reason: "unsupported", items: [] };
+  }
 
   /** One activity per retained condition-watch hit in the requested time range. */
-  async getRecentConditionWatchActivities(_opts = {}) { return []; }
+  async getRecentConditionWatchActivities(_opts = {}) {
+    return [];
+  }
 
   /**
    * 健康采样目标（registry 45s 采样 → DashboardJournal 健康事件）。默认由
@@ -2409,21 +2982,29 @@ class AgentBackend {
    */
   async getHealthTargets() {
     let status = null;
-    try { status = await this.getStatus(); } catch { /* 视为断连 */ }
-    return [{
-      targetType: "backend",
-      targetId: this.id,
-      backendId: this.id,
-      state: status?.connected ? "connected" : "disconnected",
-      reason: (status && status.info && status.info.error) || undefined,
-    }];
+    try {
+      status = await this.getStatus();
+    } catch {
+      /* 视为断连 */
+    }
+    return [
+      {
+        targetType: "backend",
+        targetId: this.id,
+        backendId: this.id,
+        state: status?.connected ? "connected" : "disconnected",
+        reason: (status && status.info && status.info.error) || undefined,
+      },
+    ];
   }
 
   /**
    * DashboardJournal 注入点（健康事件 + kanban cursor/事件留存）。registry 在
    * attach/register 时对每个后端调用；默认只存引用，需要留存的后端自取。
    */
-  attachDashboardJournal(journal) { this._dashboardJournal = journal || null; }
+  attachDashboardJournal(journal) {
+    this._dashboardJournal = journal || null;
+  }
 
   /**
    * Dashboard 文件缩略图预览重验证：path 属于本后端当前允许根、扩展名为
@@ -2432,33 +3013,45 @@ class AgentBackend {
    * @param {string} _path
    * @returns {Promise<{absPath: string}|null>}
    */
-  async resolveArtifactPreview(_path) { return null; }
+  async resolveArtifactPreview(_path) {
+    return null;
+  }
 
   /** Read an image explicitly delivered by the assistant in this session. */
-  async readSessionImage(_key, _ref) { return null; }
+  async readSessionImage(_key, _ref) {
+    return null;
+  }
 
   /** Resolve a session-relative file reference to an on-disk path for Finder reveal. */
-  async resolveSessionFilePath(_key, _ref) { return null; }
+  async resolveSessionFilePath(_key, _ref) {
+    return null;
+  }
 
   /**
    * Test a candidate connection config WITHOUT persisting it (设置 page).
    * @param {object} spec backend-specific connection fields
    * @returns {Promise<{ok: boolean, error?: string, info?: object}>}
    */
-  async testConnection(spec) { return { ok: false, error: `${this.id}: testConnection() not supported` }; }
+  async testConnection(spec) {
+    return { ok: false, error: `${this.id}: testConnection() not supported` };
+  }
 
   /**
    * LAN 发现开关状态(网关是否被 Bonjour 广播)。managed=false 表示无
    * plugins.allow 白名单——bonjour 默认启用(darwin),此时只读展示不可切。
    * @returns {Promise<{supported: boolean, enabled?: boolean, managed?: boolean, error?: string}>}
    */
-  async getLanDiscovery() { return { supported: false }; }
+  async getLanDiscovery() {
+    return { supported: false };
+  }
 
   /**
    * 开/关 LAN 发现(写 plugins.allow)。
    * @returns {Promise<{enabled: boolean, requiresRestart: boolean}>}
    */
-  async setLanDiscovery(enabled) { throw new Error(`${this.id}: setLanDiscovery() not supported`); }
+  async setLanDiscovery(enabled) {
+    throw new Error(`${this.id}: setLanDiscovery() not supported`);
+  }
 }
 
 module.exports = {

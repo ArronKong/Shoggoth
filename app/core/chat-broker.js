@@ -78,16 +78,27 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
     if (pathname !== CHAT_WS_PATH) return; // not ours — leave for any other handler
     // DNS-rebinding guard: loopback-only origin. A page rebound to 127.0.0.1
     // still sends its own Host, so a non-loopback Host isn't really us.
-    const host = String(req.headers.host || "").trim().replace(/:\d+$/, "").toLowerCase();
+    const host = String(req.headers.host || "")
+      .trim()
+      .replace(/:\d+$/, "")
+      .toLowerCase();
     if (!LOOPBACK_HOSTS.has(host)) {
-      try { socket.destroy(); } catch { /* ignore */ }
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
       return;
     }
     // Cross-site WebSocket hijacking guard: only OUR page may ride the on-disk
     // device auth. The Host check above cannot catch this (see the helper).
     const selfPort = httpServer.address()?.port;
     if (!isAllowedBrowserOrigin(req.headers.origin, selfPort)) {
-      try { socket.destroy(); } catch { /* ignore */ }
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
       return;
     }
     wss.handleUpgrade(req, socket, head, (client) => bridge(client));
@@ -98,7 +109,12 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
     // different lifetimes. A new Host must not tear down native chat observers.
     const transport = createEndpointGenerationGuard({ getUrl: () => getUpstreamUrl?.() || "" });
     const binding = transport.capture();
-    if (!binding) { try { client.close(1011, "no upstream configured"); } catch {} return; }
+    if (!binding) {
+      try {
+        client.close(1011, "no upstream configured");
+      } catch {}
+      return;
+    }
     const origin = getOrigin?.() || DEFAULT_ORIGIN;
     const hasAuthNamespace = typeof authResolver?.getGatewayUrl === "function";
     const readNamespace = () => ({
@@ -109,11 +125,19 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
       try {
         const value = readNamespace();
         return value.url === captured.url && value.generation === captured.generation;
-      } catch { return false; }
+      } catch {
+        return false;
+      }
     };
     let initialNamespace;
-    try { initialNamespace = readNamespace(); }
-    catch { try { client.close(1011, "gateway configuration unavailable"); } catch {} return; }
+    try {
+      initialNamespace = readNamespace();
+    } catch {
+      try {
+        client.close(1011, "gateway configuration unavailable");
+      } catch {}
+      return;
+    }
     let upstream;
     let closed = false;
     let ready = false;
@@ -121,21 +145,39 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
     let pendingHandshake = null;
     const backlog = [];
     const toClient = (s) => {
-      if (client.readyState === WebSocket.OPEN) { try { client.send(s); } catch {} }
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(s);
+        } catch {}
+      }
     };
     const rejectBacklog = () => {
       while (backlog.length) {
         const frame = safeParse(backlog.shift());
-        if (frame?.type === "req") toClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-          code: "UPSTREAM_CHANGED", message: "后台连接已切换，消息未发送", admissionAccepted: false,
-        } }));
+        if (frame?.type === "req")
+          toClient(
+            JSON.stringify({
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: {
+                code: "UPSTREAM_CHANGED",
+                message: "后台连接已切换，消息未发送",
+                admissionAccepted: false,
+              },
+            }),
+          );
       }
     };
     const transportCurrent = () => {
       if (!closed && transport.isCurrent(binding)) return true;
       rejectBacklog();
-      try { client.close(1011, "gateway configuration changed"); } catch {}
-      try { upstream?.terminate(); } catch {}
+      try {
+        client.close(1011, "gateway configuration changed");
+      } catch {}
+      try {
+        upstream?.terminate();
+      } catch {}
       return false;
     };
     const flush = () => {
@@ -146,14 +188,20 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
     };
     const timer = setTimeout(() => {
       if (!ready) {
-        try { upstream?.close(); } catch {}
-        try { client.close(1011, "auth timeout"); } catch {}
+        try {
+          upstream?.close();
+        } catch {}
+        try {
+          client.close(1011, "auth timeout");
+        } catch {}
       }
     }, CONNECT_TIMEOUT_MS);
-    const resolveAuth = (namespace) => authResolver
-      ? (typeof authResolver.resolveConnectAuthAsync === "function"
-        ? authResolver.resolveConnectAuthAsync(namespace.url) : authResolver.resolveConnectAuth(namespace.url))
-      : loadOperatorAuth();
+    const resolveAuth = (namespace) =>
+      authResolver
+        ? typeof authResolver.resolveConnectAuthAsync === "function"
+          ? authResolver.resolveConnectAuthAsync(namespace.url)
+          : authResolver.resolveConnectAuth(namespace.url)
+        : loadOperatorAuth();
 
     async function connectGateway() {
       // Credentials are resolved only when the Proxy relays a real Gateway
@@ -166,38 +214,71 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
         const frame = safeParse(raw);
         if (frame?.type === "event" && frame.event === "connect.challenge") {
           let namespace;
-          try { namespace = readNamespace(); } catch { return; }
+          try {
+            namespace = readNamespace();
+          } catch {
+            return;
+          }
           const degraded = frame.payload?.degraded === true;
           const sourceDigest = frame.payload?.gatewayBinding;
           const expectedDigest = endpointDigest(namespace.url, namespace.generation);
           // Our Proxy overwrites this digest from its live source binding. An old
           // challenge cannot cause new credentials to be signed for an old Host.
-          if (!degraded && hasAuthNamespace && ((sourceDigest !== undefined && sourceDigest !== expectedDigest)
-            || (sourceDigest === undefined && !namespaceCurrent(initialNamespace)))) return;
-          const handshake = { id: attempt === 0 ? "broker-connect" : `broker-connect-${attempt}`,
-            attempt: ++attempt, namespace, degraded, sourceDigest };
+          if (
+            !degraded &&
+            hasAuthNamespace &&
+            ((sourceDigest !== undefined && sourceDigest !== expectedDigest) ||
+              (sourceDigest === undefined && !namespaceCurrent(initialNamespace)))
+          )
+            return;
+          const handshake = {
+            id: attempt === 0 ? "broker-connect" : `broker-connect-${attempt}`,
+            attempt: ++attempt,
+            namespace,
+            degraded,
+            sourceDigest,
+          };
           pendingHandshake = handshake;
           if (degraded) {
             // This is an App-local handshake only; no token, disk identity or
             // signature is needed for the already Origin-gated native relay.
-            try { upstream.send(JSON.stringify({ type: "req", id: handshake.id, method: "connect", params: {} })); }
-            catch { try { client.close(1011, "auth send failed"); } catch {} }
+            try {
+              upstream.send(
+                JSON.stringify({ type: "req", id: handshake.id, method: "connect", params: {} }),
+              );
+            } catch {
+              try {
+                client.close(1011, "auth send failed");
+              } catch {}
+            }
             return;
           }
           void (async () => {
             // An explicitly unavailable managed namespace must not fall back to
             // the legacy identity.
             const auth = authResolver && namespace.url === "" ? null : await resolveAuth(namespace);
-            if (pendingHandshake !== handshake || closed || !transportCurrent()
-              || !namespaceCurrent(namespace)) return;
-            if (!auth) { if (!ready) client.close(1011, "no operator identity"); return; }
+            if (
+              pendingHandshake !== handshake ||
+              closed ||
+              !transportCurrent() ||
+              !namespaceCurrent(namespace)
+            )
+              return;
+            if (!auth) {
+              if (!ready) client.close(1011, "no operator identity");
+              return;
+            }
             // Recheck immediately before writing the signed challenge.
             const params = buildConnectParams(auth, frame.payload?.nonce);
             if (!namespaceCurrent(namespace) || !transportCurrent()) return;
-            upstream.send(JSON.stringify({ type: "req", id: handshake.id, method: "connect", params }));
+            upstream.send(
+              JSON.stringify({ type: "req", id: handshake.id, method: "connect", params }),
+            );
           })().catch(() => {
             if (pendingHandshake === handshake && !ready && !closed) {
-              try { client.close(1011, "auth send failed"); } catch {}
+              try {
+                client.close(1011, "auth send failed");
+              } catch {}
             }
           });
           return;
@@ -209,40 +290,70 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
           pendingHandshake = null;
           if (frame.ok) {
             let gatewayReady;
-            if (frame.payload?.degraded === true && handshake.degraded) gatewayReady = { degraded: true };
+            if (frame.payload?.degraded === true && handshake.degraded)
+              gatewayReady = { degraded: true };
             else {
-              try { gatewayReady = sanitizeOpenClawHello(frame.payload); }
-              catch (err) {
-                const reason = err?.code === "OPENCLAW_VERSION_UNSUPPORTED"
-                  ? "unsupported OpenClaw version" : "invalid gateway hello";
-                try { client.close(1011, reason); } catch {}
-                try { upstream.close(); } catch {}
+              try {
+                gatewayReady = sanitizeOpenClawHello(frame.payload);
+              } catch (err) {
+                const reason =
+                  err?.code === "OPENCLAW_VERSION_UNSUPPORTED"
+                    ? "unsupported OpenClaw version"
+                    : "invalid gateway hello";
+                try {
+                  client.close(1011, reason);
+                } catch {}
+                try {
+                  upstream.close();
+                } catch {}
                 return;
               }
             }
             clearTimeout(timer);
             ready = true;
             const issued = frame.payload?.auth?.deviceToken;
-            if (!handshake.degraded && authResolver && typeof issued === "string" && issued
-              && namespaceCurrent(handshake.namespace) && transport.isCurrent(binding)) {
+            if (
+              !handshake.degraded &&
+              authResolver &&
+              typeof issued === "string" &&
+              issued &&
+              namespaceCurrent(handshake.namespace) &&
+              transport.isCurrent(binding)
+            ) {
               try {
                 const args = [issued, frame.payload?.auth?.issuedAtMs];
                 if (handshake.namespace.url !== undefined) args.push(handshake.namespace.url);
                 authResolver.storeDeviceToken(...args);
               } catch {}
             }
-            toClient(JSON.stringify({ type: "event", event: "gateway.ready", payload: gatewayReady }));
+            toClient(
+              JSON.stringify({ type: "event", event: "gateway.ready", payload: gatewayReady }),
+            );
             flush();
           } else {
-            try { client.close(1011, "auth rejected"); } catch {}
-            try { upstream.close(); } catch {}
+            try {
+              client.close(1011, "auth rejected");
+            } catch {}
+            try {
+              upstream.close();
+            } catch {}
           }
           return;
         }
         toClient(raw);
       });
-      upstream.on("close", () => { clearTimeout(timer); try { client.close(); } catch {} });
-      upstream.on("error", () => { clearTimeout(timer); try { client.close(1011, "upstream error"); } catch {} });
+      upstream.on("close", () => {
+        clearTimeout(timer);
+        try {
+          client.close();
+        } catch {}
+      });
+      upstream.on("error", () => {
+        clearTimeout(timer);
+        try {
+          client.close(1011, "upstream error");
+        } catch {}
+      });
     }
     client.on("message", (data) => {
       if (!transportCurrent()) return;
@@ -259,13 +370,19 @@ function attachChatBroker(httpServer, { getUpstreamUrl, getOrigin, authResolver 
       pendingHandshake = null;
       clearTimeout(timer);
       backlog.length = 0;
-      try { upstream?.terminate(); } catch {}
+      try {
+        upstream?.terminate();
+      } catch {}
     };
     client.on("close", releaseUpstream);
     client.on("error", releaseUpstream);
     void connectGateway().catch(() => {
       clearTimeout(timer);
-      if (!closed) { try { client.close(1011, "upstream connect failed"); } catch {} }
+      if (!closed) {
+        try {
+          client.close(1011, "upstream connect failed");
+        } catch {}
+      }
     });
   }
 

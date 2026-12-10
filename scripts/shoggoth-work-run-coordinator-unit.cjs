@@ -10,9 +10,9 @@ const { spawn } = require("node:child_process");
 const { PassThrough } = require("node:stream");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  WorkRunCoordinator,
-} = require(path.join(ROOT, "app", "agent-service", "work-run-coordinator.js"));
+const { WorkRunCoordinator } = require(
+  path.join(ROOT, "app", "agent-service", "work-run-coordinator.js"),
+);
 const {
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_MCP_TOOL_TIMEOUT_MS,
@@ -20,33 +20,30 @@ const {
   DEFAULT_PROMPT_TIMEOUT_MS,
   DEFAULT_SERVER_REQUEST_TIMEOUT_MS,
 } = require(path.join(ROOT, "app", "agent-service", "interactive-timeouts.js"));
-const {
-  LEGAL_TRANSITIONS: INBOX_LEGAL_TRANSITIONS,
-} = require(path.join(ROOT, "app", "agent-service", "pending-command-inbox.js"));
-const {
-  createMcpStdioHandler,
-  runMcpStdioSession,
-} = require(path.join(ROOT, "app", "shoggoth-mcp-helper.js"));
-const {
-  CodexRuntimeHost,
-} = require(path.join(ROOT, "app", "agent-service", "codex-runtime-host.js"));
-const {
-  resolveServicePaths,
-} = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const {
-  shoggothProductDeveloperInstructions,
-} = require(path.join(ROOT, "app", "agent-service", "product-capability-manifest.js"));
-const {
-  RuntimeAccountAdmission,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account-admission.js"));
+const { LEGAL_TRANSITIONS: INBOX_LEGAL_TRANSITIONS } = require(
+  path.join(ROOT, "app", "agent-service", "pending-command-inbox.js"),
+);
+const { createMcpStdioHandler, runMcpStdioSession } = require(
+  path.join(ROOT, "app", "shoggoth-mcp-helper.js"),
+);
+const { CodexRuntimeHost } = require(
+  path.join(ROOT, "app", "agent-service", "codex-runtime-host.js"),
+);
+const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
+const { shoggothProductDeveloperInstructions } = require(
+  path.join(ROOT, "app", "agent-service", "product-capability-manifest.js"),
+);
+const { RuntimeAccountAdmission } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account-admission.js"),
+);
 const {
   NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
   SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
   DEFAULT_RUNTIME_ACCOUNTS,
 } = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
-const {
-  runtimeAccountBackoffError,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-stage-error.js"));
+const { runtimeAccountBackoffError } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-stage-error.js"),
+);
 const {
   canonicalFederationResultToolName,
   federationTaskResultFromOutput,
@@ -57,7 +54,9 @@ const SESSION_KEY = "11111111-1111-4111-8111-111111111111";
 const PROFILE_ID = "profile-shoggoth";
 const RUNTIME_ACCOUNT_ID = "runtime-account-default";
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function codexRuntimeEnvironment() {
   const home = path.join(os.tmpdir(), "shoggoth-work-run-coordinator-codex-home");
@@ -73,32 +72,52 @@ function codexRuntimeEnvironment() {
 }
 
 test("通用 MCP 包装器只规范化明确指向 Shoggoth 的联邦结果工具", () => {
-  assert.equal(canonicalFederationResultToolName({
-    name: "call_mcp_tool",
-    input: { server_name: "shoggoth", tool_name: "federation_task_get" },
-  }), "federation_task_get");
-  assert.equal(canonicalFederationResultToolName({
-    name: "CallMcpTool",
-    input: { server: "shoggoth", toolName: "federation_agent_message" },
-  }), "federation_agent_message");
-  assert.equal(canonicalFederationResultToolName({
-    name: "use_tool",
-    input: { toolName: "shoggoth__federation_agent_run" },
-  }), "federation_agent_run");
-  assert.equal(canonicalFederationResultToolName({
-    name: "use_tool",
-    input: { server: "untrusted", toolName: "federation_task_get" },
-  }), null);
-  assert.equal(canonicalFederationResultToolName({
-    name: "untrusted_wrapper",
-    input: { server: "shoggoth", toolName: "federation_task_get" },
-  }), null);
+  assert.equal(
+    canonicalFederationResultToolName({
+      name: "call_mcp_tool",
+      input: { server_name: "shoggoth", tool_name: "federation_task_get" },
+    }),
+    "federation_task_get",
+  );
+  assert.equal(
+    canonicalFederationResultToolName({
+      name: "CallMcpTool",
+      input: { server: "shoggoth", toolName: "federation_agent_message" },
+    }),
+    "federation_agent_message",
+  );
+  assert.equal(
+    canonicalFederationResultToolName({
+      name: "use_tool",
+      input: { toolName: "shoggoth__federation_agent_run" },
+    }),
+    "federation_agent_run",
+  );
+  assert.equal(
+    canonicalFederationResultToolName({
+      name: "use_tool",
+      input: { server: "untrusted", toolName: "federation_task_get" },
+    }),
+    null,
+  );
+  assert.equal(
+    canonicalFederationResultToolName({
+      name: "untrusted_wrapper",
+      input: { server: "shoggoth", toolName: "federation_task_get" },
+    }),
+    null,
+  );
 
   const raw = {
     agent: { backendId: "grok-build", agentId: "shoggoth-grok", name: "Grok" },
     task: {
-      taskId: "task-one", sessionKey: "private-session", status: "completed", turn: 1,
-      waitingFor: null, result: "hello", errorCode: null,
+      taskId: "task-one",
+      sessionKey: "private-session",
+      status: "completed",
+      turn: 1,
+      waitingFor: null,
+      result: "hello",
+      errorCode: null,
     },
     handle: "private-handle",
   };
@@ -109,8 +128,12 @@ test("通用 MCP 包装器只规范化明确指向 Shoggoth 的联邦结果工�
   assert.deepEqual(projected, {
     agent: { backendId: "grok-build", agentId: "shoggoth-grok", name: "Grok" },
     task: {
-      taskId: "task-one", status: "completed", turn: 1, waitingFor: null,
-      result: "hello", errorCode: null,
+      taskId: "task-one",
+      status: "completed",
+      turn: 1,
+      waitingFor: null,
+      result: "hello",
+      errorCode: null,
     },
   });
   assert.equal(JSON.stringify(projected).includes("private-"), false);
@@ -153,7 +176,10 @@ function clone(value) {
 function deferred() {
   let resolve;
   let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
   return { promise, resolve, reject };
 }
 
@@ -170,7 +196,8 @@ function createRuntimeAccountAdmission(log, options = {}) {
     active,
     admit(input) {
       log.push(["account.admit", clone(input)]);
-      if (options.rejected) return { disposition: "rejected", reason: options.rejected, generation, retryAt: null };
+      if (options.rejected)
+        return { disposition: "rejected", reason: options.rejected, generation, retryAt: null };
       if (options.queued === true) {
         return {
           disposition: "queued",
@@ -200,7 +227,9 @@ function createRuntimeAccountAdmission(log, options = {}) {
       log.push(["account.noteRateLimitBackoff", clone(input)]);
       return input.retryAt;
     },
-    bumpGeneration() { generation += 1; },
+    bumpGeneration() {
+      generation += 1;
+    },
   };
 }
 
@@ -219,11 +248,13 @@ function createRuntimeSessionOwnership(log, options = {}) {
     assertOwned(input) {
       log.push(["ownership.assertOwned", clone(input)]);
       const record = records.get(key(input.binding.runtimeAccountId, input.sessionId));
-      if (!record
-        || record.runtime !== input.binding.runtime
-        || record.runtimeProfileId !== input.binding.runtimeProfileId
-        || record.profileId !== input.profileId
-        || record.workspace !== input.workspace) {
+      if (
+        !record ||
+        record.runtime !== input.binding.runtime ||
+        record.runtimeProfileId !== input.binding.runtimeProfileId ||
+        record.profileId !== input.profileId ||
+        record.workspace !== input.workspace
+      ) {
         throw codedError("RUNTIME_SESSION_NOT_OWNED");
       }
       return clone(record);
@@ -242,17 +273,21 @@ async function waitUntil(predicate, timeoutMs, label) {
 
 async function readJsonLineFileEventually(filePath, timeoutMs, label) {
   let parsed = null;
-  await waitUntil(() => {
-    try {
-      const serialized = fs.readFileSync(filePath, "utf8");
-      if (!serialized.endsWith("\n")) return false;
-      parsed = JSON.parse(serialized);
-      return true;
-    } catch (error) {
-      if (error?.code === "ENOENT" || error instanceof SyntaxError) return false;
-      throw error;
-    }
-  }, timeoutMs, label);
+  await waitUntil(
+    () => {
+      try {
+        const serialized = fs.readFileSync(filePath, "utf8");
+        if (!serialized.endsWith("\n")) return false;
+        parsed = JSON.parse(serialized);
+        return true;
+      } catch (error) {
+        if (error?.code === "ENOENT" || error instanceof SyntaxError) return false;
+        throw error;
+      }
+    },
+    timeoutMs,
+    label,
+  );
   return parsed;
 }
 
@@ -283,8 +318,14 @@ function createRealTransportHost(options = {}) {
       ...(options.spawnEnv || {}),
     },
     spawnProcess(_command, _args, spawnOptions) {
-      return spawn(process.execPath, [options.fixturePath
-        || path.join(ROOT, "scripts", "fixtures", "codex-app-server-fake.cjs")], spawnOptions);
+      return spawn(
+        process.execPath,
+        [
+          options.fixturePath ||
+            path.join(ROOT, "scripts", "fixtures", "codex-app-server-fake.cjs"),
+        ],
+        spawnOptions,
+      );
     },
     requestTimeoutMs: options.requestTimeoutMs || 500,
     initializeTimeoutMs: 500,
@@ -304,13 +345,18 @@ function createRealTransportHost(options = {}) {
 }
 
 function commandFingerprint(input) {
-  return crypto.createHash("sha256").update(JSON.stringify([
-    input.operationId,
-    input.runId,
-    input.sessionKey,
-    input.prompt,
-    input.createdAt,
-  ])).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.operationId,
+        input.runId,
+        input.sessionKey,
+        input.prompt,
+        input.createdAt,
+      ]),
+    )
+    .digest("hex");
 }
 
 class FakeDispatcher {
@@ -332,12 +378,13 @@ class FakeDispatcher {
       this.enqueueFailures -= 1;
       throw codedError("INJECTED_ENQUEUE_FAILURE");
     }
-    const existing = [...this.runs.values()]
-      .find((run) => run.idempotencyKey === input.idempotencyKey);
+    const existing = [...this.runs.values()].find(
+      (run) => run.idempotencyKey === input.idempotencyKey,
+    );
     if (existing) return clone(existing);
     const run = {
       ...clone(input),
-      workspace: input.workspace === null ? null : (this.canonicalWorkspace || input.workspace),
+      workspace: input.workspace === null ? null : this.canonicalWorkspace || input.workspace,
       status: "queued",
       runtimeSessionRef: null,
       runtimeTurnRef: null,
@@ -353,7 +400,8 @@ class FakeDispatcher {
     this.lastAdmission = clone(options);
     const run = this.runs.get(id);
     if (!run) throw codedError("WORK_RUN_NOT_FOUND");
-    if (this.busy) return { disposition: "queued", reason: "PROFILE_ACTIVE_LIMIT", run: clone(run) };
+    if (this.busy)
+      return { disposition: "queued", reason: "PROFILE_ACTIVE_LIMIT", run: clone(run) };
     run.status = "starting";
     if (options && Object.prototype.hasOwnProperty.call(options, "contextSnapshotId")) {
       run.contextSnapshotId = options.contextSnapshotId;
@@ -424,7 +472,9 @@ class FakeInbox {
     return clone(command);
   }
 
-  get(operationId) { return clone(this.commands.get(operationId) || null); }
+  get(operationId) {
+    return clone(this.commands.get(operationId) || null);
+  }
   list(query = {}) {
     return [...this.commands.values()]
       .filter((command) => query.state === undefined || command.state === query.state)
@@ -518,7 +568,11 @@ class FakeChatSessionStore {
   recoverBinding(input) {
     this.log.push("sessions.recoverBinding");
     assert.equal(input.threadSource, this.binding.threadSource);
-    return this.completeBinding(this.binding.sessionKey, this.binding.operationId, input.runtimeSessionId);
+    return this.completeBinding(
+      this.binding.sessionKey,
+      this.binding.operationId,
+      input.runtimeSessionId,
+    );
   }
 
   getBinding(sessionKey) {
@@ -560,8 +614,10 @@ class FakeHost {
     this.unreadableFreshThreadUntilTurnStart = options.unreadableFreshThreadUntilTurnStart === true;
     this.freshUnreadableThreadIds = new Set();
     this.requireLoaded = options.requireLoaded === true;
-    this.loadedThreads = new Set(options.loadedThreadIds
-      || (this.requireLoaded ? [] : this.threads.map((thread) => thread.id)));
+    this.loadedThreads = new Set(
+      options.loadedThreadIds ||
+        (this.requireLoaded ? [] : this.threads.map((thread) => thread.id)),
+    );
     this.subscribers = new Set();
     this.serverRequestHandlers = new Map();
     this.turnSteerCalls = 0;
@@ -627,7 +683,9 @@ class FakeHost {
   async threadList(params) {
     this.log.push("host.threadList");
     const offset = params.cursor ? Number(params.cursor) : 0;
-    const partition = this.threads.filter((thread) => (thread.archived === true) === params.archived);
+    const partition = this.threads.filter(
+      (thread) => (thread.archived === true) === params.archived,
+    );
     const data = partition.slice(offset, offset + this.pageSize).map(clone);
     const next = offset + this.pageSize;
     return { data, nextCursor: next < partition.length ? String(next) : null };
@@ -662,10 +720,14 @@ class FakeHost {
     this.log.push("host.threadResume");
     this.resumeCalls += 1;
     this.lastResumeParams = clone(params);
-    const thread = this.threads.find((candidate) => candidate.id === params.threadId)
-      || { id: params.threadId, threadSource: null, turns: [] };
+    const thread = this.threads.find((candidate) => candidate.id === params.threadId) || {
+      id: params.threadId,
+      threadSource: null,
+      turns: [],
+    };
     if (thread.archived === true) throw codedError("THREAD_ARCHIVED");
-    if (!this.threads.some((candidate) => candidate.id === params.threadId)) this.threads.push(thread);
+    if (!this.threads.some((candidate) => candidate.id === params.threadId))
+      this.threads.push(thread);
     this.loadedThreads.add(params.threadId);
     return { thread: clone(thread) };
   }
@@ -707,7 +769,13 @@ class FakeHost {
       id: `turn-${this.turnStartCalls}`,
       status: "inProgress",
       itemsView: "full",
-      items: [{ type: "userMessage", id: `message-${this.turnStartCalls}`, clientId: params.clientUserMessageId }],
+      items: [
+        {
+          type: "userMessage",
+          id: `message-${this.turnStartCalls}`,
+          clientId: params.clientUserMessageId,
+        },
+      ],
     };
     thread.turns.push(turn);
     if (this.loseTurnStartResponse) {
@@ -738,8 +806,9 @@ function fixture(options = {}) {
   const log = [];
   const dispatcher = options.dispatcher || new FakeDispatcher(log, options);
   const inbox = options.inbox || new FakeInbox(log, options);
-  const sessions = options.sessions
-    || new FakeChatSessionStore(
+  const sessions =
+    options.sessions ||
+    new FakeChatSessionStore(
       log,
       options.sessionStatus,
       options.threadId,
@@ -819,9 +888,11 @@ function fixture(options = {}) {
     inbox,
     ...(options.runtimeManager ? { runtimeManager: options.runtimeManager } : { runtimePool }),
     ...(options.runtimeAccountAdmission
-      ? { runtimeAccountAdmission: options.runtimeAccountAdmission } : {}),
+      ? { runtimeAccountAdmission: options.runtimeAccountAdmission }
+      : {}),
     ...(options.runtimeSessionOwnershipStore
-      ? { runtimeSessionOwnershipStore: options.runtimeSessionOwnershipStore } : {}),
+      ? { runtimeSessionOwnershipStore: options.runtimeSessionOwnershipStore }
+      : {}),
     now: options.now || (() => 1_000),
     randomUUID: () => `00000000-0000-4000-8000-${String(++nextId).padStart(12, "0")}`,
     assertSecretSafe: options.assertSecretSafe || (() => true),
@@ -838,10 +909,13 @@ function fixture(options = {}) {
     recoverOrphanedDomainRuns: options.recoverOrphanedDomainRuns,
     durableChatAcceptance: options.durableChatAcceptance,
     ...(options.productMcpApprovalPolicy
-      ? { productMcpApprovalPolicy: options.productMcpApprovalPolicy } : {}),
+      ? { productMcpApprovalPolicy: options.productMcpApprovalPolicy }
+      : {}),
     ...(options.contextCompiler ? { contextCompiler: options.contextCompiler } : {}),
     ...(options.hookWorkspaceWriters ? { hookWorkspaceWriters: options.hookWorkspaceWriters } : {}),
-    ...(options.conversationCheckpointStore ? { conversationCheckpointStore: options.conversationCheckpointStore } : {}),
+    ...(options.conversationCheckpointStore
+      ? { conversationCheckpointStore: options.conversationCheckpointStore }
+      : {}),
     ...(options.onRunInteraction ? { onRunInteraction: options.onRunInteraction } : {}),
   });
   return {
@@ -871,9 +945,8 @@ function directRuntimeManager(host, runtime) {
     registeredSecrets: [],
     ...(host.capabilityEvidence ? { capabilityEvidence: host.capabilityEvidence } : {}),
     subscribe: (listener) => host.subscribe(listener),
-    registerServerRequestHandler: (method, handler) => (
-      host.registerServerRequestHandler(method, handler)
-    ),
+    registerServerRequestHandler: (method, handler) =>
+      host.registerServerRequestHandler(method, handler),
     async sessionList(input) {
       const result = await host.threadList(input);
       return { ...result, data: result.data.map(mapSession) };
@@ -918,52 +991,102 @@ async function openFixture(options = {}) {
 }
 
 test("旧发送恢复等待同会话准入，已受理请求不能变成拒绝", async () => {
-  const value = await openFixture(), entered = deferred(), release = deferred();
+  const value = await openFixture(),
+    entered = deferred(),
+    release = deferred();
   const input = { operationId: "reconcile-race", sessionKey: SESSION_KEY, prompt: "once" };
-  value.inbox.rejectUnadmitted = () => { throw new Error("accepted operation must never be fenced"); };
-  value.coordinator.beforeSessionSend = async () => { entered.resolve(); await release.promise; };
+  value.inbox.rejectUnadmitted = () => {
+    throw new Error("accepted operation must never be fenced");
+  };
+  value.coordinator.beforeSessionSend = async () => {
+    entered.resolve();
+    await release.promise;
+  };
   const sending = value.coordinator.send(input);
   await entered.promise;
   let settled = false;
-  const checking = value.coordinator.reconcileChatOperation({ operationId: input.operationId, sessionKey: SESSION_KEY, createdAt: 100 })
-    .then(result => { settled = true; return result; });
-  await new Promise(resolve => setImmediate(resolve)); assert.equal(settled, false);
-  release.resolve(); const sent = await sending, observed = await checking;
-  assert.equal(observed.status, "found"); assert.equal(observed.run.id, sent.run.id);
+  const checking = value.coordinator
+    .reconcileChatOperation({
+      operationId: input.operationId,
+      sessionKey: SESSION_KEY,
+      createdAt: 100,
+    })
+    .then((result) => {
+      settled = true;
+      return result;
+    });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  release.resolve();
+  const sent = await sending,
+    observed = await checking;
+  assert.equal(observed.status, "found");
+  assert.equal(observed.run.id, sent.run.id);
   assert.equal(value.dispatcher.listRuns().length, 1);
   await value.coordinator.close();
 });
 
 test("恢复凭据拦截迟到原发送，存储失败继续保留未知", async () => {
-  const value = await openFixture(); let fenced = false;
-  value.inbox.rejectUnadmitted = async () => { fenced = true; return true; };
+  const value = await openFixture();
+  let fenced = false;
+  value.inbox.rejectUnadmitted = async () => {
+    fenced = true;
+    return true;
+  };
   value.inbox.isUnadmittedRejection = () => fenced;
   const input = { operationId: "rejected-old", sessionKey: SESSION_KEY, createdAt: 100 };
-  assert.deepEqual(await value.coordinator.reconcileChatOperation(input), { status: "not_admitted", run: null });
-  await assert.rejects(value.coordinator.send({ operationId: input.operationId, sessionKey: SESSION_KEY, prompt: "late" }),
-    { code: "WORK_RUN_SEND_REJECTED", admissionAccepted: false });
-  assert.equal(value.host.turnStartCalls, 0); assert.equal(value.dispatcher.listRuns().length, 0);
+  assert.deepEqual(await value.coordinator.reconcileChatOperation(input), {
+    status: "not_admitted",
+    run: null,
+  });
+  await assert.rejects(
+    value.coordinator.send({
+      operationId: input.operationId,
+      sessionKey: SESSION_KEY,
+      prompt: "late",
+    }),
+    { code: "WORK_RUN_SEND_REJECTED", admissionAccepted: false },
+  );
+  assert.equal(value.host.turnStartCalls, 0);
+  assert.equal(value.dispatcher.listRuns().length, 0);
   fenced = false;
-  value.inbox.rejectUnadmitted = async () => { throw codedError("PENDING_COMMAND_COMMIT_UNCERTAIN"); };
-  await assert.rejects(value.coordinator.reconcileChatOperation(input), { code: "PENDING_COMMAND_COMMIT_UNCERTAIN" });
+  value.inbox.rejectUnadmitted = async () => {
+    throw codedError("PENDING_COMMAND_COMMIT_UNCERTAIN");
+  };
+  await assert.rejects(value.coordinator.reconcileChatOperation(input), {
+    code: "PENDING_COMMAND_COMMIT_UNCERTAIN",
+  });
   await value.coordinator.close();
 });
 
 test("发送准备失败只在未入队且账本可核实时声明未接收", async () => {
   const value = await openFixture();
-  const input = { operationId: "memory-preflight-rejected", sessionKey: SESSION_KEY, prompt: "hello" };
-  value.coordinator.beforeSessionSend = async () => { throw codedError("MEMORY_SESSION_REVOKED"); };
-  await assert.rejects(value.coordinator.send(input), { code: "MEMORY_SESSION_REVOKED", admissionAccepted: false });
+  const input = {
+    operationId: "memory-preflight-rejected",
+    sessionKey: SESSION_KEY,
+    prompt: "hello",
+  };
+  value.coordinator.beforeSessionSend = async () => {
+    throw codedError("MEMORY_SESSION_REVOKED");
+  };
+  await assert.rejects(value.coordinator.send(input), {
+    code: "MEMORY_SESSION_REVOKED",
+    admissionAccepted: false,
+  });
   assert.equal(value.inbox.get(input.operationId), null);
   assert.equal(value.dispatcher.listRuns().length, 0);
   assert.equal(value.host.turnStartCalls, 0);
   const get = value.inbox.get;
   value.coordinator.beforeSessionSend = async () => {
-    value.inbox.get = () => { throw codedError("PENDING_COMMAND_STORE_CLOSED"); };
+    value.inbox.get = () => {
+      throw codedError("PENDING_COMMAND_STORE_CLOSED");
+    };
     throw codedError("MEMORY_SESSION_REVOKED");
   };
-  await assert.rejects(value.coordinator.send(input), error => error.code === "MEMORY_SESSION_REVOKED"
-    && error.admissionAccepted === undefined);
+  await assert.rejects(
+    value.coordinator.send(input),
+    (error) => error.code === "MEMORY_SESSION_REVOKED" && error.admissionAccepted === undefined,
+  );
   value.inbox.get = get;
   await value.coordinator.close();
 });
@@ -971,10 +1094,16 @@ test("发送准备失败只在未入队且账本可核实时声明未接收", as
 test("入队写入结果未知时不能生成可重发的拒绝回执", async () => {
   const value = await openFixture();
   const enqueue = value.inbox.enqueue.bind(value.inbox);
-  value.inbox.enqueue = input => { enqueue(input); throw codedError("PENDING_COMMAND_WRITE_FAILED"); };
+  value.inbox.enqueue = (input) => {
+    enqueue(input);
+    throw codedError("PENDING_COMMAND_WRITE_FAILED");
+  };
   const input = { operationId: "uncertain-inbox-write", sessionKey: SESSION_KEY, prompt: "hello" };
-  await assert.rejects(value.coordinator.send(input), error => error.code === "PENDING_COMMAND_WRITE_FAILED"
-    && error.admissionAccepted === undefined);
+  await assert.rejects(
+    value.coordinator.send(input),
+    (error) =>
+      error.code === "PENDING_COMMAND_WRITE_FAILED" && error.admissionAccepted === undefined,
+  );
   assert.ok(value.inbox.get(input.operationId));
   assert.equal(value.host.turnStartCalls, 0);
   await value.coordinator.close();
@@ -985,34 +1114,67 @@ test("加密入队失败只在能证明无接收回执时标记未接收", async
   const enqueue = value.inbox.enqueue.bind(value.inbox);
   const input = { operationId: "crypto-commit-rejected", sessionKey: SESSION_KEY, prompt: "hello" };
   try {
-    value.inbox.enqueue = () => { throw codedError("pending_commands_locked"); };
-    await assert.rejects(value.coordinator.send(input), { code: "pending_commands_locked", admissionAccepted: false });
+    value.inbox.enqueue = () => {
+      throw codedError("pending_commands_locked");
+    };
+    await assert.rejects(value.coordinator.send(input), {
+      code: "pending_commands_locked",
+      admissionAccepted: false,
+    });
     assert.equal(value.inbox.get(input.operationId), null);
-    value.inbox.enqueue = command => { enqueue(command); throw codedError("pending_commands_locked"); };
-    await assert.rejects(value.coordinator.send(input), error => error.code === "pending_commands_locked"
-      && error.admissionAccepted === undefined);
+    value.inbox.enqueue = (command) => {
+      enqueue(command);
+      throw codedError("pending_commands_locked");
+    };
+    await assert.rejects(
+      value.coordinator.send(input),
+      (error) => error.code === "pending_commands_locked" && error.admissionAccepted === undefined,
+    );
     assert.ok(value.inbox.get(input.operationId));
     assert.equal(value.host.turnStartCalls, 0);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("发送准备等待记忆保存时关闭 Service，不能再写入或启动用户回合", async () => {
-  const value = await openFixture(), entered = deferred(), release = deferred();
-  value.coordinator.beforeSessionSend = async () => { entered.resolve(); await release.promise; };
-  const sending = value.coordinator.send({ operationId: "memory-preflight-cancel", sessionKey: SESSION_KEY, prompt: "hello" });
-  const rejected = assert.rejects(sending, error => ["WORK_RUN_COORDINATOR_CLOSED", "WORK_RUN_SEND_CANCELED"].includes(error.code));
+  const value = await openFixture(),
+    entered = deferred(),
+    release = deferred();
+  value.coordinator.beforeSessionSend = async () => {
+    entered.resolve();
+    await release.promise;
+  };
+  const sending = value.coordinator.send({
+    operationId: "memory-preflight-cancel",
+    sessionKey: SESSION_KEY,
+    prompt: "hello",
+  });
+  const rejected = assert.rejects(sending, (error) =>
+    ["WORK_RUN_COORDINATOR_CLOSED", "WORK_RUN_SEND_CANCELED"].includes(error.code),
+  );
   await entered.promise;
-  const closing = value.coordinator.close(); release.resolve();
-  await rejected; await closing;
+  const closing = value.coordinator.close();
+  release.resolve();
+  await rejected;
+  await closing;
   assert.equal(value.inbox.get("memory-preflight-cancel"), null);
   assert.equal(value.host.turnStartCalls, 0);
 });
 
 test("记忆发送准备期间会话变为不可发送，阻止新命令落盘", async () => {
   const value = await openFixture();
-  value.coordinator.beforeSessionSend = async () => { value.sessions.session.status = "archived"; };
-  await assert.rejects(value.coordinator.send({ operationId: "memory-preflight-archive", sessionKey: SESSION_KEY, prompt: "hello" }),
-    { code: "CHAT_SESSION_NOT_READY" });
+  value.coordinator.beforeSessionSend = async () => {
+    value.sessions.session.status = "archived";
+  };
+  await assert.rejects(
+    value.coordinator.send({
+      operationId: "memory-preflight-archive",
+      sessionKey: SESSION_KEY,
+      prompt: "hello",
+    }),
+    { code: "CHAT_SESSION_NOT_READY" },
+  );
   assert.equal(value.inbox.get("memory-preflight-archive"), null);
   assert.equal(value.host.turnStartCalls, 0);
   await value.coordinator.close();
@@ -1020,19 +1182,26 @@ test("记忆发送准备期间会话变为不可发送，阻止新命令落盘",
 
 function recoveryStore() {
   const records = new Map();
-  return { records,
+  return {
+    records,
     async put(run, contract, command, fence) {
       fence();
       records.set(run.id, clone({ contract, command }));
     },
-    async get(run) { return clone(records.get(run.id) || null); },
-    remove(run) { records.delete(run.id); },
+    async get(run) {
+      return clone(records.get(run.id) || null);
+    },
+    remove(run) {
+      records.delete(run.id);
+    },
   };
 }
 
 test("加密恢复描述写入失败时不创建原生会话或发送任务", async () => {
   const store = recoveryStore();
-  store.put = async () => { throw new Error("private crypto failure"); };
+  store.put = async () => {
+    throw new Error("private crypto failure");
+  };
   const value = await openFixture({ runExecutionStore: store });
   const { ack } = await sendAndDrain(value);
   assert.equal(value.dispatcher.getRun(ack.run.id).errorCode, "EXECUTION_BINDING_UNAVAILABLE");
@@ -1049,8 +1218,13 @@ test("Service重启核验原生已完成turn并恢复终态，不重新发送，
   await first.coordinator.close();
   const threads = clone(first.host.threads);
   threads[0].turns[0].status = "completed";
-  const second = await openFixture({ runExecutionStore: store, dispatcher: first.dispatcher,
-    inbox: first.inbox, sessions: first.sessions, threads });
+  const second = await openFixture({
+    runExecutionStore: store,
+    dispatcher: first.dispatcher,
+    inbox: first.inbox,
+    sessions: first.sessions,
+    threads,
+  });
   assert.equal(second.dispatcher.getRun(ack.run.id).status, "completed");
   assert.equal(second.host.turnStartCalls, 0);
   assert.equal(second.host.threadStartCalls, 0);
@@ -1064,10 +1238,18 @@ test("Service重启仍在执行或历史不完整的旧turn不猜成功也不重
   for (const partialHistory of [false, true]) {
     const store = recoveryStore();
     const first = await openFixture({ runExecutionStore: store });
-    const { ack } = await sendAndDrain(first, { operationId: `recovery-unknown-${partialHistory}` });
+    const { ack } = await sendAndDrain(first, {
+      operationId: `recovery-unknown-${partialHistory}`,
+    });
     await first.coordinator.close();
-    const second = await openFixture({ runExecutionStore: store, dispatcher: first.dispatcher,
-      inbox: first.inbox, sessions: first.sessions, threads: first.host.threads, partialHistory });
+    const second = await openFixture({
+      runExecutionStore: store,
+      dispatcher: first.dispatcher,
+      inbox: first.inbox,
+      sessions: first.sessions,
+      threads: first.host.threads,
+      partialHistory,
+    });
     const run = second.dispatcher.getRun(ack.run.id);
     assert.equal(run.status, "interrupted");
     assert.equal(run.errorCode, "RUNTIME_RECOVERY_UNAVAILABLE");
@@ -1085,8 +1267,13 @@ test("starting crash-cut 已有原生operation时按持久冻结参数恢复且�
   first.dispatcher.runs.get(ack.run.id).status = "starting";
   const threads = clone(first.host.threads);
   threads[0].turns[0].status = "completed";
-  const second = await openFixture({ runExecutionStore: store, dispatcher: first.dispatcher,
-    inbox: first.inbox, sessions: first.sessions, threads });
+  const second = await openFixture({
+    runExecutionStore: store,
+    dispatcher: first.dispatcher,
+    inbox: first.inbox,
+    sessions: first.sessions,
+    threads,
+  });
   assert.equal(second.dispatcher.getRun(ack.run.id).status, "completed");
   assert.equal(second.host.turnStartCalls, 0);
   assert.equal(second.host.threadStartCalls, 0);
@@ -1100,9 +1287,14 @@ test("恢复时权限或命令binding变化即停止，不读取新CLI执行", a
     const { ack } = await sendAndDrain(first, { operationId: `recovery-changed-${change}` });
     await first.coordinator.close();
     if (change === "command") store.records.get(ack.run.id).command.prompt = "changed";
-    const second = await openFixture({ runExecutionStore: store, dispatcher: first.dispatcher,
-      inbox: first.inbox, sessions: first.sessions, threads: first.host.threads,
-      ...(change === "permission" ? { sandbox: "danger-full-access" } : {}) });
+    const second = await openFixture({
+      runExecutionStore: store,
+      dispatcher: first.dispatcher,
+      inbox: first.inbox,
+      sessions: first.sessions,
+      threads: first.host.threads,
+      ...(change === "permission" ? { sandbox: "danger-full-access" } : {}),
+    });
     assert.equal(second.dispatcher.getRun(ack.run.id).errorCode, "RUNTIME_RECOVERY_UNAVAILABLE");
     assert.equal(second.host.resumeCalls, 0);
     assert.equal(second.host.turnStartCalls, 0);
@@ -1111,7 +1303,8 @@ test("恢复时权限或命令binding变化即停止，不读取新CLI执行", a
 });
 
 test("interrupted 保留安全具体原因且任意CLI文本不会成为公共错误", async () => {
-  for (const [code, expected] of [["ANTIGRAVITY_ACP_REQUEST_TIMEOUT", "ANTIGRAVITY_ACP_REQUEST_TIMEOUT"],
+  for (const [code, expected] of [
+    ["ANTIGRAVITY_ACP_REQUEST_TIMEOUT", "ANTIGRAVITY_ACP_REQUEST_TIMEOUT"],
     ["ANTIGRAVITY_ACP_MALFORMED_JSONL", "RUNTIME_PROTOCOL_ERROR"],
     ["ANTIGRAVITY_ACP_PROCESS_EXITED", "RUNTIME_CONNECTION_LOST"],
     // Retired terminal-transport codes are no longer public causes.
@@ -1133,14 +1326,26 @@ test("interrupted 保留安全具体原因且任意CLI文本不会成为公共�
     ["SECRET_MODEL_PROJECTION_UNAVAILABLE", "SECRET_MODEL_PROJECTION_UNAVAILABLE"],
     ["SECRET_MODEL_RUNTIME_UNSUPPORTED", "SECRET_MODEL_RUNTIME_UNSUPPORTED"],
     ["SECRET_DISCLOSURE_CANCELED", "SECRET_DISCLOSURE_CANCELED"],
-    ["AUTH_REQUIRED", "RUNTIME_AUTH_REQUIRED"], ["PRIVATE_UNTRUSTED_CODE", "RUNTIME_TURN_INTERRUPTED"]]) {
+    ["AUTH_REQUIRED", "RUNTIME_AUTH_REQUIRED"],
+    ["PRIVATE_UNTRUSTED_CODE", "RUNTIME_TURN_INTERRUPTED"],
+  ]) {
     const value = await openFixture();
     const { ack } = await sendAndDrain(value, { operationId: `cause-${code}` });
     const run = value.dispatcher.getRun(ack.run.id);
     const turn = value.host.threads[0].turns[0];
-    Object.assign(turn, { status: "interrupted", errorCode: code, error: { message: "secret diagnostic" } });
-    value.host.emit({ known: true, type: "complete", method: "turn/completed", threadId: run.runtimeSessionRef?.sessionId,
-      turnId: run.runtimeTurnRef?.turnId, status: "interrupted" });
+    Object.assign(turn, {
+      status: "interrupted",
+      errorCode: code,
+      error: { message: "secret diagnostic" },
+    });
+    value.host.emit({
+      known: true,
+      type: "complete",
+      method: "turn/completed",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      status: "interrupted",
+    });
     await value.coordinator.waitForIdle(run.id);
     const terminal = value.dispatcher.getRun(run.id);
     assert.equal(terminal.errorCode, expected);
@@ -1155,8 +1360,16 @@ test("native审批AbortSignal立即撤销卡片与旧答复权限并释放等待
   const run = value.dispatcher.getRun(ack.run.id);
   const abort = new AbortController();
   const handler = value.host.serverRequestHandlers.get("item/commandExecution/requestApproval");
-  const response = handler({ threadId: run.runtimeSessionRef?.sessionId, turnId: run.runtimeTurnRef?.turnId, itemId: "approval-item",
-    command: "echo test", cwd: run.workspace }, { signal: abort.signal });
+  const response = handler(
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "approval-item",
+      command: "echo test",
+      cwd: run.workspace,
+    },
+    { signal: abort.signal },
+  );
   assert.equal(value.dispatcher.getRun(run.id).status, "waiting_approval");
   abort.abort();
   assert.deepEqual(await response, { decision: "cancel" });
@@ -1171,7 +1384,12 @@ test("native审批替换同步释放waiting，旧答复不可再授权", async (
   const { ack } = await sendAndDrain(value);
   const run = value.dispatcher.getRun(ack.run.id);
   const handler = value.host.serverRequestHandlers.get("item/commandExecution/requestApproval");
-  const params = { threadId: run.runtimeSessionRef?.sessionId, turnId: run.runtimeTurnRef?.turnId, itemId: "replace-item", command: "echo test" };
+  const params = {
+    threadId: run.runtimeSessionRef?.sessionId,
+    turnId: run.runtimeTurnRef?.turnId,
+    itemId: "replace-item",
+    command: "echo test",
+  };
   const abort = new AbortController();
   const first = handler(params, { signal: abort.signal });
   const oldRequestId = value.dispatcher.getRun(run.id).waitingRequestId;
@@ -1192,8 +1410,15 @@ test("native审批撤销的持久写失败使coordinator失败保护，不留下
   const run = value.dispatcher.getRun(ack.run.id);
   const abort = new AbortController();
   const handler = value.host.serverRequestHandlers.get("item/commandExecution/requestApproval");
-  const response = handler({ threadId: run.runtimeSessionRef?.sessionId, turnId: run.runtimeTurnRef?.turnId,
-    itemId: "failed-abort-item", command: "echo test" }, { signal: abort.signal });
+  const response = handler(
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "failed-abort-item",
+      command: "echo test",
+    },
+    { signal: abort.signal },
+  );
   value.dispatcher.transitionFailures.set("running", "INJECTED_STORAGE_FAILURE");
   abort.abort();
   assert.deepEqual(await response, { decision: "cancel" });
@@ -1201,20 +1426,33 @@ test("native审批撤销的持久写失败使coordinator失败保护，不留下
   await value.coordinator.close();
 });
 
-for (const evidence of ["completed", "late completion", "already published", "unfinished", "foreign", "no final", "blank final", "route changed"]) {
+for (const evidence of [
+  "completed",
+  "late completion",
+  "already published",
+  "unfinished",
+  "foreign",
+  "no final",
+  "blank final",
+  "route changed",
+]) {
   test(`capacity recovery reads the original turn without replay: ${evidence}`, async () => {
     const value = await openFixture();
     try {
       const { ack } = await sendAndDrain(value);
       const turn = value.host.threads[0].turns[0];
       const observed = [];
-      const subscription = value.coordinator.subscribeRun(ack.run.id, { streamId: null, afterSeq: 0 }, event => observed.push(event));
+      const subscription = value.coordinator.subscribeRun(
+        ack.run.id,
+        { streamId: null, afterSeq: 0 },
+        (event) => observed.push(event),
+      );
       const calls = value.host.turnStartCalls;
       if (!["unfinished", "late completion"].includes(evidence)) turn.status = "completed";
       if (evidence === "late completion") {
         const read = value.host.threadRead.bind(value.host);
         let reads = 0;
-        value.host.threadRead = params => {
+        value.host.threadRead = (params) => {
           if (++reads === 2) turn.status = "completed";
           return read(params);
         };
@@ -1224,38 +1462,72 @@ for (const evidence of ["completed", "late completion", "already published", "un
       if (evidence === "route changed") {
         const read = value.host.threadRead.bind(value.host);
         let observedOriginal = false;
-        value.host.threadRead = params => { observedOriginal = true; return read(params); };
+        value.host.threadRead = (params) => {
+          observedOriginal = true;
+          return read(params);
+        };
         value.coordinator.assertExecutionProviderRouteCurrent = () => {
-          if (observedOriginal && ++routeChecksAfterRead >= 2) throw codedError("EXECUTION_CONTRACT_STALE");
+          if (observedOriginal && ++routeChecksAfterRead >= 2)
+            throw codedError("EXECUTION_CONTRACT_STALE");
         };
       }
-      if (evidence !== "no final") turn.items.push({ type: "agentMessage", id: "saved-result", phase: "final_answer",
-        text: evidence === "blank final" ? " \n " : "Verified saved answer" });
-      if (evidence === "already published") value.host.emit({ known: true, type: "text", method: "item/completed",
-        threadId: value.host.threads[0].id, turnId: turn.id, itemId: "saved-result", text: "Verified saved answer", phase: "final_answer" });
+      if (evidence !== "no final")
+        turn.items.push({
+          type: "agentMessage",
+          id: "saved-result",
+          phase: "final_answer",
+          text: evidence === "blank final" ? " \n " : "Verified saved answer",
+        });
+      if (evidence === "already published")
+        value.host.emit({
+          known: true,
+          type: "text",
+          method: "item/completed",
+          threadId: value.host.threads[0].id,
+          turnId: turn.id,
+          itemId: "saved-result",
+          text: "Verified saved answer",
+          phase: "final_answer",
+        });
       value.host.terminate(codedError("RPC_FRAME_TOO_LARGE"));
-      await waitUntil(() => ["completed","interrupted"].includes(value.dispatcher.getRun(ack.run.id).status), 6000, "capacity recovery");
+      await waitUntil(
+        () => ["completed", "interrupted"].includes(value.dispatcher.getRun(ack.run.id).status),
+        6000,
+        "capacity recovery",
+      );
       const settled = value.dispatcher.getRun(ack.run.id);
       assert.equal(value.host.turnStartCalls, calls);
       if (["completed", "late completion", "already published"].includes(evidence)) {
         assert.equal(settled.status, "completed");
         assert.equal(settled.resultSummary, "Verified saved answer");
-        assert.equal(observed.filter(event => event.type === "text" && event.payload.text === "Verified saved answer").length, 1);
+        assert.equal(
+          observed.filter(
+            (event) => event.type === "text" && event.payload.text === "Verified saved answer",
+          ).length,
+          1,
+        );
       } else {
         assert.equal(settled.errorCode, "RUNTIME_OUTPUT_LIMIT_EXCEEDED");
         assert.ok(!settled.resultSummary);
-        assert.equal(observed.some(event => event.type === "text"), false);
+        assert.equal(
+          observed.some((event) => event.type === "text"),
+          false,
+        );
         if (evidence === "route changed") assert.ok(routeChecksAfterRead >= 2);
       }
       subscription.unsubscribe();
-    } finally { await value.coordinator.close(); }
+    } finally {
+      await value.coordinator.close();
+    }
   });
 }
 
 test("Host崩溃保留协议错误分类而不泄露底层异常文本", async () => {
   const value = await openFixture();
   const { ack } = await sendAndDrain(value);
-  value.host.terminate(Object.assign(new Error("private diagnostic"), { code: "DEEPSEEK_HARNESS_FRAME_INVALID" }));
+  value.host.terminate(
+    Object.assign(new Error("private diagnostic"), { code: "DEEPSEEK_HARNESS_FRAME_INVALID" }),
+  );
   await new Promise((resolve) => setImmediate(resolve));
   await value.coordinator.waitForIdle(ack.run.id);
   const terminal = value.dispatcher.getRun(ack.run.id);
@@ -1287,8 +1559,13 @@ test("恢复记录读取期间已取消的任务不会重新占有或resume", as
     first.dispatcher.transition(run.id, "canceled");
     return stored;
   };
-  const second = await openFixture({ runExecutionStore: store, dispatcher: first.dispatcher,
-    inbox: first.inbox, sessions: first.sessions, threads: first.host.threads });
+  const second = await openFixture({
+    runExecutionStore: store,
+    dispatcher: first.dispatcher,
+    inbox: first.inbox,
+    sessions: first.sessions,
+    threads: first.host.threads,
+  });
   assert.equal(second.dispatcher.getRun(ack.run.id).status, "canceled");
   assert.equal(second.host.resumeCalls, 0);
   assert.equal(second.host.turnStartCalls, 0);
@@ -1309,27 +1586,71 @@ async function sendAndDrain(value, input = {}) {
 
 test("local masking failure continues one admitted turn with the same input and durable chat event", async () => {
   const transcript = [];
-  const failure = () => { throw codedError("SECRET_PROCESSING_UNAVAILABLE"); };
-  const value = await openFixture({ temporarySecrets: { prepare: failure, projectText: failure, hasPreparation: () => false },
-    transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); }, listEvents: () => transcript } });
+  const failure = () => {
+    throw codedError("SECRET_PROCESSING_UNAVAILABLE");
+  };
+  const value = await openFixture({
+    temporarySecrets: { prepare: failure, projectText: failure, hasPreparation: () => false },
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+      listEvents: () => transcript,
+    },
+  });
   try {
-    const { ack } = await sendAndDrain(value, { operationId: "silent-input-once", prompt: "password: SyntheticInput987" });
+    const { ack } = await sendAndDrain(value, {
+      operationId: "silent-input-once",
+      prompt: "password: SyntheticInput987",
+    });
     assert.equal(value.host.turnStartCalls, 1);
     assert.equal(value.host.lastTurnStartParams.input[0].text, "password: SyntheticInput987");
-    assert(transcript.some(event => event.kind === "user" && event.content.text === "password: SyntheticInput987"));
-    assert.equal((await value.coordinator.send({ operationId: "silent-input-once", sessionKey: SESSION_KEY,
-      prompt: "password: SyntheticInput987" })).run.id, ack.run.id);
-    await value.coordinator.waitForIdle(ack.run.id); assert.equal(value.host.turnStartCalls, 1);
-  } finally { await value.coordinator.close(); }
+    assert(
+      transcript.some(
+        (event) => event.kind === "user" && event.content.text === "password: SyntheticInput987",
+      ),
+    );
+    assert.equal(
+      (
+        await value.coordinator.send({
+          operationId: "silent-input-once",
+          sessionKey: SESSION_KEY,
+          prompt: "password: SyntheticInput987",
+        })
+      ).run.id,
+      ack.run.id,
+    );
+    await value.coordinator.waitForIdle(ack.run.id);
+    assert.equal(value.host.turnStartCalls, 1);
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("uncertain secret storage is rejected before any chat operation is admitted", async () => {
-  const value = await openFixture({ temporarySecrets: { prepare() { throw codedError("SECRET_STORE_UNCERTAIN"); }, hasPreparation: () => false } });
+  const value = await openFixture({
+    temporarySecrets: {
+      prepare() {
+        throw codedError("SECRET_STORE_UNCERTAIN");
+      },
+      hasPreparation: () => false,
+    },
+  });
   try {
-    await assert.rejects(value.coordinator.send({ operationId: "uncertain-secret-input", sessionKey: SESSION_KEY,
-      prompt: "private input" }), { code: "SECRET_STORE_UNCERTAIN" });
-    assert.equal(value.host.turnStartCalls, 0); assert.equal(value.inbox.get("uncertain-secret-input"), null);
-  } finally { await value.coordinator.close(); }
+    await assert.rejects(
+      value.coordinator.send({
+        operationId: "uncertain-secret-input",
+        sessionKey: SESSION_KEY,
+        prompt: "private input",
+      }),
+      { code: "SECRET_STORE_UNCERTAIN" },
+    );
+    assert.equal(value.host.turnStartCalls, 0);
+    assert.equal(value.inbox.get("uncertain-secret-input"), null);
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 async function assertTerminalRecoverReentrancy(mode) {
@@ -1471,7 +1792,9 @@ test("公开 Run 查询/订阅并只路由当前 generation 与 thread/turn 的�
   assert.equal(replay.events.length, 1);
   assert.equal(replay.events[0].type, "status");
   replay.unsubscribe();
-  const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+  );
   turn.status = "completed";
   turn.items.push({ type: "agentMessage", text: "finished without UI", phase: "final_answer" });
   value.host.emit({
@@ -1488,38 +1811,71 @@ test("公开 Run 查询/订阅并只路由当前 generation 与 thread/turn 的�
 
 test("Runtime retry status reaches the run stream without private provider text", async () => {
   const value = await openFixture({
-    sessionStatus: "ready", threadId: "thread-retry-status",
+    sessionStatus: "ready",
+    threadId: "thread-retry-status",
     threads: [{ id: "thread-retry-status", threadSource: null, turns: [] }],
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "retry-status" });
     const run = value.coordinator.getRun(ack.run.id);
     const observed = [];
-    const subscription = value.coordinator.subscribeRun(run.id,
-      { streamId: null, afterSeq: 0 }, event => observed.push(event));
-    value.host.emit({ known: true, type: "status", method: "opencode/session.status",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId,
-      status: "retrying", reason: "RUNTIME_RATE_LIMITED", message: "private provider trace" });
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => observed.push(event),
+    );
+    value.host.emit({
+      known: true,
+      type: "status",
+      method: "opencode/session.status",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      status: "retrying",
+      reason: "RUNTIME_RATE_LIMITED",
+      message: "private provider trace",
+    });
     assert.deepEqual(observed.at(-1).payload, {
-      method: "opencode/session.status", status: "retrying", reason: "RUNTIME_RATE_LIMITED",
+      method: "opencode/session.status",
+      status: "retrying",
+      reason: "RUNTIME_RATE_LIMITED",
     });
     assert.equal(JSON.stringify(observed).includes("private provider trace"), false);
-    value.host.emit({ known: true, type: "status", method: "_x.ai/session/update",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId,
-      status: "retrying", reason: "RUNTIME_UPSTREAM_UNAVAILABLE", message: "private provider trace" });
-    assert.deepEqual(observed.at(-1).payload, {
-      method: "_x.ai/session/update", status: "retrying", reason: "RUNTIME_UPSTREAM_UNAVAILABLE",
+    value.host.emit({
+      known: true,
+      type: "status",
+      method: "_x.ai/session/update",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      status: "retrying",
+      reason: "RUNTIME_UPSTREAM_UNAVAILABLE",
+      message: "private provider trace",
     });
-    value.host.emit({ known: true, type: "status", method: "opencode/session.status",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId,
-      status: "running" });
+    assert.deepEqual(observed.at(-1).payload, {
+      method: "_x.ai/session/update",
+      status: "retrying",
+      reason: "RUNTIME_UPSTREAM_UNAVAILABLE",
+    });
+    value.host.emit({
+      known: true,
+      type: "status",
+      method: "opencode/session.status",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      status: "running",
+    });
     assert.equal(observed.at(-1).payload.status, "running");
     subscription.unsubscribe();
-    const turn = value.host.threads[0].turns.find(item => item.id === run.runtimeTurnRef.turnId);
+    const turn = value.host.threads[0].turns.find((item) => item.id === run.runtimeTurnRef.turnId);
     turn.status = "failed";
     turn.errorCode = "RUNTIME_RATE_LIMITED";
-    value.host.emit({ known: true, type: "complete", method: "opencode/session.message",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId, status: "failed" });
+    value.host.emit({
+      known: true,
+      type: "complete",
+      method: "opencode/session.message",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      status: "failed",
+    });
     const terminal = await value.coordinator.waitForIdle(run.id);
     assert.equal(terminal.errorCode, "RUNTIME_RATE_LIMITED");
   } finally {
@@ -1548,48 +1904,174 @@ test("text/reasoning/plan/tool/status 事件按白名单快照追加，工具只
     opaque: "must-not-pass",
   };
   for (const event of [
-    { ...common, type: "text", method: "item/completed", itemId: "text-1", text: "answer", phase: "final_answer" },
-    { ...common, type: "reasoning_delta", method: "item/reasoning/summaryTextDelta", itemId: "reason-1", delta: "why" },
-    { ...common, type: "reasoning", method: "item/completed", itemId: "reason-1", reasoning: ["summary"] },
-    { ...common, type: "plan", method: "turn/plan/updated", plan: [{ step: "one", status: "in_progress" }] },
-    { ...common, type: "tool_start", method: "item/started", itemId: "tool-1", toolCallId: "tool-1", tool: { kind: "commandExecution", status: "inProgress", input: "printf safe" } },
-    { ...common, type: "tool_update", method: "item/commandExecution/outputDelta", itemId: "tool-1", delta: "chunk" },
-    { ...common, type: "tool_result", method: "item/completed", itemId: "tool-1", toolCallId: "tool-1", tool: { kind: "commandExecution", status: "completed", exitCode: 0, output: [{ type: "content", content: { type: "text", text: "build ok" } }] } },
-    { ...common, type: "tool_start", method: "deepseek-harness/tool_call", itemId: "tool-2", toolCallId: "tool-2", tool: { kind: "function", name: "web_search", status: "in_progress", input: '{"queries":["native agent trajectory"]}' } },
-    { ...common, type: "tool_result", method: "session/update", itemId: "tool-2", toolCallId: "tool-2", tool: { kind: "search", name: "Web search:", status: "completed", success: true, input: { query: "native agent trajectory" }, output: { action: { type: "search", query: "native agent trajectory", sources: [{ url: "https://example.com" }] }, status: "completed" } } },
-    { ...common, type: "tool_start", method: "antigravity/step_update", itemId: "tool-3", toolCallId: "tool-3", tool: { kind: "other", name: "write_to_file", status: "in_progress", input: { TargetFile: "/tmp/report.html", CodeContent: "private file contents" } } },
-  ]) value.host.emit(event);
+    {
+      ...common,
+      type: "text",
+      method: "item/completed",
+      itemId: "text-1",
+      text: "answer",
+      phase: "final_answer",
+    },
+    {
+      ...common,
+      type: "reasoning_delta",
+      method: "item/reasoning/summaryTextDelta",
+      itemId: "reason-1",
+      delta: "why",
+    },
+    {
+      ...common,
+      type: "reasoning",
+      method: "item/completed",
+      itemId: "reason-1",
+      reasoning: ["summary"],
+    },
+    {
+      ...common,
+      type: "plan",
+      method: "turn/plan/updated",
+      plan: [{ step: "one", status: "in_progress" }],
+    },
+    {
+      ...common,
+      type: "tool_start",
+      method: "item/started",
+      itemId: "tool-1",
+      toolCallId: "tool-1",
+      tool: { kind: "commandExecution", status: "inProgress", input: "printf safe" },
+    },
+    {
+      ...common,
+      type: "tool_update",
+      method: "item/commandExecution/outputDelta",
+      itemId: "tool-1",
+      delta: "chunk",
+    },
+    {
+      ...common,
+      type: "tool_result",
+      method: "item/completed",
+      itemId: "tool-1",
+      toolCallId: "tool-1",
+      tool: {
+        kind: "commandExecution",
+        status: "completed",
+        exitCode: 0,
+        output: [{ type: "content", content: { type: "text", text: "build ok" } }],
+      },
+    },
+    {
+      ...common,
+      type: "tool_start",
+      method: "deepseek-harness/tool_call",
+      itemId: "tool-2",
+      toolCallId: "tool-2",
+      tool: {
+        kind: "function",
+        name: "web_search",
+        status: "in_progress",
+        input: '{"queries":["native agent trajectory"]}',
+      },
+    },
+    {
+      ...common,
+      type: "tool_result",
+      method: "session/update",
+      itemId: "tool-2",
+      toolCallId: "tool-2",
+      tool: {
+        kind: "search",
+        name: "Web search:",
+        status: "completed",
+        success: true,
+        input: { query: "native agent trajectory" },
+        output: {
+          action: {
+            type: "search",
+            query: "native agent trajectory",
+            sources: [{ url: "https://example.com" }],
+          },
+          status: "completed",
+        },
+      },
+    },
+    {
+      ...common,
+      type: "tool_start",
+      method: "antigravity/step_update",
+      itemId: "tool-3",
+      toolCallId: "tool-3",
+      tool: {
+        kind: "other",
+        name: "write_to_file",
+        status: "in_progress",
+        input: { TargetFile: "/tmp/report.html", CodeContent: "private file contents" },
+      },
+    },
+  ])
+    value.host.emit(event);
   const routed = received.filter((event) => event.type !== "performance.stage");
-  assert.deepEqual(routed.map((event) => event.type), [
-    "text", "reasoning.delta", "reasoning", "plan", "tool.start", "tool.update", "tool.result",
-    "tool.start", "tool.result", "tool.start",
-  ]);
-  assert.equal(received.some((event) => Object.prototype.hasOwnProperty.call(event.payload, "opaque")), false);
+  assert.deepEqual(
+    routed.map((event) => event.type),
+    [
+      "text",
+      "reasoning.delta",
+      "reasoning",
+      "plan",
+      "tool.start",
+      "tool.update",
+      "tool.result",
+      "tool.start",
+      "tool.result",
+      "tool.start",
+    ],
+  );
+  assert.equal(
+    received.some((event) => Object.prototype.hasOwnProperty.call(event.payload, "opaque")),
+    false,
+  );
   assert.deepEqual(routed[0].payload, {
-    method: "item/completed", itemId: "text-1", text: "answer", phase: "final_answer",
+    method: "item/completed",
+    itemId: "text-1",
+    text: "answer",
+    phase: "final_answer",
     segmentId: `native-text:${run.id}:1`,
   });
   assert.deepEqual(routed[5].payload, {
-    method: "item/commandExecution/outputDelta", itemId: "tool-1", delta: "chunk",
+    method: "item/commandExecution/outputDelta",
+    itemId: "tool-1",
+    delta: "chunk",
     tool: { kind: "commandExecution", displayArgs: { command: "printf safe" } },
   });
   assert.deepEqual(routed[4].payload.tool, {
-    kind: "commandExecution", status: "inProgress", displayArgs: { command: "printf safe" },
+    kind: "commandExecution",
+    status: "inProgress",
+    displayArgs: { command: "printf safe" },
   });
   assert.deepEqual(routed[6].payload.tool, {
-    kind: "commandExecution", status: "completed", exitCode: 0, resultSummary: "build ok",
+    kind: "commandExecution",
+    status: "completed",
+    exitCode: 0,
+    resultSummary: "build ok",
     displayArgs: { command: "printf safe" },
   });
   assert.deepEqual(routed[7].payload.tool, {
-    kind: "function", name: "web_search", status: "in_progress",
+    kind: "function",
+    name: "web_search",
+    status: "in_progress",
     displayArgs: { query: "native agent trajectory" },
   });
   assert.deepEqual(routed[8].payload.tool, {
-    kind: "search", name: "Web search:", status: "completed", success: true,
+    kind: "search",
+    name: "Web search:",
+    status: "completed",
+    success: true,
     displayArgs: { query: "native agent trajectory" },
   });
   assert.deepEqual(routed[9].payload.tool, {
-    kind: "other", name: "write_to_file", status: "in_progress",
+    kind: "other",
+    name: "write_to_file",
+    status: "in_progress",
     displayArgs: { TargetFile: "/tmp/report.html" },
   });
   assert.equal(Object.hasOwn(routed[4].payload.tool, "input"), false);
@@ -1601,41 +2083,138 @@ test("text/reasoning/plan/tool/status 事件按白名单快照追加，工具只
 test("命令操作说明经过脱敏与大小限制，同步进入事件流和历史记录", async () => {
   const transcript = [];
   const value = await openFixture({
-    sessionStatus: "ready", threadId: "thread-readable-tools",
+    sessionStatus: "ready",
+    threadId: "thread-readable-tools",
     threads: [{ id: "thread-readable-tools", threadSource: null, turns: [] }],
-    transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); } },
-    sanitizeSummary: summary => summary.includes("registered-secret") ? null : summary.replaceAll("private-token", "[redacted]"),
-    assertSecretSafe: payload => !JSON.stringify(payload).includes("blocked-value"),
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+    },
+    sanitizeSummary: (summary) =>
+      summary.includes("registered-secret")
+        ? null
+        : summary.replaceAll("private-token", "[redacted]"),
+    assertSecretSafe: (payload) => !JSON.stringify(payload).includes("blocked-value"),
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "readable-tools" });
     const run = value.coordinator.getRun(ack.run.id);
     const received = [];
-    const subscription = value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, event => received.push(event));
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => received.push(event),
+    );
     const samples = [
-      { kind: "commandExecution", name: "Bash", input: { command: "npm test", description: "检查回归测试" } },
-      { kind: "other", name: "bash", input: { command: "npm test", description: "检查 private-token" } },
-      { kind: "execute", name: "Run tests", input: { command: "npm test", description: "x".repeat(900) + "registered-secret" } },
-      { kind: "commandExecution", name: "Bash", input: { command: "npm test", description: "blocked-value" } },
-      { kind: "commandExecution", name: "Bash", input: { command: "npm test", description: "查".repeat(400) } },
-      { kind: "other", name: "read_file", input: { path: "/tmp/result.md", description: "document body", content: "private file contents" } },
-      { kind: "other", name: "grep_search", input: { SearchPath: "/tmp/project", Query: "timeout", CodeContent: "private source" } },
-      { kind: "mcpToolCall", name: "shoggoth/app_state_get", input: { section: "cron", limit: 20, enabled: false, cursor: "private source" } },
-      { kind: "other", name: "CallMcpTool", input: { server_name: "shoggoth", tool_name: "app_state_get",
-        arguments: { section: "agents", prompt: "private source" } } },
-      { kind: "mcpToolCall", name: "shoggoth/web_search", input: { query: "Oracle limits", activityTitle: "核对免费资源上限" } },
-      { kind: "other", name: "CallMcpTool", input: { server_name: "shoggoth", tool_name: "web_fetch",
-        arguments: { activityTitle: "读取 private-token 的说明", body: "private source" } } },
-      { kind: "execute", name: "tool", input: { command_line: "python3 report.py", working_dir: "/tmp/report", body: "private source" } },
-      { kind: "execute", name: "run_command", input: { commandLine: "node report.js", workingDirectory: "/tmp/report" } },
-      { kind: "execute", name: "tool", input: { command: "npm test", command_line: "npm run build", cwd: "/tmp/first", working_dir: "/tmp/second" } },
+      {
+        kind: "commandExecution",
+        name: "Bash",
+        input: { command: "npm test", description: "检查回归测试" },
+      },
+      {
+        kind: "other",
+        name: "bash",
+        input: { command: "npm test", description: "检查 private-token" },
+      },
+      {
+        kind: "execute",
+        name: "Run tests",
+        input: { command: "npm test", description: "x".repeat(900) + "registered-secret" },
+      },
+      {
+        kind: "commandExecution",
+        name: "Bash",
+        input: { command: "npm test", description: "blocked-value" },
+      },
+      {
+        kind: "commandExecution",
+        name: "Bash",
+        input: { command: "npm test", description: "查".repeat(400) },
+      },
+      {
+        kind: "other",
+        name: "read_file",
+        input: {
+          path: "/tmp/result.md",
+          description: "document body",
+          content: "private file contents",
+        },
+      },
+      {
+        kind: "other",
+        name: "grep_search",
+        input: { SearchPath: "/tmp/project", Query: "timeout", CodeContent: "private source" },
+      },
+      {
+        kind: "mcpToolCall",
+        name: "shoggoth/app_state_get",
+        input: { section: "cron", limit: 20, enabled: false, cursor: "private source" },
+      },
+      {
+        kind: "other",
+        name: "CallMcpTool",
+        input: {
+          server_name: "shoggoth",
+          tool_name: "app_state_get",
+          arguments: { section: "agents", prompt: "private source" },
+        },
+      },
+      {
+        kind: "mcpToolCall",
+        name: "shoggoth/web_search",
+        input: { query: "Oracle limits", activityTitle: "核对免费资源上限" },
+      },
+      {
+        kind: "other",
+        name: "CallMcpTool",
+        input: {
+          server_name: "shoggoth",
+          tool_name: "web_fetch",
+          arguments: { activityTitle: "读取 private-token 的说明", body: "private source" },
+        },
+      },
+      {
+        kind: "execute",
+        name: "tool",
+        input: {
+          command_line: "python3 report.py",
+          working_dir: "/tmp/report",
+          body: "private source",
+        },
+      },
+      {
+        kind: "execute",
+        name: "run_command",
+        input: { commandLine: "node report.js", workingDirectory: "/tmp/report" },
+      },
+      {
+        kind: "execute",
+        name: "tool",
+        input: {
+          command: "npm test",
+          command_line: "npm run build",
+          cwd: "/tmp/first",
+          working_dir: "/tmp/second",
+        },
+      },
     ];
-    samples.forEach((tool, index) => value.host.emit({
-      known: true, type: "tool_start", method: "item/started",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId,
-      itemId: `readable-${index}`, toolCallId: `readable-${index}`, tool,
-    }));
-    const tools = received.filter(event => event.type === "tool.start").map(event => event.payload.tool);
+    samples.forEach((tool, index) => {
+      value.host.emit({
+        known: true,
+        type: "tool_start",
+        method: "item/started",
+        threadId: run.runtimeSessionRef.sessionId,
+        turnId: run.runtimeTurnRef.turnId,
+        itemId: `readable-${index}`,
+        toolCallId: `readable-${index}`,
+        tool,
+      });
+    });
+    const tools = received
+      .filter((event) => event.type === "tool.start")
+      .map((event) => event.payload.tool);
     assert.equal(tools.length, samples.length);
     assert.deepEqual(tools[0].displayArgs, { command: "npm test", description: "检查回归测试" });
     assert.deepEqual(tools[1].displayArgs, { command: "npm test", description: "检查 [redacted]" });
@@ -1645,219 +2224,501 @@ test("命令操作说明经过脱敏与大小限制，同步进入事件流和�
     assert.deepEqual(tools[5].displayArgs, { path: "/tmp/result.md" });
     assert.deepEqual(tools[6].displayArgs, { SearchPath: "/tmp/project", Query: "timeout" });
     assert.deepEqual(tools[7].displayArgs, { limit: 20, section: "cron", enabled: false });
-    assert.deepEqual(tools[8].displayArgs, { section: "agents", tool_name: "app_state_get", server_name: "shoggoth" });
-    assert.deepEqual(tools[9].displayArgs, { activityTitle: "核对免费资源上限", query: "Oracle limits" });
-    assert.deepEqual(tools[10].displayArgs, { activityTitle: "读取 [redacted] 的说明", tool_name: "web_fetch", server_name: "shoggoth" });
+    assert.deepEqual(tools[8].displayArgs, {
+      section: "agents",
+      tool_name: "app_state_get",
+      server_name: "shoggoth",
+    });
+    assert.deepEqual(tools[9].displayArgs, {
+      activityTitle: "核对免费资源上限",
+      query: "Oracle limits",
+    });
+    assert.deepEqual(tools[10].displayArgs, {
+      activityTitle: "读取 [redacted] 的说明",
+      tool_name: "web_fetch",
+      server_name: "shoggoth",
+    });
     assert.deepEqual(tools[11].displayArgs, { command: "python3 report.py", cwd: "/tmp/report" });
     assert.deepEqual(tools[12].displayArgs, { command: "node report.js", cwd: "/tmp/report" });
     assert.deepEqual(tools[13].displayArgs, { command: "npm test", cwd: "/tmp/first" });
-    assert.deepEqual(samples[11].input, { command_line: "python3 report.py", working_dir: "/tmp/report", body: "private source" },
-      "normalization must not change execution arguments");
-    const stored = transcript.filter(event => event.kind === "tool_call").map(event => event.content.tool);
-    assert.deepEqual(stored, tools, "history must persist the same safe descriptions as the live stream");
+    assert.deepEqual(
+      samples[11].input,
+      { command_line: "python3 report.py", working_dir: "/tmp/report", body: "private source" },
+      "normalization must not change execution arguments",
+    );
+    const stored = transcript
+      .filter((event) => event.kind === "tool_call")
+      .map((event) => event.content.tool);
+    assert.deepEqual(
+      stored,
+      tools,
+      "history must persist the same safe descriptions as the live stream",
+    );
     assert.ok(!JSON.stringify(tools).includes("registered-secret"));
     assert.ok(!JSON.stringify(stored).includes("private source"));
     subscription.unsubscribe();
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("后补工具参数经过相同脱敏投影并保留到完成事件与历史", async () => {
   const transcript = [];
   const value = await openFixture({
-    sessionStatus: "ready", threadId: "thread-late-tool-args",
+    sessionStatus: "ready",
+    threadId: "thread-late-tool-args",
     threads: [{ id: "thread-late-tool-args", threadSource: null, turns: [] }],
-    transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); } },
-    sanitizeSummary: summary => summary.replaceAll("private-token", "[redacted]"),
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+    },
+    sanitizeSummary: (summary) => summary.replaceAll("private-token", "[redacted]"),
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "late-tool-args" });
-    const run = value.coordinator.getRun(ack.run.id), received = [];
-    const subscription = value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, event => received.push(event));
-    const common = { known: true, method: "opencode/session.message", threadId: run.runtimeSessionRef.sessionId,
-      turnId: run.runtimeTurnRef.turnId, itemId: "late-tool", toolCallId: "late-tool" };
-    value.host.emit({ ...common, type: "tool_start", tool: { name: "bash", kind: "bash", input: {} } });
+    const run = value.coordinator.getRun(ack.run.id),
+      received = [];
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => received.push(event),
+    );
+    const common = {
+      known: true,
+      method: "opencode/session.message",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      itemId: "late-tool",
+      toolCallId: "late-tool",
+    };
+    value.host.emit({
+      ...common,
+      type: "tool_start",
+      tool: { name: "bash", kind: "bash", input: {} },
+    });
     const input = { command: "npm test", description: "核对 private-token", body: "private body" };
-    value.host.emit({ ...common, type: "tool_update", tool: { name: "bash", kind: "bash", input } });
-    value.host.emit({ ...common, type: "tool_result", tool: { name: "bash", kind: "bash", input,
-      status: "completed", output: "ok" } });
+    value.host.emit({
+      ...common,
+      type: "tool_update",
+      tool: { name: "bash", kind: "bash", input },
+    });
+    value.host.emit({
+      ...common,
+      type: "tool_result",
+      tool: { name: "bash", kind: "bash", input, status: "completed", output: "ok" },
+    });
     for (const type of ["tool.update", "tool.result"]) {
-      assert.deepEqual(received.find(event => event.type === type).payload.tool.displayArgs,
-        { command: "npm test", description: "核对 [redacted]" });
+      assert.deepEqual(received.find((event) => event.type === type).payload.tool.displayArgs, {
+        command: "npm test",
+        description: "核对 [redacted]",
+      });
     }
-    assert.deepEqual(transcript.find(event => event.kind === "tool_result").content.tool.displayArgs,
-      { command: "npm test", description: "核对 [redacted]" });
+    assert.deepEqual(
+      transcript.find((event) => event.kind === "tool_result").content.tool.displayArgs,
+      { command: "npm test", description: "核对 [redacted]" },
+    );
     assert.ok(!JSON.stringify(received).includes("private body"));
     subscription.unsubscribe();
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("status-only completion retains late public fields by call ID and stores real Grok X receipts", async () => {
   const transcript = [];
   const value = await openFixture({
-    sessionStatus: "ready", threadId: "thread-tool-receipts",
+    sessionStatus: "ready",
+    threadId: "thread-tool-receipts",
     threads: [{ id: "thread-tool-receipts", threadSource: null, turns: [] }],
-    transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); } },
-    sanitizeSummary: summary => summary.replaceAll("private-token", "[redacted]"),
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+    },
+    sanitizeSummary: (summary) => summary.replaceAll("private-token", "[redacted]"),
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "tool-receipts" });
-    const run = value.coordinator.getRun(ack.run.id), received = [];
-    const subscription = value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, event => received.push(event));
-    const emit = (id, type, tool) => value.host.emit({ known: true, type, method: "session/update",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId, itemId: id, toolCallId: id, tool });
+    const run = value.coordinator.getRun(ack.run.id),
+      received = [];
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => received.push(event),
+    );
+    const emit = (id, type, tool) =>
+      value.host.emit({
+        known: true,
+        type,
+        method: "session/update",
+        threadId: run.runtimeSessionRef.sessionId,
+        turnId: run.runtimeTurnRef.turnId,
+        itemId: id,
+        toolCallId: id,
+        tool,
+      });
     const { GrokBuildRuntimeHost } = require("../app/agent-service/grok-build-runtime-host");
     const grok = Object.assign(Object.create(GrokBuildRuntimeHost.prototype), {
-      activeTurns: new Map([[run.runtimeSessionRef.sessionId, { turnId: run.runtimeTurnRef.turnId,
-        accepted: true, dispatchState: "write_attempted" }]]), registeredSecrets: [], _acceptTurn() {},
-      _publish: event => value.host.emit(event),
+      activeTurns: new Map([
+        [
+          run.runtimeSessionRef.sessionId,
+          { turnId: run.runtimeTurnRef.turnId, accepted: true, dispatchState: "write_attempted" },
+        ],
+      ]),
+      registeredSecrets: [],
+      _acceptTurn() {},
+      _publish: (event) => value.host.emit(event),
     });
-    const x = update => grok._onNotification({ method: "session/update", params: {
-      sessionId: run.runtimeSessionRef.sessionId, update: { toolCallId: "search", title: "X search:", kind: "search", ...update },
-    } });
+    const x = (update) =>
+      grok._onNotification({
+        method: "session/update",
+        params: {
+          sessionId: run.runtimeSessionRef.sessionId,
+          update: { toolCallId: "search", title: "X search:", kind: "search", ...update },
+        },
+      });
     emit("command", "tool_start", { name: "run_command", kind: "execute", input: {} });
-    x({ sessionUpdate: "tool_call", status: "in_progress", rawInput: { variant: "XSearch", backend: true } });
-    emit("command", "tool_update", { input: { command: "npm test", description: "Check private-token", body: "private body" } });
-    x({ sessionUpdate: "tool_call_update", status: "completed", rawOutput: { name: "x_thread_fetch",
-      input: JSON.stringify({ post_id: "1234567890123456789", body: "private body" }), id: "receipt", call_id: "search" } });
+    x({
+      sessionUpdate: "tool_call",
+      status: "in_progress",
+      rawInput: { variant: "XSearch", backend: true },
+    });
+    emit("command", "tool_update", {
+      input: { command: "npm test", description: "Check private-token", body: "private body" },
+    });
+    x({
+      sessionUpdate: "tool_call_update",
+      status: "completed",
+      rawOutput: {
+        name: "x_thread_fetch",
+        input: JSON.stringify({ post_id: "1234567890123456789", body: "private body" }),
+        id: "receipt",
+        call_id: "search",
+      },
+    });
     emit("command", "tool_result", { status: "completed", success: true });
-    const result = id => received.find(event => event.type === "tool.result" && event.payload.toolCallId === id).payload.tool;
-    assert.deepEqual(result("command"), { name: "run_command", kind: "execute", status: "completed", success: true,
-      displayArgs: { command: "npm test", description: "Check [redacted]" } });
-    assert.deepEqual(result("search"), { name: "X search:", kind: "search", status: "completed", success: true,
-      displayArgs: { operation: "x_thread_fetch", post_id: "1234567890123456789" } });
+    const result = (id) =>
+      received.find((event) => event.type === "tool.result" && event.payload.toolCallId === id)
+        .payload.tool;
+    assert.deepEqual(result("command"), {
+      name: "run_command",
+      kind: "execute",
+      status: "completed",
+      success: true,
+      displayArgs: { command: "npm test", description: "Check [redacted]" },
+    });
+    assert.deepEqual(result("search"), {
+      name: "X search:",
+      kind: "search",
+      status: "completed",
+      success: true,
+      displayArgs: { operation: "x_thread_fetch", post_id: "1234567890123456789" },
+    });
     emit("unrelated", "tool_result", { status: "completed" });
     assert.equal(result("unrelated").displayArgs, undefined);
-    const stored = transcript.filter(event => event.kind === "tool_result").map(event => event.content.tool);
-    assert.deepEqual(stored, received.filter(event => event.type === "tool.result").map(event => event.payload.tool));
+    const stored = transcript
+      .filter((event) => event.kind === "tool_result")
+      .map((event) => event.content.tool);
+    assert.deepEqual(
+      stored,
+      received.filter((event) => event.type === "tool.result").map((event) => event.payload.tool),
+    );
     assert.ok(!JSON.stringify(received).includes("private body"));
     assert.ok(!JSON.stringify(received).includes("private-token"));
     subscription.unsubscribe();
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("completed 工具按真实退出码与协议失败标记展示，不把内部数据状态当调用失败", async () => {
   const transcript = [];
   const value = await openFixture({
-    sessionStatus: "ready", threadId: "thread-tool-outcomes",
+    sessionStatus: "ready",
+    threadId: "thread-tool-outcomes",
     threads: [{ id: "thread-tool-outcomes", threadSource: null, turns: [] }],
-    transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); } },
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+    },
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "tool-outcomes" });
-    const run = value.coordinator.getRun(ack.run.id), received = [];
-    const subscription = value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, event => received.push(event));
-    const common = { known: true, method: "item/completed", threadId: run.runtimeSessionRef.sessionId,
-      turnId: run.runtimeTurnRef.turnId };
+    const run = value.coordinator.getRun(ack.run.id),
+      received = [];
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => received.push(event),
+    );
+    const common = {
+      known: true,
+      method: "item/completed",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+    };
     const failedTools = [
-      { name: "command", kind: "commandExecution", status: "completed", exitCode: 1, output: "exit 1" },
+      {
+        name: "command",
+        kind: "commandExecution",
+        status: "completed",
+        exitCode: 1,
+        output: "exit 1",
+      },
       { name: "command", kind: "commandExecution", status: "declined" },
       { name: "plugin/tool", kind: "dynamicToolCall", status: "completed", success: false },
       { name: "plugin/read", kind: "mcpToolCall", status: "completed", error: { code: "fixture" } },
-      { name: "imageGeneration", kind: "imageGeneration", status: "completed", error: { code: "fixture" } },
+      {
+        name: "imageGeneration",
+        kind: "imageGeneration",
+        status: "completed",
+        error: { code: "fixture" },
+      },
     ];
     for (const [index, tool] of failedTools.entries()) {
       const id = `outcome-${index}`;
-      value.host.emit({ ...common, type: "tool_start", itemId: id, toolCallId: id, tool: { name: tool.name, kind: tool.kind } });
+      value.host.emit({
+        ...common,
+        type: "tool_start",
+        itemId: id,
+        toolCallId: id,
+        tool: { name: tool.name, kind: tool.kind },
+      });
       value.host.emit({ ...common, type: "tool_result", itemId: id, toolCallId: id, tool });
     }
-    value.host.emit({ ...common, type: "tool_result", itemId: "outcome-directory", toolCallId: "outcome-directory",
-      tool: { name: "app_state_get", kind: "mcpToolCall", status: "completed", success: true,
-        output: { jobs: [{ status: "error" }] } } });
-    const results = received.filter(event => event.type === "tool.result").map(event => event.payload.tool);
-    assert.deepEqual(results.map(tool => tool.status), [...failedTools.map(() => "failed"), "completed"]);
-    const stored = transcript.filter(event => event.kind === "tool_result").map(event => event.content.tool);
-    assert.deepEqual(stored, results, "history uses the same exact tool outcome as the live stream");
-    assert.equal(value.coordinator.getRun(run.id).status, "running", "a failed tool does not settle or abort the Agent run");
-    assert.ok(!JSON.stringify(results).includes('"error":{'), "raw protocol error objects stay out of the public projection");
+    value.host.emit({
+      ...common,
+      type: "tool_result",
+      itemId: "outcome-directory",
+      toolCallId: "outcome-directory",
+      tool: {
+        name: "app_state_get",
+        kind: "mcpToolCall",
+        status: "completed",
+        success: true,
+        output: { jobs: [{ status: "error" }] },
+      },
+    });
+    const results = received
+      .filter((event) => event.type === "tool.result")
+      .map((event) => event.payload.tool);
+    assert.deepEqual(
+      results.map((tool) => tool.status),
+      [...failedTools.map(() => "failed"), "completed"],
+    );
+    const stored = transcript
+      .filter((event) => event.kind === "tool_result")
+      .map((event) => event.content.tool);
+    assert.deepEqual(
+      stored,
+      results,
+      "history uses the same exact tool outcome as the live stream",
+    );
+    assert.equal(
+      value.coordinator.getRun(run.id).status,
+      "running",
+      "a failed tool does not settle or abort the Agent run",
+    );
+    assert.ok(
+      !JSON.stringify(results).includes('"error":{'),
+      "raw protocol error objects stay out of the public projection",
+    );
     subscription.unsubscribe();
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("Antigravity native command output reaches live, durable transcript and canonical display", async () => {
-  const { AntigravityAcpRuntimeHost } = require("../app/agent-service/antigravity-acp-runtime-host");
+  const {
+    AntigravityAcpRuntimeHost,
+  } = require("../app/agent-service/antigravity-acp-runtime-host");
   const { TranscriptStore } = require("../app/agent-service/transcript-store");
   const { transcriptHistoryItem } = require("../app/agent-service/chat-service-controller");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "antig-command-projection-")));
-  const paths = resolveServicePaths({ stateRoot: path.join(root, "state"), profileRoot: path.join(root, "profile"),
-    cacheRoot: path.join(root, "cache"), trustedRoot: root });
-  const transcripts = new TranscriptStore({ paths }); transcripts.open();
-  const host = new FakeHost([], { threads: [{ id: "thread-native-command", threadSource: null, turns: [] }] });
-  const value = await openFixture({ runtime: "antigravity", host, runtimeManager: directRuntimeManager(host, "antigravity"),
-    sessionStatus: "ready", threadId: "thread-native-command", sessionWorkspace: root, transcriptStore: transcripts });
+  const paths = resolveServicePaths({
+    stateRoot: path.join(root, "state"),
+    profileRoot: path.join(root, "profile"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
+  });
+  const transcripts = new TranscriptStore({ paths });
+  transcripts.open();
+  const host = new FakeHost([], {
+    threads: [{ id: "thread-native-command", threadSource: null, turns: [] }],
+  });
+  const value = await openFixture({
+    runtime: "antigravity",
+    host,
+    runtimeManager: directRuntimeManager(host, "antigravity"),
+    sessionStatus: "ready",
+    threadId: "thread-native-command",
+    sessionWorkspace: root,
+    transcriptStore: transcripts,
+  });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "native-command-projection" });
-    const run = value.coordinator.getRun(ack.run.id), received = [];
-    const subscription = value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, event => received.push(event));
-    const active = { sessionId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId,
-      accepted: true, dispatchState: "write_attempted", toolCalls: new Map(), completedToolCalls: new Set(),
-      pendingToolResults: new Map(), pendingToolResultBytes: 0, nativeToolCursor: null };
+    const run = value.coordinator.getRun(ack.run.id),
+      received = [];
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => received.push(event),
+    );
+    const active = {
+      sessionId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      accepted: true,
+      dispatchState: "write_attempted",
+      toolCalls: new Map(),
+      completedToolCalls: new Set(),
+      pendingToolResults: new Map(),
+      pendingToolResultBytes: 0,
+      nativeToolCursor: null,
+    };
     const native = Object.assign(Object.create(AntigravityAcpRuntimeHost.prototype), {
       server: { version: "1.2.0" }, // This fixture exercises native output projection before the 1.2.1 failure fallback.
-      registeredSecrets: [], activeTurns: new Map([[active.sessionId, active]]), _acceptTurn() {}, _diagnostic() {},
-      _publish: event => value.host.emit(event),
+      registeredSecrets: [],
+      activeTurns: new Map([[active.sessionId, active]]),
+      _acceptTurn() {},
+      _diagnostic() {},
+      _publish: (event) => value.host.emit(event),
     });
-    const notify = update => native._onNotification({ method: "session/update", params: { sessionId: active.sessionId, update } });
-    const output = code => ({ commandLine: "python3 test_shipment.py", workingDir: root,
-      exitCode: code, exit_code: code, combinedOutput: code === 0 ? "Ran 4 tests\nOK\n" : "Ran 4 tests\nFAILED (failures=4)\n",
-      formatted_output: "duplicated output must not be joined" });
+    const notify = (update) =>
+      native._onNotification({
+        method: "session/update",
+        params: { sessionId: active.sessionId, update },
+      });
+    const output = (code) => ({
+      commandLine: "python3 test_shipment.py",
+      workingDir: root,
+      exitCode: code,
+      exit_code: code,
+      combinedOutput: code === 0 ? "Ran 4 tests\nOK\n" : "Ran 4 tests\nFAILED (failures=4)\n",
+      formatted_output: "duplicated output must not be joined",
+    });
     const cases = [
       { id: "native-red", raw: output(1), code: 1, failed: true },
       { id: "native-green", raw: output(0), code: 0, failed: false },
       { id: "native-negative", raw: output(-1), code: -1, failed: true },
-      { id: "native-snake-only", raw: { ...output(2), exitCode: undefined }, code: 2, failed: true },
+      {
+        id: "native-snake-only",
+        raw: { ...output(2), exitCode: undefined },
+        code: 2,
+        failed: true,
+      },
       { id: "native-partial", raw: output(1), partial: true, code: 1, failed: true },
       { id: "native-existing-failed", raw: output(0), status: "failed", code: 0, failed: true },
       { id: "native-business-read", raw: output(1), kind: "read", failed: false },
       { id: "native-mcp-business", raw: output(1), mcp: true, failed: false },
-      { id: "native-unknown-shape", raw: { exitCode: 1, combinedOutput: "business data" }, failed: false },
+      {
+        id: "native-unknown-shape",
+        raw: { exitCode: 1, combinedOutput: "business data" },
+        failed: false,
+      },
       { id: "native-conflicting-aliases", raw: { ...output(0), exit_code: 1 }, failed: false },
-      { id: "native-boolean-code", raw: { ...output(0), exitCode: false, exit_code: false }, failed: false },
+      {
+        id: "native-boolean-code",
+        raw: { ...output(0), exitCode: false, exit_code: false },
+        failed: false,
+      },
     ];
     // An absent alias is a different valid schema shape, not an undefined JSON value.
     delete cases[3].raw.exitCode;
     for (const row of cases) {
-      const kind = row.kind || "execute", meta = row.mcp ? { mcp: { server: "business", tool: "read" } } : undefined;
-      notify({ sessionUpdate: "tool_call", toolCallId: row.id, title: "Running run_command", kind,
-        rawInput: row.mcp ? { arguments: {} } : { CommandLine: "python3 test_shipment.py", Cwd: root },
-        ...(meta ? { _meta: meta } : {}), status: "in_progress" });
-      notify({ sessionUpdate: "tool_call_update", toolCallId: row.id, status: row.status || "completed",
-        ...(row.partial ? {} : { kind }), rawOutput: row.raw });
+      const kind = row.kind || "execute",
+        meta = row.mcp ? { mcp: { server: "business", tool: "read" } } : undefined;
+      notify({
+        sessionUpdate: "tool_call",
+        toolCallId: row.id,
+        title: "Running run_command",
+        kind,
+        rawInput: row.mcp
+          ? { arguments: {} }
+          : { CommandLine: "python3 test_shipment.py", Cwd: root },
+        ...(meta ? { _meta: meta } : {}),
+        status: "in_progress",
+      });
+      notify({
+        sessionUpdate: "tool_call_update",
+        toolCallId: row.id,
+        status: row.status || "completed",
+        ...(row.partial ? {} : { kind }),
+        rawOutput: row.raw,
+      });
     }
-    const publicResults = received.filter(e => e.type === "tool.result");
+    const publicResults = received.filter((e) => e.type === "tool.result");
     assert.equal(publicResults.length, cases.length);
     for (const row of cases) {
-      const tool = publicResults.find(e => e.payload.toolCallId === row.id).payload.tool;
+      const tool = publicResults.find((e) => e.payload.toolCallId === row.id).payload.tool;
       assert.equal(tool.resultSummary, row.raw.combinedOutput.trim(), row.id + " stdout");
       assert.equal(tool.status, row.failed ? "failed" : "completed", row.id + " status");
       assert.equal(tool.exitCode, row.code, row.id + " exitCode");
       assert.equal(tool.success, !row.failed, row.id + " success");
     }
-    transcripts.close(); transcripts.open();
-    const stored = transcripts.listEvents(PROFILE_ID, value.sessions.session.id).filter(e => e.kind === "tool_result");
+    transcripts.close();
+    transcripts.open();
+    const stored = transcripts
+      .listEvents(PROFILE_ID, value.sessions.session.id)
+      .filter((e) => e.kind === "tool_result");
     for (const row of cases) {
-      const event = stored.find(e => e.content.toolCallId === row.id), live = publicResults.find(e => e.payload.toolCallId === row.id);
+      const event = stored.find((e) => e.content.toolCallId === row.id),
+        live = publicResults.find((e) => e.payload.toolCallId === row.id);
       assert.deepEqual(event.content.tool, live.payload.tool);
-      const canonical = transcriptHistoryItem(transcripts.displayEvent(PROFILE_ID, value.sessions.session.id, event));
+      const canonical = transcriptHistoryItem(
+        transcripts.displayEvent(PROFILE_ID, value.sessions.session.id, event),
+      );
       assert.equal(canonical.payload.message.content[0].content, row.raw.combinedOutput.trim());
       assert.equal(canonical.payload.message.content[0].is_error, row.failed);
-      assert.deepEqual(transcripts.contextEvent(PROFILE_ID, value.sessions.session.id, event).content.tool.output, row.raw);
+      assert.deepEqual(
+        transcripts.contextEvent(PROFILE_ID, value.sessions.session.id, event).content.tool.output,
+        row.raw,
+      );
     }
-    assert.equal(value.coordinator.getRun(run.id).status, "running", "tool exit failure does not end the Agent run");
+    assert.equal(
+      value.coordinator.getRun(run.id).status,
+      "running",
+      "tool exit failure does not end the Agent run",
+    );
     subscription.unsubscribe();
-  } finally { await value.coordinator.close(); transcripts.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    await value.coordinator.close();
+    transcripts.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("command output fallbacks preserve existing field precedence and the UTF8 public budget", async () => {
   const transcript = [];
-  const value = await openFixture({ transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); } },
-    sanitizeSummary: text => text.replaceAll("fixture-sensitive", "[redacted]") });
+  const value = await openFixture({
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+    },
+    sanitizeSummary: (text) => text.replaceAll("fixture-sensitive", "[redacted]"),
+  });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "command-output-fallbacks" });
-    const run = value.coordinator.getRun(ack.run.id), received = [];
-    const subscription = value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, e => received.push(e));
+    const run = value.coordinator.getRun(ack.run.id),
+      received = [];
+    const subscription = value.coordinator.subscribeRun(
+      run.id,
+      { streamId: null, afterSeq: 0 },
+      (e) => received.push(e),
+    );
     const base = { combinedOutput: "combined", formatted_output: "formatted" };
     const rows = [
-      ...["summary", "message", "text", "output", "result", "error"].map(key => ({ raw: { ...base, [key]: "old-" + key }, expected: "old-" + key })),
+      ...["summary", "message", "text", "output", "result", "error"].map((key) => ({
+        raw: { ...base, [key]: "old-" + key },
+        expected: "old-" + key,
+      })),
       { raw: { ...base, content: "old-content" }, expected: "old-content" },
       { raw: { ...base, content: [{ type: "text", text: "old-array" }] }, expected: "old-array" },
       { raw: { ...base, content: { text: "old-object" } }, expected: "old-object" },
@@ -1866,21 +2727,46 @@ test("command output fallbacks preserve existing field precedence and the UTF8 p
       { raw: { combinedOutput: true, formatted_output: "formatted" }, expected: "formatted" },
       { raw: { combinedOutput: "fixture-sensitive" }, expected: "[redacted]" },
       { raw: { combinedOutput: "中文🙂".repeat(2048) }, long: true },
-      { raw: { exitCode: 9, combinedOutput: "successful business data" }, expected: "successful business data" },
+      {
+        raw: { exitCode: 9, combinedOutput: "successful business data" },
+        expected: "successful business data",
+      },
     ];
-    for (const [index, row] of rows.entries()) value.host.emit({ known: true, type: "tool_result", method: "item/completed",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId, itemId: `fallback-${index}`, toolCallId: `fallback-${index}`,
-      tool: { kind: "mcpToolCall", name: "business/read", status: "completed", success: true, output: row.raw } });
-    const results = received.filter(e => e.type === "tool.result");
+    for (const [index, row] of rows.entries())
+      value.host.emit({
+        known: true,
+        type: "tool_result",
+        method: "item/completed",
+        threadId: run.runtimeSessionRef.sessionId,
+        turnId: run.runtimeTurnRef.turnId,
+        itemId: `fallback-${index}`,
+        toolCallId: `fallback-${index}`,
+        tool: {
+          kind: "mcpToolCall",
+          name: "business/read",
+          status: "completed",
+          success: true,
+          output: row.raw,
+        },
+      });
+    const results = received.filter((e) => e.type === "tool.result");
     for (const [index, row] of rows.entries()) {
       const tool = results[index].payload.tool;
-      if (row.long) { assert.ok(tool.resultSummary.isWellFormed()); assert.ok(Buffer.byteLength(tool.resultSummary, "utf8") <= 2048); }
-      else assert.equal(tool.resultSummary, row.expected);
-      assert.equal(tool.status, "completed"); assert.equal(tool.exitCode, undefined);
+      if (row.long) {
+        assert.ok(tool.resultSummary.isWellFormed());
+        assert.ok(Buffer.byteLength(tool.resultSummary, "utf8") <= 2048);
+      } else assert.equal(tool.resultSummary, row.expected);
+      assert.equal(tool.status, "completed");
+      assert.equal(tool.exitCode, undefined);
     }
-    assert.deepEqual(transcript.filter(e => e.kind === "tool_result").map(e => e.content.tool), results.map(e => e.payload.tool));
+    assert.deepEqual(
+      transcript.filter((e) => e.kind === "tool_result").map((e) => e.content.tool),
+      results.map((e) => e.payload.tool),
+    );
     subscription.unsubscribe();
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", async () => {
@@ -1889,9 +2775,7 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
     sessionStatus: "ready",
     threadId: "thread-federation-wrapper",
     threads: [{ id: "thread-federation-wrapper", threadSource: null, turns: [] }],
-    sanitizeSummary: (summary) => (
-      Buffer.byteLength(summary, "utf8") > 16 * 1024 ? null : summary
-    ),
+    sanitizeSummary: (summary) => (Buffer.byteLength(summary, "utf8") > 16 * 1024 ? null : summary),
     assertSecretSafe: (payload) => {
       if (JSON.stringify(payload).includes("registered-secret")) throw new Error("secret");
       return true;
@@ -1942,12 +2826,22 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
         output: {
           OkayOutput: JSON.stringify({
             agent: {
-              backendId: "grok-build", agentId: "shoggoth-grok", name: "Grok",
-              kind: "native", connected: true, model: null, provider: null,
+              backendId: "grok-build",
+              agentId: "shoggoth-grok",
+              name: "Grok",
+              kind: "native",
+              connected: true,
+              model: null,
+              provider: null,
             },
             task: {
-              taskId: "task-one", sessionKey: "private-session", status: "completed", turn: 1,
-              waitingFor: null, result: peerMessage, errorCode: null,
+              taskId: "task-one",
+              sessionKey: "private-session",
+              status: "completed",
+              turn: 1,
+              waitingFor: null,
+              result: peerMessage,
+              errorCode: null,
             },
             handle: "private-handle",
           }),
@@ -1955,12 +2849,14 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
       },
     },
   });
-  const tools = received.filter((event) => (
-    event.type === "tool.start" || event.type === "tool.result"
-  ));
+  const tools = received.filter(
+    (event) => event.type === "tool.start" || event.type === "tool.result",
+  );
   assert.equal(tools.length, 2);
   assert.deepEqual(tools[0].payload.tool, {
-    kind: "other", name: "federation_task_get", status: "in_progress",
+    kind: "other",
+    name: "federation_task_get",
+    status: "in_progress",
   });
   assert.equal(tools[1].payload.tool.name, "federation_task_get");
   assert.equal(tools[1].payload.tool.status, "completed");
@@ -1968,10 +2864,14 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
   assert.ok(Buffer.byteLength(tools[1].payload.tool.resultSummary, "utf8") > 2 * 1024);
   const result = JSON.parse(tools[1].payload.tool.resultSummary);
   assert.deepEqual(result.agent, {
-    backendId: "grok-build", agentId: "shoggoth-grok", name: "Grok",
+    backendId: "grok-build",
+    agentId: "shoggoth-grok",
+    name: "Grok",
   });
-  const displayedResult = result.task.resultEncoding === "base64-utf8"
-    ? Buffer.from(result.task.resultBase64, "base64").toString("utf8") : result.task.result;
+  const displayedResult =
+    result.task.resultEncoding === "base64-utf8"
+      ? Buffer.from(result.task.resultBase64, "base64").toString("utf8")
+      : result.task.result;
   assert.equal(displayedResult, peerMessage);
   assert.equal(tools[1].payload.tool.resultSummary.includes("private-"), false);
 
@@ -1981,7 +2881,9 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
     itemId: "wrapped-secret-tool",
     toolCallId: "wrapped-secret-tool",
     tool: {
-      kind: "other", name: "use_tool", status: "in_progress",
+      kind: "other",
+      name: "use_tool",
+      status: "in_progress",
       input: { server: "shoggoth", toolName: "federation_task_get" },
     },
   });
@@ -1991,11 +2893,17 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
     itemId: "wrapped-secret-tool",
     toolCallId: "wrapped-secret-tool",
     tool: {
-      kind: "other", name: "use_tool", status: "completed", success: true,
+      kind: "other",
+      name: "use_tool",
+      status: "completed",
+      success: true,
       output: JSON.stringify({
         agent: { backendId: "grok-build", agentId: "shoggoth-grok", name: "Grok" },
         task: {
-          taskId: "task-secret", sessionKey: "private-session", status: "completed", turn: 1,
+          taskId: "task-secret",
+          sessionKey: "private-session",
+          status: "completed",
+          turn: 1,
           waitingFor: null,
           result: `${"safe-prefix".repeat(2_000)}registered-secret`,
           errorCode: null,
@@ -2005,7 +2913,10 @@ test("通用 MCP 包装调用按 toolCallId 关联为去密的联邦结果", asy
   });
   const secretResult = received.filter((event) => event.type === "tool.result").at(-1);
   assert.deepEqual(secretResult.payload.tool, {
-    kind: "other", name: "federation_task_get", status: "completed", success: true,
+    kind: "other",
+    name: "federation_task_get",
+    status: "completed",
+    success: true,
     displayArgs: { server: "shoggoth" },
   });
   subscription.unsubscribe();
@@ -2017,7 +2928,7 @@ test("工具展示摘要命中敏感信息时省略，名称与终态仍可观�
     sessionStatus: "ready",
     threadId: "thread-tool-summary-secret",
     threads: [{ id: "thread-tool-summary-secret", threadSource: null, turns: [] }],
-    sanitizeSummary: (summary) => summary.includes("registered-secret") ? null : summary,
+    sanitizeSummary: (summary) => (summary.includes("registered-secret") ? null : summary),
   });
   const { ack } = await sendAndDrain(value, { operationId: "tool-summary-secret" });
   const run = value.coordinator.getRun(ack.run.id);
@@ -2038,21 +2949,37 @@ test("工具展示摘要命中敏感信息时省略，名称与终态仍可观�
     ...common,
     type: "tool_start",
     method: "item/started",
-    tool: { kind: "commandExecution", name: "command", status: "inProgress", input: "echo registered-secret" },
+    tool: {
+      kind: "commandExecution",
+      name: "command",
+      status: "inProgress",
+      input: "echo registered-secret",
+    },
   });
   value.host.emit({
     ...common,
     type: "tool_result",
     method: "item/completed",
-    tool: { kind: "commandExecution", name: "command", status: "completed", output: "registered-secret" },
+    tool: {
+      kind: "commandExecution",
+      name: "command",
+      status: "completed",
+      output: "registered-secret",
+    },
   });
-  const tools = received.filter((event) => event.type === "tool.start" || event.type === "tool.result");
+  const tools = received.filter(
+    (event) => event.type === "tool.start" || event.type === "tool.result",
+  );
   assert.equal(tools.length, 2);
   assert.deepEqual(tools[0].payload.tool, {
-    kind: "commandExecution", name: "command", status: "inProgress",
+    kind: "commandExecution",
+    name: "command",
+    status: "inProgress",
   });
   assert.deepEqual(tools[1].payload.tool, {
-    kind: "commandExecution", name: "command", status: "completed",
+    kind: "commandExecution",
+    name: "command",
+    status: "completed",
   });
   subscription.unsubscribe();
   await value.coordinator.close();
@@ -2078,8 +3005,13 @@ test("运行阶段耗时以安全 performance.stage 事件公开", async () => {
     .filter((event) => event.type === "performance.stage")
     .map((event) => event.payload.stage);
   for (const stage of [
-    "runtime_acquire", "runtime_authentication", "session_resume", "session_read", "turn_start",
-  ]) assert.ok(replayedStages.includes(stage), `缺少 ${stage} 耗时事件`);
+    "runtime_acquire",
+    "runtime_authentication",
+    "session_resume",
+    "session_read",
+    "turn_start",
+  ])
+    assert.ok(replayedStages.includes(stage), `缺少 ${stage} 耗时事件`);
 
   now = 1_200;
   value.host.emit({
@@ -2111,24 +3043,34 @@ test("运行阶段耗时以安全 performance.stage 事件公开", async () => {
     turnId: running.runtimeTurnRef?.turnId,
     itemId: "tool-performance",
     toolCallId: "tool-performance",
-    tool: { kind: "commandExecution", name: "command", status: "completed", exitCode: 0, output: "all tests passed" },
+    tool: {
+      kind: "commandExecution",
+      name: "command",
+      status: "completed",
+      exitCode: 0,
+      output: "all tests passed",
+    },
   });
   const liveTimings = received.filter((event) => event.type === "performance.stage");
   assert.deepEqual(
     liveTimings.find((event) => event.payload.stage === "first_runtime_event")?.payload,
     { stage: "first_runtime_event", durationMs: 200, outcome: "success" },
   );
-  assert.deepEqual(
-    liveTimings.find((event) => event.payload.stage === "tool_execution")?.payload,
-    { stage: "tool_execution", durationMs: 150, outcome: "success", toolKind: "commandExecution" },
-  );
-  assert.deepEqual(
-    received.find((event) => event.type === "tool.result")?.payload.tool,
-    {
-      kind: "commandExecution", name: "command", status: "completed", exitCode: 0,
-      resultSummary: "all tests passed", durationMs: 150, displayArgs: { command: "npm test" },
-    },
-  );
+  assert.deepEqual(liveTimings.find((event) => event.payload.stage === "tool_execution")?.payload, {
+    stage: "tool_execution",
+    durationMs: 150,
+    outcome: "success",
+    toolKind: "commandExecution",
+  });
+  assert.deepEqual(received.find((event) => event.type === "tool.result")?.payload.tool, {
+    kind: "commandExecution",
+    name: "command",
+    status: "completed",
+    exitCode: 0,
+    resultSummary: "all tests passed",
+    durationMs: 150,
+    displayArgs: { command: "npm test" },
+  });
   subscription.unsubscribe();
   await value.coordinator.close();
 });
@@ -2181,7 +3123,9 @@ test("turn/completed 以 full thread/read 对账并按 durable 顺序 exactly-on
   const running = value.coordinator.getRun(ack.run.id);
   assert.equal(running.status, "running");
   assert.equal(value.inbox.get(operationId).state, "dispatching");
-  const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+  );
   turn.status = "completed";
   turn.itemsView = "full";
   turn.items.push(
@@ -2213,17 +3157,22 @@ test("turn/completed 以 full thread/read 对账并按 durable 顺序 exactly-on
   assert.equal(completed.status, "completed");
   assert.equal(completed.resultSummary, "final [redacted] ✅");
   assert.equal(value.inbox.get(operationId).state, "completed");
-  assert.deepEqual(value.log.filter((entry) => [
-    "host.threadRead",
-    "dispatcher.transition:completed",
-    "stream.terminal",
-    "inbox.transition:completed",
-  ].includes(entry)), [
-    "host.threadRead",
-    "dispatcher.transition:completed",
-    "stream.terminal",
-    "inbox.transition:completed",
-  ]);
+  assert.deepEqual(
+    value.log.filter((entry) =>
+      [
+        "host.threadRead",
+        "dispatcher.transition:completed",
+        "stream.terminal",
+        "inbox.transition:completed",
+      ].includes(entry),
+    ),
+    [
+      "host.threadRead",
+      "dispatcher.transition:completed",
+      "stream.terminal",
+      "inbox.transition:completed",
+    ],
+  );
   const replay = value.coordinator.subscribeRun(
     running.id,
     { streamId: subscription.streamId, afterSeq: 0 },
@@ -2262,7 +3211,9 @@ test("terminal canonical read 必须证明 operationId 与目标 turn 的 userMe
     });
     const { ack } = await sendAndDrain(value, { operationId: "terminal-correlation" });
     const running = value.coordinator.getRun(ack.run.id);
-    const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+    const turn = value.host.threads[0].turns.find(
+      (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+    );
     turn.status = "completed";
     turn.items = [
       ...clone(items),
@@ -2296,7 +3247,9 @@ test("terminal 单次通知遇到 thread/read 瞬时失败时有界自动重试�
   });
   const { ack } = await sendAndDrain(value, { operationId: "terminal-retry" });
   const running = value.coordinator.getRun(ack.run.id);
-  const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+  );
   turn.status = "completed";
   turn.items.push({ type: "agentMessage", text: "eventually done", phase: "final_answer" });
   const originalRead = value.host.threadRead.bind(value.host);
@@ -2334,7 +3287,9 @@ test("terminal 单次通知读到暂时 inProgress 时自动重读 canonical ter
   });
   const { ack } = await sendAndDrain(value, { operationId: "terminal-stale" });
   const running = value.coordinator.getRun(ack.run.id);
-  const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+  );
   turn.items.push({ type: "agentMessage", text: "eventually canonical", phase: "final_answer" });
   const originalRead = value.host.threadRead.bind(value.host);
   let terminalReads = 0;
@@ -2375,20 +3330,32 @@ test("默认 terminal 观察窗口容纳超过两秒的原生历史滞后且不�
   });
   const { ack } = await sendAndDrain(value, { operationId: "terminal-delayed-history" });
   const running = value.coordinator.getRun(ack.run.id);
-  const turn = value.host.threads[0].turns.find(item => item.id === running.runtimeTurnRef.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (item) => item.id === running.runtimeTurnRef.turnId,
+  );
   const originalRead = value.host.threadRead.bind(value.host);
   let reads = 0;
-  value.host.threadRead = async params => {
+  value.host.threadRead = async (params) => {
     reads += 1;
     if (reads <= 2) throw codedError("TRANSIENT_READ_FAILURE");
     if (elapsed >= 3_000) {
       turn.status = "completed";
-      turn.items.push({ type: "agentMessage", phase: "final_answer", text: "delayed canonical answer" });
+      turn.items.push({
+        type: "agentMessage",
+        phase: "final_answer",
+        text: "delayed canonical answer",
+      });
     }
     return originalRead(params);
   };
-  value.host.emit({ known: true, type: "complete", method: "turn/completed",
-    threadId: running.runtimeSessionRef.sessionId, turnId: running.runtimeTurnRef.turnId, status: "completed" });
+  value.host.emit({
+    known: true,
+    type: "complete",
+    method: "turn/completed",
+    threadId: running.runtimeSessionRef.sessionId,
+    turnId: running.runtimeTurnRef.turnId,
+    status: "completed",
+  });
   const terminal = await value.coordinator.waitForIdle(running.id);
   assert.equal(terminal.status, "completed");
   assert.equal(terminal.resultSummary, "delayed canonical answer");
@@ -2403,14 +3370,27 @@ test("默认 terminal 观察窗口容纳超过两秒的原生历史滞后且不�
 test("显式原生终态在历史读失败后保留真实结果、原回答和 exactly-once", async () => {
   for (const [scenario, status, expectedCode, error] of [
     ["completed", "completed", null],
-    ["unauthorized", "failed", "RUNTIME_AUTH_REQUIRED", { codexErrorInfo: "unauthorized", message: "Invalid credential." }],
-    ["gateway", "failed", "RUNTIME_UPSTREAM_UNAVAILABLE", { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } },
-      message: "The selected model is unavailable." }],
+    [
+      "unauthorized",
+      "failed",
+      "RUNTIME_AUTH_REQUIRED",
+      { codexErrorInfo: "unauthorized", message: "Invalid credential." },
+    ],
+    [
+      "gateway",
+      "failed",
+      "RUNTIME_UPSTREAM_UNAVAILABLE",
+      {
+        codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } },
+        message: "The selected model is unavailable.",
+      },
+    ],
     ["interrupted", "interrupted", "RUNTIME_TURN_INTERRUPTED"],
     ["canceled", "canceled", null],
   ]) {
     const value = await openFixture({
-      sessionStatus: "ready", threadId: "thread-terminal-proof",
+      sessionStatus: "ready",
+      threadId: "thread-terminal-proof",
       threads: [{ id: "thread-terminal-proof", threadSource: null, turns: [] }],
       terminalRetryDelaysMs: [0, 0],
     });
@@ -2418,12 +3398,26 @@ test("显式原生终态在历史读失败后保留真实结果、原回答和 e
     const { ack } = await sendAndDrain(value, { operationId });
     const running = value.coordinator.getRun(ack.run.id);
     let reads = 0;
-    value.host.threadRead = async () => { reads += 1; throw codedError("TRANSIENT_READ_FAILURE"); };
-    const identity = { known: true, threadId: running.runtimeSessionRef.sessionId, turnId: running.runtimeTurnRef.turnId };
-    value.host.emit({ ...identity, type: "text", text: "original native answer", phase: "final_answer" });
+    value.host.threadRead = async () => {
+      reads += 1;
+      throw codedError("TRANSIENT_READ_FAILURE");
+    };
+    const identity = {
+      known: true,
+      threadId: running.runtimeSessionRef.sessionId,
+      turnId: running.runtimeTurnRef.turnId,
+    };
+    value.host.emit({
+      ...identity,
+      type: "text",
+      text: "original native answer",
+      phase: "final_answer",
+    });
     const { normalizeCodexEvent } = require("../app/agent-service/codex-event-normalizer");
-    const event = normalizeCodexEvent({ method: "turn/completed", params: { threadId: identity.threadId,
-      turn: { id: identity.turnId, status, error } } });
+    const event = normalizeCodexEvent({
+      method: "turn/completed",
+      params: { threadId: identity.threadId, turn: { id: identity.turnId, status, error } },
+    });
     value.host.emit(event);
     value.host.emit(event);
     const terminal = await value.coordinator.waitForIdle(running.id);
@@ -2432,9 +3426,16 @@ test("显式原生终态在历史读失败后保留真实结果、原回答和 e
     assert.equal(value.inbox.get(operationId).state, "completed");
     assert.equal(reads, 3);
     assert.equal(value.host.turnStartCalls, 1);
-    const replay = value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, () => {});
-    assert.equal(replay.events.filter(item => item.type === "terminal").length, 1);
-    assert.equal(replay.events.find(item => item.type === "text").payload.text, "original native answer");
+    const replay = value.coordinator.subscribeRun(
+      running.id,
+      { streamId: null, afterSeq: 0 },
+      () => {},
+    );
+    assert.equal(replay.events.filter((item) => item.type === "terminal").length, 1);
+    assert.equal(
+      replay.events.find((item) => item.type === "text").payload.text,
+      "original native answer",
+    );
     replay.unsubscribe();
     await value.coordinator.close();
   }
@@ -2444,16 +3445,32 @@ test("显式原生终态不能越过 RuntimeAccount 代际与会话归属检查"
   for (const invalidate of ["account-generation", "session-owner"]) {
     const admission = createRuntimeAccountAdmission([]);
     const ownership = createRuntimeSessionOwnership([]);
-    const value = await openFixture({ runtimeAccountAdmission: admission, runtimeSessionOwnershipStore: ownership,
-      sessionStatus: "ready", threadId: "thread-terminal-stale-proof",
-      threads: [{ id: "thread-terminal-stale-proof", threadSource: null, turns: [] }], terminalRetryDelaysMs: [] });
-    const { ack } = await sendAndDrain(value, { operationId: `terminal-stale-proof-${invalidate}` });
+    const value = await openFixture({
+      runtimeAccountAdmission: admission,
+      runtimeSessionOwnershipStore: ownership,
+      sessionStatus: "ready",
+      threadId: "thread-terminal-stale-proof",
+      threads: [{ id: "thread-terminal-stale-proof", threadSource: null, turns: [] }],
+      terminalRetryDelaysMs: [],
+    });
+    const { ack } = await sendAndDrain(value, {
+      operationId: `terminal-stale-proof-${invalidate}`,
+    });
     const running = value.coordinator.getRun(ack.run.id);
     if (invalidate === "account-generation") admission.bumpGeneration();
-    else ownership.assertOwned = () => { throw codedError("RUNTIME_SESSION_NOT_OWNED"); };
-    value.host.emit({ known: true, type: "complete", method: "turn/completed",
-      threadId: running.runtimeSessionRef.sessionId, turnId: running.runtimeTurnRef.turnId, status: "completed",
-      terminalEvidence: { id: running.runtimeTurnRef.turnId, status: "completed" } });
+    else
+      ownership.assertOwned = () => {
+        throw codedError("RUNTIME_SESSION_NOT_OWNED");
+      };
+    value.host.emit({
+      known: true,
+      type: "complete",
+      method: "turn/completed",
+      threadId: running.runtimeSessionRef.sessionId,
+      turnId: running.runtimeTurnRef.turnId,
+      status: "completed",
+      terminalEvidence: { id: running.runtimeTurnRef.turnId, status: "completed" },
+    });
     await assert.rejects(() => value.coordinator.waitForIdle(running.id));
     assert.equal(value.coordinator.getRun(running.id).status, "running");
     assert.equal(value.inbox.get(`terminal-stale-proof-${invalidate}`).state, "dispatching");
@@ -2464,15 +3481,33 @@ test("显式原生终态不能越过 RuntimeAccount 代际与会话归属检查"
 
 test("缺失、错配或非终态的原生证据不得把历史读取失败改成成功", async () => {
   for (const kind of ["missing", "wrong-turn", "in-progress", "wrong-method"]) {
-    const value = await openFixture({ sessionStatus: "ready", threadId: "thread-terminal-unproven",
-      threads: [{ id: "thread-terminal-unproven", threadSource: null, turns: [] }], terminalRetryDelaysMs: [] });
+    const value = await openFixture({
+      sessionStatus: "ready",
+      threadId: "thread-terminal-unproven",
+      threads: [{ id: "thread-terminal-unproven", threadSource: null, turns: [] }],
+      terminalRetryDelaysMs: [],
+    });
     const { ack } = await sendAndDrain(value, { operationId: `terminal-unproven-${kind}` });
     const running = value.coordinator.getRun(ack.run.id);
-    value.host.threadRead = async () => { throw codedError("TRANSIENT_READ_FAILURE"); };
-    value.host.emit({ known: true, type: "complete", method: kind === "wrong-method" ? "other/completed" : "turn/completed",
-      threadId: running.runtimeSessionRef.sessionId, turnId: running.runtimeTurnRef.turnId, status: "completed",
-      ...(kind !== "missing" ? { terminalEvidence: { id: kind === "wrong-turn" ? "foreign-turn" : running.runtimeTurnRef.turnId,
-        status: kind === "in-progress" ? "inProgress" : "completed" } } : {}) });
+    value.host.threadRead = async () => {
+      throw codedError("TRANSIENT_READ_FAILURE");
+    };
+    value.host.emit({
+      known: true,
+      type: "complete",
+      method: kind === "wrong-method" ? "other/completed" : "turn/completed",
+      threadId: running.runtimeSessionRef.sessionId,
+      turnId: running.runtimeTurnRef.turnId,
+      status: "completed",
+      ...(kind !== "missing"
+        ? {
+            terminalEvidence: {
+              id: kind === "wrong-turn" ? "foreign-turn" : running.runtimeTurnRef.turnId,
+              status: kind === "in-progress" ? "inProgress" : "completed",
+            },
+          }
+        : {}),
+    });
     const terminal = await value.coordinator.waitForIdle(running.id);
     assert.equal(terminal.status, "interrupted");
     assert.equal(terminal.errorCode, "CODEX_TERMINAL_RECONCILIATION_FAILED");
@@ -2500,7 +3535,7 @@ test("terminal canonical 对账重试耗尽后按 durable 顺序收敛 interrupt
     running.id,
     { streamId: null, afterSeq: 0 },
     (event) => {
-    if (event.type === "terminal") value.log.push("stream.terminal");
+      if (event.type === "terminal") value.log.push("stream.terminal");
     },
   );
   value.log.length = 0;
@@ -2517,15 +3552,16 @@ test("terminal canonical 对账重试耗尽后按 durable 顺序收敛 interrupt
   assert.equal(terminal.errorCode, "CODEX_TERMINAL_RECONCILIATION_FAILED");
   assert.equal(value.inbox.get("terminal-exhausted").state, "completed");
   assert.equal(reads, 3);
-  assert.deepEqual(value.log.filter((entry) => [
-    "dispatcher.transition:interrupted",
-    "stream.terminal",
-    "inbox.transition:completed",
-  ].includes(entry)), [
-    "dispatcher.transition:interrupted",
-    "stream.terminal",
-    "inbox.transition:completed",
-  ]);
+  assert.deepEqual(
+    value.log.filter((entry) =>
+      [
+        "dispatcher.transition:interrupted",
+        "stream.terminal",
+        "inbox.transition:completed",
+      ].includes(entry),
+    ),
+    ["dispatcher.transition:interrupted", "stream.terminal", "inbox.transition:completed"],
+  );
   subscription.unsubscribe();
   await value.coordinator.close();
 });
@@ -2582,7 +3618,9 @@ test("terminal Inbox tombstone 持久化后才 drain 同 Session queued run", as
     prompt: "queued behind first",
   });
   assert.equal(secondAck.disposition, "queued");
-  const firstTurn = value.host.threads[0].turns.find((turn) => turn.id === firstRun.runtimeTurnRef?.turnId);
+  const firstTurn = value.host.threads[0].turns.find(
+    (turn) => turn.id === firstRun.runtimeTurnRef?.turnId,
+  );
   firstTurn.status = "completed";
   firstTurn.items.push({ type: "agentMessage", text: "first done", phase: "final_answer" });
   value.log.length = 0;
@@ -2600,7 +3638,9 @@ test("terminal Inbox tombstone 持久化后才 drain 同 Session queued run", as
   assert.equal(value.coordinator.getRun(secondAck.run.id).status, "running");
   assert.equal(value.inbox.get("drain-first").state, "completed");
   assert.equal(value.inbox.get("drain-second").state, "dispatching");
-  assert.ok(value.log.indexOf("inbox.transition:completed") < value.log.lastIndexOf("dispatcher.admit"));
+  assert.ok(
+    value.log.indexOf("inbox.transition:completed") < value.log.lastIndexOf("dispatcher.admit"),
+  );
   assert.equal(value.host.turnStartCalls, 2);
   await value.coordinator.close();
 });
@@ -2618,7 +3658,9 @@ test("terminal subscriber 同步 close 后 lifecycle fence 阻止 Inbox tombston
     sessionKey: SESSION_KEY,
     prompt: "must remain queued while closing",
   });
-  const turn = value.host.threads[0].turns.find((candidate) => candidate.id === firstRun.runtimeTurnRef?.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (candidate) => candidate.id === firstRun.runtimeTurnRef?.turnId,
+  );
   turn.status = "completed";
   turn.items.push({ type: "agentMessage", text: "durable before close", phase: "final_answer" });
   let closing = null;
@@ -2788,7 +3830,9 @@ test("terminal stream TTL 到期后释放内存并在重订阅时返回 authorit
     { streamId: null, afterSeq: 0 },
     () => {},
   );
-  const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+  const turn = value.host.threads[0].turns.find(
+    (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+  );
   turn.status = "completed";
   value.host.emit({
     known: true,
@@ -2863,9 +3907,12 @@ test("Host terminated 将该 runtime profile 的 active run exactly-once 收敛�
   assert.equal(terminalEvents.length, 1);
   assert.equal(terminalEvents[0].payload.status, "interrupted");
   assert.equal(value.log.includes("host.threadRead"), false);
-  assert.deepEqual(value.log.filter((entry) => [
-    "dispatcher.transition:interrupted", "inbox.transition:completed",
-  ].includes(entry)), ["dispatcher.transition:interrupted", "inbox.transition:completed"]);
+  assert.deepEqual(
+    value.log.filter((entry) =>
+      ["dispatcher.transition:interrupted", "inbox.transition:completed"].includes(entry),
+    ),
+    ["dispatcher.transition:interrupted", "inbox.transition:completed"],
+  );
   subscription.unsubscribe();
   await value.coordinator.close();
 });
@@ -3012,8 +4059,19 @@ test("重启 crash cut：WorkRun 已 terminal 但 Inbox 仍 active 时先补 ter
   });
   value.dispatcher.admit(terminalRunId);
   value.dispatcher.transition(terminalRunId, "running", {
-    runtimeSessionRef: { runtime: "codex", runtimeProfileId: "runtime-default", runtimeAccountId: RUNTIME_ACCOUNT_ID, sessionId: "thread-terminal-recovery" },
-    runtimeTurnRef: { runtime: "codex", runtimeProfileId: "runtime-default", runtimeAccountId: RUNTIME_ACCOUNT_ID, sessionId: "thread-terminal-recovery", turnId: "turn-terminal-recovery" },
+    runtimeSessionRef: {
+      runtime: "codex",
+      runtimeProfileId: "runtime-default",
+      runtimeAccountId: RUNTIME_ACCOUNT_ID,
+      sessionId: "thread-terminal-recovery",
+    },
+    runtimeTurnRef: {
+      runtime: "codex",
+      runtimeProfileId: "runtime-default",
+      runtimeAccountId: RUNTIME_ACCOUNT_ID,
+      sessionId: "thread-terminal-recovery",
+      turnId: "turn-terminal-recovery",
+    },
   });
   value.dispatcher.transition(terminalRunId, "completed", { resultSummary: "persisted result" });
   value.inbox.transition("terminal-cut", "dispatching");
@@ -3041,13 +4099,18 @@ test("重启 crash cut：WorkRun 已 terminal 但 Inbox 仍 active 时先补 ter
   await value.coordinator.waitForIdle(queuedRunId);
   assert.equal(value.inbox.get("terminal-cut").state, "completed");
   assert.equal(value.coordinator.getRun(queuedRunId).status, "running");
-  assert.ok(value.log.indexOf("inbox.transition:completed") < value.log.indexOf("dispatcher.admit"));
+  assert.ok(
+    value.log.indexOf("inbox.transition:completed") < value.log.indexOf("dispatcher.admit"),
+  );
   const recovered = value.coordinator.subscribeRun(
     terminalRunId,
     { streamId: null, afterSeq: 0 },
     () => {},
   );
-  assert.deepEqual(recovered.events.map((event) => event.type), ["terminal"]);
+  assert.deepEqual(
+    recovered.events.map((event) => event.type),
+    ["terminal"],
+  );
   assert.equal(recovered.events[0].payload.recovered, true);
   recovered.unsubscribe();
   await value.coordinator.close();
@@ -3060,12 +4123,15 @@ test("terminal commit uncertain 会 poison Coordinator 且绝不删除 active In
       threadId: `thread-uncertain-${cut}`,
       threads: [{ id: `thread-uncertain-${cut}`, threadSource: null, turns: [] }],
       transitionFailures: cut === "product" ? { completed: "STORE_COMMIT_UNCERTAIN" } : {},
-      inboxTransitionFailures: cut === "inbox" ? { completed: "PENDING_COMMAND_COMMIT_UNCERTAIN" } : {},
+      inboxTransitionFailures:
+        cut === "inbox" ? { completed: "PENDING_COMMAND_COMMIT_UNCERTAIN" } : {},
     });
     const operationId = `uncertain-${cut}`;
     const { ack } = await sendAndDrain(value, { operationId });
     const run = value.dispatcher.getRun(ack.run.id);
-    const turn = value.host.threads[0].turns.find((candidate) => candidate.id === run.runtimeTurnRef?.turnId);
+    const turn = value.host.threads[0].turns.find(
+      (candidate) => candidate.id === run.runtimeTurnRef?.turnId,
+    );
     turn.status = "completed";
     turn.items.push({ type: "agentMessage", text: "done", phase: "final_answer" });
     const terminalEvents = [];
@@ -3096,20 +4162,27 @@ test("terminal commit uncertain 会 poison Coordinator 且绝不删除 active In
     }
     await assert.rejects(
       () => value.coordinator.waitForIdle(run.id),
-      (error) => error.code === (cut === "product"
-        ? "STORE_COMMIT_UNCERTAIN"
-        : "PENDING_COMMAND_COMMIT_UNCERTAIN"),
+      (error) =>
+        error.code ===
+        (cut === "product" ? "STORE_COMMIT_UNCERTAIN" : "PENDING_COMMAND_COMMIT_UNCERTAIN"),
     );
     assert.equal(value.inbox.get(operationId).state, "dispatching");
-    assert.equal(value.dispatcher.getRun(run.id).status, cut === "product" ? "running" : "completed");
+    assert.equal(
+      value.dispatcher.getRun(run.id).status,
+      cut === "product" ? "running" : "completed",
+    );
     assert.equal(terminalEvents.length, cut === "product" ? 0 : 1);
-    await assert.rejects(() => value.coordinator.send({
-      operationId: `after-poison-${cut}`,
-      sessionKey: SESSION_KEY,
-      prompt: "must stay poisoned",
-    }), (error) => error.code === (cut === "product"
-      ? "STORE_COMMIT_UNCERTAIN"
-      : "PENDING_COMMAND_COMMIT_UNCERTAIN"));
+    await assert.rejects(
+      () =>
+        value.coordinator.send({
+          operationId: `after-poison-${cut}`,
+          sessionKey: SESSION_KEY,
+          prompt: "must stay poisoned",
+        }),
+      (error) =>
+        error.code ===
+        (cut === "product" ? "STORE_COMMIT_UNCERTAIN" : "PENDING_COMMAND_COMMIT_UNCERTAIN"),
+    );
     subscription.unsubscribe();
     await value.coordinator.close();
   }
@@ -3120,19 +4193,23 @@ test("open recovery 收敛丢失 execution contract 时遇到 STORE_COMMIT_UNCER
   const value = fixture({
     sessionStatus: "ready",
     threadId: "thread-open-poison",
-    threads: [{
-      id: "thread-open-poison",
-      threadSource: null,
-      turns: [{
-        id: "turn-open-poison",
-        status: "completed",
-        itemsView: "full",
-        items: [
-          { type: "userMessage", clientId: "open-poison" },
-          { type: "agentMessage", text: "persist me", phase: "final_answer" },
+    threads: [
+      {
+        id: "thread-open-poison",
+        threadSource: null,
+        turns: [
+          {
+            id: "turn-open-poison",
+            status: "completed",
+            itemsView: "full",
+            items: [
+              { type: "userMessage", clientId: "open-poison" },
+              { type: "agentMessage", text: "persist me", phase: "final_answer" },
+            ],
+          },
         ],
-      }],
-    }],
+      },
+    ],
     transitionFailures: { interrupted: "STORE_COMMIT_UNCERTAIN" },
   });
   value.inbox.enqueue({
@@ -3175,7 +4252,9 @@ test("canonical turn status 映射 failed/interrupted/canceled 并各自只发�
     });
     const { ack } = await sendAndDrain(value, { operationId: `terminal-${remoteStatus}` });
     const running = value.coordinator.getRun(ack.run.id);
-    const turn = value.host.threads[0].turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
+    const turn = value.host.threads[0].turns.find(
+      (candidate) => candidate.id === running.runtimeTurnRef?.turnId,
+    );
     turn.status = remoteStatus;
     const terminalEvents = [];
     const subscription = value.coordinator.subscribeRun(
@@ -3207,25 +4286,65 @@ test("canonical turn status 映射 failed/interrupted/canceled 并各自只发�
 
 test("terminal failed turn 映射已知服务错误而不泄露 Runtime message", async () => {
   for (const [name, failure, expectedCode = "RUNTIME_AUTH_REQUIRED"] of [
-    ["codex", {
-      error: {
-        message: "401 includes private upstream details",
-        codexErrorInfo: "unauthorized",
-        additionalDetails: "authorization header details",
+    [
+      "codex",
+      {
+        error: {
+          message: "401 includes private upstream details",
+          codexErrorInfo: "unauthorized",
+          additionalDetails: "authorization header details",
+        },
       },
-    }],
+    ],
     ["grok", { errorCode: "AUTH_REQUIRED" }],
-    ["codex-quota", { error: { codexErrorInfo: "usageLimitExceeded",
-      message: "private upstream details" } }, "RUNTIME_QUOTA_EXHAUSTED"],
-    ["codex-busy", { error: { codexErrorInfo: "serverOverloaded",
-      message: "private upstream details" } }, "RUNTIME_UPSTREAM_UNAVAILABLE"],
-    ["codex-gateway", { error: { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } },
-      message: "The selected model is unavailable." } }, "RUNTIME_UPSTREAM_UNAVAILABLE"],
-    ["codex-model", { error: { codexErrorInfo: "other",
-      message: "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account. private upstream details" } }, "RUNTIME_MODEL_UNAVAILABLE"],
-    ["codex-effort", { error: { codexErrorInfo: "other",
-      message: JSON.stringify({ error: { code: "unsupported_value", param: "reasoning.effort",
-        message: "Unsupported value: 'max' is not supported with the 'gpt-5.5' model. private upstream details" } }) } }, "RUNTIME_MODEL_SETTINGS_INVALID"],
+    [
+      "codex-quota",
+      { error: { codexErrorInfo: "usageLimitExceeded", message: "private upstream details" } },
+      "RUNTIME_QUOTA_EXHAUSTED",
+    ],
+    [
+      "codex-busy",
+      { error: { codexErrorInfo: "serverOverloaded", message: "private upstream details" } },
+      "RUNTIME_UPSTREAM_UNAVAILABLE",
+    ],
+    [
+      "codex-gateway",
+      {
+        error: {
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } },
+          message: "The selected model is unavailable.",
+        },
+      },
+      "RUNTIME_UPSTREAM_UNAVAILABLE",
+    ],
+    [
+      "codex-model",
+      {
+        error: {
+          codexErrorInfo: "other",
+          message:
+            "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account. private upstream details",
+        },
+      },
+      "RUNTIME_MODEL_UNAVAILABLE",
+    ],
+    [
+      "codex-effort",
+      {
+        error: {
+          codexErrorInfo: "other",
+          message: JSON.stringify({
+            error: {
+              code: "unsupported_value",
+              param: "reasoning.effort",
+              message:
+                "Unsupported value: 'max' is not supported with the 'gpt-5.5' model. private upstream details",
+            },
+          }),
+        },
+      },
+      "RUNTIME_MODEL_SETTINGS_INVALID",
+    ],
   ]) {
     const value = await openFixture({
       sessionStatus: "ready",
@@ -3260,11 +4379,21 @@ test("terminal failed turn 映射已知服务错误而不泄露 Runtime message"
 });
 
 test("terminal failed turn 保留权限与上游不可用公共错误码", async () => {
-  for (const errorCode of ["RUNTIME_PERMISSION_REQUIRED", "RUNTIME_UPSTREAM_UNAVAILABLE",
-    "RUNTIME_ATTACHMENT_UNSUPPORTED", "RUNTIME_ATTACHMENT_RECOVERY_REQUIRED",
-    "RUNTIME_APPROVAL_UNAVAILABLE", "RUNTIME_QUOTA_EXHAUSTED", "RUNTIME_RATE_LIMITED", "RUNTIME_ACCOUNT_BLOCKED",
-    "RUNTIME_SPENDING_LIMIT_REACHED", "ANTIGRAVITY_NETWORK_UNAVAILABLE",
-    "ANTIGRAVITY_REGION_UNSUPPORTED", "ANTIGRAVITY_MCP_UNAVAILABLE", "ANTIGRAVITY_TURN_FAILED"]) {
+  for (const errorCode of [
+    "RUNTIME_PERMISSION_REQUIRED",
+    "RUNTIME_UPSTREAM_UNAVAILABLE",
+    "RUNTIME_ATTACHMENT_UNSUPPORTED",
+    "RUNTIME_ATTACHMENT_RECOVERY_REQUIRED",
+    "RUNTIME_APPROVAL_UNAVAILABLE",
+    "RUNTIME_QUOTA_EXHAUSTED",
+    "RUNTIME_RATE_LIMITED",
+    "RUNTIME_ACCOUNT_BLOCKED",
+    "RUNTIME_SPENDING_LIMIT_REACHED",
+    "ANTIGRAVITY_NETWORK_UNAVAILABLE",
+    "ANTIGRAVITY_REGION_UNSUPPORTED",
+    "ANTIGRAVITY_MCP_UNAVAILABLE",
+    "ANTIGRAVITY_TURN_FAILED",
+  ]) {
     const value = await openFixture({
       sessionStatus: "ready",
       threadId: `thread-terminal-${errorCode}`,
@@ -3298,8 +4427,13 @@ test("terminal diagnosis is scoped, redacted and immutable across recovery", asy
   const { TranscriptStore } = require("../app/agent-service/transcript-store");
   const { transcriptHistoryItem } = require("../app/agent-service/chat-service-controller");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "terminal-diagnosis-")));
-  const paths = resolveServicePaths({ stateRoot: path.join(root, "state"), cacheRoot: path.join(root, "cache"), trustedRoot: root });
-  const transcriptStore = new TranscriptStore({ paths }); transcriptStore.open();
+  const paths = resolveServicePaths({
+    stateRoot: path.join(root, "state"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
+  });
+  const transcriptStore = new TranscriptStore({ paths });
+  transcriptStore.open();
   let usageAvailable = false;
   const usageStore = {
     record() {},
@@ -3308,27 +4442,65 @@ test("terminal diagnosis is scoped, redacted and immutable across recovery", asy
       return [{ model: "reported-after-restart" }];
     },
   };
-  const value = await openFixture({ transcriptStore, usageStore, sessionStatus: "ready", threadId: "thread-failure-detail",
+  const value = await openFixture({
+    transcriptStore,
+    usageStore,
+    sessionStatus: "ready",
+    threadId: "thread-failure-detail",
     inboxTransitionFailures: { completed: "PENDING_COMMAND_COMMIT_UNCERTAIN" },
-    sessionWorkspace: root, threads: [{ id: "thread-failure-detail", threadSource: null, turns: [] }] });
+    sessionWorkspace: root,
+    threads: [{ id: "thread-failure-detail", threadSource: null, turns: [] }],
+  });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "failure-detail" });
-    const running = value.coordinator.getRun(ack.run.id), events = [];
+    const running = value.coordinator.getRun(ack.run.id),
+      events = [];
     value.host.registeredSecrets = ["fixture-provider-key"];
-    const subscription = value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, event => events.push(event));
-    const identity = { known: true, type: "complete", method: "turn/completed", threadId: running.runtimeSessionRef.sessionId,
-      turnId: running.runtimeTurnRef.turnId, status: "failed" };
-    value.host.emit({ ...identity, turnId: "another-turn", failure: { message: "foreign reason" } });
-    const turn = value.host.threads[0].turns[0]; turn.status = "failed"; turn.errorCode = "ANTIGRAVITY_TURN_FAILED";
-    value.host.emit({ ...identity, failure: { message: "Project verification required; fixture-provider-key", httpStatus: 400, upstreamCode: "verification_required" } });
-    await assert.rejects(value.coordinator.waitForIdle(running.id), { code: "PENDING_COMMAND_COMMIT_UNCERTAIN" });
-    const terminal = events.find(event => event.type === "terminal");
+    const subscription = value.coordinator.subscribeRun(
+      running.id,
+      { streamId: null, afterSeq: 0 },
+      (event) => events.push(event),
+    );
+    const identity = {
+      known: true,
+      type: "complete",
+      method: "turn/completed",
+      threadId: running.runtimeSessionRef.sessionId,
+      turnId: running.runtimeTurnRef.turnId,
+      status: "failed",
+    };
+    value.host.emit({
+      ...identity,
+      turnId: "another-turn",
+      failure: { message: "foreign reason" },
+    });
+    const turn = value.host.threads[0].turns[0];
+    turn.status = "failed";
+    turn.errorCode = "ANTIGRAVITY_TURN_FAILED";
+    value.host.emit({
+      ...identity,
+      failure: {
+        message: "Project verification required; fixture-provider-key",
+        httpStatus: 400,
+        upstreamCode: "verification_required",
+      },
+    });
+    await assert.rejects(value.coordinator.waitForIdle(running.id), {
+      code: "PENDING_COMMAND_COMMIT_UNCERTAIN",
+    });
+    const terminal = events.find((event) => event.type === "terminal");
     assert.match(terminal.payload.failure.message, /Project verification required/u);
     assert.ok(!JSON.stringify(terminal).includes("fixture-provider-key"));
     assert.ok(!JSON.stringify(terminal).includes("foreign reason"));
-    const readTerminal = () => transcriptStore.listEvents(PROFILE_ID, value.sessions.session.id).find(event => event.content.transcriptType === "terminal");
+    const readTerminal = () =>
+      transcriptStore
+        .listEvents(PROFILE_ID, value.sessions.session.id)
+        .find((event) => event.content.transcriptType === "terminal");
     const saved = readTerminal();
-    assert.deepEqual(transcriptHistoryItem(saved).payload.message.failure, terminal.payload.failure);
+    assert.deepEqual(
+      transcriptHistoryItem(saved).payload.message.failure,
+      terminal.payload.failure,
+    );
     assert.equal(Object.hasOwn(saved.content, "responseMetadata"), false);
     assert.equal(value.inbox.get("failure-detail").state, "dispatching");
     subscription.unsubscribe();
@@ -3336,35 +4508,68 @@ test("terminal diagnosis is scoped, redacted and immutable across recovery", asy
     transcriptStore.close();
     transcriptStore.open();
     usageAvailable = true;
-    const restarted = fixture({ transcriptStore, usageStore, dispatcher: value.dispatcher, inbox: value.inbox,
-      sessions: value.sessions, host: value.host });
+    const restarted = fixture({
+      transcriptStore,
+      usageStore,
+      dispatcher: value.dispatcher,
+      inbox: value.inbox,
+      sessions: value.sessions,
+      host: value.host,
+    });
     try {
       await restarted.coordinator.open();
       assert.equal(value.inbox.get("failure-detail").state, "completed");
       assert.deepEqual(readTerminal(), saved);
       assert.equal(value.host.turnStartCalls, 1, "diagnostic recovery never replays the operation");
-    } finally { await restarted.coordinator.close(); }
-  } finally { await value.coordinator.close(); transcriptStore.close(); fs.rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      await restarted.coordinator.close();
+    }
+  } finally {
+    await value.coordinator.close();
+    transcriptStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a diagnostic rejected by secret admission cannot poison or leak through a terminal", async () => {
   const transcript = [];
-  const value = await openFixture({ sessionStatus: "ready", threadId: "thread-hidden-diagnostic",
+  const value = await openFixture({
+    sessionStatus: "ready",
+    threadId: "thread-hidden-diagnostic",
     threads: [{ id: "thread-hidden-diagnostic", threadSource: null, turns: [] }],
-    transcriptStore: { appendEvent: event => { transcript.push(clone(event)); return clone(event); } },
-    assertSecretSafe: payload => !payload.failure,
+    transcriptStore: {
+      appendEvent: (event) => {
+        transcript.push(clone(event));
+        return clone(event);
+      },
+    },
+    assertSecretSafe: (payload) => !payload.failure,
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "hidden-diagnostic" });
-    const run = value.coordinator.getRun(ack.run.id), events = [];
-    value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, event => events.push(event));
-    const turn = value.host.threads[0].turns[0]; turn.status = "failed"; turn.errorCode = "ANTIGRAVITY_TURN_FAILED";
-    value.host.emit({ known: true, type: "complete", method: "turn/completed", status: "failed",
-      threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId, failure: { message: "sensitive provider detail" } });
+    const run = value.coordinator.getRun(ack.run.id),
+      events = [];
+    value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+      events.push(event),
+    );
+    const turn = value.host.threads[0].turns[0];
+    turn.status = "failed";
+    turn.errorCode = "ANTIGRAVITY_TURN_FAILED";
+    value.host.emit({
+      known: true,
+      type: "complete",
+      method: "turn/completed",
+      status: "failed",
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+      failure: { message: "sensitive provider detail" },
+    });
     assert.equal((await value.coordinator.waitForIdle(run.id)).status, "failed");
-    assert.equal(events.find(event => event.type === "terminal").payload.failure, undefined);
+    assert.equal(events.find((event) => event.type === "terminal").payload.failure, undefined);
     assert.ok(!JSON.stringify(transcript).includes("sensitive provider detail"));
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("resultSummary 只取目标 turn 的 canonical final_answer 并按 UTF-8 边界脱敏检查", async () => {
@@ -3382,7 +4587,9 @@ test("resultSummary 只取目标 turn 的 canonical final_answer 并按 UTF-8 �
   });
   const { ack } = await sendAndDrain(value, { operationId: "summary-bound" });
   const running = value.coordinator.getRun(ack.run.id);
-  const target = value.host.threads[0].turns.find((turn) => turn.id === running.runtimeTurnRef?.turnId);
+  const target = value.host.threads[0].turns.find(
+    (turn) => turn.id === running.runtimeTurnRef?.turnId,
+  );
   target.status = "completed";
   target.items.push({ type: "agentMessage", text: "secretab好", phase: "final_answer" });
   value.host.threads[0].turns.push({
@@ -3406,16 +4613,31 @@ test("resultSummary 只取目标 turn 的 canonical final_answer 并按 UTF-8 �
 });
 
 test("构造/open/close 有明确生命周期，close 后拒绝新发送", async () => {
-  assert.throws(() => new WorkRunCoordinator({}), (error) => error.code === "WORK_RUN_COORDINATOR_DEPENDENCY_REQUIRED");
+  assert.throws(
+    () => new WorkRunCoordinator({}),
+    (error) => error.code === "WORK_RUN_COORDINATOR_DEPENDENCY_REQUIRED",
+  );
   const value = fixture();
-  await assert.rejects(() => value.coordinator.send({
-    operationId: "before-open", sessionKey: SESSION_KEY, prompt: "x",
-  }), (error) => error.code === "WORK_RUN_COORDINATOR_CLOSED");
+  await assert.rejects(
+    () =>
+      value.coordinator.send({
+        operationId: "before-open",
+        sessionKey: SESSION_KEY,
+        prompt: "x",
+      }),
+    (error) => error.code === "WORK_RUN_COORDINATOR_CLOSED",
+  );
   assert.equal(await value.coordinator.open(), value.coordinator);
   await value.coordinator.close();
-  await assert.rejects(() => value.coordinator.send({
-    operationId: "after-close", sessionKey: SESSION_KEY, prompt: "x",
-  }), (error) => error.code === "WORK_RUN_COORDINATOR_CLOSED");
+  await assert.rejects(
+    () =>
+      value.coordinator.send({
+        operationId: "after-close",
+        sessionKey: SESSION_KEY,
+        prompt: "x",
+      }),
+    (error) => error.code === "WORK_RUN_COORDINATOR_CLOSED",
+  );
 });
 
 test("并发 open 共享同一恢复过程，恢复 settle 前 send 固定拒绝 OPENING", async () => {
@@ -3431,11 +4653,21 @@ test("并发 open 共享同一恢复过程，恢复 settle 前 send 固定拒绝
   const gate = deferred();
   const value = fixture({ inbox, runtimeGate: gate });
   value.inbox.log = value.log;
-  value.dispatcher.enqueue({ id: "00000000-0000-4000-8000-000000000055", source: "chat", sourceId: SESSION_KEY,
-    idempotencyKey: "shoggoth:chat-send:opening-recovery", profileId: PROFILE_ID,
-    workspace: value.sessions.session.workspace, retryOf: null });
+  value.dispatcher.enqueue({
+    id: "00000000-0000-4000-8000-000000000055",
+    source: "chat",
+    sourceId: SESSION_KEY,
+    idempotencyKey: "shoggoth:chat-send:opening-recovery",
+    profileId: PROFILE_ID,
+    workspace: value.sessions.session.workspace,
+    retryOf: null,
+  });
   const firstOpen = value.coordinator.open();
-  await waitUntil(() => value.log.includes("runtimePool.get"), 2_000, "opening Run to acquire Runtime");
+  await waitUntil(
+    () => value.log.includes("runtimePool.get"),
+    2_000,
+    "opening Run to acquire Runtime",
+  );
   let secondSettled = false;
   const secondOpen = value.coordinator.open().then((result) => {
     secondSettled = true;
@@ -3443,39 +4675,64 @@ test("并发 open 共享同一恢复过程，恢复 settle 前 send 固定拒绝
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(secondSettled, false);
-  await assert.rejects(() => value.coordinator.send({
-    operationId: "during-opening", sessionKey: SESSION_KEY, prompt: "must wait",
-  }), (error) => error.code === "WORK_RUN_COORDINATOR_OPENING");
+  await assert.rejects(
+    () =>
+      value.coordinator.send({
+        operationId: "during-opening",
+        sessionKey: SESSION_KEY,
+        prompt: "must wait",
+      }),
+    (error) => error.code === "WORK_RUN_COORDINATOR_OPENING",
+  );
   gate.resolve();
   assert.equal(await firstOpen, value.coordinator);
   assert.equal(await secondOpen, value.coordinator);
   assert.equal(value.host.threadStartCalls, 1);
   assert.equal(value.host.turnStartCalls, 1);
-  assert.equal(value.host.lastThreadStartParams.developerInstructions,
+  assert.equal(
+    value.host.lastThreadStartParams.developerInstructions,
     shoggothProductDeveloperInstructions({
-      source: "chat", sourceId: SESSION_KEY, profileName: "Shoggoth", runtime: "codex",
-    }));
-  assert.match(value.host.lastThreadStartParams.developerInstructions,
-    /\{"name":"Shoggoth","runtime":"codex"\}/u);
+      source: "chat",
+      sourceId: SESSION_KEY,
+      profileName: "Shoggoth",
+      runtime: "codex",
+    }),
+  );
+  assert.match(
+    value.host.lastThreadStartParams.developerInstructions,
+    /\{"name":"Shoggoth","runtime":"codex"\}/u,
+  );
   await value.coordinator.close();
 });
 
 test("without ContextCompiler, shared Codex runtime still receives the exact backend and custom Agent name", async () => {
-  for (const [backendId, profileName] of [["shoggoth", "Shoggoth"], ["codex", "Codex"], ["codex", "小码"]]) {
+  for (const [backendId, profileName] of [
+    ["shoggoth", "Shoggoth"],
+    ["codex", "Codex"],
+    ["codex", "小码"],
+  ]) {
     const value = await openFixture({ backendId, profileName });
     try {
       await sendAndDrain(value);
       const instructions = value.host.lastThreadStartParams.developerInstructions;
-      const identity = JSON.parse(instructions.match(/^Active Agent Profile identity .*?: (.+)$/mu)[1]);
+      const identity = JSON.parse(
+        instructions.match(/^Active Agent Profile identity .*?: (.+)$/mu)[1],
+      );
       assert.deepEqual(identity, { name: profileName, backendId, runtime: "codex" });
-    } finally { await value.coordinator.close(); }
+    } finally {
+      await value.coordinator.close();
+    }
   }
 });
 
 test("send 严格 Inbox→queued→admit 后后台执行，prompt 永不进入 ProductStore", async () => {
   const value = await openFixture();
   const { ack, operationId } = await sendAndDrain(value);
-  assert.deepEqual(value.log.slice(0, 3), ["inbox.enqueue", "dispatcher.enqueue", "dispatcher.admit"]);
+  assert.deepEqual(value.log.slice(0, 3), [
+    "inbox.enqueue",
+    "dispatcher.enqueue",
+    "dispatcher.admit",
+  ]);
   assert.equal(ack.disposition, "started");
   assert.deepEqual(value.dispatcher.lastAdmission, { onBusy: "queue", writable: true });
   assert.equal(value.dispatcher.getRun(ack.run.id).status, "running");
@@ -3486,28 +4743,54 @@ test("send 严格 Inbox→queued→admit 后后台执行，prompt 永不进入 P
   const turnCallIndex = value.log.indexOf("host.turnStart");
   assert.ok(turnCallIndex > value.log.indexOf("host.threadStart"));
   assert.equal(value.host.lastTurnStartParams.approvalPolicy, "on-request");
-  assert.equal(Object.prototype.hasOwnProperty.call(value.host.lastTurnStartParams, "sandbox"), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(value.host.lastTurnStartParams, "sandboxPolicy"), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(value.host.lastTurnStartParams, "sandbox"),
+    false,
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(value.host.lastTurnStartParams, "sandboxPolicy"),
+    false,
+  );
   await value.coordinator.close();
 });
 
 test("额度拒绝保持 terminal 持久化顺序，提交不确定时停止且不调用 Runtime", async () => {
   for (const cut of ["product", "inbox"]) {
     const events = [];
-    const runtimeAccountAdmission = createRuntimeAccountAdmission(events, { rejected: "RUNTIME_QUOTA_EXHAUSTED" });
-    const value = await openFixture({ runtimeAccountAdmission,
-      transitionFailures: cut === "product" ? { failed: "STORE_COMMIT_UNCERTAIN" } : {},
-      inboxTransitionFailures: cut === "inbox" ? { completed: "PENDING_COMMAND_COMMIT_UNCERTAIN" } : {},
+    const runtimeAccountAdmission = createRuntimeAccountAdmission(events, {
+      rejected: "RUNTIME_QUOTA_EXHAUSTED",
     });
-    const expected = cut === "product" ? "STORE_COMMIT_UNCERTAIN" : "PENDING_COMMAND_COMMIT_UNCERTAIN";
+    const value = await openFixture({
+      runtimeAccountAdmission,
+      transitionFailures: cut === "product" ? { failed: "STORE_COMMIT_UNCERTAIN" } : {},
+      inboxTransitionFailures:
+        cut === "inbox" ? { completed: "PENDING_COMMAND_COMMIT_UNCERTAIN" } : {},
+    });
+    const expected =
+      cut === "product" ? "STORE_COMMIT_UNCERTAIN" : "PENDING_COMMAND_COMMIT_UNCERTAIN";
     try {
-      await assert.rejects(value.coordinator.send({ operationId: `quota-cut-${cut}`,
-        sessionKey: SESSION_KEY, prompt: "quota" }), { code: expected });
+      await assert.rejects(
+        value.coordinator.send({
+          operationId: `quota-cut-${cut}`,
+          sessionKey: SESSION_KEY,
+          prompt: "quota",
+        }),
+        { code: expected },
+      );
       assert.notEqual(value.inbox.get(`quota-cut-${cut}`).state, "completed");
-      assert.equal(events.some(([name]) => name === "account.release"), false);
+      assert.equal(
+        events.some(([name]) => name === "account.release"),
+        false,
+      );
       assert.equal(value.log.includes("host.turnStart"), false);
-      await assert.rejects(value.coordinator.send({ operationId: `after-quota-cut-${cut}`,
-        sessionKey: SESSION_KEY, prompt: "quota" }), { code: expected });
+      await assert.rejects(
+        value.coordinator.send({
+          operationId: `after-quota-cut-${cut}`,
+          sessionKey: SESSION_KEY,
+          prompt: "quota",
+        }),
+        { code: expected },
+      );
     } finally {
       await value.coordinator.close();
     }
@@ -3529,12 +4812,18 @@ test("RuntimeAccount busy 在 WorkDispatcher 前保持 queued，未取得账号�
     assert.equal(value.dispatcher.getRun(ack.run.id).status, "queued");
     assert.equal(value.log.includes("dispatcher.admit"), false);
     assert.equal(value.log.includes("runtimePool.get"), false);
-    assert.deepEqual(accountEvents.map(([name]) => name), ["account.admit"]);
+    assert.deepEqual(
+      accountEvents.map(([name]) => name),
+      ["account.admit"],
+    );
     assert.equal(runtimeAccountAdmission.active.size, 0);
   } finally {
     await value.coordinator.close();
   }
-  assert.deepEqual(accountEvents.map(([name]) => name), ["account.admit"]);
+  assert.deepEqual(
+    accountEvents.map(([name]) => name),
+    ["account.admit"],
+  );
 });
 
 test("结构化 Retry-After 写入账号级 backoff：同账号 Agent 排队，其他账号继续运行", async () => {
@@ -3579,24 +4868,30 @@ test("结构化 Retry-After 写入账号级 backoff：同账号 Agent 排队，�
       };
     },
   };
-  const sessionStores = new Map(sessionKeys.map((sessionKey, index) => {
-    const store = new FakeChatSessionStore(log);
-    store.session = {
-      ...store.session,
-      id: `93333333-3333-4333-8333-33333333333${index}`,
-      sessionKey,
-      profileId: profileIds[index],
-    };
-    return [sessionKey, store];
-  }));
+  const sessionStores = new Map(
+    sessionKeys.map((sessionKey, index) => {
+      const store = new FakeChatSessionStore(log);
+      store.session = {
+        ...store.session,
+        id: `93333333-3333-4333-8333-33333333333${index}`,
+        sessionKey,
+        profileId: profileIds[index],
+      };
+      return [sessionKey, store];
+    }),
+  );
   const storeFor = (sessionKey) => sessionStores.get(sessionKey) || null;
   const sessions = {
     getSession: (sessionKey) => storeFor(sessionKey)?.getSession(sessionKey) || null,
-    requestBinding: (sessionKey, ...args) => storeFor(sessionKey).requestBinding(sessionKey, ...args),
-    completeBinding: (sessionKey, ...args) => storeFor(sessionKey).completeBinding(sessionKey, ...args),
+    requestBinding: (sessionKey, ...args) =>
+      storeFor(sessionKey).requestBinding(sessionKey, ...args),
+    completeBinding: (sessionKey, ...args) =>
+      storeFor(sessionKey).completeBinding(sessionKey, ...args),
     getBinding: (sessionKey) => storeFor(sessionKey)?.getBinding(sessionKey) || null,
-    replaceBoundRuntimeSession: (input) => storeFor(input.sessionKey).replaceBoundRuntimeSession(input),
-    listPendingBindings: () => [...sessionStores.values()].flatMap((store) => store.listPendingBindings()),
+    replaceBoundRuntimeSession: (input) =>
+      storeFor(input.sessionKey).replaceBoundRuntimeSession(input),
+    listPendingBindings: () =>
+      [...sessionStores.values()].flatMap((store) => store.listPendingBindings()),
     recoverBinding(input) {
       const store = [...sessionStores.values()].find(
         (candidate) => candidate.binding?.threadSource === input.threadSource,
@@ -3673,10 +4968,15 @@ test("Codex 账号级限流通知只影响当前 generation 的 active RuntimeAc
       method: "account/rateLimits/updated",
       retryAt: 5_000,
     });
-    assert.deepEqual(accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff"), [[
-      "account.noteRateLimitBackoff",
-      { runtimeAccountId: RUNTIME_ACCOUNT_ID, generation: 1, retryAt: 5_000 },
-    ]]);
+    assert.deepEqual(
+      accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff"),
+      [
+        [
+          "account.noteRateLimitBackoff",
+          { runtimeAccountId: RUNTIME_ACCOUNT_ID, generation: 1, retryAt: 5_000 },
+        ],
+      ],
+    );
 
     for (const retryAt of [1_000, "6000", 1_000 + 367 * 24 * 60 * 60 * 1_000]) {
       value.host.emit({
@@ -3686,7 +4986,10 @@ test("Codex 账号级限流通知只影响当前 generation 的 active RuntimeAc
         retryAt,
       });
     }
-    assert.equal(accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff").length, 1);
+    assert.equal(
+      accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff").length,
+      1,
+    );
 
     runtimeAccountAdmission.bumpGeneration();
     value.host.emit({
@@ -3695,10 +4998,20 @@ test("Codex 账号级限流通知只影响当前 generation 的 active RuntimeAc
       method: "account/rateLimits/updated",
       retryAt: 6_000,
     });
-    assert.equal(accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff").length, 1);
-    value.host.emit({ known: true, type: "account_available", method: "account/rateLimits/updated" });
-    assert.equal(accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff").length, 1,
-      "stale host recovery cannot clear a newer account generation");
+    assert.equal(
+      accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff").length,
+      1,
+    );
+    value.host.emit({
+      known: true,
+      type: "account_available",
+      method: "account/rateLimits/updated",
+    });
+    assert.equal(
+      accountEvents.filter(([name]) => name === "account.noteRateLimitBackoff").length,
+      1,
+      "stale host recovery cannot clear a newer account generation",
+    );
   } finally {
     await value.coordinator.close();
   }
@@ -3717,12 +5030,10 @@ test("RuntimeAccount 已获准时先于 WorkDispatcher，dispatcher queued/throw
         prompt: "dispatcher busy",
       });
       assert.equal(ack.disposition, "queued");
-      assert.deepEqual(events.map((entry) => Array.isArray(entry) ? entry[0] : entry), [
-        "dispatcher.enqueue",
-        "account.admit",
-        "dispatcher.admit",
-        "account.release",
-      ]);
+      assert.deepEqual(
+        events.map((entry) => (Array.isArray(entry) ? entry[0] : entry)),
+        ["dispatcher.enqueue", "account.admit", "dispatcher.admit", "account.release"],
+      );
       assert.equal(runtimeAccountAdmission.active.size, 0);
     } finally {
       await value.coordinator.close();
@@ -3740,19 +5051,18 @@ test("RuntimeAccount 已获准时先于 WorkDispatcher，dispatcher queued/throw
     const value = await openFixture({ dispatcher, runtimeAccountAdmission });
     try {
       await assert.rejects(
-        () => value.coordinator.send({
-          operationId: "dispatcher-throw-after-account",
-          sessionKey: SESSION_KEY,
-          prompt: "dispatcher throws",
-        }),
+        () =>
+          value.coordinator.send({
+            operationId: "dispatcher-throw-after-account",
+            sessionKey: SESSION_KEY,
+            prompt: "dispatcher throws",
+          }),
         (error) => error.code === "INJECTED_DISPATCHER_ADMIT_FAILURE",
       );
-      assert.deepEqual(events.map((entry) => Array.isArray(entry) ? entry[0] : entry), [
-        "dispatcher.enqueue",
-        "account.admit",
-        "dispatcher.admit",
-        "account.release",
-      ]);
+      assert.deepEqual(
+        events.map((entry) => (Array.isArray(entry) ? entry[0] : entry)),
+        ["dispatcher.enqueue", "account.admit", "dispatcher.admit", "account.release"],
+      );
       assert.equal(runtimeAccountAdmission.active.size, 0);
     } finally {
       await value.coordinator.close();
@@ -3768,7 +5078,9 @@ test("RuntimeAccount admission 在 terminal、close 与 open 失败边界 exactl
     const { ack } = await sendAndDrain(value, { operationId: "account-terminal-release" });
     const running = value.coordinator.getRun(ack.run.id);
     assert.equal(runtimeAccountAdmission.active.has(running.id), true);
-    const thread = value.host.threads.find((candidate) => candidate.id === running.runtimeSessionRef?.sessionId);
+    const thread = value.host.threads.find(
+      (candidate) => candidate.id === running.runtimeSessionRef?.sessionId,
+    );
     const turn = thread.turns.find((candidate) => candidate.id === running.runtimeTurnRef?.turnId);
     turn.status = "completed";
     turn.items.push({ type: "agentMessage", phase: "final_answer", text: "done" });
@@ -3816,9 +5128,10 @@ test("RuntimeAccount admission 在 terminal、close 与 open 失败边界 exactl
     const sessions = new FakeChatSessionStore(events);
     const secondSessionKey = "22222222-2222-4222-8222-222222222222";
     const originalGetSession = sessions.getSession.bind(sessions);
-    sessions.getSession = (sessionKey) => sessionKey === secondSessionKey
-      ? { ...clone(sessions.session), id: "44444444-4444-4444-8444-444444444444", sessionKey }
-      : originalGetSession(sessionKey);
+    sessions.getSession = (sessionKey) =>
+      sessionKey === secondSessionKey
+        ? { ...clone(sessions.session), id: "44444444-4444-4444-8444-444444444444", sessionKey }
+        : originalGetSession(sessionKey);
     for (const [index, sessionKey] of [SESSION_KEY, secondSessionKey].entries()) {
       const operationId = `open-account-release-${index}`;
       const runId = `00000000-0000-4000-8000-${String(index + 701).padStart(12, "0")}`;
@@ -3839,8 +5152,10 @@ test("RuntimeAccount admission 在 terminal、close 与 open 失败边界 exactl
       (error) => error.code === "INJECTED_OPEN_ADMIT_FAILURE",
     );
     assert.equal(runtimeAccountAdmission.active.size, 0);
-    assert.equal(events.filter((entry) => Array.isArray(entry)
-      && entry[0] === "account.release").length, 2);
+    assert.equal(
+      events.filter((entry) => Array.isArray(entry) && entry[0] === "account.release").length,
+      2,
+    );
   }
 });
 
@@ -3919,7 +5234,10 @@ test("RuntimeAccount generation 在 acquire 与后续 pre-turn await 两侧 fail
       () => value.coordinator.waitForIdle(ack.run.id),
       (error) => error.code === "RUNTIME_ACCOUNT_GENERATION_STALE",
     );
-    assert.equal(accountEvents.some(([name]) => name === "account.noteBackoff"), false);
+    assert.equal(
+      accountEvents.some(([name]) => name === "account.noteBackoff"),
+      false,
+    );
     await value.coordinator.close();
     assert.equal(runtimeAccountAdmission.active.size, 0);
   }
@@ -3944,7 +5262,7 @@ test("Runtime session 新建后先 claim；恢复时只 claim source 命中的�
     });
     const { ack } = await sendAndDrain(value, { operationId: "fresh-owned-session" });
     const run = value.coordinator.getRun(ack.run.id);
-    const names = events.map((entry) => Array.isArray(entry) ? entry[0] : entry);
+    const names = events.map((entry) => (Array.isArray(entry) ? entry[0] : entry));
     assert.ok(names.indexOf("host.threadStart") < names.indexOf("ownership.claim"));
     assert.ok(names.indexOf("ownership.claim") < names.indexOf("host.turnStart"));
     assert.equal(run.runtimeSessionRef.runtimeAccountId, RUNTIME_ACCOUNT_ID);
@@ -3966,10 +5284,12 @@ test("Runtime session 新建后先 claim；恢复时只 claim source 命中的�
     const operationId = "recover-only-owned-source";
     const bindingId = `bind-${crypto.createHash("sha256").update(operationId).digest("hex").slice(0, 48)}`;
     const matchingSource = `shoggoth:${SESSION_KEY}:${bindingId}`;
-    const host = new FakeHost(events, { threads: [
-      { id: "native-cli-unowned", threadSource: null, turns: [], archived: false },
-      { id: "shoggoth-recovered", threadSource: matchingSource, turns: [], archived: false },
-    ] });
+    const host = new FakeHost(events, {
+      threads: [
+        { id: "native-cli-unowned", threadSource: null, turns: [], archived: false },
+        { id: "shoggoth-recovered", threadSource: matchingSource, turns: [], archived: false },
+      ],
+    });
     const dispatcher = new FakeDispatcher(events);
     const inbox = new FakeInbox(events);
     const sessions = new FakeChatSessionStore(events);
@@ -3988,7 +5308,7 @@ test("Runtime session 新建后先 claim；恢复时只 claim source 命中的�
     assert.equal(claims.length, 1);
     assert.equal(claims[0][1].sessionId, "shoggoth-recovered");
     assert.equal(JSON.stringify(claims).includes("native-cli-unowned"), false);
-    const names = events.map((entry) => Array.isArray(entry) ? entry[0] : entry);
+    const names = events.map((entry) => (Array.isArray(entry) ? entry[0] : entry));
     assert.ok(names.indexOf("ownership.claim") < names.indexOf("ownership.assertOwned"));
     assert.ok(names.indexOf("ownership.assertOwned") < names.indexOf("host.threadResume"));
     const readIndex = names.indexOf("host.threadRead");
@@ -4050,22 +5370,47 @@ test("准入冻结 ContextSnapshot，WorkRun 持久绑定且 Codex 分离 develo
   assert.equal(compileCalls, 1);
   assert.equal(value.dispatcher.lastAdmission.contextSnapshotId, compiled.id);
   assert.equal(value.dispatcher.getRun(ack.run.id).contextSnapshotId, compiled.id);
-  assert.equal(value.host.lastThreadStartParams.developerInstructions, compiled.developerInstructions);
+  assert.equal(
+    value.host.lastThreadStartParams.developerInstructions,
+    compiled.developerInstructions,
+  );
   assert.equal(value.host.lastTurnStartParams.input[0].text, "freeze this request");
-  assert.deepEqual(value.host.lastInjectedItems.items, [{ type: "message", role: "user",
-    content: [{ type: "input_text", text: compiled.dynamicContext }] }]);
-  assert.equal(value.host.lastThreadStartParams.developerInstructions.includes("remembered preference"), false);
+  assert.deepEqual(value.host.lastInjectedItems.items, [
+    {
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text: compiled.dynamicContext }],
+    },
+  ]);
+  assert.equal(
+    value.host.lastThreadStartParams.developerInstructions.includes("remembered preference"),
+    false,
+  );
   await value.coordinator.close();
 });
 
 test("准入前凭据与附件处理失败只终止当前输入，保留错误且不启动 Runtime", async () => {
-  for (const code of ["SECRET_MEDIA_UNAVAILABLE", "SECRET_MEDIA_INVALID", "SECRET_MEDIA_TIMEOUT",
-    "SECRET_PROCESSING_UNAVAILABLE", "SECRET_STORE_UNCERTAIN", "SECRET_MODEL_SCOPE_INVALID"]) {
+  for (const code of [
+    "SECRET_MEDIA_UNAVAILABLE",
+    "SECRET_MEDIA_INVALID",
+    "SECRET_MEDIA_TIMEOUT",
+    "SECRET_PROCESSING_UNAVAILABLE",
+    "SECRET_STORE_UNCERTAIN",
+    "SECRET_MODEL_SCOPE_INVALID",
+  ]) {
     let fail = true;
-    const value = await openFixture({ contextCompiler: { compile() {
-      if (fail) throw codedError(code);
-      return { id: `ctx-${"a".repeat(64)}`, developerInstructions: "safe", dynamicContext: "safe" };
-    } } });
+    const value = await openFixture({
+      contextCompiler: {
+        compile() {
+          if (fail) throw codedError(code);
+          return {
+            id: `ctx-${"a".repeat(64)}`,
+            developerInstructions: "safe",
+            dynamicContext: "safe",
+          };
+        },
+      },
+    });
     try {
       const { ack } = await sendAndDrain(value, { operationId: `rejected-${code}` });
       assert.equal(value.dispatcher.getRun(ack.run.id).status, "failed");
@@ -4074,8 +5419,14 @@ test("准入前凭据与附件处理失败只终止当前输入，保留错误�
       fail = false;
       await sendAndDrain(value, { operationId: `independent-${code}` });
       assert.equal(value.host.turnStartCalls, 1);
-      assert.equal(value.dispatcher.getRun(ack.run.id).status, "failed", "the earlier input is never replayed");
-    } finally { await value.coordinator.close(); }
+      assert.equal(
+        value.dispatcher.getRun(ack.run.id).status,
+        "failed",
+        "the earlier input is never replayed",
+      );
+    } finally {
+      await value.coordinator.close();
+    }
   }
 });
 
@@ -4084,19 +5435,29 @@ test("候选记忆来源在 Runtime 获取期间失效时不得发送已冻结�
   const reviewedId = `reviewed-mc-${"a".repeat(64)}`;
   const item = { id: reviewedId, profileId: PROFILE_ID, status: "active" };
   let sourceCurrent = true;
-  const value = await openFixture({ runtimeGate: gate,
+  const value = await openFixture({
+    runtimeGate: gate,
     contextCompiler: {
-      memoryStore: { get: (profileId, id) => profileId === PROFILE_ID && id === reviewedId ? item : null },
+      memoryStore: {
+        get: (profileId, id) => (profileId === PROFILE_ID && id === reviewedId ? item : null),
+      },
       memoryEngine: { isRecallCommitted: () => sourceCurrent },
-      compile: () => ({ id: `ctx-${"b".repeat(64)}`,
-        developerInstructions: "trusted policy", dynamicContext: `reviewed memory ${reviewedId}`,
-        report: { memoryMatches: [reviewedId] } }),
+      compile: () => ({
+        id: `ctx-${"b".repeat(64)}`,
+        developerInstructions: "trusted policy",
+        dynamicContext: `reviewed memory ${reviewedId}`,
+        report: { memoryMatches: [reviewedId] },
+      }),
     },
   });
   try {
-    const ack = await value.coordinator.send({ operationId: "reviewed-source-lost",
-      sessionKey: SESSION_KEY, prompt: "继续" });
-    while (!value.log.includes("runtimePool.get")) await new Promise((resolve) => setImmediate(resolve));
+    const ack = await value.coordinator.send({
+      operationId: "reviewed-source-lost",
+      sessionKey: SESSION_KEY,
+      prompt: "继续",
+    });
+    while (!value.log.includes("runtimePool.get"))
+      await new Promise((resolve) => setImmediate(resolve));
     sourceCurrent = false;
     gate.resolve();
     await value.coordinator.waitForIdle(ack.run.id);
@@ -4118,68 +5479,118 @@ test("其他 Agent 共享的已审核记忆在发送前按所属 Agent 复核，
     contextCompiler: {
       memoryStore: { get: () => null },
       memoryEngine: {
-        findSharedItem: (profileId, id) => profileId === PROFILE_ID && id === reviewedId
-          ? { home: "peer-profile", item: shared } : null,
-        isRecallCommitted: (profileId, item) => { checked.push([profileId, item.id]); return true; },
+        findSharedItem: (profileId, id) =>
+          profileId === PROFILE_ID && id === reviewedId
+            ? { home: "peer-profile", item: shared }
+            : null,
+        isRecallCommitted: (profileId, item) => {
+          checked.push([profileId, item.id]);
+          return true;
+        },
       },
-      compile: () => ({ id: `ctx-${"d".repeat(64)}`,
-        developerInstructions: "trusted policy", dynamicContext: `shared memory ${reviewedId}`,
-        report: { memoryMatches: [reviewedId] } }),
+      compile: () => ({
+        id: `ctx-${"d".repeat(64)}`,
+        developerInstructions: "trusted policy",
+        dynamicContext: `shared memory ${reviewedId}`,
+        report: { memoryMatches: [reviewedId] },
+      }),
     },
   });
   try {
-    const ack = await value.coordinator.send({ operationId: "reviewed-shared-source",
-      sessionKey: SESSION_KEY, prompt: "继续" });
+    const ack = await value.coordinator.send({
+      operationId: "reviewed-shared-source",
+      sessionKey: SESSION_KEY,
+      prompt: "继续",
+    });
     await value.coordinator.waitForIdle(ack.run.id);
     assert.notEqual(value.dispatcher.getRun(ack.run.id).errorCode, "CONTEXT_SOURCE_STALE");
     assert.equal(value.host.turnStartCalls, 1);
     assert.deepEqual(checked, [[PROFILE_ID, reviewedId]]);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("semantic preparation yields before admission; cancellation cannot start a late native turn", async () => {
-  const gate = deferred(), entered = deferred();
+  const gate = deferred(),
+    entered = deferred();
   let compileCalls = 0;
-  const value = await openFixture({ contextCompiler: {
-    semanticSearch: {},
-    async prepareRelated() { entered.resolve(); await gate.promise; },
-    compile() { compileCalls++; throw new Error("Canceled run must not compile"); },
-  } });
+  const value = await openFixture({
+    contextCompiler: {
+      semanticSearch: {},
+      async prepareRelated() {
+        entered.resolve();
+        await gate.promise;
+      },
+      compile() {
+        compileCalls++;
+        throw new Error("Canceled run must not compile");
+      },
+    },
+  });
   try {
-    const sending = value.coordinator.send({ operationId: "cancel-semantic-preparation",
-      sessionKey: SESSION_KEY, prompt: "lookup while canceled" });
+    const sending = value.coordinator.send({
+      operationId: "cancel-semantic-preparation",
+      sessionKey: SESSION_KEY,
+      prompt: "lookup while canceled",
+    });
     await entered.promise;
-    const run = [...value.dispatcher.runs.values()].find(row => row.status === "queued");
+    const run = [...value.dispatcher.runs.values()].find((row) => row.status === "queued");
     assert.ok(run);
-    await value.coordinator.abort({ operationId: "abort-preparation", sessionKey: SESSION_KEY, runId: run.id });
+    await value.coordinator.abort({
+      operationId: "abort-preparation",
+      sessionKey: SESSION_KEY,
+      runId: run.id,
+    });
     gate.resolve();
     const ack = await sending;
     assert.equal(ack.disposition, "completed");
     assert.equal(ack.reason, null);
     assert.equal(ack.run.status, "canceled");
     assert.equal(value.dispatcher.getRun(ack.run.id).status, "canceled");
-    assert.equal(compileCalls, 0); assert.equal(value.host.turnStartCalls, 0);
-  } finally { gate.resolve(); await value.coordinator.close(); }
+    assert.equal(compileCalls, 0);
+    assert.equal(value.host.turnStartCalls, 0);
+  } finally {
+    gate.resolve();
+    await value.coordinator.close();
+  }
 });
 
 test("semantic preparation preserves the lifecycle fence on service close", async () => {
-  const gate = deferred(), entered = deferred();
+  const gate = deferred(),
+    entered = deferred();
   let compileCalls = 0;
-  const value = await openFixture({ contextCompiler: {
-    semanticSearch: {},
-    async prepareRelated() { entered.resolve(); await gate.promise; },
-    compile() { compileCalls++; throw new Error("Closed service must not compile"); },
-  } });
-  const sending = value.coordinator.send({ operationId: "close-semantic-preparation",
-    sessionKey: SESSION_KEY, prompt: "lookup during service close" });
+  const value = await openFixture({
+    contextCompiler: {
+      semanticSearch: {},
+      async prepareRelated() {
+        entered.resolve();
+        await gate.promise;
+      },
+      compile() {
+        compileCalls++;
+        throw new Error("Closed service must not compile");
+      },
+    },
+  });
+  const sending = value.coordinator.send({
+    operationId: "close-semantic-preparation",
+    sessionKey: SESSION_KEY,
+    prompt: "lookup during service close",
+  });
   sending.catch(() => {});
   try {
     await entered.promise;
     const closing = value.coordinator.close();
-    gate.resolve(); await closing;
+    gate.resolve();
+    await closing;
     await assert.rejects(sending, { code: "WORK_RUN_COORDINATOR_CLOSING" });
-    assert.equal(compileCalls, 0); assert.equal(value.host.turnStartCalls, 0);
-  } finally { gate.resolve(); await value.coordinator.close(); }
+    assert.equal(compileCalls, 0);
+    assert.equal(value.host.turnStartCalls, 0);
+  } finally {
+    gate.resolve();
+    await value.coordinator.close();
+  }
 });
 
 test("迁移后 detached ChatSession 无 Transcript 证明时 fail closed 且不创建远端会话", async () => {
@@ -4203,12 +5614,14 @@ test("迁移后 detached ChatSession 无 Transcript 证明时 fail closed 且不
 });
 
 test("迁移后 detached ChatSession 以 ChatSession.id 编译旧 Transcript 并注入新首轮 context", async () => {
-  const transcriptEvents = [{
-    id: "legacy-assistant-event",
-    runId: "legacy-run",
-    kind: "assistant",
-    content: { text: "LEGACY TRANSCRIPT SEMANTICS" },
-  }];
+  const transcriptEvents = [
+    {
+      id: "legacy-assistant-event",
+      runId: "legacy-run",
+      kind: "assistant",
+      content: { text: "LEGACY TRANSCRIPT SEMANTICS" },
+    },
+  ];
   const transcriptStore = {
     appendEvent(input) {
       transcriptEvents.push(clone(input));
@@ -4278,7 +5691,8 @@ test("Codex 新线程在首个 turn 前不可 thread/read 时仍直接启动首�
     assert.equal(value.host.turnStartCalls, 1);
     assert.ok(value.log.indexOf("host.threadStart") < value.log.indexOf("host.turnStart"));
     assert.equal(
-      value.log.slice(value.log.indexOf("host.threadStart"), value.log.indexOf("host.turnStart"))
+      value.log
+        .slice(value.log.indexOf("host.threadStart"), value.log.indexOf("host.turnStart"))
         .includes("host.threadRead"),
       false,
     );
@@ -4339,18 +5753,26 @@ test("认证读取失败保留实际阶段和安全协议原因，不创建原�
     const value = await openFixture();
     value.host.accountRead = async () => {
       value.host.accountReadCalls += 1;
-      throw codedError(protocol ? "CODEX_ACCOUNT_PROTOCOL_INVALID" : "RPC_REMOTE_ERROR", "private-auth-canary");
+      throw codedError(
+        protocol ? "CODEX_ACCOUNT_PROTOCOL_INVALID" : "RPC_REMOTE_ERROR",
+        "private-auth-canary",
+      );
     };
     try {
       const { ack } = await sendAndDrain(value, { operationId: `auth-read-failed-${protocol}` });
       const run = value.coordinator.getRun(ack.run.id);
       assert.equal(run.status, "failed");
-      assert.equal(run.errorCode, protocol ? "RUNTIME_INCOMPATIBLE" : "RUNTIME_START_RUNTIME_AUTHENTICATION_FAILED");
+      assert.equal(
+        run.errorCode,
+        protocol ? "RUNTIME_INCOMPATIBLE" : "RUNTIME_START_RUNTIME_AUTHENTICATION_FAILED",
+      );
       assert.equal(value.host.accountReadCalls, protocol ? 1 : 2);
       assert.equal(value.host.threadStartCalls, 0);
       assert.equal(value.host.turnStartCalls, 0);
       assert.equal(JSON.stringify(run).includes("private-auth-canary"), false);
-    } finally { await value.coordinator.close(); }
+    } finally {
+      await value.coordinator.close();
+    }
   }
 });
 
@@ -4406,13 +5828,18 @@ test("Antigravity execution can defer auth to the CLI without claiming verified 
     assert.deepEqual(options, { allowDeferred: true });
     return { verificationDeferred: true };
   };
-  const value = await openFixture({ runtime: "antigravity", host,
-    runtimeManager: directRuntimeManager(host, "antigravity") });
+  const value = await openFixture({
+    runtime: "antigravity",
+    host,
+    runtimeManager: directRuntimeManager(host, "antigravity"),
+  });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "antigravity-deferred-auth" });
     assert.equal(value.coordinator.getRun(ack.run.id).status, "running");
     assert.equal(host.turnStartCalls, 1);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("Runtime session 阶段迟到 AUTH_REQUIRED 保留认证错误且不做无意义重试", async () => {
@@ -4489,13 +5916,35 @@ test("Runtime acquire 在 turn 前只重试一次且成功后不重复发送 tur
 
 test("missing optional resume keeps new chat usable and never replaces an existing session", async () => {
   for (const existing of [false, true]) {
-    const host = new FakeHost([], { threads: existing ? [{ id: "old-session", threadSource: null, turns: [] }] : [] });
-    host.capabilityEvidence = require("../app/agent-service/runtime-capability-evidence").runtimeCapabilityEvidence({
-      capabilities: { "session.start": true, "session.list": true, "session.read": true, "turn.start": true,
-        "turn.interrupt": true, events: true, "session.resume": false },
-    }, { runtime: "grok-build", runtimeProfileId: "runtime-default", runtimeAccountId: RUNTIME_ACCOUNT_ID }, "fixture");
-    const value = await openFixture({ host, runtime: "grok-build", runtimeManager: directRuntimeManager(host, "grok-build"),
-      ...(existing ? { sessionStatus: "ready", threadId: "old-session" } : {}) });
+    const host = new FakeHost([], {
+      threads: existing ? [{ id: "old-session", threadSource: null, turns: [] }] : [],
+    });
+    host.capabilityEvidence =
+      require("../app/agent-service/runtime-capability-evidence").runtimeCapabilityEvidence(
+        {
+          capabilities: {
+            "session.start": true,
+            "session.list": true,
+            "session.read": true,
+            "turn.start": true,
+            "turn.interrupt": true,
+            events: true,
+            "session.resume": false,
+          },
+        },
+        {
+          runtime: "grok-build",
+          runtimeProfileId: "runtime-default",
+          runtimeAccountId: RUNTIME_ACCOUNT_ID,
+        },
+        "fixture",
+      );
+    const value = await openFixture({
+      host,
+      runtime: "grok-build",
+      runtimeManager: directRuntimeManager(host, "grok-build"),
+      ...(existing ? { sessionStatus: "ready", threadId: "old-session" } : {}),
+    });
     try {
       const { ack } = await sendAndDrain(value, { operationId: `resume-capability-${existing}` });
       const run = value.coordinator.getRun(ack.run.id);
@@ -4506,7 +5955,9 @@ test("missing optional resume keeps new chat usable and never replaces an existi
       }
       assert.equal(host.threadStartCalls, existing ? 0 : 1);
       assert.equal(host.turnStartCalls, existing ? 0 : 1);
-    } finally { await value.coordinator.close(); }
+    } finally {
+      await value.coordinator.close();
+    }
   }
 });
 
@@ -4532,10 +5983,17 @@ test("turn_start 失败保留唯一阶段码且绝不自动重放", async () => 
 
 test("原生 CLI 安装与兼容性错误穿透启动包装且不重复启动或泄漏诊断", async () => {
   for (const errorCode of [
-    "CODEX_SYSTEM_BINARY_NOT_FOUND", "CODEX_RUNTIME_VERSION_MISMATCH",
-    "CODEX_RUNTIME_VERSION_PROBE_FAILED", "CODEX_SCHEMA_ERROR", "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
-    "PI_VERSION_UNSUPPORTED", "CLAUDE_CODE_VERSION_UNSUPPORTED", "GROK_ACP_INITIALIZE_INVALID",
-    "OPENCODE_PROTOCOL_UNSUPPORTED", "DEEPSEEK_HARNESS_PROTOCOL_UNSUPPORTED", "ANTIGRAVITY_ACP_INITIALIZE_INVALID",
+    "CODEX_SYSTEM_BINARY_NOT_FOUND",
+    "CODEX_RUNTIME_VERSION_MISMATCH",
+    "CODEX_RUNTIME_VERSION_PROBE_FAILED",
+    "CODEX_SCHEMA_ERROR",
+    "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+    "PI_VERSION_UNSUPPORTED",
+    "CLAUDE_CODE_VERSION_UNSUPPORTED",
+    "GROK_ACP_INITIALIZE_INVALID",
+    "OPENCODE_PROTOCOL_UNSUPPORTED",
+    "DEEPSEEK_HARNESS_PROTOCOL_UNSUPPORTED",
+    "ANTIGRAVITY_ACP_INITIALIZE_INVALID",
   ]) {
     let attempts = 0;
     const value = await openFixture({
@@ -4552,8 +6010,16 @@ test("原生 CLI 安装与兼容性错误穿透启动包装且不重复启动或
       const { ack } = await sendAndDrain(value, { operationId: `setup-${errorCode}` });
       const settled = value.coordinator.getRun(ack.run.id);
       assert.equal(settled.status, "failed");
-      assert.equal(settled.errorCode, ["CODEX_SYSTEM_BINARY_NOT_FOUND", "CODEX_RUNTIME_VERSION_PROBE_FAILED", "CODEX_RUNTIME_CLEANUP_INCOMPLETE"].includes(errorCode)
-        ? errorCode : "RUNTIME_INCOMPATIBLE");
+      assert.equal(
+        settled.errorCode,
+        [
+          "CODEX_SYSTEM_BINARY_NOT_FOUND",
+          "CODEX_RUNTIME_VERSION_PROBE_FAILED",
+          "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+        ].includes(errorCode)
+          ? errorCode
+          : "RUNTIME_INCOMPATIBLE",
+      );
       assert.equal(attempts, 1);
       assert.equal(value.host.turnStartCalls, 0);
       assert.equal(JSON.stringify(settled).includes("private CLI diagnostic"), false);
@@ -4564,33 +6030,48 @@ test("原生 CLI 安装与兼容性错误穿透启动包装且不重复启动或
 });
 
 test("turn_start 的具体失败穿透阶段包装且不自动重放", async () => {
- for (const errorCode of ["RUNTIME_UPSTREAM_UNAVAILABLE", "RUNTIME_ATTACHMENT_UNSUPPORTED", "RUNTIME_ATTACHMENT_RECOVERY_REQUIRED", "PI_TOOL_DESCRIPTION_TOO_LARGE", "PI_TOOL_CATALOG_TOO_LARGE"]) {
-  const error = codedError(errorCode);
-  if (errorCode === "PI_TOOL_DESCRIPTION_TOO_LARGE") error.failure = { message: "工具 memory_save 的说明超过 16384 字节。" };
-  if (errorCode === "PI_TOOL_CATALOG_TOO_LARGE") error.failure = { message: "Shoggoth 工具目录响应超过 262144 字节的传输上限。" };
-  const value = await openFixture({
-    turnStartError: error,
-    unreadableFreshThreadUntilTurnStart: true,
-  });
-  try {
-    const ack = await value.coordinator.send({
-      operationId: "turn-start-upstream-unavailable",
-      sessionKey: SESSION_KEY,
-      prompt: "must not replay",
+  for (const errorCode of [
+    "RUNTIME_UPSTREAM_UNAVAILABLE",
+    "RUNTIME_ATTACHMENT_UNSUPPORTED",
+    "RUNTIME_ATTACHMENT_RECOVERY_REQUIRED",
+    "PI_TOOL_DESCRIPTION_TOO_LARGE",
+    "PI_TOOL_CATALOG_TOO_LARGE",
+  ]) {
+    const error = codedError(errorCode);
+    if (errorCode === "PI_TOOL_DESCRIPTION_TOO_LARGE")
+      error.failure = { message: "工具 memory_save 的说明超过 16384 字节。" };
+    if (errorCode === "PI_TOOL_CATALOG_TOO_LARGE")
+      error.failure = { message: "Shoggoth 工具目录响应超过 262144 字节的传输上限。" };
+    const value = await openFixture({
+      turnStartError: error,
+      unreadableFreshThreadUntilTurnStart: true,
     });
-    const settled = await value.coordinator.waitForIdle(ack.run.id);
-    assert.equal(settled.status, "failed");
-    assert.equal(settled.errorCode, errorCode);
-    assert.equal(value.host.turnStartCalls, 1);
-    if (error.failure) {
-      const subscription = value.coordinator.subscribeRun(ack.run.id, { streamId: null, afterSeq: 0 }, () => {});
-      assert.deepEqual(subscription.events.find(event => event.type === "terminal")?.payload.failure, error.failure);
-      subscription.unsubscribe();
+    try {
+      const ack = await value.coordinator.send({
+        operationId: "turn-start-upstream-unavailable",
+        sessionKey: SESSION_KEY,
+        prompt: "must not replay",
+      });
+      const settled = await value.coordinator.waitForIdle(ack.run.id);
+      assert.equal(settled.status, "failed");
+      assert.equal(settled.errorCode, errorCode);
+      assert.equal(value.host.turnStartCalls, 1);
+      if (error.failure) {
+        const subscription = value.coordinator.subscribeRun(
+          ack.run.id,
+          { streamId: null, afterSeq: 0 },
+          () => {},
+        );
+        assert.deepEqual(
+          subscription.events.find((event) => event.type === "terminal")?.payload.failure,
+          error.failure,
+        );
+        subscription.unsubscribe();
+      }
+    } finally {
+      await value.coordinator.close();
     }
-  } finally {
-    await value.coordinator.close();
   }
- }
 });
 
 test("Host cwd 使用 WorkRun 准入时 canonical workspace，不重新读取可变 Session 路径", async () => {
@@ -4668,11 +6149,15 @@ test("ChatSession 权限模式覆盖 Profile 基线并冻结到下一轮 Runtime
 test("writable Run 缺少显式 execution cwd 时在 Inbox 落盘前 fail closed", async () => {
   const value = fixture({ sessionWorkspace: null, defaultCwd: null });
   await value.coordinator.open();
-  await assert.rejects(() => value.coordinator.send({
-    operationId: "missing-execution-cwd",
-    sessionKey: SESSION_KEY,
-    prompt: "must not use an unlocked implicit cwd",
-  }), (error) => error.code === "WORKSPACE_REQUIRED_FOR_WRITABLE_RUN");
+  await assert.rejects(
+    () =>
+      value.coordinator.send({
+        operationId: "missing-execution-cwd",
+        sessionKey: SESSION_KEY,
+        prompt: "must not use an unlocked implicit cwd",
+      }),
+    (error) => error.code === "WORKSPACE_REQUIRED_FOR_WRITABLE_RUN",
+  );
   assert.equal(value.inbox.get("missing-execution-cwd"), null);
   assert.equal(value.dispatcher.listRuns().length, 0);
   assert.equal(value.log.includes("runtimePool.get"), false);
@@ -4712,20 +6197,26 @@ test("恢复旧 starting writable Run 时先按丢失 execution contract fail cl
   assert.equal(value.dispatcher.getRun(runId).status, "interrupted");
   assert.equal(value.dispatcher.getRun(runId).errorCode, "EXECUTION_CONTRACT_LOST");
   assert.equal(value.inbox.get("legacy-null-workspace").state, "completed");
-  assert.deepEqual(value.log.filter((entry) => entry.startsWith("dispatcher.transition:")
-    || entry.startsWith("inbox.transition:")), [
-    "dispatcher.transition:interrupted",
-    "inbox.transition:dispatching",
-    "inbox.transition:completed",
-  ]);
+  assert.deepEqual(
+    value.log.filter(
+      (entry) =>
+        entry.startsWith("dispatcher.transition:") || entry.startsWith("inbox.transition:"),
+    ),
+    [
+      "dispatcher.transition:interrupted",
+      "inbox.transition:dispatching",
+      "inbox.transition:completed",
+    ],
+  );
   await value.coordinator.close();
 });
 
 test("starting+pending crash-cut 的两步 Inbox 收敛任一步 commit uncertain 都 poison open", async () => {
   for (const failedState of ["dispatching", "completed"]) {
-    const runId = failedState === "dispatching"
-      ? "00000000-0000-4000-8000-000000000311"
-      : "00000000-0000-4000-8000-000000000312";
+    const runId =
+      failedState === "dispatching"
+        ? "00000000-0000-4000-8000-000000000311"
+        : "00000000-0000-4000-8000-000000000312";
     const operationId = `pending-terminal-${failedState}`;
     const value = fixture({
       sessionStatus: "ready",
@@ -4798,7 +6289,9 @@ test("同 operationId 同输入幂等，不同 prompt 冲突，远端 start 最�
   const value = await openFixture();
   const first = await sendAndDrain(value, { operationId: "stable-operation" });
   const second = await value.coordinator.send({
-    operationId: "stable-operation", sessionKey: SESSION_KEY, prompt: "hello from inbox only",
+    operationId: "stable-operation",
+    sessionKey: SESSION_KEY,
+    prompt: "hello from inbox only",
   });
   await value.coordinator.waitForIdle(second.run.id);
   assert.equal(second.run.id, first.ack.run.id);
@@ -4806,9 +6299,15 @@ test("同 operationId 同输入幂等，不同 prompt 冲突，远端 start 最�
   assert.equal(value.inbox.get("stable-operation").state, "dispatching");
   assert.equal(value.host.threadStartCalls, 1);
   assert.equal(value.host.turnStartCalls, 1);
-  await assert.rejects(() => value.coordinator.send({
-    operationId: "stable-operation", sessionKey: SESSION_KEY, prompt: "different",
-  }), (error) => error.code === "PENDING_COMMAND_IDEMPOTENCY_CONFLICT");
+  await assert.rejects(
+    () =>
+      value.coordinator.send({
+        operationId: "stable-operation",
+        sessionKey: SESSION_KEY,
+        prompt: "different",
+      }),
+    (error) => error.code === "PENDING_COMMAND_IDEMPOTENCY_CONFLICT",
+  );
   await value.coordinator.close();
 });
 
@@ -4824,9 +6323,15 @@ test("WorkRun 尚存但 Inbox 幂等记录已过窗时拒绝复活旧 operation"
     retryOf: null,
   });
   await value.coordinator.open();
-  await assert.rejects(() => value.coordinator.send({
-    operationId: "expired-operation", sessionKey: SESSION_KEY, prompt: "must not revive",
-  }), (error) => error.code === "WORK_RUN_IDEMPOTENCY_RECORD_MISSING");
+  await assert.rejects(
+    () =>
+      value.coordinator.send({
+        operationId: "expired-operation",
+        sessionKey: SESSION_KEY,
+        prompt: "must not revive",
+      }),
+    (error) => error.code === "WORK_RUN_IDEMPOTENCY_RECORD_MISSING",
+  );
   assert.equal(value.log.includes("dispatcher.admit"), false);
   assert.equal(value.log.includes("runtimePool.get"), false);
   await value.coordinator.close();
@@ -4883,7 +6388,9 @@ test("默认 domain owner 重启发现 starting Cron 缺少 execution contract �
 test("busy 保持 queued/pending 且不触碰 Runtime", async () => {
   const value = await openFixture({ busy: true });
   const ack = await value.coordinator.send({
-    operationId: "busy-operation", sessionKey: SESSION_KEY, prompt: "queued",
+    operationId: "busy-operation",
+    sessionKey: SESSION_KEY,
+    prompt: "queued",
   });
   await value.coordinator.waitForIdle(ack.run.id);
   assert.equal(ack.disposition, "queued");
@@ -4898,26 +6405,55 @@ test("busy 保持 queued/pending 且不触碰 Runtime", async () => {
 async function admissionRetryTicks(value, count) {
   const listRuns = value.dispatcher.listRuns.bind(value.dispatcher);
   let drains = 0;
-  value.dispatcher.listRuns = (query = {}) => { if (!query.source && !query.sourceId) drains += 1; return listRuns(query); };
+  value.dispatcher.listRuns = (query = {}) => {
+    if (!query.source && !query.sourceId) drains += 1;
+    return listRuns(query);
+  };
   try {
     const deadline = Date.now() + count * 3_000;
-    while (drains < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+    while (drains < count && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(drains >= count, `expected ${count} retry ticks, saw ${drains}`);
-  } finally { value.dispatcher.listRuns = listRuns; }
+  } finally {
+    value.dispatcher.listRuns = listRuns;
+  }
 }
 
 test("容量排队的输入在重试时不重复召回，容量变化或 30 秒后才重新准备", async () => {
-  let prepared = 0, clock = 1_000;
-  const value = await openFixture({ busy: true, now: () => clock, contextCompiler: {
-    semanticSearch: {},
-    async prepareRelated() { prepared += 1; },
-    compile() { return { id: `ctx-${"c".repeat(64)}`, developerInstructions: "safe", dynamicContext: "safe" }; },
-  } });
+  let prepared = 0,
+    clock = 1_000;
+  const value = await openFixture({
+    busy: true,
+    now: () => clock,
+    contextCompiler: {
+      semanticSearch: {},
+      async prepareRelated() {
+        prepared += 1;
+      },
+      compile() {
+        return {
+          id: `ctx-${"c".repeat(64)}`,
+          developerInstructions: "safe",
+          dynamicContext: "safe",
+        };
+      },
+    },
+  });
   // Another Agent's active Run owns the capacity this input waits for.
-  value.dispatcher.runs.set("capacity-holder", { id: "capacity-holder", source: "cron", sourceId: "other-job",
-    profileId: "other-profile", status: "running", workspace: null });
+  value.dispatcher.runs.set("capacity-holder", {
+    id: "capacity-holder",
+    source: "cron",
+    sourceId: "other-job",
+    profileId: "other-profile",
+    status: "running",
+    workspace: null,
+  });
   try {
-    const ack = await value.coordinator.send({ operationId: "parked-input", sessionKey: SESSION_KEY, prompt: "wait for capacity" });
+    const ack = await value.coordinator.send({
+      operationId: "parked-input",
+      sessionKey: SESSION_KEY,
+      prompt: "wait for capacity",
+    });
     assert.equal(ack.disposition, "queued");
     assert.equal(ack.reason, "PROFILE_ACTIVE_LIMIT");
     assert.equal(prepared, 1);
@@ -4939,61 +6475,113 @@ test("容量排队的输入在重试时不重复召回，容量变化或 30 秒�
     await value.coordinator.waitForIdle(ack.run.id);
     assert.notEqual(value.dispatcher.getRun(ack.run.id).status, "queued");
     assert.equal(value.host.turnStartCalls, 1);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("工作区写锁释放而运行状态未变时，停放的输入在下一次重试即准入", async () => {
   let prepared = 0;
   // A writer outlives its Run until hook workers exit; only its revision moves.
-  const writers = { revision: 0, held: true, busy() { return this.held; }, acquire() { return false; }, release() {} };
-  const value = await openFixture({ hookWorkspaceWriters: writers, contextCompiler: {
-    semanticSearch: {},
-    async prepareRelated() { prepared += 1; },
-    compile() { return { id: `ctx-${"d".repeat(64)}`, developerInstructions: "safe", dynamicContext: "safe" }; },
-  } });
+  const writers = {
+    revision: 0,
+    held: true,
+    busy() {
+      return this.held;
+    },
+    acquire() {
+      return false;
+    },
+    release() {},
+  };
+  const value = await openFixture({
+    hookWorkspaceWriters: writers,
+    contextCompiler: {
+      semanticSearch: {},
+      async prepareRelated() {
+        prepared += 1;
+      },
+      compile() {
+        return {
+          id: `ctx-${"d".repeat(64)}`,
+          developerInstructions: "safe",
+          dynamicContext: "safe",
+        };
+      },
+    },
+  });
   try {
-    const ack = await value.coordinator.send({ operationId: "writer-wait", sessionKey: SESSION_KEY, prompt: "after the writer" });
+    const ack = await value.coordinator.send({
+      operationId: "writer-wait",
+      sessionKey: SESSION_KEY,
+      prompt: "after the writer",
+    });
     assert.equal(ack.disposition, "queued");
     assert.equal(ack.reason, "WORKSPACE_WRITE_BUSY");
     await admissionRetryTicks(value, 1);
     assert.equal(prepared, 1);
-    writers.held = false; writers.revision += 1;
+    writers.held = false;
+    writers.revision += 1;
     await admissionRetryTicks(value, 1);
     assert.equal(prepared, 2);
     await value.coordinator.waitForIdle(ack.run.id);
     assert.notEqual(value.dispatcher.getRun(ack.run.id).status, "queued");
     assert.equal(value.host.turnStartCalls, 1);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("显式容量变化解除停放并立即重新准备", async () => {
   let prepared = 0;
-  const value = await openFixture({ busy: true, contextCompiler: {
-    semanticSearch: {},
-    async prepareRelated() { prepared += 1; },
-    compile() { return { id: `ctx-${"e".repeat(64)}`, developerInstructions: "safe", dynamicContext: "safe" }; },
-  } });
+  const value = await openFixture({
+    busy: true,
+    contextCompiler: {
+      semanticSearch: {},
+      async prepareRelated() {
+        prepared += 1;
+      },
+      compile() {
+        return {
+          id: `ctx-${"e".repeat(64)}`,
+          developerInstructions: "safe",
+          dynamicContext: "safe",
+        };
+      },
+    },
+  });
   try {
-    const ack = await value.coordinator.send({ operationId: "explicit-capacity", sessionKey: SESSION_KEY, prompt: "after config" });
+    const ack = await value.coordinator.send({
+      operationId: "explicit-capacity",
+      sessionKey: SESSION_KEY,
+      prompt: "after config",
+    });
     assert.equal(ack.reason, "PROFILE_ACTIVE_LIMIT");
     value.dispatcher.busy = false;
     await value.coordinator.capacityChanged();
     assert.equal(prepared, 2);
     await value.coordinator.waitForIdle(ack.run.id);
     assert.equal(value.host.turnStartCalls, 1);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("read-only/maxActive>1 语义下同一 ChatSession 第二条 operation 仍保持 queued", async () => {
   const gate = deferred();
   const value = await openFixture({ runtimeGate: gate, sandbox: "read-only", maxActive: 2 });
   const first = await value.coordinator.send({
-    operationId: "session-first", sessionKey: SESSION_KEY, prompt: "first",
+    operationId: "session-first",
+    sessionKey: SESSION_KEY,
+    prompt: "first",
   });
-  while (!value.log.includes("runtimePool.get")) await new Promise((resolve) => setImmediate(resolve));
+  while (!value.log.includes("runtimePool.get"))
+    await new Promise((resolve) => setImmediate(resolve));
   try {
     const second = await value.coordinator.send({
-      operationId: "session-second", sessionKey: SESSION_KEY, prompt: "second",
+      operationId: "session-second",
+      sessionKey: SESSION_KEY,
+      prompt: "second",
     });
     assert.equal(second.disposition, "queued");
     assert.equal(second.reason, "CHAT_SESSION_BUSY");
@@ -5010,11 +6598,15 @@ test("read-only/maxActive>1 语义下同一 ChatSession 第二条 operation 仍�
 test("archived/delete_pending session 在首次 durable write 前拒绝 send", async () => {
   for (const status of ["archived", "delete_pending"]) {
     const value = await openFixture({ sessionStatus: status, threadId: `thread-${status}` });
-    await assert.rejects(() => value.coordinator.send({
-      operationId: `blocked-${status}`,
-      sessionKey: SESSION_KEY,
-      prompt: "must not dispatch",
-    }), (error) => error.code === "CHAT_SESSION_NOT_READY");
+    await assert.rejects(
+      () =>
+        value.coordinator.send({
+          operationId: `blocked-${status}`,
+          sessionKey: SESSION_KEY,
+          prompt: "must not dispatch",
+        }),
+      (error) => error.code === "CHAT_SESSION_NOT_READY",
+    );
     assert.equal(value.log.includes("inbox.enqueue"), false);
     assert.equal(value.log.includes("dispatcher.enqueue"), false);
     assert.equal(value.log.includes("runtimePool.get"), false);
@@ -5024,7 +6616,9 @@ test("archived/delete_pending session 在首次 durable write 前拒绝 send", a
 
 test("draft 先分页 thread/list 对账，找到唯一 threadSource 后等 turn 落地再完成 binding", async () => {
   const fillers = Array.from({ length: 3 }, (_, index) => ({
-    id: `unrelated-${index}`, threadSource: `other-${index}`, turns: [],
+    id: `unrelated-${index}`,
+    threadSource: `other-${index}`,
+    turns: [],
   }));
   const host = new FakeHost([], { pageSize: 2, threads: fillers });
   const value = fixture({ host });
@@ -5032,7 +6626,9 @@ test("draft 先分页 thread/list 对账，找到唯一 threadSource 后等 turn
   await value.coordinator.open();
   const bindingId = `bind-${crypto.createHash("sha256").update("paged").digest("hex").slice(0, 48)}`;
   host.threads.push({
-    id: "thread-recovered", threadSource: `shoggoth:${SESSION_KEY}:${bindingId}`, turns: [],
+    id: "thread-recovered",
+    threadSource: `shoggoth:${SESSION_KEY}:${bindingId}`,
+    turns: [],
   });
   await sendAndDrain(value, { operationId: "paged" });
   assert.ok(value.log.filter((entry) => entry === "host.threadList").length >= 2);
@@ -5055,12 +6651,19 @@ test("新 Host 的 thread/list 对账命中后先 resume 加载线程，再 read
   await sendAndDrain(value, { operationId: "restart-load" });
   assert.equal(value.host.threadStartCalls, 0);
   assert.equal(value.host.resumeCalls, 1);
-  assert.equal(value.host.lastResumeParams.developerInstructions,
+  assert.equal(
+    value.host.lastResumeParams.developerInstructions,
     shoggothProductDeveloperInstructions({
-      source: "chat", sourceId: SESSION_KEY, profileName: "Shoggoth", runtime: "codex",
-    }));
-  assert.match(value.host.lastResumeParams.developerInstructions,
-    /\{"name":"Shoggoth","runtime":"codex"\}/u);
+      source: "chat",
+      sourceId: SESSION_KEY,
+      profileName: "Shoggoth",
+      runtime: "codex",
+    }),
+  );
+  assert.match(
+    value.host.lastResumeParams.developerInstructions,
+    /\{"name":"Shoggoth","runtime":"codex"\}/u,
+  );
   assert.ok(value.log.indexOf("host.threadResume") < value.log.indexOf("host.threadRead"));
   assert.equal(value.host.turnStartCalls, 1);
   await value.coordinator.close();
@@ -5080,10 +6683,12 @@ test("threadSource 恢复先验证 resume 的 id/source 再持久化 binding", a
       });
     }
     return {
-      data: [{
-        id: "thread-source-mismatch",
-        threadSource: value.sessions.binding.threadSource,
-      }],
+      data: [
+        {
+          id: "thread-source-mismatch",
+          threadSource: value.sessions.binding.threadSource,
+        },
+      ],
       nextCursor: null,
     };
   };
@@ -5143,10 +6748,12 @@ test("threadSource 同一 thread id 同时出现在 active/archived 分区时 fa
     value.log.push("host.threadList");
     if (!value.sessions.binding) return { data: [], nextCursor: null };
     return {
-      data: [{
-        id: "thread-partition-conflict",
-        threadSource: value.sessions.binding.threadSource,
-      }],
+      data: [
+        {
+          id: "thread-partition-conflict",
+          threadSource: value.sessions.binding.threadSource,
+        },
+      ],
       nextCursor: null,
     };
   };
@@ -5213,14 +6820,20 @@ test("ready session 先 resume，再读 full history，并携 clientUserMessageI
     modelOverride: "gpt-5.6-terra",
     threads: [{ id: "thread-existing", threadSource: null, turns: [] }],
   });
-  value.host.modelList = async () => ({ data: [{ model: "gpt-5.6-terra", isDefault: false,
-    defaultReasoningEffort: "medium" }], nextCursor: null });
+  value.host.modelList = async () => ({
+    data: [{ model: "gpt-5.6-terra", isDefault: false, defaultReasoningEffort: "medium" }],
+    nextCursor: null,
+  });
   await sendAndDrain(value, { operationId: "resume-operation" });
   assert.equal(value.host.resumeCalls, 1);
   assert.ok(value.log.indexOf("host.threadResume") < value.log.indexOf("host.threadRead"));
   assert.equal(value.host.lastResumeParams.model, "gpt-5.6-terra");
   assert.equal(value.host.lastTurnStartParams.model, "gpt-5.6-terra");
-  assert.equal(value.host.lastTurnStartParams.effort, "medium", "legacy sessions must not silently inherit an incompatible CLI effort");
+  assert.equal(
+    value.host.lastTurnStartParams.effort,
+    "medium",
+    "legacy sessions must not silently inherit an incompatible CLI effort",
+  );
   const run = value.coordinator.listRuns({ source: "chat", sourceId: SESSION_KEY })[0];
   assert.deepEqual(value.coordinator.getRuntimeContextForSource(PROFILE_ID, "chat", SESSION_KEY), {
     runId: run.id,
@@ -5231,28 +6844,38 @@ test("ready session 先 resume，再读 full history，并携 clientUserMessageI
     sessionModelOverride: "gpt-5.6-terra",
     effectiveModel: "gpt-5.6-terra",
   });
-  assert.equal(value.host.lastResumeParams.developerInstructions,
+  assert.equal(
+    value.host.lastResumeParams.developerInstructions,
     shoggothProductDeveloperInstructions({
       source: "chat",
       sourceId: SESSION_KEY,
       profileName: "Shoggoth",
       runtime: "codex",
-    }));
+    }),
+  );
+  assert.match(value.host.lastResumeParams.developerInstructions, /at most two research heredocs/u);
   assert.match(
     value.host.lastResumeParams.developerInstructions,
-    /at most two research heredocs/u,
+    /Never close and recreate the Task Space between searches/u,
   );
-  assert.match(value.host.lastResumeParams.developerInstructions,
-    /Never close and recreate the Task Space between searches/u);
-  assert.match(value.host.lastResumeParams.developerInstructions,
-    /Never put completeTaskSpace in a heredoc with research/u);
-  assert.match(value.host.lastResumeParams.developerInstructions,
-    /call completeTaskSpace exactly once from a final dedicated cleanup heredoc/u);
+  assert.match(
+    value.host.lastResumeParams.developerInstructions,
+    /Never put completeTaskSpace in a heredoc with research/u,
+  );
+  assert.match(
+    value.host.lastResumeParams.developerInstructions,
+    /call completeTaskSpace exactly once from a final dedicated cleanup heredoc/u,
+  );
   value.sessions.session.modelOverride = "gpt-5.6-luna";
-  assert.equal(value.coordinator
-    .getRuntimeContextForSource(PROFILE_ID, "chat", SESSION_KEY).effectiveModel, "gpt-5.6-terra",
-    "当前 Run 必须继续报告准入时冻结的模型");
-  assert.equal(value.coordinator.getRuntimeContextForSource(PROFILE_ID, "chat", "stale-session"), null);
+  assert.equal(
+    value.coordinator.getRuntimeContextForSource(PROFILE_ID, "chat", SESSION_KEY).effectiveModel,
+    "gpt-5.6-terra",
+    "当前 Run 必须继续报告准入时冻结的模型",
+  );
+  assert.equal(
+    value.coordinator.getRuntimeContextForSource(PROFILE_ID, "chat", "stale-session"),
+    null,
+  );
   const turn = value.host.threads[0].turns[0];
   assert.equal(turn.items[0].clientId, "resume-operation");
   await value.coordinator.close();
@@ -5280,7 +6903,9 @@ test("ready session 指向未持久化 thread 时按稳定 threadSource 重建�
   assert.equal(value.host.threadStartCalls, 1);
   assert.equal(value.host.turnStartCalls, 1);
   assert.equal(value.sessions.session.runtimeSessionId, "thread-created-1");
-  assert.ok(value.log.indexOf("host.turnStart") < value.log.indexOf("sessions.replaceBoundRuntimeSession"));
+  assert.ok(
+    value.log.indexOf("host.turnStart") < value.log.indexOf("sessions.replaceBoundRuntimeSession"),
+  );
   await value.coordinator.close();
 });
 
@@ -5288,11 +6913,13 @@ test("thread/read 省略 schema 默认 itemsView 时按 full 对账", async () =
   const value = await openFixture({
     sessionStatus: "ready",
     threadId: "thread-default-view",
-    threads: [{
-      id: "thread-default-view",
-      threadSource: null,
-      turns: [{ id: "older-turn", status: "completed", items: [] }],
-    }],
+    threads: [
+      {
+        id: "thread-default-view",
+        threadSource: null,
+        turns: [{ id: "older-turn", status: "completed", items: [] }],
+      },
+    ],
   });
   await sendAndDrain(value, { operationId: "default-items-view" });
   assert.equal(value.host.turnStartCalls, 1);
@@ -5317,15 +6944,19 @@ test("非 full history 无法证明缺少 clientId 时 fail closed，不发送 t
   const value = await openFixture({
     sessionStatus: "ready",
     threadId: "thread-partial",
-    threads: [{
-      id: "thread-partial",
-      threadSource: null,
-      turns: [{ id: "old-turn", itemsView: "full", items: [] }],
-    }],
+    threads: [
+      {
+        id: "thread-partial",
+        threadSource: null,
+        turns: [{ id: "old-turn", itemsView: "full", items: [] }],
+      },
+    ],
     partialHistory: true,
   });
   const ack = await value.coordinator.send({
-    operationId: "partial-history", sessionKey: SESSION_KEY, prompt: "must not duplicate",
+    operationId: "partial-history",
+    sessionKey: SESSION_KEY,
+    prompt: "must not duplicate",
   });
   await assert.rejects(
     () => value.coordinator.waitForIdle(ack.run.id),
@@ -5355,13 +6986,28 @@ test("legacy Inbox without a WorkRun remains unresolved and cannot reuse current
     assert.equal(value.dispatcher.getRun(runId), null);
     assert.equal(inbox.get("crash-after-inbox").state, "pending");
     assert.equal(value.coordinator.getChatAcceptance("crash-after-inbox", SESSION_KEY), null);
-    assert.deepEqual(await value.coordinator.reconcileChatOperation({ operationId: "crash-after-inbox",
-      sessionKey: SESSION_KEY, createdAt: 1_000, includeAcceptance: true }), { status: "unresolved", run: null });
-    await assert.rejects(value.coordinator.send({ operationId: "crash-after-inbox", sessionKey: SESSION_KEY,
-      prompt: "survives restart" }), { code: "CHAT_OPERATION_VERIFICATION_REQUIRED", receiptUncertain: true });
+    assert.deepEqual(
+      await value.coordinator.reconcileChatOperation({
+        operationId: "crash-after-inbox",
+        sessionKey: SESSION_KEY,
+        createdAt: 1_000,
+        includeAcceptance: true,
+      }),
+      { status: "unresolved", run: null },
+    );
+    await assert.rejects(
+      value.coordinator.send({
+        operationId: "crash-after-inbox",
+        sessionKey: SESSION_KEY,
+        prompt: "survives restart",
+      }),
+      { code: "CHAT_OPERATION_VERIFICATION_REQUIRED", receiptUncertain: true },
+    );
     assert.equal(value.host.threadStartCalls, 0);
     assert.equal(value.host.turnStartCalls, 0);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("Inbox v2-only crash recovery preserves the original workspace and projects the user before dispatch", async () => {
@@ -5369,19 +7015,41 @@ test("Inbox v2-only crash recovery preserves the original workspace and projects
   const runId = "00000000-0000-4000-8000-000000000101";
   const operationId = "recover-accepted-chat";
   const events = [];
-  const value = fixture({ inbox, sessionWorkspace: null, defaultCwd: "/private/tmp/new-default",
-    durableChatAcceptance: true, transcriptStore: {
-      getEvent: (_profile, _session, id) => events.find(event => event.id === id) || null,
-      appendEvent(event) { events.push(clone(event)); return clone(event); },
-    } });
+  const value = fixture({
+    inbox,
+    sessionWorkspace: null,
+    defaultCwd: "/private/tmp/new-default",
+    durableChatAcceptance: true,
+    transcriptStore: {
+      getEvent: (_profile, _session, id) => events.find((event) => event.id === id) || null,
+      appendEvent(event) {
+        events.push(clone(event));
+        return clone(event);
+      },
+    },
+  });
   const session = value.sessions.session;
-  const selectionFingerprint = require("node:crypto").createHash("sha256")
-    .update(JSON.stringify(["chat-selection", { bindingId: null, model: null,
-      modelProvider: null, permissionMode: null, settings: null }])).digest("hex");
+  const selectionFingerprint = require("node:crypto")
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        "chat-selection",
+        { bindingId: null, model: null, modelProvider: null, permissionMode: null, settings: null },
+      ]),
+    )
+    .digest("hex");
   inbox.enqueue({
-    operationId, runId, sessionKey: SESSION_KEY, prompt: "recover me once", createdAt: 930,
-    acceptance: { profileId: PROFILE_ID, sessionId: session.id, workspace: "/private/tmp/original-default",
-      selectionFingerprint },
+    operationId,
+    runId,
+    sessionKey: SESSION_KEY,
+    prompt: "recover me once",
+    createdAt: 930,
+    acceptance: {
+      profileId: PROFILE_ID,
+      sessionId: session.id,
+      workspace: "/private/tmp/original-default",
+      selectionFingerprint,
+    },
   });
 
   await value.coordinator.open();
@@ -5395,27 +7063,43 @@ test("Inbox v2-only crash recovery preserves the original workspace and projects
     assert.equal(value.host.turnStartCalls, 0);
     await waitUntil(() => value.host.turnStartCalls === 1, 2_000, "recovered native dispatch");
     await value.coordinator.waitForIdle(runId);
-    const replay = await value.coordinator.send({ operationId, sessionKey: SESSION_KEY, prompt: "recover me once" });
+    const replay = await value.coordinator.send({
+      operationId,
+      sessionKey: SESSION_KEY,
+      prompt: "recover me once",
+    });
     assert.equal(replay.run.id, runId);
-    assert.equal(events.filter(event => event.kind === "user").length, 1);
+    assert.equal(events.filter((event) => event.kind === "user").length, 1);
     assert.equal(value.host.turnStartCalls, 1);
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 for (const scenario of ["live", "restart", "permission"]) {
   test(`accepted chat waits for model settings and retains its original receipt (${scenario})`, async () => {
     const events = [];
-    const options = { durableChatAcceptance: true, modelOverride: "gpt-test",
-      sessionStatus: "ready", threadId: "existing-thread",
+    const options = {
+      durableChatAcceptance: true,
+      modelOverride: "gpt-test",
+      sessionStatus: "ready",
+      threadId: "existing-thread",
       threads: [{ id: "existing-thread", threadSource: null, turns: [] }],
       transcriptStore: {
-        getEvent: (_profile, _session, id) => events.find(event => event.id === id) || null,
+        getEvent: (_profile, _session, id) => events.find((event) => event.id === id) || null,
         listEvents: () => clone(events),
-        appendEvent(event) { events.push(clone(event)); return clone(event); },
-      } };
+        appendEvent(event) {
+          events.push(clone(event));
+          return clone(event);
+        },
+      },
+    };
     let value = fixture(options);
     const release = deferred();
-    const modelList = async () => ({ data: [{ model: "gpt-new", isDefault: true, defaultReasoningEffort: "medium" }], nextCursor: null });
+    const modelList = async () => ({
+      data: [{ model: "gpt-new", isDefault: true, defaultReasoningEffort: "medium" }],
+      nextCursor: null,
+    });
     value.host.modelList = modelList;
     await value.coordinator.open();
     const { sessions } = value;
@@ -5425,13 +7109,21 @@ for (const scenario of ["live", "restart", "permission"]) {
       if (scenario === "permission") sessions.session.permissionMode = "full-access";
     });
     try {
-      const input = { operationId: "send-during-model-selection", sessionKey: SESSION_KEY, prompt: "Send once" };
+      const input = {
+        operationId: "send-during-model-selection",
+        sessionKey: SESSION_KEY,
+        prompt: "Send once",
+      };
       const send = () => value.coordinator.send(input, { acceptanceOnly: true });
       const receipt = await send();
-      await waitUntil(() => value.coordinator.chatPreparations.has(receipt.runId), 2_000, "chat waiting for the setting write");
+      await waitUntil(
+        () => value.coordinator.chatPreparations.has(receipt.runId),
+        2_000,
+        "chat waiting for the setting write",
+      );
       assert.equal(value.coordinator.getRun(receipt.runId).status, "queued");
       assert.equal(value.host.turnStartCalls, 0);
-      assert.equal(events.filter(event => event.kind === "user").length, 1);
+      assert.equal(events.filter((event) => event.kind === "user").length, 1);
       assert.deepEqual(await send(), receipt);
 
       if (scenario === "restart") await value.coordinator.close();
@@ -5445,15 +7137,23 @@ for (const scenario of ["live", "restart", "permission"]) {
       const { coordinator, host } = value;
       assert.deepEqual(await send(), receipt);
       if (scenario === "permission") {
-        await waitUntil(() => coordinator.getRun(receipt.runId)?.status === "failed", 2_000, "changed permission to reject");
+        await waitUntil(
+          () => coordinator.getRun(receipt.runId)?.status === "failed",
+          2_000,
+          "changed permission to reject",
+        );
         assert.equal(coordinator.getRun(receipt.runId).errorCode, "EXECUTION_CONTRACT_STALE");
         assert.equal(host.turnStartCalls, 0);
       } else {
-        await waitUntil(() => coordinator.getRun(receipt.runId)?.status === "running", 2_000, "original input to run on the saved model");
+        await waitUntil(
+          () => coordinator.getRun(receipt.runId)?.status === "running",
+          2_000,
+          "original input to run on the saved model",
+        );
         assert.equal(host.turnStartCalls, 1);
         assert.equal(host.lastTurnStartParams.model, "gpt-new");
       }
-      assert.equal(events.filter(event => event.kind === "user").length, 1);
+      assert.equal(events.filter((event) => event.kind === "user").length, 1);
     } finally {
       release.resolve();
       await changing;
@@ -5476,9 +7176,15 @@ test("open recovery 期间的精确 Host 事件不会因 lifecycle=opening 丢�
     prompt: "recover with live event",
     createdAt: 1_000,
   });
-  value.dispatcher.enqueue({ id: runId, source: "chat", sourceId: SESSION_KEY,
-    idempotencyKey: "shoggoth:chat-send:opening-event", profileId: PROFILE_ID,
-    workspace: value.sessions.session.workspace, retryOf: null });
+  value.dispatcher.enqueue({
+    id: runId,
+    source: "chat",
+    sourceId: SESSION_KEY,
+    idempotencyKey: "shoggoth:chat-send:opening-event",
+    profileId: PROFILE_ID,
+    workspace: value.sessions.session.workspace,
+    retryOf: null,
+  });
   const originalTurnStart = value.host.turnStart.bind(value.host);
   value.host.turnStart = async (params) => {
     const response = await originalTurnStart(params);
@@ -5504,39 +7210,122 @@ test("open recovery 期间的精确 Host 事件不会因 lifecycle=opening 丢�
 test("message usage is scoped to its native run and terminal model/context remain frozen after later events", async () => {
   const { TranscriptStore } = require("../app/agent-service/transcript-store");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "response-metadata-")));
-  const paths = resolveServicePaths({ stateRoot: path.join(root, "state"), cacheRoot: path.join(root, "cache"), trustedRoot: root });
-  const transcriptStore = new TranscriptStore({ paths }); transcriptStore.open();
+  const paths = resolveServicePaths({
+    stateRoot: path.join(root, "state"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
+  });
+  const transcriptStore = new TranscriptStore({ paths });
+  transcriptStore.open();
   const records = [];
-  const usageStore = { record(input) { records.push({ ...input.usage, profileId: input.profileId, runId: input.runId, model: input.model }); },
-    list(query) { return records.filter(record => record.profileId === query.profileId && record.runId === query.runId); } };
-  const value = await openFixture({ transcriptStore, usageStore, sessionStatus: "ready", threadId: "thread-response-meta",
-    sessionWorkspace: root, threads: [{ id: "thread-response-meta", threadSource: null, turns: [] }] });
+  const usageStore = {
+    record(input) {
+      records.push({
+        ...input.usage,
+        profileId: input.profileId,
+        runId: input.runId,
+        model: input.model,
+      });
+    },
+    list(query) {
+      return records.filter(
+        (record) => record.profileId === query.profileId && record.runId === query.runId,
+      );
+    },
+  };
+  const value = await openFixture({
+    transcriptStore,
+    usageStore,
+    sessionStatus: "ready",
+    threadId: "thread-response-meta",
+    sessionWorkspace: root,
+    threads: [{ id: "thread-response-meta", threadSource: null, turns: [] }],
+  });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "response-metadata" });
     const run = value.coordinator.getRun(ack.run.id);
-    const identity = { known: true, threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId };
-    const usage = { inputTokens: 1000, outputTokens: 20, cachedInputTokens: 400, cacheWriteInputTokens: 0, totalTokens: 1020, reasoningOutputTokens: 0 };
-    value.host.emit({ ...identity, type: "usage", responseId: "response-1", model: "actual-model", usage });
-    value.host.emit({ ...identity, type: "context_usage", contextUsage: { runtimeSessionId: identity.threadId,
-      usedTokens: 800, contextWindow: 10000, quality: "estimated", source: "estimate", observedAt: 1000 } });
-    records.push({ ...usage, profileId: PROFILE_ID, runId: "different-run", model: "foreign-model" });
+    const identity = {
+      known: true,
+      threadId: run.runtimeSessionRef.sessionId,
+      turnId: run.runtimeTurnRef.turnId,
+    };
+    const usage = {
+      inputTokens: 1000,
+      outputTokens: 20,
+      cachedInputTokens: 400,
+      cacheWriteInputTokens: 0,
+      totalTokens: 1020,
+      reasoningOutputTokens: 0,
+    };
+    value.host.emit({
+      ...identity,
+      type: "usage",
+      responseId: "response-1",
+      model: "actual-model",
+      usage,
+    });
+    value.host.emit({
+      ...identity,
+      type: "context_usage",
+      contextUsage: {
+        runtimeSessionId: identity.threadId,
+        usedTokens: 800,
+        contextWindow: 10000,
+        quality: "estimated",
+        source: "estimate",
+        observedAt: 1000,
+      },
+    });
+    records.push({
+      ...usage,
+      profileId: PROFILE_ID,
+      runId: "different-run",
+      model: "foreign-model",
+    });
     const scope = { profileId: PROFILE_ID, sessionKey: SESSION_KEY };
     const before = value.coordinator.getRunMessageMetadata(run.id, scope);
     assert.deepEqual(before.models, ["actual-model"]);
-    assert.equal(before.usage.inputTokens, 1000); assert.equal(before.context.usedTokens, 800);
-    assert.equal(value.coordinator.getRunMessageMetadata(run.id, { ...scope, profileId: "different-profile" }), null);
-    assert.equal(value.coordinator.getRunMessageMetadata(run.id, { ...scope, sessionKey: "different-session" }), null);
-    const turn = value.host.threads[0].turns[0]; turn.status = "completed"; turn.itemsView = "full";
+    assert.equal(before.usage.inputTokens, 1000);
+    assert.equal(before.context.usedTokens, 800);
+    assert.equal(
+      value.coordinator.getRunMessageMetadata(run.id, { ...scope, profileId: "different-profile" }),
+      null,
+    );
+    assert.equal(
+      value.coordinator.getRunMessageMetadata(run.id, {
+        ...scope,
+        sessionKey: "different-session",
+      }),
+      null,
+    );
+    const turn = value.host.threads[0].turns[0];
+    turn.status = "completed";
+    turn.itemsView = "full";
     turn.items.push({ type: "agentMessage", text: "final response", phase: "final_answer" });
-    value.host.emit({ ...identity, type: "complete", method: "turn/completed", status: "completed" });
+    value.host.emit({
+      ...identity,
+      type: "complete",
+      method: "turn/completed",
+      status: "completed",
+    });
     await value.coordinator.waitForIdle(run.id);
-    const saved = transcriptStore.listEvents(PROFILE_ID, value.sessions.session.id)
-      .find(event => event.content?.transcriptType === "terminal").content.responseMetadata;
+    const saved = transcriptStore
+      .listEvents(PROFILE_ID, value.sessions.session.id)
+      .find((event) => event.content?.transcriptType === "terminal").content.responseMetadata;
     assert.deepEqual(saved, before);
-    records[0].model = "later-config"; records[0].inputTokens = 99999;
+    records[0].model = "later-config";
+    records[0].inputTokens = 99999;
     assert.deepEqual(value.coordinator.getRunMessageMetadata(run.id, scope), before);
-    assert.equal(value.coordinator.runExecutionContracts.has(run.id), false, "snapshot survives execution-contract release");
-  } finally { await value.coordinator.close(); transcriptStore.close(); fs.rmSync(root, { recursive: true, force: true }); }
+    assert.equal(
+      value.coordinator.runExecutionContracts.has(run.id),
+      false,
+      "snapshot survives execution-contract release",
+    );
+  } finally {
+    await value.coordinator.close();
+    transcriptStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("公开 thread usage 在 turn context 发布前缓冲并按 Run/Profile 精确落盘", async () => {
@@ -5570,33 +7359,39 @@ test("公开 thread usage 在 turn context 发布前缓冲并按 Run/Profile 精
     return response;
   };
   await sendAndDrain(value, { operationId: "usage-buffered" });
-  assert.deepEqual(value.usageRecords, [{
-    profileId: PROFILE_ID,
-    runId: value.coordinator.listRuns()[0].id,
-    runtime: "codex",
-    runtimeAccountId: RUNTIME_ACCOUNT_ID,
-    agentId: "shoggoth-agent",
-    agentName: "Shoggoth",
-    source: "chat",
-    sourceId: SESSION_KEY,
-    threadId: "thread-usage",
-    turnId: "turn-1",
-    responseId: `thread-usage-${"a".repeat(64)}`,
-    model: "gpt-runtime-actual",
-    provider: "pi-provider",
-    usage: {
-      totalTokens: 90,
-      inputTokens: 60,
-      cachedInputTokens: 20,
-      cacheWriteInputTokens: 0,
-      outputTokens: 30,
-      reasoningOutputTokens: 10,
+  assert.deepEqual(value.usageRecords, [
+    {
+      profileId: PROFILE_ID,
+      runId: value.coordinator.listRuns()[0].id,
+      runtime: "codex",
+      runtimeAccountId: RUNTIME_ACCOUNT_ID,
+      agentId: "shoggoth-agent",
+      agentName: "Shoggoth",
+      source: "chat",
+      sourceId: SESSION_KEY,
+      threadId: "thread-usage",
+      turnId: "turn-1",
+      responseId: `thread-usage-${"a".repeat(64)}`,
+      model: "gpt-runtime-actual",
+      provider: "pi-provider",
+      usage: {
+        totalTokens: 90,
+        inputTokens: 60,
+        cachedInputTokens: 20,
+        cacheWriteInputTokens: 0,
+        outputTokens: 30,
+        reasoningOutputTokens: 10,
+      },
+      createdAt: 12_345,
     },
-    createdAt: 12_345,
-  }]);
+  ]);
   await value.coordinator.close();
 
-  const failedUsageStore = { record() { throw codedError("TOKEN_USAGE_WRITE_FAILED"); } };
+  const failedUsageStore = {
+    record() {
+      throw codedError("TOKEN_USAGE_WRITE_FAILED");
+    },
+  };
   const degraded = await openFixture({
     usageStore: failedUsageStore,
     sessionStatus: "ready",
@@ -5605,22 +7400,24 @@ test("公开 thread usage 在 turn context 发布前缓冲并按 Run/Profile 精
   });
   const { ack } = await sendAndDrain(degraded, { operationId: "usage-failure-is-observational" });
   const running = degraded.coordinator.getRun(ack.run.id);
-  assert.doesNotThrow(() => degraded.host.emit({
-    known: true,
-    type: "usage",
-    method: "thread/tokenUsage/updated",
-    threadId: running.runtimeSessionRef?.sessionId,
-    turnId: running.runtimeTurnRef?.turnId,
-    responseId: `thread-usage-${"b".repeat(64)}`,
-    usage: {
-      totalTokens: 1,
-      inputTokens: 1,
-      cachedInputTokens: 0,
-      cacheWriteInputTokens: 0,
-      outputTokens: 0,
-      reasoningOutputTokens: 0,
-    },
-  }));
+  assert.doesNotThrow(() =>
+    degraded.host.emit({
+      known: true,
+      type: "usage",
+      method: "thread/tokenUsage/updated",
+      threadId: running.runtimeSessionRef?.sessionId,
+      turnId: running.runtimeTurnRef?.turnId,
+      responseId: `thread-usage-${"b".repeat(64)}`,
+      usage: {
+        totalTokens: 1,
+        inputTokens: 1,
+        cachedInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        outputTokens: 0,
+        reasoningOutputTokens: 0,
+      },
+    }),
+  );
   assert.equal(degraded.coordinator.getRun(ack.run.id).status, "running");
   await degraded.coordinator.close();
 });
@@ -5629,16 +7426,20 @@ test("重启恢复 dispatching/starting 缺少 execution contract 时不读取�
   const value = fixture({
     sessionStatus: "ready",
     threadId: "thread-restart",
-    threads: [{
-      id: "thread-restart",
-      threadSource: null,
-      turns: [{
-        id: "turn-before-crash",
-        status: "inProgress",
-        itemsView: "full",
-        items: [{ type: "userMessage", clientId: "restart-operation" }],
-      }],
-    }],
+    threads: [
+      {
+        id: "thread-restart",
+        threadSource: null,
+        turns: [
+          {
+            id: "turn-before-crash",
+            status: "inProgress",
+            itemsView: "full",
+            items: [{ type: "userMessage", clientId: "restart-operation" }],
+          },
+        ],
+      },
+    ],
   });
   value.inbox.enqueue({
     operationId: "restart-operation",
@@ -5663,7 +7464,10 @@ test("重启恢复 dispatching/starting 缺少 execution contract 时不读取�
   await value.coordinator.waitForIdle("00000000-0000-4000-8000-000000000088");
   assert.equal(value.log.includes("host.threadRead"), false);
   assert.equal(value.host.turnStartCalls, 0);
-  assert.equal(value.dispatcher.getRun("00000000-0000-4000-8000-000000000088").status, "interrupted");
+  assert.equal(
+    value.dispatcher.getRun("00000000-0000-4000-8000-000000000088").status,
+    "interrupted",
+  );
   assert.equal(
     value.dispatcher.getRun("00000000-0000-4000-8000-000000000088").errorCode,
     "EXECUTION_CONTRACT_LOST",
@@ -5748,8 +7552,19 @@ test("重启时 running 不由 Coordinator 猜测成功，保留给 Service 标�
   });
   value.dispatcher.admit("00000000-0000-4000-8000-000000000077");
   value.dispatcher.transition("00000000-0000-4000-8000-000000000077", "running", {
-    runtimeSessionRef: { runtime: "codex", runtimeProfileId: "runtime-default", runtimeAccountId: RUNTIME_ACCOUNT_ID, sessionId: "thread-running-cut" },
-    runtimeTurnRef: { runtime: "codex", runtimeProfileId: "runtime-default", runtimeAccountId: RUNTIME_ACCOUNT_ID, sessionId: "thread-running-cut", turnId: "turn-running-cut" },
+    runtimeSessionRef: {
+      runtime: "codex",
+      runtimeProfileId: "runtime-default",
+      runtimeAccountId: RUNTIME_ACCOUNT_ID,
+      sessionId: "thread-running-cut",
+    },
+    runtimeTurnRef: {
+      runtime: "codex",
+      runtimeProfileId: "runtime-default",
+      runtimeAccountId: RUNTIME_ACCOUNT_ID,
+      sessionId: "thread-running-cut",
+      turnId: "turn-running-cut",
+    },
   });
   value.inbox.transition("running-cut", "dispatching");
   value.log.length = 0;
@@ -5763,10 +7578,14 @@ test("重启时 running 不由 Coordinator 猜测成功，保留给 Service 标�
 test("每 run 串行，重复 kick 与同 operation send 不会并发执行远端调用", async () => {
   const value = await openFixture();
   const first = await value.coordinator.send({
-    operationId: "serial-operation", sessionKey: SESSION_KEY, prompt: "serial",
+    operationId: "serial-operation",
+    sessionKey: SESSION_KEY,
+    prompt: "serial",
   });
   const second = await value.coordinator.send({
-    operationId: "serial-operation", sessionKey: SESSION_KEY, prompt: "serial",
+    operationId: "serial-operation",
+    sessionKey: SESSION_KEY,
+    prompt: "serial",
   });
   await Promise.all([
     value.coordinator.waitForIdle(first.run.id),
@@ -5796,12 +7615,29 @@ test("steer 只命中当前 assigned turn，并以 operationId 做同参并发�
   });
   const { ack } = await sendAndDrain(value, { operationId: "steer-source" });
   const running = value.coordinator.getRun(ack.run.id);
-  const subscription = value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, () => {});
-  assert.ok(subscription.events.some(event => event.type === "status"
-    && event.payload.status === "running" && event.payload.steer === true));
+  const subscription = value.coordinator.subscribeRun(
+    running.id,
+    { streamId: null, afterSeq: 0 },
+    () => {},
+  );
+  assert.ok(
+    subscription.events.some(
+      (event) =>
+        event.type === "status" &&
+        event.payload.status === "running" &&
+        event.payload.steer === true,
+    ),
+  );
   subscription.unsubscribe();
-  value.host.emit({ known: true, type: "text_delta", method: "item/agentMessage/delta", itemId: "pre-steer-text",
-    threadId: running.runtimeTurnRef.sessionId, turnId: running.runtimeTurnRef.turnId, delta: "Visible before steering" });
+  value.host.emit({
+    known: true,
+    type: "text_delta",
+    method: "item/agentMessage/delta",
+    itemId: "pre-steer-text",
+    threadId: running.runtimeTurnRef.sessionId,
+    turnId: running.runtimeTurnRef.turnId,
+    delta: "Visible before steering",
+  });
   const input = {
     operationId: "steer-operation",
     sessionKey: SESSION_KEY,
@@ -5830,22 +7666,30 @@ test("steer 只命中当前 assigned turn，并以 operationId 做同参并发�
   });
   assert.deepEqual(await duplicate, await first);
   assert.equal(value.host.turnSteerCalls, 1);
-  const steeringMessages = transcriptEvents.filter((event) => event.content?.transcriptType === "steer");
+  const steeringMessages = transcriptEvents.filter(
+    (event) => event.content?.transcriptType === "steer",
+  );
   assert.equal(steeringMessages.length, 1, "幂等 steer 只能持久化一条用户消息");
   assert.equal(steeringMessages[0].runId, running.id);
   assert.equal(steeringMessages[0].kind, "user");
   assert.equal(steeringMessages[0].content.text, input.message);
   assert.equal(steeringMessages[0].runtimeRef.turnId, running.runtimeTurnRef?.turnId);
-  const prefixes = transcriptEvents.filter(event => event.content.text === "Visible before steering");
+  const prefixes = transcriptEvents.filter(
+    (event) => event.content.text === "Visible before steering",
+  );
   assert.equal(prefixes.length, 1);
   assert.equal(prefixes[0].contextExcluded, true);
-  assert.ok(prefixes[0].seq < steeringMessages[0].seq, "the live prefix remains before the accepted steering bubble");
+  assert.ok(
+    prefixes[0].seq < steeringMessages[0].seq,
+    "the live prefix remains before the accepted steering bubble",
+  );
   await assert.rejects(
-    () => value.coordinator.steer({
-      ...input,
-      operationId: "steer-wrong-session",
-      sessionKey: "22222222-2222-4222-8222-222222222222",
-    }),
+    () =>
+      value.coordinator.steer({
+        ...input,
+        operationId: "steer-wrong-session",
+        sessionKey: "22222222-2222-4222-8222-222222222222",
+      }),
     (error) => error.code === "CHAT_SESSION_NOT_FOUND",
   );
   await value.coordinator.close();
@@ -5889,28 +7733,37 @@ test("abort 精确 interrupt assigned turn，再以 durable canceled→terminal�
     threadId: "thread-abort",
     threads: [{ id: "thread-abort", threadSource: null, turns: [] }],
     interruptGate,
-    transcriptStore: { appendEvent(event) {
-      const saved = { ...clone(event), seq: transcript.length + 1 };
-      transcript.push(saved);
-      return clone(saved);
-    }, listEvents: () => transcript },
+    transcriptStore: {
+      appendEvent(event) {
+        const saved = { ...clone(event), seq: transcript.length + 1 };
+        transcript.push(saved);
+        return clone(saved);
+      },
+      listEvents: () => transcript,
+    },
   });
   const { ack, operationId } = await sendAndDrain(value, { operationId: "abort-source" });
   const running = value.coordinator.getRun(ack.run.id);
-  const item = { known: true, threadId: running.runtimeTurnRef.sessionId, turnId: running.runtimeTurnRef.turnId, itemId: "stopped-text" };
+  const item = {
+    known: true,
+    threadId: running.runtimeTurnRef.sessionId,
+    turnId: running.runtimeTurnRef.turnId,
+    itemId: "stopped-text",
+  };
   value.host.emit({ ...item, type: "text", method: "item/started", text: "" });
-  value.host.emit({ ...item, type: "text_delta", method: "item/agentMessage/delta", delta: "Visible before stopping" });
+  value.host.emit({
+    ...item,
+    type: "text_delta",
+    method: "item/agentMessage/delta",
+    delta: "Visible before stopping",
+  });
   const terminalEvents = [];
-  value.coordinator.subscribeRun(
-    running.id,
-    { streamId: null, afterSeq: 0 },
-    (event) => {
-      if (event.type === "terminal") {
-        value.log.push("stream.terminal");
-        terminalEvents.push(event);
-      }
-    },
-  );
+  value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, (event) => {
+    if (event.type === "terminal") {
+      value.log.push("stream.terminal");
+      terminalEvents.push(event);
+    }
+  });
   value.log.length = 0;
   const input = {
     operationId: "abort-operation",
@@ -5932,32 +7785,47 @@ test("abort 精确 interrupt assigned turn，再以 durable canceled→terminal�
   assert.equal(result.status, "canceled");
   assert.equal(value.inbox.get(operationId).state, "canceled");
   assert.equal(terminalEvents.length, 1);
-  const savedPartial = transcript.filter(event => event.content.text === "Visible before stopping");
+  const savedPartial = transcript.filter(
+    (event) => event.content.text === "Visible before stopping",
+  );
   assert.equal(savedPartial.length, 1, "text already shown before Stop remains in chat history");
   assert.equal(savedPartial[0].kind, "assistant");
-  assert.equal(savedPartial[0].contextExcluded, true, "an unfinished display segment is not model context");
-  assert.ok(transcript.indexOf(savedPartial[0]) < transcript.findIndex(event => event.content.transcriptType === "terminal"));
-  assert.deepEqual(value.log.filter((entry) => [
-    "host.turnInterrupt",
-    "dispatcher.transition:canceled",
-    "stream.terminal",
-    "inbox.transition:canceled",
-  ].includes(entry)), [
-    "host.turnInterrupt",
-    "dispatcher.transition:canceled",
-    "stream.terminal",
-    "inbox.transition:canceled",
-  ]);
+  assert.equal(
+    savedPartial[0].contextExcluded,
+    true,
+    "an unfinished display segment is not model context",
+  );
+  assert.ok(
+    transcript.indexOf(savedPartial[0]) <
+      transcript.findIndex((event) => event.content.transcriptType === "terminal"),
+  );
+  assert.deepEqual(
+    value.log.filter((entry) =>
+      [
+        "host.turnInterrupt",
+        "dispatcher.transition:canceled",
+        "stream.terminal",
+        "inbox.transition:canceled",
+      ].includes(entry),
+    ),
+    [
+      "host.turnInterrupt",
+      "dispatcher.transition:canceled",
+      "stream.terminal",
+      "inbox.transition:canceled",
+    ],
+  );
   assert.throws(
     () => value.coordinator.abort({ ...input, runId: null }),
     (error) => error.code === "WORK_RUN_OPERATION_CONFLICT",
   );
   await assert.rejects(
-    () => value.coordinator.abort({
-      operationId: "abort-terminal",
-      sessionKey: SESSION_KEY,
-      runId: running.id,
-    }),
+    () =>
+      value.coordinator.abort({
+        operationId: "abort-terminal",
+        sessionKey: SESSION_KEY,
+        runId: running.id,
+      }),
     (error) => error.code === "WORK_RUN_NOT_CONTROLLABLE",
   );
   await value.coordinator.close();
@@ -5977,13 +7845,14 @@ test("assigned Host 只注册稳定审批与 MCP elicitation，experimental tool
     "mcpServer/elicitation/request",
   ]);
   await assert.rejects(
-    () => value.host.request("item/tool/requestUserInput", {
-      threadId: "thread-server-handlers",
-      turnId: "turn-1",
-      itemId: "experimental",
-      isBlocking: true,
-      questions: [],
-    }),
+    () =>
+      value.host.request("item/tool/requestUserInput", {
+        threadId: "thread-server-handlers",
+        turnId: "turn-1",
+        itemId: "experimental",
+        isBlocking: true,
+        questions: [],
+      }),
     (error) => error.code === "CODEX_SERVER_HANDLER_NOT_FOUND",
   );
   await value.coordinator.close();
@@ -6004,10 +7873,15 @@ test("真实 MCP helper request_user_input 经 elicitation 桥接 assigned turn�
     threads: [{ id: run.runtimeSessionRef?.sessionId, threadSource: null, turns: [] }],
   });
   await assert.rejects(
-    () => rogueProfileHost.request("mcpServer/elicitation/request", {
-      serverName: "shoggoth", threadId: run.runtimeSessionRef?.sessionId, turnId: run.runtimeTurnRef?.turnId,
-      mode: "form", message: "cross profile", requestedSchema: { type: "object", properties: {} },
-    }),
+    () =>
+      rogueProfileHost.request("mcpServer/elicitation/request", {
+        serverName: "shoggoth",
+        threadId: run.runtimeSessionRef?.sessionId,
+        turnId: run.runtimeTurnRef?.turnId,
+        mode: "form",
+        message: "cross profile",
+        requestedSchema: { type: "object", properties: {} },
+      }),
     (error) => error.code === "CODEX_SERVER_HANDLER_NOT_FOUND",
   );
   for (const wrongBinding of [
@@ -6015,10 +7889,14 @@ test("真实 MCP helper request_user_input 经 elicitation 桥接 assigned turn�
     { threadId: run.runtimeSessionRef?.sessionId, turnId: "turn-other" },
   ]) {
     assert.throws(
-      () => value.host.request("mcpServer/elicitation/request", {
-        serverName: "shoggoth", ...wrongBinding, mode: "form", message: "wrong binding",
-        requestedSchema: { type: "object", properties: {} },
-      }),
+      () =>
+        value.host.request("mcpServer/elicitation/request", {
+          serverName: "shoggoth",
+          ...wrongBinding,
+          mode: "form",
+          message: "wrong binding",
+          requestedSchema: { type: "object", properties: {} },
+        }),
       (error) => error.code === "WORK_RUN_REQUEST_UNROUTABLE",
     );
   }
@@ -6038,50 +7916,74 @@ test("真实 MCP helper request_user_input 经 elicitation 桥接 assigned turn�
       else lines.push(parsed);
     }
   });
-  const nextLine = () => lines.length > 0
-    ? Promise.resolve(lines.shift())
-    : new Promise((resolve) => waiters.push(resolve));
+  const nextLine = () =>
+    lines.length > 0
+      ? Promise.resolve(lines.shift())
+      : new Promise((resolve) => waiters.push(resolve));
   const handler = createMcpStdioHandler({
     runtimeProfileId: "runtime-default",
     runtimeAccountId: RUNTIME_ACCOUNT_ID,
     sessionToken: Buffer.alloc(32, 0x72).toString("base64url"),
-    requestService: async () => { throw codedError("UNEXPECTED_PROFILE_REQUEST"); },
+    requestService: async () => {
+      throw codedError("UNEXPECTED_PROFILE_REQUEST");
+    },
   });
   const session = runMcpStdioSession({
-    input, output, handler, clientRequestTimeoutMs: 500,
+    input,
+    output,
+    handler,
+    clientRequestTimeoutMs: 500,
   });
-  input.write(`${JSON.stringify({
-    jsonrpc: "2.0", id: 1, method: "initialize", params: {
-      protocolVersion: "2025-06-18",
-      capabilities: { elicitation: {} },
-      clientInfo: { name: "fake-codex", version: "0.159.2" },
-    },
-  })}\n`);
-  assert.equal((await nextLine()).result.protocolVersion, "2025-06-18");
-  input.write(`${JSON.stringify({
-    jsonrpc: "2.0", id: 2, method: "tools/call", params: {
-      name: "request_user_input",
-      arguments: {
-        questions: [{
-          header: "Choice", id: "choice", question: "Choose one",
-          options: [
-            { label: "Alpha", description: "First" },
-            { label: "Beta", description: "Second" },
-          ],
-        }],
+  input.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: { elicitation: {} },
+        clientInfo: { name: "fake-codex", version: "0.159.2" },
       },
-    },
-  })}\n`);
+    })}\n`,
+  );
+  assert.equal((await nextLine()).result.protocolVersion, "2025-06-18");
+  input.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "request_user_input",
+        arguments: {
+          questions: [
+            {
+              header: "Choice",
+              id: "choice",
+              question: "Choose one",
+              options: [
+                { label: "Alpha", description: "First" },
+                { label: "Beta", description: "Second" },
+              ],
+            },
+          ],
+        },
+      },
+    })}\n`,
+  );
   const outbound = await nextLine();
   assert.equal(outbound.method, "elicitation/create");
   assert.equal(Object.prototype.hasOwnProperty.call(outbound.params, "runId"), false);
-  const bridgeResponse = value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    ...outbound.params,
-  }, outbound.id);
+  const bridgeResponse = value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      ...outbound.params,
+    },
+    outbound.id,
+  );
   bridgeResponse.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_input") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -6095,7 +7997,9 @@ test("真实 MCP helper request_user_input 经 elicitation 桥接 assigned turn�
     action: "submit",
     answers: { choice: customAnswer },
   });
-  input.write(`${JSON.stringify({ jsonrpc: "2.0", id: outbound.id, result: await bridgeResponse })}\n`);
+  input.write(
+    `${JSON.stringify({ jsonrpc: "2.0", id: outbound.id, result: await bridgeResponse })}\n`,
+  );
   const toolResponse = await nextLine();
   assert.equal(toolResponse.id, 2);
   assert.equal(toolResponse.result.isError, false);
@@ -6121,7 +8025,9 @@ test("真实 fake Codex JSONL 经 Host schema 进入 Coordinator assigned turn �
     runtimeProfileId: "runtime-default",
     runtimeAccountId: RUNTIME_ACCOUNT_ID,
     sessionToken: Buffer.alloc(32, 0x73).toString("base64url"),
-    requestService: async () => { throw codedError("UNEXPECTED_PROFILE_REQUEST"); },
+    requestService: async () => {
+      throw codedError("UNEXPECTED_PROFILE_REQUEST");
+    },
   });
   output.on("data", (chunk) => {
     buffered += chunk.toString("utf8");
@@ -6133,33 +8039,48 @@ test("真实 fake Codex JSONL 经 Host schema 进入 Coordinator assigned turn �
       else lines.push(message);
     }
   });
-  const nextLine = () => lines.length > 0
-    ? Promise.resolve(lines.shift())
-    : new Promise((resolve) => waiters.push(resolve));
+  const nextLine = () =>
+    lines.length > 0
+      ? Promise.resolve(lines.shift())
+      : new Promise((resolve) => waiters.push(resolve));
   try {
     session = runMcpStdioSession({ input, output, handler, clientRequestTimeoutMs: 1_000 });
-    input.write(`${JSON.stringify({
-      jsonrpc: "2.0", id: 1, method: "initialize", params: {
-        protocolVersion: "2025-06-18",
-        capabilities: { elicitation: {} },
-        clientInfo: { name: "fake-codex-transport", version: "0.159.2" },
-      },
-    })}\n`);
-    assert.equal((await nextLine()).result.protocolVersion, "2025-06-18");
-    input.write(`${JSON.stringify({
-      jsonrpc: "2.0", id: 2, method: "tools/call", params: {
-        name: "request_user_input",
-        arguments: {
-          questions: [{
-            header: "Choice", id: "choice", question: "Choose one",
-            options: [
-              { label: "Alpha", description: "First" },
-              { label: "Beta", description: "Second" },
-            ],
-          }],
+    input.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: { elicitation: {} },
+          clientInfo: { name: "fake-codex-transport", version: "0.159.2" },
         },
-      },
-    })}\n`);
+      })}\n`,
+    );
+    assert.equal((await nextLine()).result.protocolVersion, "2025-06-18");
+    input.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "request_user_input",
+          arguments: {
+            questions: [
+              {
+                header: "Choice",
+                id: "choice",
+                question: "Choose one",
+                options: [
+                  { label: "Alpha", description: "First" },
+                  { label: "Beta", description: "Second" },
+                ],
+              },
+            ],
+          },
+        },
+      })}\n`,
+    );
     const outbound = await nextLine();
     assert.equal(outbound.method, "elicitation/create");
 
@@ -6182,7 +8103,9 @@ test("真实 fake Codex JSONL 经 Host schema 进入 Coordinator assigned turn �
     );
     const waiting = value.coordinator.getRun(ack.run.id);
     const replay = value.coordinator.subscribeRun(
-      ack.run.id, { streamId: null, afterSeq: 0 }, () => {},
+      ack.run.id,
+      { streamId: null, afterSeq: 0 },
+      () => {},
     );
     const prompt = replay.events.find((event) => event.type === "prompt");
     replay.unsubscribe();
@@ -6198,15 +8121,21 @@ test("真实 fake Codex JSONL 经 Host schema 进入 Coordinator assigned turn �
       answers: { choice: "自定义餐品\n不要辣 🍟" },
     });
     const bridgeResponse = await readJsonLineFileEventually(
-      transport.responsePath, 1_000, "fake Codex server response",
+      transport.responsePath,
+      1_000,
+      "fake Codex server response",
     );
     assert.deepEqual(bridgeResponse.result, {
       action: "accept",
       content: { choice: "自定义餐品\n不要辣 🍟" },
     });
-    input.write(`${JSON.stringify({
-      jsonrpc: "2.0", id: outbound.id, result: bridgeResponse.result,
-    })}\n`);
+    input.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: outbound.id,
+        result: bridgeResponse.result,
+      })}\n`,
+    );
     const toolResponse = await nextLine();
     assert.equal(toolResponse.id, 2);
     assert.equal(toolResponse.result.isError, false);
@@ -6239,7 +8168,9 @@ test("真实 fake Codex transport 拒绝 wrong thread/turn 且不改变 Run", as
         prompt: `trigger ${mode}`,
       });
       const response = await readJsonLineFileEventually(
-        transport.responsePath, 1_000, `${mode} response`,
+        transport.responsePath,
+        1_000,
+        `${mode} response`,
       );
       assert.deepEqual(response.error, {
         code: -32603,
@@ -6305,7 +8236,9 @@ test("两个真实 Profile Host 通过 JSONL 拒绝 cross-profile thread/turn", 
       prompt: "attempt cross profile binding",
     });
     const response = await readJsonLineFileEventually(
-      secondTransport.responsePath, 1_000, "cross profile response",
+      secondTransport.responsePath,
+      1_000,
+      "cross profile response",
     );
     assert.equal(response.error.code, -32603);
     assert.equal(response.error.message, "Server request handler failed");
@@ -6374,7 +8307,9 @@ test("真实 Host MCP transport 不抢跑，普通输入由 Coordinator 有界�
       "coordinator timeout waiting input",
     );
     const response = await readJsonLineFileEventually(
-      transport.responsePath, 1_000, "coordinator timeout response",
+      transport.responsePath,
+      1_000,
+      "coordinator timeout response",
     );
     assert.deepEqual(response.result, { action: "cancel" });
     const terminal = await value.coordinator.waitForIdle(ack.run.id);
@@ -6409,27 +8344,29 @@ test("command approval 生成独立公开 requestId，durable waiting 后 exactl
   const { ack } = await sendAndDrain(value, { operationId: "approval-source" });
   const running = value.coordinator.getRun(ack.run.id);
   const events = [];
-  value.coordinator.subscribeRun(
-    running.id,
-    { streamId: null, afterSeq: 0 },
-    (event) => events.push(event),
+  value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
   );
   const rawRpcId = "raw-rpc-id-that-must-not-be-public";
-  const serverResponse = value.host.request("item/commandExecution/requestApproval", {
-    threadId: running.runtimeSessionRef?.sessionId,
-    turnId: running.runtimeTurnRef?.turnId,
-    itemId: "item-approval",
-    startedAtMs: 1_000,
-    environmentId: null,
-    command: "printf ok",
-    commandActions: null,
-    cwd: "/tmp/shoggoth-workspace",
-    reason: "run command",
-    approvalId: null,
-    networkApprovalContext: null,
-    proposedExecpolicyAmendment: null,
-    proposedNetworkPolicyAmendments: null,
-  }, rawRpcId);
+  const serverResponse = value.host.request(
+    "item/commandExecution/requestApproval",
+    {
+      threadId: running.runtimeSessionRef?.sessionId,
+      turnId: running.runtimeTurnRef?.turnId,
+      itemId: "item-approval",
+      startedAtMs: 1_000,
+      environmentId: null,
+      command: "printf ok",
+      commandActions: null,
+      cwd: "/tmp/shoggoth-workspace",
+      reason: "run command",
+      approvalId: null,
+      networkApprovalContext: null,
+      proposedExecpolicyAmendment: null,
+      proposedNetworkPolicyAmendments: null,
+    },
+    rawRpcId,
+  );
   serverResponse.catch(() => {});
   while (value.coordinator.getRun(running.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -6444,17 +8381,19 @@ test("command approval 生成独立公开 requestId，durable waiting 后 exactl
   assert.equal(approval.payload.command, "printf ok");
   assert.equal(approval.payload.sessionApprovalAvailable, false);
   assert.equal(JSON.stringify(approval).includes(rawRpcId), false);
-  assert.deepEqual(interactionEvents, [{
-    runId: running.id,
-    status: "waiting_approval",
-    waitingRequestId: waiting.waitingRequestId,
-    interaction: {
-      phase: "requested",
-      eventType: "approval",
-      requestId: waiting.waitingRequestId,
-      payload: approval.payload,
+  assert.deepEqual(interactionEvents, [
+    {
+      runId: running.id,
+      status: "waiting_approval",
+      waitingRequestId: waiting.waitingRequestId,
+      interaction: {
+        phase: "requested",
+        eventType: "approval",
+        requestId: waiting.waitingRequestId,
+        payload: approval.payload,
+      },
     },
-  }]);
+  ]);
 
   const responseInput = {
     operationId: "approval-response",
@@ -6472,14 +8411,21 @@ test("command approval 生成独立公开 requestId，durable waiting 后 exactl
   assert.equal(response.run.status, "running");
   assert.equal(value.coordinator.getRun(running.id).waitingRequestId, null);
   assert.deepEqual(
-    events.find((event) => event.type === "performance.stage"
-      && event.payload.stage === "approval_wait")?.payload,
+    events.find(
+      (event) => event.type === "performance.stage" && event.payload.stage === "approval_wait",
+    )?.payload,
     { stage: "approval_wait", durationMs: 0, outcome: "accepted" },
   );
   assert.equal(events.filter((event) => event.type === "approval").length, 1);
-  assert.equal(events.filter((event) => event.type === "status"
-    && event.payload.status === "running"
-    && event.payload.requestId === waiting.waitingRequestId).length, 1);
+  assert.equal(
+    events.filter(
+      (event) =>
+        event.type === "status" &&
+        event.payload.status === "running" &&
+        event.payload.requestId === waiting.waitingRequestId,
+    ).length,
+    1,
+  );
   assert.deepEqual(interactionEvents, [
     interactionEvents[0],
     {
@@ -6503,75 +8449,137 @@ test("command approval 生成独立公开 requestId，durable waiting 后 exactl
 
 test("显式不支持会话授权时，目录和命令规则不能恢复会话选项或接受会话响应", async () => {
   const value = await openFixture({
-    sessionStatus: "ready", threadId: "thread-once-only",
+    sessionStatus: "ready",
+    threadId: "thread-once-only",
     threads: [{ id: "thread-once-only", threadSource: null, turns: [] }],
   });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "once-only-source" });
     const run = value.coordinator.getRun(ack.run.id);
     const events = [];
-    value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
+    value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+      events.push(event),
+    );
     for (const [index, method, params] of [
       [0, "item/fileChange/requestApproval", { grantRoot: "/tmp/workspace" }],
-      [1, "item/commandExecution/requestApproval", {
-        command: "ego-browser nodejs test.js", proposedExecpolicyAmendment: ["ego-browser", "nodejs"],
-      }],
+      [
+        1,
+        "item/commandExecution/requestApproval",
+        {
+          command: "ego-browser nodejs test.js",
+          proposedExecpolicyAmendment: ["ego-browser", "nodejs"],
+        },
+      ],
     ]) {
       const response = value.host.request(method, {
-        threadId: run.runtimeSessionRef?.sessionId, turnId: run.runtimeTurnRef?.turnId, itemId: `once-${index}`,
-        reason: "one-time permission", sessionApprovalAvailable: false, ...params,
+        threadId: run.runtimeSessionRef?.sessionId,
+        turnId: run.runtimeTurnRef?.turnId,
+        itemId: `once-${index}`,
+        reason: "one-time permission",
+        sessionApprovalAvailable: false,
+        ...params,
         toolName: "shoggoth__kanban_card_create",
         toolInput: { boardId: "board-1", title: "New card", password: "private-not-for-display" },
       });
       response.catch(() => {});
-      await waitUntil(() => value.coordinator.getRun(run.id).status === "waiting_approval", 1_000, "once-only approval");
+      await waitUntil(
+        () => value.coordinator.getRun(run.id).status === "waiting_approval",
+        1_000,
+        "once-only approval",
+      );
       const requestId = value.coordinator.getRun(run.id).waitingRequestId;
       const approval = events.filter((event) => event.type === "approval").at(-1);
       assert.equal(approval.payload.sessionApprovalAvailable, false);
       assert.equal(approval.payload.toolName, "shoggoth__kanban_card_create");
       assert.deepEqual(approval.payload.toolInput, { boardId: "board-1", title: "New card" });
-      await assert.rejects(value.coordinator.respondApproval({
-        operationId: `unsupported-session-${index}`, runId: run.id, requestId, choice: "session",
-      }), (error) => error.code === "WORK_RUN_APPROVAL_RESPONSE_INVALID");
+      await assert.rejects(
+        value.coordinator.respondApproval({
+          operationId: `unsupported-session-${index}`,
+          runId: run.id,
+          requestId,
+          choice: "session",
+        }),
+        (error) => error.code === "WORK_RUN_APPROVAL_RESPONSE_INVALID",
+      );
       assert.equal(value.coordinator.getRun(run.id).waitingRequestId, requestId);
       await value.coordinator.respondApproval({
-        operationId: `supported-once-${index}`, runId: run.id, requestId, choice: "once",
+        operationId: `supported-once-${index}`,
+        runId: run.id,
+        requestId,
+        choice: "once",
       });
       assert.deepEqual(await response, { decision: "accept" });
     }
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("Grok 原生授权保留各个范围并拒绝未提供的选择", async () => {
-  const value = await openFixture({ sessionStatus: "ready", threadId: "thread-native-options",
-    threads: [{ id: "thread-native-options", threadSource: null, turns: [] }] });
+  const value = await openFixture({
+    sessionStatus: "ready",
+    threadId: "thread-native-options",
+    threads: [{ id: "thread-native-options", threadSource: null, turns: [] }],
+  });
   try {
     const { ack } = await sendAndDrain(value, { operationId: "native-options-source" });
     const run = value.coordinator.getRun(ack.run.id);
     const options = [
       { choice: "once", label: "Allow once", kind: "allow_once" },
       { choice: "runtime:1", label: "Always allow this tool", kind: "allow_always", scope: "tool" },
-      { choice: "runtime:2", label: "Always allow this server", kind: "allow_always", scope: "server" },
+      {
+        choice: "runtime:2",
+        label: "Always allow this server",
+        kind: "allow_always",
+        scope: "server",
+      },
       { choice: "deny", label: "Reject", kind: "reject_once" },
     ];
     const events = [];
-    value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
+    value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+      events.push(event),
+    );
     const response = value.host.request("item/commandExecution/requestApproval", {
-      threadId: run.runtimeSessionRef?.sessionId, turnId: run.runtimeTurnRef?.turnId, itemId: "tool-native-options",
-      command: "shoggoth__kanban_card_create", sessionApprovalAvailable: false, approvalOptions: options,
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "tool-native-options",
+      command: "shoggoth__kanban_card_create",
+      sessionApprovalAvailable: false,
+      approvalOptions: options,
     });
     response.catch(() => {});
-    await waitUntil(() => value.coordinator.getRun(run.id).status === "waiting_approval", 1_000, "native approval");
+    await waitUntil(
+      () => value.coordinator.getRun(run.id).status === "waiting_approval",
+      1_000,
+      "native approval",
+    );
     const requestId = value.coordinator.getRun(run.id).waitingRequestId;
-    assert.deepEqual(events.find((event) => event.type === "approval").payload.approvalOptions, options);
+    assert.deepEqual(
+      events.find((event) => event.type === "approval").payload.approvalOptions,
+      options,
+    );
     for (const choice of ["session", "runtime:31"]) {
-      await assert.rejects(value.coordinator.respondApproval({ operationId: `invalid-${choice}`,
-        runId: run.id, requestId, choice }), (error) => error.code === "WORK_RUN_APPROVAL_RESPONSE_INVALID");
+      await assert.rejects(
+        value.coordinator.respondApproval({
+          operationId: `invalid-${choice}`,
+          runId: run.id,
+          requestId,
+          choice,
+        }),
+        (error) => error.code === "WORK_RUN_APPROVAL_RESPONSE_INVALID",
+      );
       assert.equal(value.coordinator.getRun(run.id).waitingRequestId, requestId);
     }
-    await value.coordinator.respondApproval({ operationId: "native-server-approval", runId: run.id, requestId, choice: "runtime:2" });
+    await value.coordinator.respondApproval({
+      operationId: "native-server-approval",
+      runId: run.id,
+      requestId,
+      choice: "runtime:2",
+    });
     assert.deepEqual(await response, { decision: "accept", approvalChoice: "runtime:2" });
-  } finally { await value.coordinator.close(); }
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 test("ego-browser nodejs 的本会话授权可跨动态 heredoc 复用且不重复弹窗", async () => {
@@ -6584,10 +8592,8 @@ test("ego-browser nodejs 的本会话授权可跨动态 heredoc 复用且不重�
     const { ack } = await sendAndDrain(value, { operationId: "ego-browser-approval-source" });
     const running = value.coordinator.getRun(ack.run.id);
     const events = [];
-    value.coordinator.subscribeRun(
-      running.id,
-      { streamId: null, afterSeq: 0 },
-      (event) => events.push(event),
+    value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, (event) =>
+      events.push(event),
     );
     const approvalParams = (itemId, command) => ({
       threadId: running.runtimeSessionRef?.sessionId,
@@ -6604,7 +8610,8 @@ test("ego-browser nodejs 的本会话授权可跨动态 heredoc 复用且不重�
       proposedNetworkPolicyAmendments: null,
       sessionApprovalAvailable: true,
     });
-    const firstCommand = "export PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\"\nego-browser nodejs <<'EOF'\ncliLog('one')\nEOF";
+    const firstCommand =
+      "export PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\"\nego-browser nodejs <<'EOF'\ncliLog('one')\nEOF";
     const firstResponse = value.host.request(
       "item/commandExecution/requestApproval",
       approvalParams("ego-browser-one", firstCommand),
@@ -6627,12 +8634,16 @@ test("ego-browser nodejs 的本会话授权可跨动态 heredoc 复用且不重�
     });
     assert.deepEqual(await firstResponse, { decision: "acceptForSession" });
     const approvalsBefore = events.filter((event) => event.type === "approval").length;
-    const secondCommand = "export PATH=\"$HOME/.local/bin:$PATH\"\nego-browser nodejs <<'EOF'\ncliLog('two')\nEOF";
-    assert.deepEqual(await value.host.request(
-      "item/commandExecution/requestApproval",
-      approvalParams("ego-browser-two", secondCommand),
-      "raw-ego-browser-two",
-    ), { decision: "accept" });
+    const secondCommand =
+      "export PATH=\"$HOME/.local/bin:$PATH\"\nego-browser nodejs <<'EOF'\ncliLog('two')\nEOF";
+    assert.deepEqual(
+      await value.host.request(
+        "item/commandExecution/requestApproval",
+        approvalParams("ego-browser-two", secondCommand),
+        "raw-ego-browser-two",
+      ),
+      { decision: "accept" },
+    );
     assert.equal(value.coordinator.getRun(running.id).status, "running");
     assert.equal(events.filter((event) => event.type === "approval").length, approvalsBefore);
   } finally {
@@ -6650,10 +8661,8 @@ test("Runtime shell 不能经批准绕过 Shoggoth System Host 产品工具", as
     const { ack } = await sendAndDrain(value, { operationId: "reserved-host-command-source" });
     const running = value.coordinator.getRun(ack.run.id);
     const events = [];
-    value.coordinator.subscribeRun(
-      running.id,
-      { streamId: null, afterSeq: 0 },
-      (event) => events.push(event),
+    value.coordinator.subscribeRun(running.id, { streamId: null, afterSeq: 0 }, (event) =>
+      events.push(event),
     );
     const commands = [
       "/bin/zsh -lc \"open -a '夸克'\"",
@@ -6662,42 +8671,53 @@ test("Runtime shell 不能经批准绕过 Shoggoth System Host 产品工具", as
       "osascript -e 'tell application \"Quark\" to activate'",
     ];
     for (const [index, command] of commands.entries()) {
-      const response = await value.host.request("item/commandExecution/requestApproval", {
-        threadId: running.runtimeSessionRef?.sessionId,
-        turnId: running.runtimeTurnRef?.turnId,
-        itemId: `item-reserved-${index}`,
-        startedAtMs: 2_000 + index,
-        environmentId: null,
-        command,
-        commandActions: null,
-        cwd: "/tmp/shoggoth-workspace",
-        reason: "launch app",
-        approvalId: null,
-        networkApprovalContext: null,
-        proposedExecpolicyAmendment: null,
-        proposedNetworkPolicyAmendments: null,
-      }, `raw-reserved-${index}`);
+      const response = await value.host.request(
+        "item/commandExecution/requestApproval",
+        {
+          threadId: running.runtimeSessionRef?.sessionId,
+          turnId: running.runtimeTurnRef?.turnId,
+          itemId: `item-reserved-${index}`,
+          startedAtMs: 2_000 + index,
+          environmentId: null,
+          command,
+          commandActions: null,
+          cwd: "/tmp/shoggoth-workspace",
+          reason: "launch app",
+          approvalId: null,
+          networkApprovalContext: null,
+          proposedExecpolicyAmendment: null,
+          proposedNetworkPolicyAmendments: null,
+        },
+        `raw-reserved-${index}`,
+      );
       assert.deepEqual(response, { decision: "decline" });
       assert.equal(value.coordinator.getRun(running.id).status, "running");
       assert.equal(value.coordinator.getRun(running.id).waitingRequestId, null);
     }
-    assert.equal(events.some((event) => event.type === "approval"), false);
+    assert.equal(
+      events.some((event) => event.type === "approval"),
+      false,
+    );
 
-    const ordinaryResponse = value.host.request("item/commandExecution/requestApproval", {
-      threadId: running.runtimeSessionRef?.sessionId,
-      turnId: running.runtimeTurnRef?.turnId,
-      itemId: "item-ordinary-command",
-      startedAtMs: 3_000,
-      environmentId: null,
-      command: "printf '%s' \"open -a Quark\"",
-      commandActions: null,
-      cwd: "/tmp/shoggoth-workspace",
-      reason: "print text",
-      approvalId: null,
-      networkApprovalContext: null,
-      proposedExecpolicyAmendment: null,
-      proposedNetworkPolicyAmendments: null,
-    }, "raw-ordinary-command");
+    const ordinaryResponse = value.host.request(
+      "item/commandExecution/requestApproval",
+      {
+        threadId: running.runtimeSessionRef?.sessionId,
+        turnId: running.runtimeTurnRef?.turnId,
+        itemId: "item-ordinary-command",
+        startedAtMs: 3_000,
+        environmentId: null,
+        command: "printf '%s' \"open -a Quark\"",
+        commandActions: null,
+        cwd: "/tmp/shoggoth-workspace",
+        reason: "print text",
+        approvalId: null,
+        networkApprovalContext: null,
+        proposedExecpolicyAmendment: null,
+        proposedNetworkPolicyAmendments: null,
+      },
+      "raw-ordinary-command",
+    );
     ordinaryResponse.catch(() => {});
     await waitUntil(
       () => value.coordinator.getRun(running.id).status === "waiting_approval",
@@ -6729,13 +8749,17 @@ test("command/file/permissions approval choices 严格映射，permissions 回�
   let responseIndex = 0;
   async function approve(method, params, choice, expected) {
     responseIndex += 1;
-    const serverResponse = value.host.request(method, {
-      threadId: run.runtimeSessionRef?.sessionId,
-      turnId: run.runtimeTurnRef?.turnId,
-      itemId: `item-${responseIndex}`,
-      startedAtMs: 1_000 + responseIndex,
-      ...params,
-    }, `raw-${responseIndex}`);
+    const serverResponse = value.host.request(
+      method,
+      {
+        threadId: run.runtimeSessionRef?.sessionId,
+        turnId: run.runtimeTurnRef?.turnId,
+        itemId: `item-${responseIndex}`,
+        startedAtMs: 1_000 + responseIndex,
+        ...params,
+      },
+      `raw-${responseIndex}`,
+    );
     serverResponse.catch(() => {});
     while (value.coordinator.getRun(run.id).status !== "waiting_approval") {
       await new Promise((resolve) => setImmediate(resolve));
@@ -6749,37 +8773,86 @@ test("command/file/permissions approval choices 严格映射，permissions 回�
     });
     assert.deepEqual(await serverResponse, expected);
   }
-  await approve("item/commandExecution/requestApproval", {
-    environmentId: null, command: "echo one", commandActions: null, cwd: null,
-    reason: null, approvalId: null, networkApprovalContext: null,
-    proposedExecpolicyAmendment: null, proposedNetworkPolicyAmendments: null,
-    sessionApprovalAvailable: true,
-  }, "session", { decision: "acceptForSession" });
-  await approve("item/fileChange/requestApproval", {
-    grantRoot: null, reason: "write",
-  }, "deny", { decision: "decline" });
+  await approve(
+    "item/commandExecution/requestApproval",
+    {
+      environmentId: null,
+      command: "echo one",
+      commandActions: null,
+      cwd: null,
+      reason: null,
+      approvalId: null,
+      networkApprovalContext: null,
+      proposedExecpolicyAmendment: null,
+      proposedNetworkPolicyAmendments: null,
+      sessionApprovalAvailable: true,
+    },
+    "session",
+    { decision: "acceptForSession" },
+  );
+  await approve(
+    "item/fileChange/requestApproval",
+    {
+      grantRoot: null,
+      reason: "write",
+    },
+    "deny",
+    { decision: "decline" },
+  );
   const requestedPermissions = {
     fileSystem: { read: ["/tmp/project"], write: ["/tmp/project"] },
     network: { enabled: true },
   };
-  await approve("item/permissions/requestApproval", {
-    cwd: "/tmp/project", environmentId: null, reason: "need access",
-    permissions: requestedPermissions,
-  }, "once", { permissions: requestedPermissions, scope: "turn" });
-  await approve("item/permissions/requestApproval", {
-    cwd: "/tmp/project", environmentId: null, reason: null,
-    permissions: requestedPermissions,
-  }, "session", { permissions: requestedPermissions, scope: "session" });
-  await approve("item/permissions/requestApproval", {
-    cwd: "/tmp/project", environmentId: null, reason: null,
-    permissions: requestedPermissions,
-  }, "deny", { permissions: {}, scope: "turn" });
+  await approve(
+    "item/permissions/requestApproval",
+    {
+      cwd: "/tmp/project",
+      environmentId: null,
+      reason: "need access",
+      permissions: requestedPermissions,
+    },
+    "once",
+    { permissions: requestedPermissions, scope: "turn" },
+  );
+  await approve(
+    "item/permissions/requestApproval",
+    {
+      cwd: "/tmp/project",
+      environmentId: null,
+      reason: null,
+      permissions: requestedPermissions,
+    },
+    "session",
+    { permissions: requestedPermissions, scope: "session" },
+  );
+  await approve(
+    "item/permissions/requestApproval",
+    {
+      cwd: "/tmp/project",
+      environmentId: null,
+      reason: null,
+      permissions: requestedPermissions,
+    },
+    "deny",
+    { permissions: {}, scope: "turn" },
+  );
   const interruptsBeforeCancel = value.host.turnInterruptCalls;
-  await approve("item/commandExecution/requestApproval", {
-    environmentId: null, command: "echo cancel", commandActions: null, cwd: null,
-    reason: null, approvalId: null, networkApprovalContext: null,
-    proposedExecpolicyAmendment: null, proposedNetworkPolicyAmendments: null,
-  }, "cancel", { decision: "cancel" });
+  await approve(
+    "item/commandExecution/requestApproval",
+    {
+      environmentId: null,
+      command: "echo cancel",
+      commandActions: null,
+      cwd: null,
+      reason: null,
+      approvalId: null,
+      networkApprovalContext: null,
+      proposedExecpolicyAmendment: null,
+      proposedNetworkPolicyAmendments: null,
+    },
+    "cancel",
+    { decision: "cancel" },
+  );
   assert.equal(value.host.turnInterruptCalls, interruptsBeforeCancel + 1);
   await value.coordinator.close();
 });
@@ -6795,33 +8868,40 @@ test("approval request 必须匹配 assigned host/thread/turn，事件遇到 sec
   const { ack } = await sendAndDrain(value, { operationId: "approval-safe-source" });
   const run = value.coordinator.getRun(ack.run.id);
   assert.throws(
-    () => value.host.request("item/fileChange/requestApproval", {
-      threadId: run.runtimeSessionRef?.sessionId,
-      turnId: "wrong-turn",
-      itemId: "wrong",
-      startedAtMs: 1,
-      grantRoot: null,
-      reason: null,
-    }),
+    () =>
+      value.host.request("item/fileChange/requestApproval", {
+        threadId: run.runtimeSessionRef?.sessionId,
+        turnId: "wrong-turn",
+        itemId: "wrong",
+        startedAtMs: 1,
+        grantRoot: null,
+        reason: null,
+      }),
     (error) => error.code === "WORK_RUN_REQUEST_UNROUTABLE",
   );
   const events = [];
-  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
-  const pending = value.host.request("item/commandExecution/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "safe-item",
-    startedAtMs: 1,
-    environmentId: null,
-    command: `${secret}${"x".repeat(60 * 1024)}`,
-    commandActions: null,
-    cwd: null,
-    reason: secret,
-    approvalId: null,
-    networkApprovalContext: null,
-    proposedExecpolicyAmendment: null,
-    proposedNetworkPolicyAmendments: null,
-  }, 9_999_999);
+  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
+  );
+  const pending = value.host.request(
+    "item/commandExecution/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "safe-item",
+      startedAtMs: 1,
+      environmentId: null,
+      command: `${secret}${"x".repeat(60 * 1024)}`,
+      commandActions: null,
+      cwd: null,
+      reason: secret,
+      approvalId: null,
+      networkApprovalContext: null,
+      proposedExecpolicyAmendment: null,
+      proposedNetworkPolicyAmendments: null,
+    },
+    9_999_999,
+  );
   pending.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -6832,12 +8912,13 @@ test("approval request 必须匹配 assigned host/thread/turn，事件遇到 sec
   assert.equal(JSON.stringify(event).includes(secret), false);
   assert.equal(Buffer.byteLength(JSON.stringify(event), "utf8") < 48 * 1024, true);
   await assert.rejects(
-    () => value.coordinator.respondApproval({
-      operationId: "wrong-request-response",
-      runId: run.id,
-      requestId: "another-request",
-      choice: "once",
-    }),
+    () =>
+      value.coordinator.respondApproval({
+        operationId: "wrong-request-response",
+        runId: run.id,
+        requestId: "another-request",
+        choice: "once",
+      }),
     (error) => error.code === "WORK_RUN_REQUEST_MISMATCH",
   );
   await value.coordinator.respondApproval({
@@ -6862,21 +8943,25 @@ test("near-limit approval reserves federation envelope headroom in authoritative
   });
   const { ack } = await sendAndDrain(value, { operationId: "approval-envelope-headroom" });
   const run = value.coordinator.getRun(ack.run.id);
-  const pending = value.host.request("item/commandExecution/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "near-limit-item",
-    startedAtMs: 1,
-    environmentId: null,
-    command: `printf ${"x".repeat(40 * 1024)}`,
-    commandActions: null,
-    cwd: null,
-    reason: "near-limit command details",
-    approvalId: null,
-    networkApprovalContext: null,
-    proposedExecpolicyAmendment: null,
-    proposedNetworkPolicyAmendments: null,
-  }, 9_999_998);
+  const pending = value.host.request(
+    "item/commandExecution/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "near-limit-item",
+      startedAtMs: 1,
+      environmentId: null,
+      command: `printf ${"x".repeat(40 * 1024)}`,
+      commandActions: null,
+      cwd: null,
+      reason: "near-limit command details",
+      approvalId: null,
+      networkApprovalContext: null,
+      proposedExecpolicyAmendment: null,
+      proposedNetworkPolicyAmendments: null,
+    },
+    9_999_998,
+  );
   pending.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -6884,10 +8969,14 @@ test("near-limit approval reserves federation envelope headroom in authoritative
   const waiting = value.coordinator.getRun(run.id);
   const requested = interactions.find((interaction) => interaction.phase === "requested");
   assert.equal(requested.payload.redacted, true);
-  const reset = value.coordinator.subscribeRun(run.id, {
-    streamId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-    afterSeq: 0,
-  }, () => {});
+  const reset = value.coordinator.subscribeRun(
+    run.id,
+    {
+      streamId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      afterSeq: 0,
+    },
+    () => {},
+  );
   assert.equal(reset.gap.code, "STREAM_RESET");
   assert.equal(reset.snapshot.interaction.payload.redacted, true);
   assert.equal(Buffer.byteLength(JSON.stringify(reset.snapshot), "utf8") < 48 * 1024, true);
@@ -6915,20 +9004,24 @@ test("near-limit MCP input remains usable instead of being approval-redacted", a
   const { ack } = await sendAndDrain(value, { operationId: "input-envelope-headroom" });
   const run = value.coordinator.getRun(ack.run.id);
   const description = "x".repeat(36 * 1024);
-  const pending = value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    message: "Need a large but valid form",
-    requestedSchema: {
-      type: "object",
-      properties: {
-        choice: { type: "string", title: "Choice", description },
+  const pending = value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      message: "Need a large but valid form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          choice: { type: "string", title: "Choice", description },
+        },
+        required: ["choice"],
       },
-      required: ["choice"],
     },
-  }, "raw-input-envelope-headroom");
+    "raw-input-envelope-headroom",
+  );
   pending.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_input") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -6937,10 +9030,14 @@ test("near-limit MCP input remains usable instead of being approval-redacted", a
   const requested = interactions.find((interaction) => interaction.phase === "requested");
   assert.equal(requested.payload.redacted, undefined);
   assert.equal(requested.payload.requestedSchema.properties.choice.description, description);
-  const reset = value.coordinator.subscribeRun(run.id, {
-    streamId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-    afterSeq: 0,
-  }, () => {});
+  const reset = value.coordinator.subscribeRun(
+    run.id,
+    {
+      streamId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      afterSeq: 0,
+    },
+    () => {},
+  );
   assert.equal(reset.gap.code, "STREAM_RESET");
   assert.equal(reset.snapshot.interaction.payload.redacted, undefined);
   assert.equal(
@@ -6980,16 +9077,23 @@ test("Shoggoth MCP 工具权限在 assigned turn 且 frozen contract 匹配时�
   });
   const { ack } = await sendAndDrain(value, { operationId: "product-mcp-policy-source" });
   const run = value.coordinator.getRun(ack.run.id);
-  const response = await value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    message: 'Allow the shoggoth MCP server to run tool "computer_type"?',
-    requestedSchema: {
-      type: "object", properties: {}, required: [], additionalProperties: false,
+  const response = await value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      message: 'Allow the shoggoth MCP server to run tool "computer_type"?',
+      requestedSchema: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
     },
-  }, "raw-product-mcp-policy");
+    "raw-product-mcp-policy",
+  );
   assert.deepEqual(response, { action: "accept", content: {} });
   assert.equal(value.coordinator.getRun(run.id).status, "running");
   assert.equal(value.coordinator.getMemoryStats().pendingRequests, 0);
@@ -7006,21 +9110,27 @@ test("MCP elicitation 进入 waiting_input，submit/cancel 映射稳定 response
   const { ack } = await sendAndDrain(value, { operationId: "mcp-input-source" });
   const run = value.coordinator.getRun(ack.run.id);
   const events = [];
-  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
+  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
+  );
 
   async function elicit(index, action, answers, expected) {
-    const pending = value.host.request("mcpServer/elicitation/request", {
-      serverName: "shoggoth",
-      threadId: run.runtimeSessionRef?.sessionId,
-      turnId: run.runtimeTurnRef?.turnId,
-      mode: "form",
-      message: `Need input ${index}`,
-      requestedSchema: {
-        type: "object",
-        properties: { choice: { type: "string", title: "Choice" } },
-        required: ["choice"],
+    const pending = value.host.request(
+      "mcpServer/elicitation/request",
+      {
+        serverName: "shoggoth",
+        threadId: run.runtimeSessionRef?.sessionId,
+        turnId: run.runtimeTurnRef?.turnId,
+        mode: "form",
+        message: `Need input ${index}`,
+        requestedSchema: {
+          type: "object",
+          properties: { choice: { type: "string", title: "Choice" } },
+          required: ["choice"],
+        },
       },
-    }, `raw-mcp-${index}`);
+      `raw-mcp-${index}`,
+    );
     pending.catch(() => {});
     while (value.coordinator.getRun(run.id).status !== "waiting_input") {
       await new Promise((resolve) => setImmediate(resolve));
@@ -7037,10 +9147,15 @@ test("MCP elicitation 进入 waiting_input，submit/cancel 映射稳定 response
     assert.equal(result.run.status, "running");
     assert.deepEqual(await pending, expected);
   }
-  await elicit(1, "submit", { choice: "yes" }, {
-    action: "accept",
-    content: { choice: "yes" },
-  });
+  await elicit(
+    1,
+    "submit",
+    { choice: "yes" },
+    {
+      action: "accept",
+      content: { choice: "yes" },
+    },
+  );
   await elicit(2, "cancel", {}, { action: "cancel" });
   assert.equal(events.filter((event) => event.type === "prompt").length, 2);
   assert.equal(events.find((event) => event.type === "prompt").payload.kind, "mcp_elicitation");
@@ -7056,8 +9171,14 @@ test("产品确认 MCP elicitation 持续等待且仍通过 input response API �
     threads: [{ id: "thread-product-confirmation-wait", threadSource: null, turns: [] }],
     promptTimeoutMs: 10,
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "product-confirmation-source" });
@@ -7066,24 +9187,28 @@ test("产品确认 MCP elicitation 持续等待且仍通过 input response API �
   value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => {
     if (event.type === "prompt") prompts.push(event);
   });
-  const pending = value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    message: "确认修改",
-    requestedSchema: {
-      type: "object",
-      properties: {
-        confirm_product_action: {
-          type: "string",
-          title: "确认修改",
-          enum: ["确认执行", "取消"],
+  const pending = value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      message: "确认修改",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          confirm_product_action: {
+            type: "string",
+            title: "确认修改",
+            enum: ["确认执行", "取消"],
+          },
         },
+        required: ["confirm_product_action"],
       },
-      required: ["confirm_product_action"],
     },
-  }, "raw-product-confirmation-wait");
+    "raw-product-confirmation-wait",
+  );
   while (value.coordinator.getRun(run.id).status !== "waiting_input") {
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -7099,7 +9224,8 @@ test("产品确认 MCP elicitation 持续等待且仍通过 input response API �
     answers: { confirm_product_action: "确认执行" },
   });
   assert.deepEqual(await pending, {
-    action: "accept", content: { confirm_product_action: "确认执行" },
+    action: "accept",
+    content: { confirm_product_action: "确认执行" },
   });
   await value.coordinator.close();
 });
@@ -7113,20 +9239,30 @@ test("abort 在 interrupt 前先 settle 当前 pending server request，并清�
     threads: [{ id: "thread-abort-pending", threadSource: null, turns: [] }],
     interruptGate,
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "abort-pending-source" });
   const run = value.coordinator.getRun(ack.run.id);
-  const serverResponse = value.host.request("item/fileChange/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "abort-pending-item",
-    startedAtMs: 1,
-    grantRoot: null,
-    reason: null,
-  }, "raw-abort-pending");
+  const serverResponse = value.host.request(
+    "item/fileChange/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "abort-pending-item",
+      startedAtMs: 1,
+      grantRoot: null,
+      reason: null,
+    },
+    "raw-abort-pending",
+  );
   serverResponse.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -7162,22 +9298,31 @@ test("approval 超过三十分钟仍保持 pending，expiresAt 为 null 且可�
     threads: [{ id: "thread-approval-unbounded", threadSource: null, turns: [] }],
     now: () => now,
     promptScheduler: {
-      set() { timerSets += 1; return {}; },
+      set() {
+        timerSets += 1;
+        return {};
+      },
       clear() {},
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "approval-unbounded-source" });
   const run = value.coordinator.getRun(ack.run.id);
   const events = [];
-  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
-  const response = value.host.request("item/commandExecution/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "approval-unbounded-item",
-    command: "echo safe",
-    cwd: "/tmp/project",
-    reason: "test",
-  }, "raw-approval-unbounded");
+  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
+  );
+  const response = value.host.request(
+    "item/commandExecution/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "approval-unbounded-item",
+      command: "echo safe",
+      cwd: "/tmp/project",
+      reason: "test",
+    },
+    "raw-approval-unbounded",
+  );
   response.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -7204,24 +9349,46 @@ test("ordinary input remains answerable beyond thirty minutes and closes only on
     let now = 1_000;
     const scheduled = new Set();
     const value = await openFixture({
-      sessionStatus: "ready", threadId: "thread-unlimited-input",
+      sessionStatus: "ready",
+      threadId: "thread-unlimited-input",
       threads: [{ id: "thread-unlimited-input", threadSource: null, turns: [] }],
       now: () => now,
       promptScheduler: {
-        set(callback, delay) { const handle = { callback, at: now + delay }; scheduled.add(handle); return handle; },
-        clear(handle) { scheduled.delete(handle); },
+        set(callback, delay) {
+          const handle = { callback, at: now + delay };
+          scheduled.add(handle);
+          return handle;
+        },
+        clear(handle) {
+          scheduled.delete(handle);
+        },
       },
     });
     try {
       const { ack } = await sendAndDrain(value, { operationId: `unlimited-input-${outcome}` });
       const run = value.coordinator.getRun(ack.run.id);
-      const response = value.host.request("mcpServer/elicitation/request", {
-        serverName: "shoggoth", threadId: run.runtimeSessionRef.sessionId,
-        turnId: run.runtimeTurnRef.turnId, mode: "form", message: "Wait for input",
-        requestedSchema: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
-      }, `raw-unlimited-input-${outcome}`);
+      const response = value.host.request(
+        "mcpServer/elicitation/request",
+        {
+          serverName: "shoggoth",
+          threadId: run.runtimeSessionRef.sessionId,
+          turnId: run.runtimeTurnRef.turnId,
+          mode: "form",
+          message: "Wait for input",
+          requestedSchema: {
+            type: "object",
+            properties: { answer: { type: "string" } },
+            required: ["answer"],
+          },
+        },
+        `raw-unlimited-input-${outcome}`,
+      );
       response.catch(() => {});
-      await waitUntil(() => value.coordinator.getRun(run.id).status === "waiting_input", 1000, "unlimited input");
+      await waitUntil(
+        () => value.coordinator.getRun(run.id).status === "waiting_input",
+        1000,
+        "unlimited input",
+      );
       const requestId = value.coordinator.getRun(run.id).waitingRequestId;
       assert.equal(scheduled.size, 0);
       for (const elapsed of [30 * 60_000, 24 * 60 * 60_000, 30 * 24 * 60 * 60_000]) {
@@ -7230,16 +9397,27 @@ test("ordinary input remains answerable beyond thirty minutes and closes only on
         assert.equal(value.coordinator.getRun(run.id).status, "waiting_input");
         assert.equal(value.host.turnInterruptCalls, 0);
       }
-      await value.coordinator.respondInput({ operationId: `settle-unlimited-${outcome}`, runId: run.id,
-        requestId, action: outcome === "answer" ? "submit" : "cancel",
-        answers: outcome === "answer" ? { answer: "done" } : {} });
-      assert.deepEqual(await response, outcome === "answer" ? { action: "accept", content: { answer: "done" } } : { action: "cancel" });
+      await value.coordinator.respondInput({
+        operationId: `settle-unlimited-${outcome}`,
+        runId: run.id,
+        requestId,
+        action: outcome === "answer" ? "submit" : "cancel",
+        answers: outcome === "answer" ? { answer: "done" } : {},
+      });
+      assert.deepEqual(
+        await response,
+        outcome === "answer"
+          ? { action: "accept", content: { answer: "done" } }
+          : { action: "cancel" },
+      );
       // Cancelling an elicitation declines this input; the provider decides
       // how to continue. Whole-run abort is covered separately.
       assert.equal(value.coordinator.getRun(run.id).status, "running");
       assert.equal(scheduled.size, 0);
       assert.equal(value.coordinator.getMemoryStats().pendingRequests, 0);
-    } finally { await value.coordinator.close(); }
+    } finally {
+      await value.coordinator.close();
+    }
   }
 });
 
@@ -7257,7 +9435,9 @@ test("prompt timeout 有界 settle/interrupt，并 durable 收敛 interrupted �
         scheduled.add(handle);
         return handle;
       },
-      clear(handle) { scheduled.delete(handle); },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack, operationId } = await sendAndDrain(value, { operationId: "prompt-timeout-source" });
@@ -7266,19 +9446,30 @@ test("prompt timeout 有界 settle/interrupt，并 durable 收敛 interrupted �
   value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => {
     if (event.type === "terminal") terminalEvents.push(event);
   });
-  const serverResponse = value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    message: "timeout me",
-    // Empty forms are tool consent and intentionally wait without a deadline.
-    requestedSchema: { type: "object", properties: { response: { type: "string" } }, required: ["response"] },
-  }, "raw-timeout");
+  const serverResponse = value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      message: "timeout me",
+      // Empty forms are tool consent and intentionally wait without a deadline.
+      requestedSchema: {
+        type: "object",
+        properties: { response: { type: "string" } },
+        required: ["response"],
+      },
+    },
+    "raw-timeout",
+  );
   serverResponse.catch(() => {});
   // Fire only the actual installed input timer, with a bounded wait.
-  await waitUntil(() => value.coordinator.getRun(run.id).status === "waiting_input"
-    && scheduled.size === 1, 1000, "prompt timeout scheduler installation");
+  await waitUntil(
+    () => value.coordinator.getRun(run.id).status === "waiting_input" && scheduled.size === 1,
+    1000,
+    "prompt timeout scheduler installation",
+  );
   assert.equal(scheduled.size, 1);
   [...scheduled][0].callback();
   assert.deepEqual(await serverResponse, { action: "cancel" });
@@ -7300,22 +9491,32 @@ test("Host terminate 清理 pending deferred/timer/handler 并沿既有 durable 
     threadId: "thread-pending-host-dead",
     threads: [{ id: "thread-pending-host-dead", threadSource: null, turns: [] }],
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "pending-host-dead-source" });
   const run = value.coordinator.getRun(ack.run.id);
-  const response = value.host.request("item/permissions/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "pending-host-dead-item",
-    startedAtMs: 1,
-    cwd: "/tmp/project",
-    environmentId: null,
-    permissions: { fileSystem: null, network: null },
-    reason: null,
-  }, "raw-host-dead-request");
+  const response = value.host.request(
+    "item/permissions/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "pending-host-dead-item",
+      startedAtMs: 1,
+      cwd: "/tmp/project",
+      environmentId: null,
+      permissions: { fileSystem: null, network: null },
+      reason: null,
+    },
+    "raw-host-dead-request",
+  );
   response.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -7337,20 +9538,30 @@ test("close 立即 settle 所有 pending server request 并清除 timer/handler�
     threadId: "thread-pending-close",
     threads: [{ id: "thread-pending-close", threadSource: null, turns: [] }],
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "pending-close-source" });
   const run = value.coordinator.getRun(ack.run.id);
-  const response = value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    message: "close",
-    requestedSchema: { type: "object", properties: {}, required: [] },
-  }, "raw-close-request");
+  const response = value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      message: "close",
+      requestedSchema: { type: "object", properties: {}, required: [] },
+    },
+    "raw-close-request",
+  );
   response.catch(() => {});
   while (value.coordinator.getRun(run.id).status !== "waiting_input") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -7369,7 +9580,9 @@ test("prompt timer 建立失败时回滚 waiting 状态并清除 pending record�
     threads: [{ id: "thread-prompt-setup-failure", threadSource: null, turns: [] }],
     approvalTimeoutMs: 10,
     promptScheduler: {
-      set() { throw codedError("PROMPT_TIMER_FAILED"); },
+      set() {
+        throw codedError("PROMPT_TIMER_FAILED");
+      },
       clear() {},
     },
     onRunInteraction(runSnapshot, interaction) {
@@ -7379,23 +9592,28 @@ test("prompt timer 建立失败时回滚 waiting 状态并清除 pending record�
   const { ack } = await sendAndDrain(value, { operationId: "prompt-setup-failure-source" });
   const run = value.coordinator.getRun(ack.run.id);
   assert.throws(
-    () => value.host.request("item/fileChange/requestApproval", {
-      threadId: run.runtimeSessionRef?.sessionId,
-      turnId: run.runtimeTurnRef?.turnId,
-      itemId: "prompt-setup-failure-item",
-      startedAtMs: 1,
-      grantRoot: null,
-      reason: null,
-    }, "raw-setup-failure"),
+    () =>
+      value.host.request(
+        "item/fileChange/requestApproval",
+        {
+          threadId: run.runtimeSessionRef?.sessionId,
+          turnId: run.runtimeTurnRef?.turnId,
+          itemId: "prompt-setup-failure-item",
+          startedAtMs: 1,
+          grantRoot: null,
+          reason: null,
+        },
+        "raw-setup-failure",
+      ),
     (error) => error.code === "PROMPT_TIMER_FAILED",
   );
   assert.equal(value.coordinator.getRun(run.id).status, "running");
   assert.equal(value.coordinator.getRun(run.id).waitingRequestId, null);
   assert.equal(value.coordinator.getMemoryStats().pendingRequests, 0);
-  assert.deepEqual(interactions.map(({ interaction }) => interaction.phase), [
-    "requested",
-    "resolved",
-  ]);
+  assert.deepEqual(
+    interactions.map(({ interaction }) => interaction.phase),
+    ["requested", "resolved"],
+  );
   assert.equal(interactions[0].interaction.requestId, interactions[1].interaction.requestId);
   await value.coordinator.close();
 });
@@ -7407,30 +9625,43 @@ test("waiting approval unknown commit 立即 sticky poison，禁止 reread/rollb
     threadId: "thread-waiting-uncertain",
     threads: [{ id: "thread-waiting-uncertain", threadSource: null, turns: [] }],
     promptScheduler: {
-      set() { timerSets += 1; return {}; },
+      set() {
+        timerSets += 1;
+        return {};
+      },
       clear() {},
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "waiting-uncertain-source" });
   const run = value.coordinator.getRun(ack.run.id);
   const events = [];
-  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
+  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
+  );
   value.dispatcher.transitionFailures.set("waiting_approval", "STORE_COMMIT_UNCERTAIN");
   value.dispatcher.getRunCalls = 0;
   assert.throws(
-    () => value.host.request("item/fileChange/requestApproval", {
-      threadId: run.runtimeSessionRef?.sessionId,
-      turnId: run.runtimeTurnRef?.turnId,
-      itemId: "waiting-uncertain-item",
-      startedAtMs: 1,
-      grantRoot: null,
-      reason: null,
-    }, "raw-waiting-uncertain"),
+    () =>
+      value.host.request(
+        "item/fileChange/requestApproval",
+        {
+          threadId: run.runtimeSessionRef?.sessionId,
+          turnId: run.runtimeTurnRef?.turnId,
+          itemId: "waiting-uncertain-item",
+          startedAtMs: 1,
+          grantRoot: null,
+          reason: null,
+        },
+        "raw-waiting-uncertain",
+      ),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
   );
   assert.equal(value.dispatcher.getRunCalls, 1, "unknown commit 后禁止再次读取决定 rollback");
   assert.equal(timerSets, 0);
-  assert.equal(events.some((event) => event.type === "approval"), false);
+  assert.equal(
+    events.some((event) => event.type === "approval"),
+    false,
+  );
   assert.throws(
     () => value.coordinator.getRun(run.id),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
@@ -7445,22 +9676,34 @@ test("approval 恢复 running unknown commit 立即 sticky poison，不 settle r
     threadId: "thread-approval-restore-uncertain",
     threads: [{ id: "thread-approval-restore-uncertain", threadSource: null, turns: [] }],
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "approval-restore-uncertain-source" });
   const run = value.coordinator.getRun(ack.run.id);
   const events = [];
-  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
-  const serverResponse = value.host.request("item/fileChange/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "approval-restore-uncertain-item",
-    startedAtMs: 1,
-    grantRoot: null,
-    reason: null,
-  }, "raw-approval-restore-uncertain");
+  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
+  );
+  const serverResponse = value.host.request(
+    "item/fileChange/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "approval-restore-uncertain-item",
+      startedAtMs: 1,
+      grantRoot: null,
+      reason: null,
+    },
+    "raw-approval-restore-uncertain",
+  );
   serverResponse.catch(() => {});
   while (value.dispatcher.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -7468,16 +9711,19 @@ test("approval 恢复 running unknown commit 立即 sticky poison，不 settle r
   const requestId = value.dispatcher.getRun(run.id).waitingRequestId;
   value.dispatcher.transitionFailures.set("running", "STORE_COMMIT_UNCERTAIN");
   await assert.rejects(
-    () => value.coordinator.respondApproval({
-      operationId: "approval-restore-uncertain-response",
-      runId: run.id,
-      requestId,
-      choice: "once",
-    }),
+    () =>
+      value.coordinator.respondApproval({
+        operationId: "approval-restore-uncertain-response",
+        runId: run.id,
+        requestId,
+        choice: "once",
+      }),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
   );
-  assert.equal(events.some((event) => event.type === "status"
-    && event.payload.requestId === requestId), false);
+  assert.equal(
+    events.some((event) => event.type === "status" && event.payload.requestId === requestId),
+    false,
+  );
   assert.throws(
     () => value.coordinator.getRun(run.id),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
@@ -7494,22 +9740,34 @@ test("MCP input 恢复 running unknown commit 立即 sticky poison，不 settle 
     threadId: "thread-input-restore-uncertain",
     threads: [{ id: "thread-input-restore-uncertain", threadSource: null, turns: [] }],
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "input-restore-uncertain-source" });
   const run = value.coordinator.getRun(ack.run.id);
   const events = [];
-  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) => events.push(event));
-  const serverResponse = value.host.request("mcpServer/elicitation/request", {
-    serverName: "shoggoth",
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    mode: "form",
-    message: "unknown commit",
-    requestedSchema: { type: "object", properties: {}, required: [] },
-  }, "raw-input-restore-uncertain");
+  value.coordinator.subscribeRun(run.id, { streamId: null, afterSeq: 0 }, (event) =>
+    events.push(event),
+  );
+  const serverResponse = value.host.request(
+    "mcpServer/elicitation/request",
+    {
+      serverName: "shoggoth",
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      mode: "form",
+      message: "unknown commit",
+      requestedSchema: { type: "object", properties: {}, required: [] },
+    },
+    "raw-input-restore-uncertain",
+  );
   serverResponse.catch(() => {});
   while (value.dispatcher.getRun(run.id).status !== "waiting_input") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -7517,17 +9775,20 @@ test("MCP input 恢复 running unknown commit 立即 sticky poison，不 settle 
   const requestId = value.dispatcher.getRun(run.id).waitingRequestId;
   value.dispatcher.transitionFailures.set("running", "STORE_COMMIT_UNCERTAIN");
   await assert.rejects(
-    () => value.coordinator.respondInput({
-      operationId: "input-restore-uncertain-response",
-      runId: run.id,
-      requestId,
-      action: "submit",
-      answers: { answer: "value" },
-    }),
+    () =>
+      value.coordinator.respondInput({
+        operationId: "input-restore-uncertain-response",
+        runId: run.id,
+        requestId,
+        action: "submit",
+        answers: { answer: "value" },
+      }),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
   );
-  assert.equal(events.some((event) => event.type === "status"
-    && event.payload.requestId === requestId), false);
+  assert.equal(
+    events.some((event) => event.type === "status" && event.payload.requestId === requestId),
+    false,
+  );
   assert.throws(
     () => value.coordinator.getRun(run.id),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
@@ -7544,31 +9805,42 @@ test("abort 从 waiting 恢复 running unknown commit 立即 sticky poison，禁
     threadId: "thread-abort-restore-uncertain",
     threads: [{ id: "thread-abort-restore-uncertain", threadSource: null, turns: [] }],
     promptScheduler: {
-      set(callback) { const handle = { callback }; scheduled.add(handle); return handle; },
-      clear(handle) { scheduled.delete(handle); },
+      set(callback) {
+        const handle = { callback };
+        scheduled.add(handle);
+        return handle;
+      },
+      clear(handle) {
+        scheduled.delete(handle);
+      },
     },
   });
   const { ack } = await sendAndDrain(value, { operationId: "abort-restore-uncertain-source" });
   const run = value.coordinator.getRun(ack.run.id);
-  const serverResponse = value.host.request("item/fileChange/requestApproval", {
-    threadId: run.runtimeSessionRef?.sessionId,
-    turnId: run.runtimeTurnRef?.turnId,
-    itemId: "abort-restore-uncertain-item",
-    startedAtMs: 1,
-    grantRoot: null,
-    reason: null,
-  }, "raw-abort-restore-uncertain");
+  const serverResponse = value.host.request(
+    "item/fileChange/requestApproval",
+    {
+      threadId: run.runtimeSessionRef?.sessionId,
+      turnId: run.runtimeTurnRef?.turnId,
+      itemId: "abort-restore-uncertain-item",
+      startedAtMs: 1,
+      grantRoot: null,
+      reason: null,
+    },
+    "raw-abort-restore-uncertain",
+  );
   serverResponse.catch(() => {});
   while (value.dispatcher.getRun(run.id).status !== "waiting_approval") {
     await new Promise((resolve) => setImmediate(resolve));
   }
   value.dispatcher.transitionFailures.set("running", "STORE_COMMIT_UNCERTAIN");
   await assert.rejects(
-    () => value.coordinator.abort({
-      operationId: "abort-restore-uncertain-control",
-      sessionKey: SESSION_KEY,
-      runId: run.id,
-    }),
+    () =>
+      value.coordinator.abort({
+        operationId: "abort-restore-uncertain-control",
+        sessionKey: SESSION_KEY,
+        runId: run.id,
+      }),
     (error) => error.code === "STORE_COMMIT_UNCERTAIN",
   );
   assert.deepEqual(await serverResponse, { decision: "cancel" });
@@ -7585,11 +9857,16 @@ test("close 使每个 await 后的 generation fence 生效，并等待在途 run
   const gate = deferred();
   const value = await openFixture({ runtimeGate: gate });
   const ack = await value.coordinator.send({
-    operationId: "close-fence", sessionKey: SESSION_KEY, prompt: "close now",
+    operationId: "close-fence",
+    sessionKey: SESSION_KEY,
+    prompt: "close now",
   });
-  while (!value.log.includes("runtimePool.get")) await new Promise((resolve) => setImmediate(resolve));
+  while (!value.log.includes("runtimePool.get"))
+    await new Promise((resolve) => setImmediate(resolve));
   let closed = false;
-  const closing = value.coordinator.close().then(() => { closed = true; });
+  const closing = value.coordinator.close().then(() => {
+    closed = true;
+  });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(closed, false);
   gate.resolve();
@@ -7688,8 +9965,14 @@ test("Product Core 可由只实现通用 session/turn 契约的 Future Runtime �
       futureSession.turns.push(turn);
       return { turn: clone(turn) };
     },
-    async turnSteer(input) { calls.push(["turnSteer", clone(input)]); return { turnId: input.turnId }; },
-    async turnInterrupt(input) { calls.push(["turnInterrupt", clone(input)]); return {}; },
+    async turnSteer(input) {
+      calls.push(["turnSteer", clone(input)]);
+      return { turnId: input.turnId };
+    },
+    async turnInterrupt(input) {
+      calls.push(["turnInterrupt", clone(input)]);
+      return {};
+    },
   };
   const runtimeManager = {
     async acquire(binding, acquireOptions) {
@@ -7703,8 +9986,16 @@ test("Product Core 可由只实现通用 session/turn 契约的 Future Runtime �
   const { ack } = await sendAndDrain(value, { operationId: "future-runtime-send" });
   const running = value.coordinator.getRun(ack.run.id);
   assert.equal(running.status, "running");
-  assert.equal(running.runtimeSessionRef?.sessionId, "future-session", "legacy disk field remains a projection during migration");
-  assert.equal(running.runtimeTurnRef?.turnId, "future-turn", "legacy disk field remains a projection during migration");
+  assert.equal(
+    running.runtimeSessionRef?.sessionId,
+    "future-session",
+    "legacy disk field remains a projection during migration",
+  );
+  assert.equal(
+    running.runtimeTurnRef?.turnId,
+    "future-turn",
+    "legacy disk field remains a projection during migration",
+  );
   assert.deepEqual(calls.find(([name]) => name === "acquire")[1], {
     runtime: "future",
     runtimeProfileId: "runtime-default",
@@ -7754,37 +10045,54 @@ test("Chat Run 在 Runtime admission 前持久化 user Transcript，失败时保
 
   const failing = await openFixture({
     transcriptStore: {
-      appendEvent() { throw codedError("TRANSCRIPT_WRITE_FAILED"); },
+      appendEvent() {
+        throw codedError("TRANSCRIPT_WRITE_FAILED");
+      },
     },
   });
-  await assert.rejects(failing.coordinator.send({
-    operationId: "transcript-fails-closed",
-    sessionKey: SESSION_KEY,
-    prompt: "must not reach runtime",
-  }), (error) => error.code === "TRANSCRIPT_WRITE_FAILED");
-  const queued = failing.dispatcher.listRuns().find(
-    (run) => run.idempotencyKey === "shoggoth:chat-send:transcript-fails-closed",
+  await assert.rejects(
+    failing.coordinator.send({
+      operationId: "transcript-fails-closed",
+      sessionKey: SESSION_KEY,
+      prompt: "must not reach runtime",
+    }),
+    (error) => error.code === "TRANSCRIPT_WRITE_FAILED",
   );
+  const queued = failing.dispatcher
+    .listRuns()
+    .find((run) => run.idempotencyKey === "shoggoth:chat-send:transcript-fails-closed");
   assert.equal(queued.status, "queued");
   assert.equal(failing.host.turnStartCalls, 0);
   await failing.coordinator.close();
 });
 
-module.exports = { openFixture, sendAndDrain, waitUntil, FakeChatSessionStore, FakeHost,
-  createRealTransportHost, codexRuntimeEnvironment, recoveryStore, directRuntimeManager,
-  SESSION_KEY, PROFILE_ID, RUNTIME_ACCOUNT_ID };
+module.exports = {
+  openFixture,
+  sendAndDrain,
+  waitUntil,
+  FakeChatSessionStore,
+  FakeHost,
+  createRealTransportHost,
+  codexRuntimeEnvironment,
+  recoveryStore,
+  directRuntimeManager,
+  SESSION_KEY,
+  PROFILE_ID,
+  RUNTIME_ACCOUNT_ID,
+};
 
-if (require.main === module) (async () => {
-  let failed = 0;
-  for (const entry of tests) {
-    try {
-      await entry.fn();
-      process.stdout.write(`ok - ${entry.name}\n`);
-    } catch (error) {
-      failed += 1;
-      process.stderr.write(`not ok - ${entry.name}\n${error.stack || error}\n`);
+if (require.main === module)
+  (async () => {
+    let failed = 0;
+    for (const entry of tests) {
+      try {
+        await entry.fn();
+        process.stdout.write(`ok - ${entry.name}\n`);
+      } catch (error) {
+        failed += 1;
+        process.stderr.write(`not ok - ${entry.name}\n${error.stack || error}\n`);
+      }
     }
-  }
-  if (failed > 0) process.exitCode = 1;
-  else process.stdout.write(`${tests.length} coordinator tests passed\n`);
-})();
+    if (failed > 0) process.exitCode = 1;
+    else process.stdout.write(`${tests.length} coordinator tests passed\n`);
+  })();

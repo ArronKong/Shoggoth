@@ -1,10 +1,6 @@
 "use strict";
 
-const {
-  assertRuntimeAdapter,
-  runtimeBinding,
-  runtimeCapabilities,
-} = require("./runtime-adapter");
+const { assertRuntimeAdapter, runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
 const { CLAUDE_CODE_RUNTIME } = require("./claude-code-runtime-paths");
 const { serviceError } = require("./security");
 
@@ -52,40 +48,83 @@ class ClaudeCodeRuntimeHandle {
     this.controlInstance = host.controlInstance === true;
   }
 
-  get terminated() { return this.host.terminated; }
+  get terminated() {
+    return this.host.terminated;
+  }
   get registeredSecrets() {
     return Array.isArray(this.host.registeredSecrets) ? [...this.host.registeredSecrets] : [];
   }
 
-  authenticationState() { return this.host.authenticationState(); }
-  accountQuotaRead() { return this.host.accountQuotaRead(); }
-  generateModelOnly(input) { return this.host.generateModelOnly(input); }
-  resolveModelOnly(input) { return this.host.resolveModelOnly(input); }
-  subscribe(listener) { return this.host.subscribe(listener); }
+  authenticationState() {
+    return this.host.authenticationState();
+  }
+  accountQuotaRead() {
+    return this.host.accountQuotaRead();
+  }
+  generateModelOnly(input) {
+    return this.host.generateModelOnly(input);
+  }
+  resolveModelOnly(input) {
+    return this.host.resolveModelOnly(input);
+  }
+  subscribe(listener) {
+    return this.host.subscribe(listener);
+  }
   registerServerRequestHandler(method, handler) {
     return this.host.registerServerRequestHandler(method, handler);
   }
-  sessionStart(input) { return this.host.sessionStart(input); }
-  sessionResume(input) { return this.host.sessionResume(input); }
-  sessionRead(input) { return this.host.sessionRead(input); }
-  sessionList(input) { return this.host.sessionList(input); }
-  sessionRename(input) { return this.host.sessionRename(input); }
-  sessionArchive(input) { return this.host.sessionArchive(input); }
-  sessionUnarchive(input) { return this.host.sessionUnarchive(input); }
-  sessionDelete(input) { return this.host.sessionDelete(input); }
-  turnStart(input) { return this.host.turnStart(input); }
-  turnSteer(input) { return this.host.turnSteer(input); }
-  turnInterrupt(input) { return this.host.turnInterrupt(input); }
-  modelsList(input) { return this.host.modelsList(input); }
-  commandsList(input) { return this.host.commandsList(input); }
-  commandExecute(input) { return this.host.commandExecute(input); }
+  sessionStart(input) {
+    return this.host.sessionStart(input);
+  }
+  sessionResume(input) {
+    return this.host.sessionResume(input);
+  }
+  sessionRead(input) {
+    return this.host.sessionRead(input);
+  }
+  sessionList(input) {
+    return this.host.sessionList(input);
+  }
+  sessionRename(input) {
+    return this.host.sessionRename(input);
+  }
+  sessionArchive(input) {
+    return this.host.sessionArchive(input);
+  }
+  sessionUnarchive(input) {
+    return this.host.sessionUnarchive(input);
+  }
+  sessionDelete(input) {
+    return this.host.sessionDelete(input);
+  }
+  turnStart(input) {
+    return this.host.turnStart(input);
+  }
+  turnSteer(input) {
+    return this.host.turnSteer(input);
+  }
+  turnInterrupt(input) {
+    return this.host.turnInterrupt(input);
+  }
+  modelsList(input) {
+    return this.host.modelsList(input);
+  }
+  commandsList(input) {
+    return this.host.commandsList(input);
+  }
+  commandExecute(input) {
+    return this.host.commandExecute(input);
+  }
 }
 
 class ClaudeCodeRuntimeAdapter {
   constructor(options = {}) {
-    if (!options.runtimePool || typeof options.runtimePool.get !== "function"
-      || typeof options.runtimePool.stop !== "function"
-      || typeof options.runtimePool.stopAll !== "function") {
+    if (
+      !options.runtimePool ||
+      typeof options.runtimePool.get !== "function" ||
+      typeof options.runtimePool.stop !== "function" ||
+      typeof options.runtimePool.stopAll !== "function"
+    ) {
       throw adapterError(
         "RUNTIME_ADAPTER_INVALID",
         "Claude Code adapter requires a ClaudeCodeRuntimePool",
@@ -97,7 +136,9 @@ class ClaudeCodeRuntimeAdapter {
     assertRuntimeAdapter(this);
   }
 
-  runtimeIdentityKey(value) { return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null; }
+  runtimeIdentityKey(value) {
+    return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null;
+  }
 
   async acquire(value, options = {}) {
     const binding = runtimeBinding(value);
@@ -115,8 +156,12 @@ class ClaudeCodeRuntimeAdapter {
     this.handles.set(host, entry);
     if (host.terminated && typeof host.terminated.then === "function") {
       Promise.resolve(host.terminated).then(
-        () => { if (this.handles.get(host) === entry) this.handles.delete(host); },
-        () => { if (this.handles.get(host) === entry) this.handles.delete(host); },
+        () => {
+          if (this.handles.get(host) === entry) this.handles.delete(host);
+        },
+        () => {
+          if (this.handles.get(host) === entry) this.handles.delete(host);
+        },
       );
     }
     return handle;

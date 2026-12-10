@@ -51,10 +51,18 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
       workspace: root,
       createdAt: 2_000_000,
     });
-    const nativeResult = await native.listSessionArtifacts("codex-default", SESSION_KEY, { limit: 50 });
-    assert.deepEqual(nativeResult, {
-      supported: false, reason: "provenance-unavailable", items: [],
-    }, "An unavailable transcript must never fall back to workspace timestamps");
+    const nativeResult = await native.listSessionArtifacts("codex-default", SESSION_KEY, {
+      limit: 50,
+    });
+    assert.deepEqual(
+      nativeResult,
+      {
+        supported: false,
+        reason: "provenance-unavailable",
+        items: [],
+      },
+      "An unavailable transcript must never fall back to workspace timestamps",
+    );
 
     const runtimeHome = path.join(runtimeHomeRoot, "grok-runtime");
     const exported = path.join(runtimeHome, "Downloads", "video-export");
@@ -90,10 +98,15 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
             occurredAt: runStartedAt + 1_000,
             content: {
               toolCallId: "tool-ok",
-              tool: { name: "fileChange", displayArgs: { changes: [
-                { path: "$HOME/Downloads/video-export/clip-01.mp4", kind: "add" },
-                { path: "$HOME/Downloads/video-export/clip-02.mp4", kind: "add" },
-              ] } },
+              tool: {
+                name: "fileChange",
+                displayArgs: {
+                  changes: [
+                    { path: "$HOME/Downloads/video-export/clip-01.mp4", kind: "add" },
+                    { path: "$HOME/Downloads/video-export/clip-02.mp4", kind: "add" },
+                  ],
+                },
+              },
             },
           },
           {
@@ -120,7 +133,10 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
             occurredAt: runStartedAt + 1_000,
             content: {
               toolCallId: "tool-failed",
-              tool: { name: "write", displayArgs: { path: "$HOME/Downloads/failed-export/must-not-appear.mp4" } },
+              tool: {
+                name: "write",
+                displayArgs: { path: "$HOME/Downloads/failed-export/must-not-appear.mp4" },
+              },
             },
           },
           {
@@ -155,28 +171,46 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
         hasMore: false,
       };
     };
-    const recovered = await native.listSessionArtifacts("codex-default", SESSION_KEY, { limit: 50 });
+    const recovered = await native.listSessionArtifacts("codex-default", SESSION_KEY, {
+      limit: 50,
+    });
     assert.equal(recovered.total, 2);
     assert.equal(recovered.approximate, false);
-    assert.deepEqual(new Set(recovered.items.map((item) => item.name)), new Set([
-      "clip-01.mp4", "clip-02.mp4",
-    ]));
-    assert.equal(recovered.items.some((item) => item.name === "must-not-appear.mp4"), false);
-    assert.equal(recovered.items.filter((item) => item.name.startsWith("clip-"))
-      .every((item) => item.area === "session-reference"), true);
+    assert.deepEqual(
+      new Set(recovered.items.map((item) => item.name)),
+      new Set(["clip-01.mp4", "clip-02.mp4"]),
+    );
+    assert.equal(
+      recovered.items.some((item) => item.name === "must-not-appear.mp4"),
+      false,
+    );
+    assert.equal(
+      recovered.items
+        .filter((item) => item.name.startsWith("clip-"))
+        .every((item) => item.area === "session-reference"),
+      true,
+    );
     const limited = await native.listSessionArtifacts("codex-default", SESSION_KEY, { limit: 1 });
     assert.equal(limited.total, 2);
     assert.equal(limited.items.length, 1);
-    await assert.rejects(native.listSessionArtifacts("foreign-agent", SESSION_KEY), { code: "CHAT_SESSION_INVALID" });
+    await assert.rejects(native.listSessionArtifacts("foreign-agent", SESSION_KEY), {
+      code: "CHAT_SESSION_INVALID",
+    });
     native._call = async (method) => {
       if (method === "agent.files.list") return { items: [], nextCursor: null };
       if (method === "run.list") return { runs: [], hasMore: false, nextCursor: null };
       assert.equal(method, "harness.transcript.events");
       return { items: [], hasMore: true, nextCursor: 0 };
     };
-    assert.deepEqual(await native.listSessionArtifacts("codex-default", SESSION_KEY), {
-      supported: false, reason: "provenance-unavailable", items: [],
-    }, "Incomplete history cannot enable unscoped fallback");
+    assert.deepEqual(
+      await native.listSessionArtifacts("codex-default", SESSION_KEY),
+      {
+        supported: false,
+        reason: "provenance-unavailable",
+        items: [],
+      },
+      "Incomplete history cannot enable unscoped fallback",
+    );
 
     const openclaw = new OpenClawBackend();
     openclaw._isLocalGateway = () => true;
@@ -184,11 +218,22 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
     fs.utimesSync(newPath, new Date(), new Date());
     const history = [
       { role: "user", timestamp: runStartedAt, content: [{ type: "text", text: "Create a page" }] },
-      { role: "assistant", timestamp: Date.now(), content: [{ type: "toolCall", id: "write-1", name: "write", arguments: { path: newPath } }] },
-      { role: "toolResult", timestamp: Date.now(), toolCallId: "write-1", isError: false, content: [{ type: "text", text: "saved" }] },
+      {
+        role: "assistant",
+        timestamp: Date.now(),
+        content: [{ type: "toolCall", id: "write-1", name: "write", arguments: { path: newPath } }],
+      },
+      {
+        role: "toolResult",
+        timestamp: Date.now(),
+        toolCallId: "write-1",
+        isError: false,
+        content: [{ type: "text", text: "saved" }],
+      },
     ];
     openclaw.request = async (method, params) => {
-      if (method === "sessions.list") return { sessions: [{ key: "agent:main:session-1", createdAt: runStartedAt }] };
+      if (method === "sessions.list")
+        return { sessions: [{ key: "agent:main:session-1", createdAt: runStartedAt }] };
       if (method === "agents.list") return { agents: [{ id: "main", workspace: root }] };
       assert.equal(method, "chat.history");
       assert.equal(params.sessionKey, "agent:main:session-1");
@@ -201,15 +246,32 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
         supported: true,
         total: 2,
         items: [
-          { path: "/tmp/new.html", name: "new.html", area: "agents/main", mtimeMs: 3_000, kind: "doc" },
-          { path: "/tmp/old.html", name: "old.html", area: "agents/main", mtimeMs: 1_000, kind: "doc" },
+          {
+            path: "/tmp/new.html",
+            name: "new.html",
+            area: "agents/main",
+            mtimeMs: 3_000,
+            kind: "doc",
+          },
+          {
+            path: "/tmp/old.html",
+            name: "old.html",
+            area: "agents/main",
+            mtimeMs: 1_000,
+            kind: "doc",
+          },
         ],
       };
     };
-    const openclawResult = await openclaw.listSessionArtifacts("main", "agent:main:session-1", { limit: 50 });
+    const openclawResult = await openclaw.listSessionArtifacts("main", "agent:main:session-1", {
+      limit: 50,
+    });
     assert.equal(openclawResult.sinceMs, runStartedAt);
     assert.equal(openclawResult.approximate, false);
-    assert.deepEqual(openclawResult.items.map((item) => item.name), ["index.html"]);
+    assert.deepEqual(
+      openclawResult.items.map((item) => item.name),
+      ["index.html"],
+    );
     openclaw.request = async () => ({ sessions: [] });
     assert.deepEqual(await openclaw.listSessionArtifacts("main", "agent:main:session-1"), {
       supported: false,
@@ -225,7 +287,9 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
       items: [],
     });
 
-    const hermes = new HermesBackend({ getConfig: () => ({ hermesMode: "local", hermesRemotes: [] }) });
+    const hermes = new HermesBackend({
+      getConfig: () => ({ hermesMode: "local", hermesRemotes: [] }),
+    });
     hermes.profileById.set("hermes-default", "default");
     hermes.dashboards.set("default", { baseUrl: "http://fixture.invalid", token: "fixture" });
     hermes.sessionRows = [{ key: "agent:hermes-default:session-2", startedAt: runStartedAt }];
@@ -238,29 +302,55 @@ const SESSION_KEY = `agent:codex-default:${SESSION_ID}`;
       supported: true,
       total: 2,
       items: [
-        { path: "/tmp/result.pdf", name: "result.pdf", area: "default/output", mtimeMs: 4_000, kind: "doc" },
-        { path: "/tmp/old.pdf", name: "old.pdf", area: "default/output", mtimeMs: 1_500, kind: "doc" },
+        {
+          path: "/tmp/result.pdf",
+          name: "result.pdf",
+          area: "default/output",
+          mtimeMs: 4_000,
+          kind: "doc",
+        },
+        {
+          path: "/tmp/old.pdf",
+          name: "old.pdf",
+          area: "default/output",
+          mtimeMs: 1_500,
+          kind: "doc",
+        },
       ],
     });
     const hermesResult = await hermes.listSessionArtifacts(
-      "hermes-default", "agent:hermes-default:session-2", { limit: 50 },
+      "hermes-default",
+      "agent:hermes-default:session-2",
+      { limit: 50 },
     );
     assert.equal(hermesResult.sinceMs, runStartedAt);
     assert.equal(hermesResult.approximate, false);
-    assert.deepEqual(hermesResult.items.map((item) => item.name), ["index.html"]);
+    assert.deepEqual(
+      hermesResult.items.map((item) => item.name),
+      ["index.html"],
+    );
     hermes._httpGetJson = async () => ({ status: 503, json: {} });
-    assert.deepEqual(await hermes.listSessionArtifacts("hermes-default", "agent:hermes-default:session-2"), {
-      supported: false, reason: "provenance-unavailable", items: [],
-    });
+    assert.deepEqual(
+      await hermes.listSessionArtifacts("hermes-default", "agent:hermes-default:session-2"),
+      {
+        supported: false,
+        reason: "provenance-unavailable",
+        items: [],
+      },
+    );
     hermes.sessionRows = [];
-    assert.deepEqual(await hermes.listSessionArtifacts(
-      "hermes-default", "agent:hermes-default:session-2",
-    ), { supported: false, reason: "session-time-unavailable", items: [] });
+    assert.deepEqual(
+      await hermes.listSessionArtifacts("hermes-default", "agent:hermes-default:session-2"),
+      { supported: false, reason: "session-time-unavailable", items: [] },
+    );
 
-    const remoteHermes = new HermesBackend({ getConfig: () => ({ hermesMode: "remote", hermesRemotes: [] }) });
-    assert.deepEqual(await remoteHermes.listSessionArtifacts(
-      "hermes-default", "agent:hermes-default:session-2",
-    ), { supported: false, reason: "remote", items: [] });
+    const remoteHermes = new HermesBackend({
+      getConfig: () => ({ hermesMode: "remote", hermesRemotes: [] }),
+    });
+    assert.deepEqual(
+      await remoteHermes.listSessionArtifacts("hermes-default", "agent:hermes-default:session-2"),
+      { supported: false, reason: "remote", items: [] },
+    );
 
     console.log("✓ session-artifacts-unit: all cases passed");
   } finally {

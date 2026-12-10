@@ -6,11 +6,29 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-const root = path.resolve(import.meta.dirname, ".."), require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const { build } = require("esbuild");
-const { canonicalGroupSendPayload: serverCanonical } = require(path.join(root, "app/group-send-payload.js"));
-const vectors = [{ groupId: "g", clientMessageId: "same", body: "你好🙂", mentions: ["b", "a"] },
-  { groupId: "g", clientMessageId: "id", body: "", mentions: [], replyTo: 3, taskId: "t", attachments: [{ size: 8, mimeType: "text/plain", name: "文档", id: "file", textOffset: 0 }], requestMode: "append", discussionId: "d", summaryMemberId: "m", expectedPolicyVersion: 2, ownerScope: "excluded" }];
+const { canonicalGroupSendPayload: serverCanonical } = require(
+  path.join(root, "app/group-send-payload.js"),
+);
+const vectors = [
+  { groupId: "g", clientMessageId: "same", body: "你好🙂", mentions: ["b", "a"] },
+  {
+    groupId: "g",
+    clientMessageId: "id",
+    body: "",
+    mentions: [],
+    replyTo: 3,
+    taskId: "t",
+    attachments: [{ size: 8, mimeType: "text/plain", name: "文档", id: "file", textOffset: 0 }],
+    requestMode: "append",
+    discussionId: "d",
+    summaryMemberId: "m",
+    expectedPolicyVersion: 2,
+    ownerScope: "excluded",
+  },
+];
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-group-journal-"));
 try {
   const fixture = String.raw`
@@ -65,13 +83,40 @@ w.runJournalFixture=async(vectors:any[])=>{
   return {passed:true,checks,providerCalls:0};
 };
 w.runRestartFixture=async()=>{const journal=new GroupSendJournal(indexedDB,'journal-proof');const recovered=await journal.read('owner','g');equal(recovered.sends.map((row:any)=>row.clientMessageId).sort(),['A','original'],'process restart keeps exact operations');equal(recovered.draft?.composer.text,'draft B','process restart keeps current draft');await journal.close();return{passed:true,checks:['separate Electron process persistent original identities and draft'],providerCalls:0}};`;
-  await build({ stdin: { contents: fixture, loader: "ts", resolveDir: root }, bundle: true, format: "esm", outfile: path.join(temp, "fixture.js"), logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<script type="module" src="fixture.js"></script>');
-  fs.writeFileSync(path.join(temp, "main.cjs"), `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(path.join(temp,"profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false});let ok=false;try{await w.loadFile(${JSON.stringify(path.join(temp,"index.html"))});const expression=process.argv.includes('--recovery-only')?'window.runRestartFixture()':'window.runJournalFixture('+${JSON.stringify(JSON.stringify(vectors.map(input=>({input,canonical:serverCanonical(input)}))))}+')';const result=await w.webContents.executeJavaScript(expression);console.log(JSON.stringify(result));ok=true;}catch(error){console.error(error.stack||error)}finally{w.destroy();app.exit(ok?0:1)}});`);
+  await build({
+    stdin: { contents: fixture, loader: "ts", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<script type="module" src="fixture.js"></script>',
+  );
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false});let ok=false;try{await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))});const expression=process.argv.includes('--recovery-only')?'window.runRestartFixture()':'window.runJournalFixture('+${JSON.stringify(JSON.stringify(vectors.map((input) => ({ input, canonical: serverCanonical(input) }))))}+')';const result=await w.webContents.executeJavaScript(expression);console.log(JSON.stringify(result));ok=true;}catch(error){console.error(error.stack||error)}finally{w.destroy();app.exit(ok?0:1)}});`,
+  );
   for (const restart of [false, true]) {
-    const child = spawn(require("electron"), [path.join(temp, "main.cjs"), ...(restart ? ["--recovery-only"] : [])], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }, stdio: ["ignore", "pipe", "pipe"] });
-    child.stdout.on("data", data => process.stdout.write(data)); child.stderr.on("data", data => process.stderr.write(data));
+    const child = spawn(
+      require("electron"),
+      [path.join(temp, "main.cjs"), ...(restart ? ["--recovery-only"] : [])],
+      {
+        env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    child.stdout.on("data", (data) => process.stdout.write(data));
+    child.stderr.on("data", (data) => process.stderr.write(data));
     const timer = setTimeout(() => child.kill("SIGTERM"), 60000);
-    const status = await new Promise((resolve,reject)=>{child.once("exit",resolve);child.once("error",reject)});clearTimeout(timer);assert.equal(status,0,"IndexedDB acceptance failed");
+    const status = await new Promise((resolve, reject) => {
+      child.once("exit", resolve);
+      child.once("error", reject);
+    });
+    clearTimeout(timer);
+    assert.equal(status, 0, "IndexedDB acceptance failed");
   }
-} finally { fs.rmSync(temp,{recursive:true,force:true}); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

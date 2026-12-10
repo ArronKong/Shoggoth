@@ -26,16 +26,19 @@ export default function ChatPermissionMenu({
   const popupRef = useRef<HTMLDivElement>(null);
   const [popupStyle, setPopupStyle] = useState<CSSProperties>({});
   const displayedMode = displayedPermissionMode(activeMode);
-  const active = options.find((option) => option.id === activeMode)
-    || options.find((option) => option.id === displayedMode) || options[0];
-  const legacy = options.some(option => option.id === "request-approval")
-    && activeMode !== displayedMode;
+  const active =
+    options.find((option) => option.id === activeMode) ||
+    options.find((option) => option.id === displayedMode) ||
+    options[0];
+  const legacy =
+    options.some((option) => option.id === "request-approval") && activeMode !== displayedMode;
 
   useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (!triggerRef.current?.contains(target) && !popupRef.current?.contains(target)) setOpen(false);
+      if (!triggerRef.current?.contains(target) && !popupRef.current?.contains(target))
+        setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -99,43 +102,63 @@ export default function ChatPermissionMenu({
         aria-expanded={open}
         title={`${t("chat.permissionMode")}: ${active.label}`}
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
           <path d="M12 3 5 6v5c0 4.6 2.8 8.1 7 10 4.2-1.9 7-5.4 7-10V6l-7-3Z" />
           <path d="m9.5 12 1.7 1.7 3.5-4" />
         </svg>
         <span className="chat-pill--permission__label">{active.label}</span>
       </button>
-      {open && createPortal(
-        <div ref={popupRef} className={`permission-menu ui-floating-surface${appearance === "dark" ? " permission-menu--dark" : ""}`}
-          style={popupStyle} role="menu" aria-label={t("chat.permissionMode")}>
-          <div className="permission-menu__title">{t("chat.permissionMode")}</div>
-          {options.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={option.id === active.id}
-              className={option.id === active.id ? "permission-menu__item is-active" : "permission-menu__item"}
-              data-risk={option.risk}
-              onClick={() => {
-                setOpen(false);
-                triggerRef.current?.focus();
-                if (option.id !== activeMode) onSelect(option);
-              }}
-            >
-              <span className="permission-menu__copy">
-                <span className="permission-menu__name">{option.label}</span>
-                {option.description && <span className="permission-menu__description">{option.description}</span>}
-              </span>
-            </button>
-          ))}
-          <div className="permission-menu__foot">
-            {legacy && <p>{t("chat.permissionLegacyRetained")}</p>}
-            {t("chat.permissionAppliesNextTurn")}
-          </div>
-        </div>,
-        document.body,
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={popupRef}
+            className={`permission-menu ui-floating-surface${appearance === "dark" ? " permission-menu--dark" : ""}`}
+            style={popupStyle}
+            role="menu"
+            aria-label={t("chat.permissionMode")}
+          >
+            <div className="permission-menu__title">{t("chat.permissionMode")}</div>
+            {options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={option.id === active.id}
+                className={
+                  option.id === active.id
+                    ? "permission-menu__item is-active"
+                    : "permission-menu__item"
+                }
+                data-risk={option.risk}
+                onClick={() => {
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                  if (option.id !== activeMode) onSelect(option);
+                }}
+              >
+                <span className="permission-menu__copy">
+                  <span className="permission-menu__name">{option.label}</span>
+                  {option.description && (
+                    <span className="permission-menu__description">{option.description}</span>
+                  )}
+                </span>
+              </button>
+            ))}
+            <div className="permission-menu__foot">
+              {legacy && <p>{t("chat.permissionLegacyRetained")}</p>}
+              {t("chat.permissionAppliesNextTurn")}
+            </div>
+          </div>,
+          document.body,
+        )}
     </span>
   );
 }

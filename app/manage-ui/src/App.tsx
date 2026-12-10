@@ -1,10 +1,24 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { createPortal } from "react-dom";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import { useInspirationReturnTarget } from "./lib/inspiration-navigation";
-import { pinnedPagePath, usePagePinNotice, usePinnedPages, type PageMetadata } from "./lib/pinnedPages";
+import {
+  pinnedPagePath,
+  usePagePinNotice,
+  usePinnedPages,
+  type PageMetadata,
+} from "./lib/pinnedPages";
 import { useScrollFade } from "./lib/useScrollFade";
 import { usePinnedPageReorder } from "./lib/usePinnedPageReorder";
 import agentsIcon from "./assets/nav-icons/agents.svg";
@@ -96,9 +110,15 @@ function SetupOverlayGate() {
         if (alive && !cfg.setupCompletedAt && !cfg.token) setMountSetup(true);
       })
       .catch(() => {});
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+    };
   }, [mountSetup]);
-  return mountSetup ? <Suspense fallback={null}><SetupOverlay /></Suspense> : null;
+  return mountSetup ? (
+    <Suspense fallback={null}>
+      <SetupOverlay />
+    </Suspense>
+  ) : null;
 }
 const ConnectorsPage = lazy(async () => {
   const [page, { officialConnectorResources }] = await Promise.all([
@@ -136,7 +156,9 @@ const PRIMARY_NAV: NavEntry[] = [
 ];
 
 // 设置入口固定在导航栏底部，匹配 Figma 中独立贴底的齿轮按钮。
-const BOTTOM_NAV: NavEntry[] = [{ to: "/settings", labelKey: "nav.settings", iconSrc: settingsIcon }];
+const BOTTOM_NAV: NavEntry[] = [
+  { to: "/settings", labelKey: "nav.settings", iconSrc: settingsIcon },
+];
 
 // 选中态的黄色圆背景不再由 .nav-link.active 自己画，而是这一颗在导航项之间「流」过去
 // （R236，与 PillTabs R235 同一套运动语言，参数也同一组）：外层管位移、内层管形变，
@@ -157,6 +179,7 @@ function NavActiveBlob({ pinCount }: { pinCount: number }) {
   const running = useRef<Animation[]>([]);
   const { pathname } = useLocation();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
     const fill = fillRef.current;
@@ -179,15 +202,19 @@ function NavActiveBlob({ pinCount }: { pinCount: number }) {
       const clipBottom = viewport ? y + BLOB_SIZE - viewport.offsetTop - viewport.clientHeight : 0;
       wrap.style.opacity = clipTop >= BLOB_SIZE || clipBottom >= BLOB_SIZE ? "0" : "1";
       // 把选中态的阴影也裁在滚动区域内，避免它在渐隐边缘外重新出现。
-      wrap.style.clipPath = viewport && viewport.scrollHeight > viewport.clientHeight
-        ? `inset(${clipTop}px -12px ${clipBottom}px)` : "";
+      wrap.style.clipPath =
+        viewport && viewport.scrollHeight > viewport.clientHeight
+          ? `inset(${clipTop}px -12px ${clipBottom}px)`
+          : "";
       const from = prevY.current;
       prevY.current = y;
       wrap.style.transform = `translateY(${y}px)`;
       if (!animate || from === null || from === y) return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-      running.current.forEach((a) => a.cancel());
+      running.current.forEach((a) => {
+        a.cancel();
+      });
       const down = y > from;
       const stretch = Math.min(Math.abs(y - from) * BLOB_STRETCH, BLOB_STRETCH_MAX);
       const sy = (BLOB_SIZE + stretch) / BLOB_SIZE;
@@ -213,7 +240,9 @@ function NavActiveBlob({ pinCount }: { pinCount: number }) {
     const selected = scroller?.querySelector<HTMLElement>(".nav-link.active");
     selected?.scrollIntoView({ block: "nearest" });
     const onScroll = () => {
-      running.current.forEach(a => a.cancel());
+      running.current.forEach((a) => {
+        a.cancel();
+      });
       place(false);
     };
     scroller?.addEventListener("scroll", onScroll);
@@ -258,8 +287,16 @@ const AGENT_SERVICE_STATUS_POLL_MS = 5_000;
 // 一颗刷新按钮）。查 lib/page-refresh 的登记表，跑完弹右上角 toast；没登记的页
 //（玻璃/组件这类无数据自建页）静默无操作。刷新同样过 requestNavigation
 // 这道门，白拿「有页面正在提交就阻断 + 有未保存改动先确认」两条现成保护。
-function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
-  entry: { to: string; iconSrc?: string }; label: string; pinId?: string; pinNoticeAnchor?: Ref<HTMLAnchorElement>;
+function GuardedNavLink({
+  entry,
+  label,
+  pinId,
+  pinNoticeAnchor,
+}: {
+  entry: { to: string; iconSrc?: string };
+  label: string;
+  pinId?: string;
+  pinNoticeAnchor?: Ref<HTMLAnchorElement>;
 }) {
   const { t } = useTranslation();
   const requestNavigation = useNavigationRequest();
@@ -294,15 +331,21 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
     setMinPlay(true);
     return generation;
   }, [clearMinPlayTimer]);
-  const finishMinPlay = useCallback((generation: number, startedAt: number) => {
-    if (minPlayGenerationRef.current !== generation) return;
-    clearMinPlayTimer();
-    minPlayTimerRef.current = window.setTimeout(() => {
+  const finishMinPlay = useCallback(
+    (generation: number, startedAt: number) => {
       if (minPlayGenerationRef.current !== generation) return;
-      minPlayTimerRef.current = null;
-      setMinPlay(false);
-    }, Math.max(0, SPIN_MS - (Date.now() - startedAt)));
-  }, [clearMinPlayTimer]);
+      clearMinPlayTimer();
+      minPlayTimerRef.current = window.setTimeout(
+        () => {
+          if (minPlayGenerationRef.current !== generation) return;
+          minPlayTimerRef.current = null;
+          setMinPlay(false);
+        },
+        Math.max(0, SPIN_MS - (Date.now() - startedAt)),
+      );
+    },
+    [clearMinPlayTimer],
+  );
   const cancelMinPlay = useCallback(() => {
     minPlayGenerationRef.current += 1;
     clearMinPlayTimer();
@@ -310,11 +353,14 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
   }, [clearMinPlayTimer]);
 
   // GuardedNavLink 平时常驻，但 App 卸载时仍要作废异步刷新留下的完成回调。
-  useEffect(() => () => {
-    minPlayGenerationRef.current += 1;
-    clearMinPlayTimer();
-    window.clearTimeout(hoverPreload.current);
-  }, [clearMinPlayTimer]);
+  useEffect(
+    () => () => {
+      minPlayGenerationRef.current += 1;
+      clearMinPlayTimer();
+      window.clearTimeout(hoverPreload.current);
+    },
+    [clearMinPlayTimer],
+  );
 
   // 切到这一页就播一轮（R373 用户定案：切 tab 也要有反馈）。数据还没到位的话，
   // pageLoading 会接着把动画撑住，直到加载完成——「快页闪一下、慢页一直转」是同一套
@@ -371,7 +417,9 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
       .then(
         () => toast.success(t("common.refreshed")),
         (e: unknown) =>
-          toast.error(t("common.refreshFailed", { msg: e instanceof Error ? e.message : String(e) })),
+          toast.error(
+            t("common.refreshFailed", { msg: e instanceof Error ? e.message : String(e) }),
+          ),
       )
       .finally(() => {
         busyRef.current = false;
@@ -385,25 +433,41 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
     <NavLink
       key={entry.to}
       to={destination}
-      onPointerEnter={event => {
+      onPointerEnter={(event) => {
         if (!isCurrent && !pinId && event.pointerType === "mouse" && !event.buttons) {
           hoverPreload.current = window.setTimeout(() => preloadNavigationPage(entry.to), 100);
         }
       }}
       onPointerLeave={() => window.clearTimeout(hoverPreload.current)}
-      onPointerDown={event => { if (!isCurrent && event.button === 0) preloadNavigationPage(entry.to); }}
-      onFocus={() => { if (!isCurrent) preloadNavigationPage(entry.to); }}
+      onPointerDown={(event) => {
+        if (!isCurrent && event.button === 0) preloadNavigationPage(entry.to);
+      }}
+      onFocus={() => {
+        if (!isCurrent) preloadNavigationPage(entry.to);
+      }}
       ref={pinNoticeAnchor}
       data-pin-id={pinId}
       draggable={pinId ? false : undefined}
       aria-keyshortcuts={pinId ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
-      aria-description={pinId ? [isCurrent && refreshable && t("nav.clickToRefresh"), t("chat.pageArtifact.reorderPin")].filter(Boolean).join(" · ") : undefined}
+      aria-description={
+        pinId
+          ? [isCurrent && refreshable && t("nav.clickToRefresh"), t("chat.pageArtifact.reorderPin")]
+              .filter(Boolean)
+              .join(" · ")
+          : undefined
+      }
       caseSensitive={!entry.iconSrc}
       className={({ isActive }) =>
         `nav-link${isActive ? " active" : ""}${spinning ? " is-refreshing" : ""}`
       }
       aria-label={label}
-      title={pinId ? undefined : isCurrent && refreshable ? `${label} · ${t("nav.clickToRefresh")}` : label}
+      title={
+        pinId
+          ? undefined
+          : isCurrent && refreshable
+            ? `${label} · ${t("nav.clickToRefresh")}`
+            : label
+      }
       onClick={(event) => {
         event.preventDefault();
         requestNavigation(isCurrent ? refreshHere : destination);
@@ -417,9 +481,14 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
         <img className="nav-icon" src={entry.iconSrc} alt="" aria-hidden="true" />
       ) : (
         <svg className="nav-icon" viewBox="0 0 40 40" aria-hidden="true" fill="none">
-          <path d="M14 11h8l5 5v11.5a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-15a1.5 1.5 0 0 1 1.5-1.5Z M22 11v5h5"
-            stroke="black" strokeLinejoin="round" />
-          <text x="20" y="25" textAnchor="middle" fontSize="9" fontWeight="600" fill="black">{Array.from(label)[0]}</text>
+          <path
+            d="M14 11h8l5 5v11.5a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-15a1.5 1.5 0 0 1 1.5-1.5Z M22 11v5h5"
+            stroke="black"
+            strokeLinejoin="round"
+          />
+          <text x="20" y="25" textAnchor="middle" fontSize="9" fontWeight="600" fill="black">
+            {Array.from(label)[0]}
+          </text>
         </svg>
       )}
     </NavLink>
@@ -428,7 +497,10 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
 
 function pagePinNoticeTitle(title: string) {
   const limit = 20;
-  const characters = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(title), part => part.segment);
+  const characters = Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(title),
+    (part) => part.segment,
+  );
   return characters.length > limit ? characters.slice(0, limit).join("") + "…" : title;
 }
 
@@ -439,11 +511,12 @@ function PinnedPageLinks({ pages, label }: { pages: PageMetadata[]; label: strin
   const reorder = usePinnedPageReorder(() => toast.error(t("chat.pageArtifact.pinFailed")));
   const justPinnedId = usePagePinNotice();
   const [hoveredId, setHoveredId] = useState<string>();
-  const hoveredPage = pages.find(page => page.id === hoveredId);
-  const noticePage = hoveredPage ?? pages.find(page => page.id === justPinnedId);
+  const hoveredPage = pages.find((page) => page.id === hoveredId);
+  const noticePage = hoveredPage ?? pages.find((page) => page.id === justPinnedId);
   const revealNewPin = !!noticePage && !hoveredPage;
   const noticeAnchor = useRef<HTMLAnchorElement>(null);
   const noticePill = useRef<HTMLSpanElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     const anchor = noticeAnchor.current;
     const pill = noticePill.current;
@@ -455,7 +528,8 @@ function PinnedPageLinks({ pages, label }: { pages: PageMetadata[]; label: strin
       const viewport = list.getBoundingClientRect();
       const center = icon.top + icon.height / 2;
       pill.style.top = `${center}px`;
-      pill.style.visibility = center >= viewport.top && center <= viewport.bottom ? "visible" : "hidden";
+      pill.style.visibility =
+        center >= viewport.top && center <= viewport.bottom ? "visible" : "hidden";
     };
     place();
     const resize = new ResizeObserver(place);
@@ -471,20 +545,39 @@ function PinnedPageLinks({ pages, label }: { pages: PageMetadata[]; label: strin
   return (
     <>
       <div className="nav-pin-divider" aria-hidden="true" />
-      <div className="nav-pinned" role="group" aria-label={label} {...fade} {...reorder}
-        onPointerOver={event => {
+      {/* biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure */}
+      <div
+        className="nav-pinned"
+        role="group"
+        aria-label={label}
+        {...fade}
+        {...reorder}
+        onPointerOver={(event) => {
           if (event.pointerType === "mouse" && !event.buttons) {
-            setHoveredId((event.target as Element).closest<HTMLElement>("[data-pin-id]")?.dataset.pinId);
+            setHoveredId(
+              (event.target as Element).closest<HTMLElement>("[data-pin-id]")?.dataset.pinId,
+            );
           }
         }}
-        onPointerLeave={() => setHoveredId(undefined)}>
-        {pages.map(page => <GuardedNavLink key={page.id} pinId={page.id} entry={{ to: pinnedPagePath(page.id) }}
-          label={page.title} pinNoticeAnchor={page.id === noticePage?.id ? noticeAnchor : undefined} />)}
+        onPointerLeave={() => setHoveredId(undefined)}
+      >
+        {pages.map((page) => (
+          <GuardedNavLink
+            key={page.id}
+            pinId={page.id}
+            entry={{ to: pinnedPagePath(page.id) }}
+            label={page.title}
+            pinNoticeAnchor={page.id === noticePage?.id ? noticeAnchor : undefined}
+          />
+        ))}
       </div>
-      {noticePage && createPortal(
-        <span className="nav-pin-notice" ref={noticePill} aria-hidden="true">{pagePinNoticeTitle(noticePage.title)}</span>,
-        document.body,
-      )}
+      {noticePage &&
+        createPortal(
+          <span className="nav-pin-notice" ref={noticePill} aria-hidden="true">
+            {pagePinNoticeTitle(noticePage.title)}
+          </span>,
+          document.body,
+        )}
     </>
   );
 }
@@ -507,9 +600,16 @@ export default function App() {
       try {
         const status = await getShoggothProductStatus(AbortSignal.timeout(10_000));
         if (cancelled) return;
-        setServiceNeedsApplicationsFolder(status.service?.healthy === false && status.background?.supported === false
-          && status.background.reason === "unstable-install-location");
-        const observed = observeAgentService(agentServiceRestartState.current, status.service, status.background);
+        setServiceNeedsApplicationsFolder(
+          status.service?.healthy === false &&
+            status.background?.supported === false &&
+            status.background.reason === "unstable-install-location",
+        );
+        const observed = observeAgentService(
+          agentServiceRestartState.current,
+          status.service,
+          status.background,
+        );
         agentServiceRestartState.current = observed.state;
         if (observed.notice === "recovering") toast.error(t("common.agentServiceRecovering"));
         else if (observed.notice === "restarted") toast.info(t("common.agentServiceRestarted"));
@@ -524,7 +624,9 @@ export default function App() {
     };
     void sample();
     const interval = window.setInterval(() => void sample(), AGENT_SERVICE_STATUS_POLL_MS);
-    const onVisible = () => { if (document.visibilityState === "visible") void sample(); };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void sample();
+    };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
@@ -549,8 +651,11 @@ export default function App() {
   //（原生 gateway-config 弹窗已退役，连接设置只有设置页一处）。
   const requestNavigation = useNavigationRequest();
   useEffect(() => {
-    const host = (window as unknown as { openclawDesktop?: { onNavigate?: (cb: (p: string) => void) => () => void } })
-      .openclawDesktop;
+    const host = (
+      window as unknown as {
+        openclawDesktop?: { onNavigate?: (cb: (p: string) => void) => () => void };
+      }
+    ).openclawDesktop;
     if (!host?.onNavigate) return;
     return host.onNavigate((p) => {
       if (typeof p === "string" && p.startsWith("/")) requestNavigation(p);
@@ -559,38 +664,70 @@ export default function App() {
   return (
     <div className="app">
       <ScrollbarProvider />
-      {deferredShellReady && <Suspense fallback={null}><Notifier /></Suspense>}
+      {deferredShellReady && (
+        <Suspense fallback={null}>
+          <Notifier />
+        </Suspense>
+      )}
       <SetupOverlayGate />
-      {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
+      {debugOn && (
+        <Suspense fallback={null}>
+          <DebugInspector />
+        </Suspense>
+      )}
       <aside className="sidebar" aria-label={t("a11y.mainNav")}>
         <nav className="nav" aria-label={t("a11y.mainNav")}>
           <NavActiveBlob pinCount={pinnedPages.length} />
           <div className={pinnedPages.length ? "nav-primary nav-primary-with-pins" : "nav-primary"}>
             <div className="nav-primary-links">
-              {PRIMARY_NAV.map(entry => <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />)}
+              {PRIMARY_NAV.map((entry) => (
+                <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />
+              ))}
             </div>
             <PinnedPageLinks pages={pinnedPages} label={t("chat.pageArtifact.pinnedPages")} />
           </div>
           <div className="nav-bottom">
-            {deferredShellReady && <Suspense fallback={null}><AppUpdateReminder /></Suspense>}
-            {BOTTOM_NAV.map((entry) => <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />)}
+            {deferredShellReady && (
+              <Suspense fallback={null}>
+                <AppUpdateReminder />
+              </Suspense>
+            )}
+            {BOTTOM_NAV.map((entry) => (
+              <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />
+            ))}
           </div>
         </nav>
       </aside>
-      <Suspense fallback={null}><McpApprovalInbox /></Suspense>
+      <Suspense fallback={null}>
+        <McpApprovalInbox />
+      </Suspense>
       <main className="content">
         {/* 常驻保活：display:contents 让 .chat-shell 仍是 .content 的直接子（不破坏其 grid/flex 布局），隐藏时彻底不占位。 */}
         {(chatMounted || onChat) && (
           <div style={{ display: onChat ? "contents" : "none" }}>
             <UiResourceBoundary resetKey="/chat">
-              <Suspense fallback={onChat ? <div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div> : null}>
+              <Suspense
+                fallback={
+                  onChat ? (
+                    <div className="page page-loading">
+                      <FusionLoader ariaLabel={t("common.loading")} />
+                    </div>
+                  ) : null
+                }
+              >
                 <ChatPage serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} />
               </Suspense>
             </UiResourceBoundary>
           </div>
         )}
         <UiResourceBoundary resetKey={location.pathname}>
-          <Suspense fallback={<div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div>}>
+          <Suspense
+            fallback={
+              <div className="page page-loading">
+                <FusionLoader ariaLabel={t("common.loading")} />
+              </div>
+            }
+          >
             <Routes>
               <Route path="/" element={<Navigate to="/chat" replace />} />
               {/* /chat 由上方常驻渲染；此处占位，避免 * 兜底把 /chat 重定向成死循环。 */}

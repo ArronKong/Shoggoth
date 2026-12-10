@@ -15,25 +15,60 @@ export function fmtTokens(n?: number): string {
   return String(n);
 }
 
-export function sessionContextMeter(session: { totalTokens?: number; totalTokensFresh?: boolean; contextTokens?: number;
-  contextUsage?: RuntimeContextUsage | null } | null, native: boolean): ContextMeter | null {
+export function sessionContextMeter(
+  session: {
+    totalTokens?: number;
+    totalTokensFresh?: boolean;
+    contextTokens?: number;
+    contextUsage?: RuntimeContextUsage | null;
+  } | null,
+  native: boolean,
+): ContextMeter | null {
   if (!session) return null;
   const usage = session.contextUsage;
-  if (native ? usage?.quality !== "exact" && usage?.quality !== "estimated" : session.totalTokensFresh === false) return null;
-  return contextMeterFromUsage(native ? usage?.usedTokens : session.totalTokens,
-    native ? usage?.contextWindow : session.contextTokens, native && usage?.quality === "estimated");
+  if (
+    native
+      ? usage?.quality !== "exact" && usage?.quality !== "estimated"
+      : session.totalTokensFresh === false
+  )
+    return null;
+  return contextMeterFromUsage(
+    native ? usage?.usedTokens : session.totalTokens,
+    native ? usage?.contextWindow : session.contextTokens,
+    native && usage?.quality === "estimated",
+  );
 }
 
 export function replyContextMeter(context?: ContextReply["context"]) {
-  return contextMeterFromUsage(context?.usedTokens, context?.windowTokens, context?.quality === "estimated");
+  return contextMeterFromUsage(
+    context?.usedTokens,
+    context?.windowTokens,
+    context?.quality === "estimated",
+  );
 }
 
-function contextMeterFromUsage(usedTokens: number | null | undefined, contextWindow: number | null | undefined, estimated: boolean): ContextMeter | null {
-  if (usedTokens == null || !Number.isSafeInteger(usedTokens) || usedTokens < 0
-    || contextWindow == null || !Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
+function contextMeterFromUsage(
+  usedTokens: number | null | undefined,
+  contextWindow: number | null | undefined,
+  estimated: boolean,
+): ContextMeter | null {
+  if (
+    usedTokens == null ||
+    !Number.isSafeInteger(usedTokens) ||
+    usedTokens < 0 ||
+    contextWindow == null ||
+    !Number.isSafeInteger(contextWindow) ||
+    contextWindow <= 0
+  )
+    return null;
   const fraction = usedTokens / contextWindow;
-  return { usedTokens, contextWindow, percent: Math.min(100, fraction * 100),
-    level: fraction > 0.8 ? "high" : fraction >= 0.7 ? "warning" : "normal", estimated };
+  return {
+    usedTokens,
+    contextWindow,
+    percent: Math.min(100, fraction * 100),
+    level: fraction > 0.8 ? "high" : fraction >= 0.7 ? "warning" : "normal",
+    estimated,
+  };
 }
 
 export function meterPercentLabel(meter: ContextMeter) {
@@ -48,14 +83,34 @@ export interface ContextReply {
   context?: ChatResponseMetadata["context"];
 }
 
-type ContextMessage = { role: string; nativeRunId?: string; responseMetadata?: ChatResponseMetadata;
-  pending?: boolean; settledPending?: boolean; finalReplyStreaming?: boolean; notice?: string; divider?: object;
-  local?: boolean; isError?: boolean; errorCode?: string; stopReason?: string };
+type ContextMessage = {
+  role: string;
+  nativeRunId?: string;
+  responseMetadata?: ChatResponseMetadata;
+  pending?: boolean;
+  settledPending?: boolean;
+  finalReplyStreaming?: boolean;
+  notice?: string;
+  divider?: object;
+  local?: boolean;
+  isError?: boolean;
+  errorCode?: string;
+  stopReason?: string;
+};
 
-const contextBoundary = (m: ContextMessage) => m.divider || m.notice === "modelSwitch"
-  || m.notice === "contextCompacted" || m.notice === "contextRenewed" || m.notice === "runInterrupted";
-const incompleteContext = (m: ContextMessage) => m.pending || m.settledPending || m.finalReplyStreaming
-  || m.isError || m.errorCode || m.stopReason === "error";
+const contextBoundary = (m: ContextMessage) =>
+  m.divider ||
+  m.notice === "modelSwitch" ||
+  m.notice === "contextCompacted" ||
+  m.notice === "contextRenewed" ||
+  m.notice === "runInterrupted";
+const incompleteContext = (m: ContextMessage) =>
+  m.pending ||
+  m.settledPending ||
+  m.finalReplyStreaming ||
+  m.isError ||
+  m.errorCode ||
+  m.stopReason === "error";
 
 /** The current observation belongs to the latest settled reply only. */
 export function latestContextReply(messages: readonly ContextMessage[]): ContextReply | null {
@@ -69,7 +124,10 @@ export function latestContextReply(messages: readonly ContextMessage[]): Context
 }
 
 /** An earlier snapshot can stay visible until a fresh one arrives within the same context. */
-export function contextRepliesSinceBoundary(messages: readonly ContextMessage[], activeRunId?: string) {
+export function contextRepliesSinceBoundary(
+  messages: readonly ContextMessage[],
+  activeRunId?: string,
+) {
   const replies = new Map<string, ContextReply>();
   const incompleteRuns = new Set<string>();
   if (activeRunId) incompleteRuns.add(activeRunId);
@@ -81,12 +139,17 @@ export function contextRepliesSinceBoundary(messages: readonly ContextMessage[],
     if (incompleteContext(m)) incompleteRuns.add(runId);
     if (m.role !== "assistant" || m.local || m.notice || incompleteRuns.has(runId)) continue;
     const context = m.responseMetadata?.context;
-    if (!replies.has(runId) || (context && !replies.get(runId)?.context)) replies.set(runId, { runId, context });
+    if (!replies.has(runId) || (context && !replies.get(runId)?.context))
+      replies.set(runId, { runId, context });
   }
   return replies;
 }
 
-export function contextParts(c: ContextComposition, meter: ContextMeter, replyContext?: ChatResponseMetadata["context"]) {
+export function contextParts(
+  c: ContextComposition,
+  meter: ContextMeter,
+  replyContext?: ChatResponseMetadata["context"],
+) {
   const parts = [
     { key: "message", tokens: c.messageTokens },
     { key: "history", tokens: c.historyDelivered ? c.historyTokens : 0 },
@@ -95,12 +158,22 @@ export function contextParts(c: ContextComposition, meter: ContextMeter, replyCo
     { key: "memory", tokens: c.memoryTokens },
     { key: "skills", tokens: c.skillTokens },
     { key: "tools", tokens: c.toolExposure === "resident" ? c.toolTokens : 0 },
-  ].filter(p => p.tokens > 0);
+  ].filter((p) => p.tokens > 0);
   const sum = parts.reduce((total, part) => total + part.tokens, 0);
-  const sameObservation = replyContext?.usedTokens === meter.usedTokens && replyContext.windowTokens === meter.contextWindow
-    && (replyContext.quality === "estimated") === meter.estimated;
+  const sameObservation =
+    replyContext?.usedTokens === meter.usedTokens &&
+    replyContext.windowTokens === meter.contextWindow &&
+    (replyContext.quality === "estimated") === meter.estimated;
   const reconciled = sameObservation && sum <= meter.usedTokens;
-  if (reconciled && sum < meter.usedTokens) parts.push({ key: "other", tokens: meter.usedTokens - sum });
+  if (reconciled && sum < meter.usedTokens)
+    parts.push({ key: "other", tokens: meter.usedTokens - sum });
   parts.sort((a, b) => b.tokens - a.tokens);
-  return { parts, reconciled, catalog: c.toolExposure === "all" && c.toolCount > 0 ? { count: c.toolCount, tokens: c.toolTokens } : null };
+  return {
+    parts,
+    reconciled,
+    catalog:
+      c.toolExposure === "all" && c.toolCount > 0
+        ? { count: c.toolCount, tokens: c.toolTokens }
+        : null,
+  };
 }

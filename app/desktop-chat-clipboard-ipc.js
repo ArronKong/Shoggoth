@@ -5,16 +5,32 @@ const os = require("node:os");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { fileURLToPath, pathToFileURL } = require("node:url");
-const { attachmentName, explicitPathAttachment, mimeForFileName } = require("./agent-service/chat-attachments");
+const {
+  attachmentName,
+  explicitPathAttachment,
+  mimeForFileName,
+} = require("./agent-service/chat-attachments");
 const { mediaLimit } = require("./agent-service/inspiration-media");
-const { createChatAttachmentStaging, validAttachmentName, MAX_OPEN_ATTACHMENT_BYTES } = require("./chat-attachment-open");
+const {
+  createChatAttachmentStaging,
+  validAttachmentName,
+  MAX_OPEN_ATTACHMENT_BYTES,
+} = require("./chat-attachment-open");
 const CHANNEL = "shoggoth:chat:clipboard-files";
 const WRITE_CHANNEL = "shoggoth:chat:write-clipboard";
 const REFERENCE_CHANNEL = "shoggoth:chat:reference-local-file";
 const CAPTION_FORMAT = "web application/x-shoggoth-chat-caption";
 const MAX_CAPTION_BYTES = 256 * 1024;
-const CLIPBOARD_MEDIA_TYPES = { mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", ogg: "audio/ogg",
-  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
+const CLIPBOARD_MEDIA_TYPES = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
 
 async function clipboardFilePaths(clipboard) {
   return filePathsFromItems(await clipboard.read());
@@ -39,29 +55,56 @@ async function filePathsFromItems(items) {
 }
 
 function hermesUpload(filePath) {
-  if (typeof filePath !== "string" || filePath.length > 4096) throw new Error("Invalid attachment path");
+  if (typeof filePath !== "string" || filePath.length > 4096)
+    throw new Error("Invalid attachment path");
   const home = os.homedir();
   const root = path.join(home, ".hermes", "desktop-attachments");
-  const absolute = path.normalize(filePath.startsWith("~/") ? path.join(home, filePath.slice(2)) : filePath);
+  const absolute = path.normalize(
+    filePath.startsWith("~/") ? path.join(home, filePath.slice(2)) : filePath,
+  );
   if (!absolute.startsWith(root + path.sep)) throw new Error("Invalid attachment path");
   const real = fs.realpathSync(absolute);
-  if (!fs.lstatSync(root).isDirectory() || !real.startsWith(fs.realpathSync(root) + path.sep)) throw new Error("Invalid attachment path");
+  if (!fs.lstatSync(root).isDirectory() || !real.startsWith(fs.realpathSync(root) + path.sep))
+    throw new Error("Invalid attachment path");
   const stat = fs.statSync(real);
   if (!stat.isFile()) throw new Error("Invalid attachment file");
   return { real, size: stat.size };
 }
 
-function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, getWindows, getUiOrigin, referenceLocalFile }) {
+function registerDesktopChatClipboardIpc({
+  ipcMain,
+  clipboard,
+  ClipboardItem,
+  getWindows,
+  getUiOrigin,
+  referenceLocalFile,
+}) {
   const staging = createChatAttachmentStaging();
-  const trusted = event => {
+  const trusted = (event) => {
     const wc = event?.sender;
-    return wc && !wc.isDestroyed() && event.senderFrame === wc.mainFrame
-      && getWindows().some(window => window && !window.isDestroyed() && window.webContents === wc)
-      && (() => { try { return new URL(wc.getURL()).origin === new URL(getUiOrigin()).origin; } catch { return false; } })();
+    return (
+      wc &&
+      !wc.isDestroyed() &&
+      event.senderFrame === wc.mainFrame &&
+      getWindows().some((window) => window && !window.isDestroyed() && window.webContents === wc) &&
+      (() => {
+        try {
+          return new URL(wc.getURL()).origin === new URL(getUiOrigin()).origin;
+        } catch {
+          return false;
+        }
+      })()
+    );
   };
   const reference = async (event, { path: filename, name, mimeType, size }) => {
     if (!trusted(event)) throw new Error("Untrusted local file request");
-    const result = await referenceLocalFile({ id: randomUUID(), name: attachmentName(name), mimeType, path: filename, size });
+    const result = await referenceLocalFile({
+      id: randomUUID(),
+      name: attachmentName(name),
+      mimeType,
+      path: filename,
+      size,
+    });
     if (!trusted(event)) throw new Error("Untrusted local file request");
     return result.attachment;
   };
@@ -71,12 +114,14 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
     const items = await clipboard.read();
     let caption;
     if (options?.withCaption === true) {
-      const item = items.find(item => item.types.includes(CAPTION_FORMAT));
+      const item = items.find((item) => item.types.includes(CAPTION_FORMAT));
       if (item) {
         const blob = await item.getType(CAPTION_FORMAT);
         if (blob.size <= MAX_CAPTION_BYTES) caption = await blob.text();
       }
-      const hasLocalFiles = options.allowLocalReferences === true && items.some(item => item.types.includes("text/uri-list"));
+      const hasLocalFiles =
+        options.allowLocalReferences === true &&
+        items.some((item) => item.types.includes("text/uri-list"));
       if (options.chatOnly === true && caption === undefined && !hasLocalFiles) {
         if (!trusted(event)) throw new Error("Untrusted clipboard request");
         return { files: [] };
@@ -93,44 +138,70 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
         const stat = fs.statSync(filename, { throwIfNoEntry: false });
         if (!stat?.isFile()) continue;
         const name = path.basename(filename);
-        const mimeType = CLIPBOARD_MEDIA_TYPES[path.extname(name).slice(1).toLowerCase()] ?? mimeForFileName(name);
+        const mimeType =
+          CLIPBOARD_MEDIA_TYPES[path.extname(name).slice(1).toLowerCase()] ?? mimeForFileName(name);
         if (stat.size > Math.min(remaining, mediaLimit(mimeType))) {
-          const nativeRef = await reference(event, { path: filename, name, mimeType, size: stat.size });
+          const nativeRef = await reference(event, {
+            path: filename,
+            name,
+            mimeType,
+            size: stat.size,
+          });
           files.push({ fileName: nativeRef.name, mimeType: nativeRef.mimeType, nativeRef });
           continue;
         }
       }
       const file = explicitPathAttachment(filename, { maxBytes: remaining });
-      if (file) { remaining -= Buffer.byteLength(file.content, "base64"); files.push(file); }
+      if (file) {
+        remaining -= Buffer.byteLength(file.content, "base64");
+        files.push(file);
+      }
     }
-    return options?.withCaption === true ? { files, caption: files.length ? caption : undefined } : files;
+    return options?.withCaption === true
+      ? { files, caption: files.length ? caption : undefined }
+      : files;
   });
-  if (ClipboardItem) ipcMain.handle(WRITE_CHANNEL, async (event, payload) => {
-    if (!trusted(event)) throw new Error("Untrusted clipboard request");
-    const { text, files, png } = payload ?? {};
-    if (typeof text !== "string" || Buffer.byteLength(text) > MAX_CAPTION_BYTES || !Array.isArray(files) || files.length > 8
-      || (!files.length && !png) || (png && (!(png instanceof ArrayBuffer) || png.byteLength > MAX_OPEN_ATTACHMENT_BYTES))) {
-      throw new Error("Invalid clipboard payload");
-    }
-    let remaining = MAX_OPEN_ATTACHMENT_BYTES;
-    const attachments = files.map(file => {
-      if (!validAttachmentName(file?.name)) throw new Error("Invalid attachment name");
-      const source = file.bytes instanceof ArrayBuffer ? { bytes: file.bytes, size: file.bytes.byteLength } : hermesUpload(file.path);
-      remaining -= source.size;
-      if (remaining < 0) throw new Error("Clipboard attachments are too large");
-      return { ...source, name: file.name };
+  if (ClipboardItem)
+    ipcMain.handle(WRITE_CHANNEL, async (event, payload) => {
+      if (!trusted(event)) throw new Error("Untrusted clipboard request");
+      const { text, files, png } = payload ?? {};
+      if (
+        typeof text !== "string" ||
+        Buffer.byteLength(text) > MAX_CAPTION_BYTES ||
+        !Array.isArray(files) ||
+        files.length > 8 ||
+        (!files.length && !png) ||
+        (png && (!(png instanceof ArrayBuffer) || png.byteLength > MAX_OPEN_ATTACHMENT_BYTES))
+      ) {
+        throw new Error("Invalid clipboard payload");
+      }
+      let remaining = MAX_OPEN_ATTACHMENT_BYTES;
+      const attachments = files.map((file) => {
+        if (!validAttachmentName(file?.name)) throw new Error("Invalid attachment name");
+        const source =
+          file.bytes instanceof ArrayBuffer
+            ? { bytes: file.bytes, size: file.bytes.byteLength }
+            : hermesUpload(file.path);
+        remaining -= source.size;
+        if (remaining < 0) throw new Error("Clipboard attachments are too large");
+        return { ...source, name: file.name };
+      });
+      const formats = {};
+      if (text) {
+        formats["text/plain"] = text;
+        formats[CAPTION_FORMAT] = text;
+      }
+      if (png) formats["image/png"] = new Blob([png], { type: "image/png" });
+      if (attachments.length) {
+        formats["text/uri-list"] = attachments
+          .map(
+            (file) =>
+              pathToFileURL(file.real ?? staging.stage(file.name, Buffer.from(file.bytes))).href,
+          )
+          .join("\r\n");
+      }
+      await clipboard.write([new ClipboardItem(formats)]);
     });
-    const formats = {};
-    if (text) {
-      formats["text/plain"] = text;
-      formats[CAPTION_FORMAT] = text;
-    }
-    if (png) formats["image/png"] = new Blob([png], { type: "image/png" });
-    if (attachments.length) {
-      formats["text/uri-list"] = attachments.map(file => pathToFileURL(file.real ?? staging.stage(file.name, Buffer.from(file.bytes))).href).join("\r\n");
-    }
-    await clipboard.write([new ClipboardItem(formats)]);
-  });
   return () => {
     ipcMain.removeHandler(CHANNEL);
     if (referenceLocalFile) ipcMain.removeHandler(REFERENCE_CHANNEL);
@@ -139,4 +210,10 @@ function registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem, ge
   };
 }
 
-module.exports = { CHANNEL, REFERENCE_CHANNEL, WRITE_CHANNEL, clipboardFilePaths, registerDesktopChatClipboardIpc };
+module.exports = {
+  CHANNEL,
+  REFERENCE_CHANNEL,
+  WRITE_CHANNEL,
+  clipboardFilePaths,
+  registerDesktopChatClipboardIpc,
+};

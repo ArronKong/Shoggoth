@@ -42,7 +42,17 @@ function withUnit(raw: string): string {
   return /^-?[\d.]+$/.test(v) ? `${v}px` : v;
 }
 
-export function Cell({ prop, value, onChange, className }: { prop: string; value: string; onChange: (v: string) => void; className: string }) {
+export function Cell({
+  prop,
+  value,
+  onChange,
+  className,
+}: {
+  prop: string;
+  value: string;
+  onChange: (v: string) => void;
+  className: string;
+}) {
   const [editing, setEditing] = useState(false);
   const drag = useRef<{ num: number; unit: string; moved: boolean } | null>(null);
 
@@ -51,6 +61,7 @@ export function Cell({ prop, value, onChange, className }: { prop: string; value
       <input
         className={`${className} ${styles.bmInput}`}
         defaultValue={editable(value)}
+        // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
         autoFocus
         spellCheck={false}
         onBlur={(e) => {
@@ -94,7 +105,13 @@ export function Cell({ prop, value, onChange, className }: { prop: string; value
   };
 
   return (
-    <span className={className} title={`${prop}: ${value}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}>
+    <span
+      className={className}
+      title={`${prop}: ${value}`}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+    >
       {short(value)}
     </span>
   );
@@ -102,7 +119,12 @@ export function Cell({ prop, value, onChange, className }: { prop: string; value
 
 export function BoxModel({ read, set }: Props) {
   const cell = (prop: string, edge: string) => (
-    <Cell prop={prop} value={read(prop)} onChange={(v) => set(prop, v)} className={`${styles.bmCell} ${edge}`} />
+    <Cell
+      prop={prop}
+      value={read(prop)}
+      onChange={(v) => set(prop, v)}
+      className={`${styles.bmCell} ${edge}`}
+    />
   );
   const w = read("width");
   const h = read("height");

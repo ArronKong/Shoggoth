@@ -14,11 +14,18 @@ const src = path.join(root, "app/manage-ui/src/lib/cronOccurrences.ts");
 const esbuild = path.join(root, "app/manage-ui/node_modules/.bin/esbuild");
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cronocc-edge-"));
 const out = path.join(outDir, "cronOccurrences.mjs");
-execFileSync(esbuild, [src, "--bundle", "--format=esm", "--loader:.ts=ts", `--outfile=${out}`], { stdio: "pipe" });
-const { occurrencesOnDay, hourlyOccurrencesOnDay, parseCronExpr } = await import(pathToFileURL(out).href);
+execFileSync(esbuild, [src, "--bundle", "--format=esm", "--loader:.ts=ts", `--outfile=${out}`], {
+  stdio: "pipe",
+});
+const { occurrencesOnDay, hourlyOccurrencesOnDay, parseCronExpr } = await import(
+  pathToFileURL(out).href
+);
 
 const results = [];
-const check = (name, cond) => { results.push({ name, ok: !!cond }); if (!cond) process.exitCode = 1; };
+const check = (name, cond) => {
+  results.push({ name, ok: !!cond });
+  if (!cond) process.exitCode = 1;
+};
 const DAY = new Date(2026, 6, 15);
 const job = (expr) => ({ id: "j", name: "j", schedule: { kind: "cron", expr } });
 

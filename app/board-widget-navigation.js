@@ -9,7 +9,11 @@ function frameId(frame) {
 }
 
 function safeOrigin(value) {
-  try { return new URL(value).origin; } catch { return ""; }
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "";
+  }
 }
 
 function createBoardWidgetNavigationGuard(options = {}) {
@@ -42,19 +46,35 @@ function createBoardWidgetNavigationGuard(options = {}) {
   };
 
   const prevent = (details, reason) => {
-    try { details.preventDefault(); } catch { /* malformed test doubles fail closed below */ }
+    try {
+      details.preventDefault();
+    } catch {
+      /* malformed test doubles fail closed below */
+    }
     return { allowed: false, reason };
   };
 
   return Object.freeze({
     allowTicket({ ticket, url, ownerId, expiresAt }) {
-      if (typeof ticket !== "string" || ticket.length < 32 || typeof url !== "string"
-        || !positiveInteger(ownerId) || !Number.isFinite(expiresAt) || expiresAt <= now()) {
+      if (
+        typeof ticket !== "string" ||
+        ticket.length < 32 ||
+        typeof url !== "string" ||
+        !positiveInteger(ownerId) ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= now()
+      ) {
         throw new TypeError("invalid board widget navigation allowance");
       }
       const parsed = new URL(url);
-      if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1"
-        || parsed.username || parsed.password || parsed.hash || parsed.search) {
+      if (
+        parsed.protocol !== "http:" ||
+        parsed.hostname !== "127.0.0.1" ||
+        parsed.username ||
+        parsed.password ||
+        parsed.hash ||
+        parsed.search
+      ) {
         throw new TypeError("invalid board widget navigation URL");
       }
       widgetOrigins.add(parsed.origin);
@@ -63,8 +83,14 @@ function createBoardWidgetNavigationGuard(options = {}) {
 
     handle(details, { ownerId, mainFrame } = {}) {
       purgeExpired();
-      if (!details || typeof details.url !== "string" || typeof details.preventDefault !== "function"
-        || !positiveInteger(ownerId) || !mainFrame) return prevent(details || {}, "invalid");
+      if (
+        !details ||
+        typeof details.url !== "string" ||
+        typeof details.preventDefault !== "function" ||
+        !positiveInteger(ownerId) ||
+        !mainFrame
+      )
+        return prevent(details || {}, "invalid");
 
       const target = details.frame || null;
       const targetId = frameId(target);
@@ -73,13 +99,18 @@ function createBoardWidgetNavigationGuard(options = {}) {
       const parentRoot = boardRootFor(target?.parent || null);
 
       if (details.isMainFrame === true) {
-        return initiatorRoot !== null ? prevent(details, "board-top-navigation") : { allowed: true, reason: "unmanaged-main" };
+        return initiatorRoot !== null
+          ? prevent(details, "board-top-navigation")
+          : { allowed: true, reason: "unmanaged-main" };
       }
 
       for (const [ticket, entry] of pending) {
         if (entry.ownerId !== ownerId || entry.url !== details.url) continue;
-        if (targetId === null || target?.parent !== mainFrame
-          || (details.initiator && details.initiator !== mainFrame)) {
+        if (
+          targetId === null ||
+          target?.parent !== mainFrame ||
+          (details.initiator && details.initiator !== mainFrame)
+        ) {
           return prevent(details, "invalid-ticket-frame");
         }
         pending.delete(ticket);
@@ -91,9 +122,12 @@ function createBoardWidgetNavigationGuard(options = {}) {
         return prevent(details, "unknown-ticket");
       }
 
-      if (parentRoot !== null && targetId !== null
-        && !outerFrames.has(targetId)
-        && (details.url === "about:blank" || details.url === "about:srcdoc")) {
+      if (
+        parentRoot !== null &&
+        targetId !== null &&
+        !outerFrames.has(targetId) &&
+        (details.url === "about:blank" || details.url === "about:srcdoc")
+      ) {
         const prior = childFrames.get(targetId);
         const phase = details.url === "about:blank" ? "blank" : "srcdoc";
         if (!prior) {
@@ -156,11 +190,17 @@ function createBoardWidgetNavigationGuard(options = {}) {
 
 function shouldOpenExternalUrl(url) {
   let target;
-  try { target = new URL(url); } catch { return false; }
-  return (target.protocol === "http:" || target.protocol === "https:")
-    && !target.username
-    && !target.password
-    && target.href.length <= 8192;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    (target.protocol === "http:" || target.protocol === "https:") &&
+    !target.username &&
+    !target.password &&
+    target.href.length <= 8192
+  );
 }
 
 module.exports = {

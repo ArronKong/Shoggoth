@@ -7,25 +7,42 @@ const INLINE_BYTES = 40 * 1024;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const CACHE_BYTES = 32 * 1024 * 1024;
 const TTL_MS = 30_000;
-const fail = code => { throw Object.assign(new Error(code), { code }); };
-const scopeOf = params => params.groupId ?? null;
+const fail = (code) => {
+  throw Object.assign(new Error(code), { code });
+};
+const scopeOf = (params) => params.groupId ?? null;
 
 function validEnvelope(value) {
   const ref = value?.groupResponse;
-  return value && Object.keys(value).length === 1 && ref && Object.getPrototypeOf(ref) === Object.prototype
-    && Object.keys(ref).sort().join(",") === "cursor,groupId,method,page"
-    && typeof ref.cursor === "string" && /^[a-f0-9]{48}$/u.test(ref.cursor)
-    && typeof ref.method === "string" && ref.method.startsWith("group.")
-    && (ref.groupId === null || typeof ref.groupId === "string") && validResultPage(ref.page)
-    && ref.page.totalBytes <= MAX_RESPONSE_BYTES;
+  return (
+    value &&
+    Object.keys(value).length === 1 &&
+    ref &&
+    Object.getPrototypeOf(ref) === Object.prototype &&
+    Object.keys(ref).sort().join(",") === "cursor,groupId,method,page" &&
+    typeof ref.cursor === "string" &&
+    /^[a-f0-9]{48}$/u.test(ref.cursor) &&
+    typeof ref.method === "string" &&
+    ref.method.startsWith("group.") &&
+    (ref.groupId === null || typeof ref.groupId === "string") &&
+    validResultPage(ref.page) &&
+    ref.page.totalBytes <= MAX_RESPONSE_BYTES
+  );
 }
 
 // 大群详情仍是一个逻辑读取。IPC 只传有界页，宿主透明组装固定快照；不截掉成员、审批或任务。
 class GroupResponsePages {
-  constructor({ now = Date.now } = {}) { this.now = now; this.rows = new Map(); this.bytes = 0; }
+  constructor({ now = Date.now } = {}) {
+    this.now = now;
+    this.rows = new Map();
+    this.bytes = 0;
+  }
   #prune() {
     for (const [key, row] of this.rows) {
-      if (row.expires <= this.now()) { this.rows.delete(key); this.bytes -= row.bytes; }
+      if (row.expires <= this.now()) {
+        this.rows.delete(key);
+        this.bytes -= row.bytes;
+      }
     }
   }
   pack(method, params, result, { ttlMs = TTL_MS } = {}) {
@@ -37,22 +54,34 @@ class GroupResponsePages {
     this.#prune();
     while (this.rows.size && this.bytes + bytes > CACHE_BYTES) {
       const [key, row] = this.rows.entries().next().value;
-      this.rows.delete(key); this.bytes -= row.bytes;
+      this.rows.delete(key);
+      this.bytes -= row.bytes;
     }
     const cursor = crypto.randomBytes(24).toString("hex");
     const row = { method, groupId: scopeOf(params), text, bytes, expires: this.now() + ttlMs };
-    this.rows.set(cursor, row); this.bytes += bytes;
+    this.rows.set(cursor, row);
+    this.bytes += bytes;
     return { groupResponse: { cursor, method, groupId: row.groupId, page: resultPage(text) } };
   }
   read({ cursor, method, groupId, offset, digest }) {
     this.#prune();
     const row = this.rows.get(cursor);
-    if (!row || row.method !== method || row.groupId !== groupId) fail("GROUP_CHAT_RESPONSE_EXPIRED");
-    return { groupResponse: { cursor, method, groupId, page: resultPage(row.text, { offset, digest }) } };
+    if (!row || row.method !== method || row.groupId !== groupId)
+      fail("GROUP_CHAT_RESPONSE_EXPIRED");
+    return {
+      groupResponse: { cursor, method, groupId, page: resultPage(row.text, { offset, digest }) },
+    };
   }
-  clear() { this.rows.clear(); this.bytes = 0; }
+  clear() {
+    this.rows.clear();
+    this.bytes = 0;
+  }
   deleteGroup(groupId) {
-    for (const [key, row] of this.rows) if (row.groupId === groupId) { this.rows.delete(key); this.bytes -= row.bytes; }
+    for (const [key, row] of this.rows)
+      if (row.groupId === groupId) {
+        this.rows.delete(key);
+        this.bytes -= row.bytes;
+      }
   }
 }
 
@@ -60,14 +89,25 @@ async function unpackGroupResponse(method, params, first, read) {
   if (!Object.hasOwn(first, "groupResponse")) return first;
   let current = first;
   const parts = [];
-  let cursor = null, digest = null, bytes = null, offset = 0;
+  let cursor = null,
+    digest = null,
+    bytes = null,
+    offset = 0;
   for (let pages = 0; pages < 2048; pages++) {
     if (!validEnvelope(current)) fail("GROUP_RESULT_MISMATCH");
     const ref = current.groupResponse;
-    if (ref.method !== method || ref.groupId !== scopeOf(params) || ref.page.offset !== offset
-      || (cursor !== null && ref.cursor !== cursor) || (digest !== null && ref.page.digest !== digest)
-      || (bytes !== null && ref.page.totalBytes !== bytes)) fail("GROUP_RESULT_MISMATCH");
-    cursor = ref.cursor; digest = ref.page.digest; bytes = ref.page.totalBytes;
+    if (
+      ref.method !== method ||
+      ref.groupId !== scopeOf(params) ||
+      ref.page.offset !== offset ||
+      (cursor !== null && ref.cursor !== cursor) ||
+      (digest !== null && ref.page.digest !== digest) ||
+      (bytes !== null && ref.page.totalBytes !== bytes)
+    )
+      fail("GROUP_RESULT_MISMATCH");
+    cursor = ref.cursor;
+    digest = ref.page.digest;
+    bytes = ref.page.totalBytes;
     parts.push(ref.page.text);
     if (ref.page.nextOffset === null) {
       const text = parts.join("");

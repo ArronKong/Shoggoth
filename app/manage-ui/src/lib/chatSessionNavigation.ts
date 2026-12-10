@@ -1,9 +1,16 @@
 import { createAgentNameIndex, findAgentDisplayName, type AgentNameIndex } from "./agentDisplay";
 
-interface LinkedSessionRow { key: string; agentName?: string }
+interface LinkedSessionRow {
+  key: string;
+  agentName?: string;
+}
 
 /** A backend may re-key every session of a renamed Agent, including drafts in other tabs. */
-export function moveRenamedAgentDrafts<T>(drafts: Map<string, T>, oldId: string, nextId: string): void {
+export function moveRenamedAgentDrafts<T>(
+  drafts: Map<string, T>,
+  oldId: string,
+  nextId: string,
+): void {
   if (oldId === nextId) return;
   const prefix = `agent:${oldId}:`;
   for (const [key, draft] of drafts) {
@@ -20,13 +27,18 @@ export function applyChatSessionAgentNames<T extends LinkedSessionRow>(
   previous: readonly T[] = [],
 ): T[] {
   const agentIdOf = (row: T) => row.key.split(":")[1] || row.key;
-  const knownNames = createAgentNameIndex([...previous, ...rows].map((row) => ({
-    id: agentIdOf(row), name: row.agentName,
-  })));
+  const knownNames = createAgentNameIndex(
+    [...previous, ...rows].map((row) => ({
+      id: agentIdOf(row),
+      name: row.agentName,
+    })),
+  );
   return rows.map((row) => {
     const id = agentIdOf(row);
-    const name = findAgentDisplayName(currentNames, id)
-      || row.agentName || findAgentDisplayName(knownNames, id);
+    const name =
+      findAgentDisplayName(currentNames, id) ||
+      row.agentName ||
+      findAgentDisplayName(knownNames, id);
     return name && name !== row.agentName ? { ...row, agentName: name } : row;
   });
 }
@@ -47,14 +59,17 @@ export function mergeLinkedSessionRows<T extends LinkedSessionRow>(
 }
 
 /** Opening may await cache/scope I/O. Apply report context only after it has selected the target. */
-export async function openChatSessionLink(key: string, deps: {
-  ensureSession(): void;
-  openSession(key: string): Promise<void>;
-  refreshSessions(): Promise<void>;
-  isCurrent(): boolean;
-  onOpened(): void;
-  onError(error: unknown): void;
-}): Promise<void> {
+export async function openChatSessionLink(
+  key: string,
+  deps: {
+    ensureSession(): void;
+    openSession(key: string): Promise<void>;
+    refreshSessions(): Promise<void>;
+    isCurrent(): boolean;
+    onOpened(): void;
+    onError(error: unknown): void;
+  },
+): Promise<void> {
   deps.ensureSession();
   const opening = deps.openSession(key);
   // The session list can legitimately omit a retained Cron run; history is the

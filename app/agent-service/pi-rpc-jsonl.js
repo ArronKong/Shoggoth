@@ -12,23 +12,38 @@ function rpcError(code, message) {
 }
 
 function plain(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function validatePiRpcMessage(value) {
-  return plain(value) && typeof value.type === "string" && value.type.length > 0
-    && value.type.length <= 128 && value.type.isWellFormed() && !value.type.includes("\0");
+  return (
+    plain(value) &&
+    typeof value.type === "string" &&
+    value.type.length > 0 &&
+    value.type.length <= 128 &&
+    value.type.isWellFormed() &&
+    !value.type.includes("\0")
+  );
 }
 
 class PiRpcJsonlDecoder {
   constructor(options = {}) {
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     this.maxStreamBytes = options.maxStreamBytes ?? DEFAULT_MAX_STREAM_BYTES;
-    if (!Number.isSafeInteger(this.maxFrameBytes) || this.maxFrameBytes < 1024
-      || this.maxFrameBytes > 256 * 1024 * 1024
-      || (this.maxStreamBytes !== null && (!Number.isSafeInteger(this.maxStreamBytes)
-        || this.maxStreamBytes < this.maxFrameBytes || this.maxStreamBytes > 256 * 1024 * 1024))) {
+    if (
+      !Number.isSafeInteger(this.maxFrameBytes) ||
+      this.maxFrameBytes < 1024 ||
+      this.maxFrameBytes > 256 * 1024 * 1024 ||
+      (this.maxStreamBytes !== null &&
+        (!Number.isSafeInteger(this.maxStreamBytes) ||
+          this.maxStreamBytes < this.maxFrameBytes ||
+          this.maxStreamBytes > 256 * 1024 * 1024))
+    ) {
       throw rpcError("PI_RPC_DECODER_OPTIONS_INVALID", "Pi RPC decoder limits are invalid");
     }
     this.buffer = Buffer.alloc(0);
@@ -47,6 +62,7 @@ class PiRpcJsonlDecoder {
     this.buffer = Buffer.concat([this.buffer, incoming]);
     const messages = [];
     let newline;
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     while ((newline = this.buffer.indexOf(0x0a)) >= 0) {
       if (newline > this.maxFrameBytes) {
         throw rpcError("PI_RPC_FRAME_TOO_LARGE", "Pi RPC frame exceeds its limit");
@@ -54,9 +70,12 @@ class PiRpcJsonlDecoder {
       let frame = this.buffer.subarray(0, newline);
       this.buffer = this.buffer.subarray(newline + 1);
       if (frame.length > 0 && frame[frame.length - 1] === 0x0d) frame = frame.subarray(0, -1);
-      if (frame.length === 0) throw rpcError("PI_RPC_FRAME_INVALID", "Pi RPC emitted an empty frame");
+      if (frame.length === 0)
+        throw rpcError("PI_RPC_FRAME_INVALID", "Pi RPC emitted an empty frame");
       let value;
-      try { value = JSON.parse(this.textDecoder.decode(frame)); } catch {
+      try {
+        value = JSON.parse(this.textDecoder.decode(frame));
+      } catch {
         throw rpcError("PI_RPC_FRAME_INVALID", "Pi RPC emitted malformed JSON");
       }
       if (!validatePiRpcMessage(value)) {

@@ -158,18 +158,12 @@ export const DARK_THEME: GrokTheme = {
   chart: ["#f4f4f6", "#f4f4f666", "#f4f4f633", "#ffffff1f"],
 };
 
-export function createPageTheme(
-  kind: "light" | "dark",
-  palette?: readonly string[],
-): GrokTheme {
+export function createPageTheme(kind: "light" | "dark", palette?: readonly string[]): GrokTheme {
   const base = kind === "dark" ? DARK_THEME : LIGHT_THEME;
   if (!palette || palette.length === 0) return base;
   const merged = palette.filter((c) => typeof c === "string" && c.trim().length > 0);
   if (!merged.length) return base;
-  const categorical = [
-    ...merged,
-    ...base.dataviz.categorical.slice(merged.length),
-  ];
+  const categorical = [...merged, ...base.dataviz.categorical.slice(merged.length)];
   return {
     ...base,
     dataviz: {
@@ -226,7 +220,11 @@ export function resolveAssetUrl(
   assets: Record<string, string>,
 ): string | null {
   if (!src || typeof src !== "string") return null;
-  if (src.startsWith("data:image/") || src.startsWith("data:audio/") || src.startsWith("data:video/")) {
+  if (
+    src.startsWith("data:image/") ||
+    src.startsWith("data:audio/") ||
+    src.startsWith("data:video/")
+  ) {
     return src;
   }
   if (src.startsWith("asset:")) {

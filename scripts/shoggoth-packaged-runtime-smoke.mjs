@@ -32,14 +32,22 @@ import { runStapler } from "./release-stapler.cjs";
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..");
 const configuredArtifactRoot = process.env.SHOGGOTH_SMOKE_DIST_DIR;
-const cli = parsePackagedSmokeOptions(process.argv.slice(2), { artifactRoot: configuredArtifactRoot });
-const ARTIFACT_ROOT = configuredArtifactRoot === undefined
-  ? path.join(REPO_ROOT, "dist")
-  : path.normalize(configuredArtifactRoot);
+const cli = parsePackagedSmokeOptions(process.argv.slice(2), {
+  artifactRoot: configuredArtifactRoot,
+});
+const ARTIFACT_ROOT =
+  configuredArtifactRoot === undefined
+    ? path.join(REPO_ROOT, "dist")
+    : path.normalize(configuredArtifactRoot);
 const require = createRequire(import.meta.url);
 const { CODEX_VERSION } = require("../app/agent-service/codex-schema-contract.js");
-const { SERVICE_PROTOCOL_VERSION: EXPECTED_SERVICE_PROTOCOL_VERSION } = require(path.join(REPO_ROOT, "app/agent-service/service-protocol-version.js"));
-assert.equal(Number.isSafeInteger(EXPECTED_SERVICE_PROTOCOL_VERSION) && EXPECTED_SERVICE_PROTOCOL_VERSION > 0, true);
+const { SERVICE_PROTOCOL_VERSION: EXPECTED_SERVICE_PROTOCOL_VERSION } = require(
+  path.join(REPO_ROOT, "app/agent-service/service-protocol-version.js"),
+);
+assert.equal(
+  Number.isSafeInteger(EXPECTED_SERVICE_PROTOCOL_VERSION) && EXPECTED_SERVICE_PROTOCOL_VERSION > 0,
+  true,
+);
 const { extractFile: extractAsarFile, listPackage: listAsarFiles } = require("@electron/asar");
 const yauzl = require("yauzl");
 const OUTPUT_LIMIT = 512 * 1024;
@@ -101,8 +109,14 @@ const EXPECTED_FILES = [
   "codex-resources/voice/sources.json",
 ];
 const MACHO_MAGIC = new Set([
-  "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
-  "feedface", "cefaedfe", "feedfacf", "cffaedfe",
+  "cafebabe",
+  "bebafeca",
+  "cafebabf",
+  "bfbafeca",
+  "feedface",
+  "cefaedfe",
+  "feedfacf",
+  "cffaedfe",
 ]);
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -141,8 +155,12 @@ function runCaptured(command, args, options = {}) {
       child.kill("SIGKILL");
       finish(new Error(`${path.basename(command)} timed out`));
     }, options.timeoutMs ?? TIMEOUT_MS);
-    child.stdout.on("data", (chunk) => { stdout = append("stdout", stdout, chunk); });
-    child.stderr.on("data", (chunk) => { stderr = append("stderr", stderr, chunk); });
+    child.stdout.on("data", (chunk) => {
+      stdout = append("stdout", stdout, chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr = append("stderr", stderr, chunk);
+    });
     child.once("error", finish);
     child.once("close", (code, signal) => finish(undefined, { code, signal, stdout, stderr }));
   });
@@ -156,15 +174,27 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
   const relayPath = path.join(resourcesPath, "app.asar", "app", "runtime-mcp-relay.js");
   const agentServicePath = path.join(resourcesPath, "app.asar", "app", "agent-service.js");
   const agentServiceServerPath = path.join(
-    resourcesPath, "app.asar", "app", "agent-service", "server.js",
+    resourcesPath,
+    "app.asar",
+    "app",
+    "agent-service",
+    "server.js",
   );
   const standaloneMcpClientPath = path.join(
-    resourcesPath, "app.asar", "app", "agent-service", "native-mcp-client-manager.js",
+    resourcesPath,
+    "app.asar",
+    "app",
+    "agent-service",
+    "native-mcp-client-manager.js",
   );
   const scratchPath = await mkdtemp(path.join(tmpdir(), "shoggoth-run-as-node-"));
   await chmod(scratchPath, 0o700);
   try {
-    const probe = await runCaptured(electronExecutable, ["-e", `
+    const probe = await runCaptured(
+      electronExecutable,
+      [
+        "-e",
+        `
       "use strict";
       const assert = require("node:assert/strict");
       const { execFileSync } = require("node:child_process");
@@ -249,24 +279,30 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
         process.stderr.write(String(error?.stack || error));
         process.exitCode = 1;
       });
-    `], {
-      cwd: scratchPath,
-      timeoutMs: TIMEOUT_MS,
-      env: {
-        ELECTRON_RUN_AS_NODE: "1",
-        HOME: scratchPath,
-        PATH: "/usr/bin:/bin",
-        TMPDIR: scratchPath,
+    `,
+      ],
+      {
+        cwd: scratchPath,
+        timeoutMs: TIMEOUT_MS,
+        env: {
+          ELECTRON_RUN_AS_NODE: "1",
+          HOME: scratchPath,
+          PATH: "/usr/bin:/bin",
+          TMPDIR: scratchPath,
+        },
       },
-    });
+    );
     assert.equal(probe.code, 0, `${appPath} RunAsNode probe failed: ${probe.stderr}`);
     const result = JSON.parse(probe.stdout);
     assert.equal(result.execPath, canonicalExecutable);
     assert.equal(result.resourcesPath, resourcesPath);
     assert.match(result.nodeVersion, /^\d+\.\d+\.\d+$/u);
     assert.match(result.electronVersion, /^\d+\.\d+\.\d+$/u);
-    assert.equal(result.sqliteFtsChineseBigram, true,
-      "packaged Electron node:sqlite must persist and query Chinese FTS5 bigrams");
+    assert.equal(
+      result.sqliteFtsChineseBigram,
+      true,
+      "packaged Electron node:sqlite must persist and query Chinese FTS5 bigrams",
+    );
     assert(["arm64", "x64"].includes(result.processArch));
     assert.equal(result.bootstrapResolved, bootstrapPath);
     assert.equal(result.relayResolved, relayPath);
@@ -276,22 +312,54 @@ async function verifyPackagedRunAsNode(appPath, electronExecutable) {
     assert.equal(result.agentServiceServerResolved, agentServiceServerPath);
     assert.equal(result.agentServiceCreateType, "function");
     assert.equal(result.standaloneMcpClientResolved, standaloneMcpClientPath);
-    assert.equal(result.standaloneMcpClientType, "function",
-      "packaged independent MCP client must load");
-    assert.deepEqual(result.initialRuntimeConfig, { revision: 0, maxActive: 32, startupConcurrency: 8,
-      flags: { runtimeAdmissionV1: true, runtimeContextLifecycleV1: true,
-        runtimeMultiBinding: true, runtimeConversationHandoff: true } },
-    "fresh packaged App must enable the shipped Runtime switching and lifecycle features");
-    assert.deepEqual(result.authCatalog.map(row => row.id).sort(), result.enabledRuntimeAccountIds.sort(),
-      "desktop startup must resolve every enabled account exactly once");
-    const managed = result.authCatalog.filter(row => row.kind === "shoggoth-managed");
+    assert.equal(
+      result.standaloneMcpClientType,
+      "function",
+      "packaged independent MCP client must load",
+    );
+    assert.deepEqual(
+      result.initialRuntimeConfig,
+      {
+        revision: 0,
+        maxActive: 32,
+        startupConcurrency: 8,
+        flags: {
+          runtimeAdmissionV1: true,
+          runtimeContextLifecycleV1: true,
+          runtimeMultiBinding: true,
+          runtimeConversationHandoff: true,
+        },
+      },
+      "fresh packaged App must enable the shipped Runtime switching and lifecycle features",
+    );
+    assert.deepEqual(
+      result.authCatalog.map((row) => row.id).sort(),
+      result.enabledRuntimeAccountIds.sort(),
+      "desktop startup must resolve every enabled account exactly once",
+    );
+    const managed = result.authCatalog.filter((row) => row.kind === "shoggoth-managed");
     assert.equal(managed.length, 1);
-    assert.equal(managed[0].home, path.join(scratchPath, "Library/Application Support/Shoggoth",
-      "shoggoth-core/runtime-accounts/codex", managed[0].id, "home"));
+    assert.equal(
+      managed[0].home,
+      path.join(
+        scratchPath,
+        "Library/Application Support/Shoggoth",
+        "shoggoth-core/runtime-accounts/codex",
+        managed[0].id,
+        "home",
+      ),
+    );
     assert.ok(managed[0].binaryPath, "managed account must resolve the bundled runtime");
-    assert.deepEqual(await readdir(scratchPath), [], "desktop auth catalog must not create Runtime Homes");
-    assert.deepEqual(result.forbiddenDescendants, [],
-      "RunAsNode must not start GPU or Network Service child processes");
+    assert.deepEqual(
+      await readdir(scratchPath),
+      [],
+      "desktop auth catalog must not create Runtime Homes",
+    );
+    assert.deepEqual(
+      result.forbiddenDescendants,
+      [],
+      "RunAsNode must not start GPU or Network Service child processes",
+    );
   } finally {
     await rm(scratchPath, { recursive: true, force: true });
   }
@@ -305,7 +373,11 @@ async function verifyPackagedService(appPath) {
   const scratchPath = await realpath(await mkdtemp(path.join(tmpdir(), "sg-svc-")));
   await chmod(scratchPath, 0o700);
   try {
-    const probe = await runCaptured(path.join(canonicalAppPath, "Contents", "MacOS", "Shoggoth"), ["-e", `
+    const probe = await runCaptured(
+      path.join(canonicalAppPath, "Contents", "MacOS", "Shoggoth"),
+      [
+        "-e",
+        `
       const assert = require("node:assert/strict");
       const fs = require("node:fs");
       const path = require("node:path");
@@ -722,15 +794,32 @@ async function verifyPackagedService(appPath) {
         process.stderr.write(JSON.stringify(describe(error)) + "\\n");
         process.exitCode = 1;
       }).finally(()=>mcpProbe?.close());
-    `], {
-      cwd: scratchPath,
-      env: { ELECTRON_RUN_AS_NODE: "1", HOME: scratchPath, PATH: "/usr/bin:/bin", TMPDIR: scratchPath },
-    });
-    assert.equal(probe.code, 0, `packaged Agent Service startup/persistence failed: ${probe.stderr}`);
+    `,
+      ],
+      {
+        cwd: scratchPath,
+        env: {
+          ELECTRON_RUN_AS_NODE: "1",
+          HOME: scratchPath,
+          PATH: "/usr/bin:/bin",
+          TMPDIR: scratchPath,
+        },
+      },
+    );
+    assert.equal(
+      probe.code,
+      0,
+      `packaged Agent Service startup/persistence failed: ${probe.stderr}`,
+    );
     assert.ok(probe.stdout.includes("PACKAGED_SERVICE_PERSISTENCE_OK"));
     for (const line of probe.stdout.split("\n")) {
-      if (line.startsWith("SLOW_IPC ") || line.startsWith("PACKAGED_CONNECTOR_CHILD_CLOSED ")
-        || line.startsWith("PACKAGED_CONNECTOR_UPGRADE_CLOSED ") || line.startsWith("PACKAGED_CONNECTOR_LOCAL_ACTION_OK")) console.log(`[shoggoth-packaged-runtime-smoke] ${line}`);
+      if (
+        line.startsWith("SLOW_IPC ") ||
+        line.startsWith("PACKAGED_CONNECTOR_CHILD_CLOSED ") ||
+        line.startsWith("PACKAGED_CONNECTOR_UPGRADE_CLOSED ") ||
+        line.startsWith("PACKAGED_CONNECTOR_LOCAL_ACTION_OK")
+      )
+        console.log(`[shoggoth-packaged-runtime-smoke] ${line}`);
     }
   } finally {
     await rm(scratchPath, { recursive: true, force: true });
@@ -779,14 +868,22 @@ async function verifyPackage(packageRoot, expected) {
     resourcesDir: "codex-resources",
     pathDir: "codex-path",
   });
-  for (const executable of ["bin/codex", "bin/codex-code-mode-host", "bin/codex-exec-server", "codex-path/rg"]) {
+  for (const executable of [
+    "bin/codex",
+    "bin/codex-code-mode-host",
+    "bin/codex-exec-server",
+    "codex-path/rg",
+  ]) {
     const executableStat = await stat(path.join(packageRoot, executable));
     assert.equal((executableStat.mode & 0o111) !== 0, true, `${executable} must be executable`);
   }
 }
 
 async function sha256(target) {
-  return crypto.createHash("sha256").update(await readFile(target)).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(await readFile(target))
+    .digest("hex");
 }
 
 function normalizeThinMachOLinkeditSize(binary) {
@@ -806,8 +903,10 @@ function normalizeThinMachOLinkeditSize(binary) {
       throw new Error("invalid Mach-O load command size");
     }
     if (command === 0x19 && commandSize >= 72) {
-      const segment = binary.subarray(offset + 8, offset + 24)
-        .toString("ascii").replace(/\0+$/u, "");
+      const segment = binary
+        .subarray(offset + 8, offset + 24)
+        .toString("ascii")
+        .replace(/\0+$/u, "");
       if (segment === "__LINKEDIT") {
         // codesign grows/shrinks both the virtual and physical link-edit
         // extents to fit its signature superblob.
@@ -870,9 +969,14 @@ async function listPhysicalFiles(root) {
 async function verifyEveryMachOSigned(appPath) {
   let count = 0;
   for (const target of await listPhysicalFiles(appPath)) {
-    if (!await isMachO(target)) continue;
+    if (!(await isMachO(target))) continue;
     count += 1;
-    const verified = await runCaptured("/usr/bin/codesign", ["--verify", "--strict", "--verbose=2", target]);
+    const verified = await runCaptured("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "--verbose=2",
+      target,
+    ]);
     assert.equal(verified.code, 0, `unsigned or invalid Mach-O: ${path.relative(appPath, target)}`);
   }
   assert.equal(count > 10, true, "packaged App did not expose the expected Mach-O surface");
@@ -881,10 +985,12 @@ async function verifyEveryMachOSigned(appPath) {
 
 async function verifyPackagedCua(appPath, archivePath, electronExecutable, expected) {
   const resourcesPath = path.join(appPath, "Contents", "Resources");
-  const manifest = JSON.parse(await readFile(path.join(resourcesPath, "cua-driver", "manifest.json"), "utf8"));
-  const sourceManifest = JSON.parse(await readFile(
-    path.join(REPO_ROOT, "build", "cua-driver-manifest.json"), "utf8",
-  ));
+  const manifest = JSON.parse(
+    await readFile(path.join(resourcesPath, "cua-driver", "manifest.json"), "utf8"),
+  );
+  const sourceManifest = JSON.parse(
+    await readFile(path.join(REPO_ROOT, "build", "cua-driver-manifest.json"), "utf8"),
+  );
   assert.deepEqual(manifest, sourceManifest);
   assert.equal(manifest.version, "0.22.0");
   assert.equal(manifest.contractVersion, "0.7.0");
@@ -894,8 +1000,10 @@ async function verifyPackagedCua(appPath, archivePath, electronExecutable, expec
   assert.equal(await sha256(sourceBinary), manifest.binarySha256);
   const packagedIdentity = { size: (await stat(binary)).size, sha256: await sha256(binary) };
   const sourceIdentity = { size: manifest.binarySizeBytes, sha256: manifest.binarySha256 };
-  if (!Object.is(packagedIdentity.size, sourceIdentity.size)
-    || packagedIdentity.sha256 !== sourceIdentity.sha256) {
+  if (
+    !Object.is(packagedIdentity.size, sourceIdentity.size) ||
+    packagedIdentity.sha256 !== sourceIdentity.sha256
+  ) {
     // App-level signing intentionally replaces nested signatures. Normalize
     // both Mach-O files so supply-chain verification compares executable code,
     // not the mutable code-signature blob.
@@ -912,13 +1020,16 @@ async function verifyPackagedCua(appPath, archivePath, electronExecutable, expec
     `@trycua/cua-driver-darwin-${expected.arch}`,
     `@ubjs/node-darwin-${expected.arch}`,
   ];
-  assert.equal(JSON.parse(extractAsarFile(
-    archivePath, "node_modules/@trycua/cua-driver/package.json",
-  ).toString("utf8")).version, "0.22.0");
+  assert.equal(
+    JSON.parse(
+      extractAsarFile(archivePath, "node_modules/@trycua/cua-driver/package.json").toString("utf8"),
+    ).version,
+    "0.22.0",
+  );
   for (const packageName of nativePackages) {
-    const metadata = JSON.parse(extractAsarFile(
-      archivePath, `node_modules/${packageName}/package.json`,
-    ).toString("utf8"));
+    const metadata = JSON.parse(
+      extractAsarFile(archivePath, `node_modules/${packageName}/package.json`).toString("utf8"),
+    );
     assert.deepEqual(metadata.os, ["darwin"]);
     assert.deepEqual(metadata.cpu, [expected.arch]);
   }
@@ -926,28 +1037,79 @@ async function verifyPackagedCua(appPath, archivePath, electronExecutable, expec
   for (const nested of [
     path.join(unpacked, "@trycua", "cua-driver", "node_modules"),
     path.join(unpacked, "@ubjs", "node", "node_modules"),
-  ]) await assert.rejects(access(nested), (error) => error?.code === "ENOENT");
-  await access(path.join(unpacked, `@trycua/cua-driver-darwin-${expected.arch}`, "cua_driver_node_runtime.node"));
-  await access(path.join(unpacked, `@trycua/cua-driver-darwin-${expected.arch}`, "libcua_driver_sdk.dylib"));
-  await access(path.join(unpacked, `@ubjs/node-darwin-${expected.arch}`,
-    `uniffi-runtime-napi.darwin-${expected.arch}.node`));
+  ])
+    await assert.rejects(access(nested), (error) => error?.code === "ENOENT");
+  await access(
+    path.join(
+      unpacked,
+      `@trycua/cua-driver-darwin-${expected.arch}`,
+      "cua_driver_node_runtime.node",
+    ),
+  );
+  await access(
+    path.join(unpacked, `@trycua/cua-driver-darwin-${expected.arch}`, "libcua_driver_sdk.dylib"),
+  );
+  await access(
+    path.join(
+      unpacked,
+      `@ubjs/node-darwin-${expected.arch}`,
+      `uniffi-runtime-napi.darwin-${expected.arch}.node`,
+    ),
+  );
 
   for (const legalName of [
-    "SHOGGOTH-LICENSE.txt", "ELECTRON-LICENSE.txt", "LICENSES.chromium.html", "CODEX-LICENSE.txt", "CODEX-NOTICE.txt",
-    "MPL-2.0.txt", "RUNTIME-LICENSE-SOURCES.md",
-    "LICENSE-SHA256SUMS", "third-party-index.json", "CUA-LICENSE.md", "CUA-NOTICE.md",
-    "THIRD-PARTY-NOTICES.md", "release-sbom.cdx.json",
-  ]) await access(path.join(resourcesPath, "legal", legalName));
-  const sbom = JSON.parse(await readFile(path.join(resourcesPath, "legal", "release-sbom.cdx.json"), "utf8"));
+    "SHOGGOTH-LICENSE.txt",
+    "ELECTRON-LICENSE.txt",
+    "LICENSES.chromium.html",
+    "CODEX-LICENSE.txt",
+    "CODEX-NOTICE.txt",
+    "MPL-2.0.txt",
+    "RUNTIME-LICENSE-SOURCES.md",
+    "LICENSE-SHA256SUMS",
+    "third-party-index.json",
+    "CUA-LICENSE.md",
+    "CUA-NOTICE.md",
+    "THIRD-PARTY-NOTICES.md",
+    "release-sbom.cdx.json",
+  ])
+    await access(path.join(resourcesPath, "legal", legalName));
+  const sbom = JSON.parse(
+    await readFile(path.join(resourcesPath, "legal", "release-sbom.cdx.json"), "utf8"),
+  );
   assert.equal(sbom.bomFormat, "CycloneDX");
-  assert.equal(sbom.components.some(component => component.name === "@oomol-lab/open-connector"), false);
-  assert.equal(sbom.components.some(component => component.name === "gogcli" || component["bom-ref"].startsWith("urn:shoggoth:bundled-plugin:")), false);
-  assert.equal(sbom.components.some((component) => (
-    component.name === `@trycua/cua-driver-darwin-${expected.arch}`
-  )), true);
+  assert.equal(
+    sbom.components.some((component) => component.name === "@oomol-lab/open-connector"),
+    false,
+  );
+  assert.equal(
+    sbom.components.some(
+      (component) =>
+        component.name === "gogcli" ||
+        component["bom-ref"].startsWith("urn:shoggoth:bundled-plugin:"),
+    ),
+    false,
+  );
+  assert.equal(
+    sbom.components.some(
+      (component) => component.name === `@trycua/cua-driver-darwin-${expected.arch}`,
+    ),
+    true,
+  );
 
-  const sdkEntry = path.join(resourcesPath, "app.asar.unpacked", "node_modules", "@trycua", "cua-driver", "dist", "index.js");
-  const sdkProbe = await runCaptured(electronExecutable, ["-e", `
+  const sdkEntry = path.join(
+    resourcesPath,
+    "app.asar.unpacked",
+    "node_modules",
+    "@trycua",
+    "cua-driver",
+    "dist",
+    "index.js",
+  );
+  const sdkProbe = await runCaptured(
+    electronExecutable,
+    [
+      "-e",
+      `
     const { pathToFileURL } = require("node:url");
     (async () => {
       const sdk = await import(pathToFileURL(${JSON.stringify(sdkEntry)}).href);
@@ -958,46 +1120,82 @@ async function verifyPackagedCua(appPath, archivePath, electronExecutable, expec
         screenRecording: status?.screenRecording === true,
       }));
     })().catch((error) => { process.stderr.write(String(error?.message || error)); process.exitCode = 1; });
-  `], {
-    timeoutMs: TIMEOUT_MS,
-    env: {
-      ELECTRON_RUN_AS_NODE: "1", HOME: tmpdir(), PATH: process.env.PATH ?? "", TMPDIR: tmpdir(),
+  `,
+    ],
+    {
+      timeoutMs: TIMEOUT_MS,
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        HOME: tmpdir(),
+        PATH: process.env.PATH ?? "",
+        TMPDIR: tmpdir(),
+      },
     },
-  });
+  );
   assert.equal(sdkProbe.code, 0, `packaged Cua SDK load failed: ${sdkProbe.stderr}`);
   assert.equal(JSON.parse(sdkProbe.stdout).loaded, true);
 }
 
 async function verifyClaudeSdkJavaScriptOnly(archivePath, electronExecutable) {
   const files = listAsarFiles(archivePath);
-  assert.equal(files.some((file) => /node_modules[/\\]@anthropic-ai[/\\]claude-agent-sdk[/\\]sdk\.mjs$/u.test(file)), true,
-    "Claude Agent SDK JavaScript must be packaged");
-  assert.equal(files.some((file) => /node_modules[/\\]@anthropic-ai[/\\]claude-agent-sdk-/u.test(file)), false,
-    "Claude Code uses the installed CLI; platform SDK packages bundle a CLI and must stay out");
+  assert.equal(
+    files.some((file) =>
+      /node_modules[/\\]@anthropic-ai[/\\]claude-agent-sdk[/\\]sdk\.mjs$/u.test(file),
+    ),
+    true,
+    "Claude Agent SDK JavaScript must be packaged",
+  );
+  assert.equal(
+    files.some((file) => /node_modules[/\\]@anthropic-ai[/\\]claude-agent-sdk-/u.test(file)),
+    false,
+    "Claude Code uses the installed CLI; platform SDK packages bundle a CLI and must stay out",
+  );
   const policy = JSON.parse(extractAsarFile(archivePath, "app/release-policy.json"));
   assert.equal(policy.disabledRuntimes.includes("claude-code"), false);
   const pkg = JSON.parse(extractAsarFile(archivePath, "package.json"));
   assert.equal(pkg.dependencies?.["@anthropic-ai/claude-agent-sdk"], CLAUDE_AGENT_SDK_VERSION);
-  const sdkEntry = path.join(path.dirname(archivePath), "app.asar", "node_modules", "@anthropic-ai", "claude-agent-sdk", "sdk.mjs");
-  const probe = await runCaptured(electronExecutable, ["-e", `
+  const sdkEntry = path.join(
+    path.dirname(archivePath),
+    "app.asar",
+    "node_modules",
+    "@anthropic-ai",
+    "claude-agent-sdk",
+    "sdk.mjs",
+  );
+  const probe = await runCaptured(
+    electronExecutable,
+    [
+      "-e",
+      `
     const { pathToFileURL } = require("node:url");
     import(pathToFileURL(${JSON.stringify(sdkEntry)}).href).then((sdk) => {
       process.stdout.write(JSON.stringify(["query", "renameSession", "deleteSession"].map((name) => typeof sdk[name])));
     }).catch((error) => { process.stderr.write(String(error?.stack || error)); process.exitCode = 1; });
-  `], {
-    timeoutMs: TIMEOUT_MS,
-    env: { ELECTRON_RUN_AS_NODE: "1", HOME: tmpdir(), PATH: "/usr/bin:/bin", TMPDIR: tmpdir() },
-  });
+  `,
+    ],
+    {
+      timeoutMs: TIMEOUT_MS,
+      env: { ELECTRON_RUN_AS_NODE: "1", HOME: tmpdir(), PATH: "/usr/bin:/bin", TMPDIR: tmpdir() },
+    },
+  );
   assert.equal(probe.code, 0, `packaged Claude Agent SDK load failed: ${probe.stderr}`);
   assert.deepEqual(JSON.parse(probe.stdout), ["function", "function", "function"]);
 }
 
 async function verifyPackagedPiExtension(appPath, electronExecutable) {
   const extensionPath = path.join(
-    appPath, "Contents", "Resources", "pi", "shoggoth-pi-extension.mjs",
+    appPath,
+    "Contents",
+    "Resources",
+    "pi",
+    "shoggoth-pi-extension.mjs",
   );
   await access(extensionPath);
-  const probe = await runCaptured(electronExecutable, ["-e", `
+  const probe = await runCaptured(
+    electronExecutable,
+    [
+      "-e",
+      `
     const { pathToFileURL } = require("node:url");
     import(pathToFileURL(${JSON.stringify(extensionPath)}).href).then((extension) => {
       process.stdout.write(typeof extension.default);
@@ -1005,34 +1203,41 @@ async function verifyPackagedPiExtension(appPath, electronExecutable) {
       process.stderr.write(String(error?.stack || error));
       process.exitCode = 1;
     });
-  `], {
-    timeoutMs: TIMEOUT_MS,
-    env: {
-      ELECTRON_RUN_AS_NODE: "1", HOME: tmpdir(), PATH: "/usr/bin:/bin", TMPDIR: tmpdir(),
+  `,
+    ],
+    {
+      timeoutMs: TIMEOUT_MS,
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        HOME: tmpdir(),
+        PATH: "/usr/bin:/bin",
+        TMPDIR: tmpdir(),
+      },
     },
-  });
+  );
   assert.equal(probe.code, 0, `packaged Pi extension load failed: ${probe.stderr}`);
   assert.equal(probe.stdout, "function");
 }
 
 async function verifyPackagedPageCompiler(archivePath, electronExecutable) {
   const worker = path.join(archivePath, "app/agent-service/page-compiler.js");
-  const valid = 'import { Page, Text } from "shoggoth/page";'
-    + 'export default function Report() { return <Page title="Offline Page"><Text>Local report</Text></Page>; }';
-  const invalid = valid.replace('title="Offline Page"', 'title={42}');
+  const valid =
+    'import { Page, Text } from "shoggoth/page";' +
+    'export default function Report() { return <Page title="Offline Page"><Text>Local report</Text></Page>; }';
+  const invalid = valid.replace('title="Offline Page"', "title={42}");
   const program = [
     'const assert = require("node:assert/strict");',
-    'const { PageCompiler } = require(process.argv[1]);',
-    '(async () => {',
-    '  const compiler = new PageCompiler();',
-    '  try {',
-    '    const page = await compiler.compile(process.argv[2]);',
-    '    assert.ok(page.ok, JSON.stringify(page.diagnostics));',
+    "const { PageCompiler } = require(process.argv[1]);",
+    "(async () => {",
+    "  const compiler = new PageCompiler();",
+    "  try {",
+    "    const page = await compiler.compile(process.argv[2]);",
+    "    assert.ok(page.ok, JSON.stringify(page.diagnostics));",
     '    assert.equal(page.metadata.title, "Offline Page");',
-    '    assert.equal((await compiler.compile(process.argv[3])).ok, false);',
+    "    assert.equal((await compiler.compile(process.argv[3])).ok, false);",
     '    console.log("PASS packaged Page compiler and type diagnostics");',
-    '  } finally { await compiler.close(); }',
-    '})().catch(error => { console.error(error); process.exitCode = 1; });',
+    "  } finally { await compiler.close(); }",
+    "})().catch(error => { console.error(error); process.exitCode = 1; });",
   ].join("\n");
   const scratch = await mkdtemp(path.join(tmpdir(), "shoggoth-page-compiler-"));
   await chmod(scratch, 0o700);
@@ -1053,13 +1258,20 @@ async function verifyPackagedPageCompiler(archivePath, electronExecutable) {
 
 async function verifyPackagedDeepSeekHarnessBridge(appPath, electronExecutable) {
   const bridgePath = path.join(
-    appPath, "Contents", "Resources", "deepseek-harness", "shoggoth-dsh-bridge.mjs",
+    appPath,
+    "Contents",
+    "Resources",
+    "deepseek-harness",
+    "shoggoth-dsh-bridge.mjs",
   );
   await access(bridgePath);
   const probe = await runCaptured(electronExecutable, ["--check", bridgePath], {
     timeoutMs: TIMEOUT_MS,
     env: {
-      ELECTRON_RUN_AS_NODE: "1", HOME: tmpdir(), PATH: "/usr/bin:/bin", TMPDIR: tmpdir(),
+      ELECTRON_RUN_AS_NODE: "1",
+      HOME: tmpdir(),
+      PATH: "/usr/bin:/bin",
+      TMPDIR: tmpdir(),
     },
   });
   assert.equal(probe.code, 0, `packaged DeepSeek Bridge check failed: ${probe.stderr}`);
@@ -1074,13 +1286,30 @@ async function verifySourceContract(onlyArch = null) {
     "node scripts/shoggoth-host-capability-coverage-unit.cjs",
     "npm run build:manage",
   ];
-  const preparedInputs = ["node scripts/release-package-checks.cjs preflight", "npm run release:metadata"];
-  assert.equal(packageJson.scripts?.dist, [
-    ...commonPreflight, "npm run prepare:runtimes", ...preparedInputs, "electron-builder --mac --publish never",
-  ].join(" && "), "dist must verify the signing identity and validate complete inputs before packaging");
-  const arm64Preflight = [...commonPreflight, "npm run prepare:runtimes:arm64", ...preparedInputs, ""].join(" && ");
-  assert.ok(packageJson.scripts?.["dist:arm64"]?.startsWith(arm64Preflight),
-    "dist:arm64 must verify the signing identity and validate complete inputs before packaging");
+  const preparedInputs = [
+    "node scripts/release-package-checks.cjs preflight",
+    "npm run release:metadata",
+  ];
+  assert.equal(
+    packageJson.scripts?.dist,
+    [
+      ...commonPreflight,
+      "npm run prepare:runtimes",
+      ...preparedInputs,
+      "electron-builder --mac --publish never",
+    ].join(" && "),
+    "dist must verify the signing identity and validate complete inputs before packaging",
+  );
+  const arm64Preflight = [
+    ...commonPreflight,
+    "npm run prepare:runtimes:arm64",
+    ...preparedInputs,
+    "",
+  ].join(" && ");
+  assert.ok(
+    packageJson.scripts?.["dist:arm64"]?.startsWith(arm64Preflight),
+    "dist:arm64 must verify the signing identity and validate complete inputs before packaging",
+  );
   const agentService = require(path.join(REPO_ROOT, "app", "agent-service.js"));
   const agentServiceServer = require(path.join(REPO_ROOT, "app", "agent-service", "server.js"));
   assert.equal(typeof agentService.startAgentServiceProcess, "function");
@@ -1091,40 +1320,74 @@ async function verifySourceContract(onlyArch = null) {
   assert.equal(builderConfig.beforePack, "scripts/macos-release-signing.cjs");
   assert.ok(builderConfig.files.includes("node_modules/@anthropic-ai/claude-agent-sdk/**/*"));
   assert.ok(builderConfig.files.includes("!node_modules/@anthropic-ai/claude-agent-sdk-*/**/*"));
-  assert.equal(packageJson.dependencies?.["@anthropic-ai/claude-agent-sdk"], CLAUDE_AGENT_SDK_VERSION);
+  assert.equal(
+    packageJson.dependencies?.["@anthropic-ai/claude-agent-sdk"],
+    CLAUDE_AGENT_SDK_VERSION,
+  );
   assert.ok(builderConfig.files.includes("node_modules/electron-updater/**/*"));
   assert.deepEqual(builderConfig.publish, {
-    provider: "github", owner: "ArronKong", repo: "Shoggoth", releaseType: "draft",
+    provider: "github",
+    owner: "ArronKong",
+    repo: "Shoggoth",
+    releaseType: "draft",
   });
-  assert.ok(builderConfig.extraResources.some((resource) => (
-    resource.from === ".vendor/codex/${arch}/package" && resource.to === "codex/package"
-  )), "extraResources must include the architecture-specific Codex package");
+  assert.ok(
+    builderConfig.extraResources.some(
+      (resource) =>
+        resource.from === ".vendor/codex/${arch}/package" && resource.to === "codex/package",
+    ),
+    "extraResources must include the architecture-specific Codex package",
+  );
   assert.match(builder, /from: \.vendor\/cua\/node-modules\/\$\{arch\}\/node_modules/u);
   assert.match(builder, /from: \.vendor\/cua\/package\s*\n\s*to: cua-driver/u);
-  assert.match(builder, /from: resources\/pi\/shoggoth-pi-extension\.mjs\s*\n\s*to: pi\/shoggoth-pi-extension\.mjs/u);
-  assert.match(builder, /from: resources\/deepseek-harness\/shoggoth-dsh-bridge\.mjs\s*\n\s*to: deepseek-harness\/shoggoth-dsh-bridge\.mjs/u);
-  assert.ok(require("js-yaml").load(builder).extraResources.some((entry) => entry.from === "resources/legal" && entry.to === "legal"));
+  assert.match(
+    builder,
+    /from: resources\/pi\/shoggoth-pi-extension\.mjs\s*\n\s*to: pi\/shoggoth-pi-extension\.mjs/u,
+  );
+  assert.match(
+    builder,
+    /from: resources\/deepseek-harness\/shoggoth-dsh-bridge\.mjs\s*\n\s*to: deepseek-harness\/shoggoth-dsh-bridge\.mjs/u,
+  );
+  assert.ok(
+    require("js-yaml")
+      .load(builder)
+      .extraResources.some((entry) => entry.from === "resources/legal" && entry.to === "legal"),
+  );
   assert.match(builder, /afterSign: scripts\/notarize\.cjs/u);
   // Without declared languages macOS gives the App English even on a Chinese Mac,
   // so "follow system" would never pick Chinese.
   assert.deepEqual(builderConfig.mac.extendInfo.CFBundleLocalizations, ["en", "zh_CN"]);
   assert.match(builder, /entitlements:\s*build\/entitlements\.mac\.plist/);
-  const entitlements = await readFile(path.join(REPO_ROOT, "build", "entitlements.mac.plist"), "utf8");
+  const entitlements = await readFile(
+    path.join(REPO_ROOT, "build", "entitlements.mac.plist"),
+    "utf8",
+  );
   for (const entitlement of [
     "com.apple.security.cs.allow-jit",
     "com.apple.security.cs.allow-unsigned-executable-memory",
     "com.apple.security.cs.disable-library-validation",
-  ]) assert.match(entitlements, new RegExp(`<key>${entitlement.replaceAll(".", "\\.")}</key>\\s*<true/>`));
-  const manifest = JSON.parse(await readFile(path.join(REPO_ROOT, "build", "codex-runtime-manifest.json"), "utf8"));
+  ])
+    assert.match(
+      entitlements,
+      new RegExp(`<key>${entitlement.replaceAll(".", "\\.")}</key>\\s*<true/>`),
+    );
+  const manifest = JSON.parse(
+    await readFile(path.join(REPO_ROOT, "build", "codex-runtime-manifest.json"), "utf8"),
+  );
   assert.equal(manifest.runtime.version, CODEX_VERSION);
-  const cuaManifest = JSON.parse(await readFile(path.join(REPO_ROOT, "build", "cua-driver-manifest.json"), "utf8"));
+  const cuaManifest = JSON.parse(
+    await readFile(path.join(REPO_ROOT, "build", "cua-driver-manifest.json"), "utf8"),
+  );
   assert.equal(cuaManifest.version, "0.22.0");
   assert.equal(cuaManifest.nodePackages.length, 4);
   for (const expected of [
     { arch: "arm64", target: "aarch64-apple-darwin" },
     { arch: "x64", target: "x86_64-apple-darwin" },
   ].filter((expected) => onlyArch === null || expected.arch === onlyArch)) {
-    await verifyPackage(path.join(REPO_ROOT, ".vendor", "codex", expected.arch, "package"), expected);
+    await verifyPackage(
+      path.join(REPO_ROOT, ".vendor", "codex", expected.arch, "package"),
+      expected,
+    );
   }
   verifyJsonlFailureContract();
   await verifyOwnedProcessGroupCleanup();
@@ -1140,10 +1403,15 @@ class JsonlClient {
     this.stdoutBytes = 0;
     this.fatalError = null;
     child.stdout.on("data", (chunk) => {
-      try { this.consume(chunk); } catch (error) { this.fail(error); }
+      try {
+        this.consume(chunk);
+      } catch (error) {
+        this.fail(error);
+      }
     });
     child.once("close", () => {
-      for (const pending of this.pending.values()) pending.reject(new Error("app-server closed early"));
+      for (const pending of this.pending.values())
+        pending.reject(new Error("app-server closed early"));
       this.pending.clear();
     });
   }
@@ -1163,7 +1431,10 @@ class JsonlClient {
       if (!pending) throw new Error("unexpected app-server response id");
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
-      if (message.error) pending.reject(new Error(`RPC ${Number.isInteger(message.error.code) ? message.error.code : "unknown"}`));
+      if (message.error)
+        pending.reject(
+          new Error(`RPC ${Number.isInteger(message.error.code) ? message.error.code : "unknown"}`),
+        );
       else pending.resolve(message.result);
     }
   }
@@ -1215,8 +1486,15 @@ function verifyJsonlFailureContract() {
     const request = rpc.request("initialize", {});
     rpc.consume(Buffer.from('{"id":1,"result":{"ok":true}}\n'));
     request.catch(() => {});
-    try { failure(rpc); } catch (error) { rpc.fail(error); }
-    assert.throws(() => assertPackagedRpcClean(rpc), (error) => error === rpc.fatalError);
+    try {
+      failure(rpc);
+    } catch (error) {
+      rpc.fail(error);
+    }
+    assert.throws(
+      () => assertPackagedRpcClean(rpc),
+      (error) => error === rpc.fatalError,
+    );
   }
   const child = fakeChild();
   const rpc = new JsonlClient(child);
@@ -1248,9 +1526,17 @@ async function verifyZipFailureContract() {
     const dummyPath = path.join(scratchPath, "not-an-app.txt");
     const zipPath = path.join(scratchPath, "bad.zip");
     await writeFile(dummyPath, "not an app\n", { mode: 0o600 });
-    const zipped = await runCaptured("/usr/bin/zip", ["-q", zipPath, path.basename(dummyPath)], { cwd: scratchPath });
+    const zipped = await runCaptured("/usr/bin/zip", ["-q", zipPath, path.basename(dummyPath)], {
+      cwd: scratchPath,
+    });
     assert.equal(zipped.code, 0);
-    await assert.rejects(verifyZipArtifact(zipPath, { arch: "arm64", target: "aarch64-apple-darwin", binaryArch: "arm64" }));
+    await assert.rejects(
+      verifyZipArtifact(zipPath, {
+        arch: "arm64",
+        target: "aarch64-apple-darwin",
+        binaryArch: "arm64",
+      }),
+    );
 
     const referenceApp = path.join(scratchPath, "Shoggoth.app");
     await mkdir(referenceApp, { mode: 0o700 });
@@ -1258,12 +1544,19 @@ async function verifyZipFailureContract() {
     await writeFile(payload, "original", { mode: 0o600 });
     await symlink("payload.txt", path.join(referenceApp, "current"));
     const matchingZip = path.join(scratchPath, "matching.zip");
-    const packed = await runCaptured("/usr/bin/zip", ["-q", "-y", "-r", matchingZip, "Shoggoth.app"], { cwd: scratchPath });
+    const packed = await runCaptured(
+      "/usr/bin/zip",
+      ["-q", "-y", "-r", matchingZip, "Shoggoth.app"],
+      { cwd: scratchPath },
+    );
     assert.equal(packed.code, 0);
     const output = path.join(scratchPath, "extracted");
     await mkdir(output, { mode: 0o700 });
     await extractVerifiedZip(matchingZip, output, referenceApp);
-    assert.equal(await readFile(path.join(output, "Shoggoth.app", "payload.txt"), "utf8"), "original");
+    assert.equal(
+      await readFile(path.join(output, "Shoggoth.app", "payload.txt"), "utf8"),
+      "original",
+    );
     assert.equal(await readlink(path.join(output, "Shoggoth.app", "current")), "payload.txt");
 
     // Every reference payload must also be present in the archive.
@@ -1271,19 +1564,28 @@ async function verifyZipFailureContract() {
     await writeFile(missingPayload, "must be included");
     const missingOutput = path.join(scratchPath, "missing-payload");
     await mkdir(missingOutput, { mode: 0o700 });
-    await assert.rejects(extractVerifiedZip(matchingZip, missingOutput, referenceApp), /ZIP omits file/u);
+    await assert.rejects(
+      extractVerifiedZip(matchingZip, missingOutput, referenceApp),
+      /ZIP omits file/u,
+    );
     await rm(missingPayload);
 
     // A reference must never hide differing archive bytes or executable bits.
     await chmod(payload, 0o700);
     const permissionsOutput = path.join(scratchPath, "different-permissions");
     await mkdir(permissionsOutput, { mode: 0o700 });
-    await assert.rejects(extractVerifiedZip(matchingZip, permissionsOutput, referenceApp), /ZIP permissions differ/u);
+    await assert.rejects(
+      extractVerifiedZip(matchingZip, permissionsOutput, referenceApp),
+      /ZIP permissions differ/u,
+    );
     await chmod(payload, 0o600);
     await writeFile(payload, "modified");
     const contentsOutput = path.join(scratchPath, "different-contents");
     await mkdir(contentsOutput, { mode: 0o700 });
-    await assert.rejects(extractVerifiedZip(matchingZip, contentsOutput, referenceApp), /ZIP content differs/u);
+    await assert.rejects(
+      extractVerifiedZip(matchingZip, contentsOutput, referenceApp),
+      /ZIP content differs/u,
+    );
   } finally {
     await rm(scratchPath, { recursive: true, force: true });
   }
@@ -1294,7 +1596,12 @@ async function verifyPackagedAppServer(runtimePath, scratchPath) {
   await mkdir(codexHome, { mode: 0o700 });
   const child = spawn(runtimePath, ["app-server", "--stdio"], {
     cwd: REPO_ROOT,
-    env: { CODEX_HOME: codexHome, HOME: scratchPath, PATH: process.env.PATH ?? "", TMPDIR: scratchPath },
+    env: {
+      CODEX_HOME: codexHome,
+      HOME: scratchPath,
+      PATH: process.env.PATH ?? "",
+      TMPDIR: scratchPath,
+    },
     // Own a separate group so background plugin clones cannot outlive this probe.
     detached: true,
     stdio: ["pipe", "pipe", "pipe"],
@@ -1304,14 +1611,23 @@ async function verifyPackagedAppServer(runtimePath, scratchPath) {
   monitorAppServerStderr(child, rpc);
   try {
     const initialized = await rpc.request("initialize", {
-      clientInfo: { name: "shoggoth-packaged-spike", title: "Shoggoth Packaged Spike", version: "0.0.0" },
+      clientInfo: {
+        name: "shoggoth-packaged-spike",
+        title: "Shoggoth Packaged Spike",
+        version: "0.0.0",
+      },
       capabilities: null,
     });
     assert.equal(Boolean(initialized), true);
     rpc.notify("initialized");
     const auth = await rpc.request("getAuthStatus", { includeToken: false, refreshToken: false });
     assert.equal(auth?.authToken == null, true);
-    const thread = await rpc.request("thread/start", { cwd: REPO_ROOT, approvalPolicy: "never", sandbox: "read-only", ephemeral: true });
+    const thread = await rpc.request("thread/start", {
+      cwd: REPO_ROOT,
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      ephemeral: true,
+    });
     assert.equal(typeof thread?.thread?.id, "string");
   } finally {
     try {
@@ -1319,10 +1635,7 @@ async function verifyPackagedAppServer(runtimePath, scratchPath) {
       let closed = await Promise.race([childClosed, delay(2_000).then(() => false)]);
       if (!closed) {
         child.kill("SIGKILL");
-        closed = await Promise.race([
-          childClosed,
-          delay(2_000).then(() => false),
-        ]);
+        closed = await Promise.race([childClosed, delay(2_000).then(() => false)]);
       }
       assert.equal(closed, true, "packaged app-server did not close");
       assertPackagedRpcClean(rpc);
@@ -1335,8 +1648,13 @@ async function verifyPackagedAppServer(runtimePath, scratchPath) {
 async function stopOwnedProcessGroup(pid) {
   assert.ok(Number.isSafeInteger(pid) && pid > 0, "invalid owned process group");
   const signal = (value) => {
-    try { process.kill(-pid, value); return true; }
-    catch (error) { if (error.code === "ESRCH") return false; throw error; }
+    try {
+      process.kill(-pid, value);
+      return true;
+    } catch (error) {
+      if (error.code === "ESRCH") return false;
+      throw error;
+    }
   };
   for (const value of ["SIGTERM", "SIGKILL"]) {
     if (!signal(value)) return;
@@ -1359,20 +1677,35 @@ async function verifyOwnedProcessGroupCleanup() {
     process.stdin.once("end", () => process.exit(0));
   `;
   const child = spawn(process.execPath, ["-e", program, heartbeat], {
-    detached: true, stdio: ["pipe", "pipe", "pipe"], env: { PATH: "/usr/bin:/bin" },
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { PATH: "/usr/bin:/bin" },
   });
   const closed = new Promise((resolve) => child.once("close", resolve));
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("process-group fixture did not start")), 5_000);
-      child.once("error", (error) => { clearTimeout(timer); reject(error); });
-      child.stdout.once("data", () => { clearTimeout(timer); resolve(); });
+      const timer = setTimeout(
+        () => reject(new Error("process-group fixture did not start")),
+        5_000,
+      );
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.stdout.once("data", () => {
+        clearTimeout(timer);
+        resolve();
+      });
     });
     child.stdin.end();
     assert.equal(await Promise.race([closed, delay(2_000).then(() => "timeout")]), 0);
     const before = await readFile(heartbeat, "utf8");
     await delay(50);
-    assert.notEqual(await readFile(heartbeat, "utf8"), before, "fixture must reproduce a surviving writer");
+    assert.notEqual(
+      await readFile(heartbeat, "utf8"),
+      before,
+      "fixture must reproduce a surviving writer",
+    );
     await stopOwnedProcessGroup(child.pid);
     await rm(scratchPath, { recursive: true, force: true });
     await delay(50);
@@ -1430,7 +1763,13 @@ async function verifyLaunchAgent(runtimePath, scratchPath) {
       } catch (error) {
         cleanupError = error;
       }
-      if (cleanupError && primaryError) throw new AggregateError([primaryError, cleanupError], "LaunchAgent verification and cleanup failed");
+      if (cleanupError && primaryError)
+        // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
+        throw new AggregateError(
+          [primaryError, cleanupError],
+          "LaunchAgent verification and cleanup failed",
+        );
+      // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
       if (cleanupError) throw cleanupError;
     }
   }
@@ -1445,32 +1784,65 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   const distribution = process.env.SHOGGOTH_EXPECT_NOTARIZED === "1" ? "official" : "internal";
   const releaseMarker = verifyMacAppSigning(appPath, { mode, distribution });
   assert.equal(releaseMarker.version, require(path.join(REPO_ROOT, "package.json")).version);
-  require("./packaged-renderer-signature.cjs").verifyPackagedRendererSignature(appPath, expected.binaryArch);
-  assert.deepEqual(JSON.parse(require("node:child_process").execFileSync("/usr/bin/plutil", ["-extract",
-    "CFBundleLocalizations", "json", "-o", "-", path.join(appPath, "Contents", "Info.plist")], { encoding: "utf8" })),
-  ["en", "zh_CN"], "the packaged App declares its UI languages");
-  await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, { arch: expected.arch });
+  require("./packaged-renderer-signature.cjs").verifyPackagedRendererSignature(
+    appPath,
+    expected.binaryArch,
+  );
+  assert.deepEqual(
+    JSON.parse(
+      require("node:child_process").execFileSync(
+        "/usr/bin/plutil",
+        [
+          "-extract",
+          "CFBundleLocalizations",
+          "json",
+          "-o",
+          "-",
+          path.join(appPath, "Contents", "Info.plist"),
+        ],
+        { encoding: "utf8" },
+      ),
+    ),
+    ["en", "zh_CN"],
+    "the packaged App declares its UI languages",
+  );
+  await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, {
+    arch: expected.arch,
+  });
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: retired-connector-absence`);
   const adapterResources = path.join(appPath, "Contents", "Resources", "external-plugin-adapters");
   const { checkAdapterProtocols } = require("../app/external-plugin-adapter-protocol");
-  assert.deepEqual(checkAdapterProtocols(adapterResources), [], "packaged adapter contracts match Service tools");
+  assert.deepEqual(
+    checkAdapterProtocols(adapterResources),
+    [],
+    "packaged adapter contracts match Service tools",
+  );
   const electronExecutable = path.join(appPath, "Contents", "MacOS", "Shoggoth");
   require("./adhoc-sign.cjs").verifyPackagedSqlite(appPath);
   await verifyPackagedRunAsNode(appPath, electronExecutable);
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: agent-service-persistence`);
   await verifyPackagedService(appPath);
   const archivePath = path.join(appPath, "Contents", "Resources", "app.asar");
-  assert.equal(JSON.parse(extractAsarFile(
-    archivePath, "node_modules/electron-updater/package.json",
-  ).toString("utf8")).version, "6.8.9");
+  assert.equal(
+    JSON.parse(
+      extractAsarFile(archivePath, "node_modules/electron-updater/package.json").toString("utf8"),
+    ).version,
+    "6.8.9",
+  );
   await access(path.join(appPath, "Contents", "Resources", "app-update.yml"));
-  const schemaManifest = JSON.parse(extractAsarFile(
-    archivePath, `schemas/codex-app-server/${CODEX_VERSION}/schema-manifest.json`,
-  ).toString("utf8"));
+  const schemaManifest = JSON.parse(
+    extractAsarFile(
+      archivePath,
+      `schemas/codex-app-server/${CODEX_VERSION}/schema-manifest.json`,
+    ).toString("utf8"),
+  );
   assert.equal(schemaManifest.codexVersion, CODEX_VERSION, "packaged schema contract is missing");
-  assert.doesNotThrow(() => extractAsarFile(
-    archivePath, `schemas/codex-app-server/${CODEX_VERSION}/json/ClientRequest.json`,
-  ));
+  assert.doesNotThrow(() =>
+    extractAsarFile(
+      archivePath,
+      `schemas/codex-app-server/${CODEX_VERSION}/json/ClientRequest.json`,
+    ),
+  );
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: cua-sdk`);
   await verifyPackagedCua(appPath, archivePath, electronExecutable, expected);
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: claude-sdk-js-only`);
@@ -1486,18 +1858,37 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   const hostPath = path.join(packageRoot, "bin", "codex-code-mode-host");
   const execServerPath = path.join(packageRoot, "bin", "codex-exec-server");
   for (const signedPath of [runtimePath, hostPath, execServerPath]) {
-    const signature = await runCaptured("/usr/bin/codesign", ["--verify", "--strict", "--verbose=2", signedPath]);
+    const signature = await runCaptured("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "--verbose=2",
+      signedPath,
+    ]);
     assert.equal(signature.code, 0, `${signedPath} code signature is invalid`);
-    const signatureDetails = await runCaptured("/usr/bin/codesign", ["-d", "--verbose=4", signedPath]);
+    const signatureDetails = await runCaptured("/usr/bin/codesign", [
+      "-d",
+      "--verbose=4",
+      signedPath,
+    ]);
     assert.equal(signatureDetails.code, 0, `${signedPath} signature details are unavailable`);
-    assert.match(signatureDetails.stderr, /^TeamIdentifier=2DC432GLL2$/m,
-      `${signedPath} must retain its OpenAI signature for the MCP parent-identity gate`);
+    assert.match(
+      signatureDetails.stderr,
+      /^TeamIdentifier=2DC432GLL2$/m,
+      `${signedPath} must retain its OpenAI signature for the MCP parent-identity gate`,
+    );
   }
-  const { assertCodeIdentity, CODEX_TEAM_IDENTIFIER, CODEX_DESIGNATED_REQUIREMENT } = require("../app/agent-service/code-identity");
+  const {
+    assertCodeIdentity,
+    CODEX_TEAM_IDENTIFIER,
+    CODEX_DESIGNATED_REQUIREMENT,
+  } = require("../app/agent-service/code-identity");
   const { CODEX_PARENT_VERIFY_TIMEOUT_MS } = require("../app/agent-service/codex-startup-timeouts");
   // Match the real MCP bootstrap's bounded cold verification of the same parent.
-  assertCodeIdentity(runtimePath, { teamIdentifier: CODEX_TEAM_IDENTIFIER, designatedRequirement: CODEX_DESIGNATED_REQUIREMENT },
-    { verifyTimeoutMs: CODEX_PARENT_VERIFY_TIMEOUT_MS });
+  assertCodeIdentity(
+    runtimePath,
+    { teamIdentifier: CODEX_TEAM_IDENTIFIER, designatedRequirement: CODEX_DESIGNATED_REQUIREMENT },
+    { verifyTimeoutMs: CODEX_PARENT_VERIFY_TIMEOUT_MS },
+  );
   const architecture = await runCaptured("/usr/bin/lipo", ["-archs", runtimePath]);
   assert.equal(architecture.code, 0);
   assert.equal(architecture.stdout.trim(), expected.binaryArch);
@@ -1506,7 +1897,12 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   try {
     console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: version`);
     const version = await runCaptured(runtimePath, ["--version"], {
-      env: { CODEX_HOME: scratchPath, HOME: scratchPath, PATH: process.env.PATH ?? "", TMPDIR: scratchPath },
+      env: {
+        CODEX_HOME: scratchPath,
+        HOME: scratchPath,
+        PATH: process.env.PATH ?? "",
+        TMPDIR: scratchPath,
+      },
     });
     assert.equal(version.code, 0);
     assert.equal(version.stdout.trim(), `codex-cli ${CODEX_VERSION}`);
@@ -1521,27 +1917,50 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   }
   const signatureDetails = await runCaptured("/usr/bin/codesign", ["-d", "--verbose=4", appPath]);
   assert.equal(signatureDetails.code, 0, `${appPath} signature details are unavailable`);
-  assert.match(signatureDetails.stderr, /flags=.*\bruntime\b/, `${appPath} must enable hardened runtime`);
+  assert.match(
+    signatureDetails.stderr,
+    /flags=.*\bruntime\b/,
+    `${appPath} must enable hardened runtime`,
+  );
   if (process.env.SHOGGOTH_EXPECT_TEAM_ID) {
-    assert.match(signatureDetails.stderr, new RegExp(`^TeamIdentifier=${process.env.SHOGGOTH_EXPECT_TEAM_ID}$`, "m"));
+    assert.match(
+      signatureDetails.stderr,
+      new RegExp(`^TeamIdentifier=${process.env.SHOGGOTH_EXPECT_TEAM_ID}$`, "m"),
+    );
   }
-  const entitlements = await runCaptured("/usr/bin/codesign", ["-d", "--entitlements", ":-", appPath]);
+  const entitlements = await runCaptured("/usr/bin/codesign", [
+    "-d",
+    "--entitlements",
+    ":-",
+    appPath,
+  ]);
   assert.equal(entitlements.code, 0, `${appPath} entitlements are unavailable`);
   const entitlementDetails = `${entitlements.stdout}\n${entitlements.stderr}`;
   for (const entitlement of [
     "com.apple.security.cs.allow-jit",
     "com.apple.security.cs.allow-unsigned-executable-memory",
     "com.apple.security.cs.disable-library-validation",
-  ]) assert.match(entitlementDetails, new RegExp(`<key>${entitlement.replaceAll(".", "\\.")}</key><true/>`));
+  ])
+    assert.match(
+      entitlementDetails,
+      new RegExp(`<key>${entitlement.replaceAll(".", "\\.")}</key><true/>`),
+    );
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: signed-mach-o`);
   await verifyEveryMachOSigned(appPath);
   if (process.env.SHOGGOTH_EXPECT_NOTARIZED === "1") {
-    runStapler("validate", appPath, { env: {
-      PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir(),
-      ...(process.env.DEVELOPER_DIR ? { DEVELOPER_DIR: process.env.DEVELOPER_DIR } : {}),
-    } });
+    runStapler("validate", appPath, {
+      env: {
+        PATH: process.env.PATH ?? "",
+        TMPDIR: process.env.TMPDIR ?? tmpdir(),
+        ...(process.env.DEVELOPER_DIR ? { DEVELOPER_DIR: process.env.DEVELOPER_DIR } : {}),
+      },
+    });
     const gatekeeper = await runCaptured("/usr/sbin/spctl", [
-      "--assess", "--type", "execute", "--verbose=4", appPath,
+      "--assess",
+      "--type",
+      "execute",
+      "--verbose=4",
+      appPath,
     ]);
     assert.equal(gatekeeper.code, 0, `${appPath} did not pass Gatekeeper`);
   }
@@ -1571,7 +1990,10 @@ async function extractVerifiedZip(zipPath, destination, referenceAppPath) {
         void (async () => {
           const parts = entry.fileName.replace(/\/$/u, "").split("/");
           assert.equal(parts[0], "Shoggoth.app");
-          assert.equal(parts.some((part) => !part || part === "." || part === ".." || part.includes("\\")), false);
+          assert.equal(
+            parts.some((part) => !part || part === "." || part === ".." || part.includes("\\")),
+            false,
+          );
           const name = parts.join("/");
           assert.equal(seen.has(name), false, `duplicate ZIP entry: ${name}`);
           seen.add(name);
@@ -1579,7 +2001,11 @@ async function extractVerifiedZip(zipPath, destination, referenceAppPath) {
           for (const part of parts.slice(0, -1)) {
             parent = path.join(parent, part);
             await mkdir(parent, { recursive: true });
-            assert.equal((await lstat(parent)).isSymbolicLink(), false, `ZIP parent is a symlink: ${name}`);
+            assert.equal(
+              (await lstat(parent)).isSymbolicLink(),
+              false,
+              `ZIP parent is a symlink: ${name}`,
+            );
           }
           const target = path.join(destination, ...parts);
           const reference = path.join(referenceRoot, ...parts);
@@ -1593,7 +2019,9 @@ async function extractVerifiedZip(zipPath, destination, referenceAppPath) {
             return;
           }
           const stream = await new Promise((accept, fail) => {
-            zip.openReadStream(entry, (streamError, value) => streamError ? fail(streamError) : accept(value));
+            zip.openReadStream(entry, (streamError, value) =>
+              streamError ? fail(streamError) : accept(value),
+            );
           });
           if (kind === 0o120000) {
             assert.equal(sourceStat.isSymbolicLink(), true);
@@ -1613,13 +2041,31 @@ async function extractVerifiedZip(zipPath, destination, referenceAppPath) {
           assert.equal(sourceStat.size, entry.uncompressedSize, `ZIP size differs: ${name}`);
           assert.equal(sourceStat.mode & 0o777, mode & 0o777, `ZIP permissions differ: ${name}`);
           const digest = await streamDigest(stream);
-          assert.equal(digest, await streamDigest(createReadStream(reference)), `ZIP content differs: ${name}`);
-          await assert.rejects(lstat(target), { code: "ENOENT" }, `ZIP target already exists: ${name}`);
+          assert.equal(
+            digest,
+            await streamDigest(createReadStream(reference)),
+            `ZIP content differs: ${name}`,
+          );
+          await assert.rejects(
+            lstat(target),
+            { code: "ENOENT" },
+            `ZIP target already exists: ${name}`,
+          );
           const cloned = await runCaptured("/bin/cp", ["-cp", reference, target]);
           if (cloned.code !== 0) await copyFile(reference, target, fsConstants.COPYFILE_EXCL);
           await chmod(target, mode & 0o777);
-          assert.equal(digest, await streamDigest(createReadStream(target)), `extracted file differs: ${name}`);
-        })().then(() => zip.readEntry(), (failure) => { zip.close(); reject(failure); });
+          assert.equal(
+            digest,
+            await streamDigest(createReadStream(target)),
+            `extracted file differs: ${name}`,
+          );
+        })().then(
+          () => zip.readEntry(),
+          (failure) => {
+            zip.close();
+            reject(failure);
+          },
+        );
       });
       zip.readEntry();
     });
@@ -1636,9 +2082,14 @@ async function extractVerifiedZip(zipPath, destination, referenceAppPath) {
   // macOS cp cannot combine APFS cloning (-c) with omitting attributes (-X).
   // Remove attributes from this new extraction only, so reference metadata
   // cannot make a ZIP with missing signature data pass verification.
-  const cleared = await runCaptured("/usr/bin/xattr", ["-cr", path.join(destination, "Shoggoth.app")]);
+  const cleared = await runCaptured("/usr/bin/xattr", [
+    "-cr",
+    path.join(destination, "Shoggoth.app"),
+  ]);
   assert.equal(cleared.code, 0, "could not clear cloned ZIP metadata");
-  console.log(`[shoggoth-packaged-runtime-smoke] ZIP: ${seen.size} entries fully verified and extracted`);
+  console.log(
+    `[shoggoth-packaged-runtime-smoke] ZIP: ${seen.size} entries fully verified and extracted`,
+  );
 }
 
 async function verifyZipArtifact(zipPath, expected) {
@@ -1661,8 +2112,18 @@ async function verifyZipArtifact(zipPath, expected) {
 async function verifyPackagedSpike(onlyArch = null) {
   const packageJson = JSON.parse(await readFile(path.join(REPO_ROOT, "package.json"), "utf8"));
   const apps = [
-    { appPath: path.join(ARTIFACT_ROOT, "mac-arm64", "Shoggoth.app"), arch: "arm64", target: "aarch64-apple-darwin", binaryArch: "arm64" },
-    { appPath: path.join(ARTIFACT_ROOT, "mac", "Shoggoth.app"), arch: "x64", target: "x86_64-apple-darwin", binaryArch: "x86_64" },
+    {
+      appPath: path.join(ARTIFACT_ROOT, "mac-arm64", "Shoggoth.app"),
+      arch: "arm64",
+      target: "aarch64-apple-darwin",
+      binaryArch: "arm64",
+    },
+    {
+      appPath: path.join(ARTIFACT_ROOT, "mac", "Shoggoth.app"),
+      arch: "x64",
+      target: "x86_64-apple-darwin",
+      binaryArch: "x86_64",
+    },
   ].filter((app) => onlyArch === null || app.arch === onlyArch);
   for (const app of apps) await verifyApp(app.appPath, app, app.arch === process.arch);
   const zipArtifacts = apps.map((app) => [
@@ -1683,8 +2144,13 @@ if (cli.mode === "--run-as-node-app") {
   if (!cli.appPath || !path.isAbsolute(cli.appPath)) {
     throw new Error("--run-as-node-app requires one absolute App path");
   }
-  await verifyPackagedRunAsNode(cli.appPath, path.join(cli.appPath, "Contents", "MacOS", "Shoggoth"));
-  console.log("[shoggoth-packaged-runtime-smoke] PASS packaged Electron node:sqlite FTS5 and RunAsNode");
+  await verifyPackagedRunAsNode(
+    cli.appPath,
+    path.join(cli.appPath, "Contents", "MacOS", "Shoggoth"),
+  );
+  console.log(
+    "[shoggoth-packaged-runtime-smoke] PASS packaged Electron node:sqlite FTS5 and RunAsNode",
+  );
   process.exit(0);
 }
 if (cli.mode === "--service-app") {
@@ -1697,15 +2163,37 @@ if (cli.mode === "--service-app") {
 }
 await verifySourceContract(requestedArch);
 if (cli.mode === "--spike") await verifyPackagedSpike();
-else if (cli.mode === "--app-arm64") await verifyApp(path.join(ARTIFACT_ROOT, "mac-arm64", "Shoggoth.app"),
-  { arch: "arm64", target: "aarch64-apple-darwin", binaryArch: "arm64" }, process.arch === "arm64");
+else if (cli.mode === "--app-arm64")
+  await verifyApp(
+    path.join(ARTIFACT_ROOT, "mac-arm64", "Shoggoth.app"),
+    { arch: "arm64", target: "aarch64-apple-darwin", binaryArch: "arm64" },
+    process.arch === "arm64",
+  );
 else if (cli.mode === "--zip-arm64") {
-  const expected = { appPath: path.join(ARTIFACT_ROOT, "mac-arm64", "Shoggoth.app"), arch: "arm64", target: "aarch64-apple-darwin", binaryArch: "arm64" };
-  await verifyZipArtifact(path.join(ARTIFACT_ROOT, `Shoggoth-${require(path.join(REPO_ROOT, "package.json")).version}-arm64-mac.zip`), expected);
-}
-else if (cli.mode === "--spike-arm64") await verifyPackagedSpike("arm64");
+  const expected = {
+    appPath: path.join(ARTIFACT_ROOT, "mac-arm64", "Shoggoth.app"),
+    arch: "arm64",
+    target: "aarch64-apple-darwin",
+    binaryArch: "arm64",
+  };
+  await verifyZipArtifact(
+    path.join(
+      ARTIFACT_ROOT,
+      `Shoggoth-${require(path.join(REPO_ROOT, "package.json")).version}-arm64-mac.zip`,
+    ),
+    expected,
+  );
+} else if (cli.mode === "--spike-arm64") await verifyPackagedSpike("arm64");
 else if (cli.mode === "--spike-x64") await verifyPackagedSpike("x64");
 else if (cli.mode !== null) throw new Error(`unknown argument: ${cli.mode}`);
-console.log(`[shoggoth-packaged-runtime-smoke] PASS${cli.mode === "--app-arm64" ? " packaged App (directory only)"
-  : cli.mode === "--zip-arm64" ? " packaged arm64 ZIP (CRC, complete extraction and actual App checks)"
-  : cli.mode?.startsWith("--spike") ? " packaged spike" : " source contract"}`);
+console.log(
+  `[shoggoth-packaged-runtime-smoke] PASS${
+    cli.mode === "--app-arm64"
+      ? " packaged App (directory only)"
+      : cli.mode === "--zip-arm64"
+        ? " packaged arm64 ZIP (CRC, complete extraction and actual App checks)"
+        : cli.mode?.startsWith("--spike")
+          ? " packaged spike"
+          : " source contract"
+  }`,
+);

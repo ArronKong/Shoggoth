@@ -25,11 +25,13 @@ async function startHermesDashboard(initialBehind) {
     }
     if (req.url?.startsWith("/api/hermes/update/check")) {
       updateCalls += 1;
-      res.end(JSON.stringify({
-        current_version: "0.20.4",
-        behind,
-        update_available: typeof behind === "number" && behind !== 0,
-      }));
+      res.end(
+        JSON.stringify({
+          current_version: "0.20.4",
+          behind,
+          update_available: typeof behind === "number" && behind !== 0,
+        }),
+      );
       return;
     }
     res.statusCode = 404;
@@ -38,8 +40,12 @@ async function startHermesDashboard(initialBehind) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     baseUrl: `http://127.0.0.1:${server.address().port}`,
-    get updateCalls() { return updateCalls; },
-    setBehind(value) { behind = value; },
+    get updateCalls() {
+      return updateCalls;
+    },
+    setBehind(value) {
+      behind = value;
+    },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -49,24 +55,48 @@ async function main() {
   try {
     const bin = path.join(dir, "hermes");
     const banner = "Hermes Agent v0.23.3+640.g30e1b84.dirty (2026.9.24)";
-    fs.writeFileSync(bin, '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\ncat "$(dirname "$0")/banner"\n', { mode: 0o700 });
+    fs.writeFileSync(
+      bin,
+      '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\ncat "$(dirname "$0")/banner"\n',
+      { mode: 0o700 },
+    );
     const backend = new HermesBackend({ bin });
     backend._getDashboardStatusRows = () => assert.fail("disconnected check contacted a dashboard");
-    fs.writeFileSync(path.join(dir, "banner"), banner + "\nUpdate available — run 'hermes update'\n");
+    fs.writeFileSync(
+      path.join(dir, "banner"),
+      banner + "\nUpdate available — run 'hermes update'\n",
+    );
     const row = await backend.getVersionInfo({ disconnected: true });
     assert.equal(row.current, "0.23.3+640.g30e1b84.dirty");
     assert.equal(row.updateAvailable, true);
-    const merged = BackendRegistry.prototype._mergeVersionRow(row, { latest: "9.0.0", source: "github" });
+    const merged = BackendRegistry.prototype._mergeVersionRow(row, {
+      latest: "9.0.0",
+      source: "github",
+    });
     assert.equal(merged.updateTarget, null, "a release announcement is not a git update target");
     fs.writeFileSync(path.join(dir, "banner"), banner + "\nUp to date\n");
     assert.equal((await backend.getVersionInfo({ disconnected: true })).updateAvailable, false);
     fs.writeFileSync(path.join(dir, "banner"), banner);
     assert.equal((await backend.getVersionInfo({ disconnected: true })).comparisonSupported, false);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  assert.equal(compareVersions("2026.6.9", "2026.6.10"), -1, "date-style OpenClaw version sorts numerically");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(
+    compareVersions("2026.6.9", "2026.6.10"),
+    -1,
+    "date-style OpenClaw version sorts numerically",
+  );
   assert.equal(compareVersions("v0.17.0", "0.17.0"), 0, "leading v is ignored");
-  assert.equal(compareVersions("0.16.9", "0.17.0"), -1, "semver-style Hermes version sorts numerically");
-  assert.equal(compareVersions("control-ui", "2026.6.10"), null, "unparseable versions do not create false updates");
+  assert.equal(
+    compareVersions("0.16.9", "0.17.0"),
+    -1,
+    "semver-style Hermes version sorts numerically",
+  );
+  assert.equal(
+    compareVersions("control-ui", "2026.6.10"),
+    null,
+    "unparseable versions do not create false updates",
+  );
 
   const latest = await fetchOfficialLatestVersions({
     fetchImpl: async (url) => ({
@@ -120,15 +150,25 @@ async function main() {
       getConfig: () => ({ hermesMode: "local", hermesRemotes: [] }),
     });
     localBackend.dashboards = new Map([
-      ["default", { profile: "default", port: 9119, baseUrl: localDashboard.baseUrl, token: "local" }],
+      [
+        "default",
+        { profile: "default", port: 9119, baseUrl: localDashboard.baseUrl, token: "local" },
+      ],
       ["coder", { profile: "coder", port: 9120, baseUrl: localDashboard.baseUrl, token: "local" }],
     ]);
     const localVersion = await localBackend.getVersionInfo();
-    assert.equal(localDashboard.updateCalls, 1, "local profiles sharing one install check upstream once");
+    assert.equal(
+      localDashboard.updateCalls,
+      1,
+      "local profiles sharing one install check upstream once",
+    );
     assert.equal(localVersion.current, "0.20.4");
     assert.equal(localVersion.latest, undefined, "registry supplies the display version");
     assert.equal(localVersion.updateAvailable, true);
-    assert.equal(localVersion.dashboards.every((row) => row.updateAvailable === true), true);
+    assert.equal(
+      localVersion.dashboards.every((row) => row.updateAvailable === true),
+      true,
+    );
     localBackend._selfUpdater = {
       run: () => ({ running: true }),
       status: () => ({ running: false }),
@@ -148,13 +188,29 @@ async function main() {
       getConfig: () => ({ hermesMode: "remote", hermesRemotes: [] }),
     });
     remoteBackend.dashboards = new Map([
-      ["current", { profile: "current", port: 0, baseUrl: remoteCurrent.baseUrl, token: "current" }],
-      ["unknown", { profile: "unknown", port: 0, baseUrl: remoteUnknown.baseUrl, token: "unknown" }],
+      [
+        "current",
+        { profile: "current", port: 0, baseUrl: remoteCurrent.baseUrl, token: "current" },
+      ],
+      [
+        "unknown",
+        { profile: "unknown", port: 0, baseUrl: remoteUnknown.baseUrl, token: "unknown" },
+      ],
     ]);
     const incompleteRemote = await remoteBackend.getVersionInfo();
-    assert.equal(incompleteRemote.updateAvailable, undefined, "partial remote failure does not claim up-to-date");
-    assert.equal(incompleteRemote.dashboards.find((row) => row.profile === "current")?.updateAvailable, false);
-    assert.equal(incompleteRemote.dashboards.find((row) => row.profile === "unknown")?.updateAvailable, undefined);
+    assert.equal(
+      incompleteRemote.updateAvailable,
+      undefined,
+      "partial remote failure does not claim up-to-date",
+    );
+    assert.equal(
+      incompleteRemote.dashboards.find((row) => row.profile === "current")?.updateAvailable,
+      false,
+    );
+    assert.equal(
+      incompleteRemote.dashboards.find((row) => row.profile === "unknown")?.updateAvailable,
+      undefined,
+    );
     const mergedIncompleteRemote = BackendRegistry.prototype._mergeVersionRow(incompleteRemote, {
       latest: "0.19.0",
       source: "pypi",
@@ -167,7 +223,11 @@ async function main() {
 
     remoteUnknown.setBehind(-1);
     const availableRemote = await remoteBackend.getVersionInfo();
-    assert.equal(availableRemote.updateAvailable, true, "unknown commit count sentinel still means update available");
+    assert.equal(
+      availableRemote.updateAvailable,
+      true,
+      "unknown commit count sentinel still means update available",
+    );
     assert.equal(remoteCurrent.updateCalls, 2, "remote installs are checked independently");
     assert.equal(remoteUnknown.updateCalls, 2, "remote installs are checked independently");
   } finally {
@@ -175,7 +235,12 @@ async function main() {
   }
 
   assert.deepEqual(
-    buildVersionSummary({ current: "0.17.0", latest: "0.17.0", currentSource: "dashboard", latestSource: "pypi" }),
+    buildVersionSummary({
+      current: "0.17.0",
+      latest: "0.17.0",
+      currentSource: "dashboard",
+      latestSource: "pypi",
+    }),
     {
       current: "0.17.0",
       latest: "0.17.0",
@@ -189,7 +254,12 @@ async function main() {
   registry.register({
     id: "openclaw",
     name: "OpenClaw",
-    getVersionInfo: async () => ({ id: "openclaw", name: "OpenClaw", current: "2026.6.9", currentSource: "gateway" }),
+    getVersionInfo: async () => ({
+      id: "openclaw",
+      name: "OpenClaw",
+      current: "2026.6.9",
+      currentSource: "gateway",
+    }),
   });
   registry.register({
     id: "hermes",
@@ -200,12 +270,14 @@ async function main() {
       current: "0.20.4",
       updateAvailable: true,
       currentSource: "dashboard",
-      dashboards: [{
-        profile: "default",
-        connected: true,
-        current: "0.20.4",
-        updateAvailable: true,
-      }],
+      dashboards: [
+        {
+          profile: "default",
+          connected: true,
+          current: "0.20.4",
+          updateAvailable: true,
+        },
+      ],
     }),
   });
   registry.register({
@@ -247,13 +319,16 @@ async function main() {
   assert.equal(hermes?.dashboards?.[0]?.latest, "0.21.0");
   assert.equal(hermes?.latestSource, "github");
   assert.equal(hermes?.releaseNotesUrl, "https://github.com/NousResearch/hermes-agent/releases");
-  assert.deepEqual(versions.find((v) => v.id === "shoggoth"), {
-    id: "shoggoth",
-    name: "Shoggoth",
-    current: "0.8.41",
-    currentSource: "desktop",
-    comparisonSupported: false,
-  });
+  assert.deepEqual(
+    versions.find((v) => v.id === "shoggoth"),
+    {
+      id: "shoggoth",
+      name: "Shoggoth",
+      current: "0.8.41",
+      currentSource: "desktop",
+      comparisonSupported: false,
+    },
+  );
 
   console.log("[version-check-unit] PASS");
 }

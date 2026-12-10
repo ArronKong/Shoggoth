@@ -4,28 +4,39 @@ import { background, groupName, picture } from "./sampleData";
 
 const immersive = '[data-testid="immersive-chat"]';
 const dialog = '[role="dialog"], [role="alertdialog"]';
-const selected = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).find(element =>
-  element.getClientRects().length > 0 && !element.matches(":disabled"));
+const selected = (selector: string) =>
+  Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+    (element) => element.getClientRects().length > 0 && !element.matches(":disabled"),
+  );
 
 async function waitFor<T>(find: () => T | undefined, description: string): Promise<T> {
   const deadline = performance.now() + 7_000;
   do {
     const found = find();
     if (found) return found;
-    await new Promise(resolve => window.setTimeout(resolve, 35));
+    await new Promise((resolve) => window.setTimeout(resolve, 35));
   } while (performance.now() < deadline);
   throw new Error(`找不到 ${description}`);
 }
 
 const target = (selector: string) => waitFor(() => selected(selector), selector);
-const byTitle = (key: string, scope = "") => `${scope} button[title=${JSON.stringify(i18n.t(key))}]`;
-const byLabel = (key: string, scope = "") => `${scope} button[aria-label=${JSON.stringify(i18n.t(key))}]`;
+const byTitle = (key: string, scope = "") =>
+  `${scope} button[title=${JSON.stringify(i18n.t(key))}]`;
+const byLabel = (key: string, scope = "") =>
+  `${scope} button[aria-label=${JSON.stringify(i18n.t(key))}]`;
 
-async function click(selector: string) { (await target(selector)).click(); }
+async function click(selector: string) {
+  (await target(selector)).click();
+}
 
 async function clickText(text: string, scope = "") {
-  const button = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>(`${scope} button:not(:disabled)`))
-    .find(button => button.textContent?.trim() === text && button.getClientRects().length), `按钮「${text}」`);
+  const button = await waitFor(
+    () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(`${scope} button:not(:disabled)`),
+      ).find((button) => button.textContent?.trim() === text && button.getClientRects().length),
+    `按钮「${text}」`,
+  );
   button.click();
 }
 
@@ -33,15 +44,23 @@ async function rightClick(selector: string) {
   const element = await target(selector);
   element.scrollIntoView({ block: "nearest", inline: "nearest" });
   const bounds = element.getBoundingClientRect();
-  element.dispatchEvent(new MouseEvent("contextmenu", {
-    bubbles: true, cancelable: true, button: 2, clientX: Math.round(bounds.left + Math.min(bounds.width / 2, 110)),
-    clientY: Math.round(Math.max(16, bounds.top + Math.min(bounds.height / 2, 28))),
-  }));
+  element.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: Math.round(bounds.left + Math.min(bounds.width / 2, 110)),
+      clientY: Math.round(Math.max(16, bounds.top + Math.min(bounds.height / 2, 28))),
+    }),
+  );
 }
 
 async function type(selector: string, value: string) {
   const input = await target(selector);
-  const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const prototype =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
   input.focus({ preventScroll: true });
   Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -66,8 +85,12 @@ const openMessageMenu = (scope: string) => rightClick(`${scope} .chat-bubble`);
 async function readEarlier(selector: string, outcome: string) {
   const thread = await waitFor(() => {
     const element = selected(selector);
-    if (element && element.scrollHeight > element.clientHeight + 120
-      && element.scrollHeight - element.clientHeight - element.scrollTop < 4) return element;
+    if (
+      element &&
+      element.scrollHeight > element.clientHeight + 120 &&
+      element.scrollHeight - element.clientHeight - element.scrollTop < 4
+    )
+      return element;
   }, "可滚动的聊天记录");
   thread.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   thread.scrollTop = 0;
@@ -87,13 +110,17 @@ const simple = {
   "video-lightbox": [`${privateThread} .chat-att-videowrap`, ".chat-lightbox__video"],
   "group-details": ["[data-group-details-trigger]", groupDetails],
   "group-files": ["[data-group-files-trigger]", "[data-group-files]"],
-  "group-activity": [`${groupTimeline} [data-group-message-footer] button[aria-haspopup="dialog"]`, dialog],
+  "group-activity": [
+    `${groupTimeline} [data-group-message-footer] button[aria-haspopup="dialog"]`,
+    dialog,
+  ],
   "group-lightbox": [`${groupTimeline} img[alt=${JSON.stringify(picture.name)}]`, ".chat-lightbox"],
 } as const;
 
 export async function openScene(scene: Scene) {
   const [section, id] = scene;
-  if (section === "group" && !["group-create", "group-search", "group-journal"].includes(id)) await openGroup();
+  if (section === "group" && !["group-create", "group-search", "group-journal"].includes(id))
+    await openGroup();
   if (Object.hasOwn(simple, id)) {
     const [trigger, outcome] = simple[id as keyof typeof simple];
     await click(trigger);
@@ -116,10 +143,17 @@ export async function openScene(scene: Scene) {
       await type(`${scope} [data-chat-composer] textarea`, id.endsWith("-args") ? "/think" : "/");
       const option = `${scope} .slash-menu [role="option"]`;
       if (id.endsWith("-args")) {
-        const command = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>(option))
-          .find(item => item.querySelector(".slash-menu__name")?.textContent === "/think"), "斜杠命令 /think");
+        const command = await waitFor(
+          () =>
+            Array.from(document.querySelectorAll<HTMLElement>(option)).find(
+              (item) => item.querySelector(".slash-menu__name")?.textContent === "/think",
+            ),
+          "斜杠命令 /think",
+        );
         command.click();
-        return target(`${scope} .slash-menu[aria-label=${JSON.stringify(i18n.t("chat.argOptions"))}] [role="option"]`);
+        return target(
+          `${scope} .slash-menu[aria-label=${JSON.stringify(i18n.t("chat.argOptions"))}] [role="option"]`,
+        );
       }
       return target(option);
     }
@@ -210,8 +244,15 @@ export async function openScene(scene: Scene) {
       return target(".chat-mention-menu");
     case "group-reference": {
       const label = i18n.t("groupChat.reference.open");
-      const trigger = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>(".chat-conv [data-chat-composer] button:not(:disabled)"))
-        .find(button => button.textContent?.trim() === label), `保留入口「${label}」`);
+      const trigger = await waitFor(
+        () =>
+          Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              ".chat-conv [data-chat-composer] button:not(:disabled)",
+            ),
+          ).find((button) => button.textContent?.trim() === label),
+        `保留入口「${label}」`,
+      );
       trigger.click();
       await type('[role="dialog"] input', "浮层");
       await click('[role="dialog"] button[type="submit"]');
@@ -235,7 +276,9 @@ export async function openScene(scene: Scene) {
       return target("[data-group-journal-recovery] textarea");
     case "immersive-sessions":
       await click(`${immersive} button[class*="_identity"]`);
-      return target(`${immersive} input[placeholder=${JSON.stringify(i18n.t("chat.sessionSearchPlaceholder"))}]`);
+      return target(
+        `${immersive} input[placeholder=${JSON.stringify(i18n.t("chat.sessionSearchPlaceholder"))}]`,
+      );
     case "immersive-model":
       await click(`${immersive} .chat-pill--model`);
       return target(`${immersive} .model-menu__item`);
@@ -257,8 +300,11 @@ export async function openScene(scene: Scene) {
     case "immersive-cron":
     case "immersive-board":
     case "immersive-profile": {
-      const key = { "immersive-cron": "chat.panelCron", "immersive-board": "chat.panelKanban",
-        "immersive-profile": "chat.panelProfile" }[id];
+      const key = {
+        "immersive-cron": "chat.panelCron",
+        "immersive-board": "chat.panelKanban",
+        "immersive-profile": "chat.panelProfile",
+      }[id];
       await click(byTitle(key, immersive));
       return target(`${immersive} [role="dialog"]`);
     }

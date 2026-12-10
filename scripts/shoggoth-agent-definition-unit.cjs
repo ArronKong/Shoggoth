@@ -11,7 +11,9 @@ const {
 const { resolveServicePaths } = require("../app/agent-service/paths");
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixture(options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-definition-"));
@@ -43,44 +45,80 @@ test("bootstrap 创建完整 revision，重启后 hash 与内容保持一致", (
     value.store.close();
     value.store.open();
     assert.deepEqual(value.store.get("profile-1"), created);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("创建身份在 bootstrap 后恢复，保留其他文件，拒绝覆盖已编辑身份", () => {
   const value = fixture();
   try {
     value.store.open();
-    const input = { profileId: "profile-create", profileName: "测试", initialIdentity: "辅助助理，协助完成任务。" };
-    const initial = value.store.ensureProfile({ profileId: input.profileId, profileName: input.profileName });
-    value.store.update({ profileId: input.profileId, expectedRevision: initial.manifest.revision,
-      documents: { SOUL: "Preserve this independent change." }, actor: "user" });
-    value.store.close(); value.store.open();
+    const input = {
+      profileId: "profile-create",
+      profileName: "测试",
+      initialIdentity: "辅助助理，协助完成任务。",
+    };
+    const initial = value.store.ensureProfile({
+      profileId: input.profileId,
+      profileName: input.profileName,
+    });
+    value.store.update({
+      profileId: input.profileId,
+      expectedRevision: initial.manifest.revision,
+      documents: { SOUL: "Preserve this independent change." },
+      actor: "user",
+    });
+    value.store.close();
+    value.store.open();
     const recovered = value.store.ensureProfile(input);
     assert.ok(recovered.documents.IDENTITY.includes(input.initialIdentity));
     assert.equal(recovered.documents.SOUL, "Preserve this independent change.");
-    assert.deepEqual(value.store.ensureProfile(input), recovered, "exact retry must not create a revision");
-    value.store.update({ profileId: input.profileId, expectedRevision: recovered.manifest.revision,
-      documents: { IDENTITY: "A newer user identity." }, actor: "user" });
+    assert.deepEqual(
+      value.store.ensureProfile(input),
+      recovered,
+      "exact retry must not create a revision",
+    );
+    value.store.update({
+      profileId: input.profileId,
+      expectedRevision: recovered.manifest.revision,
+      documents: { IDENTITY: "A newer user identity." },
+      actor: "user",
+    });
     assert.throws(() => value.store.ensureProfile(input), { code: "DEFINITION_REVISION_CONFLICT" });
     assert.equal(value.store.get(input.profileId).documents.IDENTITY, "A newer user identity.");
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("初始 SOUL 和身份一起恢复，用户编辑过的 SOUL 保留", () => {
   const value = fixture();
   try {
     value.store.open();
-    const input = { profileId: "profile-soul", profileName: "测试",
-      initialIdentity: "根据用户要求担任助理。", initialSoul: "# SOUL.md\n\n温和，先查证再回答。\n" };
+    const input = {
+      profileId: "profile-soul",
+      profileName: "测试",
+      initialIdentity: "根据用户要求担任助理。",
+      initialSoul: "# SOUL.md\n\n温和，先查证再回答。\n",
+    };
     const fresh = value.store.ensureProfile({ ...input, profileId: "profile-fresh" });
     assert.equal(fresh.manifest.revision, 1);
     assert.equal(fresh.documents.SOUL, input.initialSoul);
     assert.ok(fresh.documents.IDENTITY.includes(input.initialIdentity));
-    const bootstrap = value.store.ensureProfile({ profileId: input.profileId, profileName: input.profileName });
+    const bootstrap = value.store.ensureProfile({
+      profileId: input.profileId,
+      profileName: input.profileName,
+    });
     const agents = "# AGENTS.md\n\nRetain this independent edit.\n";
-    const updated = value.store.update({ profileId: input.profileId, expectedRevision: bootstrap.manifest.revision,
-      actor: "user", documents: { AGENTS: agents } });
-    value.store.close(); value.store.open();
+    const updated = value.store.update({
+      profileId: input.profileId,
+      expectedRevision: bootstrap.manifest.revision,
+      actor: "user",
+      documents: { AGENTS: agents },
+    });
+    value.store.close();
+    value.store.open();
     const recovered = value.store.ensureProfile(input);
     assert.equal(recovered.manifest.revision, updated.manifest.revision + 1);
     assert.equal(recovered.documents.SOUL, input.initialSoul);
@@ -89,14 +127,29 @@ test("初始 SOUL 和身份一起恢复，用户编辑过的 SOUL 保留", () =>
     assert.deepEqual(value.store.ensureProfile(input), recovered);
 
     const editedInput = { ...input, profileId: "profile-user-edited-soul" };
-    const original = value.store.ensureProfile({ profileId: editedInput.profileId, profileName: input.profileName });
-    const change = value.store.update({ profileId: editedInput.profileId, expectedRevision: original.manifest.revision,
-      actor: "user", documents: { SOUL: "A user-edited personality." } });
-    const restored = value.store.update({ profileId: editedInput.profileId, expectedRevision: change.manifest.revision,
-      actor: "user", documents: { SOUL: original.documents.SOUL } });
-    assert.throws(() => value.store.ensureProfile(editedInput), { code: "DEFINITION_REVISION_CONFLICT" });
+    const original = value.store.ensureProfile({
+      profileId: editedInput.profileId,
+      profileName: input.profileName,
+    });
+    const change = value.store.update({
+      profileId: editedInput.profileId,
+      expectedRevision: original.manifest.revision,
+      actor: "user",
+      documents: { SOUL: "A user-edited personality." },
+    });
+    const restored = value.store.update({
+      profileId: editedInput.profileId,
+      expectedRevision: change.manifest.revision,
+      actor: "user",
+      documents: { SOUL: original.documents.SOUL },
+    });
+    assert.throws(() => value.store.ensureProfile(editedInput), {
+      code: "DEFINITION_REVISION_CONFLICT",
+    });
     assert.deepEqual(value.store.get(editedInput.profileId), restored);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("用户提交使用 expected revision，Agent 只能 proposal 不能 commit", () => {
@@ -111,18 +164,26 @@ test("用户提交使用 expected revision，Agent 只能 proposal 不能 commit
       actor: "user",
     });
     assert.equal(updated.manifest.revision, 2);
-    assert.throws(() => value.store.update({
-      profileId: "profile-1",
-      expectedRevision: 1,
-      documents: { SOUL: "stale" },
-      actor: "user",
-    }), (error) => error.code === "DEFINITION_REVISION_CONFLICT" && error.currentRevision === 2);
-    assert.throws(() => value.store.update({
-      profileId: "profile-1",
-      expectedRevision: 2,
-      documents: { SOUL: "agent write" },
-      actor: "agent",
-    }), (error) => error.code === "DEFINITION_WRITE_FORBIDDEN");
+    assert.throws(
+      () =>
+        value.store.update({
+          profileId: "profile-1",
+          expectedRevision: 1,
+          documents: { SOUL: "stale" },
+          actor: "user",
+        }),
+      (error) => error.code === "DEFINITION_REVISION_CONFLICT" && error.currentRevision === 2,
+    );
+    assert.throws(
+      () =>
+        value.store.update({
+          profileId: "profile-1",
+          expectedRevision: 2,
+          documents: { SOUL: "agent write" },
+          actor: "agent",
+        }),
+      (error) => error.code === "DEFINITION_WRITE_FORBIDDEN",
+    );
     const proposal = value.store.propose({
       profileId: "profile-1",
       actor: "agent",
@@ -130,7 +191,9 @@ test("用户提交使用 expected revision，Agent 只能 proposal 不能 commit
     });
     assert.equal(proposal.status, "candidate");
     assert.equal(value.store.get("profile-1").manifest.revision, 2);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("Memory Engine 只可更新 USER，派生 TOOLS/MEMORY 不进入导出真源", () => {
@@ -144,23 +207,35 @@ test("Memory Engine 只可更新 USER，派生 TOOLS/MEMORY 不进入导出真�
       documents: { USER: "# User\n\nPrefers Chinese.\n" },
       actor: "memory-engine",
     });
-    assert.throws(() => value.store.update({
-      profileId: "profile-1",
-      expectedRevision: 2,
-      documents: { IDENTITY: "forbidden" },
-      actor: "memory-engine",
-    }), (error) => error.code === "DEFINITION_WRITE_FORBIDDEN");
+    assert.throws(
+      () =>
+        value.store.update({
+          profileId: "profile-1",
+          expectedRevision: 2,
+          documents: { IDENTITY: "forbidden" },
+          actor: "memory-engine",
+        }),
+      (error) => error.code === "DEFINITION_WRITE_FORBIDDEN",
+    );
     value.store.writeGeneratedView({
-      profileId: "profile-1", kind: "TOOLS", revision: 7, content: "# Tools\n",
+      profileId: "profile-1",
+      kind: "TOOLS",
+      revision: 7,
+      content: "# Tools\n",
     });
     value.store.writeGeneratedView({
-      profileId: "profile-1", kind: "MEMORY", revision: 8, content: "# Memory\n",
+      profileId: "profile-1",
+      kind: "MEMORY",
+      revision: 8,
+      content: "# Memory\n",
     });
     assert.equal(value.store.readGeneratedView("profile-1", "TOOLS").revision, 7);
     const exported = value.store.export("profile-1");
     assert.deepEqual(Object.keys(exported.documents), DOCUMENT_KINDS);
     assert.equal(Object.hasOwn(exported.documents, "TOOLS"), false);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("import 必须先 preview，拒绝 generated 字段并以新 revision 原子切换", () => {
@@ -172,7 +247,9 @@ test("import 必须先 preview，拒绝 generated 字段并以新 revision 原�
     source.store.ensureProfile({ profileId: "source" });
     target.store.ensureProfile({ profileId: "target" });
     source.store.update({
-      profileId: "source", expectedRevision: 1, actor: "user",
+      profileId: "source",
+      expectedRevision: 1,
+      actor: "user",
       documents: { IDENTITY: "# Imported identity\n" },
     });
     const bundle = source.store.export("source");
@@ -182,11 +259,18 @@ test("import 必须先 preview，拒绝 generated 字段并以新 revision 原�
     const imported = target.store.import({ profileId: "target", expectedRevision: 1, bundle });
     assert.equal(imported.manifest.revision, 2);
     assert.equal(imported.documents.IDENTITY, "# Imported identity\n");
-    assert.throws(() => target.store.previewImport({
-      profileId: "target",
-      bundle: { ...bundle, documents: { ...bundle.documents, TOOLS: "forbidden" } },
-    }), (error) => error.code === "DEFINITION_DOCUMENT_INVALID");
-  } finally { source.cleanup(); target.cleanup(); }
+    assert.throws(
+      () =>
+        target.store.previewImport({
+          profileId: "target",
+          bundle: { ...bundle, documents: { ...bundle.documents, TOOLS: "forbidden" } },
+        }),
+      (error) => error.code === "DEFINITION_DOCUMENT_INVALID",
+    );
+  } finally {
+    source.cleanup();
+    target.cleanup();
+  }
 });
 
 test("revision 安装后崩溃仍由旧 manifest 掌权，重启清除孤儿后可继续", () => {
@@ -200,20 +284,30 @@ test("revision 安装后崩溃仍由旧 manifest 掌权，重启清除孤儿后�
     value.store.open();
     value.store.ensureProfile({ profileId: "profile-1" });
     crash = true;
-    assert.throws(() => value.store.update({
-      profileId: "profile-1", expectedRevision: 1, actor: "user",
-      documents: { SOUL: "# New but uncommitted\n" },
-    }), /crash/);
+    assert.throws(
+      () =>
+        value.store.update({
+          profileId: "profile-1",
+          expectedRevision: 1,
+          actor: "user",
+          documents: { SOUL: "# New but uncommitted\n" },
+        }),
+      /crash/,
+    );
     assert.equal(value.store.get("profile-1").manifest.revision, 1);
     value.store.close();
     crash = false;
     value.store.open();
     const committed = value.store.update({
-      profileId: "profile-1", expectedRevision: 1, actor: "user",
+      profileId: "profile-1",
+      expectedRevision: 1,
+      actor: "user",
       documents: { SOUL: "# Committed\n" },
     });
     assert.equal(committed.manifest.revision, 2);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("100 次重启和提交保持 revision 单调且最终内容不丢", () => {
@@ -237,7 +331,9 @@ test("100 次重启和提交保持 revision 单调且最终内容不丢", () => 
     assert.match(final.documents.SOUL, /Revision 101/);
     assert.equal(value.store.history("profile-1").length, 4, "current plus three backups");
     assert.equal(value.store.readRevision("profile-1", 97), null);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 (async () => {

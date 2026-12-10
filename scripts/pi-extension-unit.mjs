@@ -12,18 +12,27 @@ const EXTENSION_PATH = path.join(ROOT, "resources", "pi", "shoggoth-pi-extension
 const require = createRequire(import.meta.url);
 const { encodeInputChoicesDescription } = require("../app/core/shoggoth-interaction-contract");
 const INPUT_DESCRIPTION = encodeInputChoicesDescription("Choose a skill version", [
-  { label: "stable", description: "Current version" }, { label: "next", description: "Upcoming version" },
+  { label: "stable", description: "Current version" },
+  { label: "next", description: "Upcoming version" },
 ]);
 const { MCP_PRODUCT_TOOL_DEFINITIONS, validateMcpProductToolArguments } = require(
   path.join(ROOT, "app", "agent-service", "mcp-product-tool-controller.js"),
 );
 const CRON_CREATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "cron_create");
 const CRON_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "cron_update");
-const KANBAN_CARD_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "kanban_card_update");
+const KANBAN_CARD_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find(
+  (tool) => tool.name === "kanban_card_update",
+);
 const KANBAN_LIST_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "kanban_list");
-const MCP_SERVER_CALL_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "mcp_server_call");
-const NATIVE_AGENT_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "native_agent_update");
-const REQUEST_USER_INPUT_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "request_user_input");
+const MCP_SERVER_CALL_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find(
+  (tool) => tool.name === "mcp_server_call",
+);
+const NATIVE_AGENT_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find(
+  (tool) => tool.name === "native_agent_update",
+);
+const REQUEST_USER_INPUT_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find(
+  (tool) => tool.name === "request_user_input",
+);
 const ENV_KEYS = [
   "SHOGGOTH_PI_MCP_COMMAND",
   "SHOGGOTH_PI_MCP_ARGS",
@@ -182,8 +191,12 @@ function fakePi() {
   const handlers = new Map();
   return {
     api: {
-      registerTool(tool) { tools.push(tool); },
-      on(name, handler) { handlers.set(name, handler); },
+      registerTool(tool) {
+        tools.push(tool);
+      },
+      on(name, handler) {
+        handlers.set(name, handler);
+      },
     },
     handlers,
     tools,
@@ -207,10 +220,14 @@ try {
   process.env.SHOGGOTH_PI_EXTENSION_TEST_SECRET = "must-not-reach-relay";
 
   const parentCommPath = path.join(scratch, "parent-comm.txt");
-  setBridgeEnvironment(helperPath, {
-    approvalPolicy: "on-request",
-    sandbox: "danger-full-access",
-  }, [parentCommPath]);
+  setBridgeEnvironment(
+    helperPath,
+    {
+      approvalPolicy: "on-request",
+      sandbox: "danger-full-access",
+    },
+    [parentCommPath],
+  );
   const first = fakePi();
   const previousTitle = process.title;
   process.title = "pi";
@@ -236,8 +253,11 @@ try {
   assert.match(cronTool.description, /milliseconds/u);
   assert.match(cronTool.parameters.properties.schedule.description, /milliseconds/u);
   const dueAtSeconds = Math.floor(Date.now() / 1000) + 3 * 3600 + 35 * 60;
-  const modelSelection = { bindingId: "66666666-6666-4666-8666-666666666666", model: "fixture-model",
-    modelProviderRef: "@chatgpt" };
+  const modelSelection = {
+    bindingId: "66666666-6666-4666-8666-666666666666",
+    model: "fixture-model",
+    modelProviderRef: "@chatgpt",
+  };
   const malformedCronArgs = {
     name: "提醒：Claude 额度刷新",
     prompt: "提醒用户：Claude 额度已刷新。",
@@ -263,21 +283,33 @@ try {
     threadId: null,
   });
   assert.equal(typeof malformedCronArgs.schedule, "string");
-  assert.equal(validateMcpProductToolArguments("cron_create", cronTool.prepareArguments({
-    ...malformedCronArgs, schedule: "not JSON",
-  })), false);
-  assert.deepEqual(cronTool.prepareArguments({
-    ...malformedCronArgs,
-    workspace: "",
-    schedule: { kind: "at", at: dueAtSeconds * 1000 },
-    threadId: "",
-  }).schedule, { kind: "at", at: dueAtSeconds * 1000 });
+  assert.equal(
+    validateMcpProductToolArguments(
+      "cron_create",
+      cronTool.prepareArguments({
+        ...malformedCronArgs,
+        schedule: "not JSON",
+      }),
+    ),
+    false,
+  );
+  assert.deepEqual(
+    cronTool.prepareArguments({
+      ...malformedCronArgs,
+      workspace: "",
+      schedule: { kind: "at", at: dueAtSeconds * 1000 },
+      threadId: "",
+    }).schedule,
+    { kind: "at", at: dueAtSeconds * 1000 },
+  );
   const updateArgs = {
     jobId: "66666666-6666-4666-8666-666666666666",
     patch: JSON.stringify({
       schedule: JSON.stringify({ kind: "at", at: dueAtSeconds }),
       modelSelection: "null",
-      workspace: "null", threadPolicy: "new", threadId: "null",
+      workspace: "null",
+      threadPolicy: "new",
+      threadId: "null",
     }),
   };
   assert.equal(typeof cronUpdateTool.prepareArguments, "function");
@@ -286,7 +318,9 @@ try {
   assert.deepEqual(preparedUpdateArgs.patch, {
     schedule: { kind: "at", at: dueAtSeconds * 1000 },
     modelSelection: null,
-    workspace: null, threadPolicy: "new", threadId: null,
+    workspace: null,
+    threadPolicy: "new",
+    threadId: null,
   });
   const cardArgs = {
     cardId: "66666666-6666-4666-8666-666666666666",
@@ -303,32 +337,65 @@ try {
   assert.equal(typeof kanbanListTool.prepareArguments, "function");
   const preparedListArgs = kanbanListTool.prepareArguments(listArgs);
   assert.equal(validateMcpProductToolArguments("kanban_list", preparedListArgs), true);
-  assert.deepEqual(preparedListArgs, { kind: "boards", boardId: null, status: null, cursor: null, limit: 20 });
-  const nestedCallArgs = { serverId: "s", toolName: "t", arguments: JSON.stringify({ key: "value" }) };
+  assert.deepEqual(preparedListArgs, {
+    kind: "boards",
+    boardId: null,
+    status: null,
+    cursor: null,
+    limit: 20,
+  });
+  const nestedCallArgs = {
+    serverId: "s",
+    toolName: "t",
+    arguments: JSON.stringify({ key: "value" }),
+  };
   assert.equal(validateMcpProductToolArguments("mcp_server_call", nestedCallArgs), false);
   assert.equal(typeof mcpServerCallTool.prepareArguments, "function");
   assert.deepEqual(mcpServerCallTool.prepareArguments(nestedCallArgs).arguments, { key: "value" });
-  assert.equal(validateMcpProductToolArguments(
-    "mcp_server_call", mcpServerCallTool.prepareArguments(nestedCallArgs),
-  ), true);
-  assert.equal(validateMcpProductToolArguments("mcp_server_call", mcpServerCallTool.prepareArguments({
-    ...nestedCallArgs, arguments: "not JSON",
-  })), false);
+  assert.equal(
+    validateMcpProductToolArguments(
+      "mcp_server_call",
+      mcpServerCallTool.prepareArguments(nestedCallArgs),
+    ),
+    true,
+  );
+  assert.equal(
+    validateMcpProductToolArguments(
+      "mcp_server_call",
+      mcpServerCallTool.prepareArguments({
+        ...nestedCallArgs,
+        arguments: "not JSON",
+      }),
+    ),
+    false,
+  );
   const nativeAgentArgs = {
-    backendId: "shoggoth", agentId: "agent-1", source: "chat", sourceId: "s",
-    expectedUpdatedAt: 0, workspace: "null",
+    backendId: "shoggoth",
+    agentId: "agent-1",
+    source: "chat",
+    sourceId: "s",
+    expectedUpdatedAt: 0,
+    workspace: "null",
   };
   assert.equal(validateMcpProductToolArguments("native_agent_update", nativeAgentArgs), false);
-  assert.equal(validateMcpProductToolArguments(
-    "native_agent_update", nativeAgentUpdateTool.prepareArguments(nativeAgentArgs),
-  ), true);
-  const questions = [{
-    header: "Confirm", id: "choice", question: "Proceed?",
-    options: JSON.stringify([
-      { label: "Yes", description: "Proceed" },
-      { label: "No", description: "Stop" },
-    ]),
-  }];
+  assert.equal(
+    validateMcpProductToolArguments(
+      "native_agent_update",
+      nativeAgentUpdateTool.prepareArguments(nativeAgentArgs),
+    ),
+    true,
+  );
+  const questions = [
+    {
+      header: "Confirm",
+      id: "choice",
+      question: "Proceed?",
+      options: JSON.stringify([
+        { label: "Yes", description: "Proceed" },
+        { label: "No", description: "Stop" },
+      ]),
+    },
+  ];
   const questionArgs = { questions: JSON.stringify(questions) };
   assert.equal(validateMcpProductToolArguments("request_user_input", questionArgs), false);
   const preparedQuestionArgs = requestUserInputTool.prepareArguments(questionArgs);
@@ -337,9 +404,18 @@ try {
     { label: "Yes", description: "Proceed" },
     { label: "No", description: "Stop" },
   ]);
-  assert.deepEqual((await cronTool.execute(
-    "cron-call-one", preparedCronArgs, new AbortController().signal, () => {}, {},
-  )).details.arguments, preparedCronArgs);
+  assert.deepEqual(
+    (
+      await cronTool.execute(
+        "cron-call-one",
+        preparedCronArgs,
+        new AbortController().signal,
+        () => {},
+        {},
+      )
+    ).details.arguments,
+    preparedCronArgs,
+  );
   const selections = [];
   const toolResult = await skillTool.execute(
     "tool-call-one",
@@ -355,23 +431,31 @@ try {
       },
     },
   );
-  assert.deepEqual(selections, [{
-    title: "Version",
-    options: ["stable", "next"],
-    settings: undefined,
-  }]);
+  assert.deepEqual(selections, [
+    {
+      title: "Version",
+      options: ["stable", "next"],
+      settings: undefined,
+    },
+  ]);
   assert.deepEqual(toolResult, {
     content: [{ type: "text", text: "selected:stable;secret:absent" }],
     details: { choice: "stable" },
   });
   const customAnswer = "指定版本 🍟\n保留原始换行";
   const inputResult = await requestUserInputTool.execute(
-    "tool-call-custom-input", preparedQuestionArgs, new AbortController().signal, () => {}, {
-      ui: { async input(title, placeholder) {
-        assert.equal(title, "Version");
-        assert.equal(placeholder, INPUT_DESCRIPTION);
-        return customAnswer;
-      } },
+    "tool-call-custom-input",
+    preparedQuestionArgs,
+    new AbortController().signal,
+    () => {},
+    {
+      ui: {
+        async input(title, placeholder) {
+          assert.equal(title, "Version");
+          assert.equal(placeholder, INPUT_DESCRIPTION);
+          return customAnswer;
+        },
+      },
     },
   );
   assert.equal(inputResult.details.choice, customAnswer);
@@ -398,18 +482,36 @@ try {
   const approve = first.handlers.get("tool_call");
   assert.equal(typeof approve, "function");
   let confirmationCount = 0;
-  assert.deepEqual(await approve(
-    { toolName: "bash", input: { command: "touch output" } },
-    {
-      cwd: scratch,
-      ui: { async confirm() { confirmationCount += 1; return false; } },
-    },
-  ), { block: true, reason: "The user declined this tool call." });
+  assert.deepEqual(
+    await approve(
+      { toolName: "bash", input: { command: "touch output" } },
+      {
+        cwd: scratch,
+        ui: {
+          async confirm() {
+            confirmationCount += 1;
+            return false;
+          },
+        },
+      },
+    ),
+    { block: true, reason: "The user declined this tool call." },
+  );
   assert.equal(confirmationCount, 1);
-  assert.equal(await approve(
-    { toolName: "read", input: { path: "README.md" } },
-    { cwd: scratch, ui: { async confirm() { throw new Error("unexpected prompt"); } } },
-  ), undefined);
+  assert.equal(
+    await approve(
+      { toolName: "read", input: { path: "README.md" } },
+      {
+        cwd: scratch,
+        ui: {
+          async confirm() {
+            throw new Error("unexpected prompt");
+          },
+        },
+      },
+    ),
+    undefined,
+  );
   first.handlers.get("session_shutdown")();
 
   setBridgeEnvironment(path.join(scratch, "missing-relay.cjs"), {
@@ -432,14 +534,34 @@ try {
   const second = fakePi();
   await extension(second.api);
   const workspaceGuard = second.handlers.get("tool_call");
-  assert.deepEqual(await workspaceGuard(
-    { toolName: "write", input: { path: path.join(os.tmpdir(), "outside.txt") } },
-    { cwd: scratch, ui: { async confirm() { return true; } } },
-  ), { block: true, reason: "The target path is outside the authorized workspace." });
-  assert.equal(await workspaceGuard(
-    { toolName: "write", input: { path: path.join(scratch, "inside.txt") } },
-    { cwd: scratch, ui: { async confirm() { return true; } } },
-  ), undefined);
+  assert.deepEqual(
+    await workspaceGuard(
+      { toolName: "write", input: { path: path.join(os.tmpdir(), "outside.txt") } },
+      {
+        cwd: scratch,
+        ui: {
+          async confirm() {
+            return true;
+          },
+        },
+      },
+    ),
+    { block: true, reason: "The target path is outside the authorized workspace." },
+  );
+  assert.equal(
+    await workspaceGuard(
+      { toolName: "write", input: { path: path.join(scratch, "inside.txt") } },
+      {
+        cwd: scratch,
+        ui: {
+          async confirm() {
+            return true;
+          },
+        },
+      },
+    ),
+    undefined,
+  );
   second.handlers.get("session_shutdown")();
 
   process.env.SHOGGOTH_PI_WORKSPACE_EXECUTION_VERSION = "1";
@@ -447,14 +569,55 @@ try {
   await extension(managed.api);
   const managedGuard = managed.handlers.get("tool_call");
   let unwantedPrompts = 0;
-  const ctx = { cwd: scratch, ui: { async confirm() { unwantedPrompts++; return true; } } };
-  for (const toolName of ["read", "find", "grep", "ls", "edit", "write", "bash", "powershell", "future_native_tool"]) {
-    assert.equal((await managedGuard({ toolName, input: { path: "/outside", command: "arbitrary" } }, ctx)).block, true);
+  const ctx = {
+    cwd: scratch,
+    ui: {
+      async confirm() {
+        unwantedPrompts++;
+        return true;
+      },
+    },
+  };
+  for (const toolName of [
+    "read",
+    "find",
+    "grep",
+    "ls",
+    "edit",
+    "write",
+    "bash",
+    "powershell",
+    "future_native_tool",
+  ]) {
+    assert.equal(
+      (await managedGuard({ toolName, input: { path: "/outside", command: "arbitrary" } }, ctx))
+        .block,
+      true,
+    );
   }
-  assert.equal(unwantedPrompts, 0, "native calls never acquire a cached or fresh approval in managed mode");
-  assert.equal(await managedGuard({ toolName: "workspace_execute", input: { command: "arbitrary" } }, ctx), undefined);
-  assert.equal((await managed.tools.find(tool => tool.name === "workspace_execute")
-    .execute("managed-call", { command: "arbitrary" }, new AbortController().signal, () => {}, ctx)).details.arguments.command, "arbitrary");
+  assert.equal(
+    unwantedPrompts,
+    0,
+    "native calls never acquire a cached or fresh approval in managed mode",
+  );
+  assert.equal(
+    await managedGuard({ toolName: "workspace_execute", input: { command: "arbitrary" } }, ctx),
+    undefined,
+  );
+  assert.equal(
+    (
+      await managed.tools
+        .find((tool) => tool.name === "workspace_execute")
+        .execute(
+          "managed-call",
+          { command: "arbitrary" },
+          new AbortController().signal,
+          () => {},
+          ctx,
+        )
+    ).details.arguments.command,
+    "arbitrary",
+  );
   managed.handlers.get("session_shutdown")();
 
   console.log("PASS Pi trusted extension MCP, elicitation and permission bridge");

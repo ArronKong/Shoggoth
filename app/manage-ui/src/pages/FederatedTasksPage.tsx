@@ -28,7 +28,15 @@ import { useStickyState } from "../lib/useStickyState";
 import styles from "./FederatedTasksPage.module.css";
 import TasksPage from "./TasksPage";
 
-const STATUSES: CanonicalKanbanStatus[] = ["triage", "ready", "in_progress", "review", "blocked", "done", "archived"];
+const STATUSES: CanonicalKanbanStatus[] = [
+  "triage",
+  "ready",
+  "in_progress",
+  "review",
+  "blocked",
+  "done",
+  "archived",
+];
 
 function canCreateStatus(
   kind: FederatedKanbanSource["kind"] | undefined,
@@ -50,17 +58,26 @@ function allTasks(board?: FederatedTaskBoard): UnifiedTask[] {
   return board?.columns.flatMap((column) => column.tasks) || [];
 }
 
-function sourceFor(board: FederatedTaskBoard | undefined, task: UnifiedTask): FederatedKanbanSource | undefined {
-  return board?.project.sources.find((source) => (
-    source.backendId === task.backendId
-    && (!task.sourceBoard || source.boardId === task.sourceBoard || source.slug === task.sourceBoard)
-  ));
+function sourceFor(
+  board: FederatedTaskBoard | undefined,
+  task: UnifiedTask,
+): FederatedKanbanSource | undefined {
+  return board?.project.sources.find(
+    (source) =>
+      source.backendId === task.backendId &&
+      (!task.sourceBoard ||
+        source.boardId === task.sourceBoard ||
+        source.slug === task.sourceBoard),
+  );
 }
 
 function formatWhen(value?: number): string {
   if (!value) return "";
   return new Intl.DateTimeFormat(undefined, {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   }).format(value);
 }
 
@@ -97,7 +114,11 @@ export default function FederatedTasksPage() {
       task: query.get("task") || "",
     };
   }, []);
-  const [projectKey, setProjectKey] = useStickyState("tasks.project", "default", deepLink.project || undefined);
+  const [projectKey, setProjectKey] = useStickyState(
+    "tasks.project",
+    "default",
+    deepLink.project || undefined,
+  );
   const [projectCacheVersion, setProjectCacheVersion] = useState(0);
   const [agentFilter, setAgentFilter] = useStickyState("tasks.agent", "");
   const [query, setQuery] = useStickyState("tasks.query", "");
@@ -139,19 +160,31 @@ export default function FederatedTasksPage() {
   }, [board, refresh]);
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const filteredColumns = useMemo(() => (board?.columns || []).map((column) => ({
-    ...column,
-    tasks: column.tasks.filter((task) => (
-      (!agentFilter || task.agentKey === agentFilter)
-      && (!normalizedQuery || `${task.title} ${task.excerpt || ""} ${task.rawStatus || ""}`.toLocaleLowerCase().includes(normalizedQuery))
-    )),
-  })), [agentFilter, board, normalizedQuery]);
+  const filteredColumns = useMemo(
+    () =>
+      (board?.columns || []).map((column) => ({
+        ...column,
+        tasks: column.tasks.filter(
+          (task) =>
+            (!agentFilter || task.agentKey === agentFilter) &&
+            (!normalizedQuery ||
+              `${task.title} ${task.excerpt || ""} ${task.rawStatus || ""}`
+                .toLocaleLowerCase()
+                .includes(normalizedQuery)),
+        ),
+      })),
+    [agentFilter, board, normalizedQuery],
+  );
 
   const total = allTasks(board).length;
   const doneCount = board?.columns.find((column) => column.id === "done")?.tasks.length || 0;
-  const archivedCount = board?.columns.find((column) => column.id === "archived")?.tasks.length || 0;
+  const archivedCount =
+    board?.columns.find((column) => column.id === "archived")?.tasks.length || 0;
   const openCount = total - doneCount - archivedCount;
-  const agentByKey = useMemo(() => new Map((board?.agents || []).map((agent) => [agent.agentKey, agent])), [board]);
+  const agentByKey = useMemo(
+    () => new Map((board?.agents || []).map((agent) => [agent.agentKey, agent])),
+    [board],
+  );
 
   const [projectModal, setProjectModal] = useState(false);
   const [projectName, setProjectName] = useState("");
@@ -162,7 +195,10 @@ export default function FederatedTasksPage() {
     if (!name) return;
     setProjectSaving(true);
     try {
-      const project = await createFederatedKanbanProject({ name, description: projectDescription.trim() || undefined });
+      const project = await createFederatedKanbanProject({
+        name,
+        description: projectDescription.trim() || undefined,
+      });
       setProjectModal(false);
       setProjectName("");
       setProjectDescription("");
@@ -181,12 +217,20 @@ export default function FederatedTasksPage() {
     if (projectKey === "default" || projectDeleting) return;
     const project = board?.projects.find((row) => row.key === projectKey);
     const projectNameValue = project?.name || projectKey;
-    const backendNames = [...new Set((project?.sources || []).map((source) => source.backendName || source.backendId))];
-    const unsupportedBackends = [...new Set((project?.sources || [])
-      .filter((source) => !["workboard", "hermes"].includes(source.kind))
-      .map((source) => source.backendName || source.backendId))];
+    const backendNames = [
+      ...new Set((project?.sources || []).map((source) => source.backendName || source.backendId)),
+    ];
+    const unsupportedBackends = [
+      ...new Set(
+        (project?.sources || [])
+          .filter((source) => !["workboard", "hermes"].includes(source.kind))
+          .map((source) => source.backendName || source.backendId),
+      ),
+    ];
     if (unsupportedBackends.length > 0) {
-      toast.error(t("tasks.projectDeleteUnsupported", { backends: unsupportedBackends.join("、") }));
+      toast.error(
+        t("tasks.projectDeleteUnsupported", { backends: unsupportedBackends.join("、") }),
+      );
       return;
     }
     const accepted = await confirm({
@@ -223,7 +267,9 @@ export default function FederatedTasksPage() {
   const openCreate = (status: CanonicalKanbanStatus = "triage") => {
     const preferred = board?.agents.find((agent) => agent.agentKey === agentFilter);
     const agent = preferred
-      ? (canCreateStatus(preferred.sourceKind, status) ? preferred : undefined)
+      ? canCreateStatus(preferred.sourceKind, status)
+        ? preferred
+        : undefined
       : board?.agents.find((candidate) => canCreateStatus(candidate.sourceKind, status));
     if (!agent?.agentKey) return;
     setCreateAgent(agent.agentKey);
@@ -241,10 +287,16 @@ export default function FederatedTasksPage() {
     if (!createTitle.trim() || !createAgent) return;
     setCreating(true);
     try {
-      await measureTelemetry("task_create", board?.agents.find(agent => agent.agentKey === createAgent)?.backendId,
-        () => createFederatedTask(projectKey, createAgent, {
-          title: createTitle.trim(), body: createBody, status: createStatus,
-        }));
+      await measureTelemetry(
+        "task_create",
+        board?.agents.find((agent) => agent.agentKey === createAgent)?.backendId,
+        () =>
+          createFederatedTask(projectKey, createAgent, {
+            title: createTitle.trim(),
+            body: createBody,
+            status: createStatus,
+          }),
+      );
       setCreateModal(false);
       await refresh();
       toast.success(t("tasks.createdToast"));
@@ -293,20 +345,25 @@ export default function FederatedTasksPage() {
       ...board,
       columns: board.columns.map((column) => ({
         ...column,
-        tasks: column.id === status
-          ? [...column.tasks, { ...task, column: status }]
-          : column.tasks.filter((row) => row.taskKey !== task.taskKey),
+        tasks:
+          column.id === status
+            ? [...column.tasks, { ...task, column: status }]
+            : column.tasks.filter((row) => row.taskKey !== task.taskKey),
       })),
     };
     replace(optimistic);
-    setSelectedTask((current) => current && current.taskKey === task.taskKey ? { ...current, column: status } : current);
+    setSelectedTask((current) =>
+      current && current.taskKey === task.taskKey ? { ...current, column: status } : current,
+    );
     try {
-      await measureTelemetry("task_move", task.backendId, () => moveFederatedTask(task, status, undefined, completion));
+      await measureTelemetry("task_move", task.backendId, () =>
+        moveFederatedTask(task, status, undefined, completion),
+      );
       await refresh();
       toast.success(t("tasks.movedToast"));
     } catch (cause) {
       replace(previous);
-      setSelectedTask((current) => current?.taskKey === task.taskKey ? task : current);
+      setSelectedTask((current) => (current?.taskKey === task.taskKey ? task : current));
       toast.error(cause instanceof Error ? cause.message : String(cause));
     }
   };
@@ -315,13 +372,13 @@ export default function FederatedTasksPage() {
     <div className={`page management-page tasks-page ${styles.page}`}>
       <PageHead
         title={t("tasks.pageTitle")}
-        subtitle={(
+        subtitle={
           <div className="kb-stats">
             <span>{t("tasks.statOpen", { count: board ? openCount : "—" })}</span>
             <span>{t("tasks.statDone", { count: board ? doneCount : "—" })}</span>
             <span>{t("tasks.statTotal", { count: board ? total : "—" })}</span>
           </div>
-        )}
+        }
       />
 
       <div className={styles.projectBar}>
@@ -329,13 +386,18 @@ export default function FederatedTasksPage() {
         <span className={styles.projectSelect}>
           <Select value={projectKey} onChange={setProjectKey}>
             {(board?.projects || []).map((project) => (
-              <Option key={project.key} value={project.key}>{project.name} · {project.total}</Option>
+              <Option key={project.key} value={project.key}>
+                {project.name} · {project.total}
+              </Option>
             ))}
           </Select>
         </span>
         <span className={styles.projectCount}>{t("tasks.boardTasks", { count: total })}</span>
-        <button className="ui-cbtn ui-cbtn--sm" onClick={() => setProjectModal(true)}>{t("tasks.newProject")}</button>
+        <button type="button" className="ui-cbtn ui-cbtn--sm" onClick={() => setProjectModal(true)}>
+          {t("tasks.newProject")}
+        </button>
         <button
+          type="button"
           className="ui-cbtn ui-cbtn--sm ui-cbtn--danger"
           onClick={() => void deleteProject()}
           disabled={projectKey === "default" || projectDeleting}
@@ -351,38 +413,63 @@ export default function FederatedTasksPage() {
           <Select value={agentFilter} onChange={setAgentFilter}>
             <Option value="">{t("tasks.allAgents")}</Option>
             {(board?.agents || []).map((agent) => (
-              <Option key={agent.agentKey || `${agent.backendId}:${agent.id}`} value={agent.agentKey || ""}>
+              <Option
+                key={agent.agentKey || `${agent.backendId}:${agent.id}`}
+                value={agent.agentKey || ""}
+              >
                 {agent.name} · {agent.backendName}
               </Option>
             ))}
           </Select>
         </span>
         <span className="ui-toolbar-end">
-          <SearchCapsule value={query} onChange={setQuery} placeholder={t("tasks.searchPlaceholder")} />
-          <button className="ui-cbtn ui-cbtn--gold" onClick={() => openCreate()} disabled={!board?.agents.length}>
+          <SearchCapsule
+            value={query}
+            onChange={setQuery}
+            placeholder={t("tasks.searchPlaceholder")}
+          />
+          <button
+            type="button"
+            className="ui-cbtn ui-cbtn--gold"
+            onClick={() => openCreate()}
+            disabled={!board?.agents.length}
+          >
             {t("tasks.newTaskBtn")}
           </button>
         </span>
       </div>
 
-      {error && <div className={styles.error} role="alert">{t("tasks.error", { msg: error })}</div>}
+      {error && (
+        <div className={styles.error} role="alert">
+          {t("tasks.error", { msg: error })}
+        </div>
+      )}
       {!!board?.errors.length && (
         <div className={styles.degraded} role="status">
           {t("tasks.partialBackendError", { count: board.errors.length })}
         </div>
       )}
       {loading && !board ? (
-        <div className="page-loading"><FusionLoader label={t("common.loading")} /></div>
+        <div className="page-loading">
+          <FusionLoader label={t("common.loading")} />
+        </div>
       ) : (
         <div className={styles.boardScroller}>
           <div className={styles.board}>
             {STATUSES.map((status, index) => {
-              const column = filteredColumns.find((item) => item.id === status) || { id: status, name: status, tasks: [] };
+              const column = filteredColumns.find((item) => item.id === status) || {
+                id: status,
+                name: status,
+                tasks: [],
+              };
               const createAgents = agentFilter
                 ? board?.agents.filter((agent) => agent.agentKey === agentFilter)
                 : board?.agents;
-              const canCreateInColumn = !!createAgents?.some((agent) => canCreateStatus(agent.sourceKind, status));
+              const canCreateInColumn = !!createAgents?.some((agent) =>
+                canCreateStatus(agent.sourceKind, status),
+              );
               return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
                 <section
                   key={status}
                   className={`${styles.column} ${dragOver === status ? styles.dragOver : ""}`}
@@ -393,7 +480,9 @@ export default function FederatedTasksPage() {
                     event.preventDefault();
                     setDragOver(status);
                   }}
-                  onDragLeave={() => setDragOver((current) => current === status ? null : current)}
+                  onDragLeave={() =>
+                    setDragOver((current) => (current === status ? null : current))
+                  }
                   onDrop={(event) => {
                     event.preventDefault();
                     setDragOver(null);
@@ -402,10 +491,20 @@ export default function FederatedTasksPage() {
                   }}
                 >
                   <header className={styles.columnHead}>
-                    <span className={styles.columnTitle}><i aria-hidden="true" />{t(`tasks.unifiedColumns.${status}`)}</span>
+                    <span className={styles.columnTitle}>
+                      <i aria-hidden="true" />
+                      {t(`tasks.unifiedColumns.${status}`)}
+                    </span>
                     <span className={styles.columnCount}>{column.tasks.length}</span>
                     {canCreateInColumn && (
-                      <button className={styles.columnAdd} onClick={() => openCreate(status)} aria-label={t("tasks.createInColumn")}>＋</button>
+                      <button
+                        type="button"
+                        className={styles.columnAdd}
+                        onClick={() => openCreate(status)}
+                        aria-label={t("tasks.createInColumn")}
+                      >
+                        ＋
+                      </button>
                     )}
                   </header>
                   <div className={styles.cardList}>
@@ -417,9 +516,13 @@ export default function FederatedTasksPage() {
                           key={task.taskKey || `${task.backendId}:${task.id}`}
                           className={styles.card}
                           draggable
+                          // biome-ignore lint/a11y/noNoninteractiveTabindex: preserve baseline tabindex markup
                           tabIndex={0}
                           onDragStart={() => setDragged(task)}
-                          onDragEnd={() => { setDragged(null); setDragOver(null); }}
+                          onDragEnd={() => {
+                            setDragged(null);
+                            setDragOver(null);
+                          }}
                           onClick={() => setSelectedTask(task)}
                           onKeyDown={(event) => {
                             if (event.key === "Enter" || event.key === " ") {
@@ -429,34 +532,52 @@ export default function FederatedTasksPage() {
                           }}
                         >
                           <div className={styles.cardTopline}>
-                            <span className={styles.sourceBadge}>{source?.backendName || task.backendId}</span>
+                            <span className={styles.sourceBadge}>
+                              {source?.backendName || task.backendId}
+                            </span>
                             {task.live && <span className={styles.live}>●</span>}
                             {task.warnings && (
-                              <span className={styles.warning} title={t("tasks.attentionItems", { count: task.warnings.count })}>
+                              <span
+                                className={styles.warning}
+                                title={t("tasks.attentionItems", { count: task.warnings.count })}
+                              >
                                 ⚠ {task.warnings.count}
                               </span>
                             )}
-                            {task.rawStatus && task.rawStatus !== status && <span className={styles.rawStatus}>{task.rawStatus}</span>}
+                            {task.rawStatus && task.rawStatus !== status && (
+                              <span className={styles.rawStatus}>{task.rawStatus}</span>
+                            )}
                           </div>
                           <h3>{task.title}</h3>
                           {task.excerpt && <p>{task.excerpt}</p>}
                           {!!task.labels?.length && (
                             <div className={styles.labels}>
-                              {task.labels.map((label) => <span key={label}>{label}</span>)}
+                              {task.labels.map((label) => (
+                                <span key={label}>{label}</span>
+                              ))}
                             </div>
                           )}
                           {task.scheduledAt && (
-                            <div className={styles.schedule}>◷ {t("tasks.scheduledFor", { time: formatWhen(task.scheduledAt) })}</div>
+                            <div className={styles.schedule}>
+                              ◷ {t("tasks.scheduledFor", { time: formatWhen(task.scheduledAt) })}
+                            </div>
                           )}
                           <div className={styles.cardSignals}>
                             {task.sourceKind === "hermes" && <span>{task.id}</span>}
                             {task.tenant && <span>{task.tenant}</span>}
-                            {typeof task.priority === "number" && task.priority > 0 && <span>P{task.priority}</span>}
-                            {task.progress && task.progress.total > 0 && <span>✓ {task.progress.done}/{task.progress.total}</span>}
-                            {!!task.commentCount && <span>💬 {task.commentCount}</span>}
-                            {!!task.linkCount && task.linkCount.parents + task.linkCount.children > 0 && (
-                              <span>↔ {task.linkCount.parents + task.linkCount.children}</span>
+                            {typeof task.priority === "number" && task.priority > 0 && (
+                              <span>P{task.priority}</span>
                             )}
+                            {task.progress && task.progress.total > 0 && (
+                              <span>
+                                ✓ {task.progress.done}/{task.progress.total}
+                              </span>
+                            )}
+                            {!!task.commentCount && <span>💬 {task.commentCount}</span>}
+                            {!!task.linkCount &&
+                              task.linkCount.parents + task.linkCount.children > 0 && (
+                                <span>↔ {task.linkCount.parents + task.linkCount.children}</span>
+                              )}
                             {!!task.badges?.comments && <span>💬 {task.badges.comments}</span>}
                             {!!task.badges?.attempts && <span>↻ {task.badges.attempts}</span>}
                             {!!task.badges?.proof && <span>✓ {task.badges.proof}</span>}
@@ -465,20 +586,36 @@ export default function FederatedTasksPage() {
                             {!!task.badges?.failures && <span>✕ {task.badges.failures}</span>}
                             {task.badges?.claimed && <span>🔒</span>}
                             {task.badges?.stale && <span>⏳</span>}
-                            {formatAge(task.age?.createdAgeSeconds) && <span>{formatAge(task.age?.createdAgeSeconds)}</span>}
+                            {formatAge(task.age?.createdAgeSeconds) && (
+                              <span>{formatAge(task.age?.createdAgeSeconds)}</span>
+                            )}
                             {formatCardDate(task) && <span>{formatCardDate(task)}</span>}
                           </div>
                           <footer className={styles.cardMeta}>
                             <CardAvatar id={task.agentId} />
-                            <span>{agent?.name || task.assignee || task.agentId || t("tasks.unassigned")}</span>
-                            {task.priorityLevel && <span className={styles.metaEnd}>{t(`tasks.priority.${task.priorityLevel}`)}</span>}
+                            <span>
+                              {agent?.name ||
+                                task.assignee ||
+                                task.agentId ||
+                                t("tasks.unassigned")}
+                            </span>
+                            {task.priorityLevel && (
+                              <span className={styles.metaEnd}>
+                                {t(`tasks.priority.${task.priorityLevel}`)}
+                              </span>
+                            )}
                           </footer>
                         </article>
                       );
                     })}
                     {column.tasks.length === 0 && canCreateInColumn && (
-                      <button className={styles.emptyColumn} onClick={() => openCreate(status)}>
-                        <span>＋</span>{t("tasks.emptyColumnAction")}
+                      <button
+                        type="button"
+                        className={styles.emptyColumn}
+                        onClick={() => openCreate(status)}
+                      >
+                        <span>＋</span>
+                        {t("tasks.emptyColumnAction")}
                       </button>
                     )}
                   </div>
@@ -494,17 +631,40 @@ export default function FederatedTasksPage() {
         title={t("tasks.newProjectTitle")}
         onClose={() => setProjectModal(false)}
         dismissible={!projectSaving}
-        footer={(
+        footer={
           <>
-            <button className="ui-cbtn" onClick={() => setProjectModal(false)} disabled={projectSaving}>{t("common.cancel")}</button>
-            <button className="ui-cbtn ui-cbtn--gold" onClick={() => void createProject()} disabled={projectSaving || !projectName.trim()}>
+            <button
+              type="button"
+              className="ui-cbtn"
+              onClick={() => setProjectModal(false)}
+              disabled={projectSaving}
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              className="ui-cbtn ui-cbtn--gold"
+              onClick={() => void createProject()}
+              disabled={projectSaving || !projectName.trim()}
+            >
               {t("tasks.createProject")}
             </button>
           </>
-        )}
+        }
       >
-        <Field label={t("tasks.projectName")}><TextInput value={projectName} onChange={(event) => setProjectName(event.target.value)} autoFocus /></Field>
-        <Field label={t("tasks.boardDescField")}><TextArea value={projectDescription} onChange={(event) => setProjectDescription(event.target.value)} /></Field>
+        <Field label={t("tasks.projectName")}>
+          <TextInput
+            value={projectName}
+            onChange={(event) => setProjectName(event.target.value)}
+            autoFocus
+          />
+        </Field>
+        <Field label={t("tasks.boardDescField")}>
+          <TextArea
+            value={projectDescription}
+            onChange={(event) => setProjectDescription(event.target.value)}
+          />
+        </Field>
       </Modal>
 
       <Modal
@@ -513,42 +673,79 @@ export default function FederatedTasksPage() {
         subtitle={board?.project.name}
         onClose={() => setCreateModal(false)}
         dismissible={!creating}
-        footer={(
+        footer={
           <>
-            <button className="ui-cbtn" onClick={() => setCreateModal(false)} disabled={creating}>{t("common.cancel")}</button>
             <button
+              type="button"
+              className="ui-cbtn"
+              onClick={() => setCreateModal(false)}
+              disabled={creating}
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
               className="ui-cbtn ui-cbtn--gold"
               onClick={() => void submitCreate()}
-              disabled={creating || !createTitle.trim() || !createAgent || !canCreateStatus(selectedCreateAgent?.sourceKind, createStatus)}
+              disabled={
+                creating ||
+                !createTitle.trim() ||
+                !createAgent ||
+                !canCreateStatus(selectedCreateAgent?.sourceKind, createStatus)
+              }
             >
               {t("tasks.createTask")}
             </button>
           </>
-        )}
+        }
       >
-        <Field label={t("tasks.titleField")}><TextInput value={createTitle} onChange={(event) => setCreateTitle(event.target.value)} autoFocus /></Field>
+        <Field label={t("tasks.titleField")}>
+          <TextInput
+            value={createTitle}
+            onChange={(event) => setCreateTitle(event.target.value)}
+            autoFocus
+          />
+        </Field>
         <Field label={t("tasks.agentField")}>
           <Select value={createAgent} onChange={changeCreateAgent}>
             {(board?.agents || []).map((agent) => (
-              <Option key={agent.agentKey || agent.id} value={agent.agentKey || ""}>{agent.name} · {agent.backendName}</Option>
+              <Option key={agent.agentKey || agent.id} value={agent.agentKey || ""}>
+                {agent.name} · {agent.backendName}
+              </Option>
             ))}
           </Select>
         </Field>
         <Field label={t("tasks.statusLabel")}>
-          <Select value={createStatus} onChange={(value) => setCreateStatus(value as CanonicalKanbanStatus)}>
+          <Select
+            value={createStatus}
+            onChange={(value) => setCreateStatus(value as CanonicalKanbanStatus)}
+          >
             {STATUSES.map((status) => (
-              <Option key={status} value={status} disabled={!canCreateStatus(selectedCreateAgent?.sourceKind, status)}>
+              <Option
+                key={status}
+                value={status}
+                disabled={!canCreateStatus(selectedCreateAgent?.sourceKind, status)}
+              >
                 {t(`tasks.unifiedColumns.${status}`)}
               </Option>
             ))}
           </Select>
         </Field>
-        <Field label={t("tasks.bodyField")} hint={t("tasks.bodyHint")}><TextArea value={createBody} onChange={(event) => setCreateBody(event.target.value)} rows={8} /></Field>
+        <Field label={t("tasks.bodyField")} hint={t("tasks.bodyHint")}>
+          <TextArea
+            value={createBody}
+            onChange={(event) => setCreateBody(event.target.value)}
+            rows={8}
+          />
+        </Field>
       </Modal>
 
       {selectedTask && (
         <TasksPage
-          key={selectedTask.taskKey || `${selectedTask.backendId}:${selectedTask.sourceBoard || ""}:${selectedTask.id}`}
+          key={
+            selectedTask.taskKey ||
+            `${selectedTask.backendId}:${selectedTask.sourceBoard || ""}:${selectedTask.id}`
+          }
           detailOnly={{
             backendId: selectedTask.backendId,
             boardId: selectedTask.sourceBoard,

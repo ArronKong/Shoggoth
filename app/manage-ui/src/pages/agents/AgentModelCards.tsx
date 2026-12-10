@@ -11,7 +11,13 @@ import styles from "./AgentModelSettings.module.css";
  * 状态来自 AgentsPage 持有的 useAgentModelSettings（与 AgentMainModelField 共用同一份
  * 快照）。主模型本身在信息栅格里，不在这里。
  */
-export default function AgentModelCards({ state, hideCards = false }: { state: AgentModelSettingsState; hideCards?: boolean }) {
+export default function AgentModelCards({
+  state,
+  hideCards = false,
+}: {
+  state: AgentModelSettingsState;
+  hideCards?: boolean;
+}) {
   const { t } = useTranslation();
   const {
     supported,
@@ -61,6 +67,7 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
             })}
           </span>
           <button
+            type="button"
             className="ui-cbtn ui-cbtn--sm"
             onClick={() => void writeAux("__reset__", "", "", t("models.settings.auxResetOk"))}
             disabled={auxBusy}
@@ -78,6 +85,7 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
             <span className="ui-count">{aux.slots.length}</span>
             <span className="ui-toolbar-end">
               <button
+                type="button"
                 className="ui-cbtn ui-cbtn--sm"
                 onClick={() => void writeAux("__reset__", "", "", t("models.settings.auxResetOk"))}
                 disabled={auxBusy || !main.provider}
@@ -108,15 +116,22 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                   {!isEditing && (
                     <div className={styles.auxActions}>
                       <button
+                        type="button"
                         className="ui-cbtn ui-cbtn--sm"
                         onClick={() =>
-                          void writeAux(s.task, main.provider, main.model, t("models.settings.auxSavedOk"))
+                          void writeAux(
+                            s.task,
+                            main.provider,
+                            main.model,
+                            t("models.settings.auxSavedOk"),
+                          )
                         }
                         disabled={auxBusy || !main.provider}
                       >
                         {t("models.settings.setToMain")}
                       </button>
                       <button
+                        type="button"
                         className="ui-cbtn ui-cbtn--sm"
                         onClick={() => beginAuxEdit(s.task)}
                         disabled={auxBusy || providers.length === 0}
@@ -131,7 +146,9 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                         value={auxDraft.provider}
                         onChange={(v) => setAuxDraft({ provider: v, model: "" })}
                       >
-                        {!auxDraft.provider && <Option value="">{t("models.settings.provider")}</Option>}
+                        {!auxDraft.provider && (
+                          <Option value="">{t("models.settings.provider")}</Option>
+                        )}
                         {providers.map((p) => (
                           <Option key={p.slug || "none"} value={p.slug}>
                             {p.name || p.slug}
@@ -143,22 +160,34 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                         onChange={(v) => setAuxDraft((prev) => ({ ...prev, model: v }))}
                       >
                         {!auxDraft.model && <Option value="">{t("models.settings.model")}</Option>}
-                        {withActive(modelsForProvider(auxDraft.provider), auxDraft.model).map((m) => (
-                          <Option key={m} value={m}>
-                            {m}
-                          </Option>
-                        ))}
+                        {withActive(modelsForProvider(auxDraft.provider), auxDraft.model).map(
+                          (m) => (
+                            <Option key={m} value={m}>
+                              {m}
+                            </Option>
+                          ),
+                        )}
                       </Select>
                       <button
+                        type="button"
                         className="ui-cbtn ui-cbtn--sm ui-cbtn--gold"
                         onClick={() =>
-                          void writeAux(s.task, auxDraft.provider, auxDraft.model, t("models.settings.auxSavedOk"))
+                          void writeAux(
+                            s.task,
+                            auxDraft.provider,
+                            auxDraft.model,
+                            t("models.settings.auxSavedOk"),
+                          )
                         }
                         disabled={!auxDraft.provider || !auxDraft.model || auxBusy}
                       >
                         {t("common.apply")}
                       </button>
-                      <button className="ui-cbtn ui-cbtn--sm" onClick={() => setEditingAuxTask(null)}>
+                      <button
+                        type="button"
+                        className="ui-cbtn ui-cbtn--sm"
+                        onClick={() => setEditingAuxTask(null)}
+                      >
                         {t("common.cancel")}
                       </button>
                     </div>
@@ -178,7 +207,10 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
           </div>
           <p className="ui-hint">{t("models.settings.moaDesc")}</p>
           <div className={styles.moaToolbar}>
-            <Select value={selectedMoaPreset || moa.defaultPreset} onChange={(v) => setSelectedMoaPreset(v)}>
+            <Select
+              value={selectedMoaPreset || moa.defaultPreset}
+              onChange={(v) => setSelectedMoaPreset(v)}
+            >
               {Object.keys(moa.presets).map((name) => (
                 <Option key={name} value={name}>
                   {name}
@@ -192,13 +224,17 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
               disabled={moaBusy}
             />
             <button
+              type="button"
               className="ui-cbtn ui-cbtn--sm"
-              onClick={() => void saveMoaNow({ ...moa, defaultPreset: selectedMoaPreset || moa.defaultPreset })}
+              onClick={() =>
+                void saveMoaNow({ ...moa, defaultPreset: selectedMoaPreset || moa.defaultPreset })
+              }
               disabled={moaBusy}
             >
               {t("models.settings.moaSetDefault")}
             </button>
             <button
+              type="button"
               className="ui-cbtn ui-cbtn--sm"
               onClick={() => {
                 if (Object.keys(moa.presets).length <= 1) return;
@@ -208,10 +244,13 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                 const next: MoaConfig = {
                   ...moa,
                   presets,
-                  defaultPreset: moa.defaultPreset === selectedMoaPreset ? fallback : moa.defaultPreset,
+                  defaultPreset:
+                    moa.defaultPreset === selectedMoaPreset ? fallback : moa.defaultPreset,
                   activePreset: moa.activePreset === selectedMoaPreset ? "" : moa.activePreset,
                 };
-                setSelectedMoaPreset(Object.keys(moa.presets).find((n) => n !== selectedMoaPreset) || "");
+                setSelectedMoaPreset(
+                  Object.keys(moa.presets).find((n) => n !== selectedMoaPreset) || "",
+                );
                 void saveMoaNow(next);
               }}
               disabled={Object.keys(moa.presets).length <= 1 || moaBusy}
@@ -225,6 +264,7 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
               className={styles.moaPresetInput}
             />
             <button
+              type="button"
               className="ui-cbtn ui-cbtn--sm"
               onClick={() => {
                 const name = newMoaPresetName.trim();
@@ -243,7 +283,9 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                 setNewMoaPresetName("");
                 void saveMoaNow(next);
               }}
-              disabled={!newMoaPresetName.trim() || !!moa.presets[newMoaPresetName.trim()] || moaBusy}
+              disabled={
+                !newMoaPresetName.trim() || !!moa.presets[newMoaPresetName.trim()] || moaBusy
+              }
             >
               {t("models.settings.moaAddPreset")}
             </button>
@@ -254,6 +296,7 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
           </p>
           <div className={styles.moaSlots}>
             {currentMoaPreset.referenceModels.map((slot, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
               <div key={`${selectedMoaPreset}-${index}`} className={styles.moaSlotRow}>
                 <span className={styles.moaSlotName}>
                   {t("models.settings.moaReference", { index: index + 1 })}
@@ -270,7 +313,10 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                   }
                 >
                   {!slot.provider && <Option value="">{t("models.settings.provider")}</Option>}
-                  {withActive(moaSlotProviders.map((p) => p.slug), slot.provider).map((slug) => (
+                  {withActive(
+                    moaSlotProviders.map((p) => p.slug),
+                    slot.provider,
+                  ).map((slug) => (
                     <Option key={slug} value={slug}>
                       {moaSlotProviders.find((p) => p.slug === slug)?.name || slug}
                     </Option>
@@ -307,6 +353,7 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                   disabled={moaBusy}
                 />
                 <button
+                  type="button"
                   className="ui-cbtn ui-cbtn--sm"
                   onClick={() =>
                     updateMoaPreset((prev) => ({
@@ -322,11 +369,15 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
             ))}
             <div>
               <button
+                type="button"
                 className="ui-cbtn ui-cbtn--sm"
                 onClick={() =>
                   updateMoaPreset((prev) => ({
                     ...prev,
-                    referenceModels: [...prev.referenceModels, { ...prev.aggregator, enabled: true }],
+                    referenceModels: [
+                      ...prev.referenceModels,
+                      { ...prev.aggregator, enabled: true },
+                    ],
                   }))
                 }
                 disabled={moaBusy}
@@ -348,13 +399,14 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
                 {!currentMoaPreset.aggregator.provider && (
                   <Option value="">{t("models.settings.provider")}</Option>
                 )}
-                {withActive(moaSlotProviders.map((p) => p.slug), currentMoaPreset.aggregator.provider).map(
-                  (slug) => (
-                    <Option key={slug} value={slug}>
-                      {moaSlotProviders.find((p) => p.slug === slug)?.name || slug}
-                    </Option>
-                  ),
-                )}
+                {withActive(
+                  moaSlotProviders.map((p) => p.slug),
+                  currentMoaPreset.aggregator.provider,
+                ).map((slug) => (
+                  <Option key={slug} value={slug}>
+                    {moaSlotProviders.find((p) => p.slug === slug)?.name || slug}
+                  </Option>
+                ))}
               </Select>
               <Select
                 value={currentMoaPreset.aggregator.model}
@@ -383,65 +435,74 @@ export default function AgentModelCards({ state, hideCards = false }: { state: A
       )}
 
       {/* 后备模型链（fallback_providers；官方 FallbackModelsField 同款） */}
-      {!hideCards && <section className={styles.card}>
-        <div className="ui-secthead">
-          <span className="ui-secthead-title">{t("models.settings.fallbackTitle")}</span>
-          {fallbackRows.length > 0 && <span className="ui-count">{fallbackRows.length}</span>}
-        </div>
-        <p className="ui-hint">{t("models.settings.fallbackDesc")}</p>
-        {fallbackRows.length === 0 && <p className={styles.emptyNote}>{t("models.settings.fallbackEmpty")}</p>}
-        <div className={styles.moaSlots}>
-          {fallbackRows.map((row, index) => (
-            <div key={index} className={styles.moaSlotRow}>
-              <span className={styles.moaSlotName}>{index + 1}</span>
-              <Select
-                value={row.provider}
-                onChange={(v) =>
-                  commitFallbacks(
-                    fallbackRows.map((r, i) => (i === index ? { provider: v, model: "" } : r)),
-                  )
-                }
-              >
-                {!row.provider && <Option value="">{t("models.settings.provider")}</Option>}
-                {providers
-                  .filter((p) => p.slug)
-                  .map((p) => (
-                    <Option key={p.slug} value={p.slug}>
-                      {p.name || p.slug}
+      {!hideCards && (
+        <section className={styles.card}>
+          <div className="ui-secthead">
+            <span className="ui-secthead-title">{t("models.settings.fallbackTitle")}</span>
+            {fallbackRows.length > 0 && <span className="ui-count">{fallbackRows.length}</span>}
+          </div>
+          <p className="ui-hint">{t("models.settings.fallbackDesc")}</p>
+          {fallbackRows.length === 0 && (
+            <p className={styles.emptyNote}>{t("models.settings.fallbackEmpty")}</p>
+          )}
+          <div className={styles.moaSlots}>
+            {fallbackRows.map((row, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+              <div key={index} className={styles.moaSlotRow}>
+                <span className={styles.moaSlotName}>{index + 1}</span>
+                <Select
+                  value={row.provider}
+                  onChange={(v) =>
+                    commitFallbacks(
+                      fallbackRows.map((r, i) => (i === index ? { provider: v, model: "" } : r)),
+                    )
+                  }
+                >
+                  {!row.provider && <Option value="">{t("models.settings.provider")}</Option>}
+                  {providers
+                    .filter((p) => p.slug)
+                    .map((p) => (
+                      <Option key={p.slug} value={p.slug}>
+                        {p.name || p.slug}
+                      </Option>
+                    ))}
+                </Select>
+                <Select
+                  value={row.model}
+                  onChange={(v) =>
+                    commitFallbacks(
+                      fallbackRows.map((r, i) => (i === index ? { ...r, model: v } : r)),
+                    )
+                  }
+                >
+                  {!row.model && <Option value="">{t("models.settings.model")}</Option>}
+                  {withActive(modelsForProvider(row.provider), row.model).map((m) => (
+                    <Option key={m} value={m}>
+                      {m}
                     </Option>
                   ))}
-              </Select>
-              <Select
-                value={row.model}
-                onChange={(v) =>
-                  commitFallbacks(fallbackRows.map((r, i) => (i === index ? { ...r, model: v } : r)))
-                }
-              >
-                {!row.model && <Option value="">{t("models.settings.model")}</Option>}
-                {withActive(modelsForProvider(row.provider), row.model).map((m) => (
-                  <Option key={m} value={m}>
-                    {m}
-                  </Option>
-                ))}
-              </Select>
+                </Select>
+                <button
+                  type="button"
+                  className="ui-cbtn ui-cbtn--sm"
+                  onClick={() => commitFallbacks(fallbackRows.filter((_, i) => i !== index))}
+                >
+                  {t("models.settings.moaRemove")}
+                </button>
+              </div>
+            ))}
+            <div>
               <button
+                type="button"
                 className="ui-cbtn ui-cbtn--sm"
-                onClick={() => commitFallbacks(fallbackRows.filter((_, i) => i !== index))}
+                onClick={() => commitFallbacks([...fallbackRows, { provider: "", model: "" }])}
               >
-                {t("models.settings.moaRemove")}
+                {t("models.settings.fallbackAdd")}
               </button>
             </div>
-          ))}
-          <div>
-            <button
-              className="ui-cbtn ui-cbtn--sm"
-              onClick={() => commitFallbacks([...fallbackRows, { provider: "", model: "" }])}
-            >
-              {t("models.settings.fallbackAdd")}
-            </button>
           </div>
-        </div>
-      </section>}
+        </section>
+      )}
     </div>
   );
 }

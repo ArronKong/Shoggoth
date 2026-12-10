@@ -28,33 +28,80 @@ const MISFIRE_POLICIES = new Set(["skip", "latest", "all-bounded"]);
 const OVERLAP_POLICIES = new Set(["skip", "queue"]);
 const THREAD_POLICIES = new Set(["new", "continue"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-const GROUP_WATCH_JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const GROUP_WATCH_JOB_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const JOB_FIELDS = Object.freeze([
-  "id", "name", "enabled", "profileId", "prompt", "workspace", "schedule",
-  "misfirePolicy", "maxCatchUp", "overlapPolicy", "threadPolicy", "threadId",
-  "nextRunAt", "createdAt", "updatedAt",
+  "id",
+  "name",
+  "enabled",
+  "profileId",
+  "prompt",
+  "workspace",
+  "schedule",
+  "misfirePolicy",
+  "maxCatchUp",
+  "overlapPolicy",
+  "threadPolicy",
+  "threadId",
+  "nextRunAt",
+  "createdAt",
+  "updatedAt",
 ]);
 const OPERATION_FIELDS = Object.freeze([
-  "operationId", "kind", "fingerprint", "createdAt", "resultType", "result",
+  "operationId",
+  "kind",
+  "fingerprint",
+  "createdAt",
+  "resultType",
+  "result",
 ]);
 const CONTAINER_FIELDS = Object.freeze([
-  "version", "revision", "idempotencyFloorMs", "jobs", "operations",
+  "version",
+  "revision",
+  "idempotencyFloorMs",
+  "jobs",
+  "operations",
 ]);
 const CREATE_FIELDS = Object.freeze([
-  "operationId", "name", "enabled", "profileId", "prompt", "workspace", "schedule",
-  "misfirePolicy", "maxCatchUp", "overlapPolicy", "threadPolicy", "threadId",
-  "nextRunAt", "createdAt",
+  "operationId",
+  "name",
+  "enabled",
+  "profileId",
+  "prompt",
+  "workspace",
+  "schedule",
+  "misfirePolicy",
+  "maxCatchUp",
+  "overlapPolicy",
+  "threadPolicy",
+  "threadId",
+  "nextRunAt",
+  "createdAt",
 ]);
 const JOB_OPTIONALS = Object.freeze(["groupDelivery", "watch", "modelSelection"]);
 const UPDATE_FIELDS = Object.freeze([
-  "name", "prompt", "workspace", "schedule", "misfirePolicy", "maxCatchUp",
-  "overlapPolicy", "threadPolicy", "threadId", "nextRunAt", "watch", "modelSelection",
+  "name",
+  "prompt",
+  "workspace",
+  "schedule",
+  "misfirePolicy",
+  "maxCatchUp",
+  "overlapPolicy",
+  "threadPolicy",
+  "threadId",
+  "nextRunAt",
+  "watch",
+  "modelSelection",
 ]);
 const DERIVED_UPDATE_FIELDS = Object.freeze(UPDATE_FIELDS.filter((field) => field !== "nextRunAt"));
 const OPERATION_RESULT_TYPES = Object.freeze({
-  create_job: "job", update_job: "job", set_job_enabled: "job", set_job_next_run_at: "job", delete_job: "none",
+  create_job: "job",
+  update_job: "job",
+  set_job_enabled: "job",
+  set_job_next_run_at: "job",
+  delete_job: "none",
   update_job_derived: "job",
   set_job_enabled_derived: "job",
 });
@@ -73,8 +120,12 @@ function own(value, key) {
 
 function safeOwnDataValue(target, property) {
   try {
-    if ((typeof target !== "object" && typeof target !== "function") || target === null
-      || utilTypes.isProxy(target)) return undefined;
+    if (
+      (typeof target !== "object" && typeof target !== "function") ||
+      target === null ||
+      utilTypes.isProxy(target)
+    )
+      return undefined;
     const descriptor = Object.getOwnPropertyDescriptor(target, property);
     return descriptor && own(descriptor, "value") ? descriptor.value : undefined;
   } catch {
@@ -88,8 +139,13 @@ function snapshotOwnJson(value, ancestors = new Set()) {
     if (!Number.isFinite(value)) throw new TypeError("non-finite number");
     return value;
   }
-  if (typeof value !== "object" || utilTypes.isProxy(value) || Array.isArray(value)
-    || ancestors.has(value) || Object.getPrototypeOf(value) !== Object.prototype) {
+  if (
+    typeof value !== "object" ||
+    utilTypes.isProxy(value) ||
+    Array.isArray(value) ||
+    ancestors.has(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  ) {
     throw new TypeError("unstable JSON object");
   }
   ancestors.add(value);
@@ -100,8 +156,12 @@ function snapshotOwnJson(value, ancestors = new Set()) {
     const result = {};
     for (const key of keys) {
       const descriptor = descriptors[key];
-      if (descriptor.enumerable !== true || !own(descriptor, "value")
-        || descriptor.value === undefined) throw new TypeError("accessor or hidden field");
+      if (
+        descriptor.enumerable !== true ||
+        !own(descriptor, "value") ||
+        descriptor.value === undefined
+      )
+        throw new TypeError("accessor or hidden field");
       Object.defineProperty(result, key, {
         configurable: true,
         enumerable: true,
@@ -116,21 +176,33 @@ function snapshotOwnJson(value, ancestors = new Set()) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => own(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => own(value, field))
+  );
 }
 
 function validOpaqueId(value, maxLength = 128) {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && OPAQUE_ID_PATTERN.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    OPAQUE_ID_PATTERN.test(value)
+  );
 }
 
 function validText(value, maxBytes, nullable = false, allowEmpty = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && (allowEmpty || value.length > 0)
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    (allowEmpty || value.length > 0) &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validTimestamp(value) {
@@ -172,8 +244,13 @@ function scheduleError(corrupt = false) {
 }
 
 function normalizeScheduleData(value, corrupt = false) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) throw scheduleError(corrupt);
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    throw scheduleError(corrupt);
   if (value.kind === "at") {
     if (!exactObject(value, ["kind", "at"]) || !validTimestamp(value.at)) {
       throw scheduleError(corrupt);
@@ -181,15 +258,23 @@ function normalizeScheduleData(value, corrupt = false) {
     return { kind: "at", at: value.at };
   }
   if (value.kind === "every") {
-    if (!exactObject(value, ["kind", "everyMs", "anchorMs"])
-      || !Number.isSafeInteger(value.everyMs) || value.everyMs < MIN_EVERY_INTERVAL_MS
-      || !validTimestamp(value.anchorMs)) throw scheduleError(corrupt);
+    if (
+      !exactObject(value, ["kind", "everyMs", "anchorMs"]) ||
+      !Number.isSafeInteger(value.everyMs) ||
+      value.everyMs < MIN_EVERY_INTERVAL_MS ||
+      !validTimestamp(value.anchorMs)
+    )
+      throw scheduleError(corrupt);
     return { kind: "every", everyMs: value.everyMs, anchorMs: value.anchorMs };
   }
   if (value.kind === "cron") {
-    if (!exactObject(value, ["kind", "expr", "tz"])
-      || !validText(value.expr, 512) || !validText(value.tz, 128)
-      || /[\u0000-\u001f\u007f]/u.test(value.expr)) {
+    if (
+      !exactObject(value, ["kind", "expr", "tz"]) ||
+      !validText(value.expr, 512) ||
+      !validText(value.tz, 128) ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+      /[\u0000-\u001f\u007f]/u.test(value.expr)
+    ) {
       throw scheduleError(corrupt);
     }
     try {
@@ -205,7 +290,9 @@ function normalizeScheduleData(value, corrupt = false) {
 
 function normalizeSchedule(value, corrupt = false) {
   let snapshot;
-  try { snapshot = snapshotOwnJson(value); } catch {
+  try {
+    snapshot = snapshotOwnJson(value);
+  } catch {
     throw scheduleError(corrupt);
   }
   return normalizeScheduleData(snapshot, corrupt);
@@ -221,9 +308,7 @@ function computeNextOccurrence(schedule, afterMs, options = {}) {
     const anchor = BigInt(normalized.anchorMs);
     const every = BigInt(normalized.everyMs);
     const after = BigInt(afterMs);
-    const occurrence = after < anchor
-      ? anchor
-      : anchor + (((after - anchor) / every) + 1n) * every;
+    const occurrence = after < anchor ? anchor : anchor + ((after - anchor) / every + 1n) * every;
     return occurrence <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(occurrence) : null;
   }
   const cacheKey = `${normalized.tz}\0${normalized.expr}\0${afterMs}`;
@@ -264,21 +349,32 @@ function nextRunError(corrupt = false) {
 
 function normalizeJob(value, corrupt = false) {
   const hasGroupDelivery = value && own(value, "groupDelivery");
-  const optional = JOB_OPTIONALS.filter(field => own(value ?? {}, field));
-  if (!exactObject(value, [...JOB_FIELDS, ...optional]) || !UUID_PATTERN.test(value.id)
-    || !validText(value.name, 512) || typeof value.enabled !== "boolean"
-    || !validOpaqueId(value.profileId) || !validText(value.prompt, 1024 * 1024)
-    || !validWorkspace(value.workspace) || !MISFIRE_POLICIES.has(value.misfirePolicy)
-    || !Number.isSafeInteger(value.maxCatchUp) || value.maxCatchUp < 1 || value.maxCatchUp > 100
-    || !OVERLAP_POLICIES.has(value.overlapPolicy) || !THREAD_POLICIES.has(value.threadPolicy)
-    || !(value.threadId === null || validOpaqueId(value.threadId, 256))
-    || (value.threadPolicy === "new" && value.threadId !== null)
-    || (hasGroupDelivery && (!validGroupDelivery(value.groupDelivery) || value.threadId !== null))
-    || (optional.includes("watch") && typeof value.watch !== "boolean")
-    || (optional.includes("modelSelection") && !validCronModelSelection(value.modelSelection))
-    || !(value.nextRunAt === null || validTimestamp(value.nextRunAt))
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt) throw jobError(corrupt);
+  const optional = JOB_OPTIONALS.filter((field) => own(value ?? {}, field));
+  if (
+    !exactObject(value, [...JOB_FIELDS, ...optional]) ||
+    !UUID_PATTERN.test(value.id) ||
+    !validText(value.name, 512) ||
+    typeof value.enabled !== "boolean" ||
+    !validOpaqueId(value.profileId) ||
+    !validText(value.prompt, 1024 * 1024) ||
+    !validWorkspace(value.workspace) ||
+    !MISFIRE_POLICIES.has(value.misfirePolicy) ||
+    !Number.isSafeInteger(value.maxCatchUp) ||
+    value.maxCatchUp < 1 ||
+    value.maxCatchUp > 100 ||
+    !OVERLAP_POLICIES.has(value.overlapPolicy) ||
+    !THREAD_POLICIES.has(value.threadPolicy) ||
+    !(value.threadId === null || validOpaqueId(value.threadId, 256)) ||
+    (value.threadPolicy === "new" && value.threadId !== null) ||
+    (hasGroupDelivery && (!validGroupDelivery(value.groupDelivery) || value.threadId !== null)) ||
+    (optional.includes("watch") && typeof value.watch !== "boolean") ||
+    (optional.includes("modelSelection") && !validCronModelSelection(value.modelSelection)) ||
+    !(value.nextRunAt === null || validTimestamp(value.nextRunAt)) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    throw jobError(corrupt);
   let schedule;
   try {
     schedule = normalizeScheduleData(value.schedule, corrupt);
@@ -289,14 +385,16 @@ function normalizeJob(value, corrupt = false) {
   const result = {
     ...Object.fromEntries(JOB_FIELDS.map((field) => [field, value[field]])),
     schedule,
-    ...Object.fromEntries(optional.map(field => [field, clone(value[field])])),
+    ...Object.fromEntries(optional.map((field) => [field, clone(value[field])])),
   };
   if (!result.enabled) {
     if (result.nextRunAt !== null) throw nextRunError(corrupt);
     return result;
   }
   let expected;
-  try { expected = computeNextOccurrence(schedule, result.updatedAt, { normalized: true }); } catch {
+  try {
+    expected = computeNextOccurrence(schedule, result.updatedAt, { normalized: true });
+  } catch {
     throw nextRunError(corrupt);
   }
   if (expected === null || result.nextRunAt !== expected) throw nextRunError(corrupt);
@@ -304,35 +402,58 @@ function normalizeJob(value, corrupt = false) {
 }
 
 function validGroupDelivery(value) {
-  return exactObject(value, ["ownerScope", "groupId", "memberId", "messageId", "watch"])
-    && validOpaqueId(value.ownerScope) && value.ownerScope.startsWith("ga1:")
-    && [value.groupId, value.memberId, value.messageId].every(id => validOpaqueId(id))
-    && typeof value.watch === "boolean";
+  return (
+    exactObject(value, ["ownerScope", "groupId", "memberId", "messageId", "watch"]) &&
+    validOpaqueId(value.ownerScope) &&
+    value.ownerScope.startsWith("ga1:") &&
+    [value.groupId, value.memberId, value.messageId].every((id) => validOpaqueId(id)) &&
+    typeof value.watch === "boolean"
+  );
 }
 
 function groupJobId(profileId, target) {
-  const bytes = crypto.createHash("sha256")
-    .update(JSON.stringify(["shoggoth-group-cron", profileId, target.ownerScope, target.groupId, target.messageId]))
+  const bytes = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        "shoggoth-group-cron",
+        profileId,
+        target.ownerScope,
+        target.groupId,
+        target.messageId,
+      ]),
+    )
     .digest();
   bytes[6] = (bytes[6] & 0x0f) | 0x80;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  return bytes.toString("hex", 0, 16).replace(/^(........)(....)(....)(....)(............)$/u, "$1-$2-$3-$4-$5");
+  return bytes
+    .toString("hex", 0, 16)
+    .replace(/^(........)(....)(....)(....)(............)$/u, "$1-$2-$3-$4-$5");
 }
 
 function normalizeOperationShape(value, corrupt = false, resultTypes = OPERATION_RESULT_TYPES) {
-  const invalid = () => cronError(
-    corrupt ? "CRON_STORE_CORRUPT" : "CRON_OPERATION_INVALID",
-    corrupt ? "Native Cron Operation 损坏" : "Cron operation 输入无效",
-  );
-  if (!exactObject(value, OPERATION_FIELDS) || !validOpaqueId(value.operationId)
-    || !own(resultTypes, value.kind) || !SHA256_PATTERN.test(value.fingerprint)
-    || !validTimestamp(value.createdAt) || !["job", "none"].includes(value.resultType)
-    || resultTypes[value.kind] !== value.resultType
-    || (value.resultType === "none" && value.result !== null)) throw invalid();
+  const invalid = () =>
+    cronError(
+      corrupt ? "CRON_STORE_CORRUPT" : "CRON_OPERATION_INVALID",
+      corrupt ? "Native Cron Operation 损坏" : "Cron operation 输入无效",
+    );
+  if (
+    !exactObject(value, OPERATION_FIELDS) ||
+    !validOpaqueId(value.operationId) ||
+    !own(resultTypes, value.kind) ||
+    !SHA256_PATTERN.test(value.fingerprint) ||
+    !validTimestamp(value.createdAt) ||
+    !["job", "none"].includes(value.resultType) ||
+    resultTypes[value.kind] !== value.resultType ||
+    (value.resultType === "none" && value.result !== null)
+  )
+    throw invalid();
   let result = null;
   if (value.resultType === "job") {
     if (value.result === null) throw invalid();
-    try { result = normalizeJob(value.result, corrupt); } catch (error) {
+    try {
+      result = normalizeJob(value.result, corrupt);
+    } catch (error) {
       if (corrupt) throw invalid();
       throw error;
     }
@@ -352,22 +473,32 @@ function normalizeOperation(value, corrupt = false) {
 }
 
 function normalizeMap(value, limit, normalize, label, idField) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).length > limit) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Object.keys(value).length > limit
+  ) {
     throw cronError("CRON_STORE_CORRUPT", `${label} 容器损坏`);
   }
-  return Object.fromEntries(Object.entries(value).map(([id, raw]) => {
-    const item = normalize(raw, true);
-    if (item[idField] !== id) throw cronError("CRON_STORE_CORRUPT", `${label} 索引损坏`);
-    return [id, item];
-  }));
+  return Object.fromEntries(
+    Object.entries(value).map(([id, raw]) => {
+      const item = normalize(raw, true);
+      if (item[idField] !== id) throw cronError("CRON_STORE_CORRUPT", `${label} 索引损坏`);
+      return [id, item];
+    }),
+  );
 }
 
 function validateContainerShape(value, version, operationNormalizer) {
-  if (!exactObject(value, [...CONTAINER_FIELDS, "tombstones"]) || value.version !== version
-    || !Number.isSafeInteger(value.revision) || value.revision < 0
-    || !validTimestamp(value.idempotencyFloorMs)) {
+  if (
+    !exactObject(value, [...CONTAINER_FIELDS, "tombstones"]) ||
+    value.version !== version ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 0 ||
+    !validTimestamp(value.idempotencyFloorMs)
+  ) {
     throw cronError("CRON_STORE_CORRUPT", "Native Cron 容器损坏");
   }
   const jobs = normalizeMap(value.jobs, DEFAULT_CAPACITIES.jobs, normalizeJob, "Cron Job", "id");
@@ -378,19 +509,31 @@ function validateContainerShape(value, version, operationNormalizer) {
     "Cron Operation",
     "operationId",
   );
-  if (Object.values(operations).some((operation) => (
-    operation.createdAt < value.idempotencyFloorMs
-  ))) throw cronError("CRON_STORE_CORRUPT", "Cron Operation 超出幂等窗口");
-  const tombstones = normalizeMap(value.tombstones, DEFAULT_CAPACITIES.operations, item => {
-    const optional = own(item ?? {}, "groupBound") ? ["groupBound"] : [];
-    if (!exactObject(item, ["id", "profileId", "name", "deletedAt", "operationId", ...optional])
-      || !UUID_PATTERN.test(item.id) || !validOpaqueId(item.profileId) || !validOpaqueId(item.operationId)
-      || (item.groupBound !== undefined && item.groupBound !== true)
-      || typeof item.name !== "string" || item.name.length > 512 || !validTimestamp(item.deletedAt) || jobs[item.id]) {
-      throw cronError("CRON_STORE_CORRUPT", "Cron 删除记录损坏");
-    }
-    return clone(item);
-  }, "Cron tombstone", "id");
+  if (Object.values(operations).some((operation) => operation.createdAt < value.idempotencyFloorMs))
+    throw cronError("CRON_STORE_CORRUPT", "Cron Operation 超出幂等窗口");
+  const tombstones = normalizeMap(
+    value.tombstones,
+    DEFAULT_CAPACITIES.operations,
+    (item) => {
+      const optional = own(item ?? {}, "groupBound") ? ["groupBound"] : [];
+      if (
+        !exactObject(item, ["id", "profileId", "name", "deletedAt", "operationId", ...optional]) ||
+        !UUID_PATTERN.test(item.id) ||
+        !validOpaqueId(item.profileId) ||
+        !validOpaqueId(item.operationId) ||
+        (item.groupBound !== undefined && item.groupBound !== true) ||
+        typeof item.name !== "string" ||
+        item.name.length > 512 ||
+        !validTimestamp(item.deletedAt) ||
+        jobs[item.id]
+      ) {
+        throw cronError("CRON_STORE_CORRUPT", "Cron 删除记录损坏");
+      }
+      return clone(item);
+    },
+    "Cron tombstone",
+    "id",
+  );
   // Preserve the route of older deleted jobs while their operation receipts are still available.
   for (const { result } of Object.values(operations)) {
     const tombstone = result?.groupDelivery && tombstones[result.id];
@@ -413,14 +556,17 @@ function validateContainer(value) {
 function canonicalJson(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(value).sort().map((key) => (
-    `${JSON.stringify(key)}:${canonicalJson(value[key])}`
-  )).join(",")}}`;
+  return `{${Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+    .join(",")}}`;
 }
 
 function fingerprintOperation(kind, input) {
   let snapshot;
-  try { snapshot = snapshotOwnJson(input); } catch {
+  try {
+    snapshot = snapshotOwnJson(input);
+  } catch {
     throw cronError("CRON_OPERATION_INVALID", "Cron operation 输入无效");
   }
   return fingerprintOperationData(kind, snapshot);
@@ -434,7 +580,9 @@ function assertNoSensitive(value, matcher, location = "payload", seen = new Set(
   if (typeof value === "string") {
     if (matcher) {
       let sensitive;
-      try { sensitive = matcher(value); } catch {
+      try {
+        sensitive = matcher(value);
+      } catch {
         throw cronError("CRON_SENSITIVE_CHECK_FAILED", "敏感值判定器执行失败");
       }
       if (sensitive === true) throw cronError("CRON_SENSITIVE_VALUE", "拒绝持久化敏感值");
@@ -447,12 +595,24 @@ function assertNoSensitive(value, matcher, location = "payload", seen = new Set(
   }
   seen.add(value);
   if (Array.isArray(value)) {
-    value.forEach((item, index) => assertNoSensitive(item, matcher, `${location}[${index}]`, seen));
+    value.forEach((item, index) => {
+      assertNoSensitive(item, matcher, `${location}[${index}]`, seen);
+    });
   } else {
     for (const [key, item] of Object.entries(value)) {
       const normalized = key.toLowerCase().replace(/[^a-z0-9]/gu, "");
-      if (["token", "apikey", "authorization", "secret", "password", "credential", "privatekey", "cookie"]
-        .some((term) => normalized.includes(term))) {
+      if (
+        [
+          "token",
+          "apikey",
+          "authorization",
+          "secret",
+          "password",
+          "credential",
+          "privatekey",
+          "cookie",
+        ].some((term) => normalized.includes(term))
+      ) {
         throw cronError("CRON_SENSITIVE_FIELD", `拒绝持久化敏感字段: ${location}.${key}`);
       }
       assertNoSensitive(item, matcher, `${location}.${key}`, seen);
@@ -463,9 +623,13 @@ function assertNoSensitive(value, matcher, location = "payload", seen = new Set(
 
 function normalizeCapacities(input) {
   if (input === undefined) return { ...DEFAULT_CAPACITIES };
-  if (!input || typeof input !== "object" || Array.isArray(input)
-    || Object.getPrototypeOf(input) !== Object.prototype
-    || Object.keys(input).some((key) => !own(DEFAULT_CAPACITIES, key))) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.getPrototypeOf(input) !== Object.prototype ||
+    Object.keys(input).some((key) => !own(DEFAULT_CAPACITIES, key))
+  ) {
     throw cronError("CRON_CAPACITY_INVALID", "Cron 容量配置无效");
   }
   const result = { ...DEFAULT_CAPACITIES };
@@ -493,8 +657,11 @@ class NativeCronStore {
     this.filePath = path.join(this.paths.stateDir, "native-cron.json");
     this.fs = options.fs || fs;
     this.atomicWrite = options.atomicWrite || atomicWritePrivateFile;
-    this.authorizations = new CronAuthorizationStore({ paths: this.paths, fs: this.fs,
-      atomicWrite: options.authorizationAtomicWrite || atomicWritePrivateFile });
+    this.authorizations = new CronAuthorizationStore({
+      paths: this.paths,
+      fs: this.fs,
+      atomicWrite: options.authorizationAtomicWrite || atomicWritePrivateFile,
+    });
     this.recovery = new NativeCronRecoveryStore(this.paths);
     this.acquireWriterLease = options.acquireWriterLease || acquirePrivateWriterLease;
     this.profileExists = options.profileExists;
@@ -534,10 +701,14 @@ class NativeCronStore {
       }
       const stat = statIfExists(this.fs, this.filePath);
       const openTime = this.#currentTime();
-      const parsed = stat ? this.#parse(readPrivateFile(this.filePath, {
-        fs: this.fs,
-        maxBytes: MAX_NATIVE_CRON_STORE_BYTES,
-      })) : this.#emptyContainer();
+      const parsed = stat
+        ? this.#parse(
+            readPrivateFile(this.filePath, {
+              fs: this.fs,
+              maxBytes: MAX_NATIVE_CRON_STORE_BYTES,
+            }),
+          )
+        : this.#emptyContainer();
       this.container = parsed;
       this.authorizations.open();
       assertNoSensitive(this.container, this.isSensitiveValue);
@@ -557,9 +728,15 @@ class NativeCronStore {
       } catch (releaseError) {
         this.writerLease = lease;
         this.cleanupPending = true;
-        const cleanupError = cronError("LEASE_RELEASE_FAILED", "NativeCronStore writer lease 清理失败");
+        const cleanupError = cronError(
+          "LEASE_RELEASE_FAILED",
+          "NativeCronStore writer lease 清理失败",
+        );
         cleanupError.cause = releaseError;
-        throw new AggregateError([openError, cleanupError], "NativeCronStore open 与 lease 清理均失败");
+        throw new AggregateError(
+          [openError, cleanupError],
+          "NativeCronStore open 与 lease 清理均失败",
+        );
       }
       this.writerLease = null;
       this.cleanupPending = false;
@@ -571,7 +748,9 @@ class NativeCronStore {
     this.recovery.close();
     const lease = this.writerLease;
     if (lease) {
-      try { lease.release(); } catch (error) {
+      try {
+        lease.release();
+      } catch (error) {
         this.cleanupPending = true;
         throw error;
       }
@@ -594,16 +773,21 @@ class NativeCronStore {
       if (!this.#profileExists(input.profileId)) {
         throw cronError("CRON_REFERENCE_INVALID", "Cron Job.profileId 不存在");
       }
-      const id = input.groupDelivery?.watch ? groupJobId(input.profileId, input.groupDelivery)
+      const id = input.groupDelivery?.watch
+        ? groupJobId(input.profileId, input.groupDelivery)
         : this.#newId({ ...candidate.jobs, ...candidate.tombstones });
       if (candidate.jobs[id]) {
         const existing = candidate.jobs[id];
-        if (existing.profileId !== input.profileId || canonicalJson(existing.groupDelivery) !== canonicalJson(input.groupDelivery)) {
+        if (
+          existing.profileId !== input.profileId ||
+          canonicalJson(existing.groupDelivery) !== canonicalJson(input.groupDelivery)
+        ) {
           throw cronError("CRON_ID_CONFLICT", "Cron Job 与群消息归属冲突");
         }
         return existing;
       }
-      if (candidate.tombstones[id]) throw cronError("CRON_JOB_NOT_FOUND", "该群消息的 Cron Job 已删除");
+      if (candidate.tombstones[id])
+        throw cronError("CRON_JOB_NOT_FOUND", "该群消息的 Cron Job 已删除");
       this.#assertCapacity(candidate, "jobs");
       const job = normalizeJob({
         id,
@@ -621,7 +805,9 @@ class NativeCronStore {
         nextRunAt: input.nextRunAt,
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
-        ...Object.fromEntries(JOB_OPTIONALS.filter(field => own(input, field)).map(field => [field, input[field]])),
+        ...Object.fromEntries(
+          JOB_OPTIONALS.filter((field) => own(input, field)).map((field) => [field, input[field]]),
+        ),
       });
       candidate.jobs[job.id] = job;
       return job;
@@ -630,8 +816,11 @@ class NativeCronStore {
 
   updateJob(input) {
     input = this.#assertMutationBase(input, ["operationId", "jobId", "patch", "createdAt"]);
-    if (!UUID_PATTERN.test(input.jobId) || !this.#validPatch(input.patch)
-      || (own(input.patch, "schedule") && !own(input.patch, "nextRunAt"))) {
+    if (
+      !UUID_PATTERN.test(input.jobId) ||
+      !this.#validPatch(input.patch) ||
+      (own(input.patch, "schedule") && !own(input.patch, "nextRunAt"))
+    ) {
       throw cronError("CRON_JOB_INVALID", "updateJob 输入无效");
     }
     const patch = clone(input.patch);
@@ -662,9 +851,7 @@ class NativeCronStore {
       const updatedAt = Math.max(job.updatedAt, input.createdAt);
       const merged = { ...job, ...patch, updatedAt };
       // Controller 级输入不携带派生字段；在同一候选快照中从最终状态固定 nextRunAt。
-      const nextRunAt = merged.enabled
-        ? computeNextOccurrence(merged.schedule, updatedAt)
-        : null;
+      const nextRunAt = merged.enabled ? computeNextOccurrence(merged.schedule, updatedAt) : null;
       const updated = normalizeJob({ ...merged, nextRunAt });
       candidate.jobs[job.id] = updated;
       return updated;
@@ -673,11 +860,18 @@ class NativeCronStore {
 
   setJobEnabled(input) {
     input = this.#assertMutationBase(input, [
-      "operationId", "jobId", "enabled", "nextRunAt", "createdAt",
+      "operationId",
+      "jobId",
+      "enabled",
+      "nextRunAt",
+      "createdAt",
     ]);
-    if (!UUID_PATTERN.test(input.jobId) || typeof input.enabled !== "boolean"
-      || !(input.nextRunAt === null || validTimestamp(input.nextRunAt))
-      || (!input.enabled && input.nextRunAt !== null)) {
+    if (
+      !UUID_PATTERN.test(input.jobId) ||
+      typeof input.enabled !== "boolean" ||
+      !(input.nextRunAt === null || validTimestamp(input.nextRunAt)) ||
+      (!input.enabled && input.nextRunAt !== null)
+    ) {
       throw cronError("CRON_NEXT_RUN_INVALID", "nextRunAt 与 enabled 不一致");
     }
     return this.#mutate("set_job_enabled", input, (candidate) => {
@@ -703,9 +897,7 @@ class NativeCronStore {
       const job = candidate.jobs[input.jobId];
       if (!job) throw cronError("CRON_JOB_NOT_FOUND", "Cron Job 不存在");
       const updatedAt = Math.max(job.updatedAt, input.createdAt);
-      const nextRunAt = input.enabled
-        ? computeNextOccurrence(job.schedule, updatedAt)
-        : null;
+      const nextRunAt = input.enabled ? computeNextOccurrence(job.schedule, updatedAt) : null;
       const updated = normalizeJob({
         ...job,
         enabled: input.enabled,
@@ -719,8 +911,10 @@ class NativeCronStore {
 
   setJobNextRunAt(input) {
     input = this.#assertMutationBase(input, ["operationId", "jobId", "nextRunAt", "createdAt"]);
-    if (!UUID_PATTERN.test(input.jobId)
-      || !(input.nextRunAt === null || validTimestamp(input.nextRunAt))) {
+    if (
+      !UUID_PATTERN.test(input.jobId) ||
+      !(input.nextRunAt === null || validTimestamp(input.nextRunAt))
+    ) {
       throw cronError("CRON_JOB_INVALID", "setJobNextRunAt 输入无效");
     }
     return this.#mutate("set_job_next_run_at", input, (candidate) => {
@@ -748,10 +942,19 @@ class NativeCronStore {
       if (candidate.tombstones[input.jobId]) return null;
       const job = candidate.jobs[input.jobId];
       if (!job) throw cronError("CRON_JOB_NOT_FOUND", "Cron Job 不存在");
-      if (Object.keys(candidate.tombstones).length >= DEFAULT_CAPACITIES.operations) throw cronError("CRON_CAPACITY", "Cron 删除记录已满");
-      candidate.tombstones = { ...candidate.tombstones, [job.id]: { id: job.id, profileId: job.profileId,
-        name: job.name, deletedAt: input.createdAt, operationId: input.operationId,
-        ...(job.groupDelivery ? { groupBound: true } : {}) } };
+      if (Object.keys(candidate.tombstones).length >= DEFAULT_CAPACITIES.operations)
+        throw cronError("CRON_CAPACITY", "Cron 删除记录已满");
+      candidate.tombstones = {
+        ...candidate.tombstones,
+        [job.id]: {
+          id: job.id,
+          profileId: job.profileId,
+          name: job.name,
+          deletedAt: input.createdAt,
+          operationId: input.operationId,
+          ...(job.groupDelivery ? { groupBound: true } : {}),
+        },
+      };
       delete candidate.jobs[input.jobId];
       return null;
     });
@@ -761,11 +964,17 @@ class NativeCronStore {
     this.#assertOpen();
     if (!validOpaqueId(profileId)) throw cronError("CRON_JOB_INVALID", "Profile 无效");
     const candidate = { ...this.container, revision: this.container.revision + 1 };
-    candidate.jobs = Object.fromEntries(Object.entries(this.container.jobs)
-      .filter(([, job]) => job.profileId !== profileId));
-    candidate.operations = Object.fromEntries(Object.entries(this.container.operations)
-      .filter(([, operation]) => operation.result?.profileId !== profileId));
-    candidate.tombstones = Object.fromEntries(Object.entries(this.container.tombstones).filter(([, item]) => item.profileId !== profileId));
+    candidate.jobs = Object.fromEntries(
+      Object.entries(this.container.jobs).filter(([, job]) => job.profileId !== profileId),
+    );
+    candidate.operations = Object.fromEntries(
+      Object.entries(this.container.operations).filter(
+        ([, operation]) => operation.result?.profileId !== profileId,
+      ),
+    );
+    candidate.tombstones = Object.fromEntries(
+      Object.entries(this.container.tombstones).filter(([, item]) => item.profileId !== profileId),
+    );
     this.container = this.#write(candidate);
   }
 
@@ -774,21 +983,32 @@ class NativeCronStore {
     if (!UUID_PATTERN.test(jobId)) throw cronError("CRON_JOB_INVALID", "jobId 无效");
     return clone(this.container.jobs[jobId] || null);
   }
-  getJobTombstone(jobId) { this.#assertOpen(); return clone(this.container.tombstones[jobId] || null); }
+  getJobTombstone(jobId) {
+    this.#assertOpen();
+    return clone(this.container.tombstones[jobId] || null);
+  }
 
   isGroupBoundJob(jobId) {
     this.#assertOpen();
     const job = this.container.jobs[jobId];
     if (job) return Boolean(job.groupDelivery);
     // Group watches have reserved deterministic v8 IDs, including older tombstones.
-    return this.container.tombstones[jobId]?.groupBound === true || GROUP_WATCH_JOB_ID_PATTERN.test(jobId);
+    return (
+      this.container.tombstones[jobId]?.groupBound === true ||
+      GROUP_WATCH_JOB_ID_PATTERN.test(jobId)
+    );
   }
 
   authorizationScope(jobId, profileId, prompt, modelSelection) {
     this.#assertOpen();
     const job = this.container.jobs[jobId];
-    if (!job || job.profileId !== profileId || job.prompt !== prompt
-      || !sameCronModel(job.modelSelection, modelSelection)) return null;
+    if (
+      !job ||
+      job.profileId !== profileId ||
+      job.prompt !== prompt ||
+      !sameCronModel(job.modelSelection, modelSelection)
+    )
+      return null;
     return this.authorizations.scope(job);
   }
 
@@ -809,19 +1029,26 @@ class NativeCronStore {
 
   getOperation(operationId) {
     this.#assertOpen();
-    return Object.hasOwn(this.container.operations, operationId) ? clone(this.container.operations[operationId]) : null;
+    return Object.hasOwn(this.container.operations, operationId)
+      ? clone(this.container.operations[operationId])
+      : null;
   }
 
   listJobs(query = {}) {
     this.#assertOpen();
-    if (!query || typeof query !== "object" || Array.isArray(query)
-      || Object.getPrototypeOf(query) !== Object.prototype
-      || Object.keys(query).some((key) => !["profileId", "enabled"].includes(key))
-      || (own(query, "profileId") && !validOpaqueId(query.profileId))
-      || (own(query, "enabled") && typeof query.enabled !== "boolean")) {
+    if (
+      !query ||
+      typeof query !== "object" ||
+      Array.isArray(query) ||
+      Object.getPrototypeOf(query) !== Object.prototype ||
+      Object.keys(query).some((key) => !["profileId", "enabled"].includes(key)) ||
+      (own(query, "profileId") && !validOpaqueId(query.profileId)) ||
+      (own(query, "enabled") && typeof query.enabled !== "boolean")
+    ) {
       throw cronError("CRON_JOB_INVALID", "Cron Job 查询无效");
     }
-    return Object.values(this.container.jobs).map(clone)
+    return Object.values(this.container.jobs)
+      .map(clone)
       .filter((job) => !own(query, "profileId") || job.profileId === query.profileId)
       .filter((job) => !own(query, "enabled") || job.enabled === query.enabled)
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
@@ -830,13 +1057,20 @@ class NativeCronStore {
   #assertMutationBase(input, fields, optionalFields = []) {
     this.#assertOpen();
     let snapshot;
-    try { snapshot = snapshotOwnJson(input); } catch {
+    try {
+      snapshot = snapshotOwnJson(input);
+    } catch {
       throw cronError("CRON_OPERATION_INVALID", "Cron operation 输入无效");
     }
     assertNoSensitive(snapshot, this.isSensitiveValue);
-    if (!exactObject(snapshot, [...fields, ...optionalFields.filter(field => own(snapshot ?? {}, field))])
-      || !validOpaqueId(snapshot.operationId)
-      || !validTimestamp(snapshot.createdAt)) {
+    if (
+      !exactObject(snapshot, [
+        ...fields,
+        ...optionalFields.filter((field) => own(snapshot ?? {}, field)),
+      ]) ||
+      !validOpaqueId(snapshot.operationId) ||
+      !validTimestamp(snapshot.createdAt)
+    ) {
       throw cronError("CRON_OPERATION_INVALID", "Cron operation 输入无效");
     }
     return snapshot;
@@ -846,34 +1080,53 @@ class NativeCronStore {
     try {
       normalizeJob({
         id: "00000000-0000-4000-8000-000000000000",
-        ...Object.fromEntries(JOB_FIELDS.slice(1).map((field) => [
-          field,
-          field === "updatedAt" ? input.createdAt : input[field],
-        ])),
-        ...Object.fromEntries(JOB_OPTIONALS.filter(field => own(input, field)).map(field => [field, input[field]])),
+        ...Object.fromEntries(
+          JOB_FIELDS.slice(1).map((field) => [
+            field,
+            field === "updatedAt" ? input.createdAt : input[field],
+          ]),
+        ),
+        ...Object.fromEntries(
+          JOB_OPTIONALS.filter((field) => own(input, field)).map((field) => [field, input[field]]),
+        ),
       });
     } catch (error) {
-      if (["CRON_SCHEDULE_INVALID", "CRON_NEXT_RUN_INVALID"]
-        .includes(safeOwnDataValue(error, "code"))) throw error;
+      if (
+        ["CRON_SCHEDULE_INVALID", "CRON_NEXT_RUN_INVALID"].includes(safeOwnDataValue(error, "code"))
+      )
+        throw error;
       throw cronError("CRON_JOB_INVALID", "createJob 输入无效");
     }
   }
 
   #validPatch(value, allowedFields = UPDATE_FIELDS) {
-    if (!value || typeof value !== "object" || Array.isArray(value)
-      || Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).length === 0
-      || Object.keys(value).some((key) => !allowedFields.includes(key))) return false;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype ||
+      Object.keys(value).length === 0 ||
+      Object.keys(value).some((key) => !allowedFields.includes(key))
+    )
+      return false;
     if (own(value, "name") && !validText(value.name, 512)) return false;
     if (own(value, "watch") && typeof value.watch !== "boolean") return false;
-    if (own(value, "modelSelection") && !validCronModelSelection(value.modelSelection)) return false;
+    if (own(value, "modelSelection") && !validCronModelSelection(value.modelSelection))
+      return false;
     if (own(value, "prompt") && !validText(value.prompt, 1024 * 1024)) return false;
     if (own(value, "workspace") && !validWorkspace(value.workspace)) return false;
     if (own(value, "misfirePolicy") && !MISFIRE_POLICIES.has(value.misfirePolicy)) return false;
-    if (own(value, "maxCatchUp") && (!Number.isSafeInteger(value.maxCatchUp)
-      || value.maxCatchUp < 1 || value.maxCatchUp > 100)) return false;
+    if (
+      own(value, "maxCatchUp") &&
+      (!Number.isSafeInteger(value.maxCatchUp) || value.maxCatchUp < 1 || value.maxCatchUp > 100)
+    )
+      return false;
     if (own(value, "overlapPolicy") && !OVERLAP_POLICIES.has(value.overlapPolicy)) return false;
     if (own(value, "threadPolicy") && !THREAD_POLICIES.has(value.threadPolicy)) return false;
-    if (own(value, "threadId") && !(value.threadId === null || validOpaqueId(value.threadId, 256))) {
+    if (
+      own(value, "threadId") &&
+      !(value.threadId === null || validOpaqueId(value.threadId, 256))
+    ) {
       return false;
     }
     if (own(value, "nextRunAt") && !(value.nextRunAt === null || validTimestamp(value.nextRunAt))) {
@@ -885,12 +1138,15 @@ class NativeCronStore {
   #mutate(kind, input, apply) {
     const fingerprint = fingerprintOperationData(kind, input);
     const existing = own(this.container.operations, input.operationId)
-      ? this.container.operations[input.operationId] : null;
+      ? this.container.operations[input.operationId]
+      : null;
     if (existing && (existing.kind !== kind || existing.fingerprint !== fingerprint)) {
       throw cronError("CRON_OPERATION_ID_CONFLICT", "operationId 已用于不同操作");
     }
     let time;
-    try { time = this.#currentTime(); } catch (error) {
+    try {
+      time = this.#currentTime();
+    } catch (error) {
       if (existing && existing.createdAt >= this.container.idempotencyFloorMs) {
         return clone(existing.result);
       }
@@ -930,7 +1186,9 @@ class NativeCronStore {
   }
 
   #profileExists(profileId) {
-    try { return this.profileExists(profileId) === true; } catch {
+    try {
+      return this.profileExists(profileId) === true;
+    } catch {
       throw cronError("CRON_REFERENCE_CHECK_FAILED", "Profile 引用校验失败");
     }
   }
@@ -953,7 +1211,9 @@ class NativeCronStore {
 
   #currentTime() {
     let value;
-    try { value = this.now(); } catch {
+    try {
+      value = this.now();
+    } catch {
       throw cronError("CRON_TIMESTAMP_INVALID", "本地时钟无效");
     }
     if (!validTimestamp(value) || value > Number.MAX_SAFE_INTEGER - MAX_OPERATION_FUTURE_SKEW_MS) {
@@ -973,10 +1233,15 @@ class NativeCronStore {
       this.container.idempotencyFloorMs,
       Math.max(0, time - IDEMPOTENCY_WINDOW_MS),
     );
-    const operations = Object.fromEntries(Object.entries(this.container.operations)
-      .filter(([, operation]) => operation.createdAt >= floor));
-    if (floor === this.container.idempotencyFloorMs
-      && Object.keys(operations).length === Object.keys(this.container.operations).length) {
+    const operations = Object.fromEntries(
+      Object.entries(this.container.operations).filter(
+        ([, operation]) => operation.createdAt >= floor,
+      ),
+    );
+    if (
+      floor === this.container.idempotencyFloorMs &&
+      Object.keys(operations).length === Object.keys(this.container.operations).length
+    ) {
       return this.container;
     }
     return {
@@ -993,7 +1258,8 @@ class NativeCronStore {
       return validateContainer(value);
     } catch (error) {
       const code = safeOwnDataValue(error, "code");
-      if (["CRON_STORE_CORRUPT", "CRON_WRITE_FAILED", "STORE_COMMIT_UNCERTAIN"].includes(code)) throw error;
+      if (["CRON_STORE_CORRUPT", "CRON_WRITE_FAILED", "STORE_COMMIT_UNCERTAIN"].includes(code))
+        throw error;
       if (typeof code === "string" && code.startsWith("UNSAFE_")) throw error;
       throw cronError("CRON_STORE_CORRUPT", "Native Cron 容器损坏");
     }
@@ -1023,7 +1289,8 @@ class NativeCronStore {
         this.commitUncertain = true;
         this.container = this.#emptyContainer();
         const uncertain = cronError(
-          "CRON_COMMIT_UNCERTAIN", "Native Cron 提交状态不确定，必须重新打开",
+          "CRON_COMMIT_UNCERTAIN",
+          "Native Cron 提交状态不确定，必须重新打开",
         );
         uncertain.committedUncertain = true;
         throw uncertain;

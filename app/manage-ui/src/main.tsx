@@ -20,17 +20,24 @@ const DesktopInspiration = lazy(async () => {
   const [page] = await Promise.all([import("./pages/DesktopInspiration"), loadInspirationFonts()]);
   return page;
 });
-const desktopInspiration = window.location.hash.split('?')[0] === '#/desktop-inspiration';
-if (desktopInspiration) document.documentElement.setAttribute('data-desktop-inspiration', '');
+const desktopInspiration = window.location.hash.split("?")[0] === "#/desktop-inspiration";
+if (desktopInspiration) document.documentElement.setAttribute("data-desktop-inspiration", "");
 
 function getDesktopStartupAppearance() {
-  const desktop = (window as Window & { openclawDesktop?: { getConfig?: () => Partial<Pick<AppConfig, "theme" | "locale">> } }).openclawDesktop;
+  const desktop = (
+    window as Window & {
+      openclawDesktop?: { getConfig?: () => Partial<Pick<AppConfig, "theme" | "locale">> };
+    }
+  ).openclawDesktop;
   try {
     // Electron preload already read the current config from Main for this window.
     const appearance = desktop?.getConfig?.();
     return appearance?.theme && typeof appearance.locale === "string"
-      ? { theme: appearance.theme, locale: appearance.locale } : null;
-  } catch { return null; }
+      ? { theme: appearance.theme, locale: appearance.locale }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 // Apply the cached theme before first render (index.html already seeded the
@@ -40,7 +47,7 @@ async function bootstrap() {
   const localePreload = ensureLocaleLoaded(resolveInitialLng());
   if (!desktopInspiration) preloadNavigationPage(window.location.hash.slice(1));
   try {
-    const config = getDesktopStartupAppearance() ?? await getConfig();
+    const config = getDesktopStartupAppearance() ?? (await getConfig());
     setTheme(config.theme || "system");
     await applyConfiguredLocale(config.locale);
   } catch {
@@ -55,7 +62,13 @@ async function bootstrap() {
           <UiProvider>
             <SystemIssueToasts />
             <LocalFileLinks />
-            {desktopInspiration ? <Suspense fallback={null}><DesktopInspiration /></Suspense> : <App />}
+            {desktopInspiration ? (
+              <Suspense fallback={null}>
+                <DesktopInspiration />
+              </Suspense>
+            ) : (
+              <App />
+            )}
           </UiProvider>
         </NavigationGuardProvider>
       </HashRouter>
@@ -64,7 +77,9 @@ async function bootstrap() {
 
   if (!desktopInspiration) {
     window.setTimeout(() => {
-      void import("./lib/oauthAccountQuota").then(({ warmOAuthAccountQuotas }) => warmOAuthAccountQuotas()).catch(() => {});
+      void import("./lib/oauthAccountQuota")
+        .then(({ warmOAuthAccountQuotas }) => warmOAuthAccountQuotas())
+        .catch(() => {});
     }, 1_000);
   }
 }

@@ -20,7 +20,8 @@ export function ChartCard({ children }: { children: React.ReactNode }): React.JS
 
   const handlePointerOver = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "touch") return;
-    const label = (event.target as Element).closest<HTMLElement>("[data-spk-chart-label]")?.dataset.spkChartLabel;
+    const label = (event.target as Element).closest<HTMLElement>("[data-spk-chart-label]")?.dataset
+      .spkChartLabel;
     setHoverLabel(label ?? null);
   };
 
@@ -32,7 +33,11 @@ export function ChartCard({ children }: { children: React.ReactNode }): React.JS
       onScrollCapture={() => setHoverLabel(null)}
     >
       {children}
-      {hoverLabel ? <div className="spk-chart-tooltip spk-chart-tooltip--label" aria-hidden="true">{hoverLabel}</div> : null}
+      {hoverLabel ? (
+        <div className="spk-chart-tooltip spk-chart-tooltip--label" aria-hidden="true">
+          {hoverLabel}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -67,18 +72,18 @@ function niceCeiling(maxVal: number): number {
   return step * base;
 }
 
-function fmtTick(
-  v: number,
-  format?: (n: number) => string,
-  unit?: string,
-): string {
+function fmtTick(v: number, format?: (n: number) => string, unit?: string): string {
   if (format) return format(v);
-  const rounded = Math.abs(v) >= 100 ? Math.round(v).toLocaleString("en-US") : Number(v.toFixed(2)).toString();
+  const rounded =
+    Math.abs(v) >= 100 ? Math.round(v).toLocaleString("en-US") : Number(v.toFixed(2)).toString();
   return unit ? `${rounded}${unit}` : rounded;
 }
 
 const AXIS_FONT_SIZE = 11.5;
-const compactTick = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const compactTick = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
 let textMeasureContext: CanvasRenderingContext2D | null | undefined;
 
 function measureChartText(label: string, family: string, size: number, weight = 400): number {
@@ -105,7 +110,14 @@ function fitAxisLabel(label: string, available: number, family: string): string 
   return characters.slice(0, start).join("") + "…";
 }
 
-function ColumnAxisLabel({ label, text, x, y, fill, anchor }: {
+function ColumnAxisLabel({
+  label,
+  text,
+  x,
+  y,
+  fill,
+  anchor,
+}: {
   label: string;
   text: string;
   x: number;
@@ -128,11 +140,7 @@ function ColumnAxisLabel({ label, text, x, y, fill, anchor }: {
   );
 }
 
-export function Legend({
-  names,
-  comparison = [],
-  dots = false,
-}: LegendProps): React.JSX.Element {
+export function Legend({ names, comparison = [], dots = false }: LegendProps): React.JSX.Element {
   const theme = useGrokTheme();
   const compSet = new Set(comparison);
   let colorIdx = 0;
@@ -185,8 +193,20 @@ export function Bars({ bars, emphasis }: BarsProps): React.JSX.Element | null {
               : theme.dataviz.singleSeriesRest;
 
           return (
-            <div key={`${bar.label}-${i}`} style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, fontSize: 13.5, lineHeight: "19px" }}>
+            <div
+              key={`${bar.label}-${i}`}
+              style={{ display: "flex", flexDirection: "column", gap: 5 }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "baseline",
+                  gap: 12,
+                  fontSize: 13.5,
+                  lineHeight: "19px",
+                }}
+              >
                 <span
                   style={{
                     color: theme.text.primary,
@@ -199,8 +219,20 @@ export function Bars({ bars, emphasis }: BarsProps): React.JSX.Element | null {
                 >
                   {bar.label}
                 </span>
-                <span style={{ display: "inline-flex", gap: 6, flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
-                  <span style={{ color: isNeg ? theme.text.danger : theme.text.primary, fontWeight: 500 }}>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    gap: 6,
+                    flexShrink: 0,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  <span
+                    style={{
+                      color: isNeg ? theme.text.danger : theme.text.primary,
+                      fontWeight: 500,
+                    }}
+                  >
                     {valid ? bar.display : "—"}
                   </span>
                   {bar.meta ? <span style={{ color: theme.text.tertiary }}>{bar.meta}</span> : null}
@@ -264,7 +296,12 @@ export function Columns({ points, emphasis }: ColumnsProps): React.JSX.Element |
   return (
     <ChartCard>
       <div ref={wrapRef} style={{ position: "relative", width: "100%" }}>
-        <svg width={width} height={totalH} style={{ display: "block", overflow: "visible" }}>
+        <svg
+          aria-hidden="true"
+          width={width}
+          height={totalH}
+          style={{ display: "block", overflow: "visible" }}
+        >
           <line
             x1={0}
             x2={width}
@@ -288,10 +325,10 @@ export function Columns({ points, emphasis }: ColumnsProps): React.JSX.Element |
                 : theme.dataviz.singleSeriesRest;
             const showLabel =
               i === 0 || i === count - 1 || i === defaultEmph || i % labelEvery === 0;
-            const showValue =
-              isHover || (count <= 7 && valid) || (i === defaultEmph && valid);
+            const showValue = isHover || (count <= 7 && valid) || (i === defaultEmph && valid);
 
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
               <g
                 key={`${pt.label}-${i}`}
                 onMouseEnter={() => setHoverIdx(i)}
@@ -353,7 +390,10 @@ export function StackedBars({ series, bars }: StackedBarsProps): React.JSX.Eleme
   if (!bars || bars.length === 0) return null;
 
   const totals = bars.map((b) =>
-    b.values.reduce((acc, v, idx) => (idx < series.length && Number.isFinite(v) && v > 0 ? acc + v : acc), 0),
+    b.values.reduce(
+      (acc, v, idx) => (idx < series.length && Number.isFinite(v) && v > 0 ? acc + v : acc),
+      0,
+    ),
   );
   const maxTotal = Math.max(...totals, 1e-9);
 
@@ -364,10 +404,26 @@ export function StackedBars({ series, bars }: StackedBarsProps): React.JSX.Eleme
         {bars.map((bar, rIdx) => {
           const total = totals[rIdx];
           return (
-            <div key={`${bar.label}-${rIdx}`} style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, lineHeight: "19px" }}>
+            <div
+              key={`${bar.label}-${rIdx}`}
+              style={{ display: "flex", flexDirection: "column", gap: 5 }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: 13.5,
+                  lineHeight: "19px",
+                }}
+              >
                 <span style={{ color: theme.text.primary }}>{bar.label}</span>
-                <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", fontWeight: 500 }}>
+                <span
+                  style={{
+                    color: theme.text.secondary,
+                    fontVariantNumeric: "tabular-nums",
+                    fontWeight: 500,
+                  }}
+                >
                   {bar.display ?? String(total)}
                 </span>
               </div>
@@ -402,7 +458,11 @@ export function StackedBars({ series, bars }: StackedBarsProps): React.JSX.Eleme
   );
 }
 
-function monotoneTangent(previous: number | undefined, current: number, next: number | undefined): number {
+function monotoneTangent(
+  previous: number | undefined,
+  current: number,
+  next: number | undefined,
+): number {
   if (previous === undefined) return (next ?? current) - current;
   if (next === undefined) return current - previous;
 
@@ -439,7 +499,8 @@ export function LineChart({
   const dataMin = allValues.length ? Math.min(...allValues) : 0;
   const dataMax = allValues.length ? Math.max(...allValues) : 100;
   const yMax = Number.isFinite(ceiling) ? Math.max(ceiling, dataMax) : niceCeiling(dataMax);
-  const rawFloor = floor !== undefined && Number.isFinite(floor) ? Math.min(floor, dataMin) : Math.min(0, dataMin);
+  const rawFloor =
+    floor !== undefined && Number.isFinite(floor) ? Math.min(floor, dataMin) : Math.min(0, dataMin);
   const yMin = rawFloor < yMax ? rawFloor : yMax - 1;
   const ySpan = Math.max(yMax - yMin, 1e-9);
 
@@ -501,7 +562,9 @@ export function LineChart({
   const legendComparison: number[] = [];
   if (labels?.[0]) legendNames.push(labels[0]);
   else if (lines.length > 0) legendNames.push("系列 1");
-  lines.forEach((l) => legendNames.push(l.label));
+  lines.forEach((l) => {
+    legendNames.push(l.label);
+  });
   if (secondary?.label) {
     legendComparison.push(legendNames.length);
     legendNames.push(secondary.label);
@@ -513,6 +576,7 @@ export function LineChart({
   return (
     <ChartCard>
       {showLegend ? <Legend names={legendNames} comparison={legendComparison} /> : null}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
       <div
         ref={wrapRef}
         style={{ position: "relative", width: "100%", userSelect: "none" }}
@@ -525,10 +589,19 @@ export function LineChart({
           setHoverIdx(idx);
         }}
       >
-        <svg width={width} height={totalH} style={{ display: "block", overflow: "visible" }}>
+        <svg
+          aria-hidden="true"
+          width={width}
+          height={totalH}
+          style={{ display: "block", overflow: "visible" }}
+        >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={theme.dataviz.categorical[0]} stopOpacity={theme.kind === "dark" ? 0.26 : 0.16} />
+              <stop
+                offset="0%"
+                stopColor={theme.dataviz.categorical[0]}
+                stopOpacity={theme.kind === "dark" ? 0.26 : 0.16}
+              />
               <stop offset="100%" stopColor={theme.dataviz.categorical[0]} stopOpacity={0} />
             </linearGradient>
           </defs>
@@ -601,19 +674,25 @@ export function LineChart({
           {annotations.map((ann, aIdx) => {
             let idx = 0;
             if (ann.at === "zero") {
-              const found = mainVals.findIndex((v, i) => i > 0 && ((mainVals[i - 1] < 0 && v >= 0) || (mainVals[i - 1] > 0 && v <= 0)));
+              const found = mainVals.findIndex(
+                (v, i) =>
+                  i > 0 && ((mainVals[i - 1] < 0 && v >= 0) || (mainVals[i - 1] > 0 && v <= 0)),
+              );
               idx = found >= 0 ? found : 0;
             } else {
               idx = Math.max(0, Math.min(n - 1, ann.at));
             }
-            const seriesVals = ann.line && ann.line > 0 ? lines[ann.line - 1]?.values ?? mainVals : mainVals;
+            const seriesVals =
+              ann.line && ann.line > 0 ? (lines[ann.line - 1]?.values ?? mainVals) : mainVals;
             const val = ann.value ?? seriesVals[Math.round(idx)];
             if (!Number.isFinite(val)) return null;
             const ax = xAt(idx);
             const ay = yAt(val);
             const anchorRight = ax > leftGutter + plotW * 0.65;
             const placeAbove = ay > topPad + plotH * 0.42;
-            const ty = placeAbove ? Math.max(topPad + 12, ay - 24) : Math.min(topPad + plotH - 6, ay + 26);
+            const ty = placeAbove
+              ? Math.max(topPad + 12, ay - 24)
+              : Math.min(topPad + plotH - 6, ay + 26);
             return (
               <g key={aIdx}>
                 <circle
@@ -735,17 +814,46 @@ export function LineChart({
             <div style={{ fontWeight: 600, marginBottom: 4, color: theme.text.secondary }}>
               {points[hoverIdx]?.label || `点 #${hoverIdx + 1}`}
             </div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <span style={{ width: 8, height: 8, borderRadius: 99, background: theme.dataviz.categorical[0] }} />
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 99,
+                    background: theme.dataviz.categorical[0],
+                  }}
+                />
                 <span>{labels?.[0] || "主系列"}</span>
               </span>
               <strong>{fmtTick(mainVals[hoverIdx], format, unit)}</strong>
             </div>
             {lines.map((l, idx) => (
-              <div key={idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div
+                key={idx}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ width: 8, height: 8, borderRadius: 99, background: seriesColor(theme, idx + 1) }} />
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 99,
+                      background: seriesColor(theme, idx + 1),
+                    }}
+                  />
                   <span>{l.label}</span>
                 </span>
                 <strong>{fmtTick(l.values[hoverIdx], format, unit)}</strong>
@@ -776,16 +884,27 @@ export function ColumnSeries({
   const maxData = stacked
     ? Math.max(
         ...labels.map((_, i) =>
-          series.reduce((sum, s) => sum + (Number.isFinite(s.values[i]) && s.values[i] > 0 ? s.values[i] : 0), 0),
+          series.reduce(
+            (sum, s) => sum + (Number.isFinite(s.values[i]) && s.values[i] > 0 ? s.values[i] : 0),
+            0,
+          ),
         ),
       )
     : Math.max(...series.flatMap((s) => s.values.filter(Number.isFinite)), 0);
   const yMax = Math.max(ceiling ?? niceCeiling(maxData), maxData, reference?.value ?? 0, 1e-9);
 
-  const yTicks = [0, yMax / 2, yMax].map(value => ({ value, label: fmtTick(value, format, unit) }));
+  const yTicks = [0, yMax / 2, yMax].map((value) => ({
+    value,
+    label: fmtTick(value, format, unit),
+  }));
   const measure = (label: string) => measureChartText(label, theme.font.family, AXIS_FONT_SIZE);
-  const leftGutter = Math.min(Math.max(44, Math.max(...yTicks.map(tick => measure(tick.label))) + 12), width / 3);
-  const rightPad = reference ? Math.min(Math.max(64, measure(reference.label) + 10), width / 3) : Math.min(12, width / 6);
+  const leftGutter = Math.min(
+    Math.max(44, Math.max(...yTicks.map((tick) => measure(tick.label))) + 12),
+    width / 3,
+  );
+  const rightPad = reference
+    ? Math.min(Math.max(64, measure(reference.label) + 10), width / 3)
+    : Math.min(12, width / 6);
   const topPad = 14;
   const bottomPad = 26;
   const plotW = width - leftGutter - rightPad;
@@ -798,12 +917,19 @@ export function ColumnSeries({
     <ChartCard>
       {legend ? <Legend names={series.map((s) => s.name)} /> : null}
       <div ref={wrapRef} style={{ position: "relative", width: "100%" }}>
-        <svg width={width} height={totalH} fontFamily={theme.font.family} style={{ display: "block" }}>
+        <svg
+          aria-hidden="true"
+          width={width}
+          height={totalH}
+          fontFamily={theme.font.family}
+          style={{ display: "block" }}
+        >
           {yTicks.map(({ value, label }, i) => {
             const available = leftGutter - 12;
-            const compact = !format && measure(label) > available
-              ? compactTick.format(value) + (unit ?? "")
-              : label;
+            const compact =
+              !format && measure(label) > available
+                ? compactTick.format(value) + (unit ?? "")
+                : label;
             return (
               <g key={i}>
                 <line
@@ -841,12 +967,19 @@ export function ColumnSeries({
               const bw = Math.min(34, slotW, Math.max(8, slotW * 0.56));
               let acc = 0;
               return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
                 <g
                   key={gIdx}
                   onMouseEnter={() => setHoverIdx(gIdx)}
                   onMouseLeave={() => setHoverIdx(null)}
                 >
-                  <rect x={gx} y={topPad} width={slotW} height={plotH + bottomPad} fill="transparent" />
+                  <rect
+                    x={gx}
+                    y={topPad}
+                    width={slotW}
+                    height={plotH + bottomPad}
+                    fill="transparent"
+                  />
                   {series.map((s, sIdx) => {
                     const v = s.values[gIdx];
                     if (!Number.isFinite(v) || v <= 0) return null;
@@ -876,12 +1009,19 @@ export function ColumnSeries({
             const bw = step - Math.min(3, step / 2);
             const startX = gx + (slotW - groupW) / 2;
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
               <g
                 key={gIdx}
                 onMouseEnter={() => setHoverIdx(gIdx)}
                 onMouseLeave={() => setHoverIdx(null)}
               >
-                <rect x={gx} y={topPad} width={slotW} height={plotH + bottomPad} fill="transparent" />
+                <rect
+                  x={gx}
+                  y={topPad}
+                  width={slotW}
+                  height={plotH + bottomPad}
+                  fill="transparent"
+                />
                 {series.map((s, sIdx) => {
                   const v = s.values[gIdx];
                   if (!Number.isFinite(v)) return null;
@@ -943,7 +1083,14 @@ export function ColumnSeries({
             {series.map((s, idx) => (
               <div key={idx} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ width: 8, height: 8, borderRadius: 2, background: seriesColor(theme, idx) }} />
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 2,
+                      background: seriesColor(theme, idx),
+                    }}
+                  />
                   <span>{s.name}</span>
                 </span>
                 <strong>{fmtTick(s.values[hoverIdx], format, unit)}</strong>
@@ -980,13 +1127,13 @@ export function Pie({ parts, total, label }: PieProps): React.JSX.Element | null
   const circ = 2 * Math.PI * r;
   let offset = 0;
 
-  const centerText =
-    total === true ? sum.toLocaleString("en-US") : total ? String(total) : null;
+  const centerText = total === true ? sum.toLocaleString("en-US") : total ? String(total) : null;
   // Leave room for the text's four corners, including when a segment thickens on hover.
   const safeRadius = r - hoverStrokeW / 2 - 3;
   const textHalfHeight = label ? 18 : 10;
   const centerWidth = 2 * Math.sqrt(safeRadius ** 2 - textHalfHeight ** 2);
-  const fitsCenter = centerText !== null &&
+  const fitsCenter =
+    centerText !== null &&
     measureChartText(centerText, theme.font.family, 16, 600) <= centerWidth &&
     (!label || measureChartText(label, theme.font.family, 11) <= centerWidth);
 
@@ -1002,6 +1149,7 @@ export function Pie({ parts, total, label }: PieProps): React.JSX.Element | null
       >
         <div style={{ width: size, maxWidth: "100%", flexShrink: 0, marginInline: "auto" }}>
           <svg
+            aria-hidden="true"
             width={size}
             height={size}
             viewBox={`0 0 ${size} ${size}`}
@@ -1016,6 +1164,7 @@ export function Pie({ parts, total, label }: PieProps): React.JSX.Element | null
               const color = seriesColor(theme, i);
               const dimmed = hoverIdx !== null && hoverIdx !== i;
               return (
+                // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
                 <circle
                   key={`${part.label}-${i}`}
                   cx={size / 2}
@@ -1028,7 +1177,10 @@ export function Pie({ parts, total, label }: PieProps): React.JSX.Element | null
                   strokeDashoffset={-segOffset}
                   transform={`rotate(-90 ${size / 2} ${size / 2})`}
                   opacity={dimmed ? 0.35 : 1}
-                  style={{ transition: "opacity 140ms ease, stroke-width 140ms ease", cursor: "pointer" }}
+                  style={{
+                    transition: "opacity 140ms ease, stroke-width 140ms ease",
+                    cursor: "pointer",
+                  }}
                   onMouseEnter={() => setHoverIdx(i)}
                   onMouseLeave={() => setHoverIdx(null)}
                 />
@@ -1056,19 +1208,26 @@ export function Pie({ parts, total, label }: PieProps): React.JSX.Element | null
           {centerText && !fitsCenter ? (
             <div className="spk-pie-summary">
               <strong>{centerText}</strong>
-              {label ? (
-                <span>{label}</span>
-              ) : null}
+              {label ? <span>{label}</span> : null}
             </div>
           ) : null}
         </div>
 
-        <div style={{ flex: "1 1 160px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div
+          style={{
+            flex: "1 1 160px",
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
           {folded.map((part, i) => {
             const pct = Math.round((part.value / sum) * 100);
             const disp = part.display ?? part.value.toLocaleString("en-US");
             const showPct = !disp.includes("%");
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
               <div
                 key={`${part.label}-${i}`}
                 onMouseEnter={() => setHoverIdx(i)}
@@ -1085,12 +1244,41 @@ export function Pie({ parts, total, label }: PieProps): React.JSX.Element | null
                 }}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: 99, background: seriesColor(theme, i), flexShrink: 0 }} />
+                  <span
+                    style={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: 99,
+                      background: seriesColor(theme, i),
+                      flexShrink: 0,
+                    }}
+                  />
                   <span style={{ overflowWrap: "anywhere" }}>{part.label}</span>
                 </span>
-                <span style={{ display: "inline-flex", gap: 8, maxWidth: "65%", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                  <span style={{ minWidth: 0, overflowWrap: "anywhere", fontWeight: 500, color: theme.text.primary }}>{disp}</span>
-                  {showPct ? <span style={{ color: theme.text.tertiary, minWidth: 32, textAlign: "right" }}>{pct}%</span> : null}
+                <span
+                  style={{
+                    display: "inline-flex",
+                    gap: 8,
+                    maxWidth: "65%",
+                    textAlign: "right",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  <span
+                    style={{
+                      minWidth: 0,
+                      overflowWrap: "anywhere",
+                      fontWeight: 500,
+                      color: theme.text.primary,
+                    }}
+                  >
+                    {disp}
+                  </span>
+                  {showPct ? (
+                    <span style={{ color: theme.text.tertiary, minWidth: 32, textAlign: "right" }}>
+                      {pct}%
+                    </span>
+                  ) : null}
                 </span>
               </div>
             );
@@ -1119,10 +1307,18 @@ export function Scatter({
   const xs = valid.map((p) => p.x);
   const ys = valid.map((p) => p.y);
   const xMin = xAxis?.floor !== undefined ? Math.min(xAxis.floor, ...xs) : Math.min(0, ...xs);
-  const xMax = xAxis?.ceiling !== undefined ? Math.max(xAxis.ceiling, ...xs) : niceCeiling(Math.max(...xs) * 1.1);
+  const xMax =
+    xAxis?.ceiling !== undefined
+      ? Math.max(xAxis.ceiling, ...xs)
+      : niceCeiling(Math.max(...xs) * 1.1);
   const yMin = yAxis?.floor !== undefined ? Math.min(yAxis.floor, ...ys) : Math.min(0, ...ys);
-  const yMax = yAxis?.ceiling !== undefined ? Math.max(yAxis.ceiling, ...ys) : niceCeiling(Math.max(...ys) * 1.1);
-  const sizes = valid.map((p) => p.size).filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+  const yMax =
+    yAxis?.ceiling !== undefined
+      ? Math.max(yAxis.ceiling, ...ys)
+      : niceCeiling(Math.max(...ys) * 1.1);
+  const sizes = valid
+    .map((p) => p.size)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
   const maxSize = sizes.length ? Math.max(...sizes) : 1;
 
   const leftGutter = 46;
@@ -1160,11 +1356,28 @@ export function Scatter({
     <ChartCard>
       {legend && seriesNames.length > 0 ? <Legend names={seriesNames} dots /> : null}
       <div ref={wrapRef} style={{ position: "relative", width: "100%" }}>
-        <svg width={width} height={totalH} style={{ display: "block", overflow: "visible" }}>
+        <svg
+          aria-hidden="true"
+          width={width}
+          height={totalH}
+          style={{ display: "block", overflow: "visible" }}
+        >
           {[yMin, (yMin + yMax) / 2, yMax].map((t, i) => (
             <g key={i}>
-              <line x1={leftGutter} x2={leftGutter + plotW} y1={yAt(t)} y2={yAt(t)} stroke={theme.border.subtle} />
-              <text x={leftGutter - 8} y={yAt(t) + 4} textAnchor="end" fill={theme.text.tertiary} fontSize={11.5}>
+              <line
+                x1={leftGutter}
+                x2={leftGutter + plotW}
+                y1={yAt(t)}
+                y2={yAt(t)}
+                stroke={theme.border.subtle}
+              />
+              <text
+                x={leftGutter - 8}
+                y={yAt(t) + 4}
+                textAnchor="end"
+                fill={theme.text.tertiary}
+                fontSize={11.5}
+              >
                 {fmtTick(t, yAxis?.format, yAxis?.unit)}
               </text>
             </g>
@@ -1198,6 +1411,7 @@ export function Scatter({
             const r = p.size ? 5 + Math.sqrt(Math.max(0, p.size) / maxSize) * 9 : 6;
             const isHover = hoverIdx === i;
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
               <circle
                 key={i}
                 cx={xAt(p.x)}
@@ -1217,11 +1431,20 @@ export function Scatter({
 
         {hoverIdx !== null ? (
           <div className="spk-chart-tooltip" style={{ top: 8, right: 8 }}>
-            {valid[hoverIdx].label ? <div style={{ fontWeight: 600, marginBottom: 3 }}>{valid[hoverIdx].label}</div> : null}
-            <div>{xAxis?.name || "x"}: {fmtTick(valid[hoverIdx].x, xAxis?.format, xAxis?.unit)}</div>
-            <div>{yAxis?.name || "y"}: {fmtTick(valid[hoverIdx].y, yAxis?.format, yAxis?.unit)}</div>
+            {valid[hoverIdx].label ? (
+              <div style={{ fontWeight: 600, marginBottom: 3 }}>{valid[hoverIdx].label}</div>
+            ) : null}
+            <div>
+              {xAxis?.name || "x"}: {fmtTick(valid[hoverIdx].x, xAxis?.format, xAxis?.unit)}
+            </div>
+            <div>
+              {yAxis?.name || "y"}: {fmtTick(valid[hoverIdx].y, yAxis?.format, yAxis?.unit)}
+            </div>
             {valid[hoverIdx].size !== undefined ? (
-              <div>{sizeMeasure?.name || "Size"}: {fmtTick(valid[hoverIdx].size!, sizeMeasure?.format, sizeMeasure?.unit)}</div>
+              <div>
+                {sizeMeasure?.name || "Size"}:{" "}
+                {fmtTick(valid[hoverIdx].size!, sizeMeasure?.format, sizeMeasure?.unit)}
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -1247,7 +1470,17 @@ export function Heatmap({ rows, columns, values, max }: HeatmapProps): React.JSX
 
   return (
     <ChartCard>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, marginBottom: 12, fontSize: 11.5, color: theme.text.tertiary }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-end",
+          gap: 6,
+          marginBottom: 12,
+          fontSize: 11.5,
+          color: theme.text.tertiary,
+        }}
+      >
         <span>少</span>
         {ramp.map((c, i) => (
           <span key={i} style={{ width: 12, height: 12, borderRadius: 3, background: c }} />
@@ -1260,7 +1493,15 @@ export function Heatmap({ rows, columns, values, max }: HeatmapProps): React.JSX
             <tr>
               <th style={{ width: 56 }} />
               {columns.map((col, i) => (
-                <th key={i} style={{ fontSize: 12, fontWeight: 400, color: theme.text.tertiary, paddingBottom: 4 }}>
+                <th
+                  key={i}
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 400,
+                    color: theme.text.tertiary,
+                    paddingBottom: 4,
+                  }}
+                >
                   {col}
                 </th>
               ))}
@@ -1269,7 +1510,14 @@ export function Heatmap({ rows, columns, values, max }: HeatmapProps): React.JSX
           <tbody>
             {rows.map((row, r) => (
               <tr key={r}>
-                <td style={{ fontSize: 12, color: theme.text.secondary, paddingRight: 8, whiteSpace: "nowrap" }}>
+                <td
+                  style={{
+                    fontSize: 12,
+                    color: theme.text.secondary,
+                    paddingRight: 8,
+                    whiteSpace: "nowrap",
+                  }}
+                >
                   {row}
                 </td>
                 {columns.map((col, c) => {
@@ -1354,19 +1602,44 @@ export function CalendarHeatmap({
     <ChartCard>
       <div style={{ overflowX: "auto" }}>
         <div style={{ display: "inline-flex", gap: 4, alignItems: "flex-start" }}>
-          <div style={{ display: "grid", gridTemplateRows: "repeat(7, 13px)", gap: 3, paddingRight: 4, fontSize: 10.5, color: theme.text.tertiary, lineHeight: "13px" }}>
-            <span>一</span><span /><span>三</span><span /><span>五</span><span /><span />
+          <div
+            style={{
+              display: "grid",
+              gridTemplateRows: "repeat(7, 13px)",
+              gap: 3,
+              paddingRight: 4,
+              fontSize: 10.5,
+              color: theme.text.tertiary,
+              lineHeight: "13px",
+            }}
+          >
+            <span>一</span>
+            <span />
+            <span>三</span>
+            <span />
+            <span>五</span>
+            <span />
+            <span />
           </div>
           {weeks.map((wk, wIdx) => (
-            <div key={wIdx} style={{ display: "grid", gridTemplateRows: "repeat(7, 13px)", gap: 3 }}>
+            <div
+              key={wIdx}
+              style={{ display: "grid", gridTemplateRows: "repeat(7, 13px)", gap: 3 }}
+            >
               {wk.map((cell) => {
                 const color = !cell.inRange
                   ? "transparent"
                   : cell.value <= 0
                     ? theme.fill.secondary
-                    : ramp[Math.min(ramp.length - 1, Math.max(1, Math.ceil((cell.value / topVal) * (ramp.length - 1))))];
+                    : ramp[
+                        Math.min(
+                          ramp.length - 1,
+                          Math.max(1, Math.ceil((cell.value / topVal) * (ramp.length - 1))),
+                        )
+                      ];
                 const label = cell.inRange ? `${cell.date}: ${cell.value}` : undefined;
                 return (
+                  // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
                   <span
                     key={cell.date}
                     role={cell.inRange ? "img" : undefined}
@@ -1386,11 +1659,24 @@ export function CalendarHeatmap({
           ))}
         </div>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, fontSize: 12, color: theme.text.tertiary, flexWrap: "wrap", gap: 8 }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginTop: 10,
+          fontSize: 12,
+          color: theme.text.tertiary,
+          flexWrap: "wrap",
+          gap: 8,
+        }}
+      >
         <span>{note || ""}</span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
           <span>少</span>
-          <span style={{ width: 11, height: 11, borderRadius: 2.5, background: theme.fill.secondary }} />
+          <span
+            style={{ width: 11, height: 11, borderRadius: 2.5, background: theme.fill.secondary }}
+          />
           {ramp.slice(1).map((c, i) => (
             <span key={i} style={{ width: 11, height: 11, borderRadius: 2.5, background: c }} />
           ))}

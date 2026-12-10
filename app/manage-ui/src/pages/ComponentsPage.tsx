@@ -99,11 +99,21 @@ export default function ComponentsPage() {
           <div className={styles.specGroup}>
             <span className={styles.specLabel}>{t("componentsGallery.buttonVariants")}</span>
             <div className={`${styles.sample} ${styles.actions}`}>
-              <button type="button" className="btn-primary">{t("componentsGallery.primaryButton")}</button>
-              <button type="button" className="btn-dark">{t("componentsGallery.darkButton")}</button>
-              <button type="button" className="btn-secondary">{t("componentsGallery.secondaryButton")}</button>
-              <button type="button" className="btn-subtle">{t("componentsGallery.subtleButton")}</button>
-              <button type="button" className="btn-danger">{t("componentsGallery.dangerButton")}</button>
+              <button type="button" className="btn-primary">
+                {t("componentsGallery.primaryButton")}
+              </button>
+              <button type="button" className="btn-dark">
+                {t("componentsGallery.darkButton")}
+              </button>
+              <button type="button" className="btn-secondary">
+                {t("componentsGallery.secondaryButton")}
+              </button>
+              <button type="button" className="btn-subtle">
+                {t("componentsGallery.subtleButton")}
+              </button>
+              <button type="button" className="btn-danger">
+                {t("componentsGallery.dangerButton")}
+              </button>
             </div>
           </div>
           <div className={styles.specGroup}>
@@ -111,18 +121,32 @@ export default function ComponentsPage() {
             {/* is-hover / is-pressed 是「按钮系统」(styles.css) 专为这份规范镜像留的
                 静态展示钩子——把只在指针下才出现的两态摆出来，业务页不用。 */}
             <div className={`${styles.sample} ${styles.actions}`}>
-              <button type="button" className="btn-primary">{t("componentsGallery.stateDefault")}</button>
-              <button type="button" className="btn-primary is-hover">{t("componentsGallery.stateHover")}</button>
-              <button type="button" className="btn-primary is-pressed">{t("componentsGallery.statePressed")}</button>
-              <button type="button" className="btn-primary" disabled>{t("componentsGallery.disabledButton")}</button>
+              <button type="button" className="btn-primary">
+                {t("componentsGallery.stateDefault")}
+              </button>
+              <button type="button" className="btn-primary is-hover">
+                {t("componentsGallery.stateHover")}
+              </button>
+              <button type="button" className="btn-primary is-pressed">
+                {t("componentsGallery.statePressed")}
+              </button>
+              <button type="button" className="btn-primary" disabled>
+                {t("componentsGallery.disabledButton")}
+              </button>
             </div>
           </div>
           <div className={styles.specGroup}>
             <span className={styles.specLabel}>{t("componentsGallery.buttonSizes")}</span>
             <div className={`${styles.sample} ${styles.actions}`}>
-              <button type="button" className="btn-primary">{t("componentsGallery.sizeLarge")}</button>
-              <button type="button" className="btn-primary btn-md">{t("componentsGallery.sizeMedium")}</button>
-              <button type="button" className="btn-primary btn-sm">{t("componentsGallery.sizeSmall")}</button>
+              <button type="button" className="btn-primary">
+                {t("componentsGallery.sizeLarge")}
+              </button>
+              <button type="button" className="btn-primary btn-md">
+                {t("componentsGallery.sizeMedium")}
+              </button>
+              <button type="button" className="btn-primary btn-sm">
+                {t("componentsGallery.sizeSmall")}
+              </button>
             </div>
           </div>
         </section>
@@ -136,10 +160,22 @@ export default function ComponentsPage() {
           </header>
           <div className={styles.fieldGrid}>
             <Field label={t("componentsGallery.textLabel")} hint={t("componentsGallery.textHint")}>
-              <TextInput data-gallery="text-input" value={textValue} onChange={(event) => setTextValue(event.target.value)} />
+              <TextInput
+                data-gallery="text-input"
+                value={textValue}
+                onChange={(event) => setTextValue(event.target.value)}
+              />
             </Field>
-            <Field label={t("componentsGallery.textareaLabel")} hint={t("componentsGallery.textareaHint")}>
-              <TextArea data-gallery="textarea" value={textareaValue} onChange={(event) => setTextareaValue(event.target.value)} rows={3} />
+            <Field
+              label={t("componentsGallery.textareaLabel")}
+              hint={t("componentsGallery.textareaHint")}
+            >
+              <TextArea
+                data-gallery="textarea"
+                value={textareaValue}
+                onChange={(event) => setTextareaValue(event.target.value)}
+                rows={3}
+              />
             </Field>
             <Field label={t("componentsGallery.selectLabel")}>
               <Select value={selectValue} onChange={setSelectValue}>
@@ -148,7 +184,11 @@ export default function ComponentsPage() {
               </Select>
             </Field>
             <div className={styles.switchRow}>
-              <Switch checked={switchChecked} onChange={setSwitchChecked} label={t("componentsGallery.switchLabel")} />
+              <Switch
+                checked={switchChecked}
+                onChange={setSwitchChecked}
+                label={t("componentsGallery.switchLabel")}
+              />
             </div>
           </div>
         </section>
@@ -157,7 +197,9 @@ export default function ComponentsPage() {
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.navigationTitle")}</h2>
-              <p className={styles.cardDescription}>{t("componentsGallery.navigationDescription")}</p>
+              <p className={styles.cardDescription}>
+                {t("componentsGallery.navigationDescription")}
+              </p>
             </div>
           </header>
           <div className={styles.stack}>
@@ -175,7 +217,9 @@ export default function ComponentsPage() {
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.filterTabsTitle")}</h2>
-              <p className={styles.cardDescription}>{t("componentsGallery.filterTabsDescription")}</p>
+              <p className={styles.cardDescription}>
+                {t("componentsGallery.filterTabsDescription")}
+              </p>
             </div>
             <span className={styles.kind}>{t("componentsGallery.sharedStyle")}</span>
           </header>
@@ -201,9 +245,15 @@ export default function ComponentsPage() {
               onChange={setScrollFilterValue}
               items={[
                 { value: "", label: t("componentsGallery.filterAll") },
-                ...["anthropic", "deepseek", "modelscope", "nvidia", "openai", "openrouter", "xai"].map(
-                  (p) => ({ value: p, label: p, title: p }),
-                ),
+                ...[
+                  "anthropic",
+                  "deepseek",
+                  "modelscope",
+                  "nvidia",
+                  "openai",
+                  "openrouter",
+                  "xai",
+                ].map((p) => ({ value: p, label: p, title: p })),
               ]}
             />
             <p className={styles.cardDescription}>{t("componentsGallery.filterTabsNote")}</p>
@@ -218,10 +268,38 @@ export default function ComponentsPage() {
             </div>
           </header>
           <div className={`${styles.sample} ${styles.actions}`}>
-            <button type="button" className="btn-secondary" data-gallery="toast-success" onClick={() => toast.success(t("componentsGallery.toastSuccessMessage"))}>{t("componentsGallery.toastSuccessAction")}</button>
-            <button type="button" className="btn-secondary" data-gallery="toast-info" onClick={() => toast.info(t("componentsGallery.toastInfoMessage"))}>{t("componentsGallery.toastInfoAction")}</button>
-            <button type="button" className="btn-secondary" data-gallery="toast-error" onClick={() => toast.error(t("componentsGallery.toastErrorMessage"))}>{t("componentsGallery.toastErrorAction")}</button>
-            <button type="button" data-gallery="confirm" className="btn-primary" onClick={handleConfirm}>{t("componentsGallery.confirmAction")}</button>
+            <button
+              type="button"
+              className="btn-secondary"
+              data-gallery="toast-success"
+              onClick={() => toast.success(t("componentsGallery.toastSuccessMessage"))}
+            >
+              {t("componentsGallery.toastSuccessAction")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              data-gallery="toast-info"
+              onClick={() => toast.info(t("componentsGallery.toastInfoMessage"))}
+            >
+              {t("componentsGallery.toastInfoAction")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              data-gallery="toast-error"
+              onClick={() => toast.error(t("componentsGallery.toastErrorMessage"))}
+            >
+              {t("componentsGallery.toastErrorAction")}
+            </button>
+            <button
+              type="button"
+              data-gallery="confirm"
+              className="btn-primary"
+              onClick={handleConfirm}
+            >
+              {t("componentsGallery.confirmAction")}
+            </button>
           </div>
           <p className={styles.result} data-gallery="confirm-result" aria-live="polite">
             {confirmResult === "confirmed"
@@ -240,7 +318,10 @@ export default function ComponentsPage() {
             </div>
           </header>
           <div className={styles.loaderGrid}>
-            <div className={`${styles.loaderSample} ${styles.fusionSwatch}`} data-gallery="fusion-loader">
+            <div
+              className={`${styles.loaderSample} ${styles.fusionSwatch}`}
+              data-gallery="fusion-loader"
+            >
               <span className={styles.specLabel}>{t("componentsGallery.fusionLoaderName")}</span>
               <div className={`${styles.sample} ${styles.actions}`}>
                 <FusionLoader size="sm" label={t("common.loading")} />
@@ -258,7 +339,14 @@ export default function ComponentsPage() {
             </div>
           </header>
           <div className={`${styles.sample} ${styles.actions}`}>
-            <button type="button" className="btn-primary" data-gallery="open-modal" onClick={() => setModalOpen(true)}>{t("componentsGallery.openModal")}</button>
+            <button
+              type="button"
+              className="btn-primary"
+              data-gallery="open-modal"
+              onClick={() => setModalOpen(true)}
+            >
+              {t("componentsGallery.openModal")}
+            </button>
           </div>
         </section>
 
@@ -277,7 +365,10 @@ export default function ComponentsPage() {
                   <b className={styles.weightValue}>{weight.value}</b>
                   <span className={styles.weightName}>{weight.name}</span>
                 </span>
-                <span className={styles.fontSample} style={{ fontFamily: "system-ui", fontWeight: weight.value }}>
+                <span
+                  className={styles.fontSample}
+                  style={{ fontFamily: "system-ui", fontWeight: weight.value }}
+                >
                   {SF_SAMPLE}
                 </span>
               </li>
@@ -295,19 +386,27 @@ export default function ComponentsPage() {
           </header>
           <ul className={styles.fontList}>
             {PINGFANG_WEIGHTS.map((weight) => (
-              <li key={weight.value} className={`${styles.fontRow} ${weight.note ? styles.fontRowClamped : ""}`}>
+              <li
+                key={weight.value}
+                className={`${styles.fontRow} ${weight.note ? styles.fontRowClamped : ""}`}
+              >
                 <span className={styles.weightMeta}>
                   <b className={styles.weightValue}>{weight.value}</b>
                   <span className={styles.weightName}>{weight.name}</span>
                   {weight.note ? (
                     <span className={styles.clampTag}>
-                      {t(weight.note === "clamped"
-                        ? "componentsGallery.pingfangClamped"
-                        : "componentsGallery.pingfangShared")}
+                      {t(
+                        weight.note === "clamped"
+                          ? "componentsGallery.pingfangClamped"
+                          : "componentsGallery.pingfangShared",
+                      )}
                     </span>
                   ) : null}
                 </span>
-                <span className={styles.fontSample} style={{ fontFamily: '"PingFang SC"', fontWeight: weight.value }}>
+                <span
+                  className={styles.fontSample}
+                  style={{ fontFamily: '"PingFang SC"', fontWeight: weight.value }}
+                >
                   {PINGFANG_SAMPLE}
                 </span>
               </li>
@@ -316,7 +415,9 @@ export default function ComponentsPage() {
 
           <div className={styles.subSection}>
             <h3 className={styles.subTitle}>{t("componentsGallery.pingfangVariantsTitle")}</h3>
-            <p className={styles.cardDescription}>{t("componentsGallery.pingfangVariantsDescription")}</p>
+            <p className={styles.cardDescription}>
+              {t("componentsGallery.pingfangVariantsDescription")}
+            </p>
             <p className={styles.note}>{t("componentsGallery.pingfangVariantsCaveat")}</p>
             <ul className={styles.fontList}>
               {PINGFANG_VARIANTS.map((family) => (
@@ -337,7 +438,9 @@ export default function ComponentsPage() {
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.unreachableTitle")}</h2>
-              <p className={styles.cardDescription}>{t("componentsGallery.unreachableDescription")}</p>
+              <p className={styles.cardDescription}>
+                {t("componentsGallery.unreachableDescription")}
+              </p>
             </div>
           </header>
           <ul className={styles.hiddenList}>
@@ -359,7 +462,11 @@ export default function ComponentsPage() {
         title={t("componentsGallery.modalTitle")}
         subtitle={t("componentsGallery.modalSubtitle")}
         onClose={() => setModalOpen(false)}
-        footer={<button type="button" className="btn-primary" onClick={() => setModalOpen(false)}>{t("componentsGallery.closeOverlay")}</button>}
+        footer={
+          <button type="button" className="btn-primary" onClick={() => setModalOpen(false)}>
+            {t("componentsGallery.closeOverlay")}
+          </button>
+        }
       >
         <p className={styles.modalCopy}>{t("componentsGallery.modalBody")}</p>
         <ModalSection title={t("componentsGallery.detailSectionTitle")}>

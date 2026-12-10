@@ -9,17 +9,27 @@ const GROUP_TURN_IDEMPOTENCY_PATTERN = /^shoggoth:chat-send:group-turn-/u;
 const GROUP_TASK_IDEMPOTENCY_PATTERN = /^shoggoth:chat-send:group-task-/u;
 
 function isGroupChatRun(run) {
-  return run?.source === "chat" && typeof run.idempotencyKey === "string"
-    && (GROUP_TURN_IDEMPOTENCY_PATTERN.test(run.idempotencyKey) || GROUP_TASK_IDEMPOTENCY_PATTERN.test(run.idempotencyKey));
+  return (
+    run?.source === "chat" &&
+    typeof run.idempotencyKey === "string" &&
+    (GROUP_TURN_IDEMPOTENCY_PATTERN.test(run.idempotencyKey) ||
+      GROUP_TASK_IDEMPOTENCY_PATTERN.test(run.idempotencyKey))
+  );
 }
 
 /** 群运行指向哪里：讨论回合（机会 id）或任务尝试（尝试 id）。 */
 function groupRunTarget(run) {
   if (!isGroupChatRun(run)) return null;
   if (GROUP_TURN_IDEMPOTENCY_PATTERN.test(run.idempotencyKey)) {
-    return { kind: "turn", opportunityId: run.idempotencyKey.replace(GROUP_TURN_IDEMPOTENCY_PATTERN, "") };
+    return {
+      kind: "turn",
+      opportunityId: run.idempotencyKey.replace(GROUP_TURN_IDEMPOTENCY_PATTERN, ""),
+    };
   }
-  return { kind: "task", attemptId: run.idempotencyKey.replace(GROUP_TASK_IDEMPOTENCY_PATTERN, "") };
+  return {
+    kind: "task",
+    attemptId: run.idempotencyKey.replace(GROUP_TASK_IDEMPOTENCY_PATTERN, ""),
+  };
 }
 
 module.exports = {

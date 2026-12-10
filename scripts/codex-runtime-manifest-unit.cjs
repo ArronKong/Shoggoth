@@ -31,7 +31,13 @@ function createArchive(root, entries, includeDotRoot = false) {
 
   const tar = spawnSync(
     "tar",
-    ["-czf", archivePath, "-C", contentsDirectory, ...(includeDotRoot ? ["."] : Object.keys(entries))],
+    [
+      "-czf",
+      archivePath,
+      "-C",
+      contentsDirectory,
+      ...(includeDotRoot ? ["."] : Object.keys(entries)),
+    ],
     { encoding: "utf8" },
   );
   assert.equal(tar.status, 0, `fixture tar creation failed: ${tar.stderr}`);
@@ -92,7 +98,7 @@ const PACKAGE_REGULAR_FILES = [
   "codex-resources/voice/licenses/zlib.txt",
   "codex-resources/voice/manifest.json",
   "codex-resources/voice/runtime.json",
-  "codex-resources/voice/sources.json"
+  "codex-resources/voice/sources.json",
 ];
 
 function packageMetadata(overrides = {}) {
@@ -111,7 +117,12 @@ function packageMetadata(overrides = {}) {
 
 function packageEntries(overrides = {}) {
   return {
-    ...Object.fromEntries([...PACKAGE_EXECUTABLES, ...PACKAGE_REGULAR_FILES].map(name => [name, "fixture-resource\n"])),
+    ...Object.fromEntries(
+      [...PACKAGE_EXECUTABLES, ...PACKAGE_REGULAR_FILES].map((name) => [
+        name,
+        "fixture-resource\n",
+      ]),
+    ),
     "bin/codex": "fixture-codex-binary\n",
     "bin/codex-code-mode-host": "fixture-code-mode-host\n",
     "bin/codex-exec-server": "fixture-exec-server\n",
@@ -183,7 +194,8 @@ function writeFixtureManifest(root, archivePath, overrides = {}) {
   const platform = {
     arch: "arm64",
     assetName: "codex-package-aarch64-apple-darwin.tar.gz",
-    archiveUrl: "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-aarch64-apple-darwin.tar.gz",
+    archiveUrl:
+      "https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-package-aarch64-apple-darwin.tar.gz",
     archiveSha256: sha256(archivePath),
     archiveSize: fs.statSync(archivePath).size,
     archiveEntry: "bin/codex",
@@ -335,7 +347,11 @@ async function main() {
   assert.equal(manifest.runtime.publishedAt, "2026-11-18T03:40:48Z");
   assert.equal(manifest.runtime.license, "Apache-2.0");
 
-  assert.deepEqual(Object.keys(manifest.schema).sort(), ["directory", "includeExperimental", "version"]);
+  assert.deepEqual(Object.keys(manifest.schema).sort(), [
+    "directory",
+    "includeExperimental",
+    "version",
+  ]);
   assert.equal(manifest.schema.version, manifest.runtime.version);
   assert.equal(manifest.schema.directory, `schemas/codex-app-server/${manifest.runtime.version}`);
   assert.equal(manifest.schema.includeExperimental, false);
@@ -400,14 +416,22 @@ async function main() {
     assert.equal(typeof platform.packageEntries, "object");
 
     const archiveUrl = new URL(platform.archiveUrl);
-    assert.equal(archiveUrl.protocol, "https:", `${platformName}.archiveUrl: protocol must be HTTPS`);
+    assert.equal(
+      archiveUrl.protocol,
+      "https:",
+      `${platformName}.archiveUrl: protocol must be HTTPS`,
+    );
     assert.equal(
       archiveUrl.hostname,
       "releases.openai.com",
       `${platformName}.archiveUrl: host must be releases.openai.com`,
     );
     assert.equal(archiveUrl.port, "", `${platformName}.archiveUrl: custom ports are not allowed`);
-    assert.equal(archiveUrl.search, "", `${platformName}.archiveUrl: query parameters are not allowed`);
+    assert.equal(
+      archiveUrl.search,
+      "",
+      `${platformName}.archiveUrl: query parameters are not allowed`,
+    );
     assert.equal(archiveUrl.hash, "", `${platformName}.archiveUrl: fragments are not allowed`);
     assert.equal(
       archiveUrl.pathname,
@@ -485,14 +509,39 @@ async function main() {
       requestedPlatform: "darwin-arm64",
       downloader: fixtureDownloader(goodArchive, receivedUrls, receivedDownloadOptions),
     });
-    const installedPath = path.join(repoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex");
-    const installedHostPath = path.join(repoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex-code-mode-host");
+    const installedPath = path.join(
+      repoRoot,
+      ".vendor",
+      "codex",
+      "arm64",
+      "package",
+      "bin",
+      "codex",
+    );
+    const installedHostPath = path.join(
+      repoRoot,
+      ".vendor",
+      "codex",
+      "arm64",
+      "package",
+      "bin",
+      "codex-code-mode-host",
+    );
     assert.equal(fs.readFileSync(installedPath, "utf8"), "fixture-codex-binary\n");
     assert.equal(fs.readFileSync(installedHostPath, "utf8"), "fixture-code-mode-host\n");
     assert.equal(fs.statSync(installedPath).mode & 0o777, 0o755);
     assert.equal(fs.statSync(installedHostPath).mode & 0o777, 0o755);
-    assert.equal(fs.statSync(path.join(repoRoot, ".vendor", "codex", "arm64", "package", "codex-path", "rg")).mode & 0o777, 0o755);
-    assert.equal(fs.statSync(path.join(repoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex-exec-server")).mode & 0o777, 0o755);
+    assert.equal(
+      fs.statSync(path.join(repoRoot, ".vendor", "codex", "arm64", "package", "codex-path", "rg"))
+        .mode & 0o777,
+      0o755,
+    );
+    assert.equal(
+      fs.statSync(
+        path.join(repoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex-exec-server"),
+      ).mode & 0o777,
+      0o755,
+    );
     assert.deepEqual(receivedUrls, [fixture.manifest.platforms["darwin-arm64"].archiveUrl]);
     assert.deepEqual(receivedDownloadOptions, [
       { expectedSize: fixture.manifest.platforms["darwin-arm64"].archiveSize },
@@ -521,7 +570,10 @@ async function main() {
       downloader: fixtureDownloader(dotArchive),
     });
     assert.equal(
-      fs.readFileSync(path.join(dotRepoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex"), "utf8"),
+      fs.readFileSync(
+        path.join(dotRepoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex"),
+        "utf8",
+      ),
       "dot-prefixed-fixture\n",
     );
 
@@ -540,9 +592,12 @@ async function main() {
       /darwin-arm64.*archiveSize/i,
     );
 
-    const extraEntryArchive = createPackageArchive(fixtureRoot, packageEntries({
-      unexpected: "not allowed\n",
-    }));
+    const extraEntryArchive = createPackageArchive(
+      fixtureRoot,
+      packageEntries({
+        unexpected: "not allowed\n",
+      }),
+    );
     await assertRejectsWithFixture(
       fetchCodexRuntime,
       fixtureRoot,
@@ -562,13 +617,41 @@ async function main() {
     );
     for (const [label, metadata, pattern] of [
       ["malformed", "{not-json\n", /codex-package\.json.*valid JSON/i],
-      ["version", `${JSON.stringify(packageMetadata({ version: "0.150.0" }))}\n`, /codex-package\.json.*version/i],
-      ["target", `${JSON.stringify(packageMetadata({ target: "x86_64-apple-darwin" }))}\n`, /codex-package\.json.*target/i],
-      ["layout", `${JSON.stringify(packageMetadata({ layoutVersion: 2 }))}\n`, /codex-package\.json.*layoutVersion/i],
-      ["entrypoint", `${JSON.stringify(packageMetadata({ entrypoint: "bin/not-codex" }))}\n`, /codex-package\.json.*entrypoint/i],
-      ["resources", `${JSON.stringify(packageMetadata({ resourcesDir: "other-resources" }))}\n`, /codex-package\.json.*resourcesDir/i],
-      ["path", `${JSON.stringify(packageMetadata({ pathDir: "other-path" }))}\n`, /codex-package\.json.*pathDir/i],
-      ["variant", `${JSON.stringify(packageMetadata({ variant: "codex-app-server" }))}\n`, /codex-package\.json.*variant/i],
+      [
+        "version",
+        `${JSON.stringify(packageMetadata({ version: "0.150.0" }))}\n`,
+        /codex-package\.json.*version/i,
+      ],
+      [
+        "target",
+        `${JSON.stringify(packageMetadata({ target: "x86_64-apple-darwin" }))}\n`,
+        /codex-package\.json.*target/i,
+      ],
+      [
+        "layout",
+        `${JSON.stringify(packageMetadata({ layoutVersion: 2 }))}\n`,
+        /codex-package\.json.*layoutVersion/i,
+      ],
+      [
+        "entrypoint",
+        `${JSON.stringify(packageMetadata({ entrypoint: "bin/not-codex" }))}\n`,
+        /codex-package\.json.*entrypoint/i,
+      ],
+      [
+        "resources",
+        `${JSON.stringify(packageMetadata({ resourcesDir: "other-resources" }))}\n`,
+        /codex-package\.json.*resourcesDir/i,
+      ],
+      [
+        "path",
+        `${JSON.stringify(packageMetadata({ pathDir: "other-path" }))}\n`,
+        /codex-package\.json.*pathDir/i,
+      ],
+      [
+        "variant",
+        `${JSON.stringify(packageMetadata({ variant: "codex-app-server" }))}\n`,
+        /codex-package\.json.*variant/i,
+      ],
     ]) {
       const invalidMetadataArchive = createPackageArchive(
         fixtureRoot,
@@ -641,7 +724,11 @@ async function main() {
         /darwin-arm64.*(destination|packageEntries)/i,
       );
     }
-    assert.equal(destinationValidationDownloads, 0, "invalid destinations must fail before download");
+    assert.equal(
+      destinationValidationDownloads,
+      0,
+      "invalid destinations must fail before download",
+    );
 
     const failedDownloadFixture = writeFixtureManifest(fixtureRoot, goodArchive);
     await assert.rejects(
@@ -767,10 +854,7 @@ async function main() {
     const partialCurlDestination = path.join(fixtureRoot, "curl-partial.tar.gz");
     await assert.rejects(
       downloadArchiveWithCurl(curlDownloadUrl, partialCurlDestination, {
-        spawnImpl: fakeCurlSpawn(
-          { streamError: new Error("fixture curl stdout failed") },
-          [],
-        ),
+        spawnImpl: fakeCurlSpawn({ streamError: new Error("fixture curl stdout failed") }, []),
       }),
       /fixture curl stdout failed/i,
     );
@@ -856,10 +940,7 @@ async function main() {
       process.on("unhandledRejection", onUnhandledRejection);
       try {
         const failingRedirectRequests = [];
-        const failingRedirectDestination = path.join(
-          fixtureRoot,
-          "redirect-response-error.tar.gz",
-        );
+        const failingRedirectDestination = path.join(fixtureRoot, "redirect-response-error.tar.gz");
         await assert.rejects(
           downloadArchive(initialDownloadUrl, failingRedirectDestination, {
             httpsGet: fakeHttpsGet(
@@ -905,7 +986,11 @@ async function main() {
             new Map([
               [
                 initialDownloadUrl,
-                { requestError: Object.assign(new Error("fixture request failed"), { code: "ECONNRESET" }) },
+                {
+                  requestError: Object.assign(new Error("fixture request failed"), {
+                    code: "ECONNRESET",
+                  }),
+                },
               ],
             ]),
             [],
@@ -999,7 +1084,9 @@ async function main() {
       assert.equal(fs.existsSync(partialDestination), false);
       await downloadArchive(initialDownloadUrl, partialDestination, {
         httpsGet: fakeHttpsGet(
-          new Map([[initialDownloadUrl, { statusCode: 200, body: Buffer.from("retry succeeded") }]]),
+          new Map([
+            [initialDownloadUrl, { statusCode: 200, body: Buffer.from("retry succeeded") }],
+          ]),
           [],
         ),
       });
@@ -1075,9 +1162,19 @@ async function main() {
       /archiveSha256/i,
     );
     assert.equal(fs.readFileSync(destinationPath, "utf8"), "old-binary\n");
-    assert.equal(fs.readFileSync(path.join(packagePath, "old-sentinel"), "utf8"), "preserve-on-failure\n");
     assert.equal(
-      fs.readdirSync(destinationDirectory).some((name) => name.includes("staging") || name.includes("backup") || name.startsWith(".codex-install-")),
+      fs.readFileSync(path.join(packagePath, "old-sentinel"), "utf8"),
+      "preserve-on-failure\n",
+    );
+    assert.equal(
+      fs
+        .readdirSync(destinationDirectory)
+        .some(
+          (name) =>
+            name.includes("staging") ||
+            name.includes("backup") ||
+            name.startsWith(".codex-install-"),
+        ),
       false,
       "failed installs must not leave temporary files",
     );
@@ -1131,7 +1228,14 @@ async function main() {
       "rollback-sentinel\n",
     );
     assert.equal(
-      fs.readdirSync(path.dirname(rollbackPackage)).some((name) => name.includes("staging") || name.includes("backup") || name.startsWith(".codex-install-")),
+      fs
+        .readdirSync(path.dirname(rollbackPackage))
+        .some(
+          (name) =>
+            name.includes("staging") ||
+            name.includes("backup") ||
+            name.startsWith(".codex-install-"),
+        ),
       false,
     );
 

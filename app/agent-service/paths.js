@@ -16,23 +16,25 @@ function commonAncestor(paths) {
 
 function resolveServicePaths(options = {}) {
   const homeDir = path.resolve(options.homeDir || os.homedir());
-  const userDataRoot = path.resolve(options.userDataRoot || (
-    options.stateRoot
-      ? path.dirname(path.resolve(options.stateRoot))
-      : path.join(homeDir, "Library", "Application Support", "Shoggoth")
-  ));
-  const stateDir = path.resolve(
-    options.stateRoot || path.join(userDataRoot, "shoggoth-core"),
+  const userDataRoot = path.resolve(
+    options.userDataRoot ||
+      (options.stateRoot
+        ? path.dirname(path.resolve(options.stateRoot))
+        : path.join(homeDir, "Library", "Application Support", "Shoggoth")),
   );
-  const profileDir = path.resolve(options.profileRoot || path.join(userDataRoot, "agent-service-profile"));
+  const stateDir = path.resolve(options.stateRoot || path.join(userDataRoot, "shoggoth-core"));
+  const profileDir = path.resolve(
+    options.profileRoot || path.join(userDataRoot, "agent-service-profile"),
+  );
   const cacheDir = path.resolve(
     options.cacheRoot || path.join(homeDir, "Library", "Caches", "com.shoggoth.agent-service"),
   );
-  const trustedRoot = path.resolve(options.trustedRoot || (
-    options.stateRoot || options.userDataRoot || options.profileRoot || options.cacheRoot
-      ? commonAncestor([stateDir, profileDir, cacheDir])
-      : homeDir
-  ));
+  const trustedRoot = path.resolve(
+    options.trustedRoot ||
+      (options.stateRoot || options.userDataRoot || options.profileRoot || options.cacheRoot
+        ? commonAncestor([stateDir, profileDir, cacheDir])
+        : homeDir),
+  );
   // Runtime endpoints are control-plane state, not disposable cache. Keeping
   // them under Application Support prevents macOS or cache cleaners from
   // unlinking a live Service socket while the process still owns its inode.
@@ -108,8 +110,13 @@ function resolveServicePaths(options = {}) {
 // account, and never from an environment selector or a model-provided path.
 function systemHome(userInfo = os.userInfo) {
   const home = userInfo()?.homedir;
-  if (typeof home !== "string" || !path.isAbsolute(home) || home.includes("\0")
-    || path.resolve(home) === path.parse(home).root) throw new TypeError("Invalid system home");
+  if (
+    typeof home !== "string" ||
+    !path.isAbsolute(home) ||
+    home.includes("\0") ||
+    path.resolve(home) === path.parse(home).root
+  )
+    throw new TypeError("Invalid system home");
   return path.resolve(home);
 }
 

@@ -67,7 +67,13 @@ export default function PillTabs({
                 aria-controls={it.panelId}
                 aria-label={it.icon ? it.label : undefined}
                 value={it.value}
-                className={[styles.tab, value === it.value ? styles.tabOn : "", it.icon ? styles.iconTab : ""].filter(Boolean).join(" ")}
+                className={[
+                  styles.tab,
+                  value === it.value ? styles.tabOn : "",
+                  it.icon ? styles.iconTab : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
               >
                 {it.icon || it.label}
               </Tabs.Tab>
@@ -76,12 +82,18 @@ export default function PillTabs({
               <Tooltip.Root key={it.value}>
                 <Tooltip.Trigger render={tab} />
                 <Tooltip.Portal>
-                  <Tooltip.Positioner side="top" sideOffset={10} className={tooltipStyles.tooltipPositioner}>
+                  <Tooltip.Positioner
+                    side="top"
+                    sideOffset={10}
+                    className={tooltipStyles.tooltipPositioner}
+                  >
                     <Tooltip.Popup className={tooltipStyles.tooltipPopup}>{it.label}</Tooltip.Popup>
                   </Tooltip.Positioner>
                 </Tooltip.Portal>
               </Tooltip.Root>
-            ) : tab;
+            ) : (
+              tab
+            );
           })}
         </Tabs.List>
       </Tabs.Root>

@@ -8,7 +8,9 @@ const { ChatSessionStore } = require("../agent-service/chat-session-store");
 const { TranscriptStore } = require("../agent-service/transcript-store");
 const { GroupChatStore } = require("../agent-service/group-chat-store");
 const { publicGroupView, publicMessage } = require("../agent-service/group-chat-service");
-const { validateResult: validateGroupChatServiceResult } = require("../agent-service/group-chat-protocol");
+const {
+  validateResult: validateGroupChatServiceResult,
+} = require("../agent-service/group-chat-protocol");
 const { createQueryCursorCodec } = require("../agent-service/chat-service-protocol");
 const {
   paginateTranscriptEvents,
@@ -16,7 +18,9 @@ const {
   transcriptHistoryPosition,
 } = require("../agent-service/chat-service-controller");
 const { publicCronEventFilter } = require("../agent-service/cron-output-policy");
-const { createLegacyBorrowedToolProjector } = require("../agent-service/codex-thread-history-reader");
+const {
+  createLegacyBorrowedToolProjector,
+} = require("../agent-service/codex-thread-history-reader");
 const { lstatIfExists } = require("../agent-service/security");
 const { readPrivateFile } = require("../agent-service/private-file");
 const {
@@ -38,8 +42,12 @@ function isSettledTranscriptFiles(paths, profileId, sessionId) {
   const manifestPath = path.join(dir, "manifest.json");
   const logStat = lstatIfExists(logPath);
   const manifestStat = lstatIfExists(manifestPath);
-  if (!logStat?.isFile?.() || logStat.isSymbolicLink?.()
-    || !manifestStat?.isFile?.() || manifestStat.isSymbolicLink?.()) {
+  if (
+    !logStat?.isFile?.() ||
+    logStat.isSymbolicLink?.() ||
+    !manifestStat?.isFile?.() ||
+    manifestStat.isSymbolicLink?.()
+  ) {
     return false;
   }
   if (logStat.size === 0) return false;
@@ -76,7 +84,13 @@ function createShoggothColdPreview({
   projectNativeHistory,
   now = Date.now,
 }) {
-  if (!paths?.stateDir || !paths?.stateSnapshotPath || !paths?.eventLogPath || !paths?.agentsDir || !paths?.trustedRoot) {
+  if (
+    !paths?.stateDir ||
+    !paths?.stateSnapshotPath ||
+    !paths?.eventLogPath ||
+    !paths?.agentsDir ||
+    !paths?.trustedRoot
+  ) {
     return null;
   }
   if (!lstatIfExists(paths.stateSnapshotPath)) return null;
@@ -89,9 +103,15 @@ function createShoggothColdPreview({
 
   const cleanup = () => {
     closed = true;
-    try { transcriptStore?.close(); } catch {}
-    try { chatSessionStore?.close(); } catch {}
-    try { productStore?.close(); } catch {}
+    try {
+      transcriptStore?.close();
+    } catch {}
+    try {
+      chatSessionStore?.close();
+    } catch {}
+    try {
+      productStore?.close();
+    } catch {}
     transcriptStore = null;
     chatSessionStore = null;
     productStore = null;
@@ -127,14 +147,26 @@ function createShoggothColdPreview({
     try {
       const internalSessions = groupStore.listInternalSessions();
       const internalSessionKeys = new Set(groupStore.internalSessionKeys);
-      const activeList = validateGroupChatServiceResult("group.list", {
-        groups: groupStore.listGroups({ includeArchived: false }).map((view) => publicGroupView(view, productStore)),
-        internalSessions,
-      }, { includeArchived: false });
-      const allList = validateGroupChatServiceResult("group.list", {
-        groups: groupStore.listGroups({ includeArchived: true }).map((view) => publicGroupView(view, productStore)),
-        internalSessions,
-      }, { includeArchived: true });
+      const activeList = validateGroupChatServiceResult(
+        "group.list",
+        {
+          groups: groupStore
+            .listGroups({ includeArchived: false })
+            .map((view) => publicGroupView(view, productStore)),
+          internalSessions,
+        },
+        { includeArchived: false },
+      );
+      const allList = validateGroupChatServiceResult(
+        "group.list",
+        {
+          groups: groupStore
+            .listGroups({ includeArchived: true })
+            .map((view) => publicGroupView(view, productStore)),
+          internalSessions,
+        },
+        { includeArchived: true },
+      );
       const byId = new Map(allList.groups.map((view) => [view.group.id, view]));
       groupSnapshot = { activeList, allList, byId, internalSessionKeys };
     } finally {
@@ -144,7 +176,8 @@ function createShoggothColdPreview({
     groupSnapshot = null;
   }
 
-  const enabledProfiles = productStore.listAgentProfilesReadOnly()
+  const enabledProfiles = productStore
+    .listAgentProfilesReadOnly()
     .filter((profile) => profile && profile.enabled)
     .sort(compareProfiles);
   const sharedCounts = runtimeAccountReferenceCounts(enabledProfiles);
@@ -154,13 +187,18 @@ function createShoggothColdPreview({
   for (const profile of enabledProfiles) {
     profilesById.set(profile.id, profile);
     profilesByAgent.set(profile.agentId, profile);
-    const defaultBinding = productStore.getAgentRuntimeBinding(profile.id, profile.defaultBindingId);
-    agents.push(profileToAgent(
-      profileAtRuntimeBinding(profile, defaultBinding),
-      backendId,
-      sharedCounts.get(profile.runtimeAccountId) || 1,
-      undefined,
-    ));
+    const defaultBinding = productStore.getAgentRuntimeBinding(
+      profile.id,
+      profile.defaultBindingId,
+    );
+    agents.push(
+      profileToAgent(
+        profileAtRuntimeBinding(profile, defaultBinding),
+        backendId,
+        sharedCounts.get(profile.runtimeAccountId) || 1,
+        undefined,
+      ),
+    );
   }
 
   // Read background-task child session keys strictly read-only so background
@@ -169,7 +207,9 @@ function createShoggothColdPreview({
   try {
     const bgIndexPath = path.join(paths.stateDir, "background-tasks", "index-v1.json");
     if (lstatIfExists(bgIndexPath)) {
-      const parsed = JSON.parse(readPrivateFile(bgIndexPath, { maxBytes: 16 * 1024 * 1024 }).toString("utf8"));
+      const parsed = JSON.parse(
+        readPrivateFile(bgIndexPath, { maxBytes: 16 * 1024 * 1024 }).toString("utf8"),
+      );
       if (parsed && parsed.version === 1 && Array.isArray(parsed.tasks)) {
         for (const task of parsed.tasks) {
           if (typeof task?.childSessionKey === "string" && task.childSessionKey) {
@@ -183,7 +223,8 @@ function createShoggothColdPreview({
   }
 
   const isHiddenSession = (session) => {
-    if (!session || session.status === "archived" || session.status === "delete_pending") return true;
+    if (!session || session.status === "archived" || session.status === "delete_pending")
+      return true;
     if (groupSnapshot?.internalSessionKeys.has(session.sessionKey)) return true;
     if (backgroundChildKeys.has(session.sessionKey)) return true;
     if (session.parentSessionKey || session.backgroundTaskId) return true;
@@ -208,7 +249,11 @@ function createShoggothColdPreview({
 
   const legacyToolProjector = createLegacyBorrowedToolProjector(paths);
   const readRun = (runId) => {
-    try { return productStore?.getWorkRun(runId) ?? null; } catch { return null; }
+    try {
+      return productStore?.getWorkRun(runId) ?? null;
+    } catch {
+      return null;
+    }
   };
 
   const readSingleHistoryFrame = (profile, session, cursor, limit) => {
@@ -217,33 +262,50 @@ function createShoggothColdPreview({
     if (!Array.isArray(events) || events.length === 0) return null;
     const position = transcriptHistoryPosition(params, cursorCodec);
     const isPublic = publicCronEventFilter(() => null);
-    const page = (source, precedingEvent) => paginateTranscriptEvents({
-      params,
-      responseId: "cold-preview",
-      cursorCodec,
-      position,
-      events: withoutLegacyCompactionDuplicates(source, precedingEvent).filter(isPublic),
-      resolveDisplay: (event) => transcriptStore.displayEvent(profile.id, session.id, event),
-      projectLegacyTool: (event) => legacyToolProjector(event),
-      getRunSource: (runId) => readRun(runId)?.source,
-      getTurnTiming: (runId) => {
-        const run = readRun(runId);
-        if (!run || run.profileId !== session.profileId
-          || !Number.isSafeInteger(run.createdAt) || !Number.isSafeInteger(run.finishedAt)
-          || run.createdAt < 0 || run.finishedAt < run.createdAt) return undefined;
-        return { startedAt: run.createdAt, finishedAt: run.finishedAt };
-      },
-    });
+    const page = (source, precedingEvent) =>
+      paginateTranscriptEvents({
+        params,
+        responseId: "cold-preview",
+        cursorCodec,
+        position,
+        events: withoutLegacyCompactionDuplicates(source, precedingEvent).filter(isPublic),
+        resolveDisplay: (event) => transcriptStore.displayEvent(profile.id, session.id, event),
+        projectLegacyTool: (event) => legacyToolProjector(event),
+        getRunSource: (runId) => readRun(runId)?.source,
+        getTurnTiming: (runId) => {
+          const run = readRun(runId);
+          if (
+            !run ||
+            run.profileId !== session.profileId ||
+            !Number.isSafeInteger(run.createdAt) ||
+            !Number.isSafeInteger(run.finishedAt) ||
+            run.createdAt < 0 ||
+            run.finishedAt < run.createdAt
+          )
+            return undefined;
+          return { startedAt: run.createdAt, finishedAt: run.finishedAt };
+        },
+      });
     const count = 2 * (limit + 1);
     if (events.length > count && typeof transcriptStore.historyWindow === "function") {
-      const { start, end } = transcriptStore.historyWindow(profile.id, session.id, position.beforeSeq, count);
+      const { start, end } = transcriptStore.historyWindow(
+        profile.id,
+        session.id,
+        position.beforeSeq,
+        count,
+      );
       if (start > 0 || end < events.length) {
         const window = events.slice(start, end);
-        const needsFullHistory = window.some((event) =>
-          (event.kind === "error" && event.content?.errorCode === "PRODUCT_COMPACTION_TIMEOUT")
-          || (!event.runId && !((event.kind === "user" || event.kind === "assistant")
-            && typeof event.content?.text === "string"
-            && (event.content.transcriptType == null || event.content.transcriptType === "text"))));
+        const needsFullHistory = window.some(
+          (event) =>
+            (event.kind === "error" && event.content?.errorCode === "PRODUCT_COMPACTION_TIMEOUT") ||
+            (!event.runId &&
+              !(
+                (event.kind === "user" || event.kind === "assistant") &&
+                typeof event.content?.text === "string" &&
+                (event.content.transcriptType == null || event.content.transcriptType === "text")
+              )),
+        );
         if (!needsFullHistory) {
           const result = page(window, events[start - 1]);
           if (result.hasMore || start === 0) return result;
@@ -254,23 +316,36 @@ function createShoggothColdPreview({
   };
 
   return Object.freeze({
-    get closed() { return closed; },
+    get closed() {
+      return closed;
+    },
     agents: Object.freeze(agents),
     rows: Object.freeze(rows),
 
     getHistoryPage(key, options = {}, cursorOwner) {
       if (closed || !transcriptStore || !productStore || !chatSessionStore) return null;
       let parsed;
-      try { parsed = parseGatewaySessionKey(key); } catch { return null; }
+      try {
+        parsed = parseGatewaySessionKey(key);
+      } catch {
+        return null;
+      }
       const { agentId, sessionKey } = parsed;
       const profile = profilesByAgent.get(agentId);
       const session = sessionsByKey.get(sessionKey);
       if (!profile || !session || session.profileId !== profile.id) return null;
-      if (groupSnapshot?.internalSessionKeys.has(sessionKey) || backgroundChildKeys.has(sessionKey)) return null;
+      if (groupSnapshot?.internalSessionKeys.has(sessionKey) || backgroundChildKeys.has(sessionKey))
+        return null;
       try {
         if (!isSettledTranscriptFiles(paths, profile.id, session.id)) return null;
         const { limit, cursor: wireCursor } = historyPageOptions(options);
-        const sourceId = historySource("cold-preview", backendId, key, profile.id, session.runtimeBindingId ?? null);
+        const sourceId = historySource(
+          "cold-preview",
+          backendId,
+          key,
+          profile.id,
+          session.runtimeBindingId ?? null,
+        );
         const cursorScope = historySource(sourceId, limit);
         const position = decodeHistoryCursor(cursorOwner, cursorScope, wireCursor);
         let cursor = position?.cursor ?? null;
@@ -280,10 +355,17 @@ function createShoggothColdPreview({
         const pageByteBudget = 512 * 1024;
         for (let pageIndex = 0; pageIndex < MAX_PREVIEW_PAGES; pageIndex += 1) {
           const result = readSingleHistoryFrame(profile, session, cursor, limit);
-          if (!result || !Array.isArray(result.messages) || typeof result.hasMore !== "boolean") return null;
+          if (!result || !Array.isArray(result.messages) || typeof result.hasMore !== "boolean")
+            return null;
           if (result.messages.length > limit) return null;
-          if (result.hasMore && (typeof result.nextCursor !== "string" || !result.nextCursor
-            || result.nextCursor === cursor || seen.has(result.nextCursor))) return null;
+          if (
+            result.hasMore &&
+            (typeof result.nextCursor !== "string" ||
+              !result.nextCursor ||
+              result.nextCursor === cursor ||
+              seen.has(result.nextCursor))
+          )
+            return null;
           items.unshift(...result.messages);
           for (const item of result.messages) bytes += Buffer.byteLength(JSON.stringify(item));
           if (bytes > MAX_HISTORY_BYTES || items.length > MAX_HISTORY_ITEMS) return null;
@@ -292,12 +374,15 @@ function createShoggothColdPreview({
             const page = historyPage(
               projectNativeHistory(reassembleHistory(items)),
               result.hasMore,
-              result.hasMore ? encodeHistoryCursor(cursorOwner, cursorScope, { cursor: result.nextCursor }) : null,
+              result.hasMore
+                ? encodeHistoryCursor(cursorOwner, cursorScope, { cursor: result.nextCursor })
+                : null,
               sourceId,
             );
             return { ...page, provisional: true };
           }
-          if (!result.nextCursor || seen.has(result.nextCursor) || result.nextCursor === cursor) return null;
+          if (!result.nextCursor || seen.has(result.nextCursor) || result.nextCursor === cursor)
+            return null;
           seen.add(result.nextCursor);
           cursor = result.nextCursor;
         }
@@ -368,7 +453,9 @@ function createShoggothColdPreview({
       } catch {
         return null;
       } finally {
-        try { groupStore?.close(); } catch {}
+        try {
+          groupStore?.close();
+        } catch {}
       }
     },
 

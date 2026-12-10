@@ -6,8 +6,19 @@ import type telemetryCatalog from "../../core/data/product-telemetry-catalog.jso
 export type TelemetryFeature = keyof typeof telemetryCatalog.features;
 export type TelemetryStep = "configuration_started" | "connection_verified";
 export type TelemetryOutcome = "success" | "error" | "canceled";
-export type TelemetryDimension = "backend" | "runtime" | "provider" | "model" | "connector" | "skill" | "agent";
-export interface TelemetryUsage { runtimeType: string; providerId: string; modelId: string }
+export type TelemetryDimension =
+  | "backend"
+  | "runtime"
+  | "provider"
+  | "model"
+  | "connector"
+  | "skill"
+  | "agent";
+export interface TelemetryUsage {
+  runtimeType: string;
+  providerId: string;
+  modelId: string;
+}
 export interface TelemetrySettings {
   available: boolean;
   collectionAvailable: boolean;
@@ -17,16 +28,37 @@ export interface TelemetrySettings {
   basicEpoch: string | null;
   detailedEpoch: string | null;
 }
-export type TelemetrySettingError = "unavailable" | "not_saved" | "paused_not_saved" | "cleanup_pending";
-export interface TelemetrySettingResult { error: TelemetrySettingError | null; settings: TelemetrySettings }
+export type TelemetrySettingError =
+  | "unavailable"
+  | "not_saved"
+  | "paused_not_saved"
+  | "cleanup_pending";
+export interface TelemetrySettingResult {
+  error: TelemetrySettingError | null;
+  settings: TelemetrySettings;
+}
 
 export type TelemetryPayload =
   | { kind: "activity"; payload: Record<string, never> }
   | { kind: "completed_background_task_opened"; payload: Record<string, never> }
   | { kind: "page_used"; payload: { page: string } }
-  | { kind: "feature_start"; payload: { feature: TelemetryFeature; operationId: string; backendType: string } }
-  | { kind: "feature_end"; payload: { operationId: string; outcome: TelemetryOutcome; errorKind: string | null; usage: TelemetryUsage | null } }
-  | { kind: "configuration_snapshot"; payload: { dimension: TelemetryDimension; values: Record<string, number | true | string[]> } }
+  | {
+      kind: "feature_start";
+      payload: { feature: TelemetryFeature; operationId: string; backendType: string };
+    }
+  | {
+      kind: "feature_end";
+      payload: {
+        operationId: string;
+        outcome: TelemetryOutcome;
+        errorKind: string | null;
+        usage: TelemetryUsage | null;
+      };
+    }
+  | {
+      kind: "configuration_snapshot";
+      payload: { dimension: TelemetryDimension; values: Record<string, number | true | string[]> };
+    }
   | { kind: "onboarding_step"; payload: { step: TelemetryStep } };
 export type TelemetrySignal = TelemetryPayload & { collectionEpoch: string };
 
@@ -125,8 +157,16 @@ export interface UnifiedCronJob {
   sourceReason?: string | null;
   runReason?: string | null;
   nextRunSource?: "codex-desktop" | "calculated";
-  codex?: { kind: "cron" | "heartbeat"; cwd: string | null; cwds: string[]; target: { type?: string } | null;
-    executionEnvironment: string | null; targetThreadId: string | null; modelEditable: boolean; scheduler: "codex-desktop" };
+  codex?: {
+    kind: "cron" | "heartbeat";
+    cwd: string | null;
+    cwds: string[];
+    target: { type?: string } | null;
+    executionEnvironment: string | null;
+    targetThreadId: string | null;
+    modelEditable: boolean;
+    scheduler: "codex-desktop";
+  };
   backendId: CronBackendId;
   agentId?: string;
   name: string;
@@ -138,7 +178,13 @@ export interface UnifiedCronJob {
   state?: string;
   stateLabel?: string;
   connectorMigrationRequired?: boolean;
-  actions?: { edit?: boolean; toggle?: boolean; delete?: boolean; run?: boolean; reason?: "system-managed" };
+  actions?: {
+    edit?: boolean;
+    toggle?: boolean;
+    delete?: boolean;
+    run?: boolean;
+    reason?: "system-managed";
+  };
   createdAt?: number | null; // epoch ms; calendar hides occurrences before this
   lastRunAt?: number | null;
   lastStatus?: string;
@@ -174,9 +220,22 @@ export type CronRunStatus = "ok" | "error" | "skipped";
 export type CronCompletionStatus = "succeeded" | "failed" | "unknown";
 export type CronDeliveryStatus = "delivered" | "not-delivered" | "unknown" | "not-requested";
 export type CronErrorReason =
-  | "auth" | "auth_permanent" | "format" | "rate_limit" | "overloaded" | "billing"
-  | "server_error" | "timeout" | "tls_certificate" | "context_overflow" | "model_not_found"
-  | "session_expired" | "empty_response" | "no_error_details" | "unclassified" | "unknown";
+  | "auth"
+  | "auth_permanent"
+  | "format"
+  | "rate_limit"
+  | "overloaded"
+  | "billing"
+  | "server_error"
+  | "timeout"
+  | "tls_certificate"
+  | "context_overflow"
+  | "model_not_found"
+  | "session_expired"
+  | "empty_response"
+  | "no_error_details"
+  | "unclassified"
+  | "unknown";
 
 export interface CronFailureNotificationDelivery {
   delivered?: boolean;
@@ -320,8 +379,16 @@ export interface NativeCronModelSelection {
 export type CronModelChoice = NativeCronModelSelection | { model: string; provider?: string };
 
 export interface CronModels {
-  models: Array<SessionRuntimeModel | Omit<Pick<UnifiedModel,
-    "id" | "name" | "provider" | "providerName" | "reasoning" | "pricing" | "available">, "provider"> & { provider: string | null }>;
+  models: Array<
+    | SessionRuntimeModel
+    | (Omit<
+        Pick<
+          UnifiedModel,
+          "id" | "name" | "provider" | "providerName" | "reasoning" | "pricing" | "available"
+        >,
+        "provider"
+      > & { provider: string | null })
+  >;
   runtimes?: SessionRuntimeModels["runtimes"];
   defaultSelection?: CronModelChoice;
 }
@@ -352,18 +419,38 @@ export interface CodexCronJobInput extends Omit<CronJobInputBase, "model"> {
   revision?: string;
 }
 export interface CodexAutomationSource {
-  available: boolean; canCreate: boolean; reason?: string | null;
+  available: boolean;
+  canCreate: boolean;
+  reason?: string | null;
   /** Null while no AI assistant runs on the local Codex CLI by default. */
-  origin: "codex-desktop"; ownerAgentId: string | null; ownerProfileId: string | null; backendId: string; timeZone: string;
+  origin: "codex-desktop";
+  ownerAgentId: string | null;
+  ownerProfileId: string | null;
+  backendId: string;
+  timeZone: string;
   unavailable: Array<{ id: string; reason: string }>;
 }
-export interface CodexAutomationModel { id: string; name: string; isDefault: boolean; thinkingOptions: string[]; thinkingDefault: string | null; }
+export interface CodexAutomationModel {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  thinkingOptions: string[];
+  thinkingDefault: string | null;
+}
 export interface CodexAutomationRunResult extends CronRun {
-  available: boolean; outputComplete: boolean; outputSource: string | null; fullText: string | null;
-  contentRevision: string; contentLength: number;
+  available: boolean;
+  outputComplete: boolean;
+  outputSource: string | null;
+  fullText: string | null;
+  contentRevision: string;
+  contentLength: number;
   interaction?: { type: "approval" | "prompt"; payload: InteractiveRequestV1 };
 }
-export type CronJobInput = OpenClawCronJobInput | HermesCronJobInput | NativeCronJobInput | CodexCronJobInput;
+export type CronJobInput =
+  | OpenClawCronJobInput
+  | HermesCronJobInput
+  | NativeCronJobInput
+  | CodexCronJobInput;
 
 // One model from a backend's catalog (see backend getModels()).
 export interface UnifiedModel {
@@ -448,7 +535,11 @@ export interface ChatCapabilities {
 }
 
 export type ChatSecretDisclosure = { id: string; recipient: "OpenAI"; expiresAt: number };
-export type LocalSpeechStatus = { authorized: boolean; onDevice: boolean; status: "authorized" | "denied" | "restricted" | "not-determined" | "unavailable" };
+export type LocalSpeechStatus = {
+  authorized: boolean;
+  onDevice: boolean;
+  status: "authorized" | "denied" | "restricted" | "not-determined" | "unavailable";
+};
 
 export interface ChatSecretReference {
   reference: string;
@@ -654,7 +745,16 @@ export type ModelChangeOperation = {
   code?: string;
 } & (
   | { status: "applied" | "failed" | "compensated"; terminal: true }
-  | { status: "in_progress" | "partial" | "blocked" | "needs_secret" | "cleanup_pending" | "not_found"; terminal: false }
+  | {
+      status:
+        | "in_progress"
+        | "partial"
+        | "blocked"
+        | "needs_secret"
+        | "cleanup_pending"
+        | "not_found";
+      terminal: false;
+    }
 );
 
 // 新增与编辑共用的完整变更输入；凭证只存在于当前请求内。
@@ -779,7 +879,10 @@ export interface ModelSettingsProvider {
   unavailableModels?: string[];
   // 按模型 id 的能力表（fast/reasoning 门控默认参数控件）
   capabilities?: Record<string, { fast?: boolean; reasoning?: boolean }>;
-  pricing?: Record<string, { input?: string; output?: string; cache?: string | null; free?: boolean }>;
+  pricing?: Record<
+    string,
+    { input?: string; output?: string; cache?: string | null; free?: boolean }
+  >;
 }
 
 // MoA 模型槽（reference / aggregator 共用）。
@@ -985,7 +1088,13 @@ export interface AddModelSpec {
   baseUrl?: string;
   apiKey?: string;
   api?: string;
-  model: { id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean };
+  model: {
+    id: string;
+    name?: string;
+    contextWindow?: number;
+    maxTokens?: number;
+    reasoning?: boolean;
+  };
 }
 
 // Configurable env var / API key (Hermes-only; values redacted in listings).
@@ -1012,17 +1121,28 @@ export interface EnvVar {
 type OAuthQuotaCredits =
   | { kind: "present" | "unlimited" }
   | { kind: "balance"; amount: number; unit: "credits" | "USD" | "CNY" }
-  | { kind: "wallets"; wallets: Array<{ kind: "recharge" | "bonus"; amount: number; unit: "USD" | "CNY" }> };
+  | {
+      kind: "wallets";
+      wallets: Array<{ kind: "recharge" | "bonus"; amount: number; unit: "USD" | "CNY" }>;
+    };
 
 export type OAuthAccountQuota =
   | { status: "unsupported" }
   | { status: "unavailable" }
-  | { status: "available"; checkedAt: number; accountName?: string; quotaScope?: string; windows: Array<{
-      label: string | null;
-      durationMinutes: number | null;
-      usedPercent: number;
-      resetsAt: number | null;
-    }>; credits?: OAuthQuotaCredits; resetCredits?: number };
+  | {
+      status: "available";
+      checkedAt: number;
+      accountName?: string;
+      quotaScope?: string;
+      windows: Array<{
+        label: string | null;
+        durationMinutes: number | null;
+        usedPercent: number;
+        resetsAt: number | null;
+      }>;
+      credits?: OAuthQuotaCredits;
+      resetCredits?: number;
+    };
 
 // 可交互登录的 provider（OAuth 或外部 CLI）。原生 Runtime 登录态按
 // RuntimeAccount 共享；connectedProfiles 列出引用该账号的逻辑 Agent。
@@ -1087,7 +1207,11 @@ export interface ProviderDirectoryEntry {
     configured: boolean;
     statusUnknown?: boolean;
     editable?: boolean;
-    editReason?: "transaction_unavailable" | "endpoint_required" | "provider_metadata_required" | null;
+    editReason?:
+      | "transaction_unavailable"
+      | "endpoint_required"
+      | "provider_metadata_required"
+      | null;
     /** Config keys need updateProvider; legacy auth-profile keys may be deleted directly. */
     clearable: boolean;
     source: "config" | "auth-profile" | null;
@@ -1267,7 +1391,14 @@ export interface UsageTopSession {
   updatedAt?: number;
 }
 export interface UsageBreakdown {
-  runtimes?: Array<UsageTokenParts & { runtime: string | null; runtimeAccountId: string | null; totalTokens: number; totalCost: number }>;
+  runtimes?: Array<
+    UsageTokenParts & {
+      runtime: string | null;
+      runtimeAccountId: string | null;
+      totalTokens: number;
+      totalCost: number;
+    }
+  >;
   availability?: "complete" | "partial" | "unavailable";
   availabilityReason?: "unsupported-range";
   byModel: UsageModelRank[];
@@ -1379,17 +1510,43 @@ export type WorkboardPriority = "low" | "normal" | "high" | "urgent";
 export type WorkboardTemplateId = "bugfix" | "docs" | "release" | "pr_review" | "plugin";
 // Official workboard status enum (columns come from the gateway's list response).
 export type WorkboardStatus =
-  | "triage" | "backlog" | "todo" | "scheduled" | "ready"
-  | "running" | "review" | "blocked" | "done";
+  | "triage"
+  | "backlog"
+  | "todo"
+  | "scheduled"
+  | "ready"
+  | "running"
+  | "review"
+  | "blocked"
+  | "done";
 // Card lifecycle derived from the linked gateway task/session (official Vp states).
 export type WorkboardLifecycleState =
-  | "running" | "succeeded" | "failed" | "stale" | "idle" | "missing" | "unlinked";
-export type WbGatewayTaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "stale"
+  | "idle"
+  | "missing"
+  | "unlinked";
+export type WbGatewayTaskStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "timed_out";
 
 // Per-card badge counts (OpenClaw workboard); each omitted when zero/false.
 export interface TaskCardBadges {
-  comments?: number; attempts?: number; proof?: number; artifacts?: number;
-  diagnostics?: number; links?: number; claimed?: boolean; stale?: boolean; failures?: number;
+  comments?: number;
+  attempts?: number;
+  proof?: number;
+  artifacts?: number;
+  diagnostics?: number;
+  links?: number;
+  claimed?: boolean;
+  stale?: boolean;
+  failures?: number;
 }
 
 // Kanban board item (see backend getTaskBoard()). Each backend defines its own columns.
@@ -1398,8 +1555,8 @@ export interface UnifiedTask {
   title: string;
   excerpt?: string;
   column: string;
-  assignee?: string;          // Hermes (legacy)
-  priority?: number;          // Hermes (legacy numeric)
+  assignee?: string; // Hermes (legacy)
+  priority?: number; // Hermes (legacy numeric)
   backendId: string;
   // Hermes kanban rich-card additions (all optional → render by presence):
   tenant?: string;
@@ -1407,7 +1564,7 @@ export interface UnifiedTask {
   linkCount?: { parents: number; children: number };
   progress?: { done: number; total: number };
   warnings?: { count: number; highestSeverity: string };
-  createdAt?: number;                                   // epoch ms (tooltip)
+  createdAt?: number; // epoch ms (tooltip)
   age?: { createdAgeSeconds?: number; startedAgeSeconds?: number };
   // OpenClaw workboard additions (all optional → page renders by presence, not backend id):
   priorityLevel?: WorkboardPriority;
@@ -1447,7 +1604,7 @@ export interface TaskBoardCapabilities {
   retry?: boolean;
   manualComplete?: boolean;
   labels?: boolean;
-  comments?: boolean;      // OpenClaw workboard: operator notes (workboard.cards.comment)
+  comments?: boolean; // OpenClaw workboard: operator notes (workboard.cards.comment)
   priorities?: WorkboardPriority[];
   templates?: WorkboardTemplateId[];
   // Hermes parity gates (Slice 2-7 controls read these):
@@ -1463,14 +1620,14 @@ export interface TaskBoardCapabilities {
   /** 可直接移入的列 id 白名单；缺省 = 全部列都可（OpenClaw）。KAN-004。 */
   moveTargets?: string[];
   // 官方 Hermes kanban 独有能力（每项只被 UI 消费一次）：
-  attachments?: boolean;       // 抽屉附件区（上传/下载/删）
-  modelOverride?: boolean;     // 每任务模型覆盖
-  boardSettings?: boolean;     // 板设置（名/描述/项目目录）
-  profiles?: boolean;          // 编排面板的 profile 描述编辑
-  homeChannels?: boolean;      // 每任务的 home 频道通知开关
+  attachments?: boolean; // 抽屉附件区（上传/下载/删）
+  modelOverride?: boolean; // 每任务模型覆盖
+  boardSettings?: boolean; // 板设置（名/描述/项目目录）
+  profiles?: boolean; // 编排面板的 profile 描述编辑
+  homeChannels?: boolean; // 每任务的 home 频道通知开关
   completionSummary?: boolean; // 移到 done 必须填完成摘要
-  bulkDelete?: boolean;        // 批量永久删除 / 垃圾桶拖放
-  workspaceKinds?: string[];   // 建卡可选的工作区类型
+  bulkDelete?: boolean; // 批量永久删除 / 垃圾桶拖放
+  workspaceKinds?: string[]; // 建卡可选的工作区类型
 }
 
 // 看板前端偏好（Hermes GET /config）。取不到 = null，页面用自身默认值。
@@ -1512,7 +1669,7 @@ export interface TaskHomeChannel {
 }
 export interface BulkTaskPatch {
   status?: string;
-  assignee?: string;          // "" = 解除指派
+  assignee?: string; // "" = 解除指派
   priority?: number;
   archive?: boolean;
   result?: string;
@@ -1540,14 +1697,14 @@ export interface TaskDiagnosticsRow {
 export interface TaskBoard {
   columns: TaskColumn[];
   capabilities?: TaskBoardCapabilities;
-  tenants?: string[];        // Hermes: distinct task tenants (Slice 2 filter)
-  assignees?: string[];      // Hermes: known profiles (Slice 2 filter)
+  tenants?: string[]; // Hermes: distinct task tenants (Slice 2 filter)
+  assignees?: string[]; // Hermes: known profiles (Slice 2 filter)
   // OpenClaw workboard extras (official page inputs):
-  statuses?: string[];       // ordered status/column ids from the gateway
-  sessions?: WbSession[];    // session select options + lifecycle display
-  agents?: WbAgents;         // agent filter/assignment (incl. defaultId + runtime)
-  refreshError?: string;     // diagnostics refresh failed (non-fatal, official tone)
-  error?: string;            // cards.list failed (plugin disabled / gateway down)
+  statuses?: string[]; // ordered status/column ids from the gateway
+  sessions?: WbSession[]; // session select options + lifecycle display
+  agents?: WbAgents; // agent filter/assignment (incl. defaultId + runtime)
+  refreshError?: string; // diagnostics refresh failed (non-fatal, official tone)
+  error?: string; // cards.list failed (plugin disabled / gateway down)
 }
 // Hermes multi-board (Slice 4): one project board among many.
 export interface KanbanBoard {
@@ -1570,7 +1727,13 @@ export interface KanbanBoard {
 }
 
 export type CanonicalKanbanStatus =
-  | "triage" | "ready" | "in_progress" | "review" | "blocked" | "done" | "archived";
+  | "triage"
+  | "ready"
+  | "in_progress"
+  | "review"
+  | "blocked"
+  | "done"
+  | "archived";
 export interface FederatedKanbanSource {
   backendId: string;
   backendName: string;
@@ -1626,7 +1789,17 @@ export interface TaskRun {
 }
 export interface TaskDiagnosticAction {
   /** 官方可扩展：未知 kind 由 UI 降级成只读行，不许崩。 */
-  kind: "claim" | "unblock" | "reassign" | "add_proof" | "open_session" | "reclaim" | "comment" | "cli_hint" | "open_docs" | string;
+  kind:
+    | "claim"
+    | "unblock"
+    | "reassign"
+    | "add_proof"
+    | "open_session"
+    | "reclaim"
+    | "comment"
+    | "cli_hint"
+    | "open_docs"
+    | string;
   label: string;
   suggested?: boolean;
   payload?: { command?: string; url?: string; reclaim_first?: boolean; [k: string]: unknown };
@@ -1634,14 +1807,18 @@ export interface TaskDiagnosticAction {
 export interface TaskDiagnostic {
   severity: string;
   kind: string;
-  message: string;             // = title (back-compat)
+  message: string; // = title (back-compat)
   title?: string;
   detail?: string;
   data?: Record<string, unknown>;
   actions?: TaskDiagnosticAction[];
 }
 export interface TaskEvent {
-  id?: string; kind: string; at: number; fromStatus?: string; toStatus?: string;
+  id?: string;
+  kind: string;
+  at: number;
+  fromStatus?: string;
+  toStatus?: string;
   payload?: Record<string, unknown>;
 }
 /** 子任务结果（官方抽屉 Child Results：父卡自己常常没有 result）。 */
@@ -1652,69 +1829,220 @@ export interface TaskChildResult {
   result?: string;
   latestSummary?: string;
 }
-export interface TaskProof { id: string; status: "passed" | "failed" | "skipped" | "unknown"; createdAt: number; label?: string; command?: string; url?: string; note?: string; }
-export interface TaskArtifact { id: string; createdAt: number; label?: string; url?: string; path?: string; mimeType?: string; status?: AgentManagedFile["status"]; }
-export interface TaskLink { id: string; type: "parent" | "child" | "blocks" | "blocked_by" | "relates_to"; createdAt: number; targetCardId?: string; title?: string; url?: string; }
-export interface TaskAttachment {
-  id: string; filename: string; size?: number;
-  contentType?: string; uploadedBy?: string; createdAt?: number;
+export interface TaskProof {
+  id: string;
+  status: "passed" | "failed" | "skipped" | "unknown";
+  createdAt: number;
+  label?: string;
+  command?: string;
+  url?: string;
+  note?: string;
 }
-export interface TaskExecution { id: string; kind: string; engine?: string; mode?: string; status: string; model?: string; sessionKey?: string; runId?: string; startedAt?: number; updatedAt?: number; }
+export interface TaskArtifact {
+  id: string;
+  createdAt: number;
+  label?: string;
+  url?: string;
+  path?: string;
+  mimeType?: string;
+  status?: AgentManagedFile["status"];
+}
+export interface TaskLink {
+  id: string;
+  type: "parent" | "child" | "blocks" | "blocked_by" | "relates_to";
+  createdAt: number;
+  targetCardId?: string;
+  title?: string;
+  url?: string;
+}
+export interface TaskAttachment {
+  id: string;
+  filename: string;
+  size?: number;
+  contentType?: string;
+  uploadedBy?: string;
+  createdAt?: number;
+}
+export interface TaskExecution {
+  id: string;
+  kind: string;
+  engine?: string;
+  mode?: string;
+  status: string;
+  model?: string;
+  sessionKey?: string;
+  runId?: string;
+  startedAt?: number;
+  updatedAt?: number;
+}
 
 // ---- OpenClaw workboard: the raw official card (workboard.cards.list shape) ----
-export interface WbComment { id: string; body: string; createdAt: number; updatedAt?: number }
-export interface WbAttempt {
-  id: string; status: "running" | "succeeded" | "failed" | "blocked" | "stopped"; startedAt: number; endedAt?: number;
-  engine?: string; mode?: string; model?: string; sessionKey?: string; runId?: string; error?: string;
+export interface WbComment {
+  id: string;
+  body: string;
+  createdAt: number;
+  updatedAt?: number;
 }
-export interface WbAttachment { id: string; cardId?: string; createdAt: number; fileName: string; byteSize: number; mimeType?: string; note?: string }
-export interface WbWorkerLog { id: string; createdAt: number; level: "info" | "warning" | "error"; message: string }
-export interface WbDiagnostic { kind: string; severity: "warning" | "error" | "critical"; title: string; detail?: string; lastSeenAt?: number; count?: number }
-export interface WbNotification { id: string; kind: string; createdAt: number; message: string }
-export interface WbWorkspace { kind: string; path?: string; branch?: string }
+export interface WbAttempt {
+  id: string;
+  status: "running" | "succeeded" | "failed" | "blocked" | "stopped";
+  startedAt: number;
+  endedAt?: number;
+  engine?: string;
+  mode?: string;
+  model?: string;
+  sessionKey?: string;
+  runId?: string;
+  error?: string;
+}
+export interface WbAttachment {
+  id: string;
+  cardId?: string;
+  createdAt: number;
+  fileName: string;
+  byteSize: number;
+  mimeType?: string;
+  note?: string;
+}
+export interface WbWorkerLog {
+  id: string;
+  createdAt: number;
+  level: "info" | "warning" | "error";
+  message: string;
+}
+export interface WbDiagnostic {
+  kind: string;
+  severity: "warning" | "error" | "critical";
+  title: string;
+  detail?: string;
+  lastSeenAt?: number;
+  count?: number;
+}
+export interface WbNotification {
+  id: string;
+  kind: string;
+  createdAt: number;
+  message: string;
+}
+export interface WbWorkspace {
+  kind: string;
+  path?: string;
+  branch?: string;
+}
 export interface WbAutomation {
-  tenant?: string; boardId?: string; idempotencyKey?: string; skills?: string[]; workspace?: WbWorkspace;
-  scheduledAt?: number; summary?: string; createdCardIds?: string[]; dispatchCount?: number; lastDispatchAt?: number;
+  tenant?: string;
+  boardId?: string;
+  idempotencyKey?: string;
+  skills?: string[];
+  workspace?: WbWorkspace;
+  scheduledAt?: number;
+  summary?: string;
+  createdCardIds?: string[];
+  dispatchCount?: number;
+  lastDispatchAt?: number;
 }
 export interface WbMetadata {
-  attempts?: WbAttempt[]; comments?: WbComment[]; links?: TaskLink[]; proof?: TaskProof[]; artifacts?: TaskArtifact[];
-  attachments?: WbAttachment[]; workerLogs?: WbWorkerLog[]; workerProtocol?: { state: string; updatedAt?: number; detail?: string };
-  automation?: WbAutomation; claim?: { ownerId: string; claimedAt?: number; lastHeartbeatAt?: number; expiresAt?: number };
-  diagnostics?: WbDiagnostic[]; notifications?: WbNotification[]; templateId?: WorkboardTemplateId; archivedAt?: number;
+  attempts?: WbAttempt[];
+  comments?: WbComment[];
+  links?: TaskLink[];
+  proof?: TaskProof[];
+  artifacts?: TaskArtifact[];
+  attachments?: WbAttachment[];
+  workerLogs?: WbWorkerLog[];
+  workerProtocol?: { state: string; updatedAt?: number; detail?: string };
+  automation?: WbAutomation;
+  claim?: { ownerId: string; claimedAt?: number; lastHeartbeatAt?: number; expiresAt?: number };
+  diagnostics?: WbDiagnostic[];
+  notifications?: WbNotification[];
+  templateId?: WorkboardTemplateId;
+  archivedAt?: number;
   stale?: { detectedAt: number; lastSessionUpdatedAt?: number; reason: string };
-  lifecycleStatusSourceUpdatedAt?: number; failureCount?: number;
+  lifecycleStatusSourceUpdatedAt?: number;
+  failureCount?: number;
 }
 // Server-computed lifecycle view (inputs of the official St/Ct/health helpers).
 export interface WbLifecycleView {
   state: WorkboardLifecycleState;
-  session: { key: string; name: string; status?: string; hasActiveRun?: boolean; abortedLastRun?: boolean; updatedAt?: number } | null;
+  session: {
+    key: string;
+    name: string;
+    status?: string;
+    hasActiveRun?: boolean;
+    abortedLastRun?: boolean;
+    updatedAt?: number;
+  } | null;
   task: {
-    id: string; taskId: string; status: WbGatewayTaskStatus; title?: string;
+    id: string;
+    taskId: string;
+    status: WbGatewayTaskStatus;
+    title?: string;
     runtime?: string;
-    deliveryStatus?: "pending" | "delivered" | "session_queued" | "failed" | "dismissed" | "parent_missing" | "not_applicable";
+    deliveryStatus?:
+      | "pending"
+      | "delivered"
+      | "session_queued"
+      | "failed"
+      | "dismissed"
+      | "parent_missing"
+      | "not_applicable";
     terminalOutcome?: "succeeded" | "blocked";
     startedAt?: string | number;
     endedAt?: string | number;
-    progressSummary?: string; terminalSummary?: string; error?: string;
-    runId?: string; sessionKey?: string; childSessionKey?: string; ownerKey?: string;
+    progressSummary?: string;
+    terminalSummary?: string;
+    error?: string;
+    runId?: string;
+    sessionKey?: string;
+    childSessionKey?: string;
+    ownerKey?: string;
   } | null;
 }
 export interface WorkboardCard {
-  id: string; title: string; notes?: string; status: string; priority: WorkboardPriority;
-  labels: string[]; agentId?: string; sessionKey?: string; runId?: string; taskId?: string; sourceUrl?: string;
-  execution?: TaskExecution; position: number; createdAt: number; updatedAt: number; startedAt?: number; completedAt?: number;
-  events?: TaskEvent[]; metadata?: WbMetadata;
-  archived: boolean;             // derived: !!metadata.archivedAt
-  lifecycle?: WbLifecycleView;   // server-computed per refresh
+  id: string;
+  title: string;
+  notes?: string;
+  status: string;
+  priority: WorkboardPriority;
+  labels: string[];
+  agentId?: string;
+  sessionKey?: string;
+  runId?: string;
+  taskId?: string;
+  sourceUrl?: string;
+  execution?: TaskExecution;
+  position: number;
+  createdAt: number;
+  updatedAt: number;
+  startedAt?: number;
+  completedAt?: number;
+  events?: TaskEvent[];
+  metadata?: WbMetadata;
+  archived: boolean; // derived: !!metadata.archivedAt
+  lifecycle?: WbLifecycleView; // server-computed per refresh
 }
 export interface WbSession {
-  key: string; label?: string; displayName?: string; kind?: string; archived?: boolean;
-  status?: string; hasActiveRun?: boolean; abortedLastRun?: boolean; updatedAt?: number;
+  key: string;
+  label?: string;
+  displayName?: string;
+  kind?: string;
+  archived?: boolean;
+  status?: string;
+  hasActiveRun?: boolean;
+  abortedLastRun?: boolean;
+  updatedAt?: number;
 }
-export interface WbAgents { defaultId?: string; agents: { id: string; name: string; runtimeId?: string }[] }
+export interface WbAgents {
+  defaultId?: string;
+  agents: { id: string; name: string; runtimeId?: string }[];
+}
 // workboard.cards.dispatch summary (official Sp counts).
 export interface WbDispatchSummary {
-  started: number; failures: number; promoted: number; blocked: number; reclaimed: number; orchestrated: number;
+  started: number;
+  failures: number;
+  promoted: number;
+  blocked: number;
+  reclaimed: number;
+  orchestrated: number;
 }
 
 // Full task detail (see backend getTask()).
@@ -1767,7 +2095,14 @@ export interface UnifiedTaskDetail {
 }
 export type WorkboardEngine = "codex" | "claude";
 export type WorkboardRunMode = "autonomous" | "manual" | "retry";
-export interface TaskRunResult { sessionKey?: string; runId?: string; retryOf?: string; runStarted?: boolean; status?: string; runError?: unknown; }
+export interface TaskRunResult {
+  sessionKey?: string;
+  runId?: string;
+  retryOf?: string;
+  runStarted?: boolean;
+  status?: string;
+  runError?: unknown;
+}
 
 // Create/edit spec for POST/PUT /__api/tasks.
 export interface TaskInput {
@@ -1856,7 +2191,14 @@ export interface UnifiedAgent {
   isDefault?: boolean;
   protected?: boolean;
   archived?: boolean;
-  lifecycleState?: "active" | "updating" | "provisioning" | "archiving" | "archive-repair" | "archived" | "restoring";
+  lifecycleState?:
+    | "active"
+    | "updating"
+    | "provisioning"
+    | "archiving"
+    | "archive-repair"
+    | "archived"
+    | "restoring";
   updatedAt?: number;
   createdAt?: number | null;
   backendId: string;
@@ -1926,10 +2268,15 @@ export interface InspirationActivity {
   trajectory: {
     supported: boolean;
     reason: string | null;
-    parts: (import('./lib/turnTimeline').TimelinePartLike & { id: string; ts: number | null })[];
+    parts: (import("./lib/turnTimeline").TimelinePartLike & { id: string; ts: number | null })[];
     truncated: boolean;
   };
-  artifacts: { supported: boolean; reason: string | null; items: SessionArtifactItem[]; hasMore: boolean };
+  artifacts: {
+    supported: boolean;
+    reason: string | null;
+    items: SessionArtifactItem[];
+    hasMore: boolean;
+  };
 }
 export interface GlobalChatSearchHit {
   backendId: string;
@@ -2143,18 +2490,45 @@ export interface SessionBoardSnapshot {
 
 export type SessionBoardOp =
   | { kind: "tab_create"; tabId: string; title: string; chatDock?: SessionBoardTab["chatDock"] }
-  | { kind: "tab_update"; tabId: string; title?: string; chatDock?: SessionBoardTab["chatDock"]; position?: number }
+  | {
+      kind: "tab_update";
+      tabId: string;
+      title?: string;
+      chatDock?: SessionBoardTab["chatDock"];
+      position?: number;
+    }
   | { kind: "tab_delete"; tabId: string }
   | { kind: "tabs_reorder"; tabIds: string[] }
   | { kind: "widget_move"; name: string; tabId?: string; position?: number; after?: string }
-  | { kind: "widget_resize"; name: string; sizeW: number; sizeH: number; heightMode?: SessionBoardWidget["heightMode"] }
+  | {
+      kind: "widget_resize";
+      name: string;
+      sizeW: number;
+      sizeH: number;
+      heightMode?: SessionBoardWidget["heightMode"];
+    }
   | { kind: "widget_remove"; name: string };
 
 /** A task a native Agent handed to its own background session (native chats). */
-export type BackgroundTaskStatus = "starting" | "queued" | "running" | "waiting_approval" | "waiting_input"
-  | "stopping" | "completed" | "failed" | "canceled" | "interrupted" | "needs_verification";
+export type BackgroundTaskStatus =
+  | "starting"
+  | "queued"
+  | "running"
+  | "waiting_approval"
+  | "waiting_input"
+  | "stopping"
+  | "completed"
+  | "failed"
+  | "canceled"
+  | "interrupted"
+  | "needs_verification";
 export type BackgroundTaskReportState = "none" | "pending" | "delivered" | "held" | "withheld";
-export interface ChatSelectionAnchor { eventId: string; part: number; start: number; end: number }
+export interface ChatSelectionAnchor {
+  eventId: string;
+  part: number;
+  start: number;
+  end: number;
+}
 export interface BackgroundTask {
   taskId: string;
   title: string;
@@ -2171,8 +2545,14 @@ export interface BackgroundTask {
   finishedAt: number | null;
   startedAt: number | null;
 }
-export interface BackgroundTaskList { supported: boolean; tasks: BackgroundTask[] }
-export interface BackgroundTaskApproval { sessionKey: string; taskId: string }
+export interface BackgroundTaskList {
+  supported: boolean;
+  tasks: BackgroundTask[];
+}
+export interface BackgroundTaskApproval {
+  sessionKey: string;
+  taskId: string;
+}
 export interface BackgroundTaskMessage {
   id: string;
   role: "user" | "assistant";
@@ -2182,7 +2562,12 @@ export interface BackgroundTaskMessage {
   /** A public progress note rather than a reply. */
   activity: boolean;
 }
-export interface BackgroundTaskFile { fileId: string; name: string; generation: number; url: string | null }
+export interface BackgroundTaskFile {
+  fileId: string;
+  name: string;
+  generation: number;
+  url: string | null;
+}
 export interface BackgroundTaskDetail {
   selectedText?: string;
   task: BackgroundTask;
@@ -2205,7 +2590,12 @@ export type BackgroundTaskControl =
   | { action: "send"; message: string }
   | { action: "cancel" }
   | { action: "approval"; requestId: string; choice: string }
-  | { action: "input"; requestId: string; inputAction: "submit" | "cancel"; answers: Record<string, string> };
+  | {
+      action: "input";
+      requestId: string;
+      inputAction: "submit" | "cancel";
+      answers: Record<string, string>;
+    };
 
 export interface SessionBoardResult {
   supported: boolean;
@@ -2247,7 +2637,10 @@ export interface AgentDefinitionRevision {
   actor: string;
   reason: string | null;
   updatedAt: number;
-  documents: Record<string, { kind: string; contentHash: string; byteLength: number; revision: number }>;
+  documents: Record<
+    string,
+    { kind: string; contentHash: string; byteLength: number; revision: number }
+  >;
 }
 export interface AgentDefinitionState {
   supported: boolean;
@@ -2280,7 +2673,12 @@ export interface AgentMemoryPage {
   items: AgentMemoryItem[];
   nextCursor: number;
   hasMore: boolean;
-  recallPolicy?: { ready: boolean; revision: number | null; indexPending: boolean; code: string | null };
+  recallPolicy?: {
+    ready: boolean;
+    revision: number | null;
+    indexPending: boolean;
+    code: string | null;
+  };
   /** Facts other Agents shared; edit or forget one through its home Agent at homeRevision. */
   shared?: { items: AgentSharedMemoryItem[]; truncated: boolean };
 }
@@ -2297,9 +2695,20 @@ export interface AgentSharedMemoryItem {
 }
 export interface AgentMemoryExplanation {
   item: AgentMemoryItem;
-  withdrawalReason?: "forgotten" | "user_deleted" | "expired" | "legacy_unknown" | "unavailable" | null;
+  withdrawalReason?:
+    | "forgotten"
+    | "user_deleted"
+    | "expired"
+    | "legacy_unknown"
+    | "unavailable"
+    | null;
   evidence: {
-    status: "verified_quote" | "related_message" | "verified_origin" | "legacy_unverified" | "unavailable";
+    status:
+      | "verified_quote"
+      | "related_message"
+      | "verified_origin"
+      | "legacy_unverified"
+      | "unavailable";
     origin?: "conversation" | "ui_create" | "ui_edit" | "import";
     reason?: string;
     memoryRevision?: number;
@@ -2324,8 +2733,14 @@ export interface AgentMemoryImportStatus {
   imported?: number;
   skipped?: number;
   modelCalls?: number;
-  task?: { jobId: string | null; runId: string | null; attempts: number; maxAttempts: 2;
-    retryAt?: number | null; reportRunId?: string | null };
+  task?: {
+    jobId: string | null;
+    runId: string | null;
+    attempts: number;
+    maxAttempts: 2;
+    retryAt?: number | null;
+    reportRunId?: string | null;
+  };
   updatedAt?: number | null;
   completedAt?: number | null;
 }
@@ -2542,7 +2957,11 @@ export interface SelfUpdateRun {
   loadedVersion?: string;
   findings?: unknown[];
   pluginWarnings?: unknown[];
-  pluginVersionDrift?: Array<{ pluginId: string; installedVersion?: string; gatewayVersion?: string }>;
+  pluginVersionDrift?: Array<{
+    pluginId: string;
+    installedVersion?: string;
+    gatewayVersion?: string;
+  }>;
   capabilityReviews?: Array<{ pluginId?: string; message?: string }>;
 }
 export interface BackendSelfUpdate {
@@ -2623,7 +3042,10 @@ export interface AppConfig {
   /** 设置页「断开连接」的后端 id 列表；registry 聚合/路由跳过它们。 */
   disabledBackends: string[];
   notifications: NotificationPrefs;
-  notificationPolicy?: { suppressWhileFocused: boolean; quietHours: { start: string; end: string; timezone: string } | null };
+  notificationPolicy?: {
+    suppressWhileFocused: boolean;
+    quietHours: { start: string; end: string; timezone: string } | null;
+  };
   // 首启引导完成/跳过的时间戳（epoch ms）；0 = 从未。SetupOverlay 仅在
   // setupCompletedAt===0 且 token==="" 时自动出现一次。
   setupCompletedAt: number;
@@ -2740,7 +3162,7 @@ export interface NativeCapacityUpdate {
 export interface NativeMemorySearchConfig {
   enabled?: boolean;
   rememberAcrossConversations?: boolean;
-  sources?: Array<'memory' | 'sessions'>;
+  sources?: Array<"memory" | "sessions">;
   experimental?: { sessionMemory?: boolean };
   provider?: string;
   model?: string;
@@ -2749,14 +3171,18 @@ export interface NativeMemorySearchConfig {
   queryInputType?: string;
   documentInputType?: string;
   remote?: { baseUrl?: string; headers?: Record<string, string>; batch?: { enabled?: boolean } };
-  multimodal?: { enabled?: boolean; modalities?: Array<'image' | 'audio' | 'all'>; maxFileBytes?: number };
+  multimodal?: {
+    enabled?: boolean;
+    modalities?: Array<"image" | "audio" | "all">;
+    maxFileBytes?: number;
+  };
   /** Opaque Product provider owners; credentials never enter public memory settings. */
   providerRefs?: Record<string, string>;
   local?: { modelPath?: string };
   outputDimensionality?: number;
   extraPaths?: Array<string | { path: string; pattern?: string }>;
   cache?: { enabled?: boolean };
-  store?: { fts?: { tokenizer?: 'unicode61' | 'trigram' } };
+  store?: { fts?: { tokenizer?: "unicode61" | "trigram" } };
   query?: { maxResults?: number; minScore?: number };
 }
 export interface NativeMemoryExecutionConfig {
@@ -2768,31 +3194,57 @@ export interface NativeMemoryDreamingConfig {
   timezone?: string;
   verboseLogging?: boolean;
   model?: string;
-  storage?: { mode?: 'inline' | 'separate' | 'both'; separateReports?: boolean };
+  storage?: { mode?: "inline" | "separate" | "both"; separateReports?: boolean };
   execution?: { defaults?: NativeMemoryExecutionConfig };
   phases?: {
-    light?: { enabled?: boolean; lookbackDays?: number; limit?: number;
-      dedupeSimilarity?: number; execution?: NativeMemoryExecutionConfig };
-    deep?: { enabled?: boolean; limit?: number; minScore?: number; minRecallCount?: number;
-      minUniqueQueries?: number; recencyHalfLifeDays?: number; maxAgeDays?: number; maxPromotedSnippetTokens?: number;
-      maxPriorEntryLossFraction?: number; execution?: NativeMemoryExecutionConfig };
-    rem?: { enabled?: boolean; lookbackDays?: number; limit?: number; minPatternStrength?: number; execution?: NativeMemoryExecutionConfig };
+    light?: {
+      enabled?: boolean;
+      lookbackDays?: number;
+      limit?: number;
+      dedupeSimilarity?: number;
+      execution?: NativeMemoryExecutionConfig;
+    };
+    deep?: {
+      enabled?: boolean;
+      limit?: number;
+      minScore?: number;
+      minRecallCount?: number;
+      minUniqueQueries?: number;
+      recencyHalfLifeDays?: number;
+      maxAgeDays?: number;
+      maxPromotedSnippetTokens?: number;
+      maxPriorEntryLossFraction?: number;
+      execution?: NativeMemoryExecutionConfig;
+    };
+    rem?: {
+      enabled?: boolean;
+      lookbackDays?: number;
+      limit?: number;
+      minPatternStrength?: number;
+      execution?: NativeMemoryExecutionConfig;
+    };
   };
 }
 export interface NativeActiveMemoryConfig {
   enabled?: boolean;
-  mode?: 'always' | 'off' | 'escalate';
+  mode?: "always" | "off" | "escalate";
   agents?: string[];
   excludedAgents?: string[];
   model?: string;
   modelFallback?: string;
-  thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'adaptive' | 'max';
-  fastMode?: boolean | 'auto';
+  thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "adaptive" | "max";
+  fastMode?: boolean | "auto";
   persistTranscripts?: boolean;
   transcriptDir?: string;
-  allowedChatTypes?: Array<'direct'>;
-  toolsAllow?: Array<'memory_search' | 'memory_get'>;
-  promptStyle?: 'balanced' | 'strict' | 'contextual' | 'recall-heavy' | 'precision-heavy' | 'preference-only';
+  allowedChatTypes?: Array<"direct">;
+  toolsAllow?: Array<"memory_search" | "memory_get">;
+  promptStyle?:
+    | "balanced"
+    | "strict"
+    | "contextual"
+    | "recall-heavy"
+    | "precision-heavy"
+    | "preference-only";
   promptOverride?: string;
   promptAppend?: string;
   timeoutMs?: number;
@@ -2806,61 +3258,151 @@ export interface NativeMemoryLocalProviderConfig {
   baseUrl: string;
   models: Array<{ id: string; name: string; params?: { modelPath?: string } }>;
   params?: { modelCacheDir?: string };
-  localService: { command: string; args?: string[]; cwd?: string; healthUrl?: string;
-    readyTimeoutMs?: number; idleStopMs?: number };
+  localService: {
+    command: string;
+    args?: string[];
+    cwd?: string;
+    healthUrl?: string;
+    readyTimeoutMs?: number;
+    idleStopMs?: number;
+  };
 }
-export type NativeMemoryTextModel = { source: 'agent-default' | 'local' }
-  | { source: 'binding'; profileId: string; bindingId: string; model?: string };
+export type NativeMemoryTextModel =
+  | { source: "agent-default" | "local" }
+  | { source: "binding"; profileId: string; bindingId: string; model?: string };
 export interface NativeMemorySettings {
-  models?: { providers?: { 'llama-cpp'?: NativeMemoryLocalProviderConfig } };
+  models?: { providers?: { "llama-cpp"?: NativeMemoryLocalProviderConfig } };
   memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel };
   agents?: {
-    entries?: Record<string, { memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel }; models?: Record<string, { alias?: string }> }>;
-    defaults?: { userTimezone?: string; models?: Record<string, { alias?: string }>; compaction?: { memoryFlush?: {
-      enabled?: boolean; model?: string; softThresholdTokens?: number; forceFlushTranscriptBytes?: number | string;
-    } } };
+    entries?: Record<
+      string,
+      {
+        memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel };
+        models?: Record<string, { alias?: string }>;
+      }
+    >;
+    defaults?: {
+      userTimezone?: string;
+      models?: Record<string, { alias?: string }>;
+      compaction?: {
+        memoryFlush?: {
+          enabled?: boolean;
+          model?: string;
+          softThresholdTokens?: number;
+          forceFlushTranscriptBytes?: number | string;
+        };
+      };
+    };
   };
-  plugins?: { entries?: {
-    'memory-core'?: { config?: { dreaming?: NativeMemoryDreamingConfig } };
-    'active-memory'?: { enabled?: boolean; config?: NativeActiveMemoryConfig };
-  } };
+  plugins?: {
+    entries?: {
+      "memory-core"?: { config?: { dreaming?: NativeMemoryDreamingConfig } };
+      "active-memory"?: { enabled?: boolean; config?: NativeActiveMemoryConfig };
+    };
+  };
 }
-export interface NativeMemoryConfigProjection { revision: number; config: NativeMemorySettings }
-export interface NativeMemorySharingSettings { enabled: boolean; excludedProfiles: string[] }
-export interface NativeMemorySharingProjection { revision: number; config: NativeMemorySharingSettings }
-export interface NativeMemorySharingUpdate { expectedRevision: number; config: NativeMemorySharingSettings }
+export interface NativeMemoryConfigProjection {
+  revision: number;
+  config: NativeMemorySettings;
+}
+export interface NativeMemorySharingSettings {
+  enabled: boolean;
+  excludedProfiles: string[];
+}
+export interface NativeMemorySharingProjection {
+  revision: number;
+  config: NativeMemorySharingSettings;
+}
+export interface NativeMemorySharingUpdate {
+  expectedRevision: number;
+  config: NativeMemorySharingSettings;
+}
 export interface NativeMemorySharingContext {
-  owner: 'shoggoth-memory-core' | 'legacy'; featureReady: boolean; effectiveEnabled: boolean; revision: number;
+  owner: "shoggoth-memory-core" | "legacy";
+  featureReady: boolean;
+  effectiveEnabled: boolean;
+  revision: number;
   agents: Array<{ profileId: string; agentId: string; name: string; participating: boolean }>;
 }
 export interface NativeMemoryContext {
-  owner: 'shoggoth-memory-core' | 'legacy';
-  textModelRoutes?: Array<{ profileId: string; bindingId: string; name: string; runtime: string;
-    accountName: string; defaultModel: string | null; supported: boolean }>;
+  owner: "shoggoth-memory-core" | "legacy";
+  textModelRoutes?: Array<{
+    profileId: string;
+    bindingId: string;
+    name: string;
+    runtime: string;
+    accountName: string;
+    defaultModel: string | null;
+    supported: boolean;
+  }>;
   agents: Array<{ profileId: string; agentId: string; name: string }>;
 }
-export type MemoryProviderOwnerScope = { readonly kind: 'global' } | { readonly kind: 'profile'; readonly profileId: string };
-export type MemoryProviderOwnerApi = 'openai-completions' | 'openai-responses' | 'google-generative-ai';
+export type MemoryProviderOwnerScope =
+  | { readonly kind: "global" }
+  | { readonly kind: "profile"; readonly profileId: string };
+export type MemoryProviderOwnerApi =
+  | "openai-completions"
+  | "openai-responses"
+  | "google-generative-ai";
 export interface MemoryProviderOwnerMetadata {
-  readonly ownerRef: string; readonly label: string; readonly scope: MemoryProviderOwnerScope; readonly providerId: string; readonly api: MemoryProviderOwnerApi; readonly baseUrl: string;
-  readonly revision: number; readonly status: 'active' | 'revoked'; readonly hasCredential: boolean;
+  readonly ownerRef: string;
+  readonly label: string;
+  readonly scope: MemoryProviderOwnerScope;
+  readonly providerId: string;
+  readonly api: MemoryProviderOwnerApi;
+  readonly baseUrl: string;
+  readonly revision: number;
+  readonly status: "active" | "revoked";
+  readonly hasCredential: boolean;
 }
 export interface MemoryProviderOwnerContext {
-  readonly catalogRevision: number; readonly owners: readonly MemoryProviderOwnerMetadata[];
-  readonly pendingOperations: ReadonlyArray<{ readonly operationId: string; readonly ownerRef: string; readonly phase: 'reserved' | 'credential_ready' | 'published' | 'retired' }>;
+  readonly catalogRevision: number;
+  readonly owners: readonly MemoryProviderOwnerMetadata[];
+  readonly pendingOperations: ReadonlyArray<{
+    readonly operationId: string;
+    readonly ownerRef: string;
+    readonly phase: "reserved" | "credential_ready" | "published" | "retired";
+  }>;
 }
 export interface MemoryProviderOwnerReceipt {
-  readonly operationId: string; readonly ownerRef: string; readonly catalogRevision: number; readonly ownerRevision: number; readonly status: 'active' | 'revoked' | 'cancelled';
-  readonly cleanupComplete: true; readonly phase: 'completed' | 'cancelled'; readonly current: boolean;
+  readonly operationId: string;
+  readonly ownerRef: string;
+  readonly catalogRevision: number;
+  readonly ownerRevision: number;
+  readonly status: "active" | "revoked" | "cancelled";
+  readonly cleanupComplete: true;
+  readonly phase: "completed" | "cancelled";
+  readonly current: boolean;
 }
-type MemoryProviderOwnerSecret = { secretAction: 'set'; secret: string } | { secretAction: 'preserve' | 'clear' };
+type MemoryProviderOwnerSecret =
+  | { secretAction: "set"; secret: string }
+  | { secretAction: "preserve" | "clear" };
 type MemoryProviderOwnerMutationBase = { operationId: string; expectedCatalogRevision: number };
-export type MemoryProviderOwnerMutation = MemoryProviderOwnerMutationBase & (
-  { action: 'create'; scope: MemoryProviderOwnerScope; providerId: string; api?: MemoryProviderOwnerApi; label: string; baseUrl: string; headers?: Record<string, string> } & MemoryProviderOwnerSecret
-  | { action: 'update'; ownerRef: string; expectedOwnerRevision: number; label: string; baseUrl: string; headers?: Record<string, string> } & MemoryProviderOwnerSecret
-  | { action: 'revoke'; ownerRef: string; expectedOwnerRevision: number }
-);
-export interface NativeMemoryConfigUpdate { expectedRevision: number; config: NativeMemorySettings }
+export type MemoryProviderOwnerMutation = MemoryProviderOwnerMutationBase &
+  (
+    | ({
+        action: "create";
+        scope: MemoryProviderOwnerScope;
+        providerId: string;
+        api?: MemoryProviderOwnerApi;
+        label: string;
+        baseUrl: string;
+        headers?: Record<string, string>;
+      } & MemoryProviderOwnerSecret)
+    | ({
+        action: "update";
+        ownerRef: string;
+        expectedOwnerRevision: number;
+        label: string;
+        baseUrl: string;
+        headers?: Record<string, string>;
+      } & MemoryProviderOwnerSecret)
+    | { action: "revoke"; ownerRef: string; expectedOwnerRevision: number }
+  );
+export interface NativeMemoryConfigUpdate {
+  expectedRevision: number;
+  config: NativeMemorySettings;
+}
 export interface ConnTestResult {
   ok: boolean;
   error?: string;
@@ -2949,7 +3491,16 @@ export interface RuntimeCliVersion {
   current: string | null;
   latest: string | null;
   source: "npm" | "pnpm" | "bun" | "brew" | "vendor" | "acp" | "unknown";
-  state: "unchecked" | "current" | "ahead" | "available" | "manual" | "check-failed" | "unknown" | "missing" | "updating";
+  state:
+    | "unchecked"
+    | "current"
+    | "ahead"
+    | "available"
+    | "manual"
+    | "check-failed"
+    | "unknown"
+    | "missing"
+    | "updating";
   offer: string | null;
 }
 
@@ -3104,7 +3655,12 @@ export interface InteractiveFieldV1 {
   options: InteractiveOptionV1[];
 }
 
-export type InteractiveApprovalChoice = "once" | "session" | "deny" | "cancel" | `runtime:${number}`;
+export type InteractiveApprovalChoice =
+  | "once"
+  | "session"
+  | "deny"
+  | "cancel"
+  | `runtime:${number}`;
 
 export interface InteractiveApprovalOption {
   choice: InteractiveApprovalChoice;
@@ -3327,16 +3883,51 @@ export interface AgentRuntimeBindingsSnapshot {
   defaultBindingId: string;
   revision: number;
   canAdd: boolean;
-  availability?: Array<{ bindingId: string; available: boolean; reason: "runtime-unavailable" | "runtime-disabled" | "runtime-not-installed" | "runtime-incompatible" | null }>;
+  availability?: Array<{
+    bindingId: string;
+    available: boolean;
+    reason:
+      | "runtime-unavailable"
+      | "runtime-disabled"
+      | "runtime-not-installed"
+      | "runtime-incompatible"
+      | null;
+  }>;
 }
-export type AgentRuntimeBindingSpec = Pick<AgentRuntimeBinding, "runtime" | "runtimeAccountId">
-  & Partial<Pick<AgentRuntimeBinding, "label" | "enabled">>;
-export type AgentRuntimeBindingPatch = Partial<Pick<AgentRuntimeBinding, "label" | "enabled" | "runtimeAccountId">>;
-export interface AgentRuntimeBindingMutation extends AgentRuntimeBindingsSnapshot { binding: AgentRuntimeBinding | null }
-export type SessionMemoryStatus = { supported: false } | { supported: true;
-  phase: "disabled" | "idle" | "preparing" | "recalling" | "cleaning" | "complete" | "stale" | "recovery_pending";
-  outcome: "ok" | "empty" | "failed" | "no_relevant_memory" | "timeout" | "timeout_partial" | "unavailable" | null;
-  updatedAt: number | null; statusLines: string[]; traceLines: string[] };
+export type AgentRuntimeBindingSpec = Pick<AgentRuntimeBinding, "runtime" | "runtimeAccountId"> &
+  Partial<Pick<AgentRuntimeBinding, "label" | "enabled">>;
+export type AgentRuntimeBindingPatch = Partial<
+  Pick<AgentRuntimeBinding, "label" | "enabled" | "runtimeAccountId">
+>;
+export interface AgentRuntimeBindingMutation extends AgentRuntimeBindingsSnapshot {
+  binding: AgentRuntimeBinding | null;
+}
+export type SessionMemoryStatus =
+  | { supported: false }
+  | {
+      supported: true;
+      phase:
+        | "disabled"
+        | "idle"
+        | "preparing"
+        | "recalling"
+        | "cleaning"
+        | "complete"
+        | "stale"
+        | "recovery_pending";
+      outcome:
+        | "ok"
+        | "empty"
+        | "failed"
+        | "no_relevant_memory"
+        | "timeout"
+        | "timeout_partial"
+        | "unavailable"
+        | null;
+      updatedAt: number | null;
+      statusLines: string[];
+      traceLines: string[];
+    };
 export interface SessionRuntimeSnapshot {
   sessionKey: string;
   revision: number;
@@ -3346,8 +3937,11 @@ export interface SessionRuntimeSnapshot {
   /** Source of the selected model when the Binding offers several (absent = Agent default). */
   modelProviderRef?: string;
   contextUsage: RuntimeContextUsage | null;
-  candidates: Array<{ bindingId: string; support: { supported: true } | { supported: false; code: string };
-    adjustments: { clearModelOverride: boolean; permissionMode: string | null } }>;
+  candidates: Array<{
+    bindingId: string;
+    support: { supported: true } | { supported: false; code: string };
+    adjustments: { clearModelOverride: boolean; permissionMode: string | null };
+  }>;
   canSwitch: boolean;
 }
 
@@ -3363,7 +3957,14 @@ export interface SessionRuntimeModel extends UnifiedModel {
 export interface SessionRuntimeModels {
   selection: SessionRuntimeSnapshot;
   models: SessionRuntimeModel[];
-  runtimes: Array<{ runtime: string; bindingId?: string; name: string; available: boolean; unavailableSource?: string; capabilities: ChatCapabilities }>;
+  runtimes: Array<{
+    runtime: string;
+    bindingId?: string;
+    name: string;
+    available: boolean;
+    unavailableSource?: string;
+    capabilities: ChatCapabilities;
+  }>;
   capabilities: ChatCapabilities;
 }
 
@@ -3380,8 +3981,10 @@ export interface AgentDefaultModels {
   runtimes: SessionRuntimeModels["runtimes"];
 }
 
-export type AgentCreationModel = UnifiedModel & Partial<Pick<SessionRuntimeModel, "bindingId" | "modelProviderRef" | "runtime" | "runtimeName">>
-  & { runtimeAccountId?: string };
+export type AgentCreationModel = UnifiedModel &
+  Partial<
+    Pick<SessionRuntimeModel, "bindingId" | "modelProviderRef" | "runtime" | "runtimeName">
+  > & { runtimeAccountId?: string };
 export interface AgentCreationModels {
   models: AgentCreationModel[];
   runtimes: AgentDefaultModels["runtimes"];
@@ -3461,7 +4064,13 @@ export interface ShoggothProviderConfiguration {
   secret: string | null;
   provider: {
     id: string;
-    kind: "openai-api-key" | "openrouter" | "ollama" | "lmstudio" | "custom-responses" | "amazon-bedrock";
+    kind:
+      | "openai-api-key"
+      | "openrouter"
+      | "ollama"
+      | "lmstudio"
+      | "custom-responses"
+      | "amazon-bedrock";
     name: string;
     model: string;
     baseUrl: string | null;
@@ -3662,7 +4271,12 @@ export interface DashboardActivityWatchHit extends DashboardActivityBase {
   summary: string;
 }
 
-export type DashboardActivityEntry = DashboardActivityCron | DashboardActivityWatchHit | DashboardActivityKanban | DashboardActivityInspiration | DashboardActivityHealth;
+export type DashboardActivityEntry =
+  | DashboardActivityCron
+  | DashboardActivityWatchHit
+  | DashboardActivityKanban
+  | DashboardActivityInspiration
+  | DashboardActivityHealth;
 
 export interface DashboardActivityPage {
   items: DashboardActivityEntry[];
@@ -3724,82 +4338,166 @@ export interface DashboardSectionScope {
 }
 
 export type DashboardSections = {
-  activity: DashboardSectionScope & Pick<DashboardSummary, "runs" | "activityPage" | "runStats" | "taskStats">;
-  usage: DashboardSectionScope & Pick<DashboardSummary, "usage"> & { trends?: Array<Pick<UsageSeries, "daily">> };
+  activity: DashboardSectionScope &
+    Pick<DashboardSummary, "runs" | "activityPage" | "runStats" | "taskStats">;
+  usage: DashboardSectionScope &
+    Pick<DashboardSummary, "usage"> & { trends?: Array<Pick<UsageSeries, "daily">> };
   artifacts: DashboardSectionScope & Pick<DashboardSummary, "artifacts" | "groupArtifacts">;
 };
 
 export type DashboardSnapshot = Omit<DashboardSummary, "status"> & DashboardSectionScope;
 
-export type InspirationStatus = 'saved' | 'queued' | 'starting' | 'running' | 'waiting_input' | 'waiting_approval' | 'completed' | 'failed' | 'canceled' | 'interrupted' | 'skipped' | 'unknown';
-export type InspirationFilter = 'all' | 'saved' | 'active' | 'result' | 'favorite' | 'archived';
+export type InspirationStatus =
+  | "saved"
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting_input"
+  | "waiting_approval"
+  | "completed"
+  | "failed"
+  | "canceled"
+  | "interrupted"
+  | "skipped"
+  | "unknown";
+export type InspirationFilter = "all" | "saved" | "active" | "result" | "favorite" | "archived";
 export interface InspirationExecution {
-  id: string; ideaId: string; runId: string; profileId: string | null; agentId: string; backendId: string;
-  workspace: string | null; sessionKey: string | null; sessionHref?: string | null; ideaRevision: number;
-  createdAt: number; retryOf: string | null; status: InspirationStatus;
-  resultSummary: string | null; errorCode: string | null; finishedAt: number | null;
+  id: string;
+  ideaId: string;
+  runId: string;
+  profileId: string | null;
+  agentId: string;
+  backendId: string;
+  workspace: string | null;
+  sessionKey: string | null;
+  sessionHref?: string | null;
+  ideaRevision: number;
+  createdAt: number;
+  retryOf: string | null;
+  status: InspirationStatus;
+  resultSummary: string | null;
+  errorCode: string | null;
+  finishedAt: number | null;
   /** What the user asked for in this round; present on an idea's execution history. */
   instruction?: string | null;
   /** The Service can continue this native product conversation in the same workspace. */
   reusableSession?: boolean;
-  attention: { request: InteractiveRequestV1; active: boolean; occurredAt: number;
-    command?: string | null; cwd?: string | null; details?: string | null } | null;
+  attention: {
+    request: InteractiveRequestV1;
+    active: boolean;
+    occurredAt: number;
+    command?: string | null;
+    cwd?: string | null;
+    details?: string | null;
+  } | null;
 }
 export interface InspirationAttachment {
-  id: string; name: string; mimeType: string; size: number;
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
   local?: true;
   /** UTF-16 position in the note body; omitted on legacy attachments. */
   textOffset?: number;
 }
 export interface InspirationIdea {
-  id: string; body: string; title: string | null; revision: number; favorite: boolean;
+  id: string;
+  body: string;
+  title: string | null;
+  revision: number;
+  favorite: boolean;
   paperTone?: number;
   chatRecallHidden?: true;
   attachments?: InspirationAttachment[];
-  archivedAt: number | null; acceptedAt: number | null; createdAt: number; updatedAt: number;
+  archivedAt: number | null;
+  acceptedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
   /** The chosen reply. Older notes may have only acceptedAt. */
   acceptedRunId?: string;
   restoredAt?: number;
-  status: InspirationStatus; latestExecution: InspirationExecution | null;
+  status: InspirationStatus;
+  latestExecution: InspirationExecution | null;
   /** Every round of this idea and the agents that ran them, in first-use order. */
   rounds?: { count: number; agents: Array<{ backendId: string; agentId: string }> };
 }
 export interface InspirationPageResult {
-  items: InspirationIdea[]; total: number; hasMore: boolean; nextCursor: string | null;
+  items: InspirationIdea[];
+  total: number;
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 export interface InspirationExecutionsResult {
-  executions: InspirationExecution[]; total: number; hasMore: boolean; nextCursor: string | null;
+  executions: InspirationExecution[];
+  total: number;
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 export interface InspirationAgent {
-  id: string; name: string; backendId: string; backendName: string;
-  capabilities: { execute: boolean; session: boolean; respond: boolean; cancel: boolean; reason: string | null };
+  id: string;
+  name: string;
+  backendId: string;
+  backendName: string;
+  capabilities: {
+    execute: boolean;
+    session: boolean;
+    respond: boolean;
+    cancel: boolean;
+    reason: string | null;
+  };
 }
 export interface InspirationDockAgent extends InspirationAgent {
   executionCount: number;
 }
-export type InspirationPatch = Partial<{ body: string; title: string | null; favorite: boolean; archived: boolean;
-  accepted: boolean; acceptedRunId: string | null; attachments: InspirationAttachment[]; chatRecallHidden: boolean }>;
+export type InspirationPatch = Partial<{
+  body: string;
+  title: string | null;
+  favorite: boolean;
+  archived: boolean;
+  accepted: boolean;
+  acceptedRunId: string | null;
+  attachments: InspirationAttachment[];
+  chatRecallHidden: boolean;
+}>;
 export interface InspirationGrowthSettings {
-  revision: number; enabled: boolean; executors: Array<{ agentId: string; backendId: string }>;
+  revision: number;
+  enabled: boolean;
+  executors: Array<{ agentId: string; backendId: string }>;
 }
 export interface InspirationGrowthResult {
   settings: InspirationGrowthSettings;
-  failures: Array<{ ideaId: string; title: string; runId: string | null; attempts: number; errorCode: string }>;
+  failures: Array<{
+    ideaId: string;
+    title: string;
+    runId: string | null;
+    attempts: number;
+    errorCode: string;
+  }>;
   errorCode: string | null;
 }
 export interface InspirationStartInput {
-  operationId: string; expectedRevision: number; agentId: string; backendId: string;
-  instruction: string; workspace: string | null;
+  operationId: string;
+  expectedRevision: number;
+  agentId: string;
+  backendId: string;
+  instruction: string;
+  workspace: string | null;
   modelSelection?: InspirationModelSelection;
 }
-export type InspirationModelSelection = { model: string; bindingId: string; modelProviderRef?: string }
+export type InspirationModelSelection =
+  | { model: string; bindingId: string; modelProviderRef?: string }
   | { model: string; provider: string | null };
 export interface InspirationModels {
   defaultModel: string | null;
   defaultBindingId?: string;
   defaultProvider?: string;
-  models: Array<SessionRuntimeModel | Pick<UnifiedModel, "id" | "name" | "available" | "pricing" | "reasoning"> & { provider: string | null }>;
-  runtimes?: SessionRuntimeModels['runtimes'];
+  models: Array<
+    | SessionRuntimeModel
+    | (Pick<UnifiedModel, "id" | "name" | "available" | "pricing" | "reasoning"> & {
+        provider: string | null;
+      })
+  >;
+  runtimes?: SessionRuntimeModels["runtimes"];
 }
 export interface RuntimeSelectionPolicy {
   version: 1;
@@ -3815,15 +4513,32 @@ export interface RuntimeSelectionPolicy {
 // ---- 多 Agent 群聊（/__api/group-chats；事件 group.changed 走 /__chatws）----
 export type GroupChatStatus = "active" | "archived" | "deleting" | "deleted";
 export interface GroupChatSendLookup {
-  status: "found" | "not_found" | "unknown"; ownerScope: string; groupId: string; clientMessageId: string;
-  payloadMatches: boolean | null; payloadDigest?: string; message: GroupChatMessage | null; discussionId: string | null; reason?: string;
+  status: "found" | "not_found" | "unknown";
+  ownerScope: string;
+  groupId: string;
+  clientMessageId: string;
+  payloadMatches: boolean | null;
+  payloadDigest?: string;
+  message: GroupChatMessage | null;
+  discussionId: string | null;
+  reason?: string;
 }
 
 export interface GroupRuntimeHostConnection {
-  id: string; backendId: "hermes" | "openclaw"; agentId: string; baseUrl: string; hostId: string; token: string;
+  id: string;
+  backendId: "hermes" | "openclaw";
+  agentId: string;
+  baseUrl: string;
+  hostId: string;
+  token: string;
 }
 export interface GroupRuntimeHostMember {
-  peerId: string; backendId: string; agentId: string; name: string; connected: boolean; groupTools: boolean;
+  peerId: string;
+  backendId: string;
+  agentId: string;
+  name: string;
+  connected: boolean;
+  groupTools: boolean;
 }
 
 export interface GroupChat {
@@ -3859,27 +4574,83 @@ export interface GroupChatDiagnostics {
 }
 
 export interface GroupParticipantCapabilities {
-  protocolVersion: number; collaborationActions: boolean; collaborationSupport: boolean; collaborationBootstrap: boolean; groupTools: boolean; discussion: boolean;
-  isolatedSession: boolean; formalTasks: boolean; workspaces: boolean; artifacts: boolean;
-  textEvents: boolean; toolEvents: boolean; interactive: boolean; preciseCancel: boolean;
-  statusQuery: boolean; restartRecovery: boolean; steer: boolean; attachments: boolean;
-  usage: "exact" | "estimated" | "unknown"; availability: "available" | "unavailable" | "unknown";
-  source: "native-binding" | "external-binding" | "legacy-host" | "unavailable"; mode: string | null; checkedAt: number | null;
+  protocolVersion: number;
+  collaborationActions: boolean;
+  collaborationSupport: boolean;
+  collaborationBootstrap: boolean;
+  groupTools: boolean;
+  discussion: boolean;
+  isolatedSession: boolean;
+  formalTasks: boolean;
+  workspaces: boolean;
+  artifacts: boolean;
+  textEvents: boolean;
+  toolEvents: boolean;
+  interactive: boolean;
+  preciseCancel: boolean;
+  statusQuery: boolean;
+  restartRecovery: boolean;
+  steer: boolean;
+  attachments: boolean;
+  usage: "exact" | "estimated" | "unknown";
+  availability: "available" | "unavailable" | "unknown";
+  source: "native-binding" | "external-binding" | "legacy-host" | "unavailable";
+  mode: string | null;
+  checkedAt: number | null;
 }
 export interface GroupActivityTool {
-  id: string; name: string; title: string; input: unknown; output: unknown; error: unknown;
-  status: "running" | "completed" | "failed"; startedAt: number | null; updatedAt: number | null;
-  finishedAt: number | null; durationMs: number | null; progress?: unknown;
+  id: string;
+  name: string;
+  title: string;
+  input: unknown;
+  output: unknown;
+  error: unknown;
+  status: "running" | "completed" | "failed";
+  startedAt: number | null;
+  updatedAt: number | null;
+  finishedAt: number | null;
+  durationMs: number | null;
+  progress?: unknown;
 }
 export interface GroupActivity {
-  groupId: string; discussionId: string | null; memberId: string; opportunityId: string | null;
-  taskId: string | null; attemptId: string | null; runId: string | null; executionGeneration: string | null;
-  phase: "preparing" | "queued" | "running" | "retrying" | "tool" | "text" | "waiting_approval" | "waiting_input" |
-    "compacting" | "compacted" | "stopping" | "reconciling" | "completed" | "failed" | "cancelled";
-  title: string; eventSeq: number; streamGeneration: string | null; observedAt: number | null;
-  lastProgressAt: number | null; tool: GroupActivityTool | null; recentTools: GroupActivityTool[];
+  groupId: string;
+  discussionId: string | null;
+  memberId: string;
+  opportunityId: string | null;
+  taskId: string | null;
+  attemptId: string | null;
+  runId: string | null;
+  executionGeneration: string | null;
+  phase:
+    | "preparing"
+    | "queued"
+    | "running"
+    | "retrying"
+    | "tool"
+    | "text"
+    | "waiting_approval"
+    | "waiting_input"
+    | "compacting"
+    | "compacted"
+    | "stopping"
+    | "reconciling"
+    | "completed"
+    | "failed"
+    | "cancelled";
+  title: string;
+  eventSeq: number;
+  streamGeneration: string | null;
+  observedAt: number | null;
+  lastProgressAt: number | null;
+  tool: GroupActivityTool | null;
+  recentTools: GroupActivityTool[];
   /** observedAt is the first observation of this status; retries only advance lastObservedAt. */
-  compaction?: { status: "compacting" | "compacted"; eventSeq: number; observedAt: number | null; lastObservedAt: number | null } | null;
+  compaction?: {
+    status: "compacting" | "compacted";
+    eventSeq: number;
+    observedAt: number | null;
+    lastObservedAt: number | null;
+  } | null;
   textMessages?: Array<{ id: string; text: string; pending?: boolean; final?: boolean }>;
 }
 export interface GroupChatMemberCard {
@@ -3909,21 +4680,54 @@ export interface GroupChatMemberCard {
 }
 
 export type GroupChatMemberRole =
-  | { ok: true; memberId: string; handle: string; displayName: string; sourceType: "peer_role_document";
-    sourceRevision: number | null; sourceDigest: string; exportDigest: string; disclosure: "verbatim" | "redacted";
-    truncated: boolean; text: string; revisionId?: string; nextCursor?: string | null; offset?: number; totalBytes?: number;
-    disclosurePolicyRevision?: number; changedSinceSeen?: boolean }
-  | { ok: false; code: "member_not_found" | "access_revoked" | "source_unavailable" | "revision_unavailable" | "invalid_cursor" };
+  | {
+      ok: true;
+      memberId: string;
+      handle: string;
+      displayName: string;
+      sourceType: "peer_role_document";
+      sourceRevision: number | null;
+      sourceDigest: string;
+      exportDigest: string;
+      disclosure: "verbatim" | "redacted";
+      truncated: boolean;
+      text: string;
+      revisionId?: string;
+      nextCursor?: string | null;
+      offset?: number;
+      totalBytes?: number;
+      disclosurePolicyRevision?: number;
+      changedSinceSeen?: boolean;
+    }
+  | {
+      ok: false;
+      code:
+        | "member_not_found"
+        | "access_revoked"
+        | "source_unavailable"
+        | "revision_unavailable"
+        | "invalid_cursor";
+    };
 
 export interface GroupChatMemberRoleRevision {
-  id: string; createdAt: number; sourceRevision: number | null; sourceDigest: string; exportDigest: string;
-  disclosurePolicyRevision: number; disclosure: "verbatim" | "redacted";
+  id: string;
+  createdAt: number;
+  sourceRevision: number | null;
+  sourceDigest: string;
+  exportDigest: string;
+  disclosurePolicyRevision: number;
+  disclosure: "verbatim" | "redacted";
 }
 export interface GroupChatMemberRoleHistory {
-  snapshots: GroupChatMemberRoleRevision[]; hasMore: boolean; nextCursor: string | null;
+  snapshots: GroupChatMemberRoleRevision[];
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 
-export interface GroupChatModelSelection { model: string; provider: string | null }
+export interface GroupChatModelSelection {
+  model: string;
+  provider: string | null;
+}
 export interface GroupChatMemberModels {
   models: Array<{ id: string; name: string; provider: string | null }>;
   defaultModel: string | null;
@@ -3955,7 +4759,13 @@ export type GroupChatAuthor =
 export interface ChatResponseMetadata {
   models?: string[];
   modelSource?: "reported" | "selected";
-  usage?: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteInputTokens?: number; totalTokens?: number };
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cachedInputTokens?: number;
+    cacheWriteInputTokens?: number;
+    totalTokens?: number;
+  };
   context?: { usedTokens: number; windowTokens: number; quality: "exact" | "estimated" };
 }
 
@@ -3977,20 +4787,55 @@ export interface GroupChatMessage {
   threadId: string;
   author: GroupChatAuthor;
   body: string;
-  mentions: { memberIds: string[]; broadcast: boolean; unresolved: string[]; unsupportedBroadcast?: boolean };
+  mentions: {
+    memberIds: string[];
+    broadcast: boolean;
+    unresolved: string[];
+    unsupportedBroadcast?: boolean;
+  };
   // 旧机制留下的事件（任务、协调者等）仍在历史里，统一显示成一行「群状态更新」。
-  system?: { eventType: "renamed" | "member_added" | "member_removed" | "turn_failed" | "turn_stopped" | "work_done" | "session_renewed" | string;
-    memberId?: string; name?: string; previousName?: string; errorCode?: string; failure?: RuntimeFailureDetail };
+  system?: {
+    eventType:
+      | "renamed"
+      | "member_added"
+      | "member_removed"
+      | "turn_failed"
+      | "turn_stopped"
+      | "work_done"
+      | "session_renewed"
+      | string;
+    memberId?: string;
+    name?: string;
+    previousName?: string;
+    errorCode?: string;
+    failure?: RuntimeFailureDetail;
+  };
   fullResult?: { bytes: number; digest: string };
   watchDetails?: WatchMessageDetails;
   handoffs?: Array<{ memberId: string; excerpt: string }>;
   // 随消息发的附件（用户上传的，或成员从自己工作区发出的；存在媒体库里，用 /__api/inspirations/media?id= 读取）。
   attachments?: InspirationAttachment[];
   // 引用回复：被引用消息的序号、作者、摘录及附件元数据（随消息保存）。
-  replyTo?: { seq: number; messageId: string; author: GroupChatAuthor; excerpt: string; attachments?: InspirationAttachment[] };
+  replyTo?: {
+    seq: number;
+    messageId: string;
+    author: GroupChatAuthor;
+    excerpt: string;
+    attachments?: InspirationAttachment[];
+  };
   // partial：成员让出发言位时已经写出的那段话；late：它在后台做完后交回的结果。
-  origin?: { opportunityId?: string; runId?: string | null; discussionId?: string; partial?: boolean; late?: boolean;
-    textItemId?: string; streaming?: boolean; cronJobId?: string; watchId?: string; watchEventId?: string };
+  origin?: {
+    opportunityId?: string;
+    runId?: string | null;
+    discussionId?: string;
+    partial?: boolean;
+    late?: boolean;
+    textItemId?: string;
+    streaming?: boolean;
+    cronJobId?: string;
+    watchId?: string;
+    watchEventId?: string;
+  };
   createdAt: number;
   revision?: number;
   responseMetadata?: ChatResponseMetadata;
@@ -3999,11 +4844,18 @@ export interface GroupChatMessage {
 }
 
 export interface GroupResultPage {
-  offset: number; nextOffset: number | null; totalBytes: number; digest: string; text: string;
+  offset: number;
+  nextOffset: number | null;
+  totalBytes: number;
+  digest: string;
+  text: string;
 }
 
 export interface GroupExecutionRecovery {
-  type: "execution" | "result"; reason: string; since: number; cancelRequested: boolean;
+  type: "execution" | "result";
+  reason: string;
+  since: number;
+  cancelRequested: boolean;
 }
 
 export interface GroupChatView {
@@ -4013,27 +4865,57 @@ export interface GroupChatView {
   currentOwnerId: string | null;
   members: GroupChatMember[];
   /** 正在进行的一轮：发言顺序与每一位的状态。 */
-  round: { id: string; causeMessageId: string; order: Array<{ opportunityId: string; memberId: string;
-    state: "queued" | "running" | "waiting" | "replied" | "passed" | "failed" | "cancelled"; released: boolean;
-    releasedReason: "working" | "approval" | "busy" | "timeout" | "idle" | "stopped" | null; errorCode: string | null }> } | null;
+  round: {
+    id: string;
+    causeMessageId: string;
+    order: Array<{
+      opportunityId: string;
+      memberId: string;
+      state: "queued" | "running" | "waiting" | "replied" | "passed" | "failed" | "cancelled";
+      released: boolean;
+      releasedReason: "working" | "approval" | "busy" | "timeout" | "idle" | "stopped" | null;
+      errorCode: string | null;
+    }>;
+  } | null;
   // 正在发言（floor）或已让出发言位、在后台干活（released）的成员。draft：草稿只在内存、不进群日志。
-  activeTurns: Array<{ opportunityId: string; memberId: string; discussionId?: string; startedAt: number | null; inputThroughSeq?: number | null;
-    floor: boolean; released: boolean; releasedReason: "working" | "approval" | "busy" | "timeout" | "idle" | "stopped" | null; releasedAt?: number | null;
-    draft?: string | null; individualMessages?: boolean; dispatchState?: "queued" | null; queueReason?: "execution_unconfirmed" | null;
-    recovery?: GroupExecutionRecovery | null; stopping?: boolean; activity?: GroupActivity | null }>;
+  activeTurns: Array<{
+    opportunityId: string;
+    memberId: string;
+    discussionId?: string;
+    startedAt: number | null;
+    inputThroughSeq?: number | null;
+    floor: boolean;
+    released: boolean;
+    releasedReason: "working" | "approval" | "busy" | "timeout" | "idle" | "stopped" | null;
+    releasedAt?: number | null;
+    draft?: string | null;
+    individualMessages?: boolean;
+    dispatchState?: "queued" | null;
+    queueReason?: "execution_unconfirmed" | null;
+    recovery?: GroupExecutionRecovery | null;
+    stopping?: boolean;
+    activity?: GroupActivity | null;
+  }>;
   queuedMemberIds: string[];
   // 成员在群里用的内部会话（网关形式的 key）；聊天页与通知据此排除它们。
   internalSessionKeys: string[];
   // 成员回合在等用户审批 / 补充输入；用 ChatPromptCard 渲染，回应只交给原运行。
-  pendingInteractions?: Array<{ opportunityId: string; memberId: string;
+  pendingInteractions?: Array<{
+    opportunityId: string;
+    memberId: string;
     status: "pending" | "responded";
-    request: InteractiveRequestV1; context: { command: string | null; cwd: string | null } | null;
-    occurredAt: number }>;
+    request: InteractiveRequestV1;
+    context: { command: string | null; cwd: string | null } | null;
+    occurredAt: number;
+  }>;
   lastMessage?: GroupChatMessage | null;
 }
 
 export type WebProvider = "exa" | "brave" | "tavily" | "tinyfish";
-export type WebProviderConfig = { searchProvider: WebProvider; fetchProvider: "direct" | Exclude<WebProvider, "brave"> };
+export type WebProviderConfig = {
+  searchProvider: WebProvider;
+  fetchProvider: "direct" | Exclude<WebProvider, "brave">;
+};
 export interface WebSettingsSnapshot {
   revision: number;
   config: WebProviderConfig;
@@ -4041,44 +4923,142 @@ export interface WebSettingsSnapshot {
 }
 export type LearningMode = "off" | "review" | "auto";
 export interface LearningConfig {
-  mode: LearningMode; model: string | null; maxInputTokens: number | null;
-  toolResultThreshold: number; turnThreshold: number; curationEnabled: boolean;
+  mode: LearningMode;
+  model: string | null;
+  maxInputTokens: number | null;
+  toolResultThreshold: number;
+  turnThreshold: number;
+  curationEnabled: boolean;
 }
 export interface LearningStatus {
   supported: boolean;
   settings?: { revision: number; config: LearningConfig; coverageStartedAt: number };
-  capability?: { supported: boolean; reason: string | null; runtime: string | null; model: string | null; followsAgentDefault: boolean; maxIterations: number; maxInputTokens: number | null };
-  budget?: { day: string; tokens: number; runs: number; globalTokens: number; unknownCalls: number };
-  running?: boolean; latestRunId?: string | null; agentName?: string;
-  curation?: { kind: "merge_suggestion" | "archive_suggestion"; skillIds: string[]; title: string; reason: string }[];
+  capability?: {
+    supported: boolean;
+    reason: string | null;
+    runtime: string | null;
+    model: string | null;
+    followsAgentDefault: boolean;
+    maxIterations: number;
+    maxInputTokens: number | null;
+  };
+  budget?: {
+    day: string;
+    tokens: number;
+    runs: number;
+    globalTokens: number;
+    unknownCalls: number;
+  };
+  running?: boolean;
+  latestRunId?: string | null;
+  agentName?: string;
+  curation?: {
+    kind: "merge_suggestion" | "archive_suggestion";
+    skillIds: string[];
+    title: string;
+    reason: string;
+  }[];
 }
 export interface LearnedSkill {
-  id: string; name: string; title: string; description: string; head: string; revision: number;
-  owner: "managed" | "user"; pinned: boolean; archived: boolean; revoked: boolean;
-  createdAt: number; updatedAt: number;
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  head: string;
+  revision: number;
+  owner: "managed" | "user";
+  pinned: boolean;
+  archived: boolean;
+  revoked: boolean;
+  createdAt: number;
+  updatedAt: number;
   observation?: "unused_14_days" | null;
-  usage?: { reads: number; selections: number; exposures: number; correctionSignals: number;
-    lastUsedAt: number | null; outcomes: { outcome: string | null; count: number }[] };
+  usage?: {
+    reads: number;
+    selections: number;
+    exposures: number;
+    correctionSignals: number;
+    lastUsedAt: number | null;
+    outcomes: { outcome: string | null; count: number }[];
+  };
 }
 export interface LearningJob {
-  id: string; revision: number; state: string; reason: string | null; createdAt: number; updatedAt: number;
-  resultSkillId: string | null; runIds: string[]; sourceCount: number;
-  proposal: { action: string; title: string | null; description: string | null; reason: string } | null;
-  calls: { attempt: number; state: string; model: string | null; runtime: string | null;
-    estimatedInputTokens: number; reservedTokens: number; usage: { inputTokens: number; outputTokens: number } | null }[];
+  id: string;
+  revision: number;
+  state: string;
+  reason: string | null;
+  createdAt: number;
+  updatedAt: number;
+  resultSkillId: string | null;
+  runIds: string[];
+  sourceCount: number;
+  proposal: {
+    action: string;
+    title: string | null;
+    description: string | null;
+    reason: string;
+  } | null;
+  calls: {
+    attempt: number;
+    state: string;
+    model: string | null;
+    runtime: string | null;
+    estimatedInputTokens: number;
+    reservedTokens: number;
+    usage: { inputTokens: number; outputTokens: number } | null;
+  }[];
 }
-export interface LearningPage<T> { supported: boolean; items: T[]; nextCursor: number | null }
+export interface LearningPage<T> {
+  supported: boolean;
+  items: T[];
+  nextCursor: number | null;
+}
 export interface LearnedSkillDetail {
   skill: LearnedSkill;
-  version: { hash: string; title: string; description: string; createdAt: number; reason: string; baseVersionHash: string | null;
-    sources: { runId: string; sessionId: string }[]; sourceTaskCount: number; sourceEventCount: number };
+  version: {
+    hash: string;
+    title: string;
+    description: string;
+    createdAt: number;
+    reason: string;
+    baseVersionHash: string | null;
+    sources: { runId: string; sessionId: string }[];
+    sourceTaskCount: number;
+    sourceEventCount: number;
+  };
   files: { path: string; content: string }[];
-  history: { hash: string; createdAt: number; reason: string; baseVersionHash: string | null; revoked: boolean }[];
-  changes: { id: string; action: string; actor: string; createdAt: number; reason: string; beforeHash: string | null; afterHash: string }[];
+  history: {
+    hash: string;
+    createdAt: number;
+    reason: string;
+    baseVersionHash: string | null;
+    revoked: boolean;
+  }[];
+  changes: {
+    id: string;
+    action: string;
+    actor: string;
+    createdAt: number;
+    reason: string;
+    beforeHash: string | null;
+    afterHash: string;
+  }[];
   usage: NonNullable<LearnedSkill["usage"]>;
 }
 export interface LearningProposal {
-  id: string; revision: number; state: string; runIds: string[]; sourceCount: number;
-  proposal: { action: "create" | "patch"; title: string; description: string; reason: string; body: string;
-    skillId?: string; baseVersionHash?: string; references: { path: string; content: string }[] };
+  id: string;
+  revision: number;
+  state: string;
+  runIds: string[];
+  sourceCount: number;
+  proposal: {
+    action: "create" | "patch";
+    title: string;
+    description: string;
+    reason: string;
+    body: string;
+    skillId?: string;
+    baseVersionHash?: string;
+    references: { path: string; content: string }[];
+  };
 }

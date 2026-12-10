@@ -25,7 +25,9 @@ export function setDebugEnabled(on: boolean): void {
   } catch {
     /* localStorage unavailable — ignore */
   }
-  listeners.forEach((l) => l());
+  listeners.forEach((l) => {
+    l();
+  });
 }
 
 function subscribe(listener: () => void): () => void {

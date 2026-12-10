@@ -39,5 +39,10 @@ function redactGrantTokens(text) {
 }
 
 module.exports = {
-  GRANT_TTL_MS, GROUP_TOOL_GRANT_PATTERN, createGrantToken, parseGrantToken, redactGrantTokens, sameDigest,
+  GRANT_TTL_MS,
+  GROUP_TOOL_GRANT_PATTERN,
+  createGrantToken,
+  parseGrantToken,
+  redactGrantTokens,
+  sameDigest,
 };

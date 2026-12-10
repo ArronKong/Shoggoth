@@ -27,11 +27,17 @@ function contextFixture(options = {}) {
   const randomUUID = () => `00000000-0000-4000-8000-${String(++id).padStart(12, "0")}`;
   const definitions = new AgentDefinitionStore({ paths, now, randomUUID });
   definitions.open();
-  definitions.ensureProfile({ profileId: "profile-1", profileName: options.profileName || "Test Agent" });
+  definitions.ensureProfile({
+    profileId: "profile-1",
+    profileName: options.profileName || "Test Agent",
+  });
   const memoryStore = new MemoryStore({ paths });
   memoryStore.open();
   const memoryEngine = new MemoryEngine({
-    store: memoryStore, definitionStore: definitions, now, randomUUID,
+    store: memoryStore,
+    definitionStore: definitions,
+    now,
+    randomUUID,
   });
   memoryEngine.open(["profile-1"]);
   const transcripts = new TranscriptStore({ paths, now, assertSecretSafe: () => true });
@@ -60,27 +66,54 @@ function contextFixture(options = {}) {
     runtime: options.runtime || "codex",
     permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
   };
-  const transcriptSessionId = options.transcriptSessionId
-    || "33333333-3333-4333-8333-333333333333";
+  const transcriptSessionId = options.transcriptSessionId || "33333333-3333-4333-8333-333333333333";
   const run = {
-    id: "run-1", source: "chat", sourceId: "session-key-1", profileId: "profile-1",
+    id: "run-1",
+    source: "chat",
+    sourceId: "session-key-1",
+    profileId: "profile-1",
     workspace: "/tmp/context-workspace",
   };
   return {
-    root, paths, definitions, memoryStore, memoryEngine, transcripts, snapshots,
-    permissions, compiler, profile, run, transcriptSessionId,
+    root,
+    paths,
+    definitions,
+    memoryStore,
+    memoryEngine,
+    transcripts,
+    snapshots,
+    permissions,
+    compiler,
+    profile,
+    run,
+    transcriptSessionId,
     append(event) {
       return transcripts.appendEvent({
-        profileId: "profile-1", sessionId: transcriptSessionId, runId: "run-1",
-        runtimeRef: null, contextExcluded: false, occurredAt: 500, ...event,
+        profileId: "profile-1",
+        sessionId: transcriptSessionId,
+        runId: "run-1",
+        runtimeRef: null,
+        contextExcluded: false,
+        occurredAt: 500,
+        ...event,
       });
     },
     cleanup() {
-      try { snapshots.close(); } catch {}
-      try { transcripts.close(); } catch {}
-      try { memoryEngine.close(); } catch {}
-      try { memoryStore.close(); } catch {}
-      try { definitions.close(); } catch {}
+      try {
+        snapshots.close();
+      } catch {}
+      try {
+        transcripts.close();
+      } catch {}
+      try {
+        memoryEngine.close();
+      } catch {}
+      try {
+        memoryStore.close();
+      } catch {}
+      try {
+        definitions.close();
+      } catch {}
       fs.rmSync(root, { recursive: true, force: true });
     },
   };

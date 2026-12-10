@@ -16,31 +16,61 @@ const COMPUTER_SERVICE_MESSAGES = Object.freeze({
 
 function validateComputerServiceResult(method, value) {
   if (method === "computer.status") {
-    try { return validateAgentHarnessResult("harness.computer.status", value); }
-    catch { throw serviceError("COMPUTER_PERMISSION_STATUS_FAILED", COMPUTER_SERVICE_MESSAGES.COMPUTER_PERMISSION_STATUS_FAILED); }
+    try {
+      return validateAgentHarnessResult("harness.computer.status", value);
+    } catch {
+      throw serviceError(
+        "COMPUTER_PERMISSION_STATUS_FAILED",
+        COMPUTER_SERVICE_MESSAGES.COMPUTER_PERMISSION_STATUS_FAILED,
+      );
+    }
   }
-  if (method !== "computer.permissions.request" || typeof value?.accessibility !== "boolean"
-    || typeof value?.screenRecording !== "boolean") {
-    throw serviceError("COMPUTER_PERMISSION_REQUEST_FAILED", COMPUTER_SERVICE_MESSAGES.COMPUTER_PERMISSION_REQUEST_FAILED);
+  if (
+    method !== "computer.permissions.request" ||
+    typeof value?.accessibility !== "boolean" ||
+    typeof value?.screenRecording !== "boolean"
+  ) {
+    throw serviceError(
+      "COMPUTER_PERMISSION_REQUEST_FAILED",
+      COMPUTER_SERVICE_MESSAGES.COMPUTER_PERMISSION_REQUEST_FAILED,
+    );
   }
   return { accessibility: value.accessibility, screenRecording: value.screenRecording };
 }
 
 async function handleComputerServiceRequest(controller, method, params) {
-  if (!COMPUTER_SERVICE_METHODS.includes(method) || !params || typeof params !== "object"
-    || Array.isArray(params) || Object.keys(params).length !== 0) {
+  if (
+    !COMPUTER_SERVICE_METHODS.includes(method) ||
+    !params ||
+    typeof params !== "object" ||
+    Array.isArray(params) ||
+    Object.keys(params).length !== 0
+  ) {
     throw serviceError("INVALID_PARAMS", COMPUTER_SERVICE_MESSAGES.INVALID_PARAMS);
   }
-  if (!controller) throw serviceError("COMPUTER_DRIVER_UNAVAILABLE", COMPUTER_SERVICE_MESSAGES.COMPUTER_DRIVER_UNAVAILABLE);
-  return validateComputerServiceResult(method, method === "computer.status"
-    ? await controller.status() : await controller.requestPermissions());
+  if (!controller)
+    throw serviceError(
+      "COMPUTER_DRIVER_UNAVAILABLE",
+      COMPUTER_SERVICE_MESSAGES.COMPUTER_DRIVER_UNAVAILABLE,
+    );
+  return validateComputerServiceResult(
+    method,
+    method === "computer.status"
+      ? await controller.status()
+      : await controller.requestPermissions(),
+  );
 }
 
 function mapComputerServiceError(error) {
   const code = Object.hasOwn(COMPUTER_SERVICE_MESSAGES, error?.code || "")
-    ? error.code : "COMPUTER_SERVICE_UNAVAILABLE";
+    ? error.code
+    : "COMPUTER_SERVICE_UNAVAILABLE";
   return { code, message: COMPUTER_SERVICE_MESSAGES[code] };
 }
 
-module.exports = { COMPUTER_SERVICE_METHODS, handleComputerServiceRequest,
-  mapComputerServiceError, validateComputerServiceResult };
+module.exports = {
+  COMPUTER_SERVICE_METHODS,
+  handleComputerServiceRequest,
+  mapComputerServiceError,
+  validateComputerServiceResult,
+};

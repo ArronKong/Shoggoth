@@ -8,34 +8,35 @@ const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  DEFAULT_AGENT_PROFILE_ID,
-  JsonlProductStore,
-} = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
+const { DEFAULT_AGENT_PROFILE_ID, JsonlProductStore } = require(
+  path.join(ROOT, "app", "agent-service", "product-store.js"),
+);
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 const { createWorkDispatcher } = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
-const { WorkRunCoordinator } = require(path.join(
-  ROOT, "app", "agent-service", "work-run-coordinator.js",
-));
-const { RunExecutionStore } = require(path.join(ROOT, "app", "agent-service", "run-execution-store.js"));
+const { WorkRunCoordinator } = require(
+  path.join(ROOT, "app", "agent-service", "work-run-coordinator.js"),
+);
+const { RunExecutionStore } = require(
+  path.join(ROOT, "app", "agent-service", "run-execution-store.js"),
+);
 
 let DomainWorkRunExecutor;
 let domainOperationId;
 let domainThreadSource;
 let moduleLoadError = null;
 try {
-  ({
-    DomainWorkRunExecutor,
-    domainOperationId,
-    domainThreadSource,
-  } = require(path.join(ROOT, "app", "agent-service", "domain-work-run-executor.js")));
+  ({ DomainWorkRunExecutor, domainOperationId, domainThreadSource } = require(
+    path.join(ROOT, "app", "agent-service", "domain-work-run-executor.js"),
+  ));
 } catch (error) {
   moduleLoadError = error;
 }
 
 const tests = [];
 const roots = new Set();
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function clone(value) {
   return value === null || value === undefined ? value : structuredClone(value);
@@ -44,7 +45,10 @@ function clone(value) {
 function deferred() {
   let resolve;
   let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
   return { promise, resolve, reject };
 }
 
@@ -58,19 +62,39 @@ async function waitUntil(predicate, label, timeoutMs = 2_000) {
 }
 
 class EmptyInbox {
-  isLocked() { return false; }
-  enqueue() { assert.fail("domain executor must not enqueue chat PendingCommand"); }
-  get() { return null; }
-  list() { return []; }
-  transition() { assert.fail("domain executor must not transition chat PendingCommand"); }
+  isLocked() {
+    return false;
+  }
+  enqueue() {
+    assert.fail("domain executor must not enqueue chat PendingCommand");
+  }
+  get() {
+    return null;
+  }
+  list() {
+    return [];
+  }
+  transition() {
+    assert.fail("domain executor must not transition chat PendingCommand");
+  }
 }
 
 class EmptyChatSessionStore {
-  getSession() { return null; }
-  requestBinding() { assert.fail("domain executor must not create ChatSession binding"); }
-  completeBinding() { assert.fail("domain executor must not bind ChatSession"); }
-  recoverBinding() { assert.fail("domain executor must not recover ChatSession"); }
-  listPendingBindings() { return []; }
+  getSession() {
+    return null;
+  }
+  requestBinding() {
+    assert.fail("domain executor must not create ChatSession binding");
+  }
+  completeBinding() {
+    assert.fail("domain executor must not bind ChatSession");
+  }
+  recoverBinding() {
+    assert.fail("domain executor must not recover ChatSession");
+  }
+  listPendingBindings() {
+    return [];
+  }
 }
 
 class FakeHost {
@@ -116,7 +140,8 @@ class FakeHost {
 
   async threadList(params) {
     return {
-      data: this.threads.filter((thread) => (thread.archived === true) === params.archived)
+      data: this.threads
+        .filter((thread) => (thread.archived === true) === params.archived)
         .map(clone),
       nextCursor: null,
     };
@@ -147,7 +172,7 @@ class FakeHost {
   }
 
   async threadInjectItems(params) {
-    assert.ok(this.threads.some(thread => thread.id === params.threadId));
+    assert.ok(this.threads.some((thread) => thread.id === params.threadId));
     this.lastInjectedItems = clone(params);
     return {};
   }
@@ -171,25 +196,30 @@ class FakeHost {
       id: `domain-turn-${this.turnStartCalls}`,
       status: "inProgress",
       itemsView: "full",
-      items: [{
-        type: "userMessage",
-        id: `domain-message-${this.turnStartCalls}`,
-        clientId: params.clientUserMessageId,
-      }],
+      items: [
+        {
+          type: "userMessage",
+          id: `domain-message-${this.turnStartCalls}`,
+          clientId: params.clientUserMessageId,
+        },
+      ],
     };
     thread.turns.push(turn);
     return { turn: clone(turn) };
   }
 
   completeTurn(turnId, text = "domain completed") {
-    const thread = this.threads.find((candidate) => (
-      candidate.turns.some((turn) => turn.id === turnId)
-    ));
+    const thread = this.threads.find((candidate) =>
+      candidate.turns.some((turn) => turn.id === turnId),
+    );
     assert.ok(thread);
     const turn = thread.turns.find((candidate) => candidate.id === turnId);
     turn.status = "completed";
     turn.items.push({
-      type: "agentMessage", phase: "final_answer", delivery: "sync", text,
+      type: "agentMessage",
+      phase: "final_answer",
+      delivery: "sync",
+      text,
     });
     this.emit({
       known: true,
@@ -230,7 +260,11 @@ function makeFixture(options = {}) {
     productStore,
     chatSessionStore: new EmptyChatSessionStore(),
     inbox: new EmptyInbox(),
-    runtimePool: { async get() { return host; } },
+    runtimePool: {
+      async get() {
+        return host;
+      },
+    },
     runExecutionStore,
     now: () => clock.value,
     randomUUID: (() => {
@@ -245,11 +279,14 @@ function makeFixture(options = {}) {
   const executor = moduleLoadError ? null : new DomainWorkRunExecutor({ coordinator });
 
   function enqueueRun({
-    id, source = "kanban", sourceId = "source-one", workspace = undefined,
+    id,
+    source = "kanban",
+    sourceId = "source-one",
+    workspace = undefined,
     idempotencyKey = `idem-${id}`,
   }) {
-    const resolvedWorkspace = workspace === undefined
-      ? path.join(root, `workspace-${id}`) : workspace;
+    const resolvedWorkspace =
+      workspace === undefined ? path.join(root, `workspace-${id}`) : workspace;
     if (resolvedWorkspace !== null) fs.mkdirSync(resolvedWorkspace, { recursive: true });
     return dispatcher.enqueue({
       id,
@@ -269,8 +306,19 @@ function makeFixture(options = {}) {
     roots.delete(root);
   }
 
-  return { root, paths, clock, productStore, dispatcher, host, coordinator, executor,
-    runExecutionStore, enqueueRun, close };
+  return {
+    root,
+    paths,
+    clock,
+    productStore,
+    dispatcher,
+    host,
+    coordinator,
+    executor,
+    runExecutionStore,
+    enqueueRun,
+    close,
+  };
 }
 
 function payloadFor(run, overrides = {}) {
@@ -385,7 +433,9 @@ test("Domain adapter 对 Kanban/Cron 使用严格 exact payload 并验证必要 
   await ctx.coordinator.open();
   const kanban = ctx.enqueueRun({ id: "kanban-invalid-payload", sourceId: "card-invalid-payload" });
   const cron = ctx.enqueueRun({
-    id: "cron-invalid-payload", source: "cron", sourceId: "job-invalid-payload",
+    id: "cron-invalid-payload",
+    source: "cron",
+    sourceId: "job-invalid-payload",
     idempotencyKey: "job-invalid-payload:10000",
   });
   ctx.dispatcher.transition(kanban.id, "skipped", { resultSummary: "fixture terminal" });
@@ -400,7 +450,9 @@ test("Domain adapter 对 Kanban/Cron 使用严格 exact payload 并验证必要 
   const undefinedNullableRun = { ...kanban, retryOf: undefined };
   const outcomes = await Promise.allSettled([
     ctx.executor.schedule({ ...payloadFor(kanban), unexpected: true }),
-    ctx.executor.schedule((({ scheduledAt: _scheduledAt, ...payload }) => payload)(payloadFor(cron))),
+    ctx.executor.schedule(
+      (({ scheduledAt: _scheduledAt, ...payload }) => payload)(payloadFor(cron)),
+    ),
     ctx.executor.schedule(payloadFor(malformedRun)),
     ctx.executor.schedule(payloadFor(extraRun)),
     ctx.executor.schedule(payloadFor(invalidStatusRun)),
@@ -408,19 +460,22 @@ test("Domain adapter 对 Kanban/Cron 使用严格 exact payload 并验证必要 
     ctx.executor.schedule(payloadFor(missingNullableRun)),
     ctx.executor.schedule(payloadFor(undefinedNullableRun)),
   ]);
-  assert.deepEqual(outcomes.map((outcome) => ({
-    status: outcome.status,
-    code: outcome.reason?.code,
-  })), [
-    { status: "rejected", code: "DOMAIN_WORK_RUN_PAYLOAD_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_PAYLOAD_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
-    { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
-  ]);
+  assert.deepEqual(
+    outcomes.map((outcome) => ({
+      status: outcome.status,
+      code: outcome.reason?.code,
+    })),
+    [
+      { status: "rejected", code: "DOMAIN_WORK_RUN_PAYLOAD_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_PAYLOAD_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
+      { status: "rejected", code: "DOMAIN_WORK_RUN_INVALID" },
+    ],
+  );
   await ctx.close();
   ctx.productStore.close();
   fs.rmSync(ctx.root, { recursive: true, force: true });
@@ -431,16 +486,20 @@ test("Cron threadId 在 adapter 与 Coordinator 都遵守 256B opaque Store 契�
   const ctx = makeFixture();
   await ctx.coordinator.open();
   const cron = ctx.enqueueRun({
-    id: "cron-thread-id-bounds", source: "cron", sourceId: "job-thread-id-bounds",
+    id: "cron-thread-id-bounds",
+    source: "cron",
+    sourceId: "job-thread-id-bounds",
     idempotencyKey: "job-thread-id-bounds:10000",
   });
   ctx.dispatcher.transition(cron.id, "skipped", { resultSummary: "fixture terminal" });
   const oversizedThreadId = `t${"a".repeat(256)}`;
   await assert.rejects(
-    ctx.executor.schedule(payloadFor(cron, {
-      threadPolicy: "continue",
-      threadId: oversizedThreadId,
-    })),
+    ctx.executor.schedule(
+      payloadFor(cron, {
+        threadPolicy: "continue",
+        threadId: oversizedThreadId,
+      }),
+    ),
     (error) => error.code === "DOMAIN_WORK_RUN_PAYLOAD_INVALID",
   );
   await assert.rejects(
@@ -453,10 +512,13 @@ test("Cron threadId 在 adapter 与 Coordinator 都遵守 256B opaque Store 契�
     }),
     (error) => error.code === "DOMAIN_WORK_RUN_EXECUTION_INVALID",
   );
-  assert.deepEqual({
-    domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
-    terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
-  }, { domainCommands: 0, terminalWaiters: 0 });
+  assert.deepEqual(
+    {
+      domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
+      terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
+    },
+    { domainCommands: 0, terminalWaiters: 0 },
+  );
   await ctx.close();
   ctx.productStore.close();
   fs.rmSync(ctx.root, { recursive: true, force: true });
@@ -470,7 +532,13 @@ test("Kanban queued Run 复用 Coordinator/Host 执行且不创建 ChatSession/P
   fs.mkdirSync(workspace);
   const run = ctx.enqueueRun({ id: "kanban-run-one", workspace });
   let projected = 0;
-  const task = ctx.executor.schedule(payloadFor(run, { onStateChange: () => { projected += 1; } }));
+  const task = ctx.executor.schedule(
+    payloadFor(run, {
+      onStateChange: () => {
+        projected += 1;
+      },
+    }),
+  );
   await waitUntil(() => ctx.dispatcher.getRun(run.id)?.status === "running", "kanban running");
   const running = ctx.dispatcher.getRun(run.id);
   assert.equal(ctx.host.threadStartCalls, 1);
@@ -504,10 +572,13 @@ test("workspace/profile busy 保持 queued，前序 terminal 后自动 drain 且
   assert.equal(ctx.host.turnStartCalls, 2);
   await completeCurrent(ctx, second.id, "second result");
   await secondTask;
-  assert.deepEqual(ctx.host.threads.flatMap((thread) => thread.turns)
-    .map((turn) => turn.items[0].clientId).sort(), [
-    domainOperationId(first), domainOperationId(second),
-  ].sort());
+  assert.deepEqual(
+    ctx.host.threads
+      .flatMap((thread) => thread.turns)
+      .map((turn) => turn.items[0].clientId)
+      .sort(),
+    [domainOperationId(first), domainOperationId(second)].sort(),
+  );
   await ctx.close();
 });
 
@@ -528,7 +599,10 @@ test("queued domain prompt 在真正 turn/start 前动态复检新注册 secret"
   const first = ctx.enqueueRun({ id: "domain-secret-first", sourceId: "card-secret-first" });
   const second = ctx.enqueueRun({ id: "domain-secret-second", sourceId: "card-secret-second" });
   const firstTask = ctx.executor.schedule(payloadFor(first, { prompt: "first safe prompt" }));
-  await waitUntil(() => ctx.dispatcher.getRun(first.id)?.status === "running", "secret first running");
+  await waitUntil(
+    () => ctx.dispatcher.getRun(first.id)?.status === "running",
+    "secret first running",
+  );
   const secondTask = ctx.executor.schedule(payloadFor(second, { prompt: secretCanary }));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(ctx.dispatcher.getRun(second.id).status, "queued");
@@ -547,7 +621,10 @@ test("queued domain prompt 在真正 turn/start 前动态复检新注册 secret"
     }
   }, "dynamic secret rejection");
   assert.equal(promptError.code, "DOMAIN_WORK_RUN_PROMPT_SECRET_REJECTED");
-  assert.equal(JSON.stringify(promptError, Object.getOwnPropertyNames(promptError)).includes(secretCanary), false);
+  assert.equal(
+    JSON.stringify(promptError, Object.getOwnPropertyNames(promptError)).includes(secretCanary),
+    false,
+  );
   assert.equal(ctx.host.turnStartCalls, 1);
   assert.notEqual(ctx.dispatcher.getRun(second.id).status, "running");
   await ctx.coordinator.close();
@@ -566,19 +643,37 @@ test("domain command/waiter 共享硬容量，拒绝项无残留且 terminal 释
   await ctx.coordinator.open();
   const workspace = path.join(ctx.root, "domain-capacity-workspace");
   fs.mkdirSync(workspace);
-  const first = ctx.enqueueRun({ id: "domain-capacity-first", sourceId: "card-capacity-first", workspace });
-  const second = ctx.enqueueRun({ id: "domain-capacity-second", sourceId: "card-capacity-second", workspace });
-  const third = ctx.enqueueRun({ id: "domain-capacity-third", sourceId: "card-capacity-third", workspace });
+  const first = ctx.enqueueRun({
+    id: "domain-capacity-first",
+    sourceId: "card-capacity-first",
+    workspace,
+  });
+  const second = ctx.enqueueRun({
+    id: "domain-capacity-second",
+    sourceId: "card-capacity-second",
+    workspace,
+  });
+  const third = ctx.enqueueRun({
+    id: "domain-capacity-third",
+    sourceId: "card-capacity-third",
+    workspace,
+  });
   const firstTask = ctx.executor.schedule(payloadFor(first));
   let secondTask;
   try {
-    await waitUntil(() => ctx.dispatcher.getRun(first.id)?.status === "running", "capacity first running");
+    await waitUntil(
+      () => ctx.dispatcher.getRun(first.id)?.status === "running",
+      "capacity first running",
+    );
     secondTask = ctx.executor.schedule(payloadFor(second));
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual({
-      domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
-      terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
-    }, { domainCommands: 2, terminalWaiters: 2 });
+    assert.deepEqual(
+      {
+        domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
+        terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
+      },
+      { domainCommands: 2, terminalWaiters: 2 },
+    );
 
     const thirdOutcome = await Promise.race([
       ctx.executor.schedule(payloadFor(third)).then(
@@ -591,27 +686,36 @@ test("domain command/waiter 共享硬容量，拒绝项无残留且 terminal 释
       kind: "rejected",
       code: "DOMAIN_WORK_RUN_EXECUTOR_BUSY",
     });
-    assert.deepEqual({
-      domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
-      terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
-    }, { domainCommands: 2, terminalWaiters: 2 });
+    assert.deepEqual(
+      {
+        domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
+        terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
+      },
+      { domainCommands: 2, terminalWaiters: 2 },
+    );
 
     await completeCurrent(ctx, first.id, "capacity first");
     await firstTask;
     await completeCurrent(ctx, second.id, "capacity second");
     await secondTask;
-    assert.deepEqual({
-      domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
-      terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
-    }, { domainCommands: 0, terminalWaiters: 0 });
+    assert.deepEqual(
+      {
+        domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
+        terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
+      },
+      { domainCommands: 0, terminalWaiters: 0 },
+    );
 
     const thirdRetry = ctx.executor.schedule(payloadFor(third));
     await completeCurrent(ctx, third.id, "capacity third");
     await thirdRetry;
-    assert.deepEqual({
-      domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
-      terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
-    }, { domainCommands: 0, terminalWaiters: 0 });
+    assert.deepEqual(
+      {
+        domainCommands: ctx.coordinator.getMemoryStats().domainCommands,
+        terminalWaiters: ctx.coordinator.getMemoryStats().terminalWaiters,
+      },
+      { domainCommands: 0, terminalWaiters: 0 },
+    );
   } finally {
     await ctx.coordinator.close().catch(() => {});
     await Promise.allSettled([firstTask, secondTask].filter(Boolean));
@@ -662,10 +766,7 @@ test("同生命周期 recover 不重复启动 turn，Host approval/input 继续�
     requestedSchema: { type: "object" },
     elicitationId: "elicitation-one",
   });
-  await waitUntil(
-    () => ctx.dispatcher.getRun(run.id)?.status === "waiting_input",
-    "waiting input",
-  );
+  await waitUntil(() => ctx.dispatcher.getRun(run.id)?.status === "waiting_input", "waiting input");
   const inputRun = ctx.dispatcher.getRun(run.id);
   await ctx.coordinator.respondInput({
     operationId: "input-domain-one",
@@ -696,12 +797,18 @@ test("真实 Cron WorkRun 加密绑定在派发前持久，重建后只读取 co
       return Buffer.concat([cipher.update(input.subarray(28)), cipher.final()]);
     },
   };
-  const ctx = makeFixture({ createRunExecutionStore: (paths) => new RunExecutionStore({ paths, cryptoBroker }) });
+  const ctx = makeFixture({
+    createRunExecutionStore: (paths) => new RunExecutionStore({ paths, cryptoBroker }),
+  });
   let replacement;
   let reopenedProduct;
   try {
     await ctx.coordinator.open();
-    const run = ctx.enqueueRun({ id: "cron-durable-recovery", source: "cron", sourceId: "job-durable-recovery" });
+    const run = ctx.enqueueRun({
+      id: "cron-durable-recovery",
+      source: "cron",
+      sourceId: "job-durable-recovery",
+    });
     const prompt = "private durable cron prompt fixture";
     const originalStart = ctx.host.turnStart.bind(ctx.host);
     let durableBeforeDispatch = false;
@@ -719,7 +826,10 @@ test("真实 Cron WorkRun 加密绑定在派发前持久，重建后只读取 co
     };
     const firstTask = ctx.executor.schedule(payloadFor(run, { prompt, threadPolicy: "continue" }));
     void firstTask.catch(() => {});
-    await waitUntil(() => ctx.dispatcher.getRun(run.id)?.status === "running", "durable cron running");
+    await waitUntil(
+      () => ctx.dispatcher.getRun(run.id)?.status === "running",
+      "durable cron running",
+    );
     assert.equal(durableBeforeDispatch, true);
     const running = ctx.dispatcher.getRun(run.id);
     await ctx.coordinator.close();
@@ -731,19 +841,34 @@ test("真实 Cron WorkRun 加密绑定在派发前持久，重建后只读取 co
     replacementHost.threads = clone(ctx.host.threads);
     reopenedProduct = new JsonlProductStore({ paths: ctx.paths, now: () => ctx.clock.value + 1 });
     reopenedProduct.open();
-    const dispatcher = createWorkDispatcher({ store: reopenedProduct, now: () => ctx.clock.value + 1 });
+    const dispatcher = createWorkDispatcher({
+      store: reopenedProduct,
+      now: () => ctx.clock.value + 1,
+    });
     assert.equal(dispatcher.getRun(run.id).status, "running");
     const reopenedExecution = new RunExecutionStore({ paths: ctx.paths, cryptoBroker });
     replacement = new WorkRunCoordinator({
-      dispatcher, productStore: reopenedProduct, runExecutionStore: reopenedExecution,
-      chatSessionStore: new EmptyChatSessionStore(), inbox: new EmptyInbox(),
-      runtimePool: { async get() { return replacementHost; } },
+      dispatcher,
+      productStore: reopenedProduct,
+      runExecutionStore: reopenedExecution,
+      chatSessionStore: new EmptyChatSessionStore(),
+      inbox: new EmptyInbox(),
+      runtimePool: {
+        async get() {
+          return replacementHost;
+        },
+      },
       now: () => ctx.clock.value + 1,
-      assertSecretSafe: () => true, sanitizeSummary: (value) => value,
-      terminalRetryDelaysMs: [], recoverOrphanedDomainRuns: true,
+      assertSecretSafe: () => true,
+      sanitizeSummary: (value) => value,
+      terminalRetryDelaysMs: [],
+      recoverOrphanedDomainRuns: true,
     });
     await replacement.open();
-    await waitUntil(() => dispatcher.getRun(run.id)?.status === "completed", "durable cron native reconciliation");
+    await waitUntil(
+      () => dispatcher.getRun(run.id)?.status === "completed",
+      "durable cron native reconciliation",
+    );
     assert.equal(dispatcher.getRun(run.id).resultSummary, "completed while service was stopped");
     assert.equal(ctx.host.turnStartCalls, 1);
     assert.equal(replacementHost.turnStartCalls, 0);
@@ -762,7 +887,10 @@ test("Coordinator 重建后 active domain Run 缺少冻结合同，recover 安�
   await ctx.coordinator.open();
   const run = ctx.enqueueRun({ id: "cron-lost-contract", source: "cron", sourceId: "job-lost" });
   const firstTask = ctx.executor.schedule(payloadFor(run, { threadPolicy: "continue" }));
-  await waitUntil(() => ctx.dispatcher.getRun(run.id)?.status === "running", "lost contract running");
+  await waitUntil(
+    () => ctx.dispatcher.getRun(run.id)?.status === "running",
+    "lost contract running",
+  );
   await ctx.coordinator.close();
   void firstTask.catch(() => {});
 
@@ -772,7 +900,11 @@ test("Coordinator 重建后 active domain Run 缺少冻结合同，recover 安�
     productStore: ctx.productStore,
     chatSessionStore: new EmptyChatSessionStore(),
     inbox: new EmptyInbox(),
-    runtimePool: { async get() { return replacementHost; } },
+    runtimePool: {
+      async get() {
+        return replacementHost;
+      },
+    },
     now: () => ctx.clock.value + 1,
     randomUUID: () => "99999999-9999-4999-8999-999999999999",
     assertSecretSafe: () => true,
@@ -780,9 +912,9 @@ test("Coordinator 重建后 active domain Run 缺少冻结合同，recover 安�
   });
   await replacement.open();
   const executor = new DomainWorkRunExecutor({ coordinator: replacement });
-  const recovered = await executor.recover(payloadFor(
-    ctx.dispatcher.getRun(run.id), { recovered: true, threadPolicy: "continue" },
-  ));
+  const recovered = await executor.recover(
+    payloadFor(ctx.dispatcher.getRun(run.id), { recovered: true, threadPolicy: "continue" }),
+  );
   assert.equal(recovered.status, "interrupted");
   assert.equal(recovered.errorCode, "EXECUTION_CONTRACT_LOST");
   assert.equal(replacementHost.turnStartCalls, 0);
@@ -797,7 +929,10 @@ test("Coordinator close 会拒绝 domain terminal waiter，旧 executor ownershi
   await ctx.coordinator.open();
   const run = ctx.enqueueRun({ id: "kanban-close-waiter" });
   const execution = ctx.executor.schedule(payloadFor(run));
-  await waitUntil(() => ctx.dispatcher.getRun(run.id)?.status === "running", "close waiter running");
+  await waitUntil(
+    () => ctx.dispatcher.getRun(run.id)?.status === "running",
+    "close waiter running",
+  );
   await ctx.coordinator.close();
   const outcome = await Promise.race([
     execution.then(
@@ -816,7 +951,9 @@ test("Cron continue 显式 threadId 必须同时匹配 durable threadSource", as
   const ctx = makeFixture();
   await ctx.coordinator.open();
   const run = ctx.enqueueRun({
-    id: "cron-explicit-foreign", source: "cron", sourceId: "job-explicit",
+    id: "cron-explicit-foreign",
+    source: "cron",
+    sourceId: "job-explicit",
     idempotencyKey: "job-explicit:10000",
   });
   ctx.host.threads.push({
@@ -825,10 +962,12 @@ test("Cron continue 显式 threadId 必须同时匹配 durable threadSource", as
     archived: false,
     turns: [],
   });
-  const execution = ctx.executor.schedule(payloadFor(run, {
-    threadPolicy: "continue",
-    threadId: "foreign-thread",
-  }));
+  const execution = ctx.executor.schedule(
+    payloadFor(run, {
+      threadPolicy: "continue",
+      threadId: "foreign-thread",
+    }),
+  );
   await assert.rejects(
     ctx.coordinator.waitForIdle(run.id),
     (error) => error.code === "CODEX_THREAD_RESUME_SOURCE_MISMATCH",
@@ -846,14 +985,18 @@ test("Cron continue 按 Job 复用 thread，new 按 Run 隔离且 occurrence 不
   const ctx = makeFixture();
   await ctx.coordinator.open();
   const first = ctx.enqueueRun({
-    id: "cron-continue-one", source: "cron", sourceId: "job-continue",
+    id: "cron-continue-one",
+    source: "cron",
+    sourceId: "job-continue",
     idempotencyKey: "job-continue:10000",
   });
   const firstTask = ctx.executor.schedule(payloadFor(first, { threadPolicy: "continue" }));
   await completeCurrent(ctx, first.id, "cron one");
   await firstTask;
   const second = ctx.enqueueRun({
-    id: "cron-continue-two", source: "cron", sourceId: "job-continue",
+    id: "cron-continue-two",
+    source: "cron",
+    sourceId: "job-continue",
     idempotencyKey: "job-continue:20000",
   });
   const secondPayload = payloadFor(second, { threadPolicy: "continue" });
@@ -867,7 +1010,9 @@ test("Cron continue 按 Job 复用 thread，new 按 Run 隔离且 occurrence 不
   await Promise.all([secondTask, duplicate]);
 
   const third = ctx.enqueueRun({
-    id: "cron-new-three", source: "cron", sourceId: "job-continue",
+    id: "cron-new-three",
+    source: "cron",
+    sourceId: "job-continue",
     idempotencyKey: "job-continue:30000",
   });
   const thirdTask = ctx.executor.schedule(payloadFor(third, { threadPolicy: "new" }));

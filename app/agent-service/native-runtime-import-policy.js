@@ -8,8 +8,12 @@ function portable(value) {
 
 function cleanPath(value) {
   const normalized = portable(value);
-  if (!normalized || normalized.startsWith("/") || normalized.includes("\0")
-    || normalized.split("/").some((part) => !part || part === "." || part === "..")) {
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    normalized.includes("\0") ||
+    normalized.split("/").some((part) => !part || part === "." || part === "..")
+  ) {
     throw new TypeError("Native Runtime import path is invalid");
   }
   return normalized;
@@ -25,35 +29,64 @@ function normalizedList(values = []) {
 }
 
 function normalizedSegmentLists(values = []) {
-  if (!Array.isArray(values) || values.some((segments) => !Array.isArray(segments)
-    || segments.length === 0 || segments.some((part) => typeof part !== "string" || !part
-      || part.includes("\0") || part === "." || part === ".." || part.includes("/")
-      || part.includes(path.sep)))) {
+  if (
+    !Array.isArray(values) ||
+    values.some(
+      (segments) =>
+        !Array.isArray(segments) ||
+        segments.length === 0 ||
+        segments.some(
+          (part) =>
+            typeof part !== "string" ||
+            !part ||
+            part.includes("\0") ||
+            part === "." ||
+            part === ".." ||
+            part.includes("/") ||
+            part.includes(path.sep),
+        ),
+    )
+  ) {
     throw new TypeError("Native Runtime import source segments are invalid");
   }
   return Object.freeze(values.map((segments) => Object.freeze([...segments])));
 }
 
 function createNativeRuntimeImportAdapter(spec) {
-  if (!spec || typeof spec.runtime !== "string" || !/^[a-z][a-z0-9-]{0,63}$/u.test(spec.runtime)
-    || !Array.isArray(spec.sourceSegments) || spec.sourceSegments.length === 0
-    || spec.sourceSegments.some((part) => typeof part !== "string" || !part || part.includes("\0")
-      || part === "." || part === ".." || part.includes("/") || part.includes(path.sep))
-    || typeof spec.targetRoot !== "function") {
+  if (
+    !spec ||
+    typeof spec.runtime !== "string" ||
+    !/^[a-z][a-z0-9-]{0,63}$/u.test(spec.runtime) ||
+    !Array.isArray(spec.sourceSegments) ||
+    spec.sourceSegments.length === 0 ||
+    spec.sourceSegments.some(
+      (part) =>
+        typeof part !== "string" ||
+        !part ||
+        part.includes("\0") ||
+        part === "." ||
+        part === ".." ||
+        part.includes("/") ||
+        part.includes(path.sep),
+    ) ||
+    typeof spec.targetRoot !== "function"
+  ) {
     throw new TypeError("Native Runtime import adapter is invalid");
   }
   const active = normalizedList(spec.active);
   const pending = normalizedList(spec.pending);
   const skills = normalizedList(spec.skills);
-  const additionalSkillSourceSegments = normalizedSegmentLists(
-    spec.additionalSkillSourceSegments,
-  );
+  const additionalSkillSourceSegments = normalizedSegmentLists(spec.additionalSkillSourceSegments);
   const targetPrefix = spec.targetPrefix ? cleanPath(spec.targetPrefix) : null;
   const adapter = {
     runtime: spec.runtime,
     sourceSegments: Object.freeze([...spec.sourceSegments]),
-    sourceRoot(homeDir) { return path.join(homeDir, ...spec.sourceSegments); },
-    targetRoot(paths, runtimeProfileId) { return spec.targetRoot(paths, runtimeProfileId); },
+    sourceRoot(homeDir) {
+      return path.join(homeDir, ...spec.sourceSegments);
+    },
+    targetRoot(paths, runtimeProfileId) {
+      return spec.targetRoot(paths, runtimeProfileId);
+    },
     classify(relativePath) {
       const candidate = cleanPath(relativePath);
       if (skills.some((prefix) => under(candidate, prefix))) return "skill";
@@ -67,7 +100,8 @@ function createNativeRuntimeImportAdapter(spec) {
     destination(relativePath, kind) {
       const candidate = cleanPath(relativePath);
       if (kind === "pending") return path.posix.join(".shoggoth-import-pending", candidate);
-      if (kind !== "active") throw new TypeError("Native Runtime import destination kind is invalid");
+      if (kind !== "active")
+        throw new TypeError("Native Runtime import destination kind is invalid");
       if (typeof spec.mapActiveDestination === "function") {
         return cleanPath(spec.mapActiveDestination(candidate));
       }

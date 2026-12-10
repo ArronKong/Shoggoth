@@ -12,7 +12,9 @@ const root = path.resolve(import.meta.dirname, "..");
 const require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const { build } = require("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-inspector-ui-"));
-const output = process.env.INSPECTOR_UI_OUTPUT ? path.resolve(process.env.INSPECTOR_UI_OUTPUT) : null;
+const output = process.env.INSPECTOR_UI_OUTPUT
+  ? path.resolve(process.env.INSPECTOR_UI_OUTPUT)
+  : null;
 const file = path.join(temp, "src/debug-overrides.css");
 fs.mkdirSync(path.dirname(file));
 fs.writeFileSync(file, "/* Fixture source staging file */\n");
@@ -111,17 +113,35 @@ state.runInspectorFixture = async () => {
 `;
 let vite;
 try {
-  await build({ stdin: { contents: fixture, loader: "tsx", resolveDir: root }, bundle: true, format: "esm", jsx: "automatic",
-    nodePaths: [path.join(root, "app/manage-ui/node_modules")], define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" }, outfile: path.join(temp, "fixture.js"), logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><link rel="stylesheet" href="src/debug-overrides.css"><style>body{margin:0}.fixture-shell{padding:32px}.fixture-shell p{font-size:14px;font-weight:300;line-height:20px;color:#123}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
-  vite = await createServer({ configFile: path.join(root, "app/manage-ui/vite.config.ts"), root: temp,
-    cacheDir: path.join(temp, ".vite"), logLevel: "silent", server: { host: "127.0.0.1", port: 0, strictPort: true } });
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><link rel="stylesheet" href="src/debug-overrides.css"><style>body{margin:0}.fixture-shell{padding:32px}.fixture-shell p{font-size:14px;font-weight:300;line-height:20px;color:#123}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
+  vite = await createServer({
+    configFile: path.join(root, "app/manage-ui/vite.config.ts"),
+    root: temp,
+    cacheDir: path.join(temp, ".vite"),
+    logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, strictPort: true },
+  });
   await vite.listen();
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   if (output) fs.mkdirSync(output, { recursive: true });
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const {app,BrowserWindow}=require("electron"),fs=require("node:fs");
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow}=require("electron"),fs=require("node:fs");
 app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1200,height:850,webPreferences:{backgroundThrottling:false}});let passed=false;
 try{const results=[];for(const width of [1200,360]){for(const language of ["zh-CN","en"]){
@@ -134,13 +154,24 @@ await w.reload();await new Promise(resolve=>setTimeout(resolve,300));
 const persisted=await w.webContents.executeJavaScript("getComputedStyle(document.querySelector('[data-inspector-fixture]')).fontSize");
 if(persisted!=="17px")throw Error("source style did not survive full reload");
 }}if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/results.json",JSON.stringify(results,null,2));passed=true;
-}catch(error){console.error(error.stack||error);}finally{w.destroy();app.exit(passed?0:1);}});`);
-  const child = spawn(require("electron"), [main], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.on("data", chunk => process.stdout.write(chunk)); child.stderr.on("data", chunk => process.stderr.write(chunk));
+}catch(error){console.error(error.stack||error);}finally{w.destroy();app.exit(passed?0:1);}});`,
+  );
+  const child = spawn(require("electron"), [main], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
   const timeout = setTimeout(() => child.kill("SIGTERM"), 60000);
   let status;
-  try { status = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); }); }
-  finally { clearTimeout(timeout); }
+  try {
+    status = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
   assert.equal(status, 0, "debug inspector UI regression failed");
 } finally {
   if (vite) await vite.close();

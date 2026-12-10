@@ -29,8 +29,15 @@ const {
 const { AcpClient } = require("./acp-client");
 const { parseCliCommandNames } = require("./openclaw-backend");
 const { hermesKanbanEventToActivity } = require("./dashboard-activity");
-const { normalizeArtifactRoots, walkArtifactRoots, resolveArtifactPreviewPath } = require("./artifact-scan");
-const { collectSessionOutputArtifacts, sessionArtifactHistory } = require("./session-output-artifacts");
+const {
+  normalizeArtifactRoots,
+  walkArtifactRoots,
+  resolveArtifactPreviewPath,
+} = require("./artifact-scan");
+const {
+  collectSessionOutputArtifacts,
+  sessionArtifactHistory,
+} = require("./session-output-artifacts");
 const { assertHttpUrl, normalizeOptionalString } = require("./model-validation");
 const { createHermesModelMutationGate } = require("./hermes-model-mutation");
 const { gatewayRpc, modelSwitchValue, HermesGatewaySocket } = require("./hermes-gateway-rpc");
@@ -38,7 +45,11 @@ const {
   buildHermesModelCatalogState,
   commitHermesModelCatalogState,
 } = require("./hermes-model-catalog-state");
-const { HERMES_THINKING_LEVELS, hermesModelThinkingOptions, readHermesReasoningCatalog } = require("./hermes-reasoning-catalog");
+const {
+  HERMES_THINKING_LEVELS,
+  hermesModelThinkingOptions,
+  readHermesReasoningCatalog,
+} = require("./hermes-reasoning-catalog");
 
 // Hermes tool names whose argument carries a host shell command (vs. code
 // sandbox / web / file tools). `terminal` is the shell tool; the rest future-proof.
@@ -46,7 +57,12 @@ const HERMES_CLI_TOOLS = new Set(["terminal", "bash", "shell", "exec"]);
 // Hermes 的技能加载工具（args {name}）。`skills_list`/`skill_manage` 是浏览与
 // 增删，不算「用过」。
 const HERMES_SKILL_VIEW_TOOL = "skill_view";
-const { AgentBackend, dirCreatedAtMs, existingLocalDirectory, sortAgentsByCreatedAt } = require("./agent-backend");
+const {
+  AgentBackend,
+  dirCreatedAtMs,
+  existingLocalDirectory,
+  sortAgentsByCreatedAt,
+} = require("./agent-backend");
 const { SelfUpdater } = require("./self-updater");
 const { createHermesLocalRuntimeScope } = require("./hermes-local-runtime-scope");
 const {
@@ -61,7 +77,9 @@ const { readHermesUsageHistory } = require("./hermes-usage-history");
 const { estimateUsageCost } = require("./usage-cost");
 const { readHermesCronHistory } = require("./hermes-cron-history");
 const { classifyProviderLimit } = require("../agent-service/runtime-provider-errors");
-const { hermesCron: HERMES_CRON_FAILURE_COPY } = require("../agent-service/chat-error-messages.json");
+const {
+  hermesCron: HERMES_CRON_FAILURE_COPY,
+} = require("../agent-service/chat-error-messages.json");
 const { syncHermesSharedAdapter } = require("./hermes-shared-adapter-sync");
 
 const execFileAsync = promisify(execFile);
@@ -69,47 +87,91 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_PORT = 9119;
 const HERMES_CATALOG_UNAVAILABLE_CODE = "ERR_HERMES_CATALOG_UNAVAILABLE";
 // Hermes CustomEndpointUpdate's HTTP transports; an empty mode delegates to runtime detection.
-const HERMES_CUSTOM_ENDPOINT_APIS = Object.freeze(["", "chat_completions", "codex_responses", "anthropic_messages"]);
+const HERMES_CUSTOM_ENDPOINT_APIS = Object.freeze([
+  "",
+  "chat_completions",
+  "codex_responses",
+  "anthropic_messages",
+]);
 const HERMES_ENDPOINT_API_ALIASES = Object.freeze({
-  openai: "chat_completions", openai_chat: "chat_completions", "openai-chat": "chat_completions",
-  "chat-completions": "chat_completions", chatcompletions: "chat_completions",
-  responses: "codex_responses", openai_responses: "codex_responses", "openai-responses": "codex_responses",
-  anthropic: "anthropic_messages", "anthropic-messages": "anthropic_messages", messages: "anthropic_messages",
+  openai: "chat_completions",
+  openai_chat: "chat_completions",
+  "openai-chat": "chat_completions",
+  "chat-completions": "chat_completions",
+  chatcompletions: "chat_completions",
+  responses: "codex_responses",
+  openai_responses: "codex_responses",
+  "openai-responses": "codex_responses",
+  anthropic: "anthropic_messages",
+  "anthropic-messages": "anthropic_messages",
+  messages: "anthropic_messages",
 });
 const canonicalHermesEndpointApi = (value) => {
   const mode = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return Object.hasOwn(HERMES_ENDPOINT_API_ALIASES, mode) ? HERMES_ENDPOINT_API_ALIASES[mode] : mode;
+  return Object.hasOwn(HERMES_ENDPOINT_API_ALIASES, mode)
+    ? HERMES_ENDPOINT_API_ALIASES[mode]
+    : mode;
 };
 const HERMES_CHAT_FAILURE_COPY = Object.freeze({
-  rate_limit: "模型接口被限流（HTTP 429），本轮对话已失败结束。请稍后重新发送，或切换当前会话的模型。",
+  rate_limit:
+    "模型接口被限流（HTTP 429），本轮对话已失败结束。请稍后重新发送，或切换当前会话的模型。",
   auth: "模型接口鉴权失败，本轮对话已结束。请检查当前会话使用的模型账号和密钥。",
   billing: "模型额度或余额不足，本轮对话已失败结束。请检查当前会话的模型账号额度。",
   connection: "模型连接失败或超时，本轮对话已结束。请检查连接后重新发送。",
-  reasoning_effort: "当前模型不支持所选思考档位，本轮对话已结束。请选择该模型支持的档位后重新发送。",
+  reasoning_effort:
+    "当前模型不支持所选思考档位，本轮对话已结束。请选择该模型支持的档位后重新发送。",
   format_error: "模型接口拒绝了请求参数（HTTP 400）。请检查当前模型的思考档位等参数后重新发送。",
   model_not_found: "当前端点不支持所选模型。请从该端点已配置的模型中重新选择后发送。",
   empty: "模型没有返回任何内容，本轮对话已结束。请检查当前会话的模型配置后重新发送。",
   error: "Hermes 本轮对话失败，未生成最终回复。请检查模型配置和连接后重新发送。",
 });
 function hermesChatFailureCode(payload) {
-  const detail = [payload.error, payload.text, payload.message, payload.failure_reason, payload.error_surface?.code].join(" ");
+  const detail = [
+    payload.error,
+    payload.text,
+    payload.message,
+    payload.failure_reason,
+    payload.error_surface?.code,
+  ].join(" ");
   if (/\b429\b|rate.?limit|concurrency.limit/iu.test(detail)) return "rate_limit";
-  if (/billing|credits?.*(?:exhaust|insufficient)|out of (?:funds|credits)/iu.test(detail)) return "billing";
+  if (/billing|credits?.*(?:exhaust|insufficient)|out of (?:funds|credits)/iu.test(detail))
+    return "billing";
   if (/\b40[13]\b|\bauth\b|unauthor|authentication|invalid.api.key/iu.test(detail)) return "auth";
   if (/timeout|timed.out|connection|network|ECONN/iu.test(detail)) return "connection";
-  if (/reasoning[_ .-]?effort.*(?:must|support|invalid|reject)|(?:invalid|unsupported).*reasoning[_ .-]?effort/iu.test(detail)) return "reasoning_effort";
-  if (/model_not_found|unsupported.model|model.*(?:not.found|does.not.exist)/iu.test(detail)) return "model_not_found";
-  if (/format_error|\b400\b|param incorrect|invalid.request.param/iu.test(detail)) return "format_error";
+  if (
+    /reasoning[_ .-]?effort.*(?:must|support|invalid|reject)|(?:invalid|unsupported).*reasoning[_ .-]?effort/iu.test(
+      detail,
+    )
+  )
+    return "reasoning_effort";
+  if (/model_not_found|unsupported.model|model.*(?:not.found|does.not.exist)/iu.test(detail))
+    return "model_not_found";
+  if (/format_error|\b400\b|param incorrect|invalid.request.param/iu.test(detail))
+    return "format_error";
   return "error";
 }
-const HERMES_TYPED_CHAT_FAILURES = new Set(["rate_limit", "auth", "connection", "reasoning_effort", "format_error", "model_not_found"]);
+const HERMES_TYPED_CHAT_FAILURES = new Set([
+  "rate_limit",
+  "auth",
+  "connection",
+  "reasoning_effort",
+  "format_error",
+  "model_not_found",
+]);
 const HERMES_CRON_CHAT_SESSION = /^cron_([a-f0-9]{12})_\d{8}_\d{6}$/u;
 const HERMES_CRON_PROMPT_START = "[IMPORTANT: You are running as a scheduled cron job.";
-const HERMES_CONTINUATION = /^\[System: (?:The previous response was cut off by a network error mid-stream|Your previous response was truncated by the output length limit|Your previous tool call \()/u;
-const HERMES_PARTIAL_FAILURE = "This turn did not complete. Some actions may already have run; verify their effects before resending.";
+const HERMES_CONTINUATION =
+  /^\[System: (?:The previous response was cut off by a network error mid-stream|Your previous response was truncated by the output length limit|Your previous tool call \()/u;
+const HERMES_PARTIAL_FAILURE =
+  "This turn did not complete. Some actions may already have run; verify their effects before resending.";
 const HERMES_CRON_ERROR_CODES = {
-  rate_limit: "RATE_LIMIT", auth: "AUTH", billing: "QUOTA", connection: "CONNECTION",
-  reasoning_effort: "SETTINGS", format_error: "SETTINGS", model_not_found: "MODEL",
+  rate_limit: "RATE_LIMIT",
+  auth: "AUTH",
+  billing: "QUOTA",
+  connection: "CONNECTION",
+  reasoning_effort: "SETTINGS",
+  format_error: "SETTINGS",
+  model_not_found: "MODEL",
 };
 
 function hermesCronFailureCopy(error) {
@@ -117,15 +179,19 @@ function hermesCronFailureCopy(error) {
   if (/\bHTTP 429:\s*Rate limit exceeded:\s*free-models-per-day\b/iu.test(error)) {
     return HERMES_CRON_FAILURE_COPY.FREE_DAILY_QUOTA;
   }
-  const code = classifyProviderLimit(error) === "RUNTIME_QUOTA_EXHAUSTED"
-    ? "QUOTA" : HERMES_CRON_ERROR_CODES[hermesChatFailureCode({ error })];
+  const code =
+    classifyProviderLimit(error) === "RUNTIME_QUOTA_EXHAUSTED"
+      ? "QUOTA"
+      : HERMES_CRON_ERROR_CODES[hermesChatFailureCode({ error })];
   return HERMES_CRON_FAILURE_COPY[code] ?? HERMES_CRON_FAILURE_COPY.UNKNOWN;
 }
 
 function hermesMessageTimestamp(value) {
   // Hermes stores SQLite epoch seconds; chat history uses milliseconds.
   const time = Number(value);
-  return Number.isFinite(time) && time > 0 ? Math.round(time < 1e12 ? time * 1000 : time) : undefined;
+  return Number.isFinite(time) && time > 0
+    ? Math.round(time < 1e12 ? time * 1000 : time)
+    : undefined;
 }
 
 // ---- gateway chat (S2) constants ----
@@ -145,14 +211,31 @@ const GW_ATTACH_TIMEOUT_MS = 120_000;
 const HERMES_IDEMPOTENCY_TTL_MS = 10 * 60_000;
 const HERMES_IDEMPOTENCY_MAX = 256;
 const CHAT_HOOK_METHODS = Object.freeze([
-  "delta", "final", "error", "interim", "thinking", "tool", "plan",
-  "status", "prompt", "promptExpire", "accepted",
+  "delta",
+  "final",
+  "error",
+  "interim",
+  "thinking",
+  "tool",
+  "plan",
+  "status",
+  "prompt",
+  "promptExpire",
+  "accepted",
 ]);
 function clampHermesThinking(level, options) {
-  if (!level || !options?.length || options.includes(level) || !HERMES_THINKING_LEVELS.includes(level)) return level;
+  if (
+    !level ||
+    !options?.length ||
+    options.includes(level) ||
+    !HERMES_THINKING_LEVELS.includes(level)
+  )
+    return level;
   // A weak enabled request must not silently turn thinking off.
-  const enabled = options.filter(option => option !== "none");
-  const weaker = enabled.filter(option => HERMES_THINKING_LEVELS.indexOf(option) <= HERMES_THINKING_LEVELS.indexOf(level));
+  const enabled = options.filter((option) => option !== "none");
+  const weaker = enabled.filter(
+    (option) => HERMES_THINKING_LEVELS.indexOf(option) <= HERMES_THINKING_LEVELS.indexOf(level),
+  );
   return weaker.at(-1) || enabled[0] || level;
 }
 
@@ -384,7 +467,12 @@ function requestModule(url) {
 /** 只保留条件写/分页协议需要的响应头，禁止把任意上游 header 扩散到业务层。 */
 function responseHeaders(headers = {}) {
   const out = {};
-  for (const key of ["etag", "x-hermes-conditional-write", "x-hermes-mutation-version", "x-total-count"]) {
+  for (const key of [
+    "etag",
+    "x-hermes-conditional-write",
+    "x-hermes-mutation-version",
+    "x-total-count",
+  ]) {
     const value = headers[key];
     if (typeof value === "string") out[key] = value;
   }
@@ -415,25 +503,51 @@ function hermesHttpError(code, message) {
 function performHttpRequest(
   method,
   url,
-  { headers = {}, payload = null, timeoutMs, maxResponseBytes, raw = false, assertCurrent = null } = {},
+  {
+    headers = {},
+    payload = null,
+    timeoutMs,
+    maxResponseBytes,
+    raw = false,
+    assertCurrent = null,
+  } = {},
 ) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let deadline = null;
     let dispatched = false;
     const assertBinding = () => {
-      try { if (assertCurrent && assertCurrent() !== true) throw new Error("retired"); }
-      catch { throw Object.assign(new Error("Hermes 运行环境已变化，请核对原操作"), { code: dispatched ? "UPSTREAM_NEEDS_VERIFICATION" : "UPSTREAM_ENDPOINT_RETIRED", status: 503, receiptUncertain: dispatched, noAcpFallback: true }); }
+      try {
+        if (assertCurrent && assertCurrent() !== true) throw new Error("retired");
+      } catch {
+        throw Object.assign(new Error("Hermes 运行环境已变化，请核对原操作"), {
+          code: dispatched ? "UPSTREAM_NEEDS_VERIFICATION" : "UPSTREAM_ENDPOINT_RETIRED",
+          status: 503,
+          receiptUncertain: dispatched,
+          noAcpFallback: true,
+        });
+      }
     };
     const finish = (error, value) => {
       if (settled) return;
-      if (!error) { try { assertBinding(); } catch (retired) { error = retired; } }
+      if (!error) {
+        try {
+          assertBinding();
+        } catch (retired) {
+          error = retired;
+        }
+      }
       settled = true;
       if (deadline) clearTimeout(deadline);
       if (error) reject(error);
       else resolve(value);
     };
-    try { assertBinding(); } catch (error) { finish(error); return; }
+    try {
+      assertBinding();
+    } catch (error) {
+      finish(error);
+      return;
+    }
     const req = requestModule(url).request(url, { method, headers }, (res) => {
       const declared = Number(res.headers["content-length"]);
       if (Number.isFinite(declared) && declared > maxResponseBytes) {
@@ -463,7 +577,9 @@ function performHttpRequest(
         }
         chunks.push(bytes);
       });
-      res.on("aborted", () => finish(hermesHttpError("HERMES_RESPONSE_ABORTED", "Hermes 响应被中断")));
+      res.on("aborted", () =>
+        finish(hermesHttpError("HERMES_RESPONSE_ABORTED", "Hermes 响应被中断")),
+      );
       res.on("error", (error) => finish(error));
       res.on("end", () => {
         const data = Buffer.concat(chunks, size);
@@ -488,12 +604,23 @@ function performHttpRequest(
       dispatched = true;
       if (payload) req.write(payload);
       req.end();
-    } catch (error) { req.destroy(); finish(error); }
+    } catch (error) {
+      req.destroy();
+      finish(error);
+    }
   });
 }
 
 /** GET helper 返回状态、正文和白名单响应头。 */
-function httpGet(url, { token, timeoutMs = 4000, maxResponseBytes = HERMES_TEXT_RESPONSE_MAX_BYTES, assertCurrent = null } = {}) {
+function httpGet(
+  url,
+  {
+    token,
+    timeoutMs = 4000,
+    maxResponseBytes = HERMES_TEXT_RESPONSE_MAX_BYTES,
+    assertCurrent = null,
+  } = {},
+) {
   return performHttpRequest("GET", url, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     assertCurrent,
@@ -506,7 +633,14 @@ function httpGet(url, { token, timeoutMs = 4000, maxResponseBytes = HERMES_TEXT_
 function httpRequest(
   method,
   url,
-  { token, body, timeoutMs = 6000, extraHeaders = {}, maxResponseBytes = HERMES_TEXT_RESPONSE_MAX_BYTES, assertCurrent = null } = {},
+  {
+    token,
+    body,
+    timeoutMs = 6000,
+    extraHeaders = {},
+    maxResponseBytes = HERMES_TEXT_RESPONSE_MAX_BYTES,
+    assertCurrent = null,
+  } = {},
 ) {
   const payload = body != null ? Buffer.from(JSON.stringify(body)) : null;
   const headers = {};
@@ -525,7 +659,13 @@ function httpRequest(
     }
     headers[name] = value;
   }
-  return performHttpRequest(method, url, { headers, payload, timeoutMs, maxResponseBytes, assertCurrent });
+  return performHttpRequest(method, url, {
+    headers,
+    payload,
+    timeoutMs,
+    maxResponseBytes,
+    assertCurrent,
+  });
 }
 
 // 上游是 FastAPI，错误体形如 {"detail": "..."}。剥出人话，别把 HTTP 管道
@@ -535,7 +675,9 @@ function kanbanDetail(body) {
     const j = JSON.parse(body);
     if (typeof j?.detail === "string") return j.detail;
     if (typeof j?.detail?.message === "string") return j.detail.message;
-  } catch { /* 非 JSON → 原样截断 */ }
+  } catch {
+    /* 非 JSON → 原样截断 */
+  }
   return String(body || "").slice(0, 300);
 }
 
@@ -544,7 +686,14 @@ function kanbanDetail(body) {
 function httpRaw(
   method,
   url,
-  { token, contentType, payload, timeoutMs = 30000, maxResponseBytes = HERMES_RAW_RESPONSE_MAX_BYTES, assertCurrent = null } = {},
+  {
+    token,
+    contentType,
+    payload,
+    timeoutMs = 30000,
+    maxResponseBytes = HERMES_RAW_RESPONSE_MAX_BYTES,
+    assertCurrent = null,
+  } = {},
 ) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -568,11 +717,14 @@ function multipartFile(field, { filename, contentType, data }) {
   const boundary = `----shoggoth${randomBytes(12).toString("hex")}`;
   const head = Buffer.from(
     `--${boundary}\r\n` +
-    `Content-Disposition: form-data; name="${field}"; filename="${String(filename || "file").replace(/"/g, "")}"\r\n` +
-    `Content-Type: ${contentType || "application/octet-stream"}\r\n\r\n`,
+      `Content-Disposition: form-data; name="${field}"; filename="${String(filename || "file").replace(/"/g, "")}"\r\n` +
+      `Content-Type: ${contentType || "application/octet-stream"}\r\n\r\n`,
   );
   const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
-  return { contentType: `multipart/form-data; boundary=${boundary}`, payload: Buffer.concat([head, data, tail]) };
+  return {
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    payload: Buffer.concat([head, data, tail]),
+  };
 }
 
 // 上游 kanban_db.KANBAN_ATTACHMENT_MAX_BYTES（25 MiB）。本地先拦一道，
@@ -657,7 +809,8 @@ function buildHermesCronUpdates(src = {}) {
     }
   }
   if (src.schedule) {
-    updates.schedule = typeof src.schedule === "string" ? src.schedule : unifiedScheduleToHermesString(src.schedule);
+    updates.schedule =
+      typeof src.schedule === "string" ? src.schedule : unifiedScheduleToHermesString(src.schedule);
   }
   return updates;
 }
@@ -737,15 +890,16 @@ function normalizeHermesCronJob(job, agentId) {
         last_delivery_error: job.last_delivery_error,
         // Keep only the correlation fields; process ownership details from the
         // execution ledger are irrelevant to the management UI.
-        latest_execution: job.latest_execution && typeof job.latest_execution === "object"
-          ? {
-              id: job.latest_execution.id,
-              status: job.latest_execution.status,
-              claimed_at: job.latest_execution.claimed_at,
-              started_at: job.latest_execution.started_at,
-              finished_at: job.latest_execution.finished_at,
-            }
-          : undefined,
+        latest_execution:
+          job.latest_execution && typeof job.latest_execution === "object"
+            ? {
+                id: job.latest_execution.id,
+                status: job.latest_execution.status,
+                claimed_at: job.latest_execution.claimed_at,
+                started_at: job.latest_execution.started_at,
+                finished_at: job.latest_execution.finished_at,
+              }
+            : undefined,
       },
     },
     rawCapabilities: capabilityTags,
@@ -772,14 +926,17 @@ function normalizeHermesRunRow(row) {
 // Dashboard and run details must use the same execution timestamp. Session
 // startup can lag behind it; attach a transcript only for a unique pairing.
 function linkHermesCronSessions(executions, sessions) {
-  const contains = (run, session) => session.startedAt >= run.startedAt
-    && session.startedAt <= (run.finishedAt ?? Date.now());
+  const contains = (run, session) =>
+    session.startedAt >= run.startedAt && session.startedAt <= (run.finishedAt ?? Date.now());
   for (const session of sessions) {
     if (!session.sessionKey) continue;
-    const matches = executions.filter(run => contains(run, session));
+    const matches = executions.filter((run) => contains(run, session));
     if (matches.length !== 1) continue;
     const run = matches[0];
-    if (sessions.filter(candidate => candidate.sessionKey && contains(run, candidate)).length !== 1) continue;
+    if (
+      sessions.filter((candidate) => candidate.sessionKey && contains(run, candidate)).length !== 1
+    )
+      continue;
     run.sessionKey = session.sessionKey;
     run.runIdAliases = session.runIdAliases;
     for (const field of ["deliveryStatus", "deliveryError"]) {
@@ -809,13 +966,13 @@ function synthesizeHermesLastRun(job) {
   // interval only when it is terminal and clearly describes the same last_*
   // stamp; this makes arbitrarily slow delivery attributable without guessing.
   const executionBacked = !!(
-    ["completed", "failed", "unknown"].includes(executionStatus)
-    && executionStartedAt
-    && executionFinishedAt
-    && lastRunAt
-    && Math.abs(executionFinishedAt - lastRunAt) <= 60_000
-    && lastRunAt >= executionStartedAt - HERMES_CRON_EXECUTION_CLOCK_GRACE_MS
-    && lastRunAt <= executionFinishedAt + HERMES_CRON_EXECUTION_CLOCK_GRACE_MS
+    ["completed", "failed", "unknown"].includes(executionStatus) &&
+    executionStartedAt &&
+    executionFinishedAt &&
+    lastRunAt &&
+    Math.abs(executionFinishedAt - lastRunAt) <= 60_000 &&
+    lastRunAt >= executionStartedAt - HERMES_CRON_EXECUTION_CLOCK_GRACE_MS &&
+    lastRunAt <= executionFinishedAt + HERMES_CRON_EXECUTION_CLOCK_GRACE_MS
   );
   const run = {
     runId: executionBacked && typeof execution.id === "string" ? execution.id : undefined,
@@ -823,8 +980,12 @@ function synthesizeHermesLastRun(job) {
     finishedAt: executionBacked ? executionFinishedAt : lastRunAt || undefined,
     status,
     error: job?.lastError || job?.last_error || undefined,
-    deliveryStatus: (job?.backendDetails?.raw?.last_delivery_error || job?.last_delivery_error) ? "error" : undefined,
-    deliveryError: job?.backendDetails?.raw?.last_delivery_error || job?.last_delivery_error || undefined,
+    deliveryStatus:
+      job?.backendDetails?.raw?.last_delivery_error || job?.last_delivery_error
+        ? "error"
+        : undefined,
+    deliveryError:
+      job?.backendDetails?.raw?.last_delivery_error || job?.last_delivery_error || undefined,
     synthesized: true,
   };
   Object.defineProperty(run, "executionBacked", { value: executionBacked });
@@ -845,13 +1006,19 @@ function mergeHermesLatestExecution(runs, latest) {
     const finishedAt = Number(run?.finishedAt);
     if (!(Number.isFinite(startedAt) && startedAt > 0)) return false;
     if (latest.executionBacked) {
-      return startedAt >= latestStartedAt - HERMES_CRON_EXECUTION_CLOCK_GRACE_MS
-        && startedAt <= latestFinishedAt + HERMES_CRON_EXECUTION_CLOCK_GRACE_MS;
+      return (
+        startedAt >= latestStartedAt - HERMES_CRON_EXECUTION_CLOCK_GRACE_MS &&
+        startedAt <= latestFinishedAt + HERMES_CRON_EXECUTION_CLOCK_GRACE_MS
+      );
     }
-    return Number.isFinite(finishedAt) && finishedAt > 0
-      && Number.isFinite(latestStartedAt) && latestStartedAt > 0
-      && latestStartedAt >= startedAt
-      && latestStartedAt <= finishedAt + HERMES_CRON_LAST_RUN_GRACE_MS;
+    return (
+      Number.isFinite(finishedAt) &&
+      finishedAt > 0 &&
+      Number.isFinite(latestStartedAt) &&
+      latestStartedAt > 0 &&
+      latestStartedAt >= startedAt &&
+      latestStartedAt <= finishedAt + HERMES_CRON_LAST_RUN_GRACE_MS
+    );
   });
   if (matches.length === 1) {
     const match = matches[0];
@@ -910,7 +1077,11 @@ function hermesToolFailed(name, result, explicit) {
   if (typeof explicit === "boolean") return explicit;
   let value = result;
   if (typeof value === "string" && value.trimStart().startsWith("{")) {
-    try { value = JSON.parse(value); } catch { return false; }
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return false;
+    }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   if (value.guardrail_refusal === true) return false;
@@ -1077,14 +1248,15 @@ function kanbanBoardQ(opts, joiner = "?") {
 
 function rowFromSession(session, agentId) {
   const hermesId = String(session.id || "");
-  const title = typeof session.title === "string" && !hasFederationPromptMarker(session.title)
-    ? session.title.trim() : "";
-  const preview = typeof session.preview === "string" && !hasFederationPromptMarker(session.preview)
-    ? session.preview.trim() : "";
-  const displayName =
-    title ||
-    preview.slice(0, 60) ||
-    hermesId;
+  const title =
+    typeof session.title === "string" && !hasFederationPromptMarker(session.title)
+      ? session.title.trim()
+      : "";
+  const preview =
+    typeof session.preview === "string" && !hasFederationPromptMarker(session.preview)
+      ? session.preview.trim()
+      : "";
+  const displayName = title || preview.slice(0, 60) || hermesId;
   const updatedAt = Math.round(
     (Number(session.last_active) || Number(session.started_at) || 0) * 1000,
   );
@@ -1104,9 +1276,11 @@ function rowFromSession(session, agentId) {
     // Cron runs outside Shoggoth's send lifecycle. Its open native session may
     // already contain tools or commentary, but cannot publish a finished reply.
     ...(session.source === "cron" && Object.hasOwn(session, "ended_at")
-      ? { hasActiveRun: !Number(session.ended_at) } : {}),
+      ? { hasActiveRun: !Number(session.ended_at) }
+      : {}),
     model: typeof session.model === "string" ? session.model : undefined,
-    modelProvider: typeof session.provider === "string" && session.provider ? session.provider : undefined,
+    modelProvider:
+      typeof session.provider === "string" && session.provider ? session.provider : undefined,
     permissionMode: session.yolo === true ? "yolo" : "inherit",
     inputTokens: Number(session.input_tokens) || undefined,
     outputTokens: Number(session.output_tokens) || undefined,
@@ -1116,8 +1290,12 @@ function rowFromSession(session, agentId) {
 }
 
 class HermesBackend extends AgentBackend {
-  get id() { return "hermes"; }
-  get name() { return "Hermes"; }
+  get id() {
+    return "hermes";
+  }
+  get name() {
+    return "Hermes";
+  }
 
   getBackendDescriptor() {
     return {
@@ -1126,7 +1304,12 @@ class HermesBackend extends AgentBackend {
       connectionMode: "managed-service",
       disconnectable: true,
       agentLifecycle: {
-        create: true, update: true, remove: true, archive: false, restore: false, readStates: false,
+        create: true,
+        update: true,
+        remove: true,
+        archive: false,
+        restore: false,
+        readStates: false,
       },
       surfaces: {
         chat: true,
@@ -1143,7 +1326,15 @@ class HermesBackend extends AgentBackend {
     };
   }
 
-  constructor({ port = DEFAULT_PORT, bin = HERMES_BIN, getConfig, modelMutationGate, connectorService = null, getManagedExecution = null, getManagedEndpoint = null } = {}) {
+  constructor({
+    port = DEFAULT_PORT,
+    bin = HERMES_BIN,
+    getConfig,
+    modelMutationGate,
+    connectorService = null,
+    getManagedExecution = null,
+    getManagedEndpoint = null,
+  } = {}) {
     super();
     this._localRuntime = createHermesLocalRuntimeScope({ getManagedExecution, getManagedEndpoint });
     this._retiredConnectorService = connectorService;
@@ -1156,8 +1347,14 @@ class HermesBackend extends AgentBackend {
     this.bin = bin;
     // Connection mode comes from app config: "local" spawns dashboards, "remote"
     // connects to already-running ones (see reconfigure()/_remoteDashboards()).
-    const readConfig = typeof getConfig === "function" ? getConfig : () => ({ hermesMode: "local", hermesRemotes: [] });
-    this._getConfig = () => this._localRuntime.isManaged() ? { ...readConfig(), hermesMode: "local", hermesRemotes: [] } : readConfig();
+    const readConfig =
+      typeof getConfig === "function"
+        ? getConfig
+        : () => ({ hermesMode: "local", hermesRemotes: [] });
+    this._getConfig = () =>
+      this._localRuntime.isManaged()
+        ? { ...readConfig(), hermesMode: "local", hermesRemotes: [] }
+        : readConfig();
     this.agents = [];
     this.profileById = new Map(); // agentId -> profileName
     this._profileNames = new Set(); // authoritative raw names, including identities rejected as ambiguous
@@ -1186,7 +1383,7 @@ class HermesBackend extends AgentBackend {
     // Chat (ACP) state — one ACP client per profile, lazy.
     this.acpClients = new Map();
     this.acpSessionByKey = new Map(); // sessionKey -> { profile, acpSessionId }
-    this.transcripts = new Map();     // sessionKey -> [{role, content:[{type:"text",text}]}]
+    this.transcripts = new Map(); // sessionKey -> [{role, content:[{type:"text",text}]}]
     // Canonical sessions created eagerly but not persisted until their first
     // prompt is accepted. Rename/delete must keep treating them as local-only
     // until then, even though gateway/ACP runtime mappings already exist.
@@ -1198,32 +1395,32 @@ class HermesBackend extends AgentBackend {
     this.sessionWorkspaceByKey = new Map(); // sessionKey -> confirmed execution cwd
     // Per-session send queue: chains sendMessage calls so concurrent sends are
     // serialized (second message waits for first ACP round-trip to finish).
-    this.sendQueues = new Map();      // sessionKey -> Promise (tail of queue)
+    this.sendQueues = new Map(); // sessionKey -> Promise (tail of queue)
     this._idempotentSends = new Map(); // JSON([sessionKey,key]) -> in-flight/settled execution
     // Chat (gateway /api/ws) state — S2: the official desktop's transport. One
     // persistent socket per profile; ACP above stays as the fallback when the
     // dashboard predates /api/ws (or SHOGGOTH_HERMES_CHAT=acp forces it).
-    this.gwSockets = new Map();       // profile -> HermesGatewaySocket
-    this.gwRuntimeByKey = new Map();  // sessionKey -> { profile, runtimeId, storedId, generation }
-    this.gwKeyByRuntime = new Map();  // runtimeId -> sessionKey (event routing)
-    this.gwTurns = new Map();         // runtimeId -> live turn state (hooks, accumulators)
+    this.gwSockets = new Map(); // profile -> HermesGatewaySocket
+    this.gwRuntimeByKey = new Map(); // sessionKey -> { profile, runtimeId, storedId, generation }
+    this.gwKeyByRuntime = new Map(); // runtimeId -> sessionKey (event routing)
+    this.gwTurns = new Map(); // runtimeId -> live turn state (hooks, accumulators)
     this.gwSessionObservers = new Map(); // sessionKey -> passive browser observers, across continuation turns
-    this.gwUsageByKey = new Map();    // sessionKey -> last cumulative usage snapshot (per-turn deltas)
+    this.gwUsageByKey = new Map(); // sessionKey -> last cumulative usage snapshot (per-turn deltas)
     this.gwChatFailures = new Map(); // typed terminal diagnostics; never model context or execution authority
     this.gwChatDisabledUntil = new Map(); // profile -> ts;网关拨号失败后的 ACP 降级 TTL
     this.nextTurnConfigs = new Map(); // sessionKey -> config.set picks waiting for the current reply
     this.sessionLiveMeta = new Map(); // sessionKey -> {model, reasoningEffort, fast, contextUsed, contextMax} (session.info)
-    this.sessionRows = [];            // aggregated GatewaySessionRow[] across profiles
+    this.sessionRows = []; // aggregated GatewaySessionRow[] across profiles
     // false = 当前 rows 只是启动/失败窗口里的局部快照，proxy 必须让 UI 保留缓存中
     // 尚未出现的 Hermes 行；只有 start 全流程完成后才转 true。
     this._sessionRowsComplete = false;
     this.sessionsRefreshTimer = null;
-    this._lifecycleGeneration = 0;     // stop/reconfigure 代际，阻止旧异步结果回写新模式
-    this._startInFlight = null;        // { generation, promise }，同代际 start 单飞
+    this._lifecycleGeneration = 0; // stop/reconfigure 代际，阻止旧异步结果回写新模式
+    this._startInFlight = null; // { generation, promise }，同代际 start 单飞
     this._pendingDashboardProcs = new Set(); // spawn 后、写入 dashboards 前也受 stop 管理
     // status 探测单飞同时绑定 lifecycle 与 dashboard 对象身份；旧进程的 200
     // 迟到时不能映射到新一代同名 profile（否则发送门禁会被错误放开）。
-    this._statusRowsInFlight = null;   // { generation, topology, promise<snapshot> } | null
+    this._statusRowsInFlight = null; // { generation, topology, promise<snapshot> } | null
     // ModelChoice[] aggregated from each profile's /api/model/options so the
     // OpenClaw chat-model dropdown can resolve + display Hermes models.
     this.modelChoices = [];
@@ -1261,24 +1458,34 @@ class HermesBackend extends AgentBackend {
     // 的 dashboard 进程要重启才跑新版本，所以成功后 stop+start 一轮。
     // 状态落盘：更新失败的原因不能随 app 重启蒸发。
     this._selfUpdater = null;
-    this._createSelfUpdater = () => new SelfUpdater({
-      command: () => { this._localRuntime.assertLegacyProcess(); return { cmd: this.bin, args: ["update", "--yes"] }; },
-      statePath: path.join(os.homedir(), ".shoggoth", "self-update", "hermes.json"),
-      onSuccess: async () => {
-        const config = this._getConfig();
-        if (config.hermesMode === "remote" || this._localRuntime.isManaged()) return;
-        if (this._selfUpdateWithoutRestart || config.disabledBackends?.includes(this.id) || !this.dashboards.size) {
-          const installed = await this._installedVersionInfo();
-          if (!installed.current || installed.updateAvailable !== false) throw new Error("Unable to verify the updated Hermes CLI");
-          return;
-        }
-        await this.stop();
-        // start() 失败返回 false 不抛错（聚合层的 fail-soft 口径）；更新收尾
-        // 必须把「服务没回来」上报成失败，否则用户只看到卡片裸连接错。
-        const ok = await this.start();
-        if (!ok) throw new Error(this.lastError || "hermes dashboard did not come back after update");
-      },
-    });
+    this._createSelfUpdater = () =>
+      new SelfUpdater({
+        command: () => {
+          this._localRuntime.assertLegacyProcess();
+          return { cmd: this.bin, args: ["update", "--yes"] };
+        },
+        statePath: path.join(os.homedir(), ".shoggoth", "self-update", "hermes.json"),
+        onSuccess: async () => {
+          const config = this._getConfig();
+          if (config.hermesMode === "remote" || this._localRuntime.isManaged()) return;
+          if (
+            this._selfUpdateWithoutRestart ||
+            config.disabledBackends?.includes(this.id) ||
+            !this.dashboards.size
+          ) {
+            const installed = await this._installedVersionInfo();
+            if (!installed.current || installed.updateAvailable !== false)
+              throw new Error("Unable to verify the updated Hermes CLI");
+            return;
+          }
+          await this.stop();
+          // start() 失败返回 false 不抛错（聚合层的 fail-soft 口径）；更新收尾
+          // 必须把「服务没回来」上报成失败，否则用户只看到卡片裸连接错。
+          const ok = await this.start();
+          if (!ok)
+            throw new Error(this.lastError || "hermes dashboard did not come back after update");
+        },
+      });
   }
 
   // 保持既有 agent ID 编码不变；一旦两个原名归一化到同一 ID，就把该 ID 的
@@ -1313,8 +1520,11 @@ class HermesBackend extends AgentBackend {
       this.agents.push({
         id,
         // rename API 仅对 default 写 display_name，普通 profile 仍编辑 canonical name。
-        name: (profile.name === "default" && typeof profile.display_name === "string"
-          && profile.display_name.trim()) || profile.name,
+        name:
+          (profile.name === "default" &&
+            typeof profile.display_name === "string" &&
+            profile.display_name.trim()) ||
+          profile.name,
         model: typeof profile.model === "string" ? profile.model : undefined,
         provider: typeof profile.provider === "string" ? profile.provider : undefined,
       });
@@ -1328,7 +1538,9 @@ class HermesBackend extends AgentBackend {
       (profile) => profile !== exceptProfile && agentIdForProfile(profile) === agentId,
     );
     if (!conflict) return;
-    const error = new Error(`hermes: profile「${candidate}」与现有 profile 的 agent ID ${agentId} 冲突`);
+    const error = new Error(
+      `hermes: profile「${candidate}」与现有 profile 的 agent ID ${agentId} 冲突`,
+    );
     error.code = "ERR_HERMES_PROFILE_ID_COLLISION";
     error.agentId = agentId;
     throw error;
@@ -1383,7 +1595,11 @@ class HermesBackend extends AgentBackend {
         if (generation !== this._lifecycleGeneration) return;
         await this.refreshSessions().catch(() => {});
         if (generation !== this._lifecycleGeneration) return;
-        try { notify(); } catch { /* 广播失败不影响启动 */ }
+        try {
+          notify();
+        } catch {
+          /* 广播失败不影响启动 */
+        }
       });
     };
     // 最终权威刷新必须等所有局部刷新落盘，避免慢的旧结果反向覆盖完整列表。
@@ -1391,7 +1607,9 @@ class HermesBackend extends AgentBackend {
     return publish;
   }
 
-  _hermesHomeForProfile(profile) { return this._localRuntime.profileHome(profile); }
+  _hermesHomeForProfile(profile) {
+    return this._localRuntime.profileHome(profile);
+  }
 
   async reconcileSharedCapabilityAdapter(options) {
     if (this._localRuntime.isManaged() || this._getConfig().hermesMode === "remote") {
@@ -1410,11 +1628,13 @@ class HermesBackend extends AgentBackend {
     };
     const pending = { profile, expectedTools: [...expectedTools], forceRefresh, adapterRevision };
     const promise = syncHermesSharedAdapter({
-      home: this._hermesHomeForProfile(profile), expectedTools,
+      home: this._hermesHomeForProfile(profile),
+      expectedTools,
       // A matching catalog cannot attest a cached Python transport's protocol.
       // Verify once per live descriptor/revision, including after a failed upgrade.
       forceRefresh: forceRefresh || this._sharedAdapterVerified.get(dash) !== adapterRevision,
-      isCurrent: () => generation === this._lifecycleGeneration && this.dashboards.get(profile) === dash,
+      isCurrent: () =>
+        generation === this._lifecycleGeneration && this.dashboards.get(profile) === dash,
       isBusy: () => this.gwTurns.size > 0 || this.sendQueues.size > 0,
       rpc: async (method, params) => {
         assertCurrent();
@@ -1422,34 +1642,46 @@ class HermesBackend extends AgentBackend {
         assertCurrent();
         return result;
       },
-      activate: async body => {
+      activate: async (body) => {
         assertCurrent();
-        const response = await this._httpRequest("POST", `${dash.baseUrl}/api/dashboard/agent-plugins/activate`, {
-          token: dash.token, body, timeoutMs: 60_000, assertCurrent,
-        }, dash);
+        const response = await this._httpRequest(
+          "POST",
+          `${dash.baseUrl}/api/dashboard/agent-plugins/activate`,
+          {
+            token: dash.token,
+            body,
+            timeoutMs: 60_000,
+            assertCurrent,
+          },
+          dash,
+        );
         assertCurrent();
         if (response.status !== 200) throw new Error("Hermes adapter activation unavailable");
         return JSON.parse(response.body);
       },
-    }).then(result => {
-      assertCurrent();
-      if (result.state === "ready") this._sharedAdapterVerified.set(dash, adapterRevision);
-      if (result.state === "deferred") {
-        this._sharedAdapterPending.set(profile, pending);
-        if (!this._sharedAdapterRetryTimer) {
-          this._sharedAdapterRetryTimer = setTimeout(() => {
-            this._sharedAdapterRetryTimer = null;
-            const entries = [...this._sharedAdapterPending.values()];
-            this._sharedAdapterPending.clear();
-            for (const entry of entries) void this.reconcileSharedCapabilityAdapter(entry).catch(() => {});
-          }, 10_000);
-          this._sharedAdapterRetryTimer.unref?.();
-        }
-      } else this._sharedAdapterPending.delete(profile);
-      return result;
-    }).finally(() => {
-      if (this._sharedAdapterSyncs.get(profile) === promise) this._sharedAdapterSyncs.delete(profile);
-    });
+    })
+      .then((result) => {
+        assertCurrent();
+        if (result.state === "ready") this._sharedAdapterVerified.set(dash, adapterRevision);
+        if (result.state === "deferred") {
+          this._sharedAdapterPending.set(profile, pending);
+          if (!this._sharedAdapterRetryTimer) {
+            this._sharedAdapterRetryTimer = setTimeout(() => {
+              this._sharedAdapterRetryTimer = null;
+              const entries = [...this._sharedAdapterPending.values()];
+              this._sharedAdapterPending.clear();
+              for (const entry of entries)
+                void this.reconcileSharedCapabilityAdapter(entry).catch(() => {});
+            }, 10_000);
+            this._sharedAdapterRetryTimer.unref?.();
+          }
+        } else this._sharedAdapterPending.delete(profile);
+        return result;
+      })
+      .finally(() => {
+        if (this._sharedAdapterSyncs.get(profile) === promise)
+          this._sharedAdapterSyncs.delete(profile);
+      });
     this._sharedAdapterSyncs.set(profile, promise);
     return promise;
   }
@@ -1461,16 +1693,28 @@ class HermesBackend extends AgentBackend {
 
   _ownedHttpOptions(url, options, dashboard) {
     if (!this._localRuntime.isManaged() && !dashboard?.managed) return { url, options };
-    const dash = dashboard || this.dashboards.get(new URL(url).searchParams.get("profile") || "default");
+    const dash =
+      dashboard || this.dashboards.get(new URL(url).searchParams.get("profile") || "default");
     const generation = this._lifecycleGeneration;
     const assertCurrent = () => {
       this._localRuntime.assertDashboard(dash);
-      if (!dash?.managed || generation !== this._lifecycleGeneration || this.dashboards.get(dash.profile) !== dash
-        || options?.token !== dash.token) throw Object.assign(new Error("Hermes 运行环境已变化"), { code: "MANAGED_HERMES_HOST_UNAVAILABLE", status: 503 });
+      if (
+        !dash?.managed ||
+        generation !== this._lifecycleGeneration ||
+        this.dashboards.get(dash.profile) !== dash ||
+        options?.token !== dash.token
+      )
+        throw Object.assign(new Error("Hermes 运行环境已变化"), {
+          code: "MANAGED_HERMES_HOST_UNAVAILABLE",
+          status: 503,
+        });
       return true;
     };
     assertCurrent();
-    return { url: this._localRuntime.requestUrl(dash, url), options: { ...options, assertCurrent } };
+    return {
+      url: this._localRuntime.requestUrl(dash, url),
+      options: { ...options, assertCurrent },
+    };
   }
   _httpGet(url, options = {}, dash) {
     const captured = this._ownedHttpOptions(url, options, dash);
@@ -1492,21 +1736,40 @@ class HermesBackend extends AgentBackend {
     this.dashboards.set("default", dash);
     // The pinned host's health endpoint proves HTTP readiness without the
     // unrelated gateway topology and storage scans performed by /api/status.
-    const { status, body } = await this._httpGet(`${dash.baseUrl}/api/health`, { token: dash.token, timeoutMs: 5000 }, dash);
+    const { status, body } = await this._httpGet(
+      `${dash.baseUrl}/api/health`,
+      { token: dash.token, timeoutMs: 5000 },
+      dash,
+    );
     let healthy = false;
-    try { healthy = status === 200 && JSON.parse(body)?.ok === true; } catch {}
-    if (!healthy) throw Object.assign(new Error("Hermes 受管运行环境未就绪"), { code: "MANAGED_HERMES_HOST_UNAVAILABLE" });
+    try {
+      healthy = status === 200 && JSON.parse(body)?.ok === true;
+    } catch {}
+    if (!healthy)
+      throw Object.assign(new Error("Hermes 受管运行环境未就绪"), {
+        code: "MANAGED_HERMES_HOST_UNAVAILABLE",
+      });
     await this._refreshAgentsFor(dash, generation);
     if (generation !== this._lifecycleGeneration) return false;
     this._localRuntime.assertDashboard(dash);
-    if (!this._profileNames.has("default")) throw Object.assign(new Error("Hermes 未返回默认助理"), { code: "MANAGED_HERMES_HOST_UNAVAILABLE" });
-    const publishReady = this._makeReadyPublisher(hooks, generation); publishReady();
+    if (!this._profileNames.has("default"))
+      throw Object.assign(new Error("Hermes 未返回默认助理"), {
+        code: "MANAGED_HERMES_HOST_UNAVAILABLE",
+      });
+    const publishReady = this._makeReadyPublisher(hooks, generation);
+    publishReady();
     await publishReady.drain();
-    await Promise.all([this.refreshSessions().catch(() => {}), this.refreshModelChoices().catch(() => {})]);
+    await Promise.all([
+      this.refreshSessions().catch(() => {}),
+      this.refreshModelChoices().catch(() => {}),
+    ]);
     if (generation !== this._lifecycleGeneration) return false;
     this._localRuntime.assertDashboard(dash);
     if (this.sessionsRefreshTimer) clearInterval(this.sessionsRefreshTimer);
-    this.sessionsRefreshTimer = setInterval(() => this.refreshSessions().catch(() => {}), SESSIONS_REFRESH_MS);
+    this.sessionsRefreshTimer = setInterval(
+      () => this.refreshSessions().catch(() => {}),
+      SESSIONS_REFRESH_MS,
+    );
     return true;
   }
 
@@ -1569,7 +1832,12 @@ class HermesBackend extends AgentBackend {
   }
 
   async _startDashboardsSerial(claimed, publishReady, generation) {
-    const defaultDash = await this._spawnOrReuseDashboard("default", this.startPort, claimed, generation);
+    const defaultDash = await this._spawnOrReuseDashboard(
+      "default",
+      this.startPort,
+      claimed,
+      generation,
+    );
     if (!defaultDash) return null;
     if (!(await this._commitStartedDashboard("default", defaultDash, generation))) return null;
     // 非 default profile 失败只降级为少一个 agent，不算后端级错误。
@@ -1582,7 +1850,12 @@ class HermesBackend extends AgentBackend {
     await Promise.all(
       others.map(async (profile, idx) => {
         try {
-          const dash = await this._spawnOrReuseDashboard(profile, this.startPort + 1 + idx, claimed, generation);
+          const dash = await this._spawnOrReuseDashboard(
+            profile,
+            this.startPort + 1 + idx,
+            claimed,
+            generation,
+          );
           if (await this._commitStartedDashboard(profile, dash, generation)) {
             publishReady();
           }
@@ -1609,7 +1882,12 @@ class HermesBackend extends AgentBackend {
       profiles.map(async (profile, idx) => {
         let dash = null;
         try {
-          dash = await this._spawnOrReuseDashboard(profile, this.startPort + idx, claimed, generation);
+          dash = await this._spawnOrReuseDashboard(
+            profile,
+            this.startPort + idx,
+            claimed,
+            generation,
+          );
         } catch (e) {
           if (profile === "default") defaultError = e?.message || String(e);
           return;
@@ -1641,7 +1919,12 @@ class HermesBackend extends AgentBackend {
   // 磁盘预测与 /api/profiles 权威列表的差集兜底（实测两者一致，这里只防边界）：
   // 权威有而没起的补拉；起了但权威不认的停掉——否则会留下一个不在任何列表里、
   // 谁也管不到的孤儿进程。
-  async _reconcileProfiles(predictedCount, claimed, publishReady, generation = this._lifecycleGeneration) {
+  async _reconcileProfiles(
+    predictedCount,
+    claimed,
+    publishReady,
+    generation = this._lifecycleGeneration,
+  ) {
     if (generation !== this._lifecycleGeneration) return;
     const authoritative = new Set(this._profileNames);
     const missing = [...authoritative].filter((p) => !this.dashboards.has(p));
@@ -1730,15 +2013,17 @@ class HermesBackend extends AgentBackend {
   async testConnection(spec = {}) {
     if (this._localRuntime.isManaged()) {
       throw Object.assign(new Error("受管 Hermes 连接由 App 验证，请查看运行时状态"), {
-        code: "MANAGED_HERMES_LEGACY_CONNECTION_UNSUPPORTED", status: 409,
+        code: "MANAGED_HERMES_LEGACY_CONNECTION_UNSUPPORTED",
+        status: 409,
       });
     }
     const baseUrl = String(spec.baseUrl || "").replace(/\/+$/, "");
     if (baseUrl) {
       let token = spec.token || (await scrapeToken(baseUrl).catch(() => null));
-      const { status } = await this._httpGet(`${baseUrl}/api/status`, { token, timeoutMs: 5000 }).catch(
-        () => ({ status: 0 }),
-      );
+      const { status } = await this._httpGet(`${baseUrl}/api/status`, {
+        token,
+        timeoutMs: 5000,
+      }).catch(() => ({ status: 0 }));
       if (status === 200) return { ok: true, info: { baseUrl, tokenResolved: !!token } };
       // Reached the host but got rejected → auth, not "no response". Saying
       // "无响应" for a 401 sends the user chasing the wrong problem.
@@ -1747,15 +2032,20 @@ class HermesBackend extends AgentBackend {
       }
       return {
         ok: false,
-        error: status === 0 ? "远程 dashboard 无响应（连接失败或超时）" : `远程 dashboard 无响应 (HTTP ${status})`,
+        error:
+          status === 0
+            ? "远程 dashboard 无响应（连接失败或超时）"
+            : `远程 dashboard 无响应 (HTTP ${status})`,
       };
     }
     // No baseUrl → probe the live local default dashboard.
     const dash = this._defaultDash();
     if (!dash) return { ok: false, error: "本地没有运行中的 Hermes dashboard" };
-    const { status } = await this._httpGet(`${dash.baseUrl}/api/status`, { token: dash.token }, dash).catch(
-      () => ({ status: 0 }),
-    );
+    const { status } = await this._httpGet(
+      `${dash.baseUrl}/api/status`,
+      { token: dash.token },
+      dash,
+    ).catch(() => ({ status: 0 }));
     return status === 200
       ? { ok: true, info: { baseUrl: dash.baseUrl } }
       : { ok: false, error: `本地 dashboard 无响应 (HTTP ${status})` };
@@ -1766,7 +2056,11 @@ class HermesBackend extends AgentBackend {
    * ids) and flatten into ModelChoice[] for the proxy to merge into the
    * OpenClaw `models.list` response. Dedup by provider + id across profiles.
    */
-  async refreshModelChoices({ fresh = false, requireComplete = false, returnSnapshot = false } = {}) {
+  async refreshModelChoices({
+    fresh = false,
+    requireComplete = false,
+    returnSnapshot = false,
+  } = {}) {
     // strict fresh 必须独占一轮真实 fan-out，不能复用普通 SWR 的 in-flight。
     // 否则 GET snapshot 可能把普通刷新捕获的旧/残缺目录误当 fresh 真值。
     if (fresh && requireComplete) {
@@ -1836,8 +2130,11 @@ class HermesBackend extends AgentBackend {
           const providers = Array.isArray(parsed.providers) ? parsed.providers : [];
           let reasoningCatalog = {};
           if (dash.managed || this._getConfig().hermesMode !== "remote") {
-            try { reasoningCatalog = readHermesReasoningCatalog(this._hermesHomeForProfile(profile)); }
-            catch { /* Optional catalog metadata must not invalidate dashboard model rows. */ }
+            try {
+              reasoningCatalog = readHermesReasoningCatalog(this._hermesHomeForProfile(profile));
+            } catch {
+              /* Optional catalog metadata must not invalidate dashboard model rows. */
+            }
           }
           const profileModels = new Set();
           const profileIdentities = new Set();
@@ -1852,7 +2149,9 @@ class HermesBackend extends AgentBackend {
             // `custom:<slug>:<id>`——这里给 choice 记下该用的 ref，聊天页组命令用。
             const acpProviderRef =
               p.is_user_defined === true || p.source === "user-config"
-                ? (providerSlug.startsWith("custom:") ? providerSlug : `custom:${providerSlug}`)
+                ? providerSlug.startsWith("custom:")
+                  ? providerSlug
+                  : `custom:${providerSlug}`
                 : undefined;
             const models = Array.isArray(p.models) ? p.models : [];
             // /api/model/options ships pricing=True & capabilities=True: parallel
@@ -1866,7 +2165,8 @@ class HermesBackend extends AgentBackend {
               const catalogKey = modelCatalogKey(providerSlug, modelId);
               profileIdentities.add(catalogKey);
               const cap = caps[modelId];
-              const providerName = typeof p.name === "string" && p.name.trim() ? p.name.trim() : providerSlug;
+              const providerName =
+                typeof p.name === "string" && p.name.trim() ? p.name.trim() : providerSlug;
               const thinkingOptions = hermesModelThinkingOptions(p, modelId, cap, reasoningCatalog);
               // 每个 Profile 先独立收集；等待全部 HTTP 后再按稳定 Profile 顺序折叠。
               profileCatalogRows.push({
@@ -1964,15 +2264,22 @@ class HermesBackend extends AgentBackend {
     }
     // 先开始的 ordinary 若晚于 strict 返回，只能丢弃缓存回写；较新一轮仍可正常提交。
     const catalogState = buildHermesModelCatalogState(snapshotsByProfile);
-    if (!topologyChanged && refreshGeneration >= this._modelCatalogCommittedGeneration
-      && commitHermesModelCatalogState(this, catalogState, modelCatalogEpoch)) {
+    if (
+      !topologyChanged &&
+      refreshGeneration >= this._modelCatalogCommittedGeneration &&
+      commitHermesModelCatalogState(this, catalogState, modelCatalogEpoch)
+    ) {
       this._modelCatalogCommittedGeneration = refreshGeneration;
       this._modelCatalogProfileSnapshots = snapshotsByProfile;
       for (const row of this.sessionRows) this._applyModelThinkingToRow(row);
     }
     return returnSnapshot
-      ? { choices: catalogState.modelChoices, meta: catalogState.modelMeta, catalogRows: catalogState.catalogRows,
-        identitiesByProfile: catalogState.modelsByProfileIdentity }
+      ? {
+          choices: catalogState.modelChoices,
+          meta: catalogState.modelMeta,
+          catalogRows: catalogState.catalogRows,
+          identitiesByProfile: catalogState.modelsByProfileIdentity,
+        }
       : catalogState.modelChoices;
   }
 
@@ -2005,7 +2312,8 @@ class HermesBackend extends AgentBackend {
       const probe = await this._httpGet(`${baseUrl}/`, { timeoutMs: 2000 }).catch(() => null);
       if (generation !== this._lifecycleGeneration) return null;
       if (!probe) return this._spawnDashboard(profile, port, { generation });
-      const existing = probe.status === 200 ? (SESSION_TOKEN_RE.exec(probe.body)?.[1] ?? null) : null;
+      const existing =
+        probe.status === 200 ? (SESSION_TOKEN_RE.exec(probe.body)?.[1] ?? null) : null;
       if (existing) {
         const ident = await this._dashboardIdentity(baseUrl, existing);
         if (generation !== this._lifecycleGeneration) return null;
@@ -2024,9 +2332,19 @@ class HermesBackend extends AgentBackend {
           // 重启 app 不会换掉它（这个复用分支会把它接回来），必须主动重拉。
           const rootCwd = await this._dashboardCwdIsRoot(port);
           if (!versionStale && !rootCwd) {
-            return { profile, port, baseUrl, token: existing, proc: null, spawned: false, reused: true };
+            return {
+              profile,
+              port,
+              baseUrl,
+              token: existing,
+              proc: null,
+              spawned: false,
+              reused: true,
+            };
           }
-          const why = versionStale ? `v${ident.version} ≠ CLI v${installed}` : "工作目录为 /（附件目录不可写）";
+          const why = versionStale
+            ? `v${ident.version} ≠ CLI v${installed}`
+            : "工作目录为 /（附件目录不可写）";
           const reaped = await this._reapStaleDashboard(port, profile, why);
           if (generation !== this._lifecycleGeneration) return null;
           if (reaped) return this._spawnDashboard(profile, port, { generation });
@@ -2048,9 +2366,10 @@ class HermesBackend extends AgentBackend {
   // the installed CLI. Returns null when the endpoint doesn't answer/parse
   // (identity unprovable → caller must not reuse).
   async _dashboardIdentity(baseUrl, token) {
-    const { status, body } = await this._httpGet(`${baseUrl}/api/status`, { token, timeoutMs: 3000 }).catch(
-      () => ({ status: 0, body: "" }),
-    );
+    const { status, body } = await this._httpGet(`${baseUrl}/api/status`, {
+      token,
+      timeoutMs: 3000,
+    }).catch(() => ({ status: 0, body: "" }));
     if (status !== 200) return null;
     let parsed;
     try {
@@ -2072,7 +2391,10 @@ class HermesBackend extends AgentBackend {
   // 不校验 hermes_home 会静默串号（读到别人的配置还以为是自己的）。
   // `dash` 是 `this.dashboards` 里的同一个对象，原地改 token 后全部调用点自动受益。
   async _renewDashToken(dash) {
-    if (dash?.managed || this._localRuntime.isManaged()) { this._localRuntime.assertDashboard(dash); return false; }
+    if (dash?.managed || this._localRuntime.isManaged()) {
+      this._localRuntime.assertDashboard(dash);
+      return false;
+    }
     if (!dash?.baseUrl) return false;
     const inflight = this._tokenRenewals.get(dash.baseUrl);
     if (inflight) return inflight; // 单飞：多个读路径同时撞 401 只探一次首页
@@ -2093,7 +2415,11 @@ class HermesBackend extends AgentBackend {
   // 带 401 自愈的 GET：认证失败就续一次 token 再重试，其余状态原样返回。
   // 读路径专用——写路径的重试要连同条件写 If-Match 一起考虑，别顺手套上来。
   async _dashGet(dash, endpoint, opts = {}) {
-    const res = await this._httpGet(`${dash.baseUrl}${endpoint}`, { token: dash.token, ...opts }, dash);
+    const res = await this._httpGet(
+      `${dash.baseUrl}${endpoint}`,
+      { token: dash.token, ...opts },
+      dash,
+    );
     if (res.status !== 401 && res.status !== 403) return res;
     if (!(await this._renewDashToken(dash))) return res;
     return this._httpGet(`${dash.baseUrl}${endpoint}`, { token: dash.token, ...opts }, dash);
@@ -2110,11 +2436,20 @@ class HermesBackend extends AgentBackend {
         const proc = spawn(this.bin, ["--version"], { stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         const timer = setTimeout(() => {
-          try { proc.kill("SIGKILL"); } catch { /* gone */ }
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            /* gone */
+          }
           resolve(null);
         }, 10_000);
-        proc.stdout.on("data", (c) => { out += c; });
-        proc.on("error", () => { clearTimeout(timer); resolve(null); });
+        proc.stdout.on("data", (c) => {
+          out += c;
+        });
+        proc.on("error", () => {
+          clearTimeout(timer);
+          resolve(null);
+        });
         proc.on("exit", () => {
           clearTimeout(timer);
           resolve(/v?(\d+\.\d+\.\d+)/.exec(out)?.[1] ?? null);
@@ -2137,11 +2472,20 @@ class HermesBackend extends AgentBackend {
   async _dashboardCwdIsRoot(port) {
     this._localRuntime.assertLegacyProcess();
     const out = await new Promise((resolve) => {
-      const p = spawn("sh", ["-c", `lsof -a -p $(lsof -ti :${port} -sTCP:LISTEN | head -1) -d cwd -Fn 2>/dev/null | grep '^n' | cut -c2-`], {
-        stdio: ["ignore", "pipe", "ignore"],
-      });
+      const p = spawn(
+        "sh",
+        [
+          "-c",
+          `lsof -a -p $(lsof -ti :${port} -sTCP:LISTEN | head -1) -d cwd -Fn 2>/dev/null | grep '^n' | cut -c2-`,
+        ],
+        {
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
       let buf = "";
-      p.stdout.on("data", (c) => { buf += c; });
+      p.stdout.on("data", (c) => {
+        buf += c;
+      });
       p.on("error", () => resolve(""));
       p.on("exit", () => resolve(buf.trim()));
     });
@@ -2154,7 +2498,9 @@ class HermesBackend extends AgentBackend {
       new Promise((resolve) => {
         const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
         let out = "";
-        p.stdout.on("data", (c) => { out += c; });
+        p.stdout.on("data", (c) => {
+          out += c;
+        });
         p.on("error", () => resolve(""));
         p.on("exit", () => resolve(out));
       });
@@ -2166,9 +2512,10 @@ class HermesBackend extends AgentBackend {
     const envOut = await run("ps", ["eww", String(pid)]);
     const isHermesDash = /hermes/.test(cmdline) && /\bdashboard\b/.test(cmdline);
     const hasOurEnv = /HERMES_DASHBOARD_SESSION_TOKEN=/.test(envOut);
-    const profileMatches = profile === "default"
-      ? !/--profile\s/.test(cmdline)
-      : new RegExp(`--profile\\s+${profile}(\\s|$)`).test(cmdline);
+    const profileMatches =
+      profile === "default"
+        ? !/--profile\s/.test(cmdline)
+        : new RegExp(`--profile\\s+${profile}(\\s|$)`).test(cmdline);
     if (!isHermesDash || !hasOurEnv || !profileMatches) return false;
     console.log(
       `[hermes] profile ${profile}: 端口 ${port} 的 dashboard (pid ${pid}) 需重启（${why}），且可证明是本应用 spawn 的 —— 终止后重拉`,
@@ -2246,83 +2593,91 @@ class HermesBackend extends AgentBackend {
       await exited;
     };
     try {
-    let outTail = "";
-    const keepTail = (chunk) => {
-      outTail = (outTail + chunk).slice(-2000);
-    };
-    proc.stdout.on("data", keepTail);
-    proc.stderr.on("data", keepTail);
-    proc.on("error", (e) => {
-      spawnErr = e;
-    });
-    // Ready = /api/status answers 200 to OUR token. If it never does, an older
-    // build may ignore the env — fall back to scraping the token it minted.
-    // 进程 spawn 失败/提前退出时立即放弃，不空等 READY_TIMEOUT（新机器没装
-    // CLI 时 ENOENT 是首启常态路径）。
-    const dead = () => spawnErr !== null || proc.exitCode !== null || proc.signalCode !== null;
-    const readyTimeoutMs = skipBuild ? READY_TIMEOUT_MS : BUILD_READY_TIMEOUT_MS;
-    const ready = await this._waitForDashboard(baseUrl, token, dead, readyTimeoutMs);
-    if (generation !== this._lifecycleGeneration) {
-      await stopSpawned();
-      return null;
-    }
-    if (!ready) {
-      const scraped = dead() ? null : await scrapeToken(baseUrl).catch(() => null);
-      if (!scraped) {
+      let outTail = "";
+      const keepTail = (chunk) => {
+        outTail = (outTail + chunk).slice(-2000);
+      };
+      proc.stdout.on("data", keepTail);
+      proc.stderr.on("data", keepTail);
+      proc.on("error", (e) => {
+        spawnErr = e;
+      });
+      // Ready = /api/status answers 200 to OUR token. If it never does, an older
+      // build may ignore the env — fall back to scraping the token it minted.
+      // 进程 spawn 失败/提前退出时立即放弃，不空等 READY_TIMEOUT（新机器没装
+      // CLI 时 ENOENT 是首启常态路径）。
+      const dead = () => spawnErr !== null || proc.exitCode !== null || proc.signalCode !== null;
+      const readyTimeoutMs = skipBuild ? READY_TIMEOUT_MS : BUILD_READY_TIMEOUT_MS;
+      const ready = await this._waitForDashboard(baseUrl, token, dead, readyTimeoutMs);
+      if (generation !== this._lifecycleGeneration) {
         await stopSpawned();
-        // 老版 CLI（无统一路由）不认识 --isolated：argparse exit 2。去掉该
-        // flag 重试——老版本 dashboard 本来就是 per-profile 的，不需要它。
-        if (isolated && profile !== "default" && UNRECOGNIZED_ISOLATED.test(outTail)) {
-          console.log(`[hermes] profile ${profile}: CLI 不支持 --isolated（老版本），去掉该 flag 重试`);
-          return this._spawnDashboard(profile, port, { skipBuild, isolated: false, generation });
-        }
-        // 本机从未构建过 dashboard 前端 → 去掉 --skip-build 让 CLI 就地构建。
-        // 单飞 + 冷却：构建失败后 10 分钟内自愈重试只报错，不再反复跑构建。
-        if (skipBuild && WEB_DIST_MISSING.test(outTail) && Date.now() - this._webBuildAttemptAt > BUILD_RETRY_COOLDOWN_MS) {
-          this._webBuildAttemptAt = Date.now();
-          console.log(`[hermes] profile ${profile}: web_dist 缺失，去掉 --skip-build 重试（首次构建，分钟级）`);
-          return this._spawnDashboard(profile, port, { skipBuild: false, isolated, generation });
-        }
-        // CLI 输出尾部（报错和「怎么办」指引都在最后几行）随退出码一起透出。
-        const tail = outTail.trim().split("\n").slice(-6).join("\n").slice(-400);
-        console.warn(
-          `[hermes] profile ${profile}: dashboard 未就绪 (port ${port}, ` +
-            `${spawnErr ? spawnErr.code || spawnErr.message : proc.exitCode !== null ? `exit ${proc.exitCode}` : `timeout ${readyTimeoutMs / 1000}s`}` +
-            `${skipBuild ? "" : ", 构建模式"})${tail ? ` — ${tail.split("\n").at(-1)}` : ""}`,
-        );
-        this.lastError =
-          spawnErr?.code === "ENOENT"
-            ? `未找到 hermes 命令（${this.bin}）`
-            : spawnErr
-              ? String(spawnErr.message || spawnErr)
-              : proc.exitCode !== null
-                ? `hermes dashboard 进程退出（exit ${proc.exitCode}）${tail ? `\n${tail}` : ""}`
-                : `hermes dashboard ${readyTimeoutMs / 1000}s 内未就绪`;
         return null;
       }
-      token = scraped;
-    }
-    // 防御：token 就绪 ≠ 身份正确——本次串号 bug 即 spawn 后不校验，统一路由
-    // re-exec 出的 dashboard 静默服务 default 数据。不匹配只告警不拒绝：老版
-    // build 的 /api/status 没有 hermes_home 字段，拒绝会误杀正确的老 dashboard。
-    const ident = await this._dashboardIdentity(baseUrl, token);
-    if (generation !== this._lifecycleGeneration) {
-      await stopSpawned();
-      return null;
-    }
-    if (!ident) {
-      console.warn(
-        `[hermes] profile ${profile}: dashboard(port ${port})身份校验未通过——` +
-          "版本过老或未返回 hermes_home，无法验证 profile 归属",
-      );
-    } else if (!samePath(ident.home, this._hermesHomeForProfile(profile))) {
-      console.warn(
-        `[hermes] profile ${profile}: dashboard(port ${port})的 hermes_home 不匹配，拒绝接入`,
-      );
-      await stopSpawned();
-      return null;
-    }
-    return { profile, port, baseUrl, token, proc, spawned: true };
+      if (!ready) {
+        const scraped = dead() ? null : await scrapeToken(baseUrl).catch(() => null);
+        if (!scraped) {
+          await stopSpawned();
+          // 老版 CLI（无统一路由）不认识 --isolated：argparse exit 2。去掉该
+          // flag 重试——老版本 dashboard 本来就是 per-profile 的，不需要它。
+          if (isolated && profile !== "default" && UNRECOGNIZED_ISOLATED.test(outTail)) {
+            console.log(
+              `[hermes] profile ${profile}: CLI 不支持 --isolated（老版本），去掉该 flag 重试`,
+            );
+            return this._spawnDashboard(profile, port, { skipBuild, isolated: false, generation });
+          }
+          // 本机从未构建过 dashboard 前端 → 去掉 --skip-build 让 CLI 就地构建。
+          // 单飞 + 冷却：构建失败后 10 分钟内自愈重试只报错，不再反复跑构建。
+          if (
+            skipBuild &&
+            WEB_DIST_MISSING.test(outTail) &&
+            Date.now() - this._webBuildAttemptAt > BUILD_RETRY_COOLDOWN_MS
+          ) {
+            this._webBuildAttemptAt = Date.now();
+            console.log(
+              `[hermes] profile ${profile}: web_dist 缺失，去掉 --skip-build 重试（首次构建，分钟级）`,
+            );
+            return this._spawnDashboard(profile, port, { skipBuild: false, isolated, generation });
+          }
+          // CLI 输出尾部（报错和「怎么办」指引都在最后几行）随退出码一起透出。
+          const tail = outTail.trim().split("\n").slice(-6).join("\n").slice(-400);
+          console.warn(
+            `[hermes] profile ${profile}: dashboard 未就绪 (port ${port}, ` +
+              `${spawnErr ? spawnErr.code || spawnErr.message : proc.exitCode !== null ? `exit ${proc.exitCode}` : `timeout ${readyTimeoutMs / 1000}s`}` +
+              `${skipBuild ? "" : ", 构建模式"})${tail ? ` — ${tail.split("\n").at(-1)}` : ""}`,
+          );
+          this.lastError =
+            spawnErr?.code === "ENOENT"
+              ? `未找到 hermes 命令（${this.bin}）`
+              : spawnErr
+                ? String(spawnErr.message || spawnErr)
+                : proc.exitCode !== null
+                  ? `hermes dashboard 进程退出（exit ${proc.exitCode}）${tail ? `\n${tail}` : ""}`
+                  : `hermes dashboard ${readyTimeoutMs / 1000}s 内未就绪`;
+          return null;
+        }
+        token = scraped;
+      }
+      // 防御：token 就绪 ≠ 身份正确——本次串号 bug 即 spawn 后不校验，统一路由
+      // re-exec 出的 dashboard 静默服务 default 数据。不匹配只告警不拒绝：老版
+      // build 的 /api/status 没有 hermes_home 字段，拒绝会误杀正确的老 dashboard。
+      const ident = await this._dashboardIdentity(baseUrl, token);
+      if (generation !== this._lifecycleGeneration) {
+        await stopSpawned();
+        return null;
+      }
+      if (!ident) {
+        console.warn(
+          `[hermes] profile ${profile}: dashboard(port ${port})身份校验未通过——` +
+            "版本过老或未返回 hermes_home，无法验证 profile 归属",
+        );
+      } else if (!samePath(ident.home, this._hermesHomeForProfile(profile))) {
+        console.warn(
+          `[hermes] profile ${profile}: dashboard(port ${port})的 hermes_home 不匹配，拒绝接入`,
+        );
+        await stopSpawned();
+        return null;
+      }
+      return { profile, port, baseUrl, token, proc, spawned: true };
     } catch (error) {
       await stopSpawned();
       throw error;
@@ -2354,9 +2709,13 @@ class HermesBackend extends AgentBackend {
     // profile on that host) would drop the configured agents and mint new ones
     // with no dashboard behind them: sessions/cron go empty, chat can't route.
     if (this._getConfig().hermesMode === "remote") return;
-    const { status, body } = await this._httpGet(`${dash.baseUrl}/api/profiles`, {
-      token: dash.token,
-    }, dash);
+    const { status, body } = await this._httpGet(
+      `${dash.baseUrl}/api/profiles`,
+      {
+        token: dash.token,
+      },
+      dash,
+    );
     if (status !== 200) return;
     let parsed;
     try {
@@ -2365,21 +2724,32 @@ class HermesBackend extends AgentBackend {
       return;
     }
     const profiles = parsed?.profiles;
-    if (generation !== this._lifecycleGeneration || !Array.isArray(profiles) || profiles.some(row => {
-      const name = typeof row === "string" ? row : row?.name;
-      return typeof name !== "string" || !name.trim();
-    })) return;
+    if (
+      generation !== this._lifecycleGeneration ||
+      !Array.isArray(profiles) ||
+      profiles.some((row) => {
+        const name = typeof row === "string" ? row : row?.name;
+        return typeof name !== "string" || !name.trim();
+      })
+    )
+      return;
     this._installProfileRows(profiles);
     if (this._localRuntime.isManaged()) {
       this._localRuntime.assertDashboard(dash);
-      for (const profile of this._profileNames) if (!this.dashboards.has(profile)) {
-        this.dashboards.set(profile, this._localRuntime.bindDashboard(profile));
-      }
-      for (const profile of this.dashboards.keys()) if (!this._profileNames.has(profile)) {
-        try { this.gwSockets.get(profile)?.close(); } catch { /* already retired */ }
-        this.gwSockets.delete(profile);
-        this.dashboards.delete(profile);
-      }
+      for (const profile of this._profileNames)
+        if (!this.dashboards.has(profile)) {
+          this.dashboards.set(profile, this._localRuntime.bindDashboard(profile));
+        }
+      for (const profile of this.dashboards.keys())
+        if (!this._profileNames.has(profile)) {
+          try {
+            this.gwSockets.get(profile)?.close();
+          } catch {
+            /* already retired */
+          }
+          this.gwSockets.delete(profile);
+          this.dashboards.delete(profile);
+        }
     }
     return true;
   }
@@ -2428,7 +2798,9 @@ class HermesBackend extends AgentBackend {
     // 返回 422，refreshSessions 随后误判成零会话并只合成 main，前端就没有可切换列表。
     // 保留原来的每 profile 总上限，通过 offset 分页取齐；老 dashboard 若忽略 offset，
     // seen/no-progress 守卫会在第二页停止，不会重复或死循环。
-    const requested = Number.isFinite(Number(limit)) ? Math.max(0, Math.floor(Number(limit))) : SESSIONS_PER_PROFILE_LIMIT;
+    const requested = Number.isFinite(Number(limit))
+      ? Math.max(0, Math.floor(Number(limit)))
+      : SESSIONS_PER_PROFILE_LIMIT;
     if (requested === 0) return [];
     const sessions = [];
     const seen = new Set();
@@ -2437,7 +2809,8 @@ class HermesBackend extends AgentBackend {
       const pageLimit = Math.min(100, requested - sessions.length);
       const { status, body } = await this._httpGet(
         `${dash.baseUrl}/api/sessions?limit=${pageLimit}&offset=${offset}`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
       if (status !== 200) break;
       let parsed;
@@ -2503,15 +2876,18 @@ class HermesBackend extends AgentBackend {
       const remotes = (Array.isArray(cfg.hermesRemotes) ? cfg.hermesRemotes : [])
         .map((remote) => ({
           profile: String(remote?.profile || "default").trim() || "default",
-          baseUrl: String(remote?.baseUrl || "").trim().replace(/\/+$/, ""),
+          baseUrl: String(remote?.baseUrl || "")
+            .trim()
+            .replace(/\/+$/, ""),
           token: typeof remote?.token === "string" ? remote.token : "",
         }))
         .filter((remote) => remote.baseUrl)
-        .sort((left, right) => (
-          left.profile.localeCompare(right.profile)
-          || left.baseUrl.localeCompare(right.baseUrl)
-          || left.token.localeCompare(right.token)
-        ));
+        .sort(
+          (left, right) =>
+            left.profile.localeCompare(right.profile) ||
+            left.baseUrl.localeCompare(right.baseUrl) ||
+            left.token.localeCompare(right.token),
+        );
       source = { mode, remotes };
     } else {
       const configuredHome = this._localRuntime.hermesHome();
@@ -2539,29 +2915,64 @@ class HermesBackend extends AgentBackend {
   }
 
   async resolveMcpConnectionSession({ agentId, sessionId } = {}) {
-    if (typeof agentId !== "string" || typeof sessionId !== "string" || !sessionId || sessionId.length > 512
-      || /[\0\r\n]/u.test(sessionId) || this._sessionRowsComplete !== true) return null;
-    const profile = this.profileById.get(agentId), generation = this._lifecycleGeneration;
-    if (!profile || this.getAgents().filter(agent => agent.id === agentId && agent.enabled !== false).length !== 1) return null;
+    if (
+      typeof agentId !== "string" ||
+      typeof sessionId !== "string" ||
+      !sessionId ||
+      sessionId.length > 512 ||
+      /[\0\r\n]/u.test(sessionId) ||
+      this._sessionRowsComplete !== true
+    )
+      return null;
+    const profile = this.profileById.get(agentId),
+      generation = this._lifecycleGeneration;
+    if (
+      !profile ||
+      this.getAgents().filter((agent) => agent.id === agentId && agent.enabled !== false).length !==
+        1
+    )
+      return null;
     const candidates = new Set();
-    for (const row of this.sessionRows) if (row.agentId === agentId && (row.key === sessionId || row.sessionId === sessionId)) candidates.add(row.key);
+    for (const row of this.sessionRows)
+      if (row.agentId === agentId && (row.key === sessionId || row.sessionId === sessionId))
+        candidates.add(row.key);
     for (const [key, mapping] of this.gwRuntimeByKey) {
-      if (mapping.profile !== profile || ![key, mapping.runtimeId, mapping.storedId].includes(sessionId)) continue;
+      if (
+        mapping.profile !== profile ||
+        ![key, mapping.runtimeId, mapping.storedId].includes(sessionId)
+      )
+        continue;
       const socket = this.gwSockets.get(profile);
       if (!socket || mapping.generation !== socket.generation) return null;
       candidates.add(key);
     }
     if (candidates.size !== 1 || generation !== this._lifecycleGeneration) return null;
-    const key = [...candidates][0], matches = this.sessionRows.filter(row => row.key === key);
+    const key = [...candidates][0],
+      matches = this.sessionRows.filter((row) => row.key === key);
     if (matches.length !== 1) return null;
     const row = matches[0];
-    if (row.agentId !== agentId || row.backendId !== "hermes" || row.kind !== "direct" || !row.sessionId
-      || row.archived === true || row.groupId || row.parentSessionKey
-      || ["cron", "group", "group_chat", "subagent"].includes(row.source)
-      || /:(?:cron|group|subagent)(?::|$)/u.test(row.key)) return null;
+    if (
+      row.agentId !== agentId ||
+      row.backendId !== "hermes" ||
+      row.kind !== "direct" ||
+      !row.sessionId ||
+      row.archived === true ||
+      row.groupId ||
+      row.parentSessionKey ||
+      ["cron", "group", "group_chat", "subagent"].includes(row.source) ||
+      /:(?:cron|group|subagent)(?::|$)/u.test(row.key)
+    )
+      return null;
     const mapping = this.gwRuntimeByKey.get(row.key);
-    return { sessionKey: row.key, kind: "direct", idle: !this.sendQueues.has(row.key)
-      && !(mapping && this.gwTurns.has(mapping.runtimeId)) && row.hasActiveRun !== true && row.status !== "running" };
+    return {
+      sessionKey: row.key,
+      kind: "direct",
+      idle:
+        !this.sendQueues.has(row.key) &&
+        !(mapping && this.gwTurns.has(mapping.runtimeId)) &&
+        row.hasActiveRun !== true &&
+        row.status !== "running",
+    };
   }
 
   getSessionRowsSnapshot() {
@@ -2569,16 +2980,36 @@ class HermesBackend extends AgentBackend {
   }
 
   async resolveModelProjectionSession({ agentId, sessionId } = {}) {
-    if (typeof agentId !== "string" || typeof sessionId !== "string" || !sessionId
-      || sessionId.length > 512 || /[\u0000-\u001f\u007f]/u.test(sessionId)) return null;
-    const profile = this.profileById.get(agentId), generation = this._lifecycleGeneration;
-    if (!profile || this.getAgents().filter(agent => agent.id === agentId && agent.enabled !== false).length !== 1) return null;
-    let entries = [...this.gwRuntimeByKey].filter(([key, mapping]) => mapping.profile === profile
-      && [key, mapping.runtimeId, mapping.storedId].includes(sessionId));
+    if (
+      typeof agentId !== "string" ||
+      typeof sessionId !== "string" ||
+      !sessionId ||
+      sessionId.length > 512 ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+      /[\u0000-\u001f\u007f]/u.test(sessionId)
+    )
+      return null;
+    const profile = this.profileById.get(agentId),
+      generation = this._lifecycleGeneration;
+    if (
+      !profile ||
+      this.getAgents().filter((agent) => agent.id === agentId && agent.enabled !== false).length !==
+        1
+    )
+      return null;
+    let entries = [...this.gwRuntimeByKey].filter(
+      ([key, mapping]) =>
+        mapping.profile === profile &&
+        [key, mapping.runtimeId, mapping.storedId].includes(sessionId),
+    );
     if (entries.length > 1) return null;
-    const socket = this.gwSockets.get(profile), socketGeneration = socket?.generation;
-    const current = () => generation === this._lifecycleGeneration && this.profileById.get(agentId) === profile
-      && this.gwSockets.get(profile) === socket && socket?.generation === socketGeneration;
+    const socket = this.gwSockets.get(profile),
+      socketGeneration = socket?.generation;
+    const current = () =>
+      generation === this._lifecycleGeneration &&
+      this.profileById.get(agentId) === profile &&
+      this.gwSockets.get(profile) === socket &&
+      socket?.generation === socketGeneration;
     try {
       // A newly created native session precedes the asynchronous chat-list
       // refresh. Verify the actual live process instead of trusting that cache.
@@ -2588,32 +3019,68 @@ class HermesBackend extends AgentBackend {
         if (!entries.length) {
           // Native compression may rotate the stored id while retaining the
           // live session. Its existing product scope must not rotate with it.
-          const rows = snapshot.sessions.filter(row => row?.session_key === sessionId || row?.id === sessionId);
+          const rows = snapshot.sessions.filter(
+            (row) => row?.session_key === sessionId || row?.id === sessionId,
+          );
           if (rows.length > 1) return null;
-          if (rows.length === 1) entries = [...this.gwRuntimeByKey].filter(([key, mapping]) =>
-            mapping.profile === profile && mapping.generation === socketGeneration && mapping.runtimeId === rows[0].id);
+          if (rows.length === 1)
+            entries = [...this.gwRuntimeByKey].filter(
+              ([key, mapping]) =>
+                mapping.profile === profile &&
+                mapping.generation === socketGeneration &&
+                mapping.runtimeId === rows[0].id,
+            );
         }
         if (entries.length) {
           if (entries.length !== 1) return null;
           const [key, mapping] = entries[0];
-          if (this.gwRuntimeByKey.get(key) !== mapping || mapping.generation !== socketGeneration || !mapping.runtimeId
-            || !mapping.storedId || !key.startsWith(`agent:${agentId}:`)) return null;
-          const matches = snapshot.sessions.filter(row => row?.id === mapping.runtimeId || row?.session_key === mapping.storedId);
-          if (matches.length !== 1 || matches[0].id !== mapping.runtimeId || typeof matches[0].session_key !== "string"
-            || !matches[0].session_key || /[\u0000-\u001f\u007f]/u.test(matches[0].session_key)) return null;
+          if (
+            this.gwRuntimeByKey.get(key) !== mapping ||
+            mapping.generation !== socketGeneration ||
+            !mapping.runtimeId ||
+            !mapping.storedId ||
+            !key.startsWith(`agent:${agentId}:`)
+          )
+            return null;
+          const matches = snapshot.sessions.filter(
+            (row) => row?.id === mapping.runtimeId || row?.session_key === mapping.storedId,
+          );
+          if (
+            matches.length !== 1 ||
+            matches[0].id !== mapping.runtimeId ||
+            typeof matches[0].session_key !== "string" ||
+            !matches[0].session_key ||
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+            /[\u0000-\u001f\u007f]/u.test(matches[0].session_key)
+          )
+            return null;
           return { sessionKey: key };
         }
       }
       // Reading an existing chat before it resumes, or an independently owned
       // derived task, requires an exact native record in the selected profile.
-      const prefix = `agent:${agentId}:`, id = sessionId.startsWith(prefix) ? sessionId.slice(prefix.length) : sessionId;
+      const prefix = `agent:${agentId}:`,
+        id = sessionId.startsWith(prefix) ? sessionId.slice(prefix.length) : sessionId;
       if (!id || id.startsWith("agent:")) return null;
-      const dash = this.dashboards.get(profile); if (!dash) return null;
-      const row = await this._settingsGet(dash, `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`);
-      if (!current() || this.dashboards.get(profile) !== dash || row?.id !== id || row.profile !== profile
-        || row.profile_name != null && row.profile_name !== profile || row.archived === true) return null;
+      const dash = this.dashboards.get(profile);
+      if (!dash) return null;
+      const row = await this._settingsGet(
+        dash,
+        `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`,
+      );
+      if (
+        !current() ||
+        this.dashboards.get(profile) !== dash ||
+        row?.id !== id ||
+        row.profile !== profile ||
+        (row.profile_name != null && row.profile_name !== profile) ||
+        row.archived === true
+      )
+        return null;
       return { sessionKey: `${prefix}${id}` };
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
 
   getModelChoices() {
@@ -2635,11 +3102,14 @@ class HermesBackend extends AgentBackend {
         provider: choice.provider,
         providerName: choice.providerName,
         backendId: "hermes",
-        modelScopes: [...identitiesByProfile].filter(([, ids]) => ids.has(modelCatalogKey(choice.provider, choice.id))).map(([profile]) => profile),
+        modelScopes: [...identitiesByProfile]
+          .filter(([, ids]) => ids.has(modelCatalogKey(choice.provider, choice.id)))
+          .map(([profile]) => profile),
         thinkingOptions: modelMeta.thinkingOptions,
-        thinkingDefault: modelMeta.thinkingOptions?.length ? clampHermesThinking("medium", modelMeta.thinkingOptions) : undefined,
-        reasoning:
-          typeof modelMeta.reasoning === "boolean" ? modelMeta.reasoning : undefined,
+        thinkingDefault: modelMeta.thinkingOptions?.length
+          ? clampHermesThinking("medium", modelMeta.thinkingOptions)
+          : undefined,
+        reasoning: typeof modelMeta.reasoning === "boolean" ? modelMeta.reasoning : undefined,
         ...(typeof modelMeta.fast === "boolean" ? { fast: modelMeta.fast } : {}),
         pricing: modelMeta.pricing || undefined,
         acpProviderRef: choice.acpProviderRef || undefined,
@@ -2652,23 +3122,37 @@ class HermesBackend extends AgentBackend {
     if (profile && this._modelCatalogProfileSnapshots.size && !snapshot) return undefined;
     const choices = snapshot?.choices ?? this.modelChoices;
     const meta = snapshot?.meta ?? this.modelMeta;
-    let matches = choices.filter(choice => choice.id === modelId);
-    if (provider) matches = matches.filter(choice => choice.provider === provider || choice.acpProviderRef === provider
-      || provider === "custom" && !!choice.acpProviderRef);
-    const options = matches.map(choice => {
+    let matches = choices.filter((choice) => choice.id === modelId);
+    if (provider)
+      matches = matches.filter(
+        (choice) =>
+          choice.provider === provider ||
+          choice.acpProviderRef === provider ||
+          (provider === "custom" && !!choice.acpProviderRef),
+      );
+    const options = matches.map((choice) => {
       const cap = meta?.get(modelCatalogKey(choice.provider, choice.id));
-      return cap?.reasoning === false ? [] : cap?.thinkingOptions ?? [];
+      return cap?.reasoning === false ? [] : (cap?.thinkingOptions ?? []);
     });
     // A legacy bare model/provider may be ambiguous. Never borrow a different
     // route's policy unless all candidates declare exactly the same levels.
-    return options.length && options.every(value => JSON.stringify(value) === JSON.stringify(options[0])) ? options[0] : undefined;
+    return options.length &&
+      options.every((value) => JSON.stringify(value) === JSON.stringify(options[0]))
+      ? options[0]
+      : undefined;
   }
 
   _applyModelThinkingToRow(row) {
     const agentId = row.agentId || /^agent:([^:]+):/u.exec(row.key || "")?.[1];
-    const options = this._modelThinkingOptions(row.model, row.modelProvider, this.profileById.get(agentId));
+    const options = this._modelThinkingOptions(
+      row.model,
+      row.modelProvider,
+      this.profileById.get(agentId),
+    );
     row.thinkingOptions = options ? [...options] : [];
-    row.thinkingDefault = row.thinkingOptions.length ? clampHermesThinking("medium", row.thinkingOptions) : undefined;
+    row.thinkingDefault = row.thinkingOptions.length
+      ? clampHermesThinking("medium", row.thinkingOptions)
+      : undefined;
   }
 
   /**
@@ -2741,11 +3225,13 @@ class HermesBackend extends AgentBackend {
 
   /** 注入 Hermes model-change adapter；backend 只负责委托契约。 */
   attachModelChangeAdapter(adapter) {
-    if (!adapter
-      || typeof adapter.getCapabilities !== "function"
-      || typeof adapter.preview !== "function"
-      || typeof adapter.apply !== "function"
-      || typeof adapter.recover !== "function") {
+    if (
+      !adapter ||
+      typeof adapter.getCapabilities !== "function" ||
+      typeof adapter.preview !== "function" ||
+      typeof adapter.apply !== "function" ||
+      typeof adapter.recover !== "function"
+    ) {
       throw new TypeError("modelChangeAdapter 必须提供 getCapabilities/preview/apply/recover");
     }
     this._modelChangeAdapter = adapter;
@@ -2784,13 +3270,17 @@ class HermesBackend extends AgentBackend {
     else if (store === "auxiliary") endpoint = "/api/model/auxiliary";
     else if (store === "cron") {
       const query = new URLSearchParams({ profile });
-      if (Number.isSafeInteger(options.limit) && options.limit > 0) query.set("limit", String(options.limit));
-      if (Number.isSafeInteger(options.offset) && options.offset >= 0) query.set("offset", String(options.offset));
+      if (Number.isSafeInteger(options.limit) && options.limit > 0)
+        query.set("limit", String(options.limit));
+      if (Number.isSafeInteger(options.offset) && options.offset >= 0)
+        query.set("offset", String(options.offset));
       endpoint = `/api/cron/jobs?${query}`;
     } else {
       const query = new URLSearchParams({ profile });
-      if (Number.isSafeInteger(options.limit) && options.limit > 0) query.set("limit", String(options.limit));
-      if (Number.isSafeInteger(options.offset) && options.offset >= 0) query.set("offset", String(options.offset));
+      if (Number.isSafeInteger(options.limit) && options.limit > 0)
+        query.set("limit", String(options.limit));
+      if (Number.isSafeInteger(options.offset) && options.offset >= 0)
+        query.set("offset", String(options.offset));
       endpoint = `/api/sessions?${query}`;
     }
     return this._dashGet(dash, endpoint, { timeoutMs: 15000 });
@@ -2808,24 +3298,39 @@ class HermesBackend extends AgentBackend {
       return model ? { profile: reference.profile, provider: providerKey, modelId, model } : null;
     }
     if (reference.store === "main") {
-      return { profile: reference.profile, provider: String(body?.provider || ""), model: String(body?.model || "") };
+      return {
+        profile: reference.profile,
+        provider: String(body?.provider || ""),
+        model: String(body?.model || ""),
+      };
     }
     if (reference.store === "auxiliary") {
       const taskName = String(reference.referenceKey).slice(String(reference.profile).length + 1);
-      const task = (Array.isArray(body?.tasks) ? body.tasks : []).find((item) => String(item?.task || "") === taskName);
-      return task ? { profile: reference.profile, task: taskName, provider: String(task.provider || ""), model: String(task.model || "") } : null;
+      const task = (Array.isArray(body?.tasks) ? body.tasks : []).find(
+        (item) => String(item?.task || "") === taskName,
+      );
+      return task
+        ? {
+            profile: reference.profile,
+            task: taskName,
+            provider: String(task.provider || ""),
+            model: String(task.model || ""),
+          }
+        : null;
     }
     if (reference.store === "cron") {
       const jobId = String(reference.referenceKey).slice(String(reference.profile).length + 1);
       const jobs = Array.isArray(body) ? body : Array.isArray(body?.jobs) ? body.jobs : [];
       const job = jobs.find((item) => String(item?.id || "") === jobId);
-      return job ? {
-        profile: reference.profile,
-        id: jobId,
-        provider: String(job.provider || ""),
-        model: String(job.model || ""),
-        fallbacks: Array.isArray(job.fallbacks) ? job.fallbacks.map(String) : [],
-      } : null;
+      return job
+        ? {
+            profile: reference.profile,
+            id: jobId,
+            provider: String(job.provider || ""),
+            model: String(job.model || ""),
+            fallbacks: Array.isArray(job.fallbacks) ? job.fallbacks.map(String) : [],
+          }
+        : null;
     }
     return null;
   }
@@ -2842,22 +3347,44 @@ class HermesBackend extends AgentBackend {
     const extraHeaders = this._modelMutationGate.conditionalHeaders(reference.snapshot);
     let response;
     if (reference.store === "main") {
-      response = await this._httpRequest("POST", `${dash.baseUrl}/api/model/set`, {
-        token: dash.token,
-        extraHeaders,
-        body: { scope: "main", provider: value.provider, model: value.model, task: "" },
-      }, dash);
+      response = await this._httpRequest(
+        "POST",
+        `${dash.baseUrl}/api/model/set`,
+        {
+          token: dash.token,
+          extraHeaders,
+          body: { scope: "main", provider: value.provider, model: value.model, task: "" },
+        },
+        dash,
+      );
     } else if (reference.store === "auxiliary") {
-      response = await this._httpRequest("POST", `${dash.baseUrl}/api/model/set`, {
-        token: dash.token,
-        extraHeaders,
-        body: { scope: "auxiliary", task: value.task, provider: value.provider, model: value.model },
-      }, dash);
+      response = await this._httpRequest(
+        "POST",
+        `${dash.baseUrl}/api/model/set`,
+        {
+          token: dash.token,
+          extraHeaders,
+          body: {
+            scope: "auxiliary",
+            task: value.task,
+            provider: value.provider,
+            model: value.model,
+          },
+        },
+        dash,
+      );
     } else if (reference.store === "cron") {
       response = await this._httpRequest(
         "PUT",
         `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(value.id)}?profile=${encodeURIComponent(reference.profile)}`,
-        { token: dash.token, extraHeaders, body: { updates: { provider: value.provider, model: value.model, fallbacks: value.fallbacks } } }, dash,
+        {
+          token: dash.token,
+          extraHeaders,
+          body: {
+            updates: { provider: value.provider, model: value.model, fallbacks: value.fallbacks },
+          },
+        },
+        dash,
       );
     } else {
       const error = new Error("Hermes Session 模型引用不可安全改写");
@@ -2892,9 +3419,11 @@ class HermesBackend extends AgentBackend {
     try {
       await this._readProvidersByProfile({ fresh: true, requireComplete: true });
       const profiles = [...this.dashboards.keys()];
-      supported = profiles.length > 0 && profiles.every((profile) => (
-        this._providerMutationSnapshots.get(profile)?.supported === true
-      ));
+      supported =
+        profiles.length > 0 &&
+        profiles.every(
+          (profile) => this._providerMutationSnapshots.get(profile)?.supported === true,
+        );
     } catch {
       supported = false;
     }
@@ -2920,8 +3449,14 @@ class HermesBackend extends AgentBackend {
   async getModelConfigWriteCapabilities() {
     if (this.dashboards.size === 0) {
       return {
-        supported: false, create: false, update: false, delete: false, updateProvider: false,
-        activation: null, bypassBlockerCodes: [], blockers: ["no_dashboard"],
+        supported: false,
+        create: false,
+        update: false,
+        delete: false,
+        updateProvider: false,
+        activation: null,
+        bypassBlockerCodes: [],
+        blockers: ["no_dashboard"],
       };
     }
     const enumerationBypass = [
@@ -2933,7 +3468,11 @@ class HermesBackend extends AgentBackend {
       "cron_owner_ambiguous",
     ];
     return {
-      supported: true, create: true, update: true, delete: true, updateProvider: true,
+      supported: true,
+      create: true,
+      update: true,
+      delete: true,
+      updateProvider: true,
       // 官方语义：PUT 落盘即对新会话生效（mtime 缓存自失效），无需重启动作。
       activation: null,
       bypassBlockerCodes: {
@@ -2941,8 +3480,16 @@ class HermesBackend extends AgentBackend {
         create: enumerationBypass,
         update: enumerationBypass,
         "update-provider": enumerationBypass,
-        "delete-model:forced": [...enumerationBypass, "references_exist", "session_model_reference"],
-        "delete-provider:forced": [...enumerationBypass, "references_exist", "session_model_reference"],
+        "delete-model:forced": [
+          ...enumerationBypass,
+          "references_exist",
+          "session_model_reference",
+        ],
+        "delete-provider:forced": [
+          ...enumerationBypass,
+          "references_exist",
+          "session_model_reference",
+        ],
       },
       blockers: [],
     };
@@ -2963,14 +3510,17 @@ class HermesBackend extends AgentBackend {
         let out;
         try {
           if (safeSpec.kind === "create" || safeSpec.kind === "update") {
-            out = await this._addModelConfigUnlocked({
-              providerKey: safeSpec.providerKey,
-              providerMode: safeSpec.providerMode,
-              baseUrl: safeSpec.baseUrl,
-              api: safeSpec.api,
-              model: safeSpec.model,
-              ...(secretEnvelope?.apiKey ? { apiKey: secretEnvelope.apiKey } : {}),
-            }, opts);
+            out = await this._addModelConfigUnlocked(
+              {
+                providerKey: safeSpec.providerKey,
+                providerMode: safeSpec.providerMode,
+                baseUrl: safeSpec.baseUrl,
+                api: safeSpec.api,
+                model: safeSpec.model,
+                ...(secretEnvelope?.apiKey ? { apiKey: secretEnvelope.apiKey } : {}),
+              },
+              opts,
+            );
           } else if (safeSpec.kind === "delete-model") {
             if (await this._configOnlyDeleteAlreadyConverged(safeSpec)) {
               return { status: "applied", stage: "config-write" };
@@ -2997,10 +3547,14 @@ class HermesBackend extends AgentBackend {
               error.code = "config_only_kind_unsupported";
               throw error;
             }
-            out = await this._updateModelProviderUnlocked(safeSpec.providerKey, {
-              ...safeSpec.patch,
-              ...(secretEnvelope?.apiKey ? { apiKey: secretEnvelope.apiKey } : {}),
-            }, opts);
+            out = await this._updateModelProviderUnlocked(
+              safeSpec.providerKey,
+              {
+                ...safeSpec.patch,
+                ...(secretEnvelope?.apiKey ? { apiKey: secretEnvelope.apiKey } : {}),
+              },
+              opts,
+            );
           } else {
             const error = new Error(`config-only 不支持的变更类型: ${safeSpec.kind}`);
             error.code = "config_only_kind_unsupported";
@@ -3012,16 +3566,22 @@ class HermesBackend extends AgentBackend {
           // 返回 retryable 让 coordinator 同 operationId 重放收敛，不算终态失败。
           if (Array.isArray(error?.partialProfiles) && error.partialProfiles.length > 0) {
             return {
-              status: "partial", stage: "config-write", code: "hermes_partial_profiles",
-              retryable: true, message: String(error?.message || error),
+              status: "partial",
+              stage: "config-write",
+              code: "hermes_partial_profiles",
+              retryable: true,
+              message: String(error?.message || error),
             };
           }
           throw error;
         }
         if (Array.isArray(out?.warnings) && out.warnings.length > 0) {
           return {
-            status: "partial", stage: "config-write", code: "hermes_partial_profiles",
-            retryable: true, message: out.warnings.join("; "),
+            status: "partial",
+            stage: "config-write",
+            code: "hermes_partial_profiles",
+            retryable: true,
+            message: out.warnings.join("; "),
           };
         }
         return { status: "applied", stage: "config-write" };
@@ -3032,19 +3592,31 @@ class HermesBackend extends AgentBackend {
   /** config-only 启动恢复（R272）：只读回配置判定是否已写入，绝不盲重放。 */
   async recoverModelChangeConfigOnly(entry = {}) {
     const applied = { status: "applied", stage: "recovery" };
-    const notWritten = { status: "failed", code: "config_write_not_applied", stage: "recovery", retryable: true };
+    const notWritten = {
+      status: "failed",
+      code: "config_write_not_applied",
+      stage: "recovery",
+      retryable: true,
+    };
     let byProfile;
     try {
       byProfile = await this._readProvidersByProfile({ fresh: true, requireComplete: true });
     } catch {
-      return { status: "partial", code: "recovery_config_unreadable", stage: "recovery", retryable: true };
+      return {
+        status: "partial",
+        code: "recovery_config_unreadable",
+        stage: "recovery",
+        retryable: true,
+      };
     }
     const key = String(entry.providerKey || "").trim();
     const providerRows = [...byProfile.values()]
       .map((providers) => providers?.[key])
       .filter((row) => row && typeof row === "object");
-    const hasModel = (id) => providerRows.some((row) =>
-      this._hermesModelEntries(row.models).some((model) => String(model.id) === String(id)));
+    const hasModel = (id) =>
+      providerRows.some((row) =>
+        this._hermesModelEntries(row.models).some((model) => String(model.id) === String(id)),
+      );
     switch (entry.kind) {
       case "create":
       case "update": {
@@ -3075,7 +3647,8 @@ class HermesBackend extends AgentBackend {
     if (safeSpec.kind === "delete-provider") return providerRows.length === 0;
     const id = String(safeSpec.sourceModelId || "").trim();
     return !providerRows.some((row) =>
-      this._hermesModelEntries(row.models).some((model) => String(model.id) === id));
+      this._hermesModelEntries(row.models).some((model) => String(model.id) === id),
+    );
   }
 
   /**
@@ -3126,9 +3699,13 @@ class HermesBackend extends AgentBackend {
         const scope = this._agentIdForRoutableProfile(profile);
         if (!scope) return;
         try {
-          const { status, body } = await this._httpGet(`${dash.baseUrl}/api/model/info`, {
-            token: dash.token,
-          }, dash);
+          const { status, body } = await this._httpGet(
+            `${dash.baseUrl}/api/model/info`,
+            {
+              token: dash.token,
+            },
+            dash,
+          );
           if (status !== 200) return;
           const j = JSON.parse(body);
           if (j.model) byScope[scope] = j.model;
@@ -3154,10 +3731,8 @@ class HermesBackend extends AgentBackend {
   async setActiveModel(modelId, opts = {}) {
     const agentId = opts.scope;
     const profile = this._profileForActiveModelScope(agentId);
-    return this._modelMutationGate.withProfiles(
-      [profile],
-      `main:${randomUUID()}`,
-      () => this._setActiveModelUnlocked(modelId, opts),
+    return this._modelMutationGate.withProfiles([profile], `main:${randomUUID()}`, () =>
+      this._setActiveModelUnlocked(modelId, opts),
     );
   }
 
@@ -3168,10 +3743,15 @@ class HermesBackend extends AgentBackend {
     const dash = this.dashboards.get(profile);
     if (!dash) throw new Error("hermes: 没有可用的 dashboard");
     const provider = opts.provider || (modelId.includes("/") ? modelId.split("/")[0] : "");
-    const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/model/set`, {
-      token: dash.token,
-      body: { scope: "main", provider, model: modelId, task: "" },
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      `${dash.baseUrl}/api/model/set`,
+      {
+        token: dash.token,
+        body: { scope: "main", provider, model: modelId, task: "" },
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes set model failed: ${status} ${body}`);
     return { ok: true, model: modelId, scope: agentId || "default" };
   }
@@ -3227,10 +3807,7 @@ class HermesBackend extends AgentBackend {
     if (opts.requireComplete && snapshotIncomplete) {
       throw catalogUnavailable("hermes provider 配置读取不完整，未覆盖全部当前 profile");
     }
-    if (
-      opts.requireComplete &&
-      snapshot.refreshGeneration >= this._providerCommittedGeneration
-    ) {
+    if (opts.requireComplete && snapshot.refreshGeneration >= this._providerCommittedGeneration) {
       // strict 完整性与拓扑校验通过后，才推进已提交水位并原子替换缓存。
       this._providerCommittedGeneration = snapshot.refreshGeneration;
       this._providersByProfile = snapshot.currentProviders;
@@ -3306,11 +3883,7 @@ class HermesBackend extends AgentBackend {
     // 只把完整结果写入热缓存。普通读在部分/全失败时优先沿用上次完整缓存；
     // 没有热缓存时仍可返回本轮读到的部分数据，以保留 getModelConfig 的读侧降级。
     if (failedProfiles.length === 0) {
-      if (
-        commit &&
-        !topologyChanged &&
-        refreshGeneration >= this._providerCommittedGeneration
-      ) {
+      if (commit && !topologyChanged && refreshGeneration >= this._providerCommittedGeneration) {
         this._providerCommittedGeneration = refreshGeneration;
         this._providersByProfile = out;
       }
@@ -3457,7 +4030,9 @@ class HermesBackend extends AgentBackend {
    */
   async _envProviderCatalogRows() {
     const rows = [];
-    for (const [profile, dash] of [...this.dashboards.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+    for (const [profile, dash] of [...this.dashboards.entries()].sort(([left], [right]) =>
+      left.localeCompare(right),
+    )) {
       const vars = await this._listEnvVarsOf(dash);
       if (!Array.isArray(vars)) {
         if (this._envCatalogSupportedProfiles.has(profile)) {
@@ -3481,9 +4056,21 @@ class HermesBackend extends AgentBackend {
       }
       for (const [provider, values] of grouped) {
         const providerConfigDigest = createHash("sha256")
-          .update(JSON.stringify({ profile, provider, values: values.sort((a, b) => a.key.localeCompare(b.key)) }))
+          .update(
+            JSON.stringify({
+              profile,
+              provider,
+              values: values.sort((a, b) => a.key.localeCompare(b.key)),
+            }),
+          )
           .digest("hex");
-        rows.push({ id: "__provider_env__", provider, backendId: "hermes", profile, providerConfigDigest });
+        rows.push({
+          id: "__provider_env__",
+          provider,
+          backendId: "hermes",
+          profile,
+          providerConfigDigest,
+        });
       }
     }
     return rows;
@@ -3491,11 +4078,16 @@ class HermesBackend extends AgentBackend {
 
   /** 单 Profile 读取一个非 password env 端点明文；调用方只允许立即哈希，不得返回或缓存。 */
   async _revealEnvVarOf(dash, key) {
-    const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/env/reveal`, {
-      token: dash.token,
-      body: { key },
-      timeoutMs: 10000,
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      `${dash.baseUrl}/api/env/reveal`,
+      {
+        token: dash.token,
+        body: { key },
+        timeoutMs: 10000,
+      },
+      dash,
+    );
     if (status >= 300) throw catalogUnavailable("hermes env Provider 摘要读取失败");
     try {
       const parsed = JSON.parse(body);
@@ -3560,10 +4152,14 @@ class HermesBackend extends AgentBackend {
   }
 
   async _readPoolOf(dash) {
-    const { status, body } = await this._httpGet(`${dash.baseUrl}/api/credentials/pool`, {
-      token: dash.token,
-      timeoutMs: 10000,
-    }, dash);
+    const { status, body } = await this._httpGet(
+      `${dash.baseUrl}/api/credentials/pool`,
+      {
+        token: dash.token,
+        timeoutMs: 10000,
+      },
+      dash,
+    );
     if (status !== 200) return null;
     const j = JSON.parse(body);
     const map = new Map();
@@ -3621,7 +4217,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "DELETE",
       `${dash.baseUrl}/api/credentials/pool/${encodeURIComponent(poolId)}/${index}`,
-      { token: dash.token, timeoutMs: 8000 }, dash,
+      { token: dash.token, timeoutMs: 8000 },
+      dash,
     );
     if (status >= 300) throw new Error(`${status} ${String(body).slice(0, 120)}`);
   }
@@ -3735,9 +4332,9 @@ class HermesBackend extends AgentBackend {
           baseUrl: "",
           hasBaseUrl: !!urlVar?.isSet,
           hasApiKey: !!keyVar?.isSet,
-        source: "env",
-        // env 广播没有 ETag/CAS 与可逆 journal，统一只读，避免借用 config capability。
-        editable: false,
+          source: "env",
+          // env 广播没有 ETag/CAS 与可逆 journal，统一只读，避免借用 config capability。
+          editable: false,
           keyEnv: keyVar?.key,
           baseUrlEnv: urlVar?.key,
           models: [], // 目录由上游给，不可在此增删
@@ -3752,12 +4349,19 @@ class HermesBackend extends AgentBackend {
     const profile = [...this.dashboards.entries()].find(([, candidate]) => candidate === dash)?.[0];
     const snapshot = this._providerMutationSnapshots.get(profile);
     // conditionalHeaders 对未声明条件写的 dashboard 会直接抛错，无条件路径不得触碰。
-    const response = await this._httpRequest("PUT", `${dash.baseUrl}/api/config`, {
-      token: dash.token,
-      body: { config: { providers: { [key]: entry } } },
-      timeoutMs: 10000,
-      ...(conditional ? { extraHeaders: this._modelMutationGate.conditionalHeaders(snapshot) } : {}),
-    }, dash);
+    const response = await this._httpRequest(
+      "PUT",
+      `${dash.baseUrl}/api/config`,
+      {
+        token: dash.token,
+        body: { config: { providers: { [key]: entry } } },
+        timeoutMs: 10000,
+        ...(conditional
+          ? { extraHeaders: this._modelMutationGate.conditionalHeaders(snapshot) }
+          : {}),
+      },
+      dash,
+    );
     if (!conditional) {
       if (response.status < 200 || response.status >= 300) {
         const error = new Error(`hermes config 写入失败 (HTTP ${response.status})`);
@@ -3778,10 +4382,8 @@ class HermesBackend extends AgentBackend {
   /** Provider 新增只能在 coordinator context 内，并锁住本轮全部 Profile。 */
   async addModelConfig(spec = {}) {
     const { operationId } = this._modelMutationGate.assertCoordinatorContext();
-    return this._modelMutationGate.withProfiles(
-      [...this.dashboards.keys()],
-      operationId,
-      () => this._addModelConfigUnlocked(spec),
+    return this._modelMutationGate.withProfiles([...this.dashboards.keys()], operationId, () =>
+      this._addModelConfigUnlocked(spec),
     );
   }
 
@@ -3835,7 +4437,11 @@ class HermesBackend extends AgentBackend {
           };
           await this._putProviderEntry(dash, key, entry, opts);
         } catch (err) {
-          if (err?.code === "hermes_conditional_write_unsupported" || err?.code === "hermes_write_conflict") throw err;
+          if (
+            err?.code === "hermes_conditional_write_unsupported" ||
+            err?.code === "hermes_write_conflict"
+          )
+            throw err;
           failures.push(`${profile}: ${err?.message || err}`);
         }
       }),
@@ -3844,8 +4450,12 @@ class HermesBackend extends AgentBackend {
     if (failedIndex >= 0) {
       const error = writes[failedIndex].reason;
       // Adapter 必须在异常返回前知道哪些 Profile 已落 target，才能持久化可恢复阶段。
-      error.partialProfiles = targets.filter((_, index) => writes[index].status === "fulfilled").map(([profile]) => profile);
-      error.failedProfiles = targets.filter((_, index) => writes[index].status === "rejected").map(([profile]) => profile);
+      error.partialProfiles = targets
+        .filter((_, index) => writes[index].status === "fulfilled")
+        .map(([profile]) => profile);
+      error.failedProfiles = targets
+        .filter((_, index) => writes[index].status === "rejected")
+        .map(([profile]) => profile);
       throw error;
     }
     if (failures.length === this.dashboards.size) {
@@ -3858,10 +4468,8 @@ class HermesBackend extends AgentBackend {
   /** Provider 模型删除只能在 coordinator context 内执行。 */
   async removeModelConfig(ref = {}) {
     const { operationId } = this._modelMutationGate.assertCoordinatorContext();
-    return this._modelMutationGate.withProfiles(
-      [...this.dashboards.keys()],
-      operationId,
-      () => this._removeModelConfigUnlocked(ref),
+    return this._modelMutationGate.withProfiles([...this.dashboards.keys()], operationId, () =>
+      this._removeModelConfigUnlocked(ref),
     );
   }
 
@@ -3899,7 +4507,11 @@ class HermesBackend extends AgentBackend {
           const entry = models.length === 0 ? null : { ...cur, models };
           await this._putProviderEntry(dash, key, entry, opts);
         } catch (err) {
-          if (err?.code === "hermes_conditional_write_unsupported" || err?.code === "hermes_write_conflict") throw err;
+          if (
+            err?.code === "hermes_conditional_write_unsupported" ||
+            err?.code === "hermes_write_conflict"
+          )
+            throw err;
           failures.push(`${profile}: ${err?.message || err}`);
         }
       }),
@@ -3955,9 +4567,7 @@ class HermesBackend extends AgentBackend {
     // 只有完整身份快照才能证明某个复合身份已不被任何 profile 暴露；未知必须保守保留。
     const identitySnapshotComplete =
       this.modelsByProfileIdentity.size === this.dashboards.size &&
-      [...this.dashboards.keys()].every((profile) =>
-        this.modelsByProfileIdentity.has(profile),
-      );
+      [...this.dashboards.keys()].every((profile) => this.modelsByProfileIdentity.has(profile));
     if (!identitySnapshotComplete) return;
 
     const exposed = new Set(
@@ -3977,10 +4587,8 @@ class HermesBackend extends AgentBackend {
   /** Provider 更新只能由 coordinator 进入，并与其它模型写共享 Profile 锁。 */
   async updateModelProvider(providerKey, patch = {}) {
     const { operationId } = this._modelMutationGate.assertCoordinatorContext();
-    return this._modelMutationGate.withProfiles(
-      [...this.dashboards.keys()],
-      operationId,
-      () => this._updateModelProviderUnlocked(providerKey, patch),
+    return this._modelMutationGate.withProfiles([...this.dashboards.keys()], operationId, () =>
+      this._updateModelProviderUnlocked(providerKey, patch),
     );
   }
 
@@ -4007,7 +4615,8 @@ class HermesBackend extends AgentBackend {
     if (holders.length === 0) {
       // config-only 只服务 config 类 provider；env provider 由 preview 的
       // hermes_env_provider_read_only blocker 拦截，到达这里说明快照竞态。
-      if (opts.conditional === false) throw new Error(`provider ${key} 不在任何 profile 的 config 里`);
+      if (opts.conditional === false)
+        throw new Error(`provider ${key} 不在任何 profile 的 config 里`);
       return this._updateEnvProvider(key, patch);
     }
     const failures = [];
@@ -4018,7 +4627,11 @@ class HermesBackend extends AgentBackend {
         try {
           await this._putProviderEntry(dash, key, fields, opts);
         } catch (err) {
-          if (err?.code === "hermes_conditional_write_unsupported" || err?.code === "hermes_write_conflict") throw err;
+          if (
+            err?.code === "hermes_conditional_write_unsupported" ||
+            err?.code === "hermes_write_conflict"
+          )
+            throw err;
           failures.push(`${profile}: ${err?.message || err}`);
         }
       }),
@@ -4026,8 +4639,12 @@ class HermesBackend extends AgentBackend {
     const failedIndex = writes.findIndex((result) => result.status === "rejected");
     if (failedIndex >= 0) {
       const error = writes[failedIndex].reason;
-      error.partialProfiles = holders.filter((_, index) => writes[index].status === "fulfilled").map(([profile]) => profile);
-      error.failedProfiles = holders.filter((_, index) => writes[index].status === "rejected").map(([profile]) => profile);
+      error.partialProfiles = holders
+        .filter((_, index) => writes[index].status === "fulfilled")
+        .map(([profile]) => profile);
+      error.failedProfiles = holders
+        .filter((_, index) => writes[index].status === "rejected")
+        .map(([profile]) => profile);
       throw error;
     }
     if (failures.length === holders.length) {
@@ -4095,10 +4712,8 @@ class HermesBackend extends AgentBackend {
   /** Provider 删除只能由 coordinator 进入。 */
   async removeModelProvider(providerKey) {
     const { operationId } = this._modelMutationGate.assertCoordinatorContext();
-    return this._modelMutationGate.withProfiles(
-      [...this.dashboards.keys()],
-      operationId,
-      () => this._removeModelProviderUnlocked(providerKey),
+    return this._modelMutationGate.withProfiles([...this.dashboards.keys()], operationId, () =>
+      this._removeModelProviderUnlocked(providerKey),
     );
   }
 
@@ -4124,7 +4739,11 @@ class HermesBackend extends AgentBackend {
           try {
             await this._putProviderEntry(dash, key, null, opts);
           } catch (err) {
-            if (err?.code === "hermes_conditional_write_unsupported" || err?.code === "hermes_write_conflict") throw err;
+            if (
+              err?.code === "hermes_conditional_write_unsupported" ||
+              err?.code === "hermes_write_conflict"
+            )
+              throw err;
             failures.push(`${profile}: ${err?.message || err}`);
           }
         }),
@@ -4160,17 +4779,20 @@ class HermesBackend extends AgentBackend {
     const pooled = await this._clearProviderPool(key, "env");
     // env 变量目标 = /api/env 元数据归属的行 ∪ 池条目 source=env:VAR 提取的变量
     // （xiaomi 这类变量缺 provider 归属标注时，后者是唯一的变量名来源）。
-    const targets = [...new Set([
-      ...(row
-        ? [
-            row.hasApiKey ? row.keyEnv : null,
-            row.hasBaseUrl ? row.baseUrlEnv : null,
-          ].filter(Boolean)
-        : []),
-      ...(pooled.envVars || []),
-    ])];
+    const targets = [
+      ...new Set([
+        ...(row
+          ? [row.hasApiKey ? row.keyEnv : null, row.hasBaseUrl ? row.baseUrlEnv : null].filter(
+              Boolean,
+            )
+          : []),
+        ...(pooled.envVars || []),
+      ]),
+    ];
     if (targets.length === 0 && pooled.removed === 0 && pooled.failures.length === 0) {
-      const error = new Error(`provider ${key} 没有可清除的凭证（可能走 OAuth / CLI 登录，请在对应工具里撤销）`);
+      const error = new Error(
+        `provider ${key} 没有可清除的凭证（可能走 OAuth / CLI 登录，请在对应工具里撤销）`,
+      );
       error.code = "hermes_no_credentials_to_clear";
       throw error;
     }
@@ -4266,12 +4888,17 @@ class HermesBackend extends AgentBackend {
     const once = () =>
       method === "GET"
         ? this._httpGet(`${dash.baseUrl}${path}`, { token: dash.token, timeoutMs }, dash)
-        : this._httpRequest(method, `${dash.baseUrl}${path}`, {
-            token: dash.token,
-            ...(body !== undefined ? { body } : {}),
-            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-            ...(extraHeaders ? { extraHeaders } : {}),
-          }, dash);
+        : this._httpRequest(
+            method,
+            `${dash.baseUrl}${path}`,
+            {
+              token: dash.token,
+              ...(body !== undefined ? { body } : {}),
+              ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+              ...(extraHeaders ? { extraHeaders } : {}),
+            },
+            dash,
+          );
     let r = await once().catch((err) => ({ status: 0, body: err?.message || String(err) }));
     if (r.status === 401 || r.status === 403) {
       if (await this._renewDashToken(dash)) {
@@ -4324,10 +4951,8 @@ class HermesBackend extends AgentBackend {
   // withProfiles 只用于和本进程内其它模型写互斥，不构成跨进程锁。
   async setAuxiliaryModel(task, provider, model, opts = {}) {
     const { name } = this._settingsDash(opts.profile);
-    return this._modelMutationGate.withProfiles(
-      [name],
-      `aux:${randomUUID()}`,
-      () => this._setAuxiliaryModelUnlocked(task, provider, model, opts),
+    return this._modelMutationGate.withProfiles([name], `aux:${randomUUID()}`, () =>
+      this._setAuxiliaryModelUnlocked(task, provider, model, opts),
     );
   }
 
@@ -4335,11 +4960,16 @@ class HermesBackend extends AgentBackend {
   async _setAuxiliaryModelUnlocked(task, provider, model, opts = {}) {
     const { dash } = this._settingsDash(opts.profile);
     if (!dash) throw new Error("hermes: 没有可用的 dashboard");
-    const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/model/set`, {
-      token: dash.token,
-      body: { scope: "auxiliary", task, provider: provider || "", model: model || "" },
-      timeoutMs: 15000,
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      `${dash.baseUrl}/api/model/set`,
+      {
+        token: dash.token,
+        body: { scope: "auxiliary", task, provider: provider || "", model: model || "" },
+        timeoutMs: 15000,
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes set auxiliary failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -4382,24 +5012,27 @@ class HermesBackend extends AgentBackend {
       ...(Array.isArray(p.unavailable_models)
         ? { unavailableModels: p.unavailable_models.map((m) => String(m)) }
         : {}),
-      ...(p.capabilities && typeof p.capabilities === "object" ? { capabilities: p.capabilities } : {}),
+      ...(p.capabilities && typeof p.capabilities === "object"
+        ? { capabilities: p.capabilities }
+        : {}),
       ...(p.pricing && typeof p.pricing === "object" ? { pricing: p.pricing } : {}),
     }));
     const agent = config && typeof config.agent === "object" && config.agent ? config.agent : {};
-    const fallbacks = (Array.isArray(config?.fallback_providers) ? config.fallback_providers : [])
-      .map((entry) => {
-        if (entry && typeof entry === "object") {
-          return { provider: String(entry.provider || ""), model: String(entry.model || "") };
-        }
-        // 兼容遗留字符串形态 "provider/model"（官方 normalizeEntries 同款防御）
-        if (typeof entry === "string") {
-          const slash = entry.indexOf("/");
-          return slash > 0
-            ? { provider: entry.slice(0, slash), model: entry.slice(slash + 1) }
-            : { provider: "", model: entry };
-        }
-        return { provider: "", model: "" };
-      });
+    const fallbacks = (
+      Array.isArray(config?.fallback_providers) ? config.fallback_providers : []
+    ).map((entry) => {
+      if (entry && typeof entry === "object") {
+        return { provider: String(entry.provider || ""), model: String(entry.model || "") };
+      }
+      // 兼容遗留字符串形态 "provider/model"（官方 normalizeEntries 同款防御）
+      if (typeof entry === "string") {
+        const slash = entry.indexOf("/");
+        return slash > 0
+          ? { provider: entry.slice(0, slash), model: entry.slice(slash + 1) }
+          : { provider: "", model: entry };
+      }
+      return { provider: "", model: "" };
+    });
     return {
       supported: true,
       profile: name,
@@ -4426,14 +5059,23 @@ class HermesBackend extends AgentBackend {
     const { name, dash } = this._settingsDash(opts.profile);
     if (!dash) throw new Error("hermes: 没有可用的 dashboard");
     return this._modelMutationGate.withProfiles([name], `main:${randomUUID()}`, async () => {
-      const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/model/set`, {
-        token: dash.token,
-        body: { scope: "main", provider, model, task: "" },
-        timeoutMs: 20000,
-      }, dash);
+      const { status, body } = await this._httpRequest(
+        "POST",
+        `${dash.baseUrl}/api/model/set`,
+        {
+          token: dash.token,
+          body: { scope: "main", provider, model, task: "" },
+          timeoutMs: 20000,
+        },
+        dash,
+      );
       if (status >= 300) throw new Error(`hermes set model failed: ${status} ${body}`);
       let j = {};
-      try { j = JSON.parse(body); } catch { /* 非 JSON 响应按成功兜底 */ }
+      try {
+        j = JSON.parse(body);
+      } catch {
+        /* 非 JSON 响应按成功兜底 */
+      }
       return {
         ok: true,
         provider: String(j.provider || provider),
@@ -4450,13 +5092,20 @@ class HermesBackend extends AgentBackend {
 
   /** 深合并 PUT /api/config 单键写（官方整份回环的等价最小面；无条件写，R272 路线）。 */
   async _putConfigPatch(dash, configPatch) {
-    const { status, body } = await this._httpRequest("PUT", `${dash.baseUrl}/api/config`, {
-      token: dash.token,
-      body: { config: configPatch },
-      timeoutMs: 15000,
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "PUT",
+      `${dash.baseUrl}/api/config`,
+      {
+        token: dash.token,
+        body: { config: configPatch },
+        timeoutMs: 15000,
+      },
+      dash,
+    );
     if (status < 200 || status >= 300) {
-      const error = new Error(`hermes config 写入失败 (HTTP ${status}) ${String(body || "").slice(0, 200)}`);
+      const error = new Error(
+        `hermes config 写入失败 (HTTP ${status}) ${String(body || "").slice(0, 200)}`,
+      );
       error.code = "hermes_config_write_failed";
       error.status = status;
       throw error;
@@ -4475,10 +5124,8 @@ class HermesBackend extends AgentBackend {
     if (Object.keys(agent).length === 0) return { ok: true };
     const { name, dash } = this._settingsDash(opts.profile);
     if (!dash) throw new Error("hermes: 没有可用的 dashboard");
-    return this._modelMutationGate.withProfiles(
-      [name],
-      `defaults:${randomUUID()}`,
-      () => this._putConfigPatch(dash, { agent }),
+    return this._modelMutationGate.withProfiles([name], `defaults:${randomUUID()}`, () =>
+      this._putConfigPatch(dash, { agent }),
     );
   }
 
@@ -4492,10 +5139,8 @@ class HermesBackend extends AgentBackend {
     const { name, dash } = this._settingsDash(opts.profile);
     if (!dash) throw new Error("hermes: 没有可用的 dashboard");
     // 深合并对 list 是整体替换（R272 核实）——顺序即优先级，空数组=清空链。
-    return this._modelMutationGate.withProfiles(
-      [name],
-      `fallbacks:${randomUUID()}`,
-      () => this._putConfigPatch(dash, { fallback_providers: list }),
+    return this._modelMutationGate.withProfiles([name], `fallbacks:${randomUUID()}`, () =>
+      this._putConfigPatch(dash, { fallback_providers: list }),
     );
   }
 
@@ -4503,12 +5148,18 @@ class HermesBackend extends AgentBackend {
     const { name, dash } = this._settingsDash(opts.profile);
     if (!dash) throw new Error("hermes: 没有可用的 dashboard");
     return this._modelMutationGate.withProfiles([name], `moa:${randomUUID()}`, async () => {
-      const { status, body } = await this._httpRequest("PUT", `${dash.baseUrl}/api/model/moa`, {
-        token: dash.token,
-        body: moaConfigToSnake(config),
-        timeoutMs: 15000,
-      }, dash);
-      if (status >= 300) throw new Error(`hermes save moa failed: ${status} ${String(body || "").slice(0, 300)}`);
+      const { status, body } = await this._httpRequest(
+        "PUT",
+        `${dash.baseUrl}/api/model/moa`,
+        {
+          token: dash.token,
+          body: moaConfigToSnake(config),
+          timeoutMs: 15000,
+        },
+        dash,
+      );
+      if (status >= 300)
+        throw new Error(`hermes save moa failed: ${status} ${String(body || "").slice(0, 300)}`);
       try {
         return moaConfigToCamel(JSON.parse(body));
       } catch {
@@ -4563,14 +5214,17 @@ class HermesBackend extends AgentBackend {
     return {
       supported: true,
       ...(typeof j?.id === "string" && j.id ? { id: j.id } : {}),
-      current: j?.current && typeof j.current === "object"
-        ? {
-            provider: String(j.current.provider || ""),
-            model: String(j.current.model || ""),
-            baseUrl: String(j.current.base_url || ""),
-          }
-        : undefined,
-      endpoints: (Array.isArray(j?.endpoints) ? j.endpoints : []).map((e) => this._customEndpointToCamel(e)),
+      current:
+        j?.current && typeof j.current === "object"
+          ? {
+              provider: String(j.current.provider || ""),
+              model: String(j.current.model || ""),
+              baseUrl: String(j.current.base_url || ""),
+            }
+          : undefined,
+      endpoints: (Array.isArray(j?.endpoints) ? j.endpoints : []).map((e) =>
+        this._customEndpointToCamel(e),
+      ),
       form: { apiOptions: [...HERMES_CUSTOM_ENDPOINT_APIS], defaultApi: "" },
     };
   }
@@ -4578,8 +5232,14 @@ class HermesBackend extends AgentBackend {
   _customEndpointToSnake(endpoint = {}) {
     const contextLength = Number(endpoint.contextLength);
     const api = canonicalHermesEndpointApi(endpoint.api);
-    if (endpoint.api !== undefined && (typeof endpoint.api !== "string" || !HERMES_CUSTOM_ENDPOINT_APIS.includes(api))) {
-      throw Object.assign(new Error("不支持的 Hermes API 协议。"), { code: "INVALID_PARAMS", statusCode: 400 });
+    if (
+      endpoint.api !== undefined &&
+      (typeof endpoint.api !== "string" || !HERMES_CUSTOM_ENDPOINT_APIS.includes(api))
+    ) {
+      throw Object.assign(new Error("不支持的 Hermes API 协议。"), {
+        code: "INVALID_PARAMS",
+        statusCode: 400,
+      });
     }
     return {
       ...(typeof endpoint.id === "string" && endpoint.id.trim() ? { id: endpoint.id.trim() } : {}),
@@ -4673,12 +5333,18 @@ class HermesBackend extends AgentBackend {
   // 写路径复用 _removeModelConfigUnlocked 的成熟组合：fresh 读建立条件写快照 →
   // 逐 profile _putProviderEntry（条件写 + 失败聚合，铁律 4）。
   async _saveCustomEndpointModels(endpoint, base) {
-    const selected = [...new Set(endpoint.models.map((m) => String(m || "").trim()).filter(Boolean))];
+    const selected = [
+      ...new Set(endpoint.models.map((m) => String(m || "").trim()).filter(Boolean)),
+    ];
     if (!selected.length) throw new Error("models 不能为空");
     if (!selected.includes(base.model)) selected.unshift(base.model);
     // id 规则与 Hermes _custom_endpoint_id 一致（非字母数字折 -，去首尾，小写）
-    const id = String(endpoint.id || endpoint.name || "")
-      .trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase() || "custom";
+    const id =
+      String(endpoint.id || endpoint.name || "")
+        .trim()
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^[-_]+|[-_]+$/g, "")
+        .toLowerCase() || "custom";
     const byProfile = await this._readProvidersByProfile({ fresh: true, requireComplete: true });
     // 与 R272 的能力降级同语义：dashboard 声明了条件写才走 ETag 条件路，否则
     // 官方同款无锁深合并 PUT（当前线上 Hermes 就是这一档，条件路会直接抛
@@ -4715,7 +5381,11 @@ class HermesBackend extends AgentBackend {
           }
           await this._putProviderEntry(dash, id, entry, opts);
         } catch (err) {
-          if (err?.code === "hermes_conditional_write_unsupported" || err?.code === "hermes_write_conflict") throw err;
+          if (
+            err?.code === "hermes_conditional_write_unsupported" ||
+            err?.code === "hermes_write_conflict"
+          )
+            throw err;
           failures.push(`${profile}: ${err?.message || err}`);
         }
       }),
@@ -4736,7 +5406,8 @@ class HermesBackend extends AgentBackend {
   async saveCustomEndpoint(endpoint, opts = {}) {
     const entries = this._settingsDashes();
     if (!entries.length) throw new Error("hermes: 没有可用的 dashboard");
-    const target = typeof opts.profile === "string" && opts.profile.trim() ? opts.profile.trim() : null;
+    const target =
+      typeof opts.profile === "string" && opts.profile.trim() ? opts.profile.trim() : null;
     const base = this._customEndpointToSnake(endpoint);
     // 带 models 数组 = 端点弹窗的多选保存，走整条目条件写；单模型老形状走下面的
     // 官方 POST（保持 crud-smoke 与旧调用方不变）。
@@ -4758,12 +5429,18 @@ class HermesBackend extends AgentBackend {
             // discover_models=true 时服务端会真探测端点 → 给足余量
             const body = { ...base, make_default: base.make_default === true && name === target };
             try {
-              const r = await this._httpRequest("POST", `${dash.baseUrl}/api/providers/custom-endpoints`, {
-                token: dash.token,
-                body,
-                timeoutMs: 30000,
-              }, dash);
-              if (r.status >= 300) throw new Error(`${r.status} ${String(r.body || "").slice(0, 200)}`);
+              const r = await this._httpRequest(
+                "POST",
+                `${dash.baseUrl}/api/providers/custom-endpoints`,
+                {
+                  token: dash.token,
+                  body,
+                  timeoutMs: 30000,
+                },
+                dash,
+              );
+              if (r.status >= 300)
+                throw new Error(`${r.status} ${String(r.body || "").slice(0, 200)}`);
               return { name, snap: this._customEndpointsResponse(JSON.parse(r.body)) };
             } catch (err) {
               failures.push(`${name}: ${err?.message || err}`);
@@ -4787,11 +5464,19 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "POST",
       `${dash.baseUrl}/api/providers/custom-endpoints/validate`,
-      { token: dash.token, body: this._customEndpointToSnake(endpoint), timeoutMs: 30000 }, dash,
+      { token: dash.token, body: this._customEndpointToSnake(endpoint), timeoutMs: 30000 },
+      dash,
     );
-    if (status >= 300) throw new Error(`hermes validate endpoint failed: ${status} ${String(body || "").slice(0, 300)}`);
+    if (status >= 300)
+      throw new Error(
+        `hermes validate endpoint failed: ${status} ${String(body || "").slice(0, 300)}`,
+      );
     let j = {};
-    try { j = JSON.parse(body); } catch { /* 保底空对象 */ }
+    try {
+      j = JSON.parse(body);
+    } catch {
+      /* 保底空对象 */
+    }
     return {
       ok: j.ok === true,
       reachable: j.reachable === true,
@@ -4809,11 +5494,19 @@ class HermesBackend extends AgentBackend {
       const { status, body } = await this._httpRequest(
         "POST",
         `${dash.baseUrl}/api/providers/custom-endpoints/${encodeURIComponent(endpointId)}/activate`,
-        { token: dash.token, body: {}, timeoutMs: 20000 }, dash,
+        { token: dash.token, body: {}, timeoutMs: 20000 },
+        dash,
       );
-      if (status >= 300) throw new Error(`hermes activate endpoint failed: ${status} ${String(body || "").slice(0, 300)}`);
+      if (status >= 300)
+        throw new Error(
+          `hermes activate endpoint failed: ${status} ${String(body || "").slice(0, 300)}`,
+        );
       let j = {};
-      try { j = JSON.parse(body); } catch { /* 保底空对象 */ }
+      try {
+        j = JSON.parse(body);
+      } catch {
+        /* 保底空对象 */
+      }
       return { ok: true, provider: String(j.provider || endpointId), model: String(j.model || "") };
     });
   }
@@ -4838,10 +5531,15 @@ class HermesBackend extends AgentBackend {
               const r = await this._httpRequest(
                 "DELETE",
                 `${dash.baseUrl}/api/providers/custom-endpoints/${encodeURIComponent(endpointId)}`,
-                { token: dash.token, timeoutMs: 15000 }, dash,
+                { token: dash.token, timeoutMs: 15000 },
+                dash,
               );
-              if (r.status === 404) { ok = true; return; }
-              if (r.status >= 300) throw new Error(`${r.status} ${String(r.body || "").slice(0, 200)}`);
+              if (r.status === 404) {
+                ok = true;
+                return;
+              }
+              if (r.status >= 300)
+                throw new Error(`${r.status} ${String(r.body || "").slice(0, 200)}`);
               ok = true;
             } catch (err) {
               failures.push(`${name}: ${err?.message || err}`);
@@ -4876,8 +5574,9 @@ class HermesBackend extends AgentBackend {
   async _listEnvVarsOf(dash) {
     // 301 条 + PUT /api/config 后的 reconfigure 窗口 → 默认 4s 会超时（模型页据此
     // 判定 provider 是否可编辑，读挂代价大）
-    const { status, body } = await this._dashGet(dash, "/api/env", { timeoutMs: 10000 })
-      .catch(() => ({ status: 0, body: "" }));
+    const { status, body } = await this._dashGet(dash, "/api/env", { timeoutMs: 10000 }).catch(
+      () => ({ status: 0, body: "" }),
+    );
     if (status !== 200) return null;
     try {
       const j = JSON.parse(body);
@@ -4917,7 +5616,11 @@ class HermesBackend extends AgentBackend {
         if (!cur) {
           byKey.set(row.key, row);
         } else if (row.isSet && !cur.isSet) {
-          byKey.set(row.key, { ...cur, isSet: true, redactedValue: cur.redactedValue ?? row.redactedValue });
+          byKey.set(row.key, {
+            ...cur,
+            isSet: true,
+            redactedValue: cur.redactedValue ?? row.redactedValue,
+          });
         }
       }
     }
@@ -4930,10 +5633,15 @@ class HermesBackend extends AgentBackend {
     const failures = [];
     await Promise.all(
       dashes.map(async (dash) => {
-        const { status, body } = await this._httpRequest(method, `${dash.baseUrl}/api/env`, {
-          token: dash.token,
-          body: payload,
-        }, dash).catch((err) => ({ status: 0, body: err?.message || String(err) }));
+        const { status, body } = await this._httpRequest(
+          method,
+          `${dash.baseUrl}/api/env`,
+          {
+            token: dash.token,
+            body: payload,
+          },
+          dash,
+        ).catch((err) => ({ status: 0, body: err?.message || String(err) }));
         if (status >= 200 && status < 300) return;
         // DELETE 是幂等的：Hermes 对 .env 里不存在的键返回 404「not found in .env」。
         // isolated dashboard 各存一份 .env——只在 default 配过的键（如 DEEPSEEK_API_KEY）
@@ -4963,10 +5671,15 @@ class HermesBackend extends AgentBackend {
     let answered = false;
     for (const dash of dashes) {
       try {
-        const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/env/reveal`, {
-          token: dash.token,
-          body: { key },
-        }, dash);
+        const { status, body } = await this._httpRequest(
+          "POST",
+          `${dash.baseUrl}/api/env/reveal`,
+          {
+            token: dash.token,
+            body: { key },
+          },
+          dash,
+        );
         if (status >= 300) {
           lastErr = new Error(`hermes reveal env failed: ${status} ${body}`);
           continue;
@@ -4993,10 +5706,15 @@ class HermesBackend extends AgentBackend {
   async validateProviderCredential(key, value) {
     const dash = this._envDash();
     if (!dash) return { supported: false };
-    const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/providers/validate`, {
-      token: dash.token,
-      body: { key, value: String(value ?? "") },
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      `${dash.baseUrl}/api/providers/validate`,
+      {
+        token: dash.token,
+        body: { key, value: String(value ?? "") },
+      },
+      dash,
+    );
     if (status >= 300) return { supported: true, valid: false, error: String(body).slice(0, 200) };
     try {
       const j = JSON.parse(body);
@@ -5043,7 +5761,10 @@ class HermesBackend extends AgentBackend {
         }).catch(() => ({ status: 0, body: "" }));
         if (status !== 200) return null; // 铁律 4：该 dashboard 读挂 → 静默降级
         try {
-          return { profile: dash.profile || "default", providers: JSON.parse(body).providers || [] };
+          return {
+            profile: dash.profile || "default",
+            providers: JSON.parse(body).providers || [],
+          };
         } catch {
           return null;
         }
@@ -5094,7 +5815,9 @@ class HermesBackend extends AgentBackend {
         if (status >= 200 && status < 300) {
           try {
             if (JSON.parse(body).ok) cleared = true;
-          } catch { /* 非 JSON 也算这一台成功 */ }
+          } catch {
+            /* 非 JSON 也算这一台成功 */
+          }
           return;
         }
         // 400 = 该 profile 本就没连（或该 provider 归外部 CLI 管）→ 无操作，不是失败
@@ -5117,14 +5840,21 @@ class HermesBackend extends AgentBackend {
     let parsed = null;
     try {
       parsed = JSON.parse(resp);
-    } catch { /* 非 JSON 由下面的错误分支处理 */ }
+    } catch {
+      /* 非 JSON 由下面的错误分支处理 */
+    }
     if (status >= 300) {
       throw new Error(parsed?.detail || `hermes oauth ${status}: ${String(resp).slice(0, 200)}`);
     }
     return parsed ?? {};
   }
   async startOAuthLogin(providerId, profile) {
-    const r = await this._oauthCall("POST", profile, `/api/providers/oauth/${encodeURIComponent(providerId)}/start`, {});
+    const r = await this._oauthCall(
+      "POST",
+      profile,
+      `/api/providers/oauth/${encodeURIComponent(providerId)}/start`,
+      {},
+    );
     // snake_case → 前端统一形状；两种 flow 的字段并集（pkce: authUrl / device_code: userCode）
     return {
       sessionId: r.session_id || "",
@@ -5168,7 +5898,10 @@ class HermesBackend extends AgentBackend {
   _usageParts(row) {
     return {
       inputTokens: Number(row?.input_tokens) || 0,
-      outputTokens: Math.max(0, (Number(row?.output_tokens) || 0) - (Number(row?.reasoning_tokens) || 0)),
+      outputTokens: Math.max(
+        0,
+        (Number(row?.output_tokens) || 0) - (Number(row?.reasoning_tokens) || 0),
+      ),
       cacheReadTokens: Number(row?.cache_read_tokens) || 0,
       cacheWriteTokens: Number(row?.cache_write_tokens) || 0,
       reasoningTokens: Number(row?.reasoning_tokens) || 0,
@@ -5181,24 +5914,41 @@ class HermesBackend extends AgentBackend {
   _usageCostInfo(row) {
     const count = Number(row?.entry_count) || 1;
     const parts = this._usageParts(row);
-    if (row?.cost_quality === "missing" || (row?.cost_quality === "estimated" && Number(row.resolved_cost) === 0
-      && Object.values(parts).some(value => value > 0))) {
+    if (
+      row?.cost_quality === "missing" ||
+      (row?.cost_quality === "estimated" &&
+        Number(row.resolved_cost) === 0 &&
+        Object.values(parts).some((value) => value > 0))
+    ) {
       const cost = estimateUsageCost(row.model, parts);
-      return { cost: cost ?? 0, missing: cost === null ? count : 0, estimated: cost === null ? 0 : count };
+      return {
+        cost: cost ?? 0,
+        missing: cost === null ? count : 0,
+        estimated: cost === null ? 0 : count,
+      };
     }
     const cost = this._usageCost(row);
-    const hasTokens = Object.values(parts).some(value => value > 0);
-    const estimated = row?.cost_quality === "estimated"
-      || (!row?.cost_quality && !(Number(row?.actual_cost ?? row?.actual_cost_usd) > 0) && cost > 0);
-    return { cost, missing: !row?.cost_quality && hasTokens && cost === 0 ? count : 0, estimated: estimated ? count : 0 };
+    const hasTokens = Object.values(parts).some((value) => value > 0);
+    const estimated =
+      row?.cost_quality === "estimated" ||
+      (!row?.cost_quality && !(Number(row?.actual_cost ?? row?.actual_cost_usd) > 0) && cost > 0);
+    return {
+      cost,
+      missing: !row?.cost_quality && hasTokens && cost === 0 ? count : 0,
+      estimated: estimated ? count : 0,
+    };
   }
 
   _usageCost(row) {
-    if (row?.cost_quality === "missing" || (row?.cost_quality === "estimated" && Number(row.resolved_cost) === 0))
+    if (
+      row?.cost_quality === "missing" ||
+      (row?.cost_quality === "estimated" && Number(row.resolved_cost) === 0)
+    )
       return estimateUsageCost(row.model, this._usageParts(row)) ?? 0;
     // Local full-history SQL resolves actual-vs-estimated per session before
     // aggregation. Honor its explicit zero as well as mixed paid/estimated rows.
-    if (row?.resolved_cost != null && Number.isFinite(Number(row.resolved_cost))) return Number(row.resolved_cost);
+    if (row?.resolved_cost != null && Number.isFinite(Number(row.resolved_cost)))
+      return Number(row.resolved_cost);
     const actual = Number(row?.actual_cost ?? row?.actual_cost_usd);
     if (Number.isFinite(actual) && actual !== 0) return actual;
     const estimated = Number(row?.estimated_cost ?? row?.estimated_cost_usd ?? row?.cost);
@@ -5210,7 +5960,8 @@ class HermesBackend extends AgentBackend {
     target.inputTokens = (Number(target.inputTokens) || 0) + parts.inputTokens;
     target.outputTokens = (Number(target.outputTokens) || 0) + parts.outputTokens;
     target.cacheReadTokens = (Number(target.cacheReadTokens) || 0) + parts.cacheReadTokens;
-    target.cacheWriteTokens = (Number(target.cacheWriteTokens) || 0) + (parts.cacheWriteTokens || 0);
+    target.cacheWriteTokens =
+      (Number(target.cacheWriteTokens) || 0) + (parts.cacheWriteTokens || 0);
     target.reasoningTokens = (Number(target.reasoningTokens) || 0) + parts.reasoningTokens;
   }
 
@@ -5240,12 +5991,15 @@ class HermesBackend extends AgentBackend {
   }
 
   async _fetchLifetimeUsage(profile, range = "all") {
-    if (this._getConfig().hermesMode === "remote") throw new Error("Hermes remote lifetime usage is unavailable");
+    if (this._getConfig().hermesMode === "remote")
+      throw new Error("Hermes remote lifetime usage is unavailable");
     this._usageHistoryPending ||= new Map();
     const key = `${profile}:${range}`;
     if (!this._usageHistoryPending.has(key)) {
-      const pending = readHermesUsageHistory(path.join(this._hermesHomeForProfile(profile), "state.db"), { range })
-        .finally(() => this._usageHistoryPending.delete(key));
+      const pending = readHermesUsageHistory(
+        path.join(this._hermesHomeForProfile(profile), "state.db"),
+        { range },
+      ).finally(() => this._usageHistoryPending.delete(key));
       this._usageHistoryPending.set(key, pending);
     }
     return this._usageHistoryPending.get(key);
@@ -5261,7 +6015,7 @@ class HermesBackend extends AgentBackend {
     const profiles = local ? [...new Set(this.profileById.values())] : [...this.dashboards.keys()];
     const qs = `?days=${this._usageRangeDays(range)}`;
     await Promise.all(
-      profiles.map(async profile => {
+      profiles.map(async (profile) => {
         const dash = this.dashboards.get(profile);
         const agentId = this._agentIdForRoutableProfile(profile);
         if (!agentId) return;
@@ -5269,30 +6023,38 @@ class HermesBackend extends AgentBackend {
           let j;
           if (local || range === "all") j = await this._fetchLifetimeUsage(profile, range);
           else {
-            const { status, body } = await this._httpGet(`${dash.baseUrl}/api/analytics/usage${qs}`, { token: dash.token }, dash);
+            const { status, body } = await this._httpGet(
+              `${dash.baseUrl}/api/analytics/usage${qs}`,
+              { token: dash.token },
+              dash,
+            );
             if (status !== 200) throw new Error("Hermes usage unavailable");
             j = JSON.parse(body);
           }
           if (!Array.isArray(j?.daily)) throw new Error("Hermes usage response invalid");
           if (j.overlapping_sessions > 0 || (!local && range !== "all")) approximate = true;
-          const source =
-            bySource.get(agentId) ||
-            {
-              id: agentId,
-              label: profile,
-              kind: "profile",
-              backendId: "hermes",
-              profile,
-              totalTokens: 0,
-              totalCost: 0,
-            };
+          const source = bySource.get(agentId) || {
+            id: agentId,
+            label: profile,
+            kind: "profile",
+            backendId: "hermes",
+            profile,
+            totalTokens: 0,
+            totalCost: 0,
+          };
           for (const d of Array.isArray(j.daily) ? j.daily : []) {
             const date = String(d.day || d.date || "");
             if (!date) continue;
             const parts = this._usageParts(d);
             const tok = Object.values(parts).reduce((sum, value) => sum + value, 0);
             const { cost, missing, estimated } = this._usageCostInfo(d);
-            const cur = daily.get(date) || { date, totalTokens: 0, totalCost: 0, missingCostEntries: 0, estimatedCostEntries: 0 };
+            const cur = daily.get(date) || {
+              date,
+              totalTokens: 0,
+              totalCost: 0,
+              missingCostEntries: 0,
+              estimatedCostEntries: 0,
+            };
             cur.missingCostEntries += missing;
             cur.estimatedCostEntries += estimated;
             cur.totalTokens += tok;
@@ -5308,10 +6070,14 @@ class HermesBackend extends AgentBackend {
             const name = m.model || m.name || "unknown";
             const parts = this._usageParts(m);
             const tok =
-              Number(m.total_tokens) ||
-              Object.values(parts).reduce((sum, value) => sum + value, 0);
+              Number(m.total_tokens) || Object.values(parts).reduce((sum, value) => sum + value, 0);
             const cost = this._usageCost(m);
-            const cur = byModel.get(name) || { model: name, provider: m.provider || undefined, totalTokens: 0, totalCost: 0 };
+            const cur = byModel.get(name) || {
+              model: name,
+              provider: m.provider || undefined,
+              totalTokens: 0,
+              totalCost: 0,
+            };
             cur.totalTokens += tok;
             cur.totalCost += cost;
             this._addUsageParts(cur, parts);
@@ -5322,8 +6088,20 @@ class HermesBackend extends AgentBackend {
         }
       }),
     );
-    return { daily, byModel, bySource, availability: profiles.length && !bySource.size ? "unavailable" : failures || approximate ? "partial" : "complete",
-      ...(range === "all" && this._getConfig().hermesMode === "remote" ? { availabilityReason: "unsupported-range" } : {}) };
+    return {
+      daily,
+      byModel,
+      bySource,
+      availability:
+        profiles.length && !bySource.size
+          ? "unavailable"
+          : failures || approximate
+            ? "partial"
+            : "complete",
+      ...(range === "all" && this._getConfig().hermesMode === "remote"
+        ? { availabilityReason: "unsupported-range" }
+        : {}),
+    };
   }
 
   async getUsageSeries(range = "30d") {
@@ -5339,7 +6117,17 @@ class HermesBackend extends AgentBackend {
         acc.estimatedCostEntries += d.estimatedCostEntries || 0;
         return acc;
       },
-      { totalTokens: 0, totalCost: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, missingCostEntries: 0, estimatedCostEntries: 0 },
+      {
+        totalTokens: 0,
+        totalCost: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        missingCostEntries: 0,
+        estimatedCostEntries: 0,
+      },
     );
     return {
       daily: rows,
@@ -5368,8 +6156,11 @@ class HermesBackend extends AgentBackend {
   async _fetchUsageExtras(range) {
     const days = this._usageRangeDays(range);
     const local = this._getConfig().hermesMode !== "remote";
-    const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (days || 1) + 1);
-    const cutoffSec = range === "all" ? 0 : local ? start.getTime() / 1000 : Date.now() / 1000 - days * 86400;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (days || 1) + 1);
+    const cutoffSec =
+      range === "all" ? 0 : local ? start.getTime() / 1000 : Date.now() / 1000 - days * 86400;
     const profiles = local ? [...new Set(this.profileById.values())] : [...this.dashboards.keys()];
     const toolAgg = new Map(); // name -> count
     const modelFull = new Map(); // model -> rank row（analytics/models 全分项）
@@ -5377,7 +6168,7 @@ class HermesBackend extends AgentBackend {
     const modelDay = new Map(); // `${date}|${model}` -> {date, model, tokens, cost}
     const top = [];
     await Promise.all(
-      profiles.map(async profile => {
+      profiles.map(async (profile) => {
         const dash = this.dashboards.get(profile);
         const agentId = this._agentIdForRoutableProfile(profile);
         if (!agentId) return;
@@ -5385,14 +6176,20 @@ class HermesBackend extends AgentBackend {
           this._httpGet(`${dash.baseUrl}${path}`, { token: dash.token, timeoutMs }, dash)
             .then(({ status, body }) => (status === 200 ? JSON.parse(body) : null))
             .catch(() => null);
-        const lifetime = local || range === "all" ? await this._fetchLifetimeUsage(profile, range).catch(() => null) : null;
-        const [usage, models, sess] = local || range === "all" ? [lifetime, lifetime, lifetime] : await Promise.all([
-          get(`/api/analytics/usage?days=${days}`),
-          get(`/api/analytics/models?days=${days}`),
-          // 单页 1000 条覆盖当前量级（实测 total 两百级）;total 超出即截断,
-          // Top 会话/活动计数按已取页近似。
-          get(`/api/sessions?limit=1000`, 10000),
-        ]);
+        const lifetime =
+          local || range === "all"
+            ? await this._fetchLifetimeUsage(profile, range).catch(() => null)
+            : null;
+        const [usage, models, sess] =
+          local || range === "all"
+            ? [lifetime, lifetime, lifetime]
+            : await Promise.all([
+                get(`/api/analytics/usage?days=${days}`),
+                get(`/api/analytics/models?days=${days}`),
+                // 单页 1000 条覆盖当前量级（实测 total 两百级）;total 超出即截断,
+                // Top 会话/活动计数按已取页近似。
+                get(`/api/sessions?limit=1000`, 10000),
+              ]);
         for (const a of lifetime?.day_activity || []) {
           const act = dayAct.get(a.date) || { messages: 0, toolCalls: 0 };
           act.messages += Number(a.messages) || 0;
@@ -5414,12 +6211,15 @@ class HermesBackend extends AgentBackend {
         for (const m of Array.isArray(models?.models) ? models.models : []) {
           const name = m.model || "unknown";
           const parts = this._usageParts(m);
-          const cur =
-            modelFull.get(name) ||
-            { model: name, provider: m.provider || undefined, count: 0, totalTokens: 0, totalCost: 0 };
+          const cur = modelFull.get(name) || {
+            model: name,
+            provider: m.provider || undefined,
+            count: 0,
+            totalTokens: 0,
+            totalCost: 0,
+          };
           this._addUsageParts(cur, parts);
-          cur.totalTokens +=
-            Object.values(parts).reduce((sum, value) => sum + value, 0);
+          cur.totalTokens += Object.values(parts).reduce((sum, value) => sum + value, 0);
           cur.totalCost += this._usageCost(m);
           cur.count += Number(m.api_calls) || 0;
           if (!cur.provider && m.provider) cur.provider = m.provider;
@@ -5478,10 +6278,8 @@ class HermesBackend extends AgentBackend {
   }
 
   async getUsageBreakdown(range = "30d") {
-    const [{ daily, byModel, bySource, availability, availabilityReason }, extras] = await Promise.all([
-      this._fetchUsageAnalytics(range),
-      this._fetchUsageExtras(range),
-    ]);
+    const [{ daily, byModel, bySource, availability, availabilityReason }, extras] =
+      await Promise.all([this._fetchUsageAnalytics(range), this._fetchUsageExtras(range)]);
     // 模型榜优先用 analytics/models 的全分项行（带 cache/provider）,端点缺失
     // （老版本 Hermes）时回退 usage.by_model 聚合。窗口内 0 用量的行过滤掉
     // ——models 端点会把终身用过的模型都列出来,与 OpenClaw 榜口径对齐(R211)。
@@ -5504,7 +6302,14 @@ class HermesBackend extends AgentBackend {
         });
         return acc;
       },
-      { totalTokens: 0, totalCost: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, reasoningTokens: 0 },
+      {
+        totalTokens: 0,
+        totalCost: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        reasoningTokens: 0,
+      },
     );
     // 每日活动 = analytics daily 的 tokens/cost + 会话分桶的消息/工具数（日期并集）。
     const actDates = new Set([...daily.keys(), ...extras.dayAct.keys()]);
@@ -5566,23 +6371,40 @@ class HermesBackend extends AgentBackend {
 
   async getExternalPluginCatalog(input = {}) {
     const query = normalizeExternalPluginQuery(input);
-    const profile = query.agentId !== undefined ? this.profileById.get(query.agentId)
-      : this.dashboards.has("default") ? "default"
-        : this.dashboards.size === 1 ? this.dashboards.keys().next().value : null;
+    const profile =
+      query.agentId !== undefined
+        ? this.profileById.get(query.agentId)
+        : this.dashboards.has("default")
+          ? "default"
+          : this.dashboards.size === 1
+            ? this.dashboards.keys().next().value
+            : null;
     const dash = profile !== null && profile !== undefined ? this.dashboards.get(profile) : null;
-    if (!dash) return unavailableExternalPluginCatalog(this.id, "PLUGIN_EXTERNAL_SCOPE_UNAVAILABLE");
+    if (!dash)
+      return unavailableExternalPluginCatalog(this.id, "PLUGIN_EXTERNAL_SCOPE_UNAVAILABLE");
     const generation = this._lifecycleGeneration;
     const baseUrl = dash.baseUrl;
     const token = dash.token;
     try {
       const [status, inventory] = await Promise.all([
-        this._httpGet(`${baseUrl}/api/status`, { token, timeoutMs: 5000, maxResponseBytes: 64 * 1024 }, dash),
-        this._httpGet(`${baseUrl}/api/dashboard/plugins/hub`, { token, timeoutMs: 5000,
-          maxResponseBytes: EXTERNAL_PLUGIN_RESPONSE_MAX_BYTES }, dash),
+        this._httpGet(
+          `${baseUrl}/api/status`,
+          { token, timeoutMs: 5000, maxResponseBytes: 64 * 1024 },
+          dash,
+        ),
+        this._httpGet(
+          `${baseUrl}/api/dashboard/plugins/hub`,
+          { token, timeoutMs: 5000, maxResponseBytes: EXTERNAL_PLUGIN_RESPONSE_MAX_BYTES },
+          dash,
+        ),
       ]);
-      if (generation !== this._lifecycleGeneration || this.dashboards.get(profile) !== dash
-        || dash.baseUrl !== baseUrl || dash.token !== token
-        || (query.agentId !== undefined && this.profileById.get(query.agentId) !== profile)) {
+      if (
+        generation !== this._lifecycleGeneration ||
+        this.dashboards.get(profile) !== dash ||
+        dash.baseUrl !== baseUrl ||
+        dash.token !== token ||
+        (query.agentId !== undefined && this.profileById.get(query.agentId) !== profile)
+      ) {
         return unavailableExternalPluginCatalog(this.id, "PLUGIN_EXTERNAL_OBSERVATION_STALE");
       }
       if ([404, 405].includes(inventory.status)) {
@@ -5593,19 +6415,32 @@ class HermesBackend extends AgentBackend {
       }
       const host = JSON.parse(status.body);
       return projectHermesExternalPlugins(JSON.parse(inventory.body), {
-        query, scope: [baseUrl, profile], hostVersion: host?.version || host?.hermes_version,
-        connectionGeneration: generation });
+        query,
+        scope: [baseUrl, profile],
+        hostVersion: host?.version || host?.hermes_version,
+        connectionGeneration: generation,
+      });
     } catch (err) {
-      if (["PLUGIN_EXTERNAL_CATALOG_CHANGED", "PLUGIN_EXTERNAL_QUERY_INVALID"].includes(err?.code)) throw err;
-      return unavailableExternalPluginCatalog(this.id,
+      if (["PLUGIN_EXTERNAL_CATALOG_CHANGED", "PLUGIN_EXTERNAL_QUERY_INVALID"].includes(err?.code))
+        throw err;
+      return unavailableExternalPluginCatalog(
+        this.id,
         err?.code === "PLUGIN_EXTERNAL_RESPONSE_INVALID" || err instanceof SyntaxError
-          ? "PLUGIN_EXTERNAL_RESPONSE_INVALID" : "PLUGIN_EXTERNAL_UNAVAILABLE");
+          ? "PLUGIN_EXTERNAL_RESPONSE_INVALID"
+          : "PLUGIN_EXTERNAL_UNAVAILABLE",
+      );
     }
   }
 
-  async previewPluginInstall() { return externalPluginWriteUnsupported(); }
-  async installPlugin() { return externalPluginWriteUnsupported(); }
-  async setPluginInstallationState() { return externalPluginWriteUnsupported(); }
+  async previewPluginInstall() {
+    return externalPluginWriteUnsupported();
+  }
+  async installPlugin() {
+    return externalPluginWriteUnsupported();
+  }
+  async setPluginInstallationState() {
+    return externalPluginWriteUnsupported();
+  }
 
   // ---- skills (management UI, read-only) ----
 
@@ -5616,12 +6451,20 @@ class HermesBackend extends AgentBackend {
     await Promise.all(
       [...this.dashboards.values()].map(async (dash) => {
         try {
-          const { status, body } = await this._httpGet(`${dash.baseUrl}/api/skills`, {
-            token: dash.token,
-          }, dash);
-          if (status !== 200) { if (strict) throw new Error("hermes: Skill inventory unavailable"); return; }
+          const { status, body } = await this._httpGet(
+            `${dash.baseUrl}/api/skills`,
+            {
+              token: dash.token,
+            },
+            dash,
+          );
+          if (status !== 200) {
+            if (strict) throw new Error("hermes: Skill inventory unavailable");
+            return;
+          }
           const j = JSON.parse(body);
-          if (strict && !Array.isArray(j) && !Array.isArray(j.skills)) throw new Error("hermes: Skill inventory invalid");
+          if (strict && !Array.isArray(j) && !Array.isArray(j.skills))
+            throw new Error("hermes: Skill inventory invalid");
           const arr = Array.isArray(j) ? j : Array.isArray(j.skills) ? j.skills : [];
           for (const s of arr) {
             const name = s.name || "";
@@ -5651,7 +6494,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "PUT",
       `${dash.baseUrl}/api/skills/toggle`,
-      { token: dash.token, body: { name, enabled: !!enabled } }, dash,
+      { token: dash.token, body: { name, enabled: !!enabled } },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes toggle skill failed: ${status} ${body}`);
     return { name, enabled: !!enabled };
@@ -5676,7 +6520,8 @@ class HermesBackend extends AgentBackend {
       const qs = params.toString() ? `?${params.toString()}` : "";
       const { status, body } = await this._httpGet(
         `${dash.baseUrl}/api/plugins/kanban/board${qs}`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
       if (status !== 200) return { columns: [] }; // plugin disabled / unavailable
       const j = JSON.parse(body);
@@ -5696,20 +6541,34 @@ class HermesBackend extends AgentBackend {
             tenant: t.tenant || undefined,
             commentCount: typeof t.comment_count === "number" ? t.comment_count : undefined,
             linkCount: t.link_counts
-              ? { parents: Number(t.link_counts.parents || 0), children: Number(t.link_counts.children || 0) }
+              ? {
+                  parents: Number(t.link_counts.parents || 0),
+                  children: Number(t.link_counts.children || 0),
+                }
               : undefined,
-            progress: t.progress && typeof t.progress.total === "number"
-              ? { done: Number(t.progress.done || 0), total: Number(t.progress.total || 0) }
-              : undefined,
-            warnings: t.warnings && t.warnings.count
-              ? { count: Number(t.warnings.count), highestSeverity: String(t.warnings.highest_severity || "warning") }
-              : undefined,
+            progress:
+              t.progress && typeof t.progress.total === "number"
+                ? { done: Number(t.progress.done || 0), total: Number(t.progress.total || 0) }
+                : undefined,
+            warnings:
+              t.warnings && t.warnings.count
+                ? {
+                    count: Number(t.warnings.count),
+                    highestSeverity: String(t.warnings.highest_severity || "warning"),
+                  }
+                : undefined,
             createdAt: epochSecToMs(t.created_at),
             scheduledAt: epochSecToMs(t.scheduled_at ?? t.scheduled_for ?? t.not_before),
             age: t.age
               ? {
-                  createdAgeSeconds: typeof t.age.created_age_seconds === "number" ? t.age.created_age_seconds : undefined,
-                  startedAgeSeconds: typeof t.age.started_age_seconds === "number" ? t.age.started_age_seconds : undefined,
+                  createdAgeSeconds:
+                    typeof t.age.created_age_seconds === "number"
+                      ? t.age.created_age_seconds
+                      : undefined,
+                  startedAgeSeconds:
+                    typeof t.age.started_age_seconds === "number"
+                      ? t.age.started_age_seconds
+                      : undefined,
                 }
               : undefined,
             backendId: "hermes",
@@ -5718,17 +6577,27 @@ class HermesBackend extends AgentBackend {
         // Hermes kanban = full parity surface; the UI gates every control off these flags
         // (no backend special-casing). drag = move (status change), archive = soft-delete.
         capabilities: {
-          kind: "hermes", drag: true, archive: true, hardDelete: true,
-          boards: true, orchestration: true, tenants: true, lanes: true,
-          diagnostics: true, dispatch: true, links: true, progress: true, archived: true,
+          kind: "hermes",
+          drag: true,
+          archive: true,
+          hardDelete: true,
+          boards: true,
+          orchestration: true,
+          tenants: true,
+          lanes: true,
+          diagnostics: true,
+          dispatch: true,
+          links: true,
+          progress: true,
+          archived: true,
           // 官方 kanban 独有的几件事，各只被 UI 消费一次，不做无谓的通用化：
-          attachments: true,        // 抽屉附件区（上传/下载/删）
-          modelOverride: true,      // 每任务模型覆盖（/model-options 目录）
-          boardSettings: true,      // 板设置对话框（名/描述/项目目录）
-          profiles: true,           // 编排面板的 profile 描述编辑
-          homeChannels: true,       // 每任务的 home 频道通知开关
-          completionSummary: true,  // 移到 done 必须填完成摘要
-          bulkDelete: true,         // 批量永久删除 / 垃圾桶拖放
+          attachments: true, // 抽屉附件区（上传/下载/删）
+          modelOverride: true, // 每任务模型覆盖（/model-options 目录）
+          boardSettings: true, // 板设置对话框（名/描述/项目目录）
+          profiles: true, // 编排面板的 profile 描述编辑
+          homeChannels: true, // 每任务的 home 频道通知开关
+          completionSummary: true, // 移到 done 必须填完成摘要
+          bulkDelete: true, // 批量永久删除 / 垃圾桶拖放
           workspaceKinds: ["scratch", "worktree", "dir"],
           // 官方 update_task 直接可设状态白名单：running 走 dispatcher/claim、
           // review 由 worker 提交产生，都不可直接 PATCH（KAN-004）。
@@ -5751,7 +6620,11 @@ class HermesBackend extends AgentBackend {
     if (opts?.board) qs.set("board", opts.board);
     if (opts?.severity) qs.set("severity", opts.severity);
     const q = qs.toString() ? `?${qs.toString()}` : "";
-    const { status, body } = await this._httpGet(this._kanbanUrl(dash, `/diagnostics${q}`), { token: dash.token }, dash);
+    const { status, body } = await this._httpGet(
+      this._kanbanUrl(dash, `/diagnostics${q}`),
+      { token: dash.token },
+      dash,
+    );
     if (status !== 200) throw new Error(`hermes diagnostics failed: ${status}`);
     const rows = JSON.parse(body);
     return (Array.isArray(rows) ? rows : []).map((r) => ({
@@ -5770,21 +6643,35 @@ class HermesBackend extends AgentBackend {
   // ---- multi-board (Slice 4) ----
   async getBoards({ strict = false } = {}) {
     const dash = this._kanbanDash();
-    if (!dash) { if (strict) throw new Error("hermes: Board inventory unavailable"); return []; }
+    if (!dash) {
+      if (strict) throw new Error("hermes: Board inventory unavailable");
+      return [];
+    }
     try {
-      const { status, body } = await this._httpGet(this._kanbanUrl(dash, "/boards"), { token: dash.token }, dash);
-      if (status !== 200) { if (strict) throw new Error("hermes: Board inventory unavailable"); return []; }
+      const { status, body } = await this._httpGet(
+        this._kanbanUrl(dash, "/boards"),
+        { token: dash.token },
+        dash,
+      );
+      if (status !== 200) {
+        if (strict) throw new Error("hermes: Board inventory unavailable");
+        return [];
+      }
       const j = JSON.parse(body);
-      if (strict && !Array.isArray(j) && !Array.isArray(j.boards)) throw new Error("hermes: Board inventory invalid");
+      if (strict && !Array.isArray(j) && !Array.isArray(j.boards))
+        throw new Error("hermes: Board inventory invalid");
       const arr = Array.isArray(j) ? j : Array.isArray(j.boards) ? j.boards : [];
       return arr.map((b) => ({
         slug: String(b.slug ?? ""),
         name: b.name || b.slug || "",
         description: b.description || undefined,
         icon: b.icon || undefined,
-        total: typeof b.total === "number"
-          ? b.total
-          : b.counts ? Object.values(b.counts).reduce((s, n) => s + Number(n || 0), 0) : 0,
+        total:
+          typeof b.total === "number"
+            ? b.total
+            : b.counts
+              ? Object.values(b.counts).reduce((s, n) => s + Number(n || 0), 0)
+              : 0,
         current: !!b.is_current,
         backendId: "hermes",
         // 板级项目目录 + 由它推导的工作区类型（git 仓 → worktree，普通目录 → dir，
@@ -5803,27 +6690,41 @@ class HermesBackend extends AgentBackend {
     if (!dash) throw new Error("hermes: 没有可用的看板");
     const slug = String(spec?.slug || "").trim();
     if (!slug) throw new Error("看板 slug 不能为空");
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, "/boards"), {
-      token: dash.token,
-      body: {
-        slug,
-        name: spec?.name || undefined,
-        description: spec?.description || undefined,
-        icon: spec?.icon || undefined,
-        default_workdir: spec?.defaultWorkdir || undefined,
-        switch: spec?.switch !== false,
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, "/boards"),
+      {
+        token: dash.token,
+        body: {
+          slug,
+          name: spec?.name || undefined,
+          description: spec?.description || undefined,
+          icon: spec?.icon || undefined,
+          default_workdir: spec?.defaultWorkdir || undefined,
+          switch: spec?.switch !== false,
+        },
       },
-    }, dash);
+      dash,
+    );
     if (status >= 300) throw new Error(kanbanDetail(body));
     let j = {};
-    try { j = JSON.parse(body); } catch { /* tolerate empty */ }
+    try {
+      j = JSON.parse(body);
+    } catch {
+      /* tolerate empty */
+    }
     return { slug: String(j.slug || slug), name: j.name || spec?.name || slug };
   }
 
   async switchBoard(slug) {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, `/boards/${encodeURIComponent(slug)}/switch`), { token: dash.token }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/boards/${encodeURIComponent(slug)}/switch`),
+      { token: dash.token },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes switch board failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -5832,7 +6733,12 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
     if (slug === "default") throw new Error("default 看板不可删除");
-    const { status, body } = await this._httpRequest("DELETE", this._kanbanUrl(dash, `/boards/${encodeURIComponent(slug)}${hard ? "?delete=true" : ""}`), { token: dash.token }, dash);
+    const { status, body } = await this._httpRequest(
+      "DELETE",
+      this._kanbanUrl(dash, `/boards/${encodeURIComponent(slug)}${hard ? "?delete=true" : ""}`),
+      { token: dash.token },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes delete board failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -5841,7 +6747,11 @@ class HermesBackend extends AgentBackend {
   async getOrchestration() {
     const dash = this._kanbanDash();
     if (!dash) return { autoDecompose: false, autoPromoteChildren: false };
-    const { status, body } = await this._httpGet(this._kanbanUrl(dash, "/orchestration"), { token: dash.token }, dash);
+    const { status, body } = await this._httpGet(
+      this._kanbanUrl(dash, "/orchestration"),
+      { token: dash.token },
+      dash,
+    );
     if (status !== 200) throw new Error(`hermes orchestration failed: ${status}`);
     const j = JSON.parse(body);
     return {
@@ -5859,11 +6769,18 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
     const body = {};
-    if (patch.orchestratorProfile !== undefined) body.orchestrator_profile = patch.orchestratorProfile || null;
+    if (patch.orchestratorProfile !== undefined)
+      body.orchestrator_profile = patch.orchestratorProfile || null;
     if (patch.defaultAssignee !== undefined) body.default_assignee = patch.defaultAssignee || null;
     if (typeof patch.autoDecompose === "boolean") body.auto_decompose = patch.autoDecompose;
-    if (typeof patch.autoPromoteChildren === "boolean") body.auto_promote_children = patch.autoPromoteChildren;
-    const { status, body: resp } = await this._httpRequest("PUT", this._kanbanUrl(dash, "/orchestration"), { token: dash.token, body }, dash);
+    if (typeof patch.autoPromoteChildren === "boolean")
+      body.auto_promote_children = patch.autoPromoteChildren;
+    const { status, body: resp } = await this._httpRequest(
+      "PUT",
+      this._kanbanUrl(dash, "/orchestration"),
+      { token: dash.token, body },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes set orchestration failed: ${status} ${resp}`);
     return this.getOrchestration();
   }
@@ -5873,9 +6790,15 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
     if (!parent || !child) throw new Error("依赖需要父/子任务 id");
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, `/links${kanbanBoardQ(opts)}`), {
-      token: dash.token, body: { parent_id: String(parent), child_id: String(child) },
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/links${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+        body: { parent_id: String(parent), child_id: String(child) },
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes add link failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -5884,7 +6807,12 @@ class HermesBackend extends AgentBackend {
     if (!dash) throw new Error("hermes: 没有可用的看板");
     // DELETE /links takes parent_id/child_id as QUERY params (not a body).
     const q = `?parent_id=${encodeURIComponent(String(parent))}&child_id=${encodeURIComponent(String(child))}${kanbanBoardQ(opts, "&")}`;
-    const { status, body } = await this._httpRequest("DELETE", this._kanbanUrl(dash, `/links${q}`), { token: dash.token }, dash);
+    const { status, body } = await this._httpRequest(
+      "DELETE",
+      this._kanbanUrl(dash, `/links${q}`),
+      { token: dash.token },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes remove link failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -5894,9 +6822,15 @@ class HermesBackend extends AgentBackend {
     // 官方 ReassignBody 是 {profile, reclaim_first}（""/null = 解除指派）；旧的
     // {assignee, reclaim} 键会被上游静默忽略，等效 profile=None → 每次"重新指派"
     // 实际执行解除指派（KAN-002）。
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/reassign${kanbanBoardQ(opts)}`), {
-      token: dash.token, body: { profile: assignee || null, reclaim_first: !!reclaim },
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/reassign${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+        body: { profile: assignee || null, reclaim_first: !!reclaim },
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes reassign failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -5905,9 +6839,15 @@ class HermesBackend extends AgentBackend {
     if (!dash) throw new Error("hermes: 没有可用的看板");
     // 官方 reclaim_task_endpoint 的 ReclaimBody 是必需 body 参数——不带 JSON body
     // 一律 422（KAN-003）。字段全可选，body 本身不能省。
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/reclaim${kanbanBoardQ(opts)}`), {
-      token: dash.token, body: { reason: "dashboard" },
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/reclaim${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+        body: { reason: "dashboard" },
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes reclaim failed: ${status} ${body}`);
     return { ok: true };
   }
@@ -5919,7 +6859,11 @@ class HermesBackend extends AgentBackend {
     if (!dash) return { content: "", exists: false };
     const tail = Number(opts?.tail) > 0 ? Number(opts.tail) : 100000;
     const q = `?tail=${tail}${kanbanBoardQ(opts, "&")}`;
-    const { status, body } = await this._httpGet(this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/log${q}`), { token: dash.token }, dash);
+    const { status, body } = await this._httpGet(
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/log${q}`),
+      { token: dash.token },
+      dash,
+    );
     if (status !== 200) return { content: "", exists: false };
     try {
       const j = JSON.parse(body);
@@ -5955,12 +6899,23 @@ class HermesBackend extends AgentBackend {
     if (typeof p.modelOverride === "string") payload.model_override = p.modelOverride;
     if (typeof p.providerOverride === "string") payload.provider_override = p.providerOverride;
     if (p.clearModelOverride) payload.clear_model_override = true;
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, `/tasks/bulk${kanbanBoardQ(opts)}`), {
-      token: dash.token, body: payload, timeoutMs: 30000,
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/tasks/bulk${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+        body: payload,
+        timeoutMs: 30000,
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes bulk failed: ${kanbanDetail(body)}`);
     let rows = [];
-    try { rows = JSON.parse(body).results || []; } catch { /* 容忍空体 */ }
+    try {
+      rows = JSON.parse(body).results || [];
+    } catch {
+      /* 容忍空体 */
+    }
     const failedRows = rows.filter((r) => r && r.ok === false);
     return {
       ok: true,
@@ -5977,7 +6932,11 @@ class HermesBackend extends AgentBackend {
     if (!Array.isArray(ids) || !ids.length) throw new Error("bulk: 没有选中任务");
     const results = await Promise.allSettled(ids.map((id) => this.deleteTask(String(id), opts)));
     const failed = results
-      .map((r, i) => (r.status === "rejected" ? { id: String(ids[i]), reason: String(r.reason?.message || r.reason) } : null))
+      .map((r, i) =>
+        r.status === "rejected"
+          ? { id: String(ids[i]), reason: String(r.reason?.message || r.reason) }
+          : null,
+      )
       .filter(Boolean);
     return {
       ok: true,
@@ -5995,7 +6954,11 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) return null;
     try {
-      const { status, body } = await this._httpGet(this._kanbanUrl(dash, "/config"), { token: dash.token }, dash);
+      const { status, body } = await this._httpGet(
+        this._kanbanUrl(dash, "/config"),
+        { token: dash.token },
+        dash,
+      );
       if (status !== 200) return null;
       const j = JSON.parse(body);
       return {
@@ -6018,9 +6981,13 @@ class HermesBackend extends AgentBackend {
     if (patch?.description !== undefined) body.description = patch.description || undefined;
     if (patch?.icon !== undefined) body.icon = patch.icon || undefined;
     // 官方：default_workdir 无条件送——""=清除，绝对路径=服务端校验后设置。
-    if (patch?.defaultWorkdir !== undefined) body.default_workdir = String(patch.defaultWorkdir ?? "");
+    if (patch?.defaultWorkdir !== undefined)
+      body.default_workdir = String(patch.defaultWorkdir ?? "");
     const { status, body: resp } = await this._httpRequest(
-      "PATCH", this._kanbanUrl(dash, `/boards/${encodeURIComponent(slug)}`), { token: dash.token, body }, dash,
+      "PATCH",
+      this._kanbanUrl(dash, `/boards/${encodeURIComponent(slug)}`),
+      { token: dash.token, body },
+      dash,
     );
     if (status >= 300) throw new Error(kanbanDetail(resp));
     return { ok: true };
@@ -6030,7 +6997,11 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) return [];
     try {
-      const { status, body } = await this._httpGet(this._kanbanUrl(dash, "/profiles"), { token: dash.token }, dash);
+      const { status, body } = await this._httpGet(
+        this._kanbanUrl(dash, "/profiles"),
+        { token: dash.token },
+        dash,
+      );
       if (status !== 200) return [];
       const j = JSON.parse(body);
       const arr = Array.isArray(j) ? j : Array.isArray(j.profiles) ? j.profiles : [];
@@ -6053,8 +7024,10 @@ class HermesBackend extends AgentBackend {
     if (!dash) throw new Error("hermes: 没有可用的看板");
     if (!name) throw new Error("profile 名不能为空");
     const { status, body } = await this._httpRequest(
-      "PATCH", this._kanbanUrl(dash, `/profiles/${encodeURIComponent(name)}`),
-      { token: dash.token, body: { description: String(patch?.description ?? "") } }, dash,
+      "PATCH",
+      this._kanbanUrl(dash, `/profiles/${encodeURIComponent(name)}`),
+      { token: dash.token, body: { description: String(patch?.description ?? "") } },
+      dash,
     );
     if (status >= 300) throw new Error(kanbanDetail(body));
     return { ok: true };
@@ -6067,8 +7040,10 @@ class HermesBackend extends AgentBackend {
     if (!dash) throw new Error("hermes: 没有可用的看板");
     if (!name) throw new Error("profile 名不能为空");
     const { status, body } = await this._httpRequest(
-      "POST", this._kanbanUrl(dash, `/profiles/${encodeURIComponent(name)}/describe-auto`),
-      { token: dash.token, body: { overwrite: !!overwrite }, timeoutMs: 180000 }, dash,
+      "POST",
+      this._kanbanUrl(dash, `/profiles/${encodeURIComponent(name)}/describe-auto`),
+      { token: dash.token, body: { overwrite: !!overwrite }, timeoutMs: 180000 },
+      dash,
     );
     if (status >= 300) throw new Error(kanbanDetail(body));
     try {
@@ -6085,15 +7060,21 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) return { providers: [] };
     try {
-      const { status, body } = await this._httpGet(this._kanbanUrl(dash, "/model-options"), { token: dash.token, timeoutMs: 15000 }, dash);
+      const { status, body } = await this._httpGet(
+        this._kanbanUrl(dash, "/model-options"),
+        { token: dash.token, timeoutMs: 15000 },
+        dash,
+      );
       if (status !== 200) return { providers: [] };
       const j = JSON.parse(body);
       return {
-        providers: (Array.isArray(j.providers) ? j.providers : []).map((p) => ({
-          slug: String(p.slug ?? ""),
-          label: p.label || p.slug || "",
-          models: (Array.isArray(p.models) ? p.models : []).map(String),
-        })).filter((p) => p.slug && p.models.length),
+        providers: (Array.isArray(j.providers) ? j.providers : [])
+          .map((p) => ({
+            slug: String(p.slug ?? ""),
+            label: p.label || p.slug || "",
+            models: (Array.isArray(p.models) ? p.models : []).map(String),
+          }))
+          .filter((p) => p.slug && p.models.length),
       };
     } catch {
       return { providers: [] };
@@ -6105,7 +7086,9 @@ class HermesBackend extends AgentBackend {
     if (!dash) return [];
     try {
       const { status, body } = await this._httpGet(
-        this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/attachments${kanbanBoardQ(opts)}`), { token: dash.token }, dash,
+        this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/attachments${kanbanBoardQ(opts)}`),
+        { token: dash.token },
+        dash,
       );
       if (status !== 200) return [];
       return hermesAttachments(JSON.parse(body).attachments);
@@ -6123,13 +7106,17 @@ class HermesBackend extends AgentBackend {
     }
     const { contentType, payload } = multipartFile("file", file);
     const { status, data } = await this._httpRaw(
-      "POST", this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/attachments${kanbanBoardQ(opts)}`),
-      { token: dash.token, contentType, payload, timeoutMs: 120000 }, dash,
+      "POST",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/attachments${kanbanBoardQ(opts)}`),
+      { token: dash.token, contentType, payload, timeoutMs: 120000 },
+      dash,
     );
     const text = data.toString("utf8");
     if (status >= 300) throw new Error(kanbanDetail(text));
     try {
-      return hermesAttachments([JSON.parse(text).attachment])[0] || { id: "", filename: file.filename };
+      return (
+        hermesAttachments([JSON.parse(text).attachment])[0] || { id: "", filename: file.filename }
+      );
     } catch {
       return { id: "", filename: file.filename };
     }
@@ -6139,8 +7126,13 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
     const { status, data, headers } = await this._httpRaw(
-      "GET", this._kanbanUrl(dash, `/attachments/${encodeURIComponent(attachmentId)}${kanbanBoardQ(opts)}`),
-      { token: dash.token, timeoutMs: 120000, maxResponseBytes: HERMES_ATTACHMENT_MAX_BYTES }, dash,
+      "GET",
+      this._kanbanUrl(
+        dash,
+        `/attachments/${encodeURIComponent(attachmentId)}${kanbanBoardQ(opts)}`,
+      ),
+      { token: dash.token, timeoutMs: 120000, maxResponseBytes: HERMES_ATTACHMENT_MAX_BYTES },
+      dash,
     );
     if (status >= 300) throw new Error(kanbanDetail(data.toString("utf8")));
     const disp = String(headers?.["content-disposition"] || "");
@@ -6155,8 +7147,13 @@ class HermesBackend extends AgentBackend {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
     const { status, body } = await this._httpRequest(
-      "DELETE", this._kanbanUrl(dash, `/attachments/${encodeURIComponent(attachmentId)}${kanbanBoardQ(opts)}`),
-      { token: dash.token }, dash,
+      "DELETE",
+      this._kanbanUrl(
+        dash,
+        `/attachments/${encodeURIComponent(attachmentId)}${kanbanBoardQ(opts)}`,
+      ),
+      { token: dash.token },
+      dash,
     );
     if (status >= 300) throw new Error(kanbanDetail(body));
     return { ok: true };
@@ -6169,16 +7166,22 @@ class HermesBackend extends AgentBackend {
     if (!dash) return [];
     try {
       const q = `?task_id=${encodeURIComponent(id)}${kanbanBoardQ(opts, "&")}`;
-      const { status, body } = await this._httpGet(this._kanbanUrl(dash, `/home-channels${q}`), { token: dash.token }, dash);
+      const { status, body } = await this._httpGet(
+        this._kanbanUrl(dash, `/home-channels${q}`),
+        { token: dash.token },
+        dash,
+      );
       if (status !== 200) return [];
       const j = JSON.parse(body);
-      return (Array.isArray(j.home_channels) ? j.home_channels : []).map((c) => ({
-        platform: String(c.platform ?? ""),
-        name: c.name || undefined,
-        chatId: c.chat_id != null ? String(c.chat_id) : undefined,
-        threadId: c.thread_id ? String(c.thread_id) : undefined,
-        subscribed: !!c.subscribed,
-      })).filter((c) => c.platform);
+      return (Array.isArray(j.home_channels) ? j.home_channels : [])
+        .map((c) => ({
+          platform: String(c.platform ?? ""),
+          name: c.name || undefined,
+          chatId: c.chat_id != null ? String(c.chat_id) : undefined,
+          threadId: c.thread_id ? String(c.thread_id) : undefined,
+          subscribed: !!c.subscribed,
+        }))
+        .filter((c) => c.platform);
     } catch {
       return [];
     }
@@ -6192,7 +7195,12 @@ class HermesBackend extends AgentBackend {
       dash,
       `/tasks/${encodeURIComponent(id)}/home-subscribe/${encodeURIComponent(platform)}${kanbanBoardQ(opts)}`,
     );
-    const { status, body } = await this._httpRequest(subscribed ? "POST" : "DELETE", url, { token: dash.token }, dash);
+    const { status, body } = await this._httpRequest(
+      subscribed ? "POST" : "DELETE",
+      url,
+      { token: dash.token },
+      dash,
+    );
     if (status >= 300) throw new Error(kanbanDetail(body));
     return { ok: true };
   }
@@ -6213,13 +7221,15 @@ class HermesBackend extends AgentBackend {
     }
     const rows = await this._getDashboardStatusRows();
     const overall = rows.some((d) => d.connected);
-    const targets = [{
-      targetType: "backend",
-      targetId: this.id,
-      backendId: this.id,
-      state: overall ? "connected" : "disconnected",
-      reason: overall ? undefined : this.lastError || undefined,
-    }];
+    const targets = [
+      {
+        targetType: "backend",
+        targetId: this.id,
+        backendId: this.id,
+        state: overall ? "connected" : "disconnected",
+        reason: overall ? undefined : this.lastError || undefined,
+      },
+    ];
     for (const d of rows) {
       targets.push({
         targetType: "profile-dashboard",
@@ -6239,7 +7249,9 @@ class HermesBackend extends AgentBackend {
       const events = new Map();
       this._memDashboardJournal = {
         getKanbanCursor: (k) => cursors.get(k),
-        setKanbanCursor: (k, v) => { if (Number.isFinite(v)) cursors.set(k, v); },
+        setKanbanCursor: (k, v) => {
+          if (Number.isFinite(v)) cursors.set(k, v);
+        },
         appendKanbanEvents: (k, rows, { dayStartMs = 0 } = {}) => {
           const merged = new Map();
           for (const row of [...(events.get(k) || []), ...(rows || [])]) {
@@ -6276,12 +7288,17 @@ class HermesBackend extends AgentBackend {
     let board;
     try {
       // include_archived：归档任务的标题也要能查到（今天的 archived 事件很常见）
-      board = await this._httpGetJson(this._kanbanUrl(dash, "/board?include_archived=true"), dash.token, dash);
+      board = await this._httpGetJson(
+        this._kanbanUrl(dash, "/board?include_archived=true"),
+        dash.token,
+        dash,
+      );
     } catch {
       return { supported: false, reason: "unavailable", items: [] };
     }
     if (board.status === 404) return { supported: false, reason: "unsupported", items: [] }; // 插件禁用
-    if (board.status !== 200 || !board.json) return { supported: false, reason: "unavailable", items: [] };
+    if (board.status !== 200 || !board.json)
+      return { supported: false, reason: "unavailable", items: [] };
     const latest = Number(board.json.latest_event_id) || 0;
     const titleByTaskId = new Map();
     for (const col of Array.isArray(board.json.columns) ? board.json.columns : []) {
@@ -6298,20 +7315,27 @@ class HermesBackend extends AgentBackend {
     if (latest > start) {
       const target = this._captureKanbanStream(dash);
       const drained = await this._drainKanbanEvents({
-        ...target, dashboard: dash,
+        ...target,
+        dashboard: dash,
         since: start,
         latest,
         deadlineMs: this._kanbanDrainDeadlineMs || 5000,
       });
       if (drained.retired) return { supported: false, reason: "unavailable", items: [] };
       target.assertCurrent?.();
-      if (drained.rows.length) journal.appendKanbanEvents(key, drained.rows, { dayStartMs: sinceMs });
+      if (drained.rows.length)
+        journal.appendKanbanEvents(key, drained.rows, { dayStartMs: sinceMs });
       if (drained.cursor > start) journal.setKanbanCursor(key, drained.cursor);
       if (!drained.complete) truncated = true;
     }
     const items = [];
     for (const row of journal.getKanbanEvents(key)) {
-      const a = hermesKanbanEventToActivity(row, { profile, backendId: this.id, titleByTaskId, agentId });
+      const a = hermesKanbanEventToActivity(row, {
+        profile,
+        backendId: this.id,
+        titleByTaskId,
+        agentId,
+      });
       if (a && a.occurredAt >= sinceMs) items.push(a);
     }
     const res = { supported: true, items };
@@ -6323,14 +7347,22 @@ class HermesBackend extends AgentBackend {
   _drainKanbanEvents({ wsUrl, token, since, latest, deadlineMs, dashboard }) {
     let binding;
     const assertCurrent = () => {
-      if (!binding && this._localRuntime.isManaged()) throw new Error("Managed event stream is unbound");
-      if (binding && (binding.wsUrl !== wsUrl || binding.token !== token || binding.assertCurrent?.() !== true)) {
+      if (!binding && this._localRuntime.isManaged())
+        throw new Error("Managed event stream is unbound");
+      if (
+        binding &&
+        (binding.wsUrl !== wsUrl || binding.token !== token || binding.assertCurrent?.() !== true)
+      ) {
         throw new Error("Hermes event stream retired");
       }
       return true;
     };
-    try { binding = dashboard ? this._captureKanbanStream(dashboard) : null; assertCurrent(); }
-    catch { return Promise.resolve({ rows: [], cursor: since, complete: false, retired: true }); }
+    try {
+      binding = dashboard ? this._captureKanbanStream(dashboard) : null;
+      assertCurrent();
+    } catch {
+      return Promise.resolve({ rows: [], cursor: since, complete: false, retired: true });
+    }
     return new Promise((resolve) => {
       const rows = [];
       let cursor = since;
@@ -6341,11 +7373,22 @@ class HermesBackend extends AgentBackend {
         if (settled) return;
         settled = true;
         let retired = false;
-        try { assertCurrent(); } catch { retired = true; }
+        try {
+          assertCurrent();
+        } catch {
+          retired = true;
+        }
         if (timer) clearTimeout(timer);
-        try { if (ws) ws.terminate(); } catch { /* closing */ }
-        resolve(retired ? { rows: [], cursor: since, complete: false, retired: true }
-          : { rows, cursor, complete });
+        try {
+          if (ws) ws.terminate();
+        } catch {
+          /* closing */
+        }
+        resolve(
+          retired
+            ? { rows: [], cursor: since, complete: false, retired: true }
+            : { rows, cursor, complete },
+        );
       };
       try {
         const url = new URL(wsUrl);
@@ -6354,18 +7397,32 @@ class HermesBackend extends AgentBackend {
         const outgoing = url.toString();
         assertCurrent();
         ws = new WebSocket(outgoing);
-      } catch { return done(false); }
+      } catch {
+        return done(false);
+      }
       timer = setTimeout(() => done(false), deadlineMs);
       if (typeof timer.unref === "function") timer.unref();
-      ws.on("open", () => { try { assertCurrent(); } catch { done(false); } });
+      ws.on("open", () => {
+        try {
+          assertCurrent();
+        } catch {
+          done(false);
+        }
+      });
       ws.on("message", (data) => {
         if (settled) return;
-        try { assertCurrent(); } catch { return done(false); }
+        try {
+          assertCurrent();
+        } catch {
+          return done(false);
+        }
         try {
           const frame = JSON.parse(data.toString());
           if (Array.isArray(frame.events)) rows.push(...frame.events);
           if (Number.isFinite(frame.cursor)) cursor = Math.max(cursor, frame.cursor);
-        } catch { /* 非 JSON 帧忽略 */ }
+        } catch {
+          /* 非 JSON 帧忽略 */
+        }
         if (cursor >= latest) done(true);
       });
       ws.on("error", () => done(false));
@@ -6379,15 +7436,23 @@ class HermesBackend extends AgentBackend {
     const assertCurrent = () => {
       if (managed) {
         this._localRuntime.assertDashboard(dash);
-        if (generation !== this._lifecycleGeneration || this.dashboards.get(dash?.profile) !== dash) {
-          throw Object.assign(new Error("Hermes 运行环境已变化"), { code: "MANAGED_HERMES_HOST_UNAVAILABLE", status: 503 });
+        if (
+          generation !== this._lifecycleGeneration ||
+          this.dashboards.get(dash?.profile) !== dash
+        ) {
+          throw Object.assign(new Error("Hermes 运行环境已变化"), {
+            code: "MANAGED_HERMES_HOST_UNAVAILABLE",
+            status: 503,
+          });
         }
       }
       return true;
     };
     assertCurrent();
     const token = dash.token || "";
-    const url = new URL(this._localRuntime.requestUrl(dash, `${dash.baseUrl}/api/plugins/kanban/events`));
+    const url = new URL(
+      this._localRuntime.requestUrl(dash, `${dash.baseUrl}/api/plugins/kanban/events`),
+    );
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     assertCurrent();
     return Object.freeze({ wsUrl: url.toString(), token, assertCurrent });
@@ -6399,15 +7464,21 @@ class HermesBackend extends AgentBackend {
     try {
       const dash = this._kanbanDash();
       return dash ? this._captureKanbanStream(dash) : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
 
   async getTask(id, opts) {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
-    const { status, body } = await this._httpGet(this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`), {
-      token: dash.token,
-    }, dash);
+    const { status, body } = await this._httpGet(
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+      },
+      dash,
+    );
     if (status !== 200) throw new Error(`hermes get task failed: ${status}`);
     const j = JSON.parse(body);
     const t = j.task || {};
@@ -6500,7 +7571,8 @@ class HermesBackend extends AgentBackend {
     const { status, body: resp } = await this._httpRequest(
       "POST",
       this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/comments${kanbanBoardQ(opts)}`),
-      { token: dash.token, body: { body: String(body), author: author || "dashboard" } }, dash,
+      { token: dash.token, body: { body: String(body), author: author || "dashboard" } },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes add comment failed: ${status} ${resp}`);
     return { ok: true };
@@ -6518,7 +7590,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "POST",
       this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}/${action}${kanbanBoardQ(opts)}`),
-      { token: dash.token, body: { author: "dashboard" }, timeoutMs: 180000 }, dash,
+      { token: dash.token, body: { author: "dashboard" }, timeoutMs: 180000 },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes ${action} failed: ${status} ${body}`);
     try {
@@ -6539,46 +7612,63 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "POST",
       this._kanbanUrl(dash, `/dispatch?max=${max}&dry_run=${dryRun}`),
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes dispatch failed: ${status} ${body}`);
     let j = {};
-    try { j = JSON.parse(body); } catch { /* tolerate empty body */ }
+    try {
+      j = JSON.parse(body);
+    } catch {
+      /* tolerate empty body */
+    }
     return {
       claimed: Number(j.claimed || 0),
       spawned: Number(j.spawned || 0),
       spawnErrors: Number(j.spawn_errors || 0),
-      oldestReadyAgeSeconds: typeof j.oldest_ready_age_seconds === "number" ? j.oldest_ready_age_seconds : undefined,
+      oldestReadyAgeSeconds:
+        typeof j.oldest_ready_age_seconds === "number" ? j.oldest_ready_age_seconds : undefined,
     };
   }
 
   async createTask(spec, opts) {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
-    const { status, body } = await this._httpRequest("POST", this._kanbanUrl(dash, `/tasks${kanbanBoardQ(opts)}`), {
-      token: dash.token,
-      body: {
-        title: spec?.title || "(无标题)",
-        body: spec?.body || undefined,
-        assignee: spec?.assignee || undefined,
-        priority: typeof spec?.priority === "number" ? spec.priority : 0,
-        tenant: spec?.tenant || undefined,
-        skills: Array.isArray(spec?.skills) && spec.skills.length ? spec.skills : undefined,
-        goal_mode: spec?.goalMode || undefined,
-        goal_max_turns: typeof spec?.goalMaxTurns === "number" ? spec.goalMaxTurns : undefined,
-        // 工作区：scratch=完成即删（官方默认），worktree/dir=保留。只在非默认时送，
-        // 与官方保持同样的小请求体（旧 dispatcher 忽略未知键更安全）。
-        workspace_kind: spec?.workspaceKind && spec.workspaceKind !== "scratch" ? spec.workspaceKind : undefined,
-        workspace_path: spec?.workspacePath || undefined,
-        parents: Array.isArray(spec?.parents) && spec.parents.length ? spec.parents.map(String) : undefined,
-        // triage=true 让上游把卡放进 triage 列（列 + 建卡时由调用方按列传）。
-        triage: spec?.triage || undefined,
-        model_override: spec?.modelOverride || undefined,
-        provider_override: spec?.providerOverride || undefined,
+    const { status, body } = await this._httpRequest(
+      "POST",
+      this._kanbanUrl(dash, `/tasks${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+        body: {
+          title: spec?.title || "(无标题)",
+          body: spec?.body || undefined,
+          assignee: spec?.assignee || undefined,
+          priority: typeof spec?.priority === "number" ? spec.priority : 0,
+          tenant: spec?.tenant || undefined,
+          skills: Array.isArray(spec?.skills) && spec.skills.length ? spec.skills : undefined,
+          goal_mode: spec?.goalMode || undefined,
+          goal_max_turns: typeof spec?.goalMaxTurns === "number" ? spec.goalMaxTurns : undefined,
+          // 工作区：scratch=完成即删（官方默认），worktree/dir=保留。只在非默认时送，
+          // 与官方保持同样的小请求体（旧 dispatcher 忽略未知键更安全）。
+          workspace_kind:
+            spec?.workspaceKind && spec.workspaceKind !== "scratch"
+              ? spec.workspaceKind
+              : undefined,
+          workspace_path: spec?.workspacePath || undefined,
+          parents:
+            Array.isArray(spec?.parents) && spec.parents.length
+              ? spec.parents.map(String)
+              : undefined,
+          // triage=true 让上游把卡放进 triage 列（列 + 建卡时由调用方按列传）。
+          triage: spec?.triage || undefined,
+          model_override: spec?.modelOverride || undefined,
+          provider_override: spec?.providerOverride || undefined,
+        },
       },
-    }, dash);
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes create task failed: ${status} ${body}`);
-    const t = (JSON.parse(body).task) || {};
+    const t = JSON.parse(body).task || {};
     const id = String(t.id ?? "");
     // The kanban POST /tasks API takes no status/column (only `triage`), so the
     // column the user picked in the create form has to be applied as a follow-up
@@ -6609,7 +7699,9 @@ class HermesBackend extends AgentBackend {
     // 官方 UpdateTaskBody 没有 tenant/skills/goal_*（它们只在 CreateTaskBody 里）。
     // 上游 pydantic 会静默丢弃未知键 → "200 但没更新"（KAN-001）。响亮拒绝，
     // 不许静默丢数据。
-    const createOnly = ["tenant", "skills", "goalMode", "goalMaxTurns"].filter((k) => patch?.[k] !== undefined);
+    const createOnly = ["tenant", "skills", "goalMode", "goalMaxTurns"].filter(
+      (k) => patch?.[k] !== undefined,
+    );
     if (createOnly.length) {
       throw new Error(`hermes: ${createOnly.join("/")} 仅创建时可设置（官方 PATCH 不支持修改）`);
     }
@@ -6632,10 +7724,15 @@ class HermesBackend extends AgentBackend {
     // column == status in Hermes' kanban.
     const targetStatus = patch?.status ?? patch?.column;
     if (typeof targetStatus === "string") upd.status = targetStatus;
-    const { status, body } = await this._httpRequest("PATCH", this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`), {
-      token: dash.token,
-      body: upd,
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "PATCH",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+        body: upd,
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(kanbanDetail(body));
     return this.getTask(id, opts);
   }
@@ -6653,7 +7750,8 @@ class HermesBackend extends AgentBackend {
     const { status: code, body } = await this._httpRequest(
       "PATCH",
       this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`),
-      { token: dash.token, body: patch }, dash,
+      { token: dash.token, body: patch },
+      dash,
     );
     if (code >= 300) throw new Error(kanbanDetail(body));
     return this.getTask(id, opts);
@@ -6665,9 +7763,14 @@ class HermesBackend extends AgentBackend {
   async deleteTask(id, opts) {
     const dash = this._kanbanDash();
     if (!dash) throw new Error("hermes: 没有可用的看板");
-    const { status, body } = await this._httpRequest("DELETE", this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`), {
-      token: dash.token,
-    }, dash);
+    const { status, body } = await this._httpRequest(
+      "DELETE",
+      this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`),
+      {
+        token: dash.token,
+      },
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes delete task failed: ${status} ${body}`);
   }
 
@@ -6679,9 +7782,11 @@ class HermesBackend extends AgentBackend {
     const { status: code, body } = await this._httpRequest(
       "PATCH",
       this._kanbanUrl(dash, `/tasks/${encodeURIComponent(id)}${kanbanBoardQ(opts)}`),
-      { token: dash.token, body: { status: archived ? "archived" : "todo" } }, dash,
+      { token: dash.token, body: { status: archived ? "archived" : "todo" } },
+      dash,
     );
-    if (code >= 300) throw new Error(`hermes ${archived ? "archive" : "unarchive"} task failed: ${code} ${body}`);
+    if (code >= 300)
+      throw new Error(`hermes ${archived ? "archive" : "unarchive"} task failed: ${code} ${body}`);
     return this.getTask(id, opts);
   }
 
@@ -6689,23 +7794,27 @@ class HermesBackend extends AgentBackend {
   // Reuse the profile-derived agent list, shaped as UnifiedAgent[].
   async listAgents() {
     const local = this._getConfig().hermesMode !== "remote";
-    const onlyRemoteProfile = !local && this.dashboards.size === 1 ? this.dashboards.keys().next().value : null;
+    const onlyRemoteProfile =
+      !local && this.dashboards.size === 1 ? this.dashboards.keys().next().value : null;
     const generation = this._lifecycleGeneration;
     const active = await this.getActiveModel();
     if (generation !== this._lifecycleGeneration) return [];
-    return sortAgentsByCreatedAt(this.getAgents().map((a) => {
-      const profile = this.profileById.get(a.id);
-      return {
-        id: a.id,
-        name: a.name,
-        kanbanAssignee: profile || undefined,
-        model: active.byScope[a.id] || undefined,
-        provider: active.providerByScope[a.id] || undefined,
-        isDefault: profile === "default" || Boolean(onlyRemoteProfile && profile === onlyRemoteProfile),
-        createdAt: local && profile ? dirCreatedAtMs(this._hermesHomeForProfile(profile)) : null,
-        backendId: "hermes",
-      };
-    }));
+    return sortAgentsByCreatedAt(
+      this.getAgents().map((a) => {
+        const profile = this.profileById.get(a.id);
+        return {
+          id: a.id,
+          name: a.name,
+          kanbanAssignee: profile || undefined,
+          model: active.byScope[a.id] || undefined,
+          provider: active.providerByScope[a.id] || undefined,
+          isDefault:
+            profile === "default" || Boolean(onlyRemoteProfile && profile === onlyRemoteProfile),
+          createdAt: local && profile ? dirCreatedAtMs(this._hermesHomeForProfile(profile)) : null,
+          backendId: "hermes",
+        };
+      }),
+    );
   }
 
   _defaultDash() {
@@ -6720,14 +7829,22 @@ class HermesBackend extends AgentBackend {
 
   async getAgent(id) {
     let confirmed = false;
-    if (!this.profileById.has(id) && this._defaultDash() && this._getConfig().hermesMode !== "remote") {
+    if (
+      !this.profileById.has(id) &&
+      this._defaultDash() &&
+      this._getConfig().hermesMode !== "remote"
+    ) {
       // Only a fresh, successful profile list can confirm absence. A failed
       // dashboard, a restart or an ambiguous normalized ID is not deletion.
       confirmed = await this._refreshAgentsFor(this._defaultDash());
     }
     const a = this.agents.find((x) => x.id === id);
     const profile = this.profileById.get(id);
-    if ((!a || !profile) && confirmed && !this.profileIdentityCollisions.some(row => row.agentId === id)) {
+    if (
+      (!a || !profile) &&
+      confirmed &&
+      !this.profileIdentityCollisions.some((row) => row.agentId === id)
+    ) {
       throw Object.assign(new Error(`hermes: 未找到 agent ${id}`), { code: "AGENT_NOT_FOUND" });
     }
     if (!a || !profile) throw new Error(`hermes: 未找到 agent ${id}`);
@@ -6752,18 +7869,26 @@ class HermesBackend extends AgentBackend {
     if (!spec?.name) throw new Error("hermes: 创建 profile 需要 name");
     this._assertProfileIdentityAvailable(spec.name);
     const generation = this._lifecycleGeneration;
-    const { status, body } = await this._httpRequest("POST", `${dash.baseUrl}/api/profiles`, {
-      token: dash.token,
-      body: {
-        name: spec.name,
-        clone_from_default: !!spec.cloneFromDefault,
-        no_skills: !!spec.noSkills,
+    const { status, body } = await this._httpRequest(
+      "POST",
+      `${dash.baseUrl}/api/profiles`,
+      {
+        token: dash.token,
+        body: {
+          name: spec.name,
+          clone_from_default: !!spec.cloneFromDefault,
+          no_skills: !!spec.noSkills,
+        },
       },
-    }, dash);
+      dash,
+    );
     if (status >= 300) throw new Error(`hermes create profile failed: ${status} ${body}`);
     await this._refreshAgentsFor(dash).catch(() => {});
     // Hermes 会把名字转小写建目录，按 agent id 反查实际 profile 名。
-    await this._ensureCreatedProfileDashboard(this.profileById.get(agentIdForProfile(spec.name)), generation);
+    await this._ensureCreatedProfileDashboard(
+      this.profileById.get(agentIdForProfile(spec.name)),
+      generation,
+    );
     // 聊天名单按会话派生：先重拉会话再广播 backend.ready，聊天页才会露出新 agent。
     const publishReady = this._makeReadyPublisher(this._startHooks, generation);
     publishReady();
@@ -6775,17 +7900,25 @@ class HermesBackend extends AgentBackend {
   // 只进了名单没有服务，读模型报「没有可用的 dashboard」，聊天名单也看不到它。
   // 受管模式由 _refreshAgentsFor 绑定，远程模式不 spawn。
   async _ensureCreatedProfileDashboard(profile, generation) {
-    if (!profile || this._localRuntime.isManaged() || this._getConfig().hermesMode === "remote") return;
+    if (!profile || this._localRuntime.isManaged() || this._getConfig().hermesMode === "remote")
+      return;
     // 启动未结束时先等它：_reconcileProfiles 可能正在为这个 profile 补拉。
     if (this._startInFlight) await this._startInFlight.promise.catch(() => {});
     if (generation !== this._lifecycleGeneration || this.dashboards.has(profile)) return;
-    const claimed = new Set([...this.dashboards.values()].map((d) => d?.port).filter(Number.isInteger));
+    const claimed = new Set(
+      [...this.dashboards.values()].map((d) => d?.port).filter(Number.isInteger),
+    );
     // 单个 profile 起不来只算少一个 agent，不能把整个后端报成故障。
     const backendError = this.lastError;
     let dash = null;
     let reason = null;
     try {
-      dash = await this._spawnOrReuseDashboard(profile, this.startPort + this.dashboards.size, claimed, generation);
+      dash = await this._spawnOrReuseDashboard(
+        profile,
+        this.startPort + this.dashboards.size,
+        claimed,
+        generation,
+      );
       if (!dash) reason = this.lastError;
     } catch (e) {
       reason = e?.message || String(e);
@@ -6794,7 +7927,9 @@ class HermesBackend extends AgentBackend {
     if (dash && (await this._commitStartedDashboard(profile, dash, generation))) return;
     if (generation !== this._lifecycleGeneration) return;
     const detail = String(reason || "").split("\n")[0];
-    throw new Error(`hermes: profile「${profile}」已保存，但它的 dashboard 启动失败${detail ? `（${detail}）` : ""}，重启 App 会重试`);
+    throw new Error(
+      `hermes: profile「${profile}」已保存，但它的 dashboard 启动失败${detail ? `（${detail}）` : ""}，重启 App 会重试`,
+    );
   }
 
   async _renameProfile(dash, profile, newName, generation) {
@@ -6803,7 +7938,11 @@ class HermesBackend extends AgentBackend {
       // rename_profile, including between the directory move and identity migration.
       // Run the same operation with fresh stdio before any HTTP write can partially apply it.
       const ident = await this._dashboardIdentity(dash.baseUrl, dash.token);
-      if (generation !== this._lifecycleGeneration || this._getConfig().hermesMode === "remote" || this._defaultDash() !== dash) {
+      if (
+        generation !== this._lifecycleGeneration ||
+        this._getConfig().hermesMode === "remote" ||
+        this._defaultDash() !== dash
+      ) {
         throw new Error("hermes: 重命名前连接配置已变化，请刷新后重试");
       }
       this._localRuntime.assertLegacyProcess();
@@ -6811,17 +7950,25 @@ class HermesBackend extends AgentBackend {
         throw new Error("hermes: 无法确认 dashboard 对应的本地 profile，请重新连接后重试");
       }
       try {
-        await execFileAsync(this.bin, ["--profile", "default", "profile", "rename", "--", profile, newName], {
-          cwd: os.homedir(),
-          env: { ...process.env, HERMES_HOME: this._hermesHomeForProfile("default") },
-          timeout: 60_000,
-        });
+        await execFileAsync(
+          this.bin,
+          ["--profile", "default", "profile", "rename", "--", profile, newName],
+          {
+            cwd: os.homedir(),
+            env: { ...process.env, HERMES_HOME: this._hermesHomeForProfile("default") },
+            timeout: 60_000,
+          },
+        );
         return { name: profile === "default" ? profile : newName.toLowerCase() };
       } catch (error) {
         // A dashboard can still be reachable after its local launcher was removed.
         // Fall back to HTTP only when exec failed before starting the command.
         if (error.code !== "ENOENT") {
-          const detail = String(error.stderr || error.stdout || error.message).trim().split("\n").at(-1).slice(-400);
+          const detail = String(error.stderr || error.stdout || error.message)
+            .trim()
+            .split("\n")
+            .at(-1)
+            .slice(-400);
           throw new Error(`hermes rename profile failed: ${detail}`);
         }
       }
@@ -6829,7 +7976,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "PATCH",
       `${dash.baseUrl}/api/profiles/${encodeURIComponent(profile)}`,
-      { token: dash.token, body: { new_name: newName } }, dash,
+      { token: dash.token, body: { new_name: newName } },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes rename profile failed: ${status} ${body}`);
     return body ? JSON.parse(body) : {};
@@ -6840,7 +7988,7 @@ class HermesBackend extends AgentBackend {
     const profile = this.profileById.get(id);
     if (!profile) throw new Error(`hermes: 未找到 agent ${id}`);
     const newName = typeof patch?.name === "string" ? patch.name.trim() : "";
-    const currentName = this.agents.find(agent => agent.id === id)?.name || profile;
+    const currentName = this.agents.find((agent) => agent.id === id)?.name || profile;
     if (newName && newName !== currentName) {
       // default 只改 display_name，底层身份仍是 default；展示名不参与 ID 碰撞校验。
       if (profile !== "default") this._assertProfileIdentityAvailable(newName, profile);
@@ -6849,8 +7997,9 @@ class HermesBackend extends AgentBackend {
       const result = await this._renameProfile(dash, profile, newName, generation);
       // Hermes 返回 canonical name；default 改名不会移动目录或改变会话身份。
       // 兼容旧版未返回 name 的回执，也不能把展示名当成新的 profile ID。
-      const nextProfile = (typeof result?.name === "string" && result.name.trim())
-        || (profile === "default" ? profile : newName);
+      const nextProfile =
+        (typeof result?.name === "string" && result.name.trim()) ||
+        (profile === "default" ? profile : newName);
       const nextId = agentIdForProfile(nextProfile);
       const refreshed = await this._refreshAgentsFor(dash, generation).catch(() => false);
       if (generation !== this._lifecycleGeneration) {
@@ -6861,8 +8010,11 @@ class HermesBackend extends AgentBackend {
           throw new Error("hermes: profile 已改名，但重新读取列表失败，请刷新后重试");
         }
         const confirmedProfile = this.profileById.get(nextId);
-        if ((profile === "default" && !this.agents.some(agent => agent.id === id && agent.name === newName))
-          || (dash.reused && confirmedProfile !== nextProfile)) {
+        if (
+          (profile === "default" &&
+            !this.agents.some((agent) => agent.id === id && agent.name === newName)) ||
+          (dash.reused && confirmedProfile !== nextProfile)
+        ) {
           throw new Error("hermes: 无法确认 profile 的新名称，请刷新后重试");
         }
         if (confirmedProfile !== profile) {
@@ -6870,9 +8022,17 @@ class HermesBackend extends AgentBackend {
           // 受管模式已由 refresh 绑定新路由；本地模式按创建 profile 的流程拉起新服务。
           const previousDashboard = this.dashboards.get(profile);
           this.dashboards.delete(profile);
-          try { this.gwSockets.get(profile)?.close(); } catch { /* already closed */ }
+          try {
+            this.gwSockets.get(profile)?.close();
+          } catch {
+            /* already closed */
+          }
           this.gwSockets.delete(profile);
-          try { this.acpClients.get(profile)?.stop(); } catch { /* already stopped */ }
+          try {
+            this.acpClients.get(profile)?.stop();
+          } catch {
+            /* already stopped */
+          }
           this.acpClients.delete(profile);
           await this._discardStartedDashboard(previousDashboard);
           await this._ensureCreatedProfileDashboard(confirmedProfile, generation);
@@ -6897,7 +8057,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "DELETE",
       `${dash.baseUrl}/api/profiles/${encodeURIComponent(profile)}`,
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes delete profile failed: ${status} ${body}`);
     await this._refreshAgentsFor(dash).catch(() => {});
@@ -6917,17 +8078,30 @@ class HermesBackend extends AgentBackend {
     );
     const { status, body } = await this._httpGet(
       `${dash.baseUrl}/api/profiles/${encodeURIComponent(profile)}/soul`,
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     if (status !== 200) return { name: "SOUL.md", content: "", missing: true };
     const j = JSON.parse(body);
     let localDirectory;
-    if (local && this._getConfig().hermesMode !== "remote" && this.profileById.get(id) === profile
-      && (this.dashboards.get(profile) || this._defaultDash()) === dash) {
-      try { localDirectory = existingLocalDirectory(this._hermesHomeForProfile(profile)); }
-      catch { /* Keep the file readable if its local folder cannot be resolved. */ }
+    if (
+      local &&
+      this._getConfig().hermesMode !== "remote" &&
+      this.profileById.get(id) === profile &&
+      (this.dashboards.get(profile) || this._defaultDash()) === dash
+    ) {
+      try {
+        localDirectory = existingLocalDirectory(this._hermesHomeForProfile(profile));
+      } catch {
+        /* Keep the file readable if its local folder cannot be resolved. */
+      }
     }
-    return { name: "SOUL.md", content: j.content || "", missing: j.exists === false, localDirectory };
+    return {
+      name: "SOUL.md",
+      content: j.content || "",
+      missing: j.exists === false,
+      localDirectory,
+    };
   }
 
   async setAgentFile(id, _file, content) {
@@ -6940,7 +8114,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "PUT",
       `${dash.baseUrl}/api/profiles/${encodeURIComponent(profile)}/soul`,
-      { token: dash.token, body: { content } }, dash,
+      { token: dash.token, body: { content } },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes set soul failed: ${status} ${body}`);
     return { ok: true };
@@ -6956,9 +8131,9 @@ class HermesBackend extends AgentBackend {
     const generation = this._lifecycleGeneration;
     const existing = this._statusRowsInFlight;
     if (
-      existing
-      && existing.generation === generation
-      && this._dashboardStatusIdentityIsCurrent(generation, existing.topology)
+      existing &&
+      existing.generation === generation &&
+      this._dashboardStatusIdentityIsCurrent(generation, existing.topology)
     ) {
       return existing.promise;
     }
@@ -7012,9 +8187,13 @@ class HermesBackend extends AgentBackend {
         let connected = false;
         let version;
         try {
-          const { status, body } = await this._httpGet(`${d.baseUrl}/api/status`, {
-            token: d.token,
-          }, d);
+          const { status, body } = await this._httpGet(
+            `${d.baseUrl}/api/status`,
+            {
+              token: d.token,
+            },
+            d,
+          );
           connected = status === 200;
           if (connected) {
             try {
@@ -7046,7 +8225,13 @@ class HermesBackend extends AgentBackend {
     const readyAgentIds = [...this.profileById.entries()]
       .filter(([, profile]) => connectedProfiles.has(profile))
       .map(([agentId]) => agentId);
-    const publicDashboards = this._localRuntime.isManaged() ? dashboards.map(({ profile, connected, version }) => ({ profile, connected, ...(version ? { version } : {}) })) : dashboards;
+    const publicDashboards = this._localRuntime.isManaged()
+      ? dashboards.map(({ profile, connected, version }) => ({
+          profile,
+          connected,
+          ...(version ? { version } : {}),
+        }))
+      : dashboards;
     const info = { mode, profiles: dashboards.length, dashboards: publicDashboards, readyAgentIds };
     if (this.profileIdentityCollisions.length) {
       info.profileIdentityCollisions = this.profileIdentityCollisions.map((row) => ({
@@ -7095,11 +8280,9 @@ class HermesBackend extends AgentBackend {
 
   async _getDashboardUpdateInfo(dash) {
     try {
-      const { status, body } = await this._dashGet(
-        dash,
-        "/api/hermes/update/check?force=true",
-        { timeoutMs: 15000 },
-      );
+      const { status, body } = await this._dashGet(dash, "/api/hermes/update/check?force=true", {
+        timeoutMs: 15000,
+      });
       if (status !== 200) return { error: `Hermes update check failed: HTTP ${status}` };
 
       let parsed;
@@ -7129,14 +8312,24 @@ class HermesBackend extends AgentBackend {
   async _installedVersionInfo() {
     const base = { id: this.id, name: this.name, currentSource: "cli", updateTarget: null };
     try {
-      const { stdout } = await execFileAsync(this.bin, ["--version"], { timeout: 12000, maxBuffer: 64 * 1024,
-        env: { ...process.env, NO_COLOR: "1" } });
+      const { stdout } = await execFileAsync(this.bin, ["--version"], {
+        timeout: 12000,
+        maxBuffer: 64 * 1024,
+        env: { ...process.env, NO_COLOR: "1" },
+      });
       const banner = stripVTControlCharacters(stdout);
-      const current = banner.match(/^Hermes(?: Agent)?\s+v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s|$)/im)?.[1];
+      const current = banner.match(
+        /^Hermes(?: Agent)?\s+v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s|$)/im,
+      )?.[1];
       const available = /^Update available\b.*\bhermes update\b/im.test(banner);
       const currentOrAhead = /^(?:Up to date\b|Newer than stable release\b)/im.test(banner);
-      return { ...base, current, ...(current && (available || currentOrAhead)
-        ? { updateAvailable: available } : { comparisonSupported: false }) };
+      return {
+        ...base,
+        current,
+        ...(current && (available || currentOrAhead)
+          ? { updateAvailable: available }
+          : { comparisonSupported: false }),
+      };
     } catch {
       return { ...base, comparisonSupported: false };
     }
@@ -7145,7 +8338,10 @@ class HermesBackend extends AgentBackend {
   async getVersionInfo({ disconnected = false } = {}) {
     const mode = this._getConfig().hermesMode === "remote" ? "remote" : "local";
     const local = mode === "local" && !this._localRuntime.isManaged();
-    if (disconnected) return local ? this._installedVersionInfo() : { id: this.id, name: this.name, comparisonSupported: false };
+    if (disconnected)
+      return local
+        ? this._installedVersionInfo()
+        : { id: this.id, name: this.name, comparisonSupported: false };
     const dashboards = await this._getDashboardStatusRows();
     const connected = dashboards.filter((dashboard) => dashboard.connected);
     if (local && !connected.length) return this._installedVersionInfo();
@@ -7177,7 +8373,9 @@ class HermesBackend extends AgentBackend {
       const current = update?.current || dashboard.version;
       return {
         profile: dashboard.profile,
-        ...(!this._localRuntime.isManaged() ? { port: dashboard.port, baseUrl: dashboard.baseUrl } : {}),
+        ...(!this._localRuntime.isManaged()
+          ? { port: dashboard.port, baseUrl: dashboard.baseUrl }
+          : {}),
         connected: dashboard.connected,
         ...(current ? { current } : {}),
         ...(typeof update?.updateAvailable === "boolean"
@@ -7195,8 +8393,9 @@ class HermesBackend extends AgentBackend {
     ];
     const connectedVersions = versionDashboards.filter((dashboard) => dashboard.connected);
     const anyUpdate = connectedVersions.some((dashboard) => dashboard.updateAvailable === true);
-    const allCompared = connectedVersions.length > 0
-      && connectedVersions.every((dashboard) => typeof dashboard.updateAvailable === "boolean");
+    const allCompared =
+      connectedVersions.length > 0 &&
+      connectedVersions.every((dashboard) => typeof dashboard.updateAvailable === "boolean");
     const updateAvailable = anyUpdate ? true : allCompared ? false : undefined;
     const updateError = connectedVersions.find((dashboard) => dashboard.error)?.error;
     return {
@@ -7213,12 +8412,15 @@ class HermesBackend extends AgentBackend {
 
   // ---- self-update（设置页「立即更新」，契约见 agent-backend.js）----
   // remote 模式连的是别处的 dashboard，本机 `hermes update` 更新不到它们。
-  get supportsDisconnectedSelfUpdate() { return !this._localRuntime.isManaged() && this._getConfig().hermesMode !== "remote"; }
+  get supportsDisconnectedSelfUpdate() {
+    return !this._localRuntime.isManaged() && this._getConfig().hermesMode !== "remote";
+  }
 
   runSelfUpdate({ disconnected = false } = {}) {
     if (this._localRuntime.isManaged()) return { supported: false, reason: "managed-runtime" };
     if (this._getConfig().hermesMode === "remote") return { supported: false, reason: "remote" };
-    const updater = this._selfUpdater ||= this._createSelfUpdater();
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const updater = (this._selfUpdater ||= this._createSelfUpdater());
     if (!updater.status().running) this._selfUpdateWithoutRestart = disconnected;
     return { supported: true, actions: ["update"], status: updater.run() };
   }
@@ -7226,7 +8428,12 @@ class HermesBackend extends AgentBackend {
   getSelfUpdateStatus() {
     if (this._localRuntime.isManaged()) return { supported: false, reason: "managed-runtime" };
     if (this._getConfig().hermesMode === "remote") return { supported: false, reason: "remote" };
-    return { supported: true, actions: ["update"], status: (this._selfUpdater ||= this._createSelfUpdater()).status() };
+    return {
+      supported: true,
+      actions: ["update"],
+      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+      status: (this._selfUpdater ||= this._createSelfUpdater()).status(),
+    };
   }
 
   /** Async dispatcher: synthetic "main" → empty seed; historical → fetched from the right dashboard. */
@@ -7244,69 +8451,136 @@ class HermesBackend extends AgentBackend {
     const target = this._sessionTarget(sessionKey);
     const mapped = this.gwRuntimeByKey.get(sessionKey);
     const generation = this._lifecycleGeneration;
-    if (!mapped || !this.freshSessionKeys.has(sessionKey) || this.gwTurns.has(mapped.runtimeId) || this.sendQueues.has(sessionKey)
-      || this.freshSessionTransports.get(sessionKey) !== "gateway" || !path.isAbsolute(workspace)) {
-      throw Object.assign(new Error("Group workspace cannot be bound to this session"), { code: "HERMES_INSPIRATION_WORKSPACE_UNCONFIRMED" });
+    if (
+      !mapped ||
+      !this.freshSessionKeys.has(sessionKey) ||
+      this.gwTurns.has(mapped.runtimeId) ||
+      this.sendQueues.has(sessionKey) ||
+      this.freshSessionTransports.get(sessionKey) !== "gateway" ||
+      !path.isAbsolute(workspace)
+    ) {
+      throw Object.assign(new Error("Group workspace cannot be bound to this session"), {
+        code: "HERMES_INSPIRATION_WORKSPACE_UNCONFIRMED",
+      });
     }
     const socket = this._gwSocket(target.profile, target.dash);
-    const result = await socket.request("session.cwd.set", { session_id: mapped.runtimeId, cwd: workspace });
-    if (generation !== this._lifecycleGeneration || this.dashboards.get(target.profile) !== target.dash || this.gwRuntimeByKey.get(sessionKey) !== mapped
-      || !this.freshSessionKeys.has(sessionKey) || this.gwTurns.has(mapped.runtimeId) || this.sendQueues.has(sessionKey) || result?.cwd !== workspace) {
-      throw Object.assign(new Error("Group workspace binding changed"), { code: "HERMES_INSPIRATION_WORKSPACE_UNCONFIRMED" });
+    const result = await socket.request("session.cwd.set", {
+      session_id: mapped.runtimeId,
+      cwd: workspace,
+    });
+    if (
+      generation !== this._lifecycleGeneration ||
+      this.dashboards.get(target.profile) !== target.dash ||
+      this.gwRuntimeByKey.get(sessionKey) !== mapped ||
+      !this.freshSessionKeys.has(sessionKey) ||
+      this.gwTurns.has(mapped.runtimeId) ||
+      this.sendQueues.has(sessionKey) ||
+      result?.cwd !== workspace
+    ) {
+      throw Object.assign(new Error("Group workspace binding changed"), {
+        code: "HERMES_INSPIRATION_WORKSPACE_UNCONFIRMED",
+      });
     }
     this.sessionWorkspaceByKey.set(sessionKey, workspace);
   }
 
   async _groupMemberModelState(agentId, includeModels = true) {
     const { assertModelCatalog, modelError } = require("../group-member-model");
-    const profile = this.profileById.get(agentId), dash = this.dashboards.get(profile);
+    const profile = this.profileById.get(agentId),
+      dash = this.dashboards.get(profile);
     if (!dash) throw modelError("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
-    const generation = this._lifecycleGeneration, baseUrl = dash.baseUrl, token = dash.token;
+    const generation = this._lifecycleGeneration,
+      baseUrl = dash.baseUrl,
+      token = dash.token;
     const assertCurrent = () => {
-      if (generation !== this._lifecycleGeneration || this.profileById.get(agentId) !== profile
-        || this.dashboards.get(profile) !== dash || dash.baseUrl !== baseUrl || dash.token !== token) throw modelError();
+      if (
+        generation !== this._lifecycleGeneration ||
+        this.profileById.get(agentId) !== profile ||
+        this.dashboards.get(profile) !== dash ||
+        dash.baseUrl !== baseUrl ||
+        dash.token !== token
+      )
+        throw modelError();
     };
-    const [info, options] = await Promise.all([this._settingsGet(dash, "/api/model/info"),
-      includeModels ? this._settingsGet(dash, "/api/model/options", 20000) : null]);
+    const [info, options] = await Promise.all([
+      this._settingsGet(dash, "/api/model/info"),
+      includeModels ? this._settingsGet(dash, "/api/model/options", 20000) : null,
+    ]);
     assertCurrent();
-    if (!info || typeof info.model !== "string" || !info.model.trim()
-      || includeModels && !Array.isArray(options?.providers)) throw modelError("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
-    const providers = options?.providers ?? [], models = [], seen = new Set();
+    if (
+      !info ||
+      typeof info.model !== "string" ||
+      !info.model.trim() ||
+      (includeModels && !Array.isArray(options?.providers))
+    )
+      throw modelError("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
+    const providers = options?.providers ?? [],
+      models = [],
+      seen = new Set();
     for (const row of providers) {
       if (row.authenticated === false) continue;
       const provider = String(row.slug || row.name || "");
       for (const value of Array.isArray(row.models) ? row.models : []) {
-        const id = normalizeModelId(value), key = JSON.stringify([provider, id]);
+        const id = normalizeModelId(value),
+          key = JSON.stringify([provider, id]);
         if (!id || !provider || seen.has(key) || row.unavailable_models?.includes(id)) continue;
-        seen.add(key); models.push({ id, name: id, provider });
+        seen.add(key);
+        models.push({ id, name: id, provider });
       }
     }
-    return { catalog: assertModelCatalog({ models, defaultModel: info.model }), info, providers, assertCurrent };
+    return {
+      catalog: assertModelCatalog({ models, defaultModel: info.model }),
+      info,
+      providers,
+      assertCurrent,
+    };
   }
 
   async getInspirationModels(agentId) {
     const { catalog, info } = await this._groupMemberModelState(agentId);
-    return typeof info.provider === "string" && info.provider ? { ...catalog, defaultProvider: info.provider } : catalog;
+    return typeof info.provider === "string" && info.provider
+      ? { ...catalog, defaultProvider: info.provider }
+      : catalog;
   }
   async getCronModels(agentId) {
     const { catalog, info } = await this._groupMemberModelState(agentId);
     const provider = typeof info.provider === "string" && info.provider ? info.provider : undefined;
-    return { ...catalog, defaultSelection: { model: catalog.defaultModel, ...(provider ? { provider } : {}) } };
+    return {
+      ...catalog,
+      defaultSelection: { model: catalog.defaultModel, ...(provider ? { provider } : {}) },
+    };
   }
-  async getGroupMemberModels(agentId) { return (await this._groupMemberModelState(agentId)).catalog; }
+  async getGroupMemberModels(agentId) {
+    return (await this._groupMemberModelState(agentId)).catalog;
+  }
 
   async applyGroupSessionModel(agentId, sessionKey, selection) {
-    const { assertModelSelection, validModelSelection, modelError } = require("../group-member-model");
-    if (this._sessionTarget(sessionKey).agentId !== agentId || !validModelSelection(selection)) throw modelError();
+    const {
+      assertModelSelection,
+      validModelSelection,
+      modelError,
+    } = require("../group-member-model");
+    if (this._sessionTarget(sessionKey).agentId !== agentId || !validModelSelection(selection))
+      throw modelError();
     const state = await this._groupMemberModelState(agentId, selection !== null);
     assertModelSelection(state.catalog, selection);
-    const model = selection?.model ?? state.info.model, provider = selection?.provider ?? state.info.provider;
+    const model = selection?.model ?? state.info.model,
+      provider = selection?.provider ?? state.info.provider;
     if (typeof provider !== "string" || !provider.trim()) throw modelError();
-    const row = state.providers.find(item => (item.slug || item.name) === provider);
-    const acpProviderRef = row && (row.is_user_defined === true || row.source === "user-config")
-      ? (provider.startsWith("custom:") ? provider : `custom:${provider}`) : undefined;
+    const row = state.providers.find((item) => (item.slug || item.name) === provider);
+    const acpProviderRef =
+      row && (row.is_user_defined === true || row.source === "user-config")
+        ? provider.startsWith("custom:")
+          ? provider
+          : `custom:${provider}`
+        : undefined;
     state.assertCurrent();
-    const result = await this.setSessionModel(sessionKey, { model, provider, ...(acpProviderRef ? { acpProviderRef } : {}), scope: "session" });
+    const result = await this.setSessionModel(sessionKey, {
+      model,
+      provider,
+      ...(acpProviderRef ? { acpProviderRef } : {}),
+      scope: "session",
+    });
     state.assertCurrent();
     if (result.scope !== "session") throw modelError();
   }
@@ -7323,17 +8597,23 @@ class HermesBackend extends AgentBackend {
     let acpProviderRef = String(options?.acpProviderRef || "").trim();
     const workspace = options?.workspace == null ? null : options.workspace;
     const freezeWorkspace = options?.freezeWorkspace === true;
-    if (workspace !== null && (typeof workspace !== "string" || !path.isAbsolute(workspace)
-      || !workspace.isWellFormed() || workspace.includes("\0"))) {
+    if (
+      workspace !== null &&
+      (typeof workspace !== "string" ||
+        !path.isAbsolute(workspace) ||
+        !workspace.isWellFormed() ||
+        workspace.includes("\0"))
+    ) {
       throw new Error("hermes: 工作目录必须为绝对路径");
     }
     if (!model) {
       // Dashboard config is the per-agent authority. Gateway default resolution
       // is a separate path, and /api/profiles can be stale.
       const info = await this._settingsGet(dash, "/api/model/info");
-      if (typeof info?.model !== "string" || !info.model.trim()) throw Object.assign(new Error("hermes: 无法读取当前 Agent 的默认模型"), {
-        code: "AGENT_MODEL_UNAVAILABLE",
-      });
+      if (typeof info?.model !== "string" || !info.model.trim())
+        throw Object.assign(new Error("hermes: 无法读取当前 Agent 的默认模型"), {
+          code: "AGENT_MODEL_UNAVAILABLE",
+        });
       if (generation !== this._lifecycleGeneration || this.dashboards.get(profile) !== dash) {
         throw new Error("hermes: 读取默认模型期间连接配置已变化，请重试");
       }
@@ -7346,22 +8626,39 @@ class HermesBackend extends AgentBackend {
       // would combine that inherited model with today's profile provider. Read
       // this profile's catalog rather than guessing from the merged UI cache.
       const catalog = await this._settingsGet(dash, "/api/model/options", 20000);
-      if (generation !== this._lifecycleGeneration || this.profileById.get(agentId) !== profile
-        || this.dashboards.get(profile) !== dash) {
+      if (
+        generation !== this._lifecycleGeneration ||
+        this.profileById.get(agentId) !== profile ||
+        this.dashboards.get(profile) !== dash
+      ) {
         throw new Error("hermes: 读取继承模型期间连接配置已变化，请重试");
       }
       const routes = new Map();
       for (const entry of Array.isArray(catalog?.providers) ? catalog.providers : []) {
         const slug = String(entry.slug || entry.name || "").trim();
-        if (!slug || entry.authenticated === false || entry.unavailable_models?.includes(model)
-          || !Array.isArray(entry.models) || !entry.models.some(value => normalizeModelId(value) === model)) continue;
-        const ref = entry.is_user_defined === true || entry.source === "user-config"
-          ? (slug.startsWith("custom:") ? slug : `custom:${slug}`) : slug;
+        if (
+          !slug ||
+          entry.authenticated === false ||
+          entry.unavailable_models?.includes(model) ||
+          !Array.isArray(entry.models) ||
+          !entry.models.some((value) => normalizeModelId(value) === model)
+        )
+          continue;
+        const ref =
+          entry.is_user_defined === true || entry.source === "user-config"
+            ? slug.startsWith("custom:")
+              ? slug
+              : `custom:${slug}`
+            : slug;
         routes.set(ref, slug);
       }
-      if (routes.size !== 1) throw Object.assign(new Error(
-        "hermes: 无法唯一确认继承模型的服务商，请先在原会话明确选择模型和服务商，再新建会话",
-      ), { code: "HERMES_MODEL_PROVIDER_UNRESOLVED" });
+      if (routes.size !== 1)
+        throw Object.assign(
+          new Error(
+            "hermes: 无法唯一确认继承模型的服务商，请先在原会话明确选择模型和服务商，再新建会话",
+          ),
+          { code: "HERMES_MODEL_PROVIDER_UNRESOLVED" },
+        );
       [acpProviderRef, provider] = routes.entries().next().value;
     }
 
@@ -7380,9 +8677,17 @@ class HermesBackend extends AgentBackend {
       } catch (err) {
         // A served JSON-RPC error is authoritative. Only transport failure may
         // fall back to the existing ACP channel.
-        if (requireGateway || err?.jsonRpc === true || err?.noAcpFallback === true || this._localRuntime.isManaged()) throw err;
+        if (
+          requireGateway ||
+          err?.jsonRpc === true ||
+          err?.noAcpFallback === true ||
+          this._localRuntime.isManaged()
+        )
+          throw err;
         this.gwChatDisabledUntil.set(profile, Date.now() + GW_CHAT_RETRY_MS);
-        console.warn(`[hermes] profile ${profile}: 新会话网关不可用（${err?.message || err}），回落 ACP`);
+        console.warn(
+          `[hermes] profile ${profile}: 新会话网关不可用（${err?.message || err}），回落 ACP`,
+        );
         res = null;
       }
       if (res) {
@@ -7397,19 +8702,24 @@ class HermesBackend extends AgentBackend {
         let actualWorkspace = typeof res.info?.cwd === "string" ? res.info.cwd : null;
         if (freezeWorkspace || workspace !== null) {
           try {
-            if (!actualWorkspace || !path.isAbsolute(actualWorkspace)
-              || (workspace !== null && actualWorkspace !== workspace)) {
+            if (
+              !actualWorkspace ||
+              !path.isAbsolute(actualWorkspace) ||
+              (workspace !== null && actualWorkspace !== workspace)
+            ) {
               throw new Error("hermes: 网关未确认请求的工作目录");
             }
             if (workspace === null) {
               // Make the actual default explicit for this session only. A
               // profile/global cwd change must not move a prepared execution.
               const frozen = await sock.request("session.cwd.set", {
-                session_id: runtimeId, cwd: actualWorkspace,
+                session_id: runtimeId,
+                cwd: actualWorkspace,
               });
               if (frozen?.cwd !== actualWorkspace) throw new Error("hermes: 会话工作目录冻结失败");
             }
-            if (generation !== this._lifecycleGeneration) throw new Error("hermes: 会话创建期间连接配置已变化，请重试");
+            if (generation !== this._lifecycleGeneration)
+              throw new Error("hermes: 会话创建期间连接配置已变化，请重试");
           } catch (error) {
             await sock.request("session.close", { session_id: runtimeId }).catch(() => {});
             throw error;
@@ -7436,15 +8746,16 @@ class HermesBackend extends AgentBackend {
       }
     }
 
-    if (requireGateway) throw Object.assign(new Error("hermes: 无法确认新会话的完全访问权限"), {
-      code: "HERMES_INSPIRATION_PERMISSION_UNCONFIRMED",
-    });
+    if (requireGateway)
+      throw Object.assign(new Error("hermes: 无法确认新会话的完全访问权限"), {
+        code: "HERMES_INSPIRATION_PERMISSION_UNCONFIRMED",
+      });
     const client = this._clientForProfile(profile);
     const acpWorkspace = workspace ?? os.tmpdir();
     if (workspace !== null && !fs.statSync(acpWorkspace).isDirectory()) {
       throw new Error("hermes: 工作目录不存在");
     }
-    const acpSessionId = String(await client.newSession(acpWorkspace) || "");
+    const acpSessionId = String((await client.newSession(acpWorkspace)) || "");
     if (!acpSessionId) throw new Error("hermes: ACP 新会话未返回 sessionId");
     try {
       if (generation !== this._lifecycleGeneration) {
@@ -7479,8 +8790,15 @@ class HermesBackend extends AgentBackend {
   }
 
   async getHistoryPage(sessionKey, options = {}) {
-    const { historyError, historySource, historyPageOptions, encodeHistoryCursor,
-      decodeHistoryCursor, historyRowId, historyPage } = require("./chat-history-page");
+    const {
+      historyError,
+      historySource,
+      historyPageOptions,
+      encodeHistoryCursor,
+      decodeHistoryCursor,
+      historyRowId,
+      historyPage,
+    } = require("./chat-history-page");
     const { limit, cursor } = historyPageOptions(options);
     const generation = this._lifecycleGeneration;
     const { tail } = this._sessionTarget(sessionKey);
@@ -7492,40 +8810,97 @@ class HermesBackend extends AgentBackend {
     // the dashboard here would turn a valid empty /new session into an HTTP 404.
     if (serverId === "main" || this.freshSessionKeys.has(sessionKey)) {
       const all = (await this.getHistory(sessionKey)).messages;
-      if (generation !== this._lifecycleGeneration
-        || scope !== historySource(sessionKey, this._serverSessionId(sessionKey, tail), this.getChatCacheScope(), generation)) throw historyError();
-      const end = position ? all.findIndex(message => historyRowId(message) === position.before) : all.length;
+      if (
+        generation !== this._lifecycleGeneration ||
+        scope !==
+          historySource(
+            sessionKey,
+            this._serverSessionId(sessionKey, tail),
+            this.getChatCacheScope(),
+            generation,
+          )
+      )
+        throw historyError();
+      const end = position
+        ? all.findIndex((message) => historyRowId(message) === position.before)
+        : all.length;
       if (end < 0) throw historyError();
       const start = Math.max(0, end - limit);
-      return historyPage(all.slice(start, end), start > 0,
-        start > 0 ? encodeHistoryCursor(this, scope, { before: historyRowId(all[start]) }) : null, scope);
+      return historyPage(
+        all.slice(start, end),
+        start > 0,
+        start > 0 ? encodeHistoryCursor(this, scope, { before: historyRowId(all[start]) }) : null,
+        scope,
+      );
     }
     const offset = position ? Math.max(0, position.offset - 1) : 0;
     const requested = limit + (position ? 2 : 1); // overlap + one older lookahead
     const parsed = await this._readHistoricalMessageResponse(sessionKey, serverId, {
-      limit: requested, offset, order: "latest",
+      limit: requested,
+      offset,
+      order: "latest",
     });
-    if (generation !== this._lifecycleGeneration
-      || scope !== historySource(sessionKey, this._serverSessionId(sessionKey, tail), this.getChatCacheScope(), generation)) throw historyError();
-    if (parsed.pagination?.limit !== requested || parsed.pagination.offset !== offset
-      || parsed.pagination.order !== "latest" || parsed.pagination.returned !== parsed.messages.length) {
+    if (
+      generation !== this._lifecycleGeneration ||
+      scope !==
+        historySource(
+          sessionKey,
+          this._serverSessionId(sessionKey, tail),
+          this.getChatCacheScope(),
+          generation,
+        )
+    )
+      throw historyError();
+    if (
+      parsed.pagination?.limit !== requested ||
+      parsed.pagination.offset !== offset ||
+      parsed.pagination.order !== "latest" ||
+      parsed.pagination.returned !== parsed.messages.length
+    ) {
       throw historyError("CHAT_HISTORY_UNSUPPORTED");
     }
     const rows = parsed.messages.slice();
     if (rows.length > requested) throw historyError("CHAT_HISTORY_INVALID");
     if (position) {
-      if (parsed.session_id !== position.sessionId || historyRowId(rows.at(-1)) !== position.anchor) throw historyError();
+      if (parsed.session_id !== position.sessionId || historyRowId(rows.at(-1)) !== position.anchor)
+        throw historyError();
       rows.pop();
     }
     const hasMore = rows.length > limit;
     const lookbehind = hasMore ? rows.shift() : undefined;
     const nextOffset = (position?.offset ?? 0) + rows.length;
-    const messages = await this._projectHistoricalMessages(sessionKey, serverId, parsed, rows, lookbehind);
-    if (generation !== this._lifecycleGeneration
-      || scope !== historySource(sessionKey, this._serverSessionId(sessionKey, tail), this.getChatCacheScope(), generation)) throw historyError();
-    return historyPage(position ? messages : this._stitchChatFailure(sessionKey, this._stitchLastFinalMeta(sessionKey, messages)), hasMore,
-      hasMore ? encodeHistoryCursor(this, scope, { offset: nextOffset, anchor: historyRowId(rows[0]), sessionId: parsed.session_id }) : null,
-      historySource(sessionKey, parsed.session_id || serverId, this.getChatCacheScope()));
+    const messages = await this._projectHistoricalMessages(
+      sessionKey,
+      serverId,
+      parsed,
+      rows,
+      lookbehind,
+    );
+    if (
+      generation !== this._lifecycleGeneration ||
+      scope !==
+        historySource(
+          sessionKey,
+          this._serverSessionId(sessionKey, tail),
+          this.getChatCacheScope(),
+          generation,
+        )
+    )
+      throw historyError();
+    return historyPage(
+      position
+        ? messages
+        : this._stitchChatFailure(sessionKey, this._stitchLastFinalMeta(sessionKey, messages)),
+      hasMore,
+      hasMore
+        ? encodeHistoryCursor(this, scope, {
+            offset: nextOffset,
+            anchor: historyRowId(rows[0]),
+            sessionId: parsed.session_id,
+          })
+        : null,
+      historySource(sessionKey, parsed.session_id || serverId, this.getChatCacheScope()),
+    );
   }
 
   async getHistory(sessionKey) {
@@ -7536,14 +8911,25 @@ class HermesBackend extends AgentBackend {
     // Cron/CLI/channel sessions change outside Shoggoth's send lifecycle. A
     // cached snapshot from their first read cannot be their final authority.
     // Keep local pending sends intact; a read must never overwrite live appends.
-    const readStored = serverTail !== "main" && this.profileById.has(agentId)
-      && !this.freshSessionKeys.has(sessionKey) && !this.sendQueues.has(sessionKey);
+    const readStored =
+      serverTail !== "main" &&
+      this.profileById.has(agentId) &&
+      !this.freshSessionKeys.has(sessionKey) &&
+      !this.sendQueues.has(sessionKey);
     if (!this.transcripts.has(sessionKey) || readStored) {
       // ":main" and eagerly-created keys bind to their stored session through
       // gateway/ACP mappings. Resolving the server id here lets post-final cache
       // invalidation refetch canonical history (including tool/thinking rows).
-      const seed = serverTail === "main" ? [] : this._stitchChatFailure(sessionKey,
-        this._stitchLastFinalMeta(sessionKey, await this._fetchHistoricalMessages(sessionKey, serverTail)));
+      const seed =
+        serverTail === "main"
+          ? []
+          : this._stitchChatFailure(
+              sessionKey,
+              this._stitchLastFinalMeta(
+                sessionKey,
+                await this._fetchHistoricalMessages(sessionKey, serverTail),
+              ),
+            );
       // 历史读取跨过 stop/reconfigure 时明确失败且不缓存，下一代可重新读取。
       if (generation !== this._lifecycleGeneration) {
         throw new Error("hermes: history lifecycle changed while loading");
@@ -7593,8 +8979,9 @@ class HermesBackend extends AgentBackend {
     const modelId = String(model || "").trim();
     const providerId = String(provider || "").trim();
     const catalogRef = providerId
-      ? this.modelChoices.find((choice) =>
-        choice?.id === modelId && choice?.provider === providerId)?.acpProviderRef
+      ? this.modelChoices.find(
+          (choice) => choice?.id === modelId && choice?.provider === providerId,
+        )?.acpProviderRef
       : "";
     return String(explicitRef || catalogRef || providerId || "").trim();
   }
@@ -7610,7 +8997,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "DELETE",
       `${dash.baseUrl}/api/sessions/${encodeURIComponent(serverId)}`,
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     // 404 = already gone server-side; callers still clear their local state.
     if (status >= 300 && status !== 404) {
@@ -7637,9 +9025,18 @@ class HermesBackend extends AgentBackend {
   async setSessionModel(sessionKey, opts = {}) {
     const model = String(opts.model || "").trim();
     if (!model) throw new Error("hermes: 缺少 model");
-    if (this._queueNextTurnConfig(sessionKey, "model", modelSwitchValue(model,
-      this._modelProviderRef(model, opts.provider, opts.acpProviderRef), "session"),
-      { model, ...(opts.provider ? { provider: opts.provider } : {}) })) {
+    if (
+      this._queueNextTurnConfig(
+        sessionKey,
+        "model",
+        modelSwitchValue(
+          model,
+          this._modelProviderRef(model, opts.provider, opts.acpProviderRef),
+          "session",
+        ),
+        { model, ...(opts.provider ? { provider: opts.provider } : {}) },
+      )
+    ) {
       return { model, scope: "session", apply: "next-turn" };
     }
     const freshTransport = this.freshSessionTransports.get(sessionKey);
@@ -7685,7 +9082,10 @@ class HermesBackend extends AgentBackend {
     // setSessionModel 与 sendMessage 共享 gwRuntimeByKey，切完发消息即用新 override。
     // ④ `eagerBuild`：resume 必须把 agent 一并建出来，否则 override 只钉在内存里、
     // 被随后的延迟构建按 state.db 的陈旧身份覆盖（见 _gwEnsureRuntime 注释）。
-    const { m, sock } = await this._gwEnsureRuntime(sessionKey, { allowCreate: true, eagerBuild: true });
+    const { m, sock } = await this._gwEnsureRuntime(sessionKey, {
+      allowCreate: true,
+      eagerBuild: true,
+    });
     // ⑤ agent 没建出来就别发了：那样只会拿到一个「回 ok 但什么都没落」的假成功（R303）。
     await this._gwRequireAgent(m, sock);
     let result;
@@ -7693,7 +9093,11 @@ class HermesBackend extends AgentBackend {
       result = await sock.request("config.set", {
         session_id: m.runtimeId,
         key: "model",
-        value: modelSwitchValue(model, this._modelProviderRef(model, opts.provider, opts.acpProviderRef), "session"),
+        value: modelSwitchValue(
+          model,
+          this._modelProviderRef(model, opts.provider, opts.acpProviderRef),
+          "session",
+        ),
       });
     } catch (err) {
       // 4009 = 轮次进行中的服务端忙守卫（官方桌面同款拒绝）。
@@ -7721,12 +9125,18 @@ class HermesBackend extends AgentBackend {
     const { dash } = this._sessionTarget(sessionKey);
     this._captureGatewayDashboard(dash).assertCurrent?.();
     const pending = this.nextTurnConfigs.get(sessionKey) || {
-      generation: this._lifecycleGeneration, dash, values: new Map(), display: {},
+      generation: this._lifecycleGeneration,
+      dash,
+      values: new Map(),
+      display: {},
     };
     pending.values.set(key, value);
     Object.assign(pending.display, display);
     this.nextTurnConfigs.set(sessionKey, pending);
-    this.sessionLiveMeta.set(sessionKey, { ...this.sessionLiveMeta.get(sessionKey), ...pending.display });
+    this.sessionLiveMeta.set(sessionKey, {
+      ...this.sessionLiveMeta.get(sessionKey),
+      ...pending.display,
+    });
     this._applyLiveMetaToRow(sessionKey);
     return true;
   }
@@ -7736,8 +9146,12 @@ class HermesBackend extends AgentBackend {
     if (!pending) return;
     const assertCurrent = () => {
       const { dash } = this._sessionTarget(sessionKey);
-      if (pending.generation !== this._lifecycleGeneration || pending.dash !== dash
-        || mapping.generation !== sock.generation || this.gwTurns.has(mapping.runtimeId)) {
+      if (
+        pending.generation !== this._lifecycleGeneration ||
+        pending.dash !== dash ||
+        mapping.generation !== sock.generation ||
+        this.gwTurns.has(mapping.runtimeId)
+      ) {
         throw new Error("Hermes 下一轮设置的会话归属已变化");
       }
       this._captureGatewayDashboard(dash).assertCurrent?.();
@@ -7749,9 +9163,14 @@ class HermesBackend extends AgentBackend {
       for (const key of ["model", "reasoning", "fast", "yolo"]) {
         while (pending.values.has(key)) {
           const value = pending.values.get(key);
-          const result = await sock.request("config.set", { session_id: mapping.runtimeId, key, value });
+          const result = await sock.request("config.set", {
+            session_id: mapping.runtimeId,
+            key,
+            value,
+          });
           assertCurrent();
-          if (result?.confirm_required) throw new Error(result.confirm_message || result.warning || "Hermes 模型需要确认");
+          if (result?.confirm_required)
+            throw new Error(result.confirm_message || result.warning || "Hermes 模型需要确认");
           if (pending.values.get(key) === value) pending.values.delete(key);
         }
       }
@@ -7767,7 +9186,10 @@ class HermesBackend extends AgentBackend {
   async _sessionConfigSet(sessionKey, key, value) {
     // eagerBuild 同 setSessionModel：agent 没建出来时 reasoning/fast 也只是钉在内存的
     // create_*_override，同样被 resume_runtime_overrides 分支丢掉。
-    const { m, sock } = await this._gwEnsureRuntime(sessionKey, { allowCreate: true, eagerBuild: true });
+    const { m, sock } = await this._gwEnsureRuntime(sessionKey, {
+      allowCreate: true,
+      eagerBuild: true,
+    });
     await this._gwRequireAgent(m, sock);
     let result;
     try {
@@ -7790,13 +9212,21 @@ class HermesBackend extends AgentBackend {
     const { model, provider, profile } = this._sessionThinkingState(sessionKey);
     const options = this._modelThinkingOptions(model, provider, profile);
     if (!options?.length) {
-      throw new Error("hermes: 尚无当前模型可用思考档位的明确数据，暂不能手动设置；请刷新模型目录或在 Hermes 中设置");
+      throw new Error(
+        "hermes: 尚无当前模型可用思考档位的明确数据，暂不能手动设置；请刷新模型目录或在 Hermes 中设置",
+      );
     }
     if (!options.includes(level)) {
-      throw new Error(`hermes: 当前模型不支持思考档「${level}」，可用档位：${options.join(" / ") || "无"}`);
+      throw new Error(
+        `hermes: 当前模型不支持思考档「${level}」，可用档位：${options.join(" / ") || "无"}`,
+      );
     }
-    const deferred = this._queueNextTurnConfig(sessionKey, "reasoning", level, { reasoningEffort: level });
-    const { scope } = deferred ? { scope: "session" } : await this._sessionConfigSet(sessionKey, "reasoning", level);
+    const deferred = this._queueNextTurnConfig(sessionKey, "reasoning", level, {
+      reasoningEffort: level,
+    });
+    const { scope } = deferred
+      ? { scope: "session" }
+      : await this._sessionConfigSet(sessionKey, "reasoning", level);
     const meta = this.sessionLiveMeta.get(sessionKey) || {};
     meta.reasoningEffort = level;
     this.sessionLiveMeta.set(sessionKey, meta);
@@ -7807,7 +9237,7 @@ class HermesBackend extends AgentBackend {
   _sessionThinkingState(sessionKey) {
     const mapping = this.gwRuntimeByKey.get(sessionKey);
     const live = this.sessionLiveMeta.get(sessionKey) || {};
-    const row = this.sessionRows.find(item => item.key === sessionKey) || {};
+    const row = this.sessionRows.find((item) => item.key === sessionKey) || {};
     return {
       profile: mapping?.profile || this.profileById.get(/^agent:([^:]+):/u.exec(sessionKey)?.[1]),
       model: live.model || mapping?.resumeInfo?.model || row.model,
@@ -7826,10 +9256,15 @@ class HermesBackend extends AgentBackend {
     const assertCurrent = (confirmedLevel = state.level) => {
       lease.assertCurrent?.();
       const current = this._sessionThinkingState(sessionKey);
-      if (generation !== this._lifecycleGeneration || this.gwRuntimeByKey.get(sessionKey) !== mapping
-        || mapping.generation !== sock.generation || this.gwTurns.has(mapping.runtimeId)
-        || current.model !== state.model || current.provider !== state.provider
-        || current.level !== state.level && current.level !== confirmedLevel) {
+      if (
+        generation !== this._lifecycleGeneration ||
+        this.gwRuntimeByKey.get(sessionKey) !== mapping ||
+        mapping.generation !== sock.generation ||
+        this.gwTurns.has(mapping.runtimeId) ||
+        current.model !== state.model ||
+        current.provider !== state.provider ||
+        (current.level !== state.level && current.level !== confirmedLevel)
+      ) {
         throw new Error("Hermes 模型设置已变化，请重新发送");
       }
     };
@@ -7844,7 +9279,10 @@ class HermesBackend extends AgentBackend {
     try {
       // Read this session's effective effort, including a profile default or a
       // persisted override. Do not guess medium when reopening an old chat.
-      const result = await sock.request("config.get", { session_id: mapping.runtimeId, key: "reasoning" });
+      const result = await sock.request("config.get", {
+        session_id: mapping.runtimeId,
+        key: "reasoning",
+      });
       if (typeof result?.value === "string") level = result.value;
     } catch (error) {
       if (error?.code !== -32601 && error?.code !== 4002) throw error;
@@ -7853,15 +9291,25 @@ class HermesBackend extends AgentBackend {
     const effective = clampHermesThinking(level, options);
     if (!effective) return;
     if (effective !== level) {
-      const result = await sock.request("config.set", { session_id: mapping.runtimeId, key: "reasoning", value: effective });
+      const result = await sock.request("config.set", {
+        session_id: mapping.runtimeId,
+        key: "reasoning",
+        value: effective,
+      });
       // Hermes emits session.info before acknowledging its config.set result.
       // Accept our own confirmed effort while still rejecting a different edit.
       assertCurrent(effective);
-      if (result?.confirm_required || typeof result?.value === "string" && result.value !== effective) {
+      if (
+        result?.confirm_required ||
+        (typeof result?.value === "string" && result.value !== effective)
+      ) {
         throw new Error("Hermes 未确认当前模型的思考档位，消息未发送");
       }
     }
-    this.sessionLiveMeta.set(sessionKey, { ...this.sessionLiveMeta.get(sessionKey), reasoningEffort: effective });
+    this.sessionLiveMeta.set(sessionKey, {
+      ...this.sessionLiveMeta.get(sessionKey),
+      reasoningEffort: effective,
+    });
     this._applyLiveMetaToRow(sessionKey);
   }
 
@@ -7870,8 +9318,12 @@ class HermesBackend extends AgentBackend {
   // sessions.patch {fastMode} here.
   async setSessionFast(sessionKey, opts = {}) {
     const fast = opts.fast === true;
-    const deferred = this._queueNextTurnConfig(sessionKey, "fast", fast ? "fast" : "normal", { fast });
-    const { scope } = deferred ? { scope: "session" } : await this._sessionConfigSet(sessionKey, "fast", fast ? "fast" : "normal");
+    const deferred = this._queueNextTurnConfig(sessionKey, "fast", fast ? "fast" : "normal", {
+      fast,
+    });
+    const { scope } = deferred
+      ? { scope: "session" }
+      : await this._sessionConfigSet(sessionKey, "fast", fast ? "fast" : "normal");
     const meta = this.sessionLiveMeta.get(sessionKey) || {};
     meta.fast = fast;
     this.sessionLiveMeta.set(sessionKey, meta);
@@ -7883,8 +9335,12 @@ class HermesBackend extends AgentBackend {
     if (!["inherit", "yolo"].includes(mode)) {
       throw new Error(`hermes: 未知权限模式「${mode}」`);
     }
-    const deferred = this._queueNextTurnConfig(sessionKey, "yolo", mode === "yolo" ? "1" : "0", { permissionMode: mode });
-    const { scope } = deferred ? { scope: "session" } : await this._sessionConfigSet(sessionKey, "yolo", mode === "yolo" ? "1" : "0");
+    const deferred = this._queueNextTurnConfig(sessionKey, "yolo", mode === "yolo" ? "1" : "0", {
+      permissionMode: mode,
+    });
+    const { scope } = deferred
+      ? { scope: "session" }
+      : await this._sessionConfigSet(sessionKey, "yolo", mode === "yolo" ? "1" : "0");
     const meta = this.sessionLiveMeta.get(sessionKey) || {};
     meta.permissionMode = mode;
     this.sessionLiveMeta.set(sessionKey, meta);
@@ -7905,7 +9361,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "PATCH",
       `${dash.baseUrl}/api/sessions/${encodeURIComponent(serverId)}`,
-      { token: dash.token, body: { title: String(label ?? "").trim() } }, dash,
+      { token: dash.token, body: { title: String(label ?? "").trim() } },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes rename session failed: ${status} ${body}`);
     await this.refreshSessions().catch(() => {});
@@ -7919,8 +9376,8 @@ class HermesBackend extends AgentBackend {
     const { tail, dash } = this._sessionTarget(sessionKey);
     if (tail === "main") throw new Error("hermes: 主会话是聚合占位，不支持删除");
     const localOnly =
-      this.freshSessionKeys.has(sessionKey)
-      && this.freshSessionTransports.get(sessionKey) === "gateway";
+      this.freshSessionKeys.has(sessionKey) &&
+      this.freshSessionTransports.get(sessionKey) === "gateway";
     if (!localOnly) {
       const serverId = this._serverSessionId(sessionKey, tail);
       await this._deleteServerSession(dash, serverId);
@@ -7975,7 +9432,11 @@ class HermesBackend extends AgentBackend {
     // Signature reads now yield too, so cold callers must share the whole scan.
     if (!this._cliUsageCache) {
       if (this._cliUsageScanInFlight) {
-        return this._readToolUsageInCurrentScope("getCliUsage", generation, this._cliUsageScanInFlight);
+        return this._readToolUsageInCurrentScope(
+          "getCliUsage",
+          generation,
+          this._cliUsageScanInFlight,
+        );
       }
       const tracked = this._getLocalCliUsage().finally(() => {
         if (this._cliUsageScanInFlight === tracked) this._cliUsageScanInFlight = null;
@@ -7987,8 +9448,8 @@ class HermesBackend extends AgentBackend {
   }
 
   async _readToolUsageInCurrentScope(method, generation, request) {
-    const current = () => generation === this._lifecycleGeneration
-      && this._getConfig().hermesMode !== "remote";
+    const current = () =>
+      generation === this._lifecycleGeneration && this._getConfig().hermesMode !== "remote";
     try {
       const result = await request;
       // Async scans can finish after stop/reconfigure. Both success and failure
@@ -8021,8 +9482,11 @@ class HermesBackend extends AgentBackend {
     // Cache signature: each sessions-dir mtime (a new session bumps it) + 60s TTL.
     const sigParts = [];
     for (const { dir } of profileDirs) {
-      try { sigParts.push(`${dir}:${Math.round((await fs.promises.stat(dir)).mtimeMs)}`); }
-      catch { /* no sessions dir for this profile */ }
+      try {
+        sigParts.push(`${dir}:${Math.round((await fs.promises.stat(dir)).mtimeMs)}`);
+      } catch {
+        /* no sessions dir for this profile */
+      }
     }
     const sig = sigParts.join("|");
     const cached = this._cliUsageCache;
@@ -8054,9 +9518,14 @@ class HermesBackend extends AgentBackend {
         const fn = tc && tc.function;
         if (!fn || !HERMES_CLI_TOOLS.has(fn.name)) continue;
         let cmd;
-        try { cmd = JSON.parse(fn.arguments || "{}").command; } catch { cmd = null; }
+        try {
+          cmd = JSON.parse(fn.arguments || "{}").command;
+        } catch {
+          cmd = null;
+        }
         if (typeof cmd !== "string" || !cmd.trim()) continue;
         for (const cn of parseCliCommandNames(cmd)) {
+          // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
           const byAgent = commands[cn] || (commands[cn] = {});
           byAgent[agentId] = (byAgent[agentId] || 0) + 1;
         }
@@ -8064,27 +9533,47 @@ class HermesBackend extends AgentBackend {
     };
     for (const { agentId, dir } of profileDirs) {
       let names;
-      try { names = await fs.promises.readdir(dir); } catch { continue; }
+      try {
+        names = await fs.promises.readdir(dir);
+      } catch {
+        continue;
+      }
       const seen = new Set(); // 已计过的 sessionId
       for (const name of names) {
         if (!name.endsWith(".jsonl")) continue;
         seen.add(name.slice(0, -".jsonl".length));
         let raw;
-        try { raw = await fs.promises.readFile(path.join(dir, name), "utf8"); } catch { continue; }
+        try {
+          raw = await fs.promises.readFile(path.join(dir, name), "utf8");
+        } catch {
+          continue;
+        }
         for (const line of raw.split("\n")) {
           if (++scannedMessages % 128 === 0) await new Promise((resolve) => setImmediate(resolve));
           if (!line.trim()) continue;
           let o;
-          try { o = JSON.parse(line); } catch { continue; }
+          try {
+            o = JSON.parse(line);
+          } catch {
+            continue;
+          }
           countMessage(o, agentId);
         }
       }
       for (const name of names) {
         if (!name.startsWith("session_") || !name.endsWith(".json")) continue;
         let raw;
-        try { raw = await fs.promises.readFile(path.join(dir, name), "utf8"); } catch { continue; }
+        try {
+          raw = await fs.promises.readFile(path.join(dir, name), "utf8");
+        } catch {
+          continue;
+        }
         let o;
-        try { o = JSON.parse(raw); } catch { continue; }
+        try {
+          o = JSON.parse(raw);
+        } catch {
+          continue;
+        }
         const sid = o && typeof o.session_id === "string" ? o.session_id : "";
         if (!sid || seen.has(sid)) continue; // 同一会话已从 .jsonl 计过
         seen.add(sid);
@@ -8112,7 +9601,11 @@ class HermesBackend extends AgentBackend {
     const generation = this._lifecycleGeneration;
     if (!this._skillUsageCache) {
       if (this._skillUsageScanInFlight) {
-        return this._readToolUsageInCurrentScope("getSkillUsage", generation, this._skillUsageScanInFlight);
+        return this._readToolUsageInCurrentScope(
+          "getSkillUsage",
+          generation,
+          this._skillUsageScanInFlight,
+        );
       }
       const tracked = this._getLocalSkillUsage().finally(() => {
         if (this._skillUsageScanInFlight === tracked) this._skillUsageScanInFlight = null;
@@ -8120,7 +9613,11 @@ class HermesBackend extends AgentBackend {
       this._skillUsageScanInFlight = tracked;
       return this._readToolUsageInCurrentScope("getSkillUsage", generation, tracked);
     }
-    return this._readToolUsageInCurrentScope("getSkillUsage", generation, this._getLocalSkillUsage());
+    return this._readToolUsageInCurrentScope(
+      "getSkillUsage",
+      generation,
+      this._getLocalSkillUsage(),
+    );
   }
 
   async _getLocalSkillUsage() {
@@ -8136,8 +9633,11 @@ class HermesBackend extends AgentBackend {
     }
     const sigParts = [];
     for (const { dir } of profileDirs) {
-      try { sigParts.push(`${dir}:${Math.round((await fs.promises.stat(dir)).mtimeMs)}`); }
-      catch { /* no sessions dir for this profile */ }
+      try {
+        sigParts.push(`${dir}:${Math.round((await fs.promises.stat(dir)).mtimeMs)}`);
+      } catch {
+        /* no sessions dir for this profile */
+      }
     }
     const sig = sigParts.join("|");
     const cached = this._skillUsageCache;
@@ -8174,37 +9674,62 @@ class HermesBackend extends AgentBackend {
         const fn = tc && tc.function;
         if (!fn || fn.name !== HERMES_SKILL_VIEW_TOOL) continue;
         let skillName;
-        try { skillName = JSON.parse(fn.arguments || "{}").name; } catch { skillName = null; }
+        try {
+          skillName = JSON.parse(fn.arguments || "{}").name;
+        } catch {
+          skillName = null;
+        }
         if (typeof skillName !== "string" || !skillName.trim()) continue;
+        // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
         const byAgent = skills[skillName.trim()] || (skills[skillName.trim()] = {});
         byAgent[agentId] = (byAgent[agentId] || 0) + 1;
       }
     };
     for (const { agentId, dir } of profileDirs) {
       let names;
-      try { names = await fs.promises.readdir(dir); } catch { continue; }
+      try {
+        names = await fs.promises.readdir(dir);
+      } catch {
+        continue;
+      }
       const seen = new Set(); // 已计过的 sessionId
       for (const name of names) {
         if (!name.endsWith(".jsonl")) continue;
         seen.add(name.slice(0, -".jsonl".length));
         let raw;
-        try { raw = await fs.promises.readFile(path.join(dir, name), "utf8"); } catch { continue; }
+        try {
+          raw = await fs.promises.readFile(path.join(dir, name), "utf8");
+        } catch {
+          continue;
+        }
         for (const line of raw.split("\n")) {
           if (++scannedMessages % 128 === 0) await new Promise((resolve) => setImmediate(resolve));
           // 前置字符串判定：技能加载是稀疏事件，绝大多数行不必 JSON.parse。
           if (!line.includes(HERMES_SKILL_VIEW_TOOL)) continue;
           let o;
-          try { o = JSON.parse(line); } catch { continue; }
+          try {
+            o = JSON.parse(line);
+          } catch {
+            continue;
+          }
           countMessage(o, agentId);
         }
       }
       for (const name of names) {
         if (!name.startsWith("session_") || !name.endsWith(".json")) continue;
         let raw;
-        try { raw = await fs.promises.readFile(path.join(dir, name), "utf8"); } catch { continue; }
+        try {
+          raw = await fs.promises.readFile(path.join(dir, name), "utf8");
+        } catch {
+          continue;
+        }
         if (!raw.includes(HERMES_SKILL_VIEW_TOOL)) continue;
         let o;
-        try { o = JSON.parse(raw); } catch { continue; }
+        try {
+          o = JSON.parse(raw);
+        } catch {
+          continue;
+        }
         const sid = o && typeof o.session_id === "string" ? o.session_id : "";
         if (!sid || seen.has(sid)) continue; // 同一会话已从 .jsonl 计过
         seen.add(sid);
@@ -8236,7 +9761,8 @@ class HermesBackend extends AgentBackend {
     const sourceLimit = excluded.size ? 100 : limit;
     const { status, body } = await this._httpGet(
       `${dash.baseUrl}/api/sessions/search?q=${encodeURIComponent(q)}&limit=${sourceLimit}`,
-      { token: dash.token, timeoutMs: 10000 }, dash,
+      { token: dash.token, timeoutMs: 10000 },
+      dash,
     );
     if (status !== 200) return { supported: false, reason: `http-${status}`, results: [] };
     let parsed;
@@ -8249,15 +9775,18 @@ class HermesBackend extends AgentBackend {
     return {
       supported: true,
       ...(rows.length >= sourceLimit ? { truncated: true } : {}),
-      results: rows.filter((row) => !excluded.has(`agent:${agentId}:${row.session_id}`)).slice(0, limit).map((r) => ({
-        key: `agent:${agentId}:${r.session_id}`,
-        sessionId: typeof r.session_id === "string" ? r.session_id : undefined,
-        // hermes_state.search_messages wraps FTS5/trigram matches in >>>…<<<
-        // (verified in web_server.py / hermes_state.py); strip to plain text.
-        snippet: String(r.snippet || "").replace(/>>>|<<</g, ""),
-        ts: Number(r.session_started) ? Math.round(Number(r.session_started) * 1000) : null,
-        role: r.role || undefined,
-      })),
+      results: rows
+        .filter((row) => !excluded.has(`agent:${agentId}:${row.session_id}`))
+        .slice(0, limit)
+        .map((r) => ({
+          key: `agent:${agentId}:${r.session_id}`,
+          sessionId: typeof r.session_id === "string" ? r.session_id : undefined,
+          // hermes_state.search_messages wraps FTS5/trigram matches in >>>…<<<
+          // (verified in web_server.py / hermes_state.py); strip to plain text.
+          snippet: String(r.snippet || "").replace(/>>>|<<</g, ""),
+          ts: Number(r.session_started) ? Math.round(Number(r.session_started) * 1000) : null,
+          role: r.role || undefined,
+        })),
     };
   }
 
@@ -8280,7 +9809,8 @@ class HermesBackend extends AgentBackend {
     try {
       response = await this._httpGet(
         `${dash.baseUrl}/api/sessions/${encodeURIComponent(tail)}/messages${page ? `?${new URLSearchParams(page)}` : ""}`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
     } catch (error) {
       throw new Error(`hermes history request failed: ${error?.message || String(error)}`);
@@ -8299,9 +9829,19 @@ class HermesBackend extends AgentBackend {
     return parsed;
   }
 
-  async _projectHistoricalMessages(sessionKey, serverId, parsed, rows = parsed.messages, lookbehind) {
-    const jobId = parsed.session_id === serverId ? HERMES_CRON_CHAT_SESSION.exec(serverId)?.[1] : undefined;
-    if (!jobId || !rows.some(row => row?.role === "assistant" && row.display_kind === "failed_turn")) {
+  async _projectHistoricalMessages(
+    sessionKey,
+    serverId,
+    parsed,
+    rows = parsed.messages,
+    lookbehind,
+  ) {
+    const jobId =
+      parsed.session_id === serverId ? HERMES_CRON_CHAT_SESSION.exec(serverId)?.[1] : undefined;
+    if (
+      !jobId ||
+      !rows.some((row) => row?.role === "assistant" && row.display_kind === "failed_turn")
+    ) {
       return this._mapHistoricalMessages(rows);
     }
     // Cron sessions can also be used for manual follow-ups. Only attach a
@@ -8309,13 +9849,16 @@ class HermesBackend extends AgentBackend {
     let input;
     const failures = [];
     for (const row of lookbehind ? [lookbehind, ...rows] : rows) {
-      if (!row || row.display_kind === "hidden" || row.session_id && row.session_id !== serverId) continue;
+      if (!row || row.display_kind === "hidden" || (row.session_id && row.session_id !== serverId))
+        continue;
       if (row.role === "user") {
         const text = typeof row.content === "string" ? row.content : "";
-        if (!HERMES_CONTINUATION.test(text)) input = text.startsWith(HERMES_CRON_PROMPT_START) ? row : undefined;
+        if (!HERMES_CONTINUATION.test(text))
+          input = text.startsWith(HERMES_CRON_PROMPT_START) ? row : undefined;
       }
       if (input && row.role === "assistant" && row.display_kind === "failed_turn") {
-        if (row !== lookbehind) failures.push({ row, inputAt: hermesMessageTimestamp(input.timestamp) });
+        if (row !== lookbehind)
+          failures.push({ row, inputAt: hermesMessageTimestamp(input.timestamp) });
         input = undefined;
       }
     }
@@ -8324,27 +9867,41 @@ class HermesBackend extends AgentBackend {
     let executions = [];
     try {
       const { profile, dash } = this._sessionTarget(sessionKey);
-      if (this._getConfig().hermesMode !== "remote" && (!parsed.profile || parsed.profile === profile)) {
+      if (
+        this._getConfig().hermesMode !== "remote" &&
+        (!parsed.profile || parsed.profile === profile)
+      ) {
         this._localRuntime.assertDashboard(dash);
         executions = (await this._readCronExecutionHistory(profile, 0, { jobId })).items;
         this._localRuntime.assertDashboard(dash);
-        if (this.dashboards.get(profile) !== dash || this._getConfig().hermesMode === "remote") executions = [];
+        if (this.dashboards.get(profile) !== dash || this._getConfig().hermesMode === "remote")
+          executions = [];
       }
     } catch {
       // Older Hermes or unavailable ledger: still render the failure.
       executions = [];
     }
-    const cronFailures = new Map(failures.map(({ row, inputAt }) => {
-      const failedAt = hermesMessageTimestamp(row.timestamp);
-      // Require both timestamps inside one attempt. A newer last_error or
-      // overlapping attempts cannot explain this historical message.
-      const matching = executions.filter(run => run.jobId === jobId && inputAt <= failedAt
-        && run.startedAt <= inputAt && failedAt <= (run.finishedAt ?? Infinity));
-      const run = matching.length === 1 ? matching[0] : null;
-      const summary = hermesCronFailureCopy(run?.status === "error" ? run.error : undefined);
-      const text = row.content === HERMES_PARTIAL_FAILURE ? `${summary}\n${HERMES_CRON_FAILURE_COPY.PARTIAL}` : summary;
-      return [row, text];
-    }));
+    const cronFailures = new Map(
+      failures.map(({ row, inputAt }) => {
+        const failedAt = hermesMessageTimestamp(row.timestamp);
+        // Require both timestamps inside one attempt. A newer last_error or
+        // overlapping attempts cannot explain this historical message.
+        const matching = executions.filter(
+          (run) =>
+            run.jobId === jobId &&
+            inputAt <= failedAt &&
+            run.startedAt <= inputAt &&
+            failedAt <= (run.finishedAt ?? Infinity),
+        );
+        const run = matching.length === 1 ? matching[0] : null;
+        const summary = hermesCronFailureCopy(run?.status === "error" ? run.error : undefined);
+        const text =
+          row.content === HERMES_PARTIAL_FAILURE
+            ? `${summary}\n${HERMES_CRON_FAILURE_COPY.PARTIAL}`
+            : summary;
+        return [row, text];
+      }),
+    );
     return this._mapHistoricalMessages(rows, cronFailures);
   }
 
@@ -8370,8 +9927,14 @@ class HermesBackend extends AgentBackend {
       const ts = hermesMessageTimestamp(msg.timestamp);
       const cronFailure = cronFailures?.get(msg);
       if (cronFailure) {
-        out.push({ role: "assistant", id, timestamp: ts, automation: "cron", stopReason: "error",
-          content: [{ type: "text", text: cronFailure }] });
+        out.push({
+          role: "assistant",
+          id,
+          timestamp: ts,
+          automation: "cron",
+          stopReason: "error",
+          content: [{ type: "text", text: cronFailure }],
+        });
         continue;
       }
       // Hermes persists background completion notifications as model-facing
@@ -8435,8 +9998,11 @@ class HermesBackend extends AgentBackend {
           toolCallId: typeof msg.tool_call_id === "string" ? msg.tool_call_id : undefined,
           toolName: typeof msg.tool_name === "string" && msg.tool_name ? msg.tool_name : undefined,
           content: [{ type: "text", text }],
-          isError: hermesToolFailed(msg.tool_name, msg.content,
-            typeof msg.is_error === "boolean" ? msg.is_error : msg.isError),
+          isError: hermesToolFailed(
+            msg.tool_name,
+            msg.content,
+            typeof msg.is_error === "boolean" ? msg.is_error : msg.isError,
+          ),
           ...(ts != null ? { timestamp: ts } : {}),
         });
         continue;
@@ -8455,10 +10021,18 @@ class HermesBackend extends AgentBackend {
         const name = (fn && typeof fn.name === "string" && fn.name) || "tool";
         let args = fn ? fn.arguments : undefined;
         if (typeof args === "string" && args.trim()) {
-          try { args = JSON.parse(args); } catch { /* keep the raw string */ }
+          try {
+            args = JSON.parse(args);
+          } catch {
+            /* keep the raw string */
+          }
         }
-        parts.push({ type: "toolCall", id: typeof tc?.id === "string" ? tc.id : undefined,
-          toolName: name, arguments: args });
+        parts.push({
+          type: "toolCall",
+          id: typeof tc?.id === "string" ? tc.id : undefined,
+          toolName: name,
+          arguments: args,
+        });
       }
       const text = textOf(msg.content);
       if (text.trim()) parts.push({ type: "text", text });
@@ -8474,13 +10048,19 @@ class HermesBackend extends AgentBackend {
         ...(tokenCount > 0 ? { usage: { totalTokens: tokenCount } } : {}),
       });
     }
-    return out.map(message => {
+    return out.map((message) => {
       const text = message.role === "user" ? message.content[0]?.text || "" : "";
       // These are Hermes's persisted continuation envelopes, not human turns.
       const continuation = HERMES_CONTINUATION.test(text);
-      return { ...message, historySource: "hermes",
-        ...(continuation ? { automation: "continuation" }
-          : text.startsWith(HERMES_CRON_PROMPT_START) ? { automation: "cron" } : {}) };
+      return {
+        ...message,
+        historySource: "hermes",
+        ...(continuation
+          ? { automation: "continuation" }
+          : text.startsWith(HERMES_CRON_PROMPT_START)
+            ? { automation: "cron" }
+            : {}),
+      };
     });
   }
 
@@ -8493,7 +10073,9 @@ class HermesBackend extends AgentBackend {
     const MAX_TEXT = 2000;
     // usage top 行的 key 形状是 "<profile>:<serverId>"；显式 sessionId 优先。
     const raw = String(sessionKey || "");
-    const tail = String(opts?.sessionId || "").trim() || (raw.includes(":") ? raw.slice(raw.indexOf(":") + 1) : raw);
+    const tail =
+      String(opts?.sessionId || "").trim() ||
+      (raw.includes(":") ? raw.slice(raw.indexOf(":") + 1) : raw);
     if (!agentId || !tail) return { supported: false, reason: "error", messages: [] };
     let history;
     try {
@@ -8527,7 +10109,14 @@ class HermesBackend extends AgentBackend {
         });
       }
     }
-    return { supported: true, title, totalMessages: total, offset, truncated: offset + messages.length < total, messages };
+    return {
+      supported: true,
+      title,
+      totalMessages: total,
+      offset,
+      truncated: offset + messages.length < total,
+      messages,
+    };
   }
 
   // ---- chat (ACP) ----
@@ -8608,7 +10197,11 @@ class HermesBackend extends AgentBackend {
     const fn = hooks?.[entry.terminal.method];
     if (typeof fn !== "function") return;
     queueMicrotask(() => {
-      try { fn(...entry.terminal.args); } catch { /* consumer hook failure */ }
+      try {
+        fn(...entry.terminal.args);
+      } catch {
+        /* consumer hook failure */
+      }
     });
   }
 
@@ -8633,38 +10226,72 @@ class HermesBackend extends AgentBackend {
     return next;
   }
 
-  async getChatOperation() { throw Object.assign(new Error("OpenConnector 已退役，旧连接器操作结果保持待核对，请读取会话历史"),{code:"OPEN_CONNECTOR_RETIRED"}); }
+  async getChatOperation() {
+    throw Object.assign(
+      new Error("OpenConnector 已退役，旧连接器操作结果保持待核对，请读取会话历史"),
+      { code: "OPEN_CONNECTOR_RETIRED" },
+    );
+  }
 
   async sendMessage(sessionKey, message, idempotencyKey, hooks = {}, opts = {}) {
     if (this._chatSecretOwner) {
       idempotencyKey ||= require("node:crypto").randomUUID();
       const agentId = /^agent:([^:]+):/u.exec(sessionKey)?.[1];
-      message = (await this.prepareChatSendInput(agentId, sessionKey, { operationId: idempotencyKey, text: message })).text;
+      message = (
+        await this.prepareChatSendInput(agentId, sessionKey, {
+          operationId: idempotencyKey,
+          text: message,
+        })
+      ).text;
     }
-    if (opts && Object.hasOwn(opts, "pluginSelection")) return Promise.reject(
-      Object.assign(new Error("旧插件选择已停用，请重新选择连接器账号"), { code: "PLUGIN_PLATFORM_RETIRED" }));
-    if (opts && Object.hasOwn(opts,"connectorSelection")) return Promise.reject(
-      Object.assign(new Error("OpenConnector 已退役，请使用 MCP 连接器"),{code:"OPEN_CONNECTOR_RETIRED"}));
+    if (opts && Object.hasOwn(opts, "pluginSelection"))
+      return Promise.reject(
+        Object.assign(new Error("旧插件选择已停用，请重新选择连接器账号"), {
+          code: "PLUGIN_PLATFORM_RETIRED",
+        }),
+      );
+    if (opts && Object.hasOwn(opts, "connectorSelection"))
+      return Promise.reject(
+        Object.assign(new Error("OpenConnector 已退役，请使用 MCP 连接器"), {
+          code: "OPEN_CONNECTOR_RETIRED",
+        }),
+      );
     if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0) {
       return this._enqueueMessage(sessionKey, message, undefined, hooks, opts);
     }
     const cacheKey = JSON.stringify([sessionKey, idempotencyKey]);
-    const fingerprint = createHash("sha256").update(JSON.stringify([message, opts.attachments || null,
-      normalizeFederationInputProvenance(opts.inputProvenance)])).digest("hex");
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify([
+          message,
+          opts.attachments || null,
+          normalizeFederationInputProvenance(opts.inputProvenance),
+        ]),
+      )
+      .digest("hex");
     const existing = this._idempotentSends.get(cacheKey);
     if (
-      existing
-      && (!existing.settledAt || Date.now() - existing.settledAt < HERMES_IDEMPOTENCY_TTL_MS)
+      existing &&
+      (!existing.settledAt || Date.now() - existing.settledAt < HERMES_IDEMPOTENCY_TTL_MS)
     ) {
       if (existing.fingerprint && existing.fingerprint !== fingerprint) {
-        return Promise.reject(Object.assign(new Error("同一消息操作不能更换内容"), { code: "CONNECTOR_SELECTION_CONFLICT" }));
+        return Promise.reject(
+          Object.assign(new Error("同一消息操作不能更换内容"), {
+            code: "CONNECTOR_SELECTION_CONFLICT",
+          }),
+        );
       }
       // Map insertion order is the LRU order. Refresh a hit before capacity eviction.
       this._idempotentSends.delete(cacheKey);
       this._idempotentSends.set(cacheKey, existing);
-      if (existing.admissionAccepted) queueMicrotask(() => {
-        try { hooks.accepted?.(); } catch { /* one observer must not change the original admission */ }
-      });
+      if (existing.admissionAccepted)
+        queueMicrotask(() => {
+          try {
+            hooks.accepted?.();
+          } catch {
+            /* one observer must not change the original admission */
+          }
+        });
       if (existing.terminal) this._replayIdempotentTerminal(existing, hooks);
       else existing.listeners.add(hooks);
       return existing.promise;
@@ -8692,20 +10319,20 @@ class HermesBackend extends AgentBackend {
           entry.terminal = { method, args };
         }
         for (const listener of entry.listeners) {
-          try { listener?.[method]?.(...args); } catch { /* one socket must not break the turn */ }
+          try {
+            listener?.[method]?.(...args);
+          } catch {
+            /* one socket must not break the turn */
+          }
         }
       };
     }
-    entry.promise = this._enqueueMessage(
-      sessionKey,
-      message,
-      idempotencyKey,
-      fanout,
-      opts,
-    ).finally(() => {
-      entry.settledAt = Date.now();
-      entry.listeners.clear();
-    });
+    entry.promise = this._enqueueMessage(sessionKey, message, idempotencyKey, fanout, opts).finally(
+      () => {
+        entry.settledAt = Date.now();
+        entry.listeners.clear();
+      },
+    );
     this._idempotentSends.set(cacheKey, entry);
     return entry.promise;
   }
@@ -8725,9 +10352,12 @@ class HermesBackend extends AgentBackend {
     const files = [];
     let bad = 0;
     for (const a of Array.isArray(attachments) ? attachments : []) {
-      const data = typeof a?.source?.data === "string" && a.source.data ? a.source.data
-        : typeof a?.content === "string" && a.content ? a.content
-        : null;
+      const data =
+        typeof a?.source?.data === "string" && a.source.data
+          ? a.source.data
+          : typeof a?.content === "string" && a.content
+            ? a.content
+            : null;
       if (!data) {
         bad += 1;
         continue;
@@ -8740,12 +10370,20 @@ class HermesBackend extends AgentBackend {
       const kind =
         a?.type === "pdf" || mime === "application/pdf"
           ? "pdf"
-          : a?.type === "file" || a?.type === "audio" || a?.type === "video"
-              || mime.startsWith("audio/") || mime.startsWith("video/")
+          : a?.type === "file" ||
+              a?.type === "audio" ||
+              a?.type === "video" ||
+              mime.startsWith("audio/") ||
+              mime.startsWith("video/")
             ? "file"
             : "image";
       if (kind === "pdf") pdfs.push({ name: name || "attachment.pdf", data });
-      else if (kind === "file") files.push({ name: name || "attachment.bin", mimeType: mime || "application/octet-stream", data });
+      else if (kind === "file")
+        files.push({
+          name: name || "attachment.bin",
+          mimeType: mime || "application/octet-stream",
+          data,
+        });
       else images.push({ type: "image", data, mimeType: mime || "image/png" });
     }
     return { images, pdfs, files, bad, total: images.length + pdfs.length + files.length + bad };
@@ -8785,8 +10423,19 @@ class HermesBackend extends AgentBackend {
         apply: "next-turn",
         defaultMode: "inherit",
         options: [
-          { id: "inherit", label: "Inherit", description: "Use the Hermes profile approval mode.", risk: "standard" },
-          { id: "yolo", label: "YOLO", description: "Approve all tool actions for this session.", risk: "danger", requiresConfirmation: true },
+          {
+            id: "inherit",
+            label: "Inherit",
+            description: "Use the Hermes profile approval mode.",
+            risk: "standard",
+          },
+          {
+            id: "yolo",
+            label: "YOLO",
+            description: "Approve all tool actions for this session.",
+            risk: "danger",
+            requiresConfirmation: true,
+          },
         ],
       },
     };
@@ -8802,24 +10451,40 @@ class HermesBackend extends AgentBackend {
     const mapping = this.gwRuntimeByKey.get(sessionKey);
     const turn = mapping && this.gwTurns.get(mapping.runtimeId);
     // Do not create/resume a session for steering: either may start fresh work.
-    if (!mapping || mapping.generation !== sock.generation || !turn || turn.ended
-      || turn.sessionKey !== sessionKey) {
+    if (
+      !mapping ||
+      mapping.generation !== sock.generation ||
+      !turn ||
+      turn.ended ||
+      turn.sessionKey !== sessionKey
+    ) {
       throw new Error("Hermes 当前没有可接收引导的执行回合");
     }
     const socketGeneration = sock.generation;
     if (this._chatSecretOwner) {
       const agentId = /^agent:([^:]+):/u.exec(sessionKey)?.[1];
-      text = (await this.prepareChatSendInput(agentId, sessionKey, {
-        operationId: `steer:${require("node:crypto").randomUUID()}`, text,
-      })).text;
+      text = (
+        await this.prepareChatSendInput(agentId, sessionKey, {
+          operationId: `steer:${require("node:crypto").randomUUID()}`,
+          text,
+        })
+      ).text;
       lease.assertCurrent?.();
-      if (generation !== this._lifecycleGeneration || socketGeneration !== sock.generation
-        || this.gwRuntimeByKey.get(sessionKey) !== mapping || turn.ended) throw new Error("Hermes 引导所属轮次已失效");
+      if (
+        generation !== this._lifecycleGeneration ||
+        socketGeneration !== sock.generation ||
+        this.gwRuntimeByKey.get(sessionKey) !== mapping ||
+        turn.ended
+      )
+        throw new Error("Hermes 引导所属轮次已失效");
     }
     const result = await sock.request("session.steer", { session_id: mapping.runtimeId, text });
     lease.assertCurrent?.();
-    if (generation !== this._lifecycleGeneration || socketGeneration !== sock.generation
-      || this.gwRuntimeByKey.get(sessionKey) !== mapping) {
+    if (
+      generation !== this._lifecycleGeneration ||
+      socketGeneration !== sock.generation ||
+      this.gwRuntimeByKey.get(sessionKey) !== mapping
+    ) {
       throw new Error("Hermes 引导回执需要核实，连接归属已变化");
     }
     if (result?.status !== "queued" || result.text !== text) {
@@ -8845,14 +10510,25 @@ class HermesBackend extends AgentBackend {
     const assertCurrent = () => {
       this._localRuntime.assertDashboard(dash);
       if (generation !== this._lifecycleGeneration || this.dashboards.get(dash?.profile) !== dash) {
-        throw Object.assign(new Error("Hermes 私有 Agent 归属已变化"), { code: "MANAGED_HERMES_HOST_UNAVAILABLE", status: 503 });
+        throw Object.assign(new Error("Hermes 私有 Agent 归属已变化"), {
+          code: "MANAGED_HERMES_HOST_UNAVAILABLE",
+          status: 503,
+        });
       }
       return true;
     };
     assertCurrent();
-    return Object.freeze({ managed: true, profile: dash.profile,
-      get baseUrl() { assertCurrent(); return dash.baseUrl; },
-      get token() { assertCurrent(); return dash.token; },
+    return Object.freeze({
+      managed: true,
+      profile: dash.profile,
+      get baseUrl() {
+        assertCurrent();
+        return dash.baseUrl;
+      },
+      get token() {
+        assertCurrent();
+        return dash.token;
+      },
       assertCurrent,
     });
   }
@@ -8871,14 +10547,20 @@ class HermesBackend extends AgentBackend {
       if (owned.managed && owned.profile !== "default") {
         return { supported: false, reason: "profile-scope-unavailable", commands: [] };
       }
-      res = await gatewayRpc(owned, "commands.catalog", owned.managed ? { profile: owned.profile } : {});
+      res = await gatewayRpc(
+        owned,
+        "commands.catalog",
+        owned.managed ? { profile: owned.profile } : {},
+      );
     } catch (err) {
       return { supported: false, reason: err?.message || String(err), commands: [] };
     }
     const commands = [];
     const seen = new Set();
     const push = (name, desc, category) => {
-      const n = String(name || "").replace(/^\//, "").trim();
+      const n = String(name || "")
+        .replace(/^\//, "")
+        .trim();
       if (!n || seen.has(n)) return;
       seen.add(n);
       commands.push({
@@ -8890,8 +10572,13 @@ class HermesBackend extends AgentBackend {
     // categories: [{name|category, pairs|commands: [[name, desc]…]}] — shape is
     // defensive; fall back to the flat pairs list.
     for (const c of Array.isArray(res?.categories) ? res.categories : []) {
-      const catName = typeof c?.name === "string" ? c.name : typeof c?.category === "string" ? c.category : "";
-      for (const p of Array.isArray(c?.pairs) ? c.pairs : Array.isArray(c?.commands) ? c.commands : []) {
+      const catName =
+        typeof c?.name === "string" ? c.name : typeof c?.category === "string" ? c.category : "";
+      for (const p of Array.isArray(c?.pairs)
+        ? c.pairs
+        : Array.isArray(c?.commands)
+          ? c.commands
+          : []) {
         if (Array.isArray(p)) push(p[0], p[1], catName);
       }
     }
@@ -8961,12 +10648,16 @@ class HermesBackend extends AgentBackend {
     }
     if (typeof res?.type === "string") {
       if (res.type === "send") return { kind: "send", text: String(res.message ?? "") };
-      if (res.type === "prefill") return { kind: "prefill", text: String(res.text ?? res.message ?? "") };
+      if (res.type === "prefill")
+        return { kind: "prefill", text: String(res.text ?? res.message ?? "") };
       if (res.type === "alias" && depth < 3) {
         return this.execSlash(agentId, sessionKey, String(res.target || ""), depth + 1);
       }
-      return { kind: "output", text: String(res.output ?? "") || "(no output)",
-        ...(res.status === "pending" ? { executionUncertain: true } : {}) };
+      return {
+        kind: "output",
+        text: String(res.output ?? "") || "(no output)",
+        ...(res.status === "pending" ? { executionUncertain: true } : {}),
+      };
     }
     return {
       kind: "output",
@@ -9005,7 +10696,11 @@ class HermesBackend extends AgentBackend {
       return existing;
     }
     if (existing) {
-      try { existing.close(); } catch { /* already closed */ }
+      try {
+        existing.close();
+      } catch {
+        /* already closed */
+      }
     }
     const sock = new HermesGatewaySocket(dash, {
       label: profile,
@@ -9017,8 +10712,8 @@ class HermesBackend extends AgentBackend {
         }
       },
       onReconnect: () => this._onGwReconnect(profile),
-      onServerRequest: frame => this._onGwServerRequest(profile, frame),
-      onServerRequestCancel: frame => this._onGwServerRequestCancel(profile, frame),
+      onServerRequest: (frame) => this._onGwServerRequest(profile, frame),
+      onServerRequestCancel: (frame) => this._onGwServerRequestCancel(profile, frame),
     });
     this.gwSockets.set(profile, sock);
     return sock;
@@ -9047,7 +10742,11 @@ class HermesBackend extends AgentBackend {
         continue;
       }
       sock
-        .request("session.resume", { session_id: m.storedId || runtimeId, cols: GW_COLS, source: GW_SOURCE })
+        .request("session.resume", {
+          session_id: m.storedId || runtimeId,
+          cols: GW_COLS,
+          source: GW_SOURCE,
+        })
         .then((res) => {
           const newId = String(res?.session_id || "");
           if (newId && newId !== runtimeId) {
@@ -9063,11 +10762,17 @@ class HermesBackend extends AgentBackend {
           // A terminal frame can be lost with the old connection. Resuming
           // observation must consume the retained failure, never resubmit it.
           if (!turn.ended && res?.inflight?.status === "error") {
-            this._gwComplete(turn.sessionKey, m.runtimeId, turn, { ...res.inflight,
-              text: "", error: res.inflight.error, status: "error" });
+            this._gwComplete(turn.sessionKey, m.runtimeId, turn, {
+              ...res.inflight,
+              text: "",
+              error: res.inflight.error,
+              status: "error",
+            });
           }
         })
-        .catch(() => { /* 轮次超时兜底会收尾 */ });
+        .catch(() => {
+          /* 轮次超时兜底会收尾 */
+        });
     }
   }
 
@@ -9075,9 +10780,17 @@ class HermesBackend extends AgentBackend {
     const mapping = this.gwRuntimeByKey.get(sessionKey);
     const turn = mapping && this.gwTurns.get(mapping.runtimeId);
     const sock = mapping && this.gwSockets.get(mapping.profile);
-    if (!turn || turn.ended || turn.sessionKey !== sessionKey || turn.requiredTransport === "gateway"
-      || mapping.generation !== sock?.generation) return [];
-    return sock.pendingServerRequestPrompts(mapping.runtimeId).map(prompt => ({ runId: turn.operationId, prompt }));
+    if (
+      !turn ||
+      turn.ended ||
+      turn.sessionKey !== sessionKey ||
+      turn.requiredTransport === "gateway" ||
+      mapping.generation !== sock?.generation
+    )
+      return [];
+    return sock
+      .pendingServerRequestPrompts(mapping.runtimeId)
+      .map((prompt) => ({ runId: turn.operationId, prompt }));
   }
 
   // A browser reload only observes the existing turn. It must not resume a
@@ -9086,12 +10799,18 @@ class HermesBackend extends AgentBackend {
     if (signal?.aborted) return;
     const mapping = this.gwRuntimeByKey.get(sessionKey);
     const turn = mapping && this.gwTurns.get(mapping.runtimeId);
-    if (!mapping || turn?.requiredTransport === "gateway"
-      || (!turn && mapping.observeContinuations !== true)) return;
+    if (
+      !mapping ||
+      turn?.requiredTransport === "gateway" ||
+      (!turn && mapping.observeContinuations !== true)
+    )
+      return;
     const observers = this._gwObserversFor(sessionKey);
     if (observers.size >= 64) throw new Error("Hermes session has too many observers");
     let finish;
-    const done = new Promise(resolve => { finish = resolve; });
+    const done = new Promise((resolve) => {
+      finish = resolve;
+    });
     const observer = { hooks, finish };
     observers.add(observer);
     signal?.addEventListener("abort", finish, { once: true });
@@ -9109,43 +10828,72 @@ class HermesBackend extends AgentBackend {
     } finally {
       signal?.removeEventListener("abort", finish);
       observers.delete(observer);
-      if (!observers.size && !this.gwTurns.has(mapping.runtimeId)
-        && this.gwSessionObservers.get(sessionKey) === observers) this.gwSessionObservers.delete(sessionKey);
+      if (
+        !observers.size &&
+        !this.gwTurns.has(mapping.runtimeId) &&
+        this.gwSessionObservers.get(sessionKey) === observers
+      )
+        this.gwSessionObservers.delete(sessionKey);
     }
   }
 
   _gwObserversFor(sessionKey) {
     let observers = this.gwSessionObservers.get(sessionKey);
-    if (!observers) this.gwSessionObservers.set(sessionKey, observers = new Set());
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    if (!observers) this.gwSessionObservers.set(sessionKey, (observers = new Set()));
     return observers;
   }
 
   _gwCreateTurn(sessionKey, hooks = {}, fields = {}) {
-    const turn = { sessionKey, accumulated: "", thought: "", sealed: 0, resolve: null, timer: null,
-      usageBefore: this.gwUsageByKey.get(sessionKey) || null, toolSnapshot: new Map(),
-      observers: this._gwObserversFor(sessionKey), ...fields };
-    turn.hooks = Object.fromEntries(CHAT_HOOK_METHODS.map(name => [name, (...args) => {
-      if (name === "tool" && args[0]?.toolCallId) {
-        const tool = args[0], previous = turn.toolSnapshot.get(tool.toolCallId);
-        if (previous?.phase !== "result" || tool.phase === "result") {
-          turn.toolSnapshot.set(tool.toolCallId, { ...previous,
-            ...Object.fromEntries(Object.entries(tool).filter(([, value]) => value !== undefined)) });
-          // Only the recent activity snapshot is retained; canonical history
-          // owns the complete trace, including long-running sessions.
-          if (turn.toolSnapshot.size > 128) {
-            const oldest = [...turn.toolSnapshot].find(([, item]) => item.phase === "result")?.[0]
-              ?? turn.toolSnapshot.keys().next().value;
-            turn.toolSnapshot.delete(oldest);
+    const turn = {
+      sessionKey,
+      accumulated: "",
+      thought: "",
+      sealed: 0,
+      resolve: null,
+      timer: null,
+      usageBefore: this.gwUsageByKey.get(sessionKey) || null,
+      toolSnapshot: new Map(),
+      observers: this._gwObserversFor(sessionKey),
+      ...fields,
+    };
+    turn.hooks = Object.fromEntries(
+      CHAT_HOOK_METHODS.map((name) => [
+        name,
+        (...args) => {
+          if (name === "tool" && args[0]?.toolCallId) {
+            const tool = args[0],
+              previous = turn.toolSnapshot.get(tool.toolCallId);
+            if (previous?.phase !== "result" || tool.phase === "result") {
+              turn.toolSnapshot.set(tool.toolCallId, {
+                ...previous,
+                ...Object.fromEntries(
+                  Object.entries(tool).filter(([, value]) => value !== undefined),
+                ),
+              });
+              // Only the recent activity snapshot is retained; canonical history
+              // owns the complete trace, including long-running sessions.
+              if (turn.toolSnapshot.size > 128) {
+                const oldest =
+                  [...turn.toolSnapshot].find(([, item]) => item.phase === "result")?.[0] ??
+                  turn.toolSnapshot.keys().next().value;
+                turn.toolSnapshot.delete(oldest);
+              }
+            }
+          } else if (name === "plan") turn.planSnapshot = args[0];
+          else if (name === "status") turn.statusSnapshot = args[0];
+          else if (name === "delta") turn.deltaMeta = args[1];
+          hooks[name]?.(...args);
+          for (const observer of turn.observers) {
+            try {
+              observer.hooks[name]?.(...args);
+            } catch {
+              /* a detached UI cannot interrupt execution */
+            }
           }
-        }
-      } else if (name === "plan") turn.planSnapshot = args[0];
-      else if (name === "status") turn.statusSnapshot = args[0];
-      else if (name === "delta") turn.deltaMeta = args[1];
-      hooks[name]?.(...args);
-      for (const observer of turn.observers) {
-        try { observer.hooks[name]?.(...args); } catch { /* a detached UI cannot interrupt execution */ }
-      }
-    }]));
+        },
+      ]),
+    );
     return turn;
   }
 
@@ -9155,8 +10903,15 @@ class HermesBackend extends AgentBackend {
     const mapping = sessionKey && this.gwRuntimeByKey.get(sessionKey);
     const sock = this.gwSockets.get(profile);
     const turn = this.gwTurns.get(sid);
-    if (!mapping || mapping.profile !== profile || mapping.runtimeId !== sid
-      || mapping.generation !== sock?.generation || !turn || turn.sessionKey !== sessionKey) return false;
+    if (
+      !mapping ||
+      mapping.profile !== profile ||
+      mapping.runtimeId !== sid ||
+      mapping.generation !== sock?.generation ||
+      !turn ||
+      turn.sessionKey !== sessionKey
+    )
+      return false;
     const prompt = require("./hermes-server-requests").promptForRequest(frame);
     if (!prompt || typeof turn.hooks.prompt !== "function") return false;
     turn.hooks.prompt(prompt);
@@ -9166,7 +10921,8 @@ class HermesBackend extends AgentBackend {
     const sid = frame.params.session_id;
     const sessionKey = this._gwSessionKeyFor(profile, sid);
     const turn = this.gwTurns.get(sid);
-    if (sessionKey && turn?.sessionKey === sessionKey) turn.hooks.promptExpire?.({ requestId: frame.id });
+    if (sessionKey && turn?.sessionKey === sessionKey)
+      turn.hooks.promptExpire?.({ requestId: frame.id });
   }
 
   _gwSessionKeyFor(profile, sessionId) {
@@ -9203,18 +10959,25 @@ class HermesBackend extends AgentBackend {
       // We hold no terminal buffer to serve — answer empty immediately so the
       // agent thread doesn't park for the tool's full 30s timeout.
       if (payload.request_id) {
-        this.gwSockets.get(profile)?.request("terminal.read.respond", { request_id: payload.request_id, text: "" }).catch(() => {});
+        this.gwSockets
+          .get(profile)
+          ?.request("terminal.read.respond", { request_id: payload.request_id, text: "" })
+          .catch(() => {});
       }
       return;
     }
     let turn = this.gwTurns.get(sid);
     if (!turn && type === "message.start") {
-      const mapping = this.gwRuntimeByKey.get(sessionKey), socket = this.gwSockets.get(profile);
+      const mapping = this.gwRuntimeByKey.get(sessionKey),
+        socket = this.gwSockets.get(profile);
       // Hermes may wake itself after message.complete (e.g. process_complete).
       // Keep the real runtime's new turn observable without borrowing the old
       // operation's hooks/receipt or creating another prompt.submit.
-      if (mapping?.runtimeId === sid && mapping.observeContinuations === true
-        && mapping.generation === socket?.generation) {
+      if (
+        mapping?.runtimeId === sid &&
+        mapping.observeContinuations === true &&
+        mapping.generation === socket?.generation
+      ) {
         turn = this._gwCreateTurn(sessionKey, {}, { observationOnly: true });
         this.gwTurns.set(sid, turn);
       }
@@ -9227,8 +10990,12 @@ class HermesBackend extends AgentBackend {
         break;
       case "message.delta":
         turn.accumulated += String(payload.text ?? "");
-        hooks.delta?.(turn.accumulated, ["commentary", "final_answer"].includes(payload.phase)
-          ? { replyPhase: payload.phase } : undefined);
+        hooks.delta?.(
+          turn.accumulated,
+          ["commentary", "final_answer"].includes(payload.phase)
+            ? { replyPhase: payload.phase }
+            : undefined,
+        );
         break;
       case "message.interim": {
         // Interim = the server sealing the current streaming buffer as its own
@@ -9236,7 +11003,10 @@ class HermesBackend extends AgentBackend {
         // message.complete only carries the LAST segment.
         const text = String(payload.text ?? "");
         if (!text.trim()) break;
-        if (!turn.observationOnly) this.transcripts.get(turn.sessionKey)?.push({ role: "assistant", content: [{ type: "text", text }], timestamp: Date.now() });
+        if (!turn.observationOnly)
+          this.transcripts
+            .get(turn.sessionKey)
+            ?.push({ role: "assistant", content: [{ type: "text", text }], timestamp: Date.now() });
         hooks.interim?.(text);
         turn.sealed += 1;
         turn.accumulated = "";
@@ -9257,8 +11027,16 @@ class HermesBackend extends AgentBackend {
         break; // spinner-status noise — the official client ignores it too
       case "tool.start": {
         let args = payload.args;
-        if (args === undefined && typeof payload.args_text === "string" && payload.args_text.trim().startsWith("{")) {
-          try { args = JSON.parse(payload.args_text); } catch { /* still streaming */ }
+        if (
+          args === undefined &&
+          typeof payload.args_text === "string" &&
+          payload.args_text.trim().startsWith("{")
+        ) {
+          try {
+            args = JSON.parse(payload.args_text);
+          } catch {
+            /* still streaming */
+          }
         }
         hooks.tool?.({
           toolCallId: String(payload.tool_id || ""),
@@ -9282,22 +11060,33 @@ class HermesBackend extends AgentBackend {
           args: payload.args,
           phase: "result",
           result: resultText,
-          isError: hermesToolFailed(payload.name, payload.result ?? resultText,
-            typeof payload.is_error === "boolean" ? payload.is_error : payload.isError),
+          isError: hermesToolFailed(
+            payload.name,
+            payload.result ?? resultText,
+            typeof payload.is_error === "boolean" ? payload.is_error : payload.isError,
+          ),
           durationS: Number(payload.duration_s) > 0 ? Number(payload.duration_s) : undefined,
-          diffText: typeof payload.inline_diff === "string" && payload.inline_diff ? payload.inline_diff : undefined,
+          diffText:
+            typeof payload.inline_diff === "string" && payload.inline_diff
+              ? payload.inline_diff
+              : undefined,
         });
         if (Array.isArray(payload.todos) && payload.todos.length) {
-          hooks.plan?.(payload.todos.map((td) => ({
-            content: String(td?.content ?? td?.text ?? td ?? ""),
-            status: typeof td?.status === "string" ? td.status : undefined,
-          })));
+          hooks.plan?.(
+            payload.todos.map((td) => ({
+              content: String(td?.content ?? td?.text ?? td ?? ""),
+              status: typeof td?.status === "string" ? td.status : undefined,
+            })),
+          );
         }
         break;
       }
       case "status.update":
         if (payload.kind === "compacting" || payload.kind === "compacted") {
-          hooks.status?.({ kind: payload.kind, text: typeof payload.text === "string" ? payload.text : "" });
+          hooks.status?.({
+            kind: payload.kind,
+            text: typeof payload.text === "string" ? payload.text : "",
+          });
         }
         break;
       case "clarify.request":
@@ -9305,7 +11094,10 @@ class HermesBackend extends AgentBackend {
           kind: "clarify",
           requestId: String(payload.request_id || ""),
           question: String(payload.question || ""),
-          choices: Array.isArray(payload.choices) && payload.choices.length ? payload.choices.map(String) : undefined,
+          choices:
+            Array.isArray(payload.choices) && payload.choices.length
+              ? payload.choices.map(String)
+              : undefined,
         });
         break;
       case "approval.request":
@@ -9314,7 +11106,10 @@ class HermesBackend extends AgentBackend {
           kind: "approval",
           command: typeof payload.command === "string" ? payload.command : undefined,
           description: typeof payload.description === "string" ? payload.description : undefined,
-          choices: Array.isArray(payload.choices) && payload.choices.length ? payload.choices.map(String) : ["once", "deny"],
+          choices:
+            Array.isArray(payload.choices) && payload.choices.length
+              ? payload.choices.map(String)
+              : ["once", "deny"],
         });
         break;
       case "sudo.request":
@@ -9382,7 +11177,8 @@ class HermesBackend extends AgentBackend {
       row.totalTokens = meta.contextUsed;
       row.totalTokensFresh = true;
     }
-    if (typeof meta.reasoningEffort === "string" && meta.reasoningEffort) row.thinkingLevel = meta.reasoningEffort;
+    if (typeof meta.reasoningEffort === "string" && meta.reasoningEffort)
+      row.thinkingLevel = meta.reasoningEffort;
     if (typeof meta.permissionMode === "string") row.permissionMode = meta.permissionMode;
     this._applyModelThinkingToRow(row);
   }
@@ -9418,7 +11214,11 @@ class HermesBackend extends AgentBackend {
   // refetches the canonical dashboard history — which (S1) carries the turn's
   // tool rows + thinking. Only when a real server id exists to refetch from.
   _gwInvalidateTranscript(sessionKey) {
-    const tail = String(sessionKey || "").split(":").slice(2).join(":") || "main";
+    const tail =
+      String(sessionKey || "")
+        .split(":")
+        .slice(2)
+        .join(":") || "main";
     const serverId = this._serverSessionId(sessionKey, tail);
     if (serverId && serverId !== "main") this.transcripts.delete(sessionKey);
   }
@@ -9434,7 +11234,11 @@ class HermesBackend extends AgentBackend {
       const m = messages[i];
       if (m?.role !== "assistant") continue;
       if (!m.usage || m.usage.totalTokens != null) {
-        messages[i] = { ...m, usage: { ...(m.usage || {}), ...meta.usage }, ...(meta.model ? { model: meta.model } : {}) };
+        messages[i] = {
+          ...m,
+          usage: { ...(m.usage || {}), ...meta.usage },
+          ...(meta.model ? { model: meta.model } : {}),
+        };
       }
       break;
     }
@@ -9444,7 +11248,8 @@ class HermesBackend extends AgentBackend {
   _gwEndTurn(runtimeId, turn) {
     if (!turn || turn.ended) return;
     const mapping = this.gwRuntimeByKey.get(turn.sessionKey);
-    if (mapping?.runtimeId === runtimeId) this.gwSockets.get(mapping.profile)?.forgetServerRequestsForSession?.(runtimeId);
+    if (mapping?.runtimeId === runtimeId)
+      this.gwSockets.get(mapping.profile)?.forgetServerRequestsForSession?.(runtimeId);
     turn.ended = true;
     if (turn.timer) clearTimeout(turn.timer);
     turn.timer = null;
@@ -9460,45 +11265,85 @@ class HermesBackend extends AgentBackend {
     try {
       const { profile, dash } = this._sessionTarget(sessionKey);
       const remote = this._getConfig().hermesMode === "remote";
-      return createHash("sha256").update(JSON.stringify([sessionKey, dash.baseUrl,
-        remote ? dash.token : this._hermesHomeForProfile(profile)])).digest("hex");
-    } catch { return null; }
+      return createHash("sha256")
+        .update(
+          JSON.stringify([
+            sessionKey,
+            dash.baseUrl,
+            remote ? dash.token : this._hermesHomeForProfile(profile),
+          ]),
+        )
+        .digest("hex");
+    } catch {
+      return null;
+    }
   }
 
   _rememberChatFailure(sessionKey, turn, payload, code = hermesChatFailureCode(payload)) {
     const key = this._chatFailureKey(sessionKey);
     if (!key) return code;
-    const user = this.transcripts.get(sessionKey)?.findLast(row => row.role === "user");
+    const user = this.transcripts.get(sessionKey)?.findLast((row) => row.role === "user");
     const userRowId = payload.persisted_turn?.user_row_id;
-    const record = { code, at: Date.now(), userAt: turn.userTimestamp || user?.timestamp || 0,
-      userRowId: Number.isSafeInteger(userRowId) && userRowId > 0 ? userRowId : null };
+    const record = {
+      code,
+      at: Date.now(),
+      userAt: turn.userTimestamp || user?.timestamp || 0,
+      userRowId: Number.isSafeInteger(userRowId) && userRowId > 0 ? userRowId : null,
+    };
     this.gwChatFailures.set(key, record);
-    if (this.gwChatFailures.size > 256) this.gwChatFailures.delete(this.gwChatFailures.keys().next().value);
+    if (this.gwChatFailures.size > 256)
+      this.gwChatFailures.delete(this.gwChatFailures.keys().next().value);
     this._dashboardJournal?.recordChatFailure?.(key, record);
     return code;
   }
 
   _stitchChatFailure(sessionKey, messages) {
     const key = this._chatFailureKey(sessionKey);
-    const failure = key && (this.gwChatFailures.get(key) || this._dashboardJournal?.getChatFailure?.(key));
+    const failure =
+      key && (this.gwChatFailures.get(key) || this._dashboardJournal?.getChatFailure?.(key));
     if (!failure || !Array.isArray(messages) || !messages.length) return messages;
-    const lastUser = messages.findLastIndex(row => row.role === "user");
+    const lastUser = messages.findLastIndex((row) => row.role === "user");
     const user = messages[lastUser];
     if (user) {
-      if (user.timestamp > failure.at || failure.userAt && user.timestamp < failure.userAt - 1000) return messages;
-      if (failure.userRowId !== null ? user.id !== `hermes-msg-${failure.userRowId}`
-        : !failure.userAt || user.timestamp < failure.userAt - 1000 || user.timestamp > failure.at) return messages;
-    } else if (!failure.userAt || !messages.every(row => row.timestamp >= failure.userAt && row.timestamp <= failure.at)) {
+      if (user.timestamp > failure.at || (failure.userAt && user.timestamp < failure.userAt - 1000))
+        return messages;
+      if (
+        failure.userRowId !== null
+          ? user.id !== `hermes-msg-${failure.userRowId}`
+          : !failure.userAt || user.timestamp < failure.userAt - 1000 || user.timestamp > failure.at
+      )
+        return messages;
+    } else if (
+      !failure.userAt ||
+      !messages.every((row) => row.timestamp >= failure.userAt && row.timestamp <= failure.at)
+    ) {
       // A latest page can contain only a long tool tail; older unrelated pages
       // cannot acquire a diagnostic from another turn.
       return messages;
     }
     const tail = messages.slice(lastUser + 1);
-    if (tail.some(row => row.stopReason === "error" || row.errorMessage
-      || row.role === "assistant" && row.timestamp > failure.at)) return messages;
+    if (
+      tail.some(
+        (row) =>
+          row.stopReason === "error" ||
+          row.errorMessage ||
+          (row.role === "assistant" && row.timestamp > failure.at),
+      )
+    )
+      return messages;
     const text = HERMES_CHAT_FAILURE_COPY[failure.code] || HERMES_CHAT_FAILURE_COPY.error;
-    return [...messages, { id: `hermes-error-${key}-${failure.at}`, role: "assistant", timestamp: failure.at,
-      content: [{ type: "text", text }], stopReason: "error", errorMessage: text, historySource: "hermes" }];
+    return [
+      ...messages,
+      {
+        id: `hermes-error-${key}-${failure.at}`,
+        role: "assistant",
+        timestamp: failure.at,
+        content: [{ type: "text", text }],
+        stopReason: "error",
+        errorMessage: text,
+        historySource: "hermes",
+      },
+    ];
   }
 
   _gwComplete(sessionKey, runtimeId, turn, payload) {
@@ -9509,25 +11354,42 @@ class HermesBackend extends AgentBackend {
     const transcript = turn.observationOnly ? null : this.transcripts.get(sessionKey);
     const stamp = meta ? { usage: meta.usage, ...(meta.model ? { model: meta.model } : {}) } : {};
     if (status === "error") {
-      const code = turn.observationOnly ? hermesChatFailureCode(payload) : this._rememberChatFailure(sessionKey, turn, payload);
+      const code = turn.observationOnly
+        ? hermesChatFailureCode(payload)
+        : this._rememberChatFailure(sessionKey, turn, payload);
       // 按信息量排序，不按字段名排：text 是网关拼好的全文（额度墙时含 provider
       // 原话 + 充值链接），billing.message 是同一段文案的结构化副本，
       // failure_reason 只是裸枚举（"billing" / "rate_limit"…）且只在额度墙时才有
       // ——它排第一会把唯一数据最全的一类错误压成一个单词。
       const reason = String(
-        HERMES_TYPED_CHAT_FAILURES.has(code) ? `${payload.partial === true && text.trim() ? `${text.trim()}\n\n` : ""}${HERMES_CHAT_FAILURE_COPY[code]}`
-          : text.trim() || payload.error || payload?.billing?.message || payload.failure_reason || HERMES_CHAT_FAILURE_COPY.error,
+        HERMES_TYPED_CHAT_FAILURES.has(code)
+          ? `${payload.partial === true && text.trim() ? `${text.trim()}\n\n` : ""}${HERMES_CHAT_FAILURE_COPY[code]}`
+          : text.trim() ||
+              payload.error ||
+              payload?.billing?.message ||
+              payload.failure_reason ||
+              HERMES_CHAT_FAILURE_COPY.error,
       );
       // stopReason:"error" 让重载后的历史行仍按红色错误气泡渲染——error hook 的
       // 红气泡只是内存态，下一次 loadHistory 会被这里的转录行整体替换。
-      transcript?.push({ role: "assistant", content: [{ type: "text", text: `[${reason}]` }], timestamp: Date.now(), stopReason: "error" });
+      transcript?.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${reason}]` }],
+        timestamp: Date.now(),
+        stopReason: "error",
+      });
       turn.hooks.error?.(reason);
       this._gwEndTurn(runtimeId, turn);
       return;
     }
     if (status === "interrupted") {
       const note = text.trim() || turn.accumulated || "[已停止生成]";
-      transcript?.push({ role: "assistant", content: [{ type: "text", text: note }], timestamp: Date.now(), ...stamp });
+      transcript?.push({
+        role: "assistant",
+        content: [{ type: "text", text: note }],
+        timestamp: Date.now(),
+        ...stamp,
+      });
       this._gwInvalidateTranscript(sessionKey);
       turn.hooks.final?.(note, false, { ...meta, stopReason: "cancelled" });
       this._gwEndTurn(runtimeId, turn);
@@ -9536,15 +11398,27 @@ class HermesBackend extends AgentBackend {
     if (!text.trim() && !turn.sealed) {
       // Empty successful turn → surface as error (an empty chat:final would
       // loop the UI's reload-on-final; same policy as the ACP path).
-      const reason = String(payload.warning || "模型没有返回任何内容（可能是模型配置或额度问题）。");
+      const reason = String(
+        payload.warning || "模型没有返回任何内容（可能是模型配置或额度问题）。",
+      );
       if (!turn.observationOnly) this._rememberChatFailure(sessionKey, turn, payload, "empty");
-      transcript?.push({ role: "assistant", content: [{ type: "text", text: `[${reason}]` }], timestamp: Date.now(), stopReason: "error" });
+      transcript?.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${reason}]` }],
+        timestamp: Date.now(),
+        stopReason: "error",
+      });
       turn.hooks.error?.(reason);
       this._gwEndTurn(runtimeId, turn);
       return;
     }
     if (text.trim()) {
-      transcript?.push({ role: "assistant", content: [{ type: "text", text }], timestamp: Date.now(), ...stamp });
+      transcript?.push({
+        role: "assistant",
+        content: [{ type: "text", text }],
+        timestamp: Date.now(),
+        ...stamp,
+      });
     }
     if (meta) {
       if (!this.gwLastFinalMeta) this.gwLastFinalMeta = new Map();
@@ -9556,9 +11430,17 @@ class HermesBackend extends AgentBackend {
   }
 
   _gwTurnError(sessionKey, runtimeId, turn, message) {
-    const code = turn.observationOnly ? hermesChatFailureCode({ message }) : this._rememberChatFailure(sessionKey, turn, { message });
+    const code = turn.observationOnly
+      ? hermesChatFailureCode({ message })
+      : this._rememberChatFailure(sessionKey, turn, { message });
     if (HERMES_TYPED_CHAT_FAILURES.has(code)) message = HERMES_CHAT_FAILURE_COPY[code];
-    if (!turn.observationOnly) this.transcripts.get(sessionKey)?.push({ role: "assistant", content: [{ type: "text", text: `[${message}]` }], timestamp: Date.now(), stopReason: "error" });
+    if (!turn.observationOnly)
+      this.transcripts.get(sessionKey)?.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${message}]` }],
+        timestamp: Date.now(),
+        stopReason: "error",
+      });
     turn.hooks.error?.(message);
     this._gwEndTurn(runtimeId, turn);
   }
@@ -9573,15 +11455,21 @@ class HermesBackend extends AgentBackend {
     const kind = String(data.kind || "");
     if (kind === "clarify" && data.action !== "cancel" && this._chatSecretOwner) {
       const agentId = /^agent:([^:]+):/u.exec(sessionKey)?.[1];
-      const payload = data.answers && typeof data.answers === "object" ? { answers: data.answers } : { value: data.value };
+      const payload =
+        data.answers && typeof data.answers === "object"
+          ? { answers: data.answers }
+          : { value: data.value };
       const prepared = await this.prepareChatSendInput(agentId, sessionKey, {
-        operationId: `answer:${String(data.requestId || "")}`, text: JSON.stringify(payload),
+        operationId: `answer:${String(data.requestId || "")}`,
+        text: JSON.stringify(payload),
       });
       data = { ...data, ...JSON.parse(prepared.text) };
-      if (this.gwRuntimeByKey.get(sessionKey) !== m || this.gwSockets.get(m.profile) !== sock) throw new Error("Hermes 请求所属轮次已失效");
+      if (this.gwRuntimeByKey.get(sessionKey) !== m || this.gwSockets.get(m.profile) !== sock)
+        throw new Error("Hermes 请求所属轮次已失效");
     }
     if (sock.serverRequestsSupported || String(data.requestId || "").startsWith("srq-")) {
-      if (m.generation !== sock.generation || !this.gwTurns.has(m.runtimeId)) throw new Error("Hermes 请求所属轮次已失效");
+      if (m.generation !== sock.generation || !this.gwTurns.has(m.runtimeId))
+        throw new Error("Hermes 请求所属轮次已失效");
       return sock.respondServerRequest(m.runtimeId, data);
     }
     if (kind === "approval") {
@@ -9593,9 +11481,21 @@ class HermesBackend extends AgentBackend {
     }
     const requestId = String(data.requestId || "");
     if (!requestId) throw new Error("hermes: 缺少 requestId");
-    if (kind === "clarify") return sock.request("clarify.respond", { request_id: requestId, answer: String(data.value ?? "") });
-    if (kind === "sudo") return sock.request("sudo.respond", { request_id: requestId, password: String(data.value ?? "") });
-    if (kind === "secret") return sock.request("secret.respond", { request_id: requestId, value: String(data.value ?? "") });
+    if (kind === "clarify")
+      return sock.request("clarify.respond", {
+        request_id: requestId,
+        answer: String(data.value ?? ""),
+      });
+    if (kind === "sudo")
+      return sock.request("sudo.respond", {
+        request_id: requestId,
+        password: String(data.value ?? ""),
+      });
+    if (kind === "secret")
+      return sock.request("secret.respond", {
+        request_id: requestId,
+        value: String(data.value ?? ""),
+      });
     throw new Error(`hermes: 未知的 prompt 类型「${kind}」`);
   }
 
@@ -9631,12 +11531,18 @@ class HermesBackend extends AgentBackend {
     // session not found，因此和 main 一样需要 create。新式 canonical key 通常已
     // 预装 runtime 映射，会在上面的快速路径直接返回。
     const isFresh = this.freshSessionKeys.has(sessionKey);
-    const target = this.gwRuntimeByKey.get(sessionKey)?.storedId || (tail === "main" || isFresh ? "" : tail);
+    const target =
+      this.gwRuntimeByKey.get(sessionKey)?.storedId || (tail === "main" || isFresh ? "" : tail);
     if (!target && !allowCreate) throw new Error("hermes: 该会话还没有任何内容");
     const resume = (eager) =>
       sock.request(
         "session.resume",
-        { session_id: target, cols: GW_COLS, source: GW_SOURCE, ...(eager ? { eager_build: true } : {}) },
+        {
+          session_id: target,
+          cols: GW_COLS,
+          source: GW_SOURCE,
+          ...(eager ? { eager_build: true } : {}),
+        },
         { timeoutMs: 60_000 },
       );
     let res;
@@ -9695,7 +11601,9 @@ class HermesBackend extends AgentBackend {
   async _gwRequireAgent(m, sock) {
     if (m.agentBuilt || !m.resumed) return;
     const dangling = (err) => {
-      const raw = String(err?.message || err || "").replace(/^resume failed:\s*/i, "").trim();
+      const raw = String(err?.message || err || "")
+        .replace(/^resume failed:\s*/i, "")
+        .trim();
       return new Error(
         `这条会话存的模型身份已构不出来${raw ? `（${raw}）` : ""}——网关得先按旧身份` +
           "建出 agent 才能改模型。请补回该 provider / 凭证，或新建一条会话。",
@@ -9720,21 +11628,38 @@ class HermesBackend extends AgentBackend {
     const provider = String(m.resumeInfo?.provider || "").trim();
     const model = String(m.resumeInfo?.model || "").trim();
     if (!m.resumed || !provider || provider.startsWith("custom:") || !model) return null;
-    const choice = this._modelCatalogProfileSnapshots.get(m.profile)?.choices?.find(row =>
-      row.id === model && row.provider === provider && row.acpProviderRef === `custom:${provider}`);
+    const choice = this._modelCatalogProfileSnapshots
+      .get(m.profile)
+      ?.choices?.find(
+        (row) =>
+          row.id === model &&
+          row.provider === provider &&
+          row.acpProviderRef === `custom:${provider}`,
+      );
     return choice ? { model, provider, providerRef: choice.acpProviderRef } : null;
   }
 
   async _gwRecoverLegacyCustomRoute(m, sock, error) {
     const route = this._gwLegacyCustomRoute(m);
-    if (!route || error?.jsonRpc !== true || error.code !== 5032
-      || !String(error.message).includes(`No usable credentials found for provider '${route.provider}'.`)) return false;
+    if (
+      !route ||
+      error?.jsonRpc !== true ||
+      error.code !== 5032 ||
+      !String(error.message).includes(
+        `No usable credentials found for provider '${route.provider}'.`,
+      )
+    )
+      return false;
     // Current Hermes can retry a completed failed build through its official
     // model setter. Keep the stored conversation and let the Runtime persist
     // the corrected identity; no database edits or prompt replay.
-    const result = await sock.request("config.set", { session_id: m.runtimeId, key: "model",
-      value: modelSwitchValue(route.model, route.providerRef, "session") });
-    if (result?.confirm_required) throw new Error(result.confirm_message || result.warning || "Hermes 模型恢复需要确认");
+    const result = await sock.request("config.set", {
+      session_id: m.runtimeId,
+      key: "model",
+      value: modelSwitchValue(route.model, route.providerRef, "session"),
+    });
+    if (result?.confirm_required)
+      throw new Error(result.confirm_message || result.warning || "Hermes 模型恢复需要确认");
     await sock.request("process.list", { session_id: m.runtimeId }, { timeoutMs: 40_000 });
     m.resumeInfo = { ...m.resumeInfo, provider: route.providerRef };
     m.eagerError = null;
@@ -9748,17 +11673,37 @@ class HermesBackend extends AgentBackend {
   // shows it.
   async compactSession(sessionKey) {
     const { m, sock } = await this._gwEnsureRuntime(sessionKey);
-    const res = await sock.request("session.compress", { session_id: m.runtimeId }, { timeoutMs: 45 * 60_000 });
+    const res = await sock.request(
+      "session.compress",
+      { session_id: m.runtimeId },
+      { timeoutMs: 45 * 60_000 },
+    );
     this._gwInvalidateTranscript(sessionKey);
     const summary = res?.summary && typeof res.summary === "object" ? res.summary : {};
     return {
-      headline: typeof summary.headline === "string" && summary.headline ? summary.headline : undefined,
-      tokenLine: typeof summary.token_line === "string" && summary.token_line ? summary.token_line : undefined,
+      headline:
+        typeof summary.headline === "string" && summary.headline ? summary.headline : undefined,
+      tokenLine:
+        typeof summary.token_line === "string" && summary.token_line
+          ? summary.token_line
+          : undefined,
     };
   }
 
-  async _sendViaGateway({ sessionKey, message, hooks, atts, transcript, profile, assertCurrentGeneration,
-    requiredTransport, operationId }, retried = false) {
+  async _sendViaGateway(
+    {
+      sessionKey,
+      message,
+      hooks,
+      atts,
+      transcript,
+      profile,
+      assertCurrentGeneration,
+      requiredTransport,
+      operationId,
+    },
+    retried = false,
+  ) {
     await this._waitForSharedCapabilityAdapter(profile);
     assertCurrentGeneration();
     const { tail, dash } = this._sessionTarget(sessionKey);
@@ -9798,7 +11743,11 @@ class HermesBackend extends AgentBackend {
         if (err?.jsonRpc !== true) throw unavailable(err);
         assertCurrentGeneration();
         const errText = `[Hermes session init error: ${err.message}]`;
-        transcript.push({ role: "assistant", content: [{ type: "text", text: errText }], timestamp: Date.now() });
+        transcript.push({
+          role: "assistant",
+          content: [{ type: "text", text: errText }],
+          timestamp: Date.now(),
+        });
         hooks.final?.(errText, true);
         return;
       }
@@ -9806,14 +11755,21 @@ class HermesBackend extends AgentBackend {
       const runtimeId = String(res?.session_id || "");
       if (!runtimeId) {
         const errText = "[Hermes session init error: 网关未返回 session_id]";
-        transcript.push({ role: "assistant", content: [{ type: "text", text: errText }], timestamp: Date.now() });
+        transcript.push({
+          role: "assistant",
+          content: [{ type: "text", text: errText }],
+          timestamp: Date.now(),
+        });
         hooks.final?.(errText, true);
         return;
       }
       m = {
         profile,
         runtimeId,
-        storedId: String(res?.stored_session_id || res?.resumed || (useCreate ? "" : prior?.storedId || tail)) || undefined,
+        storedId:
+          String(
+            res?.stored_session_id || res?.resumed || (useCreate ? "" : prior?.storedId || tail),
+          ) || undefined,
         generation: sock.generation,
         resumed: !useCreate,
         agentBuilt: res?.info?.lazy !== true,
@@ -9835,15 +11791,18 @@ class HermesBackend extends AgentBackend {
     try {
       await this._applyNextTurnConfigs(sessionKey, m, sock);
       await this._gwNormalizeThinking(sessionKey, m, sock);
-    }
-    catch (error) {
+    } catch (error) {
       hooks.error?.(`Hermes 下一轮设置未应用，消息未发送：${error.message}`);
       return;
     }
     assertCurrentGeneration();
     const uploadFail = (label, err) => {
       const errText = `${label}上传失败：${err?.message || err}，消息未发送。`;
-      transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${errText}]` }],
+        timestamp: Date.now(),
+      });
       hooks.error?.(errText);
     };
     // 上传超时统一放宽到 GW_ATTACH_TIMEOUT_MS：服务端要解析工作区、探 git、落盘，
@@ -9853,11 +11812,15 @@ class HermesBackend extends AgentBackend {
     for (const img of atts.images) {
       try {
         const ext = /\/(\w+)/.exec(String(img.mimeType || ""))?.[1] || "png";
-        await sock.request("image.attach_bytes", {
-          session_id: m.runtimeId,
-          content_base64: img.data,
-          filename: `attach-${Date.now()}.${ext === "jpeg" ? "jpg" : ext}`,
-        }, { timeoutMs: GW_ATTACH_TIMEOUT_MS });
+        await sock.request(
+          "image.attach_bytes",
+          {
+            session_id: m.runtimeId,
+            content_base64: img.data,
+            filename: `attach-${Date.now()}.${ext === "jpeg" ? "jpg" : ext}`,
+          },
+          { timeoutMs: GW_ATTACH_TIMEOUT_MS },
+        );
       } catch (err) {
         assertCurrentGeneration();
         uploadFail("图片", err);
@@ -9868,7 +11831,11 @@ class HermesBackend extends AgentBackend {
       try {
         // pdftoppm renders each page to an image server-side — minutes-scale on
         // big documents; give it room.
-        await sock.request("pdf.attach", { session_id: m.runtimeId, content_base64: pdf.data }, { timeoutMs: 120_000 });
+        await sock.request(
+          "pdf.attach",
+          { session_id: m.runtimeId, content_base64: pdf.data },
+          { timeoutMs: 120_000 },
+        );
       } catch (err) {
         assertCurrentGeneration();
         uploadFail(`PDF「${pdf.name}」`, err);
@@ -9877,11 +11844,15 @@ class HermesBackend extends AgentBackend {
     }
     for (const f of atts.files) {
       try {
-        const r = await sock.request("file.attach", {
-          session_id: m.runtimeId,
-          name: f.name,
-          data_url: `data:${f.mimeType};base64,${f.data}`,
-        }, { timeoutMs: GW_ATTACH_TIMEOUT_MS });
+        const r = await sock.request(
+          "file.attach",
+          {
+            session_id: m.runtimeId,
+            name: f.name,
+            data_url: `data:${f.mimeType};base64,${f.data}`,
+          },
+          { timeoutMs: GW_ATTACH_TIMEOUT_MS },
+        );
         if (typeof r?.ref_text === "string" && r.ref_text) fileRefs += `\n\n${r.ref_text}`;
       } catch (err) {
         assertCurrentGeneration();
@@ -9894,7 +11865,7 @@ class HermesBackend extends AgentBackend {
     // then wait for message.complete/error via the turn promise.
     m.observeContinuations = requiredTransport !== "gateway";
     const turn = this._gwCreateTurn(sessionKey, hooks, {
-      userTimestamp: transcript.findLast(row => row.role === "user")?.timestamp,
+      userTimestamp: transcript.findLast((row) => row.role === "user")?.timestamp,
       operationId,
       requiredTransport,
     });
@@ -9904,11 +11875,17 @@ class HermesBackend extends AgentBackend {
       // steer a busy session instead of starting this turn, so only release
       // these observations once it confirms a new streaming submission.
       turn.submissionState = "pending";
-      turn.hooks = Object.fromEntries(Object.entries(hooks).map(([name, fn]) => [name,
-        typeof fn !== "function" ? fn : (...args) => {
-          if (turn.submissionState === "pending") pendingHooks.push(() => fn(...args));
-          else if (turn.submissionState === "accepted") fn(...args);
-        }]));
+      turn.hooks = Object.fromEntries(
+        Object.entries(hooks).map(([name, fn]) => [
+          name,
+          typeof fn !== "function"
+            ? fn
+            : (...args) => {
+                if (turn.submissionState === "pending") pendingHooks.push(() => fn(...args));
+                else if (turn.submissionState === "accepted") fn(...args);
+              },
+        ]),
+      );
       turn.failObservation = (message) => {
         turn.submissionState = "rejected";
         pendingHooks.length = 0;
@@ -9916,16 +11893,23 @@ class HermesBackend extends AgentBackend {
         this._gwEndTurn(m.runtimeId, turn);
       };
     }
-    const doneP = new Promise((resolve) => { turn.resolve = resolve; });
+    const doneP = new Promise((resolve) => {
+      turn.resolve = resolve;
+    });
     // Observe until a real terminal event, cancellation, or gateway retirement.
     turn.timer = null;
     this.gwTurns.set(m.runtimeId, turn);
-    sock.restoreServerRequests(m.openRequests, m.runtimeId); delete m.openRequests;
+    sock.restoreServerRequests(m.openRequests, m.runtimeId);
+    delete m.openRequests;
     sock.replayServerRequests(m.runtimeId);
     try {
       // @file: refs (staged uploads) ride the prompt text — that's how the
       // agent learns about them (official desktop inlines them the same way).
-      const acknowledgement = await sock.request("prompt.submit", { session_id: m.runtimeId, text: `${message}${fileRefs}` }, { operationId });
+      const acknowledgement = await sock.request(
+        "prompt.submit",
+        { session_id: m.runtimeId, text: `${message}${fileRefs}` },
+        { operationId },
+      );
       if (requiredTransport === "gateway") {
         if (turn.submissionState === "rejected") return;
         if (acknowledgement?.status !== "streaming") {
@@ -9947,14 +11931,26 @@ class HermesBackend extends AgentBackend {
       this._gwEndTurn(m.runtimeId, turn);
       // Stale runtime (gateway restarted between turns) → one clean retry with
       // a fresh resume; the official desktop does the same.
-      if (requiredTransport !== "gateway" && !retried && err?.jsonRpc === true && /session not found/i.test(String(err.message))) {
+      if (
+        requiredTransport !== "gateway" &&
+        !retried &&
+        err?.jsonRpc === true &&
+        /session not found/i.test(String(err.message))
+      ) {
         this.gwKeyByRuntime.delete(m.runtimeId);
         this.gwRuntimeByKey.set(sessionKey, { ...m, generation: -1 });
-        return this._sendViaGateway({ sessionKey, message, hooks, atts, transcript, profile, assertCurrentGeneration }, true);
+        return this._sendViaGateway(
+          { sessionKey, message, hooks, atts, transcript, profile, assertCurrentGeneration },
+          true,
+        );
       }
       assertCurrentGeneration();
       const errText = `[Hermes 发送失败: ${err?.message || err}]`;
-      transcript.push({ role: "assistant", content: [{ type: "text", text: errText }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: errText }],
+        timestamp: Date.now(),
+      });
       hooks.final?.(errText, true, { executionUncertain: true });
       return;
     }
@@ -9964,7 +11960,14 @@ class HermesBackend extends AgentBackend {
 
   // ---- chat send dispatch ----
 
-  async _sendMessageInner(sessionKey, message, idempotencyKey, hooks = {}, opts = {}, generation = this._lifecycleGeneration) {
+  async _sendMessageInner(
+    sessionKey,
+    message,
+    idempotencyKey,
+    hooks = {},
+    opts = {},
+    generation = this._lifecycleGeneration,
+  ) {
     const requiredTransport = opts.requiredTransport;
     if (requiredTransport !== undefined && !["gateway", "acp"].includes(requiredTransport)) {
       throw new Error("hermes: 未知的会话执行通道");
@@ -10008,7 +12011,11 @@ class HermesBackend extends AgentBackend {
     // the model would answer as if no attachment existed. (Transport-agnostic.)
     if (atts.bad > 0) {
       const errText = `有 ${atts.bad} 个附件无法解析，消息未发送。请重新附加后再试。`;
-      transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${errText}]` }],
+        timestamp: Date.now(),
+      });
       hooks.error?.(errText);
       return;
     }
@@ -10024,27 +12031,41 @@ class HermesBackend extends AgentBackend {
     }
     if (isFresh && freshTransport === "acp" && !this.acpSessionByKey.has(sessionKey)) {
       const errText = "新会话的 ACP 连接在首条消息前已失效；为避免会话身份错乱，请重新创建会话。";
-      transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${errText}]` }],
+        timestamp: Date.now(),
+      });
       hooks.error?.(errText);
       return;
     }
     if (isFresh && freshTransport === "gateway" && !this.gwRuntimeByKey.has(sessionKey)) {
-      const errText = "新会话的 Hermes 网关连接在首条消息前已失效；为避免会话身份错乱，请重新创建会话。";
-      transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+      const errText =
+        "新会话的 Hermes 网关连接在首条消息前已失效；为避免会话身份错乱，请重新创建会话。";
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${errText}]` }],
+        timestamp: Date.now(),
+      });
       hooks.error?.(errText);
       return;
     }
-    const freshAcpBinding = isFresh
-      && (freshTransport === "acp" || (!freshTransport && this.acpSessionByKey.has(sessionKey)));
-    const freshGatewayBinding = isFresh
-      && (freshTransport === "gateway" || (!freshTransport && this.gwRuntimeByKey.has(sessionKey)));
+    const freshAcpBinding =
+      isFresh &&
+      (freshTransport === "acp" || (!freshTransport && this.acpSessionByKey.has(sessionKey)));
+    const freshGatewayBinding =
+      isFresh &&
+      (freshTransport === "gateway" || (!freshTransport && this.gwRuntimeByKey.has(sessionKey)));
 
     // Gateway transport first (the official desktop's own); ACP only as the
     // fallback when the dial itself fails and no fresh gateway identity is at
     // risk. An ACP-created fresh session stays on ACP for its first prompt even
     // if the gateway retry TTL has already elapsed.
-    if (requiredTransport !== "acp" && !freshAcpBinding
-      && (requiredTransport === "gateway" || freshGatewayBinding || this._gatewayChatEnabled(profile))) {
+    if (
+      requiredTransport !== "acp" &&
+      !freshAcpBinding &&
+      (requiredTransport === "gateway" || freshGatewayBinding || this._gatewayChatEnabled(profile))
+    ) {
       try {
         return await this._sendViaGateway({
           sessionKey,
@@ -10058,12 +12079,21 @@ class HermesBackend extends AgentBackend {
           operationId: idempotencyKey,
         });
       } catch (err) {
-        if (err?.code !== "GW_UNAVAILABLE" || err?.noAcpFallback === true || this._localRuntime.isManaged()) throw err;
+        if (
+          err?.code !== "GW_UNAVAILABLE" ||
+          err?.noAcpFallback === true ||
+          this._localRuntime.isManaged()
+        )
+          throw err;
         this.gwChatDisabledUntil.set(profile, Date.now() + GW_CHAT_RETRY_MS);
         if (freshGatewayBinding || requiredTransport === "gateway") {
           assertCurrentGeneration();
           const errText = `新会话已绑定 Hermes 网关，但首条消息暂时无法提交（${err.message}）。请稍后重试。`;
-          transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+          transcript.push({
+            role: "assistant",
+            content: [{ type: "text", text: `[${errText}]` }],
+            timestamp: Date.now(),
+          });
           hooks.error?.(errText, { executionUncertain: true });
           return;
         }
@@ -10084,14 +12114,27 @@ class HermesBackend extends AgentBackend {
 
   // ---- chat send via ACP (fallback transport) ----
 
-  async _sendViaAcp({ sessionKey, message, hooks, atts, transcript, profile, generation, assertCurrentGeneration }) {
+  async _sendViaAcp({
+    sessionKey,
+    message,
+    hooks,
+    atts,
+    transcript,
+    profile,
+    generation,
+    assertCurrentGeneration,
+  }) {
     await this._waitForSharedCapabilityAdapter(profile);
     assertCurrentGeneration();
     // ACP prompt 只有 image block 一种附件载体 — PDF/文件是网关上传 RPC 的能力，
     // 降级窗口里明确拒绝（能力接口也同步收窄，见 getChatCapabilities）。
     if (atts.pdfs.length || atts.files.length) {
       const errText = "当前处于 ACP 降级通道，仅支持图片附件；PDF/文件请稍后（网关恢复）再发。";
-      transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${errText}]` }],
+        timestamp: Date.now(),
+      });
       hooks.error?.(errText);
       return;
     }
@@ -10106,21 +12149,35 @@ class HermesBackend extends AgentBackend {
       } catch (err) {
         assertCurrentGeneration();
         const errText = `[Hermes ACP error: ${err && err.message ? err.message : String(err)}]`;
-        transcript.push({ role: "assistant", content: [{ type: "text", text: errText }], timestamp: Date.now() });
+        transcript.push({
+          role: "assistant",
+          content: [{ type: "text", text: errText }],
+          timestamp: Date.now(),
+        });
         hooks.final?.(errText, true);
         return;
       }
       assertCurrentGeneration();
       if (!client.supportsImages()) {
         const errText = "当前 Hermes ACP 不支持图片附件，消息未发送。请去掉图片后重试。";
-        transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+        transcript.push({
+          role: "assistant",
+          content: [{ type: "text", text: `[${errText}]` }],
+          timestamp: Date.now(),
+        });
         hooks.error?.(errText);
         return;
       }
     }
     let mapping = this.acpSessionByKey.get(sessionKey);
-    const tail = String(sessionKey || "").split(":").slice(2).join(":") || "main";
-    console.log(`[HERMES-DEBUG] sendMessage profile=${profile} sessionKey=${sessionKey} tail=${tail} reuseMapping=${!!mapping}`);
+    const tail =
+      String(sessionKey || "")
+        .split(":")
+        .slice(2)
+        .join(":") || "main";
+    console.log(
+      `[HERMES-DEBUG] sendMessage profile=${profile} sessionKey=${sessionKey} tail=${tail} reuseMapping=${!!mapping}`,
+    );
     const isFresh = this.freshSessionKeys.has(sessionKey);
     if (!mapping) {
       try {
@@ -10133,14 +12190,22 @@ class HermesBackend extends AgentBackend {
           ? await client.newSession(workspace)
           : await client.loadSession(tail, workspace);
         assertCurrentGeneration();
-        console.log(`[HERMES-DEBUG] ${useNew ? "newSession" : "loadSession"} ok → acpSessionId=${acpSessionId} (isFresh=${isFresh})`);
+        console.log(
+          `[HERMES-DEBUG] ${useNew ? "newSession" : "loadSession"} ok → acpSessionId=${acpSessionId} (isFresh=${isFresh})`,
+        );
         mapping = { profile, acpSessionId };
         this.acpSessionByKey.set(sessionKey, mapping);
       } catch (err) {
         assertCurrentGeneration();
-        console.log(`[HERMES-DEBUG] session-init FAILED: ${err && err.message ? err.message : String(err)}`);
+        console.log(
+          `[HERMES-DEBUG] session-init FAILED: ${err && err.message ? err.message : String(err)}`,
+        );
         const errText = `[Hermes session init error: ${err && err.message ? err.message : String(err)}]`;
-        transcript.push({ role: "assistant", content: [{ type: "text", text: errText }], timestamp: Date.now() });
+        transcript.push({
+          role: "assistant",
+          content: [{ type: "text", text: errText }],
+          timestamp: Date.now(),
+        });
         hooks.final?.(errText, true);
         return;
       }
@@ -10163,10 +12228,18 @@ class HermesBackend extends AgentBackend {
         if (generation !== this._lifecycleGeneration) return;
         updateCount += 1;
         const su = update?.sessionUpdate;
-        if (su === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") {
+        if (
+          su === "agent_message_chunk" &&
+          update.content?.type === "text" &&
+          typeof update.content.text === "string"
+        ) {
           accumulated += update.content.text;
           hooks.delta?.(accumulated);
-        } else if (su === "agent_thought_chunk" && update.content?.type === "text" && typeof update.content.text === "string") {
+        } else if (
+          su === "agent_thought_chunk" &&
+          update.content?.type === "text" &&
+          typeof update.content.text === "string"
+        ) {
           thought += update.content.text;
           hooks.thinking?.(thought);
         } else if (su === "tool_call") {
@@ -10198,12 +12271,20 @@ class HermesBackend extends AgentBackend {
       // now address the canonical server session instead of local-only state.
       this.freshSessionKeys.delete(sessionKey);
       this.freshSessionTransports.delete(sessionKey);
-      console.log(`[HERMES-DEBUG] prompt resolved updates=${updateCount} accumulatedLen=${accumulated.length} response=${JSON.stringify(promptRes).slice(0, 300)}`);
+      console.log(
+        `[HERMES-DEBUG] prompt resolved updates=${updateCount} accumulatedLen=${accumulated.length} response=${JSON.stringify(promptRes).slice(0, 300)}`,
+      );
     } catch (err) {
       assertCurrentGeneration();
-      console.log(`[HERMES-DEBUG] prompt REJECTED updates=${updateCount}: ${err && err.message ? err.message : String(err)}`);
+      console.log(
+        `[HERMES-DEBUG] prompt REJECTED updates=${updateCount}: ${err && err.message ? err.message : String(err)}`,
+      );
       const errText = `[Hermes ACP error: ${err && err.message ? err.message : String(err)}]`;
-      transcript.push({ role: "assistant", content: [{ type: "text", text: errText }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: errText }],
+        timestamp: Date.now(),
+      });
       hooks.final?.(errText, true, { executionUncertain: true });
       return;
     }
@@ -10215,7 +12296,11 @@ class HermesBackend extends AgentBackend {
     // pressed Stop). Keep any partial answer; else record a quiet stopped note.
     if (promptRes?.stopReason === "cancelled") {
       const note = accumulated || "[已停止生成]";
-      transcript.push({ role: "assistant", content: [{ type: "text", text: note }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: note }],
+        timestamp: Date.now(),
+      });
       hooks.final?.(note, false, { stopReason: "cancelled" });
       return;
     }
@@ -10226,11 +12311,19 @@ class HermesBackend extends AgentBackend {
       // message is "not renderable"), looping chat.history reloads. Surface as
       // chat:error instead — UI shows lastError + skips reload.
       const errText = this._emptyReplyReason(client, promptRes);
-      transcript.push({ role: "assistant", content: [{ type: "text", text: `[${errText}]` }], timestamp: Date.now() });
+      transcript.push({
+        role: "assistant",
+        content: [{ type: "text", text: `[${errText}]` }],
+        timestamp: Date.now(),
+      });
       hooks.error?.(errText);
       return;
     }
-    transcript.push({ role: "assistant", content: [{ type: "text", text: accumulated }], timestamp: Date.now() });
+    transcript.push({
+      role: "assistant",
+      content: [{ type: "text", text: accumulated }],
+      timestamp: Date.now(),
+    });
     hooks.final?.(accumulated, false);
   }
 
@@ -10239,7 +12332,11 @@ class HermesBackend extends AgentBackend {
   // opaque "returned no text" (the #1 confusing symptom of Hermes chat).
   _emptyReplyReason(client, promptRes) {
     const stderr = Array.isArray(client?.stderrTail) ? client.stderrTail.join("\n") : "";
-    if (/\b401\b|api key is invalid|invalid api key|out of funds|unauthor|AuthenticationError/i.test(stderr)) {
+    if (
+      /\b401\b|api key is invalid|invalid api key|out of funds|unauthor|AuthenticationError/i.test(
+        stderr,
+      )
+    ) {
       return "模型鉴权失败（API key 无效或欠费，HTTP 401）。请在 Hermes 对应 profile 重新配置模型密钥后再试。";
     }
     if (/\b429\b|rate limit|quota|insufficient/i.test(stderr)) {
@@ -10272,8 +12369,16 @@ class HermesBackend extends AgentBackend {
   async _artifactRoots() {
     const candidates = [];
     const subdirs = [
-      "cron/output", "output", "images", "image_cache", "audio_cache",
-      "cache/images", "cache/documents", "cache/screenshots", "cache/videos", "hook_outputs",
+      "cron/output",
+      "output",
+      "images",
+      "image_cache",
+      "audio_cache",
+      "cache/images",
+      "cache/documents",
+      "cache/screenshots",
+      "cache/videos",
+      "hook_outputs",
     ];
     for (const profile of this.dashboards.keys()) {
       const agentId = this._agentIdForRoutableProfile(profile);
@@ -10288,31 +12393,42 @@ class HermesBackend extends AgentBackend {
       for (const job of Array.isArray(jobs) ? jobs : []) {
         let wd = typeof job?.workdir === "string" ? job.workdir.trim() : "";
         if (wd.startsWith("~/")) wd = path.join(this._localRuntime.userHome(), wd.slice(2));
-        if (wd && path.isAbsolute(wd)) candidates.push({ path: wd, area: "cron-workdir", agentId: job.agentId });
+        if (wd && path.isAbsolute(wd))
+          candidates.push({ path: wd, area: "cron-workdir", agentId: job.agentId });
       }
-    } catch { /* cron 不可达 → 静态根即可 */ }
+    } catch {
+      /* cron 不可达 → 静态根即可 */
+    }
     try {
       const entry = this.dashboards.has("default")
         ? ["default", this.dashboards.get("default")]
         : [...this.dashboards.entries()][0] || null;
       const [profile, dash] = entry || [];
       if (dash?.baseUrl && this._agentIdForRoutableProfile(profile)) {
-        const { status, json } = await this._httpGetJson(this._kanbanUrl(dash, "/board"), dash.token, dash);
+        const { status, json } = await this._httpGetJson(
+          this._kanbanUrl(dash, "/board"),
+          dash.token,
+          dash,
+        );
         if (status === 200 && json) {
           for (const col of Array.isArray(json.columns) ? json.columns : []) {
             for (const t of Array.isArray(col?.tasks) ? col.tasks : []) {
               const wp = typeof t?.workspace_path === "string" ? t.workspace_path.trim() : "";
-              if (wp && path.isAbsolute(wp)) candidates.push({ path: wp, area: "kanban-workspace" });
+              if (wp && path.isAbsolute(wp))
+                candidates.push({ path: wp, area: "kanban-workspace" });
             }
           }
         }
       }
-    } catch { /* kanban 插件缺席 → 忽略 */ }
+    } catch {
+      /* kanban 插件缺席 → 忽略 */
+    }
     return normalizeArtifactRoots(candidates);
   }
 
   async getRecentArtifacts({ limit = 20, sinceMs = 0 } = {}) {
-    if (this._getConfig().hermesMode === "remote") return { supported: false, reason: "remote", items: [] };
+    if (this._getConfig().hermesMode === "remote")
+      return { supported: false, reason: "remote", items: [] };
     const roots = await this._artifactRoots();
     if (!roots.length) return { supported: true, items: [] };
     const clamp = (data) => ({
@@ -10334,7 +12450,9 @@ class HermesBackend extends AgentBackend {
           this._artifactsCache = { at: Date.now(), data };
           return data;
         })
-        .finally(() => { this._artifactsScanInFlight = null; });
+        .finally(() => {
+          this._artifactsScanInFlight = null;
+        });
     }
     return clamp(await this._artifactsScanInFlight);
   }
@@ -10342,7 +12460,8 @@ class HermesBackend extends AgentBackend {
   // 单个 agent(profile) 的产出文件：_artifactRoots 已经给每个根打了 agentId
   // （profile 的 output/images/cache… 与该 profile 的 cron workdir），按它过滤即可。
   async listAgentArtifacts(agentId, { limit = 100 } = {}) {
-    if (this._getConfig().hermesMode === "remote") return { supported: false, reason: "remote", items: [] };
+    if (this._getConfig().hermesMode === "remote")
+      return { supported: false, reason: "remote", items: [] };
     const roots = (await this._artifactRoots()).filter((r) => r.agentId === agentId);
     if (!roots.length) return { supported: true, items: [], total: 0 };
     // 同 OpenClaw：先不截断以得到真实总数，再自己切给 UI 渲染。
@@ -10362,8 +12481,10 @@ class HermesBackend extends AgentBackend {
       return { supported: false, reason: "invalid-request", items: [] };
     }
     const row = this.sessionRows.find((candidate) => candidate.key === sessionKey);
-    const sinceMs = Number.isFinite(Number(row?.startedAt)) && Number(row.startedAt) > 0
-      ? Number(row.startedAt) : 0;
+    const sinceMs =
+      Number.isFinite(Number(row?.startedAt)) && Number(row.startedAt) > 0
+        ? Number(row.startedAt)
+        : 0;
     if (!sinceMs) {
       return { supported: false, reason: "session-time-unavailable", items: [] };
     }
@@ -10372,14 +12493,20 @@ class HermesBackend extends AgentBackend {
       const target = this._sessionTarget(sessionKey);
       const serverId = this._serverSessionId(sessionKey, target.tail);
       const { status, json } = await this._httpGetJson(
-        `${target.dash.baseUrl}/api/sessions/${encodeURIComponent(serverId)}/messages`, target.dash.token, target.dash,
+        `${target.dash.baseUrl}/api/sessions/${encodeURIComponent(serverId)}/messages`,
+        target.dash.token,
+        target.dash,
       );
       if (status !== 200 || !Array.isArray(json?.messages)) throw new Error("History unavailable");
       const roots = (await this._artifactRoots()).filter((root) => root.agentId === agentId);
       const home = this._hermesHomeForProfile(target.profile);
       matched = await collectSessionOutputArtifacts({
-        ...sessionArtifactHistory(json.messages, sinceMs), workspace: home, runtimeHome: home,
-        outputRoots: roots, sessionCreatedAt: sinceMs, agentId,
+        ...sessionArtifactHistory(json.messages, sinceMs),
+        workspace: home,
+        runtimeHome: home,
+        outputRoots: roots,
+        sessionCreatedAt: sinceMs,
+        agentId,
       });
     } catch {
       return { supported: false, reason: "provenance-unavailable", items: [] };
@@ -10404,7 +12531,11 @@ class HermesBackend extends AgentBackend {
   async _httpGetJson(url, token, dash) {
     const { status, body } = await this._httpGet(url, { token }, dash);
     let json = null;
-    try { json = JSON.parse(body); } catch { /* 非 JSON 响应 */ }
+    try {
+      json = JSON.parse(body);
+    } catch {
+      /* 非 JSON 响应 */
+    }
     return { status, json };
   }
 
@@ -10417,7 +12548,8 @@ class HermesBackend extends AgentBackend {
       try {
         const { status, json } = await this._httpGetJson(
           `${dash.baseUrl}/api/sessions/${encodeURIComponent(sessionKey)}/messages?profile=${encodeURIComponent(profile)}`,
-          dash.token, dash,
+          dash.token,
+          dash,
         );
         if (status !== 200 || !Array.isArray(json?.messages)) return undefined;
         for (let i = json.messages.length - 1; i >= 0; i -= 1) {
@@ -10469,7 +12601,11 @@ class HermesBackend extends AgentBackend {
   // 旧版或远端无账本时兼容 /runs（最多 100 条）及 job 的 last-run，
   // 并明确标记截断、仅最新执行或未知结果。
   _readCronExecutionHistory(profile, sinceMs, filter) {
-    return readHermesCronHistory(path.join(this._hermesHomeForProfile(profile), "cron", "executions.db"), sinceMs, filter);
+    return readHermesCronHistory(
+      path.join(this._hermesHomeForProfile(profile), "cron", "executions.db"),
+      sinceMs,
+      filter,
+    );
   }
 
   async getRecentCronRuns({ sinceMs = 0, limit = 50 } = {}) {
@@ -10486,20 +12622,31 @@ class HermesBackend extends AgentBackend {
     let incomplete = false;
     const ledgerProfiles = new Set();
     if (this._getConfig().hermesMode !== "remote") {
-      await Promise.all([...new Set(this.profileById.values())].map(async profile => {
-        const agentId = this._agentIdForRoutableProfile(profile);
-        if (!agentId) return;
-        try {
-          const history = await this._readCronExecutionHistory(profile, sinceMs);
-          ledgerProfiles.add(profile);
-          truncated ||= history.truncated;
-          for (const entry of history.items) {
-            const jobId = `${agentId}:${entry.jobId}`;
-            const job = jobs.find(job => job.id === jobId);
-            out.push({ ...entry, backendId: this.id, agentId, jobId, jobName: job?.name, runId: entry.id });
+      await Promise.all(
+        [...new Set(this.profileById.values())].map(async (profile) => {
+          const agentId = this._agentIdForRoutableProfile(profile);
+          if (!agentId) return;
+          try {
+            const history = await this._readCronExecutionHistory(profile, sinceMs);
+            ledgerProfiles.add(profile);
+            truncated ||= history.truncated;
+            for (const entry of history.items) {
+              const jobId = `${agentId}:${entry.jobId}`;
+              const job = jobs.find((job) => job.id === jobId);
+              out.push({
+                ...entry,
+                backendId: this.id,
+                agentId,
+                jobId,
+                jobName: job?.name,
+                runId: entry.id,
+              });
+            }
+          } catch {
+            /* Older Hermes versions use the session-backed HTTP fallback. */
           }
-        } catch { /* Older Hermes versions use the session-backed HTTP fallback. */ }
-      }));
+        }),
+      );
     }
     const synthesizeFromJob = (job) => {
       if (!(typeof job?.lastRunAt === "number" && job.lastRunAt >= sinceMs)) return [];
@@ -10518,16 +12665,20 @@ class HermesBackend extends AgentBackend {
         const profile = this.profileById.get(job.agentId);
         const hasLedger = ledgerProfiles.has(profile);
         // Session history only enriches runs already found in the local ledger.
-        const ledger = hasLedger ? out.filter(run => run.jobId === job.id) : null;
+        const ledger = hasLedger ? out.filter((run) => run.jobId === job.id) : null;
         if (ledger?.length === 0) return;
         const dash = profile ? this.dashboards.get(profile) : null;
-        if (!dash) { if (!hasLedger) incomplete = true; return; }
+        if (!dash) {
+          if (!hasLedger) incomplete = true;
+          return;
+        }
         const unified = String(job.id || "");
         const localId = unified.includes(":") ? unified.slice(unified.indexOf(":") + 1) : unified;
         try {
           const { status, json } = await this._httpGetJson(
             `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(localId)}/runs?limit=100`,
-            dash.token, dash,
+            dash.token,
+            dash,
           );
           if (hasLedger) {
             // Preserve trajectory/assistant summaries without counting the
@@ -10542,7 +12693,10 @@ class HermesBackend extends AgentBackend {
             out.push(...synthesizeFromJob(job));
             return;
           }
-          if (status !== 200) { incomplete = true; return; } // 单 job 失败静默（铁律 4）
+          if (status !== 200) {
+            incomplete = true;
+            return;
+          } // 单 job 失败静默（铁律 4）
           const rows = Array.isArray(json?.runs) ? json.runs : [];
           const kept = [];
           for (const row of rows) {
@@ -10567,7 +12721,11 @@ class HermesBackend extends AgentBackend {
         }
       }),
     );
-    if (jobsUnavailable && [...new Set(this.profileById.values())].some(profile => !ledgerProfiles.has(profile))) incomplete = true;
+    if (
+      jobsUnavailable &&
+      [...new Set(this.profileById.values())].some((profile) => !ledgerProfiles.has(profile))
+    )
+      incomplete = true;
     out.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
     const capped = Math.max(1, limit);
     if (out.length > capped) truncated = true;
@@ -10579,7 +12737,11 @@ class HermesBackend extends AgentBackend {
     const result = { runs: selected };
     if (truncated) result.truncated = true;
     if (latestOnly) result.latestOnly = true;
-    if (incomplete || selected.some(run => !["ok", "error", "running", "skipped"].includes(run.status))) result.reason = "unknown-outcome";
+    if (
+      incomplete ||
+      selected.some((run) => !["ok", "error", "running", "skipped"].includes(run.status))
+    )
+      result.reason = "unknown-outcome";
     return result;
   }
 
@@ -10594,9 +12756,13 @@ class HermesBackend extends AgentBackend {
         try {
           const { status, body } = await this._httpGet(
             `${dash.baseUrl}/api/cron/jobs?profile=${encodeURIComponent(profile)}`,
-            { token: dash.token }, dash,
+            { token: dash.token },
+            dash,
           );
-          if (status !== 200) { if (strict) throw new Error("hermes: Cron inventory unavailable"); return []; }
+          if (status !== 200) {
+            if (strict) throw new Error("hermes: Cron inventory unavailable");
+            return [];
+          }
           const parsed = JSON.parse(body);
           // The HTTP endpoint returns a bare array (list_jobs() -> List[Dict]);
           // the {jobs:[...]} wrapper is only the on-disk file shape.
@@ -10605,7 +12771,8 @@ class HermesBackend extends AgentBackend {
             : Array.isArray(parsed?.jobs)
               ? parsed.jobs
               : [];
-          if (strict && !Array.isArray(parsed) && !Array.isArray(parsed?.jobs)) throw new Error("hermes: Cron inventory invalid");
+          if (strict && !Array.isArray(parsed) && !Array.isArray(parsed?.jobs))
+            throw new Error("hermes: Cron inventory invalid");
           return list.map((j) => normalizeHermesCronJob(j, agentId));
         } catch (error) {
           if (strict) throw error;
@@ -10651,20 +12818,28 @@ class HermesBackend extends AgentBackend {
     // 官方 CronJobCreate 一次性接受全部自动化字段；"prompt|skills|script 至少一个"
     // 的校验发生在这次 POST——纯脚本任务的 script 必须在首次请求里（CRON-004），
     // 不能创建后再 PUT 补。?profile= 决定归属 home：不传恒落 default。
-    const createBody = { prompt: spec.prompt || "", schedule, name: spec.name || "", deliver: spec.deliver || "local" };
+    const createBody = {
+      prompt: spec.prompt || "",
+      schedule,
+      name: spec.name || "",
+      deliver: spec.deliver || "local",
+    };
     if (typeof spec.script === "string" && spec.script) createBody.script = spec.script;
     if (typeof spec.noAgent === "boolean") createBody.no_agent = spec.noAgent;
     if (Array.isArray(spec.skills) && spec.skills.length) createBody.skills = spec.skills;
     if (typeof spec.model === "string" && spec.model) createBody.model = spec.model;
     if (typeof spec.provider === "string" && spec.provider) createBody.provider = spec.provider;
     if (typeof spec.baseUrl === "string" && spec.baseUrl) createBody.base_url = spec.baseUrl;
-    if (Array.isArray(spec.contextFrom) && spec.contextFrom.length) createBody.context_from = spec.contextFrom;
-    if (Array.isArray(spec.enabledToolsets) && spec.enabledToolsets.length) createBody.enabled_toolsets = spec.enabledToolsets;
+    if (Array.isArray(spec.contextFrom) && spec.contextFrom.length)
+      createBody.context_from = spec.contextFrom;
+    if (Array.isArray(spec.enabledToolsets) && spec.enabledToolsets.length)
+      createBody.enabled_toolsets = spec.enabledToolsets;
     if (typeof spec.workdir === "string" && spec.workdir) createBody.workdir = spec.workdir;
     const { status, body } = await this._httpRequest(
       "POST",
       `${dash.baseUrl}/api/cron/jobs${q}`,
-      { token: dash.token, body: createBody }, dash,
+      { token: dash.token, body: createBody },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes create cron failed: ${status} ${body}`);
     const created = JSON.parse(body);
@@ -10676,30 +12851,37 @@ class HermesBackend extends AgentBackend {
         const upd = await this._httpRequest(
           "PUT",
           `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}${q}`,
-          { token: dash.token, body: { updates: advanced } }, dash,
+          { token: dash.token, body: { updates: advanced } },
+          dash,
         );
-        if (upd.status >= 300) throw new Error(`hermes advanced cron update failed: ${upd.status} ${upd.body}`);
+        if (upd.status >= 300)
+          throw new Error(`hermes advanced cron update failed: ${upd.status} ${upd.body}`);
       }
       if (spec.enabled === false) {
         const paused = await this._httpRequest(
           "POST",
           `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}/pause${q}`,
-          { token: dash.token }, dash,
+          { token: dash.token },
+          dash,
         );
-        if (paused.status >= 300) throw new Error(`hermes pause cron failed: ${paused.status} ${paused.body}`);
+        if (paused.status >= 300)
+          throw new Error(`hermes pause cron failed: ${paused.status} ${paused.body}`);
       }
       const latest = await this._httpGet(
         `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}${q}`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
-      if (latest.status !== 200) throw new Error(`hermes get cron after create failed: ${latest.status}`);
+      if (latest.status !== 200)
+        throw new Error(`hermes get cron after create failed: ${latest.status}`);
       return normalizeHermesCronJob(JSON.parse(latest.body), agentId);
     } catch (err) {
       try {
         await this._httpRequest(
           "DELETE",
           `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}${q}`,
-          { token: dash.token }, dash,
+          { token: dash.token },
+          dash,
         );
       } catch {
         /* 回滚失败时保留原始错误，避免掩盖创建后补丁失败的根因。 */
@@ -10730,7 +12912,8 @@ class HermesBackend extends AgentBackend {
       const { status, body } = await this._httpRequest(
         "POST",
         `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}/${action}${q}`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
       if (status >= 300) throw new Error(`hermes ${action} cron failed: ${status} ${body}`);
     }
@@ -10741,13 +12924,15 @@ class HermesBackend extends AgentBackend {
       const { status, body } = await this._httpRequest(
         "PUT",
         `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}${q}`,
-        { token: dash.token, body: { updates: rest } }, dash,
+        { token: dash.token, body: { updates: rest } },
+        dash,
       );
       if (status >= 300) throw new Error(`hermes update cron failed: ${status} ${body}`);
     }
     const { status, body } = await this._httpGet(
       `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}${q}`,
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     if (status !== 200) throw new Error(`hermes get cron after update failed: ${status}`);
     return normalizeHermesCronJob(JSON.parse(body), agentId);
@@ -10768,7 +12953,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "DELETE",
       `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}?profile=${encodeURIComponent(profile)}`,
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes delete cron failed: ${status} ${body}`);
   }
@@ -10778,7 +12964,8 @@ class HermesBackend extends AgentBackend {
     const { status, body } = await this._httpRequest(
       "POST",
       `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}/trigger?profile=${encodeURIComponent(profile)}`,
-      { token: dash.token }, dash,
+      { token: dash.token },
+      dash,
     );
     if (status >= 300) throw new Error(`hermes trigger cron failed: ${status} ${body}`);
     try {
@@ -10799,12 +12986,17 @@ class HermesBackend extends AgentBackend {
       const q = `?profile=${encodeURIComponent(profile)}`;
       const jobResp = await this._httpGet(
         `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}${q}`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
       if (jobResp.status !== 200) return { runs: [] };
       let job = JSON.parse(jobResp.body);
       try {
-        const listResp = await this._httpGet(`${dash.baseUrl}/api/cron/jobs${q}`, { token: dash.token }, dash);
+        const listResp = await this._httpGet(
+          `${dash.baseUrl}/api/cron/jobs${q}`,
+          { token: dash.token },
+          dash,
+        );
         if (listResp.status === 200) {
           const parsed = JSON.parse(listResp.body);
           const list = Array.isArray(parsed)
@@ -10821,7 +13013,8 @@ class HermesBackend extends AgentBackend {
       }
       const runsResp = await this._httpGet(
         `${dash.baseUrl}/api/cron/jobs/${encodeURIComponent(jobId)}/runs${q}&limit=100`,
-        { token: dash.token }, dash,
+        { token: dash.token },
+        dash,
       );
       let runs;
       if (runsResp.status === 200) {
@@ -10848,18 +13041,24 @@ class HermesBackend extends AgentBackend {
       if (this._getConfig().hermesMode !== "remote") {
         try {
           const history = await this._readCronExecutionHistory(profile, 0);
-          const executions = history.items.filter(entry => entry.jobId === jobId).map(entry => ({
-            ...entry, runId: entry.id,
-            durationMs: entry.finishedAt == null ? undefined : entry.finishedAt - entry.startedAt,
-          }));
+          const executions = history.items
+            .filter((entry) => entry.jobId === jobId)
+            .map((entry) => ({
+              ...entry,
+              runId: entry.id,
+              durationMs: entry.finishedAt == null ? undefined : entry.finishedAt - entry.startedAt,
+            }));
           if (executions.length) {
             linkHermesCronSessions(executions, runs);
             runs = executions.sort((a, b) => b.startedAt - a.startedAt);
           }
-        } catch { /* Older local Hermes versions keep session-backed run history. */ }
+        } catch {
+          /* Older local Hermes versions keep session-backed run history. */
+        }
       }
       if (options.status) runs = runs.filter((r) => r.status === options.status);
-      if (options.deliveryStatus) runs = runs.filter((r) => r.deliveryStatus === options.deliveryStatus);
+      if (options.deliveryStatus)
+        runs = runs.filter((r) => r.deliveryStatus === options.deliveryStatus);
       if (options.sortDir === "asc") runs.reverse();
       const offset = Number(options.offset) > 0 ? Number(options.offset) : 0;
       const limit = Number(options.limit) > 0 ? Number(options.limit) : 20;
@@ -10877,10 +13076,14 @@ class HermesBackend extends AgentBackend {
       if (generation !== this._lifecycleGeneration) return { source: "none" };
       // Dashboard supplies the execution start; calendar occurrences may be
       // slightly earlier. Never substitute the latest run for an older click.
-      const run = typeof atMs === "number" && Number.isFinite(atMs)
-        ? runs.filter(item => typeof item.startedAt === "number" && sameLocalDay(item.startedAt, atMs))
-          .sort((a, b) => Math.abs(a.startedAt - atMs) - Math.abs(b.startedAt - atMs))[0]
-        : runs[0];
+      const run =
+        typeof atMs === "number" && Number.isFinite(atMs)
+          ? runs
+              .filter(
+                (item) => typeof item.startedAt === "number" && sameLocalDay(item.startedAt, atMs),
+              )
+              .sort((a, b) => Math.abs(a.startedAt - atMs) - Math.abs(b.startedAt - atMs))[0]
+          : runs[0];
       if (!run) return { source: "none" };
       const base = {
         status: run.status,
@@ -10938,7 +13141,8 @@ class HermesBackend extends AgentBackend {
     try {
       response = await this._httpGet(
         `${target.dash.baseUrl}/api/sessions/${encodeURIComponent(sessionKey)}/messages?profile=${encodeURIComponent(target.profile)}`,
-        { token: target.dash.token }, target.dash,
+        { token: target.dash.token },
+        target.dash,
       );
     } catch {
       return { supported: false, reason: "unavailable", parts: [] };
@@ -10955,7 +13159,7 @@ class HermesBackend extends AgentBackend {
     if (!messages) return { supported: false, reason: "invalid", parts: [] };
 
     const CAP = 4000;
-    const clip = (value) => typeof value === "string" ? value.slice(0, CAP) : "";
+    const clip = (value) => (typeof value === "string" ? value.slice(0, CAP) : "");
     const tsOf = (value) => {
       const raw = Number(value);
       if (!Number.isFinite(raw) || raw <= 0) return undefined;
@@ -10988,7 +13192,12 @@ class HermesBackend extends AgentBackend {
           }
           parts.push({
             type: "toolCall",
-            toolCallId: typeof call.id === "string" ? call.id : typeof call.call_id === "string" ? call.call_id : undefined,
+            toolCallId:
+              typeof call.id === "string"
+                ? call.id
+                : typeof call.call_id === "string"
+                  ? call.call_id
+                  : undefined,
             toolName: typeof fn.name === "string" && fn.name ? fn.name : undefined,
             toolArgs,
             ts,
@@ -11002,15 +13211,25 @@ class HermesBackend extends AgentBackend {
         if (typeof message.content === "string") {
           text = message.content;
         } else if (message.content != null) {
-          try { text = JSON.stringify(message.content); } catch { /* 留空 */ }
+          try {
+            text = JSON.stringify(message.content);
+          } catch {
+            /* 留空 */
+          }
         }
         parts.push({
           type: "toolResult",
           toolCallId: typeof message.tool_call_id === "string" ? message.tool_call_id : undefined,
-          toolName: typeof message.tool_name === "string" && message.tool_name ? message.tool_name : undefined,
+          toolName:
+            typeof message.tool_name === "string" && message.tool_name
+              ? message.tool_name
+              : undefined,
           text: clip(text),
-          isError: hermesToolFailed(message.tool_name, message.content,
-            typeof message.is_error === "boolean" ? message.is_error : message.isError),
+          isError: hermesToolFailed(
+            message.tool_name,
+            message.content,
+            typeof message.is_error === "boolean" ? message.is_error : message.isError,
+          ),
           ts,
         });
       }
@@ -11054,10 +13273,15 @@ class HermesBackend extends AgentBackend {
     this._idempotentSends.clear();
     this.acpSessionByKey.clear();
     for (const [runtimeId, turn] of [...this.gwTurns]) this._gwEndTurn(runtimeId, turn);
-    for (const observers of this.gwSessionObservers.values()) for (const observer of observers) observer.finish();
+    for (const observers of this.gwSessionObservers.values())
+      for (const observer of observers) observer.finish();
     this.gwSessionObservers.clear();
     for (const sock of this.gwSockets.values()) {
-      try { sock.close(); } catch { /* already closed */ }
+      try {
+        sock.close();
+      } catch {
+        /* already closed */
+      }
     }
     this.gwSockets.clear();
     this.gwRuntimeByKey.clear();
@@ -11087,7 +13311,11 @@ class HermesBackend extends AgentBackend {
       if (dash.spawned && dash.proc) {
         if (keepProcesses) {
           // 脱离本进程的等待：不 unref 的话 Electron 主进程会为了子进程赖着不退。
-          try { dash.proc.unref(); } catch { /* already gone */ }
+          try {
+            dash.proc.unref();
+          } catch {
+            /* already gone */
+          }
           kept += 1;
           continue;
         }
@@ -11097,7 +13325,8 @@ class HermesBackend extends AgentBackend {
         signalDashboardProcess(dash.proc);
       }
     }
-    if (kept > 0) console.log(`[hermes] 保留 ${kept} 个 dashboard 进程供下次启动复用（hermesKeepAlive）`);
+    if (kept > 0)
+      console.log(`[hermes] 保留 ${kept} 个 dashboard 进程供下次启动复用（hermesKeepAlive）`);
     this.dashboards.clear();
     // ACP 子进程即使 keepProcesses 也照杀：它是聊天降级路径按需拉起的，不承载状态，
     // 留着只是白占内存（dashboard 才是启动耗时的大头）。

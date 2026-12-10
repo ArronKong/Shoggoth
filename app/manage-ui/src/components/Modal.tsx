@@ -111,7 +111,14 @@ export default function Modal({
         <Dialog.Popup
           {...closingInteractionProps}
           {...(initialFocus === undefined ? {} : { initialFocus })}
-          className={[styles.panel, variant && styles[variant], nestedBackdrop && styles.nested, className].filter(Boolean).join(' ')}
+          className={[
+            styles.panel,
+            variant && styles[variant],
+            nestedBackdrop && styles.nested,
+            className,
+          ]
+            .filter(Boolean)
+            .join(" ")}
           data-modal-variant={variant}
           data-tone={visibleContent.tone}
           style={isReader ? undefined : { width }}
@@ -137,12 +144,24 @@ export default function Modal({
               {variant === "report" || isReader ? (
                 // 设计稿的细线 X，与同一行的图标按钮同一描边。
                 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                  <path d="M10.85 10.85L22.15 22.15M22.15 10.85L10.85 22.15" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                  <path
+                    d="M10.85 10.85L22.15 22.15M22.15 10.85L10.85 22.15"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  />
                 </svg>
-              ) : "✕"}
+              ) : (
+                "✕"
+              )}
             </Dialog.Close>
           </header>
-          <div ref={bodyRef} className={bodyClassName ? `${styles.body} ${bodyClassName}` : styles.body}>{visibleContent.children}</div>
+          <div
+            ref={bodyRef}
+            className={bodyClassName ? `${styles.body} ${bodyClassName}` : styles.body}
+          >
+            {visibleContent.children}
+          </div>
           {visibleContent.footer && (
             <footer className={styles.foot}>{visibleContent.footer}</footer>
           )}

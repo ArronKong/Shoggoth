@@ -20,16 +20,35 @@ const WORK_RUN_STATUSES = Object.freeze([
 ]);
 const WORK_RUN_STATUS_SET = new Set(WORK_RUN_STATUSES);
 const ACTIVE_WORK_RUN_STATUSES = new Set([
-  "starting", "running", "waiting_approval", "waiting_input",
+  "starting",
+  "running",
+  "waiting_approval",
+  "waiting_input",
 ]);
 const TERMINAL_WORK_RUN_STATUSES = new Set([
-  "completed", "failed", "canceled", "interrupted", "skipped",
+  "completed",
+  "failed",
+  "canceled",
+  "interrupted",
+  "skipped",
 ]);
 const LEGAL_WORK_RUN_TRANSITIONS = Object.freeze({
   queued: new Set(["starting", "failed", "canceled", "skipped"]),
-  starting: new Set(["running", "waiting_approval", "waiting_input", "failed", "canceled", "interrupted"]),
+  starting: new Set([
+    "running",
+    "waiting_approval",
+    "waiting_input",
+    "failed",
+    "canceled",
+    "interrupted",
+  ]),
   running: new Set([
-    "waiting_approval", "waiting_input", "completed", "failed", "canceled", "interrupted",
+    "waiting_approval",
+    "waiting_input",
+    "completed",
+    "failed",
+    "canceled",
+    "interrupted",
   ]),
   waiting_approval: new Set(["running", "waiting_input", "failed", "canceled", "interrupted"]),
   waiting_input: new Set(["running", "waiting_approval", "failed", "canceled", "interrupted"]),
@@ -39,9 +58,22 @@ const LEGAL_WORK_RUN_TRANSITIONS = Object.freeze({
   interrupted: new Set(),
   skipped: new Set(),
 });
-const WORK_RUN_SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "automation"]);
+const WORK_RUN_SOURCES = new Set([
+  "chat",
+  "kanban",
+  "cron",
+  "inspiration",
+  "compaction",
+  "proactive",
+  "automation",
+]);
 const TRANSITION_PATCH_FIELDS = new Set([
-  "contextSnapshotId", "runtimeSessionRef", "runtimeTurnRef", "waitingRequestId", "resultSummary", "errorCode",
+  "contextSnapshotId",
+  "runtimeSessionRef",
+  "runtimeTurnRef",
+  "waitingRequestId",
+  "resultSummary",
+  "errorCode",
 ]);
 const ADMISSION_TRANSITION = Symbol("admission-transition");
 
@@ -92,17 +124,24 @@ function canonicalWorkspace(workspace) {
 }
 
 function sameRuntimeSessionRef(left, right) {
-  return left !== null && right !== null
-    && left.runtime === right.runtime
-    && left.runtimeProfileId === right.runtimeProfileId
-    && left.runtimeAccountId === right.runtimeAccountId
-    && left.sessionId === right.sessionId;
+  return (
+    left !== null &&
+    right !== null &&
+    left.runtime === right.runtime &&
+    left.runtimeProfileId === right.runtimeProfileId &&
+    left.runtimeAccountId === right.runtimeAccountId &&
+    left.sessionId === right.sessionId
+  );
 }
 
 function createWorkDispatcher(options = {}) {
   const { store } = options;
-  if (!store || typeof store.getWorkRun !== "function" || typeof store.putWorkRun !== "function"
-    || typeof store.recoverActiveRunAfterServiceRestart !== "function") {
+  if (
+    !store ||
+    typeof store.getWorkRun !== "function" ||
+    typeof store.putWorkRun !== "function" ||
+    typeof store.recoverActiveRunAfterServiceRestart !== "function"
+  ) {
     throw workRunError("PRODUCT_STORE_REQUIRED", "WorkDispatcher 需要 ProductStore");
   }
   const now = options.now || Date.now;
@@ -112,7 +151,11 @@ function createWorkDispatcher(options = {}) {
 
   function notifyChanged(run) {
     for (const listener of changeListeners) {
-      try { Promise.resolve(listener(clone(run))).catch(() => {}); } catch { /* The journal is already committed. */ }
+      try {
+        Promise.resolve(listener(clone(run))).catch(() => {});
+      } catch {
+        /* The journal is already committed. */
+      }
     }
   }
   function subscribeChanges(listener) {
@@ -126,7 +169,9 @@ function createWorkDispatcher(options = {}) {
   }
 
   function getRunReadOnly(id) {
-    return typeof store.getWorkRunReadOnly === "function" ? store.getWorkRunReadOnly(id) : store.getWorkRun(id);
+    return typeof store.getWorkRunReadOnly === "function"
+      ? store.getWorkRunReadOnly(id)
+      : store.getWorkRun(id);
   }
 
   function getWorkRunsVersion() {
@@ -163,8 +208,11 @@ function createWorkDispatcher(options = {}) {
     if (!WORK_RUN_SOURCES.has(input.source)) {
       throw workRunError("INVALID_WORK_RUN", "WorkRun source 无效");
     }
-    if (input.workspace !== null && input.workspace !== undefined
-      && (typeof input.workspace !== "string" || input.workspace.trim().length === 0)) {
+    if (
+      input.workspace !== null &&
+      input.workspace !== undefined &&
+      (typeof input.workspace !== "string" || input.workspace.trim().length === 0)
+    ) {
       throw workRunError("INVALID_WORK_RUN", "workspace 必须是非空路径字符串或 null");
     }
     const workspace = canonicalWorkspace(input.workspace ?? null);
@@ -179,9 +227,18 @@ function createWorkDispatcher(options = {}) {
         throw workRunError("UNKNOWN_RETRY_WORK_RUN", `retryOf WorkRun 不存在: ${input.retryOf}`);
       }
     }
-    const unknown = Object.keys(input).filter((key) => ![
-      "id", "source", "sourceId", "idempotencyKey", "profileId", "workspace", "retryOf",
-    ].includes(key));
+    const unknown = Object.keys(input).filter(
+      (key) =>
+        ![
+          "id",
+          "source",
+          "sourceId",
+          "idempotencyKey",
+          "profileId",
+          "workspace",
+          "retryOf",
+        ].includes(key),
+    );
     if (unknown.length > 0) {
       throw workRunError("INVALID_WORK_RUN", `WorkRun input 含未知字段: ${unknown.join(", ")}`);
     }
@@ -206,7 +263,9 @@ function createWorkDispatcher(options = {}) {
       retryOf: input.retryOf ?? null,
     });
     if (saved.status === "skipped") {
-      try { options.onSkippedRun?.(saved); } catch {}
+      try {
+        options.onSkippedRun?.(saved);
+      } catch {}
     }
     notifyChanged(saved);
     return saved;
@@ -217,8 +276,9 @@ function createWorkDispatcher(options = {}) {
   }
 
   function enqueueSkipped(input, resultSummary) {
-    const allowed = (input?.source === "cron" && resultSummary === "CRON_TARGET_DISABLED")
-      || (input?.source === "kanban" && resultSummary === "KANBAN_TARGET_DISABLED");
+    const allowed =
+      (input?.source === "cron" && resultSummary === "CRON_TARGET_DISABLED") ||
+      (input?.source === "kanban" && resultSummary === "KANBAN_TARGET_DISABLED");
     if (!allowed) {
       throw workRunError(
         "INVALID_WORK_RUN",
@@ -238,9 +298,14 @@ function createWorkDispatcher(options = {}) {
   function assertThreadAdmission(candidate) {
     const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
     if (!ACTIVE_WORK_RUN_STATUSES.has(candidate.status) || owned === null) return;
-    const conflict = store.listWorkRuns().find((run) => run.id !== candidate.id
-      && ACTIVE_WORK_RUN_STATUSES.has(run.status)
-      && sameRuntimeSessionRef(run.runtimeSessionRef ?? run.runtimeAttemptRef, owned));
+    const conflict = store
+      .listWorkRuns()
+      .find(
+        (run) =>
+          run.id !== candidate.id &&
+          ACTIVE_WORK_RUN_STATUSES.has(run.status) &&
+          sameRuntimeSessionRef(run.runtimeSessionRef ?? run.runtimeAttemptRef, owned),
+      );
     if (conflict) {
       throw workRunError(
         "THREAD_ACTIVE_TURN_CONFLICT",
@@ -261,11 +326,18 @@ function createWorkDispatcher(options = {}) {
         `非法 WorkRun 状态迁移: ${run.status} -> ${nextStatus}`,
       );
     }
-    if (run.status === "starting" && ["waiting_approval", "waiting_input"].includes(nextStatus)
-      && run.runtimeAttemptRef?.dispatchState !== "write_attempted") {
+    if (
+      run.status === "starting" &&
+      ["waiting_approval", "waiting_input"].includes(nextStatus) &&
+      run.runtimeAttemptRef?.dispatchState !== "write_attempted"
+    ) {
       throw workRunError("WORK_RUN_REQUEST_UNROUTABLE", "未派发的准备不能请求交互");
     }
-    if (run.status === "queued" && nextStatus === "starting" && authority !== ADMISSION_TRANSITION) {
+    if (
+      run.status === "queued" &&
+      nextStatus === "starting" &&
+      authority !== ADMISSION_TRANSITION
+    ) {
       throw workRunError("WORK_RUN_ADMISSION_REQUIRED", "queued -> starting 必须经过 admit 准入");
     }
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -274,11 +346,17 @@ function createWorkDispatcher(options = {}) {
     assertNoSensitiveFields(patch, "WorkRun patch");
     const unknown = Object.keys(patch).filter((key) => !TRANSITION_PATCH_FIELDS.has(key));
     if (unknown.length > 0) {
-      throw workRunError("INVALID_WORK_RUN_PATCH", `WorkRun patch 含未知字段: ${unknown.join(", ")}`);
+      throw workRunError(
+        "INVALID_WORK_RUN_PATCH",
+        `WorkRun patch 含未知字段: ${unknown.join(", ")}`,
+      );
     }
     for (const field of Object.keys(patch)) {
       if (["runtimeSessionRef", "runtimeTurnRef"].includes(field)) continue;
-      if (patch[field] !== null && (typeof patch[field] !== "string" || patch[field].length === 0)) {
+      if (
+        patch[field] !== null &&
+        (typeof patch[field] !== "string" || patch[field].length === 0)
+      ) {
         throw workRunError("INVALID_WORK_RUN_PATCH", `${field} 必须是非空字符串或 null`);
       }
     }
@@ -314,12 +392,18 @@ function createWorkDispatcher(options = {}) {
   // references, and a write marker can only move forward for the same identity.
   function prepareAttempt(id, value) {
     const run = store.getWorkRun(id);
-    if (!run || run.status !== "starting" || run.runtimeSessionRef !== null || run.runtimeTurnRef !== null) {
+    if (
+      !run ||
+      run.status !== "starting" ||
+      run.runtimeSessionRef !== null ||
+      run.runtimeTurnRef !== null
+    ) {
       throw workRunError("WORK_RUN_BINDING_CONFLICT", "WorkRun 不可准备新回合");
     }
     const { runtime, runtimeProfileId, runtimeAccountId, ...details } = value || {};
     const attempt = runtimeAttemptRef({ runtime, runtimeProfileId, runtimeAccountId }, details);
-    if (attempt.dispatchState !== "prepared") throw workRunError("WORK_RUN_BINDING_CONFLICT", "准备状态无效");
+    if (attempt.dispatchState !== "prepared")
+      throw workRunError("WORK_RUN_BINDING_CONFLICT", "准备状态无效");
     if (run.runtimeAttemptRef !== null) {
       if (JSON.stringify(run.runtimeAttemptRef) !== JSON.stringify(attempt)) {
         throw workRunError("WORK_RUN_BINDING_CONFLICT", "准备身份已固定");
@@ -332,33 +416,60 @@ function createWorkDispatcher(options = {}) {
   function markAttemptDispatch(id, value) {
     const run = store.getWorkRun(id);
     const prior = run?.runtimeAttemptRef;
-    if (!run || !ACTIVE_WORK_RUN_STATUSES.has(run.status) || !prior
-      || !value || Object.keys(value).length !== 5
-      || ["sessionId", "turnId", "attemptId", "operationId", "fingerprint"].some(key => value[key] !== prior[key])) {
+    if (
+      !run ||
+      !ACTIVE_WORK_RUN_STATUSES.has(run.status) ||
+      !prior ||
+      !value ||
+      Object.keys(value).length !== 5 ||
+      ["sessionId", "turnId", "attemptId", "operationId", "fingerprint"].some(
+        (key) => value[key] !== prior[key],
+      )
+    ) {
       throw workRunError("WORK_RUN_BINDING_CONFLICT", "写出身份不匹配");
     }
     if (prior.dispatchState === "write_attempted") return run;
-    return saveAttemptState(run, { runtimeAttemptRef: { ...prior, dispatchState: "write_attempted" } });
+    return saveAttemptState(run, {
+      runtimeAttemptRef: { ...prior, dispatchState: "write_attempted" },
+    });
   }
 
   function bindAcceptedAttempt(id, value) {
-    const run = store.getWorkRun(id), attempt = run?.runtimeAttemptRef;
-    if (!run || !ACTIVE_WORK_RUN_STATUSES.has(run.status) || !attempt
-      || attempt.dispatchState !== "write_attempted" || !value
-      || Object.keys(value).length !== 3 || value.attemptId !== attempt.attemptId
-      || value.sessionId !== attempt.sessionId || value.turnId !== attempt.turnId) {
+    const run = store.getWorkRun(id),
+      attempt = run?.runtimeAttemptRef;
+    if (
+      !run ||
+      !ACTIVE_WORK_RUN_STATUSES.has(run.status) ||
+      !attempt ||
+      attempt.dispatchState !== "write_attempted" ||
+      !value ||
+      Object.keys(value).length !== 3 ||
+      value.attemptId !== attempt.attemptId ||
+      value.sessionId !== attempt.sessionId ||
+      value.turnId !== attempt.turnId
+    ) {
       throw workRunError("WORK_RUN_BINDING_CONFLICT", "远端接受证据不匹配准备身份");
     }
-    const binding = { runtime: attempt.runtime, runtimeProfileId: attempt.runtimeProfileId,
-      runtimeAccountId: attempt.runtimeAccountId };
-    const session = runtimeSessionRef(binding, value.sessionId), turn = runtimeTurnRef(binding, value.sessionId, value.turnId);
+    const binding = {
+      runtime: attempt.runtime,
+      runtimeProfileId: attempt.runtimeProfileId,
+      runtimeAccountId: attempt.runtimeAccountId,
+    };
+    const session = runtimeSessionRef(binding, value.sessionId),
+      turn = runtimeTurnRef(binding, value.sessionId, value.turnId);
     if (run.runtimeTurnRef !== null) {
-      if (JSON.stringify(run.runtimeSessionRef) !== JSON.stringify(session)
-        || JSON.stringify(run.runtimeTurnRef) !== JSON.stringify(turn)) throw workRunError("WORK_RUN_BINDING_CONFLICT", "远端引用已固定");
+      if (
+        JSON.stringify(run.runtimeSessionRef) !== JSON.stringify(session) ||
+        JSON.stringify(run.runtimeTurnRef) !== JSON.stringify(turn)
+      )
+        throw workRunError("WORK_RUN_BINDING_CONFLICT", "远端引用已固定");
       return run;
     }
-    return saveAttemptState(run, { runtimeSessionRef: session, runtimeTurnRef: turn,
-      status: run.status === "starting" ? "running" : run.status });
+    return saveAttemptState(run, {
+      runtimeSessionRef: session,
+      runtimeTurnRef: turn,
+      status: run.status === "starting" ? "running" : run.status,
+    });
   }
 
   function busyResult(run, reason, onBusy) {
@@ -381,16 +492,20 @@ function createWorkDispatcher(options = {}) {
     if (!profile || !profile.enabled) {
       throw workRunError("AGENT_PROFILE_DISABLED", `AgentProfile 不可用: ${run.profileId}`);
     }
-    const active = store.listWorkRuns().filter((candidate) => candidate.id !== run.id
-      && ACTIVE_WORK_RUN_STATUSES.has(candidate.status));
+    const active = store
+      .listWorkRuns()
+      .filter(
+        (candidate) => candidate.id !== run.id && ACTIVE_WORK_RUN_STATUSES.has(candidate.status),
+      );
     const policy = EXECUTION_LIMITS.resolveAdmissionPolicy(getNativeRuntimeConfig());
     if (policy.enabled && active.length >= policy.maxActive) {
       return busyResult(run, "GLOBAL_CAPACITY", onBusy);
     }
     const workspace = canonicalWorkspace(run.workspace);
     if (writable && workspace) {
-      const workspaceConflict = active.find((candidate) => writableFor(candidate)
-        && canonicalWorkspaceFor(candidate) === workspace);
+      const workspaceConflict = active.find(
+        (candidate) => writableFor(candidate) && canonicalWorkspaceFor(candidate) === workspace,
+      );
       if (workspaceConflict) return busyResult(run, "WORKSPACE_WRITE_BUSY", onBusy);
     }
     const profileActive = active.filter((candidate) => candidate.profileId === run.profileId);
@@ -408,23 +523,35 @@ function createWorkDispatcher(options = {}) {
     // transaction. Waiting for approval/input still occupies execution capacity.
     // Profile.backendId is immutable in ProductStore. Count that durable product
     // identity, not the runtime (two backends may use the same CLI) or a process.
-    const backendActive = active.filter((candidate) =>
-      store.getAgentProfile(candidate.profileId)?.backendId === profile.backendId);
+    const backendActive = active.filter(
+      (candidate) => store.getAgentProfile(candidate.profileId)?.backendId === profile.backendId,
+    );
     // The legacy task lane can be occupied by a pending approval. A separate
     // read-only review lane lets SparkNotes inspect it without answering it.
     // Account, global and profile limits above still apply to both lanes.
-    const backgroundActive = backendActive.filter((candidate) => candidate.source !== "chat"
-      && (run.source === "proactive" ? candidate.source === "proactive" : candidate.source !== "proactive"));
-    if (!policy.enabled && run.source !== "chat" && backgroundActive.length
-      >= (run.source === "proactive" ? 1 : EXECUTION_LIMITS.backendBackground)) {
+    const backgroundActive = backendActive.filter(
+      (candidate) =>
+        candidate.source !== "chat" &&
+        (run.source === "proactive"
+          ? candidate.source === "proactive"
+          : candidate.source !== "proactive"),
+    );
+    if (
+      !policy.enabled &&
+      run.source !== "chat" &&
+      backgroundActive.length >=
+        (run.source === "proactive" ? 1 : EXECUTION_LIMITS.backendBackground)
+    ) {
       return busyResult(run, "BACKEND_BACKGROUND_ACTIVE_LIMIT", onBusy);
     }
     if (!policy.enabled && backendActive.length >= EXECUTION_LIMITS.backend) {
       return busyResult(run, "BACKEND_ACTIVE_LIMIT", onBusy);
     }
     const contextSnapshotId = admissionOptions.contextSnapshotId ?? null;
-    if (contextSnapshotId !== null
-      && (typeof contextSnapshotId !== "string" || !/^ctx-[a-f0-9]{64}$/u.test(contextSnapshotId))) {
+    if (
+      contextSnapshotId !== null &&
+      (typeof contextSnapshotId !== "string" || !/^ctx-[a-f0-9]{64}$/u.test(contextSnapshotId))
+    ) {
       throw workRunError("INVALID_CONTEXT_SNAPSHOT", "contextSnapshotId 无效");
     }
     const started = transition(run.id, "starting", { contextSnapshotId }, ADMISSION_TRANSITION);
@@ -445,13 +572,23 @@ function createWorkDispatcher(options = {}) {
   // acceptance/ownership can never be cleared through this path.
   function requeueBeforeDispatch(id) {
     const run = store.getWorkRun(id);
-    if (!run || run.status !== "starting" || run.runtimeSessionRef !== null
-      || run.runtimeTurnRef !== null || run.waitingRequestId !== null
-      || (run.runtimeAttemptRef !== null && run.runtimeAttemptRef.dispatchState !== "prepared")) {
+    if (
+      !run ||
+      run.status !== "starting" ||
+      run.runtimeSessionRef !== null ||
+      run.runtimeTurnRef !== null ||
+      run.waitingRequestId !== null ||
+      (run.runtimeAttemptRef !== null && run.runtimeAttemptRef.dispatchState !== "prepared")
+    ) {
       throw workRunError("WORK_RUN_REQUEUE_UNSAFE", "已派发的 WorkRun 不能重新排队");
     }
-    const saved = store.putWorkRun({ ...run, status: "queued", startedAt: null,
-      runtimeAttemptRef: null, eventSeq: run.eventSeq + 1 });
+    const saved = store.putWorkRun({
+      ...run,
+      status: "queued",
+      startedAt: null,
+      runtimeAttemptRef: null,
+      eventSeq: run.eventSeq + 1,
+    });
     admissions.delete(id);
     notifyChanged(saved);
     return saved;

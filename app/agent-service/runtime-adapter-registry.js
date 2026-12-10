@@ -1,11 +1,7 @@
 "use strict";
 
 const { AsyncLocalStorage } = require("node:async_hooks");
-const {
-  assertRuntimeAdapter,
-  runtimeBinding,
-  validRuntime,
-} = require("./runtime-adapter");
+const { assertRuntimeAdapter, runtimeBinding, validRuntime } = require("./runtime-adapter");
 const { serviceError } = require("./security");
 const { isRuntimeAvailable } = require("../runtime-availability");
 
@@ -39,8 +35,12 @@ class RuntimeAdapterRegistry {
     this.setTimer = options.setTimer || setTimeout;
     this.clearTimer = options.clearTimer || clearTimeout;
     this.onIdleError = options.onIdleError || (() => {});
-    if (this.isIdle !== undefined && (typeof this.isIdle !== "function"
-      || !Number.isSafeInteger(this.idleTimeoutMs) || this.idleTimeoutMs < 0)) {
+    if (
+      this.isIdle !== undefined &&
+      (typeof this.isIdle !== "function" ||
+        !Number.isSafeInteger(this.idleTimeoutMs) ||
+        this.idleTimeoutMs < 0)
+    ) {
       throw registryError("RUNTIME_IDLE_POLICY_INVALID", "Runtime idle policy is invalid");
     }
     assertRuntimeAdapter(this);
@@ -66,18 +66,28 @@ class RuntimeAdapterRegistry {
 
   async acquireObserved(value, options = {}) {
     const binding = runtimeBinding(value);
-    if (this.isInstallationChanging?.(binding)) throw registryError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
+    if (this.isInstallationChanging?.(binding))
+      throw registryError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
     const adapter = this.#adapter(binding.runtime);
-    const raw = await (!this.isIdle ? adapter.acquire(binding, options) : this.#acquireManaged(binding, options, adapter));
+    const raw = await (!this.isIdle
+      ? adapter.acquire(binding, options)
+      : this.#acquireManaged(binding, options, adapter));
     const objectHost = raw !== null && ["object", "function"].includes(typeof raw);
-    const hostState = objectHost ? this.#seenHosts.has(raw) ? "reused" : "created" : "unknown";
+    const hostState = objectHost ? (this.#seenHosts.has(raw) ? "reused" : "created") : "unknown";
     if (objectHost) this.#seenHosts.add(raw);
     if (!this.validateHandles) return { handle: raw, hostState };
     if (!this.#facades.has(raw)) {
       const facade = require("./runtime-handle-v1").runtimeHandleV1(raw, binding, {
-        onViolation: this.onProtocolViolation, onCapabilityDifference: this.onCapabilityDifference });
-      this.#facades.set(raw, facade); this.#hosts.add(facade);
-      facade.terminated.finally(() => { if (this.#hosts.delete(facade)) this.#retired++; }).catch(() => {});
+        onViolation: this.onProtocolViolation,
+        onCapabilityDifference: this.onCapabilityDifference,
+      });
+      this.#facades.set(raw, facade);
+      this.#hosts.add(facade);
+      facade.terminated
+        .finally(() => {
+          if (this.#hosts.delete(facade)) this.#retired++;
+        })
+        .catch(() => {});
     }
     return { handle: this.#facades.get(raw), hostState };
   }
@@ -87,37 +97,60 @@ class RuntimeAdapterRegistry {
   // trusted adapter must confirm the executable/account identity is current.
   peek(value, { permissionPolicy, workspace } = {}) {
     const binding = runtimeBinding(value);
-    if (this.#closing || this.isInstallationChanging?.(binding) || !isRuntimeAvailable(binding.runtime) || !this.#adapters.has(binding.runtime)
-      || this.#stops.has(this.#key(binding))) return null;
+    if (
+      this.#closing ||
+      this.isInstallationChanging?.(binding) ||
+      !isRuntimeAvailable(binding.runtime) ||
+      !this.#adapters.has(binding.runtime) ||
+      this.#stops.has(this.#key(binding))
+    )
+      return null;
     const matches = [];
     for (const handle of this.#hosts) {
-      if (["runtime", "runtimeProfileId", "runtimeAccountId"].some(key => handle[key] !== binding[key])
-        || workspace !== undefined && handle.workspace !== workspace) continue;
+      if (
+        ["runtime", "runtimeProfileId", "runtimeAccountId"].some(
+          (key) => handle[key] !== binding[key],
+        ) ||
+        (workspace !== undefined && handle.workspace !== workspace)
+      )
+        continue;
       const policy = handle.capabilityEvidence?.scope.permissionPolicy;
-      if (permissionPolicy && (!policy || ["sandbox", "approvalPolicy"].some(key => policy[key] !== permissionPolicy[key]))) continue;
+      if (
+        permissionPolicy &&
+        (!policy ||
+          ["sandbox", "approvalPolicy"].some((key) => policy[key] !== permissionPolicy[key]))
+      )
+        continue;
       try {
         handle.assertExecutionProviderCurrent();
         handle.host?.assertRuntimeIdentityCurrent?.();
-      } catch { continue; }
+      } catch {
+        continue;
+      }
       matches.push(handle);
     }
     // A settings read cannot guess which workspace host owns a session fact.
     return matches.length === 1 ? matches[0] : null;
   }
 
-  statistics() { return { hosts: this.#hosts.size, retiredHosts: this.#retired, adapters: this.#adapters.size }; }
+  statistics() {
+    return { hosts: this.#hosts.size, retiredHosts: this.#retired, adapters: this.#adapters.size };
+  }
 
   keepWarm(value) {
     const binding = runtimeBinding(value);
     if (binding.runtime !== "codex" || this.#closing || this.idleTimeoutMs === 0) return;
     const key = this.#key(binding);
-    this.#warm.delete(key); this.#warm.set(key, this.now() + this.warmTimeoutMs);
+    this.#warm.delete(key);
+    this.#warm.set(key, this.now() + this.warmTimeoutMs);
     while (this.#warm.size > 2) {
       const evicted = this.#warm.keys().next().value;
       this.#warm.delete(evicted);
-      const entry = this.#idle.get(evicted); if (entry) this.#schedule(evicted, entry);
+      const entry = this.#idle.get(evicted);
+      if (entry) this.#schedule(evicted, entry);
     }
-    const entry = this.#idle.get(key); if (entry) this.#schedule(key, entry);
+    const entry = this.#idle.get(key);
+    if (entry) this.#schedule(key, entry);
   }
 
   runtimeIdentityKey(value) {
@@ -130,7 +163,9 @@ class RuntimeAdapterRegistry {
   async withActivity(operation) {
     const scope = { active: true, entries: new Set() };
     return this.#activity.run(scope, async () => {
-      try { return await operation(); } finally {
+      try {
+        return await operation();
+      } finally {
         scope.active = false;
         for (const entry of scope.entries) {
           entry.requests.delete(scope);
@@ -149,7 +184,7 @@ class RuntimeAdapterRegistry {
   isBindingActiveExceptCurrent(value) {
     const entry = this.#idle.get(this.#key(runtimeBinding(value)));
     const current = this.#activity.getStore();
-    return !!entry && (entry.pending > 1 || [...entry.requests].some(scope => scope !== current));
+    return !!entry && (entry.pending > 1 || [...entry.requests].some((scope) => scope !== current));
   }
 
   canGenerateModelOnly(runtime, { purpose = null, binding = null } = {}) {
@@ -157,23 +192,32 @@ class RuntimeAdapterRegistry {
     // A purpose-specific proof must not silently enable other model-only
     // consumers, such as conversation compaction or memory extraction.
     // With a Binding, the adapter may also rule out the CLI it actually runs.
-    return isRuntimeAvailable(runtime) && adapter?.modelOnly === true
-      && (!adapter.modelOnlyPurposes || adapter.modelOnlyPurposes.includes(purpose))
-      && (!binding || typeof adapter.canGenerateModelOnlyFor !== "function"
-        || adapter.canGenerateModelOnlyFor(binding, purpose) !== false);
+    return (
+      isRuntimeAvailable(runtime) &&
+      adapter?.modelOnly === true &&
+      (!adapter.modelOnlyPurposes || adapter.modelOnlyPurposes.includes(purpose)) &&
+      (!binding ||
+        typeof adapter.canGenerateModelOnlyFor !== "function" ||
+        adapter.canGenerateModelOnlyFor(binding, purpose) !== false)
+    );
   }
 
   // A native session id that the runtime can never continue (for example one
   // created by a retired transport). Callers move the conversation to a fresh session.
   isRetiredSessionId(runtime, sessionId) {
     const adapter = this.#adapters.get(runtime);
-    return typeof adapter?.isRetiredSessionId === "function" && adapter.isRetiredSessionId(sessionId) === true;
+    return (
+      typeof adapter?.isRetiredSessionId === "function" &&
+      adapter.isRetiredSessionId(sessionId) === true
+    );
   }
 
   hasFailedContextCheckpoint(value, sessionId) {
     const binding = runtimeBinding(value);
-    return isRuntimeAvailable(binding.runtime)
-      && this.#adapters.get(binding.runtime)?.hasFailedContextCheckpoint?.(binding, sessionId) === true;
+    return (
+      isRuntimeAvailable(binding.runtime) &&
+      this.#adapters.get(binding.runtime)?.hasFailedContextCheckpoint?.(binding, sessionId) === true
+    );
   }
 
   stop(value) {
@@ -185,9 +229,11 @@ class RuntimeAdapterRegistry {
     if (this.#stops.has(key)) return this.#stops.get(key);
     // Publish the retirement before calling the adapter. A simultaneous new
     // request waits for cleanup, then acquires a fresh host and resumes from disk.
-    const stopping = Promise.resolve().then(() => adapter.stop(binding)).finally(() => {
-      if (this.#stops.get(key) === stopping) this.#stops.delete(key);
-    });
+    const stopping = Promise.resolve()
+      .then(() => adapter.stop(binding))
+      .finally(() => {
+        if (this.#stops.get(key) === stopping) this.#stops.delete(key);
+      });
     this.#stops.set(key, stopping);
     return stopping;
   }
@@ -197,14 +243,12 @@ class RuntimeAdapterRegistry {
     for (const key of this.#idle.keys()) this.#forget(key);
     const retiring = await Promise.allSettled([...this.#stops.values()]);
     const entries = [...this.#adapters.entries()];
-    const results = await Promise.allSettled(entries.map(([, adapter]) => (
-      Promise.resolve().then(() => adapter.stopAll())
-    )));
-    const failures = results.flatMap((result, index) => (
-      result.status === "rejected"
-        ? [{ runtime: entries[index][0], error: result.reason }]
-        : []
-    ));
+    const results = await Promise.allSettled(
+      entries.map(([, adapter]) => Promise.resolve().then(() => adapter.stopAll())),
+    );
+    const failures = results.flatMap((result, index) =>
+      result.status === "rejected" ? [{ runtime: entries[index][0], error: result.reason }] : [],
+    );
     this.#closing = false;
     // Preserve retirement failures even if a later adapter stop is a no-op.
     for (const result of retiring) {
@@ -228,8 +272,10 @@ class RuntimeAdapterRegistry {
   async #acquireManaged(binding, options, adapter) {
     const key = this.#key(binding);
     while (this.#stops.has(key)) await this.#stops.get(key);
-    if (this.isInstallationChanging?.(binding)) throw registryError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
-    if (this.#closing) throw registryError("RUNTIME_REGISTRY_STOPPING", "Runtime registry is stopping");
+    if (this.isInstallationChanging?.(binding))
+      throw registryError("RUNTIME_ACCOUNT_MUTATION_BUSY", "CLI update in progress");
+    if (this.#closing)
+      throw registryError("RUNTIME_REGISTRY_STOPPING", "Runtime registry is stopping");
     let entry = this.#idle.get(key);
     if (!entry) {
       entry = { binding, pending: 0, requests: new Set(), timer: null };
@@ -253,15 +299,24 @@ class RuntimeAdapterRegistry {
   #schedule(key, entry) {
     if (this.idleTimeoutMs === 0 || this.#closing || this.#idle.get(key) !== entry) return;
     this.clearTimer(entry.timer);
-    entry.timer = this.setTimer(() => {
-      if (this.#idle.get(key) !== entry || this.#closing) return;
-      // The service checks runs, approvals, login/account mutations and requests.
-      // Unknown/broken activity information must retain the runtime.
-      let idle = false;
-      try { idle = entry.pending === 0 && entry.requests.size === 0 && this.isIdle(entry.binding) === true; } catch {}
-      if (!idle) { this.#schedule(key, entry); return; }
-      void this.stop(entry.binding).catch((error) => this.onIdleError(error));
-    }, Math.max(this.idleTimeoutMs, (this.#warm.get(key) || 0) - this.now()));
+    entry.timer = this.setTimer(
+      () => {
+        if (this.#idle.get(key) !== entry || this.#closing) return;
+        // The service checks runs, approvals, login/account mutations and requests.
+        // Unknown/broken activity information must retain the runtime.
+        let idle = false;
+        try {
+          idle =
+            entry.pending === 0 && entry.requests.size === 0 && this.isIdle(entry.binding) === true;
+        } catch {}
+        if (!idle) {
+          this.#schedule(key, entry);
+          return;
+        }
+        void this.stop(entry.binding).catch((error) => this.onIdleError(error));
+      },
+      Math.max(this.idleTimeoutMs, (this.#warm.get(key) || 0) - this.now()),
+    );
     entry.timer?.unref?.();
   }
 

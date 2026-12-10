@@ -31,9 +31,22 @@ function fixture(t, { rows = 250, wal = true, pathExists = true } = {}) {
   const insert = writer.prepare("INSERT INTO threads VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   const add = (updated, options = {}) => {
     const id = options.id || crypto.randomUUID();
-    insert.run(id, path.join(home, "sessions", `${id}.jsonl`), 1, Math.floor(updated / 1000), options.legacy ? null : updated,
-      options.source || "vscode", options.originator || "Codex Desktop", options.threadSource ?? null,
-      options.archived || 0, `thread ${updated}`, home, null, null, null);
+    insert.run(
+      id,
+      path.join(home, "sessions", `${id}.jsonl`),
+      1,
+      Math.floor(updated / 1000),
+      options.legacy ? null : updated,
+      options.source || "vscode",
+      options.originator || "Codex Desktop",
+      options.threadSource ?? null,
+      options.archived || 0,
+      `thread ${updated}`,
+      home,
+      null,
+      null,
+      null,
+    );
     return id;
   };
   const expected = [];
@@ -49,7 +62,15 @@ function fixture(t, { rows = 250, wal = true, pathExists = true } = {}) {
   add(9_000_000, { threadSource: "shoggoth:fixture" });
   writer.exec("COMMIT");
   expected.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : -1));
-  return { home, file, writer, discovery, expected, add, store: new CodexDesktopSessionStore({ home }) };
+  return {
+    home,
+    file,
+    writer,
+    discovery,
+    expected,
+    add,
+    store: new CodexDesktopSessionStore({ home }),
+  };
 }
 
 function next({ rows, snapshotId }, limit) {
@@ -57,20 +78,21 @@ function next({ rows, snapshotId }, limit) {
   return { id, updatedAt, snapshotId };
 }
 
-for (const rowCount of [100, 1000, 10000]) test(`worker discovery pages ${rowCount} records in exact timestamp/ID order`, async t => {
-  const { discovery, home, expected } = fixture(t, { rows: rowCount });
-  let after = null;
-  const result = [];
-  for (;;) {
-    const page = await discovery.read({ home, after, limit: 101 });
-    result.push(...page.rows.slice(0, 100).map(({ id, updatedAt }) => ({ id, updatedAt })));
-    if (page.rows.length <= 100) break;
-    after = next(page, 100);
-  }
-  assert.deepEqual(result, expected);
-});
+for (const rowCount of [100, 1000, 10000])
+  test(`worker discovery pages ${rowCount} records in exact timestamp/ID order`, async (t) => {
+    const { discovery, home, expected } = fixture(t, { rows: rowCount });
+    let after = null;
+    const result = [];
+    for (;;) {
+      const page = await discovery.read({ home, after, limit: 101 });
+      result.push(...page.rows.slice(0, 100).map(({ id, updatedAt }) => ({ id, updatedAt })));
+      if (page.rows.length <= 100) break;
+      after = next(page, 100);
+    }
+    assert.deepEqual(result, expected);
+  });
 
-test("WAL updates refresh the first page, and cursor reads retain their snapshot across moves and deletes", async t => {
+test("WAL updates refresh the first page, and cursor reads retain their snapshot across moves and deletes", async (t) => {
   const { discovery, home, writer, expected, add, store } = fixture(t);
   const limit = 9;
   const first = await discovery.read({ home, after: null, limit });
@@ -81,8 +103,14 @@ test("WAL updates refresh the first page, and cursor reads retain their snapshot
   const newest = add(3_000_000);
   const second = await discovery.read({ home, after: next(first, limit - 1), limit });
   const third = await discovery.read({ home, after: next(second, limit - 1), limit });
-  assert.deepEqual(second.rows.map(x => x.id), expected.slice(8, 17).map(x => x.id));
-  assert.deepEqual(third.rows.map(x => x.id), expected.slice(16, 25).map(x => x.id));
+  assert.deepEqual(
+    second.rows.map((x) => x.id),
+    expected.slice(8, 17).map((x) => x.id),
+  );
+  assert.deepEqual(
+    third.rows.map((x) => x.id),
+    expected.slice(16, 25).map((x) => x.id),
+  );
   for (let i = 0; i < 10; i++) {
     during.run(3_000_000 + i, newest);
     const fresh = await discovery.read({ home, after: null, limit });
@@ -93,26 +121,34 @@ test("WAL updates refresh the first page, and cursor reads retain their snapshot
   assert.equal(store.readRows({ threadId: expected[20].id, limit: 1 }).length, 0);
 });
 
-test("SQL uses native ordering and strictly bounded pages even when the WAL changes", t => {
+test("SQL uses native ordering and strictly bounded pages even when the WAL changes", (t) => {
   const { home, writer, add } = fixture(t, { rows: 10000 });
   const statements = [];
-  const store = new CodexDesktopSessionStore({ home, databaseFactory: file => {
-    const db = new DatabaseSync(file, { readOnly: true });
-    return {
-      exec: sql => db.exec(sql),
-      close: () => db.close(),
-      prepare(sql) {
-        const statement = db.prepare(sql);
-        if (!sql.startsWith("SELECT id,")) return statement;
-        return { all(...params) {
-          const executionPlan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params);
-          assert.ok(executionPlan.every(row => !row.detail.includes("TEMP B-TREE")), sql);
-          statements.push({ sql, limit: params.at(-1) });
-          return statement.all(...params);
-        } };
-      },
-    };
-  } });
+  const store = new CodexDesktopSessionStore({
+    home,
+    databaseFactory: (file) => {
+      const db = new DatabaseSync(file, { readOnly: true });
+      return {
+        exec: (sql) => db.exec(sql),
+        close: () => db.close(),
+        prepare(sql) {
+          const statement = db.prepare(sql);
+          if (!sql.startsWith("SELECT id,")) return statement;
+          return {
+            all(...params) {
+              const executionPlan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params);
+              assert.ok(
+                executionPlan.every((row) => !row.detail.includes("TEMP B-TREE")),
+                sql,
+              );
+              statements.push({ sql, limit: params.at(-1) });
+              return statement.all(...params);
+            },
+          };
+        },
+      };
+    },
+  });
   const id = add(9_000_000);
   const update = writer.prepare("UPDATE threads SET updated_at_ms=? WHERE id=?");
   for (let i = 0; i < 10; i++) {
@@ -122,24 +158,42 @@ test("SQL uses native ordering and strictly bounded pages even when the WAL chan
     assert.equal(first.length, 8);
   }
   assert.equal(statements.length, 20);
-  assert.ok(statements.every(statement => statement.limit === 8 && statement.sql.includes(" INDEXED BY idx_threads_updated_at")));
+  assert.ok(
+    statements.every(
+      (statement) =>
+        statement.limit === 8 && statement.sql.includes(" INDEXED BY idx_threads_updated_at"),
+    ),
+  );
   assert.throws(() => store.readRows({ limit: -1 }), { code: "CODEX_DESKTOP_PARAMS_INVALID" });
 });
 
-test("a missing, locked, or unsupported source does not poison the worker; a lost view requires a fresh first page", async t => {
+test("a missing, locked, or unsupported source does not poison the worker; a lost view requires a fresh first page", async (t) => {
   const f = fixture(t, { rows: 12, wal: false });
   const missing = fixture(t, { pathExists: false });
   const read = (after = null) => f.discovery.read({ home: f.home, after, limit: 5 });
-  await assert.rejects(read({ ...f.expected[0], snapshotId: crypto.randomUUID() }), { code: "CODEX_DESKTOP_UNAVAILABLE" });
-  await assert.rejects(f.discovery.read({ home: missing.home, after: null, limit: 5 }), { code: "CODEX_DESKTOP_STORAGE_UNAVAILABLE" });
+  await assert.rejects(read({ ...f.expected[0], snapshotId: crypto.randomUUID() }), {
+    code: "CODEX_DESKTOP_UNAVAILABLE",
+  });
+  await assert.rejects(f.discovery.read({ home: missing.home, after: null, limit: 5 }), {
+    code: "CODEX_DESKTOP_STORAGE_UNAVAILABLE",
+  });
 
   f.writer.exec("BEGIN EXCLUSIVE");
   let serviced = false;
-  const timer = setTimeout(() => { serviced = true; }, 20);
+  const timer = setTimeout(() => {
+    serviced = true;
+  }, 20);
   try {
     await assert.rejects(read(), { code: "CODEX_DESKTOP_STORAGE_UNAVAILABLE" });
-    assert.equal(serviced, true, "the main event loop remains responsive during the SQLite lock wait");
-  } finally { clearTimeout(timer); f.writer.exec("ROLLBACK"); }
+    assert.equal(
+      serviced,
+      true,
+      "the main event loop remains responsive during the SQLite lock wait",
+    );
+  } finally {
+    clearTimeout(timer);
+    f.writer.exec("ROLLBACK");
+  }
 
   const page = await read();
   await f.discovery.close();
@@ -153,7 +207,7 @@ test("a missing, locked, or unsupported source does not poison the worker; a los
   await assert.rejects(read(), { code: "CODEX_DESKTOP_FORMAT_UNSUPPORTED" });
 });
 
-test("query and close racing against worker startup settle without leaking a request", async t => {
+test("query and close racing against worker startup settle without leaking a request", async (t) => {
   const { discovery, home } = fixture(t);
   const pending = discovery.read({ home, after: null, limit: 5 });
   const rejected = assert.rejects(pending, { code: "CODEX_DESKTOP_STORAGE_UNAVAILABLE" });
@@ -169,13 +223,14 @@ test("periodic discovery reads just the first page and drops missing entries onl
   backend._state = "started";
   backend._codexAutomationOwnerId = "desktop-owner";
   backend._mergeCodexDesktopSessions = () => {};
-  const make = sessionKey => ({ session: { profileId: "desktop-owner", sessionKey } });
+  const make = (sessionKey) => ({ session: { profileId: "desktop-owner", sessionKey } });
   let latest = make("recent");
   let older = make("old");
   const reads = [];
   backend._call = async (_method, { cursor }) => {
     reads.push(cursor);
-    if (cursor === null) return { available: true, sessions: [latest], hasMore: true, nextCursor: "older" };
+    if (cursor === null)
+      return { available: true, sessions: [latest], hasMore: true, nextCursor: "older" };
     return { available: true, sessions: older ? [older] : [], hasMore: false, nextCursor: null };
   };
   await backend._refreshCodexDesktopSessions();

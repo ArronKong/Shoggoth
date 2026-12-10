@@ -48,7 +48,9 @@ export default function SessionBoardView({
   const [selectedTabId, setSelectedTabId] = useState("");
 
   useEffect(() => {
-    setSelectedTabId((current) => tabs.some((tab) => tab.tabId === current) ? current : tabs[0]?.tabId ?? "");
+    setSelectedTabId((current) =>
+      tabs.some((tab) => tab.tabId === current) ? current : (tabs[0]?.tabId ?? ""),
+    );
   }, [tabs]);
 
   const widgets = useMemo(
@@ -57,7 +59,11 @@ export default function SessionBoardView({
   );
 
   if (loading && !result) {
-    return <div className={styles.state} role="status">{t("chat.board.loading")}</div>;
+    return (
+      <div className={styles.state} role="status">
+        {t("chat.board.loading")}
+      </div>
+    );
   }
   if (!result?.supported || result.methods["board.get"] !== true || !result.snapshot) {
     return (
@@ -70,17 +76,30 @@ export default function SessionBoardView({
 
   const canLayout = result.methods["board.update"] === true;
   return (
-    <section className={styles.board} aria-label={t("chat.board.title")} aria-busy={loading || mutating}>
+    <section
+      className={styles.board}
+      aria-label={t("chat.board.title")}
+      aria-busy={loading || mutating}
+    >
       <header className={styles.header}>
         <div>
           <h2>{t("chat.board.title")}</h2>
           <span>{t("chat.board.revision", { revision: result.snapshot.revision })}</span>
         </div>
-        <button type="button" className={styles.refresh} onClick={onRefresh} disabled={loading || mutating}>
+        <button
+          type="button"
+          className={styles.refresh}
+          onClick={onRefresh}
+          disabled={loading || mutating}
+        >
           {t("chat.board.refresh")}
         </button>
       </header>
-      {stale ? <div className={styles.stale} role="status">{t("chat.board.stale")}</div> : null}
+      {stale ? (
+        <div className={styles.stale} role="status">
+          {t("chat.board.stale")}
+        </div>
+      ) : null}
 
       {tabs.length ? (
         <div className={styles.tabs} role="tablist" aria-label={t("chat.board.tabs")}>
@@ -136,24 +155,42 @@ export default function SessionBoardView({
                     widget={widget}
                     hostGeneration={hostGeneration}
                   />
-                ) : <div className={styles.placeholder}>
-                  <span aria-hidden="true">◇</span>
-                  <strong>{t("chat.board.safeHostPending")}</strong>
-                  <small>{t("chat.board.safeHostNote")}</small>
-                </div>}
+                ) : (
+                  <div className={styles.placeholder}>
+                    <span aria-hidden="true">◇</span>
+                    <strong>{t("chat.board.safeHostPending")}</strong>
+                    <small>{t("chat.board.safeHostNote")}</small>
+                  </div>
+                )}
 
                 {access && (access.networkOrigins.length > 0 || access.tools.length > 0) ? (
                   <div className={styles.access}>
                     {access.networkOrigins.length > 0 ? (
                       <section>
-                        <strong>{t("chat.board.networkAccess", { count: access.networkOrigins.length })}</strong>
-                        <ul>{access.networkOrigins.map((origin) => <li key={origin}><code>{origin}</code></li>)}</ul>
+                        <strong>
+                          {t("chat.board.networkAccess", { count: access.networkOrigins.length })}
+                        </strong>
+                        <ul>
+                          {access.networkOrigins.map((origin) => (
+                            <li key={origin}>
+                              <code>{origin}</code>
+                            </li>
+                          ))}
+                        </ul>
                       </section>
                     ) : null}
                     {access.tools.length > 0 ? (
                       <section>
-                        <strong>{t("chat.board.toolAccess", { count: access.tools.length })}</strong>
-                        <ul>{access.tools.map((tool) => <li key={tool}><code>{tool}</code></li>)}</ul>
+                        <strong>
+                          {t("chat.board.toolAccess", { count: access.tools.length })}
+                        </strong>
+                        <ul>
+                          {access.tools.map((tool) => (
+                            <li key={tool}>
+                              <code>{tool}</code>
+                            </li>
+                          ))}
+                        </ul>
                       </section>
                     ) : null}
                   </div>
@@ -166,12 +203,21 @@ export default function SessionBoardView({
                 {canReject || canApprove ? (
                   <div className={styles.actions}>
                     {canReject ? (
-                      <button type="button" onClick={() => onGrant(widget, "rejected")} disabled={mutating}>
+                      <button
+                        type="button"
+                        onClick={() => onGrant(widget, "rejected")}
+                        disabled={mutating}
+                      >
                         {t("chat.board.reject")}
                       </button>
                     ) : null}
                     {canApprove ? (
-                      <button type="button" className={styles.allow} onClick={() => onGrant(widget, "granted")} disabled={mutating}>
+                      <button
+                        type="button"
+                        className={styles.allow}
+                        onClick={() => onGrant(widget, "granted")}
+                        disabled={mutating}
+                      >
                         {t("chat.board.allow")}
                       </button>
                     ) : null}

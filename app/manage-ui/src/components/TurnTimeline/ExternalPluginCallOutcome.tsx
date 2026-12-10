@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getPluginExternalCallForTool, type PluginExternalCall,
-  type PluginExternalCallsPage } from "../../api/client";
+import {
+  getPluginExternalCallForTool,
+  type PluginExternalCall,
+  type PluginExternalCallsPage,
+} from "../../api/client";
 import styles from "./TurnTimeline.module.css";
 
 type Identity = {
@@ -14,8 +17,12 @@ type Identity = {
 const OPAQUE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const readCache = new Map<string, { at: number; result: Promise<PluginExternalCallsPage> }>();
 function readOne(identity: Identity): Promise<PluginExternalCallsPage> {
-  const key = JSON.stringify([identity.backendId, identity.agentId,
-    identity.sessionId, identity.toolCallId]);
+  const key = JSON.stringify([
+    identity.backendId,
+    identity.agentId,
+    identity.sessionId,
+    identity.toolCallId,
+  ]);
   const current = readCache.get(key);
   if (current && Date.now() - current.at < 1_000) return current.result;
   const result = getPluginExternalCallForTool(identity);
@@ -25,7 +32,10 @@ function readOne(identity: Identity): Promise<PluginExternalCallsPage> {
   return result;
 }
 
-export default function ExternalPluginCallOutcome({ identity, running }: {
+export default function ExternalPluginCallOutcome({
+  identity,
+  running,
+}: {
   identity: Identity;
   running: boolean;
 }) {
@@ -38,9 +48,12 @@ export default function ExternalPluginCallOutcome({ identity, running }: {
   useEffect(() => {
     const node = anchorRef.current;
     if (!node) return;
-    if (typeof IntersectionObserver !== "function") { setVisible(true); return; }
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
+    if (typeof IntersectionObserver !== "function") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
         setVisible(true);
         observer.disconnect();
       }
@@ -49,7 +62,7 @@ export default function ExternalPluginCallOutcome({ identity, running }: {
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (!visible || ![agentId, sessionId, toolCallId].every(value => OPAQUE.test(value))) return;
+    if (!visible || ![agentId, sessionId, toolCallId].every((value) => OPAQUE.test(value))) return;
     let canceled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const started = Date.now();
@@ -57,15 +70,21 @@ export default function ExternalPluginCallOutcome({ identity, running }: {
       try {
         const page = await readOne({ backendId, agentId, sessionId, toolCallId });
         if (canceled) return;
-        const unique = page.items.length === 1 && page.nextCursor === null
-          && page.items[0].backendId === backendId && page.items[0].agentId === agentId
-          && page.items[0].sessionId === sessionId && page.items[0].toolCallId === toolCallId;
+        const unique =
+          page.items.length === 1 &&
+          page.nextCursor === null &&
+          page.items[0].backendId === backendId &&
+          page.items[0].agentId === agentId &&
+          page.items[0].sessionId === sessionId &&
+          page.items[0].toolCallId === toolCallId;
         setAmbiguous(page.nextCursor !== null || page.items.length > 1);
         setCall(unique ? page.items[0] : null);
         // Poll only an active call. A closed historical row is read once when
         // this exact timeline expands; no page-wide audit polling is needed.
-        if ((running || (unique && page.items[0].status === "pending"))
-          && Date.now() - started < 135_000) {
+        if (
+          (running || (unique && page.items[0].status === "pending")) &&
+          Date.now() - started < 135_000
+        ) {
           timer = setTimeout(refresh, 2_000);
         }
       } catch {
@@ -73,13 +92,22 @@ export default function ExternalPluginCallOutcome({ identity, running }: {
       }
     };
     void refresh();
-    return () => { canceled = true; if (timer) clearTimeout(timer); };
+    return () => {
+      canceled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [backendId, agentId, sessionId, toolCallId, running, visible]);
 
   // Duplicate host tool IDs cannot be assigned to a single visible turn.
-  if (ambiguous || !call?.approvalOutcome || call.backendId !== backendId
-    || call.agentId !== agentId || call.sessionId !== sessionId
-    || call.toolCallId !== toolCallId) return <div ref={anchorRef} />;
+  if (
+    ambiguous ||
+    !call?.approvalOutcome ||
+    call.backendId !== backendId ||
+    call.agentId !== agentId ||
+    call.sessionId !== sessionId ||
+    call.toolCallId !== toolCallId
+  )
+    return <div ref={anchorRef} />;
   const outcome = {
     approved: "externalApprovalOutcomeApproved",
     denied: "externalApprovalOutcomeDenied",
@@ -94,8 +122,15 @@ export default function ExternalPluginCallOutcome({ identity, running }: {
     outcome_unknown: "externalCallUnknown",
     canceled_outcome_unknown: "externalCallCanceledUnknown",
   }[call.status];
-  return <div ref={anchorRef} className={styles.externalCallOutcome} data-testid="external-plugin-call-outcome"
-    data-call-id={call.callId}>
-    {t("plugins.externalApprovalOutcomeLabel")}: {t(`plugins.${outcome}`)} · {t("plugins.externalCallExecutionLabel")}: {t(`plugins.${execution}`)}
-  </div>;
+  return (
+    <div
+      ref={anchorRef}
+      className={styles.externalCallOutcome}
+      data-testid="external-plugin-call-outcome"
+      data-call-id={call.callId}
+    >
+      {t("plugins.externalApprovalOutcomeLabel")}: {t(`plugins.${outcome}`)} ·{" "}
+      {t("plugins.externalCallExecutionLabel")}: {t(`plugins.${execution}`)}
+    </div>
+  );
 }

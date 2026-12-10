@@ -3,8 +3,10 @@
 // Pure template data: MCP schema helpers also load this module through ToolRegistry.
 const DEFAULT_TEMPLATE_VERSION = 6;
 const { V3_DEFAULT_AGENTS } = require("./agent-definition-legacy-defaults");
-const CURRENT_MEMORY_RULE = "In direct chats or idea conversations, keep confirmed user preferences and reusable facts in memory, preserving their conditions and scope. Learn about the user from their own words; keep verified environment facts, tool quirks, lasting decisions, and lessons as Agent notes. Save useful information without waiting for 'remember this', unless the user asks you not to.";
-const CURRENT_SAVE_TIMING_RULE = "Complete required saves through memory tools and verify the results before finishing. Background review does not replace a required save; do not promise to remember unsaved information.";
+const CURRENT_MEMORY_RULE =
+  "In direct chats or idea conversations, keep confirmed user preferences and reusable facts in memory, preserving their conditions and scope. Learn about the user from their own words; keep verified environment facts, tool quirks, lasting decisions, and lessons as Agent notes. Save useful information without waiting for 'remember this', unless the user asks you not to.";
+const CURRENT_SAVE_TIMING_RULE =
+  "Complete required saves through memory tools and verify the results before finishing. Background review does not replace a required save; do not promise to remember unsaved information.";
 
 const VIEW_HEADERS = Object.freeze({
   USER: `# USER.md
@@ -47,8 +49,13 @@ const EMPTY_VIEW_MESSAGES = Object.freeze({
 });
 
 function createDefaultDocuments(profileName = "Shoggoth") {
-  if (typeof profileName !== "string" || !profileName.trim() || !profileName.isWellFormed()
-    || profileName.includes("\0")) throw new TypeError("Default Agent profile name is invalid");
+  if (
+    typeof profileName !== "string" ||
+    !profileName.trim() ||
+    !profileName.isWellFormed() ||
+    profileName.includes("\0")
+  )
+    throw new TypeError("Default Agent profile name is invalid");
   // Display names can contain line breaks. Keep them as escaped data,
   // never let it create additional Markdown fields or instructions.
   const nameLine = /[\r\n\u2028\u2029]/u.test(profileName)
@@ -156,6 +163,11 @@ const DEFAULT_DOCUMENTS = Object.freeze(createDefaultDocuments());
 // change which exact, never-edited v3 documents qualify for automatic migration.
 
 module.exports = {
-  DEFAULT_TEMPLATE_VERSION, DEFAULT_DOCUMENTS, V3_DEFAULT_AGENTS,
-  VIEW_HEADERS, EMPTY_VIEW_MESSAGES, createDefaultDocuments, CURRENT_MEMORY_RULE,
+  DEFAULT_TEMPLATE_VERSION,
+  DEFAULT_DOCUMENTS,
+  V3_DEFAULT_AGENTS,
+  VIEW_HEADERS,
+  EMPTY_VIEW_MESSAGES,
+  createDefaultDocuments,
+  CURRENT_MEMORY_RULE,
 };

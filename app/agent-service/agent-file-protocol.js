@@ -24,38 +24,73 @@ const MESSAGES = Object.freeze({
 const FIELDS = Object.freeze({
   "agent.files.list": ["profileId", "runId", "sessionKey", "cursor", "limit", "includeMissing"],
   "agent.files.get": ["profileId", "fileId"],
-  "agent.files.import": ["profileId", "operationId", "uploadId", "name", "mimeType", "sizeBytes", "sha256"],
+  "agent.files.import": [
+    "profileId",
+    "operationId",
+    "uploadId",
+    "name",
+    "mimeType",
+    "sizeBytes",
+    "sha256",
+  ],
   "agent.files.rename": ["profileId", "fileId", "expectedRevision", "name"],
   "agent.files.delete": ["profileId", "fileId", "expectedRevision"],
 });
 const METHODS = Object.freeze(Object.keys(FIELDS));
-const FILE_FIELDS = ["fileId", "profileId", "name", "mimeType", "sizeBytes", "sha256",
-  "createdAt", "updatedAt", "revision", "source", "status"];
+const FILE_FIELDS = [
+  "fileId",
+  "profileId",
+  "name",
+  "mimeType",
+  "sizeBytes",
+  "sha256",
+  "createdAt",
+  "updatedAt",
+  "revision",
+  "source",
+  "status",
+];
 
 function fail(code, cause) {
   throw Object.assign(new Error(MESSAGES[code], cause ? { cause } : undefined), { code });
 }
 function exact(value, fields) {
-  return !!value && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
+  return (
+    !!value &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((key) => Object.hasOwn(value, key))
+  );
 }
 function validText(value, max) {
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !/[\p{Cc}]/u.test(value) && Buffer.byteLength(value) <= max;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !/[\p{Cc}]/u.test(value) &&
+    Buffer.byteLength(value) <= max
+  );
 }
 function validId(value, pattern) {
   return typeof value === "string" && pattern.test(value);
 }
 function filename(value) {
   const name = typeof value === "string" ? value.normalize("NFC").trim() : "";
-  if (!validText(name, 200) || Buffer.byteLength(name.normalize("NFD")) > 200
-    || name.startsWith(".") || name.endsWith(".") || /[\\/:*?"<>|]/u.test(name)) fail("AGENT_FILE_INVALID");
+  if (
+    !validText(name, 200) ||
+    Buffer.byteLength(name.normalize("NFD")) > 200 ||
+    name.startsWith(".") ||
+    name.endsWith(".") ||
+    /[\\/:*?"<>|]/u.test(name)
+  )
+    fail("AGENT_FILE_INVALID");
   return name;
 }
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const revision = (value) => count(value) && value > 0;
 const nullableText = (value, max) => value === null || validText(value, max);
-const mime = (value) => value === null || (validText(value, 128) && /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/u.test(value));
+const mime = (value) =>
+  value === null || (validText(value, 128) && /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/u.test(value));
 
 function fileMimeType(value) {
   if (value === null) return null;
@@ -63,43 +98,79 @@ function fileMimeType(value) {
     try {
       const essence = new MIMEType(value).essence;
       if (mime(essence)) return essence;
-    } catch { /* Invalid media type. */ }
+    } catch {
+      /* Invalid media type. */
+    }
   }
   fail("AGENT_FILE_INVALID");
 }
 
 function validSource(source) {
   if (!exact(source, ["kind", "runId", "sourceId", "sessionKey"])) return false;
-  if (source.kind === "import") return source.runId === null && source.sourceId === null && source.sessionKey === null;
-  return RUN_SOURCES.includes(source.kind) && validText(source.runId, 256) && validText(source.sourceId, 512)
-    && nullableText(source.sessionKey, 512);
+  if (source.kind === "import")
+    return source.runId === null && source.sourceId === null && source.sessionKey === null;
+  return (
+    RUN_SOURCES.includes(source.kind) &&
+    validText(source.runId, 256) &&
+    validText(source.sourceId, 512) &&
+    nullableText(source.sessionKey, 512)
+  );
 }
 
 function validateFile(file, profileId) {
-  if (!exact(file, FILE_FIELDS) || !validId(file.fileId, FILE_ID) || file.profileId !== profileId
-    || filename(file.name) !== file.name || !mime(file.mimeType)
-    || !count(file.sizeBytes) || file.sizeBytes > MAX_FILE_BYTES || !validId(file.sha256, FILE_ID)
-    || !count(file.createdAt) || !count(file.updatedAt) || file.updatedAt < file.createdAt
-    || !revision(file.revision) || !validSource(file.source)
-    || !["available", "missing", "deleted"].includes(file.status)) fail("AGENT_FILE_INVALID");
+  if (
+    !exact(file, FILE_FIELDS) ||
+    !validId(file.fileId, FILE_ID) ||
+    file.profileId !== profileId ||
+    filename(file.name) !== file.name ||
+    !mime(file.mimeType) ||
+    !count(file.sizeBytes) ||
+    file.sizeBytes > MAX_FILE_BYTES ||
+    !validId(file.sha256, FILE_ID) ||
+    !count(file.createdAt) ||
+    !count(file.updatedAt) ||
+    file.updatedAt < file.createdAt ||
+    !revision(file.revision) ||
+    !validSource(file.source) ||
+    !["available", "missing", "deleted"].includes(file.status)
+  )
+    fail("AGENT_FILE_INVALID");
   return file;
 }
 
 function validateParams(method, params) {
-  if (!Object.hasOwn(FIELDS, method) || !exact(params, FIELDS[method]) || !validId(params.profileId, PROFILE_ID)) {
+  if (
+    !Object.hasOwn(FIELDS, method) ||
+    !exact(params, FIELDS[method]) ||
+    !validId(params.profileId, PROFILE_ID)
+  ) {
     fail("AGENT_FILE_INVALID");
   }
   if (method === "agent.files.list") {
-    if (!nullableText(params.runId, 256) || !nullableText(params.sessionKey, 512)
-      || !count(params.cursor) || !revision(params.limit) || params.limit > FILE_PAGE_SIZE
-      || typeof params.includeMissing !== "boolean") fail("AGENT_FILE_INVALID");
+    if (
+      !nullableText(params.runId, 256) ||
+      !nullableText(params.sessionKey, 512) ||
+      !count(params.cursor) ||
+      !revision(params.limit) ||
+      params.limit > FILE_PAGE_SIZE ||
+      typeof params.includeMissing !== "boolean"
+    )
+      fail("AGENT_FILE_INVALID");
   } else if (method === "agent.files.import") {
-    if (!validText(params.operationId, 256) || !validId(params.uploadId, UPLOAD_ID)
-      || !count(params.sizeBytes) || !validId(params.sha256, FILE_ID)) fail("AGENT_FILE_INVALID");
+    if (
+      !validText(params.operationId, 256) ||
+      !validId(params.uploadId, UPLOAD_ID) ||
+      !count(params.sizeBytes) ||
+      !validId(params.sha256, FILE_ID)
+    )
+      fail("AGENT_FILE_INVALID");
     if (params.sizeBytes > MAX_FILE_BYTES) fail("AGENT_FILE_TOO_LARGE");
     return { ...params, name: filename(params.name), mimeType: fileMimeType(params.mimeType) };
   } else {
-    if (!validId(params.fileId, FILE_ID) || (method !== "agent.files.get" && !revision(params.expectedRevision))) {
+    if (
+      !validId(params.fileId, FILE_ID) ||
+      (method !== "agent.files.get" && !revision(params.expectedRevision))
+    ) {
       fail("AGENT_FILE_INVALID");
     }
   }
@@ -108,20 +179,34 @@ function validateParams(method, params) {
 
 function validateResult(method, result, params) {
   if (method === "agent.files.list") {
-    if (!exact(result, ["items", "nextCursor"]) || !Array.isArray(result.items) || result.items.length > params.limit
-      || (result.nextCursor !== null && result.nextCursor !== params.cursor + result.items.length)
-      || (result.nextCursor !== null && result.items.length !== params.limit)) fail("AGENT_FILE_INVALID");
+    if (
+      !exact(result, ["items", "nextCursor"]) ||
+      !Array.isArray(result.items) ||
+      result.items.length > params.limit ||
+      (result.nextCursor !== null && result.nextCursor !== params.cursor + result.items.length) ||
+      (result.nextCursor !== null && result.items.length !== params.limit)
+    )
+      fail("AGENT_FILE_INVALID");
     for (const file of result.items) {
       validateFile(file, params.profileId);
-      if ((params.runId && params.runId !== file.source.runId) || (params.sessionKey && params.sessionKey !== file.source.sessionKey)
-        || file.status === "deleted" || (!params.includeMissing && file.status !== "available")) fail("AGENT_FILE_INVALID");
+      if (
+        (params.runId && params.runId !== file.source.runId) ||
+        (params.sessionKey && params.sessionKey !== file.source.sessionKey) ||
+        file.status === "deleted" ||
+        (!params.includeMissing && file.status !== "available")
+      )
+        fail("AGENT_FILE_INVALID");
     }
   } else {
     const get = method === "agent.files.get";
     if (!exact(result, get ? ["file", "path"] : ["file"])) fail("AGENT_FILE_INVALID");
     validateFile(result.file, params.profileId);
     if (params.fileId && params.fileId !== result.file.fileId) fail("AGENT_FILE_INVALID");
-    if (get && (result.file.status === "available" ? !validText(result.path, 4096) : result.path !== null)) fail("AGENT_FILE_INVALID");
+    if (
+      get &&
+      (result.file.status === "available" ? !validText(result.path, 4096) : result.path !== null)
+    )
+      fail("AGENT_FILE_INVALID");
   }
   return result;
 }
@@ -131,6 +216,19 @@ function contentUrl(backendId, agentId, fileId) {
 }
 
 module.exports = {
-  MAX_FILE_BYTES, FILE_PAGE_SIZE, FILE_ID, UPLOAD_ID, PROFILE_ID, RUN_SOURCES, METHODS,
-  MESSAGES, fail, filename, fileMimeType, validateFile, validateParams, validateResult, contentUrl,
+  MAX_FILE_BYTES,
+  FILE_PAGE_SIZE,
+  FILE_ID,
+  UPLOAD_ID,
+  PROFILE_ID,
+  RUN_SOURCES,
+  METHODS,
+  MESSAGES,
+  fail,
+  filename,
+  fileMimeType,
+  validateFile,
+  validateParams,
+  validateResult,
+  contentUrl,
 };

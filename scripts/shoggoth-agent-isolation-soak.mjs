@@ -9,33 +9,29 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { AgentDefinitionStore } = require(path.join(
-  ROOT, "app", "agent-service", "agent-definition-store.js",
-));
-const { ContextCompiler } = require(path.join(
-  ROOT, "app", "agent-service", "context-compiler.js",
-));
-const { ContextSnapshotStore } = require(path.join(
-  ROOT, "app", "agent-service", "context-snapshot-store.js",
-));
+const { AgentDefinitionStore } = require(
+  path.join(ROOT, "app", "agent-service", "agent-definition-store.js"),
+);
+const { ContextCompiler } = require(path.join(ROOT, "app", "agent-service", "context-compiler.js"));
+const { ContextSnapshotStore } = require(
+  path.join(ROOT, "app", "agent-service", "context-snapshot-store.js"),
+);
 const { MemoryEngine } = require(path.join(ROOT, "app", "agent-service", "memory-engine.js"));
 const { MemoryStore } = require(path.join(ROOT, "app", "agent-service", "memory-store.js"));
-const { DEFAULT_TOOL_REGISTRY } = require(path.join(
-  ROOT, "app", "agent-service", "mcp-product-tool-controller.js",
-));
-const { PermissionEngine } = require(path.join(
-  ROOT, "app", "agent-service", "permission-engine.js",
-));
+const { DEFAULT_TOOL_REGISTRY } = require(
+  path.join(ROOT, "app", "agent-service", "mcp-product-tool-controller.js"),
+);
+const { PermissionEngine } = require(
+  path.join(ROOT, "app", "agent-service", "permission-engine.js"),
+);
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const { TranscriptStore } = require(path.join(
-  ROOT, "app", "agent-service", "transcript-store.js",
-));
-const { prepareCodexHome } = require(path.join(
-  ROOT, "app", "agent-service", "codex-runtime-paths.js",
-));
-const { prepareGrokBuildHome } = require(path.join(
-  ROOT, "app", "agent-service", "grok-build-runtime-paths.js",
-));
+const { TranscriptStore } = require(path.join(ROOT, "app", "agent-service", "transcript-store.js"));
+const { prepareCodexHome } = require(
+  path.join(ROOT, "app", "agent-service", "codex-runtime-paths.js"),
+);
+const { prepareGrokBuildHome } = require(
+  path.join(ROOT, "app", "agent-service", "grok-build-runtime-paths.js"),
+);
 
 function option(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -82,10 +78,16 @@ function assertForbidden(action) {
 async function main() {
   const interactions = Number(option("--interactions", "100"));
   const agentCount = Number(option("--agents", "2"));
-  assert.equal(Number.isSafeInteger(interactions) && interactions > 0 && interactions <= 100_000,
-    true, "--interactions must be an integer in [1, 100000]");
-  assert.equal(Number.isSafeInteger(agentCount) && agentCount >= 2 && agentCount <= 16,
-    true, "--agents must be an integer in [2, 16]");
+  assert.equal(
+    Number.isSafeInteger(interactions) && interactions > 0 && interactions <= 100_000,
+    true,
+    "--interactions must be an integer in [1, 100000]",
+  );
+  assert.equal(
+    Number.isSafeInteger(agentCount) && agentCount >= 2 && agentCount <= 16,
+    true,
+    "--agents must be an integer in [2, 16]",
+  );
 
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-agent-isolation-")));
   fs.chmodSync(root, 0o700);
@@ -97,7 +99,9 @@ async function main() {
   });
   const workspaceRoot = path.join(root, "workspaces");
   fs.mkdirSync(workspaceRoot, { recursive: true, mode: 0o700 });
-  const profiles = Array.from({ length: agentCount }, (_, index) => makeProfile(index, workspaceRoot));
+  const profiles = Array.from({ length: agentCount }, (_, index) =>
+    makeProfile(index, workspaceRoot),
+  );
   for (const profile of profiles) fs.mkdirSync(profile.defaultCwd, { mode: 0o700 });
 
   let uuidSequence = 0;
@@ -105,7 +109,12 @@ async function main() {
   const now = () => 2_000_000 + uuidSequence;
   const definitions = new AgentDefinitionStore({ paths, now, randomUUID });
   const memoryStore = new MemoryStore({ paths });
-  const memoryEngine = new MemoryEngine({ store: memoryStore, definitionStore: definitions, now, randomUUID });
+  const memoryEngine = new MemoryEngine({
+    store: memoryStore,
+    definitionStore: definitions,
+    now,
+    randomUUID,
+  });
   const transcripts = new TranscriptStore({ paths, now, assertSecretSafe: () => true });
   const snapshots = new ContextSnapshotStore({ paths });
   const permissions = new PermissionEngine({ paths, toolRegistry: DEFAULT_TOOL_REGISTRY });
@@ -170,14 +179,18 @@ async function main() {
         index % 2 === 0 ? "allow" : "deny",
         permissions.revision,
       );
-      const runtimeHome = profile.runtime === "codex"
-        ? prepareCodexHome(paths, profile.runtimeProfileId)
-        : prepareGrokBuildHome(paths, profile.runtimeProfileId);
+      const runtimeHome =
+        profile.runtime === "codex"
+          ? prepareCodexHome(paths, profile.runtimeProfileId)
+          : prepareGrokBuildHome(paths, profile.runtimeProfileId);
       runtimeHomes.set(profile.id, runtimeHome);
       assert.equal(fs.statSync(runtimeHome).mode & 0o077, 0);
     }
-    assert.equal(new Set(runtimeHomes.values()).size, profiles.length,
-      "every Agent must receive a distinct runtime home");
+    assert.equal(
+      new Set(runtimeHomes.values()).size,
+      profiles.length,
+      "every Agent must receive a distinct runtime home",
+    );
 
     const compiler = new ContextCompiler({
       definitionStore: definitions,
@@ -225,45 +238,63 @@ async function main() {
       assert.match(audit.developerInstructions, new RegExp(marker(index, "IDENTITY"), "u"));
       assert.match(audit.developerInstructions, new RegExp(marker(index, "SOUL"), "u"));
       assert.match(audit.developerInstructions, new RegExp(marker(index, "RULES"), "u"));
-      assert.match(audit.developerInstructions, new RegExp(profile.defaultCwd.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+      assert.match(
+        audit.developerInstructions,
+        new RegExp(profile.defaultCwd.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"),
+      );
       assert.match(audit.dynamicContext, new RegExp(marker(index, "MEMORY"), "u"));
       assert.match(audit.dynamicContext, new RegExp(marker(index, "TRANSCRIPT"), "u"));
       for (let other = 0; other < profiles.length; other += 1) {
         if (other === index) continue;
-        assert.doesNotMatch(audit.developerInstructions, new RegExp(marker(other, "IDENTITY"), "u"));
+        assert.doesNotMatch(
+          audit.developerInstructions,
+          new RegExp(marker(other, "IDENTITY"), "u"),
+        );
         assert.doesNotMatch(audit.dynamicContext, new RegExp(marker(other, "MEMORY"), "u"));
         assert.doesNotMatch(audit.dynamicContext, new RegExp(marker(other, "TRANSCRIPT"), "u"));
       }
       if (index % 2 === 1 || (index === 0 && revoked)) {
         assertForbidden(() => permissions.authorize(authorizeInput(profile, run)));
       } else {
-        assert.equal(permissions.authorize(authorizeInput(profile, run)).permissionRevision,
-          permissions.revision);
+        assert.equal(
+          permissions.authorize(authorizeInput(profile, run)).permissionRevision,
+          permissions.revision,
+        );
       }
       if (!revoked && interaction >= Math.floor(interactions / 2)) {
         const target = profiles[0];
-        frozenBeforeRevocation = target.id === profile.id ? snapshot : compiler.compile({
-          profile: target,
-          transcriptSessionId: "soak-session-1",
-          run: {
-            id: `soak-revocation-${interaction + 1}`,
-            source: "chat",
-            sourceId: "soak-session-1",
-            profileId: target.id,
-            workspace: target.defaultCwd,
-          },
-          query: "persistent preference",
-        });
+        frozenBeforeRevocation =
+          target.id === profile.id
+            ? snapshot
+            : compiler.compile({
+                profile: target,
+                transcriptSessionId: "soak-session-1",
+                run: {
+                  id: `soak-revocation-${interaction + 1}`,
+                  source: "chat",
+                  sourceId: "soak-session-1",
+                  profileId: target.id,
+                  workspace: target.defaultCwd,
+                },
+                query: "persistent preference",
+              });
         const priorRevision = frozenBeforeRevocation.revisions.permission;
         permissions.setProfileOverride(target.id, "app_status", "deny", permissions.revision);
         assert.ok(permissions.revision > priorRevision);
-        assertForbidden(() => permissions.authorize(authorizeInput(target, {
-          id: "soak-live-revocation",
-          profileId: target.id,
-          workspace: target.defaultCwd,
-        })));
-        assert.equal(frozenBeforeRevocation.revisions.permission, priorRevision,
-          "audit snapshot remains frozen while realtime authorization uses the new revision");
+        assertForbidden(() =>
+          permissions.authorize(
+            authorizeInput(target, {
+              id: "soak-live-revocation",
+              profileId: target.id,
+              workspace: target.defaultCwd,
+            }),
+          ),
+        );
+        assert.equal(
+          frozenBeforeRevocation.revisions.permission,
+          priorRevision,
+          "audit snapshot remains frozen while realtime authorization uses the new revision",
+        );
         revoked = true;
       }
     }
@@ -277,33 +308,54 @@ async function main() {
     definitions.close();
 
     const restartedDefinitions = new AgentDefinitionStore({ paths, now, randomUUID });
-    const restartedPermissions = new PermissionEngine({ paths, toolRegistry: DEFAULT_TOOL_REGISTRY });
+    const restartedPermissions = new PermissionEngine({
+      paths,
+      toolRegistry: DEFAULT_TOOL_REGISTRY,
+    });
     restartedDefinitions.open();
     restartedPermissions.open(profiles.map((profile) => profile.id));
     try {
       for (const [index, profile] of profiles.entries()) {
-        assert.match(restartedDefinitions.get(profile.id).documents.IDENTITY,
-          new RegExp(marker(index, "IDENTITY"), "u"));
+        assert.match(
+          restartedDefinitions.get(profile.id).documents.IDENTITY,
+          new RegExp(marker(index, "IDENTITY"), "u"),
+        );
         assert.equal(fs.existsSync(runtimeHomes.get(profile.id)), true);
       }
-      assertForbidden(() => restartedPermissions.authorize({
-        profileId: profiles[0].id,
-        profile: profiles[0],
-        name: "app_status",
-        run: null,
-      }));
+      assertForbidden(() =>
+        restartedPermissions.authorize({
+          profileId: profiles[0].id,
+          profile: profiles[0],
+          name: "app_status",
+          run: null,
+        }),
+      );
     } finally {
       restartedPermissions.close();
       restartedDefinitions.close();
     }
-    console.log(`PASS agent isolation soak ${interactions}/${interactions} interactions, ${agentCount} agents`);
+    console.log(
+      `PASS agent isolation soak ${interactions}/${interactions} interactions, ${agentCount} agents`,
+    );
   } finally {
-    try { snapshots.close(); } catch {}
-    try { transcripts.close(); } catch {}
-    try { memoryEngine.close(); } catch {}
-    try { memoryStore.close(); } catch {}
-    try { permissions.close(); } catch {}
-    try { definitions.close(); } catch {}
+    try {
+      snapshots.close();
+    } catch {}
+    try {
+      transcripts.close();
+    } catch {}
+    try {
+      memoryEngine.close();
+    } catch {}
+    try {
+      memoryStore.close();
+    } catch {}
+    try {
+      permissions.close();
+    } catch {}
+    try {
+      definitions.close();
+    } catch {}
     assert.match(path.basename(root), /^shoggoth-agent-isolation-/u);
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -47,16 +47,25 @@ check(
 );
 check(
   "BUG-027 Skills 两处 switch 都包含技能名",
-  (source.skills.match(/ariaLabel=\{`\$\{t\("skills\.enabledLabel"\)\}: \$\{(?:s|selected)\.name\}/g) || []).length >= 2,
+  (
+    source.skills.match(
+      /ariaLabel=\{`\$\{t\("skills\.enabledLabel"\)\}: \$\{(?:s|selected)\.name\}/g,
+    ) || []
+  ).length >= 2,
 );
 check(
   "BUG-028 Glass range 与可见标题显式关联",
-  /useId/.test(source.glass) && /type="range"[\s\S]{0,180}aria-labelledby=\{labelId\}/.test(source.glass),
+  /useId/.test(source.glass) &&
+    /type="range"[\s\S]{0,180}aria-labelledby=\{labelId\}/.test(source.glass),
 );
 check(
   "BUG-030 Usage 会话入口可由键盘聚焦激活",
-  /<tr[\s\S]{0,180}usage-row-click[\s\S]{0,180}onClick=\{\(\) => setPreviewFor\(s\)\}/.test(source.usage) &&
-    /<button[\s\S]{0,180}usage-session-open[\s\S]{0,180}aria-label=\{`\$\{sessionLabel\(s\)\} · \$\{fmtWhen\(s\.updatedAt\)\}`\}/.test(source.usage) &&
+  /<tr[\s\S]{0,180}usage-row-click[\s\S]{0,180}onClick=\{\(\) => setPreviewFor\(s\)\}/.test(
+    source.usage,
+  ) &&
+    /<button[\s\S]{0,180}usage-session-open[\s\S]{0,180}aria-label=\{`\$\{sessionLabel\(s\)\} · \$\{fmtWhen\(s\.updatedAt\)\}`\}/.test(
+      source.usage,
+    ) &&
     /usage-session-open[\s\S]{0,260}setPreviewFor\(s\)/.test(source.usage) &&
     /\.usage-session-open:focus-visible/.test(source.usageCss),
 );

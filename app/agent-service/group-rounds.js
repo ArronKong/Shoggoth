@@ -14,7 +14,8 @@ const ROUND_LIMITS = Object.freeze({
 });
 
 const byPosition = (a, b) => a.position - b.position;
-const available = (member, cards) => member.state === "active" && cards?.get?.(member.id)?.availability !== "offline";
+const available = (member, cards) =>
+  member.state === "active" && cards?.get?.(member.id)?.availability !== "offline";
 
 /**
  * 群主：群里指定的群主可用就是它；离线时顺延给名单里下一位可用成员（不改群设置）。
@@ -23,20 +24,29 @@ const available = (member, cards) => member.state === "active" && cards?.get?.(m
  * @param {Map<string, object>} cards 成员卡（availability）
  */
 function currentOwner(group, members, cards) {
-  const active = members.filter(member => member.state === "active").sort(byPosition);
-  const configured = active.find(member => member.id === group.ownerMemberId);
+  const active = members.filter((member) => member.state === "active").sort(byPosition);
+  const configured = active.find((member) => member.id === group.ownerMemberId);
   const ordered = configured
-    ? [configured, ...active.filter(member => member.position > configured.position),
-      ...active.filter(member => member.position < configured.position)]
+    ? [
+        configured,
+        ...active.filter((member) => member.position > configured.position),
+        ...active.filter((member) => member.position < configured.position),
+      ]
     : active;
-  return ordered.find(member => available(member, cards)) ?? configured ?? ordered[0] ?? null;
+  return ordered.find((member) => available(member, cards)) ?? configured ?? ordered[0] ?? null;
 }
 
 /** 建群时的默认群主：内置 Shoggoth 在群里就是它，否则名单第一位。 */
 function defaultOwner(members, primaryProfileId) {
-  const active = members.filter(member => member.state === "active").sort(byPosition);
-  return active.find(member => member.backendId === "shoggoth" && !member.peerId && member.profileId === primaryProfileId)
-    ?? active[0] ?? null;
+  const active = members.filter((member) => member.state === "active").sort(byPosition);
+  return (
+    active.find(
+      (member) =>
+        member.backendId === "shoggoth" && !member.peerId && member.profileId === primaryProfileId,
+    ) ??
+    active[0] ??
+    null
+  );
 }
 
 /**
@@ -47,14 +57,25 @@ function defaultOwner(members, primaryProfileId) {
  *   mentionIds?: string[], broadcast?: boolean, late?: boolean, calledBy?: string|null }} input
  * @returns {string[]} memberId 列表
  */
-function openingSpeakers({ active, ownerId, author, mentionIds = [], broadcast = false, late = false, calledBy = null }) {
+function openingSpeakers({
+  active,
+  ownerId,
+  author,
+  mentionIds = [],
+  broadcast = false,
+  late = false,
+  calledBy = null,
+}) {
   const roster = [...active].sort(byPosition);
-  const others = roster.filter(member => member.id !== author.memberId);
-  const ids = new Set(others.map(member => member.id));
-  const named = [...new Set(mentionIds)].filter(id => ids.has(id));
+  const others = roster.filter((member) => member.id !== author.memberId);
+  const ids = new Set(others.map((member) => member.id));
+  const named = [...new Set(mentionIds)].filter((id) => ids.has(id));
   const everyone = () => {
-    const owner = others.find(member => member.id === ownerId);
-    return [...(owner ? [owner.id] : []), ...others.filter(member => member !== owner).map(member => member.id)];
+    const owner = others.find((member) => member.id === ownerId);
+    return [
+      ...(owner ? [owner.id] : []),
+      ...others.filter((member) => member !== owner).map((member) => member.id),
+    ];
   };
   if (late) return named.length ? named : calledBy && ids.has(calledBy) ? [calledBy] : [];
   // 只有用户和群主的 @all 叫全员，防止成员一下叫起所有人。
@@ -82,8 +103,11 @@ function insertCalls(order, index, calleeIds, turnsOf, cap) {
   let at = index + 1;
   for (const memberId of calleeIds) {
     if (turnsOf(memberId) >= cap) continue;
-    const waiting = next.findIndex((slot, position) => position > index && slot.memberId === memberId && slot.waiting);
-    const slot = waiting === -1 ? { key: null, memberId, waiting: true } : next.splice(waiting, 1)[0];
+    const waiting = next.findIndex(
+      (slot, position) => position > index && slot.memberId === memberId && slot.waiting,
+    );
+    const slot =
+      waiting === -1 ? { key: null, memberId, waiting: true } : next.splice(waiting, 1)[0];
     if (waiting === -1) added.push(memberId);
     else moved.push(slot.key);
     next.splice(at, 0, slot);

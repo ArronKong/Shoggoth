@@ -52,8 +52,10 @@ export function createChatHistoryPager<T>(deps: {
   window(messages: T[], count: number, key: string): HistoryWindow;
   id(message: T): string;
 }) {
-  let activeKey = "", operation = 0;
-  let generation = 0, queue = Promise.resolve();
+  let activeKey = "",
+    operation = 0;
+  let generation = 0,
+    queue = Promise.resolve();
   let committed: HistoryState<T> | null = null;
   const candidates = new WeakMap<T[], HistoryState<T>>();
   const latestWindows = new WeakMap<T[], T[]>();
@@ -62,10 +64,14 @@ export function createChatHistoryPager<T>(deps: {
   // Hold the reader through prepare/cache/owner checks, until commit or explicit
   // discard. A background refresh must not supersede a user's earlier-page click.
   const serial = async (key: string, read: () => Promise<T[]>) => {
-    const epoch = generation, previous = queue;
+    const epoch = generation,
+      previous = queue;
     let done!: () => void;
-    const complete = new Promise<void>(resolve => {
-      done = () => { pending.delete(done); resolve(); };
+    const complete = new Promise<void>((resolve) => {
+      done = () => {
+        pending.delete(done);
+        resolve();
+      };
     });
     pending.add(done);
     queue = previous.then(() => complete);
@@ -75,7 +81,10 @@ export function createChatHistoryPager<T>(deps: {
       const messages = await read();
       releases.set(messages, done);
       return messages;
-    } catch (error) { done(); throw error; }
+    } catch (error) {
+      done();
+      throw error;
+    }
   };
   const release = (messages: T[]) => {
     releases.get(messages)?.();
@@ -83,8 +92,15 @@ export function createChatHistoryPager<T>(deps: {
     candidates.delete(messages);
   };
   const empty = (key: string): HistoryState<T> => ({
-    key, messages: [], buffer: [], cursor: null, exhausted: false,
-    sourceId: "", provisional: false, expanded: false, token: "",
+    key,
+    messages: [],
+    buffer: [],
+    cursor: null,
+    exhausted: false,
+    sourceId: "",
+    provisional: false,
+    expanded: false,
+    token: "",
   });
   const context = () => ({ bytes: 0, pages: 0, cursors: new Set<string>(), operation });
   type ReadContext = ReturnType<typeof context>;
@@ -93,13 +109,22 @@ export function createChatHistoryPager<T>(deps: {
     if (++read.pages > 256) throw failure();
     const page = await deps.request(state.key, state.cursor);
     if (read.operation !== operation || state.key !== activeKey) throw failure();
-    if (!Array.isArray(page?.messages) || typeof page.hasMore !== "boolean"
-      || typeof page.sourceId !== "string" || !page.sourceId
-      || (page.hasMore ? typeof page.nextCursor !== "string" || !page.nextCursor : page.nextCursor !== null)) throw failure();
-    if (state.sourceId && state.sourceId !== page.sourceId) throw Object.assign(failure(), { code: "CHAT_HISTORY_CURSOR_INVALID" });
+    if (
+      !Array.isArray(page?.messages) ||
+      typeof page.hasMore !== "boolean" ||
+      typeof page.sourceId !== "string" ||
+      !page.sourceId ||
+      (page.hasMore
+        ? typeof page.nextCursor !== "string" || !page.nextCursor
+        : page.nextCursor !== null)
+    )
+      throw failure();
+    if (state.sourceId && state.sourceId !== page.sourceId)
+      throw Object.assign(failure(), { code: "CHAT_HISTORY_CURSOR_INVALID" });
     read.bytes += utf8ByteLength(JSON.stringify(page.messages));
     if (read.bytes > 8 * 1024 * 1024) throw failure();
-    if (page.hasMore && (page.nextCursor === state.cursor || read.cursors.has(page.nextCursor!))) throw failure();
+    if (page.hasMore && (page.nextCursor === state.cursor || read.cursors.has(page.nextCursor!)))
+      throw failure();
     if (page.nextCursor) read.cursors.add(page.nextCursor);
     state.sourceId = page.sourceId;
     state.provisional = state.provisional || page.provisional === true;
@@ -112,7 +137,8 @@ export function createChatHistoryPager<T>(deps: {
       const window = deps.window(state.buffer, CHAT_HISTORY_PAGE_SIZE, state.key);
       if (state.exhausted || (window.count >= CHAT_HISTORY_PAGE_SIZE && !window.needsEarlier)) {
         let start = window.count < CHAT_HISTORY_PAGE_SIZE ? 0 : window.start;
-        if (state.exhausted && !deps.window(state.buffer.slice(0, start), 1, state.key).count) start = 0;
+        if (state.exhausted && !deps.window(state.buffer.slice(0, start), 1, state.key).count)
+          start = 0;
         state.messages = [...state.buffer.slice(start), ...state.messages];
         state.buffer = state.buffer.slice(0, start);
         return;
@@ -125,7 +151,11 @@ export function createChatHistoryPager<T>(deps: {
     candidates.set(state.messages, state);
     return state.messages;
   };
-  const copy = (state: HistoryState<T>) => ({ ...state, messages: state.messages.slice(), buffer: state.buffer.slice() });
+  const copy = (state: HistoryState<T>) => ({
+    ...state,
+    messages: state.messages.slice(),
+    buffer: state.buffer.slice(),
+  });
   const first = async (key: string, read: ReadContext) => {
     const state = empty(key);
     await take(state, read);
@@ -137,7 +167,7 @@ export function createChatHistoryPager<T>(deps: {
     while (true) {
       await fetchOlder(state, read);
       if (state.sourceId !== old.sourceId) break;
-      const index = anchor ? state.buffer.findIndex(message => deps.id(message) === anchor) : -1;
+      const index = anchor ? state.buffer.findIndex((message) => deps.id(message) === anchor) : -1;
       if (index >= 0) {
         state.messages = state.buffer.slice(index);
         state.buffer = state.buffer.slice(0, index);
@@ -152,15 +182,28 @@ export function createChatHistoryPager<T>(deps: {
   };
   return {
     reset(key: string) {
-      activeKey = key; committed = null; operation++; generation++;
+      activeKey = key;
+      committed = null;
+      operation++;
+      generation++;
       for (const done of pending) done();
       queue = Promise.resolve();
     },
-    get current() { return committed; },
-    sourceOf(messages: T[]) { return candidates.get(messages)?.sourceId; },
-    isProvisional(messages: T[]) { return candidates.get(messages)?.provisional === true; },
-    latestWindow(messages: T[]) { return latestWindows.get(messages) ?? messages; },
-    get hasMore() { return !!committed && (committed.buffer.length > 0 || !committed.exhausted); },
+    get current() {
+      return committed;
+    },
+    sourceOf(messages: T[]) {
+      return candidates.get(messages)?.sourceId;
+    },
+    isProvisional(messages: T[]) {
+      return candidates.get(messages)?.provisional === true;
+    },
+    latestWindow(messages: T[]) {
+      return latestWindows.get(messages) ?? messages;
+    },
+    get hasMore() {
+      return !!committed && (committed.buffer.length > 0 || !committed.exhausted);
+    },
     async findEarlier(key: string, matches: (message: T) => boolean): Promise<T | undefined> {
       if (!committed || key !== activeKey || committed.key !== key) return;
       // A recovery action needs one original. Preserve the visible window and
@@ -174,57 +217,67 @@ export function createChatHistoryPager<T>(deps: {
         await fetchOlder(state, read);
       }
     },
-    refresh(key: string) { return serial(key, async () => {
-      const token = ++operation, old = committed?.key === key ? committed : null, read = context();
-      const state = await first(key, read);
-      const latest = state.messages;
-      if (old?.expanded && state.sourceId === old.sourceId && state.messages.length) {
-        const oldIds = new Map(old.messages.map((message, index) => [deps.id(message), index]));
-        while (true) {
-          const overlap = state.messages.find(message => oldIds.has(deps.id(message)));
-          if (overlap) {
-            state.messages = [...old.messages.slice(0, oldIds.get(deps.id(overlap))), ...state.messages];
-            state.buffer = old.buffer.slice();
-            state.cursor = old.cursor;
-            state.exhausted = old.exhausted;
-            state.expanded = true;
-            break;
-          }
-          if (state.exhausted && !state.buffer.length) {
-            // The same logical session may have been reset/rewritten. A failed
-            // overlap search must not expose the entire replacement transcript.
-            state.buffer = state.messages;
-            state.messages = [];
+    refresh(key: string) {
+      return serial(key, async () => {
+        const token = ++operation,
+          old = committed?.key === key ? committed : null,
+          read = context();
+        const state = await first(key, read);
+        const latest = state.messages;
+        if (old?.expanded && state.sourceId === old.sourceId && state.messages.length) {
+          const oldIds = new Map(old.messages.map((message, index) => [deps.id(message), index]));
+          while (true) {
+            const overlap = state.messages.find((message) => oldIds.has(deps.id(message)));
+            if (overlap) {
+              state.messages = [
+                ...old.messages.slice(0, oldIds.get(deps.id(overlap))),
+                ...state.messages,
+              ];
+              state.buffer = old.buffer.slice();
+              state.cursor = old.cursor;
+              state.exhausted = old.exhausted;
+              state.expanded = true;
+              break;
+            }
+            if (state.exhausted && !state.buffer.length) {
+              // The same logical session may have been reset/rewritten. A failed
+              // overlap search must not expose the entire replacement transcript.
+              state.buffer = state.messages;
+              state.messages = [];
+              await take(state, read);
+              break;
+            }
             await take(state, read);
-            break;
           }
+        }
+        // A refresh may retain expanded pages in the active thread. The next
+        // visit still starts at the latest window from this same read.
+        if (state.expanded && state.messages !== latest) latestWindows.set(state.messages, latest);
+        return candidate(state, token);
+      });
+    },
+    earlier(key: string) {
+      return serial(key, async () => {
+        const token = ++operation,
+          old = committed;
+        if (!old || old.key !== key) throw failure();
+        let state = copy(old);
+        const read = context();
+        try {
           await take(state, read);
-        }
-      }
-      // A refresh may retain expanded pages in the active thread. The next
-      // visit still starts at the latest window from this same read.
-      if (state.expanded && state.messages !== latest) latestWindows.set(state.messages, latest);
-      return candidate(state, token);
-    }); },
-    earlier(key: string) { return serial(key, async () => {
-      const token = ++operation, old = committed;
-      if (!old || old.key !== key) throw failure();
-      let state = copy(old);
-      const read = context();
-      try {
-        await take(state, read);
-        state.expanded = true;
-      } catch (error) {
-        if (!/CURSOR/.test((error as { code?: string })?.code ?? "")) throw error;
-        const recovered = await recover(old, context());
-        state = recovered.state;
-        if (recovered.found) {
-          await take(state, context());
           state.expanded = true;
+        } catch (error) {
+          if (!/CURSOR/.test((error as { code?: string })?.code ?? "")) throw error;
+          const recovered = await recover(old, context());
+          state = recovered.state;
+          if (recovered.found) {
+            await take(state, context());
+            state.expanded = true;
+          }
         }
-      }
-      return candidate(state, token);
-    }); },
+        return candidate(state, token);
+      });
+    },
     release,
     commit(messages: T[]) {
       const state = candidates.get(messages);

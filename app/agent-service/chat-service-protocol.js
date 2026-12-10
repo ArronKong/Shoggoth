@@ -7,7 +7,10 @@ const { validInteractiveApprovalChoice } = require("../core/shoggoth-interaction
 const { PUBLIC_MESSAGES: INSPIRATION_PUBLIC_MESSAGES } = require("./inspiration-service-protocol");
 const { validAttachments, attachmentFields } = require("./inspiration-media");
 const { validModelSettings, validModelSettingsPatch } = require("./chat-model-settings");
-const { validateRuntimeContextUsage, validateRuntimeContextCapabilities } = require("./runtime-context-usage");
+const {
+  validateRuntimeContextUsage,
+  validateRuntimeContextCapabilities,
+} = require("./runtime-context-usage");
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_ITEM_BYTES = 48 * 1024;
@@ -23,16 +26,39 @@ const HISTORY_TYPES = new Set(["text", "thinking", "plan", "tool", "status", "pr
 const HISTORY_ROLES = new Set(["user", "assistant", "toolResult", "system"]);
 const COMMAND_CATEGORIES = new Set(["session", "model", "tools", "agents"]);
 const SESSION_STATUSES = new Set(["draft", "binding", "ready", "archived", "delete_pending"]);
-const WORK_RUN_SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "automation"]);
+const WORK_RUN_SOURCES = new Set([
+  "chat",
+  "kanban",
+  "cron",
+  "inspiration",
+  "compaction",
+  "proactive",
+  "automation",
+]);
 const WORK_RUN_STATUSES = new Set([
-  "queued", "starting", "running", "waiting_approval", "waiting_input",
-  "completed", "failed", "canceled", "interrupted", "skipped",
+  "queued",
+  "starting",
+  "running",
+  "waiting_approval",
+  "waiting_input",
+  "completed",
+  "failed",
+  "canceled",
+  "interrupted",
+  "skipped",
 ]);
 const ACTIVE_WORK_RUN_STATUSES = new Set([
-  "starting", "running", "waiting_approval", "waiting_input",
+  "starting",
+  "running",
+  "waiting_approval",
+  "waiting_input",
 ]);
 const TERMINAL_WORK_RUN_STATUSES = new Set([
-  "completed", "failed", "canceled", "interrupted", "skipped",
+  "completed",
+  "failed",
+  "canceled",
+  "interrupted",
+  "skipped",
 ]);
 // requestedStreamId=null 只由 Coordinator 的 terminal stream 重建分支产生。
 // WeakSet 让普通 DTO 即使字段完全仿造，也不能绕过协议入口的来源检查。
@@ -79,7 +105,8 @@ const PUBLIC_MESSAGES = Object.freeze({
   CODEX_DESKTOP_RUNTIME_PINNED: "Codex Desktop 原对话需要使用本机 Codex",
   CODEX_DESKTOP_CONTEXT_CHANGED: "原对话的 Shoggoth 记忆或撤回状态已变化，请新建会话继续",
   CODEX_DESKTOP_BUSY: "原对话正在 Codex 客户端运行，请等当前回合结束后再发送",
-  CODEX_RUNTIME_CLEANUP_INCOMPLETE: require("./chat-error-messages.json").runtime.CODEX_RUNTIME_CLEANUP_INCOMPLETE,
+  CODEX_RUNTIME_CLEANUP_INCOMPLETE: require("./chat-error-messages.json").runtime
+    .CODEX_RUNTIME_CLEANUP_INCOMPLETE,
   ...INSPIRATION_PUBLIC_MESSAGES,
   RUNTIME_AUTH_REQUIRED: "当前 Agent 尚未登录或登录已失效，请前往「模型」登录后重试",
   RUNTIME_INCOMPATIBLE: "当前 CLI 未满足必需协议，请更新 CLI 或应用后重新检查",
@@ -110,9 +137,12 @@ const PUBLIC_MESSAGES = Object.freeze({
   PLUGIN_SELECTION_INVALID: "插件选择无效，请重新选择",
   PLUGIN_SELECTION_STALE: "所选插件已变化，请重新选择后发送",
   PLUGIN_SELECTION_UNAVAILABLE: "所选插件尚不可用于当前 Agent",
-  CHAT_ATTACHMENT_INVALID: require("./chat-error-messages.json").chatRequests.CHAT_ATTACHMENT_INVALID,
-  CHAT_LOCAL_FILE_UNREADABLE: require("./chat-error-messages.json").chatRequests.CHAT_LOCAL_FILE_UNREADABLE,
-  CHAT_ATTACHMENT_DELIVERY_FAILED: "附件未能写入 Agent 工作区的 inbound 文件夹，请检查该文件夹是否可写后重试",
+  CHAT_ATTACHMENT_INVALID: require("./chat-error-messages.json").chatRequests
+    .CHAT_ATTACHMENT_INVALID,
+  CHAT_LOCAL_FILE_UNREADABLE: require("./chat-error-messages.json").chatRequests
+    .CHAT_LOCAL_FILE_UNREADABLE,
+  CHAT_ATTACHMENT_DELIVERY_FAILED:
+    "附件未能写入 Agent 工作区的 inbound 文件夹，请检查该文件夹是否可写后重试",
   CHAT_HISTORY_CURSOR_INVALID: "聊天历史游标无效",
   CHAT_HISTORY_ITEM_TOO_LARGE: "单条聊天历史超过本地协议上限",
   TRANSCRIPT_SOURCE_CHANGED: "聊天记录来源已变化，请重新读取",
@@ -184,7 +214,8 @@ const DIRECT_INTERNAL_ERROR_MAP = Object.freeze({
 
 function protocolError(code) {
   const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
+    ? code
+    : "INTERNAL_ERROR";
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
   return error;
@@ -199,25 +230,39 @@ function failResponse(code = "CHAT_RESPONSE_INVALID") {
 }
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return false;
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return (
+      descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    );
   });
 }
 
 function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validString(value, maxBytes, nullable = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validOpaqueIdWithLimit(value, maxBytes) {
@@ -241,8 +286,10 @@ function validLimit(value) {
 }
 
 function validCursor(value) {
-  return value === null || (validString(value, MAX_CURSOR_BYTES)
-    && Buffer.byteLength(value, "utf8") <= MAX_CURSOR_BYTES);
+  return (
+    value === null ||
+    (validString(value, MAX_CURSOR_BYTES) && Buffer.byteLength(value, "utf8") <= MAX_CURSOR_BYTES)
+  );
 }
 
 function validNullableOpaqueId(value) {
@@ -270,7 +317,8 @@ function cloneCanonical(value, depth = 0, ancestors = new Set()) {
       for (let index = 0; index < value.length; index += 1) {
         if (keys[index] !== String(index)) failResponse();
         const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-        if (!descriptor || descriptor.get || descriptor.set || !descriptor.enumerable) failResponse();
+        if (!descriptor || descriptor.get || descriptor.set || !descriptor.enumerable)
+          failResponse();
         output.push(cloneCanonical(descriptor.value, depth + 1, ancestors));
       }
       return output;
@@ -305,171 +353,346 @@ function cloneParams(value) {
 
 function jsonlBytes(value) {
   let encoded;
-  try { encoded = JSON.stringify(value); } catch { failResponse(); }
+  try {
+    encoded = JSON.stringify(value);
+  } catch {
+    failResponse();
+  }
   return Buffer.byteLength(`${encoded}\n`, "utf8");
 }
 
 function validatePageParams(params, fields, extraCheck) {
-  if (!exactObject(params, fields) || !validCursor(params.cursor)
-    || !validLimit(params.limit) || !extraCheck(params)) failParams();
+  if (
+    !exactObject(params, fields) ||
+    !validCursor(params.cursor) ||
+    !validLimit(params.limit) ||
+    !extraCheck(params)
+  )
+    failParams();
 }
 
 function validStartupHistoryOwner(value, bound = false) {
-  return exactObject(value, ["backendId", "agentId", "instanceNonce", ...(bound ? ["profileId", "runtimeBindingId"] : [])])
-    && validString(value.backendId, 64) && BACKEND_ID_PATTERN.test(value.backendId)
-    && validOpaqueId(value.agentId) && typeof value.instanceNonce === "string"
-    && /^[a-f0-9]{48}$/u.test(value.instanceNonce)
-    && (!bound || (validOpaqueId(value.profileId) && (value.runtimeBindingId === null || validUuid(value.runtimeBindingId))));
+  return (
+    exactObject(value, [
+      "backendId",
+      "agentId",
+      "instanceNonce",
+      ...(bound ? ["profileId", "runtimeBindingId"] : []),
+    ]) &&
+    validString(value.backendId, 64) &&
+    BACKEND_ID_PATTERN.test(value.backendId) &&
+    validOpaqueId(value.agentId) &&
+    typeof value.instanceNonce === "string" &&
+    /^[a-f0-9]{48}$/u.test(value.instanceNonce) &&
+    (!bound ||
+      (validOpaqueId(value.profileId) &&
+        (value.runtimeBindingId === null || validUuid(value.runtimeBindingId))))
+  );
 }
 
 function validRunListScope(scope) {
-  if (!ownDataObject(scope) || !validString(scope.backendId, 64)
-    || !BACKEND_ID_PATTERN.test(scope.backendId)) return false;
+  if (
+    !ownDataObject(scope) ||
+    !validString(scope.backendId, 64) ||
+    !BACKEND_ID_PATTERN.test(scope.backendId)
+  )
+    return false;
   if (Object.hasOwn(scope, "activeOnly")) {
     return exactObject(scope, ["backendId", "activeOnly"]) && scope.activeOnly === true;
   }
-  return exactObject(scope, ["backendId", "source", "sinceMs"])
-    && WORK_RUN_SOURCES.has(scope.source) && validTimestamp(scope.sinceMs);
+  return (
+    exactObject(scope, ["backendId", "source", "sinceMs"]) &&
+    WORK_RUN_SOURCES.has(scope.source) &&
+    validTimestamp(scope.sinceMs)
+  );
 }
 
 function validateOperationBase(params, fields) {
-  return exactObject(params, fields) && validOpaqueId(params.operationId)
-    && validTimestamp(params.createdAt);
+  return (
+    exactObject(params, fields) &&
+    validOpaqueId(params.operationId) &&
+    validTimestamp(params.createdAt)
+  );
 }
 
 function validAnswers(value) {
   if (!ownDataObject(value) || Object.keys(value).length > 32) return false;
-  return Object.entries(value).every(([key, answer]) => validOpaqueId(key)
-    && typeof answer === "string" && answer.isWellFormed()
-    && !answer.includes("\0") && Buffer.byteLength(answer, "utf8") <= 16 * 1024);
+  return Object.entries(value).every(
+    ([key, answer]) =>
+      validOpaqueId(key) &&
+      typeof answer === "string" &&
+      answer.isWellFormed() &&
+      !answer.includes("\0") &&
+      Buffer.byteLength(answer, "utf8") <= 16 * 1024,
+  );
 }
 
 function validateChatServiceParams(method, params) {
   if (!CHAT_SERVICE_METHOD_SET.has(method)) failParams();
   if (method === "profile.list") {
-    validatePageParams(params, ["backendId", "cursor", "limit", "enabledOnly"],
-      (value) => validString(value.backendId, 64)
-        && BACKEND_ID_PATTERN.test(value.backendId)
-        && typeof value.enabledOnly === "boolean");
+    validatePageParams(
+      params,
+      ["backendId", "cursor", "limit", "enabledOnly"],
+      (value) =>
+        validString(value.backendId, 64) &&
+        BACKEND_ID_PATTERN.test(value.backendId) &&
+        typeof value.enabledOnly === "boolean",
+    );
   } else if (method === "chat.session.list") {
-    validatePageParams(params, ["profileId", "cursor", "limit", "includeArchived"],
-      (value) => validOpaqueId(value.profileId) && typeof value.includeArchived === "boolean");
+    validatePageParams(
+      params,
+      ["profileId", "cursor", "limit", "includeArchived"],
+      (value) => validOpaqueId(value.profileId) && typeof value.includeArchived === "boolean",
+    );
   } else if (method === "chat.session.create") {
     const hasParent = Object.hasOwn(params || {}, "parentSessionKey");
-    if (!validateOperationBase(params, ["operationId", "profileId", "workspace", "createdAt",
-      ...(hasParent ? ["parentSessionKey"] : [])])
-      || !validOpaqueId(params.profileId) || !validString(params.workspace, 4096, true)
-      || (hasParent && !validUuid(params.parentSessionKey))) failParams();
+    if (
+      !validateOperationBase(params, [
+        "operationId",
+        "profileId",
+        "workspace",
+        "createdAt",
+        ...(hasParent ? ["parentSessionKey"] : []),
+      ]) ||
+      !validOpaqueId(params.profileId) ||
+      !validString(params.workspace, 4096, true) ||
+      (hasParent && !validUuid(params.parentSessionKey))
+    )
+      failParams();
   } else if (method === "chat.session.model.set") {
-    if (!exactObject(params, ["sessionKey", "model"])
-      || !validUuid(params.sessionKey) || !validString(params.model, 512)) failParams();
+    if (
+      !exactObject(params, ["sessionKey", "model"]) ||
+      !validUuid(params.sessionKey) ||
+      !validString(params.model, 512)
+    )
+      failParams();
   } else if (method === "chat.session.settings.set") {
-    if (!exactObject(params, ["sessionKey", "patch"]) || !validUuid(params.sessionKey)
-      || !validModelSettingsPatch(params.patch)) failParams();
+    if (
+      !exactObject(params, ["sessionKey", "patch"]) ||
+      !validUuid(params.sessionKey) ||
+      !validModelSettingsPatch(params.patch)
+    )
+      failParams();
   } else if (method === "chat.session.permission.set") {
-    if (!exactObject(params, ["sessionKey", "mode"])
-      || !validUuid(params.sessionKey) || !validString(params.mode, 64)) failParams();
+    if (
+      !exactObject(params, ["sessionKey", "mode"]) ||
+      !validUuid(params.sessionKey) ||
+      !validString(params.mode, 64)
+    )
+      failParams();
   } else if (method === "chat.session.rename") {
-    if (!validateOperationBase(params, ["operationId", "sessionKey", "title", "createdAt"])
-      || !validUuid(params.sessionKey) || !validString(params.title, 512, true)) failParams();
+    if (
+      !validateOperationBase(params, ["operationId", "sessionKey", "title", "createdAt"]) ||
+      !validUuid(params.sessionKey) ||
+      !validString(params.title, 512, true)
+    )
+      failParams();
   } else if (method === "chat.session.archive" || method === "chat.session.delete") {
-    if (!validateOperationBase(params, ["operationId", "sessionKey", "createdAt"])
-      || !validUuid(params.sessionKey)) failParams();
+    if (
+      !validateOperationBase(params, ["operationId", "sessionKey", "createdAt"]) ||
+      !validUuid(params.sessionKey)
+    )
+      failParams();
   } else if (method === "chat.history.target") {
-    if (!exactObject(params, ["sessionKey", "startup"]) || !validUuid(params.sessionKey)
-      || !validStartupHistoryOwner(params.startup)) failParams();
+    if (
+      !exactObject(params, ["sessionKey", "startup"]) ||
+      !validUuid(params.sessionKey) ||
+      !validStartupHistoryOwner(params.startup)
+    )
+      failParams();
   } else if (method === "chat.history" && Object.hasOwn(params || {}, "startup")) {
-    validatePageParams(params, ["sessionKey", "cursor", "limit", "startup"],
-      value => validUuid(value.sessionKey) && validStartupHistoryOwner(value.startup, true));
+    validatePageParams(
+      params,
+      ["sessionKey", "cursor", "limit", "startup"],
+      (value) => validUuid(value.sessionKey) && validStartupHistoryOwner(value.startup, true),
+    );
   } else if (method === "chat.history") {
-    validatePageParams(params, ["sessionKey", "cursor", "limit", ...(Object.hasOwn(params || {}, "auditRunId") ? ["auditRunId"] : [])],
-      (value) => validUuid(value.sessionKey) && (value.auditRunId === undefined || validOpaqueId(value.auditRunId)));
+    validatePageParams(
+      params,
+      [
+        "sessionKey",
+        "cursor",
+        "limit",
+        ...(Object.hasOwn(params || {}, "auditRunId") ? ["auditRunId"] : []),
+      ],
+      (value) =>
+        validUuid(value.sessionKey) &&
+        (value.auditRunId === undefined || validOpaqueId(value.auditRunId)),
+    );
   } else if (method === "chat.continuation.group.get") {
-    if (!exactObject(params, ["sessionKey", "answerEventId"]) || !validUuid(params.sessionKey)
-      || !validOpaqueId(params.answerEventId)) failParams();
+    if (
+      !exactObject(params, ["sessionKey", "answerEventId"]) ||
+      !validUuid(params.sessionKey) ||
+      !validOpaqueId(params.answerEventId)
+    )
+      failParams();
   } else if (method === "chat.search") {
-    if (!exactObject(params, ["profileId", "query", "limit"]) || !validOpaqueId(params.profileId)
-      || !validString(params.query, 4096) || !params.query.trim()
-      || !Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 50) failParams();
+    if (
+      !exactObject(params, ["profileId", "query", "limit"]) ||
+      !validOpaqueId(params.profileId) ||
+      !validString(params.query, 4096) ||
+      !params.query.trim() ||
+      !Number.isSafeInteger(params.limit) ||
+      params.limit < 1 ||
+      params.limit > 50
+    )
+      failParams();
   } else if (method === "chat.command.list") {
     if (!exactObject(params, ["sessionKey"]) || !validUuid(params.sessionKey)) failParams();
   } else if (method === "chat.command.exec") {
-    if (!exactObject(params, ["sessionKey", "text"])
-      || !validUuid(params.sessionKey) || !validString(params.text, MAX_FRAME_BYTES)
-      || !params.text.trimStart().startsWith("/")) failParams();
+    if (
+      !exactObject(params, ["sessionKey", "text"]) ||
+      !validUuid(params.sessionKey) ||
+      !validString(params.text, MAX_FRAME_BYTES) ||
+      !params.text.trimStart().startsWith("/")
+    )
+      failParams();
   } else if (method === "chat.send" || method === "chat.send.accept") {
     const fields = attachmentFields(params, ["operationId", "sessionKey", "prompt", "createdAt"]);
     if (Object.hasOwn(params || {}, "expectedModel")) {
       fields.push("expectedModel");
       if (!validRuntimeModelSelection(params.expectedModel)) failParams();
     }
-    if (Object.hasOwn(params||{},"connectorSelection")) throw Object.assign(new Error("OpenConnector account selection is retired"),{code:"OPEN_CONNECTOR_RETIRED"});
-    if (!validateOperationBase(params, fields)
-      || !validUuid(params.sessionKey)
-      || (params.attachments !== undefined && !validAttachments(params.attachments))
-      || !(validString(params.prompt, MAX_FRAME_BYTES) || (params.prompt === "" && params.attachments?.length))) failParams();
+    if (Object.hasOwn(params || {}, "connectorSelection"))
+      throw Object.assign(new Error("OpenConnector account selection is retired"), {
+        code: "OPEN_CONNECTOR_RETIRED",
+      });
+    if (
+      !validateOperationBase(params, fields) ||
+      !validUuid(params.sessionKey) ||
+      (params.attachments !== undefined && !validAttachments(params.attachments)) ||
+      !(
+        validString(params.prompt, MAX_FRAME_BYTES) ||
+        (params.prompt === "" && params.attachments?.length)
+      )
+    )
+      failParams();
   } else if (method === "chat.operation.reconcile") {
-    const fields = ["operationId", "sessionKey", "createdAt", ...(Object.hasOwn(params || {}, "includeAcceptance") ? ["includeAcceptance"] : [])];
-    if (!validateOperationBase(params, fields) || !validUuid(params.sessionKey) || params.createdAt <= 0
-      || (Object.hasOwn(params, "includeAcceptance") && params.includeAcceptance !== true)) failParams();
+    const fields = [
+      "operationId",
+      "sessionKey",
+      "createdAt",
+      ...(Object.hasOwn(params || {}, "includeAcceptance") ? ["includeAcceptance"] : []),
+    ];
+    if (
+      !validateOperationBase(params, fields) ||
+      !validUuid(params.sessionKey) ||
+      params.createdAt <= 0 ||
+      (Object.hasOwn(params, "includeAcceptance") && params.includeAcceptance !== true)
+    )
+      failParams();
   } else if (method === "chat.operation.get" || method === "chat.send.cancel") {
-    const includeAcceptance = method === "chat.operation.get" && Object.hasOwn(params || {}, "includeAcceptance");
-    if (!exactObject(params, ["operationId", "sessionKey", ...(includeAcceptance ? ["includeAcceptance"] : [])])
-      || (includeAcceptance && params.includeAcceptance !== true)
-      || !validOpaqueId(params.operationId) || !validUuid(params.sessionKey)) failParams();
+    const includeAcceptance =
+      method === "chat.operation.get" && Object.hasOwn(params || {}, "includeAcceptance");
+    if (
+      !exactObject(params, [
+        "operationId",
+        "sessionKey",
+        ...(includeAcceptance ? ["includeAcceptance"] : []),
+      ]) ||
+      (includeAcceptance && params.includeAcceptance !== true) ||
+      !validOpaqueId(params.operationId) ||
+      !validUuid(params.sessionKey)
+    )
+      failParams();
   } else if (method === "chat.steer") {
-    if (!validateOperationBase(
-      params,
-      ["operationId", "sessionKey", "runId", "message", "createdAt"],
-    ) || !validUuid(params.sessionKey) || !validNullableOpaqueId(params.runId)
-      || !validString(params.message, MAX_FRAME_BYTES)) failParams();
+    if (
+      !validateOperationBase(params, [
+        "operationId",
+        "sessionKey",
+        "runId",
+        "message",
+        "createdAt",
+      ]) ||
+      !validUuid(params.sessionKey) ||
+      !validNullableOpaqueId(params.runId) ||
+      !validString(params.message, MAX_FRAME_BYTES)
+    )
+      failParams();
   } else if (method === "chat.abort") {
-    if (!validateOperationBase(params, ["operationId", "sessionKey", "runId", "createdAt"])
-      || !validUuid(params.sessionKey) || !validNullableOpaqueId(params.runId)) failParams();
+    if (
+      !validateOperationBase(params, ["operationId", "sessionKey", "runId", "createdAt"]) ||
+      !validUuid(params.sessionKey) ||
+      !validNullableOpaqueId(params.runId)
+    )
+      failParams();
   } else if (method === "run.list") {
     const scoped = Object.hasOwn(params || {}, "scope");
     validatePageParams(
       params,
       ["profileId", "sessionKey", "status", "cursor", "limit", ...(scoped ? ["scope"] : [])],
-      (value) => validNullableOpaqueId(value.profileId)
-        && (value.sessionKey === null || validUuid(value.sessionKey))
-        && (value.status === null || WORK_RUN_STATUSES.has(value.status))
-        && (!scoped || (value.profileId === null && value.sessionKey === null && validRunListScope(value.scope))),
+      (value) =>
+        validNullableOpaqueId(value.profileId) &&
+        (value.sessionKey === null || validUuid(value.sessionKey)) &&
+        (value.status === null || WORK_RUN_STATUSES.has(value.status)) &&
+        (!scoped ||
+          (value.profileId === null &&
+            value.sessionKey === null &&
+            validRunListScope(value.scope))),
     );
   } else if (method === "run.get") {
     if (!exactObject(params, ["runId"]) || !validOpaqueId(params.runId)) failParams();
   } else if (method === "run.subscribe") {
-    if (!exactObject(params, ["runId", "streamId", "afterSeq", "limit"])
-      || !validOpaqueId(params.runId) || (params.streamId !== null && !validUuid(params.streamId))
-      || !Number.isSafeInteger(params.afterSeq) || params.afterSeq < 0
-      || !validLimit(params.limit)) failParams();
+    if (
+      !exactObject(params, ["runId", "streamId", "afterSeq", "limit"]) ||
+      !validOpaqueId(params.runId) ||
+      (params.streamId !== null && !validUuid(params.streamId)) ||
+      !Number.isSafeInteger(params.afterSeq) ||
+      params.afterSeq < 0 ||
+      !validLimit(params.limit)
+    )
+      failParams();
   } else if (method === "run.approval.respond") {
-    if (!validateOperationBase(
-      params,
-      ["operationId", "createdAt", "runId", "requestId", "choice"],
-    ) || !validOpaqueId(params.runId) || !validOpaqueId(params.requestId)
-      || !validInteractiveApprovalChoice(params.choice)) failParams();
+    if (
+      !validateOperationBase(params, [
+        "operationId",
+        "createdAt",
+        "runId",
+        "requestId",
+        "choice",
+      ]) ||
+      !validOpaqueId(params.runId) ||
+      !validOpaqueId(params.requestId) ||
+      !validInteractiveApprovalChoice(params.choice)
+    )
+      failParams();
   } else if (method === "run.input.respond") {
-    if (!validateOperationBase(
-      params,
-      ["operationId", "createdAt", "runId", "requestId", "action", "answers"],
-    ) || !validOpaqueId(params.runId) || !validOpaqueId(params.requestId)
-      || !["submit", "cancel"].includes(params.action) || !validAnswers(params.answers)
-      || (params.action === "cancel" && Object.keys(params.answers).length !== 0)) failParams();
+    if (
+      !validateOperationBase(params, [
+        "operationId",
+        "createdAt",
+        "runId",
+        "requestId",
+        "action",
+        "answers",
+      ]) ||
+      !validOpaqueId(params.runId) ||
+      !validOpaqueId(params.requestId) ||
+      !["submit", "cancel"].includes(params.action) ||
+      !validAnswers(params.answers) ||
+      (params.action === "cancel" && Object.keys(params.answers).length !== 0)
+    )
+      failParams();
   }
   const cloned = cloneParams(params);
   return cloned;
 }
 
 function validRequestId(value) {
-  return (typeof value === "string" && validString(value, 256))
-    || (typeof value === "number" && Number.isFinite(value));
+  return (
+    (typeof value === "string" && validString(value, 256)) ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
 }
 
 function validateChatServiceRequest(request) {
-  if (!exactObject(request, ["id", "token", "version", "method", "params"])
-    || !validRequestId(request.id) || !validString(request.token, 1024)
-    || !Number.isSafeInteger(request.version) || !CHAT_SERVICE_METHOD_SET.has(request.method)) {
+  if (
+    !exactObject(request, ["id", "token", "version", "method", "params"]) ||
+    !validRequestId(request.id) ||
+    !validString(request.token, 1024) ||
+    !Number.isSafeInteger(request.version) ||
+    !CHAT_SERVICE_METHOD_SET.has(request.method)
+  ) {
     failParams();
   }
   const params = validateChatServiceParams(request.method, request.params);
@@ -481,64 +704,129 @@ function validateChatServiceRequest(request) {
     params,
   };
   if (jsonlBytes(canonical) > MAX_FRAME_BYTES) {
-    throw protocolError(["chat.send", "chat.send.accept"].includes(request.method) ? "CHAT_SEND_TOO_LARGE" : "INVALID_PARAMS");
+    throw protocolError(
+      ["chat.send", "chat.send.accept"].includes(request.method)
+        ? "CHAT_SEND_TOO_LARGE"
+        : "INVALID_PARAMS",
+    );
   }
   return canonical;
 }
 
 function validateProfile(value) {
-  const hasBindings = Object.hasOwn(value || {}, "defaultBindingId") || Object.hasOwn(value || {}, "bindingsRevision");
+  const hasBindings =
+    Object.hasOwn(value || {}, "defaultBindingId") ||
+    Object.hasOwn(value || {}, "bindingsRevision");
   const fields = [
-    "id", "backendId", "agentId", "name", "runtime", "runtimeProfileId",
-    "runtimeAccountId", "providerRef", "defaultModel", "defaultCwd", "permissionPolicy", "concurrency",
-    "isDefault", "enabled", "createdAt", "updatedAt",
+    "id",
+    "backendId",
+    "agentId",
+    "name",
+    "runtime",
+    "runtimeProfileId",
+    "runtimeAccountId",
+    "providerRef",
+    "defaultModel",
+    "defaultCwd",
+    "permissionPolicy",
+    "concurrency",
+    "isDefault",
+    "enabled",
+    "createdAt",
+    "updatedAt",
     ...(hasBindings ? ["defaultBindingId", "bindingsRevision"] : []),
   ];
-  if (!exactObject(value, fields) || !validOpaqueId(value.id)
-    || !validString(value.backendId, 64) || !BACKEND_ID_PATTERN.test(value.backendId)
-    || !validOpaqueId(value.agentId)
-    || !validString(value.name, 512)
-    || typeof value.runtime !== "string" || !/^[a-z][a-z0-9-]{0,63}$/u.test(value.runtime)
-    || !validOpaqueId(value.runtimeProfileId) || !validOpaqueId(value.runtimeAccountId)
-    || !validString(value.providerRef, 128, true)
-    || !validString(value.defaultModel, 512, true) || !validString(value.defaultCwd, 4096, true)
-    || !exactObject(value.permissionPolicy, ["approvalPolicy", "sandbox"])
-    || !["untrusted", "on-failure", "on-request", "never"].includes(
+  if (
+    !exactObject(value, fields) ||
+    !validOpaqueId(value.id) ||
+    !validString(value.backendId, 64) ||
+    !BACKEND_ID_PATTERN.test(value.backendId) ||
+    !validOpaqueId(value.agentId) ||
+    !validString(value.name, 512) ||
+    typeof value.runtime !== "string" ||
+    !/^[a-z][a-z0-9-]{0,63}$/u.test(value.runtime) ||
+    !validOpaqueId(value.runtimeProfileId) ||
+    !validOpaqueId(value.runtimeAccountId) ||
+    !validString(value.providerRef, 128, true) ||
+    !validString(value.defaultModel, 512, true) ||
+    !validString(value.defaultCwd, 4096, true) ||
+    !exactObject(value.permissionPolicy, ["approvalPolicy", "sandbox"]) ||
+    !["untrusted", "on-failure", "on-request", "never"].includes(
       value.permissionPolicy.approvalPolicy,
-    ) || !["read-only", "workspace-write", "danger-full-access"].includes(
+    ) ||
+    !["read-only", "workspace-write", "danger-full-access"].includes(
       value.permissionPolicy.sandbox,
-    ) || !exactObject(value.concurrency, ["maxActive", "maxWorkspaceWrites"])
-    || (value.concurrency.maxActive !== null
-      && (!Number.isSafeInteger(value.concurrency.maxActive) || value.concurrency.maxActive < 1))
-    || (value.concurrency.maxWorkspaceWrites !== null
-      && (!Number.isSafeInteger(value.concurrency.maxWorkspaceWrites)
-        || value.concurrency.maxWorkspaceWrites < 0))
-    || typeof value.isDefault !== "boolean" || typeof value.enabled !== "boolean"
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt
-    || (hasBindings && (!validUuid(value.defaultBindingId)
-      || !Number.isSafeInteger(value.bindingsRevision) || value.bindingsRevision < 1))) failResponse();
+    ) ||
+    !exactObject(value.concurrency, ["maxActive", "maxWorkspaceWrites"]) ||
+    (value.concurrency.maxActive !== null &&
+      (!Number.isSafeInteger(value.concurrency.maxActive) || value.concurrency.maxActive < 1)) ||
+    (value.concurrency.maxWorkspaceWrites !== null &&
+      (!Number.isSafeInteger(value.concurrency.maxWorkspaceWrites) ||
+        value.concurrency.maxWorkspaceWrites < 0)) ||
+    typeof value.isDefault !== "boolean" ||
+    typeof value.enabled !== "boolean" ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt ||
+    (hasBindings &&
+      (!validUuid(value.defaultBindingId) ||
+        !Number.isSafeInteger(value.bindingsRevision) ||
+        value.bindingsRevision < 1))
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 const SESSION_FIELDS = [
-  "id", "sessionKey", "profileId", "runtimeSessionId", "workspace", "title",
-  "modelOverride", "permissionMode", "status", "createdAt", "updatedAt",
+  "id",
+  "sessionKey",
+  "profileId",
+  "runtimeSessionId",
+  "workspace",
+  "title",
+  "modelOverride",
+  "permissionMode",
+  "status",
+  "createdAt",
+  "updatedAt",
 ];
 
 function validateRuntimeSessionFields(value, recurse) {
   const { runtimeBindingId, retiredRuntimeSessions, revision, ...session } = value;
-  if (!(runtimeBindingId === null || validUuid(runtimeBindingId)) || !Number.isSafeInteger(revision) || revision < 1
-    || !Array.isArray(retiredRuntimeSessions) || retiredRuntimeSessions.length > 4096
-    || retiredRuntimeSessions.some(item => !exactObject(item,
-      ["bindingId", "runtime", "runtimeAccountId", "runtimeSessionId", "retiredAt"])
-      || !validUuid(item.bindingId) || !validString(item.runtime, 64)
-      || !validString(item.runtimeAccountId, 128) || !validString(item.runtimeSessionId, 512)
-      || !validTimestamp(item.retiredAt))) failResponse();
-  return { ...recurse(session), runtimeBindingId, retiredRuntimeSessions: cloneCanonical(retiredRuntimeSessions), revision };
+  if (
+    !(runtimeBindingId === null || validUuid(runtimeBindingId)) ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1 ||
+    !Array.isArray(retiredRuntimeSessions) ||
+    retiredRuntimeSessions.length > 4096 ||
+    retiredRuntimeSessions.some(
+      (item) =>
+        !exactObject(item, [
+          "bindingId",
+          "runtime",
+          "runtimeAccountId",
+          "runtimeSessionId",
+          "retiredAt",
+        ]) ||
+        !validUuid(item.bindingId) ||
+        !validString(item.runtime, 64) ||
+        !validString(item.runtimeAccountId, 128) ||
+        !validString(item.runtimeSessionId, 512) ||
+        !validTimestamp(item.retiredAt),
+    )
+  )
+    failResponse();
+  return {
+    ...recurse(session),
+    runtimeBindingId,
+    retiredRuntimeSessions: cloneCanonical(retiredRuntimeSessions),
+    revision,
+  };
 }
 function hasRuntimeSessionFields(value) {
-  return ["runtimeBindingId", "retiredRuntimeSessions", "revision"].some(key => Object.hasOwn(value || {}, key));
+  return ["runtimeBindingId", "retiredRuntimeSessions", "revision"].some((key) =>
+    Object.hasOwn(value || {}, key),
+  );
 }
 
 const MODEL_PROVIDER_SELECTION = /^(?:@chatgpt|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
@@ -549,10 +837,21 @@ function validModelProviderSelection(value) {
 function validateNextRuntimeSelection(value, recurse) {
   const { nextRuntimeSelection: next, ...session } = value;
   const hasProvider = Object.hasOwn(next || {}, "modelProviderRef");
-  if (!exactObject(next, ["bindingId", "model", "permissionMode", "modelSettings", ...(hasProvider ? ["modelProviderRef"] : [])])
-    || !validUuid(next.bindingId) || !validString(next.model, 512)
-    || (hasProvider && !validModelProviderSelection(next.modelProviderRef))
-    || !validString(next.permissionMode, 64, true) || !validModelSettings(next.modelSettings)) failResponse();
+  if (
+    !exactObject(next, [
+      "bindingId",
+      "model",
+      "permissionMode",
+      "modelSettings",
+      ...(hasProvider ? ["modelProviderRef"] : []),
+    ]) ||
+    !validUuid(next.bindingId) ||
+    !validString(next.model, 512) ||
+    (hasProvider && !validModelProviderSelection(next.modelProviderRef)) ||
+    !validString(next.permissionMode, 64, true) ||
+    !validModelSettings(next.modelSettings)
+  )
+    failResponse();
   return { ...recurse(session), nextRuntimeSelection: cloneCanonical(next) };
 }
 
@@ -566,29 +865,44 @@ function validateModelProviderField(value, recurse) {
 // Internal record of the source a native session runs on; never projected.
 function withoutRuntimeModelSource(value) {
   const { runtimeModelSource, ...session } = value;
-  if (!exactObject(runtimeModelSource, ["runtimeSessionId", "source"])
-    || !validString(runtimeModelSource.runtimeSessionId, 512)
-    || !validModelProviderSelection(runtimeModelSource.source)) failResponse();
+  if (
+    !exactObject(runtimeModelSource, ["runtimeSessionId", "source"]) ||
+    !validString(runtimeModelSource.runtimeSessionId, 512) ||
+    !validModelProviderSelection(runtimeModelSource.source)
+  )
+    failResponse();
   return session;
 }
 
 function validateSession(value) {
-  if (Object.hasOwn(value || {}, "runtimeModelSource")) return validateSession(withoutRuntimeModelSource(value));
-  if (Object.hasOwn(value || {}, "nextRuntimeSelection")) return validateNextRuntimeSelection(value, validateSession);
-  if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateSession);
+  if (Object.hasOwn(value || {}, "runtimeModelSource"))
+    return validateSession(withoutRuntimeModelSource(value));
+  if (Object.hasOwn(value || {}, "nextRuntimeSelection"))
+    return validateNextRuntimeSelection(value, validateSession);
+  if (Object.hasOwn(value || {}, "modelProviderRef"))
+    return validateModelProviderField(value, validateSession);
   if (hasRuntimeSessionFields(value)) return validateRuntimeSessionFields(value, validateSession);
   if (Object.hasOwn(value || {}, "modelSettings")) {
     const { modelSettings, ...session } = value;
     if (!validModelSettings(modelSettings)) failResponse();
     return { ...validateSession(session), modelSettings: cloneCanonical(modelSettings) };
   }
-  if (!exactObject(value, SESSION_FIELDS) || !validUuid(value.id) || !validUuid(value.sessionKey)
-    || !validOpaqueId(value.profileId) || !validString(value.runtimeSessionId, 256, true)
-    || !validString(value.workspace, 4096, true) || !validString(value.title, 512, true)
-    || !validString(value.modelOverride, 512, true)
-    || !validString(value.permissionMode, 64, true)
-    || !SESSION_STATUSES.has(value.status) || !validTimestamp(value.createdAt)
-    || !validTimestamp(value.updatedAt) || value.updatedAt < value.createdAt) failResponse();
+  if (
+    !exactObject(value, SESSION_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.sessionKey) ||
+    !validOpaqueId(value.profileId) ||
+    !validString(value.runtimeSessionId, 256, true) ||
+    !validString(value.workspace, 4096, true) ||
+    !validString(value.title, 512, true) ||
+    !validString(value.modelOverride, 512, true) ||
+    !validString(value.permissionMode, 64, true) ||
+    !SESSION_STATUSES.has(value.status) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    failResponse();
   const unbound = value.status === "draft" || value.status === "binding";
   if (unbound && value.runtimeSessionId !== null) {
     failResponse();
@@ -597,17 +911,27 @@ function validateSession(value) {
 }
 
 function validateListedSession(value) {
-  if (Object.hasOwn(value || {}, "runtimeModelSource")) return validateListedSession(withoutRuntimeModelSource(value));
-  if (Object.hasOwn(value || {}, "nextRuntimeSelection")) return validateNextRuntimeSelection(value, validateListedSession);
-  if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateListedSession);
+  if (Object.hasOwn(value || {}, "runtimeModelSource"))
+    return validateListedSession(withoutRuntimeModelSource(value));
+  if (Object.hasOwn(value || {}, "nextRuntimeSelection"))
+    return validateNextRuntimeSelection(value, validateListedSession);
+  if (Object.hasOwn(value || {}, "modelProviderRef"))
+    return validateModelProviderField(value, validateListedSession);
   if (value?.source === "codex-desktop") {
     const { source, codexDesktopWriter, ...session } = value;
     let writer;
     if (Object.hasOwn(value, "codexDesktopWriter")) {
-      try { writer = require("./codex-desktop-writer-state").validateWriterState(codexDesktopWriter); }
-      catch { failResponse(); }
+      try {
+        writer = require("./codex-desktop-writer-state").validateWriterState(codexDesktopWriter);
+      } catch {
+        failResponse();
+      }
     }
-    return { ...validateListedSession(session), source, ...(writer ? { codexDesktopWriter: writer } : {}) };
+    return {
+      ...validateListedSession(session),
+      source,
+      ...(writer ? { codexDesktopWriter: writer } : {}),
+    };
   }
   if (Object.hasOwn(value || {}, "proactiveTarget") || value?.source === "proactive") {
     const { proactiveTarget, source, ...session } = value;
@@ -616,24 +940,44 @@ function validateListedSession(value) {
   }
   if (Object.hasOwn(value || {}, "productContext")) {
     const { productContext, ...session } = value;
-    return { ...validateListedSession(session), productContext: require("./product-context-protocol").validateProductContext(productContext) };
+    return {
+      ...validateListedSession(session),
+      productContext: require("./product-context-protocol").validateProductContext(productContext),
+    };
   }
-  if (hasRuntimeSessionFields(value)) return validateRuntimeSessionFields(value, validateListedSession);
-  if (Object.hasOwn(value || {}, "contextUsage") || Object.hasOwn(value || {}, "contextCapabilities")) {
+  if (hasRuntimeSessionFields(value))
+    return validateRuntimeSessionFields(value, validateListedSession);
+  if (
+    Object.hasOwn(value || {}, "contextUsage") ||
+    Object.hasOwn(value || {}, "contextCapabilities")
+  ) {
     const { contextUsage, contextCapabilities, ...session } = value;
     let usage, capabilities;
     try {
       usage = contextUsage === null ? null : validateRuntimeContextUsage(contextUsage);
       capabilities = validateRuntimeContextCapabilities(contextCapabilities);
-    } catch { failResponse(); }
+    } catch {
+      failResponse();
+    }
     if (usage !== null && usage.runtimeSessionId !== session.runtimeSessionId) failResponse();
-    return { ...validateListedSession(session), contextUsage: usage, contextCapabilities: capabilities };
+    return {
+      ...validateListedSession(session),
+      contextUsage: usage,
+      contextCapabilities: capabilities,
+    };
   }
   if (Object.hasOwn(value || {}, "cronJobId") || Object.hasOwn(value || {}, "cronRunIds")) {
     const { cronJobId, cronRunIds, ...session } = value;
-    if (!validOpaqueId(cronJobId) || !Array.isArray(cronRunIds) || cronRunIds.length === 0
-      || cronRunIds.length > 65_536 || cronRunIds.some((id) => !validOpaqueId(id))
-      || new Set(cronRunIds).size !== cronRunIds.length || Object.hasOwn(session, "inspirationId")) failResponse();
+    if (
+      !validOpaqueId(cronJobId) ||
+      !Array.isArray(cronRunIds) ||
+      cronRunIds.length === 0 ||
+      cronRunIds.length > 65_536 ||
+      cronRunIds.some((id) => !validOpaqueId(id)) ||
+      new Set(cronRunIds).size !== cronRunIds.length ||
+      Object.hasOwn(session, "inspirationId")
+    )
+      failResponse();
     return { ...validateListedSession(session), cronJobId, cronRunIds: [...cronRunIds] };
   }
   if (Object.hasOwn(value || {}, "modelSettings")) {
@@ -641,7 +985,10 @@ function validateListedSession(value) {
     if (!validModelSettings(modelSettings)) failResponse();
     return { ...validateListedSession(session), modelSettings: cloneCanonical(modelSettings) };
   }
-  if (Object.hasOwn(value || {}, "inspirationId") || Object.hasOwn(value || {}, "inspirationTitle")) {
+  if (
+    Object.hasOwn(value || {}, "inspirationId") ||
+    Object.hasOwn(value || {}, "inspirationTitle")
+  ) {
     const { inspirationId, inspirationTitle, ...session } = value;
     if (!validUuid(inspirationId) || !validString(inspirationTitle, 512)) failResponse();
     return { ...validateListedSession(session), inspirationId, inspirationTitle };
@@ -649,108 +996,180 @@ function validateListedSession(value) {
   if (exactObject(value, SESSION_FIELDS)) {
     return { ...validateSession(value), derivedTitle: null };
   }
-  if (!exactObject(value, [...SESSION_FIELDS, "derivedTitle"])
-    || !validString(value.derivedTitle, 512, true)) failResponse();
+  if (
+    !exactObject(value, [...SESSION_FIELDS, "derivedTitle"]) ||
+    !validString(value.derivedTitle, 512, true)
+  )
+    failResponse();
   const session = Object.fromEntries(SESSION_FIELDS.map((field) => [field, value[field]]));
   return { ...validateSession(session), derivedTitle: value.derivedTitle };
 }
 
 function validateRemoteOperation(value, expectedKind) {
   const fields = [
-    "operationId", "sessionKey", "kind", "title", "state",
-    "createdAt", "updatedAt", "finishedAt",
+    "operationId",
+    "sessionKey",
+    "kind",
+    "title",
+    "state",
+    "createdAt",
+    "updatedAt",
+    "finishedAt",
   ];
-  if (!exactObject(value, fields) || !validOpaqueId(value.operationId)
-    || !validUuid(value.sessionKey) || value.kind !== expectedKind
-    || !["pending", "completed"].includes(value.state)
-    || (value.kind === "rename" ? !validString(value.title, 512, true) : value.title !== null)
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt || !validTimestamp(value.finishedAt, true)
-    || (value.state === "pending" && value.finishedAt !== null)
-    || (value.state === "completed"
-      && (value.finishedAt === null || value.finishedAt < value.createdAt))) failResponse();
+  if (
+    !exactObject(value, fields) ||
+    !validOpaqueId(value.operationId) ||
+    !validUuid(value.sessionKey) ||
+    value.kind !== expectedKind ||
+    !["pending", "completed"].includes(value.state) ||
+    (value.kind === "rename" ? !validString(value.title, 512, true) : value.title !== null) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt ||
+    !validTimestamp(value.finishedAt, true) ||
+    (value.state === "pending" && value.finishedAt !== null) ||
+    (value.state === "completed" &&
+      (value.finishedAt === null || value.finishedAt < value.createdAt))
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validRunRuntimeRef(ref, turn = false) {
-  return ref === null || (validString(ref.sessionId, 256) && (!turn || validString(ref.turnId, 256)));
+  return (
+    ref === null || (validString(ref.sessionId, 256) && (!turn || validString(ref.turnId, 256)))
+  );
 }
 
 function validateRun(value) {
   let run;
-  try { run = require("./product-store").validateWorkRun(cloneCanonical(value), value?.source === "automation" ? "automation" : null); }
-  catch { failResponse(); }
+  try {
+    run = require("./product-store").validateWorkRun(
+      cloneCanonical(value),
+      value?.source === "automation" ? "automation" : null,
+    );
+  } catch {
+    failResponse();
+  }
   // IPC field bounds on top of the store contract. Automation source IDs include a namespace.
-  if (!validOpaqueId(run.id) || !validOpaqueIdWithLimit(run.sourceId, run.source === "automation" ? 256 : 128)
-    || !validOpaqueIdWithLimit(run.idempotencyKey, 256) || !validOpaqueId(run.profileId)
-    || !validString(run.workspace, 4096, true)
-    || !validRunRuntimeRef(run.runtimeSessionRef) || !validRunRuntimeRef(run.runtimeTurnRef, true)
-    || (run.runtimeAttemptRef !== null && (!["sessionId", "turnId", "attemptId", "operationId"]
-      .every(key => validString(run.runtimeAttemptRef[key], 512))))
-    || !validString(run.waitingRequestId, 128, true) || !validString(run.resultSummary, 16 * 1024, true)
-    || !validString(run.errorCode, 128, true) || !validNullableOpaqueId(run.retryOf)) failResponse();
+  if (
+    !validOpaqueId(run.id) ||
+    !validOpaqueIdWithLimit(run.sourceId, run.source === "automation" ? 256 : 128) ||
+    !validOpaqueIdWithLimit(run.idempotencyKey, 256) ||
+    !validOpaqueId(run.profileId) ||
+    !validString(run.workspace, 4096, true) ||
+    !validRunRuntimeRef(run.runtimeSessionRef) ||
+    !validRunRuntimeRef(run.runtimeTurnRef, true) ||
+    (run.runtimeAttemptRef !== null &&
+      !["sessionId", "turnId", "attemptId", "operationId"].every((key) =>
+        validString(run.runtimeAttemptRef[key], 512),
+      )) ||
+    !validString(run.waitingRequestId, 128, true) ||
+    !validString(run.resultSummary, 16 * 1024, true) ||
+    !validString(run.errorCode, 128, true) ||
+    !validNullableOpaqueId(run.retryOf)
+  )
+    failResponse();
   return run;
 }
 
 function validateFragment(value) {
-  return value === null || (exactObject(value, ["messageId", "index", "count"])
-    && validOpaqueId(value.messageId) && Number.isSafeInteger(value.index) && value.index >= 0
-    && Number.isSafeInteger(value.count) && value.count > 1 && value.index < value.count);
+  return (
+    value === null ||
+    (exactObject(value, ["messageId", "index", "count"]) &&
+      validOpaqueId(value.messageId) &&
+      Number.isSafeInteger(value.index) &&
+      value.index >= 0 &&
+      Number.isSafeInteger(value.count) &&
+      value.count > 1 &&
+      value.index < value.count)
+  );
 }
 
 function validateHistoryItem(value) {
-  if (!exactObject(value, ["id", "runId", "role", "type", "payload", "createdAt", "fragment"])
-    || !validOpaqueId(value.id) || !validNullableOpaqueId(value.runId)
-    || !HISTORY_ROLES.has(value.role) || !HISTORY_TYPES.has(value.type)
-    || !validTimestamp(value.createdAt) || !validateFragment(value.fragment)) failResponse();
+  if (
+    !exactObject(value, ["id", "runId", "role", "type", "payload", "createdAt", "fragment"]) ||
+    !validOpaqueId(value.id) ||
+    !validNullableOpaqueId(value.runId) ||
+    !HISTORY_ROLES.has(value.role) ||
+    !HISTORY_TYPES.has(value.type) ||
+    !validTimestamp(value.createdAt) ||
+    !validateFragment(value.fragment)
+  )
+    failResponse();
   const item = cloneCanonical(value);
   if (jsonlBytes(item) > MAX_ITEM_BYTES) failResponse("CHAT_HISTORY_ITEM_TOO_LARGE");
   return item;
 }
 
 function validCommandText(value, maxBytes, nullable = false) {
-  return (nullable && value === null) || (typeof value === "string" && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes);
+  return (
+    (nullable && value === null) ||
+    (typeof value === "string" &&
+      value.isWellFormed() &&
+      !value.includes("\0") &&
+      Buffer.byteLength(value, "utf8") <= maxBytes)
+  );
 }
 
 function validateRuntimeCommand(value) {
-  if (!exactObject(value, ["name", "description", "args", "category", "aliases",
-    ...(Object.hasOwn(value || {}, "source") ? ["source"] : []),
-    ...(Object.hasOwn(value || {}, "execution") ? ["execution"] : []),
-    ...(Object.hasOwn(value || {}, "allowWhileRunning") ? ["allowWhileRunning"] : []),
-  ])
-    || !validCommandText(value.name, 128)
-    || !/^[a-z0-9_][a-z0-9._:-]*$/u.test(value.name)
-    || !validCommandText(value.description, 16 * 1024)
-    || !validCommandText(value.args, 2 * 1024, true)
-    || !COMMAND_CATEGORIES.has(value.category)
-    || !Array.isArray(value.aliases) || value.aliases.length > 32
-    || value.aliases.some((alias) => !validCommandText(alias, 128)
-      || !/^[a-z0-9_][a-z0-9._:-]*$/u.test(alias))
-    || new Set(value.aliases).size !== value.aliases.length
-    || value.aliases.includes(value.name)
-    || (value.source !== undefined && !validCommandText(value.source, 256))
-    || (value.allowWhileRunning !== undefined && typeof value.allowWhileRunning !== "boolean")
-    || (value.execution !== undefined && !["runtime", "client", "cli"].includes(value.execution))) failResponse();
+  if (
+    !exactObject(value, [
+      "name",
+      "description",
+      "args",
+      "category",
+      "aliases",
+      ...(Object.hasOwn(value || {}, "source") ? ["source"] : []),
+      ...(Object.hasOwn(value || {}, "execution") ? ["execution"] : []),
+      ...(Object.hasOwn(value || {}, "allowWhileRunning") ? ["allowWhileRunning"] : []),
+    ]) ||
+    !validCommandText(value.name, 128) ||
+    !/^[a-z0-9_][a-z0-9._:-]*$/u.test(value.name) ||
+    !validCommandText(value.description, 16 * 1024) ||
+    !validCommandText(value.args, 2 * 1024, true) ||
+    !COMMAND_CATEGORIES.has(value.category) ||
+    !Array.isArray(value.aliases) ||
+    value.aliases.length > 32 ||
+    value.aliases.some(
+      (alias) => !validCommandText(alias, 128) || !/^[a-z0-9_][a-z0-9._:-]*$/u.test(alias),
+    ) ||
+    new Set(value.aliases).size !== value.aliases.length ||
+    value.aliases.includes(value.name) ||
+    (value.source !== undefined && !validCommandText(value.source, 256)) ||
+    (value.allowWhileRunning !== undefined && typeof value.allowWhileRunning !== "boolean") ||
+    (value.execution !== undefined && !["runtime", "client", "cli"].includes(value.execution))
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validateRunEvent(value) {
-  if (!exactObject(value, ["runId", "streamId", "seq", "type", "payload"])
-    || !validOpaqueId(value.runId) || !validUuid(value.streamId)
-    || !Number.isSafeInteger(value.seq) || value.seq < 1
-    || !validString(value.type, 128) || !/^[a-z][a-z0-9._-]*$/u.test(value.type)) failResponse();
+  if (
+    !exactObject(value, ["runId", "streamId", "seq", "type", "payload"]) ||
+    !validOpaqueId(value.runId) ||
+    !validUuid(value.streamId) ||
+    !Number.isSafeInteger(value.seq) ||
+    value.seq < 1 ||
+    !validString(value.type, 128) ||
+    !/^[a-z][a-z0-9._-]*$/u.test(value.type)
+  )
+    failResponse();
   const item = cloneCanonical(value);
   if (jsonlBytes(item) > MAX_ITEM_BYTES) failResponse("RUN_EVENT_TOO_LARGE");
   return item;
 }
 
 function validatePageResult(value, field, validator) {
-  if (!exactObject(value, [field, "nextCursor", "hasMore"])
-    || !Array.isArray(value[field]) || !validCursor(value.nextCursor)
-    || typeof value.hasMore !== "boolean"
-    || (value.hasMore ? value.nextCursor === null : value.nextCursor !== null)
-    || value[field].length > MAX_PAGE_LIMIT) failResponse();
+  if (
+    !exactObject(value, [field, "nextCursor", "hasMore"]) ||
+    !Array.isArray(value[field]) ||
+    !validCursor(value.nextCursor) ||
+    typeof value.hasMore !== "boolean" ||
+    (value.hasMore ? value.nextCursor === null : value.nextCursor !== null) ||
+    value[field].length > MAX_PAGE_LIMIT
+  )
+    failResponse();
   return {
     [field]: value[field].map(validator),
     nextCursor: value.nextCursor,
@@ -761,20 +1180,37 @@ function validatePageResult(value, field, validator) {
 function validateGap(value, result) {
   if (value === null) return null;
   if (value?.code === "CURSOR_GAP") {
-    if (!exactObject(value, ["code", "requestedAfterSeq", "baseSeq"])
-      || !Number.isSafeInteger(value.requestedAfterSeq) || value.requestedAfterSeq < 0
-      || value.baseSeq !== result.baseSeq || value.requestedAfterSeq >= value.baseSeq) failResponse();
+    if (
+      !exactObject(value, ["code", "requestedAfterSeq", "baseSeq"]) ||
+      !Number.isSafeInteger(value.requestedAfterSeq) ||
+      value.requestedAfterSeq < 0 ||
+      value.baseSeq !== result.baseSeq ||
+      value.requestedAfterSeq >= value.baseSeq
+    )
+      failResponse();
   } else if (value?.code === "STREAM_RESET") {
-    const authoritativeNullReset = value.requestedStreamId === null
-      && AUTHORITATIVE_NULL_RESET_GAPS.has(value)
-      && isAuthoritativeNullResetResult(result);
-    if (!exactObject(value, [
-      "code", "requestedStreamId", "currentStreamId", "requestedAfterSeq", "baseSeq", "latestSeq",
-    ]) || (!validUuid(value.requestedStreamId) && !authoritativeNullReset)
-      || value.currentStreamId !== result.streamId
-      || value.requestedStreamId === value.currentStreamId
-      || !Number.isSafeInteger(value.requestedAfterSeq) || value.requestedAfterSeq < 0
-      || value.baseSeq !== result.baseSeq || value.latestSeq !== result.latestSeq) failResponse();
+    const authoritativeNullReset =
+      value.requestedStreamId === null &&
+      AUTHORITATIVE_NULL_RESET_GAPS.has(value) &&
+      isAuthoritativeNullResetResult(result);
+    if (
+      !exactObject(value, [
+        "code",
+        "requestedStreamId",
+        "currentStreamId",
+        "requestedAfterSeq",
+        "baseSeq",
+        "latestSeq",
+      ]) ||
+      (!validUuid(value.requestedStreamId) && !authoritativeNullReset) ||
+      value.currentStreamId !== result.streamId ||
+      value.requestedStreamId === value.currentStreamId ||
+      !Number.isSafeInteger(value.requestedAfterSeq) ||
+      value.requestedAfterSeq < 0 ||
+      value.baseSeq !== result.baseSeq ||
+      value.latestSeq !== result.latestSeq
+    )
+      failResponse();
   } else failResponse();
   const gap = cloneCanonical(value);
   if (value.requestedStreamId === null) AUTHORITATIVE_NULL_RESET_GAPS.add(gap);
@@ -784,31 +1220,60 @@ function validateGap(value, result) {
 function terminalSnapshotRun(snapshot, runId) {
   if (!exactObject(snapshot, ["run"])) return null;
   let run;
-  try { run = validateRun(snapshot.run); } catch { return null; }
+  try {
+    run = validateRun(snapshot.run);
+  } catch {
+    return null;
+  }
   return run.id === runId && TERMINAL_WORK_RUN_STATUSES.has(run.status) ? run : null;
 }
 
 function isAuthoritativeNullResetResult(result) {
-  return result?.gap?.code === "STREAM_RESET"
-    && result.gap.requestedStreamId === null
-    && result.baseSeq === 0 && result.latestSeq === 0
-    && result.cursor === 0 && result.nextCursor === 0
-    && result.hasMore === false && Array.isArray(result.events) && result.events.length === 0
-    && terminalSnapshotRun(result.snapshot, result.runId) !== null;
+  return (
+    result?.gap?.code === "STREAM_RESET" &&
+    result.gap.requestedStreamId === null &&
+    result.baseSeq === 0 &&
+    result.latestSeq === 0 &&
+    result.cursor === 0 &&
+    result.nextCursor === 0 &&
+    result.hasMore === false &&
+    Array.isArray(result.events) &&
+    result.events.length === 0 &&
+    terminalSnapshotRun(result.snapshot, result.runId) !== null
+  );
 }
 
 function validateRunSubscribeResult(value) {
   const fields = [
-    "runId", "streamId", "events", "cursor", "nextCursor", "hasMore",
-    "baseSeq", "latestSeq", "gap", "snapshot",
+    "runId",
+    "streamId",
+    "events",
+    "cursor",
+    "nextCursor",
+    "hasMore",
+    "baseSeq",
+    "latestSeq",
+    "gap",
+    "snapshot",
   ];
-  if (!exactObject(value, fields) || !validOpaqueId(value.runId) || !validUuid(value.streamId)
-    || !Array.isArray(value.events) || value.events.length > MAX_PAGE_LIMIT
-    || !Number.isSafeInteger(value.cursor) || value.cursor < 0
-    || !Number.isSafeInteger(value.nextCursor) || value.nextCursor < value.cursor
-    || typeof value.hasMore !== "boolean" || !Number.isSafeInteger(value.baseSeq)
-    || value.baseSeq < 0 || !Number.isSafeInteger(value.latestSeq)
-    || value.latestSeq < value.baseSeq || value.nextCursor > value.latestSeq) failResponse();
+  if (
+    !exactObject(value, fields) ||
+    !validOpaqueId(value.runId) ||
+    !validUuid(value.streamId) ||
+    !Array.isArray(value.events) ||
+    value.events.length > MAX_PAGE_LIMIT ||
+    !Number.isSafeInteger(value.cursor) ||
+    value.cursor < 0 ||
+    !Number.isSafeInteger(value.nextCursor) ||
+    value.nextCursor < value.cursor ||
+    typeof value.hasMore !== "boolean" ||
+    !Number.isSafeInteger(value.baseSeq) ||
+    value.baseSeq < 0 ||
+    !Number.isSafeInteger(value.latestSeq) ||
+    value.latestSeq < value.baseSeq ||
+    value.nextCursor > value.latestSeq
+  )
+    failResponse();
   const gap = validateGap(value.gap, value);
   const snapshot = value.snapshot === null ? null : cloneCanonical(value.snapshot);
   if (snapshot !== null && jsonlBytes(snapshot) > MAX_ITEM_BYTES) {
@@ -817,14 +1282,27 @@ function validateRunSubscribeResult(value) {
   const events = value.events.map(validateRunEvent);
   let previousSeq = value.cursor;
   for (const item of events) {
-    if (item.runId !== value.runId || item.streamId !== value.streamId
-      || item.seq <= previousSeq || item.seq > value.latestSeq) failResponse();
+    if (
+      item.runId !== value.runId ||
+      item.streamId !== value.streamId ||
+      item.seq <= previousSeq ||
+      item.seq > value.latestSeq
+    )
+      failResponse();
     previousSeq = item.seq;
   }
   if (events.length > 0 && value.nextCursor !== events.at(-1).seq) failResponse();
-  if (events.length === 0 && value.gap === null && value.nextCursor !== value.cursor) failResponse();
-  if (gap !== null && (snapshot === null || events.length !== 0 || value.hasMore
-    || value.cursor !== value.latestSeq || value.nextCursor !== value.latestSeq)) failResponse();
+  if (events.length === 0 && value.gap === null && value.nextCursor !== value.cursor)
+    failResponse();
+  if (
+    gap !== null &&
+    (snapshot === null ||
+      events.length !== 0 ||
+      value.hasMore ||
+      value.cursor !== value.latestSeq ||
+      value.nextCursor !== value.latestSeq)
+  )
+    failResponse();
   if (gap === null && snapshot !== null) failResponse();
   if (value.hasMore && value.nextCursor >= value.latestSeq) failResponse();
   return {
@@ -856,15 +1334,23 @@ function validateChatServiceResult(method, result) {
   if (result && typeof result === "object" && VALIDATED_CHAT_RESULTS.get(result) === method) {
     return result;
   }
-  if (method === "profile.list") return markValidatedChatResult(method, validatePageResult(result, "profiles", validateProfile));
+  if (method === "profile.list")
+    return markValidatedChatResult(method, validatePageResult(result, "profiles", validateProfile));
   if (method === "chat.session.list") {
-    return markValidatedChatResult(method, validatePageResult(result, "sessions", validateListedSession));
+    return markValidatedChatResult(
+      method,
+      validatePageResult(result, "sessions", validateListedSession),
+    );
   }
   if (method === "chat.session.create") {
     if (!exactObject(result, ["session"])) failResponse();
     return { session: validateSession(result.session) };
   }
-  if (["chat.session.model.set", "chat.session.permission.set", "chat.session.settings.set"].includes(method)) {
+  if (
+    ["chat.session.model.set", "chat.session.permission.set", "chat.session.settings.set"].includes(
+      method,
+    )
+  ) {
     if (!exactObject(result, ["session"])) failResponse();
     return { session: validateSession(result.session) };
   }
@@ -876,68 +1362,110 @@ function validateChatServiceResult(method, result) {
     if (session !== null && session.sessionKey !== operation.sessionKey) failResponse();
     if (kind === "rename" && session !== null && session.title !== operation.title) failResponse();
     if (kind === "archive" && session?.status !== "archived") failResponse();
-    if (kind === "delete" && session !== null && session.status !== "delete_pending") failResponse();
+    if (kind === "delete" && session !== null && session.status !== "delete_pending")
+      failResponse();
     return { session, operation };
   }
   if (method === "chat.history.target") {
-    if (!exactObject(result, ["profileId", "runtimeBindingId"]) || !validOpaqueId(result.profileId)
-      || !(result.runtimeBindingId === null || validUuid(result.runtimeBindingId))) failResponse();
+    if (
+      !exactObject(result, ["profileId", "runtimeBindingId"]) ||
+      !validOpaqueId(result.profileId) ||
+      !(result.runtimeBindingId === null || validUuid(result.runtimeBindingId))
+    )
+      failResponse();
     return { profileId: result.profileId, runtimeBindingId: result.runtimeBindingId };
   }
-  if (method === "chat.history") return markValidatedChatResult(method, validatePageResult(result, "messages", validateHistoryItem));
+  if (method === "chat.history")
+    return markValidatedChatResult(
+      method,
+      validatePageResult(result, "messages", validateHistoryItem),
+    );
   if (method === "chat.continuation.group.get") {
-    if (!exactObject(result, ["target"]) || (result.target !== null
-      && !require("./continuation-interaction-evidence").validGroupContinuationTarget(result.target))) failResponse();
+    if (
+      !exactObject(result, ["target"]) ||
+      (result.target !== null &&
+        !require("./continuation-interaction-evidence").validGroupContinuationTarget(result.target))
+    )
+      failResponse();
     return cloneCanonical(result);
   }
   if (method === "chat.search") {
-    if (!exactObject(result, ["results", "truncated"]) || !Array.isArray(result.results)
-      || result.results.length > 50 || typeof result.truncated !== "boolean") failResponse();
+    if (
+      !exactObject(result, ["results", "truncated"]) ||
+      !Array.isArray(result.results) ||
+      result.results.length > 50 ||
+      typeof result.truncated !== "boolean"
+    )
+      failResponse();
     for (const item of result.results) {
-      if (!exactObject(item, ["sessionKey", "messageId", "role", "ts", "snippet"])
-        || !validUuid(item.sessionKey) || !validString(item.messageId, 512)
-        || !["user", "assistant"].includes(item.role) || !validTimestamp(item.ts)
-        || !validString(item.snippet, 1024)) failResponse();
+      if (
+        !exactObject(item, ["sessionKey", "messageId", "role", "ts", "snippet"]) ||
+        !validUuid(item.sessionKey) ||
+        !validString(item.messageId, 512) ||
+        !["user", "assistant"].includes(item.role) ||
+        !validTimestamp(item.ts) ||
+        !validString(item.snippet, 1024)
+      )
+        failResponse();
     }
     return cloneCanonical(result);
   }
   if (method === "chat.command.list") {
-    if (!exactObject(result, ["supported", "reason", "commands"])
-      || typeof result.supported !== "boolean"
-      || !validString(result.reason, 1024, true)
-      || !Array.isArray(result.commands) || result.commands.length > 256
-      || (!result.supported && result.reason === null)
-      || (!result.supported && result.commands.length !== 0)) failResponse();
+    if (
+      !exactObject(result, ["supported", "reason", "commands"]) ||
+      typeof result.supported !== "boolean" ||
+      !validString(result.reason, 1024, true) ||
+      !Array.isArray(result.commands) ||
+      result.commands.length > 256 ||
+      (!result.supported && result.reason === null) ||
+      (!result.supported && result.commands.length !== 0)
+    )
+      failResponse();
     const commands = result.commands.map(validateRuntimeCommand);
     const commandNames = commands.flatMap((command) => [command.name, ...command.aliases]);
     if (new Set(commandNames).size !== commandNames.length) failResponse();
     return { supported: result.supported, reason: result.reason, commands };
   }
   if (method === "chat.command.exec") {
-    if (!exactObject(result, ["kind", "text", "warning"])
-      || !["output", "send", "prefill"].includes(result.kind)
-      || !validString(result.text, MAX_FRAME_BYTES)
-      || !validString(result.warning, 16 * 1024, true)) failResponse();
+    if (
+      !exactObject(result, ["kind", "text", "warning"]) ||
+      !["output", "send", "prefill"].includes(result.kind) ||
+      !validString(result.text, MAX_FRAME_BYTES) ||
+      !validString(result.warning, 16 * 1024, true)
+    )
+      failResponse();
     return cloneCanonical(result);
   }
   if (method === "chat.send.accept" || method === "chat.send.cancel") {
     const fields = ["version", "operationId", "sessionKey", "runId", "acceptedAt"];
-    if (!exactObject(result, fields) || result.version !== 1
-      || !validOpaqueId(result.operationId) || !validUuid(result.sessionKey)
-      || !validOpaqueId(result.runId) || !Number.isSafeInteger(result.acceptedAt) || result.acceptedAt < 0) failResponse();
+    if (
+      !exactObject(result, fields) ||
+      result.version !== 1 ||
+      !validOpaqueId(result.operationId) ||
+      !validUuid(result.sessionKey) ||
+      !validOpaqueId(result.runId) ||
+      !Number.isSafeInteger(result.acceptedAt) ||
+      result.acceptedAt < 0
+    )
+      failResponse();
     return cloneCanonical(result);
   }
   if (method === "chat.send") {
-    if (!exactObject(result, ["disposition", "reason", "run"])
-      || !["started", "queued", "completed"].includes(result.disposition)
-      || !validString(result.reason, 128, true)
-      || (result.disposition === "started" && result.reason !== null)
-      || (result.disposition === "completed" && result.reason !== null)
-      || (result.disposition === "queued" && result.reason === null)) failResponse();
+    if (
+      !exactObject(result, ["disposition", "reason", "run"]) ||
+      !["started", "queued", "completed"].includes(result.disposition) ||
+      !validString(result.reason, 128, true) ||
+      (result.disposition === "started" && result.reason !== null) ||
+      (result.disposition === "completed" && result.reason !== null) ||
+      (result.disposition === "queued" && result.reason === null)
+    )
+      failResponse();
     const run = validateRun(result.run);
-    if ((result.disposition === "queued" && run.status !== "queued")
-      || (result.disposition === "started" && !ACTIVE_WORK_RUN_STATUSES.has(run.status))
-      || (result.disposition === "completed" && !TERMINAL_WORK_RUN_STATUSES.has(run.status))) {
+    if (
+      (result.disposition === "queued" && run.status !== "queued") ||
+      (result.disposition === "started" && !ACTIVE_WORK_RUN_STATUSES.has(run.status)) ||
+      (result.disposition === "completed" && !TERMINAL_WORK_RUN_STATUSES.has(run.status))
+    ) {
       failResponse();
     }
     return { disposition: result.disposition, reason: result.reason, run };
@@ -945,33 +1473,53 @@ function validateChatServiceResult(method, result) {
   if (method === "chat.operation.get" || method === "chat.operation.reconcile") {
     if (result?.status === "accepted") {
       if (!exactObject(result, ["status", "run", "receipt"]) || result.run !== null) failResponse();
-      return { status: "accepted", run: null, receipt: validateChatServiceResult("chat.send.accept", result.receipt) };
+      return {
+        status: "accepted",
+        run: null,
+        receipt: validateChatServiceResult("chat.send.accept", result.receipt),
+      };
     }
-    if (!exactObject(result, ["status", "run"])
-      || !(method === "chat.operation.reconcile" ? ["found", "unresolved", "not_admitted"] : ["found", "unresolved"]).includes(result.status)
-      || (result.status !== "found" && result.run !== null)
-      || (result.status === "found" && result.run === null)) failResponse();
+    if (
+      !exactObject(result, ["status", "run"]) ||
+      !(
+        method === "chat.operation.reconcile"
+          ? ["found", "unresolved", "not_admitted"]
+          : ["found", "unresolved"]
+      ).includes(result.status) ||
+      (result.status !== "found" && result.run !== null) ||
+      (result.status === "found" && result.run === null)
+    )
+      failResponse();
     return { status: result.status, run: result.run === null ? null : validateRun(result.run) };
   }
   if (method === "chat.steer") {
-    if (!exactObject(result, ["accepted", "runId", "turnId"])
-      || result.accepted !== true || !validOpaqueId(result.runId)
-      || !validString(result.turnId, 256, true)) failResponse();
+    if (
+      !exactObject(result, ["accepted", "runId", "turnId"]) ||
+      result.accepted !== true ||
+      !validOpaqueId(result.runId) ||
+      !validString(result.turnId, 256, true)
+    )
+      failResponse();
     return cloneCanonical(result);
   }
   if (method === "chat.abort") {
     if (!exactObject(result, ["run"])) failResponse();
     return { run: result.run === null ? null : validateRun(result.run) };
   }
-  if (method === "run.list") return markValidatedChatResult(method, validatePageResult(result, "runs", validateRun));
+  if (method === "run.list")
+    return markValidatedChatResult(method, validatePageResult(result, "runs", validateRun));
   if (method === "run.get") {
     if (!exactObject(result, ["run"])) failResponse();
     return { run: validateRun(result.run) };
   }
   if (method === "run.subscribe") return validateRunSubscribeResult(result);
   if (method === "run.approval.respond" || method === "run.input.respond") {
-    if (!exactObject(result, ["requestId", "state", "run"])
-      || !validOpaqueId(result.requestId) || result.state !== "responded") failResponse();
+    if (
+      !exactObject(result, ["requestId", "state", "run"]) ||
+      !validOpaqueId(result.requestId) ||
+      result.state !== "responded"
+    )
+      failResponse();
     return { requestId: result.requestId, state: "responded", run: validateRun(result.run) };
   }
   failResponse();
@@ -982,7 +1530,11 @@ function stableJson(value) {
   function sort(entry) {
     if (Array.isArray(entry)) return entry.map(sort);
     if (!entry || typeof entry !== "object") return entry;
-    return Object.fromEntries(Object.keys(entry).sort().map((key) => [key, sort(entry[key])]));
+    return Object.fromEntries(
+      Object.keys(entry)
+        .sort()
+        .map((key) => [key, sort(entry[key])]),
+    );
   }
   const encoded = JSON.stringify(sort(canonical));
   if (Buffer.byteLength(encoded, "utf8") > MAX_QUERY_BYTES) failParams();
@@ -996,7 +1548,9 @@ function queryDigest(query) {
 function createQueryCursorCodec(options = {}) {
   const secret = Buffer.isBuffer(options.secret)
     ? Buffer.from(options.secret)
-    : typeof options.secret === "string" ? Buffer.from(options.secret, "utf8") : null;
+    : typeof options.secret === "string"
+      ? Buffer.from(options.secret, "utf8")
+      : null;
   if (!secret || secret.length < 32 || secret.length > 1024) {
     throw new TypeError("cursor secret 必须是 32..1024 bytes");
   }
@@ -1005,20 +1559,29 @@ function createQueryCursorCodec(options = {}) {
   }
   return Object.freeze({
     encode(input) {
-      if (!exactObject(input, ["query", "position"])
-        || !validString(input.position, MAX_POSITION_BYTES)) failParams();
-      const payload = Buffer.from(JSON.stringify({
-        v: 1,
-        q: queryDigest(input.query),
-        p: input.position,
-      }), "utf8");
+      if (
+        !exactObject(input, ["query", "position"]) ||
+        !validString(input.position, MAX_POSITION_BYTES)
+      )
+        failParams();
+      const payload = Buffer.from(
+        JSON.stringify({
+          v: 1,
+          q: queryDigest(input.query),
+          p: input.position,
+        }),
+        "utf8",
+      );
       const cursor = `${payload.toString("base64url")}.${sign(payload).toString("base64url")}`;
       if (Buffer.byteLength(cursor, "utf8") > MAX_CURSOR_BYTES) failParams();
       return cursor;
     },
     decode(cursor, expectedQuery) {
-      if (!validString(cursor, MAX_CURSOR_BYTES)
-        || Buffer.byteLength(cursor, "utf8") > MAX_CURSOR_BYTES) failParams();
+      if (
+        !validString(cursor, MAX_CURSOR_BYTES) ||
+        Buffer.byteLength(cursor, "utf8") > MAX_CURSOR_BYTES
+      )
+        failParams();
       const parts = cursor.split(".");
       if (parts.length !== 2 || parts.some((part) => !/^[A-Za-z0-9_-]+$/u.test(part))) failParams();
       let payload;
@@ -1026,14 +1589,28 @@ function createQueryCursorCodec(options = {}) {
       try {
         payload = Buffer.from(parts[0], "base64url");
         signature = Buffer.from(parts[1], "base64url");
-      } catch { failParams(); }
-      if (payload.toString("base64url") !== parts[0]
-        || signature.toString("base64url") !== parts[1]
-        || signature.length !== 32 || !crypto.timingSafeEqual(signature, sign(payload))) failParams();
+      } catch {
+        failParams();
+      }
+      if (
+        payload.toString("base64url") !== parts[0] ||
+        signature.toString("base64url") !== parts[1] ||
+        signature.length !== 32 ||
+        !crypto.timingSafeEqual(signature, sign(payload))
+      )
+        failParams();
       let parsed;
-      try { parsed = JSON.parse(payload.toString("utf8")); } catch { failParams(); }
-      if (!exactObject(parsed, ["v", "q", "p"]) || parsed.v !== 1
-        || parsed.q !== queryDigest(expectedQuery) || !validString(parsed.p, MAX_POSITION_BYTES)) {
+      try {
+        parsed = JSON.parse(payload.toString("utf8"));
+      } catch {
+        failParams();
+      }
+      if (
+        !exactObject(parsed, ["v", "q", "p"]) ||
+        parsed.v !== 1 ||
+        parsed.q !== queryDigest(expectedQuery) ||
+        !validString(parsed.p, MAX_POSITION_BYTES)
+      ) {
         failParams();
       }
       return { position: parsed.p };
@@ -1073,20 +1650,33 @@ function validateListItem(method, item) {
 
 function paginateChatServiceItems(options = {}) {
   const field = PAGED_METHOD_FIELDS[options.method];
-  if (!field || !Array.isArray(options.entries)
-    || !options.cursorCodec || typeof options.cursorCodec.encode !== "function"
-    || typeof options.cursorCodec.decode !== "function") failResponse();
+  if (
+    !field ||
+    !Array.isArray(options.entries) ||
+    !options.cursorCodec ||
+    typeof options.cursorCodec.encode !== "function" ||
+    typeof options.cursorCodec.decode !== "function"
+  )
+    failResponse();
   const params = validateChatServiceParams(options.method, options.params);
-  if (responseFrameBytes(options.responseId, pageResult(field, [], null, false)) > MAX_FRAME_BYTES) {
+  if (
+    responseFrameBytes(options.responseId, pageResult(field, [], null, false)) > MAX_FRAME_BYTES
+  ) {
     throw protocolError("RESPONSE_TOO_LARGE");
   }
   const seen = new Set();
-  const entries = options.entries.map((entry) => {
-    if (!exactObject(entry, ["key", "item"]) || !validString(entry.key, MAX_POSITION_BYTES)
-      || seen.has(entry.key)) failResponse();
-    seen.add(entry.key);
-    return { key: entry.key, item: validateListItem(options.method, entry.item) };
-  }).sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  const entries = options.entries
+    .map((entry) => {
+      if (
+        !exactObject(entry, ["key", "item"]) ||
+        !validString(entry.key, MAX_POSITION_BYTES) ||
+        seen.has(entry.key)
+      )
+        failResponse();
+      seen.add(entry.key);
+      return { key: entry.key, item: validateListItem(options.method, entry.item) };
+    })
+    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   const query = queryForPage(options.method, params);
   let position = null;
   if (params.cursor !== null) {
@@ -1100,14 +1690,18 @@ function paginateChatServiceItems(options = {}) {
     }
   }
   const available = position === null ? entries : entries.filter((entry) => entry.key > position);
-  const candidates = available.slice(0, params.limit).map(entry => entry.item);
-  const emptyFrameBytes = responseFrameBytes(options.responseId, pageResult(field, [], null, false));
+  const candidates = available.slice(0, params.limit).map((entry) => entry.item);
+  const emptyFrameBytes = responseFrameBytes(
+    options.responseId,
+    pageResult(field, [], null, false),
+  );
   // Reserve headroom for cursor + `"hasMore":true` delta so we stop cleanly near MAX_FRAME_BYTES.
-  const finalize = selected => {
+  const finalize = (selected) => {
     while (selected.length > 0) {
       const hasMore = selected.length < available.length;
       const nextCursor = hasMore
-        ? options.cursorCodec.encode({ query, position: available[selected.length - 1].key }) : null;
+        ? options.cursorCodec.encode({ query, position: available[selected.length - 1].key })
+        : null;
       const result = pageResult(field, selected, nextCursor, hasMore);
       if (responseFrameBytes(options.responseId, result) <= MAX_FRAME_BYTES) {
         return validateChatServiceResult(options.method, result);
@@ -1143,7 +1737,7 @@ function paginateChatServiceItems(options = {}) {
   const PROJECTION_CHUNK_SIZE = 20;
   if (candidates.length <= PROJECTION_CHUNK_SIZE) {
     const projected = options.projectPage(candidates);
-    const finish = current => {
+    const finish = (current) => {
       if (!Array.isArray(current) || current.length !== candidates.length) failResponse();
       const selected = [];
       appendBatch(selected, { bytes: emptyFrameBytes }, current, true);
@@ -1168,18 +1762,31 @@ function paginateChatServiceItems(options = {}) {
 function validateRawSubscription(subscription) {
   if (!ownDataObject(subscription)) failResponse();
   const required = [
-    "runId", "streamId", "events", "gap", "snapshot", "baseSeq", "latestSeq", "nextSeq",
+    "runId",
+    "streamId",
+    "events",
+    "gap",
+    "snapshot",
+    "baseSeq",
+    "latestSeq",
+    "nextSeq",
   ];
   const allowed = new Set([...required, "unsubscribe"]);
-  if (!required.every((field) => Object.prototype.hasOwnProperty.call(subscription, field))
-    || Object.keys(subscription).some((field) => !allowed.has(field))
-    || (Object.prototype.hasOwnProperty.call(subscription, "unsubscribe")
-      && typeof subscription.unsubscribe !== "function")
-    || !validOpaqueId(subscription.runId) || !validUuid(subscription.streamId)
-    || !Array.isArray(subscription.events) || !Number.isSafeInteger(subscription.baseSeq)
-    || subscription.baseSeq < 0 || !Number.isSafeInteger(subscription.latestSeq)
-    || subscription.latestSeq < subscription.baseSeq
-    || subscription.nextSeq !== subscription.latestSeq + 1) failResponse();
+  if (
+    !required.every((field) => Object.prototype.hasOwnProperty.call(subscription, field)) ||
+    Object.keys(subscription).some((field) => !allowed.has(field)) ||
+    (Object.prototype.hasOwnProperty.call(subscription, "unsubscribe") &&
+      typeof subscription.unsubscribe !== "function") ||
+    !validOpaqueId(subscription.runId) ||
+    !validUuid(subscription.streamId) ||
+    !Array.isArray(subscription.events) ||
+    !Number.isSafeInteger(subscription.baseSeq) ||
+    subscription.baseSeq < 0 ||
+    !Number.isSafeInteger(subscription.latestSeq) ||
+    subscription.latestSeq < subscription.baseSeq ||
+    subscription.nextSeq !== subscription.latestSeq + 1
+  )
+    failResponse();
 }
 
 function expectedGapFor(params, subscription) {
@@ -1194,24 +1801,39 @@ function expectedGapFor(params, subscription) {
     };
   }
   if (params.afterSeq < subscription.baseSeq) {
-    return { code: "CURSOR_GAP", requestedAfterSeq: params.afterSeq, baseSeq: subscription.baseSeq };
+    return {
+      code: "CURSOR_GAP",
+      requestedAfterSeq: params.afterSeq,
+      baseSeq: subscription.baseSeq,
+    };
   }
   return null;
 }
 
 function isAuthoritativeNullResetSubscription(params, subscription) {
   const gap = subscription.gap;
-  return params.streamId === null
-    && exactObject(gap, [
-      "code", "requestedStreamId", "currentStreamId", "requestedAfterSeq", "baseSeq", "latestSeq",
-    ])
-    && gap.code === "STREAM_RESET" && gap.requestedStreamId === null
-    && gap.currentStreamId === subscription.streamId
-    && gap.requestedAfterSeq === params.afterSeq
-    && gap.baseSeq === 0 && gap.latestSeq === 0
-    && subscription.baseSeq === 0 && subscription.latestSeq === 0 && subscription.nextSeq === 1
-    && subscription.events.length === 0
-    && terminalSnapshotRun(subscription.snapshot, subscription.runId) !== null;
+  return (
+    params.streamId === null &&
+    exactObject(gap, [
+      "code",
+      "requestedStreamId",
+      "currentStreamId",
+      "requestedAfterSeq",
+      "baseSeq",
+      "latestSeq",
+    ]) &&
+    gap.code === "STREAM_RESET" &&
+    gap.requestedStreamId === null &&
+    gap.currentStreamId === subscription.streamId &&
+    gap.requestedAfterSeq === params.afterSeq &&
+    gap.baseSeq === 0 &&
+    gap.latestSeq === 0 &&
+    subscription.baseSeq === 0 &&
+    subscription.latestSeq === 0 &&
+    subscription.nextSeq === 1 &&
+    subscription.events.length === 0 &&
+    terminalSnapshotRun(subscription.snapshot, subscription.runId) !== null
+  );
 }
 
 function sameJson(left, right) {
@@ -1255,8 +1877,13 @@ function paginateRunSubscription(options = {}) {
   const available = subscription.events.map(validateRunEvent);
   let previous = params.afterSeq;
   for (const item of available) {
-    if (item.runId !== params.runId || item.streamId !== subscription.streamId
-      || item.seq <= previous || item.seq > subscription.latestSeq) failResponse();
+    if (
+      item.runId !== params.runId ||
+      item.streamId !== subscription.streamId ||
+      item.seq <= previous ||
+      item.seq > subscription.latestSeq
+    )
+      failResponse();
     previous = item.seq;
   }
   const selected = [];
@@ -1300,20 +1927,30 @@ function paginateRunSubscription(options = {}) {
 function mapChatServiceError(error) {
   const internalCode = typeof error?.code === "string" ? error.code : "";
   let publicCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, internalCode)
-    ? internalCode : DIRECT_INTERNAL_ERROR_MAP[internalCode];
-  if (!publicCode && (internalCode.startsWith("CODEX_")
-    || internalCode.startsWith("RPC_")
-    || internalCode.startsWith("PROVIDER_RUNTIME_"))) publicCode = "BACKEND_NOT_READY";
-  if (!publicCode && (internalCode.startsWith("PENDING_COMMAND_")
-    || internalCode.startsWith("WRITER_LEASE_")
-    || internalCode.startsWith("PRIVATE_FILE_")
-    || internalCode.startsWith("UNSAFE_")
-    || internalCode.includes("PATH")
-    || internalCode.endsWith("_STORE_CORRUPT")
-    || internalCode.endsWith("_WRITE_FAILED")
-    || internalCode.endsWith("_STORE_CLOSED")
-    || internalCode === "LEASE_RELEASE_FAILED")) publicCode = "SERVICE_UNAVAILABLE";
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
+    ? internalCode
+    : DIRECT_INTERNAL_ERROR_MAP[internalCode];
+  if (
+    !publicCode &&
+    (internalCode.startsWith("CODEX_") ||
+      internalCode.startsWith("RPC_") ||
+      internalCode.startsWith("PROVIDER_RUNTIME_"))
+  )
+    publicCode = "BACKEND_NOT_READY";
+  if (
+    !publicCode &&
+    (internalCode.startsWith("PENDING_COMMAND_") ||
+      internalCode.startsWith("WRITER_LEASE_") ||
+      internalCode.startsWith("PRIVATE_FILE_") ||
+      internalCode.startsWith("UNSAFE_") ||
+      internalCode.includes("PATH") ||
+      internalCode.endsWith("_STORE_CORRUPT") ||
+      internalCode.endsWith("_WRITE_FAILED") ||
+      internalCode.endsWith("_STORE_CLOSED") ||
+      internalCode === "LEASE_RELEASE_FAILED")
+  )
+    publicCode = "SERVICE_UNAVAILABLE";
+  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode))
+    publicCode = "INTERNAL_ERROR";
   return Object.freeze({ code: publicCode, message: PUBLIC_MESSAGES[publicCode] });
 }
 

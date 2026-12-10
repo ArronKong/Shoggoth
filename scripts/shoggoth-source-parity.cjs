@@ -13,22 +13,45 @@ const { createTransformer } = require("app-builder-lib/out/fileTransformer");
 const source = path.resolve(__dirname, "..");
 
 async function verify({ archive, output, arch }) {
-  assert.ok(path.isAbsolute(archive) && path.isAbsolute(output), "absolute archive/output paths required");
+  assert.ok(
+    path.isAbsolute(archive) && path.isAbsolute(output),
+    "absolute archive/output paths required",
+  );
   assert.ok(["arm64", "x64"].includes(arch), "supported architecture required");
-  const config = require("js-yaml").load(fs.readFileSync(path.join(source, "electron-builder.yml"), "utf8"));
-  const matcher = getMainFileMatchers(source, path.dirname(archive), value => value.replaceAll("${arch}", arch),
-    config.mac, { info: { config, projectDir: source, buildResourcesDir: "build", isPrepackedAppAsar: false,
-      debugLogger: { isEnabled: false } } }, path.dirname(path.dirname(path.dirname(archive))), false)[0];
-  const filter = matcher.createFilter(), transform = createTransformer(source, config, null, null);
+  const config = require("js-yaml").load(
+    fs.readFileSync(path.join(source, "electron-builder.yml"), "utf8"),
+  );
+  const matcher = getMainFileMatchers(
+    source,
+    path.dirname(archive),
+    (value) => value.replaceAll("${arch}", arch),
+    config.mac,
+    {
+      info: {
+        config,
+        projectDir: source,
+        buildResourcesDir: "build",
+        isPrepackedAppAsar: false,
+        debugLogger: { isEnabled: false },
+      },
+    },
+    path.dirname(path.dirname(path.dirname(archive))),
+    false,
+  )[0];
+  const filter = matcher.createFilter(),
+    transform = createTransformer(source, config, null, null);
   const files = [];
   function walk(directory) {
     for (const name of fs.readdirSync(directory).sort()) {
-      const file = path.join(directory, name), stat = fs.lstatSync(file);
+      const file = path.join(directory, name),
+        stat = fs.lstatSync(file);
       if (stat.isDirectory()) walk(file);
       else if (stat.isFile() && filter(file, stat)) files.push(file);
     }
   }
-  walk(path.join(source, "app")); walk(path.join(source, "schemas")); files.push(path.join(source, "package.json"));
+  walk(path.join(source, "app"));
+  walk(path.join(source, "schemas"));
+  files.push(path.join(source, "package.json"));
   const hashes = {};
   for (const file of files) {
     const relative = path.relative(source, file);
@@ -40,24 +63,43 @@ async function verify({ archive, output, arch }) {
   }
   for (const entry of asar.listPackage(archive)) {
     const relative = entry.replace(/^\//u, "");
-    if ((relative.startsWith("app/") || relative.startsWith("schemas/")) && !asar.statFile(archive, relative).files) {
+    if (
+      (relative.startsWith("app/") || relative.startsWith("schemas/")) &&
+      !asar.statFile(archive, relative).files
+    ) {
       assert.ok(hashes[relative], `unexpected packaged source: ${relative}`);
     }
   }
-  const result = { version: 1, appVersion: require("../package.json").version, arch, source, archive,
-    evidence: "package-source-parity", matchedFiles: files.length, usesElectronBuilderFilter: true,
-    sourceSetSha256: crypto.createHash("sha256").update(JSON.stringify(hashes)).digest("hex"), hashes };
+  const result = {
+    version: 1,
+    appVersion: require("../package.json").version,
+    arch,
+    source,
+    archive,
+    evidence: "package-source-parity",
+    matchedFiles: files.length,
+    usesElectronBuilderFilter: true,
+    sourceSetSha256: crypto.createHash("sha256").update(JSON.stringify(hashes)).digest("hex"),
+    hashes,
+  };
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-  console.log(JSON.stringify({ matchedFiles: files.length, sourceSetSha256: result.sourceSetSha256, output }));
+  console.log(
+    JSON.stringify({ matchedFiles: files.length, sourceSetSha256: result.sourceSetSha256, output }),
+  );
   return result;
 }
 
 if (require.main === module) {
   const [archive, output, arch = process.arch, ...extra] = process.argv.slice(2);
-  Promise.resolve().then(() => {
-    assert.equal(extra.length, 0, "usage: archive output [arm64|x64]");
-    return verify({ archive, output, arch });
-  }).catch(error => { console.error(error.message); process.exitCode = 1; });
+  Promise.resolve()
+    .then(() => {
+      assert.equal(extra.length, 0, "usage: archive output [arm64|x64]");
+      return verify({ archive, output, arch });
+    })
+    .catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
 }
 module.exports = { verify };

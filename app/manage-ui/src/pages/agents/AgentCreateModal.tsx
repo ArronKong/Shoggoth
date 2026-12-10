@@ -6,13 +6,20 @@ import Modal, { ModalSection } from "../../components/Modal";
 import { useToast } from "../../components/ui";
 import { classifyAgentCreateError } from "../../lib/agent-create-error";
 import { avatarPresetPng, uploadAvatar } from "../../lib/avatar";
-import { lifecycleOperation, retainLifecycleOperation, type LifecycleRetryOperation } from "../../lib/agentLifecycleOperation";
+import {
+  lifecycleOperation,
+  retainLifecycleOperation,
+  type LifecycleRetryOperation,
+} from "../../lib/agentLifecycleOperation";
 import { measureTelemetry } from "../../lib/productTelemetry";
 import { useAvatarPresetLibrary } from "../../lib/useAvatarPresetLibrary";
 import { usePageCache } from "../../lib/usePageCache";
 import type { AgentCreationModel, BackendDescriptor } from "../../types";
 import ChatModelMenu from "../ChatModelMenu";
-import AgentCreateIdentity, { CREATE_AVATAR_PRESET_COUNT, type CreateAvatar } from "./AgentCreateIdentity";
+import AgentCreateIdentity, {
+  CREATE_AVATAR_PRESET_COUNT,
+  type CreateAvatar,
+} from "./AgentCreateIdentity";
 import form from "./AgentCreateModal.module.css";
 import s from "../AgentsPage.module.css";
 
@@ -25,7 +32,11 @@ function emptyCreateDraft() {
   };
 }
 
-export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
+export default function AgentCreateModal({
+  descriptor,
+  onClose,
+  onCreated,
+}: {
   descriptor: BackendDescriptor;
   onClose(): void;
   onCreated(id: string | null, avatarSaved?: boolean): void | Promise<void>;
@@ -37,8 +48,11 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
   const canChooseModel = descriptor.surfaces.runtimeBindings === true || backend === "openclaw";
   const [open, setOpen] = useState(true);
   const submitting = useRef(false);
-  const catalog = usePageCache(`agents:creation-models:${backend}`, () => getAgentCreationModels(backend),
-    { enabled: false, loadingOnEmptyRefresh: true });
+  const catalog = usePageCache(
+    `agents:creation-models:${backend}`,
+    () => getAgentCreationModels(backend),
+    { enabled: false, loadingOnEmptyRefresh: true },
+  );
   const modelLabelId = useId();
   const [createDraft, setCreateDraft] = useState(emptyCreateDraft);
   const [createNameConflict, setCreateNameConflict] = useState<string | null>(null);
@@ -49,8 +63,12 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
   const [savingCreate, setSavingCreate] = useState(false);
   const presets = useAvatarPresetLibrary(CREATE_AVATAR_PRESET_COUNT);
   const [chosenAvatar, setChosenAvatar] = useState<CreateAvatar | null>(null);
-  const defaultPresetId = presets.library && presets.library !== "unavailable" ? presets.library.initialPresetId : undefined;
-  const avatar: CreateAvatar | null = chosenAvatar ?? (defaultPresetId ? { kind: "preset", id: defaultPresetId } : null);
+  const defaultPresetId =
+    presets.library && presets.library !== "unavailable"
+      ? presets.library.initialPresetId
+      : undefined;
+  const avatar: CreateAvatar | null =
+    chosenAvatar ?? (defaultPresetId ? { kind: "preset", id: defaultPresetId } : null);
   const waitingForPreset = !avatar && presets.library === null;
   const [preparingAvatar, setPreparingAvatar] = useState(false);
   const [avatarReadFailed, setAvatarReadFailed] = useState(false);
@@ -58,6 +76,7 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
   const locked = savingCreate || preparingAvatar || !!pendingAvatar;
   const createOperationRef = useRef<LifecycleRetryOperation | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     createOperationRef.current = null;
   }, [backend, createDraft]);
@@ -78,55 +97,89 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
   const finish = (id: string | null, avatarSaved = false) => {
     toast.success(t("agents.created"));
     setOpen(false);
-    void Promise.resolve(onCreated(id, avatarSaved)).catch(error => toast.error(String(error)));
+    void Promise.resolve(onCreated(id, avatarSaved)).catch((error) => toast.error(String(error)));
   };
   const saveCreate = async () => {
-    if (submitting.current || preparingAvatar || waitingForPreset || !descriptor.agentLifecycle?.create || modelRejected) return;
+    if (
+      submitting.current ||
+      preparingAvatar ||
+      waitingForPreset ||
+      !descriptor.agentLifecycle?.create ||
+      modelRejected
+    )
+      return;
     submitting.current = true;
     setSavingCreate(true);
     try {
       if (pendingAvatar) {
-        if (await saveAvatar(pendingAvatar.agentId, pendingAvatar.png)) finish(pendingAvatar.agentId, true);
+        if (await saveAvatar(pendingAvatar.agentId, pendingAvatar.png))
+          finish(pendingAvatar.agentId, true);
         return;
       }
       if (!createDraft.name.trim()) throw new Error(t("agents.nameRequired"));
       let png = avatar?.kind === "upload" ? avatar.png : null;
       if (avatar?.kind === "preset") {
         setAvatarReadFailed(false);
-        try { png = await avatarPresetPng(avatar.id); }
-        catch { setAvatarReadFailed(true); return; }
+        try {
+          png = await avatarPresetPng(avatar.id);
+        } catch {
+          setAvatarReadFailed(true);
+          return;
+        }
       }
-      const target = JSON.stringify([backend, createDraft.name.trim(), selected?.runtimeAccountId,
-        selected?.provider, selected?.id, selected?.modelProviderRef]);
-      const operation = createOperationRef.current?.target === target
-        ? createOperationRef.current : lifecycleOperation("agent-create", target);
+      const target = JSON.stringify([
+        backend,
+        createDraft.name.trim(),
+        selected?.runtimeAccountId,
+        selected?.provider,
+        selected?.id,
+        selected?.modelProviderRef,
+      ]);
+      const operation =
+        createOperationRef.current?.target === target
+          ? createOperationRef.current
+          : lifecycleOperation("agent-create", target);
       createOperationRef.current = operation;
       const spec = hasAgentHarness
         ? {
             name: createDraft.name.trim(),
-            ...(selected?.runtimeAccountId ? { initialModel: {
-              runtimeAccountId: selected.runtimeAccountId, model: selected.id, modelProviderRef: selected.modelProviderRef,
-            } } : {}),
+            ...(selected?.runtimeAccountId
+              ? {
+                  initialModel: {
+                    runtimeAccountId: selected.runtimeAccountId,
+                    model: selected.id,
+                    modelProviderRef: selected.modelProviderRef,
+                  },
+                }
+              : {}),
           }
         : backend === "openclaw"
-        ? {
-            name: createDraft.name.trim(),
-            model: selected ? (selected.provider ? `${selected.provider}/${selected.id}` : selected.id) : undefined,
-          }
-        : {
-            name: createDraft.name,
-            cloneFromDefault: createDraft.cloneFromDefault,
-            noSkills: createDraft.noSkills,
-          };
-      const created = await measureTelemetry("agent_create", backend, () => createAgent(backend, {
-        ...spec,
-        operationId: operation.operationId,
-        createdAt: operation.createdAt,
-      }));
+          ? {
+              name: createDraft.name.trim(),
+              model: selected
+                ? selected.provider
+                  ? `${selected.provider}/${selected.id}`
+                  : selected.id
+                : undefined,
+            }
+          : {
+              name: createDraft.name,
+              cloneFromDefault: createDraft.cloneFromDefault,
+              noSkills: createDraft.noSkills,
+            };
+      const created = await measureTelemetry("agent_create", backend, () =>
+        createAgent(backend, {
+          ...spec,
+          operationId: operation.operationId,
+          createdAt: operation.createdAt,
+        }),
+      );
       createOperationRef.current = null;
-      const createdId = created && typeof created === "object" && "id" in created && typeof created.id === "string"
-        ? created.id : null;
-      if (png && createdId && !await saveAvatar(createdId, png)) return;
+      const createdId =
+        created && typeof created === "object" && "id" in created && typeof created.id === "string"
+          ? created.id
+          : null;
+      if (png && createdId && !(await saveAvatar(createdId, png))) return;
       if (png && !createdId) toast.error(t("agents.avatarMissingId"));
       finish(createdId, Boolean(png && createdId));
     } catch (e) {
@@ -153,7 +206,9 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
     <Modal
       open={open}
       dismissible={!savingCreate}
-      onOpenChangeComplete={isOpen => { if (!isOpen) onClose(); }}
+      onOpenChangeComplete={(isOpen) => {
+        if (!isOpen) onClose();
+      }}
       onClose={dismiss}
       title={t("agents.createTitle")}
       width={512}
@@ -161,21 +216,51 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
       bodyClassName={form.body}
       footer={
         <>
-          <button className="btn-secondary" onClick={dismiss} disabled={savingCreate}>
+          <button type="button" className="btn-secondary" onClick={dismiss} disabled={savingCreate}>
             {t(pendingAvatar ? "common.close" : "common.cancel")}
           </button>
-          <button className="btn-primary" onClick={saveCreate}
-            disabled={savingCreate || preparingAvatar || waitingForPreset || modelRejected || !createDraft.name.trim()}>
-            {t(pendingAvatar ? (savingCreate ? "common.saving" : "agents.retryAvatar") : savingCreate ? "agents.creating" : "agents.create")}
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={saveCreate}
+            disabled={
+              savingCreate ||
+              preparingAvatar ||
+              waitingForPreset ||
+              modelRejected ||
+              !createDraft.name.trim()
+            }
+          >
+            {t(
+              pendingAvatar
+                ? savingCreate
+                  ? "common.saving"
+                  : "agents.retryAvatar"
+                : savingCreate
+                  ? "agents.creating"
+                  : "agents.create",
+            )}
           </button>
         </>
       }
     >
-      <AgentCreateIdentity avatar={avatar} presets={presets} locked={locked} onPreparing={setPreparingAvatar}
-        onChange={choice => { setChosenAvatar(choice); setAvatarReadFailed(false); }}>
+      <AgentCreateIdentity
+        avatar={avatar}
+        presets={presets}
+        locked={locked}
+        onPreparing={setPreparingAvatar}
+        onChange={(choice) => {
+          setChosenAvatar(choice);
+          setAvatarReadFailed(false);
+        }}
+      >
         <Field
           label={t("agents.name")}
-          error={createNameInvalid ? <span className={s.nameError}>{t("agents.nameConflict")}</span> : undefined}
+          error={
+            createNameInvalid ? (
+              <span className={s.nameError}>{t("agents.nameConflict")}</span>
+            ) : undefined
+          }
           errorId={createNameErrorId}
         >
           <TextInput
@@ -191,30 +276,62 @@ export default function AgentCreateModal({ descriptor, onClose, onCreated }: {
           />
         </Field>
       </AgentCreateIdentity>
-      {avatarReadFailed && <span className="field-error" role="alert">{t("chat.avatarPicker.imageFailed")}</span>}
-      {pendingAvatar && <span className="field-error" role="alert">{t("agents.createdAvatarFailed")}</span>}
+      {avatarReadFailed && (
+        <span className="field-error" role="alert">
+          {t("chat.avatarPicker.imageFailed")}
+        </span>
+      )}
+      {pendingAvatar && (
+        <span className="field-error" role="alert">
+          {t("agents.createdAvatarFailed")}
+        </span>
+      )}
       {canChooseModel && (
         <div className="field">
-          <span id={modelLabelId} className="field-label">{t("agents.defaultModel")}</span>
-          <div className={`${s.modelPicker} ${s.defaultModelPicker} ${form.modelField}`} data-placeholder={selected ? undefined : true}>
-            <ChatModelMenu labelledBy={modelLabelId} portalInDialog popupBoundary="viewport"
-              models={catalog.error ? [] : catalog.data?.models ?? []}
+          <span id={modelLabelId} className="field-label">
+            {t("agents.defaultModel")}
+          </span>
+          <div
+            className={`${s.modelPicker} ${s.defaultModelPicker} ${form.modelField}`}
+            data-placeholder={selected ? undefined : true}
+          >
+            <ChatModelMenu
+              labelledBy={modelLabelId}
+              portalInDialog
+              popupBoundary="viewport"
+              models={catalog.error ? [] : (catalog.data?.models ?? [])}
               runtimeGroups={hasAgentHarness ? catalog.data?.runtimes : undefined}
-              activeModel={selected?.id ?? ""} activeProvider={selected?.provider} activeBindingId={selected?.bindingId}
+              activeModel={selected?.id ?? ""}
+              activeProvider={selected?.provider}
+              activeBindingId={selected?.bindingId}
               activeModelProviderRef={selected?.modelProviderRef}
               triggerLabel={selected?.name || t("agents.chooseDefaultModel")}
               emptyLabel={selected ? t("common.clear") : undefined}
-              disabled={locked} loading={catalog.loading} loadError={!!catalog.error}
-              onRefresh={() => { void catalog.refresh().catch(() => {}); }}
+              disabled={locked}
+              loading={catalog.loading}
+              loadError={!!catalog.error}
+              onRefresh={() => {
+                void catalog.refresh().catch(() => {});
+              }}
               onSelect={(id, provider, bindingId, modelProviderRef) => {
-                const choice = catalog.data?.models.find(row => row.id === id && row.provider === provider
-                  && row.bindingId === bindingId && row.modelProviderRef === modelProviderRef);
+                const choice = catalog.data?.models.find(
+                  (row) =>
+                    row.id === id &&
+                    row.provider === provider &&
+                    row.bindingId === bindingId &&
+                    row.modelProviderRef === modelProviderRef,
+                );
                 if (id && (!choice || (hasAgentHarness && !choice.runtimeAccountId))) return;
                 setCreateDraft({ ...createDraft, model: choice ?? null });
                 setModelRejected(false);
-              }} />
+              }}
+            />
           </div>
-          {modelRejected && <span className="field-error" role="alert">{t("agents.defaultModelUnavailable")}</span>}
+          {modelRejected && (
+            <span className="field-error" role="alert">
+              {t("agents.defaultModelUnavailable")}
+            </span>
+          )}
         </div>
       )}
       {!hasAgentHarness && backend !== "openclaw" && (

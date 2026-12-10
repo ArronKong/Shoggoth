@@ -5,7 +5,14 @@
 // 全局反而更碎。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { BoardProfile, KanbanBoard, TaskAttachment, TaskDiagnostic, TaskModelOptions, UnifiedTaskDetail } from "../../types";
+import type {
+  BoardProfile,
+  KanbanBoard,
+  TaskAttachment,
+  TaskDiagnostic,
+  TaskModelOptions,
+  UnifiedTaskDetail,
+} from "../../types";
 import {
   deleteTaskAttachment,
   describeBoardProfileAuto,
@@ -45,7 +52,13 @@ function fmtBytes(n?: number): string {
 // Content-Disposition: attachment，不需要官方那套 fetch→blob→合成 <a> 的绕行
 // （他们绕是因为 dashboard 的鉴权头带不进 <a href>）。
 // ---------------------------------------------------------------------------
-export function AttachmentsSection({ ctx, attachments }: { ctx: TaskCtx; attachments: TaskAttachment[] }) {
+export function AttachmentsSection({
+  ctx,
+  attachments,
+}: {
+  ctx: TaskCtx;
+  attachments: TaskAttachment[];
+}) {
   const { t } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
@@ -68,7 +81,8 @@ export function AttachmentsSection({ ctx, attachments }: { ctx: TaskCtx; attachm
   };
 
   const onDelete = async (a: TaskAttachment) => {
-    if (!(await confirm({ title: t("tasks.removeAttachment"), message: a.filename, danger: true }))) return;
+    if (!(await confirm({ title: t("tasks.removeAttachment"), message: a.filename, danger: true })))
+      return;
     try {
       await deleteTaskAttachment(ctx.backend, a.id, ctx.board);
       await ctx.onChanged();
@@ -80,7 +94,12 @@ export function AttachmentsSection({ ctx, attachments }: { ctx: TaskCtx; attachm
   return (
     <ModalSection title={`${t("tasks.attachments")} (${attachments.length})`}>
       <input ref={fileRef} type="file" multiple hidden onChange={(e) => onPick(e.target.files)} />
-      <button className="btn-sm" disabled={busy} onClick={() => fileRef.current?.click()}>
+      <button
+        type="button"
+        className="btn-sm"
+        disabled={busy}
+        onClick={() => fileRef.current?.click()}
+      >
         {busy ? t("tasks.uploading") : t("tasks.uploadFile")}
       </button>
       {attachments.length === 0 ? (
@@ -98,7 +117,14 @@ export function AttachmentsSection({ ctx, attachments }: { ctx: TaskCtx; attachm
                 {a.filename}
               </a>
               <span className="muted">{fmtBytes(a.size)}</span>
-              <button className="hk-dep-x" title={t("tasks.removeAttachment")} onClick={() => onDelete(a)}>×</button>
+              <button
+                type="button"
+                className="hk-dep-x"
+                title={t("tasks.removeAttachment")}
+                onClick={() => onDelete(a)}
+              >
+                ×
+              </button>
             </div>
           ))}
         </div>
@@ -118,25 +144,38 @@ export function HomeSubsSection({ ctx }: { ctx: TaskCtx }) {
   const [busy, setBusy] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
-    try { setChannels(await getTaskHomeChannels(ctx.backend, ctx.taskId, ctx.board)); }
-    catch { setChannels([]); }
+    try {
+      setChannels(await getTaskHomeChannels(ctx.backend, ctx.taskId, ctx.board));
+    } catch {
+      setChannels([]);
+    }
   }, [ctx.backend, ctx.taskId, ctx.board]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   if (channels.length === 0) return null;
 
   const toggle = async (platform: string, on: boolean) => {
     setBusy((b) => ({ ...b, [platform]: true }));
     // 乐观翻转 + 失败回滚（双击也保持幂等）。
-    setChannels((list) => list.map((c) => (c.platform === platform ? { ...c, subscribed: !on } : c)));
+    setChannels((list) =>
+      list.map((c) => (c.platform === platform ? { ...c, subscribed: !on } : c)),
+    );
     try {
       await setTaskHomeSubscription(ctx.backend, ctx.taskId, platform, !on, ctx.board);
       await load();
     } catch (e) {
-      setChannels((list) => list.map((c) => (c.platform === platform ? { ...c, subscribed: on } : c)));
+      setChannels((list) =>
+        list.map((c) => (c.platform === platform ? { ...c, subscribed: on } : c)),
+      );
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy((b) => { const n = { ...b }; delete n[platform]; return n; });
+      setBusy((b) => {
+        const n = { ...b };
+        delete n[platform];
+        return n;
+      });
     }
   };
 
@@ -145,6 +184,7 @@ export function HomeSubsSection({ ctx }: { ctx: TaskCtx }) {
       <div className="hk-home-subs">
         {channels.map((c) => (
           <button
+            type="button"
             key={c.platform}
             className="ui-toggle"
             aria-pressed={c.subscribed}
@@ -175,8 +215,14 @@ function fetchModelCatalog(backend: string): Promise<TaskModelOptions> {
   if (modelCatalogCache) return Promise.resolve(modelCatalogCache);
   if (modelCatalogPromise) return modelCatalogPromise;
   modelCatalogPromise = getTaskModelOptions(backend)
-    .then((data) => { modelCatalogCache = data; return data; })
-    .catch(() => { modelCatalogPromise = null; return { providers: [] }; }); // 允许下次重试
+    .then((data) => {
+      modelCatalogCache = data;
+      return data;
+    })
+    .catch(() => {
+      modelCatalogPromise = null;
+      return { providers: [] };
+    }); // 允许下次重试
   return modelCatalogPromise;
 }
 const MODEL_SEP = "\u0000"; // 官方同款编码：provider 与 model 都不可能含 NUL
@@ -192,15 +238,23 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
   useEffect(() => {
     if (!editing || catalog) return;
     let alive = true;
-    fetchModelCatalog(ctx.backend).then((d) => { if (alive) setCatalog(d); });
-    return () => { alive = false; };
+    fetchModelCatalog(ctx.backend).then((d) => {
+      if (alive) setCatalog(d);
+    });
+    return () => {
+      alive = false;
+    };
   }, [editing, catalog, ctx.backend]);
 
   const current = task.modelOverride
-    ? (task.providerOverride ? `${task.providerOverride}: ${task.modelOverride}` : task.modelOverride)
+    ? task.providerOverride
+      ? `${task.providerOverride}: ${task.modelOverride}`
+      : task.modelOverride
     : t("tasks.modelProfileDefault");
   const currentValue = task.modelOverride
-    ? (task.providerOverride ? `${task.providerOverride}${MODEL_SEP}${task.modelOverride}` : task.modelOverride)
+    ? task.providerOverride
+      ? `${task.providerOverride}${MODEL_SEP}${task.modelOverride}`
+      : task.modelOverride
     : "";
 
   const apply = async (patch: Parameters<typeof updateTask>[2]) => {
@@ -219,7 +273,12 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
   if (!editing) {
     return (
       <DetailRow label={t("tasks.modelLabel")}>
-        <button className={`hk-editable${task.modelOverride ? "" : " muted"}`} onClick={() => setEditing(true)} title={t("tasks.modelEditHint")}>
+        <button
+          type="button"
+          className={`hk-editable${task.modelOverride ? "" : " muted"}`}
+          onClick={() => setEditing(true)}
+          title={t("tasks.modelEditHint")}
+        >
           {current}
         </button>
       </DetailRow>
@@ -245,7 +304,9 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
               if (e.key === "Escape") setEditing(false);
             }}
           />
-          <button className="btn-sm" onClick={() => setEditing(false)}>{t("common.cancel")}</button>
+          <button type="button" className="btn-sm" onClick={() => setEditing(false)}>
+            {t("common.cancel")}
+          </button>
         </span>
       </DetailRow>
     );
@@ -254,7 +315,9 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
   // 目录里没有的当前覆盖（比如 CLI 设过的模型）也要能选中，否则一打开就被改掉。
   const inCatalog =
     currentValue === "" ||
-    providers.some((p) => p.models.some((m) => `${p.slug}${MODEL_SEP}${m}` === currentValue || m === currentValue));
+    providers.some((p) =>
+      p.models.some((m) => `${p.slug}${MODEL_SEP}${m}` === currentValue || m === currentValue),
+    );
 
   return (
     <DetailRow label={t("tasks.modelLabel")}>
@@ -263,6 +326,7 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
       ) : (
         <select
           className="field-input"
+          // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
           autoFocus
           disabled={busy}
           value={currentValue}
@@ -273,14 +337,18 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
             if (sep === -1) return void apply({ modelOverride: v });
             apply({ providerOverride: v.slice(0, sep), modelOverride: v.slice(sep + 1) });
           }}
-          onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(false);
+          }}
         >
           <option value="">{t("tasks.modelProfileDefaultOption")}</option>
           {!inCatalog && <option value={currentValue}>{current}</option>}
           {providers.map((p) => (
             <optgroup key={p.slug} label={p.label || p.slug}>
               {p.models.map((m) => (
-                <option key={`${p.slug}${MODEL_SEP}${m}`} value={`${p.slug}${MODEL_SEP}${m}`}>{m}</option>
+                <option key={`${p.slug}${MODEL_SEP}${m}`} value={`${p.slug}${MODEL_SEP}${m}`}>
+                  {m}
+                </option>
               ))}
             </optgroup>
           ))}
@@ -297,7 +365,10 @@ export function ModelEditor({ ctx, task }: { ctx: TaskCtx; task: UnifiedTaskDeta
 //   / cli_hint(复制命令) / open_docs(新窗口)
 // ---------------------------------------------------------------------------
 export function DiagnosticCards({
-  ctx, task, assignees, onFocusComment,
+  ctx,
+  task,
+  assignees,
+  onFocusComment,
 }: {
   ctx: TaskCtx;
   task: UnifiedTaskDetail;
@@ -310,14 +381,26 @@ export function DiagnosticCards({
   return (
     <ModalSection title={`${t("tasks.diagnostics")} (${diags.length})`}>
       {diags.map((d, i) => (
-        <DiagnosticCard key={`${d.kind}${i}`} ctx={ctx} diag={d} assignees={assignees} taskAssignee={task.assignee} onFocusComment={onFocusComment} />
+        <DiagnosticCard
+          // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+          key={`${d.kind}${i}`}
+          ctx={ctx}
+          diag={d}
+          assignees={assignees}
+          taskAssignee={task.assignee}
+          onFocusComment={onFocusComment}
+        />
       ))}
     </ModalSection>
   );
 }
 
 function DiagnosticCard({
-  ctx, diag, assignees, taskAssignee, onFocusComment,
+  ctx,
+  diag,
+  assignees,
+  taskAssignee,
+  onFocusComment,
 }: {
   ctx: TaskCtx;
   diag: TaskDiagnostic;
@@ -344,7 +427,10 @@ function DiagnosticCard({
         await reclaimTask(ctx.backend, ctx.taskId, ctx.board);
         setMsg({ ok: true, text: t("tasks.reclaimedMessage", { id: ctx.taskId }) });
       } else if (kind === "reassign") {
-        if (!profile) { setMsg({ ok: false, text: t("tasks.pickProfileFirst") }); return; }
+        if (!profile) {
+          setMsg({ ok: false, text: t("tasks.pickProfileFirst") });
+          return;
+        }
         await reassignTask(ctx.backend, ctx.taskId, profile, !!payload?.reclaim_first, ctx.board);
         setMsg({ ok: true, text: t("tasks.reassignedMessage", { id: ctx.taskId, profile }) });
       }
@@ -362,7 +448,10 @@ function DiagnosticCard({
       const cmd = String(payload?.command || label);
       // 剪贴板可能被拒（非安全上下文）；退回到把命令原文放进 msg 让用户自己复制。
       navigator.clipboard?.writeText(cmd).then(
-        () => { setCopied(label); setTimeout(() => setCopied(null), 2000); },
+        () => {
+          setCopied(label);
+          setTimeout(() => setCopied(null), 2000);
+        },
         () => setMsg({ ok: true, text: cmd }),
       );
       return;
@@ -383,13 +472,23 @@ function DiagnosticCard({
         <div className="hk-diag-data">
           {Object.entries(diag.data).map(([k, v]) => {
             const arr = Array.isArray(v) ? v : null;
-            const isIds = !!arr && arr.length > 0 && typeof arr[0] === "string" && String(arr[0]).startsWith("t_");
+            const isIds =
+              !!arr &&
+              arr.length > 0 &&
+              typeof arr[0] === "string" &&
+              String(arr[0]).startsWith("t_");
             return (
               <div key={k} className="hk-diag-data-row">
                 <span className="muted">{k}:</span>
-                {isIds
-                  ? arr!.map((x) => <code key={String(x)} className="hk-id-chip">{String(x)}</code>)
-                  : <span>{arr ? arr.join(", ") : String(v)}</span>}
+                {isIds ? (
+                  arr!.map((x) => (
+                    <code key={String(x)} className="hk-id-chip">
+                      {String(x)}
+                    </code>
+                  ))
+                ) : (
+                  <span>{arr ? arr.join(", ") : String(v)}</span>
+                )}
               </div>
             );
           })}
@@ -400,7 +499,11 @@ function DiagnosticCard({
           <span className="muted">{t("tasks.reassignTo")}</span>
           <Select value={profile} onChange={setProfile}>
             <Option value="">{t("tasks.unassigned")}</Option>
-            {assignees.map((a) => <Option key={a} value={a}>{a}</Option>)}
+            {assignees.map((a) => (
+              <Option key={a} value={a}>
+                {a}
+              </Option>
+            ))}
           </Select>
         </div>
       )}
@@ -409,13 +512,30 @@ function DiagnosticCard({
           const label = `${a.suggested ? "☆ " : ""}${a.label}`;
           if (a.kind === "open_docs") {
             return (
-              <a key={i} className="btn-sm" href={String(a.payload?.url || "#")} target="_blank" rel="noreferrer">{label}</a>
+              <a
+                // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                key={i}
+                className="btn-sm"
+                href={String(a.payload?.url || "#")}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {label}
+              </a>
             );
           }
           const known = ["reclaim", "reassign", "unblock", "comment", "cli_hint"].includes(a.kind);
-          if (!known) return <span key={i} className="btn-sm hk-diag-unknown">{label}</span>;
+          if (!known)
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+              <span key={i} className="btn-sm hk-diag-unknown">
+                {label}
+              </span>
+            );
           return (
             <button
+              type="button"
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
               key={i}
               className="btn-sm"
               disabled={busy || (a.kind === "reassign" && !profile)}
@@ -436,7 +556,11 @@ function DiagnosticCard({
 // 项目目录无条件提交——""=清除，路径由服务端校验（绝对路径 + 目录存在）。
 // ---------------------------------------------------------------------------
 export function BoardSettingsDialog({
-  open, backend, board, onClose, onSaved,
+  open,
+  backend,
+  board,
+  onClose,
+  onSaved,
 }: {
   open: boolean;
   backend: string;
@@ -483,16 +607,22 @@ export function BoardSettingsDialog({
       onClose={onClose}
       title={t("tasks.boardSettingsTitle", { name: board?.name || board?.slug || "" })}
       footer={
-        <button className="btn-primary" onClick={save} disabled={saving}>
+        <button type="button" className="btn-primary" onClick={save} disabled={saving}>
           {saving ? t("common.saving") : t("common.save")}
         </button>
       }
     >
       <Field label={t("tasks.boardNameField")}>
-        <TextInput value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <TextInput
+          value={draft.name}
+          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+        />
       </Field>
       <Field label={t("tasks.boardDescField")}>
-        <TextInput value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+        <TextInput
+          value={draft.description}
+          onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+        />
       </Field>
       <Field label={t("tasks.projectDirectory")} hint={t("tasks.projectDirectoryOverrideHint")}>
         <TextInput
@@ -519,9 +649,15 @@ export function ProfileDescriptions({ backend }: { backend: string }) {
   const [busy, setBusy] = useState<Record<string, "save" | "auto">>({});
 
   const load = useCallback(async () => {
-    try { setProfiles(await getBoardProfiles(backend)); } catch { setProfiles([]); }
+    try {
+      setProfiles(await getBoardProfiles(backend));
+    } catch {
+      setProfiles([]);
+    }
   }, [backend]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const save = async (name: string, description: string) => {
     setBusy((b) => ({ ...b, [name]: "save" }));
@@ -532,7 +668,11 @@ export function ProfileDescriptions({ backend }: { backend: string }) {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy((b) => { const n = { ...b }; delete n[name]; return n; });
+      setBusy((b) => {
+        const n = { ...b };
+        delete n[name];
+        return n;
+      });
     }
   };
 
@@ -540,12 +680,18 @@ export function ProfileDescriptions({ backend }: { backend: string }) {
     setBusy((b) => ({ ...b, [name]: "auto" }));
     try {
       const r = await describeBoardProfileAuto(backend, name, true);
-      if (r.ok) { await load(); toast.success(t("tasks.profileDescAuto", { name })); }
-      else toast.info(r.reason || t("tasks.profileDescAutoFailed"));
+      if (r.ok) {
+        await load();
+        toast.success(t("tasks.profileDescAuto", { name }));
+      } else toast.info(r.reason || t("tasks.profileDescAutoFailed"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy((b) => { const n = { ...b }; delete n[name]; return n; });
+      setBusy((b) => {
+        const n = { ...b };
+        delete n[name];
+        return n;
+      });
     }
   };
 
@@ -564,7 +710,10 @@ export function ProfileDescriptions({ backend }: { backend: string }) {
 }
 
 function ProfileRow({
-  profile, busy, onSave, onAuto,
+  profile,
+  busy,
+  onSave,
+  onAuto,
 }: {
   profile: BoardProfile;
   busy?: "save" | "auto";
@@ -574,21 +723,42 @@ function ProfileRow({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(profile.description || "");
   // 服务端描述变了（比如刚自动生成完）要把本地草稿同步过来。
-  useEffect(() => { setDraft(profile.description || ""); }, [profile.description]);
+  useEffect(() => {
+    setDraft(profile.description || "");
+  }, [profile.description]);
   return (
     <div className="hk-profile-row">
       <div className="hk-profile-name">
         <span>{profile.name}</span>
         {profile.isDefault && <span className="muted">({t("tasks.profileDefault")})</span>}
-        {profile.descriptionAuto && profile.description && <span className="hk-warn hk-warn--warning">{t("tasks.profileAutoReview")}</span>}
-        {!profile.description && <span className="hk-warn hk-warn--warning">{t("tasks.profileNoDesc")}</span>}
+        {profile.descriptionAuto && profile.description && (
+          <span className="hk-warn hk-warn--warning">{t("tasks.profileAutoReview")}</span>
+        )}
+        {!profile.description && (
+          <span className="hk-warn hk-warn--warning">{t("tasks.profileNoDesc")}</span>
+        )}
       </div>
       <div className="hk-profile-edit">
-        <TextInput value={draft} placeholder={t("tasks.profileDescPlaceholder")} onChange={(e) => setDraft(e.target.value)} />
-        <button className="btn-sm" disabled={!!busy || draft === (profile.description || "")} onClick={() => onSave(profile.name, draft)}>
+        <TextInput
+          value={draft}
+          placeholder={t("tasks.profileDescPlaceholder")}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={!!busy || draft === (profile.description || "")}
+          onClick={() => onSave(profile.name, draft)}
+        >
           {busy === "save" ? t("common.saving") : t("common.save")}
         </button>
-        <button className="btn-sm" disabled={!!busy} onClick={() => onAuto(profile.name)} title={t("tasks.profileAutoHint")}>
+        <button
+          type="button"
+          className="btn-sm"
+          disabled={!!busy}
+          onClick={() => onAuto(profile.name)}
+          title={t("tasks.profileAutoHint")}
+        >
           {busy === "auto" ? t("tasks.profileAutoBusy") : t("tasks.profileAutoBtn")}
         </button>
       </div>

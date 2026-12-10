@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { OpenClawBackend } = require("../app/core/openclaw-backend");
 
-const UNSAFE = 'unsafe workspace file';
+const UNSAFE = "unsafe workspace file";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-file-link-"));
 const ws = path.join(root, "agents", "cto");
 const shared = path.join(root, "workspace");
@@ -51,11 +51,13 @@ function makeBackend({ local = true, workspace = ws, files = GATEWAY_FILES } = {
   b._connect = async () => {};
   b._isLocalGateway = () => local;
   b.request = async (method, params) => {
-    if (method === "agents.list") return { agents: [{ id: "cto", workspace: path.join(root, "stale-workspace") }] };
+    if (method === "agents.list")
+      return { agents: [{ id: "cto", workspace: path.join(root, "stale-workspace") }] };
     assert.equal(params.agentId, "cto", "文件请求必须绑定当前 agent");
     if (method === "agents.files.list") return { workspace, files };
     if (method === "agents.files.get") {
-      if (params.name === "SOUL.md") return { workspace, file: { name: "SOUL.md", content: "# soul\n" } };
+      if (params.name === "SOUL.md")
+        return { workspace, file: { name: "SOUL.md", content: "# soul\n" } };
       throw new Error(`${UNSAFE} "${params.name}"`);
     }
     if (method === "agents.files.set") {
@@ -90,28 +92,41 @@ function makeBackend({ local = true, workspace = ws, files = GATEWAY_FILES } = {
     const soul = await makeBackend().getAgentFile("cto", "SOUL.md");
     assert.equal(soul.content, "# soul\n", "普通文件必须走网关原路径");
     assert.equal(soul.localDirectory, ws, "使用网关读取该文件时确认的本机目录");
-    assert.equal((await makeBackend({ local: false }).getAgentFile("cto", "SOUL.md")).localDirectory,
-      undefined, "远端路径即使和本机目录同名也不可打开");
-    assert.equal((await makeBackend({ workspace: path.join(ws, "SOUL.md") }).getAgentFile("cto", "SOUL.md")).localDirectory,
-      undefined, "打开目标必须是目录");
+    assert.equal(
+      (await makeBackend({ local: false }).getAgentFile("cto", "SOUL.md")).localDirectory,
+      undefined,
+      "远端路径即使和本机目录同名也不可打开",
+    );
+    assert.equal(
+      (await makeBackend({ workspace: path.join(ws, "SOUL.md") }).getAgentFile("cto", "SOUL.md"))
+        .localDirectory,
+      undefined,
+      "打开目标必须是目录",
+    );
 
     // --- 列表：软链条目补回 size/modifiedAt，普通文件保持网关值 ---
     const listed = await makeBackend().listAgentFiles("cto");
-    assert.deepEqual(listed.map((file) => file.name), [
-      "AGENTS.md", "IDENTITY.md", "SOUL.md", "USER.md", "MEMORY.md", "TOOLS.md", "HEARTBEAT.md",
-    ], "五份核心档案固定有序，额外文件保留且不重复");
+    assert.deepEqual(
+      listed.map((file) => file.name),
+      ["AGENTS.md", "IDENTITY.md", "SOUL.md", "USER.md", "MEMORY.md", "TOOLS.md", "HEARTBEAT.md"],
+      "五份核心档案固定有序，额外文件保留且不重复",
+    );
     const detail = await makeBackend().getAgent("cto");
-    assert.deepEqual(detail.files, listed,
-      "Agent 详情和文件列表共用同一清单与网关确认的工作区");
-    assert.deepEqual(detail.setupFiles, ["SOUL.md", "USER.md"].map((name) => (
-      listed.find((file) => file.name === name)
-    )), "即使网关列出 HEARTBEAT.md，OpenClaw 设定也只显示 SOUL.md 和 USER.md");
-    const withIdentity = await makeBackend({ local: false, files: [
-      ...GATEWAY_FILES, { name: "IDENTITY.md", size: 50, updatedAtMs: 222 },
-    ] }).listAgentFiles("cto");
-    assert.deepEqual(withIdentity.filter((file) => file.name === "IDENTITY.md"), [
-      { name: "IDENTITY.md", size: 50, modifiedAt: 222 },
-    ], "已包含 IDENTITY.md 的网关保留其元数据且不重复添加");
+    assert.deepEqual(detail.files, listed, "Agent 详情和文件列表共用同一清单与网关确认的工作区");
+    assert.deepEqual(
+      detail.setupFiles,
+      ["SOUL.md", "USER.md"].map((name) => listed.find((file) => file.name === name)),
+      "即使网关列出 HEARTBEAT.md，OpenClaw 设定也只显示 SOUL.md 和 USER.md",
+    );
+    const withIdentity = await makeBackend({
+      local: false,
+      files: [...GATEWAY_FILES, { name: "IDENTITY.md", size: 50, updatedAtMs: 222 }],
+    }).listAgentFiles("cto");
+    assert.deepEqual(
+      withIdentity.filter((file) => file.name === "IDENTITY.md"),
+      [{ name: "IDENTITY.md", size: 50, modifiedAt: 222 }],
+      "已包含 IDENTITY.md 的网关保留其元数据且不重复添加",
+    );
     const byName = Object.fromEntries(listed.map((f) => [f.name, f]));
     assert.equal(byName["TOOLS.md"].size, "# shared tools\n".length, "软链应显示目标大小");
     assert.ok(byName["TOOLS.md"].modifiedAt > 0, "软链应显示目标修改时间");
@@ -128,7 +143,11 @@ function makeBackend({ local = true, workspace = ws, files = GATEWAY_FILES } = {
     // --- 写：落到链接目标，链接本身不被替换成普通文件 ---
     const w = makeBackend();
     assert.deepEqual(await w.setAgentFile("cto", "TOOLS.md", "# edited\n"), { ok: true });
-    assert.equal(fs.readFileSync(path.join(shared, "TOOLS.md"), "utf8"), "# edited\n", "写应落到链接目标");
+    assert.equal(
+      fs.readFileSync(path.join(shared, "TOOLS.md"), "utf8"),
+      "# edited\n",
+      "写应落到链接目标",
+    );
     assert.ok(fs.lstatSync(path.join(ws, "TOOLS.md")).isSymbolicLink(), "链接不能被写成普通文件");
     await w.setAgentFile("cto", "IDENTITY.md", "# edited identity\n");
     assert.equal(fs.readFileSync(path.join(shared, "IDENTITY.md"), "utf8"), "# edited identity\n");
@@ -148,7 +167,11 @@ function makeBackend({ local = true, workspace = ws, files = GATEWAY_FILES } = {
         `${label} 不该兜底`,
       );
     }
-    assert.equal(fs.readFileSync(path.join(root, "secrets.md"), "utf8"), "TOP SECRET\n", "名单外文件不该被读走");
+    assert.equal(
+      fs.readFileSync(path.join(root, "secrets.md"), "utf8"),
+      "TOP SECRET\n",
+      "名单外文件不该被读走",
+    );
 
     // --- 边界：远程网关不碰本机磁盘（本机的同名文件与远程无关）---
     await assert.rejects(
@@ -166,8 +189,11 @@ function makeBackend({ local = true, workspace = ws, files = GATEWAY_FILES } = {
       if (method === "agents.files.list") throw new Error("gateway unavailable");
       throw new Error(UNSAFE);
     };
-    await assert.rejects(() => unavailable.getAgentFile("cto", "IDENTITY.md"), /unsafe workspace file/,
-      "无法确认工作区时不得读取核心档案链接");
+    await assert.rejects(
+      () => unavailable.getAgentFile("cto", "IDENTITY.md"),
+      /unsafe workspace file/,
+      "无法确认工作区时不得读取核心档案链接",
+    );
     const remoteListed = await makeBackend({ local: false }).listAgentFiles("cto");
     assert.equal(
       remoteListed.find((f) => f.name === "TOOLS.md").size,

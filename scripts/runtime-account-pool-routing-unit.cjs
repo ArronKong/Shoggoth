@@ -5,31 +5,31 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  DEFAULT_RUNTIME_ACCOUNTS,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
-const {
-  CodexRuntimePool,
-} = require(path.join(ROOT, "app", "agent-service", "codex-runtime-pool.js"));
-const {
-  GrokBuildRuntimePool,
-} = require(path.join(ROOT, "app", "agent-service", "grok-build-runtime-pool.js"));
-const {
-  AntigravityRuntimePool,
-} = require(path.join(ROOT, "app", "agent-service", "antigravity-runtime-pool.js"));
-const {
-  PiRuntimePool,
-} = require(path.join(ROOT, "app", "agent-service", "pi-runtime-pool.js"));
-const {
-  ClaudeCodeRuntimePool,
-} = require(path.join(ROOT, "app", "agent-service", "claude-code-runtime-pool.js"));
-const {
-  DeepSeekHarnessRuntimePool,
-} = require(path.join(ROOT, "app", "agent-service", "deepseek-harness-runtime-pool.js"));
+const { DEFAULT_RUNTIME_ACCOUNTS } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
+const { CodexRuntimePool } = require(
+  path.join(ROOT, "app", "agent-service", "codex-runtime-pool.js"),
+);
+const { GrokBuildRuntimePool } = require(
+  path.join(ROOT, "app", "agent-service", "grok-build-runtime-pool.js"),
+);
+const { AntigravityRuntimePool } = require(
+  path.join(ROOT, "app", "agent-service", "antigravity-runtime-pool.js"),
+);
+const { PiRuntimePool } = require(path.join(ROOT, "app", "agent-service", "pi-runtime-pool.js"));
+const { ClaudeCodeRuntimePool } = require(
+  path.join(ROOT, "app", "agent-service", "claude-code-runtime-pool.js"),
+);
+const { DeepSeekHarnessRuntimePool } = require(
+  path.join(ROOT, "app", "agent-service", "deepseek-harness-runtime-pool.js"),
+);
 
 const ACCOUNT_BY_RUNTIME = new Map(
-  DEFAULT_RUNTIME_ACCOUNTS.filter((account) => account.kind === "native-user")
-    .map((account) => [account.runtime, account]),
+  DEFAULT_RUNTIME_ACCOUNTS.filter((account) => account.kind === "native-user").map((account) => [
+    account.runtime,
+    account,
+  ]),
 );
 const POOLS = new Map([
   ["codex", CodexRuntimePool],
@@ -65,22 +65,41 @@ function environmentFor(value) {
     kind: "native-user",
     installationKind: "system",
     homeKind: "system-default",
-    strategy: value.runtime === "antigravity" ? "account-integration"
-      : value.runtime === "deepseek-harness" ? "native-with-account-integration" : "native",
+    strategy:
+      value.runtime === "antigravity"
+        ? "account-integration"
+        : value.runtime === "deepseek-harness"
+          ? "native-with-account-integration"
+          : "native",
     home,
     nativeHome,
     integrationRoot: value.runtime === "antigravity" ? path.dirname(home) : null,
     binaryPath: "/tmp/shoggoth-runtime-binary",
-    launchArgs: Object.freeze(value.runtime === "codex"
-      ? ["-c", "check_for_update_on_startup=false", "-c", "skills.include_instructions=false", "app-server", "--stdio"] : []),
+    launchArgs: Object.freeze(
+      value.runtime === "codex"
+        ? [
+            "-c",
+            "check_for_update_on_startup=false",
+            "-c",
+            "skills.include_instructions=false",
+            "app-server",
+            "--stdio",
+          ]
+        : [],
+    ),
     spawnEnv: Object.freeze(spawnEnv),
-    configurationMode: value.runtime === "codex" ? "overlay"
-      : value.runtime === "antigravity" || value.runtime === "deepseek-harness"
-        ? "integration" : "native",
+    configurationMode:
+      value.runtime === "codex"
+        ? "overlay"
+        : value.runtime === "antigravity" || value.runtime === "deepseek-harness"
+          ? "integration"
+          : "native",
   });
 }
 
-function never() { return new Promise(() => {}); }
+function never() {
+  return new Promise(() => {});
+}
 
 async function exercisePool(runtime, Pool) {
   const account = ACCOUNT_BY_RUNTIME.get(runtime);
@@ -106,9 +125,16 @@ async function exercisePool(runtime, Pool) {
       initializeCalls: 0,
       beginAcquireCalls: 0,
       stopCalls: 0,
-      async initialize() { this.initializeCalls += 1; return this; },
-      beginAcquire() { this.beginAcquireCalls += 1; },
-      async stop() { this.stopCalls += 1; },
+      async initialize() {
+        this.initializeCalls += 1;
+        return this;
+      },
+      beginAcquire() {
+        this.beginAcquireCalls += 1;
+      },
+      async stop() {
+        this.stopCalls += 1;
+      },
     };
     created.push(host);
     return host;
@@ -130,7 +156,10 @@ async function exercisePool(runtime, Pool) {
   assert.equal(created.length, 2);
   assert.deepEqual(created[0].options.runtimeBinding, firstBinding);
   assert.equal(created[0].options.runtimeAccountId, account.id);
-  assert.equal(created[0].options.runtimeEnvironment.home, created[1].options.runtimeEnvironment.home);
+  assert.equal(
+    created[0].options.runtimeEnvironment.home,
+    created[1].options.runtimeEnvironment.home,
+  );
   assert.deepEqual(lookup, [account.id, account.id]);
   assert.deepEqual(resolved, [firstBinding, secondBinding]);
   if (runtime !== "codex") assert.equal(first.beginAcquireCalls, 1);

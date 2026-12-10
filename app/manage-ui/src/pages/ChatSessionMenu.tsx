@@ -1,8 +1,22 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useTranslation } from "react-i18next";
 import FilterTabs from "../components/FilterTabs";
 import type { CodexDesktopWriterState } from "../lib/codexDesktopWriter";
-import { SESSION_CATEGORY_ORDER, isVisibleSession, sessionCategoryOf, type SessionCategory, type SessionCategoryRow } from "../lib/sessionKind";
+import {
+  SESSION_CATEGORY_ORDER,
+  isVisibleSession,
+  sessionCategoryOf,
+  type SessionCategory,
+  type SessionCategoryRow,
+} from "../lib/sessionKind";
 import { IconPlus, IconSearch } from "./chatIcons";
 import "./ChatModelMenu.css";
 
@@ -57,7 +71,10 @@ export default function ChatSessionMenu({
       if (!rect || !popup) return;
       const width = popup.getBoundingClientRect().width;
       const left = Math.max(32, Math.min(rect.left, window.innerWidth - width - 32));
-      setPopupStyle({ left: left - rect.left, maxHeight: Math.max(0, window.innerHeight - rect.bottom - 40) });
+      setPopupStyle({
+        left: left - rect.left,
+        maxHeight: Math.max(0, window.innerHeight - rect.bottom - 40),
+      });
     };
     position();
     window.addEventListener("resize", position);
@@ -90,6 +107,7 @@ export default function ChatSessionMenu({
   }, [open]);
 
   // 有主会话时从列表顶部打开。其他列表打开时将当前会话滚到列表中间。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!open || mainSessionKey) return;
     const raf = requestAnimationFrame(() => {
@@ -118,13 +136,22 @@ export default function ChatSessionMenu({
       const k = kindOf.get(s.key) ?? "other";
       count.set(k, (count.get(k) ?? 0) + 1);
     }
-    return SESSION_CATEGORY_ORDER.filter((k) => count.has(k)).map((k) => ({ kind: k, count: count.get(k) ?? 0 }));
+    return SESSION_CATEGORY_ORDER.filter((k) => count.has(k)).map((k) => ({
+      kind: k,
+      count: count.get(k) ?? 0,
+    }));
   }, [sessions, kindOf]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sessions.filter((s) => {
-      if (q && !`${s.title} ${s.sub} ${s.key} ${t(`chat.sessionFilter.${kindOf.get(s.key) ?? "other"}`)}`.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !`${s.title} ${s.sub} ${s.key} ${t(`chat.sessionFilter.${kindOf.get(s.key) ?? "other"}`)}`
+          .toLowerCase()
+          .includes(q)
+      )
+        return false;
       return !kindFilter || (kindOf.get(s.key) ?? "other") === kindFilter;
     });
   }, [sessions, query, kindFilter, kindOf, t]);
@@ -140,9 +167,17 @@ export default function ChatSessionMenu({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
       >
-        <span className="session-menu__selected-title">{active?.title || t("chat.switchAgentSession")}
-          {active?.time ? ` · ${active.time}` : ""}</span>
-        {sessions.some(s => s.unread) && <span className="chat-agent__unread-dot session-menu__unread" role="img" aria-label={t("chat.unread")} />}
+        <span className="session-menu__selected-title">
+          {active?.title || t("chat.switchAgentSession")}
+          {active?.time ? ` · ${active.time}` : ""}
+        </span>
+        {sessions.some((s) => s.unread) && (
+          <span
+            className="chat-agent__unread-dot session-menu__unread"
+            role="img"
+            aria-label={t("chat.unread")}
+          />
+        )}
       </button>
       {open && (
         <div
@@ -153,13 +188,16 @@ export default function ChatSessionMenu({
           <div className="model-menu__head">
             <div className="session-menu__search-row">
               <div className="model-menu__search-field">
-                <span className="model-menu__search-icon" aria-hidden="true"><IconSearch /></span>
+                <span className="model-menu__search-icon" aria-hidden="true">
+                  <IconSearch />
+                </span>
                 <input
                   className="model-menu__search"
                   aria-label={t("chat.sessionSearchPlaceholder")}
                   placeholder={t("chat.sessionSearchPlaceholder")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
                   autoFocus
                 />
               </div>
@@ -195,8 +233,16 @@ export default function ChatSessionMenu({
               />
             )}
           </div>
-          <div className="model-menu__list" ref={listRef} id={listId} role="listbox" aria-label={t("chat.switchAgentSession")}>
-            {visible.length === 0 && <div className="model-menu__empty">{t("chat.noSessionMatch")}</div>}
+          <div
+            className="model-menu__list"
+            ref={listRef}
+            id={listId}
+            role="listbox"
+            aria-label={t("chat.switchAgentSession")}
+          >
+            {visible.length === 0 && (
+              <div className="model-menu__empty">{t("chat.noSessionMatch")}</div>
+            )}
             {visible.map((s) => {
               const isActive = s.key === activeKey;
               return (
@@ -216,12 +262,20 @@ export default function ChatSessionMenu({
                       唯一线索——排在名字前面，一眼扫得出流水里混着什么。筛到某个 Tab 时整列
                       同类，标记纯属重复，撤掉把宽度让给标题。 */}
                   {!kindFilter && (
-                    <span className="session-menu__kind">{t(`chat.sessionFilter.${kindOf.get(s.key) ?? "other"}`)}</span>
+                    <span className="session-menu__kind">
+                      {t(`chat.sessionFilter.${kindOf.get(s.key) ?? "other"}`)}
+                    </span>
                   )}
                   <span className="model-menu__name session-menu__name">
                     <span className="session-menu__title">{s.title}</span>
                   </span>
-                  {s.unread && <span className="chat-agent__unread-dot" role="img" aria-label={t("chat.unread")} />}
+                  {s.unread && (
+                    <span
+                      className="chat-agent__unread-dot"
+                      role="img"
+                      aria-label={t("chat.unread")}
+                    />
+                  )}
                   {s.time && <span className="model-menu__price">{s.time}</span>}
                 </button>
               );

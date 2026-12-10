@@ -10,11 +10,15 @@ import "../../app/manage-ui/src/styles.css";
 // Real ChatPage and image loading; all data and uploads belong to this fixture.
 const state = window as any;
 const sessions = Array.from({ length: 22 }, (_, index) => ({
-  key: `agent:fixture-${index}:main`, agentId: `fixture-${index}`,
-  agentName: `测试助手 ${index + 1}`, updatedAt: 1_700_000_000_000 - index * 60_000,
+  key: `agent:fixture-${index}:main`,
+  agentId: `fixture-${index}`,
+  agentName: `测试助手 ${index + 1}`,
+  updatedAt: 1_700_000_000_000 - index * 60_000,
 }));
 const messages = Array.from({ length: 12 }, (_, index) => ({
-  id: `message-${index}`, role: "assistant", content: `已加载的聊天内容 ${index + 1}。\n\n切回前台时保留头像、草稿和滚动位置。`,
+  id: `message-${index}`,
+  role: "assistant",
+  content: `已加载的聊天内容 ${index + 1}。\n\n切回前台时保留头像、草稿和滚动位置。`,
 }));
 localStorage.clear();
 localStorage.setItem("shoggoth.chat.sessions.v1", JSON.stringify(sessions));
@@ -25,15 +29,30 @@ class FixtureSocket {
   readyState = 1;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  constructor() { setTimeout(() => this.onopen?.(), 0); }
+  constructor() {
+    setTimeout(() => this.onopen?.(), 0);
+  }
   send(data: string) {
     const request = JSON.parse(data);
-    const payload = request.method === "sessions.list" ? { sessions, hasMore: false }
-      : request.method === "agents.list" ? { agents: sessions.map((row) => ({ id: row.agentId, name: row.agentName })) }
-      : request.method === "chat.history" ? { messages } : {};
-    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: "res", id: request.id, ok: true, payload }) }), 0);
+    const payload =
+      request.method === "sessions.list"
+        ? { sessions, hasMore: false }
+        : request.method === "agents.list"
+          ? { agents: sessions.map((row) => ({ id: row.agentId, name: row.agentName })) }
+          : request.method === "chat.history"
+            ? { messages }
+            : {};
+    setTimeout(
+      () =>
+        this.onmessage?.({
+          data: JSON.stringify({ type: "res", id: request.id, ok: true, payload }),
+        }),
+      0,
+    );
   }
-  close() { this.readyState = 3; }
+  close() {
+    this.readyState = 3;
+  }
 }
 state.WebSocket = FixtureSocket;
 const localFetch = window.fetch.bind(window);
@@ -46,13 +65,22 @@ state.fetch = async (url: unknown, init?: RequestInit) => {
     statusCalls++;
     if (failStatus) throw Error("Fixture status unavailable");
   }
-  const payload = pathname === "/__api/status" ? { backends: [{ id: "openclaw", connected: true }] }
-    : pathname === "/__api/backends" ? { backends: [] }
-    : pathname.includes("/archive") ? { archive: { supported: true, segments: [] } } : {};
+  const payload =
+    pathname === "/__api/status"
+      ? { backends: [{ id: "openclaw", connected: true }] }
+      : pathname === "/__api/backends"
+        ? { backends: [] }
+        : pathname.includes("/archive")
+          ? { archive: { supported: true, segments: [] } }
+          : {};
   return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
 };
-window.addEventListener("error", (event) => { state.fixtureError = event.error?.stack || event.message; });
-window.addEventListener("unhandledrejection", (event) => { state.fixtureError = String(event.reason); });
+window.addEventListener("error", (event) => {
+  state.fixtureError = event.error?.stack || event.message;
+});
+window.addEventListener("unhandledrejection", (event) => {
+  state.fixtureError = String(event.reason);
+});
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const wait = async (predicate: () => unknown, label: string) => {
@@ -63,27 +91,51 @@ const wait = async (predicate: () => unknown, label: string) => {
     await pause(10);
   }
 };
-const check = (value: unknown, label: string) => { if (!value) throw Error(label); };
+const check = (value: unknown, label: string) => {
+  if (!value) throw Error(label);
+};
 const avatars = () => Array.from(document.querySelectorAll<HTMLElement>("[data-avatar-state]"));
 const images = () => avatars().map((avatar) => avatar.querySelector("img")!);
-const loaded = () => avatars().length >= 23 && avatars().every((avatar) => avatar.dataset.avatarState === "loaded");
-const imageRequests = () => performance.getEntriesByType("resource").filter((entry) => new URL(entry.name).pathname.startsWith("/avatar/")).length;
-createRoot(document.getElementById("root")!).render(<HashRouter><UiProvider><ScrollbarProvider /><ChatPage /></UiProvider></HashRouter>);
+const loaded = () =>
+  avatars().length >= 23 && avatars().every((avatar) => avatar.dataset.avatarState === "loaded");
+const imageRequests = () =>
+  performance
+    .getEntriesByType("resource")
+    .filter((entry) => new URL(entry.name).pathname.startsWith("/avatar/")).length;
+createRoot(document.getElementById("root")!).render(
+  <HashRouter>
+    <UiProvider>
+      <ScrollbarProvider />
+      <ChatPage />
+    </UiProvider>
+  </HashRouter>,
+);
 
 state.runFixture = async () => {
-  await wait(() => loaded() && document.querySelectorAll(".chat-bubble").length === messages.length, "loaded avatars and history");
+  await wait(
+    () => loaded() && document.querySelectorAll(".chat-bubble").length === messages.length,
+    "loaded avatars and history",
+  );
   await pause(300);
   const input = document.querySelector<HTMLTextAreaElement>(".chat-composer__input")!;
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "未发送的草稿");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+    input,
+    "未发送的草稿",
+  );
   input.dispatchEvent(new Event("input", { bubbles: true }));
-  await frame(); await frame();
+  await frame();
+  await frame();
   const thread = document.querySelector<HTMLElement>(".chat-thread")!;
   thread.scrollTop = 100;
-  await frame(); await frame();
+  await frame();
+  await frame();
 
   let visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
-  Object.defineProperty(document, "hidden", { configurable: true, get: () => visibility === "hidden" });
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    get: () => visibility === "hidden",
+  });
   const results: object[] = [];
   const checkReturn = async (kind: "focus" | "visibility" | "both", label: string) => {
     const before = avatars();
@@ -104,17 +156,35 @@ state.runFixture = async () => {
       document.dispatchEvent(new Event("visibilitychange"));
     }
     if (kind !== "visibility") window.dispatchEvent(new Event("focus"));
-    await frame(); await frame();
+    await frame();
+    await frame();
     const remounted = before.filter((avatar, index) => avatar !== avatars()[index]).length;
     const loading = avatars().filter((avatar) => avatar.dataset.avatarState !== "loaded").length;
-    check(remounted === 0 && loading === 0, `${label}: ${remounted} avatars remounted, ${loading} avatars lost their loaded image`);
+    check(
+      remounted === 0 && loading === 0,
+      `${label}: ${remounted} avatars remounted, ${loading} avatars lost their loaded image`,
+    );
     await pause(200); // Covers the fixture's delayed avatar responses and async status refresh.
-    check(beforeImages.every((img, index) => img === images()[index] && img.src === sources[index]), `${label}: image nodes and URLs stay stable`);
+    check(
+      beforeImages.every((img, index) => img === images()[index] && img.src === sources[index]),
+      `${label}: image nodes and URLs stay stable`,
+    );
     check(imageRequests() === requests, `${label}: no new avatar requests`);
     check(statusCalls > statuses, `${label}: backend status still refreshes`);
-    check(bubbles.every((bubble, index) => bubble === document.querySelectorAll(".chat-bubble")[index]), `${label}: history nodes stay mounted`);
-    check(input.value === "未发送的草稿" && Math.abs(thread.scrollTop - scrollTop) < 1, `${label}: draft and scroll position are preserved`);
-    results.push({ label, avatars: before.length, remounted, newImageRequests: imageRequests() - requests });
+    check(
+      bubbles.every((bubble, index) => bubble === document.querySelectorAll(".chat-bubble")[index]),
+      `${label}: history nodes stay mounted`,
+    );
+    check(
+      input.value === "未发送的草稿" && Math.abs(thread.scrollTop - scrollTop) < 1,
+      `${label}: draft and scroll position are preserved`,
+    );
+    results.push({
+      label,
+      avatars: before.length,
+      remounted,
+      newImageRequests: imageRequests() - requests,
+    });
   };
   await checkReturn("focus", "switch apps");
   await checkReturn("visibility", "restore visibility");
@@ -124,10 +194,15 @@ state.runFixture = async () => {
   failStatus = false;
 
   Array.from(document.querySelectorAll<HTMLButtonElement>(".chat-headbtn"))
-    .find((button) => button.title === i18n.t("chat.immersiveEnter"))!.click();
+    .find((button) => button.title === i18n.t("chat.immersiveEnter"))!
+    .click();
   await wait(() => avatars().length > 23 && loaded(), "immersive avatar loaded");
   await checkReturn("both", "immersive return");
-  document.querySelector<HTMLButtonElement>(`[data-testid="immersive-chat"] [aria-label="${i18n.t("chat.immersiveExit")}"]`)!.click();
+  document
+    .querySelector<HTMLButtonElement>(
+      `[data-testid="immersive-chat"] [aria-label="${i18n.t("chat.immersiveExit")}"]`,
+    )!
+    .click();
   await wait(() => !document.querySelector('[data-testid="immersive-chat"]'), "exit immersive");
 
   // A real PNG travels through the existing resize/upload handler into the
@@ -142,16 +217,32 @@ state.runFixture = async () => {
   const picker = document.querySelector<HTMLInputElement>(".avatar-edit input")!;
   picker.files = transfer.files;
   picker.dispatchEvent(new Event("change", { bubbles: true }));
-  await wait(() => loaded() && images().every((img, index) => img.src !== beforeUpload[index]), "successful upload refreshes avatars");
-  check(images().filter((img) => new URL(img.src).pathname === "/avatar/fixture-0").every((img) => img.naturalWidth === 768), "header and list show the uploaded PNG");
+  await wait(
+    () => loaded() && images().every((img, index) => img.src !== beforeUpload[index]),
+    "successful upload refreshes avatars",
+  );
+  check(
+    images()
+      .filter((img) => new URL(img.src).pathname === "/avatar/fixture-0")
+      .every((img) => img.naturalWidth === 768),
+    "header and list show the uploaded PNG",
+  );
   await checkReturn("both", "return after upload");
 
   const beforeRoute = images().map((img) => img.src);
   window.location.hash = "/agents";
   await pause(100);
   window.location.hash = "/chat";
-  await wait(() => loaded() && images().every((img, index) => img.src !== beforeRoute[index]), "return from Agent management still refreshes avatars");
+  await wait(
+    () => loaded() && images().every((img, index) => img.src !== beforeRoute[index]),
+    "return from Agent management still refreshes avatars",
+  );
   delete (document as any).visibilityState;
   delete (document as any).hidden;
-  return { passed: true, returns: results, uploadUpdatesHeaderAndList: true, managementRouteRefresh: true };
+  return {
+    passed: true,
+    returns: results,
+    uploadUpdatesHeaderAndList: true,
+    managementRouteRefresh: true,
+  };
 };

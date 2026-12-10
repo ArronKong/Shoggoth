@@ -82,7 +82,8 @@ const PUBLIC_MESSAGES = Object.freeze({
   MEMORY_CANDIDATE_CAPACITY: "候选队列已满",
   MEMORY_CANDIDATE_COMMIT_UNCERTAIN: "记忆可能已写入，但审核回执未确认；请重新加载核对后再操作",
   MEMORY_REVISION_CONFLICT: "记忆已变化，请刷新后重试",
-  TRANSCRIPT_COMMIT_UNCERTAIN: "会话记录写入结果不确定；请重启 Shoggoth 后核对会话状态，确认前不要重试",
+  TRANSCRIPT_COMMIT_UNCERTAIN:
+    "会话记录写入结果不确定；请重启 Shoggoth 后核对会话状态，确认前不要重试",
   TOOL_PERMISSION_REVISION_CONFLICT: "工具权限已被其他窗口更新",
   SKILL_REGISTRY_REVISION_CONFLICT: "Skill 列表已变化，请刷新后重试",
   SKILL_PROFILE_REVISION_CONFLICT: "Agent 的 Skill 配置已变化，请刷新后重试",
@@ -119,175 +120,335 @@ function protocolError(code) {
   return serviceError(safe, PUBLIC_MESSAGES[safe]);
 }
 function own(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Reflect.ownKeys(value).every((key) => typeof key === "string");
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Reflect.ownKeys(value).every((key) => typeof key === "string")
+  );
 }
 function exact(value, fields) {
-  return own(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
+  return (
+    own(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field))
+  );
 }
-function id(value) { return typeof value === "string" && ID.test(value); }
+function id(value) {
+  return typeof value === "string" && ID.test(value);
+}
 function text(value, max = 32 * 1024, empty = true) {
-  return typeof value === "string" && (empty || value.length > 0) && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= max;
+  return (
+    typeof value === "string" &&
+    (empty || value.length > 0) &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= max
+  );
 }
 function integer(value, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
 }
-function hash(value) { return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value); }
+function hash(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+}
 function validDefinitionSummary(value) {
-  if (!own(value) || !integer(value.revision, 1) || !text(value.actor, 128, false)
-    || (value.reason !== null && !text(value.reason, 1024)) || !integer(value.updatedAt)
-    || !own(value.documents)) return false;
+  if (
+    !own(value) ||
+    !integer(value.revision, 1) ||
+    !text(value.actor, 128, false) ||
+    (value.reason !== null && !text(value.reason, 1024)) ||
+    !integer(value.updatedAt) ||
+    !own(value.documents)
+  )
+    return false;
   return ["IDENTITY", "SOUL", "USER", "AGENTS"].every((kind) => {
     const document = value.documents[kind];
-    return own(document) && document.kind === kind && hash(document.contentHash)
-      && integer(document.byteLength) && integer(document.revision, 1);
+    return (
+      own(document) &&
+      document.kind === kind &&
+      hash(document.contentHash) &&
+      integer(document.byteLength) &&
+      integer(document.revision, 1)
+    );
   });
 }
 function validPage(value, itemValidator, withRevision = false) {
-  return own(value) && (!withRevision || integer(value.revision))
-    && Array.isArray(value.items) && value.items.every(itemValidator)
-    && integer(value.nextCursor) && typeof value.hasMore === "boolean";
+  return (
+    own(value) &&
+    (!withRevision || integer(value.revision)) &&
+    Array.isArray(value.items) &&
+    value.items.every(itemValidator) &&
+    integer(value.nextCursor) &&
+    typeof value.hasMore === "boolean"
+  );
 }
 function validMemoryItem(value) {
-  try { validateMemoryItem(value, null, { maxContentBytes: MAX_READ_CONTENT_BYTES }); return true; } catch { return false; }
+  try {
+    validateMemoryItem(value, null, { maxContentBytes: MAX_READ_CONTENT_BYTES });
+    return true;
+  } catch {
+    return false;
+  }
 }
 function validSharedMemory(value) {
-  return exact(value, ["items", "truncated"]) && typeof value.truncated === "boolean"
-    && Array.isArray(value.items) && value.items.length <= 500
-    && value.items.every((row) => exact(row, ["item", "homeProfileId", "homeRevision"])
-      && validMemoryItem(row.item) && id(row.homeProfileId) && row.item.profileId === row.homeProfileId
-      && integer(row.homeRevision));
+  return (
+    exact(value, ["items", "truncated"]) &&
+    typeof value.truncated === "boolean" &&
+    Array.isArray(value.items) &&
+    value.items.length <= 500 &&
+    value.items.every(
+      (row) =>
+        exact(row, ["item", "homeProfileId", "homeRevision"]) &&
+        validMemoryItem(row.item) &&
+        id(row.homeProfileId) &&
+        row.item.profileId === row.homeProfileId &&
+        integer(row.homeRevision),
+    )
+  );
 }
 function validReviewCandidate(value) {
   return id(value?.profileId) && validCandidate(value, value.profileId);
 }
 function validCandidateUsage(value) {
-  return exact(value, ["day", "calls", "inputTokens", "outputTokens"])
-    && (value.day === null || /^\d{4}-\d{2}-\d{2}$/u.test(value.day))
-    && [value.calls, value.inputTokens, value.outputTokens].every((count) => integer(count));
+  return (
+    exact(value, ["day", "calls", "inputTokens", "outputTokens"]) &&
+    (value.day === null || /^\d{4}-\d{2}-\d{2}$/u.test(value.day)) &&
+    [value.calls, value.inputTokens, value.outputTokens].every((count) => integer(count))
+  );
 }
 function validMemoryEvidence(value) {
-  if (!(own(value) && ["verified_quote", "related_message", "verified_origin",
-    "legacy_unverified", "unavailable"].includes(value.status)
-    && (value.origin === undefined || ["conversation", "ui_create", "ui_edit", "import"].includes(value.origin))
-    && (value.reason === undefined || text(value.reason, 128, false))
-    && (value.memoryRevision === undefined || integer(value.memoryRevision, 1))
-    && (value.sessionId === undefined || id(value.sessionId))
-    && (value.eventId === undefined || id(value.eventId))
-    && (value.quote === undefined || value.quote === null || text(value.quote, 2048, false))
-    && (value.quoteStartUtf16 === undefined || integer(value.quoteStartUtf16))
-    && (value.quoteEndUtf16 === undefined || integer(value.quoteEndUtf16))
-    && (value.occurredAt === undefined || integer(value.occurredAt))
-    && (value.importFile === undefined || (exact(value.importFile, ["name", "sha256"])
-      && (value.importFile.name === null || (text(value.importFile.name, 255, false)
-        && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,127}\.(?:md|txt|json)$/iu.test(value.importFile.name)
-        && !value.importFile.name.includes("..")))
-      && hash(value.importFile.sha256)))
-    && (value.importSpan === undefined || (value.origin === "import" && value.importFile !== undefined
-      && exact(value.importSpan, ["lineStart", "lineEnd", "excerpt"])
-      && integer(value.importSpan.lineStart, 1)
-      && integer(value.importSpan.lineEnd, value.importSpan.lineStart)
-      && (value.importSpan.excerpt === null || text(value.importSpan.excerpt, 2048, false)))))) return false;
+  if (
+    !(
+      own(value) &&
+      [
+        "verified_quote",
+        "related_message",
+        "verified_origin",
+        "legacy_unverified",
+        "unavailable",
+      ].includes(value.status) &&
+      (value.origin === undefined ||
+        ["conversation", "ui_create", "ui_edit", "import"].includes(value.origin)) &&
+      (value.reason === undefined || text(value.reason, 128, false)) &&
+      (value.memoryRevision === undefined || integer(value.memoryRevision, 1)) &&
+      (value.sessionId === undefined || id(value.sessionId)) &&
+      (value.eventId === undefined || id(value.eventId)) &&
+      (value.quote === undefined || value.quote === null || text(value.quote, 2048, false)) &&
+      (value.quoteStartUtf16 === undefined || integer(value.quoteStartUtf16)) &&
+      (value.quoteEndUtf16 === undefined || integer(value.quoteEndUtf16)) &&
+      (value.occurredAt === undefined || integer(value.occurredAt)) &&
+      (value.importFile === undefined ||
+        (exact(value.importFile, ["name", "sha256"]) &&
+          (value.importFile.name === null ||
+            (text(value.importFile.name, 255, false) &&
+              /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,127}\.(?:md|txt|json)$/iu.test(
+                value.importFile.name,
+              ) &&
+              !value.importFile.name.includes(".."))) &&
+          hash(value.importFile.sha256))) &&
+      (value.importSpan === undefined ||
+        (value.origin === "import" &&
+          value.importFile !== undefined &&
+          exact(value.importSpan, ["lineStart", "lineEnd", "excerpt"]) &&
+          integer(value.importSpan.lineStart, 1) &&
+          integer(value.importSpan.lineEnd, value.importSpan.lineStart) &&
+          (value.importSpan.excerpt === null || text(value.importSpan.excerpt, 2048, false))))
+    )
+  )
+    return false;
   if (value.status === "verified_quote") {
-    return value.origin === "conversation" && integer(value.memoryRevision, 1)
-      && id(value.sessionId) && id(value.eventId)
-      && text(value.quote, 2048, false) && integer(value.quoteStartUtf16)
-      && integer(value.quoteEndUtf16, value.quoteStartUtf16 + 1)
-      && integer(value.occurredAt);
+    return (
+      value.origin === "conversation" &&
+      integer(value.memoryRevision, 1) &&
+      id(value.sessionId) &&
+      id(value.eventId) &&
+      text(value.quote, 2048, false) &&
+      integer(value.quoteStartUtf16) &&
+      integer(value.quoteEndUtf16, value.quoteStartUtf16 + 1) &&
+      integer(value.occurredAt)
+    );
   }
   if (value.status === "related_message") {
-    return value.origin === "conversation" && integer(value.memoryRevision, 1)
-      && id(value.sessionId) && id(value.eventId) && value.quote === null;
+    return (
+      value.origin === "conversation" &&
+      integer(value.memoryRevision, 1) &&
+      id(value.sessionId) &&
+      id(value.eventId) &&
+      value.quote === null
+    );
   }
   if (value.status === "verified_origin") {
-    return ["ui_create", "ui_edit", "import"].includes(value.origin)
-      && integer(value.memoryRevision, 1) && value.quote === null
-      && (value.origin === "import" ? value.importFile !== undefined : value.importFile === undefined);
+    return (
+      ["ui_create", "ui_edit", "import"].includes(value.origin) &&
+      integer(value.memoryRevision, 1) &&
+      value.quote === null &&
+      (value.origin === "import" ? value.importFile !== undefined : value.importFile === undefined)
+    );
   }
   return text(value.reason, 128, false);
 }
 function validMemoryImportStatus(value) {
   if (!own(value) || typeof value.applicable !== "boolean") return false;
   if (!value.applicable) return exact(value, ["applicable"]);
-  return exact(value, ["applicable", "state", "reason", "sources", "chunks", "imported", "skipped",
-    "modelCalls", "updatedAt", "completedAt", ...(Object.hasOwn(value, "task") ? ["task"] : [])])
-    && (value.task === undefined || (exact(value.task, ["jobId", "runId", "attempts", "maxAttempts",
-      ...(Object.hasOwn(value.task, "retryAt") ? ["retryAt"] : []),
-      ...(Object.hasOwn(value.task, "reportRunId") ? ["reportRunId"] : [])])
-      && (value.task.jobId === null || text(value.task.jobId, 256, false))
-      && (value.task.runId === null || text(value.task.runId, 256, false))
-      && (value.task.retryAt === undefined || value.task.retryAt === null || integer(value.task.retryAt))
-      && (value.task.reportRunId === undefined || value.task.reportRunId === null || id(value.task.reportRunId))
-      && integer(value.task.attempts) && value.task.maxAttempts === 2))
-    && ["idle", "no_source", "running", "deferred", "completed", "abandoned", "failed"].includes(value.state)
-    && (value.reason === null || /^[A-Z][A-Z0-9_]{0,95}$/u.test(value.reason))
-    && Array.isArray(value.sources) && value.sources.length <= 2
-    && value.sources.every((source) => exact(source, ["name", "lines"])
-      && ["memory_summary.md", "MEMORY.md"].includes(source.name) && integer(source.lines))
-    && exact(value.chunks, ["total", "done", "skipped", "pending"])
-    && Object.values(value.chunks).every((count) => integer(count))
-    && integer(value.imported) && integer(value.skipped) && integer(value.modelCalls)
-    && (value.updatedAt === null || integer(value.updatedAt))
-    && (value.completedAt === null || integer(value.completedAt));
+  return (
+    exact(value, [
+      "applicable",
+      "state",
+      "reason",
+      "sources",
+      "chunks",
+      "imported",
+      "skipped",
+      "modelCalls",
+      "updatedAt",
+      "completedAt",
+      ...(Object.hasOwn(value, "task") ? ["task"] : []),
+    ]) &&
+    (value.task === undefined ||
+      (exact(value.task, [
+        "jobId",
+        "runId",
+        "attempts",
+        "maxAttempts",
+        ...(Object.hasOwn(value.task, "retryAt") ? ["retryAt"] : []),
+        ...(Object.hasOwn(value.task, "reportRunId") ? ["reportRunId"] : []),
+      ]) &&
+        (value.task.jobId === null || text(value.task.jobId, 256, false)) &&
+        (value.task.runId === null || text(value.task.runId, 256, false)) &&
+        (value.task.retryAt === undefined ||
+          value.task.retryAt === null ||
+          integer(value.task.retryAt)) &&
+        (value.task.reportRunId === undefined ||
+          value.task.reportRunId === null ||
+          id(value.task.reportRunId)) &&
+        integer(value.task.attempts) &&
+        value.task.maxAttempts === 2)) &&
+    ["idle", "no_source", "running", "deferred", "completed", "abandoned", "failed"].includes(
+      value.state,
+    ) &&
+    (value.reason === null || /^[A-Z][A-Z0-9_]{0,95}$/u.test(value.reason)) &&
+    Array.isArray(value.sources) &&
+    value.sources.length <= 2 &&
+    value.sources.every(
+      (source) =>
+        exact(source, ["name", "lines"]) &&
+        ["memory_summary.md", "MEMORY.md"].includes(source.name) &&
+        integer(source.lines),
+    ) &&
+    exact(value.chunks, ["total", "done", "skipped", "pending"]) &&
+    Object.values(value.chunks).every((count) => integer(count)) &&
+    integer(value.imported) &&
+    integer(value.skipped) &&
+    integer(value.modelCalls) &&
+    (value.updatedAt === null || integer(value.updatedAt)) &&
+    (value.completedAt === null || integer(value.completedAt))
+  );
 }
 function validTranscriptEvent(value) {
-  try { validateEvent(value); return true; } catch { return false; }
+  try {
+    validateEvent(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 function validTranscriptSession(value) {
-  return own(value) && id(value.id) && typeof value.sessionKey === "string"
-    && id(value.profileId) && (value.title === null || text(value.title, 512, false))
-    && text(value.status, 64, false) && integer(value.updatedAt)
-    && integer(value.transcriptRevision) && integer(value.eventCount);
+  return (
+    own(value) &&
+    id(value.id) &&
+    typeof value.sessionKey === "string" &&
+    id(value.profileId) &&
+    (value.title === null || text(value.title, 512, false)) &&
+    text(value.status, 64, false) &&
+    integer(value.updatedAt) &&
+    integer(value.transcriptRevision) &&
+    integer(value.eventCount)
+  );
 }
 function validTool(value) {
-  return own(value) && id(value.name) && text(value.domain, 128, false)
-    && text(value.description, 4096) && ["read", "write", "confirm", "destructive"].includes(value.risk)
-    && typeof value.enabled === "boolean" && ["allow", "deny"].includes(value.effect);
+  return (
+    own(value) &&
+    id(value.name) &&
+    text(value.domain, 128, false) &&
+    text(value.description, 4096) &&
+    ["read", "write", "confirm", "destructive"].includes(value.risk) &&
+    typeof value.enabled === "boolean" &&
+    ["allow", "deny"].includes(value.effect)
+  );
 }
 function validSkill(value) {
-  return own(value) && id(value.id) && /^[a-z0-9][a-z0-9-]{0,63}$/u.test(value.name)
-    && text(value.version, 128, false) && text(value.description, 4096, false)
-    && ["builtin", "user"].includes(value.source) && hash(value.contentHash)
-    && (value.globalSettingRevision === undefined
-      || (value.source === "builtin" && integer(value.globalSettingRevision, 1)))
-    && Array.isArray(value.requiredTools) && value.requiredTools.every(id)
-    && Array.isArray(value.requiredRuntimeCapabilities)
-    && value.requiredRuntimeCapabilities.every(id)
-    && Array.isArray(value.sourceCompatibility)
-    && value.sourceCompatibility.every((item) => ["shoggoth", "codex", "openclaw", "hermes"].includes(item))
-    && typeof value.enabled === "boolean" && typeof value.eligible === "boolean"
-    && (value.ineligibleReason === null || text(value.ineligibleReason, 128, false));
+  return (
+    own(value) &&
+    id(value.id) &&
+    /^[a-z0-9][a-z0-9-]{0,63}$/u.test(value.name) &&
+    text(value.version, 128, false) &&
+    text(value.description, 4096, false) &&
+    ["builtin", "user"].includes(value.source) &&
+    hash(value.contentHash) &&
+    (value.globalSettingRevision === undefined ||
+      (value.source === "builtin" && integer(value.globalSettingRevision, 1))) &&
+    Array.isArray(value.requiredTools) &&
+    value.requiredTools.every(id) &&
+    Array.isArray(value.requiredRuntimeCapabilities) &&
+    value.requiredRuntimeCapabilities.every(id) &&
+    Array.isArray(value.sourceCompatibility) &&
+    value.sourceCompatibility.every((item) =>
+      ["shoggoth", "codex", "openclaw", "hermes"].includes(item),
+    ) &&
+    typeof value.enabled === "boolean" &&
+    typeof value.eligible === "boolean" &&
+    (value.ineligibleReason === null || text(value.ineligibleReason, 128, false))
+  );
 }
 function validManagementSkill(value) {
   if (value?.source !== "learned") return validSkill(value);
-  return validSkill({ ...value, source: "user" }) && text(value.title, 256, false)
-    && integer(value.learnedRevision, 1);
+  return (
+    validSkill({ ...value, source: "user" }) &&
+    text(value.title, 256, false) &&
+    integer(value.learnedRevision, 1)
+  );
 }
 function validComputerSession(value) {
-  return own(value) && id(value.id) && id(value.profileId) && id(value.workRunId)
-    && Array.isArray(value.allowedApplications) && value.allowedApplications.length >= 1
-    && value.allowedApplications.length <= 8
-    && value.allowedApplications.every((bundleId) => (
-      typeof bundleId === "string" && /^[A-Za-z0-9][A-Za-z0-9.-]{0,255}$/u.test(bundleId)
-    ))
-    && ["starting", "ready", "paused", "closing", "close_failed", "closed", "failed"].includes(value.status)
-    && integer(value.createdAt) && integer(value.updatedAt)
-    && value.updatedAt >= value.createdAt
-    && (value.expiresAt === null || (integer(value.expiresAt) && value.expiresAt >= value.createdAt))
-    && (value.pauseReason === null || text(value.pauseReason, 128, false));
+  return (
+    own(value) &&
+    id(value.id) &&
+    id(value.profileId) &&
+    id(value.workRunId) &&
+    Array.isArray(value.allowedApplications) &&
+    value.allowedApplications.length >= 1 &&
+    value.allowedApplications.length <= 8 &&
+    value.allowedApplications.every(
+      (bundleId) =>
+        typeof bundleId === "string" && /^[A-Za-z0-9][A-Za-z0-9.-]{0,255}$/u.test(bundleId),
+    ) &&
+    ["starting", "ready", "paused", "closing", "close_failed", "closed", "failed"].includes(
+      value.status,
+    ) &&
+    integer(value.createdAt) &&
+    integer(value.updatedAt) &&
+    value.updatedAt >= value.createdAt &&
+    (value.expiresAt === null ||
+      (integer(value.expiresAt) && value.expiresAt >= value.createdAt)) &&
+    (value.pauseReason === null || text(value.pauseReason, 128, false))
+  );
 }
 function validComputerStatus(value) {
-  if (!own(value) || typeof value.available !== "boolean"
-    || (value.driverVersion !== null && !text(value.driverVersion, 64, false))
-    || (value.contractVersion !== null && !text(value.contractVersion, 64, false))
-    || !own(value.permissions)
-    || ![value.permissions.accessibility, value.permissions.screenRecording].every(permission => (
-      typeof permission === "boolean" || (value.available === false && permission === null)
-    ))
-    || !Array.isArray(value.sessions) || !value.sessions.every(validComputerSession)) return false;
+  if (
+    !own(value) ||
+    typeof value.available !== "boolean" ||
+    (value.driverVersion !== null && !text(value.driverVersion, 64, false)) ||
+    (value.contractVersion !== null && !text(value.contractVersion, 64, false)) ||
+    !own(value.permissions) ||
+    ![value.permissions.accessibility, value.permissions.screenRecording].every(
+      (permission) =>
+        typeof permission === "boolean" || (value.available === false && permission === null),
+    ) ||
+    !Array.isArray(value.sessions) ||
+    !value.sessions.every(validComputerSession)
+  )
+    return false;
   if (value.available === false) return text(value.reason, 128, false);
   return !Object.hasOwn(value, "reason");
 }
@@ -299,135 +460,237 @@ function validateAgentHarnessParams(method, params) {
     throw protocolError("INVALID_PARAMS");
   }
   let valid = false;
-  if (method === "harness.definition.meta" || method === "harness.tools.list"
-    || method === "harness.skills.usage" || method === "harness.computer.status"
-    || method === "harness.memory.import.status") {
+  if (
+    method === "harness.definition.meta" ||
+    method === "harness.tools.list" ||
+    method === "harness.skills.usage" ||
+    method === "harness.computer.status" ||
+    method === "harness.memory.import.status"
+  ) {
     valid = exact(params, ["profileId"]);
   } else if (method === "harness.memory.import.report") {
-    valid = exact(params, ["profileId", "runId", "cursor", "limit", "expectedHash"])
-      && (params.runId === null || id(params.runId)) && integer(params.cursor)
-      && integer(params.limit, 2, 8000) && (params.expectedHash === null || hash(params.expectedHash))
-      && (params.cursor === 0 || (params.runId !== null && params.expectedHash !== null));
+    valid =
+      exact(params, ["profileId", "runId", "cursor", "limit", "expectedHash"]) &&
+      (params.runId === null || id(params.runId)) &&
+      integer(params.cursor) &&
+      integer(params.limit, 2, 8000) &&
+      (params.expectedHash === null || hash(params.expectedHash)) &&
+      (params.cursor === 0 || (params.runId !== null && params.expectedHash !== null));
   } else if (method === "harness.skills.list") {
-    valid = exact(params, ["profileId", "cursor", "limit"])
-      && integer(params.cursor, 0) && integer(params.limit, 1, 100);
+    valid =
+      exact(params, ["profileId", "cursor", "limit"]) &&
+      integer(params.cursor, 0) &&
+      integer(params.limit, 1, 100);
   } else if (method === "harness.skills.query") {
-    valid = exact(params, ["profileId", "query", "status", "pageIndex", "limit", "expectedRevision"])
-      && text(params.query, 256) && !/[\x00-\x1f\x7f]/u.test(params.query)
-      && ["", "on", "off"].includes(params.status)
-      && integer(params.pageIndex, 0, 100_000) && integer(params.limit, 1, 100)
-      && (params.expectedRevision === null || hash(params.expectedRevision));
+    valid =
+      exact(params, ["profileId", "query", "status", "pageIndex", "limit", "expectedRevision"]) &&
+      text(params.query, 256) &&
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+      !/[\x00-\x1f\x7f]/u.test(params.query) &&
+      ["", "on", "off"].includes(params.status) &&
+      integer(params.pageIndex, 0, 100_000) &&
+      integer(params.limit, 1, 100) &&
+      (params.expectedRevision === null || hash(params.expectedRevision));
   } else if (method === "harness.skills.preview") {
-    valid = exact(params, ["profileId", "skillId", "source", "version", "cursor", "maxBytes"])
-      && id(params.skillId) && ["builtin", "user"].includes(params.source)
-      && text(params.version, 128, false) && integer(params.cursor, 0)
-      && integer(params.maxBytes, 1, 32 * 1024);
+    valid =
+      exact(params, ["profileId", "skillId", "source", "version", "cursor", "maxBytes"]) &&
+      id(params.skillId) &&
+      ["builtin", "user"].includes(params.source) &&
+      text(params.version, 128, false) &&
+      integer(params.cursor, 0) &&
+      integer(params.maxBytes, 1, 32 * 1024);
   } else if (method === "harness.skills.install") {
-    valid = exact(params, ["profileId", "sourcePath", "operationId", "expectedRevision"])
-      && text(params.sourcePath, 4096, false) && id(params.operationId)
-      && integer(params.expectedRevision, 1);
+    valid =
+      exact(params, ["profileId", "sourcePath", "operationId", "expectedRevision"]) &&
+      text(params.sourcePath, 4096, false) &&
+      id(params.operationId) &&
+      integer(params.expectedRevision, 1);
   } else if (method === "harness.skills.uninstall") {
-    valid = exact(params, ["profileId", "skillId", "source", "version", "expectedRevision"])
-      && id(params.skillId) && params.source === "user" && text(params.version, 128, false)
-      && integer(params.expectedRevision, 1);
+    valid =
+      exact(params, ["profileId", "skillId", "source", "version", "expectedRevision"]) &&
+      id(params.skillId) &&
+      params.source === "user" &&
+      text(params.version, 128, false) &&
+      integer(params.expectedRevision, 1);
   } else if (method === "harness.skills.enable" || method === "harness.skills.global.set") {
-    valid = exact(params, ["profileId", "skillId", "source", "version", "enabled", "expectedRevision"])
-      && id(params.skillId) && (method === "harness.skills.global.set"
-        ? ["user", "builtin"].includes(params.source) : params.source === "builtin")
-      && text(params.version, 128, false) && typeof params.enabled === "boolean"
-      && integer(params.expectedRevision, 1);
+    valid =
+      exact(params, ["profileId", "skillId", "source", "version", "enabled", "expectedRevision"]) &&
+      id(params.skillId) &&
+      (method === "harness.skills.global.set"
+        ? ["user", "builtin"].includes(params.source)
+        : params.source === "builtin") &&
+      text(params.version, 128, false) &&
+      typeof params.enabled === "boolean" &&
+      integer(params.expectedRevision, 1);
   } else if (method === "harness.mcp.list") {
-    valid = exact(params, ["profileId", "cursor", "limit"])
-      && integer(params.cursor, 0, 64) && integer(params.limit, 1, 20);
+    valid =
+      exact(params, ["profileId", "cursor", "limit"]) &&
+      integer(params.cursor, 0, 64) &&
+      integer(params.limit, 1, 20);
   } else if (method === "harness.mcp.rebind") {
-    valid = exact(params, ["profileId", "id", "expectedRevision", "command", "cwd", "args"])
-      && /^[a-z0-9][a-z0-9-]{0,63}$/u.test(params.id)
-      && integer(params.expectedRevision, 1)
-      && text(params.command, 4096, false) && text(params.cwd, 4096, false)
-      && Array.isArray(params.args) && params.args.length <= 64
-      && params.args.every((arg) => text(arg, 4096));
+    valid =
+      exact(params, ["profileId", "id", "expectedRevision", "command", "cwd", "args"]) &&
+      /^[a-z0-9][a-z0-9-]{0,63}$/u.test(params.id) &&
+      integer(params.expectedRevision, 1) &&
+      text(params.command, 4096, false) &&
+      text(params.cwd, 4096, false) &&
+      Array.isArray(params.args) &&
+      params.args.length <= 64 &&
+      params.args.every((arg) => text(arg, 4096));
   } else if (method === "harness.mcp.activate") {
-    valid = exact(params, ["profileId", "id", "expectedRevision", "activationToken"])
-      && /^[a-z0-9][a-z0-9-]{0,63}$/u.test(params.id)
-      && integer(params.expectedRevision, 1)
-      && /^[a-f0-9-]{36}$/u.test(params.activationToken);
+    valid =
+      exact(params, ["profileId", "id", "expectedRevision", "activationToken"]) &&
+      /^[a-z0-9][a-z0-9-]{0,63}$/u.test(params.id) &&
+      integer(params.expectedRevision, 1) &&
+      /^[a-f0-9-]{36}$/u.test(params.activationToken);
   } else if (method === "harness.transcript.sessions") {
-    valid = exact(params, ["profileId", "cursor", "limit"])
-      && integer(params.cursor, 0) && integer(params.limit, 1, 100);
+    valid =
+      exact(params, ["profileId", "cursor", "limit"]) &&
+      integer(params.cursor, 0) &&
+      integer(params.limit, 1, 100);
   } else if (method === "harness.definition.read") {
-    valid = exact(params, ["profileId", "kind", "revision"])
-      && KINDS.has(params.kind) && (params.revision === null || integer(params.revision, 1));
+    valid =
+      exact(params, ["profileId", "kind", "revision"]) &&
+      KINDS.has(params.kind) &&
+      (params.revision === null || integer(params.revision, 1));
   } else if (method === "harness.definition.update") {
-    valid = exact(params, ["profileId", "kind", "content", "expectedRevision", "reason"])
-      && KINDS.has(params.kind) && text(params.content) && integer(params.expectedRevision, 1)
-      && (params.reason === null || text(params.reason, 1024));
+    valid =
+      exact(params, ["profileId", "kind", "content", "expectedRevision", "reason"]) &&
+      KINDS.has(params.kind) &&
+      text(params.content) &&
+      integer(params.expectedRevision, 1) &&
+      (params.reason === null || text(params.reason, 1024));
   } else if (method === "harness.definition.restore") {
-    valid = exact(params, ["profileId", "revision", "expectedRevision"])
-      && integer(params.revision, 1) && integer(params.expectedRevision, 1);
+    valid =
+      exact(params, ["profileId", "revision", "expectedRevision"]) &&
+      integer(params.revision, 1) &&
+      integer(params.expectedRevision, 1);
   } else if (method === "harness.definition.import.stage") {
-    valid = exact(params, ["profileId", "operationId", "kind", "content", "sourceProfileId", "sourceRevision"])
-      && id(params.operationId) && KINDS.has(params.kind) && !["TOOLS", "MEMORY"].includes(params.kind)
-      && text(params.content) && id(params.sourceProfileId) && integer(params.sourceRevision, 1);
-  } else if (["harness.definition.import.preview", "harness.definition.import.commit"].includes(method)) {
-    valid = exact(params, method.endsWith("commit")
-      ? ["profileId", "operationId", "expectedRevision"] : ["profileId", "operationId"])
-      && id(params.operationId) && (!method.endsWith("commit") || integer(params.expectedRevision, 1));
+    valid =
+      exact(params, [
+        "profileId",
+        "operationId",
+        "kind",
+        "content",
+        "sourceProfileId",
+        "sourceRevision",
+      ]) &&
+      id(params.operationId) &&
+      KINDS.has(params.kind) &&
+      !["TOOLS", "MEMORY"].includes(params.kind) &&
+      text(params.content) &&
+      id(params.sourceProfileId) &&
+      integer(params.sourceRevision, 1);
+  } else if (
+    ["harness.definition.import.preview", "harness.definition.import.commit"].includes(method)
+  ) {
+    valid =
+      exact(
+        params,
+        method.endsWith("commit")
+          ? ["profileId", "operationId", "expectedRevision"]
+          : ["profileId", "operationId"],
+      ) &&
+      id(params.operationId) &&
+      (!method.endsWith("commit") || integer(params.expectedRevision, 1));
   } else if (method === "harness.memory.list") {
-    valid = exact(params, ["profileId", "status", "scope", "cursor", "limit"])
-      && (params.status === null || ["candidate", "active", "superseded", "deleted"].includes(params.status))
-      && (params.scope === null || ["user", "agent", "project", "workspace"].includes(params.scope))
-      && integer(params.cursor, 0) && integer(params.limit, 1, 100);
+    valid =
+      exact(params, ["profileId", "status", "scope", "cursor", "limit"]) &&
+      (params.status === null ||
+        ["candidate", "active", "superseded", "deleted"].includes(params.status)) &&
+      (params.scope === null || ["user", "agent", "project", "workspace"].includes(params.scope)) &&
+      integer(params.cursor, 0) &&
+      integer(params.limit, 1, 100);
   } else if (method === "harness.memory.explain") {
     valid = exact(params, ["profileId", "id"]) && id(params.id);
   } else if (method === "harness.memory.candidates.list") {
-    valid = exact(params, ["profileId", "status", "cursor", "limit", "expectedRevision"])
-      && ["pending", "accepted", "rejected", "all"].includes(params.status)
-      && integer(params.cursor) && integer(params.limit, 1, 100)
-      && (params.expectedRevision === null || integer(params.expectedRevision));
+    valid =
+      exact(params, ["profileId", "status", "cursor", "limit", "expectedRevision"]) &&
+      ["pending", "accepted", "rejected", "all"].includes(params.status) &&
+      integer(params.cursor) &&
+      integer(params.limit, 1, 100) &&
+      (params.expectedRevision === null || integer(params.expectedRevision));
   } else if (method === "harness.memory.candidates.accept") {
-    valid = exact(params, ["profileId", "candidateId", "expectedRevision", "expectedMemoryRevision"])
-      && id(params.candidateId) && integer(params.expectedRevision)
-      && integer(params.expectedMemoryRevision);
+    valid =
+      exact(params, ["profileId", "candidateId", "expectedRevision", "expectedMemoryRevision"]) &&
+      id(params.candidateId) &&
+      integer(params.expectedRevision) &&
+      integer(params.expectedMemoryRevision);
   } else if (method === "harness.memory.candidates.acceptMany") {
-    valid = exact(params, ["profileId", "candidateIds", "expectedRevision", "expectedMemoryRevision"])
-      && Array.isArray(params.candidateIds) && params.candidateIds.length >= 1
-      && params.candidateIds.length <= 50 && params.candidateIds.every(id)
-      && new Set(params.candidateIds).size === params.candidateIds.length
-      && integer(params.expectedRevision) && integer(params.expectedMemoryRevision);
+    valid =
+      exact(params, ["profileId", "candidateIds", "expectedRevision", "expectedMemoryRevision"]) &&
+      Array.isArray(params.candidateIds) &&
+      params.candidateIds.length >= 1 &&
+      params.candidateIds.length <= 50 &&
+      params.candidateIds.every(id) &&
+      new Set(params.candidateIds).size === params.candidateIds.length &&
+      integer(params.expectedRevision) &&
+      integer(params.expectedMemoryRevision);
   } else if (method === "harness.memory.candidates.reject") {
-    valid = exact(params, ["profileId", "candidateId", "expectedRevision"])
-      && id(params.candidateId) && integer(params.expectedRevision);
+    valid =
+      exact(params, ["profileId", "candidateId", "expectedRevision"]) &&
+      id(params.candidateId) &&
+      integer(params.expectedRevision);
   } else if (method === "harness.memory.create") {
-    valid = exact(params, ["profileId", "content", "scope", "expectedRevision"])
-      && text(params.content, 8 * 1024, false) && params.content.trim().length > 0
-      && ["user", "agent"].includes(params.scope) && integer(params.expectedRevision, 0);
+    valid =
+      exact(params, ["profileId", "content", "scope", "expectedRevision"]) &&
+      text(params.content, 8 * 1024, false) &&
+      params.content.trim().length > 0 &&
+      ["user", "agent"].includes(params.scope) &&
+      integer(params.expectedRevision, 0);
   } else if (method === "harness.memory.document.write") {
-    valid = exact(params, ["profileId", "kind", "content", "expectedRevision"])
-      && ["USER", "MEMORY"].includes(params.kind) && text(params.content, 1024 * 1024) && hash(params.expectedRevision);
+    valid =
+      exact(params, ["profileId", "kind", "content", "expectedRevision"]) &&
+      ["USER", "MEMORY"].includes(params.kind) &&
+      text(params.content, 1024 * 1024) &&
+      hash(params.expectedRevision);
   } else if (method === "harness.memory.delete" || method === "harness.memory.undo") {
-    valid = exact(params, ["profileId", "id", "expectedRevision"])
-      && id(params.id) && integer(params.expectedRevision, 0);
+    valid =
+      exact(params, ["profileId", "id", "expectedRevision"]) &&
+      id(params.id) &&
+      integer(params.expectedRevision, 0);
   } else if (method === "harness.memory.forgetSession") {
-    valid = exact(params, ["profileId", "sessionId", "expectedRevision"])
-      && id(params.sessionId) && integer(params.expectedRevision, 0);
+    valid =
+      exact(params, ["profileId", "sessionId", "expectedRevision"]) &&
+      id(params.sessionId) &&
+      integer(params.expectedRevision, 0);
   } else if (method === "harness.memory.update") {
-    valid = exact(params, ["profileId", "id", "content", "confidence", "validUntil", "expectedRevision"])
-      && id(params.id) && text(params.content, 8 * 1024, false)
-      && typeof params.confidence === "number" && Number.isFinite(params.confidence)
-      && params.confidence >= 0 && params.confidence <= 1
-      && (params.validUntil === null || integer(params.validUntil, 0))
-      && integer(params.expectedRevision, 0);
+    valid =
+      exact(params, [
+        "profileId",
+        "id",
+        "content",
+        "confidence",
+        "validUntil",
+        "expectedRevision",
+      ]) &&
+      id(params.id) &&
+      text(params.content, 8 * 1024, false) &&
+      typeof params.confidence === "number" &&
+      Number.isFinite(params.confidence) &&
+      params.confidence >= 0 &&
+      params.confidence <= 1 &&
+      (params.validUntil === null || integer(params.validUntil, 0)) &&
+      integer(params.expectedRevision, 0);
   } else if (method === "harness.transcript.events") {
-    valid = exact(params, ["profileId", "sessionId", "cursor", "limit"])
-      && id(params.sessionId) && integer(params.cursor, 0) && integer(params.limit, 1, 100);
+    valid =
+      exact(params, ["profileId", "sessionId", "cursor", "limit"]) &&
+      id(params.sessionId) &&
+      integer(params.cursor, 0) &&
+      integer(params.limit, 1, 100);
   } else if (method === "harness.transcript.context.set") {
-    valid = exact(params, ["profileId", "sessionId", "eventId", "contextExcluded", "expectedRevision"])
-      && id(params.sessionId) && id(params.eventId) && typeof params.contextExcluded === "boolean"
-      && integer(params.expectedRevision, 0);
+    valid =
+      exact(params, ["profileId", "sessionId", "eventId", "contextExcluded", "expectedRevision"]) &&
+      id(params.sessionId) &&
+      id(params.eventId) &&
+      typeof params.contextExcluded === "boolean" &&
+      integer(params.expectedRevision, 0);
   } else if (method === "harness.tools.permission.set") {
-    valid = exact(params, ["profileId", "toolName", "effect", "expectedRevision"])
-      && id(params.toolName) && ["allow", "deny"].includes(params.effect)
-      && integer(params.expectedRevision, 1);
+    valid =
+      exact(params, ["profileId", "toolName", "effect", "expectedRevision"]) &&
+      id(params.toolName) &&
+      ["allow", "deny"].includes(params.effect) &&
+      integer(params.expectedRevision, 1);
   }
   if (!valid) throw protocolError("INVALID_PARAMS");
   return structuredClone(params);
@@ -436,28 +699,59 @@ function validateAgentHarnessParams(method, params) {
 function validateAgentHarnessResult(method, result, params = null) {
   if (!METHOD_SET.has(method) || !own(result)) throw protocolError("HARNESS_RESPONSE_INVALID");
   let encoded;
-  try { encoded = JSON.stringify(result); } catch { throw protocolError("HARNESS_RESPONSE_INVALID"); }
+  try {
+    encoded = JSON.stringify(result);
+  } catch {
+    throw protocolError("HARNESS_RESPONSE_INVALID");
+  }
   if (!text(encoded, MAX_RESULT_BYTES)) throw protocolError("HARNESS_RESPONSE_TOO_LARGE");
   let valid = false;
   if (method === "harness.definition.meta") {
-    valid = validDefinitionSummary(result.current) && Array.isArray(result.history)
-      && result.history.every(validDefinitionSummary) && typeof result.historyHasMore === "boolean"
-      && Array.isArray(result.files) && result.files.every((file) => own(file)
-        && KINDS.has(file.kind) && file.name === `${file.kind}.md` && typeof file.readOnly === "boolean");
+    valid =
+      validDefinitionSummary(result.current) &&
+      Array.isArray(result.history) &&
+      result.history.every(validDefinitionSummary) &&
+      typeof result.historyHasMore === "boolean" &&
+      Array.isArray(result.files) &&
+      result.files.every(
+        (file) =>
+          own(file) &&
+          KINDS.has(file.kind) &&
+          file.name === `${file.kind}.md` &&
+          typeof file.readOnly === "boolean",
+      );
   } else if (method === "harness.definition.read") {
-    valid = KINDS.has(result.kind) && (result.revision === null
-      || integer(result.revision, ["MEMORY", "TOOLS"].includes(result.kind) ? 0 : 1)
-      || hash(result.revision))
-      && text(result.content) && typeof result.readOnly === "boolean"
-      && (result.localDirectory === undefined || (text(result.localDirectory, 4096, false) && path.isAbsolute(result.localDirectory)));
-  } else if (["harness.definition.update", "harness.definition.restore", "harness.definition.import.commit"].includes(method)) {
+    valid =
+      KINDS.has(result.kind) &&
+      (result.revision === null ||
+        integer(result.revision, ["MEMORY", "TOOLS"].includes(result.kind) ? 0 : 1) ||
+        hash(result.revision)) &&
+      text(result.content) &&
+      typeof result.readOnly === "boolean" &&
+      (result.localDirectory === undefined ||
+        (text(result.localDirectory, 4096, false) && path.isAbsolute(result.localDirectory)));
+  } else if (
+    [
+      "harness.definition.update",
+      "harness.definition.restore",
+      "harness.definition.import.commit",
+    ].includes(method)
+  ) {
     valid = validDefinitionSummary(result.current);
   } else if (method === "harness.definition.import.stage") {
     valid = Array.isArray(result.staged) && result.staged.every((kind) => KINDS.has(kind));
   } else if (method === "harness.definition.import.preview") {
-    valid = integer(result.baseRevision, 1) && Array.isArray(result.changes)
-      && result.changes.every((change) => own(change) && KINDS.has(change.kind)
-        && typeof change.changed === "boolean" && hash(change.beforeHash) && hash(change.afterHash));
+    valid =
+      integer(result.baseRevision, 1) &&
+      Array.isArray(result.changes) &&
+      result.changes.every(
+        (change) =>
+          own(change) &&
+          KINDS.has(change.kind) &&
+          typeof change.changed === "boolean" &&
+          hash(change.beforeHash) &&
+          hash(change.afterHash),
+      );
   } else if (method === "harness.memory.list") {
     valid = validPage(result, validMemoryItem, true) && validSharedMemory(result.shared);
   } else if (method === "harness.memory.explain") {
@@ -465,75 +759,140 @@ function validateAgentHarnessResult(method, result, params = null) {
   } else if (method === "harness.memory.import.status") {
     valid = validMemoryImportStatus(result);
   } else if (method === "harness.memory.import.report") {
-    valid = typeof result.applicable === "boolean" && (!result.applicable ? exact(result, ["applicable"])
-      : exact(result, ["applicable", "jobId", "runId", "attempt", "runStatus", "finishedAt",
-        "reportedOutcome", "reportHash", "text", "nextCursor", "hasMore"])
-        && (result.jobId === null || id(result.jobId)) && (result.runId === null || id(result.runId))
-        && (result.attempt === null || integer(result.attempt, 1, 2))
-        && (result.runStatus === null || ["completed", "failed", "canceled", "interrupted", "skipped"].includes(result.runStatus))
-        && (result.finishedAt === null || integer(result.finishedAt))
-        && [null, "completed", "failed"].includes(result.reportedOutcome)
-        && (result.reportHash === null || hash(result.reportHash)) && text(result.text)
-        && (result.nextCursor === null || integer(result.nextCursor, 1)) && typeof result.hasMore === "boolean"
-        && result.hasMore === (result.nextCursor !== null)
-        && (result.runId === null ? result.attempt === null && result.runStatus === null
-          && result.finishedAt === null && result.reportedOutcome === null && result.reportHash === null
-          && result.text === "" && !result.hasMore
-          : result.jobId !== null && result.attempt !== null && result.runStatus !== null)
-        && (result.reportHash !== null || (result.text === "" && result.reportedOutcome === null))
-        && (!result.hasMore || (result.runId !== null && result.reportHash !== null && result.text.length > 0))
-        && (!params || ((params.runId === null || params.runId === result.runId)
-          && (params.expectedHash === null || params.expectedHash === result.reportHash)
-          && result.text.length <= params.limit
-          && (result.nextCursor === null || result.nextCursor === params.cursor + result.text.length))));
+    valid =
+      typeof result.applicable === "boolean" &&
+      (!result.applicable
+        ? exact(result, ["applicable"])
+        : exact(result, [
+            "applicable",
+            "jobId",
+            "runId",
+            "attempt",
+            "runStatus",
+            "finishedAt",
+            "reportedOutcome",
+            "reportHash",
+            "text",
+            "nextCursor",
+            "hasMore",
+          ]) &&
+          (result.jobId === null || id(result.jobId)) &&
+          (result.runId === null || id(result.runId)) &&
+          (result.attempt === null || integer(result.attempt, 1, 2)) &&
+          (result.runStatus === null ||
+            ["completed", "failed", "canceled", "interrupted", "skipped"].includes(
+              result.runStatus,
+            )) &&
+          (result.finishedAt === null || integer(result.finishedAt)) &&
+          [null, "completed", "failed"].includes(result.reportedOutcome) &&
+          (result.reportHash === null || hash(result.reportHash)) &&
+          text(result.text) &&
+          (result.nextCursor === null || integer(result.nextCursor, 1)) &&
+          typeof result.hasMore === "boolean" &&
+          result.hasMore === (result.nextCursor !== null) &&
+          (result.runId === null
+            ? result.attempt === null &&
+              result.runStatus === null &&
+              result.finishedAt === null &&
+              result.reportedOutcome === null &&
+              result.reportHash === null &&
+              result.text === "" &&
+              !result.hasMore
+            : result.jobId !== null && result.attempt !== null && result.runStatus !== null) &&
+          (result.reportHash !== null || (result.text === "" && result.reportedOutcome === null)) &&
+          (!result.hasMore ||
+            (result.runId !== null && result.reportHash !== null && result.text.length > 0)) &&
+          (!params ||
+            ((params.runId === null || params.runId === result.runId) &&
+              (params.expectedHash === null || params.expectedHash === result.reportHash) &&
+              result.text.length <= params.limit &&
+              (result.nextCursor === null ||
+                result.nextCursor === params.cursor + result.text.length))));
   } else if (method === "harness.memory.candidates.list") {
-    valid = own(result) && integer(result.revision) && Array.isArray(result.items)
-      && result.items.length <= 100 && result.items.every(validReviewCandidate)
-      && validCandidateUsage(result.usage)
-      && (result.nextCursor === null || integer(result.nextCursor))
-      && typeof result.hasMore === "boolean";
+    valid =
+      own(result) &&
+      integer(result.revision) &&
+      Array.isArray(result.items) &&
+      result.items.length <= 100 &&
+      result.items.every(validReviewCandidate) &&
+      validCandidateUsage(result.usage) &&
+      (result.nextCursor === null || integer(result.nextCursor)) &&
+      typeof result.hasMore === "boolean";
   } else if (method === "harness.memory.candidates.accept") {
-    valid = own(result) && integer(result.revision) && validReviewCandidate(result.candidate)
-      && result.candidate.status === "accepted" && validMemoryItem(result.memoryItem)
-      && result.memoryItem.status === "active"
-      && result.candidate.acceptedMemoryId === result.memoryItem.id
-      && integer(result.memoryRevision) && own(result.viewStatus)
-      && (!params || (result.candidate.id === params.candidateId
-        && result.candidate.profileId === params.profileId
-        && result.memoryItem.id === `reviewed-${params.candidateId}`
-        && result.memoryItem.profileId === params.profileId));
+    valid =
+      own(result) &&
+      integer(result.revision) &&
+      validReviewCandidate(result.candidate) &&
+      result.candidate.status === "accepted" &&
+      validMemoryItem(result.memoryItem) &&
+      result.memoryItem.status === "active" &&
+      result.candidate.acceptedMemoryId === result.memoryItem.id &&
+      integer(result.memoryRevision) &&
+      own(result.viewStatus) &&
+      (!params ||
+        (result.candidate.id === params.candidateId &&
+          result.candidate.profileId === params.profileId &&
+          result.memoryItem.id === `reviewed-${params.candidateId}` &&
+          result.memoryItem.profileId === params.profileId));
   } else if (method === "harness.memory.candidates.acceptMany") {
-    valid = own(result) && integer(result.revision)
-      && Array.isArray(result.acceptedCandidateIds) && result.acceptedCandidateIds.length >= 1
-      && result.acceptedCandidateIds.length <= 50 && result.acceptedCandidateIds.every(id)
-      && new Set(result.acceptedCandidateIds).size === result.acceptedCandidateIds.length
-      && Array.isArray(result.acceptedMemoryIds)
-      && result.acceptedMemoryIds.length === result.acceptedCandidateIds.length
-      && result.acceptedMemoryIds.every(id)
-      && new Set(result.acceptedMemoryIds).size === result.acceptedMemoryIds.length
-      && integer(result.memoryRevision) && own(result.viewStatus)
-      && (!params || (result.acceptedCandidateIds.length === params.candidateIds.length
-        && result.acceptedCandidateIds.every((id, index) => id === params.candidateIds[index]
-          && result.acceptedMemoryIds[index] === `reviewed-${id}`)));
+    valid =
+      own(result) &&
+      integer(result.revision) &&
+      Array.isArray(result.acceptedCandidateIds) &&
+      result.acceptedCandidateIds.length >= 1 &&
+      result.acceptedCandidateIds.length <= 50 &&
+      result.acceptedCandidateIds.every(id) &&
+      new Set(result.acceptedCandidateIds).size === result.acceptedCandidateIds.length &&
+      Array.isArray(result.acceptedMemoryIds) &&
+      result.acceptedMemoryIds.length === result.acceptedCandidateIds.length &&
+      result.acceptedMemoryIds.every(id) &&
+      new Set(result.acceptedMemoryIds).size === result.acceptedMemoryIds.length &&
+      integer(result.memoryRevision) &&
+      own(result.viewStatus) &&
+      (!params ||
+        (result.acceptedCandidateIds.length === params.candidateIds.length &&
+          result.acceptedCandidateIds.every(
+            (id, index) =>
+              id === params.candidateIds[index] &&
+              result.acceptedMemoryIds[index] === `reviewed-${id}`,
+          )));
   } else if (method === "harness.memory.candidates.reject") {
-    valid = own(result) && integer(result.revision) && validReviewCandidate(result.candidate)
-      && result.candidate.status === "rejected"
-      && (!params || (result.candidate.id === params.candidateId
-        && result.candidate.profileId === params.profileId));
+    valid =
+      own(result) &&
+      integer(result.revision) &&
+      validReviewCandidate(result.candidate) &&
+      result.candidate.status === "rejected" &&
+      (!params ||
+        (result.candidate.id === params.candidateId &&
+          result.candidate.profileId === params.profileId));
   } else if (method === "harness.memory.undo") {
-    valid = exact(result, ["revision", "item", "restored"]) && integer(result.revision)
-      && validMemoryItem(result.item) && result.item.status === "deleted"
-      && (result.restored === null || (validMemoryItem(result.restored) && result.restored.status === "active"));
+    valid =
+      exact(result, ["revision", "item", "restored"]) &&
+      integer(result.revision) &&
+      validMemoryItem(result.item) &&
+      result.item.status === "deleted" &&
+      (result.restored === null ||
+        (validMemoryItem(result.restored) && result.restored.status === "active"));
   } else if (method === "harness.memory.document.write") {
-    valid = exact(result, ["kind", "name", "revision", "memoryRevision"])
-      && ["USER", "MEMORY"].includes(result.kind) && result.name === `${result.kind}.md`
-      && hash(result.revision) && integer(result.memoryRevision);
+    valid =
+      exact(result, ["kind", "name", "revision", "memoryRevision"]) &&
+      ["USER", "MEMORY"].includes(result.kind) &&
+      result.name === `${result.kind}.md` &&
+      hash(result.revision) &&
+      integer(result.memoryRevision);
   } else if (method === "harness.memory.forgetSession") {
-    valid = exact(result, ["revision", "forgotten"]) && integer(result.revision) && integer(result.forgotten);
-  } else if (["harness.memory.create", "harness.memory.update", "harness.memory.delete"].includes(method)) {
-    valid = integer(result.revision) && (method === "harness.memory.create"
-      ? validMemoryItem(result.item) && result.item.status === "active"
-      : result.item === null || validMemoryItem(result.item));
+    valid =
+      exact(result, ["revision", "forgotten"]) &&
+      integer(result.revision) &&
+      integer(result.forgotten);
+  } else if (
+    ["harness.memory.create", "harness.memory.update", "harness.memory.delete"].includes(method)
+  ) {
+    valid =
+      integer(result.revision) &&
+      (method === "harness.memory.create"
+        ? validMemoryItem(result.item) && result.item.status === "active"
+        : result.item === null || validMemoryItem(result.item));
   } else if (method === "harness.transcript.sessions") {
     valid = validPage(result, validTranscriptSession);
   } else if (method === "harness.transcript.events") {
@@ -541,37 +900,62 @@ function validateAgentHarnessResult(method, result, params = null) {
   } else if (method === "harness.transcript.context.set") {
     valid = integer(result.revision) && validTranscriptEvent(result.event);
   } else if (method === "harness.tools.list") {
-    valid = hash(result.registryRevision) && integer(result.revision, 1)
-      && Array.isArray(result.tools) && result.tools.every(validTool);
+    valid =
+      hash(result.registryRevision) &&
+      integer(result.revision, 1) &&
+      Array.isArray(result.tools) &&
+      result.tools.every(validTool);
   } else if (method === "harness.tools.permission.set") {
-    valid = integer(result.revision, 1) && Array.isArray(result.tools) && result.tools.every(validTool);
+    valid =
+      integer(result.revision, 1) && Array.isArray(result.tools) && result.tools.every(validTool);
   } else if (method === "harness.skills.list") {
-    valid = hash(result.registryRevision) && integer(result.registryVersion, 1)
-      && integer(result.profileRevision, 1)
-      && validPage(result, validSkill);
+    valid =
+      hash(result.registryRevision) &&
+      integer(result.registryVersion, 1) &&
+      integer(result.profileRevision, 1) &&
+      validPage(result, validSkill);
   } else if (method === "harness.skills.query") {
-    valid = hash(result.registryRevision) && integer(result.registryVersion, 1)
-      && integer(result.profileRevision, 1) && hash(result.queryRevision)
-      && integer(result.pageIndex, 0, 100_000) && integer(result.pageCount, 1)
-      && result.pageIndex < result.pageCount && integer(result.total)
-      && integer(result.enabledCount, 0, result.total)
-      && integer(result.usedCount, 0, result.total)
-      && typeof result.usageSupported === "boolean"
-      && integer(result.matchCount, 0, result.total)
-      && Array.isArray(result.items) && result.items.length <= 100
-      && result.items.every(item => validManagementSkill(item)
-        && item.backendId === "shoggoth" && id(item.profileId) && id(item.agentId)
-        && (item.agentName === undefined || text(item.agentName, 256, false))
-        && text(item.category, 128) && text(item.emoji, 16)
-        && item.registryRevision === result.registryRevision
-        && item.registryVersion === result.registryVersion
-        && (params?.profileId === null ? integer(item.profileRevision, 1)
-          : item.profileRevision === result.profileRevision)
-        && integer(item.usageCount) && own(item.usageAgents)
-        && Object.entries(item.usageAgents).every(([agentId, count]) => id(agentId) && integer(count, 1)));
+    valid =
+      hash(result.registryRevision) &&
+      integer(result.registryVersion, 1) &&
+      integer(result.profileRevision, 1) &&
+      hash(result.queryRevision) &&
+      integer(result.pageIndex, 0, 100_000) &&
+      integer(result.pageCount, 1) &&
+      result.pageIndex < result.pageCount &&
+      integer(result.total) &&
+      integer(result.enabledCount, 0, result.total) &&
+      integer(result.usedCount, 0, result.total) &&
+      typeof result.usageSupported === "boolean" &&
+      integer(result.matchCount, 0, result.total) &&
+      Array.isArray(result.items) &&
+      result.items.length <= 100 &&
+      result.items.every(
+        (item) =>
+          validManagementSkill(item) &&
+          item.backendId === "shoggoth" &&
+          id(item.profileId) &&
+          id(item.agentId) &&
+          (item.agentName === undefined || text(item.agentName, 256, false)) &&
+          text(item.category, 128) &&
+          text(item.emoji, 16) &&
+          item.registryRevision === result.registryRevision &&
+          item.registryVersion === result.registryVersion &&
+          (params?.profileId === null
+            ? integer(item.profileRevision, 1)
+            : item.profileRevision === result.profileRevision) &&
+          integer(item.usageCount) &&
+          own(item.usageAgents) &&
+          Object.entries(item.usageAgents).every(
+            ([agentId, count]) => id(agentId) && integer(count, 1),
+          ),
+      );
   } else if (method === "harness.skills.preview") {
-    valid = validSkill(result.skill) && text(result.content, 32 * 1024, false)
-      && integer(result.nextCursor, 0) && typeof result.hasMore === "boolean";
+    valid =
+      validSkill(result.skill) &&
+      text(result.content, 32 * 1024, false) &&
+      integer(result.nextCursor, 0) &&
+      typeof result.hasMore === "boolean";
   } else if (method === "harness.skills.install" || method === "harness.skills.uninstall") {
     valid = integer(result.registryRevision, 1) && validSkill(result.skill);
   } else if (method === "harness.skills.enable") {
@@ -579,26 +963,45 @@ function validateAgentHarnessResult(method, result, params = null) {
   } else if (method === "harness.skills.global.set") {
     valid = integer(result.registryRevision, 1) && validSkill(result.skill);
   } else if (method === "harness.skills.usage") {
-    valid = result.supported === true && own(result.skills)
-      && Object.entries(result.skills).every(([name, agents]) => (
-        /^[a-z0-9][a-z0-9-]{0,63}$/u.test(name) && own(agents)
-        && Object.entries(agents).every(([agent, count]) => id(agent) && integer(count, 1))
-      ));
+    valid =
+      result.supported === true &&
+      own(result.skills) &&
+      Object.entries(result.skills).every(
+        ([name, agents]) =>
+          /^[a-z0-9][a-z0-9-]{0,63}$/u.test(name) &&
+          own(agents) &&
+          Object.entries(agents).every(([agent, count]) => id(agent) && integer(count, 1)),
+      );
   } else if (method === "harness.mcp.list") {
-    valid = integer(result.revision, 1) && integer(result.totalDisabled, 0, 64)
-      && Array.isArray(result.items) && result.items.length <= 20
-      && result.items.every((item) => own(item)
-        && /^[a-z0-9][a-z0-9-]{0,63}$/u.test(item.id)
-        && text(item.name, 256, false) && text(item.commandLabel, 128, false)
-        && text(item.cwdLabel, 128, false) && integer(item.argCount, 0, 64)
-        && integer(item.updatedAt))
-      && integer(result.nextCursor, 0, 64) && typeof result.hasMore === "boolean";
+    valid =
+      integer(result.revision, 1) &&
+      integer(result.totalDisabled, 0, 64) &&
+      Array.isArray(result.items) &&
+      result.items.length <= 20 &&
+      result.items.every(
+        (item) =>
+          own(item) &&
+          /^[a-z0-9][a-z0-9-]{0,63}$/u.test(item.id) &&
+          text(item.name, 256, false) &&
+          text(item.commandLabel, 128, false) &&
+          text(item.cwdLabel, 128, false) &&
+          integer(item.argCount, 0, 64) &&
+          integer(item.updatedAt),
+      ) &&
+      integer(result.nextCursor, 0, 64) &&
+      typeof result.hasMore === "boolean";
   } else if (method === "harness.mcp.rebind") {
-    valid = integer(result.revision, 1) && /^[a-z0-9][a-z0-9-]{0,63}$/u.test(result.id)
-      && result.enabled === false && /^[a-f0-9-]{36}$/u.test(result.activationToken);
+    valid =
+      integer(result.revision, 1) &&
+      /^[a-z0-9][a-z0-9-]{0,63}$/u.test(result.id) &&
+      result.enabled === false &&
+      /^[a-f0-9-]{36}$/u.test(result.activationToken);
   } else if (method === "harness.mcp.activate") {
-    valid = integer(result.revision, 1) && /^[a-z0-9][a-z0-9-]{0,63}$/u.test(result.id)
-      && result.enabled === true && integer(result.toolCount);
+    valid =
+      integer(result.revision, 1) &&
+      /^[a-z0-9][a-z0-9-]{0,63}$/u.test(result.id) &&
+      result.enabled === true &&
+      integer(result.toolCount);
   } else if (method === "harness.computer.status") {
     valid = validComputerStatus(result);
   }
@@ -608,14 +1011,26 @@ function validateAgentHarnessResult(method, result, params = null) {
 
 function mapAgentHarnessError(error) {
   let code;
-  try { code = error?.code; } catch {}
+  try {
+    code = error?.code;
+  } catch {}
   if (code === "MEMORY_REVISION_CONFLICT" || code === "TRANSCRIPT_REVISION_CONFLICT") {
     code = "HARNESS_REVISION_CONFLICT";
   }
   if (code === "SKILL_PROFILE_NOT_FOUND") code = "HARNESS_PROFILE_NOT_FOUND";
-  if (["SKILL_INSTRUCTIONS_INVALID", "SKILL_TEXT_INVALID", "SKILL_PATH_INVALID",
-    "SKILL_PACKAGE_NOT_FOUND", "UNSAFE_HARDLINK", "UNSAFE_OWNER", "UNSAFE_PATH",
-    "UNSAFE_SYMLINK"].includes(code)) code = "SKILL_MANIFEST_INVALID";
+  if (
+    [
+      "SKILL_INSTRUCTIONS_INVALID",
+      "SKILL_TEXT_INVALID",
+      "SKILL_PATH_INVALID",
+      "SKILL_PACKAGE_NOT_FOUND",
+      "UNSAFE_HARDLINK",
+      "UNSAFE_OWNER",
+      "UNSAFE_PATH",
+      "UNSAFE_SYMLINK",
+    ].includes(code)
+  )
+    code = "SKILL_MANIFEST_INVALID";
   if (code === "SKILL_REVISION_CHANGED") code = "SKILL_REGISTRY_REVISION_CONFLICT";
   if (!Object.hasOwn(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
   return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });

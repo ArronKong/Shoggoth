@@ -64,47 +64,55 @@ export default function OAuthLoginModal({
   const [copied, setCopied] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   // browser flow: the sign-in page and the step the backend's sign-in is on.
-  const [browser, setBrowser] = useState<{ authUrl: string | null; stage: string | null;
-    instructions: string | null; codeRequired: boolean }>({ authUrl: null, stage: null, instructions: null, codeRequired: false });
+  const [browser, setBrowser] = useState<{
+    authUrl: string | null;
+    stage: string | null;
+    instructions: string | null;
+    codeRequired: boolean;
+  }>({ authUrl: null, stage: null, instructions: null, codeRequired: false });
   const openedUrl = useRef<string | null>(null);
   const alive = useRef(true);
 
-  const start = useCallback(async (target?: OAuthLoginTarget) => {
-    // external 不走登录接口——服务端会 400。直接进命令面板。
-    if (isExternal) {
-      setPhase("external");
-      setError(null);
-      setNotice(null);
-      return;
-    }
-    if (isProviders && !target) {
-      setPhase("choose");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const start = useCallback(
+    async (target?: OAuthLoginTarget) => {
+      // external 不走登录接口——服务端会 400。直接进命令面板。
+      if (isExternal) {
+        setPhase("external");
+        setError(null);
+        setNotice(null);
+        return;
+      }
+      if (isProviders && !target) {
+        setPhase("choose");
+        setError(null);
+        setSession(null);
+        return;
+      }
+      setPhase("starting");
       setError(null);
       setSession(null);
-      return;
-    }
-    setPhase("starting");
-    setError(null);
-    setSession(null);
-    setCode("");
-    try {
-      const s = await startOAuthLogin(backend, provider.id, undefined, target);
-      if (!alive.current) return;
-      setSession(s);
-      setSecondsLeft(s.expiresIn || null);
-      setBrowser({ authUrl: s.authUrl, stage: null, instructions: null, codeRequired: false });
-      setPhase(s.flow === "device_code" || s.flow === "browser" ? "polling" : "awaiting");
-      const url = s.flow === "device_code" ? s.verificationUrl : s.authUrl;
-      if (url) {
-        openedUrl.current = url;
-        window.open(url, "_blank", "noopener,noreferrer");
+      setCode("");
+      try {
+        const s = await startOAuthLogin(backend, provider.id, undefined, target);
+        if (!alive.current) return;
+        setSession(s);
+        setSecondsLeft(s.expiresIn || null);
+        setBrowser({ authUrl: s.authUrl, stage: null, instructions: null, codeRequired: false });
+        setPhase(s.flow === "device_code" || s.flow === "browser" ? "polling" : "awaiting");
+        const url = s.flow === "device_code" ? s.verificationUrl : s.authUrl;
+        if (url) {
+          openedUrl.current = url;
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } catch (e) {
+        if (!alive.current) return;
+        setPhase("error");
+        setError(e instanceof Error ? e.message : String(e));
       }
-    } catch (e) {
-      if (!alive.current) return;
-      setPhase("error");
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [provider.id, isExternal, isProviders]);
+    },
+    [provider.id, isExternal, isProviders],
+  );
 
   // flow "providers": an API key is saved directly, no sign-in session.
   const saveKey = async (target: OAuthLoginTarget, key: string) => {
@@ -148,16 +156,22 @@ export default function OAuthLoginModal({
   }, [secondsLeft, phase, t]);
 
   // device_code：每 2s 问一次后端，approved 后 1.5s 自动关闭。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
-    if (!session || !["device_code", "browser"].includes(session.flow) || phase !== "polling") return;
+    if (!session || !["device_code", "browser"].includes(session.flow) || phase !== "polling")
+      return;
     const timer = window.setInterval(async () => {
       try {
         const r = await pollOAuthSession(backend, provider.id, session.sessionId, undefined);
         if (!alive.current) return;
         if (session.flow === "browser") {
           const authUrl = r.authUrl || session.authUrl || null;
-          setBrowser({ authUrl, stage: r.stage ?? null, instructions: r.instructions ?? null,
-            codeRequired: r.codeRequired === true });
+          setBrowser({
+            authUrl,
+            stage: r.stage ?? null,
+            instructions: r.instructions ?? null,
+            codeRequired: r.codeRequired === true,
+          });
           // Open the page once unless the runtime already opened the browser itself.
           if (authUrl && r.browserOpened === false && openedUrl.current !== authUrl) {
             openedUrl.current = authUrl;
@@ -186,12 +200,22 @@ export default function OAuthLoginModal({
 
   const submit = async () => {
     // pkce, or a browser sign-in whose provider hands back a code to paste.
-    if (!session || !(session.flow === "pkce" || (session.flow === "browser" && browser.codeRequired))
-      || !code.trim()) return;
+    if (
+      !session ||
+      !(session.flow === "pkce" || (session.flow === "browser" && browser.codeRequired)) ||
+      !code.trim()
+    )
+      return;
     setPhase("submitting");
     setError(null);
     try {
-      const r = await submitOAuthCode(backend, provider.id, session.sessionId, code.trim(), undefined);
+      const r = await submitOAuthCode(
+        backend,
+        provider.id,
+        session.sessionId,
+        code.trim(),
+        undefined,
+      );
       if (!alive.current) return;
       if (r.ok && r.status === "approved") {
         setPhase("approved");
@@ -231,7 +255,9 @@ export default function OAuthLoginModal({
         return;
       }
       setPhase("external");
-      setNotice(t("keys.oauthExternalNotDetected", { name: provider.name, command: provider.cliCommand }));
+      setNotice(
+        t("keys.oauthExternalNotDetected", { name: provider.name, command: provider.cliCommand }),
+      );
     } catch (e) {
       if (!alive.current) return;
       setPhase("external");
@@ -273,12 +299,14 @@ export default function OAuthLoginModal({
     onClose();
   };
 
-  const fmt = (s: number | null) => (s === null ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
+  const fmt = (s: number | null) =>
+    s === null ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   const hasCliCommand = provider.cliCommand.trim().length > 0;
   const dismissible = phase !== "submitting" && phase !== "rechecking";
   const external = phase === "external" || phase === "rechecking";
-  const canSubmitCode = session?.flow === "pkce" && phase === "awaiting"
-    || session?.flow === "browser" && phase === "polling" && browser.codeRequired;
+  const canSubmitCode =
+    (session?.flow === "pkce" && phase === "awaiting") ||
+    (session?.flow === "browser" && phase === "polling" && browser.codeRequired);
 
   return (
     <Modal
@@ -287,162 +315,219 @@ export default function OAuthLoginModal({
       onClose={close}
       width={440}
       dismissible={dismissible}
-      footer={phase === "choose" ? undefined : <>
-        <button type="button" className={phase === "approved" ? "btn-primary" : "btn-secondary"}
-          onClick={close} disabled={!dismissible}>
-          {t(phase === "error" || phase === "approved" ? "common.close"
-            : external && notice ? "keys.oauthCloseAnyway" : "common.cancel")}
-        </button>
-        {external && hasCliCommand && (
-          <button type="button" className="btn-primary" disabled={phase === "rechecking"} onClick={recheck}>
-            {phase === "rechecking" ? t("common.loading") : t("keys.oauthSignedIn")}
-          </button>
-        )}
-        {canSubmitCode && (
-          <button type="button" className="btn-primary" disabled={!code.trim()} onClick={submit}>
-            {t("keys.oauthSubmitCode")}
-          </button>
-        )}
-        {phase === "error" && <>
-          {provider.flow === "browser" && hasCliCommand && provider.cliRunnable !== false && (
-            <button type="button" className="btn-secondary" onClick={runInTerminal}>
-              {t("keys.oauthRunInTerminal")}
-            </button>
-          )}
-          <button type="button" className="btn-primary" onClick={() => { void start(); }}>
-            {t("keys.oauthRetry")}
-          </button>
-        </>}
-      </>}
-    >
-      {secondsLeft !== null && phase !== "approved" && phase !== "error" && (
-        <p className={styles.cardHint}>{t("keys.oauthSessionExpires", { time: fmt(secondsLeft) })}</p>
-      )}
-
-        {phase === "starting" && <p className="muted">{t("keys.oauthStarting")}</p>}
-        {phase === "submitting" && <p className="muted">{t("keys.oauthExchanging")}</p>}
-
-        {(phase === "external" || phase === "rechecking") && (
+      footer={
+        phase === "choose" ? undefined : (
           <>
-            <p className={styles.cardDesc}>
-              {hasCliCommand
-                ? t("keys.oauthExternalPending", { name: provider.name })
-                : provider.status.error}
-            </p>
-            {hasCliCommand && (
-              <div className={styles.cmdBlock}>
-                <code>{provider.cliCommand}</code>
-                <button type="button" className="btn-subtle btn-sm" onClick={copyCommand}>
-                  {copied ? t("keys.copied") : t("keys.copy")}
-                </button>
-                {provider.cliRunnable !== false && (
-                  <button type="button" className="btn-secondary btn-sm" onClick={runInTerminal}>
+            <button
+              type="button"
+              className={phase === "approved" ? "btn-primary" : "btn-secondary"}
+              onClick={close}
+              disabled={!dismissible}
+            >
+              {t(
+                phase === "error" || phase === "approved"
+                  ? "common.close"
+                  : external && notice
+                    ? "keys.oauthCloseAnyway"
+                    : "common.cancel",
+              )}
+            </button>
+            {external && hasCliCommand && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={phase === "rechecking"}
+                onClick={recheck}
+              >
+                {phase === "rechecking" ? t("common.loading") : t("keys.oauthSignedIn")}
+              </button>
+            )}
+            {canSubmitCode && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!code.trim()}
+                onClick={submit}
+              >
+                {t("keys.oauthSubmitCode")}
+              </button>
+            )}
+            {phase === "error" && (
+              <>
+                {provider.flow === "browser" && hasCliCommand && provider.cliRunnable !== false && (
+                  <button type="button" className="btn-secondary" onClick={runInTerminal}>
                     {t("keys.oauthRunInTerminal")}
                   </button>
                 )}
-              </div>
-            )}
-            {/* 远程网关：命令在本机跑写不到网关的 auth 存储，只给复制 + 去网关机器跑的提示 */}
-            {hasCliCommand && provider.cliRunnable === false && (
-              <p className={styles.cardHint}>{t("keys.oauthRemoteHint")}</p>
-            )}
-            {notice && <p className={styles.modalWarn}>{notice}</p>}
-            {provider.docsUrl && (
-              <a className={styles.getKey} href={provider.docsUrl} target="_blank" rel="noreferrer">
-                {t("keys.oauthDocs", { name: provider.name })} ↗
-              </a>
-            )}
-          </>
-        )}
-
-        {session?.flow === "pkce" && phase === "awaiting" && (
-          <>
-            <ol className={styles.modalSteps}>
-              <li>{t("keys.oauthPkceStep1")}</li>
-              <li>{t("keys.oauthPkceStep2")}</li>
-              <li>{t("keys.oauthPkceStep3")}</li>
-            </ol>
-            <TextInput
-              autoFocus
-              className="field-mono"
-              value={code}
-              autoComplete="off"
-              placeholder={t("keys.oauthPasteCode")}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") submit();
-              }}
-            />
-            {session.authUrl && (
-              <a className={styles.getKey} href={session.authUrl} target="_blank" rel="noreferrer">
-                {t("keys.oauthReopen")} ↗
-              </a>
-            )}
-          </>
-        )}
-
-        {session?.flow === "device_code" && phase === "polling" && (
-          <>
-            <p className={styles.cardDesc}>{t("keys.oauthEnterCodePrompt")}</p>
-            <div className={styles.userCode}>
-              <code>{session.userCode}</code>
-              <button
-                type="button" className="btn-subtle btn-sm"
-                onClick={() => navigator.clipboard?.writeText(session.userCode || "")}
-              >
-                {t("keys.copy")}
-              </button>
-            </div>
-            {session.verificationUrl && (
-              <a className={styles.getKey} href={session.verificationUrl} target="_blank" rel="noreferrer">
-                {t("keys.oauthReopenVerification")} ↗
-              </a>
-            )}
-            <p className="muted">{t("keys.oauthWaiting")}</p>
-          </>
-        )}
-
-        {session?.flow === "browser" && phase === "polling" && (
-          <>
-            <p className={styles.cardDesc}>
-              {t(browser.stage === "installing" ? "keys.oauthBrowserInstalling"
-                : browser.stage === "waiting" || browser.authUrl ? "keys.oauthBrowserWaiting" : "keys.oauthBrowserStarting")}
-            </p>
-            {browser.instructions && <pre className={styles.instructions}>{browser.instructions}</pre>}
-            {browser.authUrl && (
-              <a className={styles.getKey} href={browser.authUrl} target="_blank" rel="noreferrer">
-                {t("keys.oauthReopen")} ↗
-              </a>
-            )}
-            {browser.codeRequired ? (
-              <>
-                <p className={styles.cardDesc}>{t("keys.oauthCodePrompt")}</p>
-                <TextInput
-                  className="field-mono"
-                  value={code}
-                  autoComplete="off"
-                  placeholder={t("keys.oauthPasteCode")}
-                  onChange={(e) => setCode(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") submit();
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    void start();
                   }}
-                />
+                >
+                  {t("keys.oauthRetry")}
+                </button>
               </>
-            ) : <p className="muted">{t("keys.oauthWaiting")}</p>}
+            )}
           </>
-        )}
+        )
+      }
+    >
+      {secondsLeft !== null && phase !== "approved" && phase !== "error" && (
+        <p className={styles.cardHint}>
+          {t("keys.oauthSessionExpires", { time: fmt(secondsLeft) })}
+        </p>
+      )}
 
-        {phase === "choose" && (
-          <ProviderLoginPicker backend={backend} providerId={provider.id} busy={false}
-            onOAuth={(target) => { void start(target); }}
-            onApiKey={(target, key) => { void saveKey(target, key); }} onCancel={close} />
-        )}
+      {phase === "starting" && <p className="muted">{t("keys.oauthStarting")}</p>}
+      {phase === "submitting" && <p className="muted">{t("keys.oauthExchanging")}</p>}
 
-        {phase === "approved" && <p className={styles.modalOk}>{t("keys.oauthApproved")}</p>}
+      {(phase === "external" || phase === "rechecking") && (
+        <>
+          <p className={styles.cardDesc}>
+            {hasCliCommand
+              ? t("keys.oauthExternalPending", { name: provider.name })
+              : provider.status.error}
+          </p>
+          {hasCliCommand && (
+            <div className={styles.cmdBlock}>
+              <code>{provider.cliCommand}</code>
+              <button type="button" className="btn-subtle btn-sm" onClick={copyCommand}>
+                {copied ? t("keys.copied") : t("keys.copy")}
+              </button>
+              {provider.cliRunnable !== false && (
+                <button type="button" className="btn-secondary btn-sm" onClick={runInTerminal}>
+                  {t("keys.oauthRunInTerminal")}
+                </button>
+              )}
+            </div>
+          )}
+          {/* 远程网关：命令在本机跑写不到网关的 auth 存储，只给复制 + 去网关机器跑的提示 */}
+          {hasCliCommand && provider.cliRunnable === false && (
+            <p className={styles.cardHint}>{t("keys.oauthRemoteHint")}</p>
+          )}
+          {notice && <p className={styles.modalWarn}>{notice}</p>}
+          {provider.docsUrl && (
+            <a className={styles.getKey} href={provider.docsUrl} target="_blank" rel="noreferrer">
+              {t("keys.oauthDocs", { name: provider.name })} ↗
+            </a>
+          )}
+        </>
+      )}
 
-        {phase === "error" && (
-          <p className={styles.modalError}>{error || t("keys.oauthLoginFailed")}</p>
-        )}
+      {session?.flow === "pkce" && phase === "awaiting" && (
+        <>
+          <ol className={styles.modalSteps}>
+            <li>{t("keys.oauthPkceStep1")}</li>
+            <li>{t("keys.oauthPkceStep2")}</li>
+            <li>{t("keys.oauthPkceStep3")}</li>
+          </ol>
+          <TextInput
+            autoFocus
+            className="field-mono"
+            value={code}
+            autoComplete="off"
+            placeholder={t("keys.oauthPasteCode")}
+            onChange={(e) => setCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submit();
+            }}
+          />
+          {session.authUrl && (
+            <a className={styles.getKey} href={session.authUrl} target="_blank" rel="noreferrer">
+              {t("keys.oauthReopen")} ↗
+            </a>
+          )}
+        </>
+      )}
+
+      {session?.flow === "device_code" && phase === "polling" && (
+        <>
+          <p className={styles.cardDesc}>{t("keys.oauthEnterCodePrompt")}</p>
+          <div className={styles.userCode}>
+            <code>{session.userCode}</code>
+            <button
+              type="button"
+              className="btn-subtle btn-sm"
+              onClick={() => navigator.clipboard?.writeText(session.userCode || "")}
+            >
+              {t("keys.copy")}
+            </button>
+          </div>
+          {session.verificationUrl && (
+            <a
+              className={styles.getKey}
+              href={session.verificationUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("keys.oauthReopenVerification")} ↗
+            </a>
+          )}
+          <p className="muted">{t("keys.oauthWaiting")}</p>
+        </>
+      )}
+
+      {session?.flow === "browser" && phase === "polling" && (
+        <>
+          <p className={styles.cardDesc}>
+            {t(
+              browser.stage === "installing"
+                ? "keys.oauthBrowserInstalling"
+                : browser.stage === "waiting" || browser.authUrl
+                  ? "keys.oauthBrowserWaiting"
+                  : "keys.oauthBrowserStarting",
+            )}
+          </p>
+          {browser.instructions && (
+            <pre className={styles.instructions}>{browser.instructions}</pre>
+          )}
+          {browser.authUrl && (
+            <a className={styles.getKey} href={browser.authUrl} target="_blank" rel="noreferrer">
+              {t("keys.oauthReopen")} ↗
+            </a>
+          )}
+          {browser.codeRequired ? (
+            <>
+              <p className={styles.cardDesc}>{t("keys.oauthCodePrompt")}</p>
+              <TextInput
+                className="field-mono"
+                value={code}
+                autoComplete="off"
+                placeholder={t("keys.oauthPasteCode")}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submit();
+                }}
+              />
+            </>
+          ) : (
+            <p className="muted">{t("keys.oauthWaiting")}</p>
+          )}
+        </>
+      )}
+
+      {phase === "choose" && (
+        <ProviderLoginPicker
+          backend={backend}
+          providerId={provider.id}
+          busy={false}
+          onOAuth={(target) => {
+            void start(target);
+          }}
+          onApiKey={(target, key) => {
+            void saveKey(target, key);
+          }}
+          onCancel={close}
+        />
+      )}
+
+      {phase === "approved" && <p className={styles.modalOk}>{t("keys.oauthApproved")}</p>}
+
+      {phase === "error" && (
+        <p className={styles.modalError}>{error || t("keys.oauthLoginFailed")}</p>
+      )}
     </Modal>
   );
 }

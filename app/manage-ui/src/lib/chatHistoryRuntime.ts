@@ -13,7 +13,10 @@ function measureMemoryMessageBytes(message: unknown): number {
     const raw = JSON.stringify(message);
     let len = raw.length;
     for (let i = 0; i < raw.length; i += 1) {
-      if (raw.charCodeAt(i) > 0x7f) { len = memoryEncoder.encode(raw).byteLength; break; }
+      if (raw.charCodeAt(i) > 0x7f) {
+        len = memoryEncoder.encode(raw).byteLength;
+        break;
+      }
     }
     memoryMessageByteCache.set(message, len);
     return len;
@@ -21,8 +24,14 @@ function measureMemoryMessageBytes(message: unknown): number {
   const raw = JSON.stringify(message);
   return memoryEncoder.encode(raw).byteLength;
 }
-const HISTORY_SOURCE_ERRORS = new Set(["CHAT_SESSION_NOT_FOUND", "CHAT_SESSION_DELETED", "CHAT_SESSION_INVALID", "TRANSCRIPT_SOURCE_CHANGED",
-  "CODEX_DESKTOP_OWNER_UNAVAILABLE", "CODEX_DESKTOP_NOT_FOUND"]);
+const HISTORY_SOURCE_ERRORS = new Set([
+  "CHAT_SESSION_NOT_FOUND",
+  "CHAT_SESSION_DELETED",
+  "CHAT_SESSION_INVALID",
+  "TRANSCRIPT_SOURCE_CHANGED",
+  "CODEX_DESKTOP_OWNER_UNAVAILABLE",
+  "CODEX_DESKTOP_NOT_FOUND",
+]);
 
 export interface ChatHistoryTicket {
   key: string;
@@ -47,14 +56,19 @@ export interface ChatSendReadiness {
  * Hermes 与 Shoggoth 必须精确到当前 agent 已就绪；未知 readiness 一律不放行。
  * OpenClaw 继续使用既有的断线排队/重连补发，传输连通性仍由 queueSendable 负责。
  */
-export function canSendSession(key: string | null | undefined, readiness: ChatSendReadiness): boolean {
+export function canSendSession(
+  key: string | null | undefined,
+  readiness: ChatSendReadiness,
+): boolean {
   if (!key) return false;
   const backend = readiness.backendOfSession(key);
   if (readiness.disabledBackends?.has(backend)) return false;
   if (backend === "openclaw") return true;
-  return readiness.connected
-    && readiness.connectedBackends?.has(backend) === true
-    && readiness.readyAgentIds.has(readiness.agentOfSession(key));
+  return (
+    readiness.connected &&
+    readiness.connectedBackends?.has(backend) === true &&
+    readiness.readyAgentIds.has(readiness.agentOfSession(key))
+  );
 }
 
 export type ChatSendEntry =
@@ -80,8 +94,10 @@ export interface ChatSendController {
 }
 
 /** 所有发送入口共用同一个同步门禁，拒绝时不执行 action，因此不会改草稿或队列。 */
-export function createChatSendController(canSend: (key: string | null | undefined) => boolean): ChatSendController {
-  const run = <T,>(key: string | null | undefined, action: () => T): T | undefined =>
+export function createChatSendController(
+  canSend: (key: string | null | undefined) => boolean,
+): ChatSendController {
+  const run = <T>(key: string | null | undefined, action: () => T): T | undefined =>
     canSend(key) ? action() : undefined;
   return {
     canSend,
@@ -99,7 +115,10 @@ export function createChatSendController(canSend: (key: string | null | undefine
 export interface ChatHistoryControllerDeps<TMessage> {
   backendOfSession(key: string): ChatBackendId;
   agentOfSession(key: string): string;
-  getCacheScope?(backendId: ChatBackendId, key: string): Promise<string | { scope: string; memoryOnly: true } | undefined>;
+  getCacheScope?(
+    backendId: ChatBackendId,
+    key: string,
+  ): Promise<string | { scope: string; memoryOnly: true } | undefined>;
   /** @deprecated Compatibility for older controller fixtures. */
   getHermesScope?(): Promise<string | undefined>;
   getCached(scope: string, key: string): Promise<unknown[] | undefined>;
@@ -169,7 +188,10 @@ export function createChatHistoryController<TMessage>(
 
   // 每张 open/canonical ticket 都要通过一次真实 scope 读取绑定数据源；旧摘要只能用于
   // 比较变化，不能作为请求失败时的 fallback，否则配置切换期间会把 B 的历史写进 A。
-  const bindScope = async (backendId: ChatBackendId, key: string): Promise<ScopeBinding | undefined> => {
+  const bindScope = async (
+    backendId: ChatBackendId,
+    key: string,
+  ): Promise<ScopeBinding | undefined> => {
     let rawScope: Awaited<ReturnType<NonNullable<typeof deps.getCacheScope>>>;
     try {
       rawScope = deps.getCacheScope
@@ -183,7 +205,8 @@ export function createChatHistoryController<TMessage>(
     if (!rawScope) return undefined;
     // The server scope describes a runtime/config source. Prefix it with the
     // registry owner so two facades sharing one service can never share cache.
-    if (typeof rawScope !== "string") return { scope: `${backendId}:${rawScope.scope}`, version: 0, memoryOnly: true };
+    if (typeof rawScope !== "string")
+      return { scope: `${backendId}:${rawScope.scope}`, version: 0, memoryOnly: true };
     const next = deps.getCacheScope ? `${backendId}:${rawScope}` : rawScope;
     const current = scopes.get(backendId);
     if (!current) {
@@ -203,7 +226,11 @@ export function createChatHistoryController<TMessage>(
   };
 
   const sameScope = (left: ScopeBinding | undefined, right: ScopeBinding | undefined): boolean =>
-    !!left && !!right && left.scope === right.scope && left.version === right.version && left.memoryOnly === right.memoryOnly;
+    !!left &&
+    !!right &&
+    left.scope === right.scope &&
+    left.version === right.version &&
+    left.memoryOnly === right.memoryOnly;
 
   const rememberMemoryHistory = (key: string, scope: string, prepared: TMessage[]) => {
     memorySnapshots.delete(key);
@@ -223,16 +250,20 @@ export function createChatHistoryController<TMessage>(
   };
 
   const ticketCurrent = (ticket: ChatHistoryTicket): boolean =>
-    currentKey === ticket.key
-    && generation === ticket.openGeneration
-    && requestSequences.get(ticket.key) === ticket.requestSequence
-    && (deleteVersions.get(ticket.key) ?? 0) === ticket.deleteVersion
-    && !deletedKeys.has(ticket.key);
+    currentKey === ticket.key &&
+    generation === ticket.openGeneration &&
+    requestSequences.get(ticket.key) === ticket.requestSequence &&
+    (deleteVersions.get(ticket.key) ?? 0) === ticket.deleteVersion &&
+    !deletedKeys.has(ticket.key);
 
   const discardMemoryHistory = (ticket: ChatHistoryTicket) => {
     const { key, sendEpoch } = ticket;
     memorySnapshots.delete(key);
-    if (cacheVisible.delete(key) && (sendEpochs.get(key) ?? 0) === sendEpoch && !deps.isInFlight(key)) {
+    if (
+      cacheVisible.delete(key) &&
+      (sendEpochs.get(key) ?? 0) === sendEpoch &&
+      !deps.isInFlight(key)
+    ) {
       deps.commitOpen(key, [], false);
     }
   };
@@ -245,18 +276,30 @@ export function createChatHistoryController<TMessage>(
     }
   };
 
-  const canonical = async (key: string, openGeneration = generation, openedScope?: ScopeBinding, retryScopeChange = true): Promise<void> => {
-    if (requestedKey !== key || currentKey !== key || generation !== openGeneration || deletedKeys.has(key)) return;
+  const canonical = async (
+    key: string,
+    openGeneration = generation,
+    openedScope?: ScopeBinding,
+    retryScopeChange = true,
+  ): Promise<void> => {
+    if (
+      requestedKey !== key ||
+      currentKey !== key ||
+      generation !== openGeneration ||
+      deletedKeys.has(key)
+    )
+      return;
     clearRetryTimer();
     const deleteVersion = deleteVersions.get(key) ?? 0;
     const backendId = deps.backendOfSession(key);
-    const scopeBinding = openedScope ?? await bindScope(backendId, key);
+    const scopeBinding = openedScope ?? (await bindScope(backendId, key));
     if (
-      currentKey !== key
-      || generation !== openGeneration
-      || deletedKeys.has(key)
-      || (deleteVersions.get(key) ?? 0) !== deleteVersion
-    ) return;
+      currentKey !== key ||
+      generation !== openGeneration ||
+      deletedKeys.has(key) ||
+      (deleteVersions.get(key) ?? 0) !== deleteVersion
+    )
+      return;
     const requestSequence = (requestSequences.get(key) ?? 0) + 1;
     requestSequences.set(key, requestSequence);
     const ticket: ChatHistoryTicket = {
@@ -280,7 +323,7 @@ export function createChatHistoryController<TMessage>(
 
       let memorySnapshot: { scope: string; messages: TMessage[] } | undefined;
       if (scopeBinding) {
-        const latest = scopeBinding.memoryOnly ? deps.latestWindow?.(raw) ?? raw : raw;
+        const latest = scopeBinding.memoryOnly ? (deps.latestWindow?.(raw) ?? raw) : raw;
         const snapshot = latest === raw ? prepared : await deps.prepare(key, latest);
         if (!ticketCurrent(ticket)) return;
         // 写前必须再次成功解析并确认仍是这张 ticket 绑定的数据源。
@@ -332,9 +375,10 @@ export function createChatHistoryController<TMessage>(
       // 历史必须立即提交，否则用户 prompt 会一直缺席到 final 触发下一次刷新。
       if (!ticketCurrent(ticket)) return;
       if (
-        (sendEpochs.get(key) ?? 0) !== ticket.sendEpoch
-        || (deps.isInFlight(key) && liveSnapshots.has(key))
-      ) return;
+        (sendEpochs.get(key) ?? 0) !== ticket.sendEpoch ||
+        (deps.isInFlight(key) && liveSnapshots.has(key))
+      )
+        return;
 
       if (memorySnapshot) rememberMemoryHistory(key, memorySnapshot.scope, memorySnapshot.messages);
       cacheVisible.delete(key);
@@ -344,21 +388,31 @@ export function createChatHistoryController<TMessage>(
       deps.commitCanonical(key, prepared, raw);
     } catch (error) {
       if (!ticketCurrent(ticket)) return;
-      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-      if (scopeBinding?.memoryOnly && typeof code === "string" && HISTORY_SOURCE_ERRORS.has(code)) discardMemoryHistory(ticket);
+      const code =
+        typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (scopeBinding?.memoryOnly && typeof code === "string" && HISTORY_SOURCE_ERRORS.has(code))
+        discardMemoryHistory(ticket);
       const remaining = initialReadDeadline - performance.now();
       // The restored view can precede socket open or Service readiness. Keep
       // retrying the same read through the normal ownership check.
-      const temporarilyUnavailable = code === "SERVICE_UNAVAILABLE" || code === "BACKEND_NOT_READY"
-        || (code === undefined && typeof error === "object" && error !== null
-          && "requestNotSent" in error && error.requestNotSent === true);
+      const temporarilyUnavailable =
+        code === "SERVICE_UNAVAILABLE" ||
+        code === "BACKEND_NOT_READY" ||
+        (code === undefined &&
+          typeof error === "object" &&
+          error !== null &&
+          "requestNotSent" in error &&
+          error.requestNotSent === true);
       if (readingHistory && remaining > 0 && temporarilyUnavailable) {
         needsRevalidate.delete(key);
         clearRetryTimer();
-        retryTimer = setTimeout(() => {
-          retryTimer = null;
-          if (ticketCurrent(ticket)) void canonical(key, openGeneration);
-        }, Math.min(INITIAL_HISTORY_RETRY_INTERVAL_MS, remaining));
+        retryTimer = setTimeout(
+          () => {
+            retryTimer = null;
+            if (ticketCurrent(ticket)) void canonical(key, openGeneration);
+          },
+          Math.min(INITIAL_HISTORY_RETRY_INTERVAL_MS, remaining),
+        );
         return;
       }
       cancelInitialReadRetry();
@@ -435,7 +489,8 @@ export function createChatHistoryController<TMessage>(
       const key = currentKey;
       // Opening a session already reads its history. The first socket only
       // needs to wake a failed read. A replacement socket also restores live observation.
-      if (key && (reconnected || retryTimer !== null || needsRevalidate.has(key))) await canonical(key, generation);
+      if (key && (reconnected || retryTimer !== null || needsRevalidate.has(key)))
+        await canonical(key, generation);
     },
     cancelInitialReadRetry,
     markSend: (key, messages) => {
@@ -457,7 +512,12 @@ export function createChatHistoryController<TMessage>(
       const ready = new Set(readyAgentIds);
       const key = currentKey;
       // A ready event can arrive before the initial read's retry timer fires.
-      if (!key || (!needsRevalidate.has(key) && retryTimer === null) || !ready.has(deps.agentOfSession(key))) return;
+      if (
+        !key ||
+        (!needsRevalidate.has(key) && retryTimer === null) ||
+        !ready.has(deps.agentOfSession(key))
+      )
+        return;
       await canonical(key, generation);
     },
     revalidateConnected: async (connectedBackends) => {
@@ -492,7 +552,7 @@ export function createChatHistoryController<TMessage>(
       if (writes?.size) await Promise.allSettled([...writes]);
       const knownSafeScope = scopes.get(backendId)?.scope;
       const binding = await bindScope(backendId, key);
-      const scope = binding?.memoryOnly ? undefined : binding?.scope ?? knownSafeScope;
+      const scope = binding?.memoryOnly ? undefined : (binding?.scope ?? knownSafeScope);
       if (scope) {
         try {
           await deps.deleteCached(scope, key);

@@ -37,25 +37,34 @@ function clone(value) {
 
 /** Provider 恢复只比较端点/API mode 摘要，原始 URL 与凭证绝不持久化。 */
 function providerPublicDigest(provider) {
-  return createHash("sha256").update(stableJson({
-    baseUrl: String(provider?.baseUrl || ""),
-    api: String(provider?.api || ""),
-  })).digest("hex");
+  return createHash("sha256")
+    .update(
+      stableJson({
+        baseUrl: String(provider?.baseUrl || ""),
+        api: String(provider?.api || ""),
+      }),
+    )
+    .digest("hex");
 }
 
 /** 只投影模型编辑允许持久化的公共字段。 */
 function publicSourceModel(model) {
   if (!model || typeof model !== "object") return undefined;
-  return Object.fromEntries(Object.entries(model).filter(([key]) => (
-    ["id", "name", "contextWindow", "maxTokens", "reasoning"].includes(key)
-  )));
+  return Object.fromEntries(
+    Object.entries(model).filter(([key]) =>
+      ["id", "name", "contextWindow", "maxTokens", "reasoning"].includes(key),
+    ),
+  );
 }
 
 /** 稳定序列化用于 fingerprint 快照比较，不受对象键插入顺序影响。 */
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -68,8 +77,16 @@ function blocked(code, stage = "preflight", extra = {}) {
 /** 取得 config.get 的完整 parsed/hash；缺任一字段都禁止继续。 */
 async function getConfigSnapshot(backend) {
   const response = await backend.request("config.get", {});
-  if (!response?.parsed || typeof response.parsed !== "object" || typeof response.hash !== "string" || !response.hash) {
-    throw new OpenClawModelChangeError("config_enumeration_incomplete", "config.get 缺少 parsed/hash");
+  if (
+    !response?.parsed ||
+    typeof response.parsed !== "object" ||
+    typeof response.hash !== "string" ||
+    !response.hash
+  ) {
+    throw new OpenClawModelChangeError(
+      "config_enumeration_incomplete",
+      "config.get 缺少 parsed/hash",
+    );
   }
   return { parsed: clone(response.parsed), hash: response.hash };
 }
@@ -77,7 +94,8 @@ async function getConfigSnapshot(backend) {
 /** 把 scanner 的 `a.b[0].c` 精确路径写回隔离配置副本。 */
 function setConfigPath(root, path, value) {
   const segments = String(path).match(/[^.[\]]+/g) || [];
-  if (segments.length === 0) throw new OpenClawModelChangeError("invalid_reference_path", "config 引用路径为空");
+  if (segments.length === 0)
+    throw new OpenClawModelChangeError("invalid_reference_path", "config 引用路径为空");
   let cursor = root;
   for (let index = 0; index < segments.length - 1; index += 1) {
     const segment = /^\d+$/.test(segments[index]) ? Number(segments[index]) : segments[index];
@@ -128,9 +146,12 @@ async function patchConfig(backend, context, snapshot, patch, replacePaths = [])
 
 /** 比较 journal/preview 与首写前 fresh scanner fingerprint。 */
 function fingerprintsEqual(expected, current) {
-  return expected && typeof expected === "object"
-    && Object.keys(expected).length > 0
-    && stableJson(expected) === stableJson(current);
+  return (
+    expected &&
+    typeof expected === "object" &&
+    Object.keys(expected).length > 0 &&
+    stableJson(expected) === stableJson(current)
+  );
 }
 
 /** 根据 kind 构造 scanner 输入；删除也必须把 source 当作匹配目标枚举未来引用。 */
@@ -168,26 +189,36 @@ async function scanForKind(scan, backend, safeSpec, parsed) {
     if (!previous) referencesByKey.set(key, reference);
   }
   const references = [...referencesByKey.values()];
-  const stores = Object.fromEntries(["config", "sessions", "cron"].map((store) => {
-    const metas = scans.map((item) => item.stores?.[store]).filter(Boolean);
-    const base = clone(first.stores?.[store] || {});
-    return [store, {
-      ...base,
-      complete: metas.every((meta) => meta.complete === true),
-      endReached: metas.every((meta) => meta.endReached !== false),
-      count: references.filter((reference) => reference.store === store).length,
-      ...(store === "config" ? {
-        replacePaths: [...new Set(metas.flatMap((meta) => meta.replacePaths || []))].sort(),
-      } : {}),
-    }];
-  }));
+  const stores = Object.fromEntries(
+    ["config", "sessions", "cron"].map((store) => {
+      const metas = scans.map((item) => item.stores?.[store]).filter(Boolean);
+      const base = clone(first.stores?.[store] || {});
+      return [
+        store,
+        {
+          ...base,
+          complete: metas.every((meta) => meta.complete === true),
+          endReached: metas.every((meta) => meta.endReached !== false),
+          count: references.filter((reference) => reference.store === store).length,
+          ...(store === "config"
+            ? {
+                replacePaths: [...new Set(metas.flatMap((meta) => meta.replacePaths || []))].sort(),
+              }
+            : {}),
+        },
+      ];
+    }),
+  );
   return {
     ...first,
     stores,
     references,
     blockers: [...scans.flatMap((item) => item.blockers || []), ...duplicateBlockers],
     // Provider 删除必须把全部子扫描 fingerprint 纳入 token，不能只信第一项。
-    fingerprints: { ...first.fingerprints, providerModels: stableJson(scans.map((item) => item.fingerprints)) },
+    fingerprints: {
+      ...first.fingerprints,
+      providerModels: stableJson(scans.map((item) => item.fingerprints)),
+    },
   };
 }
 
@@ -208,12 +239,17 @@ function projectReferenceDiff(store, value) {
   for (const field of ["provider", "model"]) {
     if (typeof value?.[field] === "string" && value[field]) projected[field] = value[field];
   }
-  if (Array.isArray(value?.fallbacks)) projected.fallbacks = value.fallbacks.filter((item) => typeof item === "string" && item);
+  if (Array.isArray(value?.fallbacks))
+    projected.fallbacks = value.fallbacks.filter((item) => typeof item === "string" && item);
   return Object.keys(projected).length > 0 ? projected : { model: "unknown" };
 }
 
 /** 构造 journal 固定 schema 的引用迁移 step。 */
-function journalStep(reference, writeStatus, { readback, error = null, startedAt = Date.now() } = {}) {
+function journalStep(
+  reference,
+  writeStatus,
+  { readback, error = null, startedAt = Date.now() } = {},
+) {
   return {
     scannerId: reference.scannerId,
     store: reference.store,
@@ -232,8 +268,13 @@ function journalStep(reference, writeStatus, { readback, error = null, startedAt
 
 /** 找到 scanner；registry 已校验唯一 id/store，缺失属于实现错误。 */
 function scannerFor(scanners, reference) {
-  const scanner = scanners.find((item) => item.id === reference.scannerId && item.store === reference.store);
-  if (!scanner) throw new OpenClawModelChangeError("scanner_missing", "引用 scanner 不存在", { stage: "migrate-references" });
+  const scanner = scanners.find(
+    (item) => item.id === reference.scannerId && item.store === reference.store,
+  );
+  if (!scanner)
+    throw new OpenClawModelChangeError("scanner_missing", "引用 scanner 不存在", {
+      stage: "migrate-references",
+    });
   return scanner;
 }
 
@@ -241,7 +282,9 @@ function scannerFor(scanners, reference) {
 function applyConfigReferences(parsed, references) {
   const next = clone(parsed);
   const migrated = [];
-  for (const reference of references.filter((item) => item.store === "config" && item.definition !== true)) {
+  for (const reference of references.filter(
+    (item) => item.store === "config" && item.definition !== true,
+  )) {
     setConfigPath(next, reference.referenceKey, reference.after);
     migrated.push(reference);
   }
@@ -262,12 +305,18 @@ function transformAgentModelSettings(parsed, transform) {
   const apply = (owner, path) => {
     if (owner?.models === undefined) return;
     if (!isRecord(owner.models)) {
-      throw new OpenClawModelChangeError("invalid_agent_model_settings", `${path}.models 必须是对象`);
+      throw new OpenClawModelChangeError(
+        "invalid_agent_model_settings",
+        `${path}.models 必须是对象`,
+      );
     }
     const before = clone(owner.models);
     const after = transform(clone(before), path);
     if (!isRecord(after)) {
-      throw new OpenClawModelChangeError("invalid_agent_model_settings", `${path}.models 变换结果无效`);
+      throw new OpenClawModelChangeError(
+        "invalid_agent_model_settings",
+        `${path}.models 变换结果无效`,
+      );
     }
     if (stableJson(before) === stableJson(after)) return;
     const patch = clone(after);
@@ -292,11 +341,15 @@ function renameAgentModelSettings(parsed, oldRef, newRef) {
     const oldSettings = models[oldRef];
     const newSettings = models[newRef];
     if (!isRecord(oldSettings) || (newSettings !== undefined && !isRecord(newSettings))) {
-      throw new OpenClawModelChangeError("invalid_agent_model_settings", `${path}.models 包含无效设置`);
+      throw new OpenClawModelChangeError(
+        "invalid_agent_model_settings",
+        `${path}.models 包含无效设置`,
+      );
     }
-    models[newRef] = newSettings === undefined
-      ? clone(oldSettings)
-      : { ...clone(oldSettings), ...clone(newSettings) };
+    models[newRef] =
+      newSettings === undefined
+        ? clone(oldSettings)
+        : { ...clone(oldSettings), ...clone(newSettings) };
     delete models[oldRef];
     return models;
   });
@@ -315,17 +368,22 @@ function exactProviderModelSettingRefs(parsed, providerKey) {
   const collect = (owner, path) => {
     if (owner?.models === undefined) return;
     if (!isRecord(owner.models)) {
-      throw new OpenClawModelChangeError("invalid_agent_model_settings", `${path}.models 必须是对象`);
+      throw new OpenClawModelChangeError(
+        "invalid_agent_model_settings",
+        `${path}.models 必须是对象`,
+      );
     }
     for (const ref of Object.keys(owner.models)) {
       const separator = ref.indexOf("/");
       if (separator <= 0) continue;
       const modelId = ref.slice(separator + 1);
-      if (ref.slice(0, separator) === providerKey && modelId && !modelId.includes("*")) refs.add(ref);
+      if (ref.slice(0, separator) === providerKey && modelId && !modelId.includes("*"))
+        refs.add(ref);
     }
   };
   collect(parsed?.agents?.defaults, "agents.defaults");
-  for (const agent of readCanonicalAgentEntries(parsed)) collect(agent, `agents.entries.${agent.id}`);
+  for (const agent of readCanonicalAgentEntries(parsed))
+    collect(agent, `agents.entries.${agent.id}`);
   return refs;
 }
 
@@ -345,7 +403,9 @@ function agentSnapshotCompensationPatch(originalParsed, currentParsed) {
   const addTombstones = (patchOwner, originalOwner, currentOwner) => {
     if (!isRecord(currentOwner?.models)) return;
     const originalModels = isRecord(originalOwner?.models) ? originalOwner.models : {};
-    const extra = Object.keys(currentOwner.models).filter((key) => !Object.hasOwn(originalModels, key));
+    const extra = Object.keys(currentOwner.models).filter(
+      (key) => !Object.hasOwn(originalModels, key),
+    );
     if (extra.length === 0) return;
     patchOwner.models = clone(originalModels);
     for (const key of extra) patchOwner.models[key] = null;
@@ -359,9 +419,12 @@ function agentSnapshotCompensationPatch(originalParsed, currentParsed) {
     );
   }
   const originalEntries = readCanonicalAgentEntries(originalParsed);
-  const currentById = new Map(readCanonicalAgentEntries(currentParsed).map((entry) => [entry.id, entry]));
+  const currentById = new Map(
+    readCanonicalAgentEntries(currentParsed).map((entry) => [entry.id, entry]),
+  );
   for (const entry of originalEntries) addTombstones(entry, entry, currentById.get(entry.id));
-  if (originalEntries.length > 0) patchRoot = writeCanonicalAgentEntries(patchRoot, originalEntries);
+  if (originalEntries.length > 0)
+    patchRoot = writeCanonicalAgentEntries(patchRoot, originalEntries);
   return patchRoot.agents;
 }
 
@@ -396,12 +459,15 @@ function safeError(error) {
 /** 校验组合根注入的唯一 backend/scanner/runtime 依赖，禁止模块内部另建实例。 */
 function validateDependencies({ backend, scanners, runtimeApply }) {
   try {
-    if (!backend || typeof backend.request !== "function") throw new TypeError("backend.request 缺失");
+    if (!backend || typeof backend.request !== "function")
+      throw new TypeError("backend.request 缺失");
     validateReferenceScanners(scanners);
-    if (!runtimeApply
-      || typeof runtimeApply.inspect !== "function"
-      || typeof runtimeApply.acquireForApply !== "function"
-      || typeof runtimeApply.recoverLease !== "function") {
+    if (
+      !runtimeApply ||
+      typeof runtimeApply.inspect !== "function" ||
+      typeof runtimeApply.acquireForApply !== "function" ||
+      typeof runtimeApply.recoverLease !== "function"
+    ) {
       throw new TypeError("runtimeApply 契约不完整");
     }
   } catch (error) {
@@ -425,7 +491,12 @@ function createOpenClawModelChange({
   requiresRuntimeLease = false,
 } = {}) {
   if (configurationMode === "native-config") {
-    return require("./openclaw-native-model-change").createNativeOpenClawModelChange({ backend, runtimeApply, credentialApply, requiresRuntimeLease });
+    return require("./openclaw-native-model-change").createNativeOpenClawModelChange({
+      backend,
+      runtimeApply,
+      credentialApply,
+      requiresRuntimeLease,
+    });
   }
   validateDependencies({ backend, scanners, runtimeApply });
   if (typeof scan !== "function" || typeof acquireLeases !== "function") {
@@ -438,16 +509,25 @@ function createOpenClawModelChange({
 
   // Node-private composition hooks; safeSpec, journals and public RPC never
   // carry these callbacks or the secret held by the Main broker.
-  if (credentialApply !== undefined && (!credentialApply
-    || ["hasSecretIntent", "wasCandidateApplied", "withPhase"].some(key => typeof credentialApply[key] !== "function"))) {
-    throw new OpenClawModelChangeError("invalid_credential_apply_dependency", "凭据事务依赖不完整", { status: 500 });
+  if (
+    credentialApply !== undefined &&
+    (!credentialApply ||
+      ["hasSecretIntent", "wasCandidateApplied", "withPhase"].some(
+        (key) => typeof credentialApply[key] !== "function",
+      ))
+  ) {
+    throw new OpenClawModelChangeError(
+      "invalid_credential_apply_dependency",
+      "凭据事务依赖不完整",
+      { status: 500 },
+    );
   }
-  const hasSecretIntent = secretEnvelope => Boolean(secretEnvelope?.apiKey)
-    || credentialApply?.hasSecretIntent() === true;
-  const candidateSecretApplied = secretEnvelope => Boolean(secretEnvelope?.apiKey)
-    || credentialApply?.wasCandidateApplied() === true;
-  const withCredentialPhase = (phase, action) => credentialApply
-    ? credentialApply.withPhase(phase, action) : action();
+  const hasSecretIntent = (secretEnvelope) =>
+    Boolean(secretEnvelope?.apiKey) || credentialApply?.hasSecretIntent() === true;
+  const candidateSecretApplied = (secretEnvelope) =>
+    Boolean(secretEnvelope?.apiKey) || credentialApply?.wasCandidateApplied() === true;
+  const withCredentialPhase = (phase, action) =>
+    credentialApply ? credentialApply.withPhase(phase, action) : action();
 
   /** 返回当前实时能力；unknown 仍可预检，但 apply 会在首写前要求安全 runtime lease。 */
   const getCapabilities = async () => {
@@ -481,10 +561,18 @@ function createOpenClawModelChange({
         blockers.push({ code: "target_conflict", store: "config", message: "目标模型已存在" });
       }
       if (safeSpec.providerMode === "new" && provider) {
-        blockers.push({ code: "provider_conflict", store: "config", message: "目标 Provider 已存在" });
+        blockers.push({
+          code: "provider_conflict",
+          store: "config",
+          message: "目标 Provider 已存在",
+        });
       }
       if (safeSpec.providerMode === "new" && !safeSpec.baseUrl) {
-        blockers.push({ code: "provider_base_url_required", store: "config", message: "新 Provider 缺少 baseUrl" });
+        blockers.push({
+          code: "provider_base_url_required",
+          store: "config",
+          message: "新 Provider 缺少 baseUrl",
+        });
       }
       // alias/policy/凭证都不能替代可安全写入的 Provider 配置定义。
       if (safeSpec.providerMode !== "new" && !provider) {
@@ -503,19 +591,31 @@ function createOpenClawModelChange({
       let authOnly = false;
       try {
         authOnly = backend._localAuthKeyProviders?.().has(safeSpec.providerKey) === true;
-      } catch { /* 授权文件读不到按不存在处理 */ }
+      } catch {
+        /* 授权文件读不到按不存在处理 */
+      }
       if (!authOnly) {
         blockers.push({ code: "provider_not_found", store: "config", message: "Provider 不存在" });
       }
     }
-    if (["delete-model", "delete-provider"].includes(safeSpec.kind)
-      && scanned.references?.some((reference) => reference.definition !== true)) {
+    if (
+      ["delete-model", "delete-provider"].includes(safeSpec.kind) &&
+      scanned.references?.some((reference) => reference.definition !== true)
+    ) {
       blockers.push({ code: "references_exist", store: "all", message: "仍有未来模型引用" });
       // Surface primary usage before confirmation/journaling. Ordinary deletion
       // blocks it; endpoint reselection can explicitly preserve these bindings.
-      if (scanned.references.some((reference) => reference.store === "config"
-        && reference.referenceKey?.endsWith(".model.primary"))) {
-        blockers.push({ code: "primary_model_in_use", store: "config", message: "请先切换正在使用的主模型" });
+      if (
+        scanned.references.some(
+          (reference) =>
+            reference.store === "config" && reference.referenceKey?.endsWith(".model.primary"),
+        )
+      ) {
+        blockers.push({
+          code: "primary_model_in_use",
+          store: "config",
+          message: "请先切换正在使用的主模型",
+        });
       }
     }
 
@@ -524,10 +624,18 @@ function createOpenClawModelChange({
       const runtime = await runtimeApply.inspect();
       runtimeApplyMode = typeof runtime?.mode === "string" ? runtime.mode : "unsupported";
       if (runtime?.safeApply !== true) {
-        blockers.push({ code: "runtime_apply_unsupported", store: "runtime", message: "运行时变更能力不可用" });
+        blockers.push({
+          code: "runtime_apply_unsupported",
+          store: "runtime",
+          message: "运行时变更能力不可用",
+        });
       }
     } catch {
-      blockers.push({ code: "runtime_apply_unsupported", store: "runtime", message: "运行时变更能力不可用" });
+      blockers.push({
+        code: "runtime_apply_unsupported",
+        store: "runtime",
+        message: "运行时变更能力不可用",
+      });
     }
     const publicReferences = ["delete-model", "delete-provider"].includes(safeSpec.kind)
       ? (scanned.references || []).filter((reference) => reference.definition !== true)
@@ -542,27 +650,31 @@ function createOpenClawModelChange({
       blockers,
       runtimeApply: runtimeApplyMode,
       ...(source ? { sourceSnapshot: publicSourceModel(source) } : {}),
-      ...(safeSpec.kind === "update-provider" && provider ? {
-        providerDiff: {
-          beforeDigest: providerPublicDigest(provider),
-          afterDigest: providerPublicDigest({
-            ...provider,
-            ...(safeSpec.patch?.clearBaseUrl === true ? { baseUrl: "" } : {}),
-            ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "baseUrl")
-              ? { baseUrl: safeSpec.patch.baseUrl }
-              : {}),
-            ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "api")
-              ? { api: safeSpec.patch.api }
-              : {}),
-          }),
-        },
-      } : {}),
+      ...(safeSpec.kind === "update-provider" && provider
+        ? {
+            providerDiff: {
+              beforeDigest: providerPublicDigest(provider),
+              afterDigest: providerPublicDigest({
+                ...provider,
+                ...(safeSpec.patch?.clearBaseUrl === true ? { baseUrl: "" } : {}),
+                ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "baseUrl")
+                  ? { baseUrl: safeSpec.patch.baseUrl }
+                  : {}),
+                ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "api")
+                  ? { api: safeSpec.patch.api }
+                  : {}),
+              }),
+            },
+          }
+        : {}),
     };
   };
 
   /** 迁移 Session/Cron 并逐项回读、journal；config 已在 stage-target 原子迁移。 */
   const migrateExternalReferences = async (references, leaseContext, context, completed) => {
-    for (const reference of references.filter((item) => item.store === "sessions" || item.store === "cron")) {
+    for (const reference of references.filter(
+      (item) => item.store === "sessions" || item.store === "cron",
+    )) {
       const scanner = scannerFor(scanners, reference);
       const startedAt = Date.now();
       context.assertProviderLease?.();
@@ -574,7 +686,11 @@ function createOpenClawModelChange({
         });
       }
       await scanner.write(backend, reference, leaseContext[reference.store] || {});
-      const verified = await scanner.verify(backend, reference, leaseContext[reference.store] || {});
+      const verified = await scanner.verify(
+        backend,
+        reference,
+        leaseContext[reference.store] || {},
+      );
       if (verified !== true) {
         throw new OpenClawModelChangeError("reference_verify_failed", "引用写后回读不一致", {
           stage: "migrate-references",
@@ -592,9 +708,11 @@ function createOpenClawModelChange({
       try {
         context.assertProviderLease?.();
         await item.scanner.undo(backend, item.reference, item.leaseContext);
-        await context.recordStep?.(journalStep(item.reference, "compensated", {
-          readback: item.reference.undo,
-        }));
+        await context.recordStep?.(
+          journalStep(item.reference, "compensated", {
+            readback: item.reference.undo,
+          }),
+        );
       } catch {
         failed = true;
       }
@@ -654,7 +772,8 @@ function createOpenClawModelChange({
       const providerPatch = {};
       if (safeSpec.patch?.clearBaseUrl === true) providerPatch.baseUrl = null;
       for (const field of ["baseUrl", "api"]) {
-        if (Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, field)) providerPatch[field] = safeSpec.patch[field];
+        if (Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, field))
+          providerPatch[field] = safeSpec.patch[field];
       }
       if (safeSpec.patch?.clearApiKey === true) providerPatch.apiKey = null;
       else if (secretEnvelope?.apiKey) providerPatch.apiKey = secretEnvelope.apiKey;
@@ -669,26 +788,32 @@ function createOpenClawModelChange({
   };
 
   /** 用 fresh baseHash 恢复 Provider 与 Agent 配置；新 Provider 仅在未被外部扩展时整项删除。 */
-  const undoStagePatch = async (safeSpec, context, originalSnapshot, stagedProvider) => withCredentialPhase("previous", async () => {
-    const fresh = await getConfigSnapshot(backend);
-    const currentProvider = providerState(fresh.parsed, safeSpec.providerKey).provider;
-    if (originalSnapshot.parsed?.models?.providers?.[safeSpec.providerKey] == null
-      && stableJson(currentProvider) !== stableJson(stagedProvider)) {
-      return { ok: false, manualCleanup: true };
-    }
-    const originalProvider = originalSnapshot.parsed?.models?.providers?.[safeSpec.providerKey] ?? null;
-    const patch = {
-      models: { providers: { [safeSpec.providerKey]: clone(originalProvider) } },
-      ...(originalSnapshot.parsed.agents ? {
-        agents: agentSnapshotCompensationPatch(originalSnapshot.parsed, fresh.parsed),
-      } : {}),
-    };
-    await patchConfig(backend, context, fresh, patch, [
-      `models.providers.${safeSpec.providerKey}.models`,
-      ...agentConfigArrayReplacePaths(originalSnapshot.parsed),
-    ]);
-    return { ok: true, manualCleanup: false };
-  });
+  const undoStagePatch = async (safeSpec, context, originalSnapshot, stagedProvider) =>
+    withCredentialPhase("previous", async () => {
+      const fresh = await getConfigSnapshot(backend);
+      const currentProvider = providerState(fresh.parsed, safeSpec.providerKey).provider;
+      if (
+        originalSnapshot.parsed?.models?.providers?.[safeSpec.providerKey] == null &&
+        stableJson(currentProvider) !== stableJson(stagedProvider)
+      ) {
+        return { ok: false, manualCleanup: true };
+      }
+      const originalProvider =
+        originalSnapshot.parsed?.models?.providers?.[safeSpec.providerKey] ?? null;
+      const patch = {
+        models: { providers: { [safeSpec.providerKey]: clone(originalProvider) } },
+        ...(originalSnapshot.parsed.agents
+          ? {
+              agents: agentSnapshotCompensationPatch(originalSnapshot.parsed, fresh.parsed),
+            }
+          : {}),
+      };
+      await patchConfig(backend, context, fresh, patch, [
+        `models.providers.${safeSpec.providerKey}.models`,
+        ...agentConfigArrayReplacePaths(originalSnapshot.parsed),
+      ]);
+      return { ok: true, manualCleanup: false };
+    });
 
   /** rename 五阶段；所有 precommit 错误都逆序补偿，source retire 前保持存在。 */
   const applyRename = async (safeSpec, context, secretEnvelope, initialPreview) => {
@@ -721,21 +846,37 @@ function createOpenClawModelChange({
 
         const staged = stagePatch(safeSpec, initialPreview, originalSnapshot, secretEnvelope);
         stagedProvider = staged.nextProvider;
-        await withCredentialPhase("candidate", () => patchConfig(backend, context, originalSnapshot, staged.patch, staged.replacePaths));
+        await withCredentialPhase("candidate", () =>
+          patchConfig(backend, context, originalSnapshot, staged.patch, staged.replacePaths),
+        );
         await context.recordStage?.("stage-target", { fingerprints: initialPreview.fingerprints });
-        for (const reference of references.filter((item) => item.store === "config" && item.definition !== true)) {
+        for (const reference of references.filter(
+          (item) => item.store === "config" && item.definition !== true,
+        )) {
           await context.recordStep?.(journalStep(reference, "verified"));
         }
 
         await migrateExternalReferences(references, leaseContext, context, completed);
-        await context.recordStage?.("migrate-references", { fingerprints: initialPreview.fingerprints });
+        await context.recordStage?.("migrate-references", {
+          fingerprints: initialPreview.fingerprints,
+        });
         const readyScan = await scanForKind(scan, backend, safeSpec, originalSnapshot.parsed);
-        const futureReferences = (readyScan.references || []).filter((reference) => reference.definition !== true);
+        const futureReferences = (readyScan.references || []).filter(
+          (reference) => reference.definition !== true,
+        );
         if (futureReferences.length > 0) {
-          throw new OpenClawModelChangeError("references_remain", "旧模型仍有未来引用", { stage: "verify-ready" });
+          throw new OpenClawModelChangeError("references_remain", "旧模型仍有未来引用", {
+            stage: "verify-ready",
+          });
         }
-        if (await runtimeLease.verifyTarget(safeSpec, { verify: () => runtimeApply.verifyTarget?.(safeSpec) }) !== true) {
-          throw new OpenClawModelChangeError("runtime_target_not_ready", "目标模型未进入运行目录", { stage: "verify-ready" });
+        if (
+          (await runtimeLease.verifyTarget(safeSpec, {
+            verify: () => runtimeApply.verifyTarget?.(safeSpec),
+          })) !== true
+        ) {
+          throw new OpenClawModelChangeError("runtime_target_not_ready", "目标模型未进入运行目录", {
+            stage: "verify-ready",
+          });
         }
         await context.recordStage?.("verify-ready", { fingerprints: readyScan.fingerprints });
 
@@ -748,13 +889,25 @@ function createOpenClawModelChange({
           committed = true;
         } else {
           try {
-            await patchConfig(backend, context, retireSnapshot, {
-              models: { providers: { [safeSpec.providerKey]: { ...clone(provider), models: retiredModels } } },
-            }, [`models.providers.${safeSpec.providerKey}.models`]);
+            await patchConfig(
+              backend,
+              context,
+              retireSnapshot,
+              {
+                models: {
+                  providers: {
+                    [safeSpec.providerKey]: { ...clone(provider), models: retiredModels },
+                  },
+                },
+              },
+              [`models.providers.${safeSpec.providerKey}.models`],
+            );
           } catch (error) {
             const readback = await getConfigSnapshot(backend);
-            const sourceStillExists = providerState(readback.parsed, safeSpec.providerKey).models
-              .some((model) => model?.id === safeSpec.sourceModelId);
+            const sourceStillExists = providerState(
+              readback.parsed,
+              safeSpec.providerKey,
+            ).models.some((model) => model?.id === safeSpec.sourceModelId);
             if (sourceStillExists) throw error;
           }
           committed = true;
@@ -762,18 +915,27 @@ function createOpenClawModelChange({
         await context.markCommitted?.({ fingerprints: readyScan.fingerprints });
         const converged = await runtimeLease.convergeAfterRetire(safeSpec);
         await context.recordStage?.("commit-retire", { fingerprints: readyScan.fingerprints });
-        if (converged !== true) return { status: "cleanup_pending", code: "runtime_ghost", stage: "commit-retire" };
+        if (converged !== true)
+          return { status: "cleanup_pending", code: "runtime_ghost", stage: "commit-retire" };
         return { status: "applied", stage: "commit-retire" };
       } catch (error) {
-        if (committed) return { status: "cleanup_pending", code: safeError(error).code, stage: "commit-retire" };
+        if (committed)
+          return { status: "cleanup_pending", code: safeError(error).code, stage: "commit-retire" };
         const referencesUndone = await undoExternalReferences(completed, context);
         let configUndo = { ok: true, manualCleanup: false };
         if (originalSnapshot && stagedProvider) {
-          try { configUndo = await undoStagePatch(safeSpec, context, originalSnapshot, stagedProvider); }
-          catch { configUndo = { ok: false, manualCleanup: false }; }
+          try {
+            configUndo = await undoStagePatch(safeSpec, context, originalSnapshot, stagedProvider);
+          } catch {
+            configUndo = { ok: false, manualCleanup: false };
+          }
         }
         if (referencesUndone && configUndo.ok) {
-          return { status: "compensated", code: safeError(error).code, stage: error?.stage || "apply" };
+          return {
+            status: "compensated",
+            code: safeError(error).code,
+            stage: error?.stage || "apply",
+          };
         }
         return {
           status: "partial",
@@ -782,17 +944,23 @@ function createOpenClawModelChange({
           ...(configUndo.manualCleanup ? { manualCleanup: true } : {}),
         };
       } finally {
-        try { await runtimeLease?.release(); } catch { /* 结果已由主状态机决定，释放失败由恢复重试。 */ }
+        try {
+          await runtimeLease?.release();
+        } catch {
+          /* 结果已由主状态机决定，释放失败由恢复重试。 */
+        }
       }
     });
   };
 
   /** create/update/update-provider 共用 stage + verify，但绝不执行 rename source retire。 */
   const applyStageOnly = async (safeSpec, context, secretEnvelope, initialPreview) => {
-    if (safeSpec.kind === "create"
-      && safeSpec.providerMode === "new"
-      && context.journalEntry?.secretStep === "pending"
-      && !hasSecretIntent(secretEnvelope)) {
+    if (
+      safeSpec.kind === "create" &&
+      safeSpec.providerMode === "new" &&
+      context.journalEntry?.secretStep === "pending" &&
+      !hasSecretIntent(secretEnvelope)
+    ) {
       return { status: "needs_secret", code: "secret_required", stage: "stage-target" };
     }
     let runtimeLease = null;
@@ -802,31 +970,46 @@ function createOpenClawModelChange({
       const fresh = await scanForKind(scan, backend, safeSpec, initialPreview._snapshot?.parsed);
       // 旧版本的待恢复字段编辑 journal 包含 Session/Cron 指纹；不改身份已不依赖这两项，
       // 续提凭据时同样只移除它们，保留配置及其它指纹的严格比较。
-      const expectedFingerprints = (safeSpec.kind === "create" || safeSpec.kind === "update"
-        || safeSpec.kind === "update-provider" && !safeSpec.patch?.renameTo)
-        && !Object.hasOwn(fresh.fingerprints, "sessions")
-        && !Object.hasOwn(fresh.fingerprints, "cron")
-        ? Object.fromEntries(Object.entries(context.journalEntry?.fingerprints || {})
-          .filter(([key]) => key !== "sessions" && key !== "cron"))
-        : context.journalEntry?.fingerprints;
+      const expectedFingerprints =
+        (safeSpec.kind === "create" ||
+          safeSpec.kind === "update" ||
+          (safeSpec.kind === "update-provider" && !safeSpec.patch?.renameTo)) &&
+        !Object.hasOwn(fresh.fingerprints, "sessions") &&
+        !Object.hasOwn(fresh.fingerprints, "cron")
+          ? Object.fromEntries(
+              Object.entries(context.journalEntry?.fingerprints || {}).filter(
+                ([key]) => key !== "sessions" && key !== "cron",
+              ),
+            )
+          : context.journalEntry?.fingerprints;
       if (!fingerprintsEqual(expectedFingerprints, fresh.fingerprints)) {
         return blocked("reference_fingerprint_changed");
       }
       originalSnapshot = await getConfigSnapshot(backend);
-      if (originalSnapshot.hash !== initialPreview.stores?.config?.baseHash) return blocked("reference_fingerprint_changed");
-      runtimeLease = await runtimeApply.acquireForApply({ operationId: context.operationId, mode: initialPreview.runtimeApply });
+      if (originalSnapshot.hash !== initialPreview.stores?.config?.baseHash)
+        return blocked("reference_fingerprint_changed");
+      runtimeLease = await runtimeApply.acquireForApply({
+        operationId: context.operationId,
+        mode: initialPreview.runtimeApply,
+      });
       await context.recordStage?.("preflight", { fingerprints: initialPreview.fingerprints });
       const staged = stagePatch(safeSpec, initialPreview, originalSnapshot, secretEnvelope);
       stagedProvider = staged.nextProvider;
-      await withCredentialPhase("candidate", () => patchConfig(backend, context, originalSnapshot, staged.patch, staged.replacePaths));
+      await withCredentialPhase("candidate", () =>
+        patchConfig(backend, context, originalSnapshot, staged.patch, staged.replacePaths),
+      );
       await context.recordStage?.("stage-target", {
         fingerprints: initialPreview.fingerprints,
-        ...(safeSpec.kind === "create" && safeSpec.providerMode === "new" ? { createdProvider: true } : {}),
+        ...(safeSpec.kind === "create" && safeSpec.providerMode === "new"
+          ? { createdProvider: true }
+          : {}),
         ...(candidateSecretApplied(secretEnvelope) ? { secretStep: "applied" } : {}),
       });
       if (safeSpec.kind !== "update-provider") {
-        if (await runtimeLease.verifyTarget(safeSpec, {}) !== true) {
-          throw new OpenClawModelChangeError("runtime_target_not_ready", "目标模型未进入运行目录", { stage: "verify-ready" });
+        if ((await runtimeLease.verifyTarget(safeSpec, {})) !== true) {
+          throw new OpenClawModelChangeError("runtime_target_not_ready", "目标模型未进入运行目录", {
+            stage: "verify-ready",
+          });
         }
       }
       await context.recordStage?.("verify-ready", { fingerprints: initialPreview.fingerprints });
@@ -840,8 +1023,11 @@ function createOpenClawModelChange({
     } catch (error) {
       let undo = { ok: true, manualCleanup: false };
       if (originalSnapshot && stagedProvider) {
-        try { undo = await undoStagePatch(safeSpec, context, originalSnapshot, stagedProvider); }
-        catch { undo = { ok: false, manualCleanup: false }; }
+        try {
+          undo = await undoStagePatch(safeSpec, context, originalSnapshot, stagedProvider);
+        } catch {
+          undo = { ok: false, manualCleanup: false };
+        }
       }
       if (secretEnvelope?.apiKey) {
         return {
@@ -854,9 +1040,18 @@ function createOpenClawModelChange({
       }
       return undo.ok
         ? { status: "compensated", code: safeError(error).code, stage: error?.stage || "apply" }
-        : { status: "partial", code: safeError(error).code, stage: error?.stage || "apply", ...(undo.manualCleanup ? { manualCleanup: true } : {}) };
+        : {
+            status: "partial",
+            code: safeError(error).code,
+            stage: error?.stage || "apply",
+            ...(undo.manualCleanup ? { manualCleanup: true } : {}),
+          };
     } finally {
-      try { await runtimeLease?.release(); } catch { /* 交由 journal recovery 收敛。 */ }
+      try {
+        await runtimeLease?.release();
+      } catch {
+        /* 交由 journal recovery 收敛。 */
+      }
     }
   };
 
@@ -868,10 +1063,15 @@ function createOpenClawModelChange({
       if (!fingerprintsEqual(context.journalEntry?.fingerprints, fresh.fingerprints)) {
         return blocked("reference_fingerprint_changed");
       }
-      if ((fresh.references || []).some((reference) => reference.definition !== true)) return blocked("references_exist");
+      if ((fresh.references || []).some((reference) => reference.definition !== true))
+        return blocked("references_exist");
       const snapshot = await getConfigSnapshot(backend);
-      if (snapshot.hash !== initialPreview.stores?.config?.baseHash) return blocked("reference_fingerprint_changed");
-      runtimeLease = await runtimeApply.acquireForApply({ operationId: context.operationId, mode: initialPreview.runtimeApply });
+      if (snapshot.hash !== initialPreview.stores?.config?.baseHash)
+        return blocked("reference_fingerprint_changed");
+      runtimeLease = await runtimeApply.acquireForApply({
+        operationId: context.operationId,
+        mode: initialPreview.runtimeApply,
+      });
       await context.recordStage?.("preflight", { fingerprints: initialPreview.fingerprints });
       await context.markCommitting?.({ fingerprints: initialPreview.fingerprints });
       const { provider, models } = providerState(snapshot.parsed, safeSpec.providerKey);
@@ -879,20 +1079,31 @@ function createOpenClawModelChange({
         snapshot.parsed,
         exactModelSettingRefsForDelete(safeSpec, snapshot.parsed),
       );
-      const providerPatch = safeSpec.kind === "delete-provider"
-        ? null
-        : { ...clone(provider), models: models.filter((model) => model?.id !== safeSpec.sourceModelId) };
+      const providerPatch =
+        safeSpec.kind === "delete-provider"
+          ? null
+          : {
+              ...clone(provider),
+              models: models.filter((model) => model?.id !== safeSpec.sourceModelId),
+            };
       try {
-        await patchConfig(backend, context, snapshot, {
-          models: { providers: { [safeSpec.providerKey]: providerPatch } },
-          ...(settings.changed ? { agents: settings.agents } : {}),
-        }, [`models.providers.${safeSpec.providerKey}.models`]);
+        await patchConfig(
+          backend,
+          context,
+          snapshot,
+          {
+            models: { providers: { [safeSpec.providerKey]: providerPatch } },
+            ...(settings.changed ? { agents: settings.agents } : {}),
+          },
+          [`models.providers.${safeSpec.providerKey}.models`],
+        );
       } catch (error) {
         const readback = await getConfigSnapshot(backend);
         const current = providerState(readback.parsed, safeSpec.providerKey);
-        const stillExists = safeSpec.kind === "delete-provider"
-          ? current.provider !== null
-          : current.models.some((model) => model?.id === safeSpec.sourceModelId);
+        const stillExists =
+          safeSpec.kind === "delete-provider"
+            ? current.provider !== null
+            : current.models.some((model) => model?.id === safeSpec.sourceModelId);
         if (stillExists) throw error;
       }
       await context.markCommitted?.({ fingerprints: initialPreview.fingerprints });
@@ -902,9 +1113,17 @@ function createOpenClawModelChange({
         ? { status: "applied", stage: "commit-retire" }
         : { status: "cleanup_pending", code: "runtime_ghost", stage: "commit-retire" };
     } catch (error) {
-      return { status: "blocked", code: safeError(error).code, stage: error?.stage || "commit-retire" };
+      return {
+        status: "blocked",
+        code: safeError(error).code,
+        stage: error?.stage || "commit-retire",
+      };
     } finally {
-      try { await runtimeLease?.release(); } catch { /* forward-only recovery 会重试收敛。 */ }
+      try {
+        await runtimeLease?.release();
+      } catch {
+        /* forward-only recovery 会重试收敛。 */
+      }
     }
   };
 
@@ -912,15 +1131,19 @@ function createOpenClawModelChange({
   const apply = async (safeSpec, context, secretEnvelope) => {
     const initialPreview = await preview(safeSpec);
     if (initialPreview.blockers.length > 0) {
-      return blocked(initialPreview.blockers[0].code, "preflight", { blockers: initialPreview.blockers });
+      return blocked(initialPreview.blockers[0].code, "preflight", {
+        blockers: initialPreview.blockers,
+      });
     }
     // 只在本次调用栈保存 config snapshot，返回给 coordinator 的公开 preview 不含此字段。
     initialPreview._snapshot = await getConfigSnapshot(backend);
-    if (safeSpec.kind === "rename") return applyRename(safeSpec, context, secretEnvelope, initialPreview);
+    if (safeSpec.kind === "rename")
+      return applyRename(safeSpec, context, secretEnvelope, initialPreview);
     if (["create", "update", "update-provider"].includes(safeSpec.kind)) {
       return applyStageOnly(safeSpec, context, secretEnvelope, initialPreview);
     }
-    if (["delete-model", "delete-provider"].includes(safeSpec.kind)) return applyDelete(safeSpec, context, initialPreview);
+    if (["delete-model", "delete-provider"].includes(safeSpec.kind))
+      return applyDelete(safeSpec, context, initialPreview);
     return blocked("invalid_change_kind");
   };
 
@@ -937,8 +1160,11 @@ function createOpenClawModelChange({
   const modelMatchesJournal = (current, expected) => {
     if (!current || !expected) return false;
     for (const field of ["id", "name", "contextWindow", "maxTokens", "reasoning"]) {
-      if (Object.prototype.hasOwnProperty.call(expected, field)
-        && stableJson(current[field]) !== stableJson(expected[field])) return false;
+      if (
+        Object.prototype.hasOwnProperty.call(expected, field) &&
+        stableJson(current[field]) !== stableJson(expected[field])
+      )
+        return false;
     }
     return true;
   };
@@ -962,14 +1188,26 @@ function createOpenClawModelChange({
       exactModelSettingRefsForDelete(safeSpec, snapshot.parsed),
     );
     if (sourceExists || settings.changed) {
-      if (entry.commitState === "precommit") await context.markCommitting?.({ fingerprints: entry.fingerprints });
+      if (entry.commitState === "precommit")
+        await context.markCommitting?.({ fingerprints: entry.fingerprints });
       const providerPatch = isProviderDelete
         ? null
-        : { ...clone(provider), models: models.filter((model) => model?.id !== safeSpec.sourceModelId) };
-      await patchConfig(backend, context, snapshot, {
-        ...(sourceExists ? { models: { providers: { [safeSpec.providerKey]: providerPatch } } } : {}),
-        ...(settings.changed ? { agents: settings.agents } : {}),
-      }, sourceExists ? [`models.providers.${safeSpec.providerKey}.models`] : []);
+        : {
+            ...clone(provider),
+            models: models.filter((model) => model?.id !== safeSpec.sourceModelId),
+          };
+      await patchConfig(
+        backend,
+        context,
+        snapshot,
+        {
+          ...(sourceExists
+            ? { models: { providers: { [safeSpec.providerKey]: providerPatch } } }
+            : {}),
+          ...(settings.changed ? { agents: settings.agents } : {}),
+        },
+        sourceExists ? [`models.providers.${safeSpec.providerKey}.models`] : [],
+      );
     }
     await context.markCommitted?.({ fingerprints: entry.fingerprints });
   };
@@ -1021,16 +1259,28 @@ function createOpenClawModelChange({
           const completed = [];
           const fresh = await getConfigSnapshot(backend);
           const freshScan = await scanForKind(scan, backend, safeSpec, fresh.parsed);
-          const configReferences = (freshScan.references || [])
-            .filter((reference) => reference.store === "config" && reference.definition !== true);
+          const configReferences = (freshScan.references || []).filter(
+            (reference) => reference.store === "config" && reference.definition !== true,
+          );
           if (configReferences.length > 0) {
             const configPatch = applyConfigReferences(fresh.parsed, configReferences);
-            await patchConfig(backend, context, fresh, { agents: configPatch.agents }, freshScan.stores?.config?.replacePaths || []);
+            await patchConfig(
+              backend,
+              context,
+              fresh,
+              { agents: configPatch.agents },
+              freshScan.stores?.config?.replacePaths || [],
+            );
             for (const reference of configReferences) {
               await context.recordStep?.(journalStep(reference, "verified"));
             }
           }
-          await migrateExternalReferences(freshScan.references || [], leaseContext, context, completed);
+          await migrateExternalReferences(
+            freshScan.references || [],
+            leaseContext,
+            context,
+            completed,
+          );
           return true;
         });
         if (migrated !== true) return blocked("reference_migration_failed", "recovery");
@@ -1039,13 +1289,14 @@ function createOpenClawModelChange({
           return blocked("references_remain", "recovery");
         }
         await context.recordStage?.("verify-ready", { fingerprints: ready.fingerprints });
-        if (await runtimeLease.verifyTarget(safeSpec, {}) !== true) {
+        if ((await runtimeLease.verifyTarget(safeSpec, {})) !== true) {
           return blocked("runtime_target_not_ready", "recovery");
         }
         await retireRecoverySource(safeSpec, entry, context);
       } else {
         // source 已不存在就是权威提交证据；补记 committed 后禁止任何补偿。
-        if (entry.commitState === "precommit") await context.markCommitting?.({ fingerprints: entry.fingerprints });
+        if (entry.commitState === "precommit")
+          await context.markCommitting?.({ fingerprints: entry.fingerprints });
         await context.markCommitted?.({ fingerprints: entry.fingerprints });
       }
       const converged = await runtimeLease.convergeAfterRetire(safeSpec);
@@ -1053,7 +1304,11 @@ function createOpenClawModelChange({
         ? { status: "applied", stage: "recovery" }
         : { status: "cleanup_pending", code: "runtime_ghost", stage: "recovery" };
     } finally {
-      try { await runtimeLease?.release(); } catch { /* 保留非终态，下次恢复重试。 */ }
+      try {
+        await runtimeLease?.release();
+      } catch {
+        /* 保留非终态，下次恢复重试。 */
+      }
     }
   };
 
@@ -1067,13 +1322,16 @@ function createOpenClawModelChange({
       const current = providerState(snapshot.parsed, safeSpec.providerKey).provider;
       const currentDigest = providerPublicDigest(current);
       // 仅凭相同公开摘要无法证明 apiKey-only 写已经发生；未记录 secretStep 时必须续提。
-      if (entry.providerDiff?.beforeDigest === entry.providerDiff?.afterDigest
-        && entry.secretStep !== "applied"
-        && entry.commitState === "precommit") {
+      if (
+        entry.providerDiff?.beforeDigest === entry.providerDiff?.afterDigest &&
+        entry.secretStep !== "applied" &&
+        entry.commitState === "precommit"
+      ) {
         return { status: "needs_secret", code: "recovery_input_required", stage: "recovery" };
       }
       if (currentDigest === entry.providerDiff?.afterDigest) {
-        if (entry.commitState === "precommit") await context.markCommitting?.({ fingerprints: entry.fingerprints });
+        if (entry.commitState === "precommit")
+          await context.markCommitting?.({ fingerprints: entry.fingerprints });
         await context.markCommitted?.({ fingerprints: entry.fingerprints });
         return { status: "applied", stage: "recovery" };
       }
@@ -1103,27 +1361,39 @@ function createOpenClawModelChange({
         snapshot = await getConfigSnapshot(backend);
         ({ models } = providerState(snapshot.parsed, safeSpec.providerKey));
         target = models.find((model) => model?.id === safeSpec.model?.id);
-        if (!modelMatchesJournal(target, safeSpec.model)
-          || await runtimeLease.verifyTarget(safeSpec, {}) !== true) {
+        if (
+          !modelMatchesJournal(target, safeSpec.model) ||
+          (await runtimeLease.verifyTarget(safeSpec, {})) !== true
+        ) {
           return blocked("runtime_target_not_ready", "recovery");
         }
-        if (entry.commitState === "precommit") await context.markCommitting?.({ fingerprints: scanned.fingerprints });
+        if (entry.commitState === "precommit")
+          await context.markCommitting?.({ fingerprints: scanned.fingerprints });
         await context.markCommitted?.({ fingerprints: scanned.fingerprints });
         return { status: "applied", stage: "recovery" };
       } finally {
-        try { await runtimeLease?.release(); } catch { /* 下次恢复会重新取 lease。 */ }
+        try {
+          await runtimeLease?.release();
+        } catch {
+          /* 下次恢复会重新取 lease。 */
+        }
       }
     }
     const runtimeLease = await acquireRecoveryRuntimeLease(entry);
     try {
-      if (await runtimeLease.verifyTarget(safeSpec, {}) !== true) {
+      if ((await runtimeLease.verifyTarget(safeSpec, {})) !== true) {
         return blocked("runtime_target_not_ready", "recovery");
       }
-      if (entry.commitState === "precommit") await context.markCommitting?.({ fingerprints: entry.fingerprints });
+      if (entry.commitState === "precommit")
+        await context.markCommitting?.({ fingerprints: entry.fingerprints });
       await context.markCommitted?.({ fingerprints: entry.fingerprints });
       return { status: "applied", stage: "recovery" };
     } finally {
-      try { await runtimeLease.release(); } catch { /* 下次恢复会重新取 lease。 */ }
+      try {
+        await runtimeLease.release();
+      } catch {
+        /* 下次恢复会重新取 lease。 */
+      }
     }
   };
 
@@ -1140,7 +1410,11 @@ function createOpenClawModelChange({
         ? { status: "applied", stage: "recovery" }
         : { status: "cleanup_pending", code: "runtime_ghost", stage: "recovery" };
     } finally {
-      try { await runtimeLease.release(); } catch { /* 下次恢复会重新取 lease。 */ }
+      try {
+        await runtimeLease.release();
+      } catch {
+        /* 下次恢复会重新取 lease。 */
+      }
     }
   };
 

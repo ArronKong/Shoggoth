@@ -39,37 +39,54 @@ const agentLifecycle = (
   const native = connectionMode === "builtin-service" || connectionMode === "native-runtime";
   return native
     ? { create: true, update: true, remove: false, archive: true, restore: true, readStates: true }
-    : { create: true, update: true, remove: true, archive: false, restore: false, readStates: false };
+    : {
+        create: true,
+        update: true,
+        remove: true,
+        archive: false,
+        restore: false,
+        readStates: false,
+      };
 };
 
 // First-paint/offline fallback only. The registry endpoint is authoritative and
 // can add another backend without requiring changes to any page.
-export const FALLBACK_BACKEND_DESCRIPTORS: readonly BackendDescriptor[] = ([
-  {
-    id: "openclaw",
-    name: "OpenClaw",
-    connectionMode: "gateway",
-    disconnectable: true,
-    agentLifecycle: agentLifecycle("gateway"),
-    surfaces: allSurfaces("gateway", { kind: "openclaw" }, { kind: "workboard" }),
-  },
-  {
-    id: "hermes",
-    name: "Hermes",
-    connectionMode: "managed-service",
-    disconnectable: true,
-    agentLifecycle: agentLifecycle("managed-service"),
-    surfaces: allSurfaces("managed-service", { kind: "hermes" }, { kind: "hermes" }),
-  },
-  {
-    id: "shoggoth",
-    name: "Shoggoth",
-    connectionMode: "builtin-service",
-    disconnectable: true,
-    agentLifecycle: agentLifecycle("builtin-service"),
-    surfaces: { ...allSurfaces("builtin-service", { kind: "native" }, { kind: "native" }), durableChatStop: true, nativeCapacity: true, runtimeBindings: true, runtimeStatus: true, sessionRuntimeSwitch: true, runtimeUsage: true },
-  },
-] as const).filter(isAvailableBackend);
+export const FALLBACK_BACKEND_DESCRIPTORS: readonly BackendDescriptor[] = (
+  [
+    {
+      id: "openclaw",
+      name: "OpenClaw",
+      connectionMode: "gateway",
+      disconnectable: true,
+      agentLifecycle: agentLifecycle("gateway"),
+      surfaces: allSurfaces("gateway", { kind: "openclaw" }, { kind: "workboard" }),
+    },
+    {
+      id: "hermes",
+      name: "Hermes",
+      connectionMode: "managed-service",
+      disconnectable: true,
+      agentLifecycle: agentLifecycle("managed-service"),
+      surfaces: allSurfaces("managed-service", { kind: "hermes" }, { kind: "hermes" }),
+    },
+    {
+      id: "shoggoth",
+      name: "Shoggoth",
+      connectionMode: "builtin-service",
+      disconnectable: true,
+      agentLifecycle: agentLifecycle("builtin-service"),
+      surfaces: {
+        ...allSurfaces("builtin-service", { kind: "native" }, { kind: "native" }),
+        durableChatStop: true,
+        nativeCapacity: true,
+        runtimeBindings: true,
+        runtimeStatus: true,
+        sessionRuntimeSwitch: true,
+        runtimeUsage: true,
+      },
+    },
+  ] as const
+).filter(isAvailableBackend);
 
 // Compatibility exports for leaf components/tests that only need labels.
 export const BACKENDS = FALLBACK_BACKEND_DESCRIPTORS.map(({ id, name }) => ({ id, label: name }));
@@ -81,8 +98,10 @@ export function cronForceRunResumesPaused(
   descriptor: BackendDescriptor | undefined,
   job: Pick<UnifiedCronJob, "state" | "stateLabel">,
 ): boolean {
-  return descriptor?.surfaces.cron?.kind === "hermes"
-    && [job.state, job.stateLabel].some((value) => value?.trim().toLowerCase() === "paused");
+  return (
+    descriptor?.surfaces.cron?.kind === "hermes" &&
+    [job.state, job.stateLabel].some((value) => value?.trim().toLowerCase() === "paused")
+  );
 }
 
 function hasSurface(descriptor: BackendDescriptor, surface?: BackendSurface): boolean {
@@ -97,7 +116,8 @@ let descriptorRequest: Promise<BackendDescriptor[]> | null = null;
 function loadDescriptors(): Promise<BackendDescriptor[]> {
   descriptorRequest ??= getBackendDescriptors()
     .then((items) => {
-      cachedDescriptors = items.length > 0 ? items.filter(isAvailableBackend) : [...FALLBACK_BACKEND_DESCRIPTORS];
+      cachedDescriptors =
+        items.length > 0 ? items.filter(isAvailableBackend) : [...FALLBACK_BACKEND_DESCRIPTORS];
       return cachedDescriptors;
     })
     .catch(() => [...FALLBACK_BACKEND_DESCRIPTORS]);
@@ -125,10 +145,13 @@ export function useBackendCatalog(surface?: BackendSurface): BackendDescriptor[]
 
 function readInitialDisabled(): string[] | null {
   try {
-    const desktop = (window as { openclawDesktop?: { getConfig?: () => { disabledBackends?: unknown } } })
-      .openclawDesktop;
+    const desktop = (
+      window as { openclawDesktop?: { getConfig?: () => { disabledBackends?: unknown } } }
+    ).openclawDesktop;
     const disabled = desktop?.getConfig?.()?.disabledBackends;
-    return Array.isArray(disabled) ? disabled.filter((value): value is string => typeof value === "string") : null;
+    return Array.isArray(disabled)
+      ? disabled.filter((value): value is string => typeof value === "string")
+      : null;
   } catch {
     return null;
   }
@@ -141,7 +164,8 @@ const disabledListeners = new Set<(ids: string[]) => void>();
 
 export function applyDisabledBackends(ids: string[]): void {
   const next = [...new Set(ids)].sort();
-  const changed = cachedDisabled === null || [...new Set(cachedDisabled)].sort().join(",") !== next.join(",");
+  const changed =
+    cachedDisabled === null || [...new Set(cachedDisabled)].sort().join(",") !== next.join(",");
   disabledRevision += 1;
   cachedDisabled = next;
   if (changed) invalidatePageCache();
@@ -154,7 +178,9 @@ function loadDisabled(): Promise<string[]> {
   configRequest ??= getConfig()
     .then((config) => {
       if (revision === disabledRevision) {
-        applyDisabledBackends(Array.isArray(config.disabledBackends) ? config.disabledBackends : []);
+        applyDisabledBackends(
+          Array.isArray(config.disabledBackends) ? config.disabledBackends : [],
+        );
       }
       return cachedDisabled ?? [];
     })
@@ -164,8 +190,13 @@ function loadDisabled(): Promise<string[]> {
 
 export async function readEnabledOAuthQuotaBackends(): Promise<string[]> {
   const [descriptors, disabled] = await Promise.all([loadDescriptors(), loadDisabled()]);
-  return descriptors.filter(item => item.surfaces.oauthAccountQuota === true
-    && (!item.disconnectable || !disabled.includes(item.id))).map(item => item.id);
+  return descriptors
+    .filter(
+      (item) =>
+        item.surfaces.oauthAccountQuota === true &&
+        (!item.disconnectable || !disabled.includes(item.id)),
+    )
+    .map((item) => item.id);
 }
 
 // External, native CLI and Shoggoth connections share the same disabled list.
@@ -185,16 +216,20 @@ export function useEnabledBackends(surface?: BackendSurface): BackendId[] {
   }, []);
   const disabledSet = useMemo(() => new Set(disabled), [disabled]);
   return useMemo(
-    () => descriptors
-      .filter((descriptor) => !descriptor.disconnectable || !disabledSet.has(descriptor.id))
-      .map((descriptor) => descriptor.id),
+    () =>
+      descriptors
+        .filter((descriptor) => !descriptor.disconnectable || !disabledSet.has(descriptor.id))
+        .map((descriptor) => descriptor.id),
     [descriptors, disabledSet],
   );
 }
 
 export function resolveBackendAlias(id: string, descriptors: readonly BackendDescriptor[]): string {
-  return descriptors.find((entry) => entry.id === id || entry.aliases?.includes(id))?.id
-    ?? FALLBACK_BACKEND_DESCRIPTORS.find((entry) => entry.aliases?.includes(id))?.id ?? id;
+  return (
+    descriptors.find((entry) => entry.id === id || entry.aliases?.includes(id))?.id ??
+    FALLBACK_BACKEND_DESCRIPTORS.find((entry) => entry.aliases?.includes(id))?.id ??
+    id
+  );
 }
 
 export function useBackendState(
@@ -209,7 +244,8 @@ export function useBackendState(
   const [selected, setSelected] = useStickyState<BackendId>(`backend.${key}`, "", initial);
   const resolved = resolveBackendAlias(selected, catalog);
   const firstBackend = sortBackendTabs(catalog).find(({ id }) => available.includes(id));
-  const backend = available.includes(resolved) ? resolved
+  const backend = available.includes(resolved)
+    ? resolved
     : (firstBackend?.id ?? SHOGGOTH_BACKEND.id);
   return [backend, (id) => setSelected(resolveBackendAlias(id, catalog)), available];
 }

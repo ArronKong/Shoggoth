@@ -13,8 +13,13 @@ function retireFailedSpawn(child) {
 // Before the deferred spawn error, Node still has a process handle with PID 0.
 // ChildProcess.kill() can then signal the caller's whole process group on POSIX.
 function killStartedChild(child, signal) {
-  if (!Number.isSafeInteger(child?.pid) || child.pid <= 1 || child.pid === process.pid
-    || typeof child.kill !== "function") return false;
+  if (
+    !Number.isSafeInteger(child?.pid) ||
+    child.pid <= 1 ||
+    child.pid === process.pid ||
+    typeof child.kill !== "function"
+  )
+    return false;
   return child.kill(signal);
 }
 

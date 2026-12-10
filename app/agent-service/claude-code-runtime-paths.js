@@ -22,11 +22,19 @@ function runtimeError(code, message) {
 
 function prepareClaudeCodeHome(paths, runtimeProfileId) {
   if (!validRuntimeProfileId(runtimeProfileId)) {
-    throw runtimeError("CLAUDE_CODE_RUNTIME_PROFILE_INVALID", "Claude Code runtime profile id is invalid");
+    throw runtimeError(
+      "CLAUDE_CODE_RUNTIME_PROFILE_INVALID",
+      "Claude Code runtime profile id is invalid",
+    );
   }
   const profileId = runtimeProfileId;
-  if (!paths || typeof paths.stateDir !== "string" || !path.isAbsolute(paths.stateDir)
-    || typeof paths.trustedRoot !== "string" || !path.isAbsolute(paths.trustedRoot)) {
+  if (
+    !paths ||
+    typeof paths.stateDir !== "string" ||
+    !path.isAbsolute(paths.stateDir) ||
+    typeof paths.trustedRoot !== "string" ||
+    !path.isAbsolute(paths.trustedRoot)
+  ) {
     throw runtimeError("CLAUDE_CODE_PATHS_INVALID", "Claude Code runtime paths are invalid");
   }
   const base = path.join(paths.stateDir, CLAUDE_CODE_RUNTIME);
@@ -62,7 +70,9 @@ function resolveClaudeCodeBinary(options = {}) {
 
 function parseClaudeCodeVersion(value) {
   if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > 1024) return null;
-  const match = value.trim().match(/^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?(?:\s+\(Claude Code\))?$/u);
+  const match = value
+    .trim()
+    .match(/^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?(?:\s+\(Claude Code\))?$/u);
   if (!match) return null;
   const parts = match.slice(1).map(Number);
   return parts.every((part) => Number.isSafeInteger(part)) ? Object.freeze(parts) : null;
@@ -79,9 +89,13 @@ function supportsClaudeCodeVersion(value) {
 }
 
 function normalizeClaudeCodePermissionPolicy(value = DEFAULT_CLAUDE_CODE_PERMISSION_POLICY) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || !VALID_APPROVAL_POLICIES.has(value.approvalPolicy)
-    || !VALID_SANDBOXES.has(value.sandbox)) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    !VALID_APPROVAL_POLICIES.has(value.approvalPolicy) ||
+    !VALID_SANDBOXES.has(value.sandbox)
+  ) {
     throw runtimeError(
       "CLAUDE_CODE_PERMISSION_POLICY_INVALID",
       "Claude Code permission policy is invalid",
@@ -97,8 +111,14 @@ function claudeCodePermissionFingerprint(value) {
 
 function normalizeClaudeCodeWorkspace(value) {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length === 0 || value.includes("\0")
-    || !value.isWellFormed() || !path.isAbsolute(value) || path.resolve(value) !== value) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    !value.isWellFormed() ||
+    !path.isAbsolute(value) ||
+    path.resolve(value) !== value
+  ) {
     throw runtimeError(
       "CLAUDE_CODE_WORKSPACE_INVALID",
       "Claude Code workspace must be canonical and absolute",
@@ -112,20 +132,29 @@ function claudeCodeWorkspaceShardId({ controlInstance = false, workspace = null 
     throw runtimeError("CLAUDE_CODE_WORKSPACE_INVALID", "Claude Code control flag is invalid");
   }
   const normalized = controlInstance ? null : normalizeClaudeCodeWorkspace(workspace);
-  return crypto.createHash("sha256").update(JSON.stringify([
-    controlInstance ? "control" : "execution",
-    normalized,
-  ])).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify([controlInstance ? "control" : "execution", normalized]))
+    .digest("hex");
 }
 
 function claudeCodePermissionOptions(value, cwd, requestedMode = null, agentWorkspace = null) {
   const policy = normalizeClaudeCodePermissionPolicy(value);
   const workspace = normalizeClaudeCodeWorkspace(cwd);
-  const mode = requestedMode || (policy.sandbox === "read-only" ? "plan"
-    : policy.sandbox === "danger-full-access" && policy.approvalPolicy === "never"
-      ? "bypassPermissions" : policy.approvalPolicy === "never" ? "acceptEdits" : "default");
+  const mode =
+    requestedMode ||
+    (policy.sandbox === "read-only"
+      ? "plan"
+      : policy.sandbox === "danger-full-access" && policy.approvalPolicy === "never"
+        ? "bypassPermissions"
+        : policy.approvalPolicy === "never"
+          ? "acceptEdits"
+          : "default");
   if (!["default", "acceptEdits", "auto", "dontAsk", "plan", "bypassPermissions"].includes(mode)) {
-    throw runtimeError("CLAUDE_CODE_PERMISSION_POLICY_INVALID", "Claude Code permission mode is invalid");
+    throw runtimeError(
+      "CLAUDE_CODE_PERMISSION_POLICY_INVALID",
+      "Claude Code permission mode is invalid",
+    );
   }
   if (mode === "plan") {
     return Object.freeze({
@@ -161,7 +190,9 @@ function claudeCodePermissionOptions(value, cwd, requestedMode = null, agentWork
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: requestedMode === null && policy.approvalPolicy === "never",
       allowUnsandboxedCommands: false,
-      filesystem: Object.freeze({ allowWrite: Object.freeze([...new Set([workspace, agentWorkspace].filter(Boolean))]) }),
+      filesystem: Object.freeze({
+        allowWrite: Object.freeze([...new Set([workspace, agentWorkspace].filter(Boolean))]),
+      }),
     }),
     settings: Object.freeze({
       permissions: Object.freeze({ blockReadsOutsideWorkingDirectories: true }),

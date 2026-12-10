@@ -32,8 +32,13 @@ function prepareDeepSeekHarnessHome(paths, runtimeProfileId, options = {}) {
     );
   }
   const profileId = runtimeProfileId;
-  if (!paths || typeof paths.stateDir !== "string" || !path.isAbsolute(paths.stateDir)
-    || typeof paths.trustedRoot !== "string" || !path.isAbsolute(paths.trustedRoot)) {
+  if (
+    !paths ||
+    typeof paths.stateDir !== "string" ||
+    !path.isAbsolute(paths.stateDir) ||
+    typeof paths.trustedRoot !== "string" ||
+    !path.isAbsolute(paths.trustedRoot)
+  ) {
     throw runtimeError("DEEPSEEK_HARNESS_PATHS_INVALID", "DeepSeek runtime paths are invalid");
   }
   const base = path.join(paths.stateDir, DEEPSEEK_HARNESS_RUNTIME);
@@ -49,7 +54,10 @@ function prepareDeepSeekHarnessHome(paths, runtimeProfileId, options = {}) {
   ensurePrivateDirectoryTree(base, paths.trustedRoot);
   ensurePrivateDirectoryTree(home, paths.trustedRoot);
   ensurePrivateDirectoryTree(path.join(home, "profiles"), paths.trustedRoot);
-  ensurePrivateDirectoryTree(path.join(home, "profiles", DEEPSEEK_HARNESS_PROFILE), paths.trustedRoot);
+  ensurePrivateDirectoryTree(
+    path.join(home, "profiles", DEEPSEEK_HARNESS_PROFILE),
+    paths.trustedRoot,
+  );
   ensurePrivateDirectoryTree(path.join(home, "sessions"), paths.trustedRoot);
   if (options.bridgePath !== undefined) {
     writeManagedProfile({
@@ -64,17 +72,21 @@ function prepareDeepSeekHarnessHome(paths, runtimeProfileId, options = {}) {
 
 function writeManagedProfile({ fs: fileSystem, home, trustedRoot, bridgePath }) {
   const profileRoot = path.join(home, "profiles", DEEPSEEK_HARNESS_PROFILE);
-  const packageJson = `${JSON.stringify({
-    name: "shoggoth-deepseek-harness-profile",
-    private: true,
-    dependencies: {},
-    dsh: {
-      profile: {
-        bundles: ["@deepseek-ai/dsh-base"],
-        patchReload: "startup",
+  const packageJson = `${JSON.stringify(
+    {
+      name: "shoggoth-deepseek-harness-profile",
+      private: true,
+      dependencies: {},
+      dsh: {
+        profile: {
+          bundles: ["@deepseek-ai/dsh-base"],
+          patchReload: "startup",
+        },
       },
     },
-  }, null, 2)}\n`;
+    null,
+    2,
+  )}\n`;
   const patch = managedPatch(bridgePath);
   atomicWritePrivateFile(path.join(profileRoot, "package.json"), packageJson, {
     fs: fileSystem,
@@ -133,7 +145,9 @@ function managedPatch(bridgePath, options = {}) {
     "",
   ];
   if (options.disableHeadless === true) {
-    lines.splice(1, 0,
+    lines.splice(
+      1,
+      0,
       "- id: headless-startup",
       "  disabled: true",
       "",
@@ -152,14 +166,19 @@ function prepareDeepSeekHarnessRuntimeAccountIntegration(paths, runtimeAccountId
       "DeepSeek runtime account id is invalid",
     );
   }
-  if (!paths || typeof paths.stateDir !== "string" || !path.isAbsolute(paths.stateDir)
-    || typeof paths.trustedRoot !== "string" || !path.isAbsolute(paths.trustedRoot)) {
+  if (
+    !paths ||
+    typeof paths.stateDir !== "string" ||
+    !path.isAbsolute(paths.stateDir) ||
+    typeof paths.trustedRoot !== "string" ||
+    !path.isAbsolute(paths.trustedRoot)
+  ) {
     throw runtimeError("DEEPSEEK_HARNESS_PATHS_INVALID", "DeepSeek runtime paths are invalid");
   }
   const fileSystem = options.fs || fs;
   const bridgePath = assertDeepSeekHarnessBridgePath(options.bridgePath, { fs: fileSystem });
-  const integrationRoot = paths.runtimeIntegrationDir
-    || path.join(paths.stateDir, "runtime-integration");
+  const integrationRoot =
+    paths.runtimeIntegrationDir || path.join(paths.stateDir, "runtime-integration");
   const runtimeRoot = path.join(integrationRoot, DEEPSEEK_HARNESS_RUNTIME);
   const accountRoot = path.join(runtimeRoot, runtimeAccountId);
   const relative = path.relative(runtimeRoot, accountRoot);
@@ -184,18 +203,24 @@ function prepareDeepSeekHarnessRuntimeAccountIntegration(paths, runtimeAccountId
   if (markerStat) {
     let current;
     try {
-      current = JSON.parse(readPrivateFile(markerPath, {
-        fs: fileSystem,
-        maxBytes: 4096,
-      }).toString("utf8"));
+      current = JSON.parse(
+        readPrivateFile(markerPath, {
+          fs: fileSystem,
+          maxBytes: 4096,
+        }).toString("utf8"),
+      );
     } catch {
       throw runtimeError(
         "DEEPSEEK_HARNESS_INTEGRATION_CONFLICT",
         "DeepSeek integration ownership marker is invalid",
       );
     }
-    if (!current || typeof current !== "object" || Array.isArray(current)
-      || JSON.stringify(current) !== JSON.stringify(marker)) {
+    if (
+      !current ||
+      typeof current !== "object" ||
+      Array.isArray(current) ||
+      JSON.stringify(current) !== JSON.stringify(marker)
+    ) {
       throw runtimeError(
         "DEEPSEEK_HARNESS_INTEGRATION_CONFLICT",
         "DeepSeek integration is owned by another configuration",
@@ -265,8 +290,10 @@ function resolveDeepSeekHarnessLaunch(binaryPath, options = {}) {
     try {
       const bytesRead = fileSystem.readSync(file, header, 0, header.length, 0);
       const newline = header.indexOf(0x0a, 0);
-      descriptor = header.subarray(0, newline >= 0 && newline < bytesRead ? newline : bytesRead)
-        .toString("utf8").replace(/\r$/u, "");
+      descriptor = header
+        .subarray(0, newline >= 0 && newline < bytesRead ? newline : bytesRead)
+        .toString("utf8")
+        .replace(/\r$/u, "");
     } finally {
       fileSystem.closeSync(file);
     }
@@ -340,9 +367,13 @@ function assertDeepSeekHarnessBridgePath(value, options = {}) {
 function normalizeDeepSeekHarnessPermissionPolicy(
   value = DEFAULT_DEEPSEEK_HARNESS_PERMISSION_POLICY,
 ) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || !VALID_APPROVAL_POLICIES.has(value.approvalPolicy)
-    || !VALID_SANDBOXES.has(value.sandbox)) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    !VALID_APPROVAL_POLICIES.has(value.approvalPolicy) ||
+    !VALID_SANDBOXES.has(value.sandbox)
+  ) {
     throw runtimeError(
       "DEEPSEEK_HARNESS_PERMISSION_POLICY_INVALID",
       "DeepSeek permission policy is invalid",
@@ -358,8 +389,14 @@ function deepSeekHarnessPermissionFingerprint(value) {
 
 function normalizeDeepSeekHarnessWorkspace(value) {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length === 0 || value.includes("\0")
-    || !value.isWellFormed() || !path.isAbsolute(value) || path.resolve(value) !== value) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    !value.isWellFormed() ||
+    !path.isAbsolute(value) ||
+    path.resolve(value) !== value
+  ) {
     throw runtimeError(
       "DEEPSEEK_HARNESS_WORKSPACE_INVALID",
       "DeepSeek workspace must be canonical and absolute",

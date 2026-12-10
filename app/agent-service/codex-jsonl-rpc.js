@@ -12,7 +12,10 @@ const {
   validRequestId,
 } = require("./codex-rpc-safety");
 const { CodexRpcWriteQueue, isCodexRpcSendRejection } = require("./codex-rpc-write-queue");
-const { classifyCodexSessionRemoteError, classifyCodexStartupFailure } = require("./codex-session-diagnostics");
+const {
+  classifyCodexSessionRemoteError,
+  classifyCodexStartupFailure,
+} = require("./codex-session-diagnostics");
 
 class CodexJsonlRpcClient {
   constructor(child, options = {}) {
@@ -21,12 +24,13 @@ class CodexJsonlRpcClient {
     }
     this.child = child;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
-    this.serverRequestTimeoutMs = options.serverRequestTimeoutMs === undefined ? 30_000 : options.serverRequestTimeoutMs;
+    this.serverRequestTimeoutMs =
+      options.serverRequestTimeoutMs === undefined ? 30_000 : options.serverRequestTimeoutMs;
     this.writeTimeoutMs = options.writeTimeoutMs ?? 5_000;
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     this.maxStderrBytes = options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
     this.maxBufferedNotifications = options.maxBufferedNotifications ?? 256;
-    this.maxBufferedNotificationBytes = options.maxBufferedNotificationBytes ?? (16 * 1024 * 1024);
+    this.maxBufferedNotificationBytes = options.maxBufferedNotificationBytes ?? 16 * 1024 * 1024;
     this.maxRetiredIds = options.maxRetiredIds ?? 1024;
     this.maxServerRequestIds = options.maxServerRequestIds ?? 4096;
     this.maxActiveServerRequests = options.maxActiveServerRequests ?? 64;
@@ -34,8 +38,10 @@ class CodexJsonlRpcClient {
     this.maxWaiters = options.maxWaiters ?? 256;
     this.registeredSecrets = validateRegisteredSecrets(options.registeredSecrets || []);
     this.onDiagnostic = typeof options.onDiagnostic === "function" ? options.onDiagnostic : null;
-    this.notificationGuard = typeof options.notificationGuard === "function" ? options.notificationGuard : null;
-    this.serverRequestGuard = typeof options.serverRequestGuard === "function" ? options.serverRequestGuard : null;
+    this.notificationGuard =
+      typeof options.notificationGuard === "function" ? options.notificationGuard : null;
+    this.serverRequestGuard =
+      typeof options.serverRequestGuard === "function" ? options.serverRequestGuard : null;
     this.nextId = 1;
     this.pending = new Map();
     this.retired = new Set();
@@ -71,11 +77,14 @@ class CodexJsonlRpcClient {
 
     this._onStdoutData = (chunk) => this._consumeStdout(chunk);
     this._onStdoutEnd = () => this._handleStdoutEnd();
-    this._onStdoutError = () => this._fail(rpcError("RPC_STDOUT_ERROR", "Codex stdout stream failed"));
+    this._onStdoutError = () =>
+      this._fail(rpcError("RPC_STDOUT_ERROR", "Codex stdout stream failed"));
     this._onStderrData = (chunk) => this._consumeStderr(chunk);
-    this._onStderrError = () => this._fail(rpcError("RPC_STDERR_ERROR", "Codex stderr stream failed"));
+    this._onStderrError = () =>
+      this._fail(rpcError("RPC_STDERR_ERROR", "Codex stderr stream failed"));
     this._onStdinError = () => this._fail(rpcError("RPC_STDIN_ERROR", "Codex stdin stream failed"));
-    this._onChildError = () => this._fail(rpcError("RPC_PROCESS_ERROR", "Codex process failed to start"));
+    this._onChildError = () =>
+      this._fail(rpcError("RPC_PROCESS_ERROR", "Codex process failed to start"));
     this._onExit = (code, signal) => this._handleProcessExit(code, signal);
     this._onClose = (code, signal) => this._handleProcessExit(code, signal);
     child.stdout.on("data", this._onStdoutData);
@@ -91,10 +100,13 @@ class CodexJsonlRpcClient {
 
   registerServerRequestHandler(method, handler, options = {}) {
     if (typeof method !== "string" || method.length === 0 || typeof handler !== "function") {
-      throw rpcError("RPC_INVALID_HANDLER", "Server request handler must have a method and function");
+      throw rpcError(
+        "RPC_INVALID_HANDLER",
+        "Server request handler must have a method and function",
+      );
     }
-    const timeoutMs = options.timeoutMs === undefined
-      ? this.serverRequestTimeoutMs : options.timeoutMs;
+    const timeoutMs =
+      options.timeoutMs === undefined ? this.serverRequestTimeoutMs : options.timeoutMs;
     if (timeoutMs !== null && (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)) {
       throw rpcError("RPC_INVALID_HANDLER", "Server request handler timeout is invalid");
     }
@@ -108,7 +120,8 @@ class CodexJsonlRpcClient {
   }
 
   subscribe(listener) {
-    if (typeof listener !== "function") throw rpcError("RPC_INVALID_SUBSCRIBER", "Subscriber must be a function");
+    if (typeof listener !== "function")
+      throw rpcError("RPC_INVALID_SUBSCRIBER", "Subscriber must be a function");
     this.subscribers.add(listener);
     return () => this.subscribers.delete(listener);
   }
@@ -138,7 +151,10 @@ class CodexJsonlRpcClient {
       throw error;
     }
     if (this.pending.size >= this.maxPendingRequests) {
-      const error = rpcError("RPC_PENDING_REQUEST_LIMIT", "Codex pending request limit was exceeded");
+      const error = rpcError(
+        "RPC_PENDING_REQUEST_LIMIT",
+        "Codex pending request limit was exceeded",
+      );
       this._fail(error);
       throw error;
     }
@@ -148,8 +164,10 @@ class CodexJsonlRpcClient {
     const signal = options.signal;
     const beforeSend = options.beforeSend;
     const withSendGuard = options.withSendGuard;
-    if ((beforeSend !== undefined && typeof beforeSend !== "function")
-      || (withSendGuard !== undefined && typeof withSendGuard !== "function")) {
+    if (
+      (beforeSend !== undefined && typeof beforeSend !== "function") ||
+      (withSendGuard !== undefined && typeof withSendGuard !== "function")
+    ) {
       this._retireRequestId(id);
       throw rpcError("RPC_INVALID_SEND_GUARD", "Invalid final send guard");
     }
@@ -187,12 +205,15 @@ class CodexJsonlRpcClient {
       }
     };
     const message = params === undefined ? { id, method } : { id, method, params };
-    this._write(message, { ...(withSendGuard ? { withSendGuard } : {}), beforeSend: (frame) => {
-      assertPending();
-      const checked = beforeSend?.(frame);
-      assertPending();
-      return checked;
-    } }).catch((error) => {
+    this._write(message, {
+      ...(withSendGuard ? { withSendGuard } : {}),
+      beforeSend: (frame) => {
+        assertPending();
+        const checked = beforeSend?.(frame);
+        assertPending();
+        return checked;
+      },
+    }).catch((error) => {
       if (!isCodexRpcSendRejection(error)) {
         this._fail(error);
         return;
@@ -210,16 +231,20 @@ class CodexJsonlRpcClient {
 
   notify(method, params) {
     if (this.fatalError) return Promise.reject(this.fatalError);
-    if (this.ended) return Promise.reject(rpcError("RPC_TERMINATED", "Codex RPC client is terminated"));
+    if (this.ended)
+      return Promise.reject(rpcError("RPC_TERMINATED", "Codex RPC client is terminated"));
     if (typeof method !== "string" || method.length === 0) {
-      return Promise.reject(rpcError("RPC_INVALID_METHOD", "RPC method must be a non-empty string"));
+      return Promise.reject(
+        rpcError("RPC_INVALID_METHOD", "RPC method must be a non-empty string"),
+      );
     }
     return this._write(params === undefined ? { method } : { method, params });
   }
 
   waitFor(method, options = {}) {
     if (this.fatalError) return Promise.reject(this.fatalError);
-    if (this.ended) return Promise.reject(rpcError("RPC_TERMINATED", "Codex RPC client is terminated"));
+    if (this.ended)
+      return Promise.reject(rpcError("RPC_TERMINATED", "Codex RPC client is terminated"));
     const existingIndex = this.notifications.findIndex((message) => message.method === method);
     if (existingIndex >= 0) {
       const [message] = this.notifications.splice(existingIndex, 1);
@@ -228,7 +253,8 @@ class CodexJsonlRpcClient {
     }
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
     const signal = options.signal;
-    if (signal?.aborted) return Promise.reject(rpcError("RPC_WAIT_ABORTED", "Notification wait was aborted"));
+    if (signal?.aborted)
+      return Promise.reject(rpcError("RPC_WAIT_ABORTED", "Notification wait was aborted"));
     if (this.waiterCount >= this.maxWaiters) {
       const error = rpcError("RPC_WAITER_LIMIT", "Codex notification waiter limit was exceeded");
       this._fail(error);
@@ -347,13 +373,22 @@ class CodexJsonlRpcClient {
         return;
       }
       if (this.activeServerRequestIds.size >= this.maxActiveServerRequests) {
-        this._fail(rpcError("RPC_SERVER_REQUEST_CONCURRENCY", "Codex server request concurrency exceeded its limit"));
+        this._fail(
+          rpcError(
+            "RPC_SERVER_REQUEST_CONCURRENCY",
+            "Codex server request concurrency exceeded its limit",
+          ),
+        );
         return;
       }
       try {
         this.serverRequestGuard?.(message);
       } catch (error) {
-        this._fail(error?.code ? error : rpcError("RPC_SERVER_REQUEST_REJECTED", "Codex server request was rejected"));
+        this._fail(
+          error?.code
+            ? error
+            : rpcError("RPC_SERVER_REQUEST_REJECTED", "Codex server request was rejected"),
+        );
         return;
       }
       this.activeServerRequestIds.add(message.id);
@@ -376,16 +411,20 @@ class CodexJsonlRpcClient {
     const pending = this.pending.get(id);
     if (!pending) {
       const duplicate = typeof id === "number" && id > 0 && id < this.nextId;
-      this._fail(rpcError(
-        duplicate ? "RPC_DUPLICATE_RESPONSE" : "RPC_UNKNOWN_RESPONSE_ID",
-        duplicate ? "Codex repeated an RPC response" : "Codex responded with an unknown id",
-      ));
+      this._fail(
+        rpcError(
+          duplicate ? "RPC_DUPLICATE_RESPONSE" : "RPC_UNKNOWN_RESPONSE_ID",
+          duplicate ? "Codex repeated an RPC response" : "Codex responded with an unknown id",
+        ),
+      );
       return;
     }
     const hasResult = Object.prototype.hasOwnProperty.call(message, "result");
     const hasError = Object.prototype.hasOwnProperty.call(message, "error");
     if (hasResult === hasError) {
-      this._fail(rpcError("RPC_INVALID_RESPONSE", "Codex response must contain exactly one result or error"));
+      this._fail(
+        rpcError("RPC_INVALID_RESPONSE", "Codex response must contain exactly one result or error"),
+      );
       return;
     }
     this.pending.delete(id);
@@ -397,8 +436,10 @@ class CodexJsonlRpcClient {
       // Preserve only fixed startup classifications, never remote text (which
       // can contain credentials or paths). Codex often reports MCP failures in
       // the JSON-RPC response rather than forwarding helper stderr to this pipe.
-      if ((pending.method === "thread/start" || pending.method === "thread/resume")
-        && typeof message.error?.message === "string") {
+      if (
+        (pending.method === "thread/start" || pending.method === "thread/resume") &&
+        typeof message.error?.message === "string"
+      ) {
         error.remoteClassification = classifyCodexSessionRemoteError(message.error.message);
         const diagnostic = classifyCodexStartupFailure(message.error.message);
         if (diagnostic) error.startupDiagnostic = diagnostic;
@@ -413,7 +454,11 @@ class CodexJsonlRpcClient {
     try {
       this.notificationGuard?.(message);
     } catch (error) {
-      this._fail(error?.code ? error : rpcError("RPC_NOTIFICATION_REJECTED", "Codex notification was rejected"));
+      this._fail(
+        error?.code
+          ? error
+          : rpcError("RPC_NOTIFICATION_REJECTED", "Codex notification was rejected"),
+      );
       return;
     }
     const waiters = this.waiters.get(message.method) || [];
@@ -456,7 +501,9 @@ class CodexJsonlRpcClient {
           id: message.id,
           error: {
             code: -32603,
-            message: timedOut ? "Server request handler timed out" : "Server request handler failed",
+            message: timedOut
+              ? "Server request handler timed out"
+              : "Server request handler failed",
           },
         };
       }
@@ -481,10 +528,14 @@ class CodexJsonlRpcClient {
     try {
       frame = `${JSON.stringify(message)}\n`;
     } catch {
-      return Promise.reject(rpcError("RPC_SERIALIZE_FAILED", "RPC message is not JSON serializable"));
+      return Promise.reject(
+        rpcError("RPC_SERIALIZE_FAILED", "RPC message is not JSON serializable"),
+      );
     }
     if (Buffer.byteLength(frame) > this.maxFrameBytes) {
-      return Promise.reject(rpcError("RPC_OUTBOUND_FRAME_TOO_LARGE", "RPC request exceeded its byte limit"));
+      return Promise.reject(
+        rpcError("RPC_OUTBOUND_FRAME_TOO_LARGE", "RPC request exceeded its byte limit"),
+      );
     }
     return this.writeQueue.enqueue(frame, options);
   }
@@ -492,14 +543,20 @@ class CodexJsonlRpcClient {
   _handleStdoutEnd() {
     if (this.ended) return;
     if (this.stdoutBuffer.length > 0) {
-      this._fail(rpcError("RPC_MALFORMED_TAIL", "Codex stdout ended with an incomplete JSONL frame"));
+      this._fail(
+        rpcError("RPC_MALFORMED_TAIL", "Codex stdout ended with an incomplete JSONL frame"),
+      );
       return;
     }
     this._fail(rpcError("RPC_STDOUT_ENDED", "Codex stdout stream ended"));
   }
 
   _messageBytes(message) {
-    try { return Buffer.byteLength(JSON.stringify(message)); } catch { return this.maxBufferedNotificationBytes + 1; }
+    try {
+      return Buffer.byteLength(JSON.stringify(message));
+    } catch {
+      return this.maxBufferedNotificationBytes + 1;
+    }
   }
 
   _bufferNotification(message) {
@@ -510,8 +567,10 @@ class CodexJsonlRpcClient {
     }
     this.notifications.push(message);
     this.bufferedNotificationBytes += bytes;
-    while (this.notifications.length > this.maxBufferedNotifications
-      || this.bufferedNotificationBytes > this.maxBufferedNotificationBytes) {
+    while (
+      this.notifications.length > this.maxBufferedNotifications ||
+      this.bufferedNotificationBytes > this.maxBufferedNotificationBytes
+    ) {
       const removed = this.notifications.shift();
       this.bufferedNotificationBytes -= this._messageBytes(removed);
     }

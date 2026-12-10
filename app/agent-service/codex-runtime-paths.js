@@ -21,7 +21,17 @@ const CODEX_APP_SERVER_ARGS = Object.freeze([
   "--stdio",
 ]);
 const PARENT_ENV_ALLOWLIST = Object.freeze([
-  "HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "COLORTERM", "USER", "LOGNAME", "SHELL",
+  "HOME",
+  "PATH",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "COLORTERM",
+  "USER",
+  "LOGNAME",
+  "SHELL",
 ]);
 const RESERVED_SPAWN_ENV = new Set(["CODEX_HOME", "HOME", "PATH", "TMPDIR"]);
 
@@ -30,8 +40,11 @@ function runtimeError(code, message) {
 }
 
 function assertRuntimeProfileId(runtimeProfileId) {
-  if (typeof runtimeProfileId !== "string" || runtimeProfileId.length > 128
-    || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runtimeProfileId)) {
+  if (
+    typeof runtimeProfileId !== "string" ||
+    runtimeProfileId.length > 128 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runtimeProfileId)
+  ) {
     throw runtimeError("CODEX_RUNTIME_PROFILE_INVALID", "Codex runtime profile id is invalid");
   }
   return runtimeProfileId;
@@ -63,19 +76,31 @@ function resolveCodexMcpParentBinaries(options = {}) {
   const launcher = resolveCodexSystemBinary(options);
   if (path.basename(launcher) !== "codex.js") return Object.freeze([launcher]);
   const packageRoot = path.dirname(path.dirname(launcher));
-  const metadata = readJsonFile(path.join(packageRoot, "package.json"), "CODEX_RUNTIME_PACKAGE_INVALID");
-  if (metadata.name !== "@openai/codex" || metadata.bin?.codex !== "bin/codex.js"
-    || path.join(packageRoot, "bin", "codex.js") !== launcher) {
+  const metadata = readJsonFile(
+    path.join(packageRoot, "package.json"),
+    "CODEX_RUNTIME_PACKAGE_INVALID",
+  );
+  if (
+    metadata.name !== "@openai/codex" ||
+    metadata.bin?.codex !== "bin/codex.js" ||
+    path.join(packageRoot, "bin", "codex.js") !== launcher
+  ) {
     throw runtimeError("CODEX_RUNTIME_PACKAGE_INVALID", "Codex npm entrypoint is invalid");
   }
   // The official npm launcher spawns its platform package's native executable.
   // Resolve metadata only; never load or execute installed JavaScript here.
   const requireFromLauncher = createRequire(launcher);
   const parents = [];
-  for (const [arch, target] of [["arm64", "aarch64-apple-darwin"], ["x64", "x86_64-apple-darwin"]]) {
+  for (const [arch, target] of [
+    ["arm64", "aarch64-apple-darwin"],
+    ["x64", "x86_64-apple-darwin"],
+  ]) {
     let vendorRoot;
     try {
-      vendorRoot = path.join(path.dirname(requireFromLauncher.resolve(`@openai/codex-darwin-${arch}/package.json`)), "vendor");
+      vendorRoot = path.join(
+        path.dirname(requireFromLauncher.resolve(`@openai/codex-darwin-${arch}/package.json`)),
+        "vendor",
+      );
     } catch {
       vendorRoot = path.join(packageRoot, "vendor");
     }
@@ -83,7 +108,10 @@ function resolveCodexMcpParentBinaries(options = {}) {
     if (candidate) parents.push(candidate);
   }
   if (parents.length === 0) {
-    throw runtimeError("CODEX_RUNTIME_PACKAGE_INVALID", "Codex npm native executable is unavailable");
+    throw runtimeError(
+      "CODEX_RUNTIME_PACKAGE_INVALID",
+      "Codex npm native executable is unavailable",
+    );
   }
   return Object.freeze([...new Set(parents)]);
 }
@@ -91,7 +119,8 @@ function resolveCodexMcpParentBinaries(options = {}) {
 function readJsonFile(target, code) {
   try {
     const stat = fs.lstatSync(target);
-    if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(target) !== path.resolve(target)) throw new Error("unsafe");
+    if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(target) !== path.resolve(target))
+      throw new Error("unsafe");
     return JSON.parse(fs.readFileSync(target, "utf8"));
   } catch {
     throw runtimeError(code, "Codex runtime metadata is unavailable or malformed");
@@ -114,9 +143,16 @@ function assertContainedExistingPath(root, target, label) {
 }
 
 function resolveManifestDestination(repoRoot, value, label) {
-  if (typeof value !== "string" || value.length === 0 || path.isAbsolute(value)
-    || value.split(/[\\/]+/u).includes("..")) {
-    throw runtimeError("CODEX_RUNTIME_MANIFEST_INVALID", `${label} must be a contained relative path`);
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    path.isAbsolute(value) ||
+    value.split(/[\\/]+/u).includes("..")
+  ) {
+    throw runtimeError(
+      "CODEX_RUNTIME_MANIFEST_INVALID",
+      `${label} must be a contained relative path`,
+    );
   }
   const target = path.resolve(repoRoot, value);
   if (escapesRoot(repoRoot, target)) {
@@ -136,12 +172,21 @@ function resolveCodexRuntimeLayout(options) {
   const manifestPath = packaged
     ? path.join(resourcesPath, "codex", "runtime-manifest.json")
     : path.join(repoRoot, "build", "codex-runtime-manifest.json");
-  assertContainedExistingPath(packaged ? resourcesPath : repoRoot, manifestPath, "Codex runtime manifest");
+  assertContainedExistingPath(
+    packaged ? resourcesPath : repoRoot,
+    manifestPath,
+    "Codex runtime manifest",
+  );
   const manifest = readJsonFile(manifestPath, "CODEX_RUNTIME_MANIFEST_INVALID");
   const platformManifest = manifest.platforms?.[platformKey];
-  if (manifest.schemaVersion !== 1 || manifest.runtime?.name !== "codex"
-    || manifest.runtime?.version !== CODEX_VERSION || manifest.schema?.version !== CODEX_VERSION
-    || manifest.schema?.includeExperimental !== false || !platformManifest) {
+  if (
+    manifest.schemaVersion !== 1 ||
+    manifest.runtime?.name !== "codex" ||
+    manifest.runtime?.version !== CODEX_VERSION ||
+    manifest.schema?.version !== CODEX_VERSION ||
+    manifest.schema?.includeExperimental !== false ||
+    !platformManifest
+  ) {
     throw runtimeError("CODEX_RUNTIME_VERSION_MISMATCH", "Codex runtime manifest is incompatible");
   }
   let runtimePath;
@@ -155,25 +200,43 @@ function resolveCodexRuntimeLayout(options) {
       [packageRoot, "Codex package"],
       [runtimePath, "Codex runtime"],
       [hostPath, "Codex code mode host"],
-    ]) assertContainedExistingPath(resourcesPath, target, label);
+    ])
+      assertContainedExistingPath(resourcesPath, target, label);
   } else {
     runtimePath = resolveManifestDestination(repoRoot, platformManifest.destination, "destination");
-    packageRoot = resolveManifestDestination(repoRoot, platformManifest.packageDestination, "packageDestination");
-    hostPath = resolveManifestDestination(repoRoot, platformManifest.hostDestination, "hostDestination");
+    packageRoot = resolveManifestDestination(
+      repoRoot,
+      platformManifest.packageDestination,
+      "packageDestination",
+    );
+    hostPath = resolveManifestDestination(
+      repoRoot,
+      platformManifest.hostDestination,
+      "hostDestination",
+    );
   }
   assertRegularExecutable(runtimePath, "Codex runtime");
   assertRegularExecutable(hostPath, "Codex code mode host");
   const execServer = "bin/codex-exec-server";
   assertRegularExecutable(path.join(packageRoot, execServer), "Codex exec server");
-  const packageMetadata = readJsonFile(path.join(packageRoot, "codex-package.json"), "CODEX_RUNTIME_PACKAGE_INVALID");
-  if (packageMetadata.layoutVersion !== 1 || packageMetadata.version !== CODEX_VERSION
-    || packageMetadata.variant !== "codex" || packageMetadata.entrypoint !== "bin/codex"
-    || packageMetadata.execServer !== execServer) {
+  const packageMetadata = readJsonFile(
+    path.join(packageRoot, "codex-package.json"),
+    "CODEX_RUNTIME_PACKAGE_INVALID",
+  );
+  if (
+    packageMetadata.layoutVersion !== 1 ||
+    packageMetadata.version !== CODEX_VERSION ||
+    packageMetadata.variant !== "codex" ||
+    packageMetadata.entrypoint !== "bin/codex" ||
+    packageMetadata.execServer !== execServer
+  ) {
     throw runtimeError("CODEX_RUNTIME_VERSION_MISMATCH", "Codex package metadata is incompatible");
   }
   if (!packaged) {
-    if (path.dirname(path.dirname(runtimePath)) !== packageRoot
-      || path.join(packageRoot, "bin", "codex-code-mode-host") !== hostPath) {
+    if (
+      path.dirname(path.dirname(runtimePath)) !== packageRoot ||
+      path.join(packageRoot, "bin", "codex-code-mode-host") !== hostPath
+    ) {
       throw runtimeError("CODEX_RUNTIME_MANIFEST_INVALID", "Codex runtime manifest paths disagree");
     }
   }
@@ -193,7 +256,10 @@ function prepareCodexHome(paths, runtimeProfileId) {
   const codexHome = path.join(base, runtimeProfileId);
   const relative = path.relative(base, codexHome);
   if (relative !== runtimeProfileId || relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw runtimeError("CODEX_RUNTIME_PROFILE_INVALID", "Codex runtime profile path escapes its root");
+    throw runtimeError(
+      "CODEX_RUNTIME_PROFILE_INVALID",
+      "Codex runtime profile path escapes its root",
+    );
   }
   ensurePrivateDirectoryTree(paths.stateDir, paths.trustedRoot);
   ensurePrivateDirectoryTree(base, paths.trustedRoot);
@@ -202,8 +268,11 @@ function prepareCodexHome(paths, runtimeProfileId) {
 }
 
 function prepareCodexRuntimeAccountHome(paths, runtimeAccountId) {
-  if (typeof runtimeAccountId !== "string" || runtimeAccountId.length > 128
-    || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(runtimeAccountId)) {
+  if (
+    typeof runtimeAccountId !== "string" ||
+    runtimeAccountId.length > 128 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(runtimeAccountId)
+  ) {
     throw runtimeError("CODEX_RUNTIME_ACCOUNT_INVALID", "Codex runtime account id is invalid");
   }
   const accountsRoot = paths.runtimeAccountsDir || path.join(paths.stateDir, "runtime-accounts");
@@ -212,7 +281,10 @@ function prepareCodexRuntimeAccountHome(paths, runtimeAccountId) {
   const codexHome = path.join(accountRoot, "home");
   const relative = path.relative(runtimeRoot, accountRoot);
   if (relative !== runtimeAccountId || relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw runtimeError("CODEX_RUNTIME_ACCOUNT_INVALID", "Codex runtime account path escapes its root");
+    throw runtimeError(
+      "CODEX_RUNTIME_ACCOUNT_INVALID",
+      "Codex runtime account path escapes its root",
+    );
   }
   ensurePrivateDirectoryTree(accountsRoot, paths.trustedRoot);
   ensurePrivateDirectoryTree(runtimeRoot, paths.trustedRoot);
@@ -221,7 +293,12 @@ function prepareCodexRuntimeAccountHome(paths, runtimeAccountId) {
   return codexHome;
 }
 
-function buildCodexSpawnEnv({ codexHome, parentEnv = process.env, spawnEnv = {}, installationKind = "bundled" }) {
+function buildCodexSpawnEnv({
+  codexHome,
+  parentEnv = process.env,
+  spawnEnv = {},
+  installationKind = "bundled",
+}) {
   const env = {};
   for (const key of PARENT_ENV_ALLOWLIST) {
     if (typeof parentEnv[key] === "string" && parentEnv[key].length > 0) env[key] = parentEnv[key];
@@ -229,33 +306,58 @@ function buildCodexSpawnEnv({ codexHome, parentEnv = process.env, spawnEnv = {},
   // Codex WebSocket requests use these variables even on macOS. Dropping them
   // makes every new session exhaust direct-connection retries before HTTP fallback.
   const proxyKeys = PROXY_ENV_PAIRS.flat();
-  Object.assign(env, normalizeProxyEnvironment(Object.fromEntries(proxyKeys
-    .filter(key => parentEnv[key] !== undefined).map(key => [key, parentEnv[key]])),
-  () => runtimeError("CODEX_SPAWN_ENV_INVALID", "Codex proxy environment is invalid")));
+  Object.assign(
+    env,
+    normalizeProxyEnvironment(
+      Object.fromEntries(
+        proxyKeys.filter((key) => parentEnv[key] !== undefined).map((key) => [key, parentEnv[key]]),
+      ),
+      () => runtimeError("CODEX_SPAWN_ENV_INVALID", "Codex proxy environment is invalid"),
+    ),
+  );
   env.HOME ||= os.homedir();
   env.PATH ||= "/usr/bin:/bin";
   if (installationKind === "system") {
     // LaunchAgent does not source shell startup files. npm's Codex entrypoint
     // needs Node from the same installation directories used for CLI discovery.
-    env.PATH = [...new Set([
-      ...env.PATH.split(path.delimiter), path.join(env.HOME, ".local", "bin"),
-      "/opt/homebrew/bin", "/usr/local/bin",
-    ])].join(path.delimiter);
+    env.PATH = [
+      ...new Set([
+        ...env.PATH.split(path.delimiter),
+        path.join(env.HOME, ".local", "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+      ]),
+    ].join(path.delimiter);
   }
   env.TMPDIR ||= os.tmpdir();
   for (const [key, value] of Object.entries(spawnEnv || {})) {
-    if (RESERVED_SPAWN_ENV.has(key) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)
-      || typeof value !== "string" || value.includes("\0")) {
+    if (
+      RESERVED_SPAWN_ENV.has(key) ||
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ||
+      typeof value !== "string" ||
+      value.includes("\0")
+    ) {
       throw runtimeError("CODEX_SPAWN_ENV_INVALID", "Codex explicit spawn environment is invalid");
     }
     env[key] = value;
   }
-  Object.assign(env, normalizeProxyEnvironment(Object.fromEntries(proxyKeys
-    .filter(key => env[key] !== undefined).map(key => [key, env[key]])),
-  () => runtimeError("CODEX_SPAWN_ENV_INVALID", "Codex proxy environment is invalid")));
+  Object.assign(
+    env,
+    normalizeProxyEnvironment(
+      Object.fromEntries(
+        proxyKeys.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]),
+      ),
+      () => runtimeError("CODEX_SPAWN_ENV_INVALID", "Codex proxy environment is invalid"),
+    ),
+  );
   // The credential projection gateway and local MCP endpoints are process-local.
   // They must not send request bodies or local route tokens through a proxy.
-  const bypass = new Set((env.NO_PROXY || "").split(",").map(value => value.trim()).filter(Boolean));
+  const bypass = new Set(
+    (env.NO_PROXY || "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
   for (const host of ["localhost", "127.0.0.1", "::1"]) bypass.add(host);
   env.NO_PROXY = env.no_proxy = [...bypass].join(",");
   env.CODEX_HOME = codexHome;

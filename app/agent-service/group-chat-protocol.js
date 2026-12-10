@@ -25,7 +25,13 @@ const METHODS = Object.freeze({
   "group.update": ["groupId", "expectedMetadataRevision", "patch"],
   "group.delete": ["groupId", "expectedMetadataRevision"],
   "group.members.add": ["groupId", "expectedRosterRevision"],
-  "group.members.update": ["groupId", "ownerScope", "expectedRosterRevision", "addMembers", "removeMemberIds"],
+  "group.members.update": [
+    "groupId",
+    "ownerScope",
+    "expectedRosterRevision",
+    "addMembers",
+    "removeMemberIds",
+  ],
   "group.members.remove": ["groupId", "expectedRosterRevision", "memberId"],
   "group.members.stop": ["groupId", "memberId"],
   "group.member.models": ["groupId", "memberId"],
@@ -85,7 +91,8 @@ const PUBLIC_MESSAGES = Object.freeze({
   GROUP_CHAT_RESPONSE_TOO_LARGE: "群聊内容过多，暂时无法读取完整状态",
   GROUP_CHAT_REPLY_NOT_FOUND: "被引用的消息不存在",
   GROUP_CHAT_ATTACHMENT_INVALID: "附件无效，或者还没有上传完成",
-  CHAT_LOCAL_FILE_UNREADABLE: require("./chat-error-messages.json").chatRequests.CHAT_LOCAL_FILE_UNREADABLE,
+  CHAT_LOCAL_FILE_UNREADABLE: require("./chat-error-messages.json").chatRequests
+    .CHAT_LOCAL_FILE_UNREADABLE,
   GROUP_CHAT_INTERACTION_EXPIRED: "这个请求已经失效，请查看最新状态",
   GROUP_CHAT_INTERACTION_INVALID: "回应内容不符合这个请求",
   GROUP_TASK_NOT_FOUND: "任务不存在",
@@ -101,23 +108,39 @@ function fail(code = "GROUP_CHAT_INVALID") {
 }
 
 function plainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function exact(value, fields) {
-  return plainObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
+  return (
+    plainObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field))
+  );
 }
 
 function text(value, maxChars, { allowEmpty = false } = {}) {
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && (allowEmpty || value.trim().length > 0) && [...value].length <= maxChars;
+  return (
+    typeof value === "string" &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    (allowEmpty || value.trim().length > 0) &&
+    [...value].length <= maxChars
+  );
 }
 
 function opaqueId(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 128
-    && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value)
+  );
 }
 
 function revision(value) {
@@ -129,121 +152,248 @@ function seq(value) {
 }
 
 function agentRef(value) {
-  return exact(value, ["backendId", "agentId", ...(Object.hasOwn(value ?? {}, "peerId") ? ["peerId"] : [])])
-    && opaqueId(value.backendId) && opaqueId(value.agentId) && (value.peerId === undefined
-      || ["hermes", "openclaw"].includes(value.backendId) && opaqueId(value.peerId));
+  return (
+    exact(value, [
+      "backendId",
+      "agentId",
+      ...(Object.hasOwn(value ?? {}, "peerId") ? ["peerId"] : []),
+    ]) &&
+    opaqueId(value.backendId) &&
+    opaqueId(value.agentId) &&
+    (value.peerId === undefined ||
+      (["hermes", "openclaw"].includes(value.backendId) && opaqueId(value.peerId)))
+  );
 }
 
 function executionTarget(target) {
-  return exact(target, ["kind", "opportunityId"]) && target.kind === "turn" && opaqueId(target.opportunityId);
+  return (
+    exact(target, ["kind", "opportunityId"]) &&
+    target.kind === "turn" &&
+    opaqueId(target.opportunityId)
+  );
 }
 
 function validateParams(method, params) {
-  const optional = method === "group.member.role" ? ["revision", "cursor", "document"]
-    : method === "group.history" ? ["afterRevision"]
-    : method === "group.message.read" && Object.hasOwn(params ?? {}, "part") ? ["part", "ownerScope", "messageId"]
-    : method === "group.delete" ? ["force", "ownerScope"]
-    : method === "group.members.add" ? ["member", "members"]
-    : method === "group.send" ? ["taskId", "requestMode", "discussionId", "summaryMemberId", "ownerScope", "expectedPolicyVersion"]
-      : method === "group.send.lookup" ? ["payloadDigest", "ownerScope"] : [];
-  const fields = METHODS[method] && [...METHODS[method], ...optional.filter(key => plainObject(params) && Object.hasOwn(params, key))];
+  const optional =
+    method === "group.member.role"
+      ? ["revision", "cursor", "document"]
+      : method === "group.history"
+        ? ["afterRevision"]
+        : method === "group.message.read" && Object.hasOwn(params ?? {}, "part")
+          ? ["part", "ownerScope", "messageId"]
+          : method === "group.delete"
+            ? ["force", "ownerScope"]
+            : method === "group.members.add"
+              ? ["member", "members"]
+              : method === "group.send"
+                ? [
+                    "taskId",
+                    "requestMode",
+                    "discussionId",
+                    "summaryMemberId",
+                    "ownerScope",
+                    "expectedPolicyVersion",
+                  ]
+                : method === "group.send.lookup"
+                  ? ["payloadDigest", "ownerScope"]
+                  : [];
+  const fields = METHODS[method] && [
+    ...METHODS[method],
+    ...optional.filter((key) => plainObject(params) && Object.hasOwn(params, key)),
+  ];
   if (!fields || !exact(params, fields)) fail();
   const valid = {
-    "group.remote.tool": () => require("../group-runtime-host-protocol").validToolCall({ callId: params.callId, fingerprint: params.fingerprint,
-      execution: params.execution, name: params.name, arguments: params.arguments }) && plainObject(params.identity)
-      && exact(params.identity, ["backendId", "agentId", "execution", "hostId", "peerId", "ownerId", "epoch"])
-      && params.identity.backendId === params.execution.backendId && params.identity.agentId === params.execution.agentId
-      && opaqueId(params.identity.peerId) && opaqueId(params.identity.hostId) && opaqueId(params.identity.ownerId) && revision(params.identity.epoch)
-      && JSON.stringify(params.identity.execution) === JSON.stringify(params.execution),
+    "group.remote.tool": () =>
+      require("../group-runtime-host-protocol").validToolCall({
+        callId: params.callId,
+        fingerprint: params.fingerprint,
+        execution: params.execution,
+        name: params.name,
+        arguments: params.arguments,
+      }) &&
+      plainObject(params.identity) &&
+      exact(params.identity, [
+        "backendId",
+        "agentId",
+        "execution",
+        "hostId",
+        "peerId",
+        "ownerId",
+        "epoch",
+      ]) &&
+      params.identity.backendId === params.execution.backendId &&
+      params.identity.agentId === params.execution.agentId &&
+      opaqueId(params.identity.peerId) &&
+      opaqueId(params.identity.hostId) &&
+      opaqueId(params.identity.ownerId) &&
+      revision(params.identity.epoch) &&
+      JSON.stringify(params.identity.execution) === JSON.stringify(params.execution),
     "group.list": () => typeof params.includeArchived === "boolean",
-    "group.artifacts.list": () => Number.isSafeInteger(params.sinceMs) && params.sinceMs >= 0
-      && Number.isSafeInteger(params.limit) && params.limit >= 1 && params.limit <= 100
-      && Array.isArray(params.backendIds) && params.backendIds.length <= 32 && params.backendIds.every(opaqueId)
-      && new Set(params.backendIds).size === params.backendIds.length,
+    "group.artifacts.list": () =>
+      Number.isSafeInteger(params.sinceMs) &&
+      params.sinceMs >= 0 &&
+      Number.isSafeInteger(params.limit) &&
+      params.limit >= 1 &&
+      params.limit <= 100 &&
+      Array.isArray(params.backendIds) &&
+      params.backendIds.length <= 32 &&
+      params.backendIds.every(opaqueId) &&
+      new Set(params.backendIds).size === params.backendIds.length,
     "group.hosts.list": () => true,
     "group.host.test": () => require("../group-runtime-host-protocol").validPeer(params.peer),
     "group.get": () => opaqueId(params.groupId),
-    "group.execution.receipt": () => require("../external-inspiration-protocol").validateGroupExecutionReceiptParams(params),
-    "group.response.read": () => typeof params.cursor === "string" && /^[a-f0-9]{48}$/u.test(params.cursor)
-      && Object.hasOwn(METHODS, params.method) && params.method !== "group.response.read"
-      && (params.groupId === null || opaqueId(params.groupId)) && validOffset(params.offset) && validDigest(params.digest),
-    "group.create": () => opaqueId(params.operationId)
-      && text(params.name, MAX_GROUP_NAME_CHARS)
-      && text(params.purpose, MAX_GROUP_PURPOSE_CHARS, { allowEmpty: true })
-      && Array.isArray(params.members) && params.members.length <= MAX_GROUP_MEMBERS
-      && params.members.every(agentRef),
-    "group.delete": () => opaqueId(params.groupId) && revision(params.expectedMetadataRevision)
-      && (!Object.hasOwn(params, "force") && !Object.hasOwn(params, "ownerScope")
-        || params.force === true && text(params.ownerScope, 256)),
-    "group.update": () => opaqueId(params.groupId) && revision(params.expectedMetadataRevision)
-      && plainObject(params.patch) && Object.keys(params.patch).length > 0
-      && Object.keys(params.patch).every((key) => ["name", "purpose", "status", "ownerMemberId"].includes(key))
-      && (!Object.hasOwn(params.patch, "name") || text(params.patch.name, MAX_GROUP_NAME_CHARS))
-      && (!Object.hasOwn(params.patch, "purpose")
-        || text(params.patch.purpose, MAX_GROUP_PURPOSE_CHARS, { allowEmpty: true }))
-      && (!Object.hasOwn(params.patch, "status") || ["active", "archived"].includes(params.patch.status))
-      && (!Object.hasOwn(params.patch, "ownerMemberId") || opaqueId(params.patch.ownerMemberId)),
-    "group.members.add": () => opaqueId(params.groupId) && revision(params.expectedRosterRevision)
-      && (Object.hasOwn(params, "members")
-        ? !Object.hasOwn(params, "member") && Array.isArray(params.members)
-          && params.members.length >= 1 && params.members.length <= MAX_GROUP_MEMBERS && params.members.every(agentRef)
+    "group.execution.receipt": () =>
+      require("../external-inspiration-protocol").validateGroupExecutionReceiptParams(params),
+    "group.response.read": () =>
+      typeof params.cursor === "string" &&
+      /^[a-f0-9]{48}$/u.test(params.cursor) &&
+      Object.hasOwn(METHODS, params.method) &&
+      params.method !== "group.response.read" &&
+      (params.groupId === null || opaqueId(params.groupId)) &&
+      validOffset(params.offset) &&
+      validDigest(params.digest),
+    "group.create": () =>
+      opaqueId(params.operationId) &&
+      text(params.name, MAX_GROUP_NAME_CHARS) &&
+      text(params.purpose, MAX_GROUP_PURPOSE_CHARS, { allowEmpty: true }) &&
+      Array.isArray(params.members) &&
+      params.members.length <= MAX_GROUP_MEMBERS &&
+      params.members.every(agentRef),
+    "group.delete": () =>
+      opaqueId(params.groupId) &&
+      revision(params.expectedMetadataRevision) &&
+      ((!Object.hasOwn(params, "force") && !Object.hasOwn(params, "ownerScope")) ||
+        (params.force === true && text(params.ownerScope, 256))),
+    "group.update": () =>
+      opaqueId(params.groupId) &&
+      revision(params.expectedMetadataRevision) &&
+      plainObject(params.patch) &&
+      Object.keys(params.patch).length > 0 &&
+      Object.keys(params.patch).every((key) =>
+        ["name", "purpose", "status", "ownerMemberId"].includes(key),
+      ) &&
+      (!Object.hasOwn(params.patch, "name") || text(params.patch.name, MAX_GROUP_NAME_CHARS)) &&
+      (!Object.hasOwn(params.patch, "purpose") ||
+        text(params.patch.purpose, MAX_GROUP_PURPOSE_CHARS, { allowEmpty: true })) &&
+      (!Object.hasOwn(params.patch, "status") ||
+        ["active", "archived"].includes(params.patch.status)) &&
+      (!Object.hasOwn(params.patch, "ownerMemberId") || opaqueId(params.patch.ownerMemberId)),
+    "group.members.add": () =>
+      opaqueId(params.groupId) &&
+      revision(params.expectedRosterRevision) &&
+      (Object.hasOwn(params, "members")
+        ? !Object.hasOwn(params, "member") &&
+          Array.isArray(params.members) &&
+          params.members.length >= 1 &&
+          params.members.length <= MAX_GROUP_MEMBERS &&
+          params.members.every(agentRef)
         : agentRef(params.member)),
-    "group.members.update": () => opaqueId(params.groupId) && text(params.ownerScope, 256) && revision(params.expectedRosterRevision)
-      && Array.isArray(params.addMembers) && params.addMembers.length <= MAX_GROUP_MEMBERS && params.addMembers.every(agentRef)
-      && Array.isArray(params.removeMemberIds) && params.removeMemberIds.length <= MAX_GROUP_MEMBERS
-      && params.removeMemberIds.every(opaqueId) && new Set(params.removeMemberIds).size === params.removeMemberIds.length
-      && params.addMembers.length + params.removeMemberIds.length > 0,
-    "group.members.remove": () => opaqueId(params.groupId) && revision(params.expectedRosterRevision)
-      && opaqueId(params.memberId),
+    "group.members.update": () =>
+      opaqueId(params.groupId) &&
+      text(params.ownerScope, 256) &&
+      revision(params.expectedRosterRevision) &&
+      Array.isArray(params.addMembers) &&
+      params.addMembers.length <= MAX_GROUP_MEMBERS &&
+      params.addMembers.every(agentRef) &&
+      Array.isArray(params.removeMemberIds) &&
+      params.removeMemberIds.length <= MAX_GROUP_MEMBERS &&
+      params.removeMemberIds.every(opaqueId) &&
+      new Set(params.removeMemberIds).size === params.removeMemberIds.length &&
+      params.addMembers.length + params.removeMemberIds.length > 0,
+    "group.members.remove": () =>
+      opaqueId(params.groupId) &&
+      revision(params.expectedRosterRevision) &&
+      opaqueId(params.memberId),
     "group.members.stop": () => opaqueId(params.groupId) && opaqueId(params.memberId),
     "group.member.models": () => opaqueId(params.groupId) && opaqueId(params.memberId),
-    "group.members.model": () => opaqueId(params.groupId) && revision(params.expectedRosterRevision)
-      && opaqueId(params.memberId) && validModelSelection(params.modelSelection),
-    "group.member.role": () => opaqueId(params.groupId) && opaqueId(params.memberId)
-      && (!Object.hasOwn(params, "document") || params.document === "SOUL.md")
-      && (!Object.hasOwn(params, "revision") || text(params.revision, 128))
-      && (!Object.hasOwn(params, "cursor") || text(params.cursor, 2048)),
-    "group.member.role.history": () => opaqueId(params.groupId) && opaqueId(params.memberId)
-      && (params.before === null || opaqueId(params.before)) && Number.isSafeInteger(params.limit) && params.limit > 0 && params.limit <= 50,
-    "group.send": () => opaqueId(params.groupId) && opaqueId(params.clientMessageId)
-      && typeof params.body === "string" && params.body.isWellFormed() && !params.body.includes("\0")
-      && validAttachments(params.attachments)
+    "group.members.model": () =>
+      opaqueId(params.groupId) &&
+      revision(params.expectedRosterRevision) &&
+      opaqueId(params.memberId) &&
+      validModelSelection(params.modelSelection),
+    "group.member.role": () =>
+      opaqueId(params.groupId) &&
+      opaqueId(params.memberId) &&
+      (!Object.hasOwn(params, "document") || params.document === "SOUL.md") &&
+      (!Object.hasOwn(params, "revision") || text(params.revision, 128)) &&
+      (!Object.hasOwn(params, "cursor") || text(params.cursor, 2048)),
+    "group.member.role.history": () =>
+      opaqueId(params.groupId) &&
+      opaqueId(params.memberId) &&
+      (params.before === null || opaqueId(params.before)) &&
+      Number.isSafeInteger(params.limit) &&
+      params.limit > 0 &&
+      params.limit <= 50,
+    "group.send": () =>
+      opaqueId(params.groupId) &&
+      opaqueId(params.clientMessageId) &&
+      typeof params.body === "string" &&
+      params.body.isWellFormed() &&
+      !params.body.includes("\0") &&
+      validAttachments(params.attachments) &&
       // 只发附件、不写文字也可以。
-      && (params.body.trim().length > 0 || params.attachments.length > 0)
-      && Buffer.byteLength(params.body, "utf8") <= MAX_USER_MESSAGE_BYTES
-      && Array.isArray(params.mentions) && params.mentions.length <= MAX_GROUP_MEMBERS
-      && params.mentions.every(opaqueId)
-      && (!Object.hasOwn(params, "taskId") || opaqueId(params.taskId))
-      && (!Object.hasOwn(params, "requestMode") || ["auto", "new", "append", "replace"].includes(params.requestMode))
-      && (!Object.hasOwn(params, "discussionId") || opaqueId(params.discussionId))
-      && (!Object.hasOwn(params, "summaryMemberId") || opaqueId(params.summaryMemberId))
-      && (!Object.hasOwn(params, "ownerScope") || text(params.ownerScope, 256))
-      && (!Object.hasOwn(params, "expectedPolicyVersion") || revision(params.expectedPolicyVersion))
-      && (params.replyTo === null || (Number.isSafeInteger(params.replyTo) && params.replyTo >= 1)),
-    "group.send.lookup": () => opaqueId(params.groupId) && opaqueId(params.clientMessageId)
-      && (!Object.hasOwn(params, "payloadDigest") || validDigest(params.payloadDigest))
-      && (!Object.hasOwn(params, "ownerScope") || text(params.ownerScope, 256)),
-    "group.message.read": () => opaqueId(params.groupId) && revision(params.seq)
-      && (Object.hasOwn(params, "part")
-        ? params.part === "activity" && params.offset === 0 && params.digest === null
-          && text(params.ownerScope, 256) && opaqueId(params.messageId)
-        : validOffset(params.offset) && (params.digest === null ? params.offset === 0 : validDigest(params.digest))),
+      (params.body.trim().length > 0 || params.attachments.length > 0) &&
+      Buffer.byteLength(params.body, "utf8") <= MAX_USER_MESSAGE_BYTES &&
+      Array.isArray(params.mentions) &&
+      params.mentions.length <= MAX_GROUP_MEMBERS &&
+      params.mentions.every(opaqueId) &&
+      (!Object.hasOwn(params, "taskId") || opaqueId(params.taskId)) &&
+      (!Object.hasOwn(params, "requestMode") ||
+        ["auto", "new", "append", "replace"].includes(params.requestMode)) &&
+      (!Object.hasOwn(params, "discussionId") || opaqueId(params.discussionId)) &&
+      (!Object.hasOwn(params, "summaryMemberId") || opaqueId(params.summaryMemberId)) &&
+      (!Object.hasOwn(params, "ownerScope") || text(params.ownerScope, 256)) &&
+      (!Object.hasOwn(params, "expectedPolicyVersion") || revision(params.expectedPolicyVersion)) &&
+      (params.replyTo === null || (Number.isSafeInteger(params.replyTo) && params.replyTo >= 1)),
+    "group.send.lookup": () =>
+      opaqueId(params.groupId) &&
+      opaqueId(params.clientMessageId) &&
+      (!Object.hasOwn(params, "payloadDigest") || validDigest(params.payloadDigest)) &&
+      (!Object.hasOwn(params, "ownerScope") || text(params.ownerScope, 256)),
+    "group.message.read": () =>
+      opaqueId(params.groupId) &&
+      revision(params.seq) &&
+      (Object.hasOwn(params, "part")
+        ? params.part === "activity" &&
+          params.offset === 0 &&
+          params.digest === null &&
+          text(params.ownerScope, 256) &&
+          opaqueId(params.messageId)
+        : validOffset(params.offset) &&
+          (params.digest === null ? params.offset === 0 : validDigest(params.digest))),
     "group.execution.reconcile": () => opaqueId(params.groupId) && executionTarget(params.target),
-    "group.history": () => opaqueId(params.groupId) && seq(params.afterSeq) && seq(params.beforeSeq)
-      && Number.isSafeInteger(params.limit) && params.limit >= 1 && params.limit <= MAX_HISTORY_LIMIT
-      && (!Object.hasOwn(params, "afterRevision") || Number.isSafeInteger(params.afterRevision) && params.afterRevision >= 0),
-    "group.search": () => opaqueId(params.groupId) && text(params.query, 200)
-      && (params.discussionId === null || opaqueId(params.discussionId))
-      && (params.authorKind === null || ["user", "member"].includes(params.authorKind))
-      && (params.memberId === null || params.authorKind === "member" && opaqueId(params.memberId))
-      && (params.cursor === null || typeof params.cursor === "string" && params.cursor.length <= 1024 && /^[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(params.cursor))
-      && Number.isSafeInteger(params.limit) && params.limit >= 1 && params.limit <= 20,
+    "group.history": () =>
+      opaqueId(params.groupId) &&
+      seq(params.afterSeq) &&
+      seq(params.beforeSeq) &&
+      Number.isSafeInteger(params.limit) &&
+      params.limit >= 1 &&
+      params.limit <= MAX_HISTORY_LIMIT &&
+      (!Object.hasOwn(params, "afterRevision") ||
+        (Number.isSafeInteger(params.afterRevision) && params.afterRevision >= 0)),
+    "group.search": () =>
+      opaqueId(params.groupId) &&
+      text(params.query, 200) &&
+      (params.discussionId === null || opaqueId(params.discussionId)) &&
+      (params.authorKind === null || ["user", "member"].includes(params.authorKind)) &&
+      (params.memberId === null || (params.authorKind === "member" && opaqueId(params.memberId))) &&
+      (params.cursor === null ||
+        (typeof params.cursor === "string" &&
+          params.cursor.length <= 1024 &&
+          /^[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(params.cursor))) &&
+      Number.isSafeInteger(params.limit) &&
+      params.limit >= 1 &&
+      params.limit <= 20,
     "group.discussion.stop": () => opaqueId(params.groupId),
-    "group.turn.retry": () => opaqueId(params.groupId) && opaqueId(params.memberId) && opaqueId(params.operationId),
-    "group.interaction.respond": () => opaqueId(params.groupId) && opaqueId(params.requestId)
-      && executionTarget(params.target)
-      && opaqueId(params.operationId) && plainObject(params.response)
-      && Buffer.byteLength(JSON.stringify(params.response), "utf8") <= 24 * 1024,
+    "group.turn.retry": () =>
+      opaqueId(params.groupId) && opaqueId(params.memberId) && opaqueId(params.operationId),
+    "group.interaction.respond": () =>
+      opaqueId(params.groupId) &&
+      opaqueId(params.requestId) &&
+      executionTarget(params.target) &&
+      opaqueId(params.operationId) &&
+      plainObject(params.response) &&
+      Buffer.byteLength(JSON.stringify(params.response), "utf8") <= 24 * 1024,
     "group.diagnostics": () => true,
   }[method]();
   if (!valid) fail();
@@ -252,60 +402,155 @@ function validateParams(method, params) {
 
 function validateResult(method, result, params = null) {
   if (!METHODS[method] || !plainObject(result)) fail("GROUP_CHAT_UNAVAILABLE");
-  if (method === "group.message.read" && params?.part === "activity"
-    && (!exact(result, ["activity", "startedAt", "finishedAt"]) || !seq(result.startedAt) || !seq(result.finishedAt)
-      || result.activity !== null && (!require("./group-activity").validGroupActivity(result.activity)
-        || result.activity.groupId !== params.groupId || result.activity.phase !== "completed"
-        || Object.hasOwn(result.activity, "textMessages")))) fail("GROUP_CHAT_UNAVAILABLE");
+  if (
+    method === "group.message.read" &&
+    params?.part === "activity" &&
+    (!exact(result, ["activity", "startedAt", "finishedAt"]) ||
+      !seq(result.startedAt) ||
+      !seq(result.finishedAt) ||
+      (result.activity !== null &&
+        (!require("./group-activity").validGroupActivity(result.activity) ||
+          result.activity.groupId !== params.groupId ||
+          result.activity.phase !== "completed" ||
+          Object.hasOwn(result.activity, "textMessages"))))
+  )
+    fail("GROUP_CHAT_UNAVAILABLE");
   if (method === "group.artifacts.list") {
-    if (!exact(result, ["supported", "items", "truncated", "partial"]) || result.supported !== true
-      || typeof result.truncated !== "boolean" || typeof result.partial !== "boolean"
-      || !Array.isArray(result.items) || result.items.length > (params?.limit ?? 100)
-      || !result.items.every(item => exact(item, ["attachment", "groupId", "groupName", "messageSeq", "backendId", "agentId", "agentName", "createdAt"])
-        && validAttachments([item.attachment]) && opaqueId(item.groupId) && text(item.groupName, MAX_GROUP_NAME_CHARS)
-        && revision(item.messageSeq) && opaqueId(item.backendId) && opaqueId(item.agentId) && text(item.agentName, 256)
-        && Number.isSafeInteger(item.createdAt) && item.createdAt >= (params?.sinceMs ?? 0)
-        && (!params || params.backendIds.includes(item.backendId)))) fail("GROUP_CHAT_UNAVAILABLE");
+    if (
+      !exact(result, ["supported", "items", "truncated", "partial"]) ||
+      result.supported !== true ||
+      typeof result.truncated !== "boolean" ||
+      typeof result.partial !== "boolean" ||
+      !Array.isArray(result.items) ||
+      result.items.length > (params?.limit ?? 100) ||
+      !result.items.every(
+        (item) =>
+          exact(item, [
+            "attachment",
+            "groupId",
+            "groupName",
+            "messageSeq",
+            "backendId",
+            "agentId",
+            "agentName",
+            "createdAt",
+          ]) &&
+          validAttachments([item.attachment]) &&
+          opaqueId(item.groupId) &&
+          text(item.groupName, MAX_GROUP_NAME_CHARS) &&
+          revision(item.messageSeq) &&
+          opaqueId(item.backendId) &&
+          opaqueId(item.agentId) &&
+          text(item.agentName, 256) &&
+          Number.isSafeInteger(item.createdAt) &&
+          item.createdAt >= (params?.sinceMs ?? 0) &&
+          (!params || params.backendIds.includes(item.backendId)),
+      )
+    )
+      fail("GROUP_CHAT_UNAVAILABLE");
   }
-  if (method === "group.delete" && (!exact(result, ["groupId", "status"]) || !opaqueId(result.groupId)
-    || !["deleting", "deleted"].includes(result.status) || params && result.groupId !== params.groupId
-    || params?.force === true && result.status !== "deleted")) fail("GROUP_CHAT_UNAVAILABLE");
-  if (method === "group.members.update" && (!text(result.ownerScope, 256) || !opaqueId(result.group?.id)
-    || !revision(result.group.rosterRevision) || !Array.isArray(result.members)
-    || params && (result.ownerScope !== params.ownerScope || result.group.id !== params.groupId))) fail("GROUP_CHAT_UNAVAILABLE");
-  if (method === "group.member.models" && !validModelCatalog(result)) fail("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
-  if (method === "group.execution.receipt"
-    && !require("../external-inspiration-protocol").validateGroupExecutionReceiptResult(result, params)) fail("GROUP_CHAT_UNAVAILABLE");
+  if (
+    method === "group.delete" &&
+    (!exact(result, ["groupId", "status"]) ||
+      !opaqueId(result.groupId) ||
+      !["deleting", "deleted"].includes(result.status) ||
+      (params && result.groupId !== params.groupId) ||
+      (params?.force === true && result.status !== "deleted"))
+  )
+    fail("GROUP_CHAT_UNAVAILABLE");
+  if (
+    method === "group.members.update" &&
+    (!text(result.ownerScope, 256) ||
+      !opaqueId(result.group?.id) ||
+      !revision(result.group.rosterRevision) ||
+      !Array.isArray(result.members) ||
+      (params && (result.ownerScope !== params.ownerScope || result.group.id !== params.groupId)))
+  )
+    fail("GROUP_CHAT_UNAVAILABLE");
+  if (method === "group.member.models" && !validModelCatalog(result))
+    fail("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
+  if (
+    method === "group.execution.receipt" &&
+    !require("../external-inspiration-protocol").validateGroupExecutionReceiptResult(result, params)
+  )
+    fail("GROUP_CHAT_UNAVAILABLE");
   if (method === "group.search") {
-    if (!opaqueId(result.groupId) || !text(result.query, 200) || !seq(result.upperSeq) || result.upperSeq === null
-      || typeof result.partial !== "boolean" || typeof result.hasMore !== "boolean"
-      || (result.hasMore ? typeof result.nextCursor !== "string" || result.nextCursor.length > 1024 : result.nextCursor !== null)
-      || !Array.isArray(result.hits) || result.hits.length > 20
-      || !result.hits.every(hit => plainObject(hit) && typeof hit.partial === "boolean" && text(hit.snippet, 320, { allowEmpty: true })
-        && Number.isSafeInteger(hit.snippetOffset) && hit.snippetOffset >= 0
-        && plainObject(hit.message) && hit.message.groupId === result.groupId && opaqueId(hit.message.id)
-        && revision(hit.message.seq) && hit.message.seq <= result.upperSeq && ["user", "member"].includes(hit.message.author?.kind)
-        && hit.message.body === hit.snippet && validDigest(hit.message.fullResult?.digest)
-        && Number.isSafeInteger(hit.message.fullResult?.bytes) && hit.message.fullResult.bytes >= 0)
-      || params && (result.groupId !== params.groupId || result.query !== params.query.trim()
-        || result.discussionId !== params.discussionId || result.authorKind !== params.authorKind || result.memberId !== params.memberId
-        || result.hits.length > params.limit)) fail("GROUP_CHAT_UNAVAILABLE");
+    if (
+      !opaqueId(result.groupId) ||
+      !text(result.query, 200) ||
+      !seq(result.upperSeq) ||
+      result.upperSeq === null ||
+      typeof result.partial !== "boolean" ||
+      typeof result.hasMore !== "boolean" ||
+      (result.hasMore
+        ? typeof result.nextCursor !== "string" || result.nextCursor.length > 1024
+        : result.nextCursor !== null) ||
+      !Array.isArray(result.hits) ||
+      result.hits.length > 20 ||
+      !result.hits.every(
+        (hit) =>
+          plainObject(hit) &&
+          typeof hit.partial === "boolean" &&
+          text(hit.snippet, 320, { allowEmpty: true }) &&
+          Number.isSafeInteger(hit.snippetOffset) &&
+          hit.snippetOffset >= 0 &&
+          plainObject(hit.message) &&
+          hit.message.groupId === result.groupId &&
+          opaqueId(hit.message.id) &&
+          revision(hit.message.seq) &&
+          hit.message.seq <= result.upperSeq &&
+          ["user", "member"].includes(hit.message.author?.kind) &&
+          hit.message.body === hit.snippet &&
+          validDigest(hit.message.fullResult?.digest) &&
+          Number.isSafeInteger(hit.message.fullResult?.bytes) &&
+          hit.message.fullResult.bytes >= 0,
+      ) ||
+      (params &&
+        (result.groupId !== params.groupId ||
+          result.query !== params.query.trim() ||
+          result.discussionId !== params.discussionId ||
+          result.authorKind !== params.authorKind ||
+          result.memberId !== params.memberId ||
+          result.hits.length > params.limit))
+    )
+      fail("GROUP_CHAT_UNAVAILABLE");
   }
   if (method === "group.send.lookup") {
-    if (!["found", "not_found", "unknown"].includes(result.status) || !opaqueId(result.groupId)
-      || !opaqueId(result.clientMessageId) || !text(result.ownerScope, 256)
-      || !(result.payloadMatches === null || typeof result.payloadMatches === "boolean")
-      || !(result.discussionId === null || opaqueId(result.discussionId))) fail("GROUP_CHAT_UNAVAILABLE");
+    if (
+      !["found", "not_found", "unknown"].includes(result.status) ||
+      !opaqueId(result.groupId) ||
+      !opaqueId(result.clientMessageId) ||
+      !text(result.ownerScope, 256) ||
+      !(result.payloadMatches === null || typeof result.payloadMatches === "boolean") ||
+      !(result.discussionId === null || opaqueId(result.discussionId))
+    )
+      fail("GROUP_CHAT_UNAVAILABLE");
     if (result.status === "found") {
-      if (!plainObject(result.message) || result.message.groupId !== result.groupId || !opaqueId(result.message.id)
-        || !revision(result.message.seq) || result.message.author?.kind !== "user" || !validDigest(result.payloadDigest)) {
+      if (
+        !plainObject(result.message) ||
+        result.message.groupId !== result.groupId ||
+        !opaqueId(result.message.id) ||
+        !revision(result.message.seq) ||
+        result.message.author?.kind !== "user" ||
+        !validDigest(result.payloadDigest)
+      ) {
         fail("GROUP_CHAT_UNAVAILABLE");
       }
-    } else if (result.message !== null || result.payloadMatches !== null) fail("GROUP_CHAT_UNAVAILABLE");
-    if (params && (result.groupId !== params.groupId || result.clientMessageId !== params.clientMessageId
-      || (result.status !== "unknown" && params.ownerScope !== undefined && result.ownerScope !== params.ownerScope)
-      || (result.status === "found" && result.payloadMatches === true && params.payloadDigest !== undefined
-        && result.payloadDigest !== params.payloadDigest))) fail("GROUP_CHAT_UNAVAILABLE");
+    } else if (result.message !== null || result.payloadMatches !== null)
+      fail("GROUP_CHAT_UNAVAILABLE");
+    if (
+      params &&
+      (result.groupId !== params.groupId ||
+        result.clientMessageId !== params.clientMessageId ||
+        (result.status !== "unknown" &&
+          params.ownerScope !== undefined &&
+          result.ownerScope !== params.ownerScope) ||
+        (result.status === "found" &&
+          result.payloadMatches === true &&
+          params.payloadDigest !== undefined &&
+          result.payloadDigest !== params.payloadDigest))
+    )
+      fail("GROUP_CHAT_UNAVAILABLE");
   }
   return result;
 }

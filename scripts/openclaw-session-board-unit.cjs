@@ -37,16 +37,18 @@ async function main() {
       return {
         ...snapshot(params.sessionKey, {
           tabs: [{ tabId: "main", title: "Main", position: 0, chatDock: "right" }],
-          widgets: [{
-            name: params.name,
-            tabId: "main",
-            contentKind: "html",
-            sizeW: 6,
-            sizeH: 4,
-            position: 0,
-            grantState: "none",
-            revision: 1,
-          }],
+          widgets: [
+            {
+              name: params.name,
+              tabId: "main",
+              contentKind: "html",
+              sizeW: 6,
+              sizeH: 4,
+              position: 0,
+              grantState: "none",
+              revision: 1,
+            },
+          ],
         }),
         resolvedWidgetName: params.name,
         secret: "upstream-secret",
@@ -58,12 +60,20 @@ async function main() {
   const key = "agent:main:branch/with/slash";
   const read = await backend.getSessionBoard("main", key);
   assert.equal(read.supported, true);
-  assert.deepEqual(read.methods, Object.fromEntries(SESSION_BOARD_METHOD_NAMES.map((name) => [name, true])));
+  assert.deepEqual(
+    read.methods,
+    Object.fromEntries(SESSION_BOARD_METHOD_NAMES.map((name) => [name, true])),
+  );
   assert.deepEqual(read.capabilities, { [CANVAS_DOCUMENT_CAPABILITY]: true });
-  assert.deepEqual(calls.at(-1), { method: "board.get", params: { sessionKey: key, agentId: "main" } });
+  assert.deepEqual(calls.at(-1), {
+    method: "board.get",
+    params: { sessionKey: key, agentId: "main" },
+  });
   assert.equal(JSON.stringify(read).includes("secret"), false);
 
-  const ops = [{ kind: "widget_resize", name: "widget", sizeW: 12, sizeH: 20, heightMode: "fixed" }];
+  const ops = [
+    { kind: "widget_resize", name: "widget", sizeW: 12, sizeH: 20, heightMode: "fixed" },
+  ];
   const updated = await backend.updateSessionBoard("main", key, ops);
   assert.equal(updated.supported, true);
   assert.deepEqual(calls.at(-1), {
@@ -93,7 +103,10 @@ async function main() {
   });
 
   const grantSpec = {
-    name: "canvas-widget", revision: 2, instanceId: "instance-2", decision: "granted",
+    name: "canvas-widget",
+    revision: 2,
+    instanceId: "instance-2",
+    decision: "granted",
   };
   const granted = await backend.decideSessionBoardWidgetGrant("main", key, grantSpec);
   assert.equal(granted.supported, true);
@@ -112,17 +125,33 @@ async function main() {
     assert.equal(result.supported, false);
     assert.equal(result.reason, "invalid-request");
   }
-  assert.equal(calls.length, beforeOwnerMismatch,
-    "session ownership must be checked before every Board RPC");
+  assert.equal(
+    calls.length,
+    beforeOwnerMismatch,
+    "session ownership must be checked before every Board RPC",
+  );
 
   const beforeInvalid = calls.length;
   assert.equal((await backend.updateSessionBoard("main", key, [])).reason, "invalid-request");
-  assert.equal((await backend.pinSessionBoardCanvas("main", key, {
-    name: "canvas", docId: "cv_1", html: "<script>secret</script>",
-  })).reason, "invalid-request");
-  assert.equal((await backend.decideSessionBoardWidgetGrant("main", key, {
-    ...grantSpec, decision: "allow-once",
-  })).reason, "invalid-request");
+  assert.equal(
+    (
+      await backend.pinSessionBoardCanvas("main", key, {
+        name: "canvas",
+        docId: "cv_1",
+        html: "<script>secret</script>",
+      })
+    ).reason,
+    "invalid-request",
+  );
+  assert.equal(
+    (
+      await backend.decideSessionBoardWidgetGrant("main", key, {
+        ...grantSpec,
+        decision: "allow-once",
+      })
+    ).reason,
+    "invalid-request",
+  );
   assert.equal(calls.length, beforeInvalid, "invalid mutations must not reach the Gateway");
 
   let wrongSessionCalls = 0;
@@ -156,10 +185,12 @@ async function main() {
   assert.equal(unavailableGrant.reason, "unsupported");
   assert.equal(callsWithReadOnlyScope, 1, "only the allowed read RPC may run");
 
-  backend._acceptGatewayHello(hello({
-    scopes: ["operator.write"],
-    capabilities: [],
-  }));
+  backend._acceptGatewayHello(
+    hello({
+      scopes: ["operator.write"],
+      capabilities: [],
+    }),
+  );
   let callsWithoutCanvasCapability = 0;
   backend.request = async (method, params) => {
     callsWithoutCanvasCapability += 1;
@@ -174,7 +205,9 @@ async function main() {
   assert.equal(callsWithoutCanvasCapability, 1, "only the prior allowed read RPC may run");
 
   backend._acceptGatewayHello(hello({ scopes: ["operator.admin"] }));
-  backend.request = async () => { throw new Error("raw upstream secret"); };
+  backend.request = async () => {
+    throw new Error("raw upstream secret");
+  };
   const failed = await backend.decideSessionBoardWidgetGrant("main", key, grantSpec);
   assert.equal(failed.supported, false);
   assert.equal(failed.reason, "error");

@@ -13,9 +13,13 @@ const VIEW_LIFETIME_MS = 10_000;
 const MAX_VIEWS = 4;
 const MAX_PENDING_READS = 4;
 const STORAGE_UNAVAILABLE = "CODEX_DESKTOP_STORAGE_UNAVAILABLE";
-const PUBLIC_CODES = new Set([STORAGE_UNAVAILABLE, "CODEX_DESKTOP_FORMAT_UNSUPPORTED",
-  "CODEX_DESKTOP_PARAMS_INVALID", "CODEX_DESKTOP_UNAVAILABLE"]);
-const readError = code => serviceError(code, code);
+const PUBLIC_CODES = new Set([
+  STORAGE_UNAVAILABLE,
+  "CODEX_DESKTOP_FORMAT_UNSUPPORTED",
+  "CODEX_DESKTOP_PARAMS_INVALID",
+  "CODEX_DESKTOP_UNAVAILABLE",
+]);
+const readError = (code) => serviceError(code, code);
 
 // A file replacement is a different source. Ordinary WAL writes can continue
 // while the short-lived SQLite read transaction serves its existing pages.
@@ -53,7 +57,10 @@ function serveDiscovery(port) {
     }
   }
   port.on("message", ({ requestId, home, snapshotId, after, limit, release }) => {
-    if (release) { close(release); return; }
+    if (release) {
+      close(release);
+      return;
+    }
     let view;
     try {
       view = snapshotId === null ? begin(home) : views.get(snapshotId);
@@ -86,23 +93,35 @@ class CodexDesktopDiscovery {
     this.closed = false;
   }
 
-  open() { this.closed = false; this.retryAt = 0; }
+  open() {
+    this.closed = false;
+    this.retryAt = 0;
+  }
 
   release(snapshotId) {
-    try { this.worker?.postMessage({ release: snapshotId }); }
-    catch { /* An exited worker already discarded its transactions. */ }
+    try {
+      this.worker?.postMessage({ release: snapshotId });
+    } catch {
+      /* An exited worker already discarded its transactions. */
+    }
   }
 
   async read({ home, after, limit }) {
-    if (this.closed || this.retiring || this.retryAt > performance.now()) throw readError(STORAGE_UNAVAILABLE);
-    const request = { home, snapshotId: after?.snapshotId ?? null,
-      after: after && { updatedAt: after.updatedAt, id: after.id }, limit };
+    if (this.closed || this.retiring || this.retryAt > performance.now())
+      throw readError(STORAGE_UNAVAILABLE);
+    const request = {
+      home,
+      snapshotId: after?.snapshotId ?? null,
+      after: after && { updatedAt: after.updatedAt, id: after.id },
+      limit,
+    };
     const requestId = JSON.stringify(request);
     const pending = this.pending.get(requestId);
     if (pending) return pending.promise;
     if (this.pending.size >= MAX_PENDING_READS) throw readError("CODEX_DESKTOP_UNAVAILABLE");
-    try { this.ensureWorker(); }
-    catch {
+    try {
+      this.ensureWorker();
+    } catch {
       this.retryAt = performance.now() + RETRY_DELAY_MS;
       throw readError(STORAGE_UNAVAILABLE);
     }
@@ -112,8 +131,11 @@ class CodexDesktopDiscovery {
     this.pending.set(requestId, { promise, resolve, reject, timeout });
     clearTimeout(this.idle);
     worker.ref();
-    try { worker.postMessage({ requestId, ...request }); }
-    catch { this.retire(worker, true); }
+    try {
+      worker.postMessage({ requestId, ...request });
+    } catch {
+      this.retire(worker, true);
+    }
     return promise;
   }
 
@@ -151,7 +173,12 @@ class CodexDesktopDiscovery {
       pending.reject(readError(STORAGE_UNAVAILABLE));
     }
     this.pending.clear();
-    this.retiring = worker.terminate().catch(() => {}).finally(() => { this.retiring = null; });
+    this.retiring = worker
+      .terminate()
+      .catch(() => {})
+      .finally(() => {
+        this.retiring = null;
+      });
   }
 
   async close() {

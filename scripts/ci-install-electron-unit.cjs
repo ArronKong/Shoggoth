@@ -9,20 +9,36 @@ const archive = `https://github.com/electron/electron/releases/download/v${versi
 
 test("an official Electron download retries gateway errors and discards failed responses", async () => {
   let cancelled = 0;
-  const responses = [504, 502, 503].map(status => new Response(new ReadableStream({
-    cancel() { cancelled++; },
-  }), { status }));
+  const responses = [504, 502, 503].map(
+    (status) =>
+      new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled++;
+          },
+        }),
+        { status },
+      ),
+  );
   const ok = new Response("archive bytes");
-  const delays = [], logs = [];
+  const delays = [],
+    logs = [];
   const options = { method: "GET", signal: new AbortController().signal };
-  const fetch = retryElectronDownload(version, async (url, init) => {
-    assert.equal(url, archive);
-    assert.equal(init, options);
-    return responses.shift() || ok;
-  }, { pause: async (ms, _value, init) => {
-    assert.equal(init.signal, options.signal);
-    delays.push(ms);
-  }, log: line => logs.push(line) });
+  const fetch = retryElectronDownload(
+    version,
+    async (url, init) => {
+      assert.equal(url, archive);
+      assert.equal(init, options);
+      return responses.shift() || ok;
+    },
+    {
+      pause: async (ms, _value, init) => {
+        assert.equal(init.signal, options.signal);
+        delays.push(ms);
+      },
+      log: (line) => logs.push(line),
+    },
+  );
 
   assert.equal(await fetch(archive, options), ok);
   assert.deepEqual(delays, [15_000, 45_000, 120_000]);
@@ -33,10 +49,14 @@ test("an official Electron download retries gateway errors and discards failed r
 test("four gateway failures return the final response to the locked installer", async () => {
   const responses = Array.from({ length: 4 }, () => new Response(null, { status: 504 }));
   const last = responses.at(-1);
-  const fetch = retryElectronDownload(version, async () => {
-    assert.ok(responses.length, "download must stop after four attempts");
-    return responses.shift();
-  }, { pause: async () => {}, log: () => {} });
+  const fetch = retryElectronDownload(
+    version,
+    async () => {
+      assert.ok(responses.length, "download must stop after four attempts");
+      return responses.shift();
+    },
+    { pause: async () => {}, log: () => {} },
+  );
   assert.equal(await fetch(archive), last);
   assert.equal(responses.length, 0);
 });
@@ -51,9 +71,16 @@ test("other URLs, non-GET methods and permanent HTTP failures are never retried"
   ]) {
     const response = new Response(null, { status });
     let calls = 0;
-    const fetch = retryElectronDownload(version, async () => { calls++; return response; }, {
-      pause: async () => assert.fail("unexpected retry"),
-    });
+    const fetch = retryElectronDownload(
+      version,
+      async () => {
+        calls++;
+        return response;
+      },
+      {
+        pause: async () => assert.fail("unexpected retry"),
+      },
+    );
     assert.equal(await fetch(url, options), response);
     assert.equal(calls, 1);
   }

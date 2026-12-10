@@ -46,10 +46,22 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { normalizeInspirationShortcut, DEFAULT_INSPIRATION_SHORTCUT } = require("../desktop-inspiration-shortcut");
-const { DEFAULT_RUNTIME_FRAMEWORK_FLAGS, resolveRuntimeFrameworkFlags } = require("../agent-service/runtime-framework-flags");
-const { validateNativeRuntimeConfigProjection, NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES } = require("../agent-service/native-runtime-config-protocol");
-const { validateNativeMemoryConfigProjection, nativeMemoryConfigError } = require("../agent-service/native-memory-config-protocol");
+const {
+  normalizeInspirationShortcut,
+  DEFAULT_INSPIRATION_SHORTCUT,
+} = require("../desktop-inspiration-shortcut");
+const {
+  DEFAULT_RUNTIME_FRAMEWORK_FLAGS,
+  resolveRuntimeFrameworkFlags,
+} = require("../agent-service/runtime-framework-flags");
+const {
+  validateNativeRuntimeConfigProjection,
+  NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES,
+} = require("../agent-service/native-runtime-config-protocol");
+const {
+  validateNativeMemoryConfigProjection,
+  nativeMemoryConfigError,
+} = require("../agent-service/native-memory-config-protocol");
 const { defaultNativeMemoryProjection } = require("../agent-service/active-memory-defaults");
 const { nativeMemorySharingError } = require("../agent-service/native-memory-sharing-protocol");
 
@@ -65,28 +77,57 @@ function defaultGatewayAddress(value) {
   if (!value) return true;
   try {
     const url = new URL(value);
-    return url.protocol === "ws:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
-      && [DEFAULT_GATEWAY_URL, LEGACY_GATEWAY_URL].some(value => new URL(value).port === url.port) && url.pathname === "/"
-      && !url.username && !url.password && !url.search && !url.hash;
-  } catch { return false; }
+    return (
+      url.protocol === "ws:" &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+      [DEFAULT_GATEWAY_URL, LEGACY_GATEWAY_URL].some((value) => new URL(value).port === url.port) &&
+      url.pathname === "/" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
 }
 // 窗口尺寸：默认值与下限都住在这里（schema 唯一源），main.js 直接消费这两个常量。
 const DEFAULT_WINDOW_BOUNDS = { width: 1728, height: 1117 };
 const MIN_WINDOW_BOUNDS = { width: 720, height: 560 };
-const DEFAULT_NATIVE_CONCURRENCY = Object.freeze({ maxActive: 32, startupConcurrency: 8, revision: 0 });
+const DEFAULT_NATIVE_CONCURRENCY = Object.freeze({
+  maxActive: 32,
+  startupConcurrency: 8,
+  revision: 0,
+});
 // Browser Use keeps sign-ins by default (isolated:false); saved choices are left as they are.
-const DEFAULT_BROWSER_USE = Object.freeze({ enabled: true, browser: "chrome", headless: false, isolated: false });
+const DEFAULT_BROWSER_USE = Object.freeze({
+  enabled: true,
+  browser: "chrome",
+  headless: false,
+  isolated: false,
+});
 
 function normalizeBrowserUse(raw) {
   if (raw === undefined) return { ...DEFAULT_BROWSER_USE };
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)
-    || typeof raw.enabled !== "boolean" || !["chrome", "msedge"].includes(raw.browser)
-    || typeof raw.headless !== "boolean" || typeof raw.isolated !== "boolean") {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    typeof raw.enabled !== "boolean" ||
+    !["chrome", "msedge"].includes(raw.browser) ||
+    typeof raw.headless !== "boolean" ||
+    typeof raw.isolated !== "boolean"
+  ) {
     return { ...DEFAULT_BROWSER_USE, enabled: false };
   }
   // Current macOS release uses Chrome. The browser picker stays hidden until
   // additional desktop platforms are supported.
-  return { enabled: raw.enabled, browser: "chrome", headless: raw.headless, isolated: raw.isolated };
+  return {
+    enabled: raw.enabled,
+    browser: "chrome",
+    headless: raw.headless,
+    isolated: raw.isolated,
+  };
 }
 // These features are part of the current unpublished App baseline. Low-level
 // Service defaults remain disabled until Core supplies its authenticated config.
@@ -108,10 +149,17 @@ function projectNativeRuntimeConfig(config) {
 // Product settings schema, defaults and closed validation have one authority.
 // Missing fields mean a fresh install. Invalid saved values never enable sharing.
 function validateNativeMemorySharingProjection(value) {
-  const fail = () => { throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_INVALID"); };
+  const fail = () => {
+    throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_INVALID");
+  };
   const plain = (input, keys) => {
-    if (!input || Object.getPrototypeOf(input) !== Object.prototype || Reflect.ownKeys(input).length !== keys.length
-      || keys.some(key => !Object.hasOwn(input, key))) fail();
+    if (
+      !input ||
+      Object.getPrototypeOf(input) !== Object.prototype ||
+      Reflect.ownKeys(input).length !== keys.length ||
+      keys.some((key) => !Object.hasOwn(input, key))
+    )
+      fail();
     for (const key of keys) {
       const field = Object.getOwnPropertyDescriptor(input, key);
       if (!field?.enumerable || !Object.hasOwn(field, "value")) fail();
@@ -121,28 +169,51 @@ function validateNativeMemorySharingProjection(value) {
   if (!Number.isSafeInteger(value.revision) || value.revision < 0) fail();
   plain(value.config, ["enabled", "excludedProfiles"]);
   const excluded = value.config.excludedProfiles;
-  if (typeof value.config.enabled !== "boolean" || !Array.isArray(excluded)
-    || Object.getPrototypeOf(excluded) !== Array.prototype || excluded.length > 256
-    || Reflect.ownKeys(excluded).length !== excluded.length + 1) fail();
+  if (
+    typeof value.config.enabled !== "boolean" ||
+    !Array.isArray(excluded) ||
+    Object.getPrototypeOf(excluded) !== Array.prototype ||
+    excluded.length > 256 ||
+    Reflect.ownKeys(excluded).length !== excluded.length + 1
+  )
+    fail();
   const excludedProfiles = Array.from({ length: excluded.length }, (_, index) => {
     const field = Object.getOwnPropertyDescriptor(excluded, String(index));
     if (!field?.enumerable || !Object.hasOwn(field, "value")) fail();
     const profile = field.value;
-    if (typeof profile !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(profile)
-      || ["__proto__", "prototype", "constructor"].includes(profile)) fail();
+    if (
+      typeof profile !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(profile) ||
+      ["__proto__", "prototype", "constructor"].includes(profile)
+    )
+      fail();
     return profile;
   });
   if (new Set(excludedProfiles).size !== excludedProfiles.length) fail();
-  return Object.freeze({ revision: value.revision, config: Object.freeze({ enabled: value.config.enabled,
-    excludedProfiles: Object.freeze(excludedProfiles.sort()) }) });
+  return Object.freeze({
+    revision: value.revision,
+    config: Object.freeze({
+      enabled: value.config.enabled,
+      excludedProfiles: Object.freeze(excludedProfiles.sort()),
+    }),
+  });
 }
 function defaultNativeMemorySharingProjection() {
-  return validateNativeMemorySharingProjection({ revision: 0, config: { enabled: true, excludedProfiles: [] } });
+  return validateNativeMemorySharingProjection({
+    revision: 0,
+    config: { enabled: true, excludedProfiles: [] },
+  });
 }
-function projectNativeMemorySharingConfig(config) { return validateNativeMemorySharingProjection(config.nativeMemorySharing); }
+function projectNativeMemorySharingConfig(config) {
+  return validateNativeMemorySharingProjection(config.nativeMemorySharing);
+}
 function normalizeNativeMemorySharingConfig(value) {
   if (value === undefined) return defaultNativeMemorySharingProjection();
-  try { return validateNativeMemorySharingProjection(value); } catch { return null; }
+  try {
+    return validateNativeMemorySharingProjection(value);
+  } catch {
+    return null;
+  }
 }
 
 function projectNativeMemoryConfig(config) {
@@ -150,33 +221,54 @@ function projectNativeMemoryConfig(config) {
 }
 function normalizeNativeMemoryConfig(raw) {
   if (raw === undefined) return defaultNativeMemoryProjection();
-  try { return validateNativeMemoryConfigProjection(raw); }
-  catch { return null; } // Never replace damaged policy with enabled defaults.
+  try {
+    return validateNativeMemoryConfigProjection(raw);
+  } catch {
+    return null;
+  } // Never replace damaged policy with enabled defaults.
 }
 
 function normalizeNativeRuntimeConfig(parsed) {
   try {
     const projection = validateNativeRuntimeConfigProjection({
-      ...(parsed.nativeConcurrency === undefined ? DEFAULT_NATIVE_CONCURRENCY : parsed.nativeConcurrency),
-      flags: parsed.runtimeFrameworkFlags === undefined
-        ? DEFAULT_NATIVE_RUNTIME_FLAGS : resolveRuntimeFrameworkFlags(parsed.runtimeFrameworkFlags),
+      ...(parsed.nativeConcurrency === undefined
+        ? DEFAULT_NATIVE_CONCURRENCY
+        : parsed.nativeConcurrency),
+      flags:
+        parsed.runtimeFrameworkFlags === undefined
+          ? DEFAULT_NATIVE_RUNTIME_FLAGS
+          : resolveRuntimeFrameworkFlags(parsed.runtimeFrameworkFlags),
     });
     // Revision zero means the old 100/8 product default was never edited.
     // Move that default to the new policy with a newer revision so a running
     // Service can accept the changed projection. Explicit saved edits remain.
-    if (parsed.nativeConcurrency !== undefined && projection.revision === 0
-      && projection.maxActive === 100 && projection.startupConcurrency === 8) {
-      return validateNativeRuntimeConfigProjection({ ...projection, revision: 1,
+    if (
+      parsed.nativeConcurrency !== undefined &&
+      projection.revision === 0 &&
+      projection.maxActive === 100 &&
+      projection.startupConcurrency === 8
+    ) {
+      return validateNativeRuntimeConfigProjection({
+        ...projection,
+        revision: 1,
         maxActive: DEFAULT_NATIVE_CONCURRENCY.maxActive,
-        flags: { ...projection.flags, runtimeAdmissionV1: true } });
+        flags: { ...projection.flags, runtimeAdmissionV1: true },
+      });
     }
     return projection;
   } catch {
     // Invalid persisted capacity must not turn a corrupt value into an enabled
     // higher limit. Retain safe defaults with every experimental path disabled.
-    const revision = Number.isSafeInteger(parsed.nativeConcurrency?.revision)
-      && parsed.nativeConcurrency.revision >= 0 ? parsed.nativeConcurrency.revision : 0;
-    return Object.freeze({ ...DEFAULT_NATIVE_CONCURRENCY, revision, flags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS });
+    const revision =
+      Number.isSafeInteger(parsed.nativeConcurrency?.revision) &&
+      parsed.nativeConcurrency.revision >= 0
+        ? parsed.nativeConcurrency.revision
+        : 0;
+    return Object.freeze({
+      ...DEFAULT_NATIVE_CONCURRENCY,
+      revision,
+      flags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS,
+    });
   }
 }
 
@@ -242,12 +334,25 @@ function sanitizeNotifications(raw) {
 function sanitizeNotificationPolicy(raw) {
   const value = raw && typeof raw === "object" ? raw : {};
   const quiet = value.quietHours;
-  const validTime = time => typeof time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(time);
+  const validTime = (time) => typeof time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(time);
   let validZone = false;
-  try { if (typeof quiet?.timezone === "string") { new Intl.DateTimeFormat("en", { timeZone: quiet.timezone }); validZone = true; } } catch {}
-  return { suppressWhileFocused: value.suppressWhileFocused !== false,
-    quietHours: quiet && validZone && validTime(quiet.start) && validTime(quiet.end) && quiet.start !== quiet.end
-      ? { start: quiet.start, end: quiet.end, timezone: quiet.timezone } : null };
+  try {
+    if (typeof quiet?.timezone === "string") {
+      new Intl.DateTimeFormat("en", { timeZone: quiet.timezone });
+      validZone = true;
+    }
+  } catch {}
+  return {
+    suppressWhileFocused: value.suppressWhileFocused !== false,
+    quietHours:
+      quiet &&
+      validZone &&
+      validTime(quiet.start) &&
+      validTime(quiet.end) &&
+      quiet.start !== quiet.end
+        ? { start: quiet.start, end: quiet.end, timezone: quiet.timezone }
+        : null,
+  };
 }
 
 // 只接受不小于窗口下限的有限数；坏值/缺字段一律回落默认，绝不让窗口开成 0×0。
@@ -263,15 +368,26 @@ function sanitizeWindowBounds(raw) {
 
 // Normalize any parsed object to the full, defaulted schema. Never throws.
 function normalizeGroupRuntimeHosts(value) {
-  try { return require("../group-runtime-host-protocol").normalizePeers(value); } catch { return []; }
+  try {
+    return require("../group-runtime-host-protocol").normalizePeers(value);
+  } catch {
+    return [];
+  }
 }
 
 const TELEMETRY_POLICY_VERSION = 3;
 
 function normalizeTelemetryPreferences(raw) {
-  if (raw !== undefined && (!raw || Object.getPrototypeOf(raw) !== Object.prototype
-    || ![undefined, 1, 2, TELEMETRY_POLICY_VERSION].includes(raw.policyVersion)
-    || [raw.enabled, raw.basicEnabled].some(value => value !== undefined && typeof value !== "boolean"))) return null;
+  if (
+    raw !== undefined &&
+    (!raw ||
+      Object.getPrototypeOf(raw) !== Object.prototype ||
+      ![undefined, 1, 2, TELEMETRY_POLICY_VERSION].includes(raw.policyVersion) ||
+      [raw.enabled, raw.basicEnabled].some(
+        (value) => value !== undefined && typeof value !== "boolean",
+      ))
+  )
+    return null;
   return {
     enabled: raw?.enabled !== false && raw?.basicEnabled !== false,
     detailedEnabled: raw?.detailedEnabled === undefined || raw.detailedEnabled === true,
@@ -285,8 +401,10 @@ function normalizeConfig(parsed) {
   const native = normalizeNativeRuntimeConfig(p);
   return {
     gatewayUrl: typeof p.gatewayUrl === "string" ? p.gatewayUrl : "",
-    gatewayAutoDiscover: typeof p.gatewayAutoDiscover === "boolean" ? p.gatewayAutoDiscover
-      : defaultGatewayAddress(p.gatewayUrl) && !p.token,
+    gatewayAutoDiscover:
+      typeof p.gatewayAutoDiscover === "boolean"
+        ? p.gatewayAutoDiscover
+        : defaultGatewayAddress(p.gatewayUrl) && !p.token,
     token: typeof p.token === "string" ? p.token : "",
     openclawPluginHostMode: p.openclawPluginHostMode === "managed" ? "managed" : "existing",
     hermesPluginHostMode: p.hermesPluginHostMode === "managed" ? "managed" : "existing",
@@ -298,18 +416,25 @@ function normalizeConfig(parsed) {
     telemetry: normalizeTelemetryPreferences(p.telemetry),
     hermesMode: p.hermesMode === "remote" ? "remote" : "local",
     hermesRemotes: sanitizeRemotes(p.hermesRemotes),
-    hermesKeepAlive: typeof p.hermesKeepAlive === "boolean"
-      ? p.hermesKeepAlive
-      : !Object.prototype.hasOwnProperty.call(p, "hermesKeepAlive"),
+    hermesKeepAlive:
+      typeof p.hermesKeepAlive === "boolean"
+        ? p.hermesKeepAlive
+        : !Object.prototype.hasOwnProperty.call(p, "hermesKeepAlive"),
     groupChatEnabled: true,
     groupRuntimeHosts: normalizeGroupRuntimeHosts(p.groupRuntimeHosts),
     disabledBackends: sanitizeDisabledBackends(p.disabledBackends),
     notifications: sanitizeNotifications(p.notifications),
     notificationPolicy: sanitizeNotificationPolicy(p.notificationPolicy),
-    setupCompletedAt: Number.isFinite(p.setupCompletedAt) && p.setupCompletedAt > 0 ? p.setupCompletedAt : 0,
+    setupCompletedAt:
+      Number.isFinite(p.setupCompletedAt) && p.setupCompletedAt > 0 ? p.setupCompletedAt : 0,
     windowBounds: sanitizeWindowBounds(p.windowBounds),
-    inspirationShortcut: normalizeInspirationShortcut(p.inspirationShortcut) || DEFAULT_INSPIRATION_SHORTCUT,
-    nativeConcurrency: { maxActive: native.maxActive, startupConcurrency: native.startupConcurrency, revision: native.revision },
+    inspirationShortcut:
+      normalizeInspirationShortcut(p.inspirationShortcut) || DEFAULT_INSPIRATION_SHORTCUT,
+    nativeConcurrency: {
+      maxActive: native.maxActive,
+      startupConcurrency: native.startupConcurrency,
+      revision: native.revision,
+    },
     runtimeFrameworkFlags: { ...native.flags },
     browserUse: normalizeBrowserUse(p.browserUse),
     nativeMemory: normalizeNativeMemoryConfig(p.nativeMemory),
@@ -333,19 +458,34 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
       raw = fs.readFileSync(configPath, "utf8");
     } catch (error) {
       const missing = error?.code === "ENOENT";
-      return { config: normalizeConfig(missing ? {} : {
-        runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS,
-        browserUse: null,
-        nativeMemory: null,
-        nativeMemorySharing: null,
-      }), corrupt: !missing };
+      return {
+        config: normalizeConfig(
+          missing
+            ? {}
+            : {
+                runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS,
+                browserUse: null,
+                nativeMemory: null,
+                nativeMemorySharing: null,
+              },
+        ),
+        corrupt: !missing,
+      };
     }
     try {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
       return { config: normalizeConfig(parsed), telemetry: parsed.telemetry, corrupt: false };
     } catch {
-      return { config: normalizeConfig({ runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS, browserUse: null, nativeMemory: null, nativeMemorySharing: null }), corrupt: true };
+      return {
+        config: normalizeConfig({
+          runtimeFrameworkFlags: DEFAULT_RUNTIME_FRAMEWORK_FLAGS,
+          browserUse: null,
+          nativeMemory: null,
+          nativeMemorySharing: null,
+        }),
+        corrupt: true,
+      };
     }
   }
 
@@ -357,7 +497,10 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
   function readTelemetryConfig() {
     let fd;
     try {
-      fd = fs.openSync(configPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      fd = fs.openSync(
+        configPath,
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+      );
       const before = fs.fstatSync(fd);
       if (!before.isFile() || before.nlink !== 1) return { status: "read_error" };
       if (before.size > 1024 * 1024) return { status: "invalid" };
@@ -365,29 +508,55 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
       const length = fs.readSync(fd, bytes, 0, bytes.length, 0);
       const after = fs.fstatSync(fd);
       const current = fs.lstatSync(configPath);
-      if (length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs
-        || current.dev !== after.dev || current.ino !== after.ino) return { status: "read_error" };
+      if (
+        length !== before.size ||
+        after.size !== before.size ||
+        after.mtimeMs !== before.mtimeMs ||
+        current.dev !== after.dev ||
+        current.ino !== after.ino
+      )
+        return { status: "read_error" };
       let parsed;
-      try { parsed = JSON.parse(bytes.subarray(0, length).toString("utf8")); }
-      catch { return { status: "parse_error" }; }
-      if (!parsed || Object.getPrototypeOf(parsed) !== Object.prototype) return { status: "invalid" };
+      try {
+        parsed = JSON.parse(bytes.subarray(0, length).toString("utf8"));
+      } catch {
+        return { status: "parse_error" };
+      }
+      if (!parsed || Object.getPrototypeOf(parsed) !== Object.prototype)
+        return { status: "invalid" };
       return { status: "ok", parsed };
     } catch (error) {
       return { status: error?.code === "ENOENT" && fd === undefined ? "missing" : "read_error" };
     } finally {
-      if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* health-only read */ } }
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          /* health-only read */
+        }
+      }
     }
   }
 
-  function getReadStatus() { return readTelemetryConfig().status; }
+  function getReadStatus() {
+    return readTelemetryConfig().status;
+  }
 
   function getTelemetryPreferences() {
     const { status, parsed } = readTelemetryConfig();
     const preferences = status === "ok" ? normalizeTelemetryPreferences(parsed.telemetry) : null;
     const raw = parsed?.telemetry;
-    const needsMigration = !!preferences && (raw?.policyVersion !== TELEMETRY_POLICY_VERSION
-      || Object.hasOwn(raw, "basicEnabled") || typeof raw.enabled !== "boolean" || typeof raw.detailedEnabled !== "boolean");
-    return { status: status === "ok" && !preferences ? "invalid" : status, preferences, needsMigration };
+    const needsMigration =
+      !!preferences &&
+      (raw?.policyVersion !== TELEMETRY_POLICY_VERSION ||
+        Object.hasOwn(raw, "basicEnabled") ||
+        typeof raw.enabled !== "boolean" ||
+        typeof raw.detailedEnabled !== "boolean");
+    return {
+      status: status === "ok" && !preferences ? "invalid" : status,
+      preferences,
+      needsMigration,
+    };
   }
 
   // The desktop telemetry IPC owns this writer. Ordinary settings saves retain
@@ -395,8 +564,11 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
   function writeTelemetryPreferences(field, enabled) {
     const { status, parsed } = readTelemetryConfig();
     const preferences = status === "ok" ? normalizeTelemetryPreferences(parsed.telemetry) : null;
-    if (!preferences || (field !== undefined
-      && (!["enabled", "detailedEnabled"].includes(field) || typeof enabled !== "boolean"))) {
+    if (
+      !preferences ||
+      (field !== undefined &&
+        (!["enabled", "detailedEnabled"].includes(field) || typeof enabled !== "boolean"))
+    ) {
       throw new Error("TELEMETRY_PREFERENCES_UNAVAILABLE");
     }
     if (field !== undefined) preferences[field] = enabled;
@@ -406,7 +578,8 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
 
   // Partial update: provided fields override current, everything else persists.
   function write(patch, { discoveredGateway = false } = {}) {
-    if (patch && Object.hasOwn(patch, "groupRuntimeHosts")) require("../group-runtime-host-protocol").normalizePeers(patch.groupRuntimeHosts);
+    if (patch && Object.hasOwn(patch, "groupRuntimeHosts"))
+      require("../group-runtime-host-protocol").normalizePeers(patch.groupRuntimeHosts);
     const { config: current, telemetry: storedTelemetry, corrupt } = readParsed();
     if (corrupt) {
       // The values may still be recoverable by hand; discarding a user's operator
@@ -419,13 +592,16 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
         /* best-effort */
       }
     }
-    const telemetry = corrupt ? { enabled: false, detailedEnabled: false, policyVersion: TELEMETRY_POLICY_VERSION } : storedTelemetry;
+    const telemetry = corrupt
+      ? { enabled: false, detailedEnabled: false, policyVersion: TELEMETRY_POLICY_VERSION }
+      : storedTelemetry;
     const next = normalizeConfig({ ...current, ...(patch || {}), telemetry });
     next.gatewayUrl = next.gatewayUrl.trim();
     // The host discovery writer preserves automatic tracking. Any ordinary URL
     // save is an explicit choice, including a user-entered default port.
     next.gatewayAutoDiscover = Object.hasOwn(patch || {}, "gatewayUrl")
-      ? discoveredGateway : current.gatewayAutoDiscover;
+      ? discoveredGateway
+      : current.gatewayAutoDiscover;
     persist(telemetry === undefined ? next : { ...next, telemetry });
     return next;
   }
@@ -440,7 +616,11 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
       fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, configPath);
     } catch (err) {
-      try { fs.unlinkSync(tmp); } catch { /* nothing to clean up */ }
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* nothing to clean up */
+      }
       throw err;
     }
   }
@@ -448,50 +628,87 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
   function writeNativeRuntimeConfig(input) {
     const { config: current, corrupt } = readParsed();
     if (corrupt) {
-      throw Object.assign(new Error(NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES.NATIVE_RUNTIME_CONFIG_INVALID), {
-        code: "NATIVE_RUNTIME_CONFIG_INVALID",
-      });
+      throw Object.assign(
+        new Error(NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES.NATIVE_RUNTIME_CONFIG_INVALID),
+        {
+          code: "NATIVE_RUNTIME_CONFIG_INVALID",
+        },
+      );
     }
-    if (!Number.isSafeInteger(input?.expectedRevision)
-      || input.expectedRevision !== current.nativeConcurrency.revision) {
-      throw Object.assign(new Error(NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES.NATIVE_RUNTIME_CONFIG_STALE), {
-        code: "NATIVE_RUNTIME_CONFIG_STALE",
-      });
+    if (
+      !Number.isSafeInteger(input?.expectedRevision) ||
+      input.expectedRevision !== current.nativeConcurrency.revision
+    ) {
+      throw Object.assign(
+        new Error(NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES.NATIVE_RUNTIME_CONFIG_STALE),
+        {
+          code: "NATIVE_RUNTIME_CONFIG_STALE",
+        },
+      );
     }
     const projection = validateNativeRuntimeConfigProjection({
       revision: current.nativeConcurrency.revision + 1,
-      maxActive: input.maxActive, startupConcurrency: input.startupConcurrency, flags: input.flags,
+      maxActive: input.maxActive,
+      startupConcurrency: input.startupConcurrency,
+      flags: input.flags,
     });
     return write({
-      nativeConcurrency: { revision: projection.revision, maxActive: projection.maxActive, startupConcurrency: projection.startupConcurrency },
+      nativeConcurrency: {
+        revision: projection.revision,
+        maxActive: projection.maxActive,
+        startupConcurrency: projection.startupConcurrency,
+      },
       runtimeFrameworkFlags: projection.flags,
     });
   }
 
   function writeNativeMemoryConfig(input) {
     const { config: current, corrupt } = readParsed();
-    if (corrupt || current.nativeMemory === null) throw nativeMemoryConfigError("NATIVE_MEMORY_CONFIG_INVALID");
-    if (!input || Object.getPrototypeOf(input) !== Object.prototype
-      || Object.keys(input).sort().join(",") !== "config,expectedRevision") throw nativeMemoryConfigError("NATIVE_MEMORY_CONFIG_INVALID");
-    if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision !== current.nativeMemory.revision) {
+    if (corrupt || current.nativeMemory === null)
+      throw nativeMemoryConfigError("NATIVE_MEMORY_CONFIG_INVALID");
+    if (
+      !input ||
+      Object.getPrototypeOf(input) !== Object.prototype ||
+      Object.keys(input).sort().join(",") !== "config,expectedRevision"
+    )
+      throw nativeMemoryConfigError("NATIVE_MEMORY_CONFIG_INVALID");
+    if (
+      !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision !== current.nativeMemory.revision
+    ) {
       throw nativeMemoryConfigError("NATIVE_MEMORY_CONFIG_STALE");
     }
-    const next = validateNativeMemoryConfigProjection({ revision: current.nativeMemory.revision + 1, config: input.config });
+    const next = validateNativeMemoryConfigProjection({
+      revision: current.nativeMemory.revision + 1,
+      config: input.config,
+    });
     return write({ nativeMemory: next });
   }
 
   function writeNativeMemorySharingConfig(input) {
     const { config: current, corrupt } = readParsed();
-    if (corrupt || current.nativeMemorySharing === null) throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_INVALID");
-    if (!input || Object.getPrototypeOf(input) !== Object.prototype || Reflect.ownKeys(input).length !== 2
-      || ["config", "expectedRevision"].some(key => {
+    if (corrupt || current.nativeMemorySharing === null)
+      throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_INVALID");
+    if (
+      !input ||
+      Object.getPrototypeOf(input) !== Object.prototype ||
+      Reflect.ownKeys(input).length !== 2 ||
+      ["config", "expectedRevision"].some((key) => {
         const field = Object.getOwnPropertyDescriptor(input, key);
         return !field?.enumerable || !Object.hasOwn(field, "value");
-      })) throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_INVALID");
-    if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision !== current.nativeMemorySharing.revision) {
+      })
+    )
+      throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_INVALID");
+    if (
+      !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision !== current.nativeMemorySharing.revision
+    ) {
       throw nativeMemorySharingError("NATIVE_MEMORY_SHARING_STALE");
     }
-    const next = validateNativeMemorySharingProjection({ revision: current.nativeMemorySharing.revision + 1, config: input.config });
+    const next = validateNativeMemorySharingProjection({
+      revision: current.nativeMemorySharing.revision + 1,
+      config: input.config,
+    });
     return write({ nativeMemorySharing: next });
   }
 
@@ -502,8 +719,14 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
       fs.mkdirSync(path.dirname(configPath), { recursive: true });
       fs.writeFileSync(
         configPath,
-        JSON.stringify(normalizeConfig({ gatewayUrl: defaultGatewayUrl,
-          telemetry: telemetryDisabled ? { enabled: false, detailedEnabled: false } : undefined }), null, 2),
+        JSON.stringify(
+          normalizeConfig({
+            gatewayUrl: defaultGatewayUrl,
+            telemetry: telemetryDisabled ? { enabled: false, detailedEnabled: false } : undefined,
+          }),
+          null,
+          2,
+        ),
         { mode: 0o600, flag: "wx" },
       );
     } catch {
@@ -511,8 +734,18 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
     }
   }
 
-  return { read, write, writeNativeRuntimeConfig, writeNativeMemoryConfig, writeNativeMemorySharingConfig,
-    ensure, getReadStatus, getTelemetryPreferences, writeTelemetryPreferences, path: configPath };
+  return {
+    read,
+    write,
+    writeNativeRuntimeConfig,
+    writeNativeMemoryConfig,
+    writeNativeMemorySharingConfig,
+    ensure,
+    getReadStatus,
+    getTelemetryPreferences,
+    writeTelemetryPreferences,
+    path: configPath,
+  };
 }
 
 module.exports = {
@@ -534,7 +767,9 @@ module.exports = {
   DEFAULT_NATIVE_CONCURRENCY,
   projectNativeRuntimeConfig,
   projectNativeMemoryConfig,
-  projectNativeMemorySharingConfig, validateNativeMemorySharingProjection, defaultNativeMemorySharingProjection,
+  projectNativeMemorySharingConfig,
+  validateNativeMemorySharingProjection,
+  defaultNativeMemorySharingProjection,
   DEFAULT_BROWSER_USE,
   normalizeBrowserUse,
 };

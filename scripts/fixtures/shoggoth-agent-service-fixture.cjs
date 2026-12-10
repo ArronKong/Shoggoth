@@ -2,7 +2,9 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { startAgentServiceProcess } = require(path.resolve(__dirname, "..", "..", "app", "agent-service.js"));
+const { startAgentServiceProcess } = require(
+  path.resolve(__dirname, "..", "..", "app", "agent-service.js"),
+);
 
 const paths = JSON.parse(process.argv[2]);
 process.on("SIGUSR1", () => {

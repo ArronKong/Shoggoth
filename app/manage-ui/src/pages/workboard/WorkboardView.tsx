@@ -110,12 +110,26 @@ interface WbDraft {
   comment: string;
 }
 const EMPTY_DRAFT: WbDraft = {
-  open: false, editingId: null, title: "", notes: "", status: "todo",
-  priority: "normal", labels: "", agentId: "", sessionKey: "", templateId: "", comment: "",
+  open: false,
+  editingId: null,
+  title: "",
+  notes: "",
+  status: "todo",
+  priority: "normal",
+  labels: "",
+  agentId: "",
+  sessionKey: "",
+  templateId: "",
+  comment: "",
 };
 
 interface WbDispatchCounts {
-  started: number; failures: number; promoted: number; blocked: number; reclaimed: number; orchestrated: number;
+  started: number;
+  failures: number;
+  promoted: number;
+  blocked: number;
+  reclaimed: number;
+  orchestrated: number;
 }
 
 export default function WorkboardView({
@@ -185,8 +199,12 @@ export default function WorkboardView({
   // 用户交互中不打自动刷新（官方 Dp guard）。
   const interactingRef = useRef(false);
   interactingRef.current =
-    draft.open || !!dragId || dispatching || busy.size > 0 ||
-    detailNote.trim() !== "" || draft.comment.trim() !== "";
+    draft.open ||
+    !!dragId ||
+    dispatching ||
+    busy.size > 0 ||
+    detailNote.trim() !== "" ||
+    draft.comment.trim() !== "";
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
@@ -208,7 +226,7 @@ export default function WorkboardView({
 
   // ---- 过滤管线（官方 Gt 的 a/o） ----
   const agentOptions = useMemo(() => agentFilterOptions(agents, items, t), [agents, items, t]);
-  const agentFilterSafe = sanitizeAgentFilter(agentOptions, agentFilter);   // 官方 Ke
+  const agentFilterSafe = sanitizeAgentFilter(agentOptions, agentFilter); // 官方 Ke
   const baseFilter = (list: WbItem[]) =>
     list
       .filter(({ card }) => showArchived || !card.archived)
@@ -216,6 +234,7 @@ export default function WorkboardView({
       .filter(({ card }) => matchesFilters(card, { query, priority: priorityFilter }));
   const presetFiltered = (p: WbViewPreset) =>
     baseFilter(items.filter(({ card }) => matchesPreset(card, p, agents?.defaultId)));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   const visible = useMemo(
     () => presetFiltered(preset),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,18 +250,30 @@ export default function WorkboardView({
     return map;
   }, [visible, statuses]);
   const visibleStatuses =
-    hideEmpty || preset !== "all" ? statuses.filter((s) => (buckets.get(s)?.length ?? 0) > 0) : statuses;
+    hideEmpty || preset !== "all"
+      ? statuses.filter((s) => (buckets.get(s)?.length ?? 0) > 0)
+      : statuses;
   const archivedHiddenExists = !showArchived && items.some(({ card }) => card.archived);
   const filtersActive =
-    preset !== "all" || query.trim() !== "" || priorityFilter !== "all" || agentFilterSafe !== "all" || archivedHiddenExists;
+    preset !== "all" ||
+    query.trim() !== "" ||
+    priorityFilter !== "all" ||
+    agentFilterSafe !== "all" ||
+    archivedHiddenExists;
   const emptyFiltered = visible.length === 0 && filtersActive;
 
-  const detailItem = detailId && !draft.open ? items.find((i) => i.card.id === detailId) ?? null : null;
-  const detailVisible = detailItem && (!detailItem.card.archived || showArchived) ? detailItem : null;
+  const detailItem =
+    detailId && !draft.open ? (items.find((i) => i.card.id === detailId) ?? null) : null;
+  const detailVisible =
+    detailItem && (!detailItem.card.archived || showArchived) ? detailItem : null;
 
   // ---- 动作 ----
   const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-  const withCard = async (cardId: string, fn: () => Promise<unknown>, opts?: { skipRefresh?: boolean }) => {
+  const withCard = async (
+    cardId: string,
+    fn: () => Promise<unknown>,
+    opts?: { skipRefresh?: boolean },
+  ) => {
     if (busy.has(cardId) || dispatching) return;
     setBusy((prev) => new Set(prev).add(cardId));
     setActionError(null);
@@ -259,9 +290,13 @@ export default function WorkboardView({
       });
     }
   };
-  const doMove = (cardId: string, status: string) =>                        // 官方 _m
-    withCard(cardId, () => moveTask(backend, cardId, status, nextPosition(items, status)));
-  const doDelete = (cardId: string) =>                                      // 官方 vm（官方无确认弹窗）
+  const doMove = (
+    cardId: string,
+    status: string, // 官方 _m
+  ) => withCard(cardId, () => moveTask(backend, cardId, status, nextPosition(items, status)));
+  const doDelete = (
+    cardId: string, // 官方 vm（官方无确认弹窗）
+  ) =>
     withCard(cardId, async () => {
       await deleteTask(backend, cardId);
       if (detailId === cardId) {
@@ -269,21 +304,36 @@ export default function WorkboardView({
         onDetailClose?.();
       }
     });
-  const doArchive = (card: WorkboardCard) =>                                // 官方 ym
-    withCard(card.id, () => archiveTask(backend, card.id, !card.archived));
-  const doAddNote = (cardId: string, body: string, clear: () => void) =>    // 官方 gm
+  const doArchive = (
+    card: WorkboardCard, // 官方 ym
+  ) => withCard(card.id, () => archiveTask(backend, card.id, !card.archived));
+  const doAddNote = (
+    cardId: string,
+    body: string,
+    clear: () => void, // 官方 gm
+  ) =>
     withCard(cardId, async () => {
       await addTaskComment(backend, cardId, body.trim());
       clear();
     });
-  const doStop = (card: WorkboardCard) =>                                   // 官方 Nm
-    withCard(card.id, () => taskAction(backend, card.id, "stop"));
-  const doStart = (card: WorkboardCard, engine: WbEngine | null, mode: "autonomous" | "manual") => // 官方 Mm+Z
-    withCard(card.id, async () => {
-      const r = await runTask(backend, card.id, engine ?? undefined, mode);
-      if (r.sessionKey) onOpenSession(r.sessionKey);
-    }, { skipRefresh: true }).then(() => refresh());
-  const doDispatch = async () => {                                          // 官方 bm
+  const doStop = (
+    card: WorkboardCard, // 官方 Nm
+  ) => withCard(card.id, () => taskAction(backend, card.id, "stop"));
+  const doStart = (
+    card: WorkboardCard,
+    engine: WbEngine | null,
+    mode: "autonomous" | "manual", // 官方 Mm+Z
+  ) =>
+    withCard(
+      card.id,
+      async () => {
+        const r = await runTask(backend, card.id, engine ?? undefined, mode);
+        if (r.sessionKey) onOpenSession(r.sessionKey);
+      },
+      { skipRefresh: true },
+    ).then(() => refresh());
+  const doDispatch = async () => {
+    // 官方 bm
     if (dispatching) return;
     setDispatching(true);
     setActionError(null);
@@ -291,8 +341,12 @@ export default function WorkboardView({
     try {
       const r = await nudgeDispatcher(backend);
       setDispatchSummary({
-        started: r.started ?? 0, failures: r.failures ?? 0, promoted: r.promoted ?? 0,
-        blocked: r.blocked ?? 0, reclaimed: r.reclaimed ?? 0, orchestrated: r.orchestrated ?? 0,
+        started: r.started ?? 0,
+        failures: r.failures ?? 0,
+        promoted: r.promoted ?? 0,
+        blocked: r.blocked ?? 0,
+        reclaimed: r.reclaimed ?? 0,
+        orchestrated: r.orchestrated ?? 0,
       });
       await refresh();
     } catch (e) {
@@ -306,23 +360,39 @@ export default function WorkboardView({
   const openCreate = () => setDraft({ ...EMPTY_DRAFT, open: true });
   const openEdit = (card: WorkboardCard) =>
     setDraft({
-      open: true, editingId: card.id, title: card.title, notes: card.notes ?? "",
-      status: card.status, priority: card.priority, labels: card.labels.join(", "),
-      agentId: card.agentId ?? "", sessionKey: card.sessionKey ?? "",
-      templateId: card.metadata?.templateId ?? "", comment: "",
+      open: true,
+      editingId: card.id,
+      title: card.title,
+      notes: card.notes ?? "",
+      status: card.status,
+      priority: card.priority,
+      labels: card.labels.join(", "),
+      agentId: card.agentId ?? "",
+      sessionKey: card.sessionKey ?? "",
+      templateId: card.metadata?.templateId ?? "",
+      comment: "",
     });
   const closeDraft = () => setDraft(EMPTY_DRAFT);
-  const applyTemplate = (id: string) => {                                   // 官方 bt
+  const applyTemplate = (id: string) => {
+    // 官方 bt
     const tpl = WB_TEMPLATES.find((x) => x.id === id);
     if (!tpl) return;
-    setDraft((d) => ({ ...d, templateId: tpl.id, title: tpl.title, notes: tpl.notes, labels: tpl.labels, priority: tpl.priority }));
+    setDraft((d) => ({
+      ...d,
+      templateId: tpl.id,
+      title: tpl.title,
+      notes: tpl.notes,
+      labels: tpl.labels,
+      priority: tpl.priority,
+    }));
   };
   const submitDraft = async () => {
     if (!draft.title.trim() || draftSaving || dispatching) return;
     if (draft.editingId && busy.has(draft.editingId)) return;
     setDraftSaving(true);
     setActionError(null);
-    const spec: TaskInput = {                                               // 官方 Lp
+    const spec: TaskInput = {
+      // 官方 Lp
       title: draft.title,
       body: draft.notes,
       status: draft.status,
@@ -346,7 +416,11 @@ export default function WorkboardView({
 
   // ---- 顶层空态/禁用态 ----
   if (!board) {
-    return <div className="wb"><p className="muted">{t("common.loading")}</p></div>;
+    return (
+      <div className="wb">
+        <p className="muted">{t("common.loading")}</p>
+      </div>
+    );
   }
   if (board.error && items.length === 0) {
     // 官方 pluginEnabled=false 提示（Workboard 已禁用。启用 <code>…</code>）。
@@ -359,7 +433,9 @@ export default function WorkboardView({
             {t("tasks.wb.disabledHelpEnd")}
           </div>
         ) : (
-          <div className="wb-callout is-danger" role="alert">{board.error}</div>
+          <div className="wb-callout is-danger" role="alert">
+            {board.error}
+          </div>
         )}
       </div>
     );
@@ -368,8 +444,8 @@ export default function WorkboardView({
   const refreshFailed = !!error || !!board.refreshError;
   const displayError = actionError ?? error;
 
-  const draftAgentOpts = agentDraftOptions(agents, draft.agentId, t);       // 官方 Ge
-  const sessionOpts = sessions.filter(sessionOptionOk);                     // 官方 Ie
+  const draftAgentOpts = agentDraftOptions(agents, draft.agentId, t); // 官方 Ge
+  const sessionOpts = sessions.filter(sessionOptionOk); // 官方 Ie
 
   // ---- 卡片渲染（官方 Ut） ----
   const renderCard = (it: WbItem) => {
@@ -387,9 +463,11 @@ export default function WorkboardView({
     const events = (card.events ?? []).slice(-4).reverse();
     const stopVisible = linkedKey ? live : taskActive(lc.task);
     return (
+      // biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure
       <article
         key={card.id}
         className={`wb-card priority-${card.priority}${cardBusy ? " is-busy" : ""}${card.archived ? " is-archived" : ""}${highlighted ? " is-highlight" : ""}`}
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: preserve baseline element role
         role="button"
         tabIndex={0}
         title={t("tasks.wb.viewDetails")}
@@ -407,14 +485,23 @@ export default function WorkboardView({
           setDetailNote("");
         }}
         onDragStart={(e) => {
-          if (dispatching) { e.preventDefault(); return; }
+          if (dispatching) {
+            e.preventDefault();
+            return;
+          }
           setDragId(card.id);
           e.dataTransfer.setData("text/plain", card.id);
         }}
-        onDragEnd={() => { setDragId(null); setDragOver(null); }}
+        onDragEnd={() => {
+          setDragId(null);
+          setDragOver(null);
+        }}
       >
         <div className="wb-card-top">
-          <span className="wb-card-updated" title={t("tasks.wb.detailUpdatedValue", { time: fmtDateTime(card.updatedAt) })}>
+          <span
+            className="wb-card-updated"
+            title={t("tasks.wb.detailUpdatedValue", { time: fmtDateTime(card.updatedAt) })}
+          >
             <IcClock />
             <span>{fmtDateTime(card.updatedAt)}</span>
           </span>
@@ -461,12 +548,16 @@ export default function WorkboardView({
         <h3 className="wb-card-title">{card.title}</h3>
         {card.notes && <p className="wb-card-notes">{card.notes}</p>}
         <div className="wb-card-chips">
-          <span className={`wb-chip wb-chip--priority-${card.priority}`}>{priorityLabel(card.priority, t)}</span>
+          <span className={`wb-chip wb-chip--priority-${card.priority}`}>
+            {priorityLabel(card.priority, t)}
+          </span>
           <span
             className="wb-chip wb-chip--agent"
-            title={card.agentId
-              ? t("tasks.wb.agentLinked", { agent: agentChipLabel(card, agents, t) })
-              : t("tasks.wb.agentDefaultLinked", { agent: agentChipLabel(card, agents, t) })}
+            title={
+              card.agentId
+                ? t("tasks.wb.agentLinked", { agent: agentChipLabel(card, agents, t) })
+                : t("tasks.wb.agentDefaultLinked", { agent: agentChipLabel(card, agents, t) })
+            }
           >
             {agentChipLabel(card, agents, t)}
           </span>
@@ -474,49 +565,89 @@ export default function WorkboardView({
           {live && <span className="wb-chip wb-chip--live">{t("tasks.wb.live")}</span>}
         </div>
         <div className="wb-card-meta">
-        <div className="wb-lifecycle-row">
-          <span className={`wb-lifecycle wb-lifecycle--${tone.tone}`}>
-            {taskLine
-              ? t(`tasks.wb.${taskStatusKey(taskLine)}`)
-              : lc.state !== "stale" && card.execution
-                ? `${card.execution.engine ?? ""} ${card.execution.mode ?? ""}`.trim() || t(`tasks.wb.${tone.labelKey}`)
-                : t(`tasks.wb.${tone.labelKey}`)}
-          </span>
-          <span className="wb-lifecycle-detail">
-            {taskLine ? taskSummary(taskLine) : lc.state === "stale" ? t(`tasks.wb.${tone.detailKey}`) : lc.session?.name ?? t(`tasks.wb.${tone.detailKey}`)}
-          </span>
-        </div>
-        {deps.parents.length > 0 && (
-          <div className="wb-deps" title={deps.blockedParents.length
-            ? t("tasks.wb.dependenciesBlockedTitle", { parents: deps.blockedParents.map((p) => p.missing ? t("tasks.wb.dependencyMissing", { parent: p.title }) : `${p.title} (${p.status ? statusLabel(p.status, t) : t("tasks.wb.unknownStatus")})`).join(", ") })
-            : t("tasks.wb.dependenciesReadyTitle", { count: deps.parents.length })}>
-            {deps.blockedParents.length > 0 ? (
-              <span className="wb-dep wb-dep--blocked"><IcAlert />{t("tasks.wb.dependenciesBlocked", { count: deps.blockedParents.length })}</span>
-            ) : (
-              <span className="wb-dep">{t("tasks.wb.dependenciesReady", { count: deps.parents.length })}</span>
-            )}
+          <div className="wb-lifecycle-row">
+            <span className={`wb-lifecycle wb-lifecycle--${tone.tone}`}>
+              {taskLine
+                ? t(`tasks.wb.${taskStatusKey(taskLine)}`)
+                : lc.state !== "stale" && card.execution
+                  ? `${card.execution.engine ?? ""} ${card.execution.mode ?? ""}`.trim() ||
+                    t(`tasks.wb.${tone.labelKey}`)
+                  : t(`tasks.wb.${tone.labelKey}`)}
+            </span>
+            <span className="wb-lifecycle-detail">
+              {taskLine
+                ? taskSummary(taskLine)
+                : lc.state === "stale"
+                  ? t(`tasks.wb.${tone.detailKey}`)
+                  : (lc.session?.name ?? t(`tasks.wb.${tone.detailKey}`))}
+            </span>
           </div>
-        )}
-        {card.labels.length > 0 && (
-          <div className="wb-labels">{card.labels.map((l) => <span key={l} className="wb-label">{l}</span>)}</div>
-        )}
-        {badges.length > 0 && (
-          <div className="wb-badges">
-            {badges.map((b, i) => (
-              <span key={i} className={`wb-badge${b.warning ? " is-warning" : ""}`} title={b.title}>
-                {b.warning && <IcAlert />}{b.text}
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="wb-card-session">{linkedKey ?? t("tasks.wb.noLinkedSession")}</div>
+          {deps.parents.length > 0 && (
+            <div
+              className="wb-deps"
+              title={
+                deps.blockedParents.length
+                  ? t("tasks.wb.dependenciesBlockedTitle", {
+                      parents: deps.blockedParents
+                        .map((p) =>
+                          p.missing
+                            ? t("tasks.wb.dependencyMissing", { parent: p.title })
+                            : `${p.title} (${p.status ? statusLabel(p.status, t) : t("tasks.wb.unknownStatus")})`,
+                        )
+                        .join(", "),
+                    })
+                  : t("tasks.wb.dependenciesReadyTitle", { count: deps.parents.length })
+              }
+            >
+              {deps.blockedParents.length > 0 ? (
+                <span className="wb-dep wb-dep--blocked">
+                  <IcAlert />
+                  {t("tasks.wb.dependenciesBlocked", { count: deps.blockedParents.length })}
+                </span>
+              ) : (
+                <span className="wb-dep">
+                  {t("tasks.wb.dependenciesReady", { count: deps.parents.length })}
+                </span>
+              )}
+            </div>
+          )}
+          {card.labels.length > 0 && (
+            <div className="wb-labels">
+              {card.labels.map((l) => (
+                <span key={l} className="wb-label">
+                  {l}
+                </span>
+              ))}
+            </div>
+          )}
+          {badges.length > 0 && (
+            <div className="wb-badges">
+              {badges.map((b, i) => (
+                <span
+                  // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                  key={i}
+                  className={`wb-badge${b.warning ? " is-warning" : ""}`}
+                  title={b.title}
+                >
+                  {b.warning && <IcAlert />}
+                  {b.text}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="wb-card-session">{linkedKey ?? t("tasks.wb.noLinkedSession")}</div>
         </div>
         {events.length > 0 && (
           <ol className="wb-events" aria-label={t("tasks.wb.eventsLabel")}>
             {events.map((ev, i) => (
               <li key={ev.id ?? i}>
                 <span>{eventLabel(ev, t)}</span>
-                <time>{new Date(ev.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</time>
+                <time>
+                  {new Date(ev.at).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </time>
               </li>
             ))}
           </ol>
@@ -527,7 +658,10 @@ export default function WorkboardView({
             type="button"
             title={t("tasks.wb.viewDetails")}
             aria-label={t("tasks.wb.viewDetails")}
-            onClick={() => { setDetailId(card.id); setDetailNote(""); }}
+            onClick={() => {
+              setDetailId(card.id);
+              setDetailNote("");
+            }}
           >
             <IcPanelRight />
           </button>
@@ -586,7 +720,11 @@ export default function WorkboardView({
           aria-label={`${t("tasks.wb.fieldStatus")}: ${card.title}`}
           onChange={(e) => void doMove(card.id, e.currentTarget.value)}
         >
-          {list.map((s) => <option key={s} value={s}>{statusLabel(s, t)}</option>)}
+          {list.map((s) => (
+            <option key={s} value={s}>
+              {statusLabel(s, t)}
+            </option>
+          ))}
         </select>
       </label>
     );
@@ -595,12 +733,17 @@ export default function WorkboardView({
   // Run/Open 引擎控件（官方 Z/Ft）。
   function renderStartControls(card: WorkboardCard) {
     const cardBusy = busy.has(card.id) || dispatching;
-    const disabledReason = (engine: WbEngine | null) => (engine ? engineDisabledReason(card, agents, t) : null);
+    const disabledReason = (engine: WbEngine | null) =>
+      engine ? engineDisabledReason(card, agents, t) : null;
     const btn = (engine: WbEngine | null, mode: "autonomous" | "manual") => {
       const reason = disabledReason(engine);
-      const label = reason ?? (engine
-        ? t(mode === "autonomous" ? "tasks.wb.runEngine" : "tasks.wb.openEngine", { engine: t(engine === "codex" ? "tasks.wb.engineOpenAI" : "tasks.wb.engineClaude") })
-        : t("tasks.wb.runDefaultAgent"));
+      const label =
+        reason ??
+        (engine
+          ? t(mode === "autonomous" ? "tasks.wb.runEngine" : "tasks.wb.openEngine", {
+              engine: t(engine === "codex" ? "tasks.wb.engineOpenAI" : "tasks.wb.engineClaude"),
+            })
+          : t("tasks.wb.runDefaultAgent"));
       return (
         <button
           key={`${engine ?? "default"}:${mode}`}
@@ -640,12 +783,20 @@ export default function WorkboardView({
 
   // 详情抽屉分节列表（官方 $：取末 6 条）。
   const detailList = (title: string, rows: string[]) => {
-    const list = rows.map((r) => r.trim()).filter(Boolean).slice(-6);
+    const list = rows
+      .map((r) => r.trim())
+      .filter(Boolean)
+      .slice(-6);
     if (!list.length) return null;
     return (
       <section className="drawer-wb-section">
         <h4>{title}</h4>
-        <ol className="wb-detail-list">{list.map((r, i) => <li key={i}>{r}</li>)}</ol>
+        <ol className="wb-detail-list">
+          {list.map((r, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+            <li key={i}>{r}</li>
+          ))}
+        </ol>
       </section>
     );
   };
@@ -674,14 +825,25 @@ export default function WorkboardView({
           </Select>
         </span>
         <span className="wb-select wb-select--priority" title={t("tasks.wb.allPriorities")}>
-          <Select value={priorityFilter} onChange={(v) => setPriorityFilter(v as WorkboardPriority | "all")}>
+          <Select
+            value={priorityFilter}
+            onChange={(v) => setPriorityFilter(v as WorkboardPriority | "all")}
+          >
             <Option value="all">{t("tasks.wb.allPriorities")}</Option>
-            {WB_PRIORITIES.map((p) => <Option key={p} value={p}>{priorityLabel(p, t)}</Option>)}
+            {WB_PRIORITIES.map((p) => (
+              <Option key={p} value={p}>
+                {priorityLabel(p, t)}
+              </Option>
+            ))}
           </Select>
         </span>
         <span className="wb-select wb-select--agent" title={t("tasks.wb.agentFilter")}>
           <Select value={agentFilterSafe} onChange={setAgentFilter}>
-            {agentOptions.map((o) => <Option key={o.id} value={o.id}>{o.label}</Option>)}
+            {agentOptions.map((o) => (
+              <Option key={o.id} value={o.id}>
+                {o.label}
+              </Option>
+            ))}
           </Select>
         </span>
         <span className="wb-bar-end">
@@ -707,8 +869,18 @@ export default function WorkboardView({
 
       {/* ---- 视图行：左＝健康分诊筛选（官方 Rt），右＝视图开关。语义分层，不再混进主行。 ---- */}
       <div className="wb-bar2">
+        {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute */}
         <div className="wb-health" aria-label={t("tasks.wb.healthLabel")}>
-          {(["running", "blocked", "stale", "readyUnassigned", "missingProof", "failedAttempts"] as WbHealthKind[]).map((k) => (
+          {(
+            [
+              "running",
+              "blocked",
+              "stale",
+              "readyUnassigned",
+              "missingProof",
+              "failedAttempts",
+            ] as WbHealthKind[]
+          ).map((k) => (
             <button
               key={k}
               className={`wb-health-item wb-health-item--${k}${highlight === k ? " is-active" : ""}${health[k] === 0 ? " is-empty" : ""}`}
@@ -716,7 +888,8 @@ export default function WorkboardView({
               aria-pressed={highlight === k}
               onClick={() => setHighlight((prev) => (prev === k ? null : k))}
             >
-              <strong>{health[k]}</strong>{t(`tasks.wb.health${k.charAt(0).toUpperCase()}${k.slice(1)}`)}
+              <strong>{health[k]}</strong>
+              {t(`tasks.wb.health${k.charAt(0).toUpperCase()}${k.slice(1)}`)}
             </button>
           ))}
         </div>
@@ -729,11 +902,16 @@ export default function WorkboardView({
               disabled={loading || dispatching || busy.size > 0}
               onClick={() => void refresh({ diagnostics: true })}
             >
-              {loading ? t("common.refreshing", { defaultValue: t("common.loading") }) : t("common.refresh")}
+              {loading
+                ? t("common.refreshing", { defaultValue: t("common.loading") })
+                : t("common.refresh")}
             </button>
           )}
           {lastRefreshAt !== null ? (
-            <span className={`wb-refresh-status${refreshFailed ? " is-error" : ""}`} title={refreshFailed ? t("tasks.wb.refreshError") : ""}>
+            <span
+              className={`wb-refresh-status${refreshFailed ? " is-error" : ""}`}
+              title={refreshFailed ? t("tasks.wb.refreshError") : ""}
+            >
               {t("tasks.wb.lastRefreshed", { time: fmtTime(lastRefreshAt) })}
             </span>
           ) : refreshFailed ? (
@@ -756,6 +934,7 @@ export default function WorkboardView({
           >
             {t("tasks.wb.hideEmptyColumns")}
           </button>
+          {/* biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure */}
           <span className="wb-layout-toggle" role="group" aria-label={t("tasks.wb.layout")}>
             <button
               className={`ui-toggle ui-toggle--icon${layout === "compact" ? " is-on" : ""}`}
@@ -776,12 +955,15 @@ export default function WorkboardView({
               <IcLayoutComfortable />
             </button>
           </span>
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: preserve baseline label markup */}
           <label className="wb-auto-refresh">
             <span>{t("tasks.wb.autoRefresh")}</span>
             <span className="wb-select wb-select--auto">
               <Select value={String(autoMs)} onChange={(v) => setAutoMs(Number(v))}>
                 {WB_AUTO_REFRESH.map((o) => (
-                  <Option key={o.value} value={String(o.value)}>{t(`tasks.wb.${o.labelKey}`)}</Option>
+                  <Option key={o.value} value={String(o.value)}>
+                    {t(`tasks.wb.${o.labelKey}`)}
+                  </Option>
                 ))}
               </Select>
             </span>
@@ -789,11 +971,20 @@ export default function WorkboardView({
         </div>
       </div>
 
-      {displayError && <div className="wb-callout is-danger" role="alert">{displayError}</div>}
+      {displayError && (
+        <div className="wb-callout is-danger" role="alert">
+          {displayError}
+        </div>
+      )}
       {dispatchSummary && (
         <div className="wb-callout">
-          {dispatchSummary.started + dispatchSummary.failures + dispatchSummary.promoted +
-            dispatchSummary.blocked + dispatchSummary.reclaimed + dispatchSummary.orchestrated === 0
+          {dispatchSummary.started +
+            dispatchSummary.failures +
+            dispatchSummary.promoted +
+            dispatchSummary.blocked +
+            dispatchSummary.reclaimed +
+            dispatchSummary.orchestrated ===
+          0
             ? t("tasks.wb.dispatchSummaryEmpty")
             : t("tasks.wb.dispatchSummary", { ...dispatchSummary })}
         </div>
@@ -806,10 +997,13 @@ export default function WorkboardView({
           <span>{t("tasks.wb.emptyFilteredHint")}</span>
         </div>
       ) : (
-        <div className={`wb-board wb-board--${layout}${visibleStatuses.length === 1 ? " wb-board--single-column" : ""}`}>
+        <div
+          className={`wb-board wb-board--${layout}${visibleStatuses.length === 1 ? " wb-board--single-column" : ""}`}
+        >
           {visibleStatuses.map((s) => {
             const cards = buckets.get(s) ?? [];
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
               <section
                 key={s}
                 className={`wb-column wb-column--${s}${dragId && dragOver === s ? " is-drop" : ""}`}
@@ -831,7 +1025,11 @@ export default function WorkboardView({
                   <span>{cards.length}</span>
                 </div>
                 <div className="wb-column-cards">
-                  {cards.length ? cards.map(renderCard) : <div className="wb-column-empty">{t("tasks.wb.emptyColumn")}</div>}
+                  {cards.length ? (
+                    cards.map(renderCard)
+                  ) : (
+                    <div className="wb-column-empty">{t("tasks.wb.emptyColumn")}</div>
+                  )}
                 </div>
               </section>
             );
@@ -846,7 +1044,7 @@ export default function WorkboardView({
         title={t(draft.editingId ? "tasks.wb.editCard" : "tasks.wb.newCard")}
         subtitle={t(draft.editingId ? "tasks.wb.editCardHelp" : "tasks.wb.newCardHelp")}
         width={920}
-        footer={(
+        footer={
           <>
             <button
               className="wb-btn-primary"
@@ -856,11 +1054,14 @@ export default function WorkboardView({
             >
               {t(draft.editingId ? "common.save" : "common.create")}
             </button>
-            <button className="wb-btn" type="button" onClick={closeDraft}>{t("common.cancel")}</button>
+            <button className="wb-btn" type="button" onClick={closeDraft}>
+              {t("common.cancel")}
+            </button>
           </>
-        )}
+        }
       >
         {!draft.editingId && (
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
           <div className="wb-template-strip" aria-label={t("tasks.wb.templatesLabel")}>
             {WB_TEMPLATES.map((tpl) => (
               <button
@@ -893,23 +1094,45 @@ export default function WorkboardView({
         <div className="wb-modal-grid">
           <Field label={t("tasks.wb.fieldStatus")}>
             <Select value={draft.status} onChange={(v) => setDraft((d) => ({ ...d, status: v }))}>
-              {statuses.map((s) => <Option key={s} value={s}>{statusLabel(s, t)}</Option>)}
+              {statuses.map((s) => (
+                <Option key={s} value={s}>
+                  {statusLabel(s, t)}
+                </Option>
+              ))}
             </Select>
           </Field>
           <Field label={t("tasks.wb.fieldPriority")}>
-            <Select value={draft.priority} onChange={(v) => setDraft((d) => ({ ...d, priority: v as WorkboardPriority }))}>
-              {WB_PRIORITIES.map((p) => <Option key={p} value={p}>{priorityLabel(p, t)}</Option>)}
+            <Select
+              value={draft.priority}
+              onChange={(v) => setDraft((d) => ({ ...d, priority: v as WorkboardPriority }))}
+            >
+              {WB_PRIORITIES.map((p) => (
+                <Option key={p} value={p}>
+                  {priorityLabel(p, t)}
+                </Option>
+              ))}
             </Select>
           </Field>
           <Field label={t("tasks.wb.fieldAgent")}>
             <Select value={draft.agentId} onChange={(v) => setDraft((d) => ({ ...d, agentId: v }))}>
-              {draftAgentOpts.map((o) => <Option key={o.id} value={o.id}>{o.label}</Option>)}
+              {draftAgentOpts.map((o) => (
+                <Option key={o.id} value={o.id}>
+                  {o.label}
+                </Option>
+              ))}
             </Select>
           </Field>
           <Field label={t("tasks.wb.fieldSession")}>
-            <Select value={draft.sessionKey} onChange={(v) => setDraft((d) => ({ ...d, sessionKey: v }))}>
+            <Select
+              value={draft.sessionKey}
+              onChange={(v) => setDraft((d) => ({ ...d, sessionKey: v }))}
+            >
               <Option value="">{t("tasks.wb.noLinkedSession")}</Option>
-              {sessionOpts.map((s) => <Option key={s.key} value={s.key}>{sessionDisplay(s)}</Option>)}
+              {sessionOpts.map((s) => (
+                <Option key={s.key} value={s.key}>
+                  {sessionDisplay(s)}
+                </Option>
+              ))}
               {draft.sessionKey && !sessionOpts.some((s) => s.key === draft.sessionKey) && (
                 <Option value={draft.sessionKey}>{draft.sessionKey}</Option>
               )}
@@ -925,224 +1148,372 @@ export default function WorkboardView({
             </Field>
           </div>
         </div>
-        {draft.editingId && (() => {
-          const editing = items.find((i) => i.card.id === draft.editingId)?.card;
-          const comments = editing?.metadata?.comments ?? [];
-          const editBusy = draftSaving || dispatching || (draft.editingId ? busy.has(draft.editingId) : false);
-          return (
-            <section aria-label={t("tasks.wb.badgeComments", { count: comments.length })}>
-              <Field label={t("tasks.wb.badgeComments", { count: comments.length })}>
-                <>
-                  {comments.length > 0 && (
-                    <ol className="wb-comments-list">{comments.map((c) => <li key={c.id}>{c.body}</li>)}</ol>
-                  )}
-                  <TextArea
-                    rows={2}
-                    maxLength={2000}
-                    value={draft.comment}
-                    onChange={(e) => setDraft((d) => ({ ...d, comment: e.target.value }))}
-                  />
-                  <div className="wb-modal-actions">
-                    <button
-                      className="wb-btn"
-                      type="button"
-                      disabled={editBusy || !draft.comment.trim()}
-                      onClick={() => void doAddNote(draft.editingId!, draft.comment, () => setDraft((d) => ({ ...d, comment: "" })))}
-                    >
-                      <IcPlus /> {t("common.create")}
-                    </button>
-                  </div>
-                </>
-              </Field>
-            </section>
-          );
-        })()}
+        {draft.editingId &&
+          (() => {
+            const editing = items.find((i) => i.card.id === draft.editingId)?.card;
+            const comments = editing?.metadata?.comments ?? [];
+            const editBusy =
+              draftSaving || dispatching || (draft.editingId ? busy.has(draft.editingId) : false);
+            return (
+              <section aria-label={t("tasks.wb.badgeComments", { count: comments.length })}>
+                <Field label={t("tasks.wb.badgeComments", { count: comments.length })}>
+                  <>
+                    {comments.length > 0 && (
+                      <ol className="wb-comments-list">
+                        {comments.map((c) => (
+                          <li key={c.id}>{c.body}</li>
+                        ))}
+                      </ol>
+                    )}
+                    <TextArea
+                      rows={2}
+                      maxLength={2000}
+                      value={draft.comment}
+                      onChange={(e) => setDraft((d) => ({ ...d, comment: e.target.value }))}
+                    />
+                    <div className="wb-modal-actions">
+                      <button
+                        className="wb-btn"
+                        type="button"
+                        disabled={editBusy || !draft.comment.trim()}
+                        onClick={() =>
+                          void doAddNote(draft.editingId!, draft.comment, () =>
+                            setDraft((d) => ({ ...d, comment: "" })),
+                          )
+                        }
+                      >
+                        <IcPlus /> {t("common.create")}
+                      </button>
+                    </div>
+                  </>
+                </Field>
+              </section>
+            );
+          })()}
       </Modal>
 
       {/* ---- 详情抽屉（官方 It） ---- */}
       <Modal
         open={!!detailVisible}
-        onClose={() => { setDetailId(null); setDetailNote(""); onDetailClose?.(); }}
-        title={detailVisible ? (
-          <span>
-            <span className={`wb-chip wb-chip--priority-${detailVisible.card.priority}`} style={{ marginRight: 8 }}>
-              {priorityLabel(detailVisible.card.priority, t)}
+        onClose={() => {
+          setDetailId(null);
+          setDetailNote("");
+          onDetailClose?.();
+        }}
+        title={
+          detailVisible ? (
+            <span>
+              <span
+                className={`wb-chip wb-chip--priority-${detailVisible.card.priority}`}
+                style={{ marginRight: 8 }}
+              >
+                {priorityLabel(detailVisible.card.priority, t)}
+              </span>
+              {detailVisible.card.title}
             </span>
-            {detailVisible.card.title}
-          </span>
-        ) : ""}
+          ) : (
+            ""
+          )
+        }
         subtitle={detailVisible ? t("tasks.wb.detailTitle") : undefined}
         width={560}
       >
-        {detailVisible && (() => {
-          const { card } = detailVisible;
-          const cardBusy = busy.has(card.id) || dispatching;
-          const lc = lifecycleOf(card);
-          const tone = lifecycleTone(lc.state);
-          const md = card.metadata ?? {};
-          const deps = dependenciesOf(card, items);
-          const linkedKey = cardSessionKey(card);
-          const live = isLive(card);
-          const taskLine = lc.task && taskConsistent(lc.task, lc.state) ? lc.task : null;
-          const events = (card.events ?? []).slice(-6).reverse();
-          const comments = md.comments ?? [];
-          const auto = md.automation;
-          const stopVisible = linkedKey ? live : taskActive(lc.task);
-          return (
-            <>
-              <div className="wb-lifecycle-row" style={{ marginBottom: 10 }}>
-                <span className={`wb-lifecycle wb-lifecycle--${tone.tone}`}>
-                  {taskLine ? t(`tasks.wb.${taskStatusKey(taskLine)}`) : t(`tasks.wb.${tone.labelKey}`)}
-                </span>
-                <span className="wb-lifecycle-detail">
-                  {taskLine ? taskSummary(taskLine) : lc.session?.name ?? t(`tasks.wb.${tone.detailKey}`)}
-                </span>
-              </div>
-              <div className="wb-detail-grid">
-                <div className="wb-detail-row"><span>{t("tasks.wb.fieldStatus")}</span><strong>{statusLabel(card.status, t)}</strong></div>
-                <div className="wb-detail-row"><span>{t("tasks.wb.fieldAgent")}</span><strong>{card.agentId ?? t("tasks.wb.defaultAgent")}</strong></div>
-                {(lc.task?.taskId ?? card.taskId) && (
-                  <div className="wb-detail-row"><span>{t("tasks.wb.detailTask")}</span><strong>{lc.task?.taskId ?? card.taskId}</strong></div>
-                )}
-                {lc.task?.runtime && (
-                  <div className="wb-detail-row"><span>{t("tasks.wb.taskRuntime")}</span><strong>{lc.task.runtime}</strong></div>
-                )}
-                {lc.task?.terminalOutcome && (
-                  <div className="wb-detail-row"><span>{t("tasks.wb.taskTerminalOutcome")}</span><strong>{lc.task.terminalOutcome}</strong></div>
-                )}
-                {lc.task?.deliveryStatus && (
-                  <div className="wb-detail-row">
-                    <span>{t("tasks.wb.taskDeliveryStatus")}</span>
-                    <strong className={lc.task.deliveryStatus === "failed" ? "status-error" : undefined}>
-                      {lc.task.deliveryStatus === "failed" ? t("tasks.wb.taskResultNotDelivered") : lc.task.deliveryStatus}
-                    </strong>
-                  </div>
-                )}
-                {taskDateTime(lc.task?.startedAt) && (
-                  <div className="wb-detail-row"><span>{t("tasks.wb.taskStarted")}</span><strong>{taskDateTime(lc.task?.startedAt)}</strong></div>
-                )}
-                {taskDateTime(lc.task?.endedAt) && (
-                  <div className="wb-detail-row"><span>{t("tasks.wb.taskEnded")}</span><strong>{taskDateTime(lc.task?.endedAt)}</strong></div>
-                )}
-                {linkedKey && <div className="wb-detail-row"><span>{t("tasks.wb.fieldSession")}</span><strong>{linkedKey}</strong></div>}
-                {cardRunId(card) && <div className="wb-detail-row"><span>{t("tasks.wb.detailRun")}</span><strong>{cardRunId(card)}</strong></div>}
-                <div className="wb-detail-row"><span>{t("tasks.wb.detailUpdated")}</span><strong>{fmtDateTime(card.updatedAt)}</strong></div>
-              </div>
-              {card.notes && (
-                <section className="drawer-wb-section">
-                  <h4>{t("tasks.wb.fieldNotes")}</h4>
-                  <p style={{ whiteSpace: "pre-line", margin: 0 }}>{card.notes}</p>
-                </section>
-              )}
-              {deps.parents.length > 0 && (
-                <section className="drawer-wb-section">
-                  <h4>{t("tasks.wb.dependencies")}</h4>
-                  <ul className="wb-detail-list wb-detail-deps" style={{ listStyle: "none", paddingLeft: 0 }}>
-                    {deps.parents.map((p) => (
-                      <li key={p.id} className={p.done ? "is-done" : "is-blocked"}>
-                        {!p.done && <IcAlert />} {p.title} —{" "}
-                        {p.missing ? t("tasks.wb.dependencyStatusMissing") : p.status ? statusLabel(p.status, t) : t("tasks.wb.unknownStatus")}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {detailList(t("tasks.wb.fieldLabels"), card.labels)}
-              {detailList(
-                t("tasks.wb.badgeAttempts", { count: (md.attempts ?? []).length }),
-                (md.attempts ?? []).map((a) => [a.status, a.model, a.sessionKey, a.error].filter(Boolean).join(" - ")),
-              )}
-              {detailList(
-                t("tasks.wb.badgeLinks", { count: (md.links ?? []).length }),
-                (md.links ?? []).map((l) => [l.type, l.title, l.targetCardId, l.url].filter(Boolean).join(" - ")),
-              )}
-              {detailList(
-                t("tasks.wb.detailProof"),
-                (md.proof ?? []).map((p) => [p.status, p.label, p.command, p.url, p.note].filter(Boolean).join(" - ")),
-              )}
-              {detailList(
-                t("tasks.wb.badgeArtifacts", { count: (md.artifacts ?? []).length }),
-                (md.artifacts ?? []).map((a) => [a.label, a.url, a.path, a.mimeType].filter(Boolean).join(" - ")),
-              )}
-              {detailList(
-                t("tasks.wb.badgeAttachments", { count: (md.attachments ?? []).length }),
-                (md.attachments ?? []).map((a) => [a.fileName, a.mimeType, a.note].filter(Boolean).join(" - ")),
-              )}
-              {detailList(t("tasks.wb.detailDiagnostics"), (md.diagnostics ?? []).map((d) => `${d.severity}: ${d.title}`))}
-              {detailList(t("tasks.wb.detailWorkerLogs"), (md.workerLogs ?? []).map((l) => `${l.level}: ${l.message}`))}
-              {md.workerProtocol &&
-                detailList(t("tasks.wb.detailWorkerProtocol"), [
-                  md.workerProtocol.state,
-                  md.workerProtocol.detail ?? "",
-                  md.workerProtocol.updatedAt ? t("tasks.wb.detailUpdatedValue", { time: fmtDateTime(md.workerProtocol.updatedAt) }) : "",
-                ])}
-              {auto &&
-                detailList(t("tasks.wb.detailAutomation"), [
-                  auto.tenant ? t("tasks.wb.detailAutomationTenant", { tenant: auto.tenant }) : "",
-                  auto.boardId ? t("tasks.wb.detailAutomationBoard", { board: auto.boardId }) : "",
-                  auto.skills?.length ? t("tasks.wb.detailAutomationSkills", { skills: auto.skills.join(", ") }) : "",
-                  auto.workspace ? t("tasks.wb.detailAutomationWorkspace", { workspace: [auto.workspace.kind, auto.workspace.path, auto.workspace.branch].filter(Boolean).join(" ") }) : "",
-                  auto.dispatchCount ? t("tasks.wb.badgeDispatches", { count: auto.dispatchCount }) : "",
-                  auto.lastDispatchAt ? t("tasks.wb.detailUpdatedValue", { time: fmtDateTime(auto.lastDispatchAt) }) : "",
-                  auto.summary ? t("tasks.wb.detailAutomationSummary", { summary: auto.summary }) : "",
-                ])}
-              {detailList(t("tasks.wb.eventsLabel"), events.map((ev) => `${eventLabel(ev, t)} ${fmtDateTime(ev.at)}`))}
-              <section className="drawer-wb-section">
-                <h4>{t("tasks.wb.detailOperatorNotes")}</h4>
-                {comments.length ? (
-                  <ol className="wb-detail-list">{comments.slice(-6).map((c) => <li key={c.id}>{c.body}</li>)}</ol>
-                ) : (
-                  <p className="muted" style={{ margin: 0 }}>{t("tasks.wb.detailNoNotes")}</p>
-                )}
-                <textarea
-                  className="wb-note-input"
-                  maxLength={2000}
-                  placeholder={t("tasks.wb.detailNotePlaceholder")}
-                  value={detailNote}
-                  onChange={(e) => setDetailNote(e.target.value)}
-                />
-                <div className="wb-detail-actions">
-                  <button
-                    className="wb-btn"
-                    type="button"
-                    disabled={cardBusy || !detailNote.trim()}
-                    onClick={() => void doAddNote(card.id, detailNote, () => setDetailNote(""))}
-                  >
-                    <IcPlus /> {t("tasks.wb.detailAddNote")}
-                  </button>
+        {detailVisible &&
+          (() => {
+            const { card } = detailVisible;
+            const cardBusy = busy.has(card.id) || dispatching;
+            const lc = lifecycleOf(card);
+            const tone = lifecycleTone(lc.state);
+            const md = card.metadata ?? {};
+            const deps = dependenciesOf(card, items);
+            const linkedKey = cardSessionKey(card);
+            const live = isLive(card);
+            const taskLine = lc.task && taskConsistent(lc.task, lc.state) ? lc.task : null;
+            const events = (card.events ?? []).slice(-6).reverse();
+            const comments = md.comments ?? [];
+            const auto = md.automation;
+            const stopVisible = linkedKey ? live : taskActive(lc.task);
+            return (
+              <>
+                <div className="wb-lifecycle-row" style={{ marginBottom: 10 }}>
+                  <span className={`wb-lifecycle wb-lifecycle--${tone.tone}`}>
+                    {taskLine
+                      ? t(`tasks.wb.${taskStatusKey(taskLine)}`)
+                      : t(`tasks.wb.${tone.labelKey}`)}
+                  </span>
+                  <span className="wb-lifecycle-detail">
+                    {taskLine
+                      ? taskSummary(taskLine)
+                      : (lc.session?.name ?? t(`tasks.wb.${tone.detailKey}`))}
+                  </span>
                 </div>
-              </section>
-              <section className="drawer-wb-section">
-                <div className="wb-detail-actions">
-                  {!card.archived && (
-                    <button className="wb-btn" type="button" disabled={dispatching} onClick={() => openEdit(card)}>
-                      <IcEdit /> {t("tasks.wb.editCard")}
-                    </button>
+                <div className="wb-detail-grid">
+                  <div className="wb-detail-row">
+                    <span>{t("tasks.wb.fieldStatus")}</span>
+                    <strong>{statusLabel(card.status, t)}</strong>
+                  </div>
+                  <div className="wb-detail-row">
+                    <span>{t("tasks.wb.fieldAgent")}</span>
+                    <strong>{card.agentId ?? t("tasks.wb.defaultAgent")}</strong>
+                  </div>
+                  {(lc.task?.taskId ?? card.taskId) && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.detailTask")}</span>
+                      <strong>{lc.task?.taskId ?? card.taskId}</strong>
+                    </div>
                   )}
-                  <button className="wb-btn" type="button" disabled={cardBusy} onClick={() => void doArchive(card)}>
-                    {card.archived ? <IcArchiveRestore /> : <IcArchive />}
-                    {t(card.archived ? "tasks.wb.unarchiveCard" : "tasks.wb.archiveCard")}
-                  </button>
-                  {renderMoveSelect(detailVisible, cardBusy, true)}
-                  {stopVisible && (
-                    <button className="wb-btn" type="button" disabled={cardBusy} onClick={() => void doStop(card)}>
-                      <IcStop /> {t("tasks.wb.stopSession")}
-                    </button>
+                  {lc.task?.runtime && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.taskRuntime")}</span>
+                      <strong>{lc.task.runtime}</strong>
+                    </div>
+                  )}
+                  {lc.task?.terminalOutcome && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.taskTerminalOutcome")}</span>
+                      <strong>{lc.task.terminalOutcome}</strong>
+                    </div>
+                  )}
+                  {lc.task?.deliveryStatus && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.taskDeliveryStatus")}</span>
+                      <strong
+                        className={lc.task.deliveryStatus === "failed" ? "status-error" : undefined}
+                      >
+                        {lc.task.deliveryStatus === "failed"
+                          ? t("tasks.wb.taskResultNotDelivered")
+                          : lc.task.deliveryStatus}
+                      </strong>
+                    </div>
+                  )}
+                  {taskDateTime(lc.task?.startedAt) && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.taskStarted")}</span>
+                      <strong>{taskDateTime(lc.task?.startedAt)}</strong>
+                    </div>
+                  )}
+                  {taskDateTime(lc.task?.endedAt) && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.taskEnded")}</span>
+                      <strong>{taskDateTime(lc.task?.endedAt)}</strong>
+                    </div>
                   )}
                   {linkedKey && (
-                    <button className="wb-btn" type="button" onClick={() => onOpenSession(linkedKey)}>
-                      <IcMessage /> {t("tasks.wb.openSession")}
-                    </button>
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.fieldSession")}</span>
+                      <strong>{linkedKey}</strong>
+                    </div>
                   )}
-                  <button className="wb-btn wb-btn-danger" type="button" disabled={cardBusy} onClick={() => void doDelete(card.id)}>
-                    <IcTrash /> {t("tasks.wb.deleteCard")}
-                  </button>
+                  {cardRunId(card) && (
+                    <div className="wb-detail-row">
+                      <span>{t("tasks.wb.detailRun")}</span>
+                      <strong>{cardRunId(card)}</strong>
+                    </div>
+                  )}
+                  <div className="wb-detail-row">
+                    <span>{t("tasks.wb.detailUpdated")}</span>
+                    <strong>{fmtDateTime(card.updatedAt)}</strong>
+                  </div>
                 </div>
-                {showStartControls(card) && <div style={{ marginTop: 10 }}>{renderStartControls(card)}</div>}
-              </section>
-            </>
-          );
-        })()}
+                {card.notes && (
+                  <section className="drawer-wb-section">
+                    <h4>{t("tasks.wb.fieldNotes")}</h4>
+                    <p style={{ whiteSpace: "pre-line", margin: 0 }}>{card.notes}</p>
+                  </section>
+                )}
+                {deps.parents.length > 0 && (
+                  <section className="drawer-wb-section">
+                    <h4>{t("tasks.wb.dependencies")}</h4>
+                    <ul
+                      className="wb-detail-list wb-detail-deps"
+                      style={{ listStyle: "none", paddingLeft: 0 }}
+                    >
+                      {deps.parents.map((p) => (
+                        <li key={p.id} className={p.done ? "is-done" : "is-blocked"}>
+                          {!p.done && <IcAlert />} {p.title} —{" "}
+                          {p.missing
+                            ? t("tasks.wb.dependencyStatusMissing")
+                            : p.status
+                              ? statusLabel(p.status, t)
+                              : t("tasks.wb.unknownStatus")}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                {detailList(t("tasks.wb.fieldLabels"), card.labels)}
+                {detailList(
+                  t("tasks.wb.badgeAttempts", { count: (md.attempts ?? []).length }),
+                  (md.attempts ?? []).map((a) =>
+                    [a.status, a.model, a.sessionKey, a.error].filter(Boolean).join(" - "),
+                  ),
+                )}
+                {detailList(
+                  t("tasks.wb.badgeLinks", { count: (md.links ?? []).length }),
+                  (md.links ?? []).map((l) =>
+                    [l.type, l.title, l.targetCardId, l.url].filter(Boolean).join(" - "),
+                  ),
+                )}
+                {detailList(
+                  t("tasks.wb.detailProof"),
+                  (md.proof ?? []).map((p) =>
+                    [p.status, p.label, p.command, p.url, p.note].filter(Boolean).join(" - "),
+                  ),
+                )}
+                {detailList(
+                  t("tasks.wb.badgeArtifacts", { count: (md.artifacts ?? []).length }),
+                  (md.artifacts ?? []).map((a) =>
+                    [a.label, a.url, a.path, a.mimeType].filter(Boolean).join(" - "),
+                  ),
+                )}
+                {detailList(
+                  t("tasks.wb.badgeAttachments", { count: (md.attachments ?? []).length }),
+                  (md.attachments ?? []).map((a) =>
+                    [a.fileName, a.mimeType, a.note].filter(Boolean).join(" - "),
+                  ),
+                )}
+                {detailList(
+                  t("tasks.wb.detailDiagnostics"),
+                  (md.diagnostics ?? []).map((d) => `${d.severity}: ${d.title}`),
+                )}
+                {detailList(
+                  t("tasks.wb.detailWorkerLogs"),
+                  (md.workerLogs ?? []).map((l) => `${l.level}: ${l.message}`),
+                )}
+                {md.workerProtocol &&
+                  detailList(t("tasks.wb.detailWorkerProtocol"), [
+                    md.workerProtocol.state,
+                    md.workerProtocol.detail ?? "",
+                    md.workerProtocol.updatedAt
+                      ? t("tasks.wb.detailUpdatedValue", {
+                          time: fmtDateTime(md.workerProtocol.updatedAt),
+                        })
+                      : "",
+                  ])}
+                {auto &&
+                  detailList(t("tasks.wb.detailAutomation"), [
+                    auto.tenant
+                      ? t("tasks.wb.detailAutomationTenant", { tenant: auto.tenant })
+                      : "",
+                    auto.boardId
+                      ? t("tasks.wb.detailAutomationBoard", { board: auto.boardId })
+                      : "",
+                    auto.skills?.length
+                      ? t("tasks.wb.detailAutomationSkills", { skills: auto.skills.join(", ") })
+                      : "",
+                    auto.workspace
+                      ? t("tasks.wb.detailAutomationWorkspace", {
+                          workspace: [
+                            auto.workspace.kind,
+                            auto.workspace.path,
+                            auto.workspace.branch,
+                          ]
+                            .filter(Boolean)
+                            .join(" "),
+                        })
+                      : "",
+                    auto.dispatchCount
+                      ? t("tasks.wb.badgeDispatches", { count: auto.dispatchCount })
+                      : "",
+                    auto.lastDispatchAt
+                      ? t("tasks.wb.detailUpdatedValue", { time: fmtDateTime(auto.lastDispatchAt) })
+                      : "",
+                    auto.summary
+                      ? t("tasks.wb.detailAutomationSummary", { summary: auto.summary })
+                      : "",
+                  ])}
+                {detailList(
+                  t("tasks.wb.eventsLabel"),
+                  events.map((ev) => `${eventLabel(ev, t)} ${fmtDateTime(ev.at)}`),
+                )}
+                <section className="drawer-wb-section">
+                  <h4>{t("tasks.wb.detailOperatorNotes")}</h4>
+                  {comments.length ? (
+                    <ol className="wb-detail-list">
+                      {comments.slice(-6).map((c) => (
+                        <li key={c.id}>{c.body}</li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="muted" style={{ margin: 0 }}>
+                      {t("tasks.wb.detailNoNotes")}
+                    </p>
+                  )}
+                  <textarea
+                    className="wb-note-input"
+                    maxLength={2000}
+                    placeholder={t("tasks.wb.detailNotePlaceholder")}
+                    value={detailNote}
+                    onChange={(e) => setDetailNote(e.target.value)}
+                  />
+                  <div className="wb-detail-actions">
+                    <button
+                      className="wb-btn"
+                      type="button"
+                      disabled={cardBusy || !detailNote.trim()}
+                      onClick={() => void doAddNote(card.id, detailNote, () => setDetailNote(""))}
+                    >
+                      <IcPlus /> {t("tasks.wb.detailAddNote")}
+                    </button>
+                  </div>
+                </section>
+                <section className="drawer-wb-section">
+                  <div className="wb-detail-actions">
+                    {!card.archived && (
+                      <button
+                        className="wb-btn"
+                        type="button"
+                        disabled={dispatching}
+                        onClick={() => openEdit(card)}
+                      >
+                        <IcEdit /> {t("tasks.wb.editCard")}
+                      </button>
+                    )}
+                    <button
+                      className="wb-btn"
+                      type="button"
+                      disabled={cardBusy}
+                      onClick={() => void doArchive(card)}
+                    >
+                      {card.archived ? <IcArchiveRestore /> : <IcArchive />}
+                      {t(card.archived ? "tasks.wb.unarchiveCard" : "tasks.wb.archiveCard")}
+                    </button>
+                    {renderMoveSelect(detailVisible, cardBusy, true)}
+                    {stopVisible && (
+                      <button
+                        className="wb-btn"
+                        type="button"
+                        disabled={cardBusy}
+                        onClick={() => void doStop(card)}
+                      >
+                        <IcStop /> {t("tasks.wb.stopSession")}
+                      </button>
+                    )}
+                    {linkedKey && (
+                      <button
+                        className="wb-btn"
+                        type="button"
+                        onClick={() => onOpenSession(linkedKey)}
+                      >
+                        <IcMessage /> {t("tasks.wb.openSession")}
+                      </button>
+                    )}
+                    <button
+                      className="wb-btn wb-btn-danger"
+                      type="button"
+                      disabled={cardBusy}
+                      onClick={() => void doDelete(card.id)}
+                    >
+                      <IcTrash /> {t("tasks.wb.deleteCard")}
+                    </button>
+                  </div>
+                  {showStartControls(card) && (
+                    <div style={{ marginTop: 10 }}>{renderStartControls(card)}</div>
+                  )}
+                </section>
+              </>
+            );
+          })()}
       </Modal>
     </div>
   );

@@ -21,19 +21,31 @@ export function publishSystemIssue(code: SystemIssueCode): void {
   if (code === "STORAGE_FULL") {
     lastStorageIssueAt = Date.now();
     pending.delete("UI_RESOURCE_UNAVAILABLE");
+  } else if (Date.now() - lastStorageIssueAt < 30_000) return;
+  if (!listeners.size) {
+    pending.add(code);
+    return;
   }
-  else if (Date.now() - lastStorageIssueAt < 30_000) return;
-  if (!listeners.size) { pending.add(code); return; }
   for (const listener of listeners) {
-    try { listener(code); } catch { /* reporting must not replace the original failure */ }
+    try {
+      listener(code);
+    } catch {
+      /* reporting must not replace the original failure */
+    }
   }
 }
 
 export function subscribeSystemIssues(listener: Listener): () => void {
   listeners.add(listener);
   for (const code of pending) {
-    try { listener(code); } catch { /* reporting must not replace the original failure */ }
+    try {
+      listener(code);
+    } catch {
+      /* reporting must not replace the original failure */
+    }
   }
   pending.clear();
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }

@@ -7,7 +7,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 function workspaceMemoryRef(workspace) {
-  return `workspace:${crypto.createHash("sha256").update(workspace || "").digest("hex")}`;
+  return `workspace:${crypto
+    .createHash("sha256")
+    .update(workspace || "")
+    .digest("hex")}`;
 }
 // A project is the git repository a workspace belongs to, so every worktree
 // and subdirectory of one clone shares its project memory. The key is the
@@ -21,18 +24,25 @@ function repositoryKey(workspace) {
     for (let dir = workspace; ; dir = path.dirname(dir)) {
       const marker = path.join(dir, ".git");
       const stat = fs.lstatSync(marker, { throwIfNoEntry: false });
-      if (stat?.isDirectory()) { key = fs.realpathSync(marker); break; }
+      if (stat?.isDirectory()) {
+        key = fs.realpathSync(marker);
+        break;
+      }
       if (stat?.isFile()) {
         const gitdir = /^gitdir:\s*(.+)$/mu.exec(fs.readFileSync(marker, "utf8"))?.[1]?.trim();
         if (!gitdir) break;
         const resolved = path.resolve(dir, gitdir);
-        const common = fs.readFileSync(path.join(resolved, "commondir"), { encoding: "utf8", flag: "r" }).trim();
+        const common = fs
+          .readFileSync(path.join(resolved, "commondir"), { encoding: "utf8", flag: "r" })
+          .trim();
         key = fs.realpathSync(path.resolve(resolved, common));
         break;
       }
       if (path.dirname(dir) === dir) break;
     }
-  } catch { key = null; }
+  } catch {
+    key = null;
+  }
   if (repositoryKeys.size >= 256) repositoryKeys.clear();
   repositoryKeys.set(workspace, key);
   return key;

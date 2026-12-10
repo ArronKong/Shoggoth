@@ -51,14 +51,17 @@ function buildOpenClawUpdaterCommand(operation, options = {}) {
   let args;
   if (operation === "update") args = ["update", "--yes", "--json"];
   else if (operation === "repair") args = ["update", "repair", "--yes", "--json"];
-  else if (operation === "update_status") args = options.inspect
-    ? ["update", "status", "--json", "--timeout", "8"] : ["update", "status", "--json"];
+  else if (operation === "update_status")
+    args = options.inspect
+      ? ["update", "status", "--json", "--timeout", "8"]
+      : ["update", "status", "--json"];
   else if (operation === "version") args = ["--version"];
   else if (operation === "doctor") args = ["doctor", "--post-upgrade", "--json"];
   else if (operation === "gateway_status") args = ["gateway", "status", "--json", "--require-rpc"];
   else throw new Error(`unsupported OpenClaw updater operation: ${operation}`);
 
-  if (options.noRestart && (operation === "update" || operation === "repair")) args.push("--no-restart");
+  if (options.noRestart && (operation === "update" || operation === "repair"))
+    args.push("--no-restart");
   // Capability widening always requires a separate, user-approved invocation.
   // The default path deliberately never adds this switch.
   if (options.acceptCapabilities === true) {
@@ -138,10 +141,16 @@ function classifyOpenClawCommandResult({ operation, exitCode, stdout, stderr } =
 
   const result = parsed.result;
   if (result.reason === "managed-service-handoff-started") {
-    return withOutput(operation, parsed, { phase: "finalizing", reason: "managed_service_handoff" });
+    return withOutput(operation, parsed, {
+      phase: "finalizing",
+      reason: "managed_service_handoff",
+    });
   }
   if (result.reason === "restart-health-pending") {
-    return withOutput(operation, parsed, { phase: "restart_pending", reason: "restart_health_pending" });
+    return withOutput(operation, parsed, {
+      phase: "restart_pending",
+      reason: "restart_health_pending",
+    });
   }
 
   const capabilityReviews = capabilityReviewsOf(result);
@@ -180,7 +189,10 @@ function classifyOpenClawCommandResult({ operation, exitCode, stdout, stderr } =
     });
   }
   if (pluginUpdate?.status === "error" || result.reason === "post-update-plugins") {
-    return withOutput(operation, parsed, { phase: "repair_required", reason: "plugin_finalization_failed" });
+    return withOutput(operation, parsed, {
+      phase: "repair_required",
+      reason: "plugin_finalization_failed",
+    });
   }
   if (exitCode !== 0 || result.status === "error") {
     return withOutput(operation, parsed, { phase: "failed", reason: "update_failed", exitCode });
@@ -254,21 +266,25 @@ function classifyOpenClawUpdateStatus({ exitCode, stdout, stderr, error } = {}) 
     };
   }
   const update = isRecord(result.update) ? result.update : {};
-  const latestVersion = normalizeVersion(availability.latestVersion)
-    || normalizeVersion(update?.registry?.latestVersion);
+  const latestVersion =
+    normalizeVersion(availability.latestVersion) ||
+    normalizeVersion(update?.registry?.latestVersion);
   if (availability.available) {
     return {
       status: "available",
-      ...(latestVersion && availability.hasGitUpdate !== true ? { expectedVersion: latestVersion } : {}),
+      ...(latestVersion && availability.hasGitUpdate !== true
+        ? { expectedVersion: latestVersion }
+        : {}),
       ...(parsed.progressTail ? { progressTail: parsed.progressTail } : {}),
     };
   }
 
   const packageStatusIsCurrent = update.installKind === "package" && Boolean(latestVersion);
-  const gitStatusIsCurrent = update.installKind === "git"
-    && isRecord(update.git)
-    && Boolean(nonBlank(update.git.sha))
-    && availability.hasGitUpdate === false;
+  const gitStatusIsCurrent =
+    update.installKind === "git" &&
+    isRecord(update.git) &&
+    Boolean(nonBlank(update.git.sha)) &&
+    availability.hasGitUpdate === false;
   if (!packageStatusIsCurrent && !gitStatusIsCurrent) {
     return {
       status: "unavailable",
@@ -307,9 +323,10 @@ function verifyOpenClawGatewayStatus({ exitCode, stdout, stderr, expectedVersion
   }
 
   const expected = normalizeVersion(expectedVersion) || normalizeVersion(result?.cli?.version);
-  const loaded = normalizeVersion(result?.rpc?.server?.version)
-    || normalizeVersion(result?.rpc?.version)
-    || normalizeVersion(result?.gateway?.version);
+  const loaded =
+    normalizeVersion(result?.rpc?.server?.version) ||
+    normalizeVersion(result?.rpc?.version) ||
+    normalizeVersion(result?.gateway?.version);
   if (!expected || !loaded) {
     return {
       ...base,
@@ -353,8 +370,10 @@ function processAlive(pid) {
 }
 
 function isMalformedUpdateResult(state) {
-  return (state?.operation === "update" || state?.operation === "repair")
-    && (state?.reason === "invalid_json_stdout" || state?.reason === "empty_json_stdout");
+  return (
+    (state?.operation === "update" || state?.operation === "repair") &&
+    (state?.reason === "invalid_json_stdout" || state?.reason === "empty_json_stdout")
+  );
 }
 
 function cloneState(state) {
@@ -374,7 +393,8 @@ function publicClassification(classified) {
 class OpenClawUpdateController {
   constructor(options = {}) {
     this._bin = nonBlank(options.bin) || "openclaw";
-    this._getGatewayUrl = typeof options.getGatewayUrl === "function" ? options.getGatewayUrl : null;
+    this._getGatewayUrl =
+      typeof options.getGatewayUrl === "function" ? options.getGatewayUrl : null;
     this._statePath = nonBlank(options.statePath);
     this._spawn = options.spawnImpl || spawn;
     this._now = options.now || Date.now;
@@ -414,10 +434,10 @@ class OpenClawUpdateController {
   status() {
     if (this._state.running && !this._active) this._startRecovery();
     if (
-      !this._state.running
-      && !this._active
-      && !this._state.recoveryAttemptedAt
-      && isMalformedUpdateResult(this._state)
+      !this._state.running &&
+      !this._active &&
+      !this._state.recoveryAttemptedAt &&
+      isMalformedUpdateResult(this._state)
     ) {
       this._startMalformedResultRecovery();
     }
@@ -466,14 +486,20 @@ class OpenClawUpdateController {
 
   async inspectInstallation() {
     const read = { inspect: true, timeoutMs: 30000 };
-    const [version, report] = await Promise.all([this._runCommand("version", read), this._runCommand("update_status", read)]);
+    const [version, report] = await Promise.all([
+      this._runCommand("version", read),
+      this._runCommand("update_status", read),
+    ]);
     const current = installedCliVersion(version);
     const official = classifyOpenClawUpdateStatus(report);
     const updateTarget = official.expectedVersion || null;
     return {
-      current, currentSource: "cli", updateTarget,
+      current,
+      currentSource: "cli",
+      updateTarget,
       ...(updateTarget ? { latest: updateTarget, latestSource: "cli" } : {}),
-      ...(official.status === "unavailable" || !current ? { comparisonSupported: false }
+      ...(official.status === "unavailable" || !current
+        ? { comparisonSupported: false }
         : { updateAvailable: official.status === "available" }),
     };
   }
@@ -546,7 +572,8 @@ class OpenClawUpdateController {
         resolve({ exitCode: null, stdout: "", stderr: "", error: error?.message || String(error) });
         return;
       }
-      if (!options.inspect && options.trackPid !== false && Number.isInteger(child?.pid)) this._set({ pid: child.pid });
+      if (!options.inspect && options.trackPid !== false && Number.isInteger(child?.pid))
+        this._set({ pid: child.pid });
       let stdout = "";
       let stderr = "";
       let outputTooLarge = false;
@@ -577,16 +604,26 @@ class OpenClawUpdateController {
           ...(outputTooLarge ? { error: "json_stdout_too_large" } : {}),
         });
       };
-      child.on("error", (error) => done({ exitCode: null, error: error?.message || String(error) }));
+      child.on("error", (error) =>
+        done({ exitCode: null, error: error?.message || String(error) }),
+      );
       // `exit` may fire before stdout/stderr close. Classifying there can parse a
       // truncated JSON document, so settle only after the stdio-backed `close`.
-      child.on("close", (code, signal) => done({
-        exitCode: code,
-        ...(signal ? { error: `terminated by ${signal}` } : {}),
-      }));
+      child.on("close", (code, signal) =>
+        done({
+          exitCode: code,
+          ...(signal ? { error: `terminated by ${signal}` } : {}),
+        }),
+      );
       timer = setTimeout(() => {
-        try { process.kill(-child.pid, "SIGKILL"); } catch {
-          try { child.kill?.("SIGKILL"); } catch { /* already gone */ }
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          try {
+            child.kill?.("SIGKILL");
+          } catch {
+            /* already gone */
+          }
         }
         // Do not rely on a misbehaving child to emit close after SIGKILL.
         done({ exitCode: null, error: "command_timeout", timedOut: true });
@@ -597,24 +634,39 @@ class OpenClawUpdateController {
   async _verifyLoadedVersion(expectedVersion, timeoutMs = this._verifyTimeoutMs) {
     const deadline = this._now() + Math.max(0, timeoutMs);
     let last = null;
-    do {
+    for (;;) {
       const output = await this._runCommand("gateway_status");
       last = verifyOpenClawGatewayStatus({ ...output, expectedVersion });
       if (last.phase === "completed") return last;
       if (this._now() >= deadline) break;
       await this._sleep(this._verifyPollMs);
-    } while (true);
+    }
     return last || { phase: "failed", reason: "gateway_verification_failed" };
   }
 
   async _completeVerification(operation, expectedVersion, options = {}) {
     this._set({ phase: "verifying", reason: undefined, error: undefined, interrupted: undefined });
     if (this._state.noRestart) {
-      const current = installedCliVersion(await this._runCommand("version", { inspect: true, timeoutMs: 10000 }));
-      const verified = current && (expectedVersion ? current === normalizeVersion(expectedVersion)
-        : classifyOpenClawUpdateStatus(await this._runCommand("update_status", { inspect: true, timeoutMs: 30000 })).status === "current");
-      this._finish(verified ? { phase: "completed", ok: true, installedVersion: current, expectedVersion }
-        : { phase: "failed", ok: false, reason: "installed_version_unverified", error: "Unable to verify the installed OpenClaw version" });
+      const current = installedCliVersion(
+        await this._runCommand("version", { inspect: true, timeoutMs: 10000 }),
+      );
+      const verified =
+        current &&
+        (expectedVersion
+          ? current === normalizeVersion(expectedVersion)
+          : classifyOpenClawUpdateStatus(
+              await this._runCommand("update_status", { inspect: true, timeoutMs: 30000 }),
+            ).status === "current");
+      this._finish(
+        verified
+          ? { phase: "completed", ok: true, installedVersion: current, expectedVersion }
+          : {
+              phase: "failed",
+              ok: false,
+              reason: "installed_version_unverified",
+              error: "Unable to verify the installed OpenClaw version",
+            },
+      );
       return;
     }
     const verified = await this._verifyLoadedVersion(expectedVersion, options.verifyTimeoutMs);
@@ -672,7 +724,9 @@ class OpenClawUpdateController {
         reason: "managed_service_handoff",
         recoveryCheckedAt: this._now(),
         recoveryStatus: official.status,
-        ...(official.progressTail ? { progressTail: official.progressTail, logTail: official.progressTail } : {}),
+        ...(official.progressTail
+          ? { progressTail: official.progressTail, logTail: official.progressTail }
+          : {}),
       });
 
       if (official.status === "current") {
@@ -686,7 +740,8 @@ class OpenClawUpdateController {
           this._finish({
             phase: "failed",
             reason: "update_interrupted",
-            error: "OpenClaw managed-service update stopped before the available version was installed",
+            error:
+              "OpenClaw managed-service update stopped before the available version was installed",
             interrupted: true,
             ok: false,
           });
@@ -729,7 +784,9 @@ class OpenClawUpdateController {
       this._set({
         recoveryCheckedAt: this._now(),
         recoveryStatus: official.status,
-        ...(official.progressTail ? { progressTail: official.progressTail, logTail: official.progressTail } : {}),
+        ...(official.progressTail
+          ? { progressTail: official.progressTail, logTail: official.progressTail }
+          : {}),
       });
 
       if (!ownerAlive && official.status === "current") {

@@ -48,8 +48,14 @@ async function closeServer(server) {
 function captureCatalogState(backend) {
   return {
     modelChoices: structuredClone(backend.modelChoices),
-    modelMeta: [...(backend.modelMeta || new Map()).entries()].map(([key, value]) => [key, structuredClone(value)]),
-    modelsByProfile: [...backend.modelsByProfile.entries()].map(([key, value]) => [key, [...value]]),
+    modelMeta: [...(backend.modelMeta || new Map()).entries()].map(([key, value]) => [
+      key,
+      structuredClone(value),
+    ]),
+    modelsByProfile: [...backend.modelsByProfile.entries()].map(([key, value]) => [
+      key,
+      [...value],
+    ]),
     modelsByProfileIdentity: [...backend.modelsByProfileIdentity.entries()].map(([key, value]) => [
       key,
       [...value],
@@ -165,21 +171,24 @@ test("strict 双来源快照分别保留配置真值与运行时目录，不泄�
     backend.dashboards.set("default", { baseUrl: fake.baseUrl, token: "fake" });
     const sources = await backend.getModelCatalogSources({ fresh: true });
 
-    assert.deepEqual(sources.config.map(({ providerConfigDigest, ...row }) => {
-      assert.match(providerConfigDigest, /^[0-9a-f]{64}$/);
-      return row;
-    }), [
-      {
-        id: "config-only",
-        name: "Configured model",
-        provider: "alpha",
-        backendId: "hermes",
-        profile: "default",
-        contextWindow: 4096,
-        maxTokens: 512,
-        reasoning: true,
-      },
-    ]);
+    assert.deepEqual(
+      sources.config.map(({ providerConfigDigest, ...row }) => {
+        assert.match(providerConfigDigest, /^[0-9a-f]{64}$/);
+        return row;
+      }),
+      [
+        {
+          id: "config-only",
+          name: "Configured model",
+          provider: "alpha",
+          backendId: "hermes",
+          profile: "default",
+          contextWindow: 4096,
+          maxTokens: 512,
+          reasoning: true,
+        },
+      ],
+    );
     assert.deepEqual(sources.runtime, [
       {
         id: "runtime-only",
@@ -353,9 +362,8 @@ test("strict provider 拓扑拒绝不提交新增、删除或替换 dashboard �
       }
       releaseResponse();
 
-      await assert.rejects(
-        strict,
-        (error) => assertCatalogUnavailable(error, /provider 配置读取期间 dashboard 拓扑变化/),
+      await assert.rejects(strict, (error) =>
+        assertCatalogUnavailable(error, /provider 配置读取期间 dashboard 拓扑变化/),
       );
       assert.equal(backend._providersByProfile, cached, `${scenario} 必须保留缓存对象引用`);
       assert.deepEqual([...backend._providersByProfile.entries()], cachedContent);
@@ -410,19 +418,21 @@ test("strict provider 拓扑失败会立即取消旧 ordinary 的迟到提交资
     requestCount += 1;
     if (requestCount === 1) {
       markOrdinaryStarted();
-      releaseOrdinary = () => sendJson(res, 200, {
-        providers: {
-          stale: { base_url: "http://stale.invalid", models: { stale: {} } },
-        },
-      });
+      releaseOrdinary = () =>
+        sendJson(res, 200, {
+          providers: {
+            stale: { base_url: "http://stale.invalid", models: { stale: {} } },
+          },
+        });
       return;
     }
     markStrictStarted();
-    releaseStrict = () => sendJson(res, 200, {
-      providers: {
-        fresh: { base_url: "http://fresh.invalid", models: { fresh: {} } },
-      },
-    });
+    releaseStrict = () =>
+      sendJson(res, 200, {
+        providers: {
+          fresh: { base_url: "http://fresh.invalid", models: { fresh: {} } },
+        },
+      });
   });
   const backend = new HermesBackend();
   const original = { baseUrl: fake.baseUrl, token: "fake" };
@@ -443,9 +453,8 @@ test("strict provider 拓扑失败会立即取消旧 ordinary 的迟到提交资
     releaseStrict();
     releaseStrict = null;
 
-    await assert.rejects(
-      strict,
-      (error) => assertCatalogUnavailable(error, /provider 配置读取期间 dashboard 拓扑变化/),
+    await assert.rejects(strict, (error) =>
+      assertCatalogUnavailable(error, /provider 配置读取期间 dashboard 拓扑变化/),
     );
     releaseOrdinary();
     releaseOrdinary = null;
@@ -481,15 +490,17 @@ test("strict 先启动时，后发 ordinary 也不能提交已替换 dashboard �
     requestCount += 1;
     if (requestCount === 1) {
       markStrictStarted();
-      releaseStrict = () => sendJson(res, 200, {
-        providers: { strict: { base_url: "http://strict.invalid", models: { strict: {} } } },
-      });
+      releaseStrict = () =>
+        sendJson(res, 200, {
+          providers: { strict: { base_url: "http://strict.invalid", models: { strict: {} } } },
+        });
       return;
     }
     markOrdinaryStarted();
-    releaseOrdinary = () => sendJson(res, 200, {
-      providers: { stale: { base_url: "http://stale.invalid", models: { stale: {} } } },
-    });
+    releaseOrdinary = () =>
+      sendJson(res, 200, {
+        providers: { stale: { base_url: "http://stale.invalid", models: { stale: {} } } },
+      });
   });
   const backend = new HermesBackend();
   const original = { baseUrl: fake.baseUrl, token: "fake" };
@@ -510,9 +521,8 @@ test("strict 先启动时，后发 ordinary 也不能提交已替换 dashboard �
     releaseStrict();
     releaseStrict = null;
 
-    await assert.rejects(
-      strict,
-      (error) => assertCatalogUnavailable(error, /provider 配置读取期间 dashboard 拓扑变化/),
+    await assert.rejects(strict, (error) =>
+      assertCatalogUnavailable(error, /provider 配置读取期间 dashboard 拓扑变化/),
     );
     releaseOrdinary();
     releaseOrdinary = null;
@@ -717,7 +727,10 @@ test("strict 运行时刷新不复用已有普通 in-flight，并返回独立 fr
     const strictResult = await strict;
 
     assert.equal(independentStarted, true);
-    assert.deepEqual(strictResult.map(({ id }) => id), ["fresh-model"]);
+    assert.deepEqual(
+      strictResult.map(({ id }) => id),
+      ["fresh-model"],
+    );
     releaseOrdinary();
     await ordinary;
     assert.deepEqual(
@@ -726,11 +739,11 @@ test("strict 运行时刷新不复用已有普通 in-flight，并返回独立 fr
       "迟到 ordinary runtime refresh 不得覆盖 strict fresh 缓存",
     );
     assert.deepEqual(backend.modelsByProfile.get("default"), ["fresh-model"]);
-    assert.deepEqual(
-      backend.modelMeta.get(JSON.stringify(["alpha", "fresh-model"])),
-      { pricing: { input: 222 }, reasoning: true,
-        thinkingOptions: [] },
-    );
+    assert.deepEqual(backend.modelMeta.get(JSON.stringify(["alpha", "fresh-model"])), {
+      pricing: { input: 222 },
+      reasoning: true,
+      thinkingOptions: [],
+    });
     assert.deepEqual(
       [...backend.modelsByProfileIdentity.get("default")],
       [JSON.stringify(["alpha", "fresh-model"])],
@@ -763,15 +776,17 @@ test("strict runtime 拓扑失败会立即取消旧 ordinary 的迟到提交资�
     requestCount += 1;
     if (requestCount === 1) {
       markOrdinaryStarted();
-      releaseOrdinary = () => sendJson(res, 200, {
-        providers: [{ slug: "alpha", models: ["stale"] }],
-      });
+      releaseOrdinary = () =>
+        sendJson(res, 200, {
+          providers: [{ slug: "alpha", models: ["stale"] }],
+        });
       return;
     }
     markStrictStarted();
-    releaseStrict = () => sendJson(res, 200, {
-      providers: [{ slug: "alpha", models: ["fresh"] }],
-    });
+    releaseStrict = () =>
+      sendJson(res, 200, {
+        providers: [{ slug: "alpha", models: ["fresh"] }],
+      });
   });
   const backend = new HermesBackend();
   const original = { baseUrl: fake.baseUrl, token: "fake" };
@@ -799,9 +814,8 @@ test("strict runtime 拓扑失败会立即取消旧 ordinary 的迟到提交资�
     releaseStrict();
     releaseStrict = null;
 
-    await assert.rejects(
-      strict,
-      (error) => assertCatalogUnavailable(error, /运行时目录读取期间 dashboard 拓扑变化/),
+    await assert.rejects(strict, (error) =>
+      assertCatalogUnavailable(error, /运行时目录读取期间 dashboard 拓扑变化/),
     );
     releaseOrdinary();
     releaseOrdinary = null;
@@ -847,15 +861,17 @@ test("strict 先启动时，后发 ordinary 也不能提交已替换 dashboard �
     requestCount += 1;
     if (requestCount === 1) {
       markStrictStarted();
-      releaseStrict = () => sendJson(res, 200, {
-        providers: [{ slug: "alpha", models: ["strict"] }],
-      });
+      releaseStrict = () =>
+        sendJson(res, 200, {
+          providers: [{ slug: "alpha", models: ["strict"] }],
+        });
       return;
     }
     markOrdinaryStarted();
-    releaseOrdinary = () => sendJson(res, 200, {
-      providers: [{ slug: "alpha", models: ["stale"] }],
-    });
+    releaseOrdinary = () =>
+      sendJson(res, 200, {
+        providers: [{ slug: "alpha", models: ["stale"] }],
+      });
   });
   const backend = new HermesBackend();
   const original = { baseUrl: fake.baseUrl, token: "fake" };
@@ -883,9 +899,8 @@ test("strict 先启动时，后发 ordinary 也不能提交已替换 dashboard �
     releaseStrict();
     releaseStrict = null;
 
-    await assert.rejects(
-      strict,
-      (error) => assertCatalogUnavailable(error, /运行时目录读取期间 dashboard 拓扑变化/),
+    await assert.rejects(strict, (error) =>
+      assertCatalogUnavailable(error, /运行时目录读取期间 dashboard 拓扑变化/),
     );
     releaseOrdinary();
     releaseOrdinary = null;
@@ -917,7 +932,7 @@ test("多 profile 同模型元数据按稳定 profile 顺序折叠且不受 HTTP
         }
         requests[profile] += 1;
         const firstPass = requests[profile] === 1;
-        const delayMs = profile === "alpha" ? (firstPass ? 0 : 30) : (firstPass ? 30 : 0);
+        const delayMs = profile === "alpha" ? (firstPass ? 0 : 30) : firstPass ? 30 : 0;
         const pricing = profile === "alpha" ? { input: 1, output: 2 } : { input: 9, output: 10 };
         const reasoning = profile === "alpha";
         setTimeout(() => {
@@ -1009,18 +1024,24 @@ test("Hermes config/runtime 摘要保留 profile 迁移，UI models 仍按身份
     activeByProfile.beta = true;
     const after = await backend.getModelCatalogSources({ fresh: true });
 
-    assert.deepEqual(before.models.map(({ id, provider }) => ({ id, provider })), [
-      { id: "shared", provider: "custom" },
-    ]);
-    assert.deepEqual(after.models.map(({ id, provider }) => ({ id, provider })), [
-      { id: "shared", provider: "custom" },
-    ]);
+    assert.deepEqual(
+      before.models.map(({ id, provider }) => ({ id, provider })),
+      [{ id: "shared", provider: "custom" }],
+    );
+    assert.deepEqual(
+      after.models.map(({ id, provider }) => ({ id, provider })),
+      [{ id: "shared", provider: "custom" }],
+    );
     assert.equal(before.config.find((row) => row.id === "shared")?.profile, "alpha");
     assert.equal(before.runtime[0]?.profile, "alpha");
     assert.equal(after.config.find((row) => row.id === "shared")?.profile, "beta");
     assert.equal(after.runtime[0]?.profile, "beta");
     assert.notEqual(
-      computeCatalogRevision({ backendId: "hermes", config: before.config, runtime: before.runtime }),
+      computeCatalogRevision({
+        backendId: "hermes",
+        config: before.config,
+        runtime: before.runtime,
+      }),
       computeCatalogRevision({ backendId: "hermes", config: after.config, runtime: after.runtime }),
     );
   } finally {
@@ -1030,23 +1051,66 @@ test("Hermes config/runtime 摘要保留 profile 迁移，UI models 仍按身份
 
 test("Hermes Provider 端点或 API mode 变化必须更新公开摘要且不得泄露 URL", () => {
   const backend = new HermesBackend();
-  const before = backend._modelConfigFromProfiles(new Map([["default", {
-    alpha: { base_url: "https://old.example/v1", api_mode: "chat", models: [{ id: "shared" }] },
-  }]])).catalogRows;
-  const endpointChanged = backend._modelConfigFromProfiles(new Map([["default", {
-    alpha: { base_url: "https://new.example/v1", api_mode: "chat", models: [{ id: "shared" }] },
-  }]])).catalogRows;
-  const modeChanged = backend._modelConfigFromProfiles(new Map([["default", {
-    alpha: { base_url: "https://old.example/v1", api_mode: "responses", models: [{ id: "shared" }] },
-  }]])).catalogRows;
+  const before = backend._modelConfigFromProfiles(
+    new Map([
+      [
+        "default",
+        {
+          alpha: {
+            base_url: "https://old.example/v1",
+            api_mode: "chat",
+            models: [{ id: "shared" }],
+          },
+        },
+      ],
+    ]),
+  ).catalogRows;
+  const endpointChanged = backend._modelConfigFromProfiles(
+    new Map([
+      [
+        "default",
+        {
+          alpha: {
+            base_url: "https://new.example/v1",
+            api_mode: "chat",
+            models: [{ id: "shared" }],
+          },
+        },
+      ],
+    ]),
+  ).catalogRows;
+  const modeChanged = backend._modelConfigFromProfiles(
+    new Map([
+      [
+        "default",
+        {
+          alpha: {
+            base_url: "https://old.example/v1",
+            api_mode: "responses",
+            models: [{ id: "shared" }],
+          },
+        },
+      ],
+    ]),
+  ).catalogRows;
   assert.match(before[0].providerConfigDigest, /^[0-9a-f]{64}$/);
   assert.notEqual(endpointChanged[0].providerConfigDigest, before[0].providerConfigDigest);
   assert.notEqual(modeChanged[0].providerConfigDigest, before[0].providerConfigDigest);
-  assert.equal(JSON.stringify([before, endpointChanged, modeChanged]).includes("example/v1"), false);
+  assert.equal(
+    JSON.stringify([before, endpointChanged, modeChanged]).includes("example/v1"),
+    false,
+  );
 
-  const empty = backend._modelConfigFromProfiles(new Map([["default", {
-    alpha: { base_url: "https://empty.example/v1", api_mode: "chat", models: [] },
-  }]])).catalogRows;
+  const empty = backend._modelConfigFromProfiles(
+    new Map([
+      [
+        "default",
+        {
+          alpha: { base_url: "https://empty.example/v1", api_mode: "chat", models: [] },
+        },
+      ],
+    ]),
+  ).catalogRows;
   assert.equal(empty[0].id, "__provider_config__");
   assert.match(empty[0].providerConfigDigest, /^[0-9a-f]{64}$/);
 });
@@ -1056,14 +1120,16 @@ test("Hermes env Provider 端点覆盖变化进入安全目录摘要且不泄露
   backend.dashboards.set("default", { profile: "default" });
   const redactedValue = "http…same";
   let revealedValue = "https://old.example/v1";
-  backend._listEnvVarsOf = async () => [{
-    key: "ALPHA_BASE_URL",
-    isSet: true,
-    redactedValue,
-    category: "provider",
-    provider: "alpha",
-    isPassword: false,
-  }];
+  backend._listEnvVarsOf = async () => [
+    {
+      key: "ALPHA_BASE_URL",
+      isSet: true,
+      redactedValue,
+      category: "provider",
+      provider: "alpha",
+      isPassword: false,
+    },
+  ];
   backend._revealEnvVarOf = async () => revealedValue;
   const before = await backend._envProviderCatalogRows();
   revealedValue = "https://new.example/v1";
@@ -1073,9 +1139,8 @@ test("Hermes env Provider 端点覆盖变化进入安全目录摘要且不泄露
   assert.notEqual(before[0].providerConfigDigest, after[0].providerConfigDigest);
   assert.equal(JSON.stringify([before, after]).includes("example"), false);
   backend._listEnvVarsOf = async () => null;
-  await assert.rejects(
-    backend._envProviderCatalogRows(),
-    (error) => assertCatalogUnavailable(error, /env Provider 读取不完整.*default/),
+  await assert.rejects(backend._envProviderCatalogRows(), (error) =>
+    assertCatalogUnavailable(error, /env Provider 读取不完整.*default/),
   );
 });
 
@@ -1150,9 +1215,9 @@ test("fresh 配置部分读取失败时，removeModelConfig 在任何 PUT 前失
   const fixture = await partialConfigFixture();
   try {
     await assert.rejects(
-      authorizedModelChange(fixture.backend, "partial-remove-model", () => (
-        fixture.backend.removeModelConfig({ providerKey: "custom", modelId: "shared-model" })
-      )),
+      authorizedModelChange(fixture.backend, "partial-remove-model", () =>
+        fixture.backend.removeModelConfig({ providerKey: "custom", modelId: "shared-model" }),
+      ),
       (error) => assertCatalogUnavailable(error, /provider 配置读取不完整.*bad/),
     );
     assert.equal(fixture.getPutCount(), 0);
@@ -1165,9 +1230,9 @@ test("fresh 配置部分读取失败时，updateModelProvider 在任何 PUT 前�
   const fixture = await partialConfigFixture();
   try {
     await assert.rejects(
-      authorizedModelChange(fixture.backend, "partial-update-provider", () => (
-        fixture.backend.updateModelProvider("custom", { baseUrl: "http://new.invalid" })
-      )),
+      authorizedModelChange(fixture.backend, "partial-update-provider", () =>
+        fixture.backend.updateModelProvider("custom", { baseUrl: "http://new.invalid" }),
+      ),
       /bad/,
     );
     assert.equal(fixture.getPutCount(), 0);
@@ -1180,13 +1245,13 @@ test("fresh 配置部分读取失败时，addModelConfig 在任何 PUT 前失败
   const fixture = await partialConfigFixture();
   try {
     await assert.rejects(
-      authorizedModelChange(fixture.backend, "partial-add-model", () => (
+      authorizedModelChange(fixture.backend, "partial-add-model", () =>
         fixture.backend.addModelConfig({
           providerKey: "custom",
           baseUrl: "http://example.invalid",
           model: { id: "new-model" },
-        })
-      )),
+        }),
+      ),
       /bad/,
     );
     assert.equal(fixture.getPutCount(), 0);
@@ -1199,9 +1264,9 @@ test("fresh 配置部分读取失败时，removeModelProvider 在任何 PUT 前�
   const fixture = await partialConfigFixture();
   try {
     await assert.rejects(
-      authorizedModelChange(fixture.backend, "partial-remove-provider", () => (
-        fixture.backend.removeModelProvider("custom")
-      )),
+      authorizedModelChange(fixture.backend, "partial-remove-provider", () =>
+        fixture.backend.removeModelProvider("custom"),
+      ),
       /bad/,
     );
     assert.equal(fixture.getPutCount(), 0);
@@ -1232,7 +1297,8 @@ test("旧拓扑 refresh 挂起后新增 profile，update 在首个 PUT 前拒绝
               models: { "shared-model": {} },
             },
           },
-        }));
+        }),
+      );
       configRequestCount += 1;
       if (configRequestCount === 1) markOldStarted();
       if (configRequestCount === 2) markStrictStarted();
@@ -1253,9 +1319,9 @@ test("旧拓扑 refresh 挂起后新增 profile，update 在首个 PUT 前拒绝
 
     // 写路径必须启动独立 strict；待 strict 捕获 old 后再加入 added，验证其自身
     // 的拓扑保护仍会在首个 PUT 前拒绝，而不是依赖普通 in-flight 的旧快照。
-    const updating = authorizedModelChange(backend, "topology-update-provider", () => (
-      backend.updateModelProvider("custom", { baseUrl: "http://new.invalid" })
-    ));
+    const updating = authorizedModelChange(backend, "topology-update-provider", () =>
+      backend.updateModelProvider("custom", { baseUrl: "http://new.invalid" }),
+    );
     const updatingRejected = assert.rejects(updating, /拓扑变化/);
     await strictStarted;
     backend.dashboards.set("added", { baseUrl: added.baseUrl, token: "fake" });
@@ -1314,12 +1380,12 @@ test("旧拓扑 refresh 挂起后删除 profile，remove 在首个 PUT 前拒绝
     await bothStarted;
 
     // 独立 strict 也先捕获两个 profile；随后移除 removed，必须由 strict 自身拒绝。
-    const removing = authorizedModelChange(backend, "topology-remove-model", () => (
+    const removing = authorizedModelChange(backend, "topology-remove-model", () =>
       backend.removeModelConfig({
         providerKey: "custom",
         modelId: "shared-model",
-      })
-    ));
+      }),
+    );
     const removingRejected = assert.rejects(removing, /拓扑变化/);
     await strictStarted;
     backend.dashboards.delete("removed");
@@ -1355,7 +1421,8 @@ test("同 profile key 替换 dashboard 对象时 remove 在新 dashboard 零 PUT
               models: { target: {}, "old-only": {} },
             },
           },
-        }));
+        }),
+      );
       configRequestCount += 1;
       if (configRequestCount === 1) markOldStarted();
       if (configRequestCount === 2) markStrictStarted();
@@ -1374,9 +1441,9 @@ test("同 profile key 替换 dashboard 对象时 remove 在新 dashboard 零 PUT
     const oldRefresh = backend._readProvidersByProfile({ fresh: true });
     await oldStarted;
 
-    const removing = authorizedModelChange(backend, "topology-replaced-remove", () => (
-      backend.removeModelConfig({ providerKey: "custom", modelId: "target" })
-    ));
+    const removing = authorizedModelChange(backend, "topology-replaced-remove", () =>
+      backend.removeModelConfig({ providerKey: "custom", modelId: "target" }),
+    );
     const removingRejected = assert.rejects(removing, /拓扑变化/);
     await strictStarted;
     // profile key 保持 same，但在 strict 捕获后替换 dashboard 对象/baseUrl/token；
@@ -1566,9 +1633,9 @@ test("配置全失败时普通读可降级热缓存，但并发 fresh 写仍拒�
     // in-flight 结果并看到两个 profile 全失败，不能把 cached 当作 fresh 快照写回。
     assert.equal(await backend._readProvidersByProfile(), cached);
     await assert.rejects(
-      authorizedModelChange(backend, "failed-refresh-remove", () => (
-        backend.removeModelConfig({ providerKey: "custom", modelId: "shared-model" })
-      )),
+      authorizedModelChange(backend, "failed-refresh-remove", () =>
+        backend.removeModelConfig({ providerKey: "custom", modelId: "shared-model" }),
+      ),
       /first.*second|second.*first/,
     );
     assert.equal(putCount, 0);
@@ -1651,9 +1718,9 @@ test("删除同名模型时等待旧刷新且不误删另一 provider 的 profil
     const oldRefresh = backend.refreshModelChoices();
     await oldRefreshStarted;
 
-    await authorizedModelChange(backend, "cache-remove-model", () => (
-      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" })
-    ));
+    await authorizedModelChange(backend, "cache-remove-model", () =>
+      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" }),
+    );
     await oldRefresh;
     const models = await backend.getModels();
     assert.deepEqual(
@@ -1729,9 +1796,9 @@ test("删除跨 profile 同名模型时只清理目标 profile 的裸 id fallbac
     backend.profileById.set(betaScope, "b");
     await backend.refreshModelChoices();
 
-    await authorizedModelChange(backend, "profile-remove-model", () => (
-      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" })
-    ));
+    await authorizedModelChange(backend, "profile-remove-model", () =>
+      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" }),
+    );
 
     assert.deepEqual(backend.modelsByProfile.get("a"), []);
     assert.deepEqual(backend.agents[0].fallbacks, []);
@@ -1802,9 +1869,9 @@ test("删除 holder 模型时保留另一 profile 暴露的相同 provider 身�
 
     const catalogKey = JSON.stringify(["alpha", "shared-model"]);
     assert.equal(backend.modelMeta.has(catalogKey), true);
-    await authorizedModelChange(backend, "builtin-remove-model", () => (
-      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" })
-    ));
+    await authorizedModelChange(backend, "builtin-remove-model", () =>
+      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" }),
+    );
 
     assert.equal(
       backend.modelChoices.some(
@@ -1834,7 +1901,12 @@ test("部分 profile 失败时用上一轮快照补位：不清它的模型，�
       healthyRound += 1;
       // 第二轮起多出 healthy-b：用来证明健康 profile 的更新没有被整体冻住。
       sendJson(res, 200, {
-        providers: [{ slug: "alpha", models: healthyRound === 1 ? ["healthy-a"] : ["healthy-a", "healthy-b"] }],
+        providers: [
+          {
+            slug: "alpha",
+            models: healthyRound === 1 ? ["healthy-a"] : ["healthy-a", "healthy-b"],
+          },
+        ],
       });
       return;
     }
@@ -1906,7 +1978,9 @@ test("已删除的模型不得被后续失败轮次的快照补位复活", async
         sendJson(res, 503, { error: "options unavailable" });
         return;
       }
-      sendJson(res, 200, { providers: [{ slug: "alpha", models: ["keep-model", "doomed-model"] }] });
+      sendJson(res, 200, {
+        providers: [{ slug: "alpha", models: ["keep-model", "doomed-model"] }],
+      });
       return;
     }
     sendJson(res, 404, {});
@@ -1934,7 +2008,10 @@ test("已删除的模型不得被后续失败轮次的快照补位复活", async
     await backend.refreshModelChoices();
     const ids = backend.modelChoices.map((choice) => choice.id);
     assert.ok(!ids.includes("doomed-model"), "已删除的模型被补位复活了");
-    assert.ok(!(backend.agents[1].fallbacks || []).includes("doomed-model"), "已删除的模型回到了 fallback");
+    assert.ok(
+      !(backend.agents[1].fallbacks || []).includes("doomed-model"),
+      "已删除的模型回到了 fallback",
+    );
   } finally {
     await closeServer(healthy.server);
     await closeServer(flaky.server);
@@ -2006,9 +2083,9 @@ test("身份快照缺失非 holder profile 时保守保留全局模型缓存", a
     assert.equal(backend.modelsByProfileIdentity.has("unknown"), false);
 
     const catalogKey = JSON.stringify(["alpha", "shared-model"]);
-    await authorizedModelChange(backend, "unknown-remove-model", () => (
-      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" })
-    ));
+    await authorizedModelChange(backend, "unknown-remove-model", () =>
+      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" }),
+    );
 
     assert.equal(
       backend.modelChoices.some(
@@ -2081,9 +2158,9 @@ test("holder 身份快照缺失时删除配置不覆盖其旧 fallback", async (
     assert.equal(backend.modelsByProfileIdentity.has("holder"), false);
     assert.equal(backend.modelsByProfile.has("holder"), false);
 
-    await authorizedModelChange(backend, "holder-remove-model", () => (
-      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" })
-    ));
+    await authorizedModelChange(backend, "holder-remove-model", () =>
+      backend.removeModelConfig({ providerKey: "alpha", modelId: "shared-model" }),
+    );
 
     // holder options 本轮不可知：不能凭空写入空身份集合，也不能清掉其旧 fallback。
     assert.equal(backend.modelsByProfileIdentity.has("holder"), false);
@@ -2123,9 +2200,7 @@ test("删除整个 provider 时等待旧刷新并同步清理其全部复合身�
     if (req.method === "GET" && req.url === "/api/model/options") {
       optionsRequestCount += 1;
       const providers = [
-        ...(!deleted
-          ? [{ slug: "alpha", models: ["alpha-only", "shared-model"] }]
-          : []),
+        ...(!deleted ? [{ slug: "alpha", models: ["alpha-only", "shared-model"] }] : []),
         { slug: "beta", models: ["shared-model"] },
       ];
       if (optionsRequestCount === 2) {
@@ -2151,9 +2226,9 @@ test("删除整个 provider 时等待旧刷新并同步清理其全部复合身�
     await backend.refreshModelChoices();
     const oldRefresh = backend.refreshModelChoices();
     await oldRefreshStarted;
-    await authorizedModelChange(backend, "cache-remove-provider", () => (
-      backend.removeModelProvider("alpha")
-    ));
+    await authorizedModelChange(backend, "cache-remove-provider", () =>
+      backend.removeModelProvider("alpha"),
+    );
     await oldRefresh;
 
     assert.deepEqual(
@@ -2201,9 +2276,9 @@ test("删除 provider 部分 profile 失败时保留目录缓存并返回 warnin
     backend._clearProviderPool = async () => ({ removed: 0, failures: [] });
     await backend.refreshModelChoices();
 
-    const result = await authorizedModelChange(backend, "partial-remove-provider", () => (
-      backend.removeModelProvider("alpha")
-    ));
+    const result = await authorizedModelChange(backend, "partial-remove-provider", () =>
+      backend.removeModelProvider("alpha"),
+    );
 
     assert.equal(result.warnings?.length, 1);
     assert.deepEqual(
@@ -2256,30 +2331,66 @@ test("env set+clear 仅 clear 失败时返回 warning，不误判全部失败", 
 
 test("自定义模型协议跨 Profile 读回、显式更新、恢复自动及省略保留", async () => {
   const backend = new HermesBackend();
-  const stores = new Map(["default", "research"].map(profile => [profile, { custom: {
-    name: "custom", base_url: "https://fixture.invalid/v1", model: "one", models: ["one"],
-    api_mode: "codex_responses", headers: { "x-fixture": "preserved" },
-  } }]));
+  const stores = new Map(
+    ["default", "research"].map((profile) => [
+      profile,
+      {
+        custom: {
+          name: "custom",
+          base_url: "https://fixture.invalid/v1",
+          model: "one",
+          models: ["one"],
+          api_mode: "codex_responses",
+          headers: { "x-fixture": "preserved" },
+        },
+      },
+    ]),
+  );
   const writes = [];
   for (const profile of stores.keys()) backend.dashboards.set(profile, { profile });
   backend._settingsGet = async (dash, route) => {
     assert.equal(route, "/api/providers/custom-endpoints");
     const entry = stores.get(dash.profile).custom;
-    return { endpoints: [{ id: "custom", ...entry, api_mode: entry.api_mode ?? entry.transport ?? "", has_api_key: false }] };
+    return {
+      endpoints: [
+        {
+          id: "custom",
+          ...entry,
+          api_mode: entry.api_mode ?? entry.transport ?? "",
+          has_api_key: false,
+        },
+      ],
+    };
   };
   backend._readProvidersByProfile = async ({ fresh, requireComplete }) => {
     assert.ok(fresh && requireComplete);
-    return new Map([...stores].map(([profile, providers]) => [profile, structuredClone(providers)]));
+    return new Map(
+      [...stores].map(([profile, providers]) => [profile, structuredClone(providers)]),
+    );
   };
   backend._putProviderEntry = async (dash, id, entry) => {
     writes.push({ profile: dash.profile, id });
     stores.get(dash.profile)[id] = structuredClone(entry);
   };
-  const input = { id: "custom", name: "custom", baseUrl: "https://fixture.invalid/v1", model: "one", models: ["one", "two"] };
+  const input = {
+    id: "custom",
+    name: "custom",
+    baseUrl: "https://fixture.invalid/v1",
+    model: "one",
+    models: ["one", "two"],
+  };
   const snapshot = await backend.listCustomEndpoints();
-  assert.deepEqual(snapshot.form.apiOptions, ["", "chat_completions", "codex_responses", "anthropic_messages"]);
+  assert.deepEqual(snapshot.form.apiOptions, [
+    "",
+    "chat_completions",
+    "codex_responses",
+    "anthropic_messages",
+  ]);
   assert.equal(snapshot.endpoints[0].api, "codex_responses");
-  assert.deepEqual((await backend.listCustomEndpoints({ profile: "research" })).form, snapshot.form);
+  assert.deepEqual(
+    (await backend.listCustomEndpoints({ profile: "research" })).form,
+    snapshot.form,
+  );
   for (const api of ["chat_completions", "codex_responses", "anthropic_messages"]) {
     stores.get("research").custom.transport = "openai";
     const saved = await backend.saveCustomEndpoint({ ...input, api });
@@ -2292,16 +2403,25 @@ test("自定义模型协议跨 Profile 读回、显式更新、恢复自动及�
   }
   stores.get("research").custom.transport = "anthropic";
   await backend.saveCustomEndpoint(input);
-  assert.equal(stores.get("research").custom.transport, "anthropic", "unrelated edits preserve existing mode fields");
+  assert.equal(
+    stores.get("research").custom.transport,
+    "anthropic",
+    "unrelated edits preserve existing mode fields",
+  );
   const automatic = await backend.saveCustomEndpoint({ ...input, api: "" });
   assert.equal(automatic.endpoints[0].api, "");
   for (const providers of stores.values()) {
     assert.equal(Object.hasOwn(providers.custom, "api_mode"), false);
     assert.equal(Object.hasOwn(providers.custom, "transport"), false);
   }
-  assert.equal(backend._customEndpointToSnake({ ...input, api: "responses" }).api_mode, "codex_responses");
+  assert.equal(
+    backend._customEndpointToSnake({ ...input, api: "responses" }).api_mode,
+    "codex_responses",
+  );
   const before = writes.length;
-  await assert.rejects(backend.saveCustomEndpoint({ ...input, api: "unsupported-wire" }), { code: "INVALID_PARAMS" });
+  await assert.rejects(backend.saveCustomEndpoint({ ...input, api: "unsupported-wire" }), {
+    code: "INVALID_PARAMS",
+  });
   assert.equal(writes.length, before, "unsupported protocols cannot write configuration");
 });
 

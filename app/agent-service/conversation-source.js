@@ -8,15 +8,27 @@ function sha256(value) {
 }
 
 function latestConversationUserEvent(transcriptStore, profileId, sessionId, runId) {
-  const events = transcriptStore.eventsView?.(profileId, sessionId) ?? transcriptStore.listEvents(profileId, sessionId);
-  const event = events.findLast(item => item.runId === runId && item.kind === "user");
+  const events =
+    transcriptStore.eventsView?.(profileId, sessionId) ??
+    transcriptStore.listEvents(profileId, sessionId);
+  const event = events.findLast((item) => item.runId === runId && item.kind === "user");
   return event && !event.contextExcluded ? event : null;
 }
 
-function bindConversationSource({ args, run, transcriptStore, chatSessionStore, getRunSessionKey,
-  requireQuote = false, latestUserOnly = false, latestUserEvent = latestConversationUserEvent }) {
-  if (!["chat", "inspiration"].includes(run.source)
-    || /^shoggoth:chat-send:federation-(?:send|message)-/u.test(run.idempotencyKey || "")) {
+function bindConversationSource({
+  args,
+  run,
+  transcriptStore,
+  chatSessionStore,
+  getRunSessionKey,
+  requireQuote = false,
+  latestUserOnly = false,
+  latestUserEvent = latestConversationUserEvent,
+}) {
+  if (
+    !["chat", "inspiration"].includes(run.source) ||
+    /^shoggoth:chat-send:federation-(?:send|message)-/u.test(run.idempotencyKey || "")
+  ) {
     throw serviceError("MCP_TOOL_FORBIDDEN", "该操作需要当前用户对话");
   }
   const sessionKey = getRunSessionKey(run);
@@ -26,9 +38,14 @@ function bindConversationSource({ args, run, transcriptStore, chatSessionStore, 
   }
   // Product session keys route requests; transcripts are stored under the distinct session ID.
   const sourceEvents = latestUserOnly
-    ? [latestUserEvent(transcriptStore, run.profileId, session.id, run.id)].filter(event => event && event.runId === run.id && !event.contextExcluded)
-    : transcriptStore.listEvents(run.profileId, session.id)
-      .filter(event => event.runId === run.id && event.kind === "user" && !event.contextExcluded);
+    ? [latestUserEvent(transcriptStore, run.profileId, session.id, run.id)].filter(
+        (event) => event && event.runId === run.id && !event.contextExcluded,
+      )
+    : transcriptStore
+        .listEvents(run.profileId, session.id)
+        .filter(
+          (event) => event.runId === run.id && event.kind === "user" && !event.contextExcluded,
+        );
   const events = sourceEvents
     .map((event) => {
       if (!event.content?.contextRef) return event;
@@ -37,8 +54,11 @@ function bindConversationSource({ args, run, transcriptStore, chatSessionStore, 
       if (typeof transcriptStore.contextEvent !== "function") {
         throw serviceError("CONVERSATION_SOURCE_INVALID", "对话来源正文不可用");
       }
-      try { return transcriptStore.contextEvent(run.profileId, session.id, event); }
-      catch { throw serviceError("CONVERSATION_SOURCE_INVALID", "对话来源正文不可用"); }
+      try {
+        return transcriptStore.contextEvent(run.profileId, session.id, event);
+      } catch {
+        throw serviceError("CONVERSATION_SOURCE_INVALID", "对话来源正文不可用");
+      }
     })
     .filter((event) => typeof event.content?.text === "string");
   const quote = args.sourceQuote?.trim();
@@ -46,7 +66,8 @@ function bindConversationSource({ args, run, transcriptStore, chatSessionStore, 
   if (requireQuote && !quoted) {
     throw serviceError("CONVERSATION_SOURCE_INVALID", "来源引文必须来自当前用户消息");
   }
-  if (events.length === 0) throw serviceError("CONVERSATION_SOURCE_INVALID", "当前执行没有用户消息");
+  if (events.length === 0)
+    throw serviceError("CONVERSATION_SOURCE_INVALID", "当前执行没有用户消息");
   const sourceEvent = quoted || events.at(-1);
   const quoteStartUtf16 = quoted ? sourceEvent.content.text.indexOf(quote) : null;
   return {

@@ -10,7 +10,9 @@ const bootstrapped = new WeakMap();
 function prepareDesktopData(app, options = {}) {
   if (bootstrapped.has(app)) return bootstrapped.get(app);
   if (!app || app.isReady() || typeof app.requestSingleInstanceLock !== "function") {
-    throw Object.assign(new Error("DESKTOP_DATA_BOOTSTRAP_LATE"), { code: "DESKTOP_DATA_BOOTSTRAP_LATE" });
+    throw Object.assign(new Error("DESKTOP_DATA_BOOTSTRAP_LATE"), {
+      code: "DESKTOP_DATA_BOOTSTRAP_LATE",
+    });
   }
   const paths = resolveCanonicalServicePaths(options);
   const sessionDir = path.join(paths.userDataRoot, "ui-session");
@@ -21,14 +23,20 @@ function prepareDesktopData(app, options = {}) {
   app.setPath("userData", paths.userDataRoot);
   app.setPath("sessionData", sessionDir);
   app.setPath("cache", cacheDir);
-  if (!app.requestSingleInstanceLock()) { app.quit(); return null; }
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return null;
+  }
   bootstrapped.set(app, paths);
   return paths;
 }
 
 function getBootstrappedDesktopPaths(app) {
   const paths = bootstrapped.get(app);
-  if (!paths) throw Object.assign(new Error("DESKTOP_DATA_BOOTSTRAP_REQUIRED"), { code: "DESKTOP_DATA_BOOTSTRAP_REQUIRED" });
+  if (!paths)
+    throw Object.assign(new Error("DESKTOP_DATA_BOOTSTRAP_REQUIRED"), {
+      code: "DESKTOP_DATA_BOOTSTRAP_REQUIRED",
+    });
   return paths;
 }
 

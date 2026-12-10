@@ -8,17 +8,29 @@ import styles from "./ImmersivePanels.module.css";
 // 启停/立跑等写操作留在定时任务页（YAGNI，见 plan §七）。
 
 function fmtWhen(ts: number): string {
-  return new Date(ts).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return new Date(ts).toLocaleString([], {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-export default function ImmersiveCronPanel({ backendId, agentId }: { backendId: string; agentId: string }) {
+export default function ImmersiveCronPanel({
+  backendId,
+  agentId,
+}: {
+  backendId: string;
+  agentId: string;
+}) {
   const { t } = useTranslation();
-  const { data: jobs, loading } = usePageCache(
-    `immersive:cron:${backendId}:${agentId}`,
-    async () => (await listCronJobs({ agentIds: [agentId] })).filter((job) => job.backendId === backendId),
+  const { data: jobs, loading } = usePageCache(`immersive:cron:${backendId}:${agentId}`, async () =>
+    (await listCronJobs({ agentIds: [agentId] })).filter((job) => job.backendId === backendId),
   );
   if (!jobs?.length) {
-    return <div className={styles.empty}>{loading ? t("common.loading") : t("chat.panelCronEmpty")}</div>;
+    return (
+      <div className={styles.empty}>{loading ? t("common.loading") : t("chat.panelCronEmpty")}</div>
+    );
   }
   return (
     <div className={styles.list}>
@@ -33,17 +45,32 @@ export default function ImmersiveCronPanel({ backendId, agentId }: { backendId: 
                     ? `${styles.dot} ${styles.dotOn}`
                     : styles.dot
               }
-              title={j.enabled ? t("cron.enabled", { defaultValue: "enabled" }) : t("cron.disabled", { defaultValue: "disabled" })}
+              title={
+                j.enabled
+                  ? t("cron.enabled", { defaultValue: "enabled" })
+                  : t("cron.disabled", { defaultValue: "disabled" })
+              }
             />
             <span className={styles.itemName}>{j.name || j.id}</span>
           </div>
           <div className={styles.itemMeta}>
             {j.scheduleDisplay && <span>{j.scheduleDisplay}</span>}
-            {j.lastRunAt != null && <span>{t("chat.panelLastRun", { time: fmtWhen(j.lastRunAt) })}{j.lastStatus ? ` · ${j.lastStatus}` : ""}</span>}
-            {j.nextRunAt != null && <span>{t("chat.panelNextRun", { time: fmtWhen(j.nextRunAt) })}</span>}
+            {j.lastRunAt != null && (
+              <span>
+                {t("chat.panelLastRun", { time: fmtWhen(j.lastRunAt) })}
+                {j.lastStatus ? ` · ${j.lastStatus}` : ""}
+              </span>
+            )}
+            {j.nextRunAt != null && (
+              <span>{t("chat.panelNextRun", { time: fmtWhen(j.nextRunAt) })}</span>
+            )}
           </div>
-          {j.lastError && <div className={`${styles.itemSub} ${styles.errText}`}>{j.lastError}</div>}
-          {!j.lastError && (j.description || j.prompt) && <div className={styles.itemSub}>{j.description || j.prompt}</div>}
+          {j.lastError && (
+            <div className={`${styles.itemSub} ${styles.errText}`}>{j.lastError}</div>
+          )}
+          {!j.lastError && (j.description || j.prompt) && (
+            <div className={styles.itemSub}>{j.description || j.prompt}</div>
+          )}
         </div>
       ))}
     </div>

@@ -1,11 +1,21 @@
-import type { EndpointMutationOutcome, EndpointMutationSession, EndpointMutationStep } from "./endpoint-controller";
+import type {
+  EndpointMutationOutcome,
+  EndpointMutationSession,
+  EndpointMutationStep,
+} from "./endpoint-controller";
 
 /** 目录读回未匹配不能证明配置已写入；只按服务端确认的步骤解释恢复状态。 */
-export function endpointMutationNotice(outcome: EndpointMutationOutcome):
-  "syncPending" | "partiallyApplied" | "preflightBlocked" | "writeUnconfirmed" {
+export function endpointMutationNotice(
+  outcome: EndpointMutationOutcome,
+): "syncPending" | "partiallyApplied" | "preflightBlocked" | "writeUnconfirmed" {
   if (outcome.status === "applied") return "syncPending";
-  if (outcome.configSaved || outcome.steps.some((step) => step.status === "applied" || step.configSaved)) return "partiallyApplied";
-  if (["blocked", "failed"].includes(outcome.status) && outcome.stage === "preflight") return "preflightBlocked";
+  if (
+    outcome.configSaved ||
+    outcome.steps.some((step) => step.status === "applied" || step.configSaved)
+  )
+    return "partiallyApplied";
+  if (["blocked", "failed"].includes(outcome.status) && outcome.stage === "preflight")
+    return "preflightBlocked";
   return "writeUnconfirmed";
 }
 
@@ -63,11 +73,7 @@ export function reduceEndpointMutationState(
   if (action.type === "snapshot_refreshed") {
     return {
       ...state,
-      phase: action.synced
-        ? "synced"
-        : state.phase === "editable"
-          ? "editable"
-          : "recoverable",
+      phase: action.synced ? "synced" : state.phase === "editable" ? "editable" : "recoverable",
     };
   }
   const step = action.step;
@@ -82,11 +88,6 @@ export function reduceEndpointMutationState(
   };
 }
 
-export function isEndpointStepApplied(
-  state: EndpointMutationState,
-  operationId: string,
-): boolean {
-  return state.steps.some(
-    (step) => step.operationId === operationId && step.status === "applied",
-  );
+export function isEndpointStepApplied(state: EndpointMutationState, operationId: string): boolean {
+  return state.steps.some((step) => step.operationId === operationId && step.status === "applied");
 }

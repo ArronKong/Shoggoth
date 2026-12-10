@@ -40,16 +40,19 @@ function workerPaths(paths) {
 function workerEnvironment(parentEnv = process.env) {
   const env = {};
   for (const key of ["HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "NODE_ENV"]) {
-    if (typeof parentEnv[key] === "string" && !parentEnv[key].includes("\0")) env[key] = parentEnv[key];
+    if (typeof parentEnv[key] === "string" && !parentEnv[key].includes("\0"))
+      env[key] = parentEnv[key];
   }
   env.SHOGGOTH_INTERNAL_LAUNCH = "launch-agent-v1";
   env.SHOGGOTH_CRYPTO_GATE_FD = "3";
   // 真实 Electron 隔离测试用受控 worker stall 代替访问临时 HOME 下不存在的
   // macOS 默认钥匙串，避免测试向用户弹出系统级“找不到钥匙串”对话框。
-  if (parentEnv.NODE_ENV === "test"
-    && path.isAbsolute(parentEnv.SHOGGOTH_TEST_ROLE_GATE_FILE || "")
-    && typeof parentEnv.SHOGGOTH_TEST_ROLE_GATE_NONCE === "string"
-    && /^\d{2,5}$/u.test(parentEnv.SHOGGOTH_TEST_CRYPTO_STALL_MS || "")) {
+  if (
+    parentEnv.NODE_ENV === "test" &&
+    path.isAbsolute(parentEnv.SHOGGOTH_TEST_ROLE_GATE_FILE || "") &&
+    typeof parentEnv.SHOGGOTH_TEST_ROLE_GATE_NONCE === "string" &&
+    /^\d{2,5}$/u.test(parentEnv.SHOGGOTH_TEST_CRYPTO_STALL_MS || "")
+  ) {
     env.SHOGGOTH_TEST_CRYPTO_STALL_MS = parentEnv.SHOGGOTH_TEST_CRYPTO_STALL_MS;
   }
   return env;
@@ -73,12 +76,14 @@ class InProcessMcpCryptoBroker {
     this.ownsSafeStorage = options.ownsSafeStorage === true;
     this.safeStorage = options.safeStorage || null;
     this.safeStorageClosed = false;
-    this.store = options.store || new McpAuthSecretStore({
-      paths: options.paths,
-      access: this.callerRole === "mcp" ? "helper" : "service",
-      safeStorage: this.safeStorage,
-      fs: options.fs,
-    });
+    this.store =
+      options.store ||
+      new McpAuthSecretStore({
+        paths: options.paths,
+        access: this.callerRole === "mcp" ? "helper" : "service",
+        safeStorage: this.safeStorage,
+        fs: options.fs,
+      });
     this.opened = false;
     this.generation = 0;
     this.storeFlight = null;
@@ -89,8 +94,13 @@ class InProcessMcpCryptoBroker {
 
   open(options = {}) {
     const generation = options.generation;
-    if (!Number.isSafeInteger(generation) || generation <= 0 || this.opened || this.closing
-      || (this.ownsSafeStorage && this.safeStorageClosed)) {
+    if (
+      !Number.isSafeInteger(generation) ||
+      generation <= 0 ||
+      this.opened ||
+      this.closing ||
+      (this.ownsSafeStorage && this.safeStorageClosed)
+    ) {
       throw cryptoError();
     }
     this.generation = generation;
@@ -126,11 +136,13 @@ class InProcessMcpCryptoBroker {
   async encrypt(payload, options = {}) {
     let plaintext = null;
     try {
-      const generation = options?.generation === undefined
-        ? this.generation
-        : options.generation;
-      if (!this.#isCurrentGeneration(generation)
-        || !Buffer.isBuffer(payload) || payload.length === 0) throw new Error("invalid");
+      const generation = options?.generation === undefined ? this.generation : options.generation;
+      if (
+        !this.#isCurrentGeneration(generation) ||
+        !Buffer.isBuffer(payload) ||
+        payload.length === 0
+      )
+        throw new Error("invalid");
       this.#assertAvailable();
       plaintext = payload.toString("utf8");
       const encrypted = this.safeStorage.encryptString(plaintext);
@@ -146,11 +158,13 @@ class InProcessMcpCryptoBroker {
   async decrypt(payload, options = {}) {
     let plaintext = null;
     try {
-      const generation = options?.generation === undefined
-        ? this.generation
-        : options.generation;
-      if (!this.#isCurrentGeneration(generation)
-        || !Buffer.isBuffer(payload) || payload.length === 0) throw new Error("invalid");
+      const generation = options?.generation === undefined ? this.generation : options.generation;
+      if (
+        !this.#isCurrentGeneration(generation) ||
+        !Buffer.isBuffer(payload) ||
+        payload.length === 0
+      )
+        throw new Error("invalid");
       this.#assertAvailable();
       plaintext = this.safeStorage.decryptString(payload);
       if (typeof plaintext !== "string" || plaintext.length === 0) throw new Error("invalid");
@@ -196,7 +210,10 @@ class InProcessMcpCryptoBroker {
 
   #enqueueStore(action) {
     const result = this.storeTail.then(action);
-    this.storeTail = result.then(() => undefined, () => undefined);
+    this.storeTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
     return result;
   }
 
@@ -220,8 +237,11 @@ class InProcessMcpCryptoBroker {
         throw cryptoError();
       }
       await this.#enqueueStore(() => {
-        if (!this.#isCurrentGeneration(generation) || this.storeFlight !== flight
-          || !flight.storeOpened) {
+        if (
+          !this.#isCurrentGeneration(generation) ||
+          this.storeFlight !== flight ||
+          !flight.storeOpened
+        ) {
           throw cryptoError();
         }
         operationResult = this.store[operation]();
@@ -250,25 +270,34 @@ class InProcessMcpCryptoBroker {
   }
 
   #isCurrentGeneration(generation) {
-    return this.opened
-      && Number.isSafeInteger(generation)
-      && generation > 0
-      && generation === this.generation;
+    return (
+      this.opened &&
+      Number.isSafeInteger(generation) &&
+      generation > 0 &&
+      generation === this.generation
+    );
   }
 
   #assertAvailable() {
-    if (!this.safeStorage || typeof this.safeStorage.isEncryptionAvailable !== "function"
-      || typeof this.safeStorage.encryptString !== "function"
-      || typeof this.safeStorage.decryptString !== "function"
-      || this.safeStorage.isEncryptionAvailable() !== true) throw new Error("unavailable");
+    if (
+      !this.safeStorage ||
+      typeof this.safeStorage.isEncryptionAvailable !== "function" ||
+      typeof this.safeStorage.encryptString !== "function" ||
+      typeof this.safeStorage.decryptString !== "function" ||
+      this.safeStorage.isEncryptionAvailable() !== true
+    )
+      throw new Error("unavailable");
   }
 }
 
 class McpCryptoBroker {
   constructor(options = {}) {
-    if (!options.paths || !path.isAbsolute(options.executablePath || "")
-      || !path.isAbsolute(options.appRoot || "")
-      || !["agent-service", "mcp"].includes(options.callerRole)) {
+    if (
+      !options.paths ||
+      !path.isAbsolute(options.executablePath || "") ||
+      !path.isAbsolute(options.appRoot || "") ||
+      !["agent-service", "mcp"].includes(options.callerRole)
+    ) {
       throw cryptoError("MCP_CRYPTO_OPTIONS_INVALID");
     }
     this.paths = options.paths;
@@ -287,7 +316,8 @@ class McpCryptoBroker {
     this.termGraceMs = positiveTimeout(options.termGraceMs, DEFAULT_TERM_GRACE_MS);
     this.killConfirmMs = positiveTimeout(options.killConfirmMs, DEFAULT_KILL_CONFIRM_MS);
     this.capacityWaitTimeoutMs = positiveTimeout(
-      options.capacityWaitTimeoutMs, DEFAULT_CAPACITY_WAIT_TIMEOUT_MS,
+      options.capacityWaitTimeoutMs,
+      DEFAULT_CAPACITY_WAIT_TIMEOUT_MS,
     );
     this.opened = false;
     this.generation = 0;
@@ -302,9 +332,15 @@ class McpCryptoBroker {
 
   open(options = {}) {
     const generation = options.generation ?? 0;
-    if (!Number.isSafeInteger(generation) || generation < 0 || this.residualGroups.size > 0
-      || this.opened || this.active.size > 0 || this.queuedRequests > 0
-      || this.capacityWaiters.length > 0) {
+    if (
+      !Number.isSafeInteger(generation) ||
+      generation < 0 ||
+      this.residualGroups.size > 0 ||
+      this.opened ||
+      this.active.size > 0 ||
+      this.queuedRequests > 0 ||
+      this.capacityWaiters.length > 0
+    ) {
       throw cryptoError();
     }
     this.generation = generation;
@@ -328,22 +364,35 @@ class McpCryptoBroker {
   rewrapLegacyMcpAuth({ generation }) {
     if (this.callerRole !== "agent-service") return Promise.reject(cryptoError());
     return this.#request("service.rewrapLegacyMcpAuth", generation, null, {
-      expectedPayloadBytes: 0, maxPayloadBytes: 4096,
+      expectedPayloadBytes: 0,
+      maxPayloadBytes: 4096,
     });
   }
 
   encrypt(payload, options = {}) {
-    return this.#request("safeStorage.encrypt", options.generation || this.generation, payload, {
-      expectedPayloadBytes: 0,
-      maxPayloadBytes: MAX_SAFE_STORAGE_PAYLOAD_BYTES,
-    }, options);
+    return this.#request(
+      "safeStorage.encrypt",
+      options.generation || this.generation,
+      payload,
+      {
+        expectedPayloadBytes: 0,
+        maxPayloadBytes: MAX_SAFE_STORAGE_PAYLOAD_BYTES,
+      },
+      options,
+    );
   }
 
   decrypt(payload, options = {}) {
-    return this.#request("safeStorage.decrypt", options.generation || this.generation, payload, {
-      expectedPayloadBytes: 0,
-      maxPayloadBytes: MAX_SAFE_STORAGE_PAYLOAD_BYTES,
-    }, options);
+    return this.#request(
+      "safeStorage.decrypt",
+      options.generation || this.generation,
+      payload,
+      {
+        expectedPayloadBytes: 0,
+        maxPayloadBytes: MAX_SAFE_STORAGE_PAYLOAD_BYTES,
+      },
+      options,
+    );
   }
 
   async close() {
@@ -364,13 +413,26 @@ class McpCryptoBroker {
     }
   }
 
-  #request(operation, generation, payload = null, responseOptions = {
-    expectedPayloadBytes: 32, maxPayloadBytes: 32,
-  }, options = {}) {
-    if (!this.opened || !Number.isSafeInteger(generation) || generation <= 0
-      || (this.generation !== 0 && generation !== this.generation)
-      || (payload !== null && (!Buffer.isBuffer(payload) || payload.length === 0
-        || payload.length > MAX_SAFE_STORAGE_PAYLOAD_BYTES))) {
+  #request(
+    operation,
+    generation,
+    payload = null,
+    responseOptions = {
+      expectedPayloadBytes: 32,
+      maxPayloadBytes: 32,
+    },
+    options = {},
+  ) {
+    if (
+      !this.opened ||
+      !Number.isSafeInteger(generation) ||
+      generation <= 0 ||
+      (this.generation !== 0 && generation !== this.generation) ||
+      (payload !== null &&
+        (!Buffer.isBuffer(payload) ||
+          payload.length === 0 ||
+          payload.length > MAX_SAFE_STORAGE_PAYLOAD_BYTES))
+    ) {
       return Promise.reject(cryptoError());
     }
     if (this.generationUnavailable) {
@@ -380,8 +442,13 @@ class McpCryptoBroker {
       return Promise.reject(cryptoError("MCP_CRYPTO_OPTIONS_INVALID"));
     }
     const signal = options.signal;
-    if (signal !== undefined && (!signal || typeof signal.aborted !== "boolean"
-      || typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
+    if (
+      signal !== undefined &&
+      (!signal ||
+        typeof signal.aborted !== "boolean" ||
+        typeof signal.addEventListener !== "function" ||
+        typeof signal.removeEventListener !== "function")
+    ) {
       return Promise.reject(cryptoError("MCP_CRYPTO_OPTIONS_INVALID"));
     }
     if (signal?.aborted) return Promise.reject(cryptoError("MCP_CRYPTO_CANCELED"));
@@ -395,27 +462,33 @@ class McpCryptoBroker {
     }
     const queuedPayload = payload === null ? null : Buffer.from(payload);
     this.bufferedPayloadBytes += queuedPayload?.length || 0;
-    if (full) return this.#waitForCapacity(
-      () => this.#enqueueRequest(operation, generation, queuedPayload, responseOptions),
-      queuedPayload, signal,
-    );
+    if (full)
+      return this.#waitForCapacity(
+        () => this.#enqueueRequest(operation, generation, queuedPayload, responseOptions),
+        queuedPayload,
+        signal,
+      );
     return this.#enqueueRequest(operation, generation, queuedPayload, responseOptions);
   }
 
   #enqueueRequest(operation, generation, queuedPayload, responseOptions) {
     this.queuedRequests += 1;
     const execute = () => {
-      if (!this.opened || this.generationUnavailable
-        || (this.generation !== 0 && generation !== this.generation)) {
+      if (
+        !this.opened ||
+        this.generationUnavailable ||
+        (this.generation !== 0 && generation !== this.generation)
+      ) {
         throw cryptoError();
       }
       return this.#requestWorker(operation, generation, queuedPayload, responseOptions);
     };
-    const result = this.requestQueue.then(execute, execute).catch(error => {
+    const result = this.requestQueue.then(execute, execute).catch((error) => {
       // macOS 的钥匙串失败可能伴随系统级授权对话框。同一 Service generation
       // 只允许一次真实尝试；后续请求固定降级，避免刷新/MCP 重连反复弹窗。
       // Helper cache preflight runs before opening any credential storage.
-      const cachePreflightFailed = operation === "helper.read" && error?.code === "MCP_HELPER_CACHE_UNAVAILABLE";
+      const cachePreflightFailed =
+        operation === "helper.read" && error?.code === "MCP_HELPER_CACHE_UNAVAILABLE";
       if (!cachePreflightFailed && error?.code !== WORKER_INTERRUPTED) {
         if (this.opened && this.generation === generation) this.generationUnavailable = true;
         this.#rejectCapacityWaiters();
@@ -423,7 +496,10 @@ class McpCryptoBroker {
       if (MCP_AUTH_STORAGE_CODES.includes(error?.code)) throw error;
       throw cryptoError();
     });
-    this.requestQueue = result.then(() => undefined, () => undefined);
+    this.requestQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
     return result.finally(() => {
       this.queuedRequests -= 1;
       this.#releasePayload(queuedPayload);
@@ -459,7 +535,10 @@ class McpCryptoBroker {
       const onAbort = () => waiter.reject("MCP_CRYPTO_CANCELED");
       this.capacityWaiters.push(waiter);
       signal?.addEventListener("abort", onAbort, { once: true });
-      timer = setTimeout(() => waiter.reject("MCP_CRYPTO_BACKPRESSURE"), this.capacityWaitTimeoutMs);
+      timer = setTimeout(
+        () => waiter.reject("MCP_CRYPTO_BACKPRESSURE"),
+        this.capacityWaitTimeoutMs,
+      );
       if (signal?.aborted) onAbort();
     });
   }
@@ -481,12 +560,22 @@ class McpCryptoBroker {
     payload.fill(0);
   }
 
-  #requestWorker(operation, generation, payload = null, responseOptions = {
-    expectedPayloadBytes: 32, maxPayloadBytes: 32,
-  }) {
+  #requestWorker(
+    operation,
+    generation,
+    payload = null,
+    responseOptions = {
+      expectedPayloadBytes: 32,
+      maxPayloadBytes: 32,
+    },
+  ) {
     if (this.generation === 0) this.generation = generation;
     let nonceBytes;
-    try { nonceBytes = this.randomBytes(32); } catch { return Promise.reject(cryptoError()); }
+    try {
+      nonceBytes = this.randomBytes(32);
+    } catch {
+      return Promise.reject(cryptoError());
+    }
     if (!Buffer.isBuffer(nonceBytes) || nonceBytes.length !== 32) {
       if (Buffer.isBuffer(nonceBytes)) nonceBytes.fill(0);
       return Promise.reject(cryptoError());
@@ -529,10 +618,16 @@ class McpCryptoBroker {
   }
 
   async #requestPersistentWorker({ gate, request, payload, responseOptions, args }) {
-    if (this.persistentWorker?.interrupted) await this.#retirePersistentWorker(this.persistentWorker);
+    if (this.persistentWorker?.interrupted)
+      await this.#retirePersistentWorker(this.persistentWorker);
     if (!this.opened || this.generation !== gate.generation) throw cryptoError();
     if (!this.persistentWorker) {
-      const worker = new PersistentCryptoWorker({ broker: this, gate, args, env: workerEnvironment(this.parentEnv) });
+      const worker = new PersistentCryptoWorker({
+        broker: this,
+        gate,
+        args,
+        env: workerEnvironment(this.parentEnv),
+      });
       worker.entry = { terminate: () => worker.close() };
       this.active.add(worker.entry);
       this.persistentWorker = worker;
@@ -548,8 +643,12 @@ class McpCryptoBroker {
       throw error;
     }
     if (worker.sequence >= 128) {
-      try { await this.#retirePersistentWorker(worker); }
-      catch (error) { result.fill(0); throw error; }
+      try {
+        await this.#retirePersistentWorker(worker);
+      } catch (error) {
+        result.fill(0);
+        throw error;
+      }
     }
     return result;
   }
@@ -575,7 +674,9 @@ class McpCryptoBroker {
     try {
       requestFrame = encodeWorkerRequest({ gate, request, payload });
     } catch {
-      try { child.kill("SIGKILL"); } catch {}
+      try {
+        child.kill("SIGKILL");
+      } catch {}
       return Promise.reject(cryptoError());
     }
 
@@ -583,7 +684,9 @@ class McpCryptoBroker {
       try {
         if (this.platform !== "win32" && child.pid) this.signalProcess(-child.pid, signal);
         else child.kill(signal);
-      } catch { /* exit race */ }
+      } catch {
+        /* exit race */
+      }
     };
     const cleanupTimers = () => {
       if (deadline) clearTimeout(deadline);
@@ -602,7 +705,10 @@ class McpCryptoBroker {
       if (error) rejectPromise(MCP_AUTH_STORAGE_CODES.includes(error.code) ? error : cryptoError());
       else resolvePromise(secret);
     };
-    const wait = (delay) => new Promise((resolve) => { setTimeout(resolve, delay); });
+    const wait = (delay) =>
+      new Promise((resolve) => {
+        setTimeout(resolve, delay);
+      });
     const groupExists = () => {
       if (this.platform === "win32" || !child.pid) {
         return child.exitCode === null && child.signalCode === null;
@@ -654,14 +760,18 @@ class McpCryptoBroker {
     const finishWorkerResponse = () => {
       if (!exitOutcome || !stdoutEnded || settled || terminating) return;
       const { code, signal } = exitOutcome;
-      const authStoreOperation = request.operation === "helper.read" || request.operation === "service.loadOrCreate";
+      const authStoreOperation =
+        request.operation === "helper.read" || request.operation === "service.loadOrCreate";
       const storageFailureExit = authStoreOperation && code === 1;
-      if (timedOut || code !== 0 && !storageFailureExit || signal !== null) {
+      if (timedOut || (code !== 0 && !storageFailureExit) || signal !== null) {
         finish(new Error("worker-exit"));
         return;
       }
       try {
-        const secret = decodeWorkerResponse(stdout, gate, { ...responseOptions, allowAuthStorageFailure: storageFailureExit });
+        const secret = decodeWorkerResponse(stdout, gate, {
+          ...responseOptions,
+          allowAuthStorageFailure: storageFailureExit,
+        });
         if (storageFailureExit) {
           secret.fill(0);
           finish(cryptoError());

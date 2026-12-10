@@ -19,8 +19,12 @@ async function reconcileProviderCredentialSecrets({ productStore, secretStore })
 
     const ownedCredentialRefs = new Set();
     for (const provider of providers) {
-      if (!provider || typeof provider !== "object" || Array.isArray(provider)
-        || (provider.credentialRef !== null && typeof provider.credentialRef !== "string")) {
+      if (
+        !provider ||
+        typeof provider !== "object" ||
+        Array.isArray(provider) ||
+        (provider.credentialRef !== null && typeof provider.credentialRef !== "string")
+      ) {
         throw reconciliationError();
       }
       if (provider.credentialRef !== null) ownedCredentialRefs.add(provider.credentialRef);
@@ -28,12 +32,18 @@ async function reconcileProviderCredentialSecrets({ productStore, secretStore })
 
     const orphanCredentialRefs = new Set();
     for (const entry of metadata) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)
-        || typeof entry.credentialRef !== "string") {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        typeof entry.credentialRef !== "string"
+      ) {
         throw reconciliationError();
       }
-      if (entry.credentialRef.startsWith(PROVIDER_CREDENTIAL_PREFIX)
-        && !ownedCredentialRefs.has(entry.credentialRef)) {
+      if (
+        entry.credentialRef.startsWith(PROVIDER_CREDENTIAL_PREFIX) &&
+        !ownedCredentialRefs.has(entry.credentialRef)
+      ) {
         orphanCredentialRefs.add(entry.credentialRef);
       }
     }
@@ -44,11 +54,17 @@ async function reconcileProviderCredentialSecrets({ productStore, secretStore })
 
     if (orphanCredentialRefs.size > 0) {
       const remaining = secretStore.listMetadata();
-      if (!Array.isArray(remaining) || remaining.some((entry) => (
-        !entry || typeof entry !== "object" || Array.isArray(entry)
-        || typeof entry.credentialRef !== "string"
-        || orphanCredentialRefs.has(entry.credentialRef)
-      ))) {
+      if (
+        !Array.isArray(remaining) ||
+        remaining.some(
+          (entry) =>
+            !entry ||
+            typeof entry !== "object" ||
+            Array.isArray(entry) ||
+            typeof entry.credentialRef !== "string" ||
+            orphanCredentialRefs.has(entry.credentialRef),
+        )
+      ) {
         throw reconciliationError();
       }
     }

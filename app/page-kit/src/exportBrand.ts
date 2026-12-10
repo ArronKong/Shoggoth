@@ -9,11 +9,16 @@ let stampFontReady: Promise<void> | undefined;
 export function loadStampFont(): Promise<void> {
   // Register the local variable font across its weight range so Chromium can
   // render the design's weight between the system's named instances.
-  stampFontReady ??= new FontFace("Shoggoth Page SF Pro", 'local("SFPro-Regular")', { weight: "100 900" })
+  stampFontReady ??= new FontFace("Shoggoth Page SF Pro", 'local("SFPro-Regular")', {
+    weight: "100 900",
+  })
     .load()
-    .then(font => {
-      document.fonts.add(font);
-    }, () => undefined);
+    .then(
+      (font) => {
+        document.fonts.add(font);
+      },
+      () => undefined,
+    );
   return stampFontReady;
 }
 
@@ -29,7 +34,8 @@ export function exportBrandSrc(): string {
   // The nested brand SVG retains its original Figma viewport and paths.
   const width = 141.001 + BRAND_PADDING * 2;
   const height = 20 + BRAND_PADDING * 2;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
     `viewBox="-${BRAND_PADDING} -${BRAND_PADDING} ${width} ${height}">${exportBrand}</svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

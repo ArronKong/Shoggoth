@@ -7,7 +7,9 @@ async function request(base, path, options = {}) {
   const response = await fetch(`${base}${path}`, options);
   const text = await response.text();
   let body = null;
-  try { body = JSON.parse(text); } catch {}
+  try {
+    body = JSON.parse(text);
+  } catch {}
   return { status: response.status, body, text };
 }
 
@@ -73,33 +75,62 @@ async function request(base, path, options = {}) {
       return { run: { id: input.runId, status: "waiting_input" } };
     },
   };
-  const descriptors = [{
-    id: "codex",
-    name: "Codex",
-    connectionMode: "native-runtime",
-    disconnectable: false,
-    agentLifecycle: {
-      create: true, update: true, remove: false, archive: true, restore: true, readStates: true,
+  const descriptors = [
+    {
+      id: "codex",
+      name: "Codex",
+      connectionMode: "native-runtime",
+      disconnectable: false,
+      agentLifecycle: {
+        create: true,
+        update: true,
+        remove: false,
+        archive: true,
+        restore: true,
+        readStates: true,
+      },
+      surfaces: {
+        chat: true,
+        agents: true,
+        models: true,
+        skills: true,
+        usage: true,
+        oauth: true,
+        dashboardRuns: true,
+        agentHarness: true,
+        cron: { kind: "native" },
+        kanban: { kind: "native" },
+      },
     },
-    surfaces: {
-      chat: true, agents: true, models: true, skills: true, usage: true,
-      oauth: true, dashboardRuns: true, agentHarness: true,
-      cron: { kind: "native" }, kanban: { kind: "native" },
-    },
-  }];
+  ];
   const registry = {
-    backends: new Map([["shoggoth", shoggoth], ["codex", codex]]),
-    getBackend(id) { return this.backends.get(id) || null; },
-    listBackendDescriptors() { return descriptors; },
+    backends: new Map([
+      ["shoggoth", shoggoth],
+      ["codex", codex],
+    ]),
+    getBackend(id) {
+      return this.backends.get(id) || null;
+    },
+    listBackendDescriptors() {
+      return descriptors;
+    },
     async getDashboardLiveWork() {
       calls.push(["dashboard.live"]);
-      return { generatedAt: 42, running: [{ backend: "codex", supported: true, items: [{ id: "run:codex", kind: "inspiration" }] }], approvals: [] };
+      return {
+        generatedAt: 42,
+        running: [
+          { backend: "codex", supported: true, items: [{ id: "run:codex", kind: "inspiration" }] },
+        ],
+        approvals: [],
+      };
     },
     async getDashboardSection(section, options) {
       calls.push(["dashboard.section", section, options]);
       return { section, sinceMs: options.sinceMs };
     },
-    async listAgents(id, options) { return this.getBackend(id)?.listAgents(options) || []; },
+    async listAgents(id, options) {
+      return this.getBackend(id)?.listAgents(options) || [];
+    },
     async resolveResourceOwner(kind) {
       return kind === "dashboard-run" ? shoggoth : null;
     },
@@ -115,7 +146,9 @@ async function request(base, path, options = {}) {
     },
     async listChatGptModels(input) {
       calls.push(["chatgpt.models", input]);
-      return { models: [{ id: "gpt-5", displayName: "GPT-5", description: "Model", isDefault: true }] };
+      return {
+        models: [{ id: "gpt-5", displayName: "GPT-5", description: "Model", isDefault: true }],
+      };
     },
     async runBackgroundAction(action) {
       calls.push(["background", action]);
@@ -127,9 +160,16 @@ async function request(base, path, options = {}) {
     },
     async stopBackground(input) {
       calls.push(["background.stop", input]);
-      if (!input?.revision) throw Object.assign(new Error("missing confirmation"), { code: "SHOGGOTH_STOP_CONFIRMATION_REQUIRED" });
-      if (input.revision === "b".repeat(64)) throw Object.assign(new Error("private state changed"), { code: "SHOGGOTH_STOP_IMPACT_CHANGED" });
-      if (input.revision === "c".repeat(64)) return { service: { healthy: false }, background: { supported: true, loaded: false } };
+      if (!input?.revision)
+        throw Object.assign(new Error("missing confirmation"), {
+          code: "SHOGGOTH_STOP_CONFIRMATION_REQUIRED",
+        });
+      if (input.revision === "b".repeat(64))
+        throw Object.assign(new Error("private state changed"), {
+          code: "SHOGGOTH_STOP_IMPACT_CHANGED",
+        });
+      if (input.revision === "c".repeat(64))
+        return { service: { healthy: false }, background: { supported: true, loaded: false } };
       throw new Error("launchctl private stderr");
     },
     async configureProvider(input) {
@@ -152,18 +192,34 @@ async function request(base, path, options = {}) {
   const server = await startStaticServer(0, { registry, productHost });
   try {
     const headers = { Origin: server.url, "Content-Type": "application/json" };
-    const discovered = await request(server.url, "/__api/models/endpoints/validate?backend=shoggoth", {
-      method: "POST", headers,
-      body: JSON.stringify({ profile: "profile-second", baseUrl: "https://gateway.example/v1", apiKey: "fixture-only-key", model: "" }),
-    });
+    const discovered = await request(
+      server.url,
+      "/__api/models/endpoints/validate?backend=shoggoth",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          profile: "profile-second",
+          baseUrl: "https://gateway.example/v1",
+          apiKey: "fixture-only-key",
+          model: "",
+        }),
+      },
+    );
     assert.equal(discovered.status, 200);
     assert.deepEqual(discovered.body.models, ["discovered-model"]);
     assert.equal(calls.at(-1)[0], "endpoint.validate");
     assert.deepEqual(calls.at(-1)[2], { profile: "profile-second" });
     const discoveryCalls = calls.length;
-    const rejectedDiscovery = await request(server.url, "/__api/models/endpoints/validate?backend=shoggoth", {
-      method: "POST", headers: { ...headers, Origin: "https://untrusted.example" }, body: "{}",
-    });
+    const rejectedDiscovery = await request(
+      server.url,
+      "/__api/models/endpoints/validate?backend=shoggoth",
+      {
+        method: "POST",
+        headers: { ...headers, Origin: "https://untrusted.example" },
+        body: "{}",
+      },
+    );
     assert.equal(rejectedDiscovery.status, 403);
     assert.equal(calls.length, discoveryCalls);
     let result = await request(server.url, "/__api/shoggoth/status", { headers });
@@ -175,7 +231,9 @@ async function request(base, path, options = {}) {
     assert.deepEqual(result.body.providers, []);
     assert.deepEqual(calls.at(-1), ["product.providers", { profileId: null }]);
 
-    result = await request(server.url, "/__api/shoggoth/providers?profileId=profile-second", { headers });
+    result = await request(server.url, "/__api/shoggoth/providers?profileId=profile-second", {
+      headers,
+    });
     assert.equal(result.status, 200);
     assert.deepEqual(calls.at(-1), ["product.providers", { profileId: "profile-second" }]);
 
@@ -184,11 +242,9 @@ async function request(base, path, options = {}) {
     assert.equal(result.body.models[0].id, "gpt-5");
     assert.deepEqual(calls.at(-1), ["chatgpt.models", { profileId: null }]);
 
-    result = await request(
-      server.url,
-      "/__api/shoggoth/chatgpt/models?profileId=profile-second",
-      { headers },
-    );
+    result = await request(server.url, "/__api/shoggoth/chatgpt/models?profileId=profile-second", {
+      headers,
+    });
     assert.equal(result.status, 200);
     assert.deepEqual(calls.at(-1), ["chatgpt.models", { profileId: "profile-second" }]);
 
@@ -198,14 +254,21 @@ async function request(base, path, options = {}) {
       body: "{}",
     });
     assert.equal(result.status, 200);
-    assert.equal(calls.some(([kind, action]) => kind === "background" && action === "repair"), true);
+    assert.equal(
+      calls.some(([kind, action]) => kind === "background" && action === "repair"),
+      true,
+    );
 
     result = await request(server.url, "/__api/shoggoth/background/repair", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    assert.equal(result.status, 403, "mutation without a loopback Origin is rejected by the CSRF guard");
+    assert.equal(
+      result.status,
+      403,
+      "mutation without a loopback Origin is rejected by the CSRF guard",
+    );
 
     result = await request(server.url, "/__api/shoggoth/background/stop", {
       method: "POST",
@@ -219,18 +282,24 @@ async function request(base, path, options = {}) {
     assert.equal(result.status, 200);
     assert.equal(result.body.totalCount, 0);
     result = await request(server.url, "/__api/shoggoth/background/stop", {
-      method: "POST", headers, body: JSON.stringify({ revision: result.body.revision }),
+      method: "POST",
+      headers,
+      body: JSON.stringify({ revision: result.body.revision }),
     });
     assert.equal(result.status, 503);
     assert.ok(!result.text.includes("launchctl private stderr"));
     result = await request(server.url, "/__api/shoggoth/background/stop", {
-      method: "POST", headers, body: JSON.stringify({ revision: "b".repeat(64) }),
+      method: "POST",
+      headers,
+      body: JSON.stringify({ revision: "b".repeat(64) }),
     });
     assert.equal(result.status, 409);
     assert.equal(result.body.code, "SHOGGOTH_STOP_IMPACT_CHANGED");
     assert.ok(!result.text.includes("private state changed"));
     result = await request(server.url, "/__api/shoggoth/background/stop", {
-      method: "POST", headers, body: JSON.stringify({ revision: "c".repeat(64) }),
+      method: "POST",
+      headers,
+      body: JSON.stringify({ revision: "c".repeat(64) }),
     });
     assert.equal(result.status, 200);
     assert.equal(result.body.background.loaded, false);
@@ -238,23 +307,34 @@ async function request(base, path, options = {}) {
 
     const providerSecret = "static-provider-secret-canary-000001";
     result = await request(server.url, "/__api/shoggoth/providers/configure", {
-      method: "POST", headers,
+      method: "POST",
+      headers,
       body: JSON.stringify({
-        operationId: "configure-static-1", createdAt: 1_800_000_000_000,
+        operationId: "configure-static-1",
+        createdAt: 1_800_000_000_000,
         profileId: "profile-second",
         secret: providerSecret,
         provider: {
-          id: "provider-openai", kind: "openai-api-key", name: "OpenAI API Key",
-          model: "gpt-5", baseUrl: null, awsRegion: null, awsProfile: null,
+          id: "provider-openai",
+          kind: "openai-api-key",
+          name: "OpenAI API Key",
+          model: "gpt-5",
+          baseUrl: null,
+          awsRegion: null,
+          awsProfile: null,
         },
       }),
     });
     assert.equal(result.status, 200);
     assert.equal(result.text.includes(providerSecret), false);
-    assert.equal(calls.some(([kind]) => kind === "provider.configure"), true);
+    assert.equal(
+      calls.some(([kind]) => kind === "provider.configure"),
+      true,
+    );
 
     result = await request(server.url, "/__api/shoggoth/providers/clear", {
-      method: "POST", headers,
+      method: "POST",
+      headers,
       body: JSON.stringify({
         operationId: "clear-static-1",
         profileId: "profile-second",
@@ -262,24 +342,34 @@ async function request(base, path, options = {}) {
       }),
     });
     assert.equal(result.status, 200);
-    assert.deepEqual(calls.at(-1), ["provider.clear", {
-      operationId: "clear-static-1",
-      profileId: "profile-second",
-      createdAt: 1_800_000_000_001,
-    }]);
+    assert.deepEqual(calls.at(-1), [
+      "provider.clear",
+      {
+        operationId: "clear-static-1",
+        profileId: "profile-second",
+        createdAt: 1_800_000_000_001,
+      },
+    ]);
 
     result = await request(server.url, "/__api/shoggoth/chatgpt/bind", {
-      method: "POST", headers,
+      method: "POST",
+      headers,
       body: JSON.stringify({
-        operationId: "bind-chatgpt-static-1", defaultModel: "gpt-5",
+        operationId: "bind-chatgpt-static-1",
+        defaultModel: "gpt-5",
         createdAt: 1_800_000_000_001,
       }),
     });
     assert.equal(result.status, 200);
-    assert.equal(calls.some(([kind]) => kind === "chatgpt.bind"), true);
+    assert.equal(
+      calls.some(([kind]) => kind === "chatgpt.bind"),
+      true,
+    );
 
     result = await request(server.url, "/__api/shoggoth/chatgpt/login", {
-      method: "POST", headers, body: JSON.stringify({ mode: "browser" }),
+      method: "POST",
+      headers,
+      body: JSON.stringify({ mode: "browser" }),
     });
     assert.equal(result.status, 200);
     assert.equal(result.body.authUrl, "https://auth.openai.test/device");
@@ -291,7 +381,9 @@ async function request(base, path, options = {}) {
     result = await request(server.url, "/__api/dashboard/live", { method: "POST", headers });
     assert.equal(result.status, 405);
     for (const section of ["activity", "usage", "artifacts"]) {
-      result = await request(server.url, `/__api/dashboard?section=${section}&sinceMs=0`, { headers });
+      result = await request(server.url, `/__api/dashboard?section=${section}&sinceMs=0`, {
+        headers,
+      });
       assert.equal(result.status, 200);
       assert.deepEqual(result.body.summary, { section, sinceMs: 0 });
     }
@@ -311,7 +403,9 @@ async function request(base, path, options = {}) {
     assert.equal(result.status, 200);
     assert.deepEqual(result.body, { backends: descriptors });
 
-    result = await request(server.url, "/__api/agents?backend=codex&lifecycle=archived", { headers });
+    result = await request(server.url, "/__api/agents?backend=codex&lifecycle=archived", {
+      headers,
+    });
     assert.equal(result.status, 200);
     assert.equal(result.body.agents[0].archived, true);
     assert.deepEqual(calls.find(([kind]) => kind === "codex.agent.list")[1], {
@@ -321,12 +415,22 @@ async function request(base, path, options = {}) {
     const missingSkillAgentRequests = [
       ["/__api/skills?backend=codex", {}],
       ["/__api/skills/preview?backend=codex&name=careful", {}],
-      ["/__api/skills/install", {
-        method: "POST", headers, body: JSON.stringify({ backend: "codex" }),
-      }],
-      ["/__api/skills?backend=codex&name=careful", {
-        method: "PUT", headers, body: JSON.stringify({ enabled: false }),
-      }],
+      [
+        "/__api/skills/install",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ backend: "codex" }),
+        },
+      ],
+      [
+        "/__api/skills?backend=codex&name=careful",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ enabled: false }),
+        },
+      ],
       ["/__api/skills?backend=codex&name=careful", { method: "DELETE", headers }],
     ];
     for (const [target, requestOptions] of missingSkillAgentRequests) {
@@ -335,57 +439,91 @@ async function request(base, path, options = {}) {
       assert.equal(result.body.code, "SKILL_AGENT_ID_REQUIRED");
     }
 
-    const skillQuery = "backend=codex&name=careful&id=careful-review&source=user&version=1.0.1&agentId=codex-created";
+    const skillQuery =
+      "backend=codex&name=careful&id=careful-review&source=user&version=1.0.1&agentId=codex-created";
     result = await request(server.url, `/__api/skills/preview?${skillQuery}`, { headers });
     assert.equal(result.status, 200);
-    assert.deepEqual(calls.at(-1), ["codex.skill.preview", "careful", {
-      agentId: "codex-created", id: "careful-review", source: "user", version: "1.0.1",
-    }]);
-    result = await request(server.url, `/__api/skills?${skillQuery}&expectedRevision=7`, { method: "DELETE", headers });
+    assert.deepEqual(calls.at(-1), [
+      "codex.skill.preview",
+      "careful",
+      {
+        agentId: "codex-created",
+        id: "careful-review",
+        source: "user",
+        version: "1.0.1",
+      },
+    ]);
+    result = await request(server.url, `/__api/skills?${skillQuery}&expectedRevision=7`, {
+      method: "DELETE",
+      headers,
+    });
     assert.equal(result.status, 200);
-    assert.deepEqual(calls.at(-1), ["codex.skill.uninstall", "careful", {
-      agentId: "codex-created", id: "careful-review", source: "user", version: "1.0.1", expectedRevision: 7,
-    }]);
+    assert.deepEqual(calls.at(-1), [
+      "codex.skill.uninstall",
+      "careful",
+      {
+        agentId: "codex-created",
+        id: "careful-review",
+        source: "user",
+        version: "1.0.1",
+        expectedRevision: 7,
+      },
+    ]);
 
     result = await request(server.url, "/__api/agents?backend=codex", {
-      method: "POST", headers,
+      method: "POST",
+      headers,
       body: JSON.stringify({
-        operationId: "agent-create-static", createdAt: 1_800_000_000_010, name: "Created",
+        operationId: "agent-create-static",
+        createdAt: 1_800_000_000_010,
+        name: "Created",
       }),
     });
     assert.equal(result.status, 200);
     assert.equal(result.body.result.id, "codex-created");
 
     result = await request(server.url, "/__api/agents/codex-created?backend=codex", {
-      method: "PUT", headers,
+      method: "PUT",
+      headers,
       body: JSON.stringify({
-        operationId: "agent-update-static", createdAt: 1_800_000_000_011,
-        expectedUpdatedAt: 10, name: "Renamed",
+        operationId: "agent-update-static",
+        createdAt: 1_800_000_000_011,
+        expectedUpdatedAt: 10,
+        name: "Renamed",
       }),
     });
     assert.equal(result.status, 200);
 
-    result = await request(server.url,
+    result = await request(
+      server.url,
       "/__api/agents/codex-created?backend=codex&operationId=agent-archive-static&createdAt=1800000000012&expectedUpdatedAt=11",
-      { method: "DELETE", headers });
+      { method: "DELETE", headers },
+    );
     assert.equal(result.status, 200);
     assert.deepEqual(calls.find(([kind]) => kind === "codex.agent.archive").slice(1), [
-      "codex-created", {
-        operationId: "agent-archive-static", expectedUpdatedAt: 11, createdAt: 1_800_000_000_012,
+      "codex-created",
+      {
+        operationId: "agent-archive-static",
+        expectedUpdatedAt: 11,
+        createdAt: 1_800_000_000_012,
       },
     ]);
 
     result = await request(server.url, "/__api/agents/codex-created/restore?backend=codex", {
-      method: "POST", headers,
+      method: "POST",
+      headers,
       body: JSON.stringify({
-        operationId: "agent-restore-static", createdAt: 1_800_000_000_012,
+        operationId: "agent-restore-static",
+        createdAt: 1_800_000_000_012,
         expectedUpdatedAt: 12,
       }),
     });
     assert.equal(result.status, 200);
     assert.equal(result.body.result.id, "codex-created");
 
-    result = await request(server.url, "/__api/dashboard/runs/run%3Acodex?backend=codex", { headers });
+    result = await request(server.url, "/__api/dashboard/runs/run%3Acodex?backend=codex", {
+      headers,
+    });
     assert.equal(result.status, 200);
     assert.equal(result.body.backendId, "codex");
     assert.equal(result.body.runId, "run:codex");
@@ -394,7 +532,10 @@ async function request(base, path, options = {}) {
       method: "POST",
       headers,
       body: JSON.stringify({
-        kind: "input", runId: "run-codex", requestId: "request-codex", text: "continue",
+        kind: "input",
+        runId: "run-codex",
+        requestId: "request-codex",
+        text: "continue",
       }),
     });
     assert.deepEqual(result.body, { runId: "run-codex", status: "waiting_input" });
@@ -403,7 +544,10 @@ async function request(base, path, options = {}) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        kind: "input", runId: "run-codex", requestId: "request-codex", text: "continue",
+        kind: "input",
+        runId: "run-codex",
+        requestId: "request-codex",
+        text: "continue",
       }),
     });
     assert.equal(result.status, 403);
@@ -412,7 +556,10 @@ async function request(base, path, options = {}) {
       method: "POST",
       headers,
       body: JSON.stringify({
-        kind: "approval", runId: "run-safe", requestId: "request-safe", choice: "once",
+        kind: "approval",
+        runId: "run-safe",
+        requestId: "request-safe",
+        choice: "once",
       }),
     });
     assert.deepEqual(result.body, { runId: "run-safe", status: "running" });

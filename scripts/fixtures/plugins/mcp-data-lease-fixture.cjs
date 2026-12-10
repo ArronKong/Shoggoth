@@ -6,8 +6,7 @@ const { handle } = require("./mcp-sdk-fixture.cjs");
 const input = readline.createInterface({ input: process.stdin });
 input.on("line", (line) => {
   const request = JSON.parse(line);
-  if (request.method === "tools/call"
-    && request.params?.arguments?.value === "crash") {
+  if (request.method === "tools/call" && request.params?.arguments?.value === "crash") {
     setTimeout(() => process.exit(0), 20);
     return;
   }

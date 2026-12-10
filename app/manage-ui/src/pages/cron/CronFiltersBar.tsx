@@ -47,7 +47,10 @@ export default function CronFiltersBar({
         label={t("cronForm.filtersSchedules")}
         options={[
           { value: "all", label: t("cronForm.filtersAllSchedules") },
-          ...CRON_SCHEDULE_TYPES.map((kind) => ({ value: kind, label: t(`cronForm.scheduleType_${kind}`) })),
+          ...CRON_SCHEDULE_TYPES.map((kind) => ({
+            value: kind,
+            label: t(`cronForm.scheduleType_${kind}`),
+          })),
         ]}
         value={filters.scheduleKind || "all"}
         onChange={(value) => set("scheduleKind", value as CronListFilters["scheduleKind"])}

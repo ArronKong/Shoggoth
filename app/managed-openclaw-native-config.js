@@ -10,8 +10,10 @@ const { applyProviderCredentialOperation } = require("./openclaw-provider-creden
 const METHODS = new Set(["config.set", "models.authSetApiKey", "models.authLogout"]);
 const SOURCES = {
   "dist/config-DCEMZjGn.mjs": "d53c7d1b470b27262ec122a421ebb7e2b3c0680a219ad361d656457b8a0a5077",
-  "dist/models-auth-status-Cg48vzMk.mjs": "854c9adeefc423275e307c6384a573716e085844ddd5f1f370faf84971273e14", // gitleaks:allow -- Reviewed source SHA-256
-  "dist/config-revision-token-BE5gb7qW.mjs": "d077635242bfb0c94a8e3b299e8e4f3854f5b01b2ccae8998127c26c6268b874", // gitleaks:allow -- Reviewed source SHA-256
+  "dist/models-auth-status-Cg48vzMk.mjs":
+    "854c9adeefc423275e307c6384a573716e085844ddd5f1f370faf84971273e14", // gitleaks:allow -- Reviewed source SHA-256
+  "dist/config-revision-token-BE5gb7qW.mjs":
+    "d077635242bfb0c94a8e3b299e8e4f3854f5b01b2ccae8998127c26c6268b874", // gitleaks:allow -- Reviewed source SHA-256
 };
 const fail = (code, extras = {}) => Object.assign(new Error(code), { code, ...extras });
 
@@ -74,68 +76,153 @@ try {
 
 function verifyNativeModelSources(runtimeRoot) {
   for (const [relative, expected] of Object.entries(SOURCES)) {
-    const file = path.join(runtimeRoot, relative), stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o022) !== 0
-      || crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== expected) {
+    const file = path.join(runtimeRoot, relative),
+      stat = fs.lstatSync(file);
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      (stat.mode & 0o022) !== 0 ||
+      crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== expected
+    ) {
       throw fail("MANAGED_NATIVE_SOURCE_UNSUPPORTED");
     }
   }
   return true;
 }
 
-async function runNativeModelMethod({ runtimeRoot, dataRoot, execution, method, params, deadlineAt, signal, assertCurrent }) {
-  if (!METHODS.has(method) || typeof assertCurrent !== "function" || !Number.isSafeInteger(deadlineAt)) throw fail("MANAGED_NATIVE_METHOD_INVALID");
+async function runNativeModelMethod({
+  runtimeRoot,
+  dataRoot,
+  execution,
+  method,
+  params,
+  deadlineAt,
+  signal,
+  assertCurrent,
+}) {
+  if (
+    !METHODS.has(method) ||
+    typeof assertCurrent !== "function" ||
+    !Number.isSafeInteger(deadlineAt)
+  )
+    throw fail("MANAGED_NATIVE_METHOD_INVALID");
   const check = () => {
-    if (signal?.aborted || Date.now() >= deadlineAt || assertCurrent() === false) throw fail("MANAGED_NATIVE_OWNER_RETIRED");
+    if (signal?.aborted || Date.now() >= deadlineAt || assertCurrent() === false)
+      throw fail("MANAGED_NATIVE_OWNER_RETIRED");
   };
   check();
-  for (const target of [dataRoot, execution.home, execution.stateDir, execution.workspace, execution.configPath]) {
+  for (const target of [
+    dataRoot,
+    execution.home,
+    execution.stateDir,
+    execution.workspace,
+    execution.configPath,
+  ]) {
     const stat = fs.lstatSync(target);
-    if (stat.isSymbolicLink() || fs.realpathSync(target) !== target || (stat.mode & 0o077) !== 0
-      || process.getuid && stat.uid !== process.getuid()
-      || !(target === dataRoot || target.startsWith(dataRoot + path.sep))) throw fail("MANAGED_NATIVE_PATH_UNSAFE");
+    if (
+      stat.isSymbolicLink() ||
+      fs.realpathSync(target) !== target ||
+      (stat.mode & 0o077) !== 0 ||
+      (process.getuid && stat.uid !== process.getuid()) ||
+      !(target === dataRoot || target.startsWith(dataRoot + path.sep))
+    )
+      throw fail("MANAGED_NATIVE_PATH_UNSAFE");
   }
   verifyNativeModelSources(runtimeRoot);
   const input = JSON.stringify(params);
   if (Buffer.byteLength(input) > 2 * 1024 * 1024) throw fail("MANAGED_NATIVE_DATA_LIMIT");
   return new Promise((resolve, reject) => {
-    let output = "", invalid = false, child, killTimer, stopping = false;
+    let output = "",
+      invalid = false,
+      child,
+      killTimer,
+      stopping = false;
     const stop = () => {
       invalid = true;
       if (stopping) return;
       stopping = true;
-      try { child?.kill("SIGTERM"); } catch {}
-      killTimer = setTimeout(() => { try { child?.kill("SIGKILL"); } catch {} }, 1000);
+      try {
+        child?.kill("SIGTERM");
+      } catch {}
+      killTimer = setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {}
+      }, 1000);
       killTimer.unref?.();
     };
-    const timer = setInterval(() => { try { check(); } catch { stop(); } }, 100);
+    const timer = setInterval(() => {
+      try {
+        check();
+      } catch {
+        stop();
+      }
+    }, 100);
     timer.unref?.();
     signal?.addEventListener("abort", stop, { once: true });
     try {
-      child = spawn(execution.interpreterPath, ["--input-type=module", "-e", RUNNER, runtimeRoot, method], {
-        cwd: execution.workspace, env: { HOME: execution.home, PATH: `${path.dirname(execution.interpreterPath)}:/usr/bin:/bin`,
-          LANG: "en_US.UTF-8", TMPDIR: "/private/tmp", OPENCLAW_STATE_DIR: execution.stateDir,
-          OPENCLAW_CONFIG_PATH: execution.configPath, OPENCLAW_NO_AUTO_UPDATE: "1", OPENCLAW_DISABLE_BONJOUR: "1" },
-        stdio: ["pipe", "pipe", "ignore"],
-      });
-    } catch { clearInterval(timer); signal?.removeEventListener("abort", stop); reject(fail("MANAGED_NATIVE_START_FAILED")); return; }
-    child.stdout.on("data", part => { output += part.toString(); if (Buffer.byteLength(output) > 65536) stop(); });
+      child = spawn(
+        execution.interpreterPath,
+        ["--input-type=module", "-e", RUNNER, runtimeRoot, method],
+        {
+          cwd: execution.workspace,
+          env: {
+            HOME: execution.home,
+            PATH: `${path.dirname(execution.interpreterPath)}:/usr/bin:/bin`,
+            LANG: "en_US.UTF-8",
+            TMPDIR: "/private/tmp",
+            OPENCLAW_STATE_DIR: execution.stateDir,
+            OPENCLAW_CONFIG_PATH: execution.configPath,
+            OPENCLAW_NO_AUTO_UPDATE: "1",
+            OPENCLAW_DISABLE_BONJOUR: "1",
+          },
+          stdio: ["pipe", "pipe", "ignore"],
+        },
+      );
+    } catch {
+      clearInterval(timer);
+      signal?.removeEventListener("abort", stop);
+      reject(fail("MANAGED_NATIVE_START_FAILED"));
+      return;
+    }
+    child.stdout.on("data", (part) => {
+      output += part.toString();
+      if (Buffer.byteLength(output) > 65536) stop();
+    });
     child.stdin.on("error", () => {});
-    child.on("error", () => { invalid = true; });
-    child.on("close", code => {
-      clearInterval(timer); clearTimeout(killTimer); signal?.removeEventListener("abort", stop);
+    child.on("error", () => {
+      invalid = true;
+    });
+    child.on("close", (code) => {
+      clearInterval(timer);
+      clearTimeout(killTimer);
+      signal?.removeEventListener("abort", stop);
       try {
-        check(); verifyNativeModelSources(runtimeRoot);
+        check();
+        verifyNativeModelSources(runtimeRoot);
         if (invalid || code !== 0) throw fail("MANAGED_NATIVE_OUTCOME_UNKNOWN");
-        const lines = output.split("\n").filter(line => line.startsWith("SHOGGOTH_NATIVE_RESULT:"));
+        const lines = output
+          .split("\n")
+          .filter((line) => line.startsWith("SHOGGOTH_NATIVE_RESULT:"));
         if (lines.length !== 1) throw fail("MANAGED_NATIVE_OUTCOME_UNKNOWN");
         const result = JSON.parse(lines[0].slice("SHOGGOTH_NATIVE_RESULT:".length));
         output = "";
-        if (result.ok !== true) throw fail(typeof result.code === "string" && /^[A-Z0-9_]{1,80}$/.test(result.code)
-          ? result.code : "MANAGED_NATIVE_OUTCOME_UNKNOWN", { gatewayResponse: result.responded === true,
-            nativeStage: result.stage, nativeCode: result.nativeCode });
+        if (result.ok !== true)
+          throw fail(
+            typeof result.code === "string" && /^[A-Z0-9_]{1,80}$/.test(result.code)
+              ? result.code
+              : "MANAGED_NATIVE_OUTCOME_UNKNOWN",
+            {
+              gatewayResponse: result.responded === true,
+              nativeStage: result.stage,
+              nativeCode: result.nativeCode,
+            },
+          );
         resolve(result.value);
-      } catch (error) { output = ""; reject(error); }
+      } catch (error) {
+        output = "";
+        reject(error);
+      }
     });
     child.stdin.end(input);
   });

@@ -7,7 +7,11 @@ export function splitSkillDocument(content: string) {
 
   // This section is injected by our Lark installer, ahead of the official body.
   // Keep it available as installation information rather than a page of paths.
-  if (/^## Shoggoth installation(?:\r?\n)+This official Feishu \/ Lark skill belongs to the CLI connector \(CLI /u.test(body)) {
+  if (
+    /^## Shoggoth installation(?:\r?\n)+This official Feishu \/ Lark skill belongs to the CLI connector \(CLI /u.test(
+      body,
+    )
+  ) {
     const lines = body.split(/\r?\n/u);
     let fence: { marker: string; length: number } | null = null;
     let end = lines.length;
@@ -15,10 +19,18 @@ export function splitSkillDocument(content: string) {
       const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(lines[index]);
       if (boundary) {
         if (!fence) fence = { marker: boundary[1][0], length: boundary[1].length };
-        else if (boundary[1][0] === fence.marker && boundary[1].length >= fence.length && !boundary[2].trim()) fence = null;
+        else if (
+          boundary[1][0] === fence.marker &&
+          boundary[1].length >= fence.length &&
+          !boundary[2].trim()
+        )
+          fence = null;
         continue;
       }
-      if (!fence && /^ {0,3}#{1,2}(?:\s|$)/u.test(lines[index])) { end = index; break; }
+      if (!fence && /^ {0,3}#{1,2}(?:\s|$)/u.test(lines[index])) {
+        end = index;
+        break;
+      }
     }
     installation = lines.slice(1, end).join("\n").trim();
     body = lines.slice(end).join("\n").trim();
@@ -27,6 +39,8 @@ export function splitSkillDocument(content: string) {
 }
 
 export function markdownCodeBlock(content: string, language: string) {
-  const fence = "`".repeat(Math.max(3, ...[...content.matchAll(/`+/gu)].map(match => match[0].length + 1)));
+  const fence = "`".repeat(
+    Math.max(3, ...[...content.matchAll(/`+/gu)].map((match) => match[0].length + 1)),
+  );
   return `${fence}${language}\n${content}\n${fence}`;
 }

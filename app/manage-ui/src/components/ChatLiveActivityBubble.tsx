@@ -11,7 +11,13 @@ export interface ChatLiveActivityBubbleProps {
   activityPhase?: string;
 }
 
-export default function ChatLiveActivityBubble({ preview, onOpen, className, glass, activityPhase }: ChatLiveActivityBubbleProps) {
+export default function ChatLiveActivityBubble({
+  preview,
+  onOpen,
+  className,
+  glass,
+  activityPhase,
+}: ChatLiveActivityBubbleProps) {
   const { t } = useTranslation();
   const timelineRef = useRef<HTMLDivElement>(null);
   const hasActivity = !!preview;
@@ -22,13 +28,17 @@ export default function ChatLiveActivityBubble({ preview, onOpen, className, gla
     if (!hasActivity || !timeline || !bubble) return;
     const measure = () => {
       const height = `${timeline.offsetHeight}px`;
-      if (bubble.style.getPropertyValue("--activity-height") !== height) bubble.style.setProperty("--activity-height", height);
+      if (bubble.style.getPropertyValue("--activity-height") !== height)
+        bubble.style.setProperty("--activity-height", height);
     };
     measure();
     let frame = 0;
     const observer = new ResizeObserver(() => {
       if (frame) return;
-      frame = requestAnimationFrame(() => { frame = 0; measure(); });
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
     });
     observer.observe(timeline);
     return () => {
@@ -38,15 +48,30 @@ export default function ChatLiveActivityBubble({ preview, onOpen, className, gla
   }, [hasActivity]);
 
   return (
-    <div className={`${className} ${hasActivity ? "is-activity-loading" : "is-streaming"} ${styles.bubble}`}
-      data-live-activity-bubble={hasActivity ? "activity" : "waiting"} data-glass-panel={glass || undefined} data-activity-phase={activityPhase}
-      onClick={onOpen && (event => {
-        if (event.target instanceof Element && !event.target.closest("[data-chat-activity-preview]")) onOpen();
-      })}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
+    // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
+    <div
+      className={`${className} ${hasActivity ? "is-activity-loading" : "is-streaming"} ${styles.bubble}`}
+      data-live-activity-bubble={hasActivity ? "activity" : "waiting"}
+      data-glass-panel={glass || undefined}
+      data-activity-phase={activityPhase}
+      onClick={
+        onOpen &&
+        ((event) => {
+          if (
+            event.target instanceof Element &&
+            !event.target.closest("[data-chat-activity-preview]")
+          )
+            onOpen();
+        })
+      }
+    >
       <div className={styles.indicator}>
         <FusionLoader size="sm" ariaLabel={t("chat.liveStatus.running")} preserveBallEdges />
       </div>
-      <div className={styles.timeline} ref={timelineRef}>{preview}</div>
+      <div className={styles.timeline} ref={timelineRef}>
+        {preview}
+      </div>
     </div>
   );
 }

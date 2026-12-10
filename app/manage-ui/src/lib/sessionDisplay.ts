@@ -20,7 +20,14 @@ function oneLine(value: unknown): string {
 
 function contentTitle(row: SessionDisplayRow): string {
   const tail = sessionTail(row.key);
-  for (const value of [row.label, row.title, row.displayName, row.mainSession ? undefined : row.derivedTitle, row.name, row.subject]) {
+  for (const value of [
+    row.label,
+    row.title,
+    row.displayName,
+    row.mainSession ? undefined : row.derivedTitle,
+    row.name,
+    row.subject,
+  ]) {
     const text = oneLine(value);
     if (text && text !== row.key && text !== tail) return text;
   }
@@ -37,15 +44,29 @@ export function sessionDisplayTitle(row: SessionDisplayRow, t: TFn): string {
   if (!tail || tail === "main") return t("chat.sessionKindMain");
   let match: RegExpExecArray | null;
   if (/^dashboard:[0-9a-f][0-9a-f-]+$/i.test(tail)) return t("chat.sessionKindWeb");
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
   if ((match = /^telegram:[^:]+:direct:(\d+)(?::thread:(\d+))?$/.exec(tail)))
-    return t("chat.sessionKindTgDirect", { id: match[1] }) + (match[2] ? ` · ${t("chat.sessionKindTopic", { topic: match[2] })}` : "");
+    return (
+      t("chat.sessionKindTgDirect", { id: match[1] }) +
+      (match[2] ? ` · ${t("chat.sessionKindTopic", { topic: match[2] })}` : "")
+    );
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
   if ((match = /^telegram:group:(@[\w-]+|-?\d+)(?::topic:(\d+))?$/.exec(tail))) {
     const group = match[1].startsWith("@") ? match[1] : `…${match[1].slice(-4)}`;
-    return t("chat.sessionKindTgGroup", { id: group }) + (match[2] ? ` · ${t("chat.sessionKindTopic", { topic: match[2] })}` : "");
+    return (
+      t("chat.sessionKindTgGroup", { id: group }) +
+      (match[2] ? ` · ${t("chat.sessionKindTopic", { topic: match[2] })}` : "")
+    );
   }
-  if ((match = /^discord:channel:(.+)$/.exec(tail))) return t("chat.sessionKindDiscord", { id: match[1].slice(-4) });
-  if ((match = /^explicit:gateway-fallback-([0-9a-f-]+)$/i.exec(tail))) return t("chat.sessionKindFallback", { id: match[1].slice(0, 8) });
-  if ((match = /^explicit:model-run-([0-9a-f-]+)$/i.exec(tail))) return t("chat.sessionKindModelRun", { id: match[1].slice(0, 8) });
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+  if ((match = /^discord:channel:(.+)$/.exec(tail)))
+    return t("chat.sessionKindDiscord", { id: match[1].slice(-4) });
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+  if ((match = /^explicit:gateway-fallback-([0-9a-f-]+)$/i.exec(tail)))
+    return t("chat.sessionKindFallback", { id: match[1].slice(0, 8) });
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+  if ((match = /^explicit:model-run-([0-9a-f-]+)$/i.exec(tail)))
+    return t("chat.sessionKindModelRun", { id: match[1].slice(0, 8) });
   if (/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(tail)) return t("chat.sessionKindWeb");
   return tail;
 }

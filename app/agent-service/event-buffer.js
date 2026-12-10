@@ -36,22 +36,33 @@ function cloneJsonValue(value, ancestors = new Set(), location = "payload") {
       } catch {
         throw invalidEvent(`${location} 数组描述符不可读取`);
       }
-      const length = lengthDescriptor
-        && Object.prototype.hasOwnProperty.call(lengthDescriptor, "value")
-        ? lengthDescriptor.value : -1;
-      if (!Number.isSafeInteger(length) || length < 0 || keys.length !== length + 1
-        || keys.some((key) => key !== "length"
-          && !(typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)))) {
+      const length =
+        lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, "value")
+          ? lengthDescriptor.value
+          : -1;
+      if (
+        !Number.isSafeInteger(length) ||
+        length < 0 ||
+        keys.length !== length + 1 ||
+        keys.some(
+          (key) => key !== "length" && !(typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)),
+        )
+      ) {
         throw invalidEvent(`${location} 含 sparse/额外数组项`);
       }
       const clone = [];
       for (let index = 0; index < length; index += 1) {
         let descriptor;
-        try { descriptor = Object.getOwnPropertyDescriptor(value, String(index)); } catch {
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        } catch {
           throw invalidEvent(`${location}[${index}] 描述符不可读取`);
         }
-        if (!descriptor || descriptor.enumerable !== true
-          || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+        if (
+          !descriptor ||
+          descriptor.enumerable !== true ||
+          !Object.prototype.hasOwnProperty.call(descriptor, "value")
+        ) {
           throw invalidEvent(`${location}[${index}] 使用 accessor 或 sparse 项`);
         }
         clone.push(cloneJsonValue(descriptor.value, ancestors, `${location}[${index}]`));
@@ -62,9 +73,11 @@ function cloneJsonValue(value, ancestors = new Set(), location = "payload") {
     if (prototype !== Object.prototype && prototype !== null) {
       throw invalidEvent(`${location} 不是普通 JSON 对象`);
     }
-    if (Object.getOwnPropertySymbols(value).some((symbol) => (
-      Object.prototype.propertyIsEnumerable.call(value, symbol)
-    ))) {
+    if (
+      Object.getOwnPropertySymbols(value).some((symbol) =>
+        Object.prototype.propertyIsEnumerable.call(value, symbol),
+      )
+    ) {
       throw invalidEvent(`${location} 含 symbol key`);
     }
     const clone = Object.create(null);
@@ -96,8 +109,12 @@ function createEventBuffer(maxFrameBytes, options = {}) {
   const maxEvents = options.maxEvents ?? MAX_EVENT_COUNT;
   const maxTotalBytes = options.maxTotalBytes ?? MAX_EVENT_TOTAL_BYTES;
   const streamId = options.streamId ?? crypto.randomUUID();
-  if (!Number.isSafeInteger(maxEvents) || maxEvents <= 0
-    || !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes <= 0) {
+  if (
+    !Number.isSafeInteger(maxEvents) ||
+    maxEvents <= 0 ||
+    !Number.isSafeInteger(maxTotalBytes) ||
+    maxTotalBytes <= 0
+  ) {
     throw new TypeError("Event ring 上限必须是正安全整数");
   }
   if (typeof streamId !== "string" || !UUID_PATTERN.test(streamId)) {
@@ -154,7 +171,12 @@ function createEventBuffer(maxFrameBytes, options = {}) {
           oldestSeq: current.oldestSeq,
           baseSeq,
           latestSeq: sequence,
-          gap: { code: "CURSOR_GAP", requestedAfterSeq: afterSeq, baseSeq, oldestSeq: current.oldestSeq },
+          gap: {
+            code: "CURSOR_GAP",
+            requestedAfterSeq: afterSeq,
+            baseSeq,
+            oldestSeq: current.oldestSeq,
+          },
           snapshot: { kind: "cursor-reset", baseSeq, latestSeq: sequence },
         };
       }

@@ -20,9 +20,16 @@ interface Props {
 // pointed at the ancestor carrying a real number.
 const uninformative = (v: string) => !v || v === "none" || v === "100%";
 
-function findCap(el: HTMLElement, prop: "maxWidth" | "maxHeight"): { node: HTMLElement; v: string } | null {
+function findCap(
+  el: HTMLElement,
+  prop: "maxWidth" | "maxHeight",
+): { node: HTMLElement; v: string } | null {
   let node = el.parentElement;
-  for (let hops = 0; node && node !== document.body && hops < 8; hops++, node = node.parentElement) {
+  for (
+    let hops = 0;
+    node && node !== document.body && hops < 8;
+    hops++, node = node.parentElement
+  ) {
     const v = getComputedStyle(node)[prop];
     if (!uninformative(v)) return { node, v };
   }
@@ -48,8 +55,11 @@ export function SizeOrigin({ el, t, onSelect }: Props) {
     <>
       {caps.map((c) => (
         <div className={styles.gapHint} key={c.key}>
-          {t(c.key === "w" ? "debug.maxWFromAncestor" : "debug.maxHFromAncestor", { sel: label(c.node), v: c.v })}{" "}
-          <button className={styles.gapParentBtn} onClick={() => onSelect(c.node)}>
+          {t(c.key === "w" ? "debug.maxWFromAncestor" : "debug.maxHFromAncestor", {
+            sel: label(c.node),
+            v: c.v,
+          })}{" "}
+          <button type="button" className={styles.gapParentBtn} onClick={() => onSelect(c.node)}>
             {t("debug.selectParent")}
           </button>
         </div>

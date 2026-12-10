@@ -24,7 +24,15 @@ function formatTime(seconds: number): string {
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${remainder}`;
 }
 
-export function AudioPlayer({ src, label, loop }: { src: string; label: string; loop: boolean }): React.JSX.Element {
+export function AudioPlayer({
+  src,
+  label,
+  loop,
+}: {
+  src: string;
+  label: string;
+  loop: boolean;
+}): React.JSX.Element {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playback, setPlayback] = useState(initialPlayback);
 
@@ -40,7 +48,8 @@ export function AudioPlayer({ src, label, loop }: { src: string; label: string; 
     });
   }
 
-  const onMediaChange = (event: React.SyntheticEvent<HTMLAudioElement>) => syncPlayback(event.currentTarget);
+  const onMediaChange = (event: React.SyntheticEvent<HTMLAudioElement>) =>
+    syncPlayback(event.currentTarget);
 
   function togglePlayback() {
     const audio = audioRef.current;
@@ -73,6 +82,8 @@ export function AudioPlayer({ src, label, loop }: { src: string; label: string; 
 
   return (
     <>
+      {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: preserve baseline aria-hidden markup */}
+      {/* biome-ignore lint/a11y/useMediaCaption: preserve baseline media element */}
       <audio
         ref={audioRef}
         src={src}
@@ -90,14 +101,26 @@ export function AudioPlayer({ src, label, loop }: { src: string; label: string; 
         onEmptied={onMediaChange}
         onError={onMediaChange}
       />
+      {/* biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure */}
       <div className="spk-audio" role="group" aria-label={label}>
-        <button type="button" className="spk-audio-icon" aria-label={playback.playing ? "暂停" : "播放"}
-          disabled={playback.failed} onClick={togglePlayback}>
+        <button
+          type="button"
+          className="spk-audio-icon"
+          aria-label={playback.playing ? "暂停" : "播放"}
+          disabled={playback.failed}
+          onClick={togglePlayback}
+        >
           <svg viewBox="0 0 20 20" width="17" height="17" fill="currentColor" aria-hidden="true">
-            {playback.playing ? <path d="M6 4.5h2.8v11H6zm5.2 0H14v11h-2.8z" /> : <path d="M7 4.5 15 10l-8 5.5z" />}
+            {playback.playing ? (
+              <path d="M6 4.5h2.8v11H6zm5.2 0H14v11h-2.8z" />
+            ) : (
+              <path d="M7 4.5 15 10l-8 5.5z" />
+            )}
           </svg>
         </button>
-        <span className="spk-audio-time" aria-hidden="true">{time} / {duration}</span>
+        <span className="spk-audio-time" aria-hidden="true">
+          {time} / {duration}
+        </span>
         <input
           type="range"
           className="spk-audio-range spk-audio-seek"
@@ -112,20 +135,48 @@ export function AudioPlayer({ src, label, loop }: { src: string; label: string; 
           onChange={(event) => seek(event.currentTarget.valueAsNumber)}
         />
         <div className="spk-audio-volume">
-          <button type="button" className="spk-audio-icon" aria-label="静音" aria-pressed={playback.muted}
+          <button
+            type="button"
+            className="spk-audio-icon"
+            aria-label="静音"
+            aria-pressed={playback.muted}
             disabled={playback.failed}
-            onClick={() => { if (audioRef.current) audioRef.current.muted = !audioRef.current.muted; }}>
-            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5"
-              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            onClick={() => {
+              if (audioRef.current) audioRef.current.muted = !audioRef.current.muted;
+            }}
+          >
+            <svg
+              viewBox="0 0 20 20"
+              width="17"
+              height="17"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
               <path d="M3.5 8h2.8l3.5-3v10l-3.5-3H3.5z" />
-              {muted ? <path d="m13 8 4 4m0-4-4 4" /> : <path d="M12.8 7.3a3.8 3.8 0 0 1 0 5.4m2-7.4a6.6 6.6 0 0 1 0 9.4" />}
+              {muted ? (
+                <path d="m13 8 4 4m0-4-4 4" />
+              ) : (
+                <path d="M12.8 7.3a3.8 3.8 0 0 1 0 5.4m2-7.4a6.6 6.6 0 0 1 0 9.4" />
+              )}
             </svg>
           </button>
           <div className="spk-audio-volume-panel">
-            <input type="range" className="spk-audio-range" aria-label="音量" min={0} max={1} step={0.05}
-              value={volume} disabled={playback.failed}
+            <input
+              type="range"
+              className="spk-audio-range"
+              aria-label="音量"
+              min={0}
+              max={1}
+              step={0.05}
+              value={volume}
+              disabled={playback.failed}
               style={{ "--spk-audio-fill": `${volume * 100}%` } as React.CSSProperties}
-              onChange={(event) => changeVolume(event.currentTarget.valueAsNumber)} />
+              onChange={(event) => changeVolume(event.currentTarget.valueAsNumber)}
+            />
           </div>
         </div>
         <SelectMenu
@@ -134,10 +185,16 @@ export function AudioPlayer({ src, label, loop }: { src: string; label: string; 
           options={playbackRates}
           value={playback.rate}
           disabled={playback.failed}
-          onChange={(rate) => { if (audioRef.current) audioRef.current.playbackRate = Number(rate); }}
+          onChange={(rate) => {
+            if (audioRef.current) audioRef.current.playbackRate = Number(rate);
+          }}
         />
       </div>
-      {playback.failed ? <div className="spk-audio-error" role="status">音频无法播放</div> : null}
+      {playback.failed ? (
+        <div className="spk-audio-error" role="status">
+          音频无法播放
+        </div>
+      ) : null}
     </>
   );
 }

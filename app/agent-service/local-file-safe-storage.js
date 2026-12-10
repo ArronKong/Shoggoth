@@ -17,13 +17,16 @@ const LOCAL_CRYPTO_NONCE_BYTES = 12;
 const LOCAL_CRYPTO_TAG_BYTES = 16;
 const MAX_LOCAL_CRYPTO_PLAINTEXT_BYTES = 16 * 1024 * 1024;
 const LOCAL_CRYPTO_MAGIC = Buffer.from([0x53, 0x48, 0x47, 0x4c, 0x43, 0x00, 0x00, 0x01]);
-const LOCAL_CRYPTO_HEADER_BYTES = LOCAL_CRYPTO_MAGIC.length
-  + LOCAL_CRYPTO_NONCE_BYTES + LOCAL_CRYPTO_TAG_BYTES;
+const LOCAL_CRYPTO_HEADER_BYTES =
+  LOCAL_CRYPTO_MAGIC.length + LOCAL_CRYPTO_NONCE_BYTES + LOCAL_CRYPTO_TAG_BYTES;
 const LOCAL_CRYPTO_AAD = Buffer.from("ai.shoggoth.desktop/local-file-safe-storage/v1", "utf8");
 
 function isLocalFileCiphertext(value) {
-  return Buffer.isBuffer(value) && value.length >= LOCAL_CRYPTO_MAGIC.length
-    && value.subarray(0, LOCAL_CRYPTO_MAGIC.length).equals(LOCAL_CRYPTO_MAGIC);
+  return (
+    Buffer.isBuffer(value) &&
+    value.length >= LOCAL_CRYPTO_MAGIC.length &&
+    value.subarray(0, LOCAL_CRYPTO_MAGIC.length).equals(LOCAL_CRYPTO_MAGIC)
+  );
 }
 
 function localCryptoError(cause = null) {
@@ -33,17 +36,27 @@ function localCryptoError(cause = null) {
 }
 
 function localCryptoKeyPath(paths) {
-  if (!paths || typeof paths !== "object"
-    || typeof paths.trustedRoot !== "string" || !path.isAbsolute(paths.trustedRoot)
-    || typeof paths.stateDir !== "string" || !path.isAbsolute(paths.stateDir)
-    || paths.trustedRoot.includes("\0") || paths.stateDir.includes("\0")) {
+  if (
+    !paths ||
+    typeof paths !== "object" ||
+    typeof paths.trustedRoot !== "string" ||
+    !path.isAbsolute(paths.trustedRoot) ||
+    typeof paths.stateDir !== "string" ||
+    !path.isAbsolute(paths.stateDir) ||
+    paths.trustedRoot.includes("\0") ||
+    paths.stateDir.includes("\0")
+  ) {
     throw localCryptoError();
   }
   const trustedRoot = path.resolve(paths.trustedRoot);
   const stateDir = path.resolve(paths.stateDir);
   const relative = path.relative(trustedRoot, stateDir);
-  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`)
-    || path.isAbsolute(relative)) {
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw localCryptoError();
   }
   return path.join(stateDir, LOCAL_CRYPTO_KEY_FILENAME);
@@ -110,8 +123,13 @@ class LocalFileSafeStorage {
   }
 
   encryptedBytes(plaintextBytes) {
-    if (!this.isEncryptionAvailable() || !Number.isSafeInteger(plaintextBytes)
-      || plaintextBytes <= 0 || plaintextBytes > MAX_LOCAL_CRYPTO_PLAINTEXT_BYTES) return null;
+    if (
+      !this.isEncryptionAvailable() ||
+      !Number.isSafeInteger(plaintextBytes) ||
+      plaintextBytes <= 0 ||
+      plaintextBytes > MAX_LOCAL_CRYPTO_PLAINTEXT_BYTES
+    )
+      return null;
     return LOCAL_CRYPTO_HEADER_BYTES + plaintextBytes;
   }
 
@@ -150,10 +168,12 @@ class LocalFileSafeStorage {
     let plaintext = null;
     try {
       this.#assertAvailable();
-      if (!Buffer.isBuffer(value)
-        || value.length < LOCAL_CRYPTO_HEADER_BYTES
-        || value.length > LOCAL_CRYPTO_HEADER_BYTES + MAX_LOCAL_CRYPTO_PLAINTEXT_BYTES
-        || !crypto.timingSafeEqual(value.subarray(0, LOCAL_CRYPTO_MAGIC.length), LOCAL_CRYPTO_MAGIC)) {
+      if (
+        !Buffer.isBuffer(value) ||
+        value.length < LOCAL_CRYPTO_HEADER_BYTES ||
+        value.length > LOCAL_CRYPTO_HEADER_BYTES + MAX_LOCAL_CRYPTO_PLAINTEXT_BYTES ||
+        !crypto.timingSafeEqual(value.subarray(0, LOCAL_CRYPTO_MAGIC.length), LOCAL_CRYPTO_MAGIC)
+      ) {
         throw localCryptoError();
       }
       const nonceStart = LOCAL_CRYPTO_MAGIC.length;

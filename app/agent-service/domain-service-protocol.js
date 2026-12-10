@@ -18,10 +18,7 @@ const {
   computeNextOccurrence,
   normalizeSchedule,
 } = require("./native-cron-store");
-const {
-  WORK_RUN_FIELDS,
-  validateWorkRun,
-} = require("./product-store");
+const { WORK_RUN_FIELDS, validateWorkRun } = require("./product-store");
 const { WORK_RUN_STATUSES } = require("./work-run");
 const { validScheduleRecovery } = require("./native-cron-recovery-store");
 const { validCronModelSelection } = require("./native-cron-model");
@@ -164,42 +161,100 @@ const DOMAIN_STATE_ERROR_CODES = new Set([
 ]);
 
 const BOARD_FIELDS = Object.freeze([
-  "id", "profileId", "slug", "name", "description", "createdAt", "updatedAt",
+  "id",
+  "profileId",
+  "slug",
+  "name",
+  "description",
+  "createdAt",
+  "updatedAt",
 ]);
 const CARD_FIELDS = Object.freeze([
-  "id", "boardId", "profileId", "title", "bodyMeta", "status", "position",
-  "archivedAt", "completionRequest", "completion", "createdAt", "updatedAt",
+  "id",
+  "boardId",
+  "profileId",
+  "title",
+  "bodyMeta",
+  "status",
+  "position",
+  "archivedAt",
+  "completionRequest",
+  "completion",
+  "createdAt",
+  "updatedAt",
 ]);
 const COMMENT_FIELDS = Object.freeze([
-  "id", "cardId", "authorType", "authorId", "bodyMeta", "createdAt",
+  "id",
+  "cardId",
+  "authorType",
+  "authorId",
+  "bodyMeta",
+  "createdAt",
 ]);
 const ATTACHMENT_FIELDS = Object.freeze([
-  "id", "cardId", "name", "mimeType", "sizeBytes", "sha256", "storageKey", "createdAt",
+  "id",
+  "cardId",
+  "name",
+  "mimeType",
+  "sizeBytes",
+  "sha256",
+  "storageKey",
+  "createdAt",
 ]);
 const ARTIFACT_FIELDS = Object.freeze([
-  "id", "cardId", "runId", "name", "kind", "mimeType", "sizeBytes", "sha256",
-  "storageKey", "createdAt",
+  "id",
+  "cardId",
+  "runId",
+  "name",
+  "kind",
+  "mimeType",
+  "sizeBytes",
+  "sha256",
+  "storageKey",
+  "createdAt",
 ]);
 const AUDIT_FIELDS = Object.freeze([
-  "id", "cardId", "kind", "actorId", "runId", "note", "createdAt",
+  "id",
+  "cardId",
+  "kind",
+  "actorId",
+  "runId",
+  "note",
+  "createdAt",
 ]);
-const CARD_RUN_LINK_FIELDS = Object.freeze([
-  "id", "cardId", "runId", "retryOf", "createdAt",
-]);
+const CARD_RUN_LINK_FIELDS = Object.freeze(["id", "cardId", "runId", "retryOf", "createdAt"]);
 const CRON_JOB_FIELDS = Object.freeze([
-  "id", "name", "enabled", "profileId", "promptMeta", "workspace", "schedule",
-  "misfirePolicy", "maxCatchUp", "overlapPolicy", "threadPolicy", "threadId",
-  "nextRunAt", "createdAt", "updatedAt",
+  "id",
+  "name",
+  "enabled",
+  "profileId",
+  "promptMeta",
+  "workspace",
+  "schedule",
+  "misfirePolicy",
+  "maxCatchUp",
+  "overlapPolicy",
+  "threadPolicy",
+  "threadId",
+  "nextRunAt",
+  "createdAt",
+  "updatedAt",
 ]);
 const CRON_RUN_ITEM_FIELDS = Object.freeze(["run", "kind", "createdAt"]);
 const CONTENT_META_FIELDS = Object.freeze(["byteLength", "sha256", "preview"]);
 const CONTENT_CHUNK_FIELDS = Object.freeze([
-  "text", "offsetBytes", "totalBytes", "sha256", "nextCursor", "hasMore",
+  "text",
+  "offsetBytes",
+  "totalBytes",
+  "sha256",
+  "nextCursor",
+  "hasMore",
 ]);
 
 function protocolError(code) {
   const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
+    ? code
+    : "INTERNAL_ERROR";
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
   return error;
@@ -214,14 +269,21 @@ function failResponse(code = "DOMAIN_RESPONSE_INVALID") {
 }
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return false;
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
+    return (
+      descriptor?.enumerable === true &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      descriptor.value !== undefined
+    );
   });
 }
 
@@ -241,18 +303,22 @@ function probeOwnDataValue(value, key) {
 }
 
 function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validString(value, maxBytes, options = {}) {
   if (options.nullable && value === null) return true;
-  return typeof value === "string"
-    && (options.allowEmpty === true || value.length > 0)
-    && value.isWellFormed()
-    && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    (options.allowEmpty === true || value.length > 0) &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validOpaqueIdWithLimit(value, maxBytes) {
@@ -316,8 +382,14 @@ function cloneCanonical(value, depth = 0, ancestors = new Set()) {
       return keys.map((key, index) => {
         if (key !== String(index)) failResponse();
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        if (!descriptor || descriptor.get || descriptor.set || !descriptor.enumerable
-          || descriptor.value === undefined) failResponse();
+        if (
+          !descriptor ||
+          descriptor.get ||
+          descriptor.set ||
+          !descriptor.enumerable ||
+          descriptor.value === undefined
+        )
+          failResponse();
         return cloneCanonical(descriptor.value, depth + 1, ancestors);
       });
     }
@@ -361,23 +433,28 @@ function jsonlBytes(value) {
 }
 
 function validOperationBase(value, fields) {
-  return exactObject(value, fields)
-    && validOpaqueId(value.operationId)
-    && validTimestamp(value.createdAt);
+  return (
+    exactObject(value, fields) &&
+    validOpaqueId(value.operationId) &&
+    validTimestamp(value.createdAt)
+  );
 }
 
 function validPage(value, fields, predicate) {
-  return exactObject(value, fields)
-    && validCursor(value.cursor)
-    && validLimit(value.limit)
-    && predicate(value);
+  return (
+    exactObject(value, fields) &&
+    validCursor(value.cursor) &&
+    validLimit(value.limit) &&
+    predicate(value)
+  );
 }
 
 function validPatch(value, allowed, validators) {
   if (!ownDataObject(value)) return false;
   const keys = Object.keys(value);
-  return keys.length > 0
-    && keys.every((key) => allowed.includes(key) && validators[key](value[key]));
+  return (
+    keys.length > 0 && keys.every((key) => allowed.includes(key) && validators[key](value[key]))
+  );
 }
 
 function validKanbanWorkspace(value) {
@@ -390,9 +467,9 @@ function validCronWorkspace(value) {
 
 function validStorageKey(value) {
   if (!validString(value, 4096) || path.isAbsolute(value) || value.includes("\\")) return false;
-  return value.split("/").every(
-    (segment) => segment.length > 0 && segment !== "." && segment !== "..",
-  );
+  return value
+    .split("/")
+    .every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
 function validSchedule(value) {
@@ -406,10 +483,12 @@ function validSchedule(value) {
 }
 
 function validThreadBinding(value) {
-  return THREAD_POLICIES.has(value.threadPolicy)
-    && (value.threadPolicy === "new"
+  return (
+    THREAD_POLICIES.has(value.threadPolicy) &&
+    (value.threadPolicy === "new"
       ? value.threadId === null
-      : value.threadId === null || validOpaqueIdWithLimit(value.threadId, 256));
+      : value.threadId === null || validOpaqueIdWithLimit(value.threadId, 256))
+  );
 }
 
 const BOARD_PATCH_VALIDATORS = Object.freeze({
@@ -448,157 +527,243 @@ function validCronPatch(value) {
 }
 
 function validCronCreateOccurrence(value) {
-  return !value.enabled || value.schedule.kind !== "at"
-    || value.schedule.at > value.createdAt;
+  return !value.enabled || value.schedule.kind !== "at" || value.schedule.at > value.createdAt;
 }
 
 function validateDomainServiceParams(method, params) {
   if (!DOMAIN_SERVICE_METHOD_SET.has(method)) failParams();
   let valid = false;
   if (method === "kanban.board.list") {
-    valid = validPage(params, ["profileId", "cursor", "limit"],
-      (value) => validUuid(value.profileId));
+    valid = validPage(params, ["profileId", "cursor", "limit"], (value) =>
+      validUuid(value.profileId),
+    );
   } else if (method === "kanban.board.get") {
     valid = exactObject(params, ["boardId"]) && validUuid(params.boardId);
   } else if (method === "kanban.board.create") {
-    valid = validOperationBase(
-      params,
-      ["operationId", "profileId", "slug", "name", "description", "createdAt"],
-    ) && validUuid(params.profileId) && validSlug(params.slug)
-      && validString(params.name, 512)
-      && validString(params.description, 16 * 1024, { nullable: true, allowEmpty: true });
+    valid =
+      validOperationBase(params, [
+        "operationId",
+        "profileId",
+        "slug",
+        "name",
+        "description",
+        "createdAt",
+      ]) &&
+      validUuid(params.profileId) &&
+      validSlug(params.slug) &&
+      validString(params.name, 512) &&
+      validString(params.description, 16 * 1024, { nullable: true, allowEmpty: true });
   } else if (method === "kanban.board.update") {
-    valid = validOperationBase(params, ["operationId", "boardId", "patch", "createdAt"])
-      && validUuid(params.boardId)
-      && validPatch(params.patch, Object.keys(BOARD_PATCH_VALIDATORS), BOARD_PATCH_VALIDATORS);
+    valid =
+      validOperationBase(params, ["operationId", "boardId", "patch", "createdAt"]) &&
+      validUuid(params.boardId) &&
+      validPatch(params.patch, Object.keys(BOARD_PATCH_VALIDATORS), BOARD_PATCH_VALIDATORS);
   } else if (method === "kanban.card.list") {
-    valid = validPage(params, ["boardId", "status", "cursor", "limit"],
-      (value) => validUuid(value.boardId)
-        && (value.status === null || CARD_STATUSES.has(value.status)));
+    valid = validPage(
+      params,
+      ["boardId", "status", "cursor", "limit"],
+      (value) =>
+        validUuid(value.boardId) && (value.status === null || CARD_STATUSES.has(value.status)),
+    );
   } else if (method === "kanban.card.get") {
     valid = exactObject(params, ["cardId"]) && validUuid(params.cardId);
   } else if (method === "kanban.card.body.read") {
-    valid = exactObject(params, ["cardId", "cursor", "maxBytes"])
-      && validUuid(params.cardId) && validCursor(params.cursor)
-      && validContentReadSize(params.maxBytes);
+    valid =
+      exactObject(params, ["cardId", "cursor", "maxBytes"]) &&
+      validUuid(params.cardId) &&
+      validCursor(params.cursor) &&
+      validContentReadSize(params.maxBytes);
   } else if (method === "kanban.card.create") {
-    valid = validOperationBase(params, [
-      "operationId", "boardId", "profileId", "title", "body", "status", "position", "createdAt",
-    ]) && validUuid(params.boardId) && validUuid(params.profileId)
-      && validString(params.title, 2048)
-      && validString(params.body, MAX_TEXT_BYTES, { nullable: true, allowEmpty: true })
-      && ["triage", "backlog"].includes(params.status)
-      && Number.isSafeInteger(params.position) && params.position >= 0;
+    valid =
+      validOperationBase(params, [
+        "operationId",
+        "boardId",
+        "profileId",
+        "title",
+        "body",
+        "status",
+        "position",
+        "createdAt",
+      ]) &&
+      validUuid(params.boardId) &&
+      validUuid(params.profileId) &&
+      validString(params.title, 2048) &&
+      validString(params.body, MAX_TEXT_BYTES, { nullable: true, allowEmpty: true }) &&
+      ["triage", "backlog"].includes(params.status) &&
+      Number.isSafeInteger(params.position) &&
+      params.position >= 0;
   } else if (method === "kanban.card.update") {
-    valid = validOperationBase(params, ["operationId", "cardId", "patch", "createdAt"])
-      && validUuid(params.cardId)
-      && validPatch(params.patch, Object.keys(CARD_PATCH_VALIDATORS), CARD_PATCH_VALIDATORS);
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "patch", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      validPatch(params.patch, Object.keys(CARD_PATCH_VALIDATORS), CARD_PATCH_VALIDATORS);
   } else if (method === "kanban.card.status.set") {
-    valid = validOperationBase(params, ["operationId", "cardId", "status", "createdAt"])
-      && validUuid(params.cardId) && CARD_STATUSES.has(params.status)
-      && params.status !== "done";
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "status", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      CARD_STATUSES.has(params.status) &&
+      params.status !== "done";
   } else if (method === "kanban.card.archived.set") {
-    valid = validOperationBase(params, ["operationId", "cardId", "archived", "createdAt"])
-      && validUuid(params.cardId) && typeof params.archived === "boolean";
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "archived", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      typeof params.archived === "boolean";
   } else if (method === "kanban.card.complete.manual") {
-    valid = validOperationBase(params, ["operationId", "cardId", "note", "createdAt"])
-      && validUuid(params.cardId)
-      && validString(params.note, 4096, { nullable: true, allowEmpty: true });
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "note", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      validString(params.note, 4096, { nullable: true, allowEmpty: true });
   } else if (method === "kanban.comment.list") {
-    valid = validPage(params, ["cardId", "cursor", "limit"],
-      (value) => validUuid(value.cardId));
+    valid = validPage(params, ["cardId", "cursor", "limit"], (value) => validUuid(value.cardId));
   } else if (method === "kanban.comment.body.read") {
-    valid = exactObject(params, ["commentId", "cursor", "maxBytes"])
-      && validUuid(params.commentId) && validCursor(params.cursor)
-      && validContentReadSize(params.maxBytes);
+    valid =
+      exactObject(params, ["commentId", "cursor", "maxBytes"]) &&
+      validUuid(params.commentId) &&
+      validCursor(params.cursor) &&
+      validContentReadSize(params.maxBytes);
   } else if (method === "kanban.comment.add") {
-    valid = validOperationBase(params, ["operationId", "cardId", "body", "createdAt"])
-      && validUuid(params.cardId) && validString(params.body, 64 * 1024);
-  } else if ([
-    "kanban.attachment.list", "kanban.artifact.list", "kanban.audit.list",
-  ].includes(method)) {
-    valid = validPage(params, ["cardId", "cursor", "limit"],
-      (value) => validUuid(value.cardId));
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "body", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      validString(params.body, 64 * 1024);
+  } else if (
+    ["kanban.attachment.list", "kanban.artifact.list", "kanban.audit.list"].includes(method)
+  ) {
+    valid = validPage(params, ["cardId", "cursor", "limit"], (value) => validUuid(value.cardId));
   } else if (method === "kanban.run.list") {
-    valid = validPage(params, ["cardId", "status", "cursor", "limit"],
-      (value) => validUuid(value.cardId)
-        && (value.status === null || WORK_RUN_STATUSES.includes(value.status)));
-  } else if (method === "kanban.run.dispatch") {
-    valid = validOperationBase(params, ["operationId", "cardId", "workspace", "createdAt"])
-      && validUuid(params.cardId) && validKanbanWorkspace(params.workspace);
-  } else if (method === "kanban.run.retry") {
-    valid = validOperationBase(
+    valid = validPage(
       params,
-      ["operationId", "cardId", "retryOf", "workspace", "createdAt"],
-    ) && validUuid(params.cardId) && validWorkRunId(params.retryOf)
-      && validKanbanWorkspace(params.workspace);
+      ["cardId", "status", "cursor", "limit"],
+      (value) =>
+        validUuid(value.cardId) &&
+        (value.status === null || WORK_RUN_STATUSES.includes(value.status)),
+    );
+  } else if (method === "kanban.run.dispatch") {
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "workspace", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      validKanbanWorkspace(params.workspace);
+  } else if (method === "kanban.run.retry") {
+    valid =
+      validOperationBase(params, ["operationId", "cardId", "retryOf", "workspace", "createdAt"]) &&
+      validUuid(params.cardId) &&
+      validWorkRunId(params.retryOf) &&
+      validKanbanWorkspace(params.workspace);
   } else if (method === "cron.job.list") {
-    valid = validPage(params, ["profileId", "enabled", "cursor", "limit"],
-      (value) => validUuid(value.profileId)
-        && (value.enabled === null || typeof value.enabled === "boolean"));
+    valid = validPage(
+      params,
+      ["profileId", "enabled", "cursor", "limit"],
+      (value) =>
+        validUuid(value.profileId) &&
+        (value.enabled === null || typeof value.enabled === "boolean"),
+    );
   } else if (method === "cron.job.get") {
     valid = exactObject(params, ["jobId"]) && validUuid(params.jobId);
   } else if (method === "cron.job.prompt.read") {
-    valid = exactObject(params, ["jobId", "cursor", "maxBytes"])
-      && validUuid(params.jobId) && validCursor(params.cursor)
-      && validContentReadSize(params.maxBytes);
+    valid =
+      exactObject(params, ["jobId", "cursor", "maxBytes"]) &&
+      validUuid(params.jobId) &&
+      validCursor(params.cursor) &&
+      validContentReadSize(params.maxBytes);
   } else if (method === "cron.job.create") {
     if (ownDataObject(params)) params = { threadPolicy: "continue", threadId: null, ...params };
-    valid = validOperationBase(params, [
-      "operationId", "name", "enabled", "profileId", "prompt", "workspace", "schedule",
-      "misfirePolicy", "maxCatchUp", "overlapPolicy", "threadPolicy", "threadId", "createdAt",
-      ...(Object.hasOwn(params ?? {}, "watch") ? ["watch"] : []),
-      ...(Object.hasOwn(params ?? {}, "modelSelection") ? ["modelSelection"] : []),
-    ]) && validString(params.name, 512) && typeof params.enabled === "boolean"
-      && validUuid(params.profileId) && validString(params.prompt, MAX_TEXT_BYTES)
-      && (!Object.hasOwn(params, "watch") || typeof params.watch === "boolean")
-      && (!Object.hasOwn(params, "modelSelection") || validCronModelSelection(params.modelSelection))
-      && validCronWorkspace(params.workspace) && validSchedule(params.schedule)
-      && MISFIRE_POLICIES.has(params.misfirePolicy)
-      && Number.isSafeInteger(params.maxCatchUp) && params.maxCatchUp >= 1 && params.maxCatchUp <= 100
-      && OVERLAP_POLICIES.has(params.overlapPolicy) && validThreadBinding(params)
-      && validCronCreateOccurrence(params);
+    valid =
+      validOperationBase(params, [
+        "operationId",
+        "name",
+        "enabled",
+        "profileId",
+        "prompt",
+        "workspace",
+        "schedule",
+        "misfirePolicy",
+        "maxCatchUp",
+        "overlapPolicy",
+        "threadPolicy",
+        "threadId",
+        "createdAt",
+        ...(Object.hasOwn(params ?? {}, "watch") ? ["watch"] : []),
+        ...(Object.hasOwn(params ?? {}, "modelSelection") ? ["modelSelection"] : []),
+      ]) &&
+      validString(params.name, 512) &&
+      typeof params.enabled === "boolean" &&
+      validUuid(params.profileId) &&
+      validString(params.prompt, MAX_TEXT_BYTES) &&
+      (!Object.hasOwn(params, "watch") || typeof params.watch === "boolean") &&
+      (!Object.hasOwn(params, "modelSelection") ||
+        validCronModelSelection(params.modelSelection)) &&
+      validCronWorkspace(params.workspace) &&
+      validSchedule(params.schedule) &&
+      MISFIRE_POLICIES.has(params.misfirePolicy) &&
+      Number.isSafeInteger(params.maxCatchUp) &&
+      params.maxCatchUp >= 1 &&
+      params.maxCatchUp <= 100 &&
+      OVERLAP_POLICIES.has(params.overlapPolicy) &&
+      validThreadBinding(params) &&
+      validCronCreateOccurrence(params);
   } else if (method === "cron.job.update") {
-    valid = validOperationBase(params, ["operationId", "jobId", "patch", "createdAt"])
-      && validUuid(params.jobId)
-      && validCronPatch(params.patch);
+    valid =
+      validOperationBase(params, ["operationId", "jobId", "patch", "createdAt"]) &&
+      validUuid(params.jobId) &&
+      validCronPatch(params.patch);
   } else if (method === "cron.job.delete") {
-    valid = validOperationBase(params, ["operationId", "jobId", "createdAt"])
-      && validUuid(params.jobId);
+    valid =
+      validOperationBase(params, ["operationId", "jobId", "createdAt"]) && validUuid(params.jobId);
   } else if (method === "cron.job.enabled.set") {
-    valid = validOperationBase(params, ["operationId", "jobId", "enabled", "createdAt"])
-      && validUuid(params.jobId) && typeof params.enabled === "boolean";
+    valid =
+      validOperationBase(params, ["operationId", "jobId", "enabled", "createdAt"]) &&
+      validUuid(params.jobId) &&
+      typeof params.enabled === "boolean";
   } else if (method === "cron.run.list") {
-    valid = validPage(params, ["jobId", "status", "cursor", "limit",
-      ...(Object.hasOwn(params ?? {}, "failureSinceMs") ? ["failureSinceMs"] : []),
-      ...(Object.hasOwn(params ?? {}, "groupReplySinceMs") ? ["groupReplySinceMs"] : []),
-      ...(Object.hasOwn(params ?? {}, "includeScheduleRecovery") ? ["includeScheduleRecovery"] : []),
-    ],
-      (value) => validUuid(value.jobId)
-        && (value.status === null || WORK_RUN_STATUSES.includes(value.status))
-        && (!Object.hasOwn(value, "failureSinceMs") || validTimestamp(value.failureSinceMs))
-        && (!Object.hasOwn(value, "groupReplySinceMs") || validTimestamp(value.groupReplySinceMs))
-        && (!Object.hasOwn(value, "includeScheduleRecovery") || value.includeScheduleRecovery === true));
+    valid = validPage(
+      params,
+      [
+        "jobId",
+        "status",
+        "cursor",
+        "limit",
+        ...(Object.hasOwn(params ?? {}, "failureSinceMs") ? ["failureSinceMs"] : []),
+        ...(Object.hasOwn(params ?? {}, "groupReplySinceMs") ? ["groupReplySinceMs"] : []),
+        ...(Object.hasOwn(params ?? {}, "includeScheduleRecovery")
+          ? ["includeScheduleRecovery"]
+          : []),
+      ],
+      (value) =>
+        validUuid(value.jobId) &&
+        (value.status === null || WORK_RUN_STATUSES.includes(value.status)) &&
+        (!Object.hasOwn(value, "failureSinceMs") || validTimestamp(value.failureSinceMs)) &&
+        (!Object.hasOwn(value, "groupReplySinceMs") || validTimestamp(value.groupReplySinceMs)) &&
+        (!Object.hasOwn(value, "includeScheduleRecovery") ||
+          value.includeScheduleRecovery === true),
+    );
   } else if (method === "cron.run.trigger") {
-    valid = validOperationBase(params, ["operationId", "jobId", "createdAt"])
-      && validUuid(params.jobId);
+    valid =
+      validOperationBase(params, ["operationId", "jobId", "createdAt"]) && validUuid(params.jobId);
   } else if (method === "cron.run.retry") {
-    valid = validOperationBase(params, ["operationId", "jobId", "retryOf", "createdAt"])
-      && validUuid(params.jobId) && validWorkRunId(params.retryOf);
+    valid =
+      validOperationBase(params, ["operationId", "jobId", "retryOf", "createdAt"]) &&
+      validUuid(params.jobId) &&
+      validWorkRunId(params.retryOf);
   }
   if (!valid) failParams();
   return cloneParams(params);
 }
 
 function validRequestId(value) {
-  return (typeof value === "string" && validString(value, 256))
-    || (typeof value === "number" && Number.isFinite(value));
+  return (
+    (typeof value === "string" && validString(value, 256)) ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
 }
 
 function validateDomainServiceRequest(request) {
-  if (!exactObject(request, ["id", "token", "version", "method", "params"])
-    || !validRequestId(request.id) || !validString(request.token, 1024)
-    || !Number.isSafeInteger(request.version) || !DOMAIN_SERVICE_METHOD_SET.has(request.method)) {
+  if (
+    !exactObject(request, ["id", "token", "version", "method", "params"]) ||
+    !validRequestId(request.id) ||
+    !validString(request.token, 1024) ||
+    !Number.isSafeInteger(request.version) ||
+    !DOMAIN_SERVICE_METHOD_SET.has(request.method)
+  ) {
     failParams();
   }
   const params = validateDomainServiceParams(request.method, request.params);
@@ -615,18 +780,26 @@ function validateDomainServiceRequest(request) {
 
 function validateContentMeta(value, nullable = false) {
   if (nullable && value === null) return null;
-  if (!exactObject(value, CONTENT_META_FIELDS)
-    || !Number.isSafeInteger(value.byteLength) || value.byteLength < 0
-    || !validSha256(value.sha256)
-    || !validString(value.preview, MAX_CONTENT_PREVIEW_BYTES, { allowEmpty: true })
-    || Buffer.byteLength(value.preview, "utf8") > value.byteLength) failResponse();
+  if (
+    !exactObject(value, CONTENT_META_FIELDS) ||
+    !Number.isSafeInteger(value.byteLength) ||
+    value.byteLength < 0 ||
+    !validSha256(value.sha256) ||
+    !validString(value.preview, MAX_CONTENT_PREVIEW_BYTES, { allowEmpty: true }) ||
+    Buffer.byteLength(value.preview, "utf8") > value.byteLength
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validateCompletionRequest(value) {
   if (value === null) return null;
-  if (!exactObject(value, ["runId", "requestedAt"])
-    || !validWorkRunId(value.runId) || !validTimestamp(value.requestedAt)) failResponse();
+  if (
+    !exactObject(value, ["runId", "requestedAt"]) ||
+    !validWorkRunId(value.runId) ||
+    !validTimestamp(value.requestedAt)
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
@@ -635,13 +808,22 @@ function validateCompletion(value) {
   if (!ownDataObject(value) || !Object.prototype.hasOwnProperty.call(value, "mode")) failResponse();
   const mode = Object.getOwnPropertyDescriptor(value, "mode").value;
   if (mode === "run") {
-    if (!exactObject(value, ["mode", "runId", "actorId", "at"])
-      || !validWorkRunId(value.runId) || !validOpaqueId(value.actorId)
-      || !validTimestamp(value.at)) failResponse();
+    if (
+      !exactObject(value, ["mode", "runId", "actorId", "at"]) ||
+      !validWorkRunId(value.runId) ||
+      !validOpaqueId(value.actorId) ||
+      !validTimestamp(value.at)
+    )
+      failResponse();
   } else if (mode === "manual") {
-    if (!exactObject(value, ["mode", "runId", "actorId", "at", "note"])
-      || value.runId !== null || !validOpaqueId(value.actorId) || !validTimestamp(value.at)
-      || !validString(value.note, 4096, { nullable: true, allowEmpty: true })) failResponse();
+    if (
+      !exactObject(value, ["mode", "runId", "actorId", "at", "note"]) ||
+      value.runId !== null ||
+      !validOpaqueId(value.actorId) ||
+      !validTimestamp(value.at) ||
+      !validString(value.note, 4096, { nullable: true, allowEmpty: true })
+    )
+      failResponse();
   } else {
     failResponse();
   }
@@ -649,23 +831,37 @@ function validateCompletion(value) {
 }
 
 function validateBoard(value) {
-  if (!exactObject(value, BOARD_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.profileId) || !validSlug(value.slug)
-    || !validString(value.name, 512)
-    || !validString(value.description, 16 * 1024, { nullable: true, allowEmpty: true })
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt) failResponse();
+  if (
+    !exactObject(value, BOARD_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.profileId) ||
+    !validSlug(value.slug) ||
+    !validString(value.name, 512) ||
+    !validString(value.description, 16 * 1024, { nullable: true, allowEmpty: true }) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validateCard(value) {
-  if (!exactObject(value, CARD_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.boardId) || !validUuid(value.profileId)
-    || !validString(value.title, 2048) || !CARD_STATUSES.has(value.status)
-    || !Number.isSafeInteger(value.position) || value.position < 0
-    || !(value.archivedAt === null || validTimestamp(value.archivedAt))
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt) failResponse();
+  if (
+    !exactObject(value, CARD_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.boardId) ||
+    !validUuid(value.profileId) ||
+    !validString(value.title, 2048) ||
+    !CARD_STATUSES.has(value.status) ||
+    !Number.isSafeInteger(value.position) ||
+    value.position < 0 ||
+    !(value.archivedAt === null || validTimestamp(value.archivedAt)) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    failResponse();
   const bodyMeta = validateContentMeta(value.bodyMeta, true);
   const completionRequest = validateCompletionRequest(value.completionRequest);
   const completion = validateCompletion(value.completion);
@@ -679,47 +875,80 @@ function validateCard(value) {
 }
 
 function validateComment(value) {
-  if (!exactObject(value, COMMENT_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.cardId) || !["human", "agent", "product"].includes(value.authorType)
-    || !validOpaqueId(value.authorId) || !validTimestamp(value.createdAt)) failResponse();
+  if (
+    !exactObject(value, COMMENT_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.cardId) ||
+    !["human", "agent", "product"].includes(value.authorType) ||
+    !validOpaqueId(value.authorId) ||
+    !validTimestamp(value.createdAt)
+  )
+    failResponse();
   return { ...cloneCanonical(value), bodyMeta: validateContentMeta(value.bodyMeta) };
 }
 
 function validateAttachment(value) {
-  if (!exactObject(value, ATTACHMENT_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.cardId) || !validString(value.name, 1024)
-    || !validString(value.mimeType, 256, { nullable: true })
-    || !Number.isSafeInteger(value.sizeBytes) || value.sizeBytes < 0
-    || !validSha256(value.sha256) || !validStorageKey(value.storageKey)
-    || !validTimestamp(value.createdAt)) failResponse();
+  if (
+    !exactObject(value, ATTACHMENT_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.cardId) ||
+    !validString(value.name, 1024) ||
+    !validString(value.mimeType, 256, { nullable: true }) ||
+    !Number.isSafeInteger(value.sizeBytes) ||
+    value.sizeBytes < 0 ||
+    !validSha256(value.sha256) ||
+    !validStorageKey(value.storageKey) ||
+    !validTimestamp(value.createdAt)
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validateArtifact(value) {
-  if (!exactObject(value, ARTIFACT_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.cardId) || !validWorkRunId(value.runId)
-    || !validString(value.name, 1024) || !validOpaqueIdWithLimit(value.kind, 64)
-    || !validString(value.mimeType, 256, { nullable: true })
-    || !Number.isSafeInteger(value.sizeBytes) || value.sizeBytes < 0
-    || !validSha256(value.sha256) || !validStorageKey(value.storageKey)
-    || !validTimestamp(value.createdAt)) failResponse();
+  if (
+    !exactObject(value, ARTIFACT_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.cardId) ||
+    !validWorkRunId(value.runId) ||
+    !validString(value.name, 1024) ||
+    !validOpaqueIdWithLimit(value.kind, 64) ||
+    !validString(value.mimeType, 256, { nullable: true }) ||
+    !Number.isSafeInteger(value.sizeBytes) ||
+    value.sizeBytes < 0 ||
+    !validSha256(value.sha256) ||
+    !validStorageKey(value.storageKey) ||
+    !validTimestamp(value.createdAt)
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validateAuditEvent(value) {
-  if (!exactObject(value, AUDIT_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.cardId) || value.kind !== "manual_completion"
-    || !validOpaqueId(value.actorId) || value.runId !== null
-    || !validString(value.note, 4096, { nullable: true, allowEmpty: true })
-    || !validTimestamp(value.createdAt)) failResponse();
+  if (
+    !exactObject(value, AUDIT_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.cardId) ||
+    value.kind !== "manual_completion" ||
+    !validOpaqueId(value.actorId) ||
+    value.runId !== null ||
+    !validString(value.note, 4096, { nullable: true, allowEmpty: true }) ||
+    !validTimestamp(value.createdAt)
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
 function validateCardRunLink(value) {
-  if (!exactObject(value, CARD_RUN_LINK_FIELDS) || !validUuid(value.id)
-    || !validUuid(value.cardId) || !validWorkRunId(value.runId)
-    || !validWorkRunId(value.retryOf, true) || value.retryOf === value.runId
-    || !validTimestamp(value.createdAt)) failResponse();
+  if (
+    !exactObject(value, CARD_RUN_LINK_FIELDS) ||
+    !validUuid(value.id) ||
+    !validUuid(value.cardId) ||
+    !validWorkRunId(value.runId) ||
+    !validWorkRunId(value.retryOf, true) ||
+    value.retryOf === value.runId ||
+    !validTimestamp(value.createdAt)
+  )
+    failResponse();
   return cloneCanonical(value);
 }
 
@@ -732,15 +961,20 @@ function validateRun(value, expectedSource = null) {
   } catch {
     failResponse();
   }
-  if (!validUuid(run.profileId)
-    || (expectedSource !== null
-      && (run.source !== expectedSource || !validUuid(run.sourceId)))) failResponse();
+  if (
+    !validUuid(run.profileId) ||
+    (expectedSource !== null && (run.source !== expectedSource || !validUuid(run.sourceId)))
+  )
+    failResponse();
   return cloneCanonical(run);
 }
 
 function validateRunListBinding(run, params, sourceIdField) {
-  if (run.sourceId !== params[sourceIdField]
-    || (params.status !== null && run.status !== params.status)) failResponse();
+  if (
+    run.sourceId !== params[sourceIdField] ||
+    (params.status !== null && run.status !== params.status)
+  )
+    failResponse();
   return run;
 }
 
@@ -758,11 +992,15 @@ function validateCronRunItem(value, params) {
     if (!ownDataObject(value) || params.includeScheduleRecovery !== true) failResponse();
     const { scheduleRecovery, ...item } = value;
     const validated = validateCronRunItem(item, params);
-    if (validated.kind !== "schedule" || !validScheduleRecovery(scheduleRecovery)
-      || scheduleRecovery.decidedAt < validated.createdAt
-      || (scheduleRecovery.reason === "catch-up"
+    if (
+      validated.kind !== "schedule" ||
+      !validScheduleRecovery(scheduleRecovery) ||
+      scheduleRecovery.decidedAt < validated.createdAt ||
+      (scheduleRecovery.reason === "catch-up"
         ? validated.run.status === "skipped"
-        : validated.run.status !== "skipped" || validated.run.resultSummary !== "CRON_MISFIRE_SKIPPED")) {
+        : validated.run.status !== "skipped" ||
+          validated.run.resultSummary !== "CRON_MISFIRE_SKIPPED")
+    ) {
       failResponse();
     }
     return { ...validated, scheduleRecovery: cloneCanonical(scheduleRecovery) };
@@ -771,14 +1009,21 @@ function validateCronRunItem(value, params) {
     if (!ownDataObject(value)) failResponse();
     const { groupReply, ...item } = value;
     const validated = validateCronRunItem(item, params);
-    if (params.groupReplySinceMs === undefined || validated.deliveryTarget !== "group"
-      || validated.run.status !== "completed" || validated.run.finishedAt < params.groupReplySinceMs
-      || validated.cronOutput?.disposition === "silent"
-      || !exactObject(groupReply, ["groupId", "ownerScope", "seq", "digest", "preview"])
-      || !validOpaqueId(groupReply.groupId) || !validString(groupReply.ownerScope, 256)
-      || !Number.isSafeInteger(groupReply.seq) || groupReply.seq <= 0
-      || !require("../group-result-content").validDigest(groupReply.digest)
-      || !validString(groupReply.preview, 1024)) failResponse();
+    if (
+      params.groupReplySinceMs === undefined ||
+      validated.deliveryTarget !== "group" ||
+      validated.run.status !== "completed" ||
+      validated.run.finishedAt < params.groupReplySinceMs ||
+      validated.cronOutput?.disposition === "silent" ||
+      !exactObject(groupReply, ["groupId", "ownerScope", "seq", "digest", "preview"]) ||
+      !validOpaqueId(groupReply.groupId) ||
+      !validString(groupReply.ownerScope, 256) ||
+      !Number.isSafeInteger(groupReply.seq) ||
+      groupReply.seq <= 0 ||
+      !require("../group-result-content").validDigest(groupReply.digest) ||
+      !validString(groupReply.preview, 1024)
+    )
+      failResponse();
     return { ...validated, groupReply: cloneCanonical(groupReply) };
   }
   if (Object.hasOwn(value || {}, "failure")) {
@@ -786,12 +1031,27 @@ function validateCronRunItem(value, params) {
     const { failure, ...item } = value;
     const validated = validateCronRunItem(item, params);
     const { run, createdAt } = validated;
-    const fields = ["message", ...["httpStatus", "upstreamCode"].filter(key => Object.hasOwn(failure ?? {}, key))];
-    if (params.failureSinceMs === undefined || (run.finishedAt ?? run.startedAt ?? createdAt) < params.failureSinceMs
-      || !validated.sessionKey || !run.errorCode || !["failed", "interrupted", "canceled"].includes(run.status)
-      || !exactObject(failure, fields) || !validString(failure.message, 1200)
-      || (fields.includes("httpStatus") && (!Number.isInteger(failure.httpStatus) || failure.httpStatus < 400 || failure.httpStatus > 599))
-      || (fields.includes("upstreamCode") && (!validString(failure.upstreamCode, 80) || !/^[A-Za-z][A-Za-z0-9_.-]*$/u.test(failure.upstreamCode)))) failResponse();
+    const fields = [
+      "message",
+      ...["httpStatus", "upstreamCode"].filter((key) => Object.hasOwn(failure ?? {}, key)),
+    ];
+    if (
+      params.failureSinceMs === undefined ||
+      (run.finishedAt ?? run.startedAt ?? createdAt) < params.failureSinceMs ||
+      !validated.sessionKey ||
+      !run.errorCode ||
+      !["failed", "interrupted", "canceled"].includes(run.status) ||
+      !exactObject(failure, fields) ||
+      !validString(failure.message, 1200) ||
+      (fields.includes("httpStatus") &&
+        (!Number.isInteger(failure.httpStatus) ||
+          failure.httpStatus < 400 ||
+          failure.httpStatus > 599)) ||
+      (fields.includes("upstreamCode") &&
+        (!validString(failure.upstreamCode, 80) ||
+          !/^[A-Za-z][A-Za-z0-9_.-]*$/u.test(failure.upstreamCode)))
+    )
+      failResponse();
     return { ...validated, failure: cloneCanonical(failure) };
   }
   if (Object.hasOwn(value || {}, "deliveryTarget")) {
@@ -803,9 +1063,14 @@ function validateCronRunItem(value, params) {
     const { cronOutput, ...item } = value;
     if (!require("./cron-output-policy").validCronOutput(cronOutput)) failResponse();
     const validated = validateCronRunItem(item, params);
-    const terminal = ["completed", "failed", "canceled", "interrupted", "skipped"].includes(validated.run.status);
-    if ((cronOutput.disposition === "pending") === terminal
-      || cronOutput.disposition === "silent" && validated.run.status !== "completed") failResponse();
+    const terminal = ["completed", "failed", "canceled", "interrupted", "skipped"].includes(
+      validated.run.status,
+    );
+    if (
+      (cronOutput.disposition === "pending") === terminal ||
+      (cronOutput.disposition === "silent" && validated.run.status !== "completed")
+    )
+      failResponse();
     return { ...validated, cronOutput: structuredClone(cronOutput) };
   }
   if (Object.hasOwn(value || {}, "sessionKey")) {
@@ -813,32 +1078,51 @@ function validateCronRunItem(value, params) {
     if (!validUuid(sessionKey)) failResponse();
     return { ...validateCronRunItem(item, params), sessionKey };
   }
-  if (!exactObject(value, CRON_RUN_ITEM_FIELDS)
-    || !["schedule", "manual", "retry"].includes(value.kind)
-    || !validTimestamp(value.createdAt)) failResponse();
-  const run = validateRunListBinding(
-    validateRun(value.run, "cron"), params, "jobId",
-  );
+  if (
+    !exactObject(value, CRON_RUN_ITEM_FIELDS) ||
+    !["schedule", "manual", "retry"].includes(value.kind) ||
+    !validTimestamp(value.createdAt)
+  )
+    failResponse();
+  const run = validateRunListBinding(validateRun(value.run, "cron"), params, "jobId");
   if ((value.kind === "retry") !== (run.retryOf !== null)) failResponse();
   return { run, kind: value.kind, createdAt: value.createdAt };
 }
 
 function validateCronJob(value) {
-  const optional = ["systemManaged", "connectorMigrationRequired", "deliveryTarget", "watch", "modelSelection"]
-    .filter(key => Object.hasOwn(value || {}, key));
-  if (!exactObject(value, [...CRON_JOB_FIELDS, ...optional])
-    || (optional.includes("deliveryTarget") && value.deliveryTarget !== "group")
-    || (optional.includes("watch") && typeof value.watch !== "boolean")
-    || (optional.includes("modelSelection") && !validCronModelSelection(value.modelSelection))
-    || (value.connectorMigrationRequired !== undefined && typeof value.connectorMigrationRequired !== "boolean")
-    || (value.systemManaged !== undefined && typeof value.systemManaged !== "boolean") || !validUuid(value.id)
-    || !validString(value.name, 512) || typeof value.enabled !== "boolean"
-    || !validUuid(value.profileId) || !validCronWorkspace(value.workspace)
-    || !validSchedule(value.schedule) || !MISFIRE_POLICIES.has(value.misfirePolicy)
-    || !Number.isSafeInteger(value.maxCatchUp) || value.maxCatchUp < 1 || value.maxCatchUp > 100
-    || !OVERLAP_POLICIES.has(value.overlapPolicy) || !validThreadBinding(value)
-    || !validTimestamp(value.nextRunAt, true) || !validTimestamp(value.createdAt)
-    || !validTimestamp(value.updatedAt) || value.updatedAt < value.createdAt) failResponse();
+  const optional = [
+    "systemManaged",
+    "connectorMigrationRequired",
+    "deliveryTarget",
+    "watch",
+    "modelSelection",
+  ].filter((key) => Object.hasOwn(value || {}, key));
+  if (
+    !exactObject(value, [...CRON_JOB_FIELDS, ...optional]) ||
+    (optional.includes("deliveryTarget") && value.deliveryTarget !== "group") ||
+    (optional.includes("watch") && typeof value.watch !== "boolean") ||
+    (optional.includes("modelSelection") && !validCronModelSelection(value.modelSelection)) ||
+    (value.connectorMigrationRequired !== undefined &&
+      typeof value.connectorMigrationRequired !== "boolean") ||
+    (value.systemManaged !== undefined && typeof value.systemManaged !== "boolean") ||
+    !validUuid(value.id) ||
+    !validString(value.name, 512) ||
+    typeof value.enabled !== "boolean" ||
+    !validUuid(value.profileId) ||
+    !validCronWorkspace(value.workspace) ||
+    !validSchedule(value.schedule) ||
+    !MISFIRE_POLICIES.has(value.misfirePolicy) ||
+    !Number.isSafeInteger(value.maxCatchUp) ||
+    value.maxCatchUp < 1 ||
+    value.maxCatchUp > 100 ||
+    !OVERLAP_POLICIES.has(value.overlapPolicy) ||
+    !validThreadBinding(value) ||
+    !validTimestamp(value.nextRunAt, true) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    failResponse();
   let schedule;
   try {
     schedule = normalizeSchedule(value.schedule);
@@ -871,20 +1155,30 @@ function ensureItemSize(value) {
 function denseDataArray(value) {
   if (!Array.isArray(value)) return false;
   const keys = Object.keys(value);
-  return keys.length === value.length && keys.every((key, index) => {
-    if (key !== String(index)) return false;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
-  });
+  return (
+    keys.length === value.length &&
+    keys.every((key, index) => {
+      if (key !== String(index)) return false;
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return (
+        descriptor?.enumerable === true &&
+        Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+        descriptor.value !== undefined
+      );
+    })
+  );
 }
 
 function validatePageResult(value, field, validator) {
-  if (!exactObject(value, [field, "nextCursor", "hasMore"])
-    || !denseDataArray(value[field]) || value[field].length > MAX_PAGE_LIMIT
-    || !validCursor(value.nextCursor) || typeof value.hasMore !== "boolean"
-    || (value.hasMore ? value.nextCursor === null : value.nextCursor !== null)) failResponse();
+  if (
+    !exactObject(value, [field, "nextCursor", "hasMore"]) ||
+    !denseDataArray(value[field]) ||
+    value[field].length > MAX_PAGE_LIMIT ||
+    !validCursor(value.nextCursor) ||
+    typeof value.hasMore !== "boolean" ||
+    (value.hasMore ? value.nextCursor === null : value.nextCursor !== null)
+  )
+    failResponse();
   return {
     [field]: value[field].map((item) => ensureItemSize(validator(item))),
     nextCursor: value.nextCursor,
@@ -894,23 +1188,40 @@ function validatePageResult(value, field, validator) {
 
 function validateContentChunk(value) {
   if (!exactObject(value, CONTENT_CHUNK_FIELDS)) failResponse();
-  if (typeof value.text === "string" && value.text.isWellFormed() && !value.text.includes("\0")
-    && Buffer.byteLength(value.text, "utf8") > MAX_CONTENT_READ_BYTES) {
+  if (
+    typeof value.text === "string" &&
+    value.text.isWellFormed() &&
+    !value.text.includes("\0") &&
+    Buffer.byteLength(value.text, "utf8") > MAX_CONTENT_READ_BYTES
+  ) {
     failResponse("CONTENT_CHUNK_TOO_LARGE");
   }
-  if (!validString(value.text, MAX_CONTENT_READ_BYTES, { allowEmpty: true })
-    || !Number.isSafeInteger(value.offsetBytes) || value.offsetBytes < 0
-    || !Number.isSafeInteger(value.totalBytes) || value.totalBytes < value.offsetBytes
-    || !validSha256(value.sha256) || !validCursor(value.nextCursor)
-    || typeof value.hasMore !== "boolean"
-    || (value.hasMore ? value.nextCursor === null : value.nextCursor !== null)) failResponse();
+  if (
+    !validString(value.text, MAX_CONTENT_READ_BYTES, { allowEmpty: true }) ||
+    !Number.isSafeInteger(value.offsetBytes) ||
+    value.offsetBytes < 0 ||
+    !Number.isSafeInteger(value.totalBytes) ||
+    value.totalBytes < value.offsetBytes ||
+    !validSha256(value.sha256) ||
+    !validCursor(value.nextCursor) ||
+    typeof value.hasMore !== "boolean" ||
+    (value.hasMore ? value.nextCursor === null : value.nextCursor !== null)
+  )
+    failResponse();
   const textBytes = Buffer.byteLength(value.text, "utf8");
   const end = value.offsetBytes + textBytes;
-  if (textBytes > MAX_CONTENT_READ_BYTES || (value.hasMore && textBytes === 0)
-    || end > value.totalBytes
-    || (value.hasMore ? end >= value.totalBytes : end !== value.totalBytes)) failResponse();
-  if (value.offsetBytes === 0 && !value.hasMore
-    && crypto.createHash("sha256").update(value.text, "utf8").digest("hex") !== value.sha256) {
+  if (
+    textBytes > MAX_CONTENT_READ_BYTES ||
+    (value.hasMore && textBytes === 0) ||
+    end > value.totalBytes ||
+    (value.hasMore ? end >= value.totalBytes : end !== value.totalBytes)
+  )
+    failResponse();
+  if (
+    value.offsetBytes === 0 &&
+    !value.hasMore &&
+    crypto.createHash("sha256").update(value.text, "utf8").digest("hex") !== value.sha256
+  ) {
     failResponse();
   }
   const result = cloneCanonical(value);
@@ -924,10 +1235,16 @@ function validateDispatchResult(value, params, retry) {
   const cardValue = validateCard(value.card);
   const link = validateCardRunLink(value.link);
   const expectedRetryOf = retry ? params.retryOf : null;
-  if (cardValue.id !== params.cardId || run.sourceId !== params.cardId
-    || run.sourceId !== cardValue.id || link.cardId !== cardValue.id
-    || link.runId !== run.id || run.retryOf !== expectedRetryOf
-    || link.retryOf !== expectedRetryOf) failResponse();
+  if (
+    cardValue.id !== params.cardId ||
+    run.sourceId !== params.cardId ||
+    run.sourceId !== cardValue.id ||
+    link.cardId !== cardValue.id ||
+    link.runId !== run.id ||
+    run.retryOf !== expectedRetryOf ||
+    link.retryOf !== expectedRetryOf
+  )
+    failResponse();
   return { run, card: cardValue, link };
 }
 
@@ -954,10 +1271,15 @@ function validateDomainServiceResult(method, result, params) {
     output = { board: validateBoard(result.board) };
   } else if (method === "kanban.card.list") {
     output = validatePageResult(result, "cards", validateCard);
-  } else if ([
-    "kanban.card.get", "kanban.card.create", "kanban.card.update", "kanban.card.status.set",
-    "kanban.card.archived.set",
-  ].includes(method)) {
+  } else if (
+    [
+      "kanban.card.get",
+      "kanban.card.create",
+      "kanban.card.update",
+      "kanban.card.status.set",
+      "kanban.card.archived.set",
+    ].includes(method)
+  ) {
     if (!exactObject(result, ["card"])) failResponse();
     output = { card: validateCard(result.card) };
   } else if (method === "kanban.card.complete.manual") {
@@ -965,9 +1287,14 @@ function validateDomainServiceResult(method, result, params) {
     const cardValue = validateCard(result.card);
     const audit = validateAuditEvent(result.audit);
     const completion = cardValue.completion;
-    if (completion?.mode !== "manual" || audit.cardId !== cardValue.id
-      || audit.actorId !== completion.actorId || audit.note !== completion.note
-      || audit.createdAt !== completion.at) failResponse();
+    if (
+      completion?.mode !== "manual" ||
+      audit.cardId !== cardValue.id ||
+      audit.actorId !== completion.actorId ||
+      audit.note !== completion.note ||
+      audit.createdAt !== completion.at
+    )
+      failResponse();
     output = { card: cardValue, audit };
   } else if (method === "kanban.comment.list") {
     output = validatePageResult(result, "comments", validateComment);
@@ -982,30 +1309,32 @@ function validateDomainServiceResult(method, result, params) {
     output = validatePageResult(result, "auditEvents", validateAuditEvent);
   } else if (method === "kanban.run.list") {
     const resultParams = validatedResultParams(method, params);
-    output = validatePageResult(
-      result, "runs", (value) => validateKanbanRunItem(value, resultParams),
+    output = validatePageResult(result, "runs", (value) =>
+      validateKanbanRunItem(value, resultParams),
     );
   } else if (method === "kanban.run.dispatch") {
-    output = validateDispatchResult(
-      result, validatedResultParams(method, params), false,
-    );
+    output = validateDispatchResult(result, validatedResultParams(method, params), false);
   } else if (method === "kanban.run.retry") {
-    output = validateDispatchResult(
-      result, validatedResultParams(method, params), true,
-    );
+    output = validateDispatchResult(result, validatedResultParams(method, params), true);
   } else if (method === "cron.job.list") {
     output = validatePageResult(result, "jobs", validateCronJob);
-  } else if (["cron.job.get", "cron.job.create", "cron.job.update", "cron.job.enabled.set"].includes(method)) {
+  } else if (
+    ["cron.job.get", "cron.job.create", "cron.job.update", "cron.job.enabled.set"].includes(method)
+  ) {
     if (!exactObject(result, ["job"])) failResponse();
     output = { job: validateCronJob(result.job) };
   } else if (method === "cron.job.delete") {
-    if (!exactObject(result, ["jobId", "deleted"])
-      || !validUuid(result.jobId) || result.deleted !== true) failResponse();
+    if (
+      !exactObject(result, ["jobId", "deleted"]) ||
+      !validUuid(result.jobId) ||
+      result.deleted !== true
+    )
+      failResponse();
     output = cloneCanonical(result);
   } else if (method === "cron.run.list") {
     const resultParams = validatedResultParams(method, params);
-    output = validatePageResult(
-      result, "runs", (value) => validateCronRunItem(value, resultParams),
+    output = validatePageResult(result, "runs", (value) =>
+      validateCronRunItem(value, resultParams),
     );
   } else if (method === "cron.run.trigger" || method === "cron.run.retry") {
     if (!exactObject(result, ["run"])) failResponse();
@@ -1087,22 +1416,33 @@ function validateListItem(method, item, params) {
 
 function paginateDomainServiceItems(options = {}) {
   const field = PAGED_METHOD_FIELDS[options.method];
-  if (!field || !Array.isArray(options.entries)
-    || !options.cursorCodec || typeof options.cursorCodec.encode !== "function"
-    || typeof options.cursorCodec.decode !== "function") failResponse();
+  if (
+    !field ||
+    !Array.isArray(options.entries) ||
+    !options.cursorCodec ||
+    typeof options.cursorCodec.encode !== "function" ||
+    typeof options.cursorCodec.decode !== "function"
+  )
+    failResponse();
   const params = validateDomainServiceParams(options.method, options.params);
   const empty = { [field]: [], nextCursor: null, hasMore: false };
   responseFrameBytes(options.responseId, empty);
   const seen = new Set();
-  const entries = options.entries.map((entry) => {
-    if (!exactObject(entry, ["key", "item"])
-      || !validString(entry.key, MAX_QUERY_POSITION_BYTES) || seen.has(entry.key)) failResponse();
-    seen.add(entry.key);
-    return {
-      key: entry.key,
-      item: ensureItemSize(validateListItem(options.method, entry.item, params)),
-    };
-  }).sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  const entries = options.entries
+    .map((entry) => {
+      if (
+        !exactObject(entry, ["key", "item"]) ||
+        !validString(entry.key, MAX_QUERY_POSITION_BYTES) ||
+        seen.has(entry.key)
+      )
+        failResponse();
+      seen.add(entry.key);
+      return {
+        key: entry.key,
+        item: ensureItemSize(validateListItem(options.method, entry.item, params)),
+      };
+    })
+    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   const query = queryForPage(options.method, params);
   let position = null;
   if (params.cursor !== null) {
@@ -1118,7 +1458,8 @@ function paginateDomainServiceItems(options = {}) {
     const candidateItems = [...selected, available[index].item];
     const hasMore = index + 1 < available.length;
     const nextCursor = hasMore
-      ? options.cursorCodec.encode({ query, position: available[index].key }) : null;
+      ? options.cursorCodec.encode({ query, position: available[index].key })
+      : null;
     const candidate = { [field]: candidateItems, nextCursor, hasMore };
     try {
       responseFrameBytes(options.responseId, candidate);
@@ -1133,12 +1474,17 @@ function paginateDomainServiceItems(options = {}) {
   if (selected.length === 0 && available.length > 0) failResponse("DOMAIN_ITEM_TOO_LARGE");
   const hasMore = selected.length < available.length;
   const nextCursor = hasMore
-    ? options.cursorCodec.encode({ query, position: available[selected.length - 1].key }) : null;
-  const result = validateDomainServiceResult(options.method, {
-    [field]: selected,
-    nextCursor,
-    hasMore,
-  }, params);
+    ? options.cursorCodec.encode({ query, position: available[selected.length - 1].key })
+    : null;
+  const result = validateDomainServiceResult(
+    options.method,
+    {
+      [field]: selected,
+      nextCursor,
+      hasMore,
+    },
+    params,
+  );
   responseFrameBytes(options.responseId, result);
   return result;
 }
@@ -1205,23 +1551,29 @@ function contentChunkCandidate(options) {
     sha256: options.meta.sha256,
     nextCursor: hasMore
       ? options.cursorCodec.encode({
-        query: options.query,
-        position: contentCursorPosition(end, options.meta),
-      })
+          query: options.query,
+          position: contentCursorPosition(end, options.meta),
+        })
       : null,
     hasMore,
   };
 }
 
 function contentChunkFits(responseId, candidate) {
-  return jsonlBytes(candidate) <= MAX_ITEM_BYTES
-    && jsonlBytes({ id: responseId, ok: true, result: candidate }) <= MAX_FRAME_BYTES;
+  return (
+    jsonlBytes(candidate) <= MAX_ITEM_BYTES &&
+    jsonlBytes({ id: responseId, ok: true, result: candidate }) <= MAX_FRAME_BYTES
+  );
 }
 
 function chunkDomainContent(options = {}) {
-  if (!CONTENT_READ_METHODS.has(options.method)
-    || !options.cursorCodec || typeof options.cursorCodec.encode !== "function"
-    || typeof options.cursorCodec.decode !== "function") failResponse();
+  if (
+    !CONTENT_READ_METHODS.has(options.method) ||
+    !options.cursorCodec ||
+    typeof options.cursorCodec.encode !== "function" ||
+    typeof options.cursorCodec.decode !== "function"
+  )
+    failResponse();
   const params = validateDomainServiceParams(options.method, options.params);
   const meta = createContentMeta(options.content);
   const query = contentQuery(options.method, params);
@@ -1287,49 +1639,78 @@ function mapDomainServiceError(error, context = {}) {
   if (!codeProbe.ok) {
     return Object.freeze({ code: "INTERNAL_ERROR", message: PUBLIC_MESSAGES.INTERNAL_ERROR });
   }
-  const internalCode = codeProbe.found && typeof codeProbe.value === "string"
-    ? codeProbe.value : "";
+  const internalCode =
+    codeProbe.found && typeof codeProbe.value === "string" ? codeProbe.value : "";
   let publicCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, internalCode)
-    ? internalCode : DIRECT_INTERNAL_ERROR_MAP[internalCode];
+    ? internalCode
+    : DIRECT_INTERNAL_ERROR_MAP[internalCode];
   if (!publicCode && internalCode.endsWith("_COMMIT_UNCERTAIN")) {
     const methodProbe = probeOwnDataValue(context, "method");
     if (!methodProbe.ok) {
       return Object.freeze({ code: "INTERNAL_ERROR", message: PUBLIC_MESSAGES.INTERNAL_ERROR });
     }
-    if (methodProbe.found && typeof methodProbe.value === "string"
-      && DOMAIN_SERVICE_METHOD_SET.has(methodProbe.value)) {
+    if (
+      methodProbe.found &&
+      typeof methodProbe.value === "string" &&
+      DOMAIN_SERVICE_METHOD_SET.has(methodProbe.value)
+    ) {
       if (methodProbe.value.startsWith("kanban.")) publicCode = "KANBAN_COMMIT_UNCERTAIN";
       if (methodProbe.value.startsWith("cron.")) publicCode = "CRON_COMMIT_UNCERTAIN";
     }
   }
-  if (!publicCode && internalCode.startsWith("KANBAN_")
-    && internalCode.endsWith("_CAPACITY")) publicCode = "KANBAN_CAPACITY";
-  if (!publicCode && internalCode.startsWith("CRON_")
-    && internalCode.endsWith("_CAPACITY")) publicCode = "CRON_CAPACITY";
+  if (!publicCode && internalCode.startsWith("KANBAN_") && internalCode.endsWith("_CAPACITY"))
+    publicCode = "KANBAN_CAPACITY";
+  if (!publicCode && internalCode.startsWith("CRON_") && internalCode.endsWith("_CAPACITY"))
+    publicCode = "CRON_CAPACITY";
   if (!publicCode && DOMAIN_INPUT_ERROR_CODES.has(internalCode)) publicCode = "INVALID_PARAMS";
-  if (!publicCode && (internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_"))
-    && (internalCode.endsWith("_NOT_FOUND") || internalCode.includes("REFERENCE_INVALID"))) {
+  if (
+    !publicCode &&
+    (internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_")) &&
+    (internalCode.endsWith("_NOT_FOUND") || internalCode.includes("REFERENCE_INVALID"))
+  ) {
     publicCode = "STATE_CONFLICT";
   }
-  if (!publicCode && (internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_"))
-    && (DOMAIN_STATE_ERROR_CODES.has(internalCode) || internalCode.endsWith("_CONFLICT")
-      || internalCode.endsWith("_STALE"))) publicCode = "STATE_CONFLICT";
-  if (!publicCode && internalCode.startsWith("KANBAN_")
-    && (internalCode.endsWith("_CLOSED") || internalCode.endsWith("_CLOSING")
-      || internalCode.endsWith("_POISONED") || internalCode.endsWith("_RUN_CORRUPT"))) {
+  if (
+    !publicCode &&
+    (internalCode.startsWith("KANBAN_") || internalCode.startsWith("CRON_")) &&
+    (DOMAIN_STATE_ERROR_CODES.has(internalCode) ||
+      internalCode.endsWith("_CONFLICT") ||
+      internalCode.endsWith("_STALE"))
+  )
+    publicCode = "STATE_CONFLICT";
+  if (
+    !publicCode &&
+    internalCode.startsWith("KANBAN_") &&
+    (internalCode.endsWith("_CLOSED") ||
+      internalCode.endsWith("_CLOSING") ||
+      internalCode.endsWith("_POISONED") ||
+      internalCode.endsWith("_RUN_CORRUPT"))
+  ) {
     publicCode = "KANBAN_UNAVAILABLE";
   }
-  if (!publicCode && internalCode.startsWith("CRON_")
-    && (internalCode.endsWith("_CLOSED") || internalCode.endsWith("_CLOSING")
-      || internalCode.endsWith("_POISONED") || internalCode.endsWith("_RUN_CORRUPT"))) {
+  if (
+    !publicCode &&
+    internalCode.startsWith("CRON_") &&
+    (internalCode.endsWith("_CLOSED") ||
+      internalCode.endsWith("_CLOSING") ||
+      internalCode.endsWith("_POISONED") ||
+      internalCode.endsWith("_RUN_CORRUPT"))
+  ) {
     publicCode = "CRON_UNAVAILABLE";
   }
-  if (!publicCode && (internalCode.startsWith("WRITER_LEASE_")
-    || internalCode.startsWith("PRIVATE_FILE_") || internalCode.startsWith("UNSAFE_")
-    || internalCode.endsWith("_STORE_CORRUPT") || internalCode.endsWith("_WRITE_FAILED")
-    || internalCode.endsWith("_STORE_CLOSED")
-    || internalCode === "LEASE_RELEASE_FAILED")) publicCode = "SERVICE_UNAVAILABLE";
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
+  if (
+    !publicCode &&
+    (internalCode.startsWith("WRITER_LEASE_") ||
+      internalCode.startsWith("PRIVATE_FILE_") ||
+      internalCode.startsWith("UNSAFE_") ||
+      internalCode.endsWith("_STORE_CORRUPT") ||
+      internalCode.endsWith("_WRITE_FAILED") ||
+      internalCode.endsWith("_STORE_CLOSED") ||
+      internalCode === "LEASE_RELEASE_FAILED")
+  )
+    publicCode = "SERVICE_UNAVAILABLE";
+  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode))
+    publicCode = "INTERNAL_ERROR";
   return Object.freeze({ code: publicCode, message: PUBLIC_MESSAGES[publicCode] });
 }
 

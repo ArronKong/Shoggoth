@@ -12,7 +12,9 @@ Promise.resolve()
   .then(main)
   .catch((error) => {
     try {
-      require("./bootstrap-diagnostics").recordBootstrapFailure(error, { paths: resolveTestRolePaths() });
+      require("./bootstrap-diagnostics").recordBootstrapFailure(error, {
+        paths: resolveTestRolePaths(),
+      });
     } catch {
       // Startup diagnostics cannot replace the original failure or exit.
     }

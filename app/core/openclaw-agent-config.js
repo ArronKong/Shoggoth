@@ -36,10 +36,12 @@ function configRoot(config) {
 }
 
 function normalizedCanonicalAgentId(id, { legacy = false } = {}) {
-  const valid = typeof id === "string"
-    && (legacy ? LEGACY_AGENT_ID_RE : CANONICAL_AGENT_ID_RE).test(id);
+  const valid =
+    typeof id === "string" && (legacy ? LEGACY_AGENT_ID_RE : CANONICAL_AGENT_ID_RE).test(id);
   if (!valid) {
-    throw new OpenClawAgentConfigError("invalid_agent_id", "agent id 不是 canonical OpenClaw id", { id });
+    throw new OpenClawAgentConfigError("invalid_agent_id", "agent id 不是 canonical OpenClaw id", {
+      id,
+    });
   }
   return id.toLowerCase();
 }
@@ -84,7 +86,10 @@ function readEntriesRecord(config) {
     throw new OpenClawAgentConfigError("invalid_agent_entries", "agents.entries 必须是对象");
   }
   if (Object.keys(root.agents.entries).length === 0) {
-    throw new OpenClawAgentConfigError("empty_agent_entries", "agents.entries 至少要包含一个 agent");
+    throw new OpenClawAgentConfigError(
+      "empty_agent_entries",
+      "agents.entries 至少要包含一个 agent",
+    );
   }
 
   const seen = new Map();
@@ -159,7 +164,10 @@ function writeCanonicalAgentEntries(config, entries) {
 function migrateLegacyAgentListToEntries(config) {
   const root = configRoot(config);
   if (!isRecord(root.agents)) {
-    throw new OpenClawAgentConfigError("legacy_agent_list_missing", "配置中不存在 legacy agents.list");
+    throw new OpenClawAgentConfigError(
+      "legacy_agent_list_missing",
+      "配置中不存在 legacy agents.list",
+    );
   }
   if (Object.hasOwn(root.agents, "entries")) {
     throw new OpenClawAgentConfigError(
@@ -168,7 +176,10 @@ function migrateLegacyAgentListToEntries(config) {
     );
   }
   if (!Object.hasOwn(root.agents, "list") || !Array.isArray(root.agents.list)) {
-    throw new OpenClawAgentConfigError("legacy_agent_list_missing", "配置中不存在有效的 legacy agents.list");
+    throw new OpenClawAgentConfigError(
+      "legacy_agent_list_missing",
+      "配置中不存在有效的 legacy agents.list",
+    );
   }
   const record = entriesRecordFromUnified(root.agents.list, { legacy: true });
   return writeCanonicalAgentEntries(
@@ -194,8 +205,10 @@ function readPolicyAllow(owner, path) {
 }
 
 function writePolicyAllow(owner, allow, path) {
-  if (allow !== undefined
-    && (!Array.isArray(allow) || allow.some((ref) => typeof ref !== "string"))) {
+  if (
+    allow !== undefined &&
+    (!Array.isArray(allow) || allow.some((ref) => typeof ref !== "string"))
+  ) {
     throw new OpenClawAgentConfigError(
       "invalid_model_policy_allow",
       `${path}.modelPolicy.allow 必须是字符串数组或 undefined`,

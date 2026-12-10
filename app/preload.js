@@ -126,9 +126,10 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   // No paths, credentials, attachment bytes or group execution methods cross this bridge.
   groupSendJournal: Object.freeze({
     call: (method, value) => ipcRenderer.invoke("shoggoth:group-send-journal", { method, value }),
-    subscribe: listener => {
+    subscribe: (listener) => {
       const handler = (_event, value) => {
-        if (typeof value?.ownerScope === "string" && typeof value?.groupId === "string") listener({ ownerScope: value.ownerScope, groupId: value.groupId });
+        if (typeof value?.ownerScope === "string" && typeof value?.groupId === "string")
+          listener({ ownerScope: value.ownerScope, groupId: value.groupId });
       };
       ipcRenderer.on("shoggoth:group-send-journal:changed", handler);
       return () => ipcRenderer.removeListener("shoggoth:group-send-journal:changed", handler);
@@ -137,7 +138,11 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   onSystemIssue: (cb) => {
     const handler = (_event, notice) => {
       if (!notice || !["STORAGE_FULL", "UI_RESOURCE_UNAVAILABLE"].includes(notice.code)) return;
-      try { cb({ code: notice.code }); } catch { /* best-effort */ }
+      try {
+        cb({ code: notice.code });
+      } catch {
+        /* best-effort */
+      }
     };
     ipcRenderer.on("shoggoth:system-issue", handler);
     ipcRenderer.send("shoggoth:system-issue:ready");
@@ -147,48 +152,70 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   // current window/frame and actual journal outcome before acknowledging.
   modelOperationRecovery: {
     read: () => ipcRenderer.invoke("shoggoth:model-operation-recovery:read"),
-    retain: value => ipcRenderer.invoke("shoggoth:model-operation-recovery:retain", value),
-    ack: identity => ipcRenderer.invoke("shoggoth:model-operation-recovery:ack", identity),
+    retain: (value) => ipcRenderer.invoke("shoggoth:model-operation-recovery:retain", value),
+    ack: (identity) => ipcRenderer.invoke("shoggoth:model-operation-recovery:ack", identity),
   },
-  updateRuntimeCli: (backend, runtime, offer) => ipcRenderer.invoke("shoggoth:runtime-cli:update", backend, runtime, offer),
+  updateRuntimeCli: (backend, runtime, offer) =>
+    ipcRenderer.invoke("shoggoth:runtime-cli:update", backend, runtime, offer),
   getRuntimeCliLocations: () => ipcRenderer.invoke("shoggoth:runtime-cli:locations"),
   readClipboardFiles: () => ipcRenderer.invoke("shoggoth:chat:clipboard-files"),
-  readChatClipboard: (chatOnly, allowLocalReferences) => ipcRenderer.invoke("shoggoth:chat:clipboard-files", { withCaption: true, chatOnly, allowLocalReferences }),
+  readChatClipboard: (chatOnly, allowLocalReferences) =>
+    ipcRenderer.invoke("shoggoth:chat:clipboard-files", {
+      withCaption: true,
+      chatOnly,
+      allowLocalReferences,
+    }),
   referenceChatLocalFile: (file, mimeType) => {
     const filename = webUtils.getPathForFile(file);
-    return filename ? ipcRenderer.invoke("shoggoth:chat:reference-local-file", { path: filename, name: file.name, mimeType, size: file.size }) : null;
+    return filename
+      ? ipcRenderer.invoke("shoggoth:chat:reference-local-file", {
+          path: filename,
+          name: file.name,
+          mimeType,
+          size: file.size,
+        })
+      : null;
   },
-  writeChatClipboard: value => ipcRenderer.invoke("shoggoth:chat:write-clipboard", value),
+  writeChatClipboard: (value) => ipcRenderer.invoke("shoggoth:chat:write-clipboard", value),
   requestMicrophoneAccess: () => ipcRenderer.invoke("shoggoth:microphone:request"),
   getMicrophoneAccessStatus: () => ipcRenderer.invoke("shoggoth:microphone:status"),
   captureScreen: () => ipcRenderer.invoke("shoggoth:screen-capture:capture"),
   openScreenRecordingSettings: () => ipcRenderer.invoke("shoggoth:screen-capture:open-settings"),
-  ...(process.platform === "darwin" ? { typewriterSound: {
-    start: () => ipcRenderer.send("shoggoth:typewriter-sound:start"),
-    stop: () => ipcRenderer.send("shoggoth:typewriter-sound:stop"),
-  } } : {}),
+  ...(process.platform === "darwin"
+    ? {
+        typewriterSound: {
+          start: () => ipcRenderer.send("shoggoth:typewriter-sound:start"),
+          stop: () => ipcRenderer.send("shoggoth:typewriter-sound:stop"),
+        },
+      }
+    : {}),
   desktopInspiration: {
     getPreferences: () => ipcRenderer.invoke("shoggoth:desktop-inspiration:preferences"),
-    captureShortcut: value => ipcRenderer.invoke("shoggoth:desktop-inspiration:capture-shortcut", value),
-    setShortcut: value => ipcRenderer.invoke("shoggoth:desktop-inspiration:set-shortcut", value),
+    captureShortcut: (value) =>
+      ipcRenderer.invoke("shoggoth:desktop-inspiration:capture-shortcut", value),
+    setShortcut: (value) => ipcRenderer.invoke("shoggoth:desktop-inspiration:set-shortcut", value),
   },
-  saveInspirationArchive: input => ipcRenderer.invoke("shoggoth:inspiration:save-archive", input),
+  saveInspirationArchive: (input) => ipcRenderer.invoke("shoggoth:inspiration:save-archive", input),
   getConfig: () => ({ ...currentConfig }),
   // Main validates frame ownership, preferences, epochs and the signal schema.
   productTelemetry: {
-    record: signal => ipcRenderer.send("shoggoth:telemetry:signal", signal),
+    record: (signal) => ipcRenderer.send("shoggoth:telemetry:signal", signal),
     getSettings: () => ipcRenderer.invoke("shoggoth:telemetry:get-settings"),
-    setEnabled: enabled => ipcRenderer.invoke("shoggoth:telemetry:set-enabled", enabled),
+    setEnabled: (enabled) => ipcRenderer.invoke("shoggoth:telemetry:set-enabled", enabled),
     saveDiagnosticFile: () => ipcRenderer.invoke("shoggoth:telemetry:save-diagnostic-file"),
   },
   appUpdate: {
     getState: () => ipcRenderer.invoke("shoggoth:app-update:get-state"),
     check: () => ipcRenderer.invoke("shoggoth:app-update:check"),
-    setAutomatic: enabled => ipcRenderer.invoke("shoggoth:app-update:set-automatic", enabled),
+    setAutomatic: (enabled) => ipcRenderer.invoke("shoggoth:app-update:set-automatic", enabled),
     install: () => ipcRenderer.invoke("shoggoth:app-update:install"),
     onState: (cb) => {
       const handler = (_event, state) => {
-        try { cb(state); } catch { /* best-effort */ }
+        try {
+          cb(state);
+        } catch {
+          /* best-effort */
+        }
       };
       ipcRenderer.on("shoggoth:app-update:state", handler);
       return () => ipcRenderer.removeListener("shoggoth:app-update:state", handler);
@@ -201,47 +228,44 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   // Secret reveal is intentionally unavailable on the loopback HTTP management plane.
   // Only this isolated preload can ask main, which additionally pins the caller to the
   // current BrowserWindow and its main frame.
-  revealModelProviderKey: (backend, providerKey) => ipcRenderer.invoke(
-    "shoggoth:secret:reveal-model-provider", { backend, providerKey },
-  ),
-  revealEnvVar: (backend, key) => ipcRenderer.invoke(
-    "shoggoth:secret:reveal-env", { backend, key },
-  ),
-  readChatSecretResult: (sessionKey, receiptId) => ipcRenderer.invoke(
-    "shoggoth:secret:chat-result", { sessionKey, receiptId },
-  ),
-  decideChatSecretDisclosure: (sessionKey, disclosureId, choice) => ipcRenderer.invoke(
-    "shoggoth:secret:chat-decision", { sessionKey, disclosureId, choice },
-  ),
+  revealModelProviderKey: (backend, providerKey) =>
+    ipcRenderer.invoke("shoggoth:secret:reveal-model-provider", { backend, providerKey }),
+  revealEnvVar: (backend, key) =>
+    ipcRenderer.invoke("shoggoth:secret:reveal-env", { backend, key }),
+  readChatSecretResult: (sessionKey, receiptId) =>
+    ipcRenderer.invoke("shoggoth:secret:chat-result", { sessionKey, receiptId }),
+  decideChatSecretDisclosure: (sessionKey, disclosureId, choice) =>
+    ipcRenderer.invoke("shoggoth:secret:chat-decision", { sessionKey, disclosureId, choice }),
   getLocalSpeechStatus: () => ipcRenderer.invoke("shoggoth:secret:speech-status"),
   requestLocalSpeech: () => ipcRenderer.invoke("shoggoth:secret:speech-request"),
   // Persistent Board HTML never crosses the management HTTP plane. Main first
   // revalidates the exact widget, then returns a short-lived second-origin URL.
-  mintSessionBoardHtmlWidget: (backend, agentId, sessionKey, spec) => ipcRenderer.invoke(
-    "shoggoth:board-widget:mint", { backend, agentId, sessionKey, spec },
-  ),
-  readySessionBoardHtmlWidget: (ticketId, nonce) => ipcRenderer.invoke(
-    "shoggoth:board-widget:ready", { ticketId, nonce },
-  ),
-  revokeSessionBoardHtmlWidget: (ticketId) => ipcRenderer.invoke(
-    "shoggoth:board-widget:revoke", { ticketId },
-  ),
+  mintSessionBoardHtmlWidget: (backend, agentId, sessionKey, spec) =>
+    ipcRenderer.invoke("shoggoth:board-widget:mint", { backend, agentId, sessionKey, spec }),
+  readySessionBoardHtmlWidget: (ticketId, nonce) =>
+    ipcRenderer.invoke("shoggoth:board-widget:ready", { ticketId, nonce }),
+  revokeSessionBoardHtmlWidget: (ticketId) =>
+    ipcRenderer.invoke("shoggoth:board-widget:revoke", { ticketId }),
   getComputerPermissions: () => ipcRenderer.invoke("shoggoth:computer:permissions-status"),
   getComputerState: () => ipcRenderer.invoke("shoggoth:computer:state"),
   getBrowserState: () => ipcRenderer.invoke("shoggoth:browser:state"),
   requestComputerPermissions: () => ipcRenderer.invoke("shoggoth:computer:permissions-request"),
   reloadComputerPermissions: () => ipcRenderer.invoke("shoggoth:computer:permissions-reload"),
-  openComputerAccessibilitySettings: () => ipcRenderer.invoke("shoggoth:computer:open-accessibility-settings"),
-  openComputerScreenRecordingSettings: () => ipcRenderer.invoke(
-    "shoggoth:computer:open-screen-recording-settings",
-  ),
+  openComputerAccessibilitySettings: () =>
+    ipcRenderer.invoke("shoggoth:computer:open-accessibility-settings"),
+  openComputerScreenRecordingSettings: () =>
+    ipcRenderer.invoke("shoggoth:computer:open-screen-recording-settings"),
   // Desktop notifications: the renderer-side Notifier hands a {category,title,body,target}
   // to the main process, which gates on config + window focus and fires a native
   // macOS Notification. onOpenTarget delivers the click-through back to the renderer.
   notify: (opts) => ipcRenderer.invoke("openclaw:notify", opts),
   onOpenTarget: (cb) => {
     const handler = (_e, payload) => {
-      try { cb(payload); } catch { /* best-effort */ }
+      try {
+        cb(payload);
+      } catch {
+        /* best-effort */
+      }
     };
     ipcRenderer.on("openclaw:open-target", handler);
     ipcRenderer.send("openclaw:open-target-ready");
@@ -251,7 +275,11 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   // (the native gateway-config dialog is retired). Payload is an in-app path.
   onNavigate: (cb) => {
     const handler = (_e, path) => {
-      try { cb(path); } catch { /* best-effort */ }
+      try {
+        cb(path);
+      } catch {
+        /* best-effort */
+      }
     };
     ipcRenderer.on("openclaw:navigate", handler);
     return () => ipcRenderer.removeListener("openclaw:navigate", handler);

@@ -49,14 +49,22 @@ export default function LiquidGooeyDemo() {
   const [activeTab, setActiveTab] = useState(0);
   const [switchOn, setSwitchOn] = useState(false);
   const [buttonPressed, setButtonPressed] = useState(false);
-  const [indicatorMetrics, setIndicatorMetrics] = useState({ left: 8, top: 8, width: 0, height: 32 });
+  const [indicatorMetrics, setIndicatorMetrics] = useState({
+    left: 8,
+    top: 8,
+    width: 0,
+    height: 32,
+  });
   const pressTimerRef = useRef<number | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  useEffect(() => () => {
-    if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const list = tabListRef.current;
@@ -71,14 +79,14 @@ export default function LiquidGooeyDemo() {
         width: tabRect.width,
         height: tabRect.height,
       };
-      setIndicatorMetrics((current) => (
-        current.left === next.left
-        && current.top === next.top
-        && current.width === next.width
-        && current.height === next.height
+      setIndicatorMetrics((current) =>
+        current.left === next.left &&
+        current.top === next.top &&
+        current.width === next.width &&
+        current.height === next.height
           ? current
-          : next
-      ));
+          : next,
+      );
     };
 
     updateIndicator();
@@ -169,7 +177,10 @@ export default function LiquidGooeyDemo() {
                   aria-expanded={menuOpen}
                   onClick={() => setMenuOpen((open) => !open)}
                 >
-                  <span className={menuOpen ? styles.toggleIconOpen : styles.toggleIcon} aria-hidden="true" />
+                  <span
+                    className={menuOpen ? styles.toggleIconOpen : styles.toggleIcon}
+                    aria-hidden="true"
+                  />
                 </button>
               </Liquid.Item>
             </Liquid>
@@ -212,7 +223,9 @@ export default function LiquidGooeyDemo() {
               {TAB_KEYS.map((key, index) => (
                 <button
                   key={key}
-                  ref={(node) => { tabRefs.current[index] = node; }}
+                  ref={(node) => {
+                    tabRefs.current[index] = node;
+                  }}
                   type="button"
                   role="tab"
                   data-tab-index={index}
@@ -244,9 +257,7 @@ export default function LiquidGooeyDemo() {
               shadow="0 10px 24px rgba(0, 0, 0, .16)"
               filterPadding={32}
             >
-              <Liquid.Item
-                morph={{ shape: true, speed: 1.35, bounce: 0.22, contentBlur: 0 }}
-              >
+              <Liquid.Item morph={{ shape: true, speed: 1.35, bounce: 0.22, contentBlur: 0 }}>
                 <button
                   type="button"
                   data-gallery="gooey-press-button"

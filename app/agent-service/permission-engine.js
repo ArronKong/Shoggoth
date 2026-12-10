@@ -3,12 +3,23 @@
 const { atomicWritePrivateFile, readPrivateFile } = require("./private-file");
 const { lstatIfExists, serviceError } = require("./security");
 
-function permissionError(code, message) { return serviceError(code, message); }
+function permissionError(code, message) {
+  return serviceError(code, message);
+}
 // Exact historical names only. These entries remain read-only restrictions;
 // they never grant a connector or another replacement tool.
-const RETIRED_PLATFORM_TOOL_NAMES = new Set(["plugin_create", "plugin_install", "plugin_status", "plugin_setup_get",
-  "plugin_secret_request", "plugin_activate", "plugin_resource_read",
-  "render_ui", "update_ui", "get_ui_state"]);
+const RETIRED_PLATFORM_TOOL_NAMES = new Set([
+  "plugin_create",
+  "plugin_install",
+  "plugin_status",
+  "plugin_setup_get",
+  "plugin_secret_request",
+  "plugin_activate",
+  "plugin_resource_read",
+  "render_ui",
+  "update_ui",
+  "get_ui_state",
+]);
 
 class PermissionEngine {
   constructor(options = {}) {
@@ -27,22 +38,36 @@ class PermissionEngine {
     if (lstatIfExists(this.paths.toolPolicyPath)) {
       let state;
       try {
-        state = JSON.parse(readPrivateFile(this.paths.toolPolicyPath, {
-          maxBytes: 4 * 1024 * 1024,
-        }).toString("utf8"));
+        state = JSON.parse(
+          readPrivateFile(this.paths.toolPolicyPath, {
+            maxBytes: 4 * 1024 * 1024,
+          }).toString("utf8"),
+        );
       } catch {
         throw permissionError("TOOL_PERMISSION_STORE_INVALID", "工具权限状态无效");
       }
-      if (!state || state.schemaVersion !== 1 || !Number.isSafeInteger(state.revision)
-        || state.revision < 1 || !state.profiles || typeof state.profiles !== "object"
-        || Array.isArray(state.profiles) || Object.getPrototypeOf(state.profiles) !== Object.prototype) {
+      if (
+        !state ||
+        state.schemaVersion !== 1 ||
+        !Number.isSafeInteger(state.revision) ||
+        state.revision < 1 ||
+        !state.profiles ||
+        typeof state.profiles !== "object" ||
+        Array.isArray(state.profiles) ||
+        Object.getPrototypeOf(state.profiles) !== Object.prototype
+      ) {
         throw permissionError("TOOL_PERMISSION_STORE_INVALID", "工具权限状态无效");
       }
       const restored = new Map();
       let droppedLegacyBrowserPermission = false;
       for (const [profileId, entries] of Object.entries(state.profiles)) {
-        if (!knownProfiles.has(profileId) || !entries || typeof entries !== "object"
-          || Array.isArray(entries) || Object.getPrototypeOf(entries) !== Object.prototype) {
+        if (
+          !knownProfiles.has(profileId) ||
+          !entries ||
+          typeof entries !== "object" ||
+          Array.isArray(entries) ||
+          Object.getPrototypeOf(entries) !== Object.prototype
+        ) {
           throw permissionError("TOOL_PERMISSION_STORE_INVALID", "工具权限 Profile 无效");
         }
         const values = new Map();
@@ -51,7 +76,8 @@ class PermissionEngine {
             throw permissionError("TOOL_PERMISSION_STORE_INVALID", "工具权限条目无效");
           }
           if (toolName === "browser_navigate" && !this.toolRegistry.get(toolName)) {
-            droppedLegacyBrowserPermission = true; continue;
+            droppedLegacyBrowserPermission = true;
+            continue;
           }
           if (!this.toolRegistry.get(toolName) && !RETIRED_PLATFORM_TOOL_NAMES.has(toolName)) {
             throw permissionError("TOOL_PERMISSION_STORE_INVALID", "工具权限条目无效");
@@ -63,27 +89,45 @@ class PermissionEngine {
       this.profileOverrides = restored;
       this.revision = state.revision;
       this.opened = true;
-      if (droppedLegacyBrowserPermission) { this.revision += 1; this._persist(); }
+      if (droppedLegacyBrowserPermission) {
+        this.revision += 1;
+        this._persist();
+      }
     }
     this.opened = true;
   }
-  close() { if (this.paths) this.opened = false; }
+  close() {
+    if (this.paths) this.opened = false;
+  }
   _assertOpen() {
     if (!this.opened) throw permissionError("TOOL_PERMISSION_STORE_CLOSED", "工具权限状态未打开");
   }
   _persist() {
     if (!this.paths) return;
-    const profiles = Object.fromEntries([...this.profileOverrides].map(([profileId, entries]) => (
-      [profileId, Object.fromEntries(entries)]
-    )));
-    atomicWritePrivateFile(this.paths.toolPolicyPath, `${JSON.stringify({
-      schemaVersion: 1, revision: this.revision, profiles,
-    })}\n`, { trustedRoot: this.paths.trustedRoot });
+    const profiles = Object.fromEntries(
+      [...this.profileOverrides].map(([profileId, entries]) => [
+        profileId,
+        Object.fromEntries(entries),
+      ]),
+    );
+    atomicWritePrivateFile(
+      this.paths.toolPolicyPath,
+      `${JSON.stringify({
+        schemaVersion: 1,
+        revision: this.revision,
+        profiles,
+      })}\n`,
+      { trustedRoot: this.paths.trustedRoot },
+    );
   }
   setProfileOverride(profileId, toolName, effect, expectedRevision = this.revision) {
     this._assertOpen();
-    if (typeof profileId !== "string" || typeof toolName !== "string"
-      || !["allow", "deny"].includes(effect) || !this.toolRegistry.get(toolName)) {
+    if (
+      typeof profileId !== "string" ||
+      typeof toolName !== "string" ||
+      !["allow", "deny"].includes(effect) ||
+      !this.toolRegistry.get(toolName)
+    ) {
       throw permissionError("TOOL_PERMISSION_INVALID", "工具权限修改无效");
     }
     if (expectedRevision !== this.revision) {
@@ -102,14 +146,17 @@ class PermissionEngine {
     return {
       registryRevision: this.toolRegistry.revision,
       revision: this.revision,
-      tools: this.toolRegistry.list().filter((tool) => tool.modelVisible !== false).map((tool) => ({
-        name: tool.tool,
-        domain: tool.domain,
-        description: tool.description,
-        risk: tool.risk,
-        enabled: tool.enabled,
-        effect: overrides.get(tool.tool) || "allow",
-      })),
+      tools: this.toolRegistry
+        .list()
+        .filter((tool) => tool.modelVisible !== false)
+        .map((tool) => ({
+          name: tool.tool,
+          domain: tool.domain,
+          description: tool.description,
+          risk: tool.risk,
+          enabled: tool.enabled,
+          effect: overrides.get(tool.tool) || "allow",
+        })),
     };
   }
   purgeProfile(profileId) {
@@ -118,7 +165,9 @@ class PermissionEngine {
     const previous = this.profileOverrides.get(profileId);
     this.profileOverrides.delete(profileId);
     this.revision += 1;
-    try { this._persist(); } catch (error) {
+    try {
+      this._persist();
+    } catch (error) {
       this.profileOverrides.set(profileId, previous);
       this.revision -= 1;
       throw error;
@@ -128,8 +177,10 @@ class PermissionEngine {
     this._assertOpen();
     const tool = this.toolRegistry.get(input.name);
     if (!tool || !tool.enabled) throw permissionError("MCP_TOOL_FORBIDDEN", "工具已撤销或不存在");
-    if (input.profile !== undefined
-      && (!input.profile || input.profile.id !== input.profileId || input.profile.enabled !== true)) {
+    if (
+      input.profile !== undefined &&
+      (!input.profile || input.profile.id !== input.profileId || input.profile.enabled !== true)
+    ) {
       throw permissionError("MCP_TOOL_FORBIDDEN", "Profile 无权调用工具");
     }
     if (this.profileOverrides.get(input.profileId)?.get(input.name) === "deny") {
@@ -152,8 +203,6 @@ class PermissionEngine {
       risk: tool.risk,
     });
   }
-
-
 }
 
 module.exports = { PermissionEngine };

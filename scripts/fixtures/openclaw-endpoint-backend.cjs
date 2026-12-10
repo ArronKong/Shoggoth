@@ -9,12 +9,36 @@ const { createOpenClawModelChange } = require("../../app/core/openclaw-model-cha
 const { ModelChangeCoordinator } = require("../../app/core/model-change-coordinator");
 const { createModelChangeJournal } = require("../../app/core/model-change-journal");
 
-function createEndpointBackendFixture(directory, { latePrimary = false, batchModelSelection = true, extraModels = [], catalogDelayMs = 0 } = {}) {
-  const initialModels = ["moonshotai/Kimi-K2.5", "inclusionAI/Ling-2.6-1T", "deepseek-ai/DeepSeek-V4-Flash", "ZhipuAI/GLM-5.2", "MiniMax/MiniMax-M3", ...extraModels];
+function createEndpointBackendFixture(
+  directory,
+  { latePrimary = false, batchModelSelection = true, extraModels = [], catalogDelayMs = 0 } = {},
+) {
+  const initialModels = [
+    "moonshotai/Kimi-K2.5",
+    "inclusionAI/Ling-2.6-1T",
+    "deepseek-ai/DeepSeek-V4-Flash",
+    "ZhipuAI/GLM-5.2",
+    "MiniMax/MiniMax-M3",
+    ...extraModels,
+  ];
   let config = {
-    models: { providers: { modelscope: { baseUrl: "https://fixture.example/v1", api: "openai-completions", models: initialModels.map(id => ({ id })) } } },
+    models: {
+      providers: {
+        modelscope: {
+          baseUrl: "https://fixture.example/v1",
+          api: "openai-completions",
+          models: initialModels.map((id) => ({ id })),
+        },
+      },
+    },
     agents: {
-      defaults: { model: { primary: "other/keep", fallbacks: initialModels.slice(0,3).map(id => `modelscope/${id}`) }, modelPolicy: { allow: initialModels.map(id => `modelscope/${id}`) } },
+      defaults: {
+        model: {
+          primary: "other/keep",
+          fallbacks: initialModels.slice(0, 3).map((id) => `modelscope/${id}`),
+        },
+        modelPolicy: { allow: initialModels.map((id) => `modelscope/${id}`) },
+      },
       entries: {
         main: { model: { primary: "modelscope/deepseek-ai/DeepSeek-V4-Flash" } },
         sara: { model: { primary: "modelscope/deepseek-ai/DeepSeek-V4-Flash" } },
@@ -60,24 +84,41 @@ function createEndpointBackendFixture(directory, { latePrimary = false, batchMod
     }
     throw new Error(`Unexpected fixture RPC: ${method}`);
   };
-  backend.attachModelChangeAdapter(createOpenClawModelChange({ backend, runtimeApply: {
-    async inspect() { return { mode: "unsupported", safeApply: false }; },
-    async acquireForApply() { throw new Error("Expected config-only fixture write"); },
-    async recoverLease() {},
-  } }));
+  backend.attachModelChangeAdapter(
+    createOpenClawModelChange({
+      backend,
+      runtimeApply: {
+        async inspect() {
+          return { mode: "unsupported", safeApply: false };
+        },
+        async acquireForApply() {
+          throw new Error("Expected config-only fixture write");
+        },
+        async recoverLease() {},
+      },
+    }),
+  );
   const journalPath = path.join(directory, "model-change-journal.json");
   const journal = createModelChangeJournal(journalPath);
-  const coordinator = new ModelChangeCoordinator({ journal, registry: {
-    _activeGet: id => id === "openclaw" ? backend : null,
-    listModelsSnapshot: async () => {
-      catalogReads++;
-      if (catalogDelayMs) await new Promise(resolve => setTimeout(resolve, catalogDelayMs));
-      return {
-        models: (config.models.providers.modelscope?.models ?? []).map(model => ({ ...model, name: model.id, provider: "modelscope", backendId: "openclaw" })),
-        catalogRevision: hash(),
-      };
+  const coordinator = new ModelChangeCoordinator({
+    journal,
+    registry: {
+      _activeGet: (id) => (id === "openclaw" ? backend : null),
+      listModelsSnapshot: async () => {
+        catalogReads++;
+        if (catalogDelayMs) await new Promise((resolve) => setTimeout(resolve, catalogDelayMs));
+        return {
+          models: (config.models.providers.modelscope?.models ?? []).map((model) => ({
+            ...model,
+            name: model.id,
+            provider: "modelscope",
+            backendId: "openclaw",
+          })),
+          catalogRevision: hash(),
+        };
+      },
     },
-  } });
+  });
   coordinator.markReady();
   const readEndpoints = backend.listCustomEndpoints.bind(backend);
   const list = async (options) => {
@@ -85,14 +126,22 @@ function createEndpointBackendFixture(directory, { latePrimary = false, batchMod
     const snapshot = await readEndpoints(options);
     // Reproduce the exact stale-open-form sequence: a primary becomes known
     // only after earlier confirmed deletions have already committed.
-    if (latePrimary && endpointReads++ === 0) snapshot.endpoints.forEach(endpoint => { delete endpoint.primaryModelUsage; });
+    if (latePrimary && endpointReads++ === 0)
+      snapshot.endpoints.forEach((endpoint) => {
+        delete endpoint.primaryModelUsage;
+      });
     snapshot.form.batchModelSelection = batchModelSelection;
     snapshot.form.allowPrimaryModelRemoval = batchModelSelection;
     return snapshot;
   };
   const deleteCompat = coordinator.deleteCompat.bind(coordinator);
   coordinator.deleteCompat = async (backendId, ref, options = {}) => {
-    requests.push({ providerKey: ref.providerKey, modelId: ref.modelId, operationId: options.operationId, force: options.force });
+    requests.push({
+      providerKey: ref.providerKey,
+      modelId: ref.modelId,
+      operationId: options.operationId,
+      force: options.force,
+    });
     return deleteCompat(backendId, ref, options);
   };
   const batchCompat = coordinator.batchCompat.bind(coordinator);
@@ -101,15 +150,43 @@ function createEndpointBackendFixture(directory, { latePrimary = false, batchMod
     return batchCompat(backendId, items, options);
   };
   const remove = (providerKey, modelId, operationId, force) =>
-    coordinator.deleteCompat("openclaw", { providerKey, ...(modelId ? { modelId } : {}) }, { operationId, force });
+    coordinator.deleteCompat(
+      "openclaw",
+      { providerKey, ...(modelId ? { modelId } : {}) },
+      { operationId, force },
+    );
   backend.listCustomEndpoints = list;
-  backend.validateCustomEndpoint = async () => ({ ok: true, reachable: true, models: [...initialModels, "deepseek-ai/DeepSeek-V4.1-Flash"] });
-  const state = () => ({ writes, catalogReads, requests, endpointReadOptions, models: config.models.providers.modelscope?.models.map(model => model.id) ?? [],
+  backend.validateCustomEndpoint = async () => ({
+    ok: true,
+    reachable: true,
+    models: [...initialModels, "deepseek-ai/DeepSeek-V4.1-Flash"],
+  });
+  const state = () => ({
+    writes,
+    catalogReads,
+    requests,
+    endpointReadOptions,
+    models: config.models.providers.modelscope?.models.map((model) => model.id) ?? [],
     fallbacks: config.agents.defaults.model.fallbacks,
     allowed: config.agents.defaults.modelPolicy.allow,
-    primary: Object.fromEntries(Object.entries(config.agents.entries).map(([id, agent]) => [id, agent.model.primary])),
-    journal: fs.existsSync(journalPath) ? JSON.parse(fs.readFileSync(journalPath)).operations.map(row => ({ operationId: row.operationId, status: row.status, modelId: row.source?.modelId })) : [],
+    primary: Object.fromEntries(
+      Object.entries(config.agents.entries).map(([id, agent]) => [id, agent.model.primary]),
+    ),
+    journal: fs.existsSync(journalPath)
+      ? JSON.parse(fs.readFileSync(journalPath)).operations.map((row) => ({
+          operationId: row.operationId,
+          status: row.status,
+          modelId: row.source?.modelId,
+        }))
+      : [],
   });
-  return { backend, coordinator, list, remove, state, discovered: [...initialModels, "deepseek-ai/DeepSeek-V4.1-Flash"] };
+  return {
+    backend,
+    coordinator,
+    list,
+    remove,
+    state,
+    discovered: [...initialModels, "deepseek-ai/DeepSeek-V4.1-Flash"],
+  };
 }
 module.exports = { createEndpointBackendFixture };

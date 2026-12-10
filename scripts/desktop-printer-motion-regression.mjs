@@ -1,48 +1,95 @@
 #!/usr/bin/env node
 // --serve exposes the same production-component fixture for frame-by-frame UI review.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 
-const root = path.resolve(import.meta.dirname, '..');
-const uiRoot = path.join(root, 'app/manage-ui');
-const require = createRequire(path.join(root, 'package.json'));
-const { build } = createRequire(path.join(uiRoot, 'package.json'))('esbuild');
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'shoggoth-printer-motion-'));
+const root = path.resolve(import.meta.dirname, "..");
+const uiRoot = path.join(root, "app/manage-ui");
+const require = createRequire(path.join(root, "package.json"));
+const { build } = createRequire(path.join(uiRoot, "package.json"))("esbuild");
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-printer-motion-"));
 let server;
-const close = () => { server?.close(); server?.closeAllConnections(); fs.rmSync(temp, { recursive: true, force: true }); };
+const close = () => {
+  server?.close();
+  server?.closeAllConnections();
+  fs.rmSync(temp, { recursive: true, force: true });
+};
 try {
-  await build({ entryPoints: [path.join(root, 'scripts/fixtures/desktop-printer-motion.tsx')], bundle: true, format: 'esm',
-    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
-    outfile: path.join(temp, 'fixture.js'), external: ['/fonts/*'], nodePaths: [path.join(uiRoot, 'node_modules')], logLevel: 'silent' });
-  fs.writeFileSync(path.join(temp, 'index.html'), '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>灵感打印机动效预览</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}html[data-desktop-inspiration] body{background:#c1c8cb!important}button{font-family:inherit}</style><div id="root"></div><script type="module" src="fixture.js"></script></html>');
+  await build({
+    entryPoints: [path.join(root, "scripts/fixtures/desktop-printer-motion.tsx")],
+    bundle: true,
+    format: "esm",
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl" },
+    outfile: path.join(temp, "fixture.js"),
+    external: ["/fonts/*"],
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>灵感打印机动效预览</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}html[data-desktop-inspiration] body{background:#c1c8cb!important}button{font-family:inherit}</style><div id="root"></div><script type="module" src="fixture.js"></script></html>',
+  );
   server = http.createServer((req, res) => {
-    const pathname = new URL(req.url, 'http://fixture').pathname;
-    const mapped = ({ '/': 'index.html', '/fixture.js': 'fixture.js', '/fixture.css': 'fixture.css' })[pathname];
-    const fonts = path.join(uiRoot, 'public/fonts');
-    const font = pathname.startsWith('/fonts/') ? path.resolve(fonts, pathname.slice(7)) : null;
-    const file = mapped ? path.join(temp, mapped) : font?.startsWith(fonts + path.sep) ? font : null;
-    if (!file || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
-    res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.html') ? 'text/html' : 'application/octet-stream');
+    const pathname = new URL(req.url, "http://fixture").pathname;
+    const mapped = {
+      "/": "index.html",
+      "/fixture.js": "fixture.js",
+      "/fixture.css": "fixture.css",
+    }[pathname];
+    const fonts = path.join(uiRoot, "public/fonts");
+    const font = pathname.startsWith("/fonts/") ? path.resolve(fonts, pathname.slice(7)) : null;
+    const file = mapped
+      ? path.join(temp, mapped)
+      : font?.startsWith(fonts + path.sep)
+        ? font
+        : null;
+    if (!file || !fs.existsSync(file)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      file.endsWith(".js")
+        ? "text/javascript"
+        : file.endsWith(".css")
+          ? "text/css"
+          : file.endsWith(".html")
+            ? "text/html"
+            : "application/octet-stream",
+    );
     res.end(fs.readFileSync(file));
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const url = `http://127.0.0.1:${server.address().port}/`;
-  if (process.argv.includes('--serve')) {
+  if (process.argv.includes("--serve")) {
     console.log(JSON.stringify({ url }));
-    process.on('SIGTERM', () => { close(); process.exit(); });
-    process.on('SIGINT', () => { close(); process.exit(); });
+    process.on("SIGTERM", () => {
+      close();
+      process.exit();
+    });
+    process.on("SIGINT", () => {
+      close();
+      process.exit();
+    });
   } else {
-    const probe = path.join(temp, 'electron.cjs');
-    fs.writeFileSync(probe, process.argv.includes('--native') ? `
+    const probe = path.join(temp, "electron.cjs");
+    fs.writeFileSync(
+      probe,
+      process.argv.includes("--native")
+        ? `
 const { app, BrowserWindow, Tray, Menu, nativeImage, screen, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
-const { createDesktopInspirationController, CHANNELS } = require(${JSON.stringify(path.join(root, 'app/desktop-inspiration-controller.js'))});
-app.setPath('userData', ${JSON.stringify(path.join(temp, 'profile'))});
+const { createDesktopInspirationController, CHANNELS } = require(${JSON.stringify(path.join(root, "app/desktop-inspiration-controller.js"))});
+app.setPath('userData', ${JSON.stringify(path.join(temp, "profile"))});
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
   const main = new BrowserWindow({ show: false });
@@ -109,10 +156,11 @@ app.whenReady().then(async () => {
   } finally { controller?.dispose(); main.destroy(); }
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });
-` : `
+`
+        : `
 const { app, BrowserWindow } = require('electron');
 const assert = require('node:assert/strict');
-app.setPath('userData', ${JSON.stringify(path.join(temp, 'profile'))});
+app.setPath('userData', ${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { backgroundThrottling: false } });
   const execute = source => window.webContents.executeJavaScript(source);
@@ -215,13 +263,20 @@ app.whenReady().then(async () => {
   } finally { window.destroy(); }
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });
-`);
-    const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(require('electron'), [probe], { env, stdio: 'inherit' });
-    const timeout = setTimeout(() => child.kill('SIGTERM'), 30_000);
-    const [code, signal] = await new Promise(resolve => child.once('exit', (...result) => resolve(result)));
+`,
+    );
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(require("electron"), [probe], { env, stdio: "inherit" });
+    const timeout = setTimeout(() => child.kill("SIGTERM"), 30_000);
+    const [code, signal] = await new Promise((resolve) =>
+      child.once("exit", (...result) => resolve(result)),
+    );
     clearTimeout(timeout);
     assert.equal(code, 0, `Printer renderer regression failed: ${signal || code}`);
     close();
   }
-} catch (error) { close(); throw error; }
+} catch (error) {
+  close();
+  throw error;
+}

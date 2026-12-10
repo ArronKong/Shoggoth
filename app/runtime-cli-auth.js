@@ -21,7 +21,10 @@ const {
   SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
 } = require("./agent-service/runtime-account");
 const { resolveCodexRuntimeLayout } = require("./agent-service/codex-runtime-paths");
-const { antigravityUsedOnThisMac, resolveAntigravityBinary } = require("./agent-service/antigravity-runtime-paths");
+const {
+  antigravityUsedOnThisMac,
+  resolveAntigravityBinary,
+} = require("./agent-service/antigravity-runtime-paths");
 const { SYSTEM_CLI_RUNTIMES, resolveSystemCli } = require("./agent-service/system-cli-discovery");
 
 const ACCOUNT_BY_ID = new Map(DEFAULT_RUNTIME_ACCOUNTS.map((account) => [account.id, account]));
@@ -41,9 +44,7 @@ const AUTH_SPECS = Object.freeze([
     homeEnv: "CODEX_HOME",
     credentialFile: "auth.json",
     credentialProbe: "file",
-    loginArgs: Object.freeze([
-      "-c", 'forced_login_method="chatgpt"', "login", "--device-auth",
-    ]),
+    loginArgs: Object.freeze(["-c", 'forced_login_method="chatgpt"', "login", "--device-auth"]),
     logoutArgs: Object.freeze(["-c", 'forced_login_method="chatgpt"', "logout"]),
     docsUrl: "https://developers.openai.com/codex/auth/",
   }),
@@ -65,7 +66,8 @@ const AUTH_SPECS = Object.freeze([
     credentialProbe: "file",
     loginArgs: Object.freeze(["login", "--device-auth"]),
     logoutArgs: Object.freeze(["logout"]),
-    docsUrl: "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md",
+    docsUrl:
+      "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md",
   }),
   Object.freeze({
     runtimeAccountId: NATIVE_ANTIGRAVITY_RUNTIME_ACCOUNT_ID,
@@ -79,7 +81,8 @@ const AUTH_SPECS = Object.freeze([
     loginScript: "antigravity-acp-login.js",
     unavailableReasons: Object.freeze({
       ANTIGRAVITY_ACP_NOT_INSTALLED: "Antigravity ACP server is not installed; Sign in installs it",
-      ANTIGRAVITY_ACP_INTEGRITY_FAILED: "Antigravity ACP server failed verification; Sign in reinstalls it",
+      ANTIGRAVITY_ACP_INTEGRITY_FAILED:
+        "Antigravity ACP server failed verification; Sign in reinstalls it",
       ANTIGRAVITY_ACP_PLATFORM_UNSUPPORTED: "Antigravity ACP server is not available for this Mac",
     }),
     docsUrl: "https://antigravity.google/docs/cli/install/",
@@ -129,8 +132,11 @@ const AUTH_SPECS = Object.freeze([
 function directoryState(fileSystem, target) {
   try {
     const stat = fileSystem.lstatSync(target);
-    if (!stat.isDirectory() || stat.isSymbolicLink()
-      || (typeof process.getuid === "function" && stat.uid !== process.getuid())) {
+    if (
+      !stat.isDirectory() ||
+      stat.isSymbolicLink() ||
+      (typeof process.getuid === "function" && stat.uid !== process.getuid())
+    ) {
       return { state: "unsafe", path: target };
     }
     return { state: "safe", path: fileSystem.realpathSync(target) };
@@ -158,12 +164,7 @@ function resolveAccountHome(commandName, account, options) {
   }
   if (account.id === NATIVE_ANTIGRAVITY_RUNTIME_ACCOUNT_ID) {
     return {
-      home: path.join(
-        options.paths.runtimeIntegrationDir,
-        "antigravity",
-        account.id,
-        "home",
-      ),
+      home: path.join(options.paths.runtimeIntegrationDir, "antigravity", account.id, "home"),
       error: null,
     };
   }
@@ -198,25 +199,36 @@ function resolveBinary(account, options) {
     paths: options.paths,
   };
   const resolver = options.binaryResolvers[account.runtime];
-  return resolver ? { binaryPath: resolver(binaryOptions) } : resolveSystemCli(account.runtime, binaryOptions);
+  return resolver
+    ? { binaryPath: resolver(binaryOptions) }
+    : resolveSystemCli(account.runtime, binaryOptions);
 }
 
 function authorityConflictReason(account, options) {
   let nativeHome;
   try {
-    nativeHome = resolveNativeHome(options.fs, options.parentEnv, options.userHome, account.runtime);
+    nativeHome = resolveNativeHome(
+      options.fs,
+      options.parentEnv,
+      options.userHome,
+      account.runtime,
+    );
   } catch {
     return account.id === NATIVE_ANTIGRAVITY_RUNTIME_ACCOUNT_ID
       ? "Antigravity CLI Home is invalid or unsafe"
       : null;
   }
   if (account.runtime === "codex") {
-    return internalCodexHomePaths(options.paths).some((managedHome) => (
-      runtimePathsOverlap(nativeHome, managedHome)
-    )) ? "Native and Shoggoth-managed Codex Homes overlap" : null;
+    return internalCodexHomePaths(options.paths).some((managedHome) =>
+      runtimePathsOverlap(nativeHome, managedHome),
+    )
+      ? "Native and Shoggoth-managed Codex Homes overlap"
+      : null;
   }
-  if (account.id === NATIVE_ANTIGRAVITY_RUNTIME_ACCOUNT_ID
-    || account.id === NATIVE_DEEPSEEK_HARNESS_RUNTIME_ACCOUNT_ID) {
+  if (
+    account.id === NATIVE_ANTIGRAVITY_RUNTIME_ACCOUNT_ID ||
+    account.id === NATIVE_DEEPSEEK_HARNESS_RUNTIME_ACCOUNT_ID
+  ) {
     const integrationRoot = runtimeAccountIntegrationRoot(
       options.paths,
       account.runtime,
@@ -232,12 +244,16 @@ function authorityConflictReason(account, options) {
 function createRuntimeCliAuth(options = {}) {
   const fileSystem = options.fs || fs;
   const parentEnv = options.parentEnv || process.env;
-  const rawUserHome = typeof options.homedir === "function"
-    ? options.homedir() : options.homedir || os.homedir();
-  if (!options.paths || typeof options.paths.stateDir !== "string"
-    || typeof options.paths.runtimeAccountsDir !== "string"
-    || typeof options.paths.runtimeIntegrationDir !== "string"
-    || typeof rawUserHome !== "string" || !path.isAbsolute(rawUserHome)) {
+  const rawUserHome =
+    typeof options.homedir === "function" ? options.homedir() : options.homedir || os.homedir();
+  if (
+    !options.paths ||
+    typeof options.paths.stateDir !== "string" ||
+    typeof options.paths.runtimeAccountsDir !== "string" ||
+    typeof options.paths.runtimeIntegrationDir !== "string" ||
+    typeof rawUserHome !== "string" ||
+    !path.isAbsolute(rawUserHome)
+  ) {
     throw new TypeError("Runtime CLI auth paths are invalid");
   }
   const userHome = path.resolve(rawUserHome);
@@ -260,12 +276,15 @@ function createRuntimeCliAuth(options = {}) {
   };
   return AUTH_SPECS.filter((spec) => {
     const account = ACCOUNT_BY_ID.get(spec.runtimeAccountId);
-    return (!(options.nativeOnly || options.systemOnly) || account.kind === "native-user")
-      && (!options.systemOnly || SYSTEM_CLI_RUNTIMES.includes(account.runtime))
-      && require("./runtime-availability").isRuntimeAvailable(account.runtime);
+    return (
+      (!(options.nativeOnly || options.systemOnly) || account.kind === "native-user") &&
+      (!options.systemOnly || SYSTEM_CLI_RUNTIMES.includes(account.runtime)) &&
+      require("./runtime-availability").isRuntimeAvailable(account.runtime)
+    );
   }).map((spec) => {
     const account = ACCOUNT_BY_ID.get(spec.runtimeAccountId);
-    const commandName = account.id === NATIVE_CODEX_RUNTIME_ACCOUNT_ID ? spec.name : `${spec.name} CLI`;
+    const commandName =
+      account.id === NATIVE_CODEX_RUNTIME_ACCOUNT_ID ? spec.name : `${spec.name} CLI`;
     const accountHome = resolveAccountHome(commandName, account, context);
     const authorityConflict = authorityConflictReason(account, context);
     let executable;
@@ -274,39 +293,50 @@ function createRuntimeCliAuth(options = {}) {
       try {
         executable = resolveBinary(account, context);
       } catch (error) {
-        unavailableReason = spec.unavailableReasons?.[error?.code]
-          || `${commandName} is not installed or executable`;
+        unavailableReason =
+          spec.unavailableReasons?.[error?.code] || `${commandName} is not installed or executable`;
       }
     }
     const binaryPath = executable?.binaryPath ?? null;
-    const loginCommand = spec.loginScript && !accountHome.error && !authorityConflict
-      && typeof context.executablePath === "string" && typeof context.repoRoot === "string"
-      ? Object.freeze({
-        executable: path.resolve(context.executablePath),
-        args: Object.freeze([
-          path.join(path.resolve(context.repoRoot), "app", "agent-service", spec.loginScript),
-          "--account", account.id,
-        ]),
-        env: Object.freeze({ ELECTRON_RUN_AS_NODE: "1" }),
-      })
-      : null;
+    const loginCommand =
+      spec.loginScript &&
+      !accountHome.error &&
+      !authorityConflict &&
+      typeof context.executablePath === "string" &&
+      typeof context.repoRoot === "string"
+        ? Object.freeze({
+            executable: path.resolve(context.executablePath),
+            args: Object.freeze([
+              path.join(path.resolve(context.repoRoot), "app", "agent-service", spec.loginScript),
+              "--account",
+              account.id,
+            ]),
+            env: Object.freeze({ ELECTRON_RUN_AS_NODE: "1" }),
+          })
+        : null;
     // Antigravity's sign-in installs its server. Without one, the product being
     // on this Mac is what makes that sign-in available.
-    const installableOnSignIn = binaryPath === null && account.runtime === "antigravity" && !accountHome.error
-      && !authorityConflict && antigravityUsedOnThisMac({ fs: fileSystem, parentEnv, homedir: userHome });
+    const installableOnSignIn =
+      binaryPath === null &&
+      account.runtime === "antigravity" &&
+      !accountHome.error &&
+      !authorityConflict &&
+      antigravityUsedOnThisMac({ fs: fileSystem, parentEnv, homedir: userHome });
     return Object.freeze({
       runtime: account.runtime,
       runtimeAccountId: account.id,
       name: spec.name,
       binaryPath,
-      ...(executable?.candidatePath ? {
-        binaryCandidatePath: executable.candidatePath, binarySource: executable.source,
-      } : {}),
+      ...(executable?.candidatePath
+        ? {
+            binaryCandidatePath: executable.candidatePath,
+            binarySource: executable.source,
+          }
+        : {}),
       ...(binaryPath === null ? { unavailableReason } : {}),
       ...(installableOnSignIn ? { installableOnSignIn: true } : {}),
       accountHome: path.resolve(accountHome.home),
-      processHome: account.runtime === "antigravity"
-        ? path.resolve(accountHome.home) : userHome,
+      processHome: account.runtime === "antigravity" ? path.resolve(accountHome.home) : userHome,
       homeEnv: spec.homeEnv,
       accountKind: account.kind,
       credentialFile: spec.credentialFile,

@@ -1,4 +1,11 @@
-import { measureTelemetry, runtimeTelemetryType, telemetryCount, telemetryList, telemetryModel, useTelemetrySnapshot } from "../lib/productTelemetry";
+import {
+  measureTelemetry,
+  runtimeTelemetryType,
+  telemetryCount,
+  telemetryList,
+  telemetryModel,
+  useTelemetrySnapshot,
+} from "../lib/productTelemetry";
 import AgentAvatarView from "../components/AgentAvatar";
 import agentCardBrand from "../assets/agent-card-brand.svg";
 import {
@@ -48,11 +55,7 @@ import {
 import ChatModelMenu from "./ChatModelMenu";
 import BackendTabs from "../components/BackendTabs";
 import FilterTabs from "../components/FilterTabs";
-import {
-  cronForceRunResumesPaused,
-  useBackendCatalog,
-  useBackendState,
-} from "../lib/backends";
+import { cronForceRunResumesPaused, useBackendCatalog, useBackendState } from "../lib/backends";
 import { Switch } from "../components/Field";
 import { usePageCache } from "../lib/usePageCache";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
@@ -60,7 +63,11 @@ import { useRegisterPageRefresh, useRegisterPageLoading } from "../lib/page-refr
 import { useStickyState } from "../lib/useStickyState";
 import { useNavigationGuard, useNavigationRequest } from "../lib/navigation-guard";
 import { createTargetRequestGuard } from "../lib/lowUiLifecycle";
-import { lifecycleOperation, retainLifecycleOperation, type LifecycleRetryOperation } from "../lib/agentLifecycleOperation";
+import {
+  lifecycleOperation,
+  retainLifecycleOperation,
+  type LifecycleRetryOperation,
+} from "../lib/agentLifecycleOperation";
 import AgentCreateModal from "./agents/AgentCreateModal";
 import { useConfirm, useToast } from "../components/ui";
 import ArtifactThumb from "../components/ArtifactThumb";
@@ -73,10 +80,21 @@ import { codexScheduleLabel } from "../lib/codexAutomationSchedule";
 import s from "./AgentsPage.module.css";
 
 const HeartbeatSettings = lazy(() => import("./agents/HeartbeatSettings"));
-const AgentInspirationPanel = lazy(() => import("./InspirationPage").then(module => ({ default: module.AgentInspirationPanel })));
+const AgentInspirationPanel = lazy(() =>
+  import("./InspirationPage").then((module) => ({ default: module.AgentInspirationPanel })),
+);
 const AgentFilesPanel = lazy(() => import("./agents/AgentFilesPanel"));
 
-type Tab = "overview" | "setup" | "memory" | "history" | "tools" | "computer" | "cron" | "inspiration" | "artifacts";
+type Tab =
+  | "overview"
+  | "setup"
+  | "memory"
+  | "history"
+  | "tools"
+  | "computer"
+  | "cron"
+  | "inspiration"
+  | "artifacts";
 const HIDDEN_NATIVE_TABS = new Set<Tab>(["memory", "history", "tools", "computer"]);
 // Keep definition persistence and editing available while hiding version management.
 const SHOW_DEFINITION_MANAGEMENT = false;
@@ -111,7 +129,9 @@ export default function AgentsPage() {
   const requestedBackend = searchParams.get("backend") || undefined;
   const requestedAgent = searchParams.get("agent");
   const backendCatalog = useBackendCatalog("agents");
-  const [backend, setBackend, availableBackends] = useBackendState("agents", requestedBackend, { surface: "agents" });
+  const [backend, setBackend, availableBackends] = useBackendState("agents", requestedBackend, {
+    surface: "agents",
+  });
   const backendDescriptors = useMemo(
     () => new Map(backendCatalog.map((descriptor) => [descriptor.id, descriptor])),
     [backendCatalog],
@@ -126,15 +146,22 @@ export default function AgentsPage() {
   const canUpdateAgent = agentLifecycle?.update === true;
   const canRemoveAgent = agentLifecycle?.remove === true;
   const canArchiveAgent = agentLifecycle?.archive === true;
-  const runWillResumePaused = (job: UnifiedCronJob) => (
-    cronForceRunResumesPaused(backendDescriptors.get(job.backendId), job)
-  );
+  const runWillResumePaused = (job: UnifiedCronJob) =>
+    cronForceRunResumesPaused(backendDescriptors.get(job.backendId), job);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<UnifiedAgentDetail | null>(null);
-  const setupFiles = useMemo(() => (detail?.setupFiles ?? detail?.files ?? [])
-    .filter((file) => SETUP_FILE_ORDER.has(file.name.toUpperCase()))
-    .sort((left, right) => SETUP_FILE_ORDER.get(left.name.toUpperCase())! - SETUP_FILE_ORDER.get(right.name.toUpperCase())!), [detail]);
+  const setupFiles = useMemo(
+    () =>
+      (detail?.setupFiles ?? detail?.files ?? [])
+        .filter((file) => SETUP_FILE_ORDER.has(file.name.toUpperCase()))
+        .sort(
+          (left, right) =>
+            SETUP_FILE_ORDER.get(left.name.toUpperCase())! -
+            SETUP_FILE_ORDER.get(right.name.toUpperCase())!,
+        ),
+    [detail],
+  );
   const [detailLoading, setDetailLoading] = useState(false);
   const [savedTab, setTab] = useStickyState<Tab>("agents.tab", "overview");
   // 旧缓存也先回到概览，避免隐藏页签的内容闪现或触发数据加载。
@@ -169,7 +196,9 @@ export default function AgentsPage() {
   const fileRequestGuard = fileRequestGuardRef.current;
 
   const [definition, setDefinition] = useState<AgentDefinitionState | null>(null);
-  const [transcriptSessions, setTranscriptSessions] = useState<AgentTranscriptSession[] | null>(null);
+  const [transcriptSessions, setTranscriptSessions] = useState<AgentTranscriptSession[] | null>(
+    null,
+  );
   const [transcriptSessionsCursor, setTranscriptSessionsCursor] = useState(0);
   const [transcriptSessionsHasMore, setTranscriptSessionsHasMore] = useState(false);
   const [transcriptSessionId, setTranscriptSessionId] = useState<string | null>(null);
@@ -209,30 +238,60 @@ export default function AgentsPage() {
   // 出现——沿用本页既有的同一条件，不新增分叉。
   const modelEditable = backend === "openclaw";
 
-  const { data: agentsData, loading, error, refresh } = usePageCache(
-    `agents:${backend}`,
-    () => listAgents(backend),
-  );
+  const {
+    data: agentsData,
+    loading,
+    error,
+    refresh,
+  } = usePageCache(`agents:${backend}`, () => listAgents(backend));
   const agents = agentsData ?? [];
-  useTelemetrySnapshot("runtime", hasAgentHarness && !error ? agentsData : null,
-    rows => telemetryList("configured_runtime_types", rows.map(row => runtimeTelemetryType(row.runtime))));
+  useTelemetrySnapshot("runtime", hasAgentHarness && !error ? agentsData : null, (rows) =>
+    telemetryList(
+      "configured_runtime_types",
+      rows.map((row) => runtimeTelemetryType(row.runtime)),
+    ),
+  );
   const nativeAgentConfiguration = hasAgentHarness && !error ? agentsData : null;
-  useTelemetrySnapshot("provider", nativeAgentConfiguration, rows => {
-    const providers = new Set(rows.flatMap(row => row.model && row.provider ? [row.provider] : []));
-    return providers.size ? { ...telemetryList("configured_provider_ids",
-      [...providers].map(provider => telemetryModel(provider, null).providerId)),
-    ...telemetryCount("configured_provider_count", providers.size) } : null;
+  useTelemetrySnapshot("provider", nativeAgentConfiguration, (rows) => {
+    const providers = new Set(
+      rows.flatMap((row) => (row.model && row.provider ? [row.provider] : [])),
+    );
+    return providers.size
+      ? {
+          ...telemetryList(
+            "configured_provider_ids",
+            [...providers].map((provider) => telemetryModel(provider, null).providerId),
+          ),
+          ...telemetryCount("configured_provider_count", providers.size),
+        }
+      : null;
   });
-  useTelemetrySnapshot("model", nativeAgentConfiguration, rows => {
-    const models = new Map(rows.flatMap(row => row.model
-      ? [[JSON.stringify([row.provider, row.model]), telemetryModel(row.provider, row.model).modelId] as const] : []));
-    return models.size ? { ...telemetryList("configured_model_ids", models.values()),
-      ...telemetryCount("configured_model_count", models.size) } : null;
+  useTelemetrySnapshot("model", nativeAgentConfiguration, (rows) => {
+    const models = new Map(
+      rows.flatMap((row) =>
+        row.model
+          ? [
+              [
+                JSON.stringify([row.provider, row.model]),
+                telemetryModel(row.provider, row.model).modelId,
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+    return models.size
+      ? {
+          ...telemetryList("configured_model_ids", models.values()),
+          ...telemetryCount("configured_model_count", models.size),
+        }
+      : null;
   });
   // 刷新同时重拉 per-agent 模型设置面快照（同 ModelsPage 的 doRefresh 口径）。
   // 回传 refresh 的 promise：导航栏刷新要等数据落地才弹 toast。
   const [modelReload, setModelReload] = useState(0);
-  const agentModelCatalog = useAgentModelCatalog(backend, detail?.id || "", { enabled: modelEditable });
+  const agentModelCatalog = useAgentModelCatalog(backend, detail?.id || "", {
+    enabled: modelEditable,
+  });
   const { models, loading: modelsLoading } = agentModelCatalog;
   const doRefresh = () => {
     setModelReload((n) => n + 1);
@@ -293,22 +352,29 @@ export default function AgentsPage() {
 
   // Chat's details shortcut carries both identities. Never open a same-named
   // Agent from the remembered backend, and consume the link once so closing stays closed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!requestedBackend || !requestedAgent) return;
     if (availableBackends.includes(requestedBackend)) {
-      if (backend !== requestedBackend) { setBackend(requestedBackend); return; }
+      if (backend !== requestedBackend) {
+        setBackend(requestedBackend);
+        return;
+      }
       if (loading || !agentsData) return;
     }
-    if (backend === requestedBackend && agents.some(agent => agent.id === requestedAgent)) {
+    if (backend === requestedBackend && agents.some((agent) => agent.id === requestedAgent)) {
       setClosing(false);
       selectAgent(requestedAgent);
     } else toast.error(t("chat.agentDetailsUnavailable"));
-    setSearchParams(previous => {
-      const next = new URLSearchParams(previous);
-      next.delete("agent");
-      next.delete("backend");
-      return next;
-    }, { replace: true });
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("agent");
+        next.delete("backend");
+        return next;
+      },
+      { replace: true },
+    );
   }, [requestedBackend, requestedAgent, backend, availableBackends, loading, agentsData]);
 
   // 主模型改完后只把 detail 的服务端真值刷新一遍（左侧卡片的模型/提供方跟着变）。
@@ -338,9 +404,10 @@ export default function AgentsPage() {
       requestNavigation(`/models?${new URLSearchParams({ backend, section })}`);
     },
   });
-  const hasOverviewModelDetails = hasRuntimeBindings || modelEditable || (hasAgentHarness
-    ? Boolean(detail?.model)
-    : modelSettings.loading || modelSettings.supported);
+  const hasOverviewModelDetails =
+    hasRuntimeBindings ||
+    modelEditable ||
+    (hasAgentHarness ? Boolean(detail?.model) : modelSettings.loading || modelSettings.supported);
   const workspace = hasAgentHarness ? detail?.managedWorkspace?.path : detail?.workspace;
   const canOpenWorkspace = !hasAgentHarness || detail?.managedWorkspace?.exists === true;
 
@@ -356,12 +423,14 @@ export default function AgentsPage() {
   };
 
   // 首页 = 卡片列表，不自动展开；但展开中的 agent 从列表消失（切后端/删除）时收起面板。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (selectedId && !loading && !agents.some((a) => a.id === selectedId)) hardClose();
   }, [agents, loading]);
 
   // 卡片横滑支持鼠标竖直滚轮（非被动监听才能 preventDefault，不连带滚动页面）。
   const deckRef = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const el = deckRef.current;
     if (!el) return;
@@ -377,6 +446,7 @@ export default function AgentsPage() {
   // 卡片相对**整个窗口**垂直居中所需的两个量（配 AgentsPage.module.css 的 .deck）：
   // 上方页头区实高与页面下内边距。必须实测——BackendTabs 只连一个后端时整组隐藏、
   // toolbar 塌成 0 高，页头也会随窄屏换行，写死常量当场偏掉。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     const el = deckRef.current;
     const page = el?.parentElement;
@@ -416,14 +486,20 @@ export default function AgentsPage() {
   }, [selectedId, closing, loading, agents.length, canCreateAgent]);
 
   // lazy-load per-tab data。切走 agent 后迟到的响应不能写进新 agent 的面板。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!detail) return;
     const agentId = detail.id;
     let alive = true;
     if (tab === "cron" && agentCron === null) {
       listCronJobs()
-        .then((all) => { if (alive) setAgentCron(all.filter((j) => j.backendId === backend && j.agentId === agentId)); })
-        .catch(() => { if (alive) setAgentCron([]); });
+        .then((all) => {
+          if (alive)
+            setAgentCron(all.filter((j) => j.backendId === backend && j.agentId === agentId));
+        })
+        .catch(() => {
+          if (alive) setAgentCron([]);
+        });
     }
     // 进 Setup 默认打开第一个 .md（agent 的人设/记忆文件都是 md，没有则退回第一个文件）。
     if (tab === "setup" && !activeFile) {
@@ -432,8 +508,12 @@ export default function AgentsPage() {
     }
     if (hasAgentHarness && tab === "setup" && definition === null) {
       getAgentDefinition(backend, agentId)
-        .then((value) => { if (alive) setDefinition(value); })
-        .catch(() => { if (alive) setDefinition(null); });
+        .then((value) => {
+          if (alive) setDefinition(value);
+        })
+        .catch(() => {
+          if (alive) setDefinition(null);
+        });
     }
     if (hasAgentHarness && tab === "history" && transcriptSessions === null) {
       listAgentTranscripts(backend, agentId)
@@ -443,15 +523,35 @@ export default function AgentsPage() {
           setTranscriptSessionsCursor(value.nextCursor);
           setTranscriptSessionsHasMore(value.hasMore);
         })
-        .catch(() => { if (alive) setTranscriptSessions([]); });
+        .catch(() => {
+          if (alive) setTranscriptSessions([]);
+        });
     }
     if (hasAgentHarness && tab === "tools" && toolsState === null) {
       listAgentTools(backend, agentId)
-        .then((value) => { if (alive) setToolsState(value); })
-        .catch(() => { if (alive) setToolsState({ supported: true, registryRevision: "", revision: 1, tools: [] }); });
+        .then((value) => {
+          if (alive) setToolsState(value);
+        })
+        .catch(() => {
+          if (alive)
+            setToolsState({ supported: true, registryRevision: "", revision: 1, tools: [] });
+        });
     }
-    return () => { alive = false; };
-  }, [tab, detail, backend, agentCron, activeFile, setupFiles, hasAgentHarness, definition, transcriptSessions, toolsState]);
+    return () => {
+      alive = false;
+    };
+  }, [
+    tab,
+    detail,
+    backend,
+    agentCron,
+    activeFile,
+    setupFiles,
+    hasAgentHarness,
+    definition,
+    transcriptSessions,
+    toolsState,
+  ]);
 
   const openFile = async (name: string) => {
     if (!detail) return;
@@ -580,18 +680,25 @@ export default function AgentsPage() {
         revision?: number;
         documents?: Record<string, string>;
       };
-      if (bundle.format !== "shoggoth-agent-definition-v1" || bundle.schemaVersion !== 1
-        || !bundle.profileId || !Number.isSafeInteger(bundle.revision)
-        || !bundle.documents || ["IDENTITY", "SOUL", "USER", "AGENTS"]
-          .some((kind) => typeof bundle.documents?.[kind] !== "string")) {
+      if (
+        bundle.format !== "shoggoth-agent-definition-v1" ||
+        bundle.schemaVersion !== 1 ||
+        !bundle.profileId ||
+        !Number.isSafeInteger(bundle.revision) ||
+        !bundle.documents ||
+        ["IDENTITY", "SOUL", "USER", "AGENTS"].some(
+          (kind) => typeof bundle.documents?.[kind] !== "string",
+        )
+      ) {
         throw new Error(t("agents.definitionImportInvalid"));
       }
-      const current = definition || await getAgentDefinition(backend, detail.id);
+      const current = definition || (await getAgentDefinition(backend, detail.id));
       const changed: string[] = [];
       for (const kind of ["IDENTITY", "SOUL", "USER", "AGENTS"]) {
         const bytes = new TextEncoder().encode(bundle.documents[kind]);
         const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-          .map((part) => part.toString(16).padStart(2, "0")).join("");
+          .map((part) => part.toString(16).padStart(2, "0"))
+          .join("");
         if (digest !== current.current.documents[kind]?.contentHash) changed.push(kind);
       }
       const accepted = await confirm({
@@ -615,7 +722,12 @@ export default function AgentsPage() {
     if (!detail || !transcriptSessionsHasMore || harnessLoadingMore) return;
     setHarnessLoadingMore(true);
     try {
-      const next = await listAgentTranscripts(backend, detail.id, undefined, transcriptSessionsCursor);
+      const next = await listAgentTranscripts(
+        backend,
+        detail.id,
+        undefined,
+        transcriptSessionsCursor,
+      );
       if ("revision" in next) return;
       setTranscriptSessions([...(transcriptSessions || []), ...next.items]);
       setTranscriptSessionsCursor(next.nextCursor);
@@ -650,7 +762,10 @@ export default function AgentsPage() {
     setHarnessLoadingMore(true);
     try {
       const next = await listAgentTranscripts(
-        backend, detail.id, transcriptSessionId, transcriptEventsCursor,
+        backend,
+        detail.id,
+        transcriptSessionId,
+        transcriptEventsCursor,
       );
       if (!("revision" in next)) return;
       // contextExcluded 等字段可能刚被另一窗口更新，revision 漂移时不用旧页拼新页。
@@ -686,7 +801,9 @@ export default function AgentsPage() {
     if (!detail || !toolsState) return;
     try {
       await setAgentToolPermission(backend, detail.id, {
-        toolName, effect, expectedRevision: toolsState.revision,
+        toolName,
+        effect,
+        expectedRevision: toolsState.revision,
       });
       setToolsState(await listAgentTools(backend, detail.id));
     } catch (e) {
@@ -737,7 +854,9 @@ export default function AgentsPage() {
           ? { name: form.name }
           : { name: form.name, model: form.model, fallbacks: form.fallbacks };
       // 使用后端确认的 id：Hermes default 仅改展示名，普通 profile 改名才会变 id。
-      const nextId = await measureTelemetry("agent_update", backend, () => updateAgent(backend, detail.id, patch));
+      const nextId = await measureTelemetry("agent_update", backend, () =>
+        updateAgent(backend, detail.id, patch),
+      );
       agentModelCatalog.invalidate();
       toast.success(t("agents.saved"));
       await refresh();
@@ -762,22 +881,25 @@ export default function AgentsPage() {
       message: archiving
         ? t("agents.archiveConfirm", { name: detail.name })
         : `${t("agents.deleteConfirm", { name: detail.name })}${
-          backend === "openclaw" ? t("agents.deleteHintOpenclaw") : t("agents.deleteHintHermes")
-        }`,
+            backend === "openclaw" ? t("agents.deleteHintOpenclaw") : t("agents.deleteHintHermes")
+          }`,
       confirmLabel: t(archiving ? "agents.archive" : "common.delete"),
       danger: true,
     });
     if (!okToDelete) return;
     const target = `${backend}\u0000${detail.id}`;
-    const operation = archiveOperationRef.current?.target === target
-      ? archiveOperationRef.current : lifecycleOperation("agent-archive", target);
+    const operation =
+      archiveOperationRef.current?.target === target
+        ? archiveOperationRef.current
+        : lifecycleOperation("agent-archive", target);
     archiveOperationRef.current = operation;
     try {
-      const remove = () => deleteAgent(backend, detail.id, {
-        expectedUpdatedAt: detail.updatedAt,
-        operationId: operation.operationId,
-        createdAt: operation.createdAt,
-      });
+      const remove = () =>
+        deleteAgent(backend, detail.id, {
+          expectedUpdatedAt: detail.updatedAt,
+          operationId: operation.operationId,
+          createdAt: operation.createdAt,
+        });
       if (archiving) await measureTelemetry("agent_archive", backend, remove);
       else await remove();
       archiveOperationRef.current = null;
@@ -794,7 +916,9 @@ export default function AgentsPage() {
   const toggleFallback = (ref: string) => {
     setForm((f) => ({
       ...f,
-      fallbacks: f.fallbacks.includes(ref) ? f.fallbacks.filter((x) => x !== ref) : [...f.fallbacks, ref],
+      fallbacks: f.fallbacks.includes(ref)
+        ? f.fallbacks.filter((x) => x !== ref)
+        : [...f.fallbacks, ref],
     }));
   };
 
@@ -857,7 +981,7 @@ export default function AgentsPage() {
   );
 
   useEffect(() => {
-    if (!TABS.some(item => item.key === savedTab)) setTab("overview");
+    if (!TABS.some((item) => item.key === savedTab)) setTab("overview");
   }, [TABS, setTab, savedTab]);
 
   useEffect(() => {
@@ -902,8 +1026,7 @@ export default function AgentsPage() {
   const holoRef = useRef<HTMLDivElement>(null);
   const morphActive = morphing || closing;
 
-  const prefersReducedMotion = () =>
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // 形变的时间曲线与时长：展开/收起共用一套，保证来回观感一致。
   const MORPH_MS = 320;
@@ -980,6 +1103,7 @@ export default function AgentsPage() {
     selectAgent(id);
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     if (!morphing) return;
     const from = morphFrom.current;
@@ -1114,6 +1238,7 @@ export default function AgentsPage() {
   // ---- 面板 → 卡片 收起形变（展开的反向）----
   // closing 期间列表已重新渲染在流里，面板 fixed 盖其上：量出目标卡片的落点，把
   // 面板 + 头像原路缩回去，挖角与圆角同步退回卡片形状，内容先淡出。跑完才卸载面板。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     if (!closing) return;
     const panel = panelRef.current;
@@ -1268,11 +1393,11 @@ export default function AgentsPage() {
   }, [selectedId]);
 
   return (
-    <div className={`page management-page agents-page ${s.root}`} data-detail-open={!!selectedId && !closing}>
-      <PageHead
-        title={t("agents.pageTitle")}
-        subtitle={t("agents.pageSubtitle")}
-      />
+    <div
+      className={`page management-page agents-page ${s.root}`}
+      data-detail-open={!!selectedId && !closing}
+    >
+      <PageHead title={t("agents.pageTitle")} subtitle={t("agents.pageSubtitle")} />
       <div className="toolbar">
         <BackendTabs
           value={backend}
@@ -1293,13 +1418,24 @@ export default function AgentsPage() {
             🤖
           </div>
           <p className="agents-empty-title">{t("agents.empty")}</p>
-          <p>{t(hasAgentHarness ? "agents.emptyHintManaged" : backend === "hermes" ? "agents.emptyHintHermes" : "agents.emptyHintOpenclaw", { backend: backendName })}</p>
+          <p>
+            {t(
+              hasAgentHarness
+                ? "agents.emptyHintManaged"
+                : backend === "hermes"
+                  ? "agents.emptyHintHermes"
+                  : "agents.emptyHintOpenclaw",
+              { backend: backendName },
+            )}
+          </p>
           {canCreateAgent ? (
-            <button className="btn-primary" onClick={() => setCreating(true)}>
+            <button type="button" className="btn-primary" onClick={() => setCreating(true)}>
               + {createLabel}
             </button>
           ) : (
-            <button className="btn-primary" onClick={() => void refresh()}>{t("common.retry")}</button>
+            <button type="button" className="btn-primary" onClick={() => void refresh()}>
+              {t("common.retry")}
+            </button>
           )}
         </div>
       )}
@@ -1349,6 +1485,7 @@ export default function AgentsPage() {
         >
           <header className={s.panelHead}>
             {/* 左上角头像：悬浮展开 agent 切换列表，移出收起 */}
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
             <div
               className={s.holo}
               ref={holoRef}
@@ -1395,7 +1532,12 @@ export default function AgentsPage() {
               scrollable
             />
 
-            <button type="button" className={s.panelClose} onClick={closeDetail} aria-label={t("common.close")}>
+            <button
+              type="button"
+              className={s.panelClose}
+              onClick={closeDetail}
+              aria-label={t("common.close")}
+            >
               <svg viewBox="0 0 32 32" aria-hidden="true">
                 <path d="M10 10 L22 22 M22 10 L10 22" />
               </svg>
@@ -1427,6 +1569,7 @@ export default function AgentsPage() {
             {detail && tab === "overview" && (
               <div className={s.ovPane}>
                 <div className={s.ovLayout}>
+                  {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
                   <div
                     className={`${s.ovCardWrap} ${s.tilt3d}`}
                     onMouseMove={tiltMove}
@@ -1462,30 +1605,46 @@ export default function AgentsPage() {
                             aria-describedby={overviewNameInvalid ? overviewNameErrorId : undefined}
                           />
                           {overviewNameInvalid && (
-                            <span className={s.nameError} id={overviewNameErrorId} role="alert">{t("agents.nameConflict")}</span>
+                            <span className={s.nameError} id={overviewNameErrorId} role="alert">
+                              {t("agents.nameConflict")}
+                            </span>
                           )}
                         </div>
                       </div>
                     </section>
 
                     <section className={s.ovSection}>
-                      <h2 id={overviewModelLabelId} className={s.ovSectionTitle}>{t("agents.defaultModel")}</h2>
+                      <h2 id={overviewModelLabelId} className={s.ovSectionTitle}>
+                        {t("agents.defaultModel")}
+                      </h2>
                       <div className={s.ovSectionBody}>
                         {!hasOverviewModelDetails && (
-                          <span className={`${s.ovFieldWide} muted`}>{t("agents.overviewModelsEmpty")}</span>
+                          <span className={`${s.ovFieldWide} muted`}>
+                            {t("agents.overviewModelsEmpty")}
+                          </span>
                         )}
                         {hasRuntimeBindings ? (
-                          <AgentDefaultModel key={`${backend}:${detail.id}`} backend={backend} agentId={detail.id}
-                            model={detail.model} labelId={overviewModelLabelId}
+                          <AgentDefaultModel
+                            key={`${backend}:${detail.id}`}
+                            backend={backend}
+                            agentId={detail.id}
+                            model={detail.model}
+                            labelId={overviewModelLabelId}
                             onChanged={(model) => {
-                              setDetail(current => current?.id === detail.id ? { ...current, model } : current);
+                              setDetail((current) =>
+                                current?.id === detail.id ? { ...current, model } : current,
+                              );
                               void reloadDetail();
                               void refresh();
-                            }} />
-                        ) : hasAgentHarness && detail.model && (
-                          <div className={`${s.ovField} ${s.ovFieldWide}`}>
-                            <span className={s.ovValue}>{detail.model}</span>
-                          </div>
+                            }}
+                          />
+                        ) : (
+                          hasAgentHarness &&
+                          detail.model && (
+                            <div className={`${s.ovField} ${s.ovFieldWide}`}>
+                              <span className={s.ovValue}>{detail.model}</span>
+                            </div>
+                          )
                         )}
                         {modelEditable && (
                           <div className={`${s.ovField} ${s.ovFieldWide}`}>
@@ -1503,13 +1662,21 @@ export default function AgentsPage() {
                                 }
                                 loading={modelsLoading}
                                 loadError={!!agentModelCatalog.error}
-                                onRefresh={() => { void agentModelCatalog.refresh().catch(() => {}); }}
+                                onRefresh={() => {
+                                  void agentModelCatalog.refresh().catch(() => {});
+                                }}
                               />
                             </div>
                           </div>
                         )}
 
-                        {!hasAgentHarness && <AgentMainModelField key={`${backend}:${detail.id}`} state={modelSettings} labelId={overviewModelLabelId} />}
+                        {!hasAgentHarness && (
+                          <AgentMainModelField
+                            key={`${backend}:${detail.id}`}
+                            state={modelSettings}
+                            labelId={overviewModelLabelId}
+                          />
+                        )}
 
                         {SHOW_OVERVIEW_FALLBACKS && modelEditable && (
                           <div className={`${s.ovField} ${s.ovFieldWide}`}>
@@ -1542,14 +1709,20 @@ export default function AgentsPage() {
                                   activeModel=""
                                   selectedRefs={form.fallbacks}
                                   triggerLabel={t("agents.fallbackAdd")}
-                                  onSelect={(id, provider) => toggleFallback(provider ? `${provider}/${id}` : id)}
+                                  onSelect={(id, provider) =>
+                                    toggleFallback(provider ? `${provider}/${id}` : id)
+                                  }
                                   loading={modelsLoading}
                                   loadError={!!agentModelCatalog.error}
-                                  onRefresh={() => { void agentModelCatalog.refresh().catch(() => {}); }}
+                                  onRefresh={() => {
+                                    void agentModelCatalog.refresh().catch(() => {});
+                                  }}
                                 />
                               </div>
                             </div>
-                            <span className={`${s.ovHint} ${s.ovFallbackHint}`}>{t("agents.fallbackHint")}</span>
+                            <span className={`${s.ovHint} ${s.ovFallbackHint}`}>
+                              {t("agents.fallbackHint")}
+                            </span>
                           </div>
                         )}
                       </div>
@@ -1566,7 +1739,18 @@ export default function AgentsPage() {
                             onClick={() => void openHostPath(workspace)}
                           >
                             <span className={s.ovWorkspacePath}>{workspace}</span>
-                            <svg className={s.ovWorkspaceArrow} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <svg
+                              className={s.ovWorkspaceArrow}
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
                               <path d="M7 17 17 7M7 7h10v10" />
                             </svg>
                           </button>
@@ -1580,7 +1764,12 @@ export default function AgentsPage() {
 
                     {(overviewDirty || savingOverview) && (
                       <div className={s.ovActions}>
-                        <button className={s.saveBtn} onClick={saveOverview} disabled={savingOverview}>
+                        <button
+                          type="button"
+                          className={s.saveBtn}
+                          onClick={saveOverview}
+                          disabled={savingOverview}
+                        >
                           {savingOverview ? t("common.saving") : t("common.save")}
                         </button>
                       </div>
@@ -1597,13 +1786,23 @@ export default function AgentsPage() {
                 {SHOW_DEFINITION_MANAGEMENT && hasAgentHarness && (
                   <div className={s.harnessActions}>
                     <span className={s.rowMeta}>
-                      {definition ? t("agents.definitionRevision", { revision: definition.current.revision }) : t("common.loading")}
+                      {definition
+                        ? t("agents.definitionRevision", { revision: definition.current.revision })
+                        : t("common.loading")}
                     </span>
                     <span className={s.rowSpacer} />
-                    <button type="button" className={s.pillBtnGhost} onClick={() => void downloadDefinition()}>
+                    <button
+                      type="button"
+                      className={s.pillBtnGhost}
+                      onClick={() => void downloadDefinition()}
+                    >
                       {t("agents.exportDefinition")}
                     </button>
-                    <button type="button" className={s.pillBtn} onClick={() => harnessImportRef.current?.click()}>
+                    <button
+                      type="button"
+                      className={s.pillBtn}
+                      onClick={() => harnessImportRef.current?.click()}
+                    >
                       {t("agents.importDefinition")}
                     </button>
                     <input
@@ -1618,140 +1817,192 @@ export default function AgentsPage() {
                     />
                   </div>
                 )}
-              <div className={s.suLayout}>
-                <nav className={s.suList}>
-                  {setupFiles.length === 0 && <p className={s.dim}>{t("agents.noFiles")}</p>}
-                  {setupFiles.map((f) => (
-                    <button
-                      key={f.name}
-                      type="button"
-                      className={activeFile === f.name ? `${s.suItem} ${s.suItemOn}` : s.suItem}
-                      onClick={() => requestOpenFile(f.name)}
-                      title={f.name}
-                    >
-                      <span className={s.suItemIcon} aria-hidden="true">
-                        ✦
-                      </span>
-                      <span className={s.suItemName}>{fileDisplayName(f.name)}</span>
-                    </button>
-                  ))}
-                </nav>
-                <div className={s.suDivider} aria-hidden="true" />
-                <div className={s.suMain}>
-                  {!activeFile && <p className={s.dim}>{t("agents.selectFile")}</p>}
-                  {activeFile && (
-                    <>
-                      <header className={s.suHead}>
-                        <FileHeading
-                          className={s.suFileHeading}
-                          type={fileCanOpenFolder ? "button" : undefined}
-                          aria-label={fileCanOpenFolder ? t("agents.openFileFolder", { name: activeFile }) : undefined}
-                          onClick={fileCanOpenFolder ? () => void openFileFolder(activeFile) : undefined}
-                        >
-                          <span className={s.suFileIcon} aria-hidden="true">
-                            <ArtifactThumb name={activeFile} />
-                          </span>
-                          <span className={s.suHeadText}>
-                            <span className={s.suFileName}>{activeFile}</span>
-                            <span className={s.suFileDesc}>{fileDesc(activeFile)}</span>
-                          </span>
-                        </FileHeading>
-                        {fileEditing && !fileReadOnly && (
-                          <button
-                            type="button"
-                            className={s.saveBtn}
-                            onClick={saveFile}
-                            disabled={savingFile || fileLoading}
-                          >
-                            {savingFile ? t("common.saving") : t("common.save")}
-                          </button>
-                        )}
-                      </header>
-                      {SHOW_HEARTBEAT_SETTINGS && hasAgentHarness && activeFile === "HEARTBEAT.md" && detail.profile && (
-                        <Suspense fallback={null}><HeartbeatSettings key={detail.profile} profileId={detail.profile} /></Suspense>
-                      )}
-                      {fileLoading ? (
-                        <p className={s.dim}>{t("common.loading")}</p>
-                      ) : fileEditing && !fileReadOnly ? (
-                        <textarea
-                          className={s.suEditor}
-                          value={fileContent}
-                          onChange={(e) => setFileContent(e.target.value)}
-                          onKeyDown={(e) => {
-                            // Esc 放弃本次编辑，回到阅读态
-                            if (e.key === "Escape") {
-                              setFileContent(fileOrigRef.current);
-                              setFileEditing(false);
+                <div className={s.suLayout}>
+                  <nav className={s.suList}>
+                    {setupFiles.length === 0 && <p className={s.dim}>{t("agents.noFiles")}</p>}
+                    {setupFiles.map((f) => (
+                      <button
+                        key={f.name}
+                        type="button"
+                        className={activeFile === f.name ? `${s.suItem} ${s.suItemOn}` : s.suItem}
+                        onClick={() => requestOpenFile(f.name)}
+                        title={f.name}
+                      >
+                        <span className={s.suItemIcon} aria-hidden="true">
+                          ✦
+                        </span>
+                        <span className={s.suItemName}>{fileDisplayName(f.name)}</span>
+                      </button>
+                    ))}
+                  </nav>
+                  <div className={s.suDivider} aria-hidden="true" />
+                  <div className={s.suMain}>
+                    {!activeFile && <p className={s.dim}>{t("agents.selectFile")}</p>}
+                    {activeFile && (
+                      <>
+                        <header className={s.suHead}>
+                          <FileHeading
+                            className={s.suFileHeading}
+                            type={fileCanOpenFolder ? "button" : undefined}
+                            aria-label={
+                              fileCanOpenFolder
+                                ? t("agents.openFileFolder", { name: activeFile })
+                                : undefined
                             }
-                          }}
-                          autoFocus
-                          spellCheck={false}
-                        />
-                      ) : (
-                        // 阅读态：点击任意处直接进入编辑（设计稿 7046-4605）
-                        <div
-                          className={s.suRead}
-                          title={fileReadOnly ? t("agents.generatedReadOnly") : t("agents.clickToEdit")}
-                          onClick={() => { if (!fileReadOnly) setFileEditing(true); }}
-                        >
-                          {fileContent || <span className={s.dim}>{t(fileReadOnly ? "agents.emptyReadOnlyFile" : "agents.emptyFile")}</span>}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-                {SHOW_DEFINITION_MANAGEMENT && hasAgentHarness && definition && definition.history.length > 1 && (
-                  <div className={s.harnessHistory}>
-                    <h3>{t("agents.definitionHistory")}</h3>
-                    <div className={s.rowList}>
-                      {definition.history.slice(1).map((revision) => (
-                        <div key={revision.revision} className={s.row}>
-                          <span className={s.rowTitle}>r{revision.revision}</span>
-                          <span className={s.rowMeta}>{revision.actor} · {revision.reason || "—"}</span>
-                          <span className={s.rowSpacer} />
-                          <button type="button" className={s.pillBtnGhost} onClick={() => void restoreDefinition(revision.revision)}>
-                            {t("agents.restore")}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                            onClick={
+                              fileCanOpenFolder ? () => void openFileFolder(activeFile) : undefined
+                            }
+                          >
+                            <span className={s.suFileIcon} aria-hidden="true">
+                              <ArtifactThumb name={activeFile} />
+                            </span>
+                            <span className={s.suHeadText}>
+                              <span className={s.suFileName}>{activeFile}</span>
+                              <span className={s.suFileDesc}>{fileDesc(activeFile)}</span>
+                            </span>
+                          </FileHeading>
+                          {fileEditing && !fileReadOnly && (
+                            <button
+                              type="button"
+                              className={s.saveBtn}
+                              onClick={saveFile}
+                              disabled={savingFile || fileLoading}
+                            >
+                              {savingFile ? t("common.saving") : t("common.save")}
+                            </button>
+                          )}
+                        </header>
+                        {SHOW_HEARTBEAT_SETTINGS &&
+                          hasAgentHarness &&
+                          activeFile === "HEARTBEAT.md" &&
+                          detail.profile && (
+                            <Suspense fallback={null}>
+                              <HeartbeatSettings key={detail.profile} profileId={detail.profile} />
+                            </Suspense>
+                          )}
+                        {fileLoading ? (
+                          <p className={s.dim}>{t("common.loading")}</p>
+                        ) : fileEditing && !fileReadOnly ? (
+                          <textarea
+                            className={s.suEditor}
+                            value={fileContent}
+                            onChange={(e) => setFileContent(e.target.value)}
+                            onKeyDown={(e) => {
+                              // Esc 放弃本次编辑，回到阅读态
+                              if (e.key === "Escape") {
+                                setFileContent(fileOrigRef.current);
+                                setFileEditing(false);
+                              }
+                            }}
+                            // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
+                            autoFocus
+                            spellCheck={false}
+                          />
+                        ) : (
+                          // 阅读态：点击任意处直接进入编辑（设计稿 7046-4605）
+                          // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
+                          // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
+                          <div
+                            className={s.suRead}
+                            title={
+                              fileReadOnly ? t("agents.generatedReadOnly") : t("agents.clickToEdit")
+                            }
+                            onClick={() => {
+                              if (!fileReadOnly) setFileEditing(true);
+                            }}
+                          >
+                            {fileContent || (
+                              <span className={s.dim}>
+                                {t(fileReadOnly ? "agents.emptyReadOnlyFile" : "agents.emptyFile")}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
-                )}
+                </div>
+                {SHOW_DEFINITION_MANAGEMENT &&
+                  hasAgentHarness &&
+                  definition &&
+                  definition.history.length > 1 && (
+                    <div className={s.harnessHistory}>
+                      <h3>{t("agents.definitionHistory")}</h3>
+                      <div className={s.rowList}>
+                        {definition.history.slice(1).map((revision) => (
+                          <div key={revision.revision} className={s.row}>
+                            <span className={s.rowTitle}>r{revision.revision}</span>
+                            <span className={s.rowMeta}>
+                              {revision.actor} · {revision.reason || "—"}
+                            </span>
+                            <span className={s.rowSpacer} />
+                            <button
+                              type="button"
+                              className={s.pillBtnGhost}
+                              onClick={() => void restoreDefinition(revision.revision)}
+                            >
+                              {t("agents.restore")}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
 
             {detail && tab === "memory" && (
               <div className={s.tabPane}>
-                <AgentMemoryEditor key={`${backend}:${detail.id}`} backendId={backend} agentId={detail.id} />
+                <AgentMemoryEditor
+                  key={`${backend}:${detail.id}`}
+                  backendId={backend}
+                  agentId={detail.id}
+                />
               </div>
             )}
 
             {detail && tab === "history" && (
               <div className={s.historyLayout}>
                 <nav className={s.historySessions}>
-                  {transcriptSessions === null ? <p className={s.dim}>{t("common.loading")}</p>
-                    : transcriptSessions.length === 0 ? <p className={s.dim}>{t("agents.historyEmpty")}</p>
-                      : transcriptSessions.map((session) => (
-                        <button
-                          key={session.id}
-                          type="button"
-                          className={session.id === transcriptSessionId ? `${s.suItem} ${s.suItemOn}` : s.suItem}
-                          onClick={() => void openTranscript(session.id)}
-                        >
-                          <span className={s.suItemName}>{session.title || session.sessionKey.slice(0, 8)}</span>
-                          <span className={s.rowMeta}>{session.eventCount}</span>
-                        </button>
-                      ))}
+                  {transcriptSessions === null ? (
+                    <p className={s.dim}>{t("common.loading")}</p>
+                  ) : transcriptSessions.length === 0 ? (
+                    <p className={s.dim}>{t("agents.historyEmpty")}</p>
+                  ) : (
+                    transcriptSessions.map((session) => (
+                      <button
+                        key={session.id}
+                        type="button"
+                        className={
+                          session.id === transcriptSessionId
+                            ? `${s.suItem} ${s.suItemOn}`
+                            : s.suItem
+                        }
+                        onClick={() => void openTranscript(session.id)}
+                      >
+                        <span className={s.suItemName}>
+                          {session.title || session.sessionKey.slice(0, 8)}
+                        </span>
+                        <span className={s.rowMeta}>{session.eventCount}</span>
+                      </button>
+                    ))
+                  )}
                   {transcriptSessionsHasMore && (
-                    <button type="button" className={s.pillBtnGhost} disabled={harnessLoadingMore} onClick={() => void loadMoreTranscriptSessions()}>
+                    <button
+                      type="button"
+                      className={s.pillBtnGhost}
+                      disabled={harnessLoadingMore}
+                      onClick={() => void loadMoreTranscriptSessions()}
+                    >
                       {t("common.loadMore")}
                     </button>
                   )}
                 </nav>
                 <div className={s.harnessList}>
-                  {transcriptEvents === null ? <p className={s.dim}>{t("agents.selectHistory")}</p>
-                    : transcriptEvents.map((event) => (
+                  {transcriptEvents === null ? (
+                    <p className={s.dim}>{t("agents.selectHistory")}</p>
+                  ) : (
+                    transcriptEvents.map((event) => (
                       <article key={event.id} className={s.harnessCard}>
                         <div className={s.harnessMeta}>
                           <span className={s.chip}>{event.kind}</span>
@@ -1763,11 +2014,19 @@ export default function AgentsPage() {
                             label={t("agents.includeInContext")}
                           />
                         </div>
-                        <pre className={s.harnessPre}>{event.content.text || JSON.stringify(event.content, null, 2)}</pre>
+                        <pre className={s.harnessPre}>
+                          {event.content.text || JSON.stringify(event.content, null, 2)}
+                        </pre>
                       </article>
-                    ))}
+                    ))
+                  )}
                   {transcriptEventsHasMore && (
-                    <button type="button" className={s.pillBtnGhost} disabled={harnessLoadingMore} onClick={() => void loadMoreTranscriptEvents()}>
+                    <button
+                      type="button"
+                      className={s.pillBtnGhost}
+                      disabled={harnessLoadingMore}
+                      onClick={() => void loadMoreTranscriptEvents()}
+                    >
                       {t("common.loadMore")}
                     </button>
                   )}
@@ -1778,29 +2037,53 @@ export default function AgentsPage() {
             {detail && tab === "tools" && (
               <div className={s.tabPane}>
                 <p className={s.paneNote}>
-                  {toolsState ? t("agents.toolRevision", { registry: toolsState.registryRevision.slice(0, 8), permission: toolsState.revision }) : t("common.loading")}
+                  {toolsState
+                    ? t("agents.toolRevision", {
+                        registry: toolsState.registryRevision.slice(0, 8),
+                        permission: toolsState.revision,
+                      })
+                    : t("common.loading")}
                 </p>
-                {toolsState && <div className={s.rowList}>
-                  {toolsState.tools.map((tool) => (
-                    <div key={tool.name} className={s.row}>
-                      <span className={s.rowTitle}>{tool.name}</span>
-                      <span className={s.chip}>{tool.risk}</span>
-                      <span className={s.rowMeta}>{tool.description}</span>
-                      <span className={s.rowSpacer} />
-                      <Switch
-                        checked={tool.effect === "allow"}
-                        onChange={(allowed) => void toggleToolPermission(tool.name, allowed ? "allow" : "deny")}
-                        label={tool.effect === "allow" ? t("agents.toolAllowed") : t("agents.toolDenied")}
-                      />
-                    </div>
-                  ))}
-                </div>}
+                {toolsState && (
+                  <div className={s.rowList}>
+                    {toolsState.tools.map((tool) => (
+                      <div key={tool.name} className={s.row}>
+                        <span className={s.rowTitle}>{tool.name}</span>
+                        <span className={s.chip}>{tool.risk}</span>
+                        <span className={s.rowMeta}>{tool.description}</span>
+                        <span className={s.rowSpacer} />
+                        <Switch
+                          checked={tool.effect === "allow"}
+                          onChange={(allowed) =>
+                            void toggleToolPermission(tool.name, allowed ? "allow" : "deny")
+                          }
+                          label={
+                            tool.effect === "allow"
+                              ? t("agents.toolAllowed")
+                              : t("agents.toolDenied")
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
             {detail && tab === "cron" && (
               <div className={s.tabPane}>
-                {detail.codexAutomationOwner && <p className={s.dim}>{t("codexAutomation.definitionNote")} <button type="button" className={s.pillBtnGhost} onClick={() => requestNavigation("/cron")}>{t("codexAutomation.manage")}</button></p>}
+                {detail.codexAutomationOwner && (
+                  <p className={s.dim}>
+                    {t("codexAutomation.definitionNote")}{" "}
+                    <button
+                      type="button"
+                      className={s.pillBtnGhost}
+                      onClick={() => requestNavigation("/cron")}
+                    >
+                      {t("codexAutomation.manage")}
+                    </button>
+                  </p>
+                )}
                 {agentCron === null ? (
                   <p className={s.dim}>{t("common.loading")}</p>
                 ) : agentCron.length === 0 ? (
@@ -1810,22 +2093,44 @@ export default function AgentsPage() {
                     {agentCron.map((j) => (
                       <div key={j.id} className={s.row}>
                         <span className={s.rowTitle}>{j.name}</span>
-                        <span className={s.rowMono}>{j.schedule.kind === "rrule" ? codexScheduleLabel(j.schedule, t) : j.scheduleDisplay || j.schedule.kind}</span>
+                        <span className={s.rowMono}>
+                          {j.schedule.kind === "rrule"
+                            ? codexScheduleLabel(j.schedule, t)
+                            : j.scheduleDisplay || j.schedule.kind}
+                        </span>
                         <span className={j.enabled ? `${s.chip} ${s.chipOn}` : s.chip}>
                           {j.enabled ? t("agents.enabled") : t("agents.disabled")}
                         </span>
                         <span className={s.rowSpacer} />
-                        <button type="button" className={s.pillBtn} disabled={j.origin !== "codex-desktop" && j.actions?.run === false} onClick={() => {
-                          if (j.origin === "codex-desktop") requestNavigation(`/cron?${new URLSearchParams({ backend: j.backendId, job: j.id, notification: crypto.randomUUID() })}`);
-                          else void runAgentCron(j);
-                        }}>
-                          {t(j.origin === "codex-desktop" ? "codexAutomation.manage" : runWillResumePaused(j) ? "cron.runAndEnable" : "agents.run")}
+                        <button
+                          type="button"
+                          className={s.pillBtn}
+                          disabled={j.origin !== "codex-desktop" && j.actions?.run === false}
+                          onClick={() => {
+                            if (j.origin === "codex-desktop")
+                              requestNavigation(
+                                `/cron?${new URLSearchParams({ backend: j.backendId, job: j.id, notification: crypto.randomUUID() })}`,
+                              );
+                            else void runAgentCron(j);
+                          }}
+                        >
+                          {t(
+                            j.origin === "codex-desktop"
+                              ? "codexAutomation.manage"
+                              : runWillResumePaused(j)
+                                ? "cron.runAndEnable"
+                                : "agents.run",
+                          )}
                         </button>
                         <button
                           type="button"
                           className={s.pillBtnGhost}
                           disabled={j.actions?.toggle === false}
-                          title={j.actions?.reason === "system-managed" ? t("cron.systemManaged") : undefined}
+                          title={
+                            j.actions?.reason === "system-managed"
+                              ? t("cron.systemManaged")
+                              : undefined
+                          }
                           onClick={() => cronAct(() => setCronEnabled(j.id, !j.enabled))}
                         >
                           {j.enabled ? t("agents.disable") : t("agents.enable")}
@@ -1840,7 +2145,11 @@ export default function AgentsPage() {
             {detail && tab === "inspiration" && (
               <div className={s.tabPane}>
                 <Suspense fallback={<p className={s.dim}>{t("common.loading")}</p>}>
-                  <AgentInspirationPanel key={`${backend}:${detail.id}`} backendId={backend} agentId={detail.id} />
+                  <AgentInspirationPanel
+                    key={`${backend}:${detail.id}`}
+                    backendId={backend}
+                    agentId={detail.id}
+                  />
                 </Suspense>
               </div>
             )}
@@ -1848,8 +2157,12 @@ export default function AgentsPage() {
             {detail?.backendId === backend && tab === "artifacts" && (
               <div className={s.tabPane}>
                 <Suspense fallback={<p className={s.dim}>{t("common.loading")}</p>}>
-                  <AgentFilesPanel key={`${backend}:${detail.id}:${hasManagedFiles}`} backend={backend} agentId={detail.id}
-                    hasManagedFiles={hasManagedFiles} />
+                  <AgentFilesPanel
+                    key={`${backend}:${detail.id}:${hasManagedFiles}`}
+                    backend={backend}
+                    agentId={detail.id}
+                    hasManagedFiles={hasManagedFiles}
+                  />
                 </Suspense>
               </div>
             )}
@@ -1858,15 +2171,18 @@ export default function AgentsPage() {
       )}
 
       {creating && canCreateAgent && activeBackendDescriptor && (
-        <AgentCreateModal key={backend} descriptor={activeBackendDescriptor}
+        <AgentCreateModal
+          key={backend}
+          descriptor={activeBackendDescriptor}
           onClose={() => setCreating(false)}
-          onCreated={async id => {
+          onCreated={async (id) => {
             await doRefresh();
             if (hasAgentHarness && id) {
               setSelectedId(id);
               await openDetail(id);
             }
-          }} />
+          }}
+        />
       )}
     </div>
   );
@@ -1902,6 +2218,21 @@ function AgentCardFace({
 }
 
 // Preserve the card/detail geometry and optional emoji fallback.
-function AgentAvatar({ id, emoji, className }: { id?: string; emoji?: string; className?: string }) {
-  return <AgentAvatarView agentId={id} fallback={emoji} className={`${s.avatarBase} ${className || ""}`} loading="lazy" />;
+function AgentAvatar({
+  id,
+  emoji,
+  className,
+}: {
+  id?: string;
+  emoji?: string;
+  className?: string;
+}) {
+  return (
+    <AgentAvatarView
+      agentId={id}
+      fallback={emoji}
+      className={`${s.avatarBase} ${className || ""}`}
+      loading="lazy"
+    />
+  );
 }

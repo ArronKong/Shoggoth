@@ -7,12 +7,21 @@ import { sessionRuntimeSupportKey } from "./sessionRuntimeSupport";
 
 type RuntimeCatalog = Pick<SessionRuntimeModels, "models" | "runtimes">;
 type ReadState = { key: string; data?: SessionRuntimeModels; error?: boolean; needsRead?: boolean };
-type PickRequest = { model: string; bindingId: string; permissionMode: string | null; quiet: boolean;
-  modelProviderRef?: string; activeTurn: boolean };
+type PickRequest = {
+  model: string;
+  bindingId: string;
+  permissionMode: string | null;
+  quiet: boolean;
+  modelProviderRef?: string;
+  activeTurn: boolean;
+};
 type SettingPick = { kind: "thinking"; level: string } | { kind: "fast" };
 type WriteKind = "model" | SettingPick["kind"];
 type WriteResults = Partial<Record<WriteKind, boolean>>;
-type QueuedWrite = { kind: WriteKind; save: (isLast: () => boolean, results: WriteResults) => Promise<boolean> };
+type QueuedWrite = {
+  kind: WriteKind;
+  save: (isLast: () => boolean, results: WriteResults) => Promise<boolean>;
+};
 type WriteChain = { queued: QueuedWrite[]; done: Promise<WriteResults> };
 
 // Opening the menu re-reads only a catalog older than this.
@@ -27,13 +36,20 @@ const agentCatalogs = new Map<string, RuntimeCatalog>();
 function remember(key: string, agentKey: string, data: SessionRuntimeModels) {
   sessionReads.delete(key);
   sessionReads.set(key, { data, at: Date.now() });
-  while (sessionReads.size > REMEMBERED_SESSIONS) sessionReads.delete(sessionReads.keys().next().value!);
+  while (sessionReads.size > REMEMBERED_SESSIONS)
+    sessionReads.delete(sessionReads.keys().next().value!);
   agentCatalogs.set(agentKey, { models: data.models, runtimes: data.runtimes });
 }
 
 /** A conversation owns its Runtime and model selection, independently of the Agent default. */
-export function useSessionRuntimeModels(backend: string, agentId: string, sessionKey: string | null,
-  enabled: boolean, connected: boolean, connectionEpoch = 0) {
+export function useSessionRuntimeModels(
+  backend: string,
+  agentId: string,
+  sessionKey: string | null,
+  enabled: boolean,
+  connected: boolean,
+  connectionEpoch = 0,
+) {
   const toast = useToast();
   const { t } = useTranslation();
   const key = enabled && sessionKey ? `${backend}:${agentId}:${sessionKey}` : "";
@@ -42,10 +58,17 @@ export function useSessionRuntimeModels(backend: string, agentId: string, sessio
   currentKey.current = key;
   const generation = useRef(0);
   const mounted = useRef(false);
-  const [pendingSelections, setPendingSelections] = useState(() => new Map<string, SessionRuntimeModel>());
+  const [pendingSelections, setPendingSelections] = useState(
+    () => new Map<string, SessionRuntimeModel>(),
+  );
   const [pendingThinking, setPendingThinking] = useState(() => new Map<string, string>());
   const selecting = useRef(pendingSelections);
-  const flight = useRef<{ key: string; request: number; promise: Promise<void>; controller: AbortController } | null>(null);
+  const flight = useRef<{
+    key: string;
+    request: number;
+    promise: Promise<void>;
+    controller: AbortController;
+  } | null>(null);
   const writes = useRef(new Map<string, WriteChain>());
   const [state, setState] = useState<ReadState>({ key: "" });
   // Mirrors `state` synchronously, so a write that waited for a read sees its result at once.
@@ -57,13 +80,16 @@ export function useSessionRuntimeModels(backend: string, agentId: string, sessio
   };
   const [loading, setLoading] = useState(false);
   const remembered = key ? sessionReads.get(key)?.data : undefined;
-  const data = state.key === key ? state.data ?? (state.error ? undefined : remembered) : remembered;
+  const data =
+    state.key === key ? (state.data ?? (state.error ? undefined : remembered)) : remembered;
   const error = state.key === key && state.error === true;
-  const catalog: RuntimeCatalog | undefined = data ?? (key ? agentCatalogs.get(agentKey) : undefined);
+  const catalog: RuntimeCatalog | undefined =
+    data ?? (key ? agentCatalogs.get(agentKey) : undefined);
   const pendingModel = pendingSelections.get(key);
   const changePending = (choice?: SessionRuntimeModel) => {
     const next = new Map(selecting.current);
-    if (choice) next.set(key, choice); else next.delete(key);
+    if (choice) next.set(key, choice);
+    else next.delete(key);
     selecting.current = next;
     if (mounted.current) setPendingSelections(next);
   };
@@ -75,56 +101,87 @@ export function useSessionRuntimeModels(backend: string, agentId: string, sessio
     previous?.controller.abort();
   }, []);
 
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current++;
+    };
+  }, []);
   // `force`: a pick that is shown but not yet written reads its conversation's revision.
-  const read = useCallback(async (force: boolean) => {
-    if (currentKey.current !== key) return;
-    if (!key || !sessionKey || !connected) { setLoading(false); return; }
-    if (!force && selecting.current.has(key)) return;
-    if (flight.current?.key === key) return flight.current.promise;
-    const request = ++generation.current;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60_000);
-    setLoading(true);
-    const promise = (async () => {
-      try {
-        const next = await getSessionRuntimeModels(backend, agentId, sessionKey, controller.signal);
-        if (mounted.current && currentKey.current === key && generation.current === request) commit({ key, data: next });
-      } catch {
-        if (mounted.current && currentKey.current === key && generation.current === request) {
-          const previous = confirmed.current;
-          commit({ key, data: previous.key === key ? previous.data : undefined, error: true });
-        }
-      } finally {
-        clearTimeout(timer);
-        if (flight.current?.request === request) flight.current = null;
-        if (mounted.current && currentKey.current === key && generation.current === request) setLoading(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const read = useCallback(
+    async (force: boolean) => {
+      if (currentKey.current !== key) return;
+      if (!key || !sessionKey || !connected) {
+        setLoading(false);
+        return;
       }
-    })();
-    flight.current = { key, request, promise, controller };
-    return promise;
-  }, [backend, agentId, sessionKey, key, connected, connectionEpoch]);
+      if (!force && selecting.current.has(key)) return;
+      if (flight.current?.key === key) return flight.current.promise;
+      const request = ++generation.current;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 60_000);
+      setLoading(true);
+      const promise = (async () => {
+        try {
+          const next = await getSessionRuntimeModels(
+            backend,
+            agentId,
+            sessionKey,
+            controller.signal,
+          );
+          if (mounted.current && currentKey.current === key && generation.current === request)
+            commit({ key, data: next });
+        } catch {
+          if (mounted.current && currentKey.current === key && generation.current === request) {
+            const previous = confirmed.current;
+            commit({ key, data: previous.key === key ? previous.data : undefined, error: true });
+          }
+        } finally {
+          clearTimeout(timer);
+          if (flight.current?.request === request) flight.current = null;
+          if (mounted.current && currentKey.current === key && generation.current === request)
+            setLoading(false);
+        }
+      })();
+      flight.current = { key, request, promise, controller };
+      return promise;
+    },
+    [backend, agentId, sessionKey, key, connected, connectionEpoch],
+  );
   const refresh = useCallback(() => read(false), [read]);
   // A reconnected Service must not join a read owned by its previous connection.
   // Cancel on disconnect/session changes and reject any late response by generation.
-  useEffect(() => { void refresh(); return cancelRead; }, [refresh, cancelRead]);
+  useEffect(() => {
+    void refresh();
+    return cancelRead;
+  }, [refresh, cancelRead]);
   const latestRefresh = useRef(refresh);
   latestRefresh.current = refresh;
   // The menu reads again only when this conversation's catalog is old or not yet confirmed.
   const refreshIfStale = useCallback(() => {
     const read = key ? sessionReads.get(key) : undefined;
     const current = confirmed.current;
-    if (current.key === key && current.data && !current.error && !current.needsRead && read
-      && Date.now() - read.at < MENU_REFRESH_AFTER_MS) {
+    if (
+      current.key === key &&
+      current.data &&
+      !current.error &&
+      !current.needsRead &&
+      read &&
+      Date.now() - read.at < MENU_REFRESH_AFTER_MS
+    ) {
       return Promise.resolve();
     }
     return refresh();
   }, [key, refresh]);
-  const partialCatalog = data?.runtimes.some(group => group.unavailableSource) === true;
+  const partialCatalog = data?.runtimes.some((group) => group.unavailableSource) === true;
   // Retry once per transition to partial. A second partial response leaves manual reload available.
   useEffect(() => {
     if (!connected || !partialCatalog || pendingModel) return;
-    const retry = setTimeout(() => { void refresh(); }, 1500);
+    const retry = setTimeout(() => {
+      void refresh();
+    }, 1500);
     return () => clearTimeout(retry);
   }, [connected, partialCatalog, pendingModel, refresh]);
 
@@ -135,48 +192,93 @@ export function useSessionRuntimeModels(backend: string, agentId: string, sessio
     if (confirmed.current.key !== key || !confirmed.current.data || confirmed.current.needsRead) {
       await (flight.current?.key === key ? flight.current.promise : read(true));
     }
-    const current = mounted.current && currentKey.current === key && confirmed.current.key === key && !confirmed.current.error
-      ? confirmed.current.data : undefined;
-    const choice = current?.models.find(item => item.id === pick.model && item.bindingId === pick.bindingId
-      && item.modelProviderRef === pick.modelProviderRef);
-    if (!current || !choice || (!current.selection.canSwitch && pick.bindingId !== current.selection.bindingId)) {
+    const current =
+      mounted.current &&
+      currentKey.current === key &&
+      confirmed.current.key === key &&
+      !confirmed.current.error
+        ? confirmed.current.data
+        : undefined;
+    const choice = current?.models.find(
+      (item) =>
+        item.id === pick.model &&
+        item.bindingId === pick.bindingId &&
+        item.modelProviderRef === pick.modelProviderRef,
+    );
+    if (
+      !current ||
+      !choice ||
+      (!current.selection.canSwitch && pick.bindingId !== current.selection.bindingId)
+    ) {
       if (isLast()) changePending();
       return false;
     }
-    const candidate = current.selection.candidates.find(item => item.bindingId === pick.bindingId);
+    const candidate = current.selection.candidates.find(
+      (item) => item.bindingId === pick.bindingId,
+    );
     cancelRead();
     const writeGeneration = generation.current;
     setLoading(false);
     // Selecting a model also selects its Runtime. Apply that Runtime's compatible
     // permission mode as part of the same explicit action, without a second prompt.
-    const acceptAdjustments = pick.bindingId !== current.selection.bindingId
-      || candidate?.adjustments.clearModelOverride === true
-      || candidate?.adjustments.permissionMode !== pick.permissionMode;
+    const acceptAdjustments =
+      pick.bindingId !== current.selection.bindingId ||
+      candidate?.adjustments.clearModelOverride === true ||
+      candidate?.adjustments.permissionMode !== pick.permissionMode;
     try {
-      const selection = await selectSessionRuntimeModel(backend, agentId, sessionKey!, { model: pick.model,
-        bindingId: pick.bindingId, revision: current.selection.revision, acceptAdjustments,
-        ...(pick.modelProviderRef ? { modelProviderRef: pick.modelProviderRef } : {}) });
+      const selection = await selectSessionRuntimeModel(backend, agentId, sessionKey!, {
+        model: pick.model,
+        bindingId: pick.bindingId,
+        revision: current.selection.revision,
+        acceptAdjustments,
+        ...(pick.modelProviderRef ? { modelProviderRef: pick.modelProviderRef } : {}),
+      });
       // Navigation can invalidate the view while the Service still saves this conversation's pick.
-      if (!mounted.current || currentKey.current !== key || generation.current !== writeGeneration) return true;
-      const runtime = current.runtimes.find(group => group.bindingId === selection.bindingId)
-        ?? current.runtimes.find(group => !group.bindingId && group.runtime === selection.runtime);
+      if (!mounted.current || currentKey.current !== key || generation.current !== writeGeneration)
+        return true;
+      const runtime =
+        current.runtimes.find((group) => group.bindingId === selection.bindingId) ??
+        current.runtimes.find((group) => !group.bindingId && group.runtime === selection.runtime);
       const capabilities = runtime?.capabilities ?? current.capabilities;
-      commit({ key, data: { ...current, selection, capabilities: pick.activeTurn
-        ? { ...capabilities, steer: current.capabilities.steer } : capabilities } });
+      commit({
+        key,
+        data: {
+          ...current,
+          selection,
+          capabilities: pick.activeTurn
+            ? { ...capabilities, steer: current.capabilities.steer }
+            : capabilities,
+        },
+      });
       return true;
     } catch (error) {
       // Support codes arrive untranslated; everything else already has a public message.
       const supportKey = error instanceof ApiError ? sessionRuntimeSupportKey(error.code) : null;
-      if (mounted.current && currentKey.current === key && generation.current === writeGeneration && !pick.quiet && isLast()) {
-        toast.error(supportKey ? t(supportKey) : error instanceof Error ? error.message : String(error));
+      if (
+        mounted.current &&
+        currentKey.current === key &&
+        generation.current === writeGeneration &&
+        !pick.quiet &&
+        isLast()
+      ) {
+        toast.error(
+          supportKey ? t(supportKey) : error instanceof Error ? error.message : String(error),
+        );
       }
     } finally {
       if (isLast()) changePending();
       // A return to this session or a reconnect may have skipped its read while the write was outstanding.
-      if (mounted.current && currentKey.current === key && generation.current !== writeGeneration) void latestRefresh.current();
+      if (mounted.current && currentKey.current === key && generation.current !== writeGeneration)
+        void latestRefresh.current();
     }
     // Restore the previous choice while re-reading a potentially changed revision.
-    if (isLast() && mounted.current && currentKey.current === key && generation.current === writeGeneration) await latestRefresh.current();
+    if (
+      isLast() &&
+      mounted.current &&
+      currentKey.current === key &&
+      generation.current === writeGeneration
+    )
+      await latestRefresh.current();
     return false;
   };
 
@@ -195,7 +297,10 @@ export function useSessionRuntimeModels(backend: string, agentId: string, sessio
         try {
           while (current.queued.length) {
             const next = current.queued.shift()!;
-            results[next.kind] = await next.save(() => current.queued.every(item => item.kind !== next.kind), results);
+            results[next.kind] = await next.save(
+              () => current.queued.every((item) => item.kind !== next.kind),
+              results,
+            );
           }
           return results;
         } finally {
@@ -204,53 +309,84 @@ export function useSessionRuntimeModels(backend: string, agentId: string, sessio
       })();
       chain = current;
     }
-    return chain.done.then(results => results[job.kind] === true);
+    return chain.done.then((results) => results[job.kind] === true);
   };
 
   // The composer shows choices immediately and waits for their writes only before sending.
   // `quiet`: an automatic choice fails silently; the menu still offers every model.
-  const select = (model: string, bindingId: string, permissionMode: string | null,
-    { quiet = false, modelProviderRef, activeTurn = false }: { quiet?: boolean; modelProviderRef?: string; activeTurn?: boolean } = {}) => {
+  const select = (
+    model: string,
+    bindingId: string,
+    permissionMode: string | null,
+    {
+      quiet = false,
+      modelProviderRef,
+      activeTurn = false,
+    }: { quiet?: boolean; modelProviderRef?: string; activeTurn?: boolean } = {},
+  ) => {
     if (!sessionKey || currentKey.current !== key || !connected) return Promise.resolve(false);
-    const choice = catalog?.models.find(item => item.id === model && item.bindingId === bindingId
-      && item.modelProviderRef === modelProviderRef);
-    if (!choice || (data && !data.selection.canSwitch && bindingId !== data.selection.bindingId)) return Promise.resolve(false);
+    const choice = catalog?.models.find(
+      (item) =>
+        item.id === model &&
+        item.bindingId === bindingId &&
+        item.modelProviderRef === modelProviderRef,
+    );
+    if (!choice || (data && !data.selection.canSwitch && bindingId !== data.selection.bindingId))
+      return Promise.resolve(false);
     changePending(choice);
     const pick = { model, bindingId, permissionMode, quiet, modelProviderRef, activeTurn };
-    return enqueueWrite({ kind: "model", save: isLast => writeModel(pick, isLast) });
+    return enqueueWrite({ kind: "model", save: (isLast) => writeModel(pick, isLast) });
   };
 
   const changePendingThinking = (level?: string) => {
     if (!mounted.current) return;
-    setPendingThinking(previous => {
+    setPendingThinking((previous) => {
       const next = new Map(previous);
-      if (level === undefined) next.delete(key); else next.set(key, level);
+      if (level === undefined) next.delete(key);
+      else next.set(key, level);
       return next;
     });
   };
-  const selectSetting = (pick: SettingPick, save: (reportError: () => boolean) => Promise<boolean>) => {
+  const selectSetting = (
+    pick: SettingPick,
+    save: (reportError: () => boolean) => Promise<boolean>,
+  ) => {
     if (!sessionKey || currentKey.current !== key || !connected) return Promise.resolve(false);
     if (pick.kind === "thinking") changePendingThinking(pick.level);
-    return enqueueWrite({ kind: pick.kind, save: async (isLast, results) => {
-      try {
-        // The user chose from the new model's options while its pick was pending.
-        if (pendingModel && results.model === false) return false;
-        const saved = await save(() => mounted.current && currentKey.current === key && isLast());
-        if (mounted.current && currentKey.current === key && confirmed.current.key === key) {
-          // The settings RPC may have changed the revision without returning it.
-          cancelRead();
-          confirmed.current = { ...confirmed.current, needsRead: true };
-          setLoading(false);
+    return enqueueWrite({
+      kind: pick.kind,
+      save: async (isLast, results) => {
+        try {
+          // The user chose from the new model's options while its pick was pending.
+          if (pendingModel && results.model === false) return false;
+          const saved = await save(() => mounted.current && currentKey.current === key && isLast());
+          if (mounted.current && currentKey.current === key && confirmed.current.key === key) {
+            // The settings RPC may have changed the revision without returning it.
+            cancelRead();
+            confirmed.current = { ...confirmed.current, needsRead: true };
+            setLoading(false);
+          }
+          return saved;
+        } finally {
+          if (pick.kind === "thinking" && isLast()) changePendingThinking();
         }
-        return saved;
-      } finally {
-        if (pick.kind === "thinking" && isLast()) changePendingThinking();
-      }
-    } });
+      },
+    });
   };
   const getPendingWrite = useCallback(() => writes.current.get(key)?.done, [key]);
-  return { data, catalog, loading: !!key && connected && (loading || (!data && !error)), error,
+  return {
+    data,
+    catalog,
+    loading: !!key && connected && (loading || (!data && !error)),
+    error,
     confirmed: state.key === key && !!state.data && !error,
-    pending: !!pendingModel, pendingModel, pendingThinking: pendingThinking.get(key),
-    refresh, refreshIfStale, select, selectSetting, getPendingWrite };
+    pending: !!pendingModel,
+    pendingModel,
+    pendingThinking: pendingThinking.get(key),
+    refresh,
+    refreshIfStale,
+    select,
+    selectSetting,
+    getPendingWrite,
+  };
 }

@@ -8,11 +8,17 @@ export function updateChatAgentRoster(
   payload: unknown,
   backendIds: readonly string[],
 ): ChatAgentRoster {
-  const snapshot = payload as { agents?: { id?: unknown; backendId?: unknown }[]; degradedBackends?: unknown } | null;
-  if (!Array.isArray(snapshot?.agents)
-    || snapshot.agents.some(row => !row || typeof row.id !== "string" || !row.id.trim())
-    || (snapshot.degradedBackends !== undefined && (!Array.isArray(snapshot.degradedBackends)
-      || snapshot.degradedBackends.some(id => typeof id !== "string" || !id)))) {
+  const snapshot = payload as {
+    agents?: { id?: unknown; backendId?: unknown }[];
+    degradedBackends?: unknown;
+  } | null;
+  if (
+    !Array.isArray(snapshot?.agents) ||
+    snapshot.agents.some((row) => !row || typeof row.id !== "string" || !row.id.trim()) ||
+    (snapshot.degradedBackends !== undefined &&
+      (!Array.isArray(snapshot.degradedBackends) ||
+        snapshot.degradedBackends.some((id) => typeof id !== "string" || !id)))
+  ) {
     throw new Error("Invalid Agent roster");
   }
   const incomplete = new Set(snapshot.degradedBackends as string[] | undefined);
@@ -34,6 +40,10 @@ export function updateChatAgentRoster(
   return next;
 }
 
-export function isChatAgentListed(roster: ChatAgentRoster, backendId: string, agentId: string): boolean {
+export function isChatAgentListed(
+  roster: ChatAgentRoster,
+  backendId: string,
+  agentId: string,
+): boolean {
   return !roster.has(backendId) || roster.get(backendId)!.has(agentId);
 }

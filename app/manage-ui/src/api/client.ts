@@ -1,11 +1,17 @@
 import type {
   AgentManagedFile,
-  BackgroundTask, BackgroundTaskApproval, BackgroundTaskControl, BackgroundTaskDetail, BackgroundTaskList,
+  BackgroundTask,
+  BackgroundTaskApproval,
+  BackgroundTaskControl,
+  BackgroundTaskDetail,
+  BackgroundTaskList,
   AgentManagedFilesPage,
   InteractiveApprovalChoice,
   DesktopProductTelemetryBridge,
   UnifiedCronJob,
-  CodexAutomationSource, CodexAutomationModel, CodexAutomationRunResult,
+  CodexAutomationSource,
+  CodexAutomationModel,
+  CodexAutomationRunResult,
   ChatCapabilities,
   ChatCacheScope,
   ChatSecretReference,
@@ -126,7 +132,14 @@ import type {
   BackendRunDetail,
   ShoggothRunDetail,
 } from "../types";
-import { fetchMemoryProviderOwnerDto, validateMemoryProviderOwnerContext, validateMemoryProviderOwnerMutation, validateMemoryProviderOwnerProfileId, validateMemoryProviderOwnerReceipt, validateMemoryProviderOwnerRecovery } from './memoryProviderOwnerDto';
+import {
+  fetchMemoryProviderOwnerDto,
+  validateMemoryProviderOwnerContext,
+  validateMemoryProviderOwnerMutation,
+  validateMemoryProviderOwnerProfileId,
+  validateMemoryProviderOwnerReceipt,
+  validateMemoryProviderOwnerRecovery,
+} from "./memoryProviderOwnerDto";
 import { isVisibleCronJob } from "../lib/cronVisibility";
 import { isVisibleRuntime } from "../lib/runtimeVisibility";
 import i18n from "i18next";
@@ -156,17 +169,20 @@ export class ApiError extends Error {
     profile?: string;
   }>;
 
-  constructor(message: string, options: {
-    status: number;
-    code?: string;
-    systemIssue?: ApiError["systemIssue"];
-    stage?: string;
-    field?: string;
-    details?: unknown;
-    safeBlockers?: ApiError["safeBlockers"];
-    canForce?: boolean;
-    safeReferences?: ApiError["safeReferences"];
-  }) {
+  constructor(
+    message: string,
+    options: {
+      status: number;
+      code?: string;
+      systemIssue?: ApiError["systemIssue"];
+      stage?: string;
+      field?: string;
+      details?: unknown;
+      safeBlockers?: ApiError["safeBlockers"];
+      canForce?: boolean;
+      safeReferences?: ApiError["safeReferences"];
+    },
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = options.status;
@@ -192,36 +208,48 @@ export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> 
     /* leave data = {} */
   }
   if (!res.ok) {
-    const source = data && typeof data === "object" ? data as Record<string, unknown> : {};
+    const source = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
     const safeBlockers = Array.isArray(source.blockers)
       ? source.blockers.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const blocker = item as Record<string, unknown>;
-        if (typeof blocker.code !== "string") return [];
-        return [{
-          code: blocker.code,
-          ...(typeof blocker.scope === "string" ? { scope: blocker.scope } : {}),
-        }];
-      })
+          if (!item || typeof item !== "object") return [];
+          const blocker = item as Record<string, unknown>;
+          if (typeof blocker.code !== "string") return [];
+          return [
+            {
+              code: blocker.code,
+              ...(typeof blocker.scope === "string" ? { scope: blocker.scope } : {}),
+            },
+          ];
+        })
       : undefined;
     const safeReferences = Array.isArray(source.references)
       ? source.references.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const reference = item as Record<string, unknown>;
-        if (typeof reference.store !== "string") return [];
-        return [{
-          store: reference.store,
-          ...(typeof reference.referenceKey === "string" ? { referenceKey: reference.referenceKey } : {}),
-          ...(typeof reference.scope === "string" ? { scope: reference.scope } : {}),
-          ...(typeof reference.agent === "string" ? { agent: reference.agent } : {}),
-          ...(typeof reference.profile === "string" ? { profile: reference.profile } : {}),
-        }];
-      })
+          if (!item || typeof item !== "object") return [];
+          const reference = item as Record<string, unknown>;
+          if (typeof reference.store !== "string") return [];
+          return [
+            {
+              store: reference.store,
+              ...(typeof reference.referenceKey === "string"
+                ? { referenceKey: reference.referenceKey }
+                : {}),
+              ...(typeof reference.scope === "string" ? { scope: reference.scope } : {}),
+              ...(typeof reference.agent === "string" ? { agent: reference.agent } : {}),
+              ...(typeof reference.profile === "string" ? { profile: reference.profile } : {}),
+            },
+          ];
+        })
       : undefined;
-    const storageFull = source.systemIssue === "STORAGE_FULL"
-      || ["ENOSPC", "EDQUOT", "SQLITE_FULL", "STORAGE_FULL"].includes(typeof source.code === "string" ? source.code : "");
-    const msg = storageFull ? i18n.t("common.diskFull")
-      : typeof source.error === "string" ? source.error : `HTTP ${res.status}`;
+    const storageFull =
+      source.systemIssue === "STORAGE_FULL" ||
+      ["ENOSPC", "EDQUOT", "SQLITE_FULL", "STORAGE_FULL"].includes(
+        typeof source.code === "string" ? source.code : "",
+      );
+    const msg = storageFull
+      ? i18n.t("common.diskFull")
+      : typeof source.error === "string"
+        ? source.error
+        : `HTTP ${res.status}`;
     if (storageFull) publishSystemIssue("STORAGE_FULL");
     throw new ApiError(msg, {
       status: res.status,
@@ -273,7 +301,14 @@ export interface CronRunsFilters {
 }
 
 // 明确列出把 "all" 当未筛选哨兵的枚举字段，不能误伤 query 字面搜索词。
-const ALL_SENTINEL_FIELDS = new Set(["backend", "enabled", "scheduleKind", "lastStatus", "status", "deliveryStatus"]);
+const ALL_SENTINEL_FIELDS = new Set([
+  "backend",
+  "enabled",
+  "scheduleKind",
+  "lastStatus",
+  "status",
+  "deliveryStatus",
+]);
 
 // 所有 Cron 查询共用同一套编码规则，避免列表与运行记录对 query="all" 解释不一致。
 function appendSearchParams(params: URLSearchParams, input: Record<string, unknown>): void {
@@ -302,15 +337,21 @@ export async function listCronJobs(filters: CronListFilters = {}): Promise<Unifi
   // The existing REST filter narrows the result by ID. Check the backend too
   // when the picker knows it, since two backends can use the same local ID.
   if (agentScopes?.length) query.agentIds = [...new Set(agentScopes.map(({ agentId }) => agentId))];
-  const { jobs } = await jsonFetch<{ jobs: UnifiedCronJob[] }>(
-    `${BASE}${searchParams(query)}`,
+  const { jobs } = await jsonFetch<{ jobs: UnifiedCronJob[] }>(`${BASE}${searchParams(query)}`);
+  return (jobs || []).filter(
+    (job) =>
+      isVisibleCronJob(job) &&
+      (!agentScopes?.length ||
+        agentScopes.some(
+          ({ backendId, agentId }) => job.backendId === backendId && job.agentId === agentId,
+        )),
   );
-  return (jobs || []).filter((job) => isVisibleCronJob(job) && (!agentScopes?.length
-    || agentScopes.some(({ backendId, agentId }) => job.backendId === backendId && job.agentId === agentId)));
 }
 
 export function getCronModels(backendId: string, agentId: string) {
-  return jsonFetch<import("../types").CronModels>(`/__api/cron/models?${new URLSearchParams({ backendId, agentId })}`);
+  return jsonFetch<import("../types").CronModels>(
+    `/__api/cron/models?${new URLSearchParams({ backendId, agentId })}`,
+  );
 }
 
 export async function getCronJobDetail(id: string): Promise<UnifiedCronJob> {
@@ -318,7 +359,11 @@ export async function getCronJobDetail(id: string): Promise<UnifiedCronJob> {
   return job;
 }
 
-export async function setCronEnabled(id: string, enabled: boolean, revision?: string): Promise<void> {
+export async function setCronEnabled(
+  id: string,
+  enabled: boolean,
+  revision?: string,
+): Promise<void> {
   await jsonFetch<{ job: UnifiedCronJob }>(jobUrl(id), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -326,7 +371,11 @@ export async function setCronEnabled(id: string, enabled: boolean, revision?: st
   });
 }
 
-export async function runCronJob(id: string, mode: "force" | "due" = "force", options?: { revision?: string; operationId?: string }): Promise<void> {
+export async function runCronJob(
+  id: string,
+  mode: "force" | "due" = "force",
+  options?: { revision?: string; operationId?: string },
+): Promise<void> {
   await jsonFetch<{ job: UnifiedCronJob | null }>(jobUrl(id, "run"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -370,7 +419,11 @@ export async function getCronRuns(id: string, filters: CronRunsFilters = {}): Pr
 // latest run. With atMs (clicked occurrence epoch ms): the run that fired for
 // that specific occurrence, so older calendar slots show their own report.
 // R342:单次运行的 Agent Trajectory;sessionKey 来自 delivery/runs 响应。
-export async function getCronRunTrajectory(id: string, sessionKey: string, runId?: string): Promise<CronRunTrajectory> {
+export async function getCronRunTrajectory(
+  id: string,
+  sessionKey: string,
+  runId?: string,
+): Promise<CronRunTrajectory> {
   const qs = new URLSearchParams({ id, action: "trajectory", sessionKey });
   if (runId) qs.set("runId", runId);
   return jsonFetch<CronRunTrajectory>(`${BASE}?${qs.toString()}`);
@@ -385,27 +438,58 @@ export function getNativeCronRunDelivery(id: string, runId: string): Promise<Cro
   return jsonFetch(`${jobUrl(id, "result")}&runId=${encodeURIComponent(runId)}`);
 }
 
-export async function runCodexAutomation(id: string, revision: string, operationId: string): Promise<{ runId: string; status: string; executionOrigin: "shoggoth" }> {
-  const { job } = await jsonFetch<{ job: { runId: string; status: string; executionOrigin: "shoggoth" } }>(jobUrl(id, "run"),
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "force", revision, operationId }) });
+export async function runCodexAutomation(
+  id: string,
+  revision: string,
+  operationId: string,
+): Promise<{ runId: string; status: string; executionOrigin: "shoggoth" }> {
+  const { job } = await jsonFetch<{
+    job: { runId: string; status: string; executionOrigin: "shoggoth" };
+  }>(jobUrl(id, "run"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: "force", revision, operationId }),
+  });
   return job;
 }
 export function getCodexAutomationSource(backend = "shoggoth"): Promise<CodexAutomationSource> {
   return jsonFetch(`/__api/cron/codex?backend=${encodeURIComponent(backend)}`);
 }
-export function getCodexAutomationModels(backend = "shoggoth"): Promise<{ models: CodexAutomationModel[]; defaultModelId: string | null }> {
+export function getCodexAutomationModels(
+  backend = "shoggoth",
+): Promise<{ models: CodexAutomationModel[]; defaultModelId: string | null }> {
   return jsonFetch(`/__api/cron/codex/models?backend=${encodeURIComponent(backend)}`);
 }
-export function getCronRunsPage(id: string, filters: CronRunsFilters = {}): Promise<{ runs: CronRun[]; nextOffset: number | null; sourceError?: string | null }> {
-  const qs = new URLSearchParams({ id, action: "runs" }); appendSearchParams(qs, { ...filters });
+export function getCronRunsPage(
+  id: string,
+  filters: CronRunsFilters = {},
+): Promise<{ runs: CronRun[]; nextOffset: number | null; sourceError?: string | null }> {
+  const qs = new URLSearchParams({ id, action: "runs" });
+  appendSearchParams(qs, { ...filters });
   return jsonFetch(`${BASE}?${qs}`);
 }
-export function getCodexCronRunResult(id: string, runId: string): Promise<CodexAutomationRunResult> {
+export function getCodexCronRunResult(
+  id: string,
+  runId: string,
+): Promise<CodexAutomationRunResult> {
   return jsonFetch(`${jobUrl(id, "result")}&runId=${encodeURIComponent(runId)}`);
 }
-export function controlCodexCronRun(id: string, input: { runId: string; operationId: string; action: "stop" | "approval" | "input" | "cancel-input";
-  requestId: string | null; choice: string | null; answers: Record<string, string> }): Promise<{ accepted: boolean; status: string }> {
-  return jsonFetch(jobUrl(id, "control"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+export function controlCodexCronRun(
+  id: string,
+  input: {
+    runId: string;
+    operationId: string;
+    action: "stop" | "approval" | "input" | "cancel-input";
+    requestId: string | null;
+    choice: string | null;
+    answers: Record<string, string>;
+  },
+): Promise<{ accepted: boolean; status: string }> {
+  return jsonFetch(jobUrl(id, "control"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
 }
 
 // Model catalog for one backend (the 模型 tab-switch page).
@@ -430,10 +514,16 @@ export function toModelCatalogSnapshot(
     throw new Error("模型目录响应缺少完整 models");
   }
   const models = wire.models.map((raw) => {
-    if (!raw || typeof raw !== "object"
-      || typeof raw.id !== "string" || !raw.id.trim()
-      || typeof raw.name !== "string" || !raw.name.trim()
-      || typeof raw.provider !== "string" || !raw.provider.trim()) {
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.id !== "string" ||
+      !raw.id.trim() ||
+      typeof raw.name !== "string" ||
+      !raw.name.trim() ||
+      typeof raw.provider !== "string" ||
+      !raw.provider.trim()
+    ) {
       throw new Error("模型目录包含非法条目");
     }
     return { ...raw, backendId: backend };
@@ -457,7 +547,9 @@ export async function getModelCatalog(
 }
 
 // 能力读取不创建 journal，也不会触发模型变更 preview。
-export async function getModelChangeCapabilities(backend: string): Promise<ModelChangeCapabilities> {
+export async function getModelChangeCapabilities(
+  backend: string,
+): Promise<ModelChangeCapabilities> {
   return jsonFetch<ModelChangeCapabilities>(
     `/__api/models/config/capabilities?backend=${encodeURIComponent(backend)}`,
   );
@@ -474,7 +566,10 @@ export async function setModelAuthProfileKey(
   backend: string,
   provider: string,
   apiKey: string,
-): Promise<ModelChangeApplyResult | { ok: boolean; id: string; activation?: { kind: string; available?: boolean } | null }> {
+): Promise<
+  | ModelChangeApplyResult
+  | { ok: boolean; id: string; activation?: { kind: string; available?: boolean } | null }
+> {
   return jsonFetch(`/__api/models/auth-profiles?backend=${encodeURIComponent(backend)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -496,7 +591,15 @@ export async function deleteModelAuthProfile(
 export async function clearModelAuthProviderKeys(
   backend: string,
   provider: string,
-): Promise<ModelChangeApplyResult | { ok: boolean; provider: string; removed?: number; activation?: { kind: string; available?: boolean } | null }> {
+): Promise<
+  | ModelChangeApplyResult
+  | {
+      ok: boolean;
+      provider: string;
+      removed?: number;
+      activation?: { kind: string; available?: boolean } | null;
+    }
+> {
   return jsonFetch(
     `/__api/models/auth-profiles?backend=${encodeURIComponent(backend)}&provider=${encodeURIComponent(provider)}&operationId=${encodeURIComponent(`auth:${crypto.randomUUID()}`)}`,
     { method: "DELETE" },
@@ -504,7 +607,9 @@ export async function clearModelAuthProviderKeys(
 }
 
 /** config-only 保存后的显式生效动作（OpenClaw = 重启网关刷新可用模型目录）。 */
-export async function activateModelConfig(backend: string): Promise<{ ok: boolean; restarted?: boolean }> {
+export async function activateModelConfig(
+  backend: string,
+): Promise<{ ok: boolean; restarted?: boolean }> {
   return jsonFetch<{ ok: boolean; restarted?: boolean }>(
     `/__api/models/config/activate?backend=${encodeURIComponent(backend)}`,
     { method: "POST" },
@@ -520,112 +625,234 @@ export async function getPendingModelChanges(backend: string): Promise<PendingMo
 }
 
 /** Closed, bounded journal identities; failure never means an empty pending list. */
-export async function getPendingModelOperationIdentities(backend: string): Promise<PendingModelOperationIdentities> {
-  const invalid = () => new ApiError("Pending model operations could not be verified.", {
-    status: 502, code: "model_pending_identities_invalid",
-  });
+export async function getPendingModelOperationIdentities(
+  backend: string,
+): Promise<PendingModelOperationIdentities> {
+  const invalid = () =>
+    new ApiError("Pending model operations could not be verified.", {
+      status: 502,
+      code: "model_pending_identities_invalid",
+    });
   const safeId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
   if (!safeId.test(backend)) throw invalid();
   let response: unknown;
-  try { response = await jsonFetch<unknown>(`/__api/models/config/pending-identities?backend=${encodeURIComponent(backend)}`); }
-  catch { throw new ApiError("Pending model operation observation is unavailable.", {
-    status: 503, code: "model_pending_identities_unavailable",
-  }); }
-  const closed = (value: unknown, required: string[], optional: string[] = []): value is Record<string, unknown> => {
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  try {
+    response = await jsonFetch<unknown>(
+      `/__api/models/config/pending-identities?backend=${encodeURIComponent(backend)}`,
+    );
+  } catch {
+    throw new ApiError("Pending model operation observation is unavailable.", {
+      status: 503,
+      code: "model_pending_identities_unavailable",
+    });
+  }
+  const closed = (
+    value: unknown,
+    required: string[],
+    optional: string[] = [],
+  ): value is Record<string, unknown> => {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype
+    )
+      return false;
     const keys = Reflect.ownKeys(value);
-    return required.every((key) => keys.includes(key)) && keys.every((key) => {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      return typeof key === "string" && [...required, ...optional].includes(key)
-        && descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
-    });
+    return (
+      required.every((key) => keys.includes(key)) &&
+      keys.every((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        return (
+          typeof key === "string" &&
+          [...required, ...optional].includes(key) &&
+          descriptor?.enumerable === true &&
+          Object.hasOwn(descriptor, "value")
+        );
+      })
+    );
   };
-  if (!closed(response, ["version", "backendId", "operations"]) || response.version !== 1
-    || response.backendId !== backend || !Array.isArray(response.operations) || response.operations.length > 512) throw invalid();
+  if (
+    !closed(response, ["version", "backendId", "operations"]) ||
+    response.version !== 1 ||
+    response.backendId !== backend ||
+    !Array.isArray(response.operations) ||
+    response.operations.length > 512
+  )
+    throw invalid();
   const seen = new Set<string>();
-  const operations: PendingModelOperationIdentities["operations"] = response.operations.map((operation: unknown) => {
-    if (!closed(operation, ["operationId", "providerKey", "status", "stage"], ["code"])
-      || typeof operation.operationId !== "string" || !safeId.test(operation.operationId)
-      || typeof operation.providerKey !== "string" || operation.providerKey.length > 128
-      || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(operation.providerKey)
-      || typeof operation.status !== "string" || !["in_progress", "partial", "blocked", "needs_secret", "cleanup_pending"].includes(operation.status)
-      || typeof operation.stage !== "string" || !safeId.test(operation.stage)
-      || (Object.hasOwn(operation, "code") && (typeof operation.code !== "string" || !safeId.test(operation.code)))
-      || seen.has(operation.operationId)) throw invalid();
-    seen.add(operation.operationId);
-    return Object.freeze({ operationId: operation.operationId, providerKey: operation.providerKey,
-      status: operation.status as PendingModelOperationIdentities["operations"][number]["status"], stage: operation.stage,
-      ...(typeof operation.code === "string" ? { code: operation.code } : {}),
-    });
-  });
+  const operations: PendingModelOperationIdentities["operations"] = response.operations.map(
+    (operation: unknown) => {
+      if (
+        !closed(operation, ["operationId", "providerKey", "status", "stage"], ["code"]) ||
+        typeof operation.operationId !== "string" ||
+        !safeId.test(operation.operationId) ||
+        typeof operation.providerKey !== "string" ||
+        operation.providerKey.length > 128 ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(operation.providerKey) ||
+        typeof operation.status !== "string" ||
+        !["in_progress", "partial", "blocked", "needs_secret", "cleanup_pending"].includes(
+          operation.status,
+        ) ||
+        typeof operation.stage !== "string" ||
+        !safeId.test(operation.stage) ||
+        (Object.hasOwn(operation, "code") &&
+          (typeof operation.code !== "string" || !safeId.test(operation.code))) ||
+        seen.has(operation.operationId)
+      )
+        throw invalid();
+      seen.add(operation.operationId);
+      return Object.freeze({
+        operationId: operation.operationId,
+        providerKey: operation.providerKey,
+        status: operation.status as PendingModelOperationIdentities["operations"][number]["status"],
+        stage: operation.stage,
+        ...(typeof operation.code === "string" ? { code: operation.code } : {}),
+      });
+    },
+  );
   return Object.freeze({ version: 1, backendId: backend, operations });
 }
 
 /** Validate a closed receipt for the exact original identity; never use a requested-ID fallback. */
-function parseModelChangeOperation(response: unknown, backend: string, operationId: string, providerKey: string): ModelChangeOperation {
-  const invalid = () => new ApiError("Model operation receipt could not be verified.", {
-    status: 502, code: "model_operation_response_invalid",
-  });
+function parseModelChangeOperation(
+  response: unknown,
+  backend: string,
+  operationId: string,
+  providerKey: string,
+): ModelChangeOperation {
+  const invalid = () =>
+    new ApiError("Model operation receipt could not be verified.", {
+      status: 502,
+      code: "model_operation_response_invalid",
+    });
   const safeId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-  if (!response || typeof response !== "object" || Array.isArray(response)
-    || Object.getPrototypeOf(response) !== Object.prototype) throw invalid();
-  const required = ["version", "backendId", "operationId", "providerKey", "status", "stage", "terminal"];
+  if (
+    !response ||
+    typeof response !== "object" ||
+    Array.isArray(response) ||
+    Object.getPrototypeOf(response) !== Object.prototype
+  )
+    throw invalid();
+  const required = [
+    "version",
+    "backendId",
+    "operationId",
+    "providerKey",
+    "status",
+    "stage",
+    "terminal",
+  ];
   const keys = Reflect.ownKeys(response);
-  if (keys.some((key) => typeof key !== "string" || ![...required, "code"].includes(key))
-    || required.some((key) => !keys.includes(key))) throw invalid();
+  if (
+    keys.some((key) => typeof key !== "string" || ![...required, "code"].includes(key)) ||
+    required.some((key) => !keys.includes(key))
+  )
+    throw invalid();
   const value: Record<string, unknown> = {};
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(response, key);
-    if (!descriptor || !Object.hasOwn(descriptor, "value") || descriptor.enumerable !== true) throw invalid();
+    if (!descriptor || !Object.hasOwn(descriptor, "value") || descriptor.enumerable !== true)
+      throw invalid();
     value[key as string] = descriptor.value;
   }
   const terminal = ["applied", "failed", "compensated"].includes(String(value.status));
-  const statuses = ["applied", "failed", "compensated", "in_progress", "partial", "blocked", "needs_secret", "cleanup_pending", "not_found"];
-  if (value.version !== 1 || value.backendId !== backend || value.operationId !== operationId
-    || value.providerKey !== providerKey || typeof value.status !== "string" || !statuses.includes(value.status)
-    || value.terminal !== terminal || typeof value.stage !== "string" || !safeId.test(value.stage)
-    || (keys.includes("code") && (typeof value.code !== "string" || !safeId.test(value.code)))) throw invalid();
+  const statuses = [
+    "applied",
+    "failed",
+    "compensated",
+    "in_progress",
+    "partial",
+    "blocked",
+    "needs_secret",
+    "cleanup_pending",
+    "not_found",
+  ];
+  if (
+    value.version !== 1 ||
+    value.backendId !== backend ||
+    value.operationId !== operationId ||
+    value.providerKey !== providerKey ||
+    typeof value.status !== "string" ||
+    !statuses.includes(value.status) ||
+    value.terminal !== terminal ||
+    typeof value.stage !== "string" ||
+    !safeId.test(value.stage) ||
+    (keys.includes("code") && (typeof value.code !== "string" || !safeId.test(value.code)))
+  )
+    throw invalid();
   // Construct a new DTO so no unverified field or original parsed object escapes.
-  return Object.freeze({ version: 1, backendId: backend, operationId, providerKey,
-    status: value.status, stage: value.stage, terminal,
+  return Object.freeze({
+    version: 1,
+    backendId: backend,
+    operationId,
+    providerKey,
+    status: value.status,
+    stage: value.stage,
+    terminal,
     ...(typeof value.code === "string" ? { code: value.code } : {}),
   }) as ModelChangeOperation;
 }
 
-async function requestOriginalModelOperation(backend: string, operationId: string, providerKey: string,
-  action: "" | "recover" | "abandon"): Promise<ModelChangeOperation> {
+async function requestOriginalModelOperation(
+  backend: string,
+  operationId: string,
+  providerKey: string,
+  action: "" | "recover" | "abandon",
+): Promise<ModelChangeOperation> {
   const safeId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-  if (!safeId.test(backend) || !safeId.test(operationId) || providerKey.length > 128
-    || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerKey)) throw new ApiError("Model operation identity could not be verified.", {
-      status: 502, code: "model_operation_response_invalid",
+  if (
+    !safeId.test(backend) ||
+    !safeId.test(operationId) ||
+    providerKey.length > 128 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerKey)
+  )
+    throw new ApiError("Model operation identity could not be verified.", {
+      status: 502,
+      code: "model_operation_response_invalid",
     });
   let response: unknown;
   try {
     response = await jsonFetch<unknown>(
       `/__api/models/config/operation${action ? `/${action}` : ""}?${new URLSearchParams({ backend, operationId, provider: providerKey })}`,
-      action ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" } : undefined,
+      action
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+        : undefined,
     );
   } catch (error) {
     // Unverified response text/details can never provide an original receipt.
     throw new ApiError("Model operation observation is unavailable.", {
-      status: error instanceof ApiError ? error.status : 0, code: "model_operation_observation_failed",
+      status: error instanceof ApiError ? error.status : 0,
+      code: "model_operation_observation_failed",
     });
   }
   return parseModelChangeOperation(response, backend, operationId, providerKey);
 }
 
 /** Journal-only observation: no retry, credential recovery or writer resume. */
-export function getModelChangeOperation(backend: string, operationId: string, providerKey: string): Promise<ModelChangeOperation> {
+export function getModelChangeOperation(
+  backend: string,
+  operationId: string,
+  providerKey: string,
+): Promise<ModelChangeOperation> {
   return requestOriginalModelOperation(backend, operationId, providerKey, "");
 }
 
 /** Explicit recovery of an existing operation; no new ID, specification or secret. */
-export function recoverModelChangeOperation(backend: string, operationId: string, providerKey: string): Promise<ModelChangeOperation> {
+export function recoverModelChangeOperation(
+  backend: string,
+  operationId: string,
+  providerKey: string,
+): Promise<ModelChangeOperation> {
   return requestOriginalModelOperation(backend, operationId, providerKey, "recover");
 }
 
 /** 用户显式放弃停在半路的原操作：结论记为失败，不回滚已写入的配置，不发送 spec 或密钥。 */
-export function abandonModelChangeOperation(backend: string, operationId: string, providerKey: string): Promise<ModelChangeOperation> {
+export function abandonModelChangeOperation(
+  backend: string,
+  operationId: string,
+  providerKey: string,
+): Promise<ModelChangeOperation> {
   return requestOriginalModelOperation(backend, operationId, providerKey, "abandon");
 }
 
@@ -651,16 +878,15 @@ export async function applyModelChange(
   previewToken: string,
   operationId: string,
 ): Promise<ModelChangeApplyResult> {
-  const result = await jsonFetch<Omit<ModelChangeApplyResult, "catalog"> & {
-    catalog?: ModelCatalogWireResponse;
-  }>(
-    `/__api/models/config/model?backend=${encodeURIComponent(backend)}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...spec, previewToken, operationId }),
-    },
-  );
+  const result = await jsonFetch<
+    Omit<ModelChangeApplyResult, "catalog"> & {
+      catalog?: ModelCatalogWireResponse;
+    }
+  >(`/__api/models/config/model?backend=${encodeURIComponent(backend)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...spec, previewToken, operationId }),
+  });
   const { catalog, ...rest } = result;
   return {
     ...rest,
@@ -676,9 +902,11 @@ async function legacyModelMutation(
   init: RequestInit,
   requestedOperationId = "",
 ): Promise<ModelChangeApplyResult> {
-  const result = await jsonFetch<Omit<ModelChangeApplyResult, "catalog"> & {
-    catalog?: ModelCatalogWireResponse;
-  }>(url, init);
+  const result = await jsonFetch<
+    Omit<ModelChangeApplyResult, "catalog"> & {
+      catalog?: ModelCatalogWireResponse;
+    }
+  >(url, init);
   const { catalog, ...rest } = result;
   return {
     ...rest,
@@ -688,21 +916,36 @@ async function legacyModelMutation(
   };
 }
 
-export async function saveModelProviderDraft(backend: string, input: {
-  providerKey: string; models: string[]; baseUrl?: string; api?: string; apiKey?: string;
-  renameTo?: string; baseHash?: string; agentId?: string; credentialScope?: "provider";
-  advanced?: Record<string, unknown>;
-}, operationId: string): Promise<ModelChangeApplyResult> {
-  return legacyModelMutation(backend, `/__api/models/config/draft?backend=${encodeURIComponent(backend)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...input, operationId }),
-  }, operationId);
+export async function saveModelProviderDraft(
+  backend: string,
+  input: {
+    providerKey: string;
+    models: string[];
+    baseUrl?: string;
+    api?: string;
+    apiKey?: string;
+    renameTo?: string;
+    baseHash?: string;
+    agentId?: string;
+    credentialScope?: "provider";
+    advanced?: Record<string, unknown>;
+  },
+  operationId: string,
+): Promise<ModelChangeApplyResult> {
+  return legacyModelMutation(
+    backend,
+    `/__api/models/config/draft?backend=${encodeURIComponent(backend)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, operationId }),
+    },
+    operationId,
+  );
 }
 
 // Active model(s) per scope (agent/profile). byScope maps agentId → modelId.
-export async function getActiveModel(
-  backend: string,
-): Promise<{
+export async function getActiveModel(backend: string): Promise<{
   byScope?: Record<string, string>;
   providerByScope?: Record<string, string>;
   active?: string;
@@ -723,7 +966,10 @@ export async function setActiveModel(
 }
 
 // Auxiliary per-task model slots (Hermes-only). provider "auto" = use main model.
-export async function getAuxiliaryModels(backend: string, profile?: string): Promise<AuxiliaryModels> {
+export async function getAuxiliaryModels(
+  backend: string,
+  profile?: string,
+): Promise<AuxiliaryModels> {
   const suffix = profile ? `&profile=${encodeURIComponent(profile)}` : "";
   return jsonFetch(`/__api/models/auxiliary?backend=${encodeURIComponent(backend)}${suffix}`);
 }
@@ -743,7 +989,11 @@ export async function setAuxiliaryModel(
 
 // ---- Hermes 模型设置整合面（官方「模型」+「提供方」，R286）----
 
-function settingsPost<T>(backend: string, action: string, body: Record<string, unknown>): Promise<T> {
+function settingsPost<T>(
+  backend: string,
+  action: string,
+  body: Record<string, unknown>,
+): Promise<T> {
   return jsonFetch<T>(`/__api/models/settings/${action}?backend=${encodeURIComponent(backend)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -752,7 +1002,10 @@ function settingsPost<T>(backend: string, action: string, body: Record<string, u
 }
 
 // 聚合快照：主模型 + 全宇宙 provider 目录（含未配置）+ 辅助槽 + MoA + 默认参数 + 后备链。
-export async function getModelSettings(backend: string, profile?: string): Promise<HermesModelSettings> {
+export async function getModelSettings(
+  backend: string,
+  profile?: string,
+): Promise<HermesModelSettings> {
   const suffix = profile ? `&profile=${encodeURIComponent(profile)}` : "";
   return jsonFetch(`/__api/models/settings?backend=${encodeURIComponent(backend)}${suffix}`);
 }
@@ -816,10 +1069,16 @@ export async function getRecommendedDefaultModel(
 
 // ---- 自定义端点（OpenAI 兼容自建端点；官方 custom-endpoints，R286）----
 
-export async function listCustomEndpoints(backend: string, profile?: string, options?: { refreshAuth?: boolean }): Promise<CustomEndpointsSnapshot> {
+export async function listCustomEndpoints(
+  backend: string,
+  profile?: string,
+  options?: { refreshAuth?: boolean },
+): Promise<CustomEndpointsSnapshot> {
   const suffix = profile ? `&profile=${encodeURIComponent(profile)}` : "";
   const auth = options?.refreshAuth === false ? "&refreshAuth=false" : "";
-  return jsonFetch(`/__api/models/endpoints?backend=${encodeURIComponent(backend)}${suffix}${auth}`);
+  return jsonFetch(
+    `/__api/models/endpoints?backend=${encodeURIComponent(backend)}${suffix}${auth}`,
+  );
 }
 
 export function saveCustomEndpoint(
@@ -881,12 +1140,17 @@ export async function addModelConfig(
   spec: AddModelSpec,
   operationId?: string,
 ): Promise<ModelChangeApplyResult> {
-  return legacyModelMutation(backend, `/__api/models/config?backend=${encodeURIComponent(backend)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // 旧新增入口同样传递显式幂等键，网络重试才能续提同一逻辑操作。
-    body: JSON.stringify({ ...spec, ...(operationId ? { operationId } : {}) }),
-  }, operationId);
+  return legacyModelMutation(
+    backend,
+    `/__api/models/config?backend=${encodeURIComponent(backend)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // 旧新增入口同样传递显式幂等键，网络重试才能续提同一逻辑操作。
+      body: JSON.stringify({ ...spec, ...(operationId ? { operationId } : {}) }),
+    },
+    operationId,
+  );
 }
 export async function removeModelConfig(
   backend: string,
@@ -905,9 +1169,12 @@ export async function removeModelConfig(
 // Browser previews have no telemetry bridge and never fall back to HTTP/fetch.
 export function getDesktopProductTelemetry(): DesktopProductTelemetryBridge | null {
   if (typeof window === "undefined") return null;
-  const bridge = (window as unknown as { openclawDesktop?: { productTelemetry?: DesktopProductTelemetryBridge } })
-    .openclawDesktop?.productTelemetry;
-  return typeof bridge?.record === "function" && typeof bridge.getSettings === "function" ? bridge : null;
+  const bridge = (
+    window as unknown as { openclawDesktop?: { productTelemetry?: DesktopProductTelemetryBridge } }
+  ).openclawDesktop?.productTelemetry;
+  return typeof bridge?.record === "function" && typeof bridge.getSettings === "function"
+    ? bridge
+    : null;
 }
 
 type DesktopSecretEnvelope<T> =
@@ -917,31 +1184,48 @@ type DesktopSecretEnvelope<T> =
 type DesktopSecretBridge = {
   getLocalSpeechStatus?: () => Promise<DesktopSecretEnvelope<LocalSpeechStatus>>;
   requestLocalSpeech?: () => Promise<DesktopSecretEnvelope<LocalSpeechStatus>>;
-  decideChatSecretDisclosure?: (sessionKey: string, disclosureId: string, choice: "original" | "retry" | "cancel") => Promise<DesktopSecretEnvelope<{ decided: boolean }>>;
-  readChatSecretResult?: (sessionKey: string, receiptId: string) => Promise<DesktopSecretEnvelope<{ status: string; result: unknown }>>;
+  decideChatSecretDisclosure?: (
+    sessionKey: string,
+    disclosureId: string,
+    choice: "original" | "retry" | "cancel",
+  ) => Promise<DesktopSecretEnvelope<{ decided: boolean }>>;
+  readChatSecretResult?: (
+    sessionKey: string,
+    receiptId: string,
+  ) => Promise<DesktopSecretEnvelope<{ status: string; result: unknown }>>;
   revealModelProviderKey?: (
     backend: string,
     providerKey: string,
-  ) => Promise<DesktopSecretEnvelope<{
-    apiKey: string | null;
-    baseUrl?: string;
-    reason?: "none" | "env" | "managed" | "remote";
-    envVar?: string;
-  }>>;
+  ) => Promise<
+    DesktopSecretEnvelope<{
+      apiKey: string | null;
+      baseUrl?: string;
+      reason?: "none" | "env" | "managed" | "remote";
+      envVar?: string;
+    }>
+  >;
   revealEnvVar?: (
     backend: string,
     key: string,
   ) => Promise<DesktopSecretEnvelope<{ value: string }>>;
-  getComputerPermissions?: () => Promise<DesktopSecretEnvelope<{
-    accessibility: boolean; screenRecording: boolean;
-  }>>;
+  getComputerPermissions?: () => Promise<
+    DesktopSecretEnvelope<{
+      accessibility: boolean;
+      screenRecording: boolean;
+    }>
+  >;
   getComputerState?: () => Promise<DesktopSecretEnvelope<import("../types").AgentComputerState>>;
   getBrowserState?: () => Promise<DesktopSecretEnvelope<import("../types").BrowserUseState>>;
-  reloadComputerPermissions?: () => Promise<DesktopSecretEnvelope<import("../types").AgentComputerState>>;
+  reloadComputerPermissions?: () => Promise<
+    DesktopSecretEnvelope<import("../types").AgentComputerState>
+  >;
   openComputerAccessibilitySettings?: () => Promise<DesktopSecretEnvelope<{ opened: boolean }>>;
-  requestComputerPermissions?: () => Promise<DesktopSecretEnvelope<{
-    accessibility: boolean; screenRecording: boolean;
-  }>>;
+  requestComputerPermissions?: () => Promise<
+    DesktopSecretEnvelope<{
+      accessibility: boolean;
+      screenRecording: boolean;
+    }>
+  >;
   openComputerScreenRecordingSettings?: () => Promise<DesktopSecretEnvelope<{ opened: boolean }>>;
 };
 
@@ -979,14 +1263,29 @@ export async function revealModelProviderKey(
 export async function updateModelProvider(
   backend: string,
   providerKey: string,
-  patch: { baseUrl?: string; apiKey?: string; api?: string; clearBaseUrl?: boolean; clearApiKey?: boolean; renameTo?: string; agentId?: string; credentialScope?: "provider"; baseHash?: string },
+  patch: {
+    baseUrl?: string;
+    apiKey?: string;
+    api?: string;
+    clearBaseUrl?: boolean;
+    clearApiKey?: boolean;
+    renameTo?: string;
+    agentId?: string;
+    credentialScope?: "provider";
+    baseHash?: string;
+  },
   operationId?: string,
 ): Promise<ModelChangeApplyResult> {
-  return legacyModelMutation(backend, `/__api/models/config?backend=${encodeURIComponent(backend)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ providerKey, ...patch, ...(operationId ? { operationId } : {}) }),
-  }, operationId);
+  return legacyModelMutation(
+    backend,
+    `/__api/models/config?backend=${encodeURIComponent(backend)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerKey, ...patch, ...(operationId ? { operationId } : {}) }),
+    },
+    operationId,
+  );
 }
 // 批量模型变更:草稿层一次提交(删除/目录改ID/目录新增,无凭证),合并为一次网关配置写。
 export async function applyModelBatch(
@@ -998,11 +1297,16 @@ export async function applyModelBatch(
   operationId?: string,
   options?: { confirmReferences: true; force?: boolean; preservePrimaryRefs?: boolean },
 ): Promise<ModelChangeApplyResult> {
-  return legacyModelMutation(backend, `/__api/models/config/batch?backend=${encodeURIComponent(backend)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items, ...(operationId ? { operationId } : {}), ...options }),
-  }, operationId);
+  return legacyModelMutation(
+    backend,
+    `/__api/models/config/batch?backend=${encodeURIComponent(backend)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items, ...(operationId ? { operationId } : {}), ...options }),
+    },
+    operationId,
+  );
 }
 // provider 凭证池（轮换 key，脱敏）。source 说明 key 从哪来（env: / gh_cli / manual…）。
 export async function listProviderCredentials(
@@ -1041,7 +1345,9 @@ export async function removeModelProvider(
 
 // env / API keys (Hermes-only). list is redacted; reveal returns plaintext.
 export async function listEnvVars(backend: string): Promise<EnvVar[]> {
-  const { vars } = await jsonFetch<{ vars: EnvVar[] }>(`/__api/env?backend=${encodeURIComponent(backend)}`);
+  const { vars } = await jsonFetch<{ vars: EnvVar[] }>(
+    `/__api/env?backend=${encodeURIComponent(backend)}`,
+  );
   return vars || [];
 }
 export async function setEnvVar(
@@ -1094,30 +1400,56 @@ function oauthPost<T>(backend: string, action: string, body: Record<string, unkn
     body: JSON.stringify(body),
   });
 }
-export async function listOAuthProviders(backend: string, { quotaOnly = false } = {}): Promise<OAuthProvidersSnapshot> {
+export async function listOAuthProviders(
+  backend: string,
+  { quotaOnly = false } = {},
+): Promise<OAuthProvidersSnapshot> {
   const query = new URLSearchParams({ backend });
   if (quotaOnly) query.set("view", "quota");
   const snap = await jsonFetch<OAuthProvidersSnapshot>(`/__api/oauth?${query}`);
   return { providers: snap.providers || [], profiles: snap.profiles || [] };
 }
-export function getOAuthProviderQuota(backend: string, provider: string, signal: AbortSignal): Promise<OAuthAccountQuota> {
+export function getOAuthProviderQuota(
+  backend: string,
+  provider: string,
+  signal: AbortSignal,
+): Promise<OAuthAccountQuota> {
   const query = new URLSearchParams({ backend, provider });
   return jsonFetch<OAuthAccountQuota>(`/__api/oauth/quota?${query}`, { signal });
 }
 export function getProviderDirectory(backend: string): Promise<ProviderDirectory> {
-  return jsonFetch<ProviderDirectory>(`/__api/models/provider-directory?backend=${encodeURIComponent(backend)}`);
+  return jsonFetch<ProviderDirectory>(
+    `/__api/models/provider-directory?backend=${encodeURIComponent(backend)}`,
+  );
 }
 export function disconnectOAuthProvider(backend: string, provider: string, profile?: string) {
-  return oauthPost<{ ok: boolean; warnings?: string[] }>(backend, "disconnect", { provider, profile });
+  return oauthPost<{ ok: boolean; warnings?: string[] }>(backend, "disconnect", {
+    provider,
+    profile,
+  });
 }
 // flow "providers" passes the chosen model provider, sign-in method and inputs.
-export function startOAuthLogin(backend: string, provider: string, profile?: string, target?: OAuthLoginTarget) {
-  return oauthPost<OAuthStartSession>(backend, "start", { provider, profile, ...(target ? { target } : {}) });
+export function startOAuthLogin(
+  backend: string,
+  provider: string,
+  profile?: string,
+  target?: OAuthLoginTarget,
+) {
+  return oauthPost<OAuthStartSession>(backend, "start", {
+    provider,
+    profile,
+    ...(target ? { target } : {}),
+  });
 }
 export function listOAuthLoginOptions(backend: string, provider: string) {
   return oauthPost<{ providers: OAuthLoginProviderOption[] }>(backend, "options", { provider });
 }
-export function saveOAuthApiKey(backend: string, provider: string, target: OAuthLoginTarget, key: string) {
+export function saveOAuthApiKey(
+  backend: string,
+  provider: string,
+  target: OAuthLoginTarget,
+  key: string,
+) {
   return oauthPost<{ ok: boolean }>(backend, "apikey", { provider, target, key });
 }
 export function submitOAuthCode(
@@ -1134,19 +1466,34 @@ export function submitOAuthCode(
     profile,
   });
 }
-export function pollOAuthSession(backend: string, provider: string, sessionId: string, profile?: string) {
+export function pollOAuthSession(
+  backend: string,
+  provider: string,
+  sessionId: string,
+  profile?: string,
+) {
   // browser flow: the sign-in page may arrive later (authUrl), with the step it
   // is on and whether the runtime already opened the browser itself.
-  return oauthPost<{ status: string; errorMessage: string; authUrl?: string | null; stage?: string | null;
-    browserOpened?: boolean; instructions?: string | null; codeRequired?: boolean }>(backend, "poll",
-    { provider, sessionId, profile });
+  return oauthPost<{
+    status: string;
+    errorMessage: string;
+    authUrl?: string | null;
+    stage?: string | null;
+    browserOpened?: boolean;
+    instructions?: string | null;
+    codeRequired?: boolean;
+  }>(backend, "poll", { provider, sessionId, profile });
 }
 export function cancelOAuthSession(backend: string, sessionId: string, profile?: string) {
   return oauthPost<{ ok: boolean }>(backend, "cancel", { sessionId, profile });
 }
 // external provider 的登录/断开命令：在系统终端里跑（host 能力，非 registry）。
 // 只发 provider + kind——命令由服务端从 oauth 目录解析，前端不经手命令串。
-export function runProviderCommandInTerminal(backend: string, provider: string, kind: "cli" | "disconnect") {
+export function runProviderCommandInTerminal(
+  backend: string,
+  provider: string,
+  kind: "cli" | "disconnect",
+) {
   return jsonFetch<{ ok: boolean; command: string }>("/__api/host/terminal", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1163,7 +1510,10 @@ export async function getUsageSeries(backend: string, range?: string): Promise<U
   );
   return series;
 }
-export async function getUsageBreakdown(backend: string, range?: string): Promise<UsageBreakdown | null> {
+export async function getUsageBreakdown(
+  backend: string,
+  range?: string,
+): Promise<UsageBreakdown | null> {
   const qs = new URLSearchParams({ backend });
   if (range) qs.set("range", range);
   const { breakdown } = await jsonFetch<{ breakdown: UsageBreakdown | null }>(
@@ -1174,42 +1524,85 @@ export async function getUsageBreakdown(backend: string, range?: string): Promis
 
 // Retired plugin audit projection, for historical tool cards only.
 export interface PluginExternalCall {
-  callId: string; backendId: "openclaw" | "hermes"; instanceId: string;
-  agentId: string; sessionId: string; runId: string | null; taskId: string | null;
-  turnId: string | null; toolCallId: string; bindingId: string; installationId: string;
-  componentId: string; connectionId: string; toolIdentity: string; toolName: string;
-  status: "pending" | "confirmed" | "rejected_before_send" | "canceled_before_send"
-    | "outcome_unknown" | "canceled_outcome_unknown";
-  cancelRequested: boolean; resultDigest: string | null; resultBytes: number | null;
-  errorCode: string | null; approvalRequestId: string | null;
+  callId: string;
+  backendId: "openclaw" | "hermes";
+  instanceId: string;
+  agentId: string;
+  sessionId: string;
+  runId: string | null;
+  taskId: string | null;
+  turnId: string | null;
+  toolCallId: string;
+  bindingId: string;
+  installationId: string;
+  componentId: string;
+  connectionId: string;
+  toolIdentity: string;
+  toolName: string;
+  status:
+    | "pending"
+    | "confirmed"
+    | "rejected_before_send"
+    | "canceled_before_send"
+    | "outcome_unknown"
+    | "canceled_outcome_unknown";
+  cancelRequested: boolean;
+  resultDigest: string | null;
+  resultBytes: number | null;
+  errorCode: string | null;
+  approvalRequestId: string | null;
   approvalOutcome: "approved" | "denied" | "expired" | "withdrawn" | null;
-  approvalUpdatedAt: number | null; createdAt: number; updatedAt: number;
+  approvalUpdatedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
 }
 export interface PluginExternalCallsPage {
   items: PluginExternalCall[];
   nextCursor: { createdAt: number; callId: string } | null;
 }
-export function getPluginExternalCalls(backendId: "all" | "openclaw" | "hermes" = "all",
-  cursor: PluginExternalCallsPage["nextCursor"] = null, limit = 10): Promise<PluginExternalCallsPage> {
+export function getPluginExternalCalls(
+  backendId: "all" | "openclaw" | "hermes" = "all",
+  cursor: PluginExternalCallsPage["nextCursor"] = null,
+  limit = 10,
+): Promise<PluginExternalCallsPage> {
   const qs = new URLSearchParams({ backendId, limit: String(limit) });
-  if (cursor) { qs.set("cursorCreatedAt", String(cursor.createdAt)); qs.set("cursorCallId", cursor.callId); }
+  if (cursor) {
+    qs.set("cursorCreatedAt", String(cursor.createdAt));
+    qs.set("cursorCallId", cursor.callId);
+  }
   return jsonFetch(`/__api/plugins/external-calls?${qs.toString()}`);
 }
 
 /** A tool card may claim an approval only when its trusted host identity has one audit row. */
 export function getPluginExternalCallForTool(input: {
-  backendId: "openclaw" | "hermes"; agentId: string; sessionId: string; toolCallId: string;
+  backendId: "openclaw" | "hermes";
+  agentId: string;
+  sessionId: string;
+  toolCallId: string;
 }): Promise<PluginExternalCallsPage> {
   const qs = new URLSearchParams({ ...input, limit: "1" });
   return jsonFetch(`/__api/plugins/external-calls?${qs.toString()}`);
 }
 
 // Skill list for one backend (the Skills tab-switch page).
-export async function selfImprovement<T>(backend: string, agentId: string,
-  action: "status" | "configure" | "request" | "history" | "skills" | "read" | "change" | "proposal" | "resolve",
-  input: Record<string, unknown> = {}): Promise<T> {
+export async function selfImprovement<T>(
+  backend: string,
+  agentId: string,
+  action:
+    | "status"
+    | "configure"
+    | "request"
+    | "history"
+    | "skills"
+    | "read"
+    | "change"
+    | "proposal"
+    | "resolve",
+  input: Record<string, unknown> = {},
+): Promise<T> {
   const { result } = await jsonFetch<{ result: T }>("/__api/skills/learning", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ backend, agentId, action, input }),
   });
   return result;
@@ -1218,19 +1611,29 @@ export async function selfImprovement<T>(backend: string, agentId: string,
 export async function listSkills(backend: string, agentId?: string): Promise<UnifiedSkill[]> {
   const qs = new URLSearchParams({ backend });
   if (agentId) qs.set("agentId", agentId);
-  const { skills } = await jsonFetch<{ skills: UnifiedSkill[] }>(
-    `/__api/skills?${qs.toString()}`,
-  );
+  const { skills } = await jsonFetch<{ skills: UnifiedSkill[] }>(`/__api/skills?${qs.toString()}`);
   return skills || [];
 }
 
-export async function listSkillsPage(backend: string, agentId: string | undefined, options: {
-  query: string; status: "" | "on" | "off"; pageIndex: number; limit: number;
-  expectedRevision: string | null;
-}): Promise<NativeSkillPage> {
-  const qs = new URLSearchParams({ backend, paged: "1",
-    query: options.query, status: options.status, page: String(options.pageIndex),
-    limit: String(options.limit) });
+export async function listSkillsPage(
+  backend: string,
+  agentId: string | undefined,
+  options: {
+    query: string;
+    status: "" | "on" | "off";
+    pageIndex: number;
+    limit: number;
+    expectedRevision: string | null;
+  },
+): Promise<NativeSkillPage> {
+  const qs = new URLSearchParams({
+    backend,
+    paged: "1",
+    query: options.query,
+    status: options.status,
+    page: String(options.pageIndex),
+    limit: String(options.limit),
+  });
   if (agentId) qs.set("agentId", agentId);
   if (options.expectedRevision) qs.set("revision", options.expectedRevision);
   const { page } = await jsonFetch<{ page: NativeSkillPage }>(`/__api/skills?${qs.toString()}`);
@@ -1238,27 +1641,50 @@ export async function listSkillsPage(backend: string, agentId: string | undefine
   return page;
 }
 
-export async function listDisabledStandaloneMcp(agentId: string, cursor = 0): Promise<DisabledStandaloneMcpPage> {
+export async function listDisabledStandaloneMcp(
+  agentId: string,
+  cursor = 0,
+): Promise<DisabledStandaloneMcpPage> {
   const qs = new URLSearchParams({ agentId, cursor: String(cursor), limit: "20" });
-  const { page } = await jsonFetch<{ page: DisabledStandaloneMcpPage }>(`/__api/mcp/standalone?${qs.toString()}`);
+  const { page } = await jsonFetch<{ page: DisabledStandaloneMcpPage }>(
+    `/__api/mcp/standalone?${qs.toString()}`,
+  );
   return page;
 }
 
-export async function rebindStandaloneMcp(input: { agentId: string; id: string; expectedRevision: number;
-  command: string; cwd: string; args: string[] }): Promise<StandaloneMcpRebindResult> {
-  const { result } = await jsonFetch<{ result: StandaloneMcpRebindResult }>("/__api/mcp/standalone", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "rebind", ...input }),
-  });
+export async function rebindStandaloneMcp(input: {
+  agentId: string;
+  id: string;
+  expectedRevision: number;
+  command: string;
+  cwd: string;
+  args: string[];
+}): Promise<StandaloneMcpRebindResult> {
+  const { result } = await jsonFetch<{ result: StandaloneMcpRebindResult }>(
+    "/__api/mcp/standalone",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "rebind", ...input }),
+    },
+  );
   return result;
 }
 
-export async function activateStandaloneMcp(input: { agentId: string; id: string; expectedRevision: number;
-  activationToken: string }): Promise<StandaloneMcpActivateResult> {
-  const { result } = await jsonFetch<{ result: StandaloneMcpActivateResult }>("/__api/mcp/standalone", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "activate", ...input }),
-  });
+export async function activateStandaloneMcp(input: {
+  agentId: string;
+  id: string;
+  expectedRevision: number;
+  activationToken: string;
+}): Promise<StandaloneMcpActivateResult> {
+  const { result } = await jsonFetch<{ result: StandaloneMcpActivateResult }>(
+    "/__api/mcp/standalone",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "activate", ...input }),
+    },
+  );
   return result;
 }
 
@@ -1350,7 +1776,12 @@ export async function previewSkill(
 // workboard manual refresh (recompute diagnostics before listing, official behavior).
 export async function getTaskBoard(
   backend: string,
-  opts?: { includeArchived?: boolean; board?: string; refreshDiagnostics?: boolean; readOnly?: boolean },
+  opts?: {
+    includeArchived?: boolean;
+    board?: string;
+    refreshDiagnostics?: boolean;
+    readOnly?: boolean;
+  },
 ): Promise<TaskBoard> {
   const qs = new URLSearchParams({ backend });
   if (opts?.includeArchived) qs.set("archived", "1");
@@ -1366,7 +1797,9 @@ export async function getFederatedTaskBoard(project?: string): Promise<Federated
   const qs = new URLSearchParams();
   if (project) qs.set("project", project);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  const { board } = await jsonFetch<{ board: FederatedTaskBoard }>(`/__api/tasks/federated${suffix}`);
+  const { board } = await jsonFetch<{ board: FederatedTaskBoard }>(
+    `/__api/tasks/federated${suffix}`,
+  );
   return board;
 }
 
@@ -1375,11 +1808,14 @@ export async function createFederatedKanbanProject(spec: {
   slug?: string;
   description?: string;
 }): Promise<FederatedKanbanProject> {
-  const { project } = await jsonFetch<{ project: FederatedKanbanProject }>("/__api/tasks/projects", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(spec),
-  });
+  const { project } = await jsonFetch<{ project: FederatedKanbanProject }>(
+    "/__api/tasks/projects",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec),
+    },
+  );
   return project;
 }
 
@@ -1388,11 +1824,11 @@ export async function deleteFederatedKanbanProject(project: string): Promise<{
   deletedTasks: number;
   deletedBoards: number;
 }> {
-  const { result } = await jsonFetch<{ result: { key: string; deletedTasks: number; deletedBoards: number } }>(
-    `/__api/tasks/projects/${encodeURIComponent(project)}`, {
-      method: "DELETE",
-    },
-  );
+  const { result } = await jsonFetch<{
+    result: { key: string; deletedTasks: number; deletedBoards: number };
+  }>(`/__api/tasks/projects/${encodeURIComponent(project)}`, {
+    method: "DELETE",
+  });
   return result;
 }
 
@@ -1427,22 +1863,46 @@ export async function moveFederatedTask(
 export async function nudgeDispatcher(
   backend: string,
   opts?: { max?: number; dryRun?: boolean },
-): Promise<{ claimed?: number; spawned?: number; spawnErrors?: number; oldestReadyAgeSeconds?: number } & Partial<WbDispatchSummary>> {
-  const { result } = await jsonFetch<{ result: { claimed?: number; spawned?: number; spawnErrors?: number; oldestReadyAgeSeconds?: number } & Partial<WbDispatchSummary> }>(
-    `/__api/tasks?backend=${encodeURIComponent(backend)}&action=dispatch`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts || {}) },
-  );
+): Promise<
+  {
+    claimed?: number;
+    spawned?: number;
+    spawnErrors?: number;
+    oldestReadyAgeSeconds?: number;
+  } & Partial<WbDispatchSummary>
+> {
+  const { result } = await jsonFetch<{
+    result: {
+      claimed?: number;
+      spawned?: number;
+      spawnErrors?: number;
+      oldestReadyAgeSeconds?: number;
+    } & Partial<WbDispatchSummary>;
+  }>(`/__api/tasks?backend=${encodeURIComponent(backend)}&action=dispatch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts || {}),
+  });
   return result;
 }
 
 // Hermes multi-board (Slice 4).
 export async function getBoards(backend: string): Promise<KanbanBoard[]> {
-  const { boards } = await jsonFetch<{ boards: KanbanBoard[] }>(`/__api/tasks/boards?backend=${encodeURIComponent(backend)}`);
+  const { boards } = await jsonFetch<{ boards: KanbanBoard[] }>(
+    `/__api/tasks/boards?backend=${encodeURIComponent(backend)}`,
+  );
   return boards || [];
 }
 export async function createBoard(
   backend: string,
-  spec: { slug: string; name?: string; description?: string; icon?: string; defaultWorkdir?: string; switch?: boolean },
+  spec: {
+    slug: string;
+    name?: string;
+    description?: string;
+    icon?: string;
+    defaultWorkdir?: string;
+    switch?: boolean;
+  },
 ): Promise<{ slug: string; name: string }> {
   const { board } = await jsonFetch<{ board: { slug: string; name: string } }>(
     `/__api/tasks/boards?backend=${encodeURIComponent(backend)}`,
@@ -1451,19 +1911,30 @@ export async function createBoard(
   return board;
 }
 export async function switchBoard(backend: string, slug: string): Promise<void> {
-  await jsonFetch(`/__api/tasks/boards/${encodeURIComponent(slug)}/switch?backend=${encodeURIComponent(backend)}`, { method: "POST" });
+  await jsonFetch(
+    `/__api/tasks/boards/${encodeURIComponent(slug)}/switch?backend=${encodeURIComponent(backend)}`,
+    { method: "POST" },
+  );
 }
 export async function updateBoard(
   backend: string,
   slug: string,
   patch: { name?: string; description?: string; icon?: string; defaultWorkdir?: string },
 ): Promise<void> {
-  await jsonFetch(`/__api/tasks/boards/${encodeURIComponent(slug)}?backend=${encodeURIComponent(backend)}`, {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
-  });
+  await jsonFetch(
+    `/__api/tasks/boards/${encodeURIComponent(slug)}?backend=${encodeURIComponent(backend)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
 }
 export async function deleteBoard(backend: string, slug: string): Promise<void> {
-  await jsonFetch(`/__api/tasks/boards/${encodeURIComponent(slug)}?backend=${encodeURIComponent(backend)}`, { method: "DELETE" });
+  await jsonFetch(
+    `/__api/tasks/boards/${encodeURIComponent(slug)}?backend=${encodeURIComponent(backend)}`,
+    { method: "DELETE" },
+  );
 }
 
 // 看板前端偏好（默认租户 / 分泳道 / 显示归档 / 渲染 markdown）。取不到 = null，UI 用自身默认。
@@ -1487,37 +1958,73 @@ export async function getBoardProfiles(backend: string): Promise<BoardProfile[]>
   );
   return profiles || [];
 }
-export async function updateBoardProfile(backend: string, name: string, description: string): Promise<void> {
-  await jsonFetch(`/__api/tasks/profiles/${encodeURIComponent(name)}?backend=${encodeURIComponent(backend)}`, {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ description }),
-  });
+export async function updateBoardProfile(
+  backend: string,
+  name: string,
+  description: string,
+): Promise<void> {
+  await jsonFetch(
+    `/__api/tasks/profiles/${encodeURIComponent(name)}?backend=${encodeURIComponent(backend)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ description }),
+    },
+  );
 }
 export async function describeBoardProfileAuto(
-  backend: string, name: string, overwrite = true,
+  backend: string,
+  name: string,
+  overwrite = true,
 ): Promise<{ ok: boolean; reason?: string; description?: string }> {
-  const { result } = await jsonFetch<{ result: { ok: boolean; reason?: string; description?: string } }>(
+  const { result } = await jsonFetch<{
+    result: { ok: boolean; reason?: string; description?: string };
+  }>(
     `/__api/tasks/profiles/${encodeURIComponent(name)}/describe-auto?backend=${encodeURIComponent(backend)}`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ overwrite }) },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overwrite }),
+    },
   );
   return result;
 }
 
 // 附件。上传把文件字节直接当请求体发（服务端再组 multipart 给上游）；
 // 下载走浏览器原生导航（attachmentUrl），无需在 JS 里搬二进制。
-export async function listTaskAttachments(backend: string, id: string, board?: string): Promise<TaskAttachment[]> {
+export async function listTaskAttachments(
+  backend: string,
+  id: string,
+  board?: string,
+): Promise<TaskAttachment[]> {
   const qs = new URLSearchParams({ backend, id });
   if (board) qs.set("board", board);
-  const { attachments } = await jsonFetch<{ attachments: TaskAttachment[] }>(`/__api/tasks/attachments?${qs.toString()}`);
+  const { attachments } = await jsonFetch<{ attachments: TaskAttachment[] }>(
+    `/__api/tasks/attachments?${qs.toString()}`,
+  );
   return attachments || [];
 }
 export async function uploadTaskAttachment(
-  backend: string, id: string, file: File, board?: string,
+  backend: string,
+  id: string,
+  file: File,
+  board?: string,
 ): Promise<TaskAttachment> {
-  const qs = new URLSearchParams({ backend, id, filename: file.name, contentType: file.type || "application/octet-stream" });
-  if (board) qs.set("board", board);
-  const { attachment } = await jsonFetch<{ attachment: TaskAttachment }>(`/__api/tasks/attachments?${qs.toString()}`, {
-    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+  const qs = new URLSearchParams({
+    backend,
+    id,
+    filename: file.name,
+    contentType: file.type || "application/octet-stream",
   });
+  if (board) qs.set("board", board);
+  const { attachment } = await jsonFetch<{ attachment: TaskAttachment }>(
+    `/__api/tasks/attachments?${qs.toString()}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    },
+  );
   return attachment;
 }
 export function taskAttachmentUrl(backend: string, attachmentId: string, board?: string): string {
@@ -1525,31 +2032,52 @@ export function taskAttachmentUrl(backend: string, attachmentId: string, board?:
   if (board) qs.set("board", board);
   return `/__api/tasks/attachments/${encodeURIComponent(attachmentId)}?${qs.toString()}`;
 }
-export async function deleteTaskAttachment(backend: string, attachmentId: string, board?: string): Promise<void> {
+export async function deleteTaskAttachment(
+  backend: string,
+  attachmentId: string,
+  board?: string,
+): Promise<void> {
   await jsonFetch(taskAttachmentUrl(backend, attachmentId, board), { method: "DELETE" });
 }
 
 // 每任务的 home 频道通知订阅（无已配置平台时返回空数组 → 整区不渲染）。
-export async function getTaskHomeChannels(backend: string, id: string, board?: string): Promise<TaskHomeChannel[]> {
+export async function getTaskHomeChannels(
+  backend: string,
+  id: string,
+  board?: string,
+): Promise<TaskHomeChannel[]> {
   const qs = new URLSearchParams({ backend, id });
   if (board) qs.set("board", board);
-  const { channels } = await jsonFetch<{ channels: TaskHomeChannel[] }>(`/__api/tasks/home-channels?${qs.toString()}`);
+  const { channels } = await jsonFetch<{ channels: TaskHomeChannel[] }>(
+    `/__api/tasks/home-channels?${qs.toString()}`,
+  );
   return channels || [];
 }
 export async function setTaskHomeSubscription(
-  backend: string, id: string, platform: string, subscribed: boolean, board?: string,
+  backend: string,
+  id: string,
+  platform: string,
+  subscribed: boolean,
+  board?: string,
 ): Promise<void> {
   const qs = new URLSearchParams({ backend, id, platform });
   if (board) qs.set("board", board);
-  await jsonFetch(`/__api/tasks/home-channels?${qs.toString()}`, { method: subscribed ? "POST" : "DELETE" });
+  await jsonFetch(`/__api/tasks/home-channels?${qs.toString()}`, {
+    method: subscribed ? "POST" : "DELETE",
+  });
 }
 
 // Hermes orchestration (Slice 5).
 export async function getOrchestration(backend: string): Promise<Orchestration> {
-  const { orchestration } = await jsonFetch<{ orchestration: Orchestration }>(`/__api/tasks/orchestration?backend=${encodeURIComponent(backend)}`);
+  const { orchestration } = await jsonFetch<{ orchestration: Orchestration }>(
+    `/__api/tasks/orchestration?backend=${encodeURIComponent(backend)}`,
+  );
   return orchestration;
 }
-export async function setOrchestration(backend: string, patch: Partial<Orchestration>): Promise<Orchestration> {
+export async function setOrchestration(
+  backend: string,
+  patch: Partial<Orchestration>,
+): Promise<Orchestration> {
   const { orchestration } = await jsonFetch<{ orchestration: Orchestration }>(
     `/__api/tasks/orchestration?backend=${encodeURIComponent(backend)}`,
     { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) },
@@ -1560,19 +2088,41 @@ export async function setOrchestration(backend: string, patch: Partial<Orchestra
 // Detail-drawer extras (Slice 6). Link ops carry parent/child in the body; the URL
 // id= is only there to satisfy the task-action route shape. 可选尾参 board：
 // Hermes 多板的目标板 slug（KAN-005/006），缺省 = 服务端 current 板。
-export async function addTaskLink(backend: string, parent: string, child: string, board?: string): Promise<void> {
+export async function addTaskLink(
+  backend: string,
+  parent: string,
+  child: string,
+  board?: string,
+): Promise<void> {
   await jsonFetch(`${taskUrl(backend, parent, board)}&action=link`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent, child }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parent, child }),
   });
 }
-export async function removeTaskLink(backend: string, parent: string, child: string, board?: string): Promise<void> {
+export async function removeTaskLink(
+  backend: string,
+  parent: string,
+  child: string,
+  board?: string,
+): Promise<void> {
   await jsonFetch(`${taskUrl(backend, parent, board)}&action=unlink`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent, child }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parent, child }),
   });
 }
-export async function reassignTask(backend: string, id: string, assignee: string, reclaim?: boolean, board?: string): Promise<void> {
+export async function reassignTask(
+  backend: string,
+  id: string,
+  assignee: string,
+  reclaim?: boolean,
+  board?: string,
+): Promise<void> {
   await jsonFetch(`${taskUrl(backend, id, board)}&action=reassign`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assignee, reclaim }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ assignee, reclaim }),
   });
 }
 export async function reclaimTask(backend: string, id: string, board?: string): Promise<void> {
@@ -1590,14 +2140,26 @@ export async function bulkUpdateTasks(
 ): Promise<BulkTaskResult> {
   const { result } = await jsonFetch<{ result: BulkTaskResult }>(
     `${taskUrl(backend, undefined, board)}&action=bulk`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, patch }) },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids, patch }),
+    },
   );
   return result;
 }
-export async function bulkDeleteTasks(backend: string, ids: string[], board?: string): Promise<BulkTaskResult> {
+export async function bulkDeleteTasks(
+  backend: string,
+  ids: string[],
+  board?: string,
+): Promise<BulkTaskResult> {
   const { result } = await jsonFetch<{ result: BulkTaskResult }>(
     `${taskUrl(backend, undefined, board)}&action=bulkDelete`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    },
   );
   return result;
 }
@@ -1609,7 +2171,11 @@ function taskUrl(backend: string, id?: string, board?: string): string {
   if (board) qs.set("board", board);
   return `/__api/tasks?${qs.toString()}`;
 }
-export async function getTask(backend: string, id: string, board?: string): Promise<UnifiedTaskDetail> {
+export async function getTask(
+  backend: string,
+  id: string,
+  board?: string,
+): Promise<UnifiedTaskDetail> {
   const { task } = await jsonFetch<{ task: UnifiedTaskDetail }>(taskUrl(backend, id, board));
   return task;
 }
@@ -1618,14 +2184,17 @@ export async function createTask(
   spec: TaskInput,
   board?: string,
 ): Promise<UnifiedTaskDetail> {
-  const { task } = await jsonFetch<{ task: UnifiedTaskDetail }>(taskUrl(backend, undefined, board), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // Native boards bind by body.boardId; Hermes binds by the query-string board
-    // option. Send the same opaque identity through both protocol boundaries so
-    // descriptor-selected backends can consume the representation they own.
-    body: JSON.stringify({ ...spec, ...(board ? { boardId: board } : {}) }),
-  });
+  const { task } = await jsonFetch<{ task: UnifiedTaskDetail }>(
+    taskUrl(backend, undefined, board),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // Native boards bind by body.boardId; Hermes binds by the query-string board
+      // option. Send the same opaque identity through both protocol boundaries so
+      // descriptor-selected backends can consume the representation they own.
+      body: JSON.stringify({ ...spec, ...(board ? { boardId: board } : {}) }),
+    },
+  );
   return task;
 }
 export async function updateTask(
@@ -1653,14 +2222,22 @@ export async function moveTask(
   // 移到 done 时的完成摘要（写进 result+summary，官方强制要求）。
   completion?: { result?: string; summary?: string },
 ): Promise<UnifiedTaskDetail> {
-  const { task } = await jsonFetch<{ task: UnifiedTaskDetail }>(`${taskUrl(backend, id, board)}&action=move`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status, position, ...(completion || {}) }),
-  });
+  const { task } = await jsonFetch<{ task: UnifiedTaskDetail }>(
+    `${taskUrl(backend, id, board)}&action=move`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, position, ...(completion || {}) }),
+    },
+  );
   return task;
 }
-export async function archiveTask(backend: string, id: string, archived = true, board?: string): Promise<void> {
+export async function archiveTask(
+  backend: string,
+  id: string,
+  archived = true,
+  board?: string,
+): Promise<void> {
   await jsonFetch(`${taskUrl(backend, id, board)}&action=archive`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1674,11 +2251,18 @@ export async function runTask(
   mode: WorkboardRunMode,
   options?: { retryOf?: string },
 ): Promise<TaskRunResult> {
-  const { result } = await jsonFetch<{ result: TaskRunResult }>(`${taskUrl(backend, id)}&action=run`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ engine, mode, ...(options?.retryOf ? { retryOf: options.retryOf } : {}) }),
-  });
+  const { result } = await jsonFetch<{ result: TaskRunResult }>(
+    `${taskUrl(backend, id)}&action=run`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        engine,
+        mode,
+        ...(options?.retryOf ? { retryOf: options.retryOf } : {}),
+      }),
+    },
+  );
   return result || {};
 }
 // Append a comment (Hermes kanban).
@@ -1703,7 +2287,9 @@ export async function getTaskDiagnostics(
   const qs = new URLSearchParams({ backend, action: "diagnostics" });
   if (opts?.board) qs.set("board", opts.board);
   if (opts?.severity) qs.set("severity", opts.severity);
-  const { diagnostics } = await jsonFetch<{ diagnostics: TaskDiagnosticsRow[] | null }>(`/__api/tasks?${qs.toString()}`);
+  const { diagnostics } = await jsonFetch<{ diagnostics: TaskDiagnosticsRow[] | null }>(
+    `/__api/tasks?${qs.toString()}`,
+  );
   return diagnostics;
 }
 // Run a task action: "specify" | "decompose" (Hermes; LLM-backed, slow),
@@ -1714,31 +2300,52 @@ export async function taskAction(
   action: "specify" | "decompose" | "unblock" | "stop",
   board?: string,
 ): Promise<{ ok?: boolean; reason?: string; new_title?: string }> {
-  const { result } = await jsonFetch<{ result: { ok?: boolean; reason?: string; new_title?: string } }>(
-    `${taskUrl(backend, id, board)}&action=${action}`,
-    { method: "POST" },
-  );
+  const { result } = await jsonFetch<{
+    result: { ok?: boolean; reason?: string; new_title?: string };
+  }>(`${taskUrl(backend, id, board)}&action=${action}`, { method: "POST" });
   return result || {};
 }
 
 // Host-level CLI scan (local-only, no backend).
-export async function getRuntimeStatuses({ forAgentCreation = false, signal }: { forAgentCreation?: boolean; signal?: AbortSignal } = {}): Promise<import("../types").RuntimeStatus[]> {
+export async function getRuntimeStatuses({
+  forAgentCreation = false,
+  signal,
+}: {
+  forAgentCreation?: boolean;
+  signal?: AbortSignal;
+} = {}): Promise<import("../types").RuntimeStatus[]> {
   const query = forAgentCreation ? "?view=agent-create" : "";
-  const { runtimes } = await jsonFetch<{ runtimes: import("../types").RuntimeStatus[] }>(`/__api/runtime-status${query}`, { signal });
+  const { runtimes } = await jsonFetch<{ runtimes: import("../types").RuntimeStatus[] }>(
+    `/__api/runtime-status${query}`,
+    { signal },
+  );
   return runtimes.filter((runtime) => isVisibleRuntime(runtime.runtime));
 }
 
-export function getRuntimeCliVersion(backend: string, runtime: string, check: "installed" | "latest" | "refresh") {
-  return jsonFetch<import("../types").RuntimeCliVersion>(`/__api/runtime-cli-version?${new URLSearchParams({ backend, runtime, check })}`);
+export function getRuntimeCliVersion(
+  backend: string,
+  runtime: string,
+  check: "installed" | "latest" | "refresh",
+) {
+  return jsonFetch<import("../types").RuntimeCliVersion>(
+    `/__api/runtime-cli-version?${new URLSearchParams({ backend, runtime, check })}`,
+  );
 }
 
 export function runtimeCliUpdater() {
   if (typeof window === "undefined") return undefined;
-  const host = window as unknown as { openclawDesktop?: {
-    updateRuntimeCli?: (backend: string, runtime: string, offer: string) => Promise<{
-      result?: import("../types").RuntimeCliVersion; error?: string;
-    }>;
-  } };
+  const host = window as unknown as {
+    openclawDesktop?: {
+      updateRuntimeCli?: (
+        backend: string,
+        runtime: string,
+        offer: string,
+      ) => Promise<{
+        result?: import("../types").RuntimeCliVersion;
+        error?: string;
+      }>;
+    };
+  };
   return host.openclawDesktop?.updateRuntimeCli;
 }
 
@@ -1748,14 +2355,11 @@ export async function getClis(): Promise<{ tools: CliTool[]; categories: CliCate
 }
 // Lazy version resolution for one tool (runs the binary; slow, on-demand).
 export async function getCliVersion(path: string): Promise<string | null> {
-  const { version } = await jsonFetch<{ version: string | null }>(
-    `/__api/cli/version`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
-    },
-  );
+  const { version } = await jsonFetch<{ version: string | null }>(`/__api/cli/version`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
   return version;
 }
 // Reveal the binary in the OS file manager (Electron only; 501 elsewhere).
@@ -1789,7 +2393,10 @@ export async function revealAttachment(name: string, src: string): Promise<void>
   if (src.startsWith("/__api/inspirations/media?")) {
     const query = new URLSearchParams(src.slice(src.indexOf("?") + 1));
     if (query.get("local") === "1" && query.has("id")) {
-      const { ok } = await jsonFetch<{ ok: boolean }>(`/__api/inspirations/media/reveal?id=${encodeURIComponent(query.get("id")!)}`, { method: "POST" });
+      const { ok } = await jsonFetch<{ ok: boolean }>(
+        `/__api/inspirations/media/reveal?id=${encodeURIComponent(query.get("id")!)}`,
+        { method: "POST" },
+      );
       if (!ok) throw new Error("reveal failed");
       return;
     }
@@ -1797,9 +2404,14 @@ export async function revealAttachment(name: string, src: string): Promise<void>
   const response = await fetch(src);
   if (!response.ok) throw new Error(`File unavailable (${response.status})`);
   const bytes = await response.blob();
-  await jsonFetch<{ ok: boolean }>(`/__api/host/reveal-attachment?name=${encodeURIComponent(name)}`, {
-    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes,
-  });
+  await jsonFetch<{ ok: boolean }>(
+    `/__api/host/reveal-attachment?name=${encodeURIComponent(name)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: bytes,
+    },
+  );
 }
 
 // 在系统文件管理器中定位文件，供聊天、详情和产物入口共用。
@@ -1854,7 +2466,8 @@ export async function listAgents(
   const { agents } = await jsonFetch<{ agents: UnifiedAgent[] }>(
     `/__api/agents?backend=${encodeURIComponent(backend)}&lifecycle=${encodeURIComponent(lifecycle)}`,
   );
-  return backend === "shoggoth" ? (agents || []).filter((agent) => !agent.runtime || isVisibleRuntime(agent.runtime))
+  return backend === "shoggoth"
+    ? (agents || []).filter((agent) => !agent.runtime || isVisibleRuntime(agent.runtime))
     : agents || [];
 }
 
@@ -1865,21 +2478,40 @@ export async function getAgent(backend: string, id: string): Promise<UnifiedAgen
   const { agent } = await jsonFetch<{ agent: UnifiedAgentDetail }>(agentUrl(backend, id));
   return agent;
 }
-export async function getAgentModels(backend: string, id: string): Promise<import("../types").AgentModelCatalog> {
-  const catalog = await jsonFetch<import("../types").AgentModelCatalog>(agentUrl(backend, id, "/models"));
-  if (!Array.isArray(catalog?.models) || (catalog.defaultModel !== null && typeof catalog.defaultModel !== "string")) {
+export async function getAgentModels(
+  backend: string,
+  id: string,
+): Promise<import("../types").AgentModelCatalog> {
+  const catalog = await jsonFetch<import("../types").AgentModelCatalog>(
+    agentUrl(backend, id, "/models"),
+  );
+  if (
+    !Array.isArray(catalog?.models) ||
+    (catalog.defaultModel !== null && typeof catalog.defaultModel !== "string")
+  ) {
     throw new Error("Agent model catalog response is invalid");
   }
-  return { ...catalog, models: catalog.models.map(model => {
-    if (!model || typeof model.id !== "string" || !model.id.trim()
-      || typeof model.name !== "string" || !model.name.trim()
-      || typeof model.provider !== "string" || !model.provider.trim()) {
-      throw new Error("Agent model catalog contains an invalid choice");
-    }
-    return { ...model, backendId: backend };
-  }) };
+  return {
+    ...catalog,
+    models: catalog.models.map((model) => {
+      if (
+        !model ||
+        typeof model.id !== "string" ||
+        !model.id.trim() ||
+        typeof model.name !== "string" ||
+        !model.name.trim() ||
+        typeof model.provider !== "string" ||
+        !model.provider.trim()
+      ) {
+        throw new Error("Agent model catalog contains an invalid choice");
+      }
+      return { ...model, backendId: backend };
+    }),
+  };
 }
-export function getAgentCreationModels(backend: string): Promise<import("../types").AgentCreationModels> {
+export function getAgentCreationModels(
+  backend: string,
+): Promise<import("../types").AgentCreationModels> {
   return jsonFetch(`/__api/agent-creation-models?backend=${encodeURIComponent(backend)}`);
 }
 export async function createAgent(backend: string, spec: AgentInput): Promise<unknown> {
@@ -1890,7 +2522,11 @@ export async function createAgent(backend: string, spec: AgentInput): Promise<un
   };
   const { result } = await jsonFetch<{ result: unknown }>(
     `/__api/agents?backend=${encodeURIComponent(backend)}`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
   );
   return result;
 }
@@ -1916,9 +2552,12 @@ export async function deleteAgent(
 ): Promise<void> {
   const operationId = options.operationId || `agent-archive-${globalThis.crypto.randomUUID()}`;
   const createdAt = options.createdAt ?? Date.now();
-  const suffix = `&operationId=${encodeURIComponent(operationId)}`
-    + `&createdAt=${createdAt}`
-    + (options.expectedUpdatedAt === undefined ? "" : `&expectedUpdatedAt=${options.expectedUpdatedAt}`);
+  const suffix =
+    `&operationId=${encodeURIComponent(operationId)}` +
+    `&createdAt=${createdAt}` +
+    (options.expectedUpdatedAt === undefined
+      ? ""
+      : `&expectedUpdatedAt=${options.expectedUpdatedAt}`);
   await jsonFetch(agentUrl(backend, id) + suffix, { method: "DELETE" });
 }
 export async function restoreAgent(
@@ -1953,8 +2592,9 @@ export async function setAgentFile(
   content: string,
   expectedRevision?: number | string,
 ): Promise<{ id?: string; definitionRevision?: number; fileRevision?: string } | undefined> {
-  const { result } = await jsonFetch<{ result?: { id?: string; definitionRevision?: number; fileRevision?: string } }>(
-    agentUrl(backend, id, "/file") + `&file=${encodeURIComponent(file)}`, {
+  const { result } = await jsonFetch<{
+    result?: { id?: string; definitionRevision?: number; fileRevision?: string };
+  }>(agentUrl(backend, id, "/file") + `&file=${encodeURIComponent(file)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content, expectedRevision, reason: "agents-ui" }),
@@ -1962,91 +2602,236 @@ export async function setAgentFile(
   return result;
 }
 
-export async function getAgentDefinition(backend: string, id: string): Promise<import("../types").AgentDefinitionState> {
+export async function getAgentDefinition(
+  backend: string,
+  id: string,
+): Promise<import("../types").AgentDefinitionState> {
   const { definition } = await jsonFetch<{ definition: import("../types").AgentDefinitionState }>(
     agentUrl(backend, id, "/definition"),
   );
   return definition;
 }
 
-export function getAgentRuntimeBindings(backend: string, id: string): Promise<import("../types").AgentRuntimeBindingsSnapshot> {
+export function getAgentRuntimeBindings(
+  backend: string,
+  id: string,
+): Promise<import("../types").AgentRuntimeBindingsSnapshot> {
   return jsonFetch(agentUrl(backend, id, "/runtime-bindings"));
 }
-export function getAgentDefaultModels(backend: string, id: string,
-  { defaultBindingOnly = false } = {}): Promise<import("../types").AgentDefaultModels> {
+export function getAgentDefaultModels(
+  backend: string,
+  id: string,
+  { defaultBindingOnly = false } = {},
+): Promise<import("../types").AgentDefaultModels> {
   const url = agentUrl(backend, id, "/default-model");
   return jsonFetch(defaultBindingOnly ? `${url}&scope=default` : url);
 }
-export function selectAgentDefaultModel(backend: string, id: string,
-  input: import("../types").AgentDefaultModelSelection & { model: string }): Promise<import("../types").AgentDefaultModelSelection> {
+export function selectAgentDefaultModel(
+  backend: string,
+  id: string,
+  input: import("../types").AgentDefaultModelSelection & { model: string },
+): Promise<import("../types").AgentDefaultModelSelection> {
   return jsonFetch(agentUrl(backend, id, "/default-model"), {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
 }
-export function getAgentRuntimePolicy(backend: string, id: string): Promise<import("../types").RuntimeSelectionPolicy> {
+export function getAgentRuntimePolicy(
+  backend: string,
+  id: string,
+): Promise<import("../types").RuntimeSelectionPolicy> {
   return jsonFetch(agentUrl(backend, id, "/runtime-policy"));
 }
-export function compactConversation(backend: string, id: string, sessionKey: string, operationId: string): Promise<{ runId: string | null; status: string }> {
-  return jsonFetch(`${agentUrl(backend, id, "/context")}&sessionKey=${encodeURIComponent(sessionKey)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operationId }),
+export function compactConversation(
+  backend: string,
+  id: string,
+  sessionKey: string,
+  operationId: string,
+): Promise<{ runId: string | null; status: string }> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/context")}&sessionKey=${encodeURIComponent(sessionKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operationId }),
+    },
+  );
+}
+export function resumeChatAfterSummaryTimeout(
+  backend: string,
+  id: string,
+  sessionKey: string,
+  runId: string,
+): Promise<{ runId: string; status: string }> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/context")}&sessionKey=${encodeURIComponent(sessionKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runId }),
+    },
+  );
+}
+export function setAgentRuntimePolicy(
+  backend: string,
+  id: string,
+  policy: import("../types").RuntimeSelectionPolicy,
+): Promise<import("../types").RuntimeSelectionPolicy> {
+  return jsonFetch(agentUrl(backend, id, "/runtime-policy"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(policy),
   });
 }
-export function resumeChatAfterSummaryTimeout(backend: string, id: string, sessionKey: string, runId: string): Promise<{ runId: string; status: string }> {
-  return jsonFetch(`${agentUrl(backend, id, "/context")}&sessionKey=${encodeURIComponent(sessionKey)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId }),
-  });
+export function getSessionRuntime(
+  backend: string,
+  id: string,
+  key: string,
+): Promise<import("../types").SessionRuntimeSnapshot> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/session-runtime")}&sessionKey=${encodeURIComponent(key)}`,
+  );
 }
-export function setAgentRuntimePolicy(backend: string, id: string, policy: import("../types").RuntimeSelectionPolicy): Promise<import("../types").RuntimeSelectionPolicy> {
-  return jsonFetch(agentUrl(backend, id, "/runtime-policy"), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(policy) });
+export function prewarmChatSession(
+  backend: string,
+  id: string,
+  key: string,
+  signal?: AbortSignal,
+): Promise<{ supported: boolean; state: string }> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/chat-prewarm")}&sessionKey=${encodeURIComponent(key)}`,
+    { method: "POST", signal },
+  );
 }
-export function getSessionRuntime(backend: string, id: string, key: string): Promise<import("../types").SessionRuntimeSnapshot> {
-  return jsonFetch(`${agentUrl(backend, id, "/session-runtime")}&sessionKey=${encodeURIComponent(key)}`);
+export function getSessionMemoryStatus(
+  backend: string,
+  id: string,
+  key: string,
+  includeTrace = false,
+  signal?: AbortSignal,
+): Promise<import("../types").SessionMemoryStatus> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/memory-status")}&sessionKey=${encodeURIComponent(key)}&trace=${includeTrace ? "1" : "0"}`,
+    { signal },
+  );
 }
-export function prewarmChatSession(backend: string, id: string, key: string, signal?: AbortSignal): Promise<{ supported: boolean; state: string }> {
-  return jsonFetch(`${agentUrl(backend, id, "/chat-prewarm")}&sessionKey=${encodeURIComponent(key)}`, { method: "POST", signal });
+export function getSessionRuntimeModels(
+  backend: string,
+  id: string,
+  key: string,
+  signal?: AbortSignal,
+): Promise<import("../types").SessionRuntimeModels> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/runtime-models")}&sessionKey=${encodeURIComponent(key)}`,
+    { signal },
+  );
 }
-export function getSessionMemoryStatus(backend: string, id: string, key: string, includeTrace = false, signal?: AbortSignal): Promise<import("../types").SessionMemoryStatus> {
-  return jsonFetch(`${agentUrl(backend, id, "/memory-status")}&sessionKey=${encodeURIComponent(key)}&trace=${includeTrace ? "1" : "0"}`, { signal });
+export function selectSessionRuntimeModel(
+  backend: string,
+  id: string,
+  key: string,
+  input: {
+    bindingId: string;
+    model: string;
+    revision: number;
+    acceptAdjustments: boolean;
+    modelProviderRef?: string;
+  },
+): Promise<import("../types").SessionRuntimeSnapshot> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/runtime-models")}&sessionKey=${encodeURIComponent(key)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    },
+  );
 }
-export function getSessionRuntimeModels(backend: string, id: string, key: string, signal?: AbortSignal): Promise<import("../types").SessionRuntimeModels> {
-  return jsonFetch(`${agentUrl(backend, id, "/runtime-models")}&sessionKey=${encodeURIComponent(key)}`, { signal });
+export function switchSessionRuntime(
+  backend: string,
+  id: string,
+  key: string,
+  input: { bindingId: string; revision: number; acceptAdjustments: boolean },
+): Promise<import("../types").SessionRuntimeSnapshot> {
+  return jsonFetch(
+    `${agentUrl(backend, id, "/session-runtime")}&sessionKey=${encodeURIComponent(key)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
 }
-export function selectSessionRuntimeModel(backend: string, id: string, key: string,
-  input: { bindingId: string; model: string; revision: number; acceptAdjustments: boolean; modelProviderRef?: string }): Promise<import("../types").SessionRuntimeSnapshot> {
-  return jsonFetch(`${agentUrl(backend, id, "/runtime-models")}&sessionKey=${encodeURIComponent(key)}`, {
-    method: "PUT", body: JSON.stringify(input),
-  });
-}
-export function switchSessionRuntime(backend: string, id: string, key: string,
-  input: { bindingId: string; revision: number; acceptAdjustments: boolean }): Promise<import("../types").SessionRuntimeSnapshot> {
-  return jsonFetch(`${agentUrl(backend, id, "/session-runtime")}&sessionKey=${encodeURIComponent(key)}`, {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-  });
-}
-function mutateAgentRuntimeBinding(backend: string, id: string, suffix: string, method: string, input: unknown): Promise<import("../types").AgentRuntimeBindingMutation> {
+function mutateAgentRuntimeBinding(
+  backend: string,
+  id: string,
+  suffix: string,
+  method: string,
+  input: unknown,
+): Promise<import("../types").AgentRuntimeBindingMutation> {
   return jsonFetch(agentUrl(backend, id, `/runtime-bindings${suffix}`), {
-    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
 }
-export function addAgentRuntimeBinding(backend: string, id: string, spec: import("../types").AgentRuntimeBindingSpec,
-  options: { operationId: string; revision: number }) {
+export function addAgentRuntimeBinding(
+  backend: string,
+  id: string,
+  spec: import("../types").AgentRuntimeBindingSpec,
+  options: { operationId: string; revision: number },
+) {
   return mutateAgentRuntimeBinding(backend, id, "", "POST", { spec, ...options });
 }
-export function updateAgentRuntimeBinding(backend: string, id: string, bindingId: string,
-  patch: import("../types").AgentRuntimeBindingPatch, options: { revision: number }) {
-  return mutateAgentRuntimeBinding(backend, id, `/${encodeURIComponent(bindingId)}`, "PATCH", { patch, ...options });
+export function updateAgentRuntimeBinding(
+  backend: string,
+  id: string,
+  bindingId: string,
+  patch: import("../types").AgentRuntimeBindingPatch,
+  options: { revision: number },
+) {
+  return mutateAgentRuntimeBinding(backend, id, `/${encodeURIComponent(bindingId)}`, "PATCH", {
+    patch,
+    ...options,
+  });
 }
-export function removeAgentRuntimeBinding(backend: string, id: string, bindingId: string, options: { revision: number }) {
-  return mutateAgentRuntimeBinding(backend, id, `/${encodeURIComponent(bindingId)}`, "DELETE", options);
+export function removeAgentRuntimeBinding(
+  backend: string,
+  id: string,
+  bindingId: string,
+  options: { revision: number },
+) {
+  return mutateAgentRuntimeBinding(
+    backend,
+    id,
+    `/${encodeURIComponent(bindingId)}`,
+    "DELETE",
+    options,
+  );
 }
-export function setAgentDefaultBinding(backend: string, id: string, bindingId: string, options: { revision: number }) {
-  return mutateAgentRuntimeBinding(backend, id, `/${encodeURIComponent(bindingId)}/default`, "POST", options);
+export function setAgentDefaultBinding(
+  backend: string,
+  id: string,
+  bindingId: string,
+  options: { revision: number },
+) {
+  return mutateAgentRuntimeBinding(
+    backend,
+    id,
+    `/${encodeURIComponent(bindingId)}/default`,
+    "POST",
+    options,
+  );
 }
 export async function restoreAgentDefinition(
-  backend: string, id: string, revision: number, expectedRevision: number,
+  backend: string,
+  id: string,
+  revision: number,
+  expectedRevision: number,
 ): Promise<void> {
   await jsonFetch(agentUrl(backend, id, "/definition"), {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "restore", revision, expectedRevision }),
   });
 }
@@ -2057,15 +2842,24 @@ export async function exportAgentDefinition(backend: string, id: string): Promis
   return definition;
 }
 export async function importAgentDefinition(
-  backend: string, id: string, bundle: unknown, expectedRevision: number,
+  backend: string,
+  id: string,
+  bundle: unknown,
+  expectedRevision: number,
 ): Promise<void> {
   await jsonFetch(agentUrl(backend, id, "/definition"), {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "import", bundle, expectedRevision }),
   });
 }
 export async function listAgentMemories(
-  backend: string, id: string, status?: string, scope?: string, cursor = 0, limit = 50,
+  backend: string,
+  id: string,
+  status?: string,
+  scope?: string,
+  cursor = 0,
+  limit = 50,
 ): Promise<import("../types").AgentMemoryPage> {
   const query = `${status ? `&status=${encodeURIComponent(status)}` : ""}${scope ? `&scope=${encodeURIComponent(scope)}` : ""}&cursor=${cursor}&limit=${limit}`;
   const { memories } = await jsonFetch<{ memories: import("../types").AgentMemoryPage }>(
@@ -2073,129 +2867,204 @@ export async function listAgentMemories(
   );
   return memories;
 }
-export async function getAgentMemoryImport(backend: string, id: string): Promise<import("../types").AgentMemoryImportStatus> {
-  const { memoryImport } = await jsonFetch<{ memoryImport: import("../types").AgentMemoryImportStatus }>(
-    agentUrl(backend, id, "/memory-import"),
-  );
+export async function getAgentMemoryImport(
+  backend: string,
+  id: string,
+): Promise<import("../types").AgentMemoryImportStatus> {
+  const { memoryImport } = await jsonFetch<{
+    memoryImport: import("../types").AgentMemoryImportStatus;
+  }>(agentUrl(backend, id, "/memory-import"));
   return memoryImport;
 }
-export async function getAgentMemoryImportReport(backend: string, id: string, options: {
-  runId?: string | null; cursor?: number; expectedHash?: string | null;
-} = {}): Promise<import("../types").AgentMemoryImportReport> {
+export async function getAgentMemoryImportReport(
+  backend: string,
+  id: string,
+  options: {
+    runId?: string | null;
+    cursor?: number;
+    expectedHash?: string | null;
+  } = {},
+): Promise<import("../types").AgentMemoryImportReport> {
   const query = new URLSearchParams({ cursor: String(options.cursor ?? 0), limit: "8000" });
   if (options.runId) query.set("runId", options.runId);
   if (options.expectedHash) query.set("expectedHash", options.expectedHash);
-  const { memoryImportReport } = await jsonFetch<{ memoryImportReport: import("../types").AgentMemoryImportReport }>(
-    agentUrl(backend, id, "/memory-import-report") + `&${query}`,
-  );
+  const { memoryImportReport } = await jsonFetch<{
+    memoryImportReport: import("../types").AgentMemoryImportReport;
+  }>(agentUrl(backend, id, "/memory-import-report") + `&${query}`);
   return memoryImportReport;
 }
-export async function explainAgentMemory(backend: string, id: string, memoryId: string): Promise<import("../types").AgentMemoryExplanation> {
-  const { explanation } = await jsonFetch<{ explanation: import("../types").AgentMemoryExplanation }>(
-    agentUrl(backend, id, "/memory-explain") + `&memoryId=${encodeURIComponent(memoryId)}`,
-  );
+export async function explainAgentMemory(
+  backend: string,
+  id: string,
+  memoryId: string,
+): Promise<import("../types").AgentMemoryExplanation> {
+  const { explanation } = await jsonFetch<{
+    explanation: import("../types").AgentMemoryExplanation;
+  }>(agentUrl(backend, id, "/memory-explain") + `&memoryId=${encodeURIComponent(memoryId)}`);
   return explanation;
 }
 export async function listAgentMemoryCandidates(
-  backend: string, id: string, status: "pending" | "accepted" | "rejected" | "all" = "pending",
-  cursor = 0, limit = 50, expectedRevision?: number,
+  backend: string,
+  id: string,
+  status: "pending" | "accepted" | "rejected" | "all" = "pending",
+  cursor = 0,
+  limit = 50,
+  expectedRevision?: number,
 ): Promise<import("../types").AgentMemoryCandidatePage> {
-  const { candidates } = await jsonFetch<{ candidates: import("../types").AgentMemoryCandidatePage }>(
-    agentUrl(backend, id, "/memory-candidates")
-      + `&status=${encodeURIComponent(status)}&cursor=${cursor}&limit=${limit}`
-      + (expectedRevision === undefined ? "" : `&expectedRevision=${expectedRevision}`),
+  const { candidates } = await jsonFetch<{
+    candidates: import("../types").AgentMemoryCandidatePage;
+  }>(
+    agentUrl(backend, id, "/memory-candidates") +
+      `&status=${encodeURIComponent(status)}&cursor=${cursor}&limit=${limit}` +
+      (expectedRevision === undefined ? "" : `&expectedRevision=${expectedRevision}`),
   );
   return candidates;
 }
 export async function reviewAgentMemoryCandidate(
-  backend: string, id: string, action: "accept" | "reject", candidateId: string,
-  expectedRevision: number, expectedMemoryRevision?: number,
+  backend: string,
+  id: string,
+  action: "accept" | "reject",
+  candidateId: string,
+  expectedRevision: number,
+  expectedMemoryRevision?: number,
 ): Promise<import("../types").AgentMemoryCandidateReviewResult> {
-  const { result } = await jsonFetch<{ result: import("../types").AgentMemoryCandidateReviewResult }>(
-    agentUrl(backend, id, "/memory-candidates"), {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, candidateId, expectedRevision,
-        ...(action === "accept" ? { expectedMemoryRevision } : {}) }),
-    },
-  );
+  const { result } = await jsonFetch<{
+    result: import("../types").AgentMemoryCandidateReviewResult;
+  }>(agentUrl(backend, id, "/memory-candidates"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action,
+      candidateId,
+      expectedRevision,
+      ...(action === "accept" ? { expectedMemoryRevision } : {}),
+    }),
+  });
   return result;
 }
 export async function acceptAgentMemoryCandidates(
-  backend: string, id: string, candidateIds: string[],
-  expectedRevision: number, expectedMemoryRevision: number,
+  backend: string,
+  id: string,
+  candidateIds: string[],
+  expectedRevision: number,
+  expectedMemoryRevision: number,
 ): Promise<import("../types").AgentMemoryCandidateBatchResult> {
-  const { result } = await jsonFetch<{ result: import("../types").AgentMemoryCandidateBatchResult }>(
-    agentUrl(backend, id, "/memory-candidates"), {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "acceptMany", candidateIds,
-        expectedRevision, expectedMemoryRevision }),
-    },
-  );
+  const { result } = await jsonFetch<{
+    result: import("../types").AgentMemoryCandidateBatchResult;
+  }>(agentUrl(backend, id, "/memory-candidates"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "acceptMany",
+      candidateIds,
+      expectedRevision,
+      expectedMemoryRevision,
+    }),
+  });
   return result;
 }
 export async function mutateAgentMemory(
-  backend: string, id: string, action: "create" | "confirm" | "update" | "delete", input: Record<string, unknown>,
+  backend: string,
+  id: string,
+  action: "create" | "confirm" | "update" | "delete",
+  input: Record<string, unknown>,
 ): Promise<{ revision: number; item: import("../types").AgentMemoryItem | null }> {
-  const method = action === "create" || action === "confirm" ? "POST" : action === "update" ? "PUT" : "DELETE";
-  const { result } = await jsonFetch<{ result: { revision: number; item: import("../types").AgentMemoryItem | null } }>(
-    agentUrl(backend, id, "/memory"), {
-      method, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(action === "create" ? { ...input, action } : input),
-    },
-  );
+  const method =
+    action === "create" || action === "confirm" ? "POST" : action === "update" ? "PUT" : "DELETE";
+  const { result } = await jsonFetch<{
+    result: { revision: number; item: import("../types").AgentMemoryItem | null };
+  }>(agentUrl(backend, id, "/memory"), {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(action === "create" ? { ...input, action } : input),
+  });
   return result;
 }
 // Undo one background consolidation; the fact it replaced, if any, returns.
 export async function undoAgentMemoryConsolidation(
-  backend: string, id: string, memoryId: string, expectedRevision: number,
+  backend: string,
+  id: string,
+  memoryId: string,
+  expectedRevision: number,
 ): Promise<import("../types").AgentMemoryUndoResult> {
   const { result } = await jsonFetch<{ result: import("../types").AgentMemoryUndoResult }>(
-    agentUrl(backend, id, "/memory"), { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "undo", id: memoryId, expectedRevision }) },
+    agentUrl(backend, id, "/memory"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "undo", id: memoryId, expectedRevision }),
+    },
   );
   return result;
 }
 // Forget every memory a conversation taught; it is not consolidated again.
 export async function forgetAgentMemorySession(
-  backend: string, id: string, sessionId: string, expectedRevision: number,
+  backend: string,
+  id: string,
+  sessionId: string,
+  expectedRevision: number,
 ): Promise<{ revision: number; forgotten: number }> {
   const { result } = await jsonFetch<{ result: { revision: number; forgotten: number } }>(
-    agentUrl(backend, id, "/memory"), { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "forgetSession", sessionId, expectedRevision }) },
+    agentUrl(backend, id, "/memory"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "forgetSession", sessionId, expectedRevision }),
+    },
   );
   return result;
 }
 export async function listAgentTranscripts(
-  backend: string, id: string, sessionId?: string, cursor = 0, limit = 50,
-): Promise<import("../types").AgentTranscriptSessionPage | import("../types").AgentTranscriptEventPage> {
+  backend: string,
+  id: string,
+  sessionId?: string,
+  cursor = 0,
+  limit = 50,
+): Promise<
+  import("../types").AgentTranscriptSessionPage | import("../types").AgentTranscriptEventPage
+> {
   const query = `${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}&cursor=${cursor}&limit=${limit}`;
   const { transcripts } = await jsonFetch<{
-    transcripts: import("../types").AgentTranscriptSessionPage | import("../types").AgentTranscriptEventPage;
-  }>(
-    agentUrl(backend, id, "/transcripts") + query,
-  );
+    transcripts:
+      | import("../types").AgentTranscriptSessionPage
+      | import("../types").AgentTranscriptEventPage;
+  }>(agentUrl(backend, id, "/transcripts") + query);
   return transcripts;
 }
 export async function setAgentTranscriptContext(
-  backend: string, id: string, input: { sessionId: string; eventId: string; contextExcluded: boolean; expectedRevision: number },
+  backend: string,
+  id: string,
+  input: { sessionId: string; eventId: string; contextExcluded: boolean; expectedRevision: number },
 ): Promise<void> {
   await jsonFetch(agentUrl(backend, id, "/transcript-context"), {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
 }
-export async function listAgentTools(backend: string, id: string): Promise<import("../types").AgentToolsState> {
-  const { tools } = await jsonFetch<{ tools: import("../types").AgentToolsState }>(agentUrl(backend, id, "/tools"));
+export async function listAgentTools(
+  backend: string,
+  id: string,
+): Promise<import("../types").AgentToolsState> {
+  const { tools } = await jsonFetch<{ tools: import("../types").AgentToolsState }>(
+    agentUrl(backend, id, "/tools"),
+  );
   return tools;
 }
 export async function setAgentToolPermission(
-  backend: string, id: string, input: { toolName: string; effect: "allow" | "deny"; expectedRevision: number },
+  backend: string,
+  id: string,
+  input: { toolName: string; effect: "allow" | "deny"; expectedRevision: number },
 ): Promise<void> {
   await jsonFetch(agentUrl(backend, id, "/tool-permission"), {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
 }
 export async function getAgentComputerState(
-  backend: string, id: string,
+  backend: string,
+  id: string,
 ): Promise<import("../types").AgentComputerState> {
   const { computer } = await jsonFetch<{ computer: import("../types").AgentComputerState }>(
     agentUrl(backend, id, "/computer"),
@@ -2203,10 +3072,12 @@ export async function getAgentComputerState(
   return computer;
 }
 export async function getDesktopComputerPermissions(): Promise<{
-  accessibility: boolean; screenRecording: boolean;
+  accessibility: boolean;
+  screenRecording: boolean;
 }> {
   const invoke = desktopSecretBridge()?.getComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2219,14 +3090,16 @@ export function desktopBrowserAvailable(): boolean {
 }
 export async function getDesktopBrowserState(): Promise<import("../types").BrowserUseState> {
   const invoke = desktopSecretBridge()?.getBrowserState;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取 Browser Use 状态");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可读取 Browser Use 状态");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function getDesktopComputerState(): Promise<import("../types").AgentComputerState> {
   const invoke = desktopSecretBridge()?.getComputerState;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
@@ -2234,54 +3107,77 @@ export async function getDesktopComputerState(): Promise<import("../types").Agen
 export function desktopBackgroundRestartAvailable(): boolean {
   return typeof desktopSecretBridge()?.reloadComputerPermissions === "function";
 }
-export async function reloadDesktopComputerPermissions(): Promise<import("../types").AgentComputerState> {
+export async function reloadDesktopComputerPermissions(): Promise<
+  import("../types").AgentComputerState
+> {
   const invoke = desktopSecretBridge()?.reloadComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function openDesktopComputerAccessibilitySettings(): Promise<void> {
   const invoke = desktopSecretBridge()?.openComputerAccessibilitySettings;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
 }
 export async function requestDesktopComputerPermissions(): Promise<{
-  accessibility: boolean; screenRecording: boolean;
+  accessibility: boolean;
+  screenRecording: boolean;
 }> {
   const invoke = desktopSecretBridge()?.requestComputerPermissions;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export async function openDesktopComputerScreenRecordingSettings(): Promise<void> {
   const invoke = desktopSecretBridge()?.openComputerScreenRecordingSettings;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "仅桌面应用可管理 Computer Use 权限");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
 }
 export async function getAgentChannels(backend: string, id: string): Promise<AgentChannel[]> {
-  const { channels } = await jsonFetch<{ channels: AgentChannel[] }>(agentUrl(backend, id, "/channels"));
+  const { channels } = await jsonFetch<{ channels: AgentChannel[] }>(
+    agentUrl(backend, id, "/channels"),
+  );
   return channels || [];
 }
 // 该 agent 的产出文件（Agent 页「文件」tab）。与 Dashboard 产出区同一套扫描规则，
 // 只是根收窄到这个 agent；本地磁盘能力，远端后端返回 supported:false。
 export function managedAgentFileUrl(backend: string, id: string, fileId: string, preview = false) {
-  return agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}/content`) + (preview ? "&preview=1" : "");
+  return (
+    agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}/content`) +
+    (preview ? "&preview=1" : "")
+  );
 }
 
-export function listManagedAgentFiles(backend: string, id: string, options: { cursor?: number; runId?: string } = {}, signal?: AbortSignal) {
+export function listManagedAgentFiles(
+  backend: string,
+  id: string,
+  options: { cursor?: number; runId?: string } = {},
+  signal?: AbortSignal,
+) {
   const query = new URLSearchParams();
   if (options.cursor !== undefined) query.set("cursor", String(options.cursor));
   if (options.runId) query.set("runId", options.runId);
   return jsonFetch<AgentManagedFilesPage>(
-    agentUrl(backend, id, "/managed-files") + (query.size ? `&${query}` : ""), { signal },
+    agentUrl(backend, id, "/managed-files") + (query.size ? `&${query}` : ""),
+    { signal },
   );
 }
 
-export function importManagedAgentFile(backend: string, id: string, file: File, operationId: string) {
+export function importManagedAgentFile(
+  backend: string,
+  id: string,
+  file: File,
+  operationId: string,
+) {
   const query = new URLSearchParams({ name: file.name, operationId });
   if (file.type) query.set("mimeType", file.type);
   return jsonFetch<{ file: AgentManagedFile }>(
@@ -2290,33 +3186,60 @@ export function importManagedAgentFile(backend: string, id: string, file: File, 
   );
 }
 
-export function getManagedAgentFile(backend: string, id: string, fileId: string, signal?: AbortSignal) {
+export function getManagedAgentFile(
+  backend: string,
+  id: string,
+  fileId: string,
+  signal?: AbortSignal,
+) {
   return jsonFetch<{ file: AgentManagedFile; path: string | null }>(
-    agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}`), { signal },
+    agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}`),
+    { signal },
   );
 }
 
 export function locateManagedAgentFile(backend: string, id: string, fileId: string) {
-  return jsonFetch<{ path: string }>(agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}/locate`), { method: "POST" });
+  return jsonFetch<{ path: string }>(
+    agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}/locate`),
+    { method: "POST" },
+  );
 }
 
-export async function revealManagedAgentFile(backend: string, id: string, fileId: string, open = false) {
+export async function revealManagedAgentFile(
+  backend: string,
+  id: string,
+  fileId: string,
+  open = false,
+) {
   if (open) {
     const { file, path } = await getManagedAgentFile(backend, id, fileId);
-    if (!path) throw new ApiError("The file is no longer available.", {
-      status: 404, code: file.status === "deleted" ? "AGENT_FILE_DELETED" : "AGENT_FILE_MISSING",
-    });
+    if (!path)
+      throw new ApiError("The file is no longer available.", {
+        status: 404,
+        code: file.status === "deleted" ? "AGENT_FILE_DELETED" : "AGENT_FILE_MISSING",
+      });
     return openPath(path);
   }
   const { path } = await locateManagedAgentFile(backend, id, fileId);
   await revealPath(path);
 }
 
-export function mutateManagedAgentFile(backend: string, id: string, file: AgentManagedFile, name?: string) {
+export function mutateManagedAgentFile(
+  backend: string,
+  id: string,
+  file: AgentManagedFile,
+  name?: string,
+) {
   return jsonFetch<{ file: AgentManagedFile }>(
     agentUrl(backend, id, `/managed-files/${encodeURIComponent(file.fileId)}`),
-    { method: name === undefined ? "DELETE" : "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ expectedRevision: file.revision, ...(name === undefined ? {} : { name }) }) },
+    {
+      method: name === undefined ? "DELETE" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        expectedRevision: file.revision,
+        ...(name === undefined ? {} : { name }),
+      }),
+    },
   );
 }
 
@@ -2327,7 +3250,9 @@ export async function listAgentArtifacts(
   workspaceOnly = false,
 ): Promise<AgentArtifactsResult> {
   const { artifacts } = await jsonFetch<{ artifacts: AgentArtifactsResult }>(
-    agentUrl(backend, id, "/artifacts") + (workspaceOnly ? "&scope=workspace" : ""), { signal });
+    agentUrl(backend, id, "/artifacts") + (workspaceOnly ? "&scope=workspace" : ""),
+    { signal },
+  );
   return artifacts || { supported: false, items: [] };
 }
 // Archived (sealed/reset) transcript segments preceding a session's live thread.
@@ -2338,7 +3263,9 @@ export async function getSessionArchive(
   key: string,
 ): Promise<SessionArchive> {
   const q = new URLSearchParams({ backend, agentId, key });
-  const { archive } = await jsonFetch<{ archive: SessionArchive }>(`/__api/sessions/archive?${q.toString()}`);
+  const { archive } = await jsonFetch<{ archive: SessionArchive }>(
+    `/__api/sessions/archive?${q.toString()}`,
+  );
   return archive;
 }
 
@@ -2362,10 +3289,9 @@ export async function searchGlobalChats(
     offset: String(opts.offset ?? 0),
   });
   if (opts.includeGroups) q.set("includeGroups", "1");
-  const { search } = await jsonFetch<{ search: GlobalChatSearchResult<GlobalChatSearchHit | GlobalGroupChatSearchHit> }>(
-    `/__api/chat/search?${q.toString()}`,
-    { signal: opts.signal },
-  );
+  const { search } = await jsonFetch<{
+    search: GlobalChatSearchResult<GlobalChatSearchHit | GlobalGroupChatSearchHit>;
+  }>(`/__api/chat/search?${q.toString()}`, { signal: opts.signal });
   return search;
 }
 
@@ -2381,7 +3307,9 @@ export async function getSessionPreview(
   if (opts.sessionId) q.set("sid", opts.sessionId);
   if (opts.offset) q.set("offset", String(opts.offset));
   if (opts.limit) q.set("limit", String(opts.limit));
-  const { preview } = await jsonFetch<{ preview: SessionPreview }>(`/__api/sessions/preview?${q.toString()}`);
+  const { preview } = await jsonFetch<{ preview: SessionPreview }>(
+    `/__api/sessions/preview?${q.toString()}`,
+  );
   return preview;
 }
 
@@ -2400,7 +3328,9 @@ export async function describeSession(
   signal?: AbortSignal,
 ): Promise<SessionAdvancedDescription> {
   const q = new URLSearchParams({ backend, agentId, key });
-  return jsonFetch<SessionAdvancedDescription>(`/__api/sessions/describe?${q.toString()}`, { signal });
+  return jsonFetch<SessionAdvancedDescription>(`/__api/sessions/describe?${q.toString()}`, {
+    signal,
+  });
 }
 
 export async function listSessionArtifacts(
@@ -2440,29 +3370,55 @@ export async function forkSessionAtEntry(
   });
 }
 
-export function startBackgroundChat(sessionKey: string, operationId: string, selection: import("../types").ChatSelectionAnchor,
-  selectedText: string, message: string): Promise<{ task: BackgroundTask }> {
-  return jsonFetch("/__api/background-tasks/chat", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionKey, operationId, selection, selectedText, message }) });
+export function startBackgroundChat(
+  sessionKey: string,
+  operationId: string,
+  selection: import("../types").ChatSelectionAnchor,
+  selectedText: string,
+  message: string,
+): Promise<{ task: BackgroundTask }> {
+  return jsonFetch("/__api/background-tasks/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionKey, operationId, selection, selectedText, message }),
+  });
 }
 
-export async function listBackgroundTasks(sessionKey: string, signal?: AbortSignal): Promise<BackgroundTaskList> {
+export async function listBackgroundTasks(
+  sessionKey: string,
+  signal?: AbortSignal,
+): Promise<BackgroundTaskList> {
   const q = new URLSearchParams({ sessionKey });
   return jsonFetch<BackgroundTaskList>(`/__api/background-tasks?${q.toString()}`, { signal });
 }
 
-export function listBackgroundTaskApprovals(signal?: AbortSignal): Promise<{ approvals: BackgroundTaskApproval[] }> {
+export function listBackgroundTaskApprovals(
+  signal?: AbortSignal,
+): Promise<{ approvals: BackgroundTaskApproval[] }> {
   return jsonFetch(`/__api/background-tasks/approvals`, { signal });
 }
 
-export async function getBackgroundTask(sessionKey: string, taskId: string, signal?: AbortSignal): Promise<BackgroundTaskDetail> {
+export async function getBackgroundTask(
+  sessionKey: string,
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<BackgroundTaskDetail> {
   const q = new URLSearchParams({ sessionKey, taskId });
-  return jsonFetch<BackgroundTaskDetail>(`/__api/background-tasks/detail?${q.toString()}`, { signal });
+  return jsonFetch<BackgroundTaskDetail>(`/__api/background-tasks/detail?${q.toString()}`, {
+    signal,
+  });
 }
 
-export async function controlBackgroundTask(sessionKey: string, taskId: string, operationId: string,
-  control: BackgroundTaskControl) {
-  return jsonFetch<{ task: BackgroundTask; delivered?: "steered" | "new_run" | "queued" | "canceled" }>(`/__api/background-tasks/control`, {
+export async function controlBackgroundTask(
+  sessionKey: string,
+  taskId: string,
+  operationId: string,
+  control: BackgroundTaskControl,
+) {
+  return jsonFetch<{
+    task: BackgroundTask;
+    delivered?: "steered" | "new_run" | "queued" | "canceled";
+  }>(`/__api/background-tasks/control`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sessionKey, taskId, operationId, ...control }),
@@ -2547,10 +3503,16 @@ function coalesceRead<T>(key: string, fetcher: () => Promise<T>, signal?: AbortS
 
 // Per-backend connection / overview status (the 设置 page).
 export async function getStatus(signal?: AbortSignal): Promise<BackendStatus[]> {
-  return coalesceRead("status", async () => {
-    const { backends } = await jsonFetch<{ backends: BackendStatus[] }>(`/__api/status`, { signal });
-    return backends || [];
-  }, signal);
+  return coalesceRead(
+    "status",
+    async () => {
+      const { backends } = await jsonFetch<{ backends: BackendStatus[] }>(`/__api/status`, {
+        signal,
+      });
+      return backends || [];
+    },
+    signal,
+  );
 }
 
 // Registry-owned UI catalog. Pages filter by surfaces instead of knowing which
@@ -2566,63 +3528,100 @@ export async function getBackendDescriptors(): Promise<BackendDescriptor[]> {
 // `backend` 是启动竞态的兜底——后端还没就绪时它不认领自己的 agent，按 agent
 // 查会 404，但这些能力是与在线无关的静态传输属性，按后端仍能如实回答（否则
 // 那个窗口里 composer 会误显示成「只能传图片」）。
-export async function getChatCapabilities(agentId: string, backendId?: string): Promise<ChatCapabilities> {
+export async function getChatCapabilities(
+  agentId: string,
+  backendId?: string,
+): Promise<ChatCapabilities> {
   const q = `agent=${encodeURIComponent(agentId)}${backendId ? `&backend=${encodeURIComponent(backendId)}` : ""}`;
   return jsonFetch<ChatCapabilities>(`/__api/chat/capabilities?${q}`);
 }
 
 // 主进程快速生成的数据源摘要；调用方只把摘要用于 IndexedDB key，接口不会探测
 // dashboard，因此可以在 Hermes 冷启动完成前读取。
-export async function getChatCacheScope(backendId: string, sessionKey?: string): Promise<ChatCacheScope> {
+export async function getChatCacheScope(
+  backendId: string,
+  sessionKey?: string,
+): Promise<ChatCacheScope> {
   const query = new URLSearchParams({ backend: backendId });
   if (sessionKey) query.set("sessionKey", sessionKey);
-  return jsonFetch<ChatCacheScope>(
-    `/__api/chat/cache-scope?${query}`,
-  );
+  return jsonFetch<ChatCacheScope>(`/__api/chat/cache-scope?${query}`);
 }
 
-export function prepareChatInput(sessionKey: string, operationId: string, text: string,
-  selections: Array<{ start: number; end: number; kind?: string }> = [], ordinary: Array<{ start: number; end: number }> = []) {
-  return jsonFetch<{ text: string; references: ChatSecretReference[]; version: number }>("/__api/chat/secrets/prepare", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionKey, operationId, text, selections, ordinary }),
-  });
+export function prepareChatInput(
+  sessionKey: string,
+  operationId: string,
+  text: string,
+  selections: Array<{ start: number; end: number; kind?: string }> = [],
+  ordinary: Array<{ start: number; end: number }> = [],
+) {
+  return jsonFetch<{ text: string; references: ChatSecretReference[]; version: number }>(
+    "/__api/chat/secrets/prepare",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionKey, operationId, text, selections, ordinary }),
+    },
+  );
 }
-export async function prepareChatInputForSend(sessionKey: string, operationId: string, text: string) {
-  try { return await prepareChatInput(sessionKey, operationId, text); }
-  catch (error) {
-    if (!(error instanceof ApiError) || error.systemIssue === "STORAGE_FULL"
-      || !secretFallbackCodes.includes(error.code || "")) throw error;
+export async function prepareChatInputForSend(
+  sessionKey: string,
+  operationId: string,
+  text: string,
+) {
+  try {
+    return await prepareChatInput(sessionKey, operationId, text);
+  } catch (error) {
+    if (
+      !(error instanceof ApiError) ||
+      error.systemIssue === "STORAGE_FULL" ||
+      !secretFallbackCodes.includes(error.code || "")
+    )
+      throw error;
     return { text, references: [], version: 1 };
   }
 }
 export function listChatSecrets(sessionKey: string) {
   return jsonFetch<{ items: ChatSecretReference[] }>("/__api/chat/secrets/list", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionKey }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionKey }),
   });
 }
 export function revokeChatSecret(sessionKey: string, reference: string) {
   return jsonFetch<{ revoked: number }>("/__api/chat/secrets/revoke", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionKey, reference }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionKey, reference }),
   });
 }
 export function listChatSecretResults(sessionKey: string) {
   return jsonFetch<{ items: ChatSecretResult[] }>("/__api/chat/secrets/results", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionKey }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionKey }),
   });
 }
 export async function localSpeechStatus(request = false): Promise<LocalSpeechStatus> {
-  const bridge = desktopSecretBridge(), invoke = request ? bridge?.requestLocalSpeech : bridge?.getLocalSpeechStatus;
-  if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "请在桌面应用中开启本机语音识别");
+  const bridge = desktopSecretBridge(),
+    invoke = request ? bridge?.requestLocalSpeech : bridge?.getLocalSpeechStatus;
+  if (!invoke)
+    throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "请在桌面应用中开启本机语音识别");
   const result = await invoke();
   if (!result.ok) throw desktopSecretError(result.error.code, result.error.message);
   return result.value;
 }
 export function listChatSecretDisclosures(sessionKey: string) {
   return jsonFetch<{ items: ChatSecretDisclosure[] }>("/__api/chat/secrets/disclosures", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionKey }),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionKey }),
   });
 }
-export async function decideChatSecretDisclosure(sessionKey: string, disclosureId: string, choice: "original" | "retry" | "cancel") {
+export async function decideChatSecretDisclosure(
+  sessionKey: string,
+  disclosureId: string,
+  choice: "original" | "retry" | "cancel",
+) {
   const invoke = desktopSecretBridge()?.decideChatSecretDisclosure;
   if (!invoke) throw desktopSecretError("DESKTOP_BRIDGE_REQUIRED", "请在桌面应用中确认这次发送");
   const result = await invoke(sessionKey, disclosureId, choice);
@@ -2649,7 +3648,11 @@ export async function listSlashCommands(
 }
 
 // 服务端斜杠执行（typed 结果：output 渲染 / send 转发消息 / prefill 回填）。
-export async function execSlashCommand(agentId: string, sessionKey: string, text: string): Promise<SlashExecResult> {
+export async function execSlashCommand(
+  agentId: string,
+  sessionKey: string,
+  text: string,
+): Promise<SlashExecResult> {
   return jsonFetch<SlashExecResult>(`/__api/chat/slash/exec`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2664,7 +3667,9 @@ export async function getOpenclawHost(): Promise<OpenclawHostInfo> {
 }
 
 // 代跑 `openclaw daemon start|install`(仅 loopback 网关时 UI 才给按钮)。
-export async function startOpenclawGateway(mode: "start" | "install" = "start"): Promise<GatewayStartResult> {
+export async function startOpenclawGateway(
+  mode: "start" | "install" = "start",
+): Promise<GatewayStartResult> {
   return jsonFetch<GatewayStartResult>(`/__api/host/openclaw/start`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2674,13 +3679,17 @@ export async function startOpenclawGateway(mode: "start" | "install" = "start"):
 
 // 局域网 mDNS 浏览 OpenClaw 网关(向导远程面板点选预填;服务端扫描 ~2.5s+缓存 5s)。
 export async function listDiscoveredGateways(): Promise<DiscoveredGateway[]> {
-  const { gateways } = await jsonFetch<{ gateways: DiscoveredGateway[] }>(`/__api/discovery/openclaw`);
+  const { gateways } = await jsonFetch<{ gateways: DiscoveredGateway[] }>(
+    `/__api/discovery/openclaw`,
+  );
   return gateways || [];
 }
 
 // LAN 发现开关(设置页;写 plugins.allow,重启网关生效)。
 export async function getLanDiscovery(backend = "openclaw"): Promise<LanDiscoveryState> {
-  return jsonFetch<LanDiscoveryState>(`/__api/discovery/state?backend=${encodeURIComponent(backend)}`);
+  return jsonFetch<LanDiscoveryState>(
+    `/__api/discovery/state?backend=${encodeURIComponent(backend)}`,
+  );
 }
 export async function setLanDiscovery(
   backend: string,
@@ -2694,18 +3703,31 @@ export async function setLanDiscovery(
 }
 
 // Each section uses the server's local day and refreshes independently.
-export async function getDashboardSection<K extends keyof DashboardSections>(section: K): Promise<DashboardSections[K]> {
-  const { summary } = await jsonFetch<{ summary: DashboardSections[K] }>(`/__api/dashboard?section=${section}`);
+export async function getDashboardSection<K extends keyof DashboardSections>(
+  section: K,
+): Promise<DashboardSections[K]> {
+  const { summary } = await jsonFetch<{ summary: DashboardSections[K] }>(
+    `/__api/dashboard?section=${section}`,
+  );
   return summary;
 }
 
-export async function getShoggothProductStatus(signal?: AbortSignal): Promise<ShoggothProductStatus> {
-  return coalesceRead("shoggoth:status", () => jsonFetch<ShoggothProductStatus>(`/__api/shoggoth/status`, { signal }), signal);
+export async function getShoggothProductStatus(
+  signal?: AbortSignal,
+): Promise<ShoggothProductStatus> {
+  return coalesceRead(
+    "shoggoth:status",
+    () => jsonFetch<ShoggothProductStatus>(`/__api/shoggoth/status`, { signal }),
+    signal,
+  );
 }
 
 export async function getRuntimeAccounts(): Promise<RuntimeAccountSnapshot> {
   const snapshot = await jsonFetch<RuntimeAccountSnapshot>(`/__api/shoggoth/runtime-accounts`);
-  return { ...snapshot, accounts: snapshot.accounts.filter((account) => isVisibleRuntime(account.runtime)) };
+  return {
+    ...snapshot,
+    accounts: snapshot.accounts.filter((account) => isVisibleRuntime(account.runtime)),
+  };
 }
 
 export async function getRuntimeAccount(runtimeAccountId: string): Promise<RuntimeAccountDetail> {
@@ -2732,11 +3754,14 @@ export async function startRuntimeAccountLogin(
   verificationUrl?: string;
   userCode?: string;
 }> {
-  return jsonFetch(`/__api/shoggoth/runtime-accounts/${encodeURIComponent(runtimeAccountId)}/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode }),
-  });
+  return jsonFetch(
+    `/__api/shoggoth/runtime-accounts/${encodeURIComponent(runtimeAccountId)}/login`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    },
+  );
 }
 
 export async function cancelRuntimeAccountLogin(
@@ -2753,9 +3778,7 @@ export async function cancelRuntimeAccountLogin(
   );
 }
 
-export async function logoutRuntimeAccount(
-  runtimeAccountId: string,
-): Promise<{ loggedOut: true }> {
+export async function logoutRuntimeAccount(runtimeAccountId: string): Promise<{ loggedOut: true }> {
   return jsonFetch(
     `/__api/shoggoth/runtime-accounts/${encodeURIComponent(runtimeAccountId)}/logout`,
     {
@@ -2774,7 +3797,9 @@ export async function getRuntimeAccountStorage(
   );
 }
 
-export async function getShoggothProviders(profileId: string | null = null): Promise<ShoggothProviderSnapshot> {
+export async function getShoggothProviders(
+  profileId: string | null = null,
+): Promise<ShoggothProviderSnapshot> {
   const query = profileId === null ? "" : `?profileId=${encodeURIComponent(profileId)}`;
   return jsonFetch<ShoggothProviderSnapshot>(`/__api/shoggoth/providers${query}`);
 }
@@ -2890,9 +3915,16 @@ export async function getShoggothRunDetail(runId: string): Promise<ShoggothRunDe
   return getBackendRunDetail("shoggoth", runId);
 }
 
-export async function respondShoggothPrompt(input:
-  | { runId: string; requestId: string; kind: "approval"; choice: InteractiveApprovalChoice }
-  | { runId: string; requestId: string; kind: "input"; action: "submit" | "cancel"; answers: Record<string, string> }
+export async function respondShoggothPrompt(
+  input:
+    | { runId: string; requestId: string; kind: "approval"; choice: InteractiveApprovalChoice }
+    | {
+        runId: string;
+        requestId: string;
+        kind: "input";
+        action: "submit" | "cancel";
+        answers: Record<string, string>;
+      },
 ): Promise<{ runId: string; status: string }> {
   return respondBackendPrompt("shoggoth", input);
 }
@@ -2916,14 +3948,20 @@ export async function respondBackendPrompt(
   backendId: string,
   input:
     | { runId: string; requestId: string; kind: "approval"; choice: InteractiveApprovalChoice }
-    | { runId: string; requestId: string; kind: "input"; action: "submit" | "cancel"; answers: Record<string, string> },
+    | {
+        runId: string;
+        requestId: string;
+        kind: "input";
+        action: "submit" | "cancel";
+        answers: Record<string, string>;
+      },
 ): Promise<{ runId: string; status: string }> {
   const result = await jsonFetch<{ runId: string; status: string }>(
     `/__api/dashboard/prompts/respond?backend=${encodeURIComponent(backendId)}`,
     {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
     },
   );
   if (result.runId === input.runId && result.status === "running") {
@@ -2933,13 +3971,15 @@ export async function respondBackendPrompt(
 }
 
 // 统一活动流分页（筛选在服务端；cursor 为 opaque 串）。无参 = 本地 0 点第一页。
-export async function getDashboardActivities(params: {
-  sinceMs?: number;
-  limit?: number;
-  cursor?: string;
-  backend?: string;
-  kind?: DashboardActivityPage["items"][number]["kind"] | "task";
-} = {}): Promise<DashboardActivityPage> {
+export async function getDashboardActivities(
+  params: {
+    sinceMs?: number;
+    limit?: number;
+    cursor?: string;
+    backend?: string;
+    kind?: DashboardActivityPage["items"][number]["kind"] | "task";
+  } = {},
+): Promise<DashboardActivityPage> {
   const q = new URLSearchParams();
   if (params.sinceMs != null) q.set("sinceMs", String(params.sinceMs));
   if (params.limit != null) q.set("limit", String(params.limit));
@@ -2957,13 +3997,17 @@ export function dashboardPreviewUrl(backend: string, path: string): string {
 
 // 设置页版本检查：后端负责查询官方 latest，前端只消费结构化结果。
 export async function getVersions(signal?: AbortSignal): Promise<BackendVersionStatus[]> {
-  const { versions } = await jsonFetch<{ versions: BackendVersionStatus[] }>(`/__api/versions`, { signal });
+  const { versions } = await jsonFetch<{ versions: BackendVersionStatus[] }>(`/__api/versions`, {
+    signal,
+  });
   return versions || [];
 }
 
 // 设置页「立即更新」：触发官方自更新（后台执行），进度靠轮询 getSelfUpdates。
 export async function getSelfUpdates(signal?: AbortSignal): Promise<BackendSelfUpdate[]> {
-  const { updates } = await jsonFetch<{ updates: BackendSelfUpdate[] }>(`/__api/updates`, { signal });
+  const { updates } = await jsonFetch<{ updates: BackendSelfUpdate[] }>(`/__api/updates`, {
+    signal,
+  });
   return updates || [];
 }
 export async function runSelfUpdate(
@@ -3000,21 +4044,37 @@ export async function revokeStandingGrant(
 }
 
 // App config read/write (设置 page).
-export function getChatReadState(previous?: import('../types').ChatReadState, signal?: AbortSignal): Promise<{ state: import('../types').ChatReadState | null }> {
-  const query = previous ? `?${new URLSearchParams({ installationId: previous.installationId, revision: String(previous.revision) })}` : '';
+export function getChatReadState(
+  previous?: import("../types").ChatReadState,
+  signal?: AbortSignal,
+): Promise<{ state: import("../types").ChatReadState | null }> {
+  const query = previous
+    ? `?${new URLSearchParams({ installationId: previous.installationId, revision: String(previous.revision) })}`
+    : "";
   return jsonFetch(`/__api/chat-read-state${query}`, { signal });
 }
-export function mergeChatReadState(installationId: string, read: Record<string, number>, signal?: AbortSignal): Promise<{ state: import('../types').ChatReadState }> {
-  return jsonFetch('/__api/chat-read-state', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ installationId, read }), signal,
+export function mergeChatReadState(
+  installationId: string,
+  read: Record<string, number>,
+  signal?: AbortSignal,
+): Promise<{ state: import("../types").ChatReadState }> {
+  return jsonFetch("/__api/chat-read-state", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ installationId, read }),
+    signal,
   });
 }
 
 export async function getConfig(signal?: AbortSignal): Promise<AppConfig> {
-  return coalesceRead("config", async () => {
-    const { config } = await jsonFetch<{ config: AppConfig }>(`/__api/config`, { signal });
-    return config;
-  }, signal);
+  return coalesceRead(
+    "config",
+    async () => {
+      const { config } = await jsonFetch<{ config: AppConfig }>(`/__api/config`, { signal });
+      return config;
+    },
+    signal,
+  );
 }
 export async function updateConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
   const { config } = await jsonFetch<{ config: AppConfig }>(`/__api/config`, {
@@ -3024,45 +4084,92 @@ export async function updateConfig(patch: Partial<AppConfig>): Promise<AppConfig
   });
   return config;
 }
-export async function getNativeCapacity(): Promise<import('../types').NativeCapacitySnapshot> {
-  return jsonFetch('/__api/native-capacity');
+export async function getNativeCapacity(): Promise<import("../types").NativeCapacitySnapshot> {
+  return jsonFetch("/__api/native-capacity");
 }
-export async function updateNativeCapacity(input: import('../types').NativeCapacityUpdate): Promise<import('../types').NativeCapacitySnapshot> {
-  return jsonFetch('/__api/native-capacity', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+export async function updateNativeCapacity(
+  input: import("../types").NativeCapacityUpdate,
+): Promise<import("../types").NativeCapacitySnapshot> {
+  return jsonFetch("/__api/native-capacity", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
 }
-export async function getNativeMemoryConfig(): Promise<import('../types').NativeMemoryConfigProjection> {
-  return jsonFetch('/__api/native-memory-config');
+export async function getNativeMemoryConfig(): Promise<
+  import("../types").NativeMemoryConfigProjection
+> {
+  return jsonFetch("/__api/native-memory-config");
 }
-export async function getNativeMemorySharingConfig(): Promise<import('../types').NativeMemorySharingProjection> {
-  return jsonFetch('/__api/native-memory-sharing-config');
+export async function getNativeMemorySharingConfig(): Promise<
+  import("../types").NativeMemorySharingProjection
+> {
+  return jsonFetch("/__api/native-memory-sharing-config");
 }
-export async function getNativeMemorySharingContext(): Promise<import('../types').NativeMemorySharingContext> {
-  return jsonFetch('/__api/native-memory-sharing-config/context');
+export async function getNativeMemorySharingContext(): Promise<
+  import("../types").NativeMemorySharingContext
+> {
+  return jsonFetch("/__api/native-memory-sharing-config/context");
 }
-export async function updateNativeMemorySharingConfig(input: import('../types').NativeMemorySharingUpdate): Promise<import('../types').NativeMemorySharingProjection> {
-  return jsonFetch('/__api/native-memory-sharing-config', { method: 'PUT', body: JSON.stringify(input) });
-}
-export async function getNativeMemoryContext(): Promise<import('../types').NativeMemoryContext> {
-  return jsonFetch('/__api/native-memory-config/context');
-}
-export async function updateNativeMemoryConfig(input: import('../types').NativeMemoryConfigUpdate): Promise<import('../types').NativeMemoryConfigProjection> {
-  return jsonFetch('/__api/native-memory-config', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+export async function updateNativeMemorySharingConfig(
+  input: import("../types").NativeMemorySharingUpdate,
+): Promise<import("../types").NativeMemorySharingProjection> {
+  return jsonFetch("/__api/native-memory-sharing-config", {
+    method: "PUT",
+    body: JSON.stringify(input),
   });
 }
-export async function getMemoryProviderOwners(profileId?: string): Promise<import('../types').MemoryProviderOwnerContext> {
+export async function getNativeMemoryContext(): Promise<import("../types").NativeMemoryContext> {
+  return jsonFetch("/__api/native-memory-config/context");
+}
+export async function updateNativeMemoryConfig(
+  input: import("../types").NativeMemoryConfigUpdate,
+): Promise<import("../types").NativeMemoryConfigProjection> {
+  return jsonFetch("/__api/native-memory-config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+export async function getMemoryProviderOwners(
+  profileId?: string,
+): Promise<import("../types").MemoryProviderOwnerContext> {
   if (profileId !== undefined) validateMemoryProviderOwnerProfileId(profileId);
-  return fetchMemoryProviderOwnerDto('/__api/memory-provider-owners' + (profileId !== undefined ? `?profileId=${encodeURIComponent(profileId)}` : ''), value => validateMemoryProviderOwnerContext(value, profileId));
+  return fetchMemoryProviderOwnerDto(
+    "/__api/memory-provider-owners" +
+      (profileId !== undefined ? `?profileId=${encodeURIComponent(profileId)}` : ""),
+    (value) => validateMemoryProviderOwnerContext(value, profileId),
+  );
 }
-export async function applyMemoryProviderOwner(input: import('../types').MemoryProviderOwnerMutation): Promise<import('../types').MemoryProviderOwnerReceipt> {
+export async function applyMemoryProviderOwner(
+  input: import("../types").MemoryProviderOwnerMutation,
+): Promise<import("../types").MemoryProviderOwnerReceipt> {
   const request = validateMemoryProviderOwnerMutation(input);
-  return fetchMemoryProviderOwnerDto('/__api/memory-provider-owners', value => validateMemoryProviderOwnerReceipt(value, request), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+  return fetchMemoryProviderOwnerDto(
+    "/__api/memory-provider-owners",
+    (value) => validateMemoryProviderOwnerReceipt(value, request),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+  );
 }
-export async function recoverMemoryProviderOwner(input: { operationId: string; mode: 'resume' | 'cancel'; secret?: string }): Promise<import('../types').MemoryProviderOwnerReceipt> {
+export async function recoverMemoryProviderOwner(input: {
+  operationId: string;
+  mode: "resume" | "cancel";
+  secret?: string;
+}): Promise<import("../types").MemoryProviderOwnerReceipt> {
   const request = validateMemoryProviderOwnerRecovery(input);
-  return fetchMemoryProviderOwnerDto('/__api/memory-provider-owners/recover', value => validateMemoryProviderOwnerReceipt(value, request), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+  return fetchMemoryProviderOwnerDto(
+    "/__api/memory-provider-owners/recover",
+    (value) => validateMemoryProviderOwnerReceipt(value, request),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+  );
 }
 // Test a candidate connection without saving.
 export async function testConnection(spec: {
@@ -3080,174 +4187,377 @@ export async function testConnection(spec: {
 
 // Inspiration remains backend-neutral; session links and execution capabilities
 // are supplied by its owner through the registry.
-export function listInspirations(query: { query: string; filter: import('../types').InspirationFilter; cursor: string | null; limit: number;
-  backendId?: string; agentId?: string }) {
-  const params = new URLSearchParams({ query: query.query, filter: query.filter, limit: String(query.limit) });
-  if (query.cursor) params.set('cursor', query.cursor);
-  if (query.backendId !== undefined) params.set('backendId', query.backendId);
-  if (query.agentId !== undefined) params.set('agentId', query.agentId);
-  return jsonFetch<import('../types').InspirationPageResult>(`/__api/inspirations?${params}`);
+export function listInspirations(query: {
+  query: string;
+  filter: import("../types").InspirationFilter;
+  cursor: string | null;
+  limit: number;
+  backendId?: string;
+  agentId?: string;
+}) {
+  const params = new URLSearchParams({
+    query: query.query,
+    filter: query.filter,
+    limit: String(query.limit),
+  });
+  if (query.cursor) params.set("cursor", query.cursor);
+  if (query.backendId !== undefined) params.set("backendId", query.backendId);
+  if (query.agentId !== undefined) params.set("agentId", query.agentId);
+  return jsonFetch<import("../types").InspirationPageResult>(`/__api/inspirations?${params}`);
 }
 export function getInspiration(id: string, signal?: AbortSignal) {
-  return jsonFetch<{ idea: import('../types').InspirationIdea; acceptedExecution?: import('../types').InspirationExecution }>(
-    `/__api/inspirations/detail?id=${encodeURIComponent(id)}`, { signal });
+  return jsonFetch<{
+    idea: import("../types").InspirationIdea;
+    acceptedExecution?: import("../types").InspirationExecution;
+  }>(`/__api/inspirations/detail?id=${encodeURIComponent(id)}`, { signal });
 }
 export function getInspirationAgents() {
-  return jsonFetch<{ agents: import('../types').InspirationAgent[] }>('/__api/inspirations/agents');
+  return jsonFetch<{ agents: import("../types").InspirationAgent[] }>("/__api/inspirations/agents");
 }
 export function getInspirationModels(backendId: string, agentId: string) {
-  return jsonFetch<import('../types').InspirationModels>(`/__api/inspirations/models?${new URLSearchParams({ backendId, agentId })}`);
+  return jsonFetch<import("../types").InspirationModels>(
+    `/__api/inspirations/models?${new URLSearchParams({ backendId, agentId })}`,
+  );
 }
 export function getInspirationAgentDock(signal?: AbortSignal) {
-  return jsonFetch<{ agents: import('../types').InspirationDockAgent[] }>('/__api/inspirations/agent-dock', { signal });
+  return jsonFetch<{ agents: import("../types").InspirationDockAgent[] }>(
+    "/__api/inspirations/agent-dock",
+    { signal },
+  );
 }
 export function getIdleInspirationAgents(signal?: AbortSignal) {
-  return jsonFetch<{ agents: import('../types').InspirationAgent[]; busyAgents: import('../types').InspirationAgent[] }>(
-    '/__api/inspirations/idle-agents', { signal });
+  return jsonFetch<{
+    agents: import("../types").InspirationAgent[];
+    busyAgents: import("../types").InspirationAgent[];
+  }>("/__api/inspirations/idle-agents", { signal });
 }
-async function filterInspirationGrowthFailures(result: import('../types').InspirationGrowthResult) {
+async function filterInspirationGrowthFailures(result: import("../types").InspirationGrowthResult) {
   // A saved blocked assignment can outlive its failed run, especially while
   // connected to an older desktop service. Verify the current run before
   // counting it; approval/input requests belong on their own note cards.
-  const failures = await Promise.all(result.failures.map(async failure => {
-    if (!failure.runId) return null;
-    try {
-      const { idea } = await getInspiration(failure.ideaId);
-      return idea.latestExecution?.runId === failure.runId && ['failed', 'canceled'].includes(idea.latestExecution.status)
-        && !idea.latestExecution.attention?.active && idea.archivedAt === null ? failure : null;
-    } catch { return null; }
-  }));
-  return { ...result, failures: failures.filter((failure): failure is typeof result.failures[number] => failure !== null) };
+  const failures = await Promise.all(
+    result.failures.map(async (failure) => {
+      if (!failure.runId) return null;
+      try {
+        const { idea } = await getInspiration(failure.ideaId);
+        return idea.latestExecution?.runId === failure.runId &&
+          ["failed", "canceled"].includes(idea.latestExecution.status) &&
+          !idea.latestExecution.attention?.active &&
+          idea.archivedAt === null
+          ? failure
+          : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return {
+    ...result,
+    failures: failures.filter(
+      (failure): failure is (typeof result.failures)[number] => failure !== null,
+    ),
+  };
 }
 export async function getInspirationGrowth() {
-  return filterInspirationGrowthFailures(await jsonFetch<import('../types').InspirationGrowthResult>('/__api/inspirations/growth'));
+  return filterInspirationGrowthFailures(
+    await jsonFetch<import("../types").InspirationGrowthResult>("/__api/inspirations/growth"),
+  );
 }
-export async function updateInspirationGrowth(input: Omit<import('../types').InspirationGrowthSettings, 'revision'> & { expectedRevision: number }) {
-  return filterInspirationGrowthFailures(await jsonFetch<import('../types').InspirationGrowthResult>('/__api/inspirations/growth', { method: 'PATCH', body: JSON.stringify(input) }));
+export async function updateInspirationGrowth(
+  input: Omit<import("../types").InspirationGrowthSettings, "revision"> & {
+    expectedRevision: number;
+  },
+) {
+  return filterInspirationGrowthFailures(
+    await jsonFetch<import("../types").InspirationGrowthResult>("/__api/inspirations/growth", {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  );
 }
 export function getInspirationExecutions(id: string, cursor: string | null = null, limit = 20) {
   const params = new URLSearchParams({ id, limit: String(limit) });
-  if (cursor) params.set('cursor', cursor);
-  return jsonFetch<import('../types').InspirationExecutionsResult>(`/__api/inspirations/executions?${params}`);
+  if (cursor) params.set("cursor", cursor);
+  return jsonFetch<import("../types").InspirationExecutionsResult>(
+    `/__api/inspirations/executions?${params}`,
+  );
 }
 export function getInspirationActivity(id: string, runId: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ id, runId });
-  return jsonFetch<import('../types').InspirationActivity>(`/__api/inspirations/activity?${params}`, { signal });
+  return jsonFetch<import("../types").InspirationActivity>(
+    `/__api/inspirations/activity?${params}`,
+    { signal },
+  );
 }
-export function createInspiration(input: { operationId: string; body: string; paperTone?: number; attachments?: import('../types').InspirationAttachment[] }) {
-  return jsonFetch<{ idea: import('../types').InspirationIdea }>('/__api/inspirations', { method: 'POST', body: JSON.stringify(input) });
-}
-export function writeInspirationMedia(input: { attachment: import('../types').InspirationAttachment; offset: number; content: string }) {
-  return jsonFetch<{ attachment: import('../types').InspirationAttachment; nextOffset: number }>('/__api/inspirations/media', {
-    method: 'POST', body: JSON.stringify(input),
+export function createInspiration(input: {
+  operationId: string;
+  body: string;
+  paperTone?: number;
+  attachments?: import("../types").InspirationAttachment[];
+}) {
+  return jsonFetch<{ idea: import("../types").InspirationIdea }>("/__api/inspirations", {
+    method: "POST",
+    body: JSON.stringify(input),
   });
 }
-export function updateInspiration(id: string, input: { operationId: string; expectedRevision: number; patch: import('../types').InspirationPatch }) {
-  return jsonFetch<{ idea: import('../types').InspirationIdea }>(`/__api/inspirations/detail?id=${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) });
+export function writeInspirationMedia(input: {
+  attachment: import("../types").InspirationAttachment;
+  offset: number;
+  content: string;
+}) {
+  return jsonFetch<{ attachment: import("../types").InspirationAttachment; nextOffset: number }>(
+    "/__api/inspirations/media",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
 }
-export function startInspiration(id: string, input: import('../types').InspirationStartInput) {
-  return jsonFetch<{ idea: import('../types').InspirationIdea }>(`/__api/inspirations/start?id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(input) });
+export function updateInspiration(
+  id: string,
+  input: {
+    operationId: string;
+    expectedRevision: number;
+    patch: import("../types").InspirationPatch;
+  },
+) {
+  return jsonFetch<{ idea: import("../types").InspirationIdea }>(
+    `/__api/inspirations/detail?id=${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
 }
-export function deleteInspiration(id: string, input: { operationId: string; expectedRevision: number }) {
-  return jsonFetch<{ id: string; deleted: true }>(`/__api/inspirations/detail?id=${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify(input) });
+export function startInspiration(id: string, input: import("../types").InspirationStartInput) {
+  return jsonFetch<{ idea: import("../types").InspirationIdea }>(
+    `/__api/inspirations/start?id=${encodeURIComponent(id)}`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
 }
-export function respondInspiration(id: string, input: { operationId: string; runId: string; requestId: string; response: { choice?: string; action?: 'submit' | 'cancel'; answers?: Record<string, string> } }) {
-  return jsonFetch<{ idea: import('../types').InspirationIdea }>(`/__api/inspirations/respond?id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(input) });
+export function deleteInspiration(
+  id: string,
+  input: { operationId: string; expectedRevision: number },
+) {
+  return jsonFetch<{ id: string; deleted: true }>(
+    `/__api/inspirations/detail?id=${encodeURIComponent(id)}`,
+    { method: "DELETE", body: JSON.stringify(input) },
+  );
+}
+export function respondInspiration(
+  id: string,
+  input: {
+    operationId: string;
+    runId: string;
+    requestId: string;
+    response: { choice?: string; action?: "submit" | "cancel"; answers?: Record<string, string> };
+  },
+) {
+  return jsonFetch<{ idea: import("../types").InspirationIdea }>(
+    `/__api/inspirations/respond?id=${encodeURIComponent(id)}`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
 }
 export function cancelInspiration(id: string, input: { operationId: string; runId: string }) {
-  return jsonFetch<{ idea: import('../types').InspirationIdea }>(`/__api/inspirations/cancel?id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(input) });
+  return jsonFetch<{ idea: import("../types").InspirationIdea }>(
+    `/__api/inspirations/cancel?id=${encodeURIComponent(id)}`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
 }
 
 // ---- 多 Agent 群聊：群 id 一律走 ?id=（ARCHITECTURE.md 高频雷区）----
 const groupChatUrl = (path: string, id?: string) =>
   `/__api/group-chats${path}${id ? `?id=${encodeURIComponent(id)}` : ""}`;
 export function listGroupChats(includeArchived = false) {
-  return jsonFetch<{ groups: import('../types').GroupChatView[]; enabled?: boolean;
-    internalSessions?: Array<{ backendId: string; key: string }> }>(
-    `/__api/group-chats${includeArchived ? "?includeArchived=1" : ""}`);
+  return jsonFetch<{
+    groups: import("../types").GroupChatView[];
+    enabled?: boolean;
+    internalSessions?: Array<{ backendId: string; key: string }>;
+  }>(`/__api/group-chats${includeArchived ? "?includeArchived=1" : ""}`);
 }
 export function listGroupChatHostMembers() {
-  return jsonFetch<{ members: import('../types').GroupRuntimeHostMember[] }>("/__api/group-chats/hosts");
+  return jsonFetch<{ members: import("../types").GroupRuntimeHostMember[] }>(
+    "/__api/group-chats/hosts",
+  );
 }
-export function testGroupChatHost(peer: import('../types').GroupRuntimeHostConnection) {
-  return jsonFetch<{ version: number; hostId: string; backendId: string; agentId: string; groupTools: boolean; workspaces: boolean; artifacts: boolean }>(
-    "/__api/group-chats/hosts/test", { method: "POST", body: JSON.stringify({ peer }) });
+export function testGroupChatHost(peer: import("../types").GroupRuntimeHostConnection) {
+  return jsonFetch<{
+    version: number;
+    hostId: string;
+    backendId: string;
+    agentId: string;
+    groupTools: boolean;
+    workspaces: boolean;
+    artifacts: boolean;
+  }>("/__api/group-chats/hosts/test", { method: "POST", body: JSON.stringify({ peer }) });
 }
 export function getGroupChat(id: string) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/detail", id));
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/detail", id));
 }
 export function getGroupContinuation(agentId: string, sessionKey: string, answerEventId: string) {
   const query = new URLSearchParams({ sessionKey, answerEventId });
-  return jsonFetch<{ target: { groupId: string; ownerScope: string; sourceEventId: string } | null }>(
-    `${agentUrl("shoggoth", agentId, "/group-continuation")}&${query}`, { cache: "no-store" });
+  return jsonFetch<{
+    target: { groupId: string; ownerScope: string; sourceEventId: string } | null;
+  }>(`${agentUrl("shoggoth", agentId, "/group-continuation")}&${query}`, { cache: "no-store" });
 }
-export function deleteGroupChat(id: string, expectedMetadataRevision: number, options?: { force: true; ownerScope: string }) {
-  return jsonFetch<{ groupId: string; status: "deleting" | "deleted" }>(groupChatUrl("/detail", id), {
-    method: "DELETE", body: JSON.stringify({ expectedMetadataRevision, ...options }),
+export function deleteGroupChat(
+  id: string,
+  expectedMetadataRevision: number,
+  options?: { force: true; ownerScope: string },
+) {
+  return jsonFetch<{ groupId: string; status: "deleting" | "deleted" }>(
+    groupChatUrl("/detail", id),
+    {
+      method: "DELETE",
+      body: JSON.stringify({ expectedMetadataRevision, ...options }),
+    },
+  );
+}
+export function createGroupChat(input: {
+  operationId: string;
+  name: string;
+  purpose: string;
+  members: Array<{ backendId: string; agentId: string; peerId?: string }>;
+}) {
+  return jsonFetch<import("../types").GroupChatView>("/__api/group-chats", {
+    method: "POST",
+    body: JSON.stringify(input),
   });
 }
-export function createGroupChat(input: { operationId: string; name: string; purpose: string;
-  members: Array<{ backendId: string; agentId: string; peerId?: string }> }) {
-  return jsonFetch<import('../types').GroupChatView>("/__api/group-chats", { method: "POST", body: JSON.stringify(input) });
+export function updateGroupChat(
+  id: string,
+  input: {
+    expectedMetadataRevision: number;
+    patch: {
+      name?: string;
+      purpose?: string;
+      status?: import("../types").GroupChatStatus;
+      ownerMemberId?: string;
+    };
+  },
+) {
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/detail", id), {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 }
-export function updateGroupChat(id: string, input: { expectedMetadataRevision: number;
-  patch: { name?: string; purpose?: string; status?: import('../types').GroupChatStatus; ownerMemberId?: string } }) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/detail", id), { method: "PATCH", body: JSON.stringify(input) });
+export function updateGroupChatMembers(
+  id: string,
+  input: {
+    ownerScope: string;
+    expectedRosterRevision: number;
+    addMembers: Array<{ backendId: string; agentId: string; peerId?: string }>;
+    removeMemberIds: string[];
+  },
+) {
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/members", id), {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 }
-export function updateGroupChatMembers(id: string, input: { ownerScope: string; expectedRosterRevision: number;
-  addMembers: Array<{ backendId: string; agentId: string; peerId?: string }>; removeMemberIds: string[] }) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/members", id), { method: "PATCH", body: JSON.stringify(input) });
-}
-export function getGroupChatMemberRole(id: string, memberId: string, query: { revision?: string; cursor?: string; document?: "SOUL.md" } = {}) {
+export function getGroupChatMemberRole(
+  id: string,
+  memberId: string,
+  query: { revision?: string; cursor?: string; document?: "SOUL.md" } = {},
+) {
   const params = new URLSearchParams({ id, memberId });
   if (query.document !== undefined) params.set("document", query.document);
   if (query.revision !== undefined) params.set("revision", query.revision);
   if (query.cursor !== undefined) params.set("cursor", query.cursor);
-  return jsonFetch<import('../types').GroupChatMemberRole>(`/__api/group-chats/members/role?${params}`);
+  return jsonFetch<import("../types").GroupChatMemberRole>(
+    `/__api/group-chats/members/role?${params}`,
+  );
 }
-export function getGroupChatMemberRoleHistory(id: string, memberId: string, query: { before?: string; limit?: number } = {}) {
+export function getGroupChatMemberRoleHistory(
+  id: string,
+  memberId: string,
+  query: { before?: string; limit?: number } = {},
+) {
   const params = new URLSearchParams({ id, memberId, limit: String(query.limit ?? 20) });
   if (query.before !== undefined) params.set("before", query.before);
-  return jsonFetch<import('../types').GroupChatMemberRoleHistory>(`/__api/group-chats/members/role-history?${params}`);
+  return jsonFetch<import("../types").GroupChatMemberRoleHistory>(
+    `/__api/group-chats/members/role-history?${params}`,
+  );
 }
-export function listGroupChatMessages(id: string, query: { afterSeq?: number; beforeSeq?: number; limit?: number; afterRevision?: number } = {}) {
+export function listGroupChatMessages(
+  id: string,
+  query: { afterSeq?: number; beforeSeq?: number; limit?: number; afterRevision?: number } = {},
+) {
   const params = new URLSearchParams({ id, limit: String(query.limit ?? 50) });
   if (query.afterSeq !== undefined) params.set("afterSeq", String(query.afterSeq));
   if (query.beforeSeq !== undefined) params.set("beforeSeq", String(query.beforeSeq));
   if (query.afterRevision !== undefined) params.set("afterRevision", String(query.afterRevision));
-  return jsonFetch<{ messages: import('../types').GroupChatMessage[]; hasMore: boolean;
-    updates?: import('../types').GroupChatMessage[]; revision?: number; hasMoreUpdates?: boolean }>(`/__api/group-chats/messages?${params}`);
+  return jsonFetch<{
+    messages: import("../types").GroupChatMessage[];
+    hasMore: boolean;
+    updates?: import("../types").GroupChatMessage[];
+    revision?: number;
+    hasMoreUpdates?: boolean;
+  }>(`/__api/group-chats/messages?${params}`);
 }
-export function sendGroupChatMessage(id: string, input: { clientMessageId: string; body: string; mentions: string[];
-  requestMode?: "auto" | "new" | "append" | "replace"; discussionId?: string; summaryMemberId?: string;
-  ownerScope?: string; expectedPolicyVersion?: number;
-  replyTo?: number | null; taskId?: string; attachments?: import('../types').InspirationAttachment[] }) {
-  return jsonFetch<{ message: import('../types').GroupChatMessage; discussionId: string | null; duplicate: boolean }>(
-    groupChatUrl("/messages", id), { method: "POST", body: JSON.stringify(input) });
+export function sendGroupChatMessage(
+  id: string,
+  input: {
+    clientMessageId: string;
+    body: string;
+    mentions: string[];
+    requestMode?: "auto" | "new" | "append" | "replace";
+    discussionId?: string;
+    summaryMemberId?: string;
+    ownerScope?: string;
+    expectedPolicyVersion?: number;
+    replyTo?: number | null;
+    taskId?: string;
+    attachments?: import("../types").InspirationAttachment[];
+  },
+) {
+  return jsonFetch<{
+    message: import("../types").GroupChatMessage;
+    discussionId: string | null;
+    duplicate: boolean;
+  }>(groupChatUrl("/messages", id), { method: "POST", body: JSON.stringify(input) });
 }
-export function lookupGroupChatSend(id: string, query: { clientMessageId: string; payloadDigest?: string; ownerScope?: string }) {
+export function lookupGroupChatSend(
+  id: string,
+  query: { clientMessageId: string; payloadDigest?: string; ownerScope?: string },
+) {
   const params = new URLSearchParams({ id, clientMessageId: query.clientMessageId });
   if (query.payloadDigest !== undefined) params.set("payloadDigest", query.payloadDigest);
   if (query.ownerScope !== undefined) params.set("ownerScope", query.ownerScope);
-  return jsonFetch<import('../types').GroupChatSendLookup>(`/__api/group-chats/messages/lookup?${params}`);
+  return jsonFetch<import("../types").GroupChatSendLookup>(
+    `/__api/group-chats/messages/lookup?${params}`,
+  );
 }
 export function retryGroupChatTurn(id: string, memberId: string, operationId: string) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/turns/retry", id), {
-    method: "POST", body: JSON.stringify({ memberId, operationId }) });
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/turns/retry", id), {
+    method: "POST",
+    body: JSON.stringify({ memberId, operationId }),
+  });
 }
 export function stopGroupChatDiscussion(id: string) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/discussion/stop", id), { method: "POST", body: "{}" });
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/discussion/stop", id), {
+    method: "POST",
+    body: "{}",
+  });
 }
 export type GroupInteractionTarget = { kind: "turn"; opportunityId: string };
 export function reconcileGroupChatExecution(id: string, target: GroupInteractionTarget) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/executions/reconcile", id), {
-    method: "POST", body: JSON.stringify({ target }) });
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/executions/reconcile", id), {
+    method: "POST",
+    body: JSON.stringify({ target }),
+  });
 }
-export function respondGroupChatInteraction(id: string, input: { target: GroupInteractionTarget; requestId: string;
-  response: Record<string, unknown>; operationId: string }) {
-  return jsonFetch<import('../types').GroupChatView>(groupChatUrl("/interactions/respond", id), {
-    method: "POST", body: JSON.stringify(input) });
+export function respondGroupChatInteraction(
+  id: string,
+  input: {
+    target: GroupInteractionTarget;
+    requestId: string;
+    response: Record<string, unknown>;
+    operationId: string;
+  },
+) {
+  return jsonFetch<import("../types").GroupChatView>(groupChatUrl("/interactions/respond", id), {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 export function getGroupChatDiagnostics() {
-  return jsonFetch<import('../types').GroupChatDiagnostics>("/__api/group-chats/diagnostics");
+  return jsonFetch<import("../types").GroupChatDiagnostics>("/__api/group-chats/diagnostics");
 }

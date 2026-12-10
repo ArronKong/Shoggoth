@@ -15,7 +15,9 @@ async function loadStateModule() {
     target: "es2022",
     write: false,
   });
-  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`);
+  return import(
+    `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`
+  );
 }
 
 let stateModule;
@@ -44,7 +46,9 @@ const capabilities = {
 };
 const providers = [{ key: "alpha", baseUrl: "https://api.example.com/v1", source: "config" }];
 const tests = [];
-function test(name, run) { tests.push({ name, run }); }
+function test(name, run) {
+  tests.push({ name, run });
+}
 
 test("create 默认已有 Provider，切到新 Provider 后渐进展开", () => {
   let state = createInitialModelEditorState("create", { providers }, capabilities);
@@ -57,19 +61,23 @@ test("create 默认已有 Provider，切到新 Provider 后渐进展开", () => 
 });
 
 test("edit 完整预填且只改 name 保留其余模型字段", () => {
-  let state = createInitialModelEditorState("edit", {
-    providers,
-    model: {
-      providerKey: "alpha",
-      baseUrl: "https://api.example.com/v1",
-      api: "openai-responses",
-      id: "old-id",
-      name: "Old",
-      contextWindow: 8192,
-      maxTokens: 2048,
-      reasoning: false,
+  let state = createInitialModelEditorState(
+    "edit",
+    {
+      providers,
+      model: {
+        providerKey: "alpha",
+        baseUrl: "https://api.example.com/v1",
+        api: "openai-responses",
+        id: "old-id",
+        name: "Old",
+        contextWindow: 8192,
+        maxTokens: 2048,
+        reasoning: false,
+      },
     },
-  }, capabilities);
+    capabilities,
+  );
   assert.equal(state.providerLocked, true);
   assert.equal(isModelEditorDirty(state), false);
   state = modelEditorReducer(state, { type: "field", field: "name", value: "New" });
@@ -88,18 +96,32 @@ test("edit 完整预填且只改 name 保留其余模型字段", () => {
 test("字段校验覆盖 Provider、URL、正整数与必填模型 ID", () => {
   let state = createInitialModelEditorState("create", { providers: [] }, capabilities);
   state = modelEditorReducer(state, { type: "field", field: "providerKey", value: "bad key" });
-  state = modelEditorReducer(state, { type: "field", field: "baseUrl", value: "ftp://example.com" });
+  state = modelEditorReducer(state, {
+    type: "field",
+    field: "baseUrl",
+    value: "ftp://example.com",
+  });
   state = modelEditorReducer(state, { type: "field", field: "contextWindow", value: "1.5" });
   state = modelEditorReducer(state, { type: "field", field: "maxTokens", value: "0" });
   const errors = validateModelEditor(state);
-  assert.deepEqual(Object.keys(errors).sort(), ["baseUrl", "contextWindow", "id", "maxTokens", "providerKey"]);
+  assert.deepEqual(Object.keys(errors).sort(), [
+    "baseUrl",
+    "contextWindow",
+    "id",
+    "maxTokens",
+    "providerKey",
+  ]);
 });
 
 test("未改动不可保存，API Key 不进入 baseline 但输入后会 dirty", () => {
-  let state = createInitialModelEditorState("edit", {
-    providers,
-    model: { providerKey: "alpha", id: "m", name: "M", reasoning: true },
-  }, capabilities);
+  let state = createInitialModelEditorState(
+    "edit",
+    {
+      providers,
+      model: { providerKey: "alpha", id: "m", name: "M", reasoning: true },
+    },
+    capabilities,
+  );
   assert.equal("apiKey" in state.baseline, false);
   assert.equal(isModelEditorDirty(state), false);
   state = modelEditorReducer(state, { type: "field", field: "apiKey", value: "secret" });
@@ -142,7 +164,10 @@ test("preview/apply/retry 复用 operationId，字段修改清空旧 preview/id"
 test("blocked、cleanup_pending 与 needs_secret 都保留 operationId 供同请求续提", () => {
   for (const status of ["blocked", "cleanup_pending", "needs_secret"]) {
     let state = createInitialModelEditorState("create", { providers }, capabilities);
-    state = modelEditorReducer(state, { type: "apply-started", operationId: `operation-${status}` });
+    state = modelEditorReducer(state, {
+      type: "apply-started",
+      operationId: `operation-${status}`,
+    });
     state = modelEditorReducer(state, {
       type: "apply-result",
       result: { operationId: `operation-${status}`, status, stage: "recovery" },
@@ -153,8 +178,20 @@ test("blocked、cleanup_pending 与 needs_secret 都保留 operationId 供同请
 });
 
 test("官方配置编辑可以清除可选参数，同时保留高级参数并禁止转入旧草稿路径", () => {
-  let state = createInitialModelEditorState("edit", { providers, model: { providerKey: "alpha", id: "old", name: "Named", contextWindow: 8192,
-    advanced: { input: ["text", "image"], contextTokens: 64000, cost: { input: 3, output: 8 } } } }, { ...capabilities, configurationDraft: true });
+  let state = createInitialModelEditorState(
+    "edit",
+    {
+      providers,
+      model: {
+        providerKey: "alpha",
+        id: "old",
+        name: "Named",
+        contextWindow: 8192,
+        advanced: { input: ["text", "image"], contextTokens: 64000, cost: { input: 3, output: 8 } },
+      },
+    },
+    { ...capabilities, configurationDraft: true },
+  );
   state = modelEditorReducer(state, { type: "field", field: "contextWindow", value: "" });
   const spec = toModelChangeSpec(state);
   assert.equal(spec.model.advanced.contextWindow, null);
@@ -166,10 +203,16 @@ test("官方配置编辑可以清除可选参数，同时保留高级参数并�
 
 const failures = [];
 for (const { name, run } of tests) {
-  try { await run(); } catch (error) { failures.push(`${name}: ${error.stack || error}`); }
+  try {
+    await run();
+  } catch (error) {
+    failures.push(`${name}: ${error.stack || error}`);
+  }
 }
 if (failures.length) {
-  console.error(`model editor state regression: FAIL (${tests.length - failures.length}/${tests.length})`);
+  console.error(
+    `model editor state regression: FAIL (${tests.length - failures.length}/${tests.length})`,
+  );
   for (const failure of failures) console.error(`- ${failure}`);
   process.exitCode = 1;
 } else {

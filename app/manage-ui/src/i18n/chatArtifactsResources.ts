@@ -11,9 +11,11 @@ const zh = {
 const en: Record<keyof typeof zh, string> = {
   agentArtifactsProduced: "Output files across this agent’s sessions",
   agentArtifactsLoading: "Finding this agent’s output files…",
-  agentArtifactsRefreshFailed: "The file list couldn’t be refreshed. Showing the last loaded results.",
+  agentArtifactsRefreshFailed:
+    "The file list couldn’t be refreshed. Showing the last loaded results.",
   agentArtifactsEmpty: "No output files for this agent yet.",
-  agentArtifactMoved: "Unavailable at its original location. Click to look for a matching copy in Downloads.",
+  agentArtifactMoved:
+    "Unavailable at its original location. Click to look for a matching copy in Downloads.",
 };
 
 i18n.addResourceBundle("zh-CN", "translation", { chat: zh }, true, true);

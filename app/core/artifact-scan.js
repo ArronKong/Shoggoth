@@ -35,19 +35,24 @@ async function normalizeArtifactRoots(candidates) {
       if (!st.isDirectory()) continue;
       seen.add(real);
       out.push({ ...c, path: real });
-    } catch { /* missing root → skip */ }
+    } catch {
+      /* missing root → skip */
+    }
   }
   return out;
 }
 
-async function walkArtifactRoots(roots, {
-  maxStats = 2000,
-  keep = 100,
-  excludeDirs = new Set(),
-  excludeExts = DEFAULT_EXCLUDE_EXTS,
-  identityFiles = new Set(),
-  kindForExt = artifactKind,
-} = {}) {
+async function walkArtifactRoots(
+  roots,
+  {
+    maxStats = 2000,
+    keep = 100,
+    excludeDirs = new Set(),
+    excludeExts = DEFAULT_EXCLUDE_EXTS,
+    identityFiles = new Set(),
+    kindForExt = artifactKind,
+  } = {},
+) {
   let stats = 0;
   const items = [];
   const consider = (fullPath, name, st, root) => {
@@ -68,24 +73,42 @@ async function walkArtifactRoots(roots, {
   };
   for (const root of roots) {
     let names;
-    try { names = await fs.promises.readdir(root.path); } catch { continue; }
+    try {
+      names = await fs.promises.readdir(root.path);
+    } catch {
+      continue;
+    }
     for (const name of names) {
       if (stats >= maxStats) break;
       if (name.startsWith(".")) continue;
       const p = path.join(root.path, name);
       let st;
-      try { stats += 1; st = await fs.promises.lstat(p); } catch { continue; }
+      try {
+        stats += 1;
+        st = await fs.promises.lstat(p);
+      } catch {
+        continue;
+      }
       if (st.isFile()) {
         consider(p, name, st, root);
       } else if (st.isDirectory() && !excludeDirs.has(name)) {
         // depth 2: files only, no deeper recursion
         let sub;
-        try { sub = await fs.promises.readdir(p); } catch { continue; }
+        try {
+          sub = await fs.promises.readdir(p);
+        } catch {
+          continue;
+        }
         for (const subName of sub) {
           if (stats >= maxStats) break;
           if (subName.startsWith(".")) continue;
           let sst;
-          try { stats += 1; sst = await fs.promises.lstat(path.join(p, subName)); } catch { continue; }
+          try {
+            stats += 1;
+            sst = await fs.promises.lstat(path.join(p, subName));
+          } catch {
+            continue;
+          }
           consider(path.join(p, subName), subName, sst, root);
         }
       }

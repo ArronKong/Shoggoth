@@ -10,12 +10,23 @@ const { SERVICE_PROTOCOL_VERSION } = require("../app/agent-service/service-proto
 
 async function main() {
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/sg-q-"));
-  const paths = resolveServicePaths({ userDataRoot: path.join(root, "data"),
-    cacheRoot: path.join(root, "cache"), trustedRoot: root });
+  const paths = resolveServicePaths({
+    userDataRoot: path.join(root, "data"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
+  });
   const service = createAgentService({ paths, parentEnv: {}, prewarmMcpAuth: false });
-  const rpc = (method, params = {}) => requestService(paths, {
-    token: readClientToken(paths), version: SERVICE_PROTOCOL_VERSION, method, params,
-  }, { timeoutMs: 10_000 });
+  const rpc = (method, params = {}) =>
+    requestService(
+      paths,
+      {
+        token: readClientToken(paths),
+        version: SERVICE_PROTOCOL_VERSION,
+        method,
+        params,
+      },
+      { timeoutMs: 10_000 },
+    );
   try {
     await service.start();
     const status = await rpc("service.status");
@@ -23,21 +34,49 @@ async function main() {
     assert.equal(status.maintenanceQuiesced, false);
     const impact = await rpc("service.stopImpact");
     assert.equal(impact.totalCount, 0);
-    await assert.rejects(rpc("service.quiesceIdle", { instanceNonce: "stale", revision: impact.revision }), { code: "INVALID_PARAMS" });
-    await assert.rejects(rpc("service.quiesceIdle", { instanceNonce: status.instanceNonce, revision: "0".repeat(64) }), { code: "SERVICE_MAINTENANCE_BUSY" });
+    await assert.rejects(
+      rpc("service.quiesceIdle", { instanceNonce: "stale", revision: impact.revision }),
+      { code: "INVALID_PARAMS" },
+    );
+    await assert.rejects(
+      rpc("service.quiesceIdle", { instanceNonce: status.instanceNonce, revision: "0".repeat(64) }),
+      { code: "SERVICE_MAINTENANCE_BUSY" },
+    );
     assert.equal((await rpc("service.status")).maintenanceQuiesced, false);
     const listRuns = service.workRunCoordinator.listRuns.bind(service.workRunCoordinator);
-    service.workRunCoordinator.listRuns = () => [{ id: "fixture-running", profileId: "fixture-profile",
-      source: "chat", sourceId: "fixture-session", status: "running", waitingRequestId: null, runtimeTurnRef: null }];
-    await assert.rejects(rpc("service.quiesceIdle", { instanceNonce: status.instanceNonce,
-      revision: (await rpc("service.stopImpact")).revision }), { code: "SERVICE_MAINTENANCE_BUSY" });
+    service.workRunCoordinator.listRuns = () => [
+      {
+        id: "fixture-running",
+        profileId: "fixture-profile",
+        source: "chat",
+        sourceId: "fixture-session",
+        status: "running",
+        waitingRequestId: null,
+        runtimeTurnRef: null,
+      },
+    ];
+    await assert.rejects(
+      rpc("service.quiesceIdle", {
+        instanceNonce: status.instanceNonce,
+        revision: (await rpc("service.stopImpact")).revision,
+      }),
+      { code: "SERVICE_MAINTENANCE_BUSY" },
+    );
     service.workRunCoordinator.listRuns = listRuns;
     service.workRunCoordinator.pendingSessionSends.set("fixture-session", 1);
-    await assert.rejects(rpc("service.quiesceIdle", { instanceNonce: status.instanceNonce,
-      revision: impact.revision }), { code: "SERVICE_MAINTENANCE_BUSY" });
+    await assert.rejects(
+      rpc("service.quiesceIdle", {
+        instanceNonce: status.instanceNonce,
+        revision: impact.revision,
+      }),
+      { code: "SERVICE_MAINTENANCE_BUSY" },
+    );
     service.workRunCoordinator.pendingSessionSends.clear();
     assert.equal((await rpc("service.status")).maintenanceQuiesced, false);
-    const fence = await rpc("service.quiesceIdle", { instanceNonce: status.instanceNonce, revision: impact.revision });
+    const fence = await rpc("service.quiesceIdle", {
+      instanceNonce: status.instanceNonce,
+      revision: impact.revision,
+    });
     assert.equal(fence.quiesced, true);
     assert.equal((await rpc("service.status")).maintenanceQuiesced, true);
     assert.equal((await rpc("service.stopImpact")).totalCount, 0);
@@ -51,4 +90,7 @@ async function main() {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

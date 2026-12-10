@@ -38,7 +38,8 @@ async function compileGuardedNavLink() {
     "./pages/inspiration-fonts": "export async function loadInspirationFonts() {}",
     "./components/ui": "export const useToast = () => ({ success() {}, error() {}, info() {} });",
     "./components/debug/store": "export const useDebugEnabled = () => false;",
-    "./components/ScrollbarProvider": "export default function ScrollbarProvider() { return null; }",
+    "./components/ScrollbarProvider":
+      "export default function ScrollbarProvider() { return null; }",
     "./lib/navigation-guard": `
       export const useNavigationRequest = () => (target) => {
         if (typeof target === "function") target();
@@ -55,10 +56,9 @@ async function compileGuardedNavLink() {
     name: "nav-animation-regression-stubs",
     setup(build) {
       build.onLoad({ filter: /[/\\]App\.tsx$/ }, (args) => {
-        const source = fs.readFileSync(args.path, "utf8").replace(
-          "function GuardedNavLink(",
-          "export function GuardedNavLink(",
-        );
+        const source = fs
+          .readFileSync(args.path, "utf8")
+          .replace("function GuardedNavLink(", "export function GuardedNavLink(");
         return { contents: source, loader: "tsx", resolveDir: path.dirname(args.path) };
       });
       build.onResolve({ filter: /^react-i18next$/ }, () => ({
@@ -66,21 +66,27 @@ async function compileGuardedNavLink() {
         namespace: "nav-stub",
       }));
       for (const specifier of Object.keys(stubs).filter((key) => key !== "react-i18next")) {
-        build.onResolve({ filter: new RegExp(`^${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }, () => ({
-          path: specifier,
-          namespace: "nav-stub",
-        }));
+        build.onResolve(
+          { filter: new RegExp(`^${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) },
+          () => ({
+            path: specifier,
+            namespace: "nav-stub",
+          }),
+        );
       }
       build.onResolve({ filter: /^\.\/pages\// }, (args) => ({
         path: args.path,
         namespace: "nav-page-stub",
       }));
-      build.onResolve({
-        filter: /^\.\/components\/(?:Notifier|SetupOverlay|debug\/DebugInspector)$/,
-      }, (args) => ({
-        path: args.path,
-        namespace: "nav-component-stub",
-      }));
+      build.onResolve(
+        {
+          filter: /^\.\/components\/(?:Notifier|SetupOverlay|debug\/DebugInspector)$/,
+        },
+        (args) => ({
+          path: args.path,
+          namespace: "nav-component-stub",
+        }),
+      );
       build.onLoad({ filter: /.*/, namespace: "nav-stub" }, (args) => ({
         contents: stubs[args.path],
         loader: "js",
@@ -156,10 +162,12 @@ let renderer;
 try {
   const entry = { to: "/dashboard", labelKey: "nav.dashboard", iconSrc: "dashboard.svg" };
   const router = createMemoryRouter(
-    [{
-      path: "*",
-      element: React.createElement(compiled.mod.GuardedNavLink, { entry, label: "总览" }),
-    }],
+    [
+      {
+        path: "*",
+        element: React.createElement(compiled.mod.GuardedNavLink, { entry, label: "总览" }),
+      },
+    ],
     {
       initialEntries: ["/dashboard"],
       future: { v7_startTransition: true },
@@ -167,10 +175,12 @@ try {
   );
 
   await act(async () => {
-    renderer = TestRenderer.create(React.createElement(RouterProvider, {
-      router,
-      future: { v7_startTransition: true },
-    }));
+    renderer = TestRenderer.create(
+      React.createElement(RouterProvider, {
+        router,
+        future: { v7_startTransition: true },
+      }),
+    );
   });
   check(
     "进入当前页会启动导航图标反馈",
@@ -199,20 +209,24 @@ try {
   globalThis.__navAnimationRefresh = () => Promise.resolve();
 
   const returningRouter = createMemoryRouter(
-    [{
-      path: "*",
-      element: React.createElement(compiled.mod.GuardedNavLink, { entry, label: "总览" }),
-    }],
+    [
+      {
+        path: "*",
+        element: React.createElement(compiled.mod.GuardedNavLink, { entry, label: "总览" }),
+      },
+    ],
     {
       initialEntries: ["/dashboard"],
       future: { v7_startTransition: true },
     },
   );
   await act(async () => {
-    renderer = TestRenderer.create(React.createElement(RouterProvider, {
-      router: returningRouter,
-      future: { v7_startTransition: true },
-    }));
+    renderer = TestRenderer.create(
+      React.createElement(RouterProvider, {
+        router: returningRouter,
+        future: { v7_startTransition: true },
+      }),
+    );
   });
   await act(async () => {
     renderer.root.findByType("a").props.onClick({ preventDefault() {} });

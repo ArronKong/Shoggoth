@@ -14,16 +14,32 @@ const requireUi = createRequire(path.join(uiRoot, "package.json"));
 const { build } = requireUi("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-chat-approval-page-"));
 try {
-  await build({ plugins: [viteArtworkFixturePlugin(root)], entryPoints: [path.join(root, "scripts/fixtures/chat-external-approval-page.tsx")],
-    bundle: true, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".css": "empty", ".woff2": "dataurl", ".svg": "dataurl",
-      ".webp": "dataurl", ".png": "dataurl" },
-    outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")],
-    logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"),
-    '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="fixture.js"></script>');
+  await build({
+    plugins: [viteArtworkFixturePlugin(root)],
+    entryPoints: [path.join(root, "scripts/fixtures/chat-external-approval-page.tsx")],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: {
+      ".css": "empty",
+      ".woff2": "dataurl",
+      ".svg": "dataurl",
+      ".webp": "dataurl",
+      ".png": "dataurl",
+    },
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const { app, BrowserWindow } = require("electron");
+  fs.writeFileSync(
+    main,
+    `const { app, BrowserWindow } = require("electron");
 app.setPath("userData", ${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async () => {
   const w = new BrowserWindow({ show: false, width: 900, height: 800,
@@ -41,17 +57,21 @@ app.whenReady().then(async () => {
       "JSON.stringify({errors:window.fixtureErrors,text:document.body.innerText.slice(0,1600),reads:window.fixtureReads})"));
     process.exitCode = 1;
   } finally { w.destroy(); app.exit(process.exitCode || 0); }
-}).catch(error => { console.error(error); app.exit(1); });`);
+}).catch(error => { console.error(error); app.exit(1); });`,
+  );
   const result = spawnSync(createRequire(path.join(root, "package.json"))("electron"), [main], {
-    encoding: "utf8", timeout: 45_000,
+    encoding: "utf8",
+    timeout: 45_000,
     env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
   });
   process.stdout.write(result.stdout || "");
   if (result.status !== 0) process.stderr.write(result.stderr || String(result.error || ""));
   assert.equal(result.status, 0, "actual ChatPage external approval identity fixture failed");
-  const reports = result.stdout.trim().split("\n")
-    .filter(line => line.startsWith("{\"backendId\":"))
-    .map(line => JSON.parse(line));
+  const reports = result.stdout
+    .trim()
+    .split("\n")
+    .filter((line) => line.startsWith('{"backendId":'))
+    .map((line) => JSON.parse(line));
   assert.equal(reports.length, 2);
   for (const [index, backendId] of ["openclaw", "hermes"].entries()) {
     const report = reports[index];
@@ -62,4 +82,6 @@ app.whenReady().then(async () => {
     assert.deepEqual(report.errors, []);
     assert.equal(report.scopedReads.length, 1);
   }
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

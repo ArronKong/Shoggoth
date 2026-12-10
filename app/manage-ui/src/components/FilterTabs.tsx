@@ -55,14 +55,23 @@ export default function FilterTabs({
 }) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const showFade = Boolean(scrollable && fadeEdges);
-  const { ref: observeRow, ...scrollFade } = useScrollFade(showFade, items, undefined, "horizontal");
-  const setRow = useCallback((element: HTMLDivElement | null) => {
-    rowRef.current = element;
-    if (showFade) observeRow(element);
-  }, [observeRow, showFade]);
+  const { ref: observeRow, ...scrollFade } = useScrollFade(
+    showFade,
+    items,
+    undefined,
+    "horizontal",
+  );
+  const setRow = useCallback(
+    (element: HTMLDivElement | null) => {
+      rowRef.current = element;
+      if (showFade) observeRow(element);
+    },
+    [observeRow, showFade],
+  );
 
   // 竖直滚轮横滑（无横向滚轮的鼠标也能翻看溢出项）。非被动监听才能 preventDefault，
   // 免得顺带滚动下方列表/页面。依赖 items.length：项后到时是二次挂载，需重绑。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const el = rowRef.current;
     if (!scrollable || !el) return;
@@ -81,54 +90,70 @@ export default function FilterTabs({
 
     const row = rowRef.current;
     if (!centerOnEdgeSelection || !scrollable || !row) return;
-    const tab = nextValue === clickedValue ? event.currentTarget
-      : Array.from(row.querySelectorAll<HTMLButtonElement>('button[role="tab"]'))
-        .find(button => button.value === nextValue);
+    const tab =
+      nextValue === clickedValue
+        ? event.currentTarget
+        : Array.from(row.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+            (button) => button.value === nextValue,
+          );
     if (tab) centerTabAtEdge(row, tab, event.detail > 0);
   };
 
-  const cls = [styles.row, scrollable ? styles.scrollable : "", className].filter(Boolean).join(" ");
+  const cls = [styles.row, scrollable ? styles.scrollable : "", className]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <Tooltip.Provider delay={300}>
-    <div
-      className={cls}
-      role="tablist"
-      aria-label={ariaLabel}
-      ref={setRow}
-      data-scrollbar={scrollable ? "hidden" : undefined}
-      {...(showFade ? scrollFade : {})}
-    >
-      {/* activeSelector 必须落在本组件自己的类上：使用方换皮肤也不会认错选中项 */}
-      <LiquidPill value={value} activeSelector={`.${styles.on}`} className={styles.pill} />
-      {items.map((it) => {
-        const tab = (
-        <button
-          key={it.value || "__all__"}
-          type="button"
-          role="tab"
-          value={it.value}
-          aria-selected={value === it.value}
-          aria-label={it.icon ? it.label : undefined}
-          title={showTooltips ? undefined : it.title || (it.icon ? it.label : undefined)}
-          className={value === it.value ? `${styles.tab} ${styles.on}` : styles.tab}
-          onClick={(event) => selectTab(event, it.value)}
-        >
-          {it.leadingIcon ? (
-            <span className={styles.labelWithIcon}>{it.leadingIcon}{it.label}</span>
-          ) : it.icon || it.label}
-        </button>
-        );
-        return showTooltips ? <Tooltip.Root key={it.value || "__all__"}>
-          <Tooltip.Trigger render={tab} />
-          <Tooltip.Portal>
-            <Tooltip.Positioner side="top" sideOffset={10} className={styles.tooltipPositioner}>
-              <Tooltip.Popup className={styles.tooltipPopup}>{it.title || it.label}</Tooltip.Popup>
-            </Tooltip.Positioner>
-          </Tooltip.Portal>
-        </Tooltip.Root> : tab;
-      })}
-    </div>
+      <div
+        className={cls}
+        role="tablist"
+        aria-label={ariaLabel}
+        ref={setRow}
+        data-scrollbar={scrollable ? "hidden" : undefined}
+        {...(showFade ? scrollFade : {})}
+      >
+        {/* activeSelector 必须落在本组件自己的类上：使用方换皮肤也不会认错选中项 */}
+        <LiquidPill value={value} activeSelector={`.${styles.on}`} className={styles.pill} />
+        {items.map((it) => {
+          const tab = (
+            <button
+              key={it.value || "__all__"}
+              type="button"
+              role="tab"
+              value={it.value}
+              aria-selected={value === it.value}
+              aria-label={it.icon ? it.label : undefined}
+              title={showTooltips ? undefined : it.title || (it.icon ? it.label : undefined)}
+              className={value === it.value ? `${styles.tab} ${styles.on}` : styles.tab}
+              onClick={(event) => selectTab(event, it.value)}
+            >
+              {it.leadingIcon ? (
+                <span className={styles.labelWithIcon}>
+                  {it.leadingIcon}
+                  {it.label}
+                </span>
+              ) : (
+                it.icon || it.label
+              )}
+            </button>
+          );
+          return showTooltips ? (
+            <Tooltip.Root key={it.value || "__all__"}>
+              <Tooltip.Trigger render={tab} />
+              <Tooltip.Portal>
+                <Tooltip.Positioner side="top" sideOffset={10} className={styles.tooltipPositioner}>
+                  <Tooltip.Popup className={styles.tooltipPopup}>
+                    {it.title || it.label}
+                  </Tooltip.Popup>
+                </Tooltip.Positioner>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+          ) : (
+            tab
+          );
+        })}
+      </div>
     </Tooltip.Provider>
   );
 }

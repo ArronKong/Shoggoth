@@ -8,12 +8,14 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const {
-  RuntimeSessionOwnershipStore,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-session-ownership-store.js"));
+const { RuntimeSessionOwnershipStore } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-session-ownership-store.js"),
+);
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-session-ownership-"));
@@ -24,8 +26,13 @@ function fixture() {
   let now = 10;
   return {
     paths,
-    tick(value = 1) { now += value; return now; },
-    open() { return new RuntimeSessionOwnershipStore({ paths, now: () => now }).open(); },
+    tick(value = 1) {
+      now += value;
+      return now;
+    },
+    open() {
+      return new RuntimeSessionOwnershipStore({ paths, now: () => now }).open();
+    },
   };
 }
 
@@ -56,15 +63,21 @@ test("同一 RuntimeAccount 的 session 不能跨 Profile 抢占", () => {
     () => store.claim(claimInput({ runtimeProfileId: "profile-b", profileId: "agent-b" })),
     (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT",
   );
-  assert.deepEqual(store.assertOwned({
-    binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session",
-  }), first);
-  assert.throws(
-    () => store.assertOwned({
-      binding: binding("native-codex-default-v1", "profile-b"),
-      profileId: "agent-b",
+  assert.deepEqual(
+    store.assertOwned({
+      binding: binding(),
+      profileId: "agent-a",
       sessionId: "shared-looking-session",
     }),
+    first,
+  );
+  assert.throws(
+    () =>
+      store.assertOwned({
+        binding: binding("native-codex-default-v1", "profile-b"),
+        profileId: "agent-b",
+        sessionId: "shared-looking-session",
+      }),
     (error) => error.code === "RUNTIME_SESSION_NOT_OWNED",
   );
   store.close();
@@ -75,18 +88,17 @@ test("不同 RuntimeAccount 可安全使用相同原生 session ID", () => {
   const store = ctx.open();
   store.claim(claimInput());
   const otherBinding = binding("shoggoth-internal-codex-default-v1", "profile-b");
-  const other = store.claim(claimInput({
-    runtimeAccountId: otherBinding.runtimeAccountId,
-    runtimeProfileId: otherBinding.runtimeProfileId,
-    profileId: "agent-b",
-    workspace: "/tmp/workspace-b",
-  }));
+  const other = store.claim(
+    claimInput({
+      runtimeAccountId: otherBinding.runtimeAccountId,
+      runtimeProfileId: otherBinding.runtimeProfileId,
+      profileId: "agent-b",
+      workspace: "/tmp/workspace-b",
+    }),
+  );
   assert.equal(other.sessionId, "shared-looking-session");
   assert.equal(store.listOwned({ binding: binding(), profileId: "agent-a" }).length, 1);
-  assert.deepEqual(
-    store.listOwned({ binding: otherBinding, profileId: "agent-b" }),
-    [other],
-  );
+  assert.deepEqual(store.listOwned({ binding: otherBinding, profileId: "agent-b" }), [other]);
   store.close();
 });
 
@@ -101,7 +113,10 @@ test("workspace alias 只可匹配已固定的 canonical ownership，持久化�
   let store = ctx.open();
   const first = store.claim(claimInput({ workspace: canonical }));
   const query = {
-    binding: binding(), profileId: "agent-a", sessionId: first.sessionId, workspace: alias,
+    binding: binding(),
+    profileId: "agent-a",
+    sessionId: first.sessionId,
+    workspace: alias,
   };
   assert.deepEqual(store.assertOwned(query), first);
   assert.deepEqual(store.readRecord(query), first);
@@ -112,10 +127,14 @@ test("workspace alias 只可匹配已固定的 canonical ownership，持久化�
   store = ctx.open();
   assert.equal(store.assertOwned(query).workspace, canonical);
   assert.equal(store.assertOwned(query).status, "archived");
-  assert.throws(() => store.assertOwned({ ...query, profileId: "agent-b" }),
-    (error) => error.code === "RUNTIME_SESSION_NOT_OWNED");
-  assert.throws(() => store.claim(claimInput({ workspace: alias, profileId: "agent-b" })),
-    (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT");
+  assert.throws(
+    () => store.assertOwned({ ...query, profileId: "agent-b" }),
+    (error) => error.code === "RUNTIME_SESSION_NOT_OWNED",
+  );
+  assert.throws(
+    () => store.claim(claimInput({ workspace: alias, profileId: "agent-b" })),
+    (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT",
+  );
   store.close();
 });
 
@@ -132,26 +151,43 @@ test("workspace alias 改指其他目录或失效时，不能改写已固定的 
   store.claim(claimInput({ workspace: first }));
   store.claim(claimInput({ sessionId: "legacy-alias-session", workspace: alias }));
   const query = {
-    binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session", workspace: alias,
+    binding: binding(),
+    profileId: "agent-a",
+    sessionId: "shared-looking-session",
+    workspace: alias,
   };
   assert.equal(store.assertOwned(query).workspace, first);
   fs.unlinkSync(alias);
   fs.symlinkSync(second, alias);
-  assert.throws(() => store.assertOwned({
-    ...query, sessionId: "legacy-alias-session", workspace: second,
-  }), (error) => error.code === "RUNTIME_SESSION_NOT_OWNED");
+  assert.throws(
+    () =>
+      store.assertOwned({
+        ...query,
+        sessionId: "legacy-alias-session",
+        workspace: second,
+      }),
+    (error) => error.code === "RUNTIME_SESSION_NOT_OWNED",
+  );
   for (const rejected of [alias, second, null]) {
-    assert.throws(() => store.assertOwned({ ...query, workspace: rejected }),
-      (error) => error.code === "RUNTIME_SESSION_NOT_OWNED");
-    assert.throws(() => store.readRecord({ ...query, workspace: rejected }),
-      (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT");
-    assert.throws(() => store.claim(claimInput({ workspace: rejected })),
-      (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT");
+    assert.throws(
+      () => store.assertOwned({ ...query, workspace: rejected }),
+      (error) => error.code === "RUNTIME_SESSION_NOT_OWNED",
+    );
+    assert.throws(
+      () => store.readRecord({ ...query, workspace: rejected }),
+      (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT",
+    );
+    assert.throws(
+      () => store.claim(claimInput({ workspace: rejected })),
+      (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CONFLICT",
+    );
   }
   fs.unlinkSync(alias);
   fs.symlinkSync(alias, alias);
-  assert.throws(() => store.assertOwned(query),
-    (error) => error.code === "RUNTIME_SESSION_NOT_OWNED");
+  assert.throws(
+    () => store.assertOwned(query),
+    (error) => error.code === "RUNTIME_SESSION_NOT_OWNED",
+  );
   assert.equal(store.assertOwned({ ...query, workspace: first }).workspace, first);
   store.close();
 });
@@ -162,30 +198,44 @@ test("ownership 持久化、touch 和 archive/delete 状态 fail closed", () => 
   store.claim(claimInput());
   ctx.tick();
   const touched = store.touch({
-    binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session",
+    binding: binding(),
+    profileId: "agent-a",
+    sessionId: "shared-looking-session",
   });
   assert.equal(touched.lastSeenAt, 11);
   ctx.tick();
   const archived = store.mark({
-    binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session",
+    binding: binding(),
+    profileId: "agent-a",
+    sessionId: "shared-looking-session",
     status: "archived",
   });
   assert.equal(archived.status, "archived");
   store.close();
 
   store = ctx.open();
-  assert.deepEqual(store.assertOwned({
-    binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session",
-  }), archived);
+  assert.deepEqual(
+    store.assertOwned({
+      binding: binding(),
+      profileId: "agent-a",
+      sessionId: "shared-looking-session",
+    }),
+    archived,
+  );
   ctx.tick();
   store.mark({
-    binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session",
+    binding: binding(),
+    profileId: "agent-a",
+    sessionId: "shared-looking-session",
     status: "deleted",
   });
   assert.throws(
-    () => store.assertOwned({
-      binding: binding(), profileId: "agent-a", sessionId: "shared-looking-session",
-    }),
+    () =>
+      store.assertOwned({
+        binding: binding(),
+        profileId: "agent-a",
+        sessionId: "shared-looking-session",
+      }),
     (error) => error.code === "RUNTIME_SESSION_NOT_OWNED",
   );
   assert.throws(
@@ -193,7 +243,6 @@ test("ownership 持久化、touch 和 archive/delete 状态 fail closed", () => 
     (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_DELETED",
   );
   store.close();
-
 });
 
 test("损坏的 key 与 symlink store 都不能被接受", () => {
@@ -205,7 +254,9 @@ test("损坏的 key 与 symlink store 都不能被接受", () => {
   const [key] = Object.keys(payload.records);
   payload.records[`${key[0] === "0" ? "1" : "0"}${key.slice(1)}`] = payload.records[key];
   delete payload.records[key];
-  fs.writeFileSync(corrupt.paths.runtimeSessionOwnershipPath, JSON.stringify(payload), { mode: 0o600 });
+  fs.writeFileSync(corrupt.paths.runtimeSessionOwnershipPath, JSON.stringify(payload), {
+    mode: 0o600,
+  });
   assert.throws(
     () => corrupt.open(),
     (error) => error.code === "RUNTIME_SESSION_OWNERSHIP_CORRUPT",
@@ -216,7 +267,10 @@ test("损坏的 key 与 symlink store 都不能被接受", () => {
   const victim = path.join(path.dirname(linked.paths.stateDir), "victim.json");
   fs.writeFileSync(victim, "{}", { mode: 0o600 });
   fs.symlinkSync(victim, linked.paths.runtimeSessionOwnershipPath);
-  assert.throws(() => linked.open(), (error) => String(error.code).startsWith("UNSAFE_"));
+  assert.throws(
+    () => linked.open(),
+    (error) => String(error.code).startsWith("UNSAFE_"),
+  );
   assert.equal(fs.readFileSync(victim, "utf8"), "{}");
 });
 

@@ -5,31 +5,113 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-const root=path.resolve(import.meta.dirname,".."),require=createRequire(path.join(root,"app/manage-ui/package.json"));
-const{build}=require("esbuild"),{GroupActivityProjection}=require(path.join(root,"app/agent-service/group-activity.js"));
-const temp=fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-activity-ui-"));
-const output=process.env.GROUP_ACTIVITY_UI_OUTPUT?path.resolve(process.env.GROUP_ACTIVITY_UI_OUTPUT):null;
-const at=Date.now()-4000,binding=(member,opportunity)=>({groupId:"g",discussionId:"d",memberId:member,opportunityId:opportunity,taskId:null,attemptId:null,runId:`run-${opportunity}`,executionGeneration:"execution-1"});
-const alpha=new GroupActivityProjection(binding("a","alpha")),beta=new GroupActivityProjection(binding("b","beta"));
-const alphaEvent=(seq,type,createdAt,payload)=>({seq,type,runId:"run-alpha",createdAt,payload});
-alpha.observeEvents([
-  alphaEvent(1,"tool.start",at,{toolCallId:"read-missing",tool:{name:"read_file",input:{path:"missing.md"}}}),
-  alphaEvent(2,"tool.result",at+2900,{toolCallId:"read-missing",tool:{error:"Fixture file missing",durationMs:2900}}),
-  alphaEvent(3,"tool.start",at+2900,{toolCallId:"read-existing",tool:{name:"read_file",input:{path:"existing.md"}}}),
-  alphaEvent(4,"tool.result",at+3000,{toolCallId:"read-existing",tool:{output:"Fixture file",durationMs:100}}),
-  alphaEvent(5,"tool.start",at+3000,{toolCallId:"command",tool:{name:"exec_command",arguments:{command:"node check.js",title:"Verify collaboration",apiKey:"activity-canary-secret"}}}),
-],"stream-a");
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = require("esbuild"),
+  { GroupActivityProjection } = require(path.join(root, "app/agent-service/group-activity.js"));
+const temp = fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-activity-ui-"));
+const output = process.env.GROUP_ACTIVITY_UI_OUTPUT
+  ? path.resolve(process.env.GROUP_ACTIVITY_UI_OUTPUT)
+  : null;
+const at = Date.now() - 4000,
+  binding = (member, opportunity) => ({
+    groupId: "g",
+    discussionId: "d",
+    memberId: member,
+    opportunityId: opportunity,
+    taskId: null,
+    attemptId: null,
+    runId: `run-${opportunity}`,
+    executionGeneration: "execution-1",
+  });
+const alpha = new GroupActivityProjection(binding("a", "alpha")),
+  beta = new GroupActivityProjection(binding("b", "beta"));
+const alphaEvent = (seq, type, createdAt, payload) => ({
+  seq,
+  type,
+  runId: "run-alpha",
+  createdAt,
+  payload,
+});
+alpha.observeEvents(
+  [
+    alphaEvent(1, "tool.start", at, {
+      toolCallId: "read-missing",
+      tool: { name: "read_file", input: { path: "missing.md" } },
+    }),
+    alphaEvent(2, "tool.result", at + 2900, {
+      toolCallId: "read-missing",
+      tool: { error: "Fixture file missing", durationMs: 2900 },
+    }),
+    alphaEvent(3, "tool.start", at + 2900, {
+      toolCallId: "read-existing",
+      tool: { name: "read_file", input: { path: "existing.md" } },
+    }),
+    alphaEvent(4, "tool.result", at + 3000, {
+      toolCallId: "read-existing",
+      tool: { output: "Fixture file", durationMs: 100 },
+    }),
+    alphaEvent(5, "tool.start", at + 3000, {
+      toolCallId: "command",
+      tool: {
+        name: "exec_command",
+        arguments: {
+          command: "node check.js",
+          title: "Verify collaboration",
+          apiKey: "activity-canary-secret",
+        },
+      },
+    }),
+  ],
+  "stream-a",
+);
 beta.observeStatus("waiting_approval");
-const initial={alpha:alpha.snapshot(),beta:beta.snapshot()};
-const retryProjection=new GroupActivityProjection(binding("a","alpha"),{now:()=>at});
-retryProjection.observeEvents([{seq:1,type:"status",runId:"run-alpha",payload:{status:"retrying",reason:"RUNTIME_UPSTREAM_UNAVAILABLE",message:"private-retry-canary"}}],"stream-retry");
-const retrying=retryProjection.snapshot();
-alpha.observeEvents([alphaEvent(6,"status",at+3001,{status:"compacting",text:"private-status-canary"})],"stream-a");const compacting=alpha.snapshot();
-alpha.observeEvents([alphaEvent(7,"status",at+3002,{status:"compacted"})],"stream-a");const compacted=alpha.snapshot();
-alpha.observeEvents([alphaEvent(8,"tool.result",at+3003,{toolCallId:"command",tool:{name:"exec_command",output:"Fixture checks passed",durationMs:0}})],"stream-a");
-const toolCompleted=alpha.snapshot();alpha.observeStatus("completed",{at:at+3004});
-const completed=alpha.snapshot();alpha.observeEvents([alphaEvent(9,"tool.update",at+3005,{toolCallId:"command",delta:"late output"}),alphaEvent(10,"status",at+3006,{status:"compacting"})],"stream-a");const late=alpha.snapshot();
-const fixture=String.raw`
+const initial = { alpha: alpha.snapshot(), beta: beta.snapshot() };
+const retryProjection = new GroupActivityProjection(binding("a", "alpha"), { now: () => at });
+retryProjection.observeEvents(
+  [
+    {
+      seq: 1,
+      type: "status",
+      runId: "run-alpha",
+      payload: {
+        status: "retrying",
+        reason: "RUNTIME_UPSTREAM_UNAVAILABLE",
+        message: "private-retry-canary",
+      },
+    },
+  ],
+  "stream-retry",
+);
+const retrying = retryProjection.snapshot();
+alpha.observeEvents(
+  [alphaEvent(6, "status", at + 3001, { status: "compacting", text: "private-status-canary" })],
+  "stream-a",
+);
+const compacting = alpha.snapshot();
+alpha.observeEvents([alphaEvent(7, "status", at + 3002, { status: "compacted" })], "stream-a");
+const compacted = alpha.snapshot();
+alpha.observeEvents(
+  [
+    alphaEvent(8, "tool.result", at + 3003, {
+      toolCallId: "command",
+      tool: { name: "exec_command", output: "Fixture checks passed", durationMs: 0 },
+    }),
+  ],
+  "stream-a",
+);
+const toolCompleted = alpha.snapshot();
+alpha.observeStatus("completed", { at: at + 3004 });
+const completed = alpha.snapshot();
+alpha.observeEvents(
+  [
+    alphaEvent(9, "tool.update", at + 3005, { toolCallId: "command", delta: "late output" }),
+    alphaEvent(10, "status", at + 3006, { status: "compacting" }),
+  ],
+  "stream-a",
+);
+const late = alpha.snapshot();
+const fixture = String.raw`
 import React from"react";import{createRoot}from"react-dom/client";import GroupChatPanel from"./app/manage-ui/src/pages/GroupChatPanel";
 import{UiProvider}from"./app/manage-ui/src/components/ui";import{emitGroupChanged}from"./app/manage-ui/src/lib/groupChat";import i18n from"./app/manage-ui/src/i18n";
 import"./app/manage-ui/src/styles.css";import"./app/manage-ui/src/manage-skin.css";import"./app/manage-ui/src/pages/ChatPage.css";
@@ -411,9 +493,24 @@ state.settleActivity=async()=>{
  equal(writes,3,'group reconnect, re-entry and saved activity do not write or retry');
  return{settled:true,savedActivity:true,memberFailureIsolation:true,disconnectRecovery:true,recoveryNoticeResolved:true,staleDetailIgnored:true,groupReentry:true};
 };`;
-try{
+try {
   await build({
-    stdin: { contents: fixture.replace("FIXTUREDATA", JSON.stringify({ initial, retrying, compacting, compacted, toolCompleted, completed, late })), loader: "tsx", resolveDir: root },
+    stdin: {
+      contents: fixture.replace(
+        "FIXTUREDATA",
+        JSON.stringify({
+          initial,
+          retrying,
+          compacting,
+          compacted,
+          toolCompleted,
+          completed,
+          late,
+        }),
+      ),
+      loader: "tsx",
+      resolveDir: root,
+    },
     bundle: true,
     format: "esm",
     jsx: "automatic",
@@ -427,9 +524,31 @@ try{
     outfile: path.join(temp, "fixture.js"),
     logLevel: "silent",
   });
-  fs.writeFileSync(path.join(temp,"index.html"),'<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>');if(output)fs.mkdirSync(output,{recursive:true});
-  fs.writeFileSync(path.join(temp,"main.cjs"),`const{app,BrowserWindow}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp,"profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});w.webContents.on('console-message',(_event,_level,message)=>console.log(message));let ok=false;try{await w.loadURL('about:blank');w.webContents.debugger.attach('1.3');const results=[];for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){w.setSize(width,850);await w.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:width===390?'reduce':'no-preference'}]});await w.loadFile(${JSON.stringify(path.join(temp,"index.html"))},{query:{language,theme}});const result=await w.webContents.executeJavaScript('window.runActivityFixture()');result.width=width;results.push(result);if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/activity-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.runActivityCompaction()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/compaction-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());Object.assign(result,await w.webContents.executeJavaScript('window.finishActivityCompaction()'));await w.webContents.executeJavaScript('window.openActivityTool()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/tools-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.showActivityApproval()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/approval-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.showActivityInput()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/input-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());Object.assign(result,await w.webContents.executeJavaScript('window.respondToActivityCards()'));Object.assign(result,await w.webContents.executeJavaScript('window.runActivityTerminal()'));w.setSize(width,width===390?760:600);result.shortWindow=await w.webContents.executeJavaScript('window.showSingleActivity()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/single-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());Object.assign(result,await w.webContents.executeJavaScript('window.settleActivity()'));w.setSize(width,950);await w.webContents.executeJavaScript("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const list=document.querySelector('[data-group-timeline]');list.scrollTop=list.scrollHeight;resolve()})))");if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/public-process-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());console.log(JSON.stringify(result))}if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));ok=true}catch(error){console.error(error.stack||error);if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/failed.png',(await w.webContents.capturePage()).toPNG())}finally{w.destroy();app.exit(ok?0:1)}});`);
-  const child=spawn(require("electron"),[path.join(temp,"main.cjs")],{env:{...process.env,ELECTRON_DISABLE_SECURITY_WARNINGS:"true"},stdio:["ignore","pipe","pipe"]});child.stdout.on("data",data=>process.stdout.write(data));child.stderr.on("data",data=>process.stderr.write(data));
-  const timer=setTimeout(()=>{console.error("Group activity matrix exceeded 150 seconds");child.kill("SIGTERM")},150000);
-  const status=await new Promise((resolve,reject)=>{child.once("exit",resolve);child.once("error",reject)});clearTimeout(timer);assert.equal(status,0,"group activity actual UI acceptance failed");
-}finally{fs.rmSync(temp,{recursive:true,force:true})}
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>',
+  );
+  if (output) fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    `const{app,BrowserWindow}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});w.webContents.on('console-message',(_event,_level,message)=>console.log(message));let ok=false;try{await w.loadURL('about:blank');w.webContents.debugger.attach('1.3');const results=[];for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){w.setSize(width,850);await w.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:width===390?'reduce':'no-preference'}]});await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language,theme}});const result=await w.webContents.executeJavaScript('window.runActivityFixture()');result.width=width;results.push(result);if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/activity-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.runActivityCompaction()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/compaction-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());Object.assign(result,await w.webContents.executeJavaScript('window.finishActivityCompaction()'));await w.webContents.executeJavaScript('window.openActivityTool()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/tools-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.showActivityApproval()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/approval-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.showActivityInput()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/input-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());Object.assign(result,await w.webContents.executeJavaScript('window.respondToActivityCards()'));Object.assign(result,await w.webContents.executeJavaScript('window.runActivityTerminal()'));w.setSize(width,width===390?760:600);result.shortWindow=await w.webContents.executeJavaScript('window.showSingleActivity()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/single-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());Object.assign(result,await w.webContents.executeJavaScript('window.settleActivity()'));w.setSize(width,950);await w.webContents.executeJavaScript("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const list=document.querySelector('[data-group-timeline]');list.scrollTop=list.scrollHeight;resolve()})))");if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/public-process-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());console.log(JSON.stringify(result))}if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));ok=true}catch(error){console.error(error.stack||error);if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/failed.png',(await w.webContents.capturePage()).toPNG())}finally{w.destroy();app.exit(ok?0:1)}});`,
+  );
+  const child = spawn(require("electron"), [path.join(temp, "main.cjs")], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (data) => process.stdout.write(data));
+  child.stderr.on("data", (data) => process.stderr.write(data));
+  const timer = setTimeout(() => {
+    console.error("Group activity matrix exceeded 150 seconds");
+    child.kill("SIGTERM");
+  }, 150000);
+  const status = await new Promise((resolve, reject) => {
+    child.once("exit", resolve);
+    child.once("error", reject);
+  });
+  clearTimeout(timer);
+  assert.equal(status, 0, "group activity actual UI acceptance failed");
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

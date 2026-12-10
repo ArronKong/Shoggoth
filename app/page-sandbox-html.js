@@ -48,13 +48,17 @@ function safeJsonLiteral(value) {
 }
 
 function escapeHtmlAttr(value) {
-  return String(value ?? "").replace(/[<>&"']/g, (ch) => ({
-    "<": "&lt;",
-    ">": "&gt;",
-    "&": "&amp;",
-    '"': "&quot;",
-    "'": "&#39;",
-  }[ch]));
+  return String(value ?? "").replace(
+    /[<>&"']/g,
+    (ch) =>
+      ({
+        "<": "&lt;",
+        ">": "&gt;",
+        "&": "&amp;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[ch],
+  );
 }
 
 /**

@@ -9,18 +9,29 @@ const REBUILD_BATCH = 24;
 const MAX_BASELINES = 4096;
 const MAX_BASELINE_BYTES = 16 * 1024 * 1024;
 const READ_BUDGET_MS = 2000;
-const after = (a, b) => a.finishedAt > b.finishedAt || (a.finishedAt === b.finishedAt && a.id > b.id);
-const digest = text => createHash("sha256").update(text).digest("hex");
-const deliverable = event => event && !event.contextExcluded && event.content?.transcriptType === "terminal"
-  && validCronOutput(event.content.cronOutput) && event.content.cronOutput.disposition === "deliver";
+const after = (a, b) =>
+  a.finishedAt > b.finishedAt || (a.finishedAt === b.finishedAt && a.id > b.id);
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+const deliverable = (event) =>
+  event &&
+  !event.contextExcluded &&
+  event.content?.transcriptType === "terminal" &&
+  validCronOutput(event.content.cronOutput) &&
+  event.content.cronOutput.disposition === "deliver";
 
 function inspectReport(transcripts, { profileId, sessionId, id }) {
-  const rawTerminal = transcripts.getEvent(profileId, sessionId, transcriptEventId("chat-terminal", id, "completed"));
+  const rawTerminal = transcripts.getEvent(
+    profileId,
+    sessionId,
+    transcriptEventId("chat-terminal", id, "completed"),
+  );
   if (rawTerminal?.runId !== id || rawTerminal.contextExcluded) return null;
   const terminal = transcripts.displayEvent(profileId, sessionId, rawTerminal);
   if (!deliverable(terminal)) return null;
-  const answer = cronFinalAnswer(transcripts.runEventsView(profileId, sessionId, id).filter(event => !event.contextExcluded),
-    event => transcripts.displayEvent(profileId, sessionId, event));
+  const answer = cronFinalAnswer(
+    transcripts.runEventsView(profileId, sessionId, id).filter((event) => !event.contextExcluded),
+    (event) => transcripts.displayEvent(profileId, sessionId, event),
+  );
   const text = answer?.content.text;
   if (!text?.trim()) return null;
   const source = transcripts.cachedJournalIdentity(profileId, sessionId);
@@ -28,8 +39,13 @@ function inspectReport(transcripts, { profileId, sessionId, id }) {
   const event = transcripts.getCachedEvent(profileId, sessionId, answer.id);
   if (!event) return undefined;
   if (event.contextExcluded) return null;
-  return { event: eventEvidence(event), terminalId: terminal.id, source,
-    bytes: Buffer.byteLength(text), digest: digest(text) };
+  return {
+    event: eventEvidence(event),
+    terminalId: terminal.id,
+    source,
+    bytes: Buffer.byteLength(text),
+    digest: digest(text),
+  };
 }
 
 function eventEvidence(event) {
@@ -51,17 +67,38 @@ class CronReportIndex {
     const job = this.jobs.getJob(run.sourceId);
     if (!job || job.profileId !== run.profileId || run.finishedAt < job.createdAt) return null;
     const groupId = job.groupDelivery?.groupId ?? null;
-    return { groupId, scope: JSON.stringify([run.sourceId, run.profileId, run.workspace, job.createdAt,
-      job.groupDelivery ? [job.groupDelivery.ownerScope, groupId, job.groupDelivery.memberId] : null]) };
+    return {
+      groupId,
+      scope: JSON.stringify([
+        run.sourceId,
+        run.profileId,
+        run.workspace,
+        job.createdAt,
+        job.groupDelivery
+          ? [job.groupDelivery.ownerScope, groupId, job.groupDelivery.memberId]
+          : null,
+      ]),
+    };
   }
 
   candidate(run) {
-    if (run.source !== "cron" || run.status !== "completed" || !Number.isSafeInteger(run.finishedAt)) return null;
+    if (
+      run.source !== "cron" ||
+      run.status !== "completed" ||
+      !Number.isSafeInteger(run.finishedAt)
+    )
+      return null;
     const binding = this.binding(run);
     if (!binding) return null;
-    if (binding.groupId && !this.hasPublished({ groupId: binding.groupId, jobId: run.sourceId, runId: run.id })) return null;
+    if (
+      binding.groupId &&
+      !this.hasPublished({ groupId: binding.groupId, jobId: run.sourceId, runId: run.id })
+    )
+      return null;
     const sessionId = this.sessionForRun(run);
-    return sessionId ? { ...binding, id: run.id, profileId: run.profileId, sessionId, finishedAt: run.finishedAt } : null;
+    return sessionId
+      ? { ...binding, id: run.id, profileId: run.profileId, sessionId, finishedAt: run.finishedAt }
+      : null;
   }
 
   record(run, { terminal, answer } = {}) {
@@ -78,12 +115,17 @@ class CronReportIndex {
     } catch {
       // An unreadable newer publication prevents matching against an older
       // report. A future verified publication can establish a new baseline.
-      if (candidate) { try { this.markIncomplete(candidate); } catch {} }
+      if (candidate) {
+        try {
+          this.markIncomplete(candidate);
+        } catch {}
+      }
     }
   }
 
   insert(candidate, report, fromRebuild = false) {
-    const previous = this.entries.get(candidate.scope), unfinished = this.incomplete.get(candidate.scope);
+    const previous = this.entries.get(candidate.scope),
+      unfinished = this.incomplete.get(candidate.scope);
     if (!previous || after(candidate, previous)) {
       this.remove(candidate.scope);
       const memoryBytes = Buffer.byteLength(JSON.stringify(report.event));
@@ -102,8 +144,12 @@ class CronReportIndex {
   }
 
   markIncomplete(candidate) {
-    const previous = this.entries.get(candidate.scope), unresolved = this.incomplete.get(candidate.scope);
-    if ((!previous || after(candidate, previous)) && (!unresolved || after(candidate, unresolved))) {
+    const previous = this.entries.get(candidate.scope),
+      unresolved = this.incomplete.get(candidate.scope);
+    if (
+      (!previous || after(candidate, previous)) &&
+      (!unresolved || after(candidate, unresolved))
+    ) {
       this.incomplete.set(candidate.scope, candidate);
       if (this.incomplete.size > MAX_BASELINES) {
         // Lose optimization rather than evict a negative witness and fall
@@ -118,52 +164,99 @@ class CronReportIndex {
 
   inspect(run, sessionId, terminal, answer) {
     const text = answer?.content?.text;
-    if (!terminal || !answer) return inspectReport(this.transcripts, { profileId: run.profileId, sessionId, id: run.id });
+    if (!terminal || !answer)
+      return inspectReport(this.transcripts, { profileId: run.profileId, sessionId, id: run.id });
     const displayTerminal = this.transcripts.displayEvent(run.profileId, sessionId, terminal);
-    if (!deliverable(displayTerminal) || answer.runId !== run.id || answer.contextExcluded || !text?.trim()) return null;
+    if (
+      !deliverable(displayTerminal) ||
+      answer.runId !== run.id ||
+      answer.contextExcluded ||
+      !text?.trim()
+    )
+      return null;
     const source = this.transcripts.cachedJournalIdentity(run.profileId, sessionId);
     const event = source && this.transcripts.getCachedEvent(run.profileId, sessionId, answer.id);
-    return event ? { event: eventEvidence(event), terminalId: terminal.id, source,
-      bytes: Buffer.byteLength(text), digest: digest(text) } : undefined;
+    return event
+      ? {
+          event: eventEvidence(event),
+          terminalId: terminal.id,
+          source,
+          bytes: Buffer.byteLength(text),
+          digest: digest(text),
+        }
+      : undefined;
   }
 
   matches(run, text) {
     try {
       const binding = this.binding(run);
       const previous = binding && this.entries.get(binding.scope);
-      if (!previous || this.waitingForRebuild || this.incomplete.has(binding.scope) || !after(run, previous)
-        || Buffer.byteLength(text) !== previous.bytes || digest(text) !== previous.digest) return false;
-      if (previous.groupId && !this.hasPublished({ groupId: previous.groupId, jobId: run.sourceId, runId: previous.id })) return false;
+      if (
+        !previous ||
+        this.waitingForRebuild ||
+        this.incomplete.has(binding.scope) ||
+        !after(run, previous) ||
+        Buffer.byteLength(text) !== previous.bytes ||
+        digest(text) !== previous.digest
+      )
+        return false;
+      if (
+        previous.groupId &&
+        !this.hasPublished({ groupId: previous.groupId, jobId: run.sourceId, runId: previous.id })
+      )
+        return false;
       const priorRun = this.products.getWorkRun(previous.id);
-      if (!priorRun || priorRun.status !== "completed" || priorRun.finishedAt !== previous.finishedAt
-        || this.binding(priorRun)?.scope !== binding.scope || this.sessionForRun(priorRun) !== previous.sessionId) return false;
+      if (
+        !priorRun ||
+        priorRun.status !== "completed" ||
+        priorRun.finishedAt !== previous.finishedAt ||
+        this.binding(priorRun)?.scope !== binding.scope ||
+        this.sessionForRun(priorRun) !== previous.sessionId
+      )
+        return false;
       const { profileId, sessionId } = previous;
       const terminal = this.transcripts.getCachedEvent(profileId, sessionId, previous.terminalId);
       let event;
       if (terminal === undefined) {
         // A cold, previously verified journal is safe only if the entire
         // source identity is still exact. Never load a cold journal here.
-        if (!this.transcripts.hasJournalIdentity(profileId, sessionId, previous.source)) return false;
+        if (!this.transcripts.hasJournalIdentity(profileId, sessionId, previous.source))
+          return false;
         event = previous.event;
       } else {
-        if (terminal?.runId !== previous.id || terminal.contextExcluded
-          || !deliverable(this.transcripts.displayEvent(profileId, sessionId, terminal))) return false;
+        if (
+          terminal?.runId !== previous.id ||
+          terminal.contextExcluded ||
+          !deliverable(this.transcripts.displayEvent(profileId, sessionId, terminal))
+        )
+          return false;
         event = this.transcripts.getCachedEvent(profileId, sessionId, previous.event.id);
-        if (event?.runId !== previous.id || event.kind !== "assistant" || event.contextExcluded) return false;
+        if (event?.runId !== previous.id || event.kind !== "assistant" || event.contextExcluded)
+          return false;
       }
-      const equal = this.transcripts.displayEvent(profileId, sessionId, event).content.text === text;
-      return equal && (terminal !== undefined || this.transcripts.hasJournalIdentity(profileId, sessionId, previous.source));
-    } catch { return false; }
+      const equal =
+        this.transcripts.displayEvent(profileId, sessionId, event).content.text === text;
+      return (
+        equal &&
+        (terminal !== undefined ||
+          this.transcripts.hasJournalIdentity(profileId, sessionId, previous.source))
+      );
+    } catch {
+      return false;
+    }
   }
 
   rebuild() {
-    if (this.current || typeof this.products.iterateWorkRuns !== "function") return this.current?.promise;
+    if (this.current || typeof this.products.iterateWorkRuns !== "function")
+      return this.current?.promise;
     this.waitingForRebuild = true;
     const flight = {};
     this.current = flight;
-    flight.promise = this.scan(flight).catch(() => {}).finally(() => {
-      if (this.current === flight) this.current = null;
-    });
+    flight.promise = this.scan(flight)
+      .catch(() => {})
+      .finally(() => {
+        if (this.current === flight) this.current = null;
+      });
     return flight.promise;
   }
 
@@ -171,13 +264,16 @@ class CronReportIndex {
     try {
       const iterator = this.products.iterateWorkRuns();
       while (this.current === flight) {
-        await new Promise(resolve => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
         if (this.current !== flight) return;
         const batch = [];
         let done = false;
         for (let i = 0; i < REBUILD_BATCH; i++) {
           const next = iterator.next();
-          if (next.done) { done = true; break; }
+          if (next.done) {
+            done = true;
+            break;
+          }
           const candidate = this.candidate(next.value);
           if (!candidate) continue;
           const previous = this.entries.get(candidate.scope);
@@ -192,7 +288,10 @@ class CronReportIndex {
             else if (report === undefined) this.markIncomplete(candidate);
           }
         }
-        if (done) { this.waitingForRebuild = false; return; }
+        if (done) {
+          this.waitingForRebuild = false;
+          return;
+        }
       }
     } catch {
       // Discard partial historical results after a reader failure. Newly
@@ -209,10 +308,15 @@ class CronReportIndex {
 
   readBatch(flight, batch) {
     if (!flight.worker) {
-      flight.worker = new Worker(__filename, { resourceLimits: { maxOldGenerationSizeMb: 160 },
-        workerData: { cronReportReader: true, paths: {
-          trustedRoot: this.paths.trustedRoot, agentsDir: this.paths.agentsDir,
-        } },
+      flight.worker = new Worker(__filename, {
+        resourceLimits: { maxOldGenerationSizeMb: 160 },
+        workerData: {
+          cronReportReader: true,
+          paths: {
+            trustedRoot: this.paths.trustedRoot,
+            agentsDir: this.paths.agentsDir,
+          },
+        },
       });
       // Termination between requests can still emit an asynchronous error.
       flight.worker.on("error", () => {});
@@ -224,15 +328,20 @@ class CronReportIndex {
         worker.off("message", replied);
         worker.off("exit", failed);
         worker.off("error", failed);
-        if (error) reject(error); else resolve(results);
+        if (error) reject(error);
+        else resolve(results);
       };
-      const replied = results => complete(null, results);
+      const replied = (results) => complete(null, results);
       const failed = () => complete(new Error("Cron report index reader stopped"));
       const timer = setTimeout(failed, READ_BUDGET_MS);
       worker.once("message", replied);
       worker.once("exit", failed);
       worker.once("error", failed);
-      try { worker.postMessage(batch); } catch { failed(); }
+      try {
+        worker.postMessage(batch);
+      } catch {
+        failed();
+      }
     });
   }
 
@@ -251,10 +360,13 @@ class CronReportIndex {
 if (!isMainThread && workerData?.cronReportReader === true) {
   const transcripts = new TranscriptStore({ paths: workerData.paths, readOnly: true });
   transcripts.openReadOnly();
-  parentPort.on("message", batch => {
-    const results = batch.map(candidate => {
-      try { return inspectReport(transcripts, candidate); }
-      catch { return undefined; }
+  parentPort.on("message", (batch) => {
+    const results = batch.map((candidate) => {
+      try {
+        return inspectReport(transcripts, candidate);
+      } catch {
+        return undefined;
+      }
     });
     parentPort.postMessage(results);
   });

@@ -28,13 +28,18 @@ function normalizeState(raw) {
     state.projects[key] = {
       key,
       name: cleanText(value?.name, 160) || key,
-      ...(cleanText(value?.description, 2_000) ? { description: cleanText(value.description, 2_000) } : {}),
+      ...(cleanText(value?.description, 2_000)
+        ? { description: cleanText(value.description, 2_000) }
+        : {}),
       archived: value?.archived === true,
       createdAt: Number.isSafeInteger(value?.createdAt) ? value.createdAt : 0,
       updatedAt: Number.isSafeInteger(value?.updatedAt) ? value.updatedAt : 0,
     };
   }
-  for (const [identity, projectKey] of Object.entries(raw.taskProjects || {}).slice(0, MAX_TASK_BINDINGS)) {
+  for (const [identity, projectKey] of Object.entries(raw.taskProjects || {}).slice(
+    0,
+    MAX_TASK_BINDINGS,
+  )) {
     if (!identity || typeof projectKey !== "string") continue;
     const key = normalizeProjectKey(projectKey, "");
     if (key) state.taskProjects[identity] = key;
@@ -74,7 +79,10 @@ class KanbanProjectStore {
     }
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const tempPath = `${this.filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(tempPath, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    fs.writeFileSync(tempPath, `${JSON.stringify(next, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     fs.renameSync(tempPath, this.filePath);
     this._state = next;
   }
@@ -96,8 +104,10 @@ class KanbanProjectStore {
       throw new Error("too many kanban projects");
     }
     const name = cleanText(spec.name, 160) || previous?.name || key;
-    const description = spec.description === ""
-      ? undefined : cleanText(spec.description, 2_000) || previous?.description;
+    const description =
+      spec.description === ""
+        ? undefined
+        : cleanText(spec.description, 2_000) || previous?.description;
     state.projects[key] = {
       key,
       name,
@@ -131,8 +141,10 @@ class KanbanProjectStore {
     const key = normalizeProjectKey(projectKey, "");
     if (!backendId || !taskId || !key) throw new Error("task project binding is invalid");
     const state = structuredClone(this._load());
-    if (!Object.prototype.hasOwnProperty.call(state.taskProjects, identity)
-      && Object.keys(state.taskProjects).length >= MAX_TASK_BINDINGS) {
+    if (
+      !Object.prototype.hasOwnProperty.call(state.taskProjects, identity) &&
+      Object.keys(state.taskProjects).length >= MAX_TASK_BINDINGS
+    ) {
       throw new Error("too many kanban task bindings");
     }
     state.taskProjects[identity] = key;

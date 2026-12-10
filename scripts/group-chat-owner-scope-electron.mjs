@@ -1,13 +1,18 @@
 // Production Panel and full-message reader with real IndexedDB. API data is synthetic.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-const root = path.resolve(import.meta.dirname, '..'), require = createRequire(path.join(root, 'app/manage-ui/package.json'));
-const { build } = require('esbuild'), temp = fs.mkdtempSync(path.join(os.tmpdir(), 'group-owner-scope-ui-'));
-const output = path.resolve(process.env.GROUP_OWNER_SCOPE_OUTPUT || path.join(root, '.artifacts/group-owner-final-20261015/rendered'));
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = require("esbuild"),
+  temp = fs.mkdtempSync(path.join(os.tmpdir(), "group-owner-scope-ui-"));
+const output = path.resolve(
+  process.env.GROUP_OWNER_SCOPE_OUTPUT ||
+    path.join(root, ".artifacts/group-owner-final-20261015/rendered"),
+);
 const fixture = String.raw`
 import React from 'react';import{createRoot}from'react-dom/client';
 import Panel from './app/manage-ui/src/pages/GroupChatPanel';import{UiProvider}from'./app/manage-ui/src/components/ui';
@@ -47,17 +52,61 @@ w.sourceCase=async()=>{await wait(()=>document.querySelector('[data-group-compos
 w.finish=async()=>{r.unmount();await groupSendJournal.close();return{passed:true}};
 `;
 try {
-  await build({stdin:{contents:fixture,loader:'tsx',resolveDir:root},bundle:true,format:'esm',jsx:'automatic',nodePaths:[path.join(root,'app/manage-ui/node_modules')],
-    loader:{'.woff2':'dataurl','.svg':'dataurl','.webp':'dataurl','.png':'dataurl'},define:{'process.env.NODE_ENV':'"production"'},outfile:path.join(temp,'fixture.js'),logLevel:'silent'});
-  fs.mkdirSync(output,{recursive:true});fs.writeFileSync(path.join(temp,'index.html'),'<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>');
-  fs.writeFileSync(path.join(temp,'main.cjs'),`const{app,BrowserWindow}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp,'profile'))});app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{let win;try{const results=[];for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){win=new BrowserWindow({width,height:850,show:false,webPreferences:{backgroundThrottling:false,partition:width+'-'+language+'-'+theme}});win.webContents.on('console-message',(_e,_l,message)=>console.log('renderer: '+message));await win.loadURL('about:blank');win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:width===390?'reduce':'no-preference'}]});await win.loadFile(${JSON.stringify(path.join(temp,'index.html'))},{query:{language,theme}});await win.webContents.executeJavaScript('new Promise((resolve,reject)=>{const until=Date.now()+7000;const check=()=>window.error?reject(Error(window.error)):window.sourceCase?resolve():Date.now()>until?reject(Error("fixture did not start")):setTimeout(check,20);check()})');const result=await win.webContents.executeJavaScript('window.sourceCase()');result.width=width;fs.writeFileSync(${JSON.stringify(output)}+'/source-'+width+'-'+language+'-'+theme+'.png',(await win.webContents.capturePage()).toPNG());await win.webContents.executeJavaScript('window.finish()');results.push(result);win.destroy();win=null;}fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));console.log('PASS owner scope production Panel/full message: '+results.length+'/8');app.exit(0)}catch(error){console.error(error.stack||error);if(win&&!win.isDestroyed()){try{fs.writeFileSync(${JSON.stringify(output)}+'/failed.png',(await win.webContents.capturePage()).toPNG())}catch{}win.destroy()}app.exit(1)}});`);
-  const child=spawn(require('electron'),[path.join(temp,'main.cjs')],{env:{...process.env,ELECTRON_DISABLE_SECURITY_WARNINGS:'true'},stdio:['ignore','pipe','pipe']});
-  child.stdout.on('data',data=>process.stdout.write(data));child.stderr.on('data',data=>process.stderr.write(data));const timer=setTimeout(()=>child.kill('SIGTERM'),90000);
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
+    define: { "process.env.NODE_ENV": '"production"' },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>',
+  );
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    `const{app,BrowserWindow}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{let win;try{const results=[];for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){win=new BrowserWindow({width,height:850,show:false,webPreferences:{backgroundThrottling:false,partition:width+'-'+language+'-'+theme}});win.webContents.on('console-message',(_e,_l,message)=>console.log('renderer: '+message));await win.loadURL('about:blank');win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:width===390?'reduce':'no-preference'}]});await win.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language,theme}});await win.webContents.executeJavaScript('new Promise((resolve,reject)=>{const until=Date.now()+7000;const check=()=>window.error?reject(Error(window.error)):window.sourceCase?resolve():Date.now()>until?reject(Error("fixture did not start")):setTimeout(check,20);check()})');const result=await win.webContents.executeJavaScript('window.sourceCase()');result.width=width;fs.writeFileSync(${JSON.stringify(output)}+'/source-'+width+'-'+language+'-'+theme+'.png',(await win.webContents.capturePage()).toPNG());await win.webContents.executeJavaScript('window.finish()');results.push(result);win.destroy();win=null;}fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));console.log('PASS owner scope production Panel/full message: '+results.length+'/8');app.exit(0)}catch(error){console.error(error.stack||error);if(win&&!win.isDestroyed()){try{fs.writeFileSync(${JSON.stringify(output)}+'/failed.png',(await win.webContents.capturePage()).toPNG())}catch{}win.destroy()}app.exit(1)}});`,
+  );
+  const child = spawn(require("electron"), [path.join(temp, "main.cjs")], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (data) => process.stdout.write(data));
+  child.stderr.on("data", (data) => process.stderr.write(data));
+  const timer = setTimeout(() => child.kill("SIGTERM"), 90000);
   const processReceipt = { pid: child.pid, exit: null, close: null, signal: null };
-  child.once('exit',(code,signal)=>{processReceipt.exit=code;processReceipt.signal=signal});
-  await new Promise((resolve,reject)=>{child.once('close',(code,signal)=>{processReceipt.close=code;processReceipt.signal=signal;resolve()});child.once('error',reject)});
-  clearTimeout(timer);assert.equal(processReceipt.exit,0);assert.equal(processReceipt.close,0);assert.equal(processReceipt.signal,null);
-  assert.throws(()=>process.kill(child.pid,0),{code:'ESRCH'});processReceipt.pidGone=true;
-  fs.writeFileSync(path.join(output,'process.json'),JSON.stringify(processReceipt,null,2));
-  const results=JSON.parse(fs.readFileSync(path.join(output,'results.json'),'utf8'));assert.equal(results.length,8);assert.ok(results.every(row=>row.passed&&row.oldSourceDiscarded&&row.currentSourceVerified&&row.writes===0));
-} finally {fs.rmSync(temp,{recursive:true,force:true});}
+  child.once("exit", (code, signal) => {
+    processReceipt.exit = code;
+    processReceipt.signal = signal;
+  });
+  await new Promise((resolve, reject) => {
+    child.once("close", (code, signal) => {
+      processReceipt.close = code;
+      processReceipt.signal = signal;
+      resolve();
+    });
+    child.once("error", reject);
+  });
+  clearTimeout(timer);
+  assert.equal(processReceipt.exit, 0);
+  assert.equal(processReceipt.close, 0);
+  assert.equal(processReceipt.signal, null);
+  assert.throws(() => process.kill(child.pid, 0), { code: "ESRCH" });
+  processReceipt.pidGone = true;
+  fs.writeFileSync(path.join(output, "process.json"), JSON.stringify(processReceipt, null, 2));
+  const results = JSON.parse(fs.readFileSync(path.join(output, "results.json"), "utf8"));
+  assert.equal(results.length, 8);
+  assert.ok(
+    results.every(
+      (row) =>
+        row.passed && row.oldSourceDiscarded && row.currentSourceVerified && row.writes === 0,
+    ),
+  );
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

@@ -10,14 +10,18 @@ async function fixture(t, { groupError = null } = {}) {
   const view = await f.service.handle("group.get", { groupId: f.groupId });
   const calls = [];
   const backend = Object.assign(Object.create(ShoggothBackend.prototype), {
-    paths: f.paths, readToken: () => "fixture-token", randomUUID,
+    paths: f.paths,
+    readToken: () => "fixture-token",
+    randomUUID,
     serviceStatusTimeoutMs: 1000,
     _generation: 1,
     requestService: async (_paths, request, options) => {
       calls.push({ method: request.method, timeoutMs: options.timeoutMs });
-      if (request.method === "service.status") throw Object.assign(new Error("pending health probe"), { code: "REQUEST_TIMEOUT" });
+      if (request.method === "service.status")
+        throw Object.assign(new Error("pending health probe"), { code: "REQUEST_TIMEOUT" });
       if (request.method === "group.get") {
-        if (groupError) throw Object.assign(new Error("group read unavailable"), { code: groupError });
+        if (groupError)
+          throw Object.assign(new Error("group read unavailable"), { code: groupError });
         return view;
       }
       throw new Error(`Unexpected mutation: ${request.method}`);
@@ -26,7 +30,7 @@ async function fixture(t, { groupError = null } = {}) {
   return { f, backend, calls };
 }
 
-test("a readable group detail is independent of the short configuration-sync status probe", async t => {
+test("a readable group detail is independent of the short configuration-sync status probe", async (t) => {
   const { f, backend, calls } = await fixture(t);
   const view = await backend.getGroupChat(f.groupId);
   assert.equal(view.group.id, f.groupId);
@@ -34,7 +38,7 @@ test("a readable group detail is independent of the short configuration-sync sta
   assert.deepEqual(calls, [{ method: "group.get", timeoutMs: 5000 }]);
 });
 
-test("a real group read failure is preserved instead of substituting cached or successful data", async t => {
+test("a real group read failure is preserved instead of substituting cached or successful data", async (t) => {
   const { f, backend } = await fixture(t, { groupError: "SERVICE_RECOVERY_REQUIRED" });
   await assert.rejects(backend.getGroupChat(f.groupId), { code: "SERVICE_RECOVERY_REQUIRED" });
 });

@@ -5,11 +5,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-const root=path.resolve(import.meta.dirname,".."),require=createRequire(path.join(root,"app/manage-ui/package.json"));
-const {build}=require("esbuild"),temp=fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-native-ui-"));
-const userData=path.join(temp,"profile");fs.mkdirSync(userData,{mode:0o700});
-try{
-  const fixture=String.raw`
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = require("esbuild"),
+  temp = fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-native-ui-"));
+const userData = path.join(temp, "profile");
+fs.mkdirSync(userData, { mode: 0o700 });
+try {
+  const fixture = String.raw`
 import{GroupSendJournal,emptyGroupComposer,groupSendDigest}from"./app/manage-ui/src/lib/groupSendJournal";
 const state=window as any,journal=new GroupSendJournal(),scope='owner',group='g';
 const equal=(a:any,b:any,label:string)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(label+': '+JSON.stringify(a)+' != '+JSON.stringify(b))};
@@ -38,9 +41,18 @@ state.runNativeRecovery=async()=>{
  const bad=await state.openclawDesktop.groupSendJournal.call('writePath',{path:'/arbitrary/target'});equal(bad.ok,false,'no path capability');
  return{origin:location.origin,originalId:original.clientMessageId,draft:text,phase:recovered.sends[0].phase};
 };`;
-  await build({stdin:{contents:fixture,loader:"ts",resolveDir:root},bundle:true,format:"esm",outfile:path.join(temp,"fixture.js"),logLevel:"silent"});
-  fs.writeFileSync(path.join(temp,"index.html"),'<script type="module" src="/fixture.js"></script>');
-  const main=String.raw`
+  await build({
+    stdin: { contents: fixture, loader: "ts", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<script type="module" src="/fixture.js"></script>',
+  );
+  const main = String.raw`
 const{app,BrowserWindow,ipcMain}=require('electron'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
 const root=ROOT,temp=TEMP,userData=USERDATA,phase=Number(process.argv.find(arg=>arg.startsWith('--phase='))?.slice(8)||0);
 const{DesktopGroupSendJournalStore}=require(path.join(root,'app/desktop-group-send-journal-store'));
@@ -65,13 +77,39 @@ app.whenReady().then(async()=>{let ok=false;try{
  const foreign=await create(origin+'foreign');const denied=await foreign.webContents.executeJavaScript("window.openclawDesktop.groupSendJournal.call('read',{ownerScope:'owner',groupId:'g'})");foreign.destroy();if(denied.error?.code!=='GROUP_JOURNAL_CALLER_REQUIRED')throw Error('untrusted window read allowed');
  result.scopeReads=scopeReads;result.lookupReads=lookupReads;fs.writeFileSync(path.join(temp,'phase-'+phase+'.json'),JSON.stringify(result));console.log(JSON.stringify(result));ok=true;
  }catch(error){console.error(error.stack||error)}finally{ipc?.dispose();for(const w of windows)if(!w.isDestroyed())w.destroy();await store?.close();if(server)await new Promise(resolve=>server.close(resolve));app.exit(ok?0:1)}});`;
-  fs.writeFileSync(path.join(temp,"main.cjs"),main.replace("ROOT",JSON.stringify(root)).replace("TEMP",JSON.stringify(temp)).replace("USERDATA",JSON.stringify(userData)));
-  for(const phase of [0,1]){
-    const child=spawn(require("electron"),[path.join(temp,"main.cjs"),`--phase=${phase}`],{env:{...process.env,ELECTRON_DISABLE_SECURITY_WARNINGS:"true"},stdio:["ignore","pipe","pipe"]});child.stdout.on("data",data=>process.stdout.write(data));child.stderr.on("data",data=>process.stderr.write(data));const timer=setTimeout(()=>child.kill("SIGTERM"),60000);
-    const status=await new Promise((resolve,reject)=>{child.once("exit",resolve);child.once("error",reject)});clearTimeout(timer);assert.equal(status,0,"native group journal Electron acceptance failed");
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    main
+      .replace("ROOT", JSON.stringify(root))
+      .replace("TEMP", JSON.stringify(temp))
+      .replace("USERDATA", JSON.stringify(userData)),
+  );
+  for (const phase of [0, 1]) {
+    const child = spawn(require("electron"), [path.join(temp, "main.cjs"), `--phase=${phase}`], {
+      env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (data) => process.stdout.write(data));
+    child.stderr.on("data", (data) => process.stderr.write(data));
+    const timer = setTimeout(() => child.kill("SIGTERM"), 60000);
+    const status = await new Promise((resolve, reject) => {
+      child.once("exit", resolve);
+      child.once("error", reject);
+    });
+    clearTimeout(timer);
+    assert.equal(status, 0, "native group journal Electron acceptance failed");
   }
-  const first=JSON.parse(fs.readFileSync(path.join(temp,"phase-0.json"))),second=JSON.parse(fs.readFileSync(path.join(temp,"phase-1.json")));
-  assert.notEqual(first.pid,second.pid);assert.notEqual(first.origin,second.origin);assert.equal(first.sha256,second.beforeHash);
-  assert.equal(second.recovered.originalId,"original");assert.equal(second.recovered.phase,"observed");assert.equal(first.groupCalls+second.groupCalls,0);
-  console.log("PASS native group journal across 2 different HTTP origins / 2 natural Electron exits; production preload / trusted IPC / private Store; Provider 0");
-}finally{fs.rmSync(temp,{recursive:true,force:true})}
+  const first = JSON.parse(fs.readFileSync(path.join(temp, "phase-0.json"))),
+    second = JSON.parse(fs.readFileSync(path.join(temp, "phase-1.json")));
+  assert.notEqual(first.pid, second.pid);
+  assert.notEqual(first.origin, second.origin);
+  assert.equal(first.sha256, second.beforeHash);
+  assert.equal(second.recovered.originalId, "original");
+  assert.equal(second.recovered.phase, "observed");
+  assert.equal(first.groupCalls + second.groupCalls, 0);
+  console.log(
+    "PASS native group journal across 2 different HTTP origins / 2 natural Electron exits; production preload / trusted IPC / private Store; Provider 0",
+  );
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

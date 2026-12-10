@@ -19,7 +19,9 @@ const store = new Map<string, unknown>();
 // 行为等价于没有持久化之前，不能让工具栏状态把页面搞崩。
 try {
   const raw = window.localStorage.getItem(STORE_KEY);
-  const parsed = raw ? (JSON.parse(raw) as { version?: number; values?: Record<string, unknown> }) : null;
+  const parsed = raw
+    ? (JSON.parse(raw) as { version?: number; values?: Record<string, unknown> })
+    : null;
   if (parsed && parsed.version === STORE_VERSION && parsed.values) {
     for (const [key, value] of Object.entries(parsed.values)) store.set(key, value);
   }
@@ -86,7 +88,9 @@ export function useStickyState<T>(
   initial: T,
   override?: T,
 ): [T, Dispatch<SetStateAction<T>>] {
-  const [value, setValue] = useState<T>(() => (override === undefined ? restore(key, initial) : override));
+  const [value, setValue] = useState<T>(() =>
+    override === undefined ? restore(key, initial) : override,
+  );
   useEffect(() => {
     store.set(key, value);
     scheduleFlush();

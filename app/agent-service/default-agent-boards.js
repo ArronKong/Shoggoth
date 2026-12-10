@@ -7,10 +7,14 @@ function defaultBoardSlug(profileId) {
 }
 
 function assertDependencies(productStore, kanbanStore) {
-  if (!productStore || typeof productStore.listAgentProfiles !== "function"
-    || !kanbanStore || typeof kanbanStore.listBoards !== "function"
-    || typeof kanbanStore.createBoard !== "function"
-    || typeof kanbanStore.trustedRepairTimestamp !== "function") {
+  if (
+    !productStore ||
+    typeof productStore.listAgentProfiles !== "function" ||
+    !kanbanStore ||
+    typeof kanbanStore.listBoards !== "function" ||
+    typeof kanbanStore.createBoard !== "function" ||
+    typeof kanbanStore.trustedRepairTimestamp !== "function"
+  ) {
     throw new TypeError("Default Agent boards require ProductStore and NativeKanbanStore");
   }
 }

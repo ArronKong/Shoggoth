@@ -5,12 +5,14 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  RuntimeAdapterRegistry,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-adapter-registry.js"));
+const { RuntimeAdapterRegistry } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-adapter-registry.js"),
+);
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function adapter(overrides = {}) {
   return {
@@ -24,20 +26,30 @@ function adapter(overrides = {}) {
 test("acquire 与 stop 按 RuntimeBinding 路由到唯一 Adapter", async () => {
   const calls = [];
   const registry = new RuntimeAdapterRegistry({ validateHandles: false });
-  registry.register("codex", adapter({
-    acquire(binding, options) {
-      calls.push(["acquire", binding, options]);
-      return Promise.resolve("codex-handle");
-    },
-    stop(binding) {
-      calls.push(["stop", binding]);
-      return Promise.resolve();
-    },
-  }));
-  registry.register("grok", adapter({
-    acquire() { throw new Error("wrong adapter"); },
-    stop() { throw new Error("wrong adapter"); },
-  }));
+  registry.register(
+    "codex",
+    adapter({
+      acquire(binding, options) {
+        calls.push(["acquire", binding, options]);
+        return Promise.resolve("codex-handle");
+      },
+      stop(binding) {
+        calls.push(["stop", binding]);
+        return Promise.resolve();
+      },
+    }),
+  );
+  registry.register(
+    "grok",
+    adapter({
+      acquire() {
+        throw new Error("wrong adapter");
+      },
+      stop() {
+        throw new Error("wrong adapter");
+      },
+    }),
+  );
 
   const options = { spawnEnv: { RUNTIME_TEST: "1" } };
   const binding = {
@@ -47,7 +59,10 @@ test("acquire 与 stop 按 RuntimeBinding 路由到唯一 Adapter", async () => 
   };
   assert.equal(await registry.acquire(binding, options), "codex-handle");
   await registry.stop(binding);
-  assert.deepEqual(calls.map(([method]) => method), ["acquire", "stop"]);
+  assert.deepEqual(
+    calls.map(([method]) => method),
+    ["acquire", "stop"],
+  );
   assert.deepEqual(calls[0][1], binding);
   assert.equal(Object.isFrozen(calls[0][1]), true);
   assert.equal(calls[0][2], options);
@@ -86,17 +101,44 @@ test("重复注册、非法注册与未知 Runtime 都严格拒绝", async () =>
 test("发布策略放行后，已注册的 Claude 可以启动", async () => {
   const registry = new RuntimeAdapterRegistry({ validateHandles: false });
   let called = false;
-  registry.register("claude-code", adapter({ acquire() { called = true; return {}; } }));
-  await registry.acquire({ runtime: "claude-code", runtimeProfileId: "saved-profile",
-    runtimeAccountId: "saved-account" });
+  registry.register(
+    "claude-code",
+    adapter({
+      acquire() {
+        called = true;
+        return {};
+      },
+    }),
+  );
+  await registry.acquire({
+    runtime: "claude-code",
+    runtimeProfileId: "saved-profile",
+    runtimeAccountId: "saved-account",
+  });
   assert.equal(called, true);
 });
 
 test("主动检查专用能力不会自动启用摘要或记忆任务", async () => {
   const registry = new RuntimeAdapterRegistry();
-  const pool = { get() { throw new Error("capability read must not spawn"); }, stop() {}, stopAll() {} };
-  registry.register("grok-build", new (require("../app/agent-service/grok-build-runtime-adapter").GrokBuildRuntimeAdapter)({ runtimePool: pool }));
-  registry.register("antigravity", new (require("../app/agent-service/antigravity-runtime-adapter").AntigravityRuntimeAdapter)({ runtimePool: pool }));
+  const pool = {
+    get() {
+      throw new Error("capability read must not spawn");
+    },
+    stop() {},
+    stopAll() {},
+  };
+  registry.register(
+    "grok-build",
+    new (require("../app/agent-service/grok-build-runtime-adapter").GrokBuildRuntimeAdapter)({
+      runtimePool: pool,
+    }),
+  );
+  registry.register(
+    "antigravity",
+    new (require("../app/agent-service/antigravity-runtime-adapter").AntigravityRuntimeAdapter)({
+      runtimePool: pool,
+    }),
+  );
   registry.register("pi", adapter({ modelOnly: true }));
   registry.register("claude-code", adapter({ modelOnly: true }));
   for (const runtime of ["grok-build", "antigravity"]) {
@@ -117,9 +159,14 @@ test("主动检查专用能力不会自动启用摘要或记忆任务", async ()
 test("stop 保留目标 Adapter 的清理失败", async () => {
   const expected = new Error("profile cleanup failed");
   const registry = new RuntimeAdapterRegistry({ validateHandles: false });
-  registry.register("codex", adapter({
-    async stop() { throw expected; },
-  }));
+  registry.register(
+    "codex",
+    adapter({
+      async stop() {
+        throw expected;
+      },
+    }),
+  );
   await assert.rejects(
     registry.stop({
       runtime: "codex",
@@ -135,30 +182,44 @@ test("stopAll 尝试全部 Adapter 后聚合所有清理失败", async () => {
   const firstFailure = new Error("codex cleanup failed");
   const secondFailure = new Error("future cleanup failed");
   const registry = new RuntimeAdapterRegistry({ validateHandles: false });
-  registry.register("codex", adapter({
-    stopAll() {
-      calls.push("codex");
-      throw firstFailure;
-    },
-  }));
-  registry.register("grok", adapter({
-    async stopAll() { calls.push("grok"); },
-  }));
-  registry.register("future", adapter({
-    async stopAll() {
-      calls.push("future");
-      throw secondFailure;
-    },
-  }));
+  registry.register(
+    "codex",
+    adapter({
+      stopAll() {
+        calls.push("codex");
+        throw firstFailure;
+      },
+    }),
+  );
+  registry.register(
+    "grok",
+    adapter({
+      async stopAll() {
+        calls.push("grok");
+      },
+    }),
+  );
+  registry.register(
+    "future",
+    adapter({
+      async stopAll() {
+        calls.push("future");
+        throw secondFailure;
+      },
+    }),
+  );
 
   await assert.rejects(registry.stopAll(), (error) => {
     assert.equal(error instanceof AggregateError, true);
     assert.equal(error.code, "RUNTIME_ADAPTER_REGISTRY_STOP_FAILED");
     assert.deepEqual(error.errors, [firstFailure, secondFailure]);
-    assert.deepEqual(error.failures.map(({ runtime, error: failure }) => [runtime, failure]), [
-      ["codex", firstFailure],
-      ["future", secondFailure],
-    ]);
+    assert.deepEqual(
+      error.failures.map(({ runtime, error: failure }) => [runtime, failure]),
+      [
+        ["codex", firstFailure],
+        ["future", secondFailure],
+      ],
+    );
     return true;
   });
   assert.deepEqual(calls, ["codex", "grok", "future"]);

@@ -1,14 +1,30 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { getBoards, getConfig, getInspiration, getTask, getTaskBoard, listCronJobs, listInspirations } from "../api/client";
+import {
+  getBoards,
+  getConfig,
+  getInspiration,
+  getTask,
+  getTaskBoard,
+  listCronJobs,
+  listInspirations,
+} from "../api/client";
 import type { NotificationPrefs } from "../types";
 import { consumeCronNotification } from "../lib/cronNotifications";
 import { useToast } from "./ui";
 import { useEnabledBackends } from "../lib/backends";
-import { createAgentNameIndex, findAgentDisplayName, type AgentNameSource } from "../lib/agentDisplay";
+import {
+  createAgentNameIndex,
+  findAgentDisplayName,
+  type AgentNameSource,
+} from "../lib/agentDisplay";
 import { usesExplicitBoardIdentity } from "../lib/shoggothDomainUi";
 import { isGroupInternalSession } from "../lib/groupChat";
-import { inspirationNotificationStatus, readInspirationNotifications, type InspirationNotificationSnapshot } from "../lib/inspiration-notifications";
+import {
+  inspirationNotificationStatus,
+  readInspirationNotifications,
+  type InspirationNotificationSnapshot,
+} from "../lib/inspiration-notifications";
 import {
   agentOf,
   chatNotificationFor,
@@ -39,10 +55,16 @@ const PENDING_CHAT_KEY = "openclaw.pendingChatSession";
 const DEFAULT_PREFS: NotificationPrefs = { chat: true, cron: true, task: true, proactive: true };
 let navigationSequence = 0;
 
-async function navigateForTarget(category: NotifyCategory, target: NotifyTarget | null, unavailable: (failed: boolean) => void) {
+async function navigateForTarget(
+  category: NotifyCategory,
+  target: NotifyTarget | null,
+  unavailable: (failed: boolean) => void,
+) {
   const sequence = ++navigationSequence;
   if (category === "proactive" && typeof target === "object" && target?.kind === "chat") {
-    const key = target.sessionKey.startsWith("agent:") ? target.sessionKey : `agent:${target.agentId}:${target.sessionKey}`;
+    const key = target.sessionKey.startsWith("agent:")
+      ? target.sessionKey
+      : `agent:${target.agentId}:${target.sessionKey}`;
     window.location.hash = `#/chat?backend=${encodeURIComponent(target.backendId)}&session=${encodeURIComponent(key)}`;
     return;
   }
@@ -56,10 +78,14 @@ async function navigateForTarget(category: NotifyCategory, target: NotifyTarget 
     // If ChatPage is already mounted, nudge it to open the session now.
     window.dispatchEvent(new CustomEvent("openclaw:open-chat-session", { detail: target }));
   } else if (category === "cron") {
-    const jobId = typeof target === "string" ? target : target?.kind === "cron" ? target.jobId : null;
-    const backendId = typeof target === "object" && target?.kind === "cron" ? target.backendId : null;
+    const jobId =
+      typeof target === "string" ? target : target?.kind === "cron" ? target.jobId : null;
+    const backendId =
+      typeof target === "object" && target?.kind === "cron" ? target.backendId : null;
     // Each click can reopen the same task editor after it was dismissed.
-    window.location.hash = jobId ? `#/cron?job=${encodeURIComponent(jobId)}${backendId ? `&backend=${encodeURIComponent(backendId)}` : ""}&notification=${sequence}` : "#/cron";
+    window.location.hash = jobId
+      ? `#/cron?job=${encodeURIComponent(jobId)}${backendId ? `&backend=${encodeURIComponent(backendId)}` : ""}&notification=${sequence}`
+      : "#/cron";
   } else if (category === "task") {
     if (typeof target === "string" && target.startsWith("inspiration:")) {
       window.location.hash = `#/inspirations?id=${encodeURIComponent(target.slice("inspiration:".length))}`;
@@ -94,10 +120,11 @@ export default function Notifier() {
   tRef.current = t;
   const toastRef = useRef(toast);
   toastRef.current = toast;
-  const navigate = (category: NotifyCategory, target: NotifyTarget | null) => navigateForTarget(category, target, failed => {
-    if (failed) toastRef.current.error(tRef.current("notif.taskSessionFailed"));
-    else toastRef.current.info(tRef.current("notif.taskSessionUnavailable"));
-  });
+  const navigate = (category: NotifyCategory, target: NotifyTarget | null) =>
+    navigateForTarget(category, target, (failed) => {
+      if (failed) toastRef.current.error(tRef.current("notif.taskSessionFailed"));
+      else toastRef.current.info(tRef.current("notif.taskSessionUnavailable"));
+    });
 
   const prefsRef = useRef<NotificationPrefs>(DEFAULT_PREFS);
   const prefsReadyRef = useRef(false);
@@ -122,7 +149,11 @@ export default function Notifier() {
           const saved = { ...DEFAULT_PREFS, ...c.notifications };
           const taskAndCron = saved.cron !== false && saved.task !== false;
           const next = { ...saved, cron: taskAndCron, task: taskAndCron };
-          if ((Object.keys(DEFAULT_PREFS) as Array<keyof NotificationPrefs>).some(key => next[key] !== prefsRef.current[key])) {
+          if (
+            (Object.keys(DEFAULT_PREFS) as Array<keyof NotificationPrefs>).some(
+              (key) => next[key] !== prefsRef.current[key],
+            )
+          ) {
             prefsGeneration.current += 1;
           }
           prefsRef.current = next;
@@ -144,9 +175,17 @@ export default function Notifier() {
   }, []);
 
   // Click-through from a native (main-process) notification → navigate.
-  useEffect(() => onOpenTarget((p) => { void navigate(p.category, p.target); }), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  useEffect(
+    () =>
+      onOpenTarget((p) => {
+        void navigate(p.category, p.target);
+      }),
+    [],
+  );
 
   // --- chat: realtime /__chatws subscription -------------------------------
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     let ws: WebSocket | null = null;
     let closedByUs = false;
@@ -164,7 +203,9 @@ export default function Notifier() {
       if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve();
       const id = `notif-agents-${++reqId}`;
       let resolve!: () => void;
-      const promise = new Promise<void>(done => { resolve = done; });
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
       const finish = () => {
         clearTimeout(timer);
         if (pendingNames?.id === id) pendingNames = null;
@@ -188,7 +229,14 @@ export default function Notifier() {
       socket.onopen = () => {
         reqId += 1;
         try {
-          ws?.send(JSON.stringify({ type: "req", id: `notif-sub-${reqId}`, method: "sessions.subscribe", params: {} }));
+          ws?.send(
+            JSON.stringify({
+              type: "req",
+              id: `notif-sub-${reqId}`,
+              method: "sessions.subscribe",
+              params: {},
+            }),
+          );
         } catch {
           /* ignore */
         }
@@ -196,9 +244,23 @@ export default function Notifier() {
       };
       socket.onmessage = (ev) => {
         if (closedByUs || ws !== socket) return;
-        let f: { type?: string; id?: string; ok?: boolean; event?: string;
-          payload?: { agents?: AgentNameSource[]; state?: string; sessionKey?: string; message?: unknown;
-            backendId?: string; agentId?: string; noticeId?: string; change?: string; attention?: boolean } };
+        let f: {
+          type?: string;
+          id?: string;
+          ok?: boolean;
+          event?: string;
+          payload?: {
+            agents?: AgentNameSource[];
+            state?: string;
+            sessionKey?: string;
+            message?: unknown;
+            backendId?: string;
+            agentId?: string;
+            noticeId?: string;
+            change?: string;
+            attention?: boolean;
+          };
+        };
         try {
           f = JSON.parse(ev.data);
         } catch {
@@ -208,9 +270,16 @@ export default function Notifier() {
           if (f.ok && Array.isArray(f.payload?.agents)) {
             // Preserve known names through a partial/degraded roster, as Chat
             // does for session rows, while current names override old values.
-            agentNames = { ...agentNames, ...createAgentNameIndex(f.payload.agents.map(row => ({
-              id: row?.id, name: row?.name, identity: row?.identity,
-            }))) };
+            agentNames = {
+              ...agentNames,
+              ...createAgentNameIndex(
+                f.payload.agents.map((row) => ({
+                  id: row?.id,
+                  name: row?.name,
+                  identity: row?.identity,
+                })),
+              ),
+            };
           }
           pendingNames?.finish();
           return;
@@ -219,15 +288,26 @@ export default function Notifier() {
           void refreshAgentNames();
           return;
         }
-        if (f.type === "event" && f.event === "skills.changed" && typeof f.payload?.noticeId === "string") {
+        if (
+          f.type === "event" &&
+          f.event === "skills.changed" &&
+          typeof f.payload?.noticeId === "string"
+        ) {
           const key = `learning:${f.payload.noticeId}`;
           if (seen.has(key)) return;
-          seen.add(key); if (seen.size > 200) seen.delete(seen.values().next().value as string);
+          seen.add(key);
+          if (seen.size > 200) seen.delete(seen.values().next().value as string);
           window.dispatchEvent(new CustomEvent("shoggoth:skills-changed", { detail: f.payload }));
           if (prefsReadyRef.current && prefsRef.current.proactive && f.payload.attention) {
-            toastRef.current.info(tRef.current(f.payload.change === "pending_review" ? "skills.learningProposalNotice"
-              : ["failed", "outcome_unknown"].includes(f.payload.change ?? "") ? "skills.learningFailedNotice"
-                : "skills.learningUpdatedNotice"));
+            toastRef.current.info(
+              tRef.current(
+                f.payload.change === "pending_review"
+                  ? "skills.learningProposalNotice"
+                  : ["failed", "outcome_unknown"].includes(f.payload.change ?? "")
+                    ? "skills.learningFailedNotice"
+                    : "skills.learningUpdatedNotice",
+              ),
+            );
           }
           return;
         }
@@ -244,12 +324,22 @@ export default function Notifier() {
         if (!payload) return;
         const generation = prefsGeneration.current;
         // 群成员在群里用的内部会话不单独通知；群消息在群面板里看。
-        void isGroupInternalSession(sk).then((internal) => internal ? false : refreshAgentNames().then(() => true)).then((notify) => {
-          if (!notify) return;
-          if (closedByUs || !prefsRef.current.chat || generation !== prefsGeneration.current) return;
-          const title = findAgentDisplayName(agentNames, agentOf(sk)) || payload.title;
-          void fireNotification({ ...payload, title }, { onClick: () => { void navigate("chat", sk); } });
-        });
+        void isGroupInternalSession(sk)
+          .then((internal) => (internal ? false : refreshAgentNames().then(() => true)))
+          .then((notify) => {
+            if (!notify) return;
+            if (closedByUs || !prefsRef.current.chat || generation !== prefsGeneration.current)
+              return;
+            const title = findAgentDisplayName(agentNames, agentOf(sk)) || payload.title;
+            void fireNotification(
+              { ...payload, title },
+              {
+                onClick: () => {
+                  void navigate("chat", sk);
+                },
+              },
+            );
+          });
       };
       socket.onclose = () => {
         if (ws !== socket) return;
@@ -279,6 +369,7 @@ export default function Notifier() {
   }, []);
 
   // --- cron + task: polled, only while their toggle is on ------------------
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     let alive = true;
     const cronLastRun = new Map<string, number>();
@@ -288,7 +379,9 @@ export default function Notifier() {
     const taskSeeded = new Set<string>();
     let cronSeeded = false;
     let inspirationSnapshot: InspirationNotificationSnapshot | null = null;
-    let cronPending = false, taskPending = false, inspirationPending = false;
+    let cronPending = false,
+      taskPending = false,
+      inspirationPending = false;
 
     const pollCron = async () => {
       if (cronPending) return;
@@ -303,12 +396,19 @@ export default function Notifier() {
           if (consumeCronNotification(cronLastRun, j, cronSeeded)) {
             const status = j.lastStatus ? ` · ${j.lastStatus}` : "";
             const target: NotifyTarget = { kind: "cron", jobId: j.id, backendId: j.backendId };
-            fireNotification({
-              category: "cron",
-              title: tRef.current("notif.cronTitle", { name: j.name || j.id }),
-              body: `${tRef.current("notif.cronRan")}${status}`,
-              target,
-            }, { onClick: () => { void navigate("cron", target); } });
+            fireNotification(
+              {
+                category: "cron",
+                title: tRef.current("notif.cronTitle", { name: j.name || j.id }),
+                body: `${tRef.current("notif.cronRan")}${status}`,
+                target,
+              },
+              {
+                onClick: () => {
+                  void navigate("cron", target);
+                },
+              },
+            );
           }
         }
         cronSeeded = true;
@@ -333,12 +433,22 @@ export default function Notifier() {
             getBoards(backendId)
               .then(async (boards) => {
                 if (!usesExplicitBoardIdentity(boards)) return getTaskBoard(backendId);
-                const snapshots = await Promise.all(boards.map((board) =>
-                  getTaskBoard(backendId, { board: board.id, readOnly: true }),
-                ));
-                return { columns: snapshots.flatMap((snapshot, index) => (snapshot.columns || []).map(column => ({
-                  ...column, tasks: column.tasks.map(task => ({ ...task, sourceBoard: boards[index].id })),
-                }))) };
+                const snapshots = await Promise.all(
+                  boards.map((board) =>
+                    getTaskBoard(backendId, { board: board.id, readOnly: true }),
+                  ),
+                );
+                return {
+                  columns: snapshots.flatMap((snapshot, index) =>
+                    (snapshot.columns || []).map((column) => ({
+                      ...column,
+                      tasks: column.tasks.map((task) => ({
+                        ...task,
+                        sourceBoard: boards[index].id,
+                      })),
+                    })),
+                  ),
+                };
               })
               .then((board) => ({ backendId, board }))
               .catch(() => ({ backendId, board: null })),
@@ -347,11 +457,23 @@ export default function Notifier() {
         if (!alive || !prefsRef.current.task || generation !== prefsGeneration.current) return;
         for (const { backendId, board } of results) {
           if (!board) continue; // 这一轮没拿到 ≠ 任务被删光
-          const next = new Map<string, { column: string; title: string; colName: string; target: TaskNotificationTarget }>();
+          const next = new Map<
+            string,
+            { column: string; title: string; colName: string; target: TaskNotificationTarget }
+          >();
           for (const col of board.columns) {
             for (const tk of col.tasks) {
-              next.set(`${backendId}:${tk.sourceBoard || ""}:${tk.id}`, { column: tk.column, title: tk.title, colName: col.name,
-                target: { kind: "task", backendId, taskId: tk.id, boardId: tk.sourceBoard, sessionKey: tk.sessionKey },
+              next.set(`${backendId}:${tk.sourceBoard || ""}:${tk.id}`, {
+                column: tk.column,
+                title: tk.title,
+                colName: col.name,
+                target: {
+                  kind: "task",
+                  backendId,
+                  taskId: tk.id,
+                  boardId: tk.sourceBoard,
+                  sessionKey: tk.sessionKey,
+                },
               });
             }
           }
@@ -359,11 +481,33 @@ export default function Notifier() {
             for (const [id, cur] of next) {
               const prev = taskState.get(id);
               if (!prev) {
-                fireNotification({ category: "task", title: tRef.current("notif.taskNew", { title: snippet(cur.title, 60) }), body: cur.colName, target: cur.target },
-                  { onClick: () => { void navigate("task", cur.target); } });
+                fireNotification(
+                  {
+                    category: "task",
+                    title: tRef.current("notif.taskNew", { title: snippet(cur.title, 60) }),
+                    body: cur.colName,
+                    target: cur.target,
+                  },
+                  {
+                    onClick: () => {
+                      void navigate("task", cur.target);
+                    },
+                  },
+                );
               } else if (prev.column !== cur.column) {
-                fireNotification({ category: "task", title: tRef.current("notif.taskMoved", { title: snippet(cur.title, 60) }), body: `→ ${cur.colName}`, target: cur.target },
-                  { onClick: () => { void navigate("task", cur.target); } });
+                fireNotification(
+                  {
+                    category: "task",
+                    title: tRef.current("notif.taskMoved", { title: snippet(cur.title, 60) }),
+                    body: `→ ${cur.colName}`,
+                    target: cur.target,
+                  },
+                  {
+                    onClick: () => {
+                      void navigate("task", cur.target);
+                    },
+                  },
+                );
               }
             }
           }
@@ -384,17 +528,32 @@ export default function Notifier() {
       inspirationPending = true;
       const generation = prefsGeneration.current;
       try {
-        const result = await readInspirationNotifications(inspirationSnapshot, { list: listInspirations, get: getInspiration });
+        const result = await readInspirationNotifications(inspirationSnapshot, {
+          list: listInspirations,
+          get: getInspiration,
+        });
         if (!alive || !prefsRef.current.task || generation !== prefsGeneration.current) return;
         inspirationSnapshot = result.snapshot;
         for (const idea of result.changed) {
           const target = `inspiration:${idea.id}`;
-          const title = idea.title || idea.body.trim().split('\n')[0] || idea.attachments?.[0]?.name || tRef.current('nav.inspiration');
-          fireNotification({
-            category: "task", target,
-            title: tRef.current("notif.inspirationUpdated", { title: snippet(title, 60) }),
-            body: tRef.current(`inspiration.status.${inspirationNotificationStatus(idea)}`),
-          }, { onClick: () => { void navigate("task", target); } });
+          const title =
+            idea.title ||
+            idea.body.trim().split("\n")[0] ||
+            idea.attachments?.[0]?.name ||
+            tRef.current("nav.inspiration");
+          fireNotification(
+            {
+              category: "task",
+              target,
+              title: tRef.current("notif.inspirationUpdated", { title: snippet(title, 60) }),
+              body: tRef.current(`inspiration.status.${inspirationNotificationStatus(idea)}`),
+            },
+            {
+              onClick: () => {
+                void navigate("task", target);
+              },
+            },
+          );
         }
       } catch {
         /* Keep the previous snapshot when the service is temporarily unavailable. */
@@ -406,12 +565,17 @@ export default function Notifier() {
     const tick = () => {
       if (!prefsReadyRef.current) return;
       if (prefsRef.current.cron) void pollCron();
-      else { cronLastRun.clear(); cronSeeded = false; }
+      else {
+        cronLastRun.clear();
+        cronSeeded = false;
+      }
       if (prefsRef.current.task) {
         void pollTask();
         void pollInspiration();
       } else {
-        taskState.clear(); taskSeeded.clear(); inspirationSnapshot = null;
+        taskState.clear();
+        taskSeeded.clear();
+        inspirationSnapshot = null;
       }
     };
     pollRef.current = tick;

@@ -7,41 +7,97 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const service = path.resolve(__dirname, "../app/agent-service");
-const { JsonlProductStore, DEFAULT_AGENT_PROFILE_ID, snapshotChecksum } = require(path.join(service, "product-store"));
+const { JsonlProductStore, DEFAULT_AGENT_PROFILE_ID, snapshotChecksum } = require(
+  path.join(service, "product-store"),
+);
 const { EncryptedSecretStore } = require(path.join(service, "encrypted-secret-store"));
 const { ProviderRuntimeBridge } = require(path.join(service, "provider-runtime-bridge"));
 const { resolveServicePaths } = require(path.join(service, "paths"));
 const {
-  captureExecutionProviderRoute, assertExecutionProviderRouteCurrent, validateFrozenExecutionProviderRoute,
+  captureExecutionProviderRoute,
+  assertExecutionProviderRouteCurrent,
+  validateFrozenExecutionProviderRoute,
 } = require(path.join(service, "execution-provider-route"));
 
 async function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-provider-contract-"));
-  const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root, "state"),
-    cacheRoot: path.join(root, "cache"), profileRoot: path.join(root, "profile") });
+  const paths = resolveServicePaths({
+    trustedRoot: root,
+    stateRoot: path.join(root, "state"),
+    cacheRoot: path.join(root, "cache"),
+    profileRoot: path.join(root, "profile"),
+  });
   const productStore = new JsonlProductStore({ paths, now: () => 100 }).open();
-  const secretStore = await new EncryptedSecretStore({ paths, cryptoBroker: {
-    encrypt: async (bytes) => Buffer.from(bytes), decrypt: async (bytes) => Buffer.from(bytes),
-  } }).open();
+  const secretStore = await new EncryptedSecretStore({
+    paths,
+    cryptoBroker: {
+      encrypt: async (bytes) => Buffer.from(bytes),
+      decrypt: async (bytes) => Buffer.from(bytes),
+    },
+  }).open();
   const secret = "fixture-secret-should-never-appear-in-route";
   await secretStore.put("credential-one", secret, { kind: "custom-responses" });
-  const provider = productStore.putModelProvider({ id: "provider-one", kind: "custom-responses", name: "Fixture",
-    baseUrl: "https://fixture.invalid/v1", model: "provider-model", models: ["provider-model", "override-model"],
-    credentialRef: "credential-one", headers: null, awsRegion: null, awsProfile: null, validationStatus: "unverified" });
-  const profile = productStore.putAgentProfile({ ...productStore.getAgentProfile(DEFAULT_AGENT_PROFILE_ID),
-    providerRef: provider.id, defaultModel: "provider-model" });
-  const configured = [];
-  const configWriter = { overlay(input) { configured.push(input); return { args: [] }; } };
-  const bridge = new ProviderRuntimeBridge({ productStore, secretStore, configWriter });
-  const capture = (modelRef = "override-model") => Object.freeze({
-    profileId: profile.id, runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId,
-    ...captureExecutionProviderRoute({ productStore, secretStore,
-      profile: productStore.getAgentProfile(profile.id), modelRef }),
+  const provider = productStore.putModelProvider({
+    id: "provider-one",
+    kind: "custom-responses",
+    name: "Fixture",
+    baseUrl: "https://fixture.invalid/v1",
+    model: "provider-model",
+    models: ["provider-model", "override-model"],
+    credentialRef: "credential-one",
+    headers: null,
+    awsRegion: null,
+    awsProfile: null,
+    validationStatus: "unverified",
   });
-  t.after(async () => { await secretStore.close(); productStore.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  return { paths, productStore, secretStore, provider, profile, bridge, configured, capture, secret,
-    prepare(contract) { return bridge.prepareRuntime({ runtimeProfileId: profile.runtimeProfileId,
-      runtimeAccountId: profile.runtimeAccountId, executionContract: contract }); } };
+  const profile = productStore.putAgentProfile({
+    ...productStore.getAgentProfile(DEFAULT_AGENT_PROFILE_ID),
+    providerRef: provider.id,
+    defaultModel: "provider-model",
+  });
+  const configured = [];
+  const configWriter = {
+    overlay(input) {
+      configured.push(input);
+      return { args: [] };
+    },
+  };
+  const bridge = new ProviderRuntimeBridge({ productStore, secretStore, configWriter });
+  const capture = (modelRef = "override-model") =>
+    Object.freeze({
+      profileId: profile.id,
+      runtimeProfileId: profile.runtimeProfileId,
+      runtimeAccountId: profile.runtimeAccountId,
+      ...captureExecutionProviderRoute({
+        productStore,
+        secretStore,
+        profile: productStore.getAgentProfile(profile.id),
+        modelRef,
+      }),
+    });
+  t.after(async () => {
+    await secretStore.close();
+    productStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return {
+    paths,
+    productStore,
+    secretStore,
+    provider,
+    profile,
+    bridge,
+    configured,
+    capture,
+    secret,
+    prepare(contract) {
+      return bridge.prepareRuntime({
+        runtimeProfileId: profile.runtimeProfileId,
+        runtimeAccountId: profile.runtimeAccountId,
+        executionContract: contract,
+      });
+    },
+  };
 }
 
 test("frozen route contains bounded identity/revisions/hashes and excludes provider endpoint and secrets", async (t) => {
@@ -50,19 +106,36 @@ test("frozen route contains bounded identity/revisions/hashes and excludes provi
   assert.equal(Object.isFrozen(contract.provider), true);
   assert.equal(Object.isFrozen(contract.providerFence), true);
   assert.equal(contract.provider.modelRef, "override-model");
-  assert.equal(contract.provider.providerRevision, f.productStore.getModelProviderRevision(f.provider.id));
-  assert.equal(contract.provider.credentialRevision, f.secretStore.getCredentialRevision("credential-one"));
+  assert.equal(
+    contract.provider.providerRevision,
+    f.productStore.getModelProviderRevision(f.provider.id),
+  );
+  assert.equal(
+    contract.provider.credentialRevision,
+    f.secretStore.getCredentialRevision("credential-one"),
+  );
   const serialized = JSON.stringify(contract);
-  for (const text of [f.secret, f.provider.baseUrl, "ciphertext"]) assert.equal(serialized.includes(text), false);
+  for (const text of [f.secret, f.provider.baseUrl, "ciphertext"])
+    assert.equal(serialized.includes(text), false);
   assert.equal(assertExecutionProviderRouteCurrent(contract, f), true);
-  const reordered = { ...contract, provider: Object.fromEntries(Object.entries(contract.provider).reverse()) };
+  const reordered = {
+    ...contract,
+    provider: Object.fromEntries(Object.entries(contract.provider).reverse()),
+  };
   assert.equal(assertExecutionProviderRouteCurrent(reordered, f), true);
-  for (const provider of [{ ...contract.provider, extra: true }, { ...contract.provider, credentialRevision: null },
-    { ...contract.provider, providerRevision: -1 }]) {
-    assert.throws(() => validateFrozenExecutionProviderRoute({ ...contract, provider }), { code: "EXECUTION_CONTRACT_INVALID" });
+  for (const provider of [
+    { ...contract.provider, extra: true },
+    { ...contract.provider, credentialRevision: null },
+    { ...contract.provider, providerRevision: -1 },
+  ]) {
+    assert.throws(() => validateFrozenExecutionProviderRoute({ ...contract, provider }), {
+      code: "EXECUTION_CONTRACT_INVALID",
+    });
   }
-  assert.throws(() => validateFrozenExecutionProviderRoute({ ...contract, runtimeAccountId: "other" }),
-    { code: "EXECUTION_CONTRACT_INVALID" });
+  assert.throws(
+    () => validateFrozenExecutionProviderRoute({ ...contract, runtimeAccountId: "other" }),
+    { code: "EXECUTION_CONTRACT_INVALID" },
+  );
 });
 
 test("Provider revision is internal, persists across snapshot/replay, and advances for identical writes and recreation", async (t) => {
@@ -70,7 +143,8 @@ test("Provider revision is internal, persists across snapshot/replay, and advanc
   const first = f.productStore.getModelProviderRevision(f.provider.id);
   assert.equal(Object.hasOwn(f.provider, "revision"), false);
   assert.equal(Object.hasOwn(f.productStore.listModelProviders()[0], "revision"), false);
-  f.productStore.close(); f.productStore.open();
+  f.productStore.close();
+  f.productStore.open();
   assert.equal(f.productStore.getModelProviderRevision(f.provider.id), first);
   f.productStore.putModelProvider(f.provider);
   const second = f.productStore.getModelProviderRevision(f.provider.id);
@@ -103,7 +177,9 @@ test("credential rotation while loading a Secret rejects the old run rather than
   const get = f.secretStore.get.bind(f.secretStore);
   f.secretStore.get = async (ref) => {
     const plaintext = await get(ref);
-    await f.secretStore.put(ref, "rotated-secret-never-accepted-by-old-run", { kind: "custom-responses" });
+    await f.secretStore.put(ref, "rotated-secret-never-accepted-by-old-run", {
+      kind: "custom-responses",
+    });
     return plaintext;
   };
   await assert.rejects(f.prepare(contract), { code: "EXECUTION_CONTRACT_STALE" });
@@ -127,7 +203,9 @@ test("account changes and profile defaults cannot silently replace a frozen rout
   const contract = f.capture();
   const account = f.productStore.getRuntimeAccount(f.profile.runtimeAccountId);
   f.productStore.putRuntimeAccount({ ...account, maxActive: 2 });
-  assert.throws(() => assertExecutionProviderRouteCurrent(contract, f), { code: "EXECUTION_CONTRACT_STALE" });
+  assert.throws(() => assertExecutionProviderRouteCurrent(contract, f), {
+    code: "EXECUTION_CONTRACT_STALE",
+  });
   const current = f.capture();
   f.productStore.putAgentProfile({ ...f.profile, defaultModel: "override-model" });
   await assert.rejects(f.prepare(current), { code: "EXECUTION_CONTRACT_STALE" });
@@ -137,7 +215,9 @@ test("existing encrypted container revision conservatively invalidates routes on
   const f = await fixture(t);
   const contract = f.capture();
   await f.secretStore.put("unrelated-credential", "unrelated-test-secret", { kind: "openrouter" });
-  assert.throws(() => assertExecutionProviderRouteCurrent(contract, f), { code: "EXECUTION_CONTRACT_STALE" });
+  assert.throws(() => assertExecutionProviderRouteCurrent(contract, f), {
+    code: "EXECUTION_CONTRACT_STALE",
+  });
   const fresh = await f.prepare(f.capture());
   assert.equal(fresh.assertCurrent(), true);
 });
@@ -146,8 +226,13 @@ test("native CLI default is represented by null without claiming an external cre
   const f = await fixture(t);
   f.productStore.putAgentProfile({ ...f.profile, providerRef: null, defaultModel: null });
   const contract = f.capture(null);
-  assert.deepEqual(contract.provider, { providerRef: null, providerRevision: null,
-    credentialRef: null, credentialRevision: null, modelRef: null });
+  assert.deepEqual(contract.provider, {
+    providerRef: null,
+    providerRevision: null,
+    credentialRef: null,
+    credentialRevision: null,
+    modelRef: null,
+  });
   const prepared = await f.prepare(contract);
   assert.equal(prepared.runtimeConfig, null);
   assert.deepEqual(prepared.spawnEnv, {});

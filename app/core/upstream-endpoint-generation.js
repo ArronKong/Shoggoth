@@ -7,13 +7,22 @@ const { createHash } = require("node:crypto");
 // happen to be unchanged (for example, a credential rotation).
 function endpointDigest(url, generation = null) {
   if (typeof url !== "string" || !url.trim()) return null;
-  if (generation !== null && !(typeof generation === "string" && generation.length <= 256)
-    && !(Number.isSafeInteger(generation) && generation >= 0)) return null;
-  return createHash("sha256").update(JSON.stringify([url.trim(), generation])).digest("hex");
+  if (
+    generation !== null &&
+    !(typeof generation === "string" && generation.length <= 256) &&
+    !(Number.isSafeInteger(generation) && generation >= 0)
+  )
+    return null;
+  return createHash("sha256")
+    .update(JSON.stringify([url.trim(), generation]))
+    .digest("hex");
 }
 
 function createEndpointGenerationGuard({ getUrl, getGeneration } = {}) {
-  if (typeof getUrl !== "function" || (getGeneration !== undefined && typeof getGeneration !== "function")) {
+  if (
+    typeof getUrl !== "function" ||
+    (getGeneration !== undefined && typeof getGeneration !== "function")
+  ) {
     throw new TypeError("Endpoint getters must come from the App");
   }
   const bindings = new WeakSet();
@@ -24,7 +33,9 @@ function createEndpointGenerationGuard({ getUrl, getGeneration } = {}) {
       const generation = getGeneration ? getGeneration() : null;
       const digest = endpointDigest(url, generation);
       return digest ? { url: url.trim(), digest } : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
   return Object.freeze({
     capture() {
@@ -39,7 +50,9 @@ function createEndpointGenerationGuard({ getUrl, getGeneration } = {}) {
       const value = current();
       return !!value && binding.url === value.url && binding.digest === value.digest;
     },
-    invalidate() { epoch += 1; },
+    invalidate() {
+      epoch += 1;
+    },
   });
 }
 

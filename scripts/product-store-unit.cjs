@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 "use strict";
-const { bindingId, withInitialBinding, profileToDisk } = require("../app/agent-service/agent-runtime-binding");
+const {
+  bindingId,
+  withInitialBinding,
+  profileToDisk,
+} = require("../app/agent-service/agent-runtime-binding");
 
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -19,16 +23,18 @@ const {
   eventChecksum,
   snapshotChecksum,
 } = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
-const {
-  BUILTIN_CLI_AGENT_PROFILES,
-} = require(path.join(ROOT, "app", "agent-service", "builtin-cli-profiles.js"));
-const {
-  SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
+const { BUILTIN_CLI_AGENT_PROFILES } = require(
+  path.join(ROOT, "app", "agent-service", "builtin-cli-profiles.js"),
+);
+const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixturePaths(prefix = "shoggoth-store-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -66,9 +72,11 @@ function validProfile(id, overrides = {}) {
 
 function validRun(id, overrides = {}) {
   const legacySessionId = Object.prototype.hasOwnProperty.call(overrides, "codexThreadId")
-    ? overrides.codexThreadId : null;
+    ? overrides.codexThreadId
+    : null;
   const legacyTurnId = Object.prototype.hasOwnProperty.call(overrides, "codexTurnId")
-    ? overrides.codexTurnId : null;
+    ? overrides.codexTurnId
+    : null;
   const currentOverrides = { ...overrides };
   delete currentOverrides.codexThreadId;
   delete currentOverrides.codexTurnId;
@@ -87,8 +95,10 @@ function validRun(id, overrides = {}) {
     status: "queued",
     contextSnapshotId: null,
     runtimeSessionRef: legacySessionId === null ? null : { ...binding, sessionId: legacySessionId },
-    runtimeTurnRef: legacyTurnId === null
-      ? null : { ...binding, sessionId: legacySessionId ?? "", turnId: legacyTurnId },
+    runtimeTurnRef:
+      legacyTurnId === null
+        ? null
+        : { ...binding, sessionId: legacySessionId ?? "", turnId: legacyTurnId },
     eventSeq: 1,
     waitingRequestId: null,
     startedAt: null,
@@ -158,12 +168,18 @@ test("默认产品根稳定落在 Shoggoth/shoggoth-core，测试可显式注入
   assert.equal(defaults.socketPath.startsWith(defaults.cacheDir), false);
 
   const injectedRoot = path.join(homeDir, "fixture-user-data");
-  const injected = resolveServicePaths({ userDataRoot: injectedRoot, cacheRoot: path.join(homeDir, "cache") });
+  const injected = resolveServicePaths({
+    userDataRoot: injectedRoot,
+    cacheRoot: path.join(homeDir, "cache"),
+  });
   assert.equal(injected.stateDir, path.join(injectedRoot, "shoggoth-core"));
   assert.equal(injected.profileDir, path.join(injectedRoot, "agent-service-profile"));
 
   const stateRoot = path.join(homeDir, "explicit-state");
-  assert.equal(resolveServicePaths({ stateRoot, cacheRoot: path.join(homeDir, "cache-2") }).stateDir, stateRoot);
+  assert.equal(
+    resolveServicePaths({ stateRoot, cacheRoot: path.join(homeDir, "cache-2") }).stateDir,
+    stateRoot,
+  );
 });
 
 test("首次启动创建字段完整且内部 ID 与显示名分离的唯一默认 Shoggoth profile", () => {
@@ -174,7 +190,10 @@ test("首次启动创建字段完整且内部 ID 与显示名分离的唯一默�
     assert.equal(profiles.length, 1, `restart ${restart}`);
     assert.deepEqual(profiles[0], {
       bindingsRevision: 1,
-      defaultBindingId: bindingId(DEFAULT_AGENT_PROFILE_UUID, `shoggoth-${DEFAULT_AGENT_PROFILE_UUID}`),
+      defaultBindingId: bindingId(
+        DEFAULT_AGENT_PROFILE_UUID,
+        `shoggoth-${DEFAULT_AGENT_PROFILE_UUID}`,
+      ),
       id: DEFAULT_AGENT_PROFILE_UUID,
       backendId: "shoggoth",
       agentId: `shoggoth-${DEFAULT_AGENT_PROFILE_UUID}`,
@@ -193,7 +212,10 @@ test("首次启动创建字段完整且内部 ID 与显示名分离的唯一默�
       updatedAt: 1_700_000_000_000,
     });
     assert.equal(DEFAULT_AGENT_PROFILE_ID, DEFAULT_AGENT_PROFILE_UUID);
-    assert.match(DEFAULT_AGENT_PROFILE_UUID, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.match(
+      DEFAULT_AGENT_PROFILE_UUID,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
     store.close();
   }
 });
@@ -204,7 +226,10 @@ test("保留 ID 的默认 profile 不允许取消 default，但允许 enabled=fa
   const profile = store.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
   assert.throws(
     () => store.putAgentProfile({ ...profile, isDefault: false }),
-    (error) => ["DEFAULT_AGENT_PROFILE_IDENTITY_IMMUTABLE", "AGENT_BINDING_PROJECTION_READONLY"].includes(error.code),
+    (error) =>
+      ["DEFAULT_AGENT_PROFILE_IDENTITY_IMMUTABLE", "AGENT_BINDING_PROJECTION_READONLY"].includes(
+        error.code,
+      ),
   );
   assert.equal(store.putAgentProfile({ ...profile, enabled: false }).enabled, false);
   assert.equal(store.listAgentProfiles().filter((item) => item.isDefault).length, 1);
@@ -235,7 +260,10 @@ test("reserved default 的稳定身份字段不可变且拒绝时不追加日志
   ]) {
     assert.throws(
       () => store.putAgentProfile({ ...profile, ...patch }),
-      (error) => ["DEFAULT_AGENT_PROFILE_IDENTITY_IMMUTABLE", "AGENT_BINDING_PROJECTION_READONLY"].includes(error.code),
+      (error) =>
+        ["DEFAULT_AGENT_PROFILE_IDENTITY_IMMUTABLE", "AGENT_BINDING_PROJECTION_READONLY"].includes(
+          error.code,
+        ),
     );
     assert.deepEqual(fs.readFileSync(paths.eventLogPath), before);
   }
@@ -259,7 +287,10 @@ test("append 在返回前写入带校验和的 fsync JSONL envelope，重启先 
   const paths = fixturePaths();
   const syncs = [];
   const instrumentedFs = Object.create(fs);
-  instrumentedFs.fsyncSync = (fd) => { syncs.push(fd); return fs.fsyncSync(fd); };
+  instrumentedFs.fsyncSync = (fd) => {
+    syncs.push(fd);
+    return fs.fsyncSync(fd);
+  };
   const store = openStore(paths, { fs: instrumentedFs, now: () => 10 });
   const profile = store.putAgentProfile(validProfile("profile-extra"));
   assert.equal(profile.id, "profile-extra");
@@ -277,7 +308,10 @@ test("append 在返回前写入带校验和的 fsync JSONL envelope，重启先 
     assert.equal(typeof event.payload, "object");
     assert.match(event.checksum, /^[a-f0-9]{64}$/);
   }
-  assert.deepEqual(lines.map((event) => event.seq), [1, 2]);
+  assert.deepEqual(
+    lines.map((event) => event.seq),
+    [1, 2],
+  );
 
   const replayed = openStore(paths, { now: () => 11 });
   assert.equal(replayed.getAgentProfile("profile-extra").name, "Fixture profile-extra");
@@ -357,11 +391,15 @@ test("append 已 fsync 后 close EIO 会 poison 当前 Store，reopen 从 durabl
     () => store.getAgentProfile(DEFAULT_AGENT_PROFILE_ID),
     () => store.putAgentProfile(before),
     () => store.listWorkRuns(),
-  ]) assert.throws(action, (error) => error.code === "STORE_COMMIT_UNCERTAIN");
+  ])
+    assert.throws(action, (error) => error.code === "STORE_COMMIT_UNCERTAIN");
   assert.doesNotThrow(() => store.close());
 
   const reopened = openStore(paths, { now: () => 11_000 });
-  assert.equal(reopened.getAgentProfile(DEFAULT_AGENT_PROFILE_ID).name, "Durable Despite Close Error");
+  assert.equal(
+    reopened.getAgentProfile(DEFAULT_AGENT_PROFILE_ID).name,
+    "Durable Despite Close Error",
+  );
   reopened.putAgentProfile({
     ...reopened.getAgentProfile(DEFAULT_AGENT_PROFILE_ID),
     name: "Next Continuous Event",
@@ -427,12 +465,16 @@ test("snapshot 中出现多个默认 profile 会 fail closed", () => {
   const store = openStore(paths, { now: () => 20 });
   store.close();
   const snapshot = JSON.parse(fs.readFileSync(paths.stateSnapshotPath, "utf8"));
-  snapshot.agentProfiles.push(profileToDisk(withInitialBinding({
-    ...validProfile("profile-illegal-default", { isDefault: true }),
-    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    createdAt: 20,
-    updatedAt: 20,
-  })));
+  snapshot.agentProfiles.push(
+    profileToDisk(
+      withInitialBinding({
+        ...validProfile("profile-illegal-default", { isDefault: true }),
+        runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+        createdAt: 20,
+        updatedAt: 20,
+      }),
+    ),
+  );
   fs.writeFileSync(paths.stateSnapshotPath, encodeSnapshot(snapshot));
   assert.throws(
     () => openStore(paths),
@@ -454,8 +496,11 @@ test("snapshot 中 AgentProfile runtime identity 冲突会 fail closed", () => {
     name: "Identity collision",
     agentId: collisionId,
     defaultBindingId: bindingId(collisionId, source.bindings[0].runtimeProfileId),
-    bindings: source.bindings.map(binding => ({ ...binding, profileId: collisionId,
-      id: bindingId(collisionId, binding.runtimeProfileId) })),
+    bindings: source.bindings.map((binding) => ({
+      ...binding,
+      profileId: collisionId,
+      id: bindingId(collisionId, binding.runtimeProfileId),
+    })),
   });
   fs.writeFileSync(paths.stateSnapshotPath, encodeSnapshot(snapshot), { mode: 0o600 });
   assert.throws(
@@ -483,13 +528,15 @@ test("Store 拒绝更换非空 thread/turn 绑定", () => {
   const paths = fixturePaths();
   const store = openStore(paths);
   store.putWorkRun(validRun("run-binding-store"));
-  store.putWorkRun(validRun("run-binding-store", {
-    status: "running",
-    codexThreadId: "thread-store",
-    codexTurnId: "turn-store",
-    eventSeq: 2,
-    startedAt: 1,
-  }));
+  store.putWorkRun(
+    validRun("run-binding-store", {
+      status: "running",
+      codexThreadId: "thread-store",
+      codexTurnId: "turn-store",
+      eventSeq: 2,
+      startedAt: 1,
+    }),
+  );
   for (const patch of [
     { codexThreadId: null },
     { codexThreadId: "thread-other" },
@@ -497,15 +544,18 @@ test("Store 拒绝更换非空 thread/turn 绑定", () => {
     { codexTurnId: "turn-other" },
   ]) {
     assert.throws(
-      () => store.putWorkRun(validRun("run-binding-store", {
-        status: "completed",
-        codexThreadId: "thread-store",
-        codexTurnId: "turn-store",
-        eventSeq: 3,
-        startedAt: 1,
-        finishedAt: 2,
-        ...patch,
-      })),
+      () =>
+        store.putWorkRun(
+          validRun("run-binding-store", {
+            status: "completed",
+            codexThreadId: "thread-store",
+            codexTurnId: "turn-store",
+            eventSeq: 3,
+            startedAt: 1,
+            finishedAt: 2,
+            ...patch,
+          }),
+        ),
       (error) => error.code === "WORK_RUN_BINDING_IMMUTABLE",
     );
   }
@@ -515,43 +565,94 @@ test("Store 拒绝更换非空 thread/turn 绑定", () => {
 test("only unsent re-admission can replace a frozen context snapshot and replay preserves it", () => {
   const paths = fixturePaths();
   let store = openStore(paths);
-  const id = "run-context-replan", first = `ctx-${"a".repeat(64)}`, second = `ctx-${"b".repeat(64)}`;
+  const id = "run-context-replan",
+    first = `ctx-${"a".repeat(64)}`,
+    second = `ctx-${"b".repeat(64)}`;
   try {
     store.putWorkRun(validRun(id));
-    store.putWorkRun(validRun(id, { status: "starting", startedAt: 1, eventSeq: 2, contextSnapshotId: first }));
-    assert.throws(() => store.putWorkRun(validRun(id, {
-      status: "starting", startedAt: 1, eventSeq: 3, contextSnapshotId: second,
-    })), { code: "WORK_RUN_BINDING_IMMUTABLE" });
+    store.putWorkRun(
+      validRun(id, { status: "starting", startedAt: 1, eventSeq: 2, contextSnapshotId: first }),
+    );
+    assert.throws(
+      () =>
+        store.putWorkRun(
+          validRun(id, {
+            status: "starting",
+            startedAt: 1,
+            eventSeq: 3,
+            contextSnapshotId: second,
+          }),
+        ),
+      { code: "WORK_RUN_BINDING_IMMUTABLE" },
+    );
     store.putWorkRun(validRun(id, { eventSeq: 3, contextSnapshotId: first }));
-    assert.throws(() => store.putWorkRun(validRun(id, { eventSeq: 4, contextSnapshotId: second })),
-      { code: "WORK_RUN_BINDING_IMMUTABLE" });
-    store.putWorkRun(validRun(id, { status: "starting", startedAt: 2, eventSeq: 4, contextSnapshotId: second }));
-    store.putWorkRun(validRun(id, { status: "running", startedAt: 2, eventSeq: 5, contextSnapshotId: second,
-      codexThreadId: "accepted-session", codexTurnId: "accepted-turn" }));
-    for (const contextSnapshotId of [first, null]) assert.throws(() => store.putWorkRun(validRun(id, {
-      status: "running", startedAt: 2, eventSeq: 6, contextSnapshotId,
-      codexThreadId: "accepted-session", codexTurnId: "accepted-turn",
-    })), { code: "WORK_RUN_BINDING_IMMUTABLE" });
-    store.close(); store = openStore(paths);
+    assert.throws(
+      () => store.putWorkRun(validRun(id, { eventSeq: 4, contextSnapshotId: second })),
+      { code: "WORK_RUN_BINDING_IMMUTABLE" },
+    );
+    store.putWorkRun(
+      validRun(id, { status: "starting", startedAt: 2, eventSeq: 4, contextSnapshotId: second }),
+    );
+    store.putWorkRun(
+      validRun(id, {
+        status: "running",
+        startedAt: 2,
+        eventSeq: 5,
+        contextSnapshotId: second,
+        codexThreadId: "accepted-session",
+        codexTurnId: "accepted-turn",
+      }),
+    );
+    for (const contextSnapshotId of [first, null])
+      assert.throws(
+        () =>
+          store.putWorkRun(
+            validRun(id, {
+              status: "running",
+              startedAt: 2,
+              eventSeq: 6,
+              contextSnapshotId,
+              codexThreadId: "accepted-session",
+              codexTurnId: "accepted-turn",
+            }),
+          ),
+        { code: "WORK_RUN_BINDING_IMMUTABLE" },
+      );
+    store.close();
+    store = openStore(paths);
     assert.equal(store.getWorkRun(id).contextSnapshotId, second);
     assert.equal(store.getWorkRun(id).runtimeSessionRef.sessionId, "accepted-session");
-  } finally { store.close(); fs.rmSync(path.dirname(paths.stateDir), { recursive: true, force: true }); }
+  } finally {
+    store.close();
+    fs.rmSync(path.dirname(paths.stateDir), { recursive: true, force: true });
+  }
 });
 
 test("snapshot 中两个 active Run 绑定同一 Runtime session 会 fail closed 并保留证据", () => {
   const paths = fixturePaths();
   const store = openStore(paths);
-  store.putWorkRun(validRun("run-thread-snapshot-a", {
-    status: "running", codexThreadId: "thread-snapshot", codexTurnId: "turn-a", startedAt: 1,
-  }));
-  store.putWorkRun(validRun("run-thread-snapshot-b", {
-    status: "waiting_input", codexThreadId: "thread-other", codexTurnId: "turn-b",
-    startedAt: 1, waitingRequestId: "request-b",
-  }));
+  store.putWorkRun(
+    validRun("run-thread-snapshot-a", {
+      status: "running",
+      codexThreadId: "thread-snapshot",
+      codexTurnId: "turn-a",
+      startedAt: 1,
+    }),
+  );
+  store.putWorkRun(
+    validRun("run-thread-snapshot-b", {
+      status: "waiting_input",
+      codexThreadId: "thread-other",
+      codexTurnId: "turn-b",
+      startedAt: 1,
+      waitingRequestId: "request-b",
+    }),
+  );
   store.close();
   const snapshot = JSON.parse(fs.readFileSync(paths.stateSnapshotPath, "utf8"));
-  const firstRef = snapshot.workRuns
-    .find((run) => run.id === "run-thread-snapshot-a").runtimeSessionRef;
+  const firstRef = snapshot.workRuns.find(
+    (run) => run.id === "run-thread-snapshot-a",
+  ).runtimeSessionRef;
   const secondRun = snapshot.workRuns.find((run) => run.id === "run-thread-snapshot-b");
   secondRun.runtimeSessionRef = firstRef;
   secondRun.runtimeTurnRef = { ...secondRun.runtimeTurnRef, ...firstRef };
@@ -570,20 +671,47 @@ test("AgentProfile 固定归属 shoggoth，CLI 名称只用于 Runtime", () => {
   const profile = store.putAgentProfile(validProfile("profile-backendId"));
   assert.equal(profile.backendId, "shoggoth");
   const before = fs.readFileSync(paths.eventLogPath);
-  assert.throws(() => store.putAgentProfile({ ...profile, backendId: "grok-build" }),
-    (error) => error.code === "AGENT_PROFILE_BACKEND_IMMUTABLE");
+  assert.throws(
+    () => store.putAgentProfile({ ...profile, backendId: "grok-build" }),
+    (error) => error.code === "AGENT_PROFILE_BACKEND_IMMUTABLE",
+  );
   assert.deepEqual(fs.readFileSync(paths.eventLogPath), before);
-  for (const backendId of ["codex", "antigravity", "Codex", "grok_build", "grok:build", `a${"b".repeat(64)}`]) {
+  for (const backendId of [
+    "codex",
+    "antigravity",
+    "Codex",
+    "grok_build",
+    "grok:build",
+    `a${"b".repeat(64)}`,
+  ]) {
     assert.throws(
-      () => store.putAgentProfile(validProfile(`profile-invalid-${crypto.randomUUID()}`, { backendId })),
+      () =>
+        store.putAgentProfile(
+          validProfile(`profile-invalid-${crypto.randomUUID()}`, { backendId }),
+        ),
       (error) => error.code === "STORE_INVALID_RECORD",
     );
   }
-  store.putRuntimeAccount({ id: "future-account", runtime: "future-runtime", kind: "shoggoth-managed",
-    installationKind: "bundled", homeKind: "managed-shared", providerRef: null, isDefault: false, createdAt: null, updatedAt: null });
-  assert.equal(store.putAgentProfile(validProfile("profile-future", {
-    runtime: "future-runtime", runtimeAccountId: "future-account",
-  })).runtime, "future-runtime");
+  store.putRuntimeAccount({
+    id: "future-account",
+    runtime: "future-runtime",
+    kind: "shoggoth-managed",
+    installationKind: "bundled",
+    homeKind: "managed-shared",
+    providerRef: null,
+    isDefault: false,
+    createdAt: null,
+    updatedAt: null,
+  });
+  assert.equal(
+    store.putAgentProfile(
+      validProfile("profile-future", {
+        runtime: "future-runtime",
+        runtimeAccountId: "future-account",
+      }),
+    ).runtime,
+    "future-runtime",
+  );
   store.close();
 });
 
@@ -598,9 +726,16 @@ test("敏感字段递归拒绝写入，fixture 明文永不出现在 snapshot �
   ];
   for (const [field, secret] of fixtures) {
     assert.throws(
-      () => store.putAgentProfile(validProfile(`profile-${crypto.randomUUID()}`, {
-        permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write", nested: { [field]: secret } },
-      })),
+      () =>
+        store.putAgentProfile(
+          validProfile(`profile-${crypto.randomUUID()}`, {
+            permissionPolicy: {
+              approvalPolicy: "on-request",
+              sandbox: "workspace-write",
+              nested: { [field]: secret },
+            },
+          }),
+        ),
       (error) => error.code === "STORE_SENSITIVE_FIELD",
     );
   }
@@ -636,12 +771,17 @@ test("高置信 secret 字符串即使位于合法 resultSummary 也拒绝且 ca
       (error) => error.code === "STORE_SENSITIVE_VALUE" && !error.message.includes(canary),
     );
   }
-  assert.equal(store.putWorkRun(validRun("run-safe-bearer-summary", {
-    resultSummary: "Documented how Bearer authentication works without including credentials.",
-  })).id, "run-safe-bearer-summary");
+  assert.equal(
+    store.putWorkRun(
+      validRun("run-safe-bearer-summary", {
+        resultSummary: "Documented how Bearer authentication works without including credentials.",
+      }),
+    ).id,
+    "run-safe-bearer-summary",
+  );
   store.close();
-  const disk = fs.readFileSync(paths.stateSnapshotPath, "utf8")
-    + fs.readFileSync(paths.eventLogPath, "utf8");
+  const disk =
+    fs.readFileSync(paths.stateSnapshotPath, "utf8") + fs.readFileSync(paths.eventLogPath, "utf8");
   for (const canary of canaries) assert.equal(disk.includes(canary), false);
 });
 
@@ -662,21 +802,28 @@ test("未注册 opaque 摘要可持久化，登记值或权威回调命中则固
     );
   }
   registered.close();
-  const registeredDisk = fs.readFileSync(registeredPaths.stateSnapshotPath, "utf8")
-    + fs.readFileSync(registeredPaths.eventLogPath, "utf8");
+  const registeredDisk =
+    fs.readFileSync(registeredPaths.stateSnapshotPath, "utf8") +
+    fs.readFileSync(registeredPaths.eventLogPath, "utf8");
   assert.equal(registeredDisk.includes(opaque), false);
 
   const callbackCanary = "fixture-callback-opaque-value";
   const callbackPaths = fixturePaths();
   const callbackStore = openStore(callbackPaths, {
-    isSensitiveValue(value) { return value === callbackCanary; },
+    isSensitiveValue(value) {
+      return value === callbackCanary;
+    },
   });
   assert.throws(
-    () => callbackStore.putWorkRun(validRun("run-opaque-callback", { resultSummary: callbackCanary })),
+    () =>
+      callbackStore.putWorkRun(validRun("run-opaque-callback", { resultSummary: callbackCanary })),
     (error) => error.code === "STORE_SENSITIVE_VALUE" && !error.message.includes(callbackCanary),
   );
   callbackStore.close();
-  assert.equal(fs.readFileSync(callbackPaths.stateSnapshotPath, "utf8").includes(callbackCanary), false);
+  assert.equal(
+    fs.readFileSync(callbackPaths.stateSnapshotPath, "utf8").includes(callbackCanary),
+    false,
+  );
 
   assert.throws(
     () => new JsonlProductStore({ paths: fixturePaths(), sensitiveValues: ["short"] }),
@@ -693,9 +840,11 @@ test("permissionPolicy 使用严格稳定枚举且所有持久化 JSON 可稳定
   for (const approvalPolicy of approvals) {
     for (const sandbox of sandboxes) {
       const policy = { approvalPolicy, sandbox };
-      const saved = store.putAgentProfile(validProfile(`profile-policy-${index}`, {
-        permissionPolicy: policy,
-      }));
+      const saved = store.putAgentProfile(
+        validProfile(`profile-policy-${index}`, {
+          permissionPolicy: policy,
+        }),
+      );
       assert.deepEqual(saved.permissionPolicy, policy);
       index += 1;
     }
@@ -722,17 +871,24 @@ test("permissionPolicy 使用严格稳定枚举且所有持久化 JSON 可稳定
   ];
   for (const [invalidIndex, permissionPolicy] of invalidPolicies.entries()) {
     assert.throws(
-      () => store.putAgentProfile(validProfile(`profile-invalid-policy-${invalidIndex}`, {
-        permissionPolicy,
-      })),
-      (error) => ["STORE_INVALID_RECORD", "STORE_INVALID_JSON", "STORE_INVALID_VALUE"].includes(error.code),
+      () =>
+        store.putAgentProfile(
+          validProfile(`profile-invalid-policy-${invalidIndex}`, {
+            permissionPolicy,
+          }),
+        ),
+      (error) =>
+        ["STORE_INVALID_RECORD", "STORE_INVALID_JSON", "STORE_INVALID_VALUE"].includes(error.code),
     );
   }
   store.close();
   const reopened = openStore(paths);
   for (let profileIndex = 0; profileIndex < index; profileIndex += 1) {
     const profile = reopened.getAgentProfile(`profile-policy-${profileIndex}`);
-    assert.deepEqual(profile.permissionPolicy, JSON.parse(JSON.stringify(profile.permissionPolicy)));
+    assert.deepEqual(
+      profile.permissionPolicy,
+      JSON.parse(JSON.stringify(profile.permissionPolicy)),
+    );
   }
   reopened.close();
 });
@@ -899,7 +1055,14 @@ test("日志轮转发现 events 被替换为 symlink 时拒绝且不清空 victi
 test("当前 schema 持久化 append-only RunNote，重放/快照顺序稳定且返回 clone", () => {
   assert.equal(STORE_SCHEMA_VERSION, 16);
   assert.deepEqual(RUN_NOTE_FIELDS, [
-    "id", "runId", "profileId", "kind", "cardId", "body", "percent", "createdAt",
+    "id",
+    "runId",
+    "profileId",
+    "kind",
+    "cardId",
+    "body",
+    "percent",
+    "createdAt",
   ]);
   const paths = fixturePaths("shoggoth-run-note-");
   const store = openStore(paths, { now: () => 101 });
@@ -908,9 +1071,10 @@ test("当前 schema 持久化 append-only RunNote，重放/快照顺序稳定且
   store.addRunNote(validRunNote("note-earlier-b", "run-notes", { createdAt: 150 }));
   store.addRunNote(validRunNote("note-earlier-a", "run-notes", { createdAt: 150 }));
   later.body = "caller mutation";
-  assert.deepEqual(store.listRunNotes({ runId: "run-notes" }).map((note) => note.id), [
-    "note-earlier-a", "note-earlier-b", "note-later",
-  ]);
+  assert.deepEqual(
+    store.listRunNotes({ runId: "run-notes" }).map((note) => note.id),
+    ["note-earlier-a", "note-earlier-b", "note-later"],
+  );
   assert.equal(store.getRunNote("note-later").body, "durable run note");
 
   const replayed = openStore(paths, { now: () => 102 });
@@ -948,26 +1112,35 @@ test("RunNote 严格校验 profile/run/progress 引用、容量与动态 secret�
     isSensitiveValue: (value) => typeof value === "string" && value.includes(secret),
   });
   store.putWorkRun(validRun("run-note-chat"));
-  store.putWorkRun(validRun("run-note-kanban", {
-    source: "kanban",
-    sourceId: "33333333-3333-4333-8333-333333333333",
-  }));
+  store.putWorkRun(
+    validRun("run-note-kanban", {
+      source: "kanban",
+      sourceId: "33333333-3333-4333-8333-333333333333",
+    }),
+  );
   const before = fs.readFileSync(paths.eventLogPath);
   for (const invalid of [
     validRunNote("bad-missing-run", "missing"),
     validRunNote("bad-profile", "run-note-chat", { profileId: "other-profile" }),
     validRunNote("bad-progress-chat", "run-note-chat", {
-      kind: "progress", cardId: "33333333-3333-4333-8333-333333333333", percent: 50,
+      kind: "progress",
+      cardId: "33333333-3333-4333-8333-333333333333",
+      percent: 50,
     }),
     validRunNote("bad-progress-card", "run-note-kanban", {
-      kind: "progress", cardId: "44444444-4444-4444-8444-444444444444", percent: 50,
+      kind: "progress",
+      cardId: "44444444-4444-4444-8444-444444444444",
+      percent: 50,
     }),
     validRunNote("bad-percent", "run-note-kanban", {
-      kind: "progress", cardId: "33333333-3333-4333-8333-333333333333", percent: 101,
+      kind: "progress",
+      cardId: "33333333-3333-4333-8333-333333333333",
+      percent: 101,
     }),
     validRunNote("bad-secret", "run-note-chat", { body: `note ${secret}` }),
     { ...validRunNote("bad-extra", "run-note-chat"), operationId: "forbidden" },
-  ]) assert.throws(() => store.addRunNote(invalid));
+  ])
+    assert.throws(() => store.addRunNote(invalid));
   assert.deepEqual(fs.readFileSync(paths.eventLogPath), before);
 
   store.addRunNote(validRunNote("note-capacity", "run-note-chat"));
@@ -980,8 +1153,16 @@ test("RunNote 严格校验 profile/run/progress 引用、容量与动态 secret�
 
 test("McpToolCall 首次冻结 createdAt 与短 hash operationId，最长 Profile 仍小于 128B", () => {
   assert.deepEqual(MCP_TOOL_CALL_FIELDS, [
-    "id", "profileId", "callId", "name", "fingerprint", "operationId", "binding", "createdAt",
-    "status", "result",
+    "id",
+    "profileId",
+    "callId",
+    "name",
+    "fingerprint",
+    "operationId",
+    "binding",
+    "createdAt",
+    "status",
+    "result",
   ]);
   const paths = fixturePaths("shoggoth-mcp-call-");
   const store = openStore(paths);
@@ -1002,8 +1183,11 @@ test("McpToolCall 首次冻结 createdAt 与短 hash operationId，最长 Profil
   assert.equal(begun.createdAt, 1234);
   assert.equal(begun.status, "pending");
   assert.equal(begun.result, null);
-  assert.deepEqual(store.beginMcpToolCall({ ...input, createdAt: 9999 }), begun,
-    "exact semantic replay 必须保留首次 Service 时间");
+  assert.deepEqual(
+    store.beginMcpToolCall({ ...input, createdAt: 9999 }),
+    begun,
+    "exact semantic replay 必须保留首次 Service 时间",
+  );
   store.close();
 });
 
@@ -1022,22 +1206,28 @@ test("McpToolCall 同 callId 换 name/args conflict，completed result exact rep
   for (const patch of [
     { name: "artifact_publish" },
     { fingerprint: crypto.createHash("sha256").update("changed").digest("hex") },
-  ]) assert.throws(
-    () => store.beginMcpToolCall({ ...base, ...patch, createdAt: 3000 }),
-    (error) => error.code === "MCP_TOOL_CALL_CONFLICT",
-  );
+  ])
+    assert.throws(
+      () => store.beginMcpToolCall({ ...base, ...patch, createdAt: 3000 }),
+      (error) => error.code === "MCP_TOOL_CALL_CONFLICT",
+    );
   const outcome = { ok: true, result: { note: { id: "note-fixed", body: "fixed result" } } };
   const completed = store.completeMcpToolCall({ id: begun.id, outcome });
   outcome.result.note.body = "caller mutation";
   assert.equal(completed.result.result.note.body, "fixed result");
-  assert.deepEqual(store.completeMcpToolCall({
-    id: begun.id,
-    outcome: { ok: true, result: { note: { id: "note-fixed", body: "fixed result" } } },
-  }), completed);
-  assert.throws(
-    () => store.completeMcpToolCall({
-      id: begun.id, outcome: { ok: true, result: { changed: true } },
+  assert.deepEqual(
+    store.completeMcpToolCall({
+      id: begun.id,
+      outcome: { ok: true, result: { note: { id: "note-fixed", body: "fixed result" } } },
     }),
+    completed,
+  );
+  assert.throws(
+    () =>
+      store.completeMcpToolCall({
+        id: begun.id,
+        outcome: { ok: true, result: { changed: true } },
+      }),
     (error) => error.code === "MCP_TOOL_CALL_CONFLICT",
   );
   assert.deepEqual(store.beginMcpToolCall({ ...base, createdAt: 9999 }), completed);
@@ -1077,18 +1267,24 @@ test("McpToolCall pending/completed 跨重启，容量/secret/corrupt 均 fail c
   });
   assert.equal(store.getMcpToolCall(first.id), null, "容量满时确定性驱逐最旧 completed");
   assert.equal(third.status, "pending");
-  assert.throws(() => store.beginMcpToolCall({
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-    callId: "66666666-6666-4666-8666-666666666666",
-    name: "run_add_note",
-    fingerprint: crypto.createHash("sha256").update("fourth").digest("hex"),
-    binding: null,
-    createdAt: 6000,
-  }), (error) => error.code === "MCP_TOOL_CALL_CAPACITY");
-  assert.throws(() => store.completeMcpToolCall({
-    id: third.id,
-    outcome: { ok: true, result: { body: "fixture-secret-canary" } },
-  }));
+  assert.throws(
+    () =>
+      store.beginMcpToolCall({
+        profileId: DEFAULT_AGENT_PROFILE_ID,
+        callId: "66666666-6666-4666-8666-666666666666",
+        name: "run_add_note",
+        fingerprint: crypto.createHash("sha256").update("fourth").digest("hex"),
+        binding: null,
+        createdAt: 6000,
+      }),
+    (error) => error.code === "MCP_TOOL_CALL_CAPACITY",
+  );
+  assert.throws(() =>
+    store.completeMcpToolCall({
+      id: third.id,
+      outcome: { ok: true, result: { body: "fixture-secret-canary" } },
+    }),
+  );
   store.close();
   const reopened = openStore(paths, { maxMcpToolCalls: 2 });
   assert.equal(reopened.getMcpToolCall(first.id), null);
@@ -1107,28 +1303,36 @@ test("McpToolCall pending/completed 跨重启，容量/secret/corrupt 均 fail c
 test("McpToolCall completed 总结果预算确定性驱逐，单结果超总预算保留 pending", () => {
   const paths = fixturePaths("shoggoth-mcp-call-budget-");
   const store = openStore(paths, { maxMcpToolCalls: 4, maxMcpToolResultBytesTotal: 180 });
-  const begin = (digit, createdAt) => store.beginMcpToolCall({
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-    callId: `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`,
-    name: "run_add_note",
-    fingerprint: crypto.createHash("sha256").update(digit).digest("hex"),
-    binding: null,
-    createdAt,
-  });
+  const begin = (digit, createdAt) =>
+    store.beginMcpToolCall({
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      callId: `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`,
+      name: "run_add_note",
+      fingerprint: crypto.createHash("sha256").update(digit).digest("hex"),
+      binding: null,
+      createdAt,
+    });
   const first = begin("7", 1);
   store.completeMcpToolCall({
-    id: first.id, outcome: { ok: true, result: { text: "a".repeat(100) } },
+    id: first.id,
+    outcome: { ok: true, result: { text: "a".repeat(100) } },
   });
   const second = begin("8", 2);
   store.completeMcpToolCall({
-    id: second.id, outcome: { ok: true, result: { text: "b".repeat(100) } },
+    id: second.id,
+    outcome: { ok: true, result: { text: "b".repeat(100) } },
   });
   assert.equal(store.getMcpToolCall(first.id), null);
   assert.equal(store.getMcpToolCall(second.id).status, "completed");
   const tooLarge = begin("9", 3);
-  assert.throws(() => store.completeMcpToolCall({
-    id: tooLarge.id, outcome: { ok: true, result: { text: "c".repeat(200) } },
-  }), (error) => error.code === "MCP_TOOL_CALL_CAPACITY");
+  assert.throws(
+    () =>
+      store.completeMcpToolCall({
+        id: tooLarge.id,
+        outcome: { ok: true, result: { text: "c".repeat(200) } },
+      }),
+    (error) => error.code === "MCP_TOOL_CALL_CAPACITY",
+  );
   assert.equal(store.getMcpToolCall(tooLarge.id).status, "pending");
   store.close();
 });
@@ -1156,12 +1360,12 @@ test("completed Agent lifecycle ledger 在 24 小时窗口内不可淘汰", () =
     fingerprint: crypto.createHash("sha256").update("ordinary-after-agent").digest("hex"),
     binding: null,
   };
-  clock = 100 + (24 * 60 * 60 * 1000) - 1;
+  clock = 100 + 24 * 60 * 60 * 1000 - 1;
   assert.throws(
     () => store.beginMcpToolCall({ ...ordinary, createdAt: clock }),
     (error) => error.code === "MCP_TOOL_CALL_CAPACITY",
   );
-  clock = 100 + (24 * 60 * 60 * 1000) + 1;
+  clock = 100 + 24 * 60 * 60 * 1000 + 1;
   const admitted = store.beginMcpToolCall({ ...ordinary, createdAt: clock });
   assert.equal(admitted.status, "pending");
   assert.equal(store.getMcpToolCall(lifecycle.id), null);
@@ -1194,19 +1398,21 @@ test("McpToolCall binding 只允许固定 SHA-256 secretDigest，拒绝原始 se
   assert.equal(begun.binding.secretDigest, secretDigest);
   assert.equal(JSON.stringify(begun).includes("fixture-profile-secret"), false);
   assert.throws(
-    () => store.beginMcpToolCall({
-      ...base,
-      callId: "bbbbbbbb-bbbb-8bbb-8bbb-bbbbbbbbbbbb",
-      binding: { secret: "fixture-profile-secret" },
-    }),
+    () =>
+      store.beginMcpToolCall({
+        ...base,
+        callId: "bbbbbbbb-bbbb-8bbb-8bbb-bbbbbbbbbbbb",
+        binding: { secret: "fixture-profile-secret" },
+      }),
     (error) => error.code === "STORE_SENSITIVE_FIELD",
   );
   assert.throws(
-    () => store.beginMcpToolCall({
-      ...base,
-      callId: "cccccccc-cccc-8ccc-8ccc-cccccccccccc",
-      binding: { secretDigest: "not-a-digest" },
-    }),
+    () =>
+      store.beginMcpToolCall({
+        ...base,
+        callId: "cccccccc-cccc-8ccc-8ccc-cccccccccccc",
+        binding: { secretDigest: "not-a-digest" },
+      }),
     (error) => error.code === "STORE_SENSITIVE_FIELD",
   );
   store.close();

@@ -14,12 +14,23 @@ import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github.css";
 import "./markdown.css";
 import i18n from "../i18n";
-import { internalAppHashFromHref, isRetiredPageStudioHref, managedAgentFileFromHref } from "./appLinks";
-import { findLocalFileLinks, localFilePathFromHref, relativeSessionFilePathFromHref } from "./sessionArtifacts";
+import {
+  internalAppHashFromHref,
+  isRetiredPageStudioHref,
+  managedAgentFileFromHref,
+} from "./appLinks";
+import {
+  findLocalFileLinks,
+  localFilePathFromHref,
+  relativeSessionFilePathFromHref,
+} from "./sessionArtifacts";
 import { extractAgentMedia, mediaRefToSrc, type AgentMediaContext } from "./agentMedia";
 import notionLogo from "../assets/mcp-logos/notion.png?inline";
 
-function truncateText(value: string, limit: number): { text: string; truncated: boolean; total: number } {
+function truncateText(
+  value: string,
+  limit: number,
+): { text: string; truncated: boolean; total: number } {
   if (value.length <= limit) return { text: value, truncated: false, total: value.length };
   return { text: value.slice(0, limit), truncated: true, total: value.length };
 }
@@ -28,13 +39,61 @@ function lc(value?: string | null): string {
 }
 
 const allowedTags = [
-  "a", "b", "blockquote", "br", "button", "code", "del", "details", "div", "em",
-  "h1", "h2", "h3", "h4", "hr", "i", "input", "li", "ol", "p", "pre", "s", "span",
-  "strong", "summary", "table", "tbody", "td", "th", "thead", "tr", "ul", "img",
+  "a",
+  "b",
+  "blockquote",
+  "br",
+  "button",
+  "code",
+  "del",
+  "details",
+  "div",
+  "em",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "hr",
+  "i",
+  "input",
+  "li",
+  "ol",
+  "p",
+  "pre",
+  "s",
+  "span",
+  "strong",
+  "summary",
+  "table",
+  "tbody",
+  "td",
+  "th",
+  "thead",
+  "tr",
+  "ul",
+  "img",
 ];
 const allowedAttrs = [
-  "checked", "class", "disabled", "href", "rel", "target", "title", "start",
-  "src", "alt", "loading", "decoding", "referrerpolicy", "data-code", "data-html", "data-view", "data-local-path", "data-session-file", "type", "aria-label",
+  "checked",
+  "class",
+  "disabled",
+  "href",
+  "rel",
+  "target",
+  "title",
+  "start",
+  "src",
+  "alt",
+  "loading",
+  "decoding",
+  "referrerpolicy",
+  "data-code",
+  "data-html",
+  "data-view",
+  "data-local-path",
+  "data-session-file",
+  "type",
+  "aria-label",
 ];
 const sanitizeOptions = {
   ALLOWED_TAGS: allowedTags,
@@ -61,8 +120,7 @@ const WEB_LINK_ICON_CLASS = "markdown-link-icon";
 const WEB_LINK_FALLBACK_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8892a0" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 6.5h14M5 17.5h14"/></svg>')}`;
 
 // CJK ranges for URL boundary detection (RFC 3986: raw CJK is not valid in URLs).
-const CJK_RE =
-  /[⺀-⿿　-〿぀-ゟ゠-ヿ㐀-䶿一-鿿가-힯豈-﫿！-｠]/;
+const CJK_RE = /[⺀-⿿　-〿぀-ゟ゠-ヿ㐀-䶿一-鿿가-힯豈-﫿！-｠]/;
 
 function getCachedMarkdown(key: string): string | null {
   const cached = markdownCache.get(key);
@@ -83,14 +141,23 @@ function installHooks() {
   hooksInstalled = true;
   // Sanitized HTML is shared by regular, group and immersive chat. Capture once
   // at document level so cached HTML and newly streamed links get the same fallback.
-  document.addEventListener("error", (event) => {
-    const image = event.target;
-    if (image instanceof HTMLImageElement && image.classList.contains(WEB_LINK_ICON_CLASS)
-      && image.getAttribute("src") !== WEB_LINK_FALLBACK_ICON) image.src = WEB_LINK_FALLBACK_ICON;
-    // Some QR destinations are HTML pages or have expired. Keep their original
-    // link and remove only the failed preview, without a broken-image placeholder.
-    if (image instanceof HTMLImageElement && image.classList.contains("markdown-qr-preview")) image.hidden = true;
-  }, true);
+  document.addEventListener(
+    "error",
+    (event) => {
+      const image = event.target;
+      if (
+        image instanceof HTMLImageElement &&
+        image.classList.contains(WEB_LINK_ICON_CLASS) &&
+        image.getAttribute("src") !== WEB_LINK_FALLBACK_ICON
+      )
+        image.src = WEB_LINK_FALLBACK_ICON;
+      // Some QR destinations are HTML pages or have expired. Keep their original
+      // link and remove only the failed preview, without a broken-image placeholder.
+      if (image instanceof HTMLImageElement && image.classList.contains("markdown-qr-preview"))
+        image.hidden = true;
+    },
+    true,
+  );
   DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (!(node instanceof HTMLAnchorElement)) return;
     const encodedLocalPath = node.getAttribute("data-local-path");
@@ -158,30 +225,45 @@ md.inline.ruler.before("emphasis", "cjk-strong", (state, silent) => {
   // Two UTF-16 units include astral Han characters at either boundary.
   const before = state.src.slice(Math.max(0, start - 2), start);
   const after = state.src.slice(start + 2, start + 4);
-  const canOpen = scanned.can_open || /\p{Script=Han}$/u.test(before) && /^\p{P}/u.test(after);
-  const canClose = scanned.can_close || /\p{P}$/u.test(before) && /^\p{Script=Han}/u.test(after);
+  const canOpen = scanned.can_open || (/\p{Script=Han}$/u.test(before) && /^\p{P}/u.test(after));
+  const canClose = scanned.can_close || (/\p{P}$/u.test(before) && /^\p{Script=Han}/u.test(after));
   if (canOpen === scanned.can_open && canClose === scanned.can_close) return false;
   for (let i = 0; i < 2; i++) {
     state.push("text", "", 0).content = "*";
     state.delimiters.push({
-      marker: 0x2A, length: 2, token: state.tokens.length - 1, end: -1,
-      open: canOpen, close: canClose,
+      marker: 0x2a,
+      length: 2,
+      token: state.tokens.length - 1,
+      end: -1,
+      open: canOpen,
+      close: canClose,
     });
   }
   state.pos += 2;
   return true;
 });
 function encodeSessionFileMarker(context: AgentMediaContext, ref: string): string {
-  return new URLSearchParams({ backend: context.backendId, key: context.sessionKey, ref }).toString();
+  return new URLSearchParams({
+    backend: context.backendId,
+    key: context.sessionKey,
+    ref,
+  }).toString();
 }
 
 export type InspirationCitation = { id: string; revision: number };
 
 export function inspirationCitations(input: unknown): InspirationCitation[] {
   if (!Array.isArray(input)) return [];
-  return input.slice(0, 100).filter((item): item is InspirationCitation => item
-    && typeof item.id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(item.id)
-    && Number.isSafeInteger(item.revision) && item.revision >= 1);
+  return input
+    .slice(0, 100)
+    .filter(
+      (item): item is InspirationCitation =>
+        item &&
+        typeof item.id === "string" &&
+        /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(item.id) &&
+        Number.isSafeInteger(item.revision) &&
+        item.revision >= 1,
+    );
 }
 
 md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
@@ -189,14 +271,24 @@ md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   const href = token.attrGet("href") || "";
   const sparkLink = href.startsWith("#spark:");
   const currentHref = typeof window === "undefined" ? undefined : window.location.href;
-  const directCitation = currentHref && href.includes("citedRevision=")
-    && internalAppHashFromHref(href, currentHref)?.startsWith("#/inspirations?");
+  const directCitation =
+    currentHref &&
+    href.includes("citedRevision=") &&
+    internalAppHashFromHref(href, currentHref)?.startsWith("#/inspirations?");
   if (sparkLink || directCitation || isRetiredPageStudioHref(href, currentHref)) {
-    const closing = tokens.slice(index + 1).find(child => child.type === "link_close");
-    const source = sparkLink && (env?.inspirationSources as InspirationCitation[] | undefined)?.find(ref => ref.id === href.slice(7));
+    const closing = tokens.slice(index + 1).find((child) => child.type === "link_close");
+    const source =
+      sparkLink &&
+      (env?.inspirationSources as InspirationCitation[] | undefined)?.find(
+        (ref) => ref.id === href.slice(7),
+      );
     if (source) {
       token.tag = "button";
-      token.attrs = [["type", "button"], ["data-inspiration-source", source.id], ["aria-haspopup", "dialog"]];
+      token.attrs = [
+        ["type", "button"],
+        ["data-inspiration-source", source.id],
+        ["aria-haspopup", "dialog"],
+      ];
       if (closing) closing.tag = token.tag;
       return renderer.renderToken(tokens, index, options);
     }
@@ -204,8 +296,10 @@ md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
     return "<span>";
   }
   const localPath = localFilePathFromHref(href);
-  const relativePath = !localPath && env?.localFiles && env?.imageContext
-    ? relativeSessionFilePathFromHref(href) : null;
+  const relativePath =
+    !localPath && env?.localFiles && env?.imageContext
+      ? relativeSessionFilePathFromHref(href)
+      : null;
   if (localPath) {
     token.attrSet("href", "#");
     token.attrSet("data-local-path", encodeURIComponent(localPath));
@@ -218,15 +312,27 @@ md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   const opening = renderer.renderToken(tokens, index, options);
   // Image-only links already have a visual label. Keep local files, App routes,
   // mail links and anchors as they are; only decorate absolute web destinations.
-  if (env?.showLinkIcons === false || localPath || relativePath
-    || token.attrGet("data-local-path") || token.attrGet("data-session-file")
-    || tokens[index + 1]?.type === "link_close"
-    || (tokens[index + 1]?.type === "image" && tokens[index + 2]?.type === "link_close")) return opening;
+  if (
+    env?.showLinkIcons === false ||
+    localPath ||
+    relativePath ||
+    token.attrGet("data-local-path") ||
+    token.attrGet("data-session-file") ||
+    tokens[index + 1]?.type === "link_close" ||
+    (tokens[index + 1]?.type === "image" && tokens[index + 2]?.type === "link_close")
+  )
+    return opening;
   try {
     const url = new URL(href, typeof window === "undefined" ? undefined : window.location.href);
-    if (!/^https?:$/.test(url.protocol) || (typeof window !== "undefined" && url.origin === window.location.origin)) return opening;
+    if (
+      !/^https?:$/.test(url.protocol) ||
+      (typeof window !== "undefined" && url.origin === window.location.origin)
+    )
+      return opening;
     // Bundle official artwork for Notion page hosts so the logo also works offline.
-    const icon = /(^|\.)notion\.(com|so|site)\.?$/i.test(url.hostname) ? notionLogo : `${url.origin}/favicon.ico`;
+    const icon = /(^|\.)notion\.(com|so|site)\.?$/i.test(url.hostname)
+      ? notionLogo
+      : `${url.origin}/favicon.ico`;
     return `${opening}<img class="${WEB_LINK_ICON_CLASS}" src="${escapeHtml(icon)}" alt="" aria-hidden="true" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
   } catch {
     return opening;
@@ -241,7 +347,13 @@ md.linkify.add("www", {
     );
     if (!match) return 0;
     let len = match[0].length;
-    const balancePairs: Record<string, string> = { ")": "(", "]": "[", "}": "{", '"': '"', "'": "'" };
+    const balancePairs: Record<string, string> = {
+      ")": "(",
+      "]": "[",
+      "}": "{",
+      '"': '"',
+      "'": "'",
+    };
     const balance: Record<string, number> = {};
     for (const [close, open] of Object.entries(balancePairs)) {
       balance[close] = 0;
@@ -255,18 +367,32 @@ md.linkify.add("www", {
     }
     while (len > 0) {
       const ch = tail[len - 1];
-      if (/[?!.,:*_~]/.test(ch)) { len--; continue; }
+      if (/[?!.,:*_~]/.test(ch)) {
+        len--;
+        continue;
+      }
       if (ch === ";") {
         let j = len - 2;
         while (j >= 0 && /[a-zA-Z0-9]/.test(tail[j])) j--;
-        if (j >= 0 && tail[j] === "&" && j < len - 2) { len = j; continue; }
+        if (j >= 0 && tail[j] === "&" && j < len - 2) {
+          len = j;
+          continue;
+        }
         break;
       }
       const open = balancePairs[ch];
       if (open !== undefined) {
         if (open === ch) {
-          if (balance[ch] !== 0) { balance[ch] = 0; len--; continue; }
-        } else if (balance[ch] < 0) { balance[ch]++; len--; continue; }
+          if (balance[ch] !== 0) {
+            balance[ch] = 0;
+            len--;
+            continue;
+          }
+        } else if (balance[ch] < 0) {
+          balance[ch]++;
+          len--;
+          continue;
+        }
       }
       break;
     }
@@ -317,23 +443,33 @@ md.core.ruler.after("linkify-cjk-trim", "qr-link-previews", (state) => {
   if (!state.env?.localFiles) return;
   const images = new Set<string>();
   const links = new Map<string, string>();
-  for (const block of state.tokens) for (const [index, token] of (block.children ?? []).entries()) {
-    if (token.type === "image") images.add(token.attrGet("src") ?? "");
-    if (token.type !== "link_open") continue;
-    const children = block.children!;
-    let label = "";
-    for (let next = index + 1; next < children.length && children[next].type !== "link_close"; next++) {
-      if (children[next].type === "text") label += children[next].content;
+  for (const block of state.tokens)
+    for (const [index, token] of (block.children ?? []).entries()) {
+      if (token.type === "image") images.add(token.attrGet("src") ?? "");
+      if (token.type !== "link_open") continue;
+      const children = block.children!;
+      let label = "";
+      for (
+        let next = index + 1;
+        next < children.length && children[next].type !== "link_close";
+        next++
+      ) {
+        if (children[next].type === "text") label += children[next].content;
+      }
+      const href = token.attrGet("href") ?? "";
+      try {
+        const url = new URL(href);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password) continue;
+        if (
+          !/(?:二维码|\bqr(?:[\s_-]*code)?\b)/iu.test(label) &&
+          !/(?:^|[/_.-])qr[_.-]?code(?:[/_.-]|$)/iu.test(url.pathname)
+        )
+          continue;
+        links.set(href, label || "QR code");
+      } catch {
+        /* Relative, local and non-web destinations are not QR previews. */
+      }
     }
-    const href = token.attrGet("href") ?? "";
-    try {
-      const url = new URL(href);
-      if (!/^https?:$/.test(url.protocol) || url.username || url.password) continue;
-      if (!/(?:二维码|\bqr(?:[\s_-]*code)?\b)/iu.test(label)
-        && !/(?:^|[/_.-])qr[_.-]?code(?:[/_.-]|$)/iu.test(url.pathname)) continue;
-      links.set(href, label || "QR code");
-    } catch { /* Relative, local and non-web destinations are not QR previews. */ }
-  }
   state.env.qrPreviews = [...links].filter(([href]) => !images.has(href)).slice(0, 4);
 });
 
@@ -354,8 +490,9 @@ md.core.ruler.after("linkify-cjk-trim", "local-file-links", (state) => {
       if (token.type === "link_open") {
         linkDepth++;
         const href = token.attrGet("href") || "";
-        const path = localFilePathFromHref(href)
-          ?? (state.env?.imageContext ? relativeSessionFilePathFromHref(href) : null);
+        const path =
+          localFilePathFromHref(href) ??
+          (state.env?.imageContext ? relativeSessionFilePathFromHref(href) : null);
         if (path && !localLinkDepth) {
           localLinkDepth = linkDepth;
           const label = new state.Token("text", "", 0);
@@ -422,11 +559,17 @@ md.renderer.rules.image = (tokens, idx, _options, env) => {
   const token = tokens[idx];
   const ref = token.attrGet("src")?.trim() ?? "";
   // Parsed text includes escaped punctuation without its Markdown backslashes.
-  const label = token.children?.map(child => child.type === "softbreak" ? " " : child.content).join("") ?? token.content;
+  const label =
+    token.children?.map((child) => (child.type === "softbreak" ? " " : child.content)).join("") ??
+    token.content;
   const alt = normalizeMarkdownImageLabel(label);
   let decoded = ref;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(ref)) {
-    try { decoded = decodeURIComponent(ref); } catch { return escapeHtml(alt); }
+    try {
+      decoded = decodeURIComponent(ref);
+    } catch {
+      return escapeHtml(alt);
+    }
   }
   const src = mediaRefToSrc(decoded, env?.localFiles ? env.imageContext : undefined);
   if (!src) return escapeHtml(alt);
@@ -475,7 +618,9 @@ function renderCodeChrome(text: string, lang: string): string {
   const trimmed = text.trim();
   const isJson =
     lang === "json" ||
-    (!lang && ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))));
+    (!lang &&
+      ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"))));
   if (isJson) {
     const lineCount = text.split("\n").length;
     const label = lineCount > 1 ? i18n.t("markdown.jsonLines", { count: lineCount }) : "JSON";
@@ -502,8 +647,15 @@ md.renderer.rules.fence = (tokens, idx, _options, env) => {
   const lang = token.info.trim().split(/\s+/)[0] || "";
   const body = token.content;
   const policy: HtmlArtifactPolicy = env?.htmlArtifactPolicy || "source";
-  if (policy !== "source" && policy.mode === "legacy-preview" && policy.scope
-    && lang.toLowerCase() === "html" && body.trim() && RUNNABLE_HTML_RE.test(body)) return renderHtmlArtifact(body, policy.scope);
+  if (
+    policy !== "source" &&
+    policy.mode === "legacy-preview" &&
+    policy.scope &&
+    lang.toLowerCase() === "html" &&
+    body.trim() &&
+    RUNNABLE_HTML_RE.test(body)
+  )
+    return renderHtmlArtifact(body, policy.scope);
   return renderCodeChrome(body, lang);
 };
 md.renderer.rules.code_block = (tokens, idx) => renderCodeChrome(tokens[idx].content, "");
@@ -519,12 +671,15 @@ export function managedAgentFileLinksInMarkdown(parts: readonly string[], curren
     const input = part.trim();
     if (input.length > MARKDOWN_PARSE_LIMIT) continue;
     try {
-      for (const block of md.parse(input, {})) for (const token of block.children ?? []) {
-        if (token.type !== "link_open") continue;
-        const file = managedAgentFileFromHref(token.attrGet("href") ?? "", currentHref);
-        if (file) files.set(JSON.stringify([file.backend, file.agentId, file.fileId]), file);
-      }
-    } catch { /* A Markdown fallback cannot supply clickable file links. */ }
+      for (const block of md.parse(input, {}))
+        for (const token of block.children ?? []) {
+          if (token.type !== "link_open") continue;
+          const file = managedAgentFileFromHref(token.attrGet("href") ?? "", currentHref);
+          if (file) files.set(JSON.stringify([file.backend, file.agentId, file.fileId]), file);
+        }
+    } catch {
+      /* A Markdown fallback cannot supply clickable file links. */
+    }
   }
   return files;
 }
@@ -563,7 +718,9 @@ export function sessionImageLinksInMarkdown(
   }
   if (!hasCandidate) return EMPTY_SESSION_IMAGE_LINKS;
   const cacheable = parts.length === 1 && parts[0].length <= MARKDOWN_CACHE_MAX_CHARS;
-  const cacheKey = cacheable ? `${imageContext.backendId}\0${imageContext.sessionKey}\0${parts[0]}` : "";
+  const cacheKey = cacheable
+    ? `${imageContext.backendId}\0${imageContext.sessionKey}\0${parts[0]}`
+    : "";
   if (cacheable) {
     const cached = sessionImageLinksCache.get(cacheKey);
     if (cached !== undefined) {
@@ -596,13 +753,19 @@ export function sessionImageLinksInMarkdown(
           const rawSrc = token.attrGet("src")?.trim() ?? "";
           let decoded = rawSrc;
           if (!/^[a-z][a-z0-9+.-]*:/i.test(rawSrc)) {
-            try { decoded = decodeURIComponent(rawSrc); } catch { continue; }
+            try {
+              decoded = decodeURIComponent(rawSrc);
+            } catch {
+              continue;
+            }
           }
           const key = canonicalSessionImageKey(decoded, imageContext);
           if (key) alreadyRendered.add(key);
         }
       }
-    } catch { /* A Markdown fallback cannot supply image link previews. */ }
+    } catch {
+      /* A Markdown fallback cannot supply image link previews. */
+    }
   }
   const seen = new Set<string>();
   const results: SessionImageLink[] = [];
@@ -636,15 +799,24 @@ export function sessionImageLinksInMarkdown(
 
 const SIMPLE_PROSE_RE = /^[\p{L}\p{M}\p{N} ,!?，。！？、：；·（）“”‘’《》【】「」『』—…]+\.?$/u;
 
-export function toSanitizedMarkdownHtml(markdown: string, localFiles = false, imageContext?: AgentMediaContext,
-  htmlArtifactPolicy: HtmlArtifactPolicy = "source", showLinkIcons = true, inspirationSources?: InspirationCitation[]): string {
+export function toSanitizedMarkdownHtml(
+  markdown: string,
+  localFiles = false,
+  imageContext?: AgentMediaContext,
+  htmlArtifactPolicy: HtmlArtifactPolicy = "source",
+  showLinkIcons = true,
+  inspirationSources?: InspirationCitation[],
+): string {
   const input = markdown.trim();
   if (!input) return "";
   // A single paragraph of ordinary prose has no Markdown tokens, links or
   // file references. Keep the same HTML (including markdown-it's newline)
   // without running two parsers for every short bubble opened from history.
-  if (input.length <= MARKDOWN_PARSE_LIMIT && SIMPLE_PROSE_RE.test(input)
-    && !/^\d{1,9}\.$/u.test(input)) {
+  if (
+    input.length <= MARKDOWN_PARSE_LIMIT &&
+    SIMPLE_PROSE_RE.test(input) &&
+    !/^\d{1,9}\.$/u.test(input)
+  ) {
     return `<p>${escapeHtml(input)}</p>\n`;
   }
   installHooks();
@@ -667,9 +839,17 @@ export function toSanitizedMarkdownHtml(markdown: string, localFiles = false, im
   }
   let rendered: string;
   try {
-    const env = { localFiles, imageContext, htmlArtifactPolicy, showLinkIcons, inspirationSources, qrPreviews: [] as [string, string][] };
+    const env = {
+      localFiles,
+      imageContext,
+      htmlArtifactPolicy,
+      showLinkIcons,
+      inspirationSources,
+      qrPreviews: [] as [string, string][],
+    };
     rendered = md.render(`${truncated.text}${suffix}`, env);
-    for (const [src, label] of env.qrPreviews) rendered += `<img class="markdown-inline-image markdown-qr-preview" src="${escapeHtml(src)}" alt="${escapeHtml(label)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
+    for (const [src, label] of env.qrPreviews)
+      rendered += `<img class="markdown-inline-image markdown-qr-preview" src="${escapeHtml(src)}" alt="${escapeHtml(label)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
   } catch (err) {
     console.warn("[markdown] md.render failed, falling back to plain text:", err);
     rendered = `<pre class="code-block">${escapeHtml(`${truncated.text}${suffix}`)}</pre>`;

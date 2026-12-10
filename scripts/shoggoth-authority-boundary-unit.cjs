@@ -13,10 +13,9 @@ const {
   WORK_RUN_FIELDS,
   STORE_SCHEMA_VERSION,
 } = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
-const {
-  RUNTIME_ACCOUNT_FIELDS,
-  RUNTIME_ACCOUNT_SCHEMA,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
+const { RUNTIME_ACCOUNT_FIELDS, RUNTIME_ACCOUNT_SCHEMA } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
 const {
   BINDING_FIELDS,
   CREATE_OPERATION_FIELDS,
@@ -25,20 +24,22 @@ const {
   RUNTIME_SWITCH_FIELDS,
   CHAT_SESSION_STORE_VERSION,
 } = require(path.join(ROOT, "app", "agent-service", "chat-session-store.js"));
-const { BINDING_FIELDS: AGENT_BINDING_FIELDS, BINDING_OPTIONAL_FIELDS, PROJECTED_RUNTIME_FIELDS } = require(
-  path.join(ROOT, "app", "agent-service", "agent-runtime-binding.js"),
-);
+const {
+  BINDING_FIELDS: AGENT_BINDING_FIELDS,
+  BINDING_OPTIONAL_FIELDS,
+  PROJECTED_RUNTIME_FIELDS,
+} = require(path.join(ROOT, "app", "agent-service", "agent-runtime-binding.js"));
 const { RECORD_FIELDS, STORE_VERSION: USAGE_STORE_VERSION } = require(
   path.join(ROOT, "app", "agent-service", "token-usage-store.js"),
 );
-const {
-  DATA_AUTHORITY_MANIFEST,
-  flattenRecordFields,
-  validateDataAuthorityManifest,
-} = require(path.join(ROOT, "app", "agent-service", "data-authority-manifest.js"));
+const { DATA_AUTHORITY_MANIFEST, flattenRecordFields, validateDataAuthorityManifest } = require(
+  path.join(ROOT, "app", "agent-service", "data-authority-manifest.js"),
+);
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function sorted(values) {
   return [...values].sort((left, right) => left.localeCompare(right));
@@ -56,21 +57,42 @@ test("权威清单 schema 完整且所有字段恰好归入一个分类", () => 
 
 test("插件账本和密文容器各自持有 Connection 与凭据权威", () => {
   const pluginStore = DATA_AUTHORITY_MANIFEST.stores.plugins;
-  assert.equal(pluginStore.schemaVersion,
-    require("../app/agent-service/plugin-store").PLUGIN_STORE_SCHEMA_VERSION);
-  assert.deepEqual(pluginStore.records.PluginConnection.authority,
-    ["connectionId", "installationId", "componentId", "endpointIdentity",
-      "principalIdentity", "credentialRef", "state", "authRevision", "revision"]);
-  assert.deepEqual(pluginStore.records.PluginBinding.authority,
-    ["bindingId", "subjectKind", "subjectId", "installationId", "componentId",
-      "componentKind", "connectionId", "enabled", "revision"]);
+  assert.equal(
+    pluginStore.schemaVersion,
+    require("../app/agent-service/plugin-store").PLUGIN_STORE_SCHEMA_VERSION,
+  );
+  assert.deepEqual(pluginStore.records.PluginConnection.authority, [
+    "connectionId",
+    "installationId",
+    "componentId",
+    "endpointIdentity",
+    "principalIdentity",
+    "credentialRef",
+    "state",
+    "authRevision",
+    "revision",
+  ]);
+  assert.deepEqual(pluginStore.records.PluginBinding.authority, [
+    "bindingId",
+    "subjectKind",
+    "subjectId",
+    "installationId",
+    "componentId",
+    "componentKind",
+    "connectionId",
+    "enabled",
+    "revision",
+  ]);
   assert.ok(pluginStore.records.PluginGrant.authority.includes("epoch"));
   assert.ok(pluginStore.records.PluginCapabilityCall.authority.includes("phase"));
   assert.equal(pluginStore.pathRules.includes("stateDir/encrypted-secrets.json"), false);
   const secrets = DATA_AUTHORITY_MANIFEST.stores.encryptedSecrets;
   assert.deepEqual(secrets.pathRules, ["stateDir/encrypted-secrets.json"]);
-  assert.deepEqual(secrets.records.EncryptedCredential.authority,
-    ["credentialRef", "kind", "ciphertext"]);
+  assert.deepEqual(secrets.records.EncryptedCredential.authority, [
+    "credentialRef",
+    "kind",
+    "ciphertext",
+  ]);
 });
 
 test("外部插件审批双库属于派生审计并由 authority 备份保留", () => {
@@ -83,32 +105,72 @@ test("外部插件审批双库属于派生审计并由 authority 备份保留", 
     "stateDir/plugins/external-approval-journal.sqlite",
   ]);
   assert.deepEqual(audit.records.ExternalPluginCallAudit.derived, [
-    "callId", "backendId", "instanceId", "agentId", "sessionId", "runId", "taskId",
-    "turnId", "toolCallId", "bindingId", "installationId", "componentId", "connectionId",
-    "toolIdentity", "toolName", "status", "cancelRequested", "resultDigest", "resultBytes",
-    "errorCode", "approvalRequestId", "approvalOutcome", "approvalUpdatedAt",
-    "approvalRequired", "approvalJournalGate", "createdAt", "updatedAt",
+    "callId",
+    "backendId",
+    "instanceId",
+    "agentId",
+    "sessionId",
+    "runId",
+    "taskId",
+    "turnId",
+    "toolCallId",
+    "bindingId",
+    "installationId",
+    "componentId",
+    "connectionId",
+    "toolIdentity",
+    "toolName",
+    "status",
+    "cancelRequested",
+    "resultDigest",
+    "resultBytes",
+    "errorCode",
+    "approvalRequestId",
+    "approvalOutcome",
+    "approvalUpdatedAt",
+    "approvalRequired",
+    "approvalJournalGate",
+    "createdAt",
+    "updatedAt",
   ]);
-  assert.deepEqual(audit.records.ExternalPluginApprovalJournalEvent.derived,
-    ["callId", "requestId", "outcome", "updatedAt"]);
+  assert.deepEqual(audit.records.ExternalPluginApprovalJournalEvent.derived, [
+    "callId",
+    "requestId",
+    "outcome",
+    "updatedAt",
+  ]);
   for (const record of Object.values(audit.records)) {
     assert.deepEqual(record.authority, []);
     assert.deepEqual(record.runtimeCache, []);
     assert.deepEqual(record.uiCache, []);
   }
-  assert.equal(DATA_AUTHORITY_MANIFEST.stores.plugins.pathRules
-    .some(rule => audit.pathRules.includes(rule)), false);
+  assert.equal(
+    DATA_AUTHORITY_MANIFEST.stores.plugins.pathRules.some((rule) => audit.pathRules.includes(rule)),
+    false,
+  );
   assert.match(audit.recovery, /neither file authorizes tool execution/u);
 });
 
 test("Product15、Chat8、Usage2 与权威清单版本一致", () => {
   assert.equal(DATA_AUTHORITY_MANIFEST.stores.product.schemaVersion, STORE_SCHEMA_VERSION);
-  assert.equal(DATA_AUTHORITY_MANIFEST.stores.chatSession.schemaVersion, CHAT_SESSION_STORE_VERSION);
+  assert.equal(
+    DATA_AUTHORITY_MANIFEST.stores.chatSession.schemaVersion,
+    CHAT_SESSION_STORE_VERSION,
+  );
   assert.equal(DATA_AUTHORITY_MANIFEST.stores.tokenUsage.schemaVersion, USAGE_STORE_VERSION);
-  assert.equal(DATA_AUTHORITY_MANIFEST.stores.conversationCheckpoint.schemaVersion,
-    require("../app/agent-service/conversation-checkpoint-store").CHECKPOINT_VERSION);
-  assert.ok(flattenRecordFields(DATA_AUTHORITY_MANIFEST.stores.conversationCheckpoint.records.ConversationCheckpoint).includes("partial"));
-  assert.match(DATA_AUTHORITY_MANIFEST.transcript.contextContentStore, /context-content\/.*sha256/u);
+  assert.equal(
+    DATA_AUTHORITY_MANIFEST.stores.conversationCheckpoint.schemaVersion,
+    require("../app/agent-service/conversation-checkpoint-store").CHECKPOINT_VERSION,
+  );
+  assert.ok(
+    flattenRecordFields(
+      DATA_AUTHORITY_MANIFEST.stores.conversationCheckpoint.records.ConversationCheckpoint,
+    ).includes("partial"),
+  );
+  assert.match(
+    DATA_AUTHORITY_MANIFEST.transcript.contextContentStore,
+    /context-content\/.*sha256/u,
+  );
 });
 
 test("Product、ChatSession、Usage 的必需及可选字段和权威清单逐项一致", () => {
@@ -141,7 +203,10 @@ test("Product、ChatSession、Usage 的必需及可选字段和权威清单逐�
 
 test("RuntimeAccount 全部字段属于 Product authority", () => {
   const record = DATA_AUTHORITY_MANIFEST.stores.product.records.RuntimeAccount;
-  assert.deepEqual(record.authority, [...RUNTIME_ACCOUNT_FIELDS, ...RUNTIME_ACCOUNT_SCHEMA.optionalFields]);
+  assert.deepEqual(record.authority, [
+    ...RUNTIME_ACCOUNT_FIELDS,
+    ...RUNTIME_ACCOUNT_SCHEMA.optionalFields,
+  ]);
   assert.deepEqual(record.runtimeCache, []);
   assert.deepEqual(record.derived, []);
   assert.deepEqual(record.uiCache, []);
@@ -164,10 +229,10 @@ test("Product Core 持久 schema 不含 Codex 专属字段", () => {
     .flatMap(flattenRecordFields)
     .filter((field) => /^codex[A-Z]/u.test(field));
   assert.deepEqual(sorted(actualCodexFields), []);
-  assert.deepEqual(
-    sorted(productRecords.WorkRun.runtimeCache),
-    ["runtimeSessionRef", "runtimeTurnRef"],
-  );
+  assert.deepEqual(sorted(productRecords.WorkRun.runtimeCache), [
+    "runtimeSessionRef",
+    "runtimeTurnRef",
+  ]);
 });
 
 test("当前 Transcript 与各 Runtime home 的真实 owner 被显式记录", () => {
@@ -180,51 +245,78 @@ test("当前 Transcript 与各 Runtime home 的真实 owner 被显式记录", ()
     contextContentStore: "agents/<profileId>/transcripts/<sessionId>/context-content/<sha256>.json",
   });
   const runtimeHomes = DATA_AUTHORITY_MANIFEST.runtime;
-  assert.deepEqual(Object.fromEntries([
-    "codexHome", "nativeCodexHome", "grokBuildHome", "antigravityHome",
-    "piHome", "claudeCodeHome", "deepSeekHarnessHome", "deepSeekHarnessIntegration",
-  ].map((name) => [name, {
-    owner: runtimeHomes[name].owner,
-    classification: runtimeHomes[name].classification,
-    rootRule: runtimeHomes[name].rootRule,
-    backupRequired: runtimeHomes[name].backupRequired,
-  }])), {
-    codexHome: {
-      owner: "shoggoth", classification: "authority",
-      rootRule: "runtimeAccountsDir/codex/<runtimeAccountId>/home",
-      backupRequired: true,
+  assert.deepEqual(
+    Object.fromEntries(
+      [
+        "codexHome",
+        "nativeCodexHome",
+        "grokBuildHome",
+        "antigravityHome",
+        "piHome",
+        "claudeCodeHome",
+        "deepSeekHarnessHome",
+        "deepSeekHarnessIntegration",
+      ].map((name) => [
+        name,
+        {
+          owner: runtimeHomes[name].owner,
+          classification: runtimeHomes[name].classification,
+          rootRule: runtimeHomes[name].rootRule,
+          backupRequired: runtimeHomes[name].backupRequired,
+        },
+      ]),
+    ),
+    {
+      codexHome: {
+        owner: "shoggoth",
+        classification: "authority",
+        rootRule: "runtimeAccountsDir/codex/<runtimeAccountId>/home",
+        backupRequired: true,
+      },
+      nativeCodexHome: {
+        owner: "codex",
+        classification: "externalAuthority",
+        rootRule: "CODEX_HOME || ~/.codex",
+        backupRequired: false,
+      },
+      grokBuildHome: {
+        owner: "grok-build",
+        classification: "externalAuthority",
+        rootRule: "GROK_HOME || ~/.grok",
+        backupRequired: false,
+      },
+      antigravityHome: {
+        owner: "shoggoth",
+        classification: "derivedIntegration",
+        rootRule: "runtimeIntegrationDir/antigravity/<runtimeAccountId>/home",
+        backupRequired: false,
+      },
+      piHome: {
+        owner: "pi",
+        classification: "externalAuthority",
+        rootRule: "PI_CODING_AGENT_DIR || ~/.pi/agent",
+        backupRequired: false,
+      },
+      claudeCodeHome: {
+        owner: "claude-code",
+        classification: "externalAuthority",
+        rootRule: "CLAUDE_CONFIG_DIR || ~/.claude",
+        backupRequired: false,
+      },
+      deepSeekHarnessHome: {
+        owner: "deepseek-harness",
+        classification: "externalAuthority",
+        rootRule: "DSH_HOME || ~/.dsh",
+        backupRequired: false,
+      },
+      deepSeekHarnessIntegration: {
+        owner: "shoggoth",
+        classification: "derivedIntegration",
+        rootRule: "runtimeIntegrationDir/deepseek-harness/<runtimeAccountId>",
+        backupRequired: false,
+      },
     },
-    nativeCodexHome: {
-      owner: "codex", classification: "externalAuthority",
-      rootRule: "CODEX_HOME || ~/.codex", backupRequired: false,
-    },
-    grokBuildHome: {
-      owner: "grok-build", classification: "externalAuthority",
-      rootRule: "GROK_HOME || ~/.grok", backupRequired: false,
-    },
-    antigravityHome: {
-      owner: "shoggoth", classification: "derivedIntegration",
-      rootRule: "runtimeIntegrationDir/antigravity/<runtimeAccountId>/home",
-      backupRequired: false,
-    },
-    piHome: {
-      owner: "pi", classification: "externalAuthority",
-      rootRule: "PI_CODING_AGENT_DIR || ~/.pi/agent", backupRequired: false,
-    },
-    claudeCodeHome: {
-      owner: "claude-code", classification: "externalAuthority",
-      rootRule: "CLAUDE_CONFIG_DIR || ~/.claude", backupRequired: false,
-    },
-    deepSeekHarnessHome: {
-      owner: "deepseek-harness", classification: "externalAuthority",
-      rootRule: "DSH_HOME || ~/.dsh", backupRequired: false,
-    },
-    deepSeekHarnessIntegration: {
-      owner: "shoggoth", classification: "derivedIntegration",
-      rootRule: "runtimeIntegrationDir/deepseek-harness/<runtimeAccountId>",
-      backupRequired: false,
-    },
-  });
+  );
   assert.match(runtimeHomes.codexHome.credentialPolicy, /one managed Home/u);
   assert.match(runtimeHomes.codexHome.credentialPolicy, /never in shared auth\.json/u);
   assert.match(runtimeHomes.nativeCodexHome.credentialPolicy, /system Codex CLI/u);
@@ -234,15 +326,26 @@ test("当前 Transcript 与各 Runtime home 的真实 owner 被显式记录", ()
   assert.deepEqual(DATA_AUTHORITY_MANIFEST.runtime.antigravityHome.excludedRuntimeCaches, [
     "runtimeIntegrationDir/antigravity/<runtimeAccountId>/home/.gemini/antigravity/bin",
   ]);
-  assert.match(DATA_AUTHORITY_MANIFEST.runtime.antigravityHome.credentialPolicy, /native ~\/\.gemini is never rewritten/u);
+  assert.match(
+    DATA_AUTHORITY_MANIFEST.runtime.antigravityHome.credentialPolicy,
+    /native ~\/\.gemini is never rewritten/u,
+  );
   assert.equal(DATA_AUTHORITY_MANIFEST.runtime.antigravityLedger.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.runtime.antigravityLedger.backupRequired, true);
-  assert.equal(DATA_AUTHORITY_MANIFEST.runtime.antigravityLedger.rootRule,
-    "stateDir/runtime-ledgers/antigravity-acp/<runtimeProfileId>/<workspaceShardId>");
-  assert.deepEqual({ ...DATA_AUTHORITY_MANIFEST.runtime.antigravityAcpServer, credentialPolicy: undefined }, {
-    owner: "shoggoth", classification: "runtimeCache", credentialPolicy: undefined,
-    rootRule: "stateDir/runtime-bin/antigravity-acp/<version>", backupRequired: false,
-  });
+  assert.equal(
+    DATA_AUTHORITY_MANIFEST.runtime.antigravityLedger.rootRule,
+    "stateDir/runtime-ledgers/antigravity-acp/<runtimeProfileId>/<workspaceShardId>",
+  );
+  assert.deepEqual(
+    { ...DATA_AUTHORITY_MANIFEST.runtime.antigravityAcpServer, credentialPolicy: undefined },
+    {
+      owner: "shoggoth",
+      classification: "runtimeCache",
+      credentialPolicy: undefined,
+      rootRule: "stateDir/runtime-bin/antigravity-acp/<version>",
+      backupRequired: false,
+    },
+  );
   assert.match(runtimeHomes.piHome.credentialPolicy, /never copied/u);
   assert.equal(DATA_AUTHORITY_MANIFEST.runtime.piLedger.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.runtime.piLedger.backupRequired, true);
@@ -255,14 +358,19 @@ test("当前 Transcript 与各 Runtime home 的真实 owner 被显式记录", ()
   assert.equal(DATA_AUTHORITY_MANIFEST.definition.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.definition.source, "AgentDefinitionStore");
   assert.deepEqual(DATA_AUTHORITY_MANIFEST.definition.generatedViews, [
-    "USER.md", "TOOLS.md", "MEMORY.md",
+    "USER.md",
+    "TOOLS.md",
+    "MEMORY.md",
   ]);
   assert.equal(DATA_AUTHORITY_MANIFEST.memory.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.memory.source, "MemoryStore");
   assert.equal(DATA_AUTHORITY_MANIFEST.memory.runtimeSource, "Shoggoth MemoryEngine");
   assert.equal(DATA_AUTHORITY_MANIFEST.skills.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.skills.source, "NativeSkillStore");
-  assert.match(DATA_AUTHORITY_MANIFEST.skills.runtimeProjection, /no Runtime Home materialization/u);
+  assert.match(
+    DATA_AUTHORITY_MANIFEST.skills.runtimeProjection,
+    /no Runtime Home materialization/u,
+  );
   assert.equal(DATA_AUTHORITY_MANIFEST.mcpExtensions.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.mcpExtensions.source, "NativeMcpStore");
   assert.match(DATA_AUTHORITY_MANIFEST.mcpExtensions.runtimeProjection, /OpenClaw\/Hermes/u);
@@ -274,8 +382,12 @@ test("当前 Transcript 与各 Runtime home 的真实 owner 被显式记录", ()
   assert.equal(DATA_AUTHORITY_MANIFEST.upgrade.owner, "shoggoth");
   assert.equal(DATA_AUTHORITY_MANIFEST.upgrade.switchJournal, "runtimeSwitchPath");
   assert.deepEqual(
-    Object.fromEntries(Object.entries(DATA_AUTHORITY_MANIFEST.backends)
-      .map(([id, boundary]) => [id, boundary.owner])),
+    Object.fromEntries(
+      Object.entries(DATA_AUTHORITY_MANIFEST.backends).map(([id, boundary]) => [
+        id,
+        boundary.owner,
+      ]),
+    ),
     { shoggoth: "shoggoth", openclaw: "openclaw", hermes: "hermes" },
   );
   assert.equal(DATA_AUTHORITY_MANIFEST.backends.openclaw.rootRule, "OPENCLAW_HOME || ~/.openclaw");

@@ -15,18 +15,24 @@ test("approved backgrounds have complementary 1x/2x resolutions", () => {
 
 test("both architectures produce independent images from the already signed App", () => {
   const app = path.join(os.tmpdir(), "DMG fixture with spaces", "Shoggoth.app");
-  const settings = ["arm64", "x64"].map(arch => dmgBuildSettings({ root, app, arch }));
+  const settings = ["arm64", "x64"].map((arch) => dmgBuildSettings({ root, app, arch }));
   assert.notEqual(settings[0].title, settings[1].title);
   for (const config of settings) {
     assert.equal(config.window.size.width, layout.width);
-    assert.equal(config.window.size.height - layout.titleBarHeight, layout.height,
-      "Finder title bar must not crop the artwork");
+    assert.equal(
+      config.window.size.height - layout.titleBarHeight,
+      layout.height,
+      "Finder title bar must not crop the artwork",
+    );
     assert.deepEqual(config.contents, [
       { x: 160, y: 238, type: "file", path: app, name: "Shoggoth.app" },
       { x: 480, y: 238, type: "link", path: "/Applications", name: "Applications" },
     ]);
   }
-  assert.throws(() => dmgBuildSettings({ root, arch: "universal" }), /Unsupported DMG architecture/u);
+  assert.throws(
+    () => dmgBuildSettings({ root, arch: "universal" }),
+    /Unsupported DMG architecture/u,
+  );
 });
 
 test("missing, invalid or incorrectly sized artwork stops the image build", () => {

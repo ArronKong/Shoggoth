@@ -16,7 +16,9 @@ const check = (name, pass, detail = "") => {
 };
 const deferred = () => {
   let resolve;
-  const promise = new Promise((r) => { resolve = r; });
+  const promise = new Promise((r) => {
+    resolve = r;
+  });
   return { promise, resolve };
 };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -29,7 +31,9 @@ async function waitForPids(file) {
       last = fs.readFileSync(file, "utf8").trim();
       const pids = last.split(/\s+/).map(Number);
       if (pids.length >= 2 && pids.every((pid) => Number.isInteger(pid) && pid > 0)) return pids;
-    } catch { /* child has not written it yet */ }
+    } catch {
+      /* child has not written it yet */
+    }
     await sleep(5);
   }
   throw new Error(`fake child did not publish pid: ${file}; content=${JSON.stringify(last)}`);
@@ -41,7 +45,9 @@ async function waitForPid(file) {
 
 async function waitForDead(pid) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    try { process.kill(pid, 0); } catch (err) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
       if (err?.code === "ESRCH") return true;
     }
     await sleep(5);
@@ -114,7 +120,10 @@ function makeBackend(home, bin = process.execPath) {
       const [pid, helperPid] = await waitForPids(pidFile);
       if (dash) be.dashboards.set("default", dash);
       await be.stop();
-      check("成功分支 stop 回收 detached 进程组", await waitForDead(pid) && await waitForDead(helperPid));
+      check(
+        "成功分支 stop 回收 detached 进程组",
+        (await waitForDead(pid)) && (await waitForDead(helperPid)),
+      );
     }
 
     // 可证明的身份不匹配必须 fail-closed，并回收刚 spawn 的真实子进程。
@@ -130,7 +139,10 @@ function makeBackend(home, bin = process.execPath) {
       const dash = await be._spawnDashboard("default", 65521);
       const [pid, helperPid] = await waitForPids(pidFile);
       check("identity mismatch 拒绝登记 dashboard", dash === null);
-      check("identity mismatch 回收真实 spawned 进程组", await waitForDead(pid) && await waitForDead(helperPid));
+      check(
+        "identity mismatch 回收真实 spawned 进程组",
+        (await waitForDead(pid)) && (await waitForDead(helperPid)),
+      );
     }
 
     // ready timeout 与探针异常都不能把局部 child 留成孤儿。
@@ -145,7 +157,10 @@ function makeBackend(home, bin = process.execPath) {
       const dash = await be._spawnDashboard("default", 65522);
       const [pid, helperPid] = await waitForPids(pidFile);
       check("ready timeout 返回未就绪", dash === null);
-      check("ready timeout 回收真实 spawned 进程组", await waitForDead(pid) && await waitForDead(helperPid));
+      check(
+        "ready timeout 回收真实 spawned 进程组",
+        (await waitForDead(pid)) && (await waitForDead(helperPid)),
+      );
     }
     {
       const pidFile = path.join(home, "exception.pid");
@@ -156,10 +171,15 @@ function makeBackend(home, bin = process.execPath) {
         throw new Error("probe exploded");
       };
       let error = null;
-      await be._spawnDashboard("default", 65523).catch((err) => { error = err; });
+      await be._spawnDashboard("default", 65523).catch((err) => {
+        error = err;
+      });
       const [pid, helperPid] = await waitForPids(pidFile);
       check("ready 探针异常向上传播", error?.message === "probe exploded");
-      check("ready 探针异常回收真实 spawned 进程组", await waitForDead(pid) && await waitForDead(helperPid));
+      check(
+        "ready 探针异常回收真实 spawned 进程组",
+        (await waitForDead(pid)) && (await waitForDead(helperPid)),
+      );
     }
 
     // 同一代际的并发 start 必须共享一次启动。
@@ -170,7 +190,13 @@ function makeBackend(home, bin = process.execPath) {
       be._spawnOrReuseDashboard = async () => {
         calls += 1;
         await gate.promise;
-        return { profile: "default", baseUrl: "http://test", token: "t", proc: null, spawned: false };
+        return {
+          profile: "default",
+          baseUrl: "http://test",
+          token: "t",
+          proc: null,
+          spawned: false,
+        };
       };
       const first = be.start();
       const second = be.start();
@@ -197,7 +223,10 @@ function makeBackend(home, bin = process.execPath) {
       gate.resolve();
       const ready = await starting;
       check("stop 后旧 start 返回未就绪", ready === false);
-      check("stop 后迟到 dashboard 不回写", be.dashboards.size === 0 && be.sessionsRefreshTimer === null);
+      check(
+        "stop 后迟到 dashboard 不回写",
+        be.dashboards.size === 0 && be.sessionsRefreshTimer === null,
+      );
       check("stop 后迟到 dashboard 子进程被杀", proc.killed === true);
     }
 
@@ -220,17 +249,35 @@ function makeBackend(home, bin = process.execPath) {
         calls += 1;
         if (calls === 1) {
           await oldGate.promise;
-          return { profile: "default", baseUrl: "http://old", token: "old", proc: oldProc, spawned: true };
+          return {
+            profile: "default",
+            baseUrl: "http://old",
+            token: "old",
+            proc: oldProc,
+            spawned: true,
+          };
         }
-        return { profile: "default", baseUrl: "http://new", token: "new", proc: null, spawned: false };
+        return {
+          profile: "default",
+          baseUrl: "http://new",
+          token: "new",
+          proc: null,
+          spawned: false,
+        };
       };
       const oldStart = be.start();
       await tick();
       const reconfigured = await be.reconfigure();
       oldGate.resolve();
       const oldReady = await oldStart;
-      check("reconfigure 启动新代际", reconfigured === true && be.dashboards.get("default")?.baseUrl === "http://new");
-      check("旧代际完成后不覆盖新 dashboard", oldReady === false && be.dashboards.get("default")?.baseUrl === "http://new");
+      check(
+        "reconfigure 启动新代际",
+        reconfigured === true && be.dashboards.get("default")?.baseUrl === "http://new",
+      );
+      check(
+        "旧代际完成后不覆盖新 dashboard",
+        oldReady === false && be.dashboards.get("default")?.baseUrl === "http://new",
+      );
       check("旧代际迟到进程被杀", oldProc.killed === true);
       await be.stop();
     }

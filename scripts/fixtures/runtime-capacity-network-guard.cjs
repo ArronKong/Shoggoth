@@ -4,7 +4,8 @@
 const net = require("node:net");
 const { syncBuiltinESMExports } = require("node:module");
 const endpoint = new URL(process.env.SHOGGOTH_CAPACITY_ENDPOINT);
-if (endpoint.hostname !== "127.0.0.1" || endpoint.protocol !== "http:") throw new Error("CAPACITY_ENDPOINT_INVALID");
+if (endpoint.hostname !== "127.0.0.1" || endpoint.protocol !== "http:")
+  throw new Error("CAPACITY_ENDPOINT_INVALID");
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
   const first = Array.isArray(args[0]) ? args[0][0] : args[0];

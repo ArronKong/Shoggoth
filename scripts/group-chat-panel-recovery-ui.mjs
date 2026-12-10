@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Real renderer, production components, disposable Electron profile and local synthetic API only.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-const root = path.resolve(import.meta.dirname, '..');
-const require = createRequire(path.join(root, 'app/manage-ui/package.json'));
-const { build } = require('esbuild');
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'shoggoth-panel-recovery-ui-'));
-const output = path.resolve(process.env.GROUP_PANEL_UI_OUTPUT || path.join(root, '.artifacts/group-panel-recovery-ui'));
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+const root = path.resolve(import.meta.dirname, "..");
+const require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = require("esbuild");
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-panel-recovery-ui-"));
+const output = path.resolve(
+  process.env.GROUP_PANEL_UI_OUTPUT || path.join(root, ".artifacts/group-panel-recovery-ui"),
+);
 const fixture = String.raw`
 import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -219,16 +221,29 @@ state.finishForceDeleteFixture=async()=>{
 };
 `;
 try {
-  await build({stdin:{contents:fixture,loader:'tsx',resolveDir:root},bundle:true,format:'esm',jsx:'automatic',
-    nodePaths:[path.join(root,'app/manage-ui/node_modules')],define:{'process.env.NODE_ENV':'"production"'},
-    loader:{'.woff2':'dataurl','.svg':'dataurl','.webp':'dataurl','.png':'dataurl'},outfile:path.join(temp,'fixture.js'),logLevel:'silent'});
-  fs.writeFileSync(path.join(temp,'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
-  fs.mkdirSync(output,{recursive:true});
-  const main=path.join(temp,'main.cjs');
-  fs.writeFileSync(main, `const {app,BrowserWindow}=require('electron'),fs=require('node:fs');
-app.setPath('userData',${JSON.stringify(path.join(temp,'profile'))});
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
+  fs.mkdirSync(output, { recursive: true });
+  const main = path.join(temp, "main.cjs");
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow}=require('electron'),fs=require('node:fs');
+app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1200,height:800,webPreferences:{backgroundThrottling:false}});let passed=false;
-try{const results=[];for(const language of ['zh-CN','en']){await w.loadFile(${JSON.stringify(path.join(temp,'index.html'))},{query:{language}});
+try{const results=[];for(const language of ['zh-CN','en']){await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language}});
 const result=await w.webContents.executeJavaScript('window.runFixture()');
 for(const phase of ['queued','running']){
 Object.assign(result,await w.webContents.executeJavaScript('window.queueFixture('+JSON.stringify(phase)+')'));
@@ -246,17 +261,32 @@ Object.assign(result,await w.webContents.executeJavaScript('window.deleteFixture
 for(const width of [1200,390]){w.setContentSize(width,800);await w.webContents.executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
 fs.writeFileSync(${JSON.stringify(output)}+'/'+language+'-'+width+'-deleting.png',(await w.webContents.capturePage()).toPNG());}
 Object.assign(result,await w.webContents.executeJavaScript('window.finishDeleteFixture()'));
-for(const width of [1200,390]){w.setContentSize(width,800);await w.loadFile(${JSON.stringify(path.join(temp,'index.html'))},{query:{language,force:'1'}});
+for(const width of [1200,390]){w.setContentSize(width,800);await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language,force:'1'}});
 Object.assign(result,await w.webContents.executeJavaScript('window.openForceDeleteFixture()'));
 fs.writeFileSync(${JSON.stringify(output)}+'/'+language+'-'+width+'-force-delete.png',(await w.webContents.capturePage()).toPNG());
 Object.assign(result,await w.webContents.executeJavaScript('window.finishForceDeleteFixture()'));}
 results.push(result);}
 fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));console.log(JSON.stringify(results));passed=true;
 }catch(e){console.error(e.stack||e);console.error(await w.webContents.executeJavaScript('document.body.innerText.slice(0,2000)'));}
-finally{w.destroy();app.exit(passed?0:1);}});`);
-  const child=spawn(require('electron'),[main],{env:{...process.env,ELECTRON_DISABLE_SECURITY_WARNINGS:'true'},stdio:['ignore','pipe','pipe']});
-  child.stdout.on('data',x=>process.stdout.write(x));child.stderr.on('data',x=>process.stderr.write(x));
-  const timer=setTimeout(()=>child.kill('SIGTERM'),30000);
-  let status;try{status=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});}finally{clearTimeout(timer);}
-  assert.equal(status,0,'group panel renderer regression failed');
-}finally{fs.rmSync(temp,{recursive:true,force:true});}
+finally{w.destroy();app.exit(passed?0:1);}});`,
+  );
+  const child = spawn(require("electron"), [main], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (x) => process.stdout.write(x));
+  child.stderr.on("data", (x) => process.stderr.write(x));
+  const timer = setTimeout(() => child.kill("SIGTERM"), 30000);
+  let status;
+  try {
+    status = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  assert.equal(status, 0, "group panel renderer regression failed");
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

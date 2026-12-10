@@ -66,11 +66,18 @@ function addUsage(t, u, model) {
   const reportedTotal = Number(c.total);
   // 标准 OpenClaw transcript 带 total；部分兼容 provider 只写四个分项。
   // total 缺失/为 0 且分项非零时以分项和兜底，避免成本被静默归零。
-  const reportedCost = Number.isFinite(reportedTotal) && reportedTotal > 0 ? reportedTotal : componentCost;
+  const reportedCost =
+    Number.isFinite(reportedTotal) && reportedTotal > 0 ? reportedTotal : componentCost;
   // OpenClaw writes zero placeholders for models without configured prices.
-  const estimate = tokens > 0 && reportedCost === 0 ? estimateUsageCost(model, {
-    inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite,
-  }) : null;
+  const estimate =
+    tokens > 0 && reportedCost === 0
+      ? estimateUsageCost(model, {
+          inputTokens: input,
+          outputTokens: output,
+          cacheReadTokens: cacheRead,
+          cacheWriteTokens: cacheWrite,
+        })
+      : null;
   const cost = reportedCost || estimate || 0;
   t.totalTokens += tokens;
   t.totalCost += cost;
@@ -102,7 +109,8 @@ function* messagesFromLine(obj, isTrajectory) {
   if (!obj || typeof obj !== "object") return;
   if (isTrajectory) {
     if (obj.type !== "model.completed") return;
-    const snap = obj.data && Array.isArray(obj.data.messagesSnapshot) ? obj.data.messagesSnapshot : [];
+    const snap =
+      obj.data && Array.isArray(obj.data.messagesSnapshot) ? obj.data.messagesSnapshot : [];
     for (const m of snap) {
       if (m && typeof m.role === "string") yield { msg: m, tsMs: msgTimestampMs(m, obj.ts) };
     }
@@ -183,7 +191,9 @@ async function scanUsageCube({ agentsDir, maxFiles = Infinity } = {}) {
       continue;
     }
     try {
-      const idx = JSON.parse(await fs.promises.readFile(path.join(sessDir, "sessions.json"), "utf8"));
+      const idx = JSON.parse(
+        await fs.promises.readFile(path.join(sessDir, "sessions.json"), "utf8"),
+      );
       for (const [key, entry] of Object.entries(idx)) {
         const sid = entry && entry.sessionId;
         if (typeof sid === "string" && sid) {
@@ -213,7 +223,13 @@ async function scanUsageCube({ agentsDir, maxFiles = Infinity } = {}) {
       const prev = byUuid.get(id);
       if (prev && !prev.isTrajectory) continue; // 已有权威 transcript
       if (prev && prev.isTrajectory && isTrajectory) continue;
-      byUuid.set(id, { agentId, uuid, file: path.join(sessDir, name), isTrajectory, mtimeMs: st.mtimeMs });
+      byUuid.set(id, {
+        agentId,
+        uuid,
+        file: path.join(sessDir, name),
+        isTrajectory,
+        mtimeMs: st.mtimeMs,
+      });
     }
   }
   const sessions = [...byUuid.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -302,7 +318,8 @@ async function scanUsageCube({ agentsDir, maxFiles = Infinity } = {}) {
         }
         if (!msg.usage || typeof msg.usage !== "object") continue;
         const model = typeof msg.model === "string" && msg.model ? msg.model : "unknown";
-        const provider = typeof msg.provider === "string" && msg.provider ? msg.provider : undefined;
+        const provider =
+          typeof msg.provider === "string" && msg.provider ? msg.provider : undefined;
         const modelKey = `${provider || ""}\0${model}`;
         let modelRow = day.models.get(modelKey);
         if (!modelRow) {
@@ -378,8 +395,12 @@ function cubeToSeries(cube, range, nowMs = Date.now()) {
   });
   const totals = emptyTotals();
   for (const d of daily) sumInto(totals, d); // date 是字符串，sumInto 只累加 number 字段
-  return { daily, totals, cacheStatus: "fresh",
-    availability: cube.truncated || cube.readFailures ? "partial" : "complete" };
+  return {
+    daily,
+    totals,
+    cacheStatus: "fresh",
+    availability: cube.truncated || cube.readFailures ? "partial" : "complete",
+  };
 }
 
 // getUsageBreakdown 契约形状（无 latency/dailyLatency——本地文件没有可靠延迟数据，
@@ -412,7 +433,13 @@ function cubeToBreakdown(cube, range, nowMs = Date.now()) {
       agg.count += row.count;
       sumInto(agg.totals, row.totals);
       if (row.totals.totalTokens > 0 || row.totals.totalCost > 0) {
-        modelDaily.push({ date, model: row.model, provider: row.provider, tokens: row.totals.totalTokens, cost: row.totals.totalCost });
+        modelDaily.push({
+          date,
+          model: row.model,
+          provider: row.provider,
+          tokens: row.totals.totalTokens,
+          cost: row.totals.totalCost,
+        });
       }
     }
     for (const [agentId, t] of day.agents) sumInto(mapTotals(agentAgg, agentId), t);
@@ -437,7 +464,13 @@ function cubeToBreakdown(cube, range, nowMs = Date.now()) {
   const byAgent = [...agentAgg.entries()]
     .map(([agentId, t]) => ({ agentId, ...t }))
     .sort(byTokensDesc);
-  const bySource = byAgent.map((a) => ({ ...a, id: a.agentId, label: a.agentId, kind: "agent", backendId: "openclaw" }));
+  const bySource = byAgent.map((a) => ({
+    ...a,
+    id: a.agentId,
+    label: a.agentId,
+    kind: "agent",
+    backendId: "openclaw",
+  }));
   const byChannel = [...channelAgg.entries()]
     .map(([channel, t]) => ({ channel, ...t }))
     .sort(byTokensDesc);
@@ -458,7 +491,8 @@ function cubeToBreakdown(cube, range, nowMs = Date.now()) {
         if (!inRange.has(date)) continue;
         tokens += v.tokens;
         cost += v.cost;
-        for (const [label, mt] of v.models) modelTokens.set(label, (modelTokens.get(label) || 0) + mt);
+        for (const [label, mt] of v.models)
+          modelTokens.set(label, (modelTokens.get(label) || 0) + mt);
       }
       // title 只发给「key 尾段无语义（uuid）」的会话——main/cron:x/telegram:… 的
       // tail 本身表意，首条消息反而降低辨识度（R217）。
@@ -466,7 +500,9 @@ function cubeToBreakdown(cube, range, nowMs = Date.now()) {
       return {
         key: s.key,
         label: s.label,
-        title: isOpaqueSessionTail(tail) ? s.firstCleanUserText || s.firstUserText || undefined : undefined,
+        title: isOpaqueSessionTail(tail)
+          ? s.firstCleanUserText || s.firstUserText || undefined
+          : undefined,
         sessionId: s.sessionId,
         agentId: s.agentId,
         channel: s.channel,
@@ -506,4 +542,11 @@ function cubeToBreakdown(cube, range, nowMs = Date.now()) {
   };
 }
 
-module.exports = { scanUsageCube, cubeToSeries, cubeToBreakdown, localDateStr, messagesFromLine, extractMessageText };
+module.exports = {
+  scanUsageCube,
+  cubeToSeries,
+  cubeToBreakdown,
+  localDateStr,
+  messagesFromLine,
+  extractMessageText,
+};

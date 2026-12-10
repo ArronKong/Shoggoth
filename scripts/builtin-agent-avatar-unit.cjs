@@ -29,18 +29,24 @@ const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file))
   const uniqueCount = new Set(manifest.entries.map((entry) => entry.sha256)).size;
   assert.equal(uniqueCount, 149, "one pair of supplied files has identical bytes");
   assert.equal(builtinManifest.version, 1);
-  assert.deepEqual(builtinManifest.entries.map(entry => [entry.profileId, entry.agentId]), [
-    [DEFAULT_AGENT_PROFILE_ID, `shoggoth-${DEFAULT_AGENT_PROFILE_ID}`],
-    ...BUILTIN_CLI_AGENT_PROFILES.map(profile => [profile.id, profile.agentId]),
-  ]);
+  assert.deepEqual(
+    builtinManifest.entries.map((entry) => [entry.profileId, entry.agentId]),
+    [
+      [DEFAULT_AGENT_PROFILE_ID, `shoggoth-${DEFAULT_AGENT_PROFILE_ID}`],
+      ...BUILTIN_CLI_AGENT_PROFILES.map((profile) => [profile.id, profile.agentId]),
+    ],
+  );
   for (const entry of builtinManifest.entries) {
     assert.match(entry.file, /\.jpg$/i);
     const file = path.join(assetDir, "builtin", entry.file);
     assert.equal(hash(file), entry.sha256);
     assert.equal(fs.statSync(file).size, entry.bytes);
     assert.ok(entry.bytes <= 200_000);
-    assert.equal(manifest.entries.some(item => item.sha256 === entry.sha256), false,
-      "reserved avatar never enters the random library");
+    assert.equal(
+      manifest.entries.some((item) => item.sha256 === entry.sha256),
+      false,
+      "reserved avatar never enters the random library",
+    );
   }
 
   const paths = resolveDesktopAssetPaths({ homeDir: path.join(temporary, "home") });
@@ -64,14 +70,20 @@ const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file))
   const secondFile = restarted.select("new-agent-1");
   restarted.move("new-agent-1", "renamed-agent");
   assert.equal(restarted.select("renamed-agent"), secondFile, "renaming keeps the same picture");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(paths.avatarDir, ".default-selections.json"), "utf8"))
-    .assignments["new-agent-1"], undefined, "renaming frees the old identity");
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(paths.avatarDir, ".default-selections.json"), "utf8"))
+      .assignments["new-agent-1"],
+    undefined,
+    "renaming frees the old identity",
+  );
 
   restarted.release("new-agent-0");
   const replacement = restarted.select("replacement");
   assert.equal(hash(replacement), hash(firstFile), "released image returns to the available pool");
-  assert.ok(assigned.has(hash(restarted.select("after-exhaustion"))),
-    "reuse is allowed only after every distinct image has an assignment");
+  assert.ok(
+    assigned.has(hash(restarted.select("after-exhaustion"))),
+    "reuse is allowed only after every distinct image has an assignment",
+  );
   assert.equal(restarted.select("../invalid"), null);
 
   const staging = path.join(temporary, "package");
@@ -79,17 +91,32 @@ const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file))
   const archive = path.join(temporary, "app.asar");
   await asar.createPackage(staging, archive);
   for (const { file } of manifest.entries) {
-    assert.deepEqual(asar.extractFile(archive, `app/assets/agent-avatars/library/${file}`),
-      fs.readFileSync(path.join(libraryDir, file)));
+    assert.deepEqual(
+      asar.extractFile(archive, `app/assets/agent-avatars/library/${file}`),
+      fs.readFileSync(path.join(libraryDir, file)),
+    );
   }
   for (const { file } of builtinManifest.entries) {
-    assert.deepEqual(asar.extractFile(archive, `app/assets/agent-avatars/builtin/${file}`),
-      fs.readFileSync(path.join(assetDir, "builtin", file)), "package reserved avatar without recompression");
+    assert.deepEqual(
+      asar.extractFile(archive, `app/assets/agent-avatars/builtin/${file}`),
+      fs.readFileSync(path.join(assetDir, "builtin", file)),
+      "package reserved avatar without recompression",
+    );
   }
-  assert.deepEqual(asar.extractFile(archive, "app/assets/agent-avatars/builtin/manifest.json"),
-    fs.readFileSync(path.join(assetDir, "builtin/manifest.json")));
-  assert.deepEqual(asar.extractFile(archive, "app/assets/agent-avatars/manifest.json"),
-    fs.readFileSync(path.join(assetDir, "manifest.json")));
-  console.log(`PASS bundled avatars: ${builtinManifest.entries.length} reserved images, 150 random JPGs, 149 unique assignments, restart, release, exhaustion, archive parity`);
-})().catch((error) => { console.error(error); process.exitCode = 1; })
+  assert.deepEqual(
+    asar.extractFile(archive, "app/assets/agent-avatars/builtin/manifest.json"),
+    fs.readFileSync(path.join(assetDir, "builtin/manifest.json")),
+  );
+  assert.deepEqual(
+    asar.extractFile(archive, "app/assets/agent-avatars/manifest.json"),
+    fs.readFileSync(path.join(assetDir, "manifest.json")),
+  );
+  console.log(
+    `PASS bundled avatars: ${builtinManifest.entries.length} reserved images, 150 random JPGs, 149 unique assignments, restart, release, exhaustion, archive parity`,
+  );
+})()
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
   .finally(() => fs.rmSync(temporary, { recursive: true, force: true }));

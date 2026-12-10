@@ -20,7 +20,10 @@ const {
 } = require("./antigravity-runtime-paths");
 const { serviceError } = require("./security");
 const { resolveSystemCli } = require("./system-cli-discovery");
-const { RuntimeExecutableIdentity, executableInterpreter } = require("./runtime-executable-identity");
+const {
+  RuntimeExecutableIdentity,
+  executableInterpreter,
+} = require("./runtime-executable-identity");
 
 const DEFAULT_ACCOUNT_BY_ID = new Map(
   DEFAULT_RUNTIME_ACCOUNTS.map((account) => [account.id, account]),
@@ -40,19 +43,26 @@ function resolverError(code, message) {
 }
 
 function resolveNativeBinary(runtime, options) {
-  return runtime === "antigravity" ? resolveAntigravityBinary(options) : resolveSystemCli(runtime, options).binaryPath;
+  return runtime === "antigravity"
+    ? resolveAntigravityBinary(options)
+    : resolveSystemCli(runtime, options).binaryPath;
 }
 
 function runtimePathsOverlap(left, right) {
-  if (typeof left !== "string" || !path.isAbsolute(left)
-    || typeof right !== "string" || !path.isAbsolute(right)) return false;
+  if (
+    typeof left !== "string" ||
+    !path.isAbsolute(left) ||
+    typeof right !== "string" ||
+    !path.isAbsolute(right)
+  )
+    return false;
   const resolvedLeft = path.resolve(left);
   const resolvedRight = path.resolve(right);
   const leftToRight = path.relative(resolvedLeft, resolvedRight);
   const rightToLeft = path.relative(resolvedRight, resolvedLeft);
-  const contained = (relative) => relative === ""
-    || (!path.isAbsolute(relative) && relative !== ".."
-      && !relative.startsWith(`..${path.sep}`));
+  const contained = (relative) =>
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`));
   return contained(leftToRight) || contained(rightToLeft);
 }
 
@@ -96,8 +106,11 @@ function ownedCanonicalDirectory(fileSystem, target, code, label) {
     if (error?.code === "ENOENT") return null;
     throw resolverError(code, `${label} is unavailable`);
   }
-  if (!stat.isDirectory() || stat.isSymbolicLink()
-    || (typeof process.getuid === "function" && stat.uid !== process.getuid())) {
+  if (
+    !stat.isDirectory() ||
+    stat.isSymbolicLink() ||
+    (typeof process.getuid === "function" && stat.uid !== process.getuid())
+  ) {
     throw resolverError(code, `${label} is not a safe user-owned directory`);
   }
   let resolved;
@@ -146,8 +159,13 @@ function resolveNativeHome(fileSystem, parentEnv, userHome, runtime) {
   const spec = NATIVE_HOME[runtime];
   if (!spec) throw resolverError("RUNTIME_ACCOUNT_UNSUPPORTED", `Unsupported runtime: ${runtime}`);
   const explicit = spec.env === null ? undefined : parentEnv[spec.env];
-  if (explicit !== undefined && (typeof explicit !== "string" || explicit.length === 0
-    || explicit.includes("\0") || !path.isAbsolute(explicit))) {
+  if (
+    explicit !== undefined &&
+    (typeof explicit !== "string" ||
+      explicit.length === 0 ||
+      explicit.includes("\0") ||
+      !path.isAbsolute(explicit))
+  ) {
     throw resolverError("RUNTIME_ACCOUNT_HOME_INVALID", `${spec.env} must be an absolute path`);
   }
   const requested = path.resolve(explicit || path.join(userHome, ...spec.segments));
@@ -157,24 +175,38 @@ function resolveNativeHome(fileSystem, parentEnv, userHome, runtime) {
     "RUNTIME_ACCOUNT_HOME_INVALID",
     `${runtime} Home`,
   );
-  return existing || canonicalMissingPath(
-    fileSystem,
-    requested,
-    "RUNTIME_ACCOUNT_HOME_INVALID",
-    `${runtime} Home`,
+  return (
+    existing ||
+    canonicalMissingPath(fileSystem, requested, "RUNTIME_ACCOUNT_HOME_INVALID", `${runtime} Home`)
   );
 }
 
 function resolveOpenCodeConfigHome(fileSystem, parentEnv, userHome) {
   const explicit = parentEnv.XDG_CONFIG_HOME;
-  if (explicit !== undefined && (typeof explicit !== "string" || explicit.length === 0
-    || explicit.includes("\0") || !path.isAbsolute(explicit))) {
+  if (
+    explicit !== undefined &&
+    (typeof explicit !== "string" ||
+      explicit.length === 0 ||
+      explicit.includes("\0") ||
+      !path.isAbsolute(explicit))
+  ) {
     throw resolverError("RUNTIME_ACCOUNT_HOME_INVALID", "XDG_CONFIG_HOME must be an absolute path");
   }
   const requested = path.resolve(explicit || path.join(userHome, ".config"));
-  return ownedCanonicalDirectory(fileSystem, requested, "RUNTIME_ACCOUNT_HOME_INVALID",
-    "OpenCode config Home") || canonicalMissingPath(fileSystem, requested,
-    "RUNTIME_ACCOUNT_HOME_INVALID", "OpenCode config Home");
+  return (
+    ownedCanonicalDirectory(
+      fileSystem,
+      requested,
+      "RUNTIME_ACCOUNT_HOME_INVALID",
+      "OpenCode config Home",
+    ) ||
+    canonicalMissingPath(
+      fileSystem,
+      requested,
+      "RUNTIME_ACCOUNT_HOME_INVALID",
+      "OpenCode config Home",
+    )
+  );
 }
 
 function frozenEnvironment(value) {
@@ -207,26 +239,38 @@ function validateResolvedEnvironment(environment, bindingValue) {
     opencode: "XDG_DATA_HOME",
     "deepseek-harness": "DSH_HOME",
   }[binding.runtime];
-  const configurationMode = binding.runtime === "codex" ? "overlay"
-    : binding.runtime === "antigravity" || binding.runtime === "deepseek-harness"
-      ? "integration" : "native";
-  if (!environment || typeof environment !== "object" || Array.isArray(environment)
-    || !Object.isFrozen(environment)
-    || environment.runtime !== binding.runtime
-    || environment.runtimeAccountId !== binding.runtimeAccountId
-    || typeof environment.home !== "string" || !path.isAbsolute(environment.home)
-    || typeof environment.binaryPath !== "string" || !path.isAbsolute(environment.binaryPath)
-    || !Array.isArray(environment.launchArgs) || !Object.isFrozen(environment.launchArgs)
-    || !environment.spawnEnv || typeof environment.spawnEnv !== "object"
-    || Array.isArray(environment.spawnEnv) || !Object.isFrozen(environment.spawnEnv)
-    || typeof environment.spawnEnv.HOME !== "string"
-    || !path.isAbsolute(environment.spawnEnv.HOME)
-    || typeof environment.spawnEnv[homeEnvKey] !== "string"
-    || !path.isAbsolute(environment.spawnEnv[homeEnvKey])
-    || (binding.runtime === "opencode"
-      && (typeof environment.configSourceHome !== "string"
-        || !path.isAbsolute(environment.configSourceHome)))
-    || environment.configurationMode !== configurationMode) {
+  const configurationMode =
+    binding.runtime === "codex"
+      ? "overlay"
+      : binding.runtime === "antigravity" || binding.runtime === "deepseek-harness"
+        ? "integration"
+        : "native";
+  if (
+    !environment ||
+    typeof environment !== "object" ||
+    Array.isArray(environment) ||
+    !Object.isFrozen(environment) ||
+    environment.runtime !== binding.runtime ||
+    environment.runtimeAccountId !== binding.runtimeAccountId ||
+    typeof environment.home !== "string" ||
+    !path.isAbsolute(environment.home) ||
+    typeof environment.binaryPath !== "string" ||
+    !path.isAbsolute(environment.binaryPath) ||
+    !Array.isArray(environment.launchArgs) ||
+    !Object.isFrozen(environment.launchArgs) ||
+    !environment.spawnEnv ||
+    typeof environment.spawnEnv !== "object" ||
+    Array.isArray(environment.spawnEnv) ||
+    !Object.isFrozen(environment.spawnEnv) ||
+    typeof environment.spawnEnv.HOME !== "string" ||
+    !path.isAbsolute(environment.spawnEnv.HOME) ||
+    typeof environment.spawnEnv[homeEnvKey] !== "string" ||
+    !path.isAbsolute(environment.spawnEnv[homeEnvKey]) ||
+    (binding.runtime === "opencode" &&
+      (typeof environment.configSourceHome !== "string" ||
+        !path.isAbsolute(environment.configSourceHome))) ||
+    environment.configurationMode !== configurationMode
+  ) {
     throw resolverError(
       "RUNTIME_ACCOUNT_ENVIRONMENT_INVALID",
       "Runtime account environment is invalid",
@@ -252,39 +296,79 @@ class RuntimeAccountResolver {
   // Resolve only executable inputs. Unlike resolve(), this never prepares a
   // Runtime home or changes configuration and can run at an admission fence.
   observeExecutable(bindingValue, accountValue, options = {}) {
-    const binding = runtimeBinding(bindingValue), account = validateRuntimeAccount(accountValue);
+    const binding = runtimeBinding(bindingValue),
+      account = validateRuntimeAccount(accountValue);
     if (account.id !== binding.runtimeAccountId || account.runtime !== binding.runtime) {
       throw resolverError("RUNTIME_ACCOUNT_BINDING_MISMATCH", "Runtime executable binding changed");
     }
-    const binaryOptions = { binaryPath: options.binaryPath, parentEnv: this.parentEnv,
-      homedir: this.userHome, fs: this.fs, paths: this.paths };
-    const binaryPath = account.kind !== "native-user" ? resolveCodexRuntimeLayout({
-      repoRoot: options.repoRoot ?? this.repoRoot, packaged: options.packaged ?? this.packaged,
-      resourcesPath: options.resourcesPath ?? this.resourcesPath, platform: this.platform, arch: this.arch,
-    }).runtimePath : resolveNativeBinary(binding.runtime, binaryOptions);
+    const binaryOptions = {
+      binaryPath: options.binaryPath,
+      parentEnv: this.parentEnv,
+      homedir: this.userHome,
+      fs: this.fs,
+      paths: this.paths,
+    };
+    const binaryPath =
+      account.kind !== "native-user"
+        ? resolveCodexRuntimeLayout({
+            repoRoot: options.repoRoot ?? this.repoRoot,
+            packaged: options.packaged ?? this.packaged,
+            resourcesPath: options.resourcesPath ?? this.resourcesPath,
+            platform: this.platform,
+            arch: this.arch,
+          }).runtimePath
+        : resolveNativeBinary(binding.runtime, binaryOptions);
     let interpreterPath = null;
     if (["pi", "deepseek-harness"].includes(binding.runtime)) {
-      const launch = binding.runtime === "pi"
-        ? require("./pi-runtime-paths").resolvePiLaunch(binaryPath, binaryOptions)
-        : require("./deepseek-harness-runtime-paths").resolveDeepSeekHarnessLaunch(binaryPath, binaryOptions);
+      const launch =
+        binding.runtime === "pi"
+          ? require("./pi-runtime-paths").resolvePiLaunch(binaryPath, binaryOptions)
+          : require("./deepseek-harness-runtime-paths").resolveDeepSeekHarnessLaunch(
+              binaryPath,
+              binaryOptions,
+            );
       if (launch.command !== binaryPath) interpreterPath = launch.command;
     } else {
-      const parentPath = String(this.parentEnv.PATH || "/usr/bin:/bin").split(path.delimiter).filter(path.isAbsolute);
+      const parentPath = String(this.parentEnv.PATH || "/usr/bin:/bin")
+        .split(path.delimiter)
+        .filter(path.isAbsolute);
       const local = path.join(this.userHome, ".local", "bin");
       const searchPath = ["claude-code", "antigravity"].includes(binding.runtime)
-        ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", local, ...parentPath]
-        : binding.runtime === "opencode" ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", ...parentPath]
-          : binding.runtime === "codex" ? [...parentPath, local, "/opt/homebrew/bin", "/usr/local/bin"] : [...parentPath, local];
+        ? [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+            local,
+            ...parentPath,
+          ]
+        : binding.runtime === "opencode"
+          ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", ...parentPath]
+          : binding.runtime === "codex"
+            ? [...parentPath, local, "/opt/homebrew/bin", "/usr/local/bin"]
+            : [...parentPath, local];
       interpreterPath = executableInterpreter(binaryPath, searchPath.join(path.delimiter), this.fs);
     }
-    const extraPaths = [options.extensionPath, options.bridgePath].filter(value => typeof value === "string");
-    if (binding.runtime === "codex" && (this.platform ?? process.platform) === "darwin" && path.basename(binaryPath) === "codex.js") {
-      extraPaths.push(...require("./codex-runtime-paths").resolveCodexMcpParentBinaries(binaryOptions));
+    const extraPaths = [options.extensionPath, options.bridgePath].filter(
+      (value) => typeof value === "string",
+    );
+    if (
+      binding.runtime === "codex" &&
+      (this.platform ?? process.platform) === "darwin" &&
+      path.basename(binaryPath) === "codex.js"
+    ) {
+      extraPaths.push(
+        ...require("./codex-runtime-paths").resolveCodexMcpParentBinaries(binaryOptions),
+      );
     }
     return this.executableIdentity.observe({ binaryPath, interpreterPath, extraPaths });
   }
 
-  captureExecutable(observation) { return this.executableIdentity.capture(observation); }
+  captureExecutable(observation) {
+    return this.executableIdentity.capture(observation);
+  }
 
   resolve(bindingValue, accountValue, options = {}) {
     const binding = runtimeBinding(bindingValue);
@@ -315,7 +399,10 @@ class RuntimeAccountResolver {
       );
     }
     if (!this.paths) {
-      throw resolverError("RUNTIME_ACCOUNT_PATHS_REQUIRED", "Managed RuntimeAccount paths are required");
+      throw resolverError(
+        "RUNTIME_ACCOUNT_PATHS_REQUIRED",
+        "Managed RuntimeAccount paths are required",
+      );
     }
     let home;
     const nativeCodexHome = (() => {
@@ -328,7 +415,8 @@ class RuntimeAccountResolver {
       }
     })();
     const accountHome = path.join(this.paths.runtimeAccountsDir, "codex", account.id, "home");
-    if (nativeCodexHome !== null) assertRuntimeHomesSeparated(nativeCodexHome, accountHome, "Native and managed Codex Homes");
+    if (nativeCodexHome !== null)
+      assertRuntimeHomesSeparated(nativeCodexHome, accountHome, "Native and managed Codex Homes");
     home = prepareCodexRuntimeAccountHome(this.paths, account.id);
     const layout = resolveCodexRuntimeLayout({
       repoRoot: options.repoRoot ?? this.repoRoot,
@@ -370,7 +458,10 @@ class RuntimeAccountResolver {
       }
     }
     if (runtime === "antigravity" && !this.paths) {
-      throw resolverError("RUNTIME_ACCOUNT_PATHS_REQUIRED", "Antigravity integration paths are required");
+      throw resolverError(
+        "RUNTIME_ACCOUNT_PATHS_REQUIRED",
+        "Antigravity integration paths are required",
+      );
     }
     const binaryPath = resolveNativeBinary(runtime, binaryOptions);
     let home = nativeHome;
@@ -442,9 +533,12 @@ class RuntimeAccountResolver {
       binaryPath,
       launchArgs: runtime === "codex" ? CODEX_APP_SERVER_ARGS : [],
       spawnEnv,
-      configurationMode: runtime === "codex" ? "overlay"
-        : runtime === "antigravity" || runtime === "deepseek-harness"
-          ? "integration" : "native",
+      configurationMode:
+        runtime === "codex"
+          ? "overlay"
+          : runtime === "antigravity" || runtime === "deepseek-harness"
+            ? "integration"
+            : "native",
     });
   }
 }

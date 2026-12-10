@@ -2,18 +2,39 @@
 
 const { serviceError } = require("./security");
 const { validateInteractiveResponseV1 } = require("../core/shoggoth-interaction-contract");
-const { EXTERNAL_TERMINAL, validateExternalInspirationResult } = require("../external-inspiration-protocol");
+const {
+  EXTERNAL_TERMINAL,
+  validateExternalInspirationResult,
+} = require("../external-inspiration-protocol");
 const { isModelError } = require("../group-member-model");
 
-const fail = code => { throw serviceError(code, code); };
-const common = execution => ({ executionId: execution.id, runId: execution.runId,
-  backendId: execution.backendId, agentId: execution.agentId,
-  sessionKey: execution.sessionKey, workspace: execution.workspace });
-const bound = execution => ({ ...common(execution), mode: execution.external.mode, hostId: execution.external.hostId });
+const fail = (code) => {
+  throw serviceError(code, code);
+};
+const common = (execution) => ({
+  executionId: execution.id,
+  runId: execution.runId,
+  backendId: execution.backendId,
+  agentId: execution.agentId,
+  sessionKey: execution.sessionKey,
+  workspace: execution.workspace,
+});
+const bound = (execution) => ({
+  ...common(execution),
+  mode: execution.external.mode,
+  hostId: execution.external.hostId,
+});
 
 /** Persists intent before every model start; recovery only reconciles that exact run. */
 class ExternalInspirationExecutor {
-  constructor({ store, client, prompt, sanitizeSummary = value => value, now = Date.now, pollMs = 1500 } = {}) {
+  constructor({
+    store,
+    client,
+    prompt,
+    sanitizeSummary = (value) => value,
+    now = Date.now,
+    pollMs = 1500,
+  } = {}) {
     this.store = store;
     this.client = client;
     this.prompt = prompt;
@@ -44,16 +65,24 @@ class ExternalInspirationExecutor {
   }
 
   terminal(execution) {
-    return Boolean(execution.preparationFailure || EXTERNAL_TERMINAL.has(execution.external?.status));
+    return Boolean(
+      execution.preparationFailure || EXTERNAL_TERMINAL.has(execution.external?.status),
+    );
   }
 
-  #alive(generation) { return this.opened && this.generation === generation; }
+  #alive(generation) {
+    return this.opened && this.generation === generation;
+  }
 
   #serialize(runId, action) {
     const previous = this.pending.get(runId) || Promise.resolve();
     const promise = previous.catch(() => {}).then(action);
     this.pending.set(runId, promise);
-    promise.finally(() => { if (this.pending.get(runId) === promise) this.pending.delete(runId); }).catch(() => {});
+    promise
+      .finally(() => {
+        if (this.pending.get(runId) === promise) this.pending.delete(runId);
+      })
+      .catch(() => {});
     return promise;
   }
 
@@ -61,7 +90,8 @@ class ExternalInspirationExecutor {
     if (!this.#alive(generation) || this.timers.has(runId)) return;
     const execution = this.store.executionForRun(runId);
     if (!execution || this.terminal(execution)) return;
-    const delay = execution.external.status === "unknown" ? Math.max(this.pollMs, 5000) : this.pollMs;
+    const delay =
+      execution.external.status === "unknown" ? Math.max(this.pollMs, 5000) : this.pollMs;
     const timer = setTimeout(() => {
       this.timers.delete(runId);
       this.schedule(execution, true);
@@ -73,13 +103,19 @@ class ExternalInspirationExecutor {
   schedule(execution, recovered = false) {
     if (!this.opened || !execution.external || this.terminal(execution)) return;
     const generation = this.generation;
-    return this.#serialize(execution.runId, () => this.#advance(execution.runId, recovered, generation))
-      .catch(() => {}).finally(() => this.#later(execution.runId, generation));
+    return this.#serialize(execution.runId, () =>
+      this.#advance(execution.runId, recovered, generation),
+    )
+      .catch(() => {})
+      .finally(() => this.#later(execution.runId, generation));
   }
 
   #save(execution, method, result) {
-    if (!validateExternalInspirationResult(`inspiration.external.${method}`, result)
-      || (method !== "get" && result.hostId !== execution.external.hostId)) fail("INSPIRATION_RESPONSE_INVALID");
+    if (
+      !validateExternalInspirationResult(`inspiration.external.${method}`, result) ||
+      (method !== "get" && result.hostId !== execution.external.hostId)
+    )
+      fail("INSPIRATION_RESPONSE_INVALID");
     const sanitized = structuredClone(result);
     sanitized.snapshot.resultSummary = this.sanitizeSummary(sanitized.snapshot.resultSummary);
     return this.store.updateExternalSnapshot(execution.id, sanitized);
@@ -101,7 +137,8 @@ class ExternalInspirationExecutor {
           return;
         }
         const prepared = await this.client.request("inspiration.external.prepare", {
-          ...common(execution), operationId: execution.id,
+          ...common(execution),
+          operationId: execution.id,
           ...(execution.modelSelection ? { modelSelection: execution.modelSelection } : {}),
         });
         if (!this.#alive(generation)) return;
@@ -135,7 +172,10 @@ class ExternalInspirationExecutor {
       if (!execution || this.terminal(execution)) return;
       if (execution.external.phase !== "dispatched") {
         const code = isModelError(error?.code) ? "INSPIRATION_MODEL_UNAVAILABLE" : error?.code;
-        this.store.failPreparation(execution.id, typeof code === "string" ? code : "EXTERNAL_PREPARATION_FAILED");
+        this.store.failPreparation(
+          execution.id,
+          typeof code === "string" ? code : "EXTERNAL_PREPARATION_FAILED",
+        );
       } else this.store.markExternalUnknown(execution.id, "EXTERNAL_EXECUTION_UNCONFIRMED");
     }
   }
@@ -144,14 +184,17 @@ class ExternalInspirationExecutor {
     const prompt = this.prompt(execution);
     execution = this.store.markExternalDispatched(execution.id);
     const result = await this.client.request("inspiration.external.start", {
-      ...bound(execution), operationId: execution.id, prompt,
+      ...bound(execution),
+      operationId: execution.id,
+      prompt,
     });
     if (this.#alive(generation)) this.#save(execution, "start", result);
   }
 
   async #cancelBound(execution, generation) {
     const result = await this.client.request("inspiration.external.cancel", {
-      ...bound(execution), operationId: execution.external.cancelOperationId,
+      ...bound(execution),
+      operationId: execution.external.cancelOperationId,
     });
     if (this.#alive(generation)) this.#save(execution, "cancel", result);
   }
@@ -168,24 +211,33 @@ class ExternalInspirationExecutor {
       if (!this.#alive(generation)) fail("INSPIRATION_UNAVAILABLE");
       if (this.store.replayResponse(input)) return;
       let current = this.store.executionForRun(execution.runId);
-      if (this.terminal(current) || current.external.phase !== "dispatched") fail("INSPIRATION_REQUEST_EXPIRED");
+      if (this.terminal(current) || current.external.phase !== "dispatched")
+        fail("INSPIRATION_REQUEST_EXPIRED");
       const result = await this.client.request("inspiration.external.get", bound(current));
       if (!this.#alive(generation)) fail("INSPIRATION_UNAVAILABLE");
       current = this.#save(current, "get", result);
       const attention = current.external.attention;
-      if (!attention?.active || attention.request.requestId !== input.requestId
-        || (attention.request.expiresAt !== null && attention.request.expiresAt <= this.now())) fail("INSPIRATION_REQUEST_EXPIRED");
+      if (
+        !attention?.active ||
+        attention.request.requestId !== input.requestId ||
+        (attention.request.expiresAt !== null && attention.request.expiresAt <= this.now())
+      )
+        fail("INSPIRATION_REQUEST_EXPIRED");
       validateInteractiveResponseV1(attention.request, input.response);
       // Persist only its digest before sending. An uncertain response is never
       // automatically replayed, and credential answers never enter the store.
       this.store.recordResponse(input);
       try {
         const response = await this.client.request("inspiration.external.respond", {
-          ...bound(current), requestId: input.requestId, response: input.response, operationId: input.operationId,
+          ...bound(current),
+          requestId: input.requestId,
+          response: input.response,
+          operationId: input.operationId,
         });
         if (this.#alive(generation)) this.#save(current, "respond", response);
       } catch {
-        if (this.#alive(generation)) this.store.markExternalUnknown(current.id, "EXTERNAL_RESPONSE_UNCONFIRMED");
+        if (this.#alive(generation))
+          this.store.markExternalUnknown(current.id, "EXTERNAL_RESPONSE_UNCONFIRMED");
       }
     }).finally(() => this.#later(execution.runId, generation));
   }

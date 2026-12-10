@@ -3,7 +3,11 @@ import { useTranslation } from "react-i18next";
 import mediaTypes from "../../../managed-agent-file-media-types.json";
 import { getManagedAgentFile, managedAgentFileUrl } from "../api/client";
 import type { managedAgentFileFromHref } from "../lib/appLinks";
-import { managedAgentFileLinksInMarkdown, sessionImageLinksInMarkdown, type SessionImageLink } from "../lib/markdown";
+import {
+  managedAgentFileLinksInMarkdown,
+  sessionImageLinksInMarkdown,
+  type SessionImageLink,
+} from "../lib/markdown";
 import { CHAT_MEDIA_READY_EVENT } from "../lib/chatReplyScroll";
 import { ChatMediaContext } from "./ChatMediaContext";
 import type { ChatLightboxMedia } from "./ChatMediaLightbox";
@@ -19,7 +23,9 @@ function formatVideoDuration(duration: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
   const remainingSeconds = String(seconds % 60).padStart(2, "0");
-  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${remainingSeconds}` : `${minutes}:${remainingSeconds}`;
+  return hours
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainingSeconds}`
+    : `${minutes}:${remainingSeconds}`;
 }
 
 function videoCoverFromFrame(video: HTMLVideoElement): string | undefined {
@@ -34,7 +40,10 @@ function videoCoverFromFrame(video: HTMLVideoElement): string | undefined {
   return canvas.toDataURL("image/jpeg", 0.86);
 }
 
-function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
+function PublishedMedia({
+  file: { backend, agentId, fileId },
+  onOpen,
+}: {
   file: FileLink;
   onOpen: (src: string, kind: MediaKind) => void;
 }) {
@@ -46,18 +55,29 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    void getManagedAgentFile(backend, agentId, fileId, controller.signal).then(({ file }) => {
-      if (controller.signal.aborted || file?.fileId !== fileId || file.status !== "available") return;
-      const previewType = mediaTypeByExtension.get(file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
-      if (!previewType) return;
-      const kind = previewType.startsWith("video/") ? "video" : "image";
-      // Older publications sometimes have missing or generic metadata. The
-      // browser still has to decode a frame before the preview becomes visible.
-      const mimeType = file.mimeType === "video/x-m4v" ? "video/mp4" : file.mimeType;
-      if (mimeType && mimeType !== "application/octet-stream"
-        && (!mimeType.startsWith(`${kind}/`) || !supportedMimeTypes.has(mimeType))) return;
-      setMedia({ name: file.name, kind });
-    }).catch(() => { /* The original message link remains available. */ });
+    void getManagedAgentFile(backend, agentId, fileId, controller.signal)
+      .then(({ file }) => {
+        if (controller.signal.aborted || file?.fileId !== fileId || file.status !== "available")
+          return;
+        const previewType = mediaTypeByExtension.get(
+          file.name.slice(file.name.lastIndexOf(".")).toLowerCase(),
+        );
+        if (!previewType) return;
+        const kind = previewType.startsWith("video/") ? "video" : "image";
+        // Older publications sometimes have missing or generic metadata. The
+        // browser still has to decode a frame before the preview becomes visible.
+        const mimeType = file.mimeType === "video/x-m4v" ? "video/mp4" : file.mimeType;
+        if (
+          mimeType &&
+          mimeType !== "application/octet-stream" &&
+          (!mimeType.startsWith(`${kind}/`) || !supportedMimeTypes.has(mimeType))
+        )
+          return;
+        setMedia({ name: file.name, kind });
+      })
+      .catch(() => {
+        /* The original message link remains available. */
+      });
     return () => controller.abort();
   }, [backend, agentId, fileId]);
 
@@ -80,49 +100,95 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
   const duration = videoCover?.duration;
   const showPreview = (element: HTMLElement) => {
     const viewport = element.closest<HTMLElement>("[data-chat-media-viewport]");
-    if (!loaded && viewport?.clientHeight && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2) {
-      readingPosition.current = { viewport, top: viewport.scrollTop, height: viewport.scrollHeight };
+    if (
+      !loaded &&
+      viewport?.clientHeight &&
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2
+    ) {
+      readingPosition.current = {
+        viewport,
+        top: viewport.scrollTop,
+        height: viewport.scrollHeight,
+      };
     }
     setLoaded(true);
   };
   return (
     <>
-      {video && !videoCover && <video className={styles.decoder} src={src} preload="auto" muted playsInline aria-hidden="true"
-        onLoadedData={({ currentTarget }) => {
-          if (!currentTarget.videoWidth || currentTarget.duration === 0) {
-            setMedia(undefined);
-            return;
-          }
-          // Snapshot a frame after the compositor has received it.
-          let frame: number | undefined = currentTarget.requestVideoFrameCallback(() => {
-            frame = undefined;
-            currentTarget.pause();
-            if (!currentTarget.isConnected) return;
-            try {
-              const cover = videoCoverFromFrame(currentTarget);
-              if (cover) {
-                const duration = currentTarget.duration;
-                setVideoCover({ src: cover, duration: Number.isFinite(duration) && duration >= 0 ? duration : undefined });
-                return;
+      {video && !videoCover && (
+        // biome-ignore lint/a11y/noAriaHiddenOnFocusable: preserve baseline aria-hidden markup
+        <video
+          className={styles.decoder}
+          src={src}
+          preload="auto"
+          muted
+          playsInline
+          aria-hidden="true"
+          onLoadedData={({ currentTarget }) => {
+            if (!currentTarget.videoWidth || currentTarget.duration === 0) {
+              setMedia(undefined);
+              return;
+            }
+            // Snapshot a frame after the compositor has received it.
+            let frame: number | undefined = currentTarget.requestVideoFrameCallback(() => {
+              frame = undefined;
+              currentTarget.pause();
+              if (!currentTarget.isConnected) return;
+              try {
+                const cover = videoCoverFromFrame(currentTarget);
+                if (cover) {
+                  const duration = currentTarget.duration;
+                  setVideoCover({
+                    src: cover,
+                    duration: Number.isFinite(duration) && duration >= 0 ? duration : undefined,
+                  });
+                  return;
+                }
+              } catch {
+                /* Keep the link if a frame cannot be captured. */
               }
-            } catch { /* Keep the link if a frame cannot be captured. */ }
-            setMedia(undefined);
-          });
-          void currentTarget.play().catch(() => {
-            if (frame === undefined) return;
-            currentTarget.cancelVideoFrameCallback(frame);
-            if (currentTarget.isConnected) setMedia(undefined);
-          });
-        }} onError={() => setMedia(undefined)} />}
-      <div className={styles.media} hidden={!loaded} data-chat-published-image={!video || undefined} data-chat-published-video={video || undefined}>
+              setMedia(undefined);
+            });
+            void currentTarget.play().catch(() => {
+              if (frame === undefined) return;
+              currentTarget.cancelVideoFrameCallback(frame);
+              if (currentTarget.isConnected) setMedia(undefined);
+            });
+          }}
+          onError={() => setMedia(undefined)}
+        />
+      )}
+      <div
+        className={styles.media}
+        hidden={!loaded}
+        data-chat-published-image={!video || undefined}
+        data-chat-published-video={video || undefined}
+      >
         {coverSrc && (
-          <button type="button" className={video ? `${styles.open} ${styles.play}` : styles.open}
-            onClick={() => onOpen(src, kind)} aria-label={openLabel} title={openLabel}>
-            <img className="chat-att-thumb" src={coverSrc} alt={name} decoding="async"
-              onLoad={event => showPreview(event.currentTarget)} onError={() => setMedia(undefined)} />
-            {video && <span className="chat-att-play" aria-hidden="true">▶</span>}
+          <button
+            type="button"
+            className={video ? `${styles.open} ${styles.play}` : styles.open}
+            onClick={() => onOpen(src, kind)}
+            aria-label={openLabel}
+            title={openLabel}
+          >
+            <img
+              className="chat-att-thumb"
+              src={coverSrc}
+              alt={name}
+              decoding="async"
+              onLoad={(event) => showPreview(event.currentTarget)}
+              onError={() => setMedia(undefined)}
+            />
+            {video && (
+              <span className="chat-att-play" aria-hidden="true">
+                ▶
+              </span>
+            )}
             {duration !== undefined && (
-              <time className={styles.duration} dateTime={`PT${duration}S`}>{formatVideoDuration(duration)}</time>
+              <time className={styles.duration} dateTime={`PT${duration}S`}>
+                {formatVideoDuration(duration)}
+              </time>
             )}
           </button>
         )}
@@ -131,7 +197,10 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
   );
 }
 
-function SessionImageMedia({ image: { src, label }, onOpen }: {
+function SessionImageMedia({
+  image: { src, label },
+  onOpen,
+}: {
   image: SessionImageLink;
   onOpen: (src: string, kind: MediaKind) => void;
 }) {
@@ -140,6 +209,7 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
   const [failed, setFailed] = useState(false);
   const readingPosition = useRef<{ viewport: HTMLElement; top: number; height: number }>();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     setLoaded(false);
     setFailed(false);
@@ -159,16 +229,36 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
   const openLabel = t("chat.publishedImageOpen", { name: label });
   const showPreview = (element: HTMLElement) => {
     const viewport = element.closest<HTMLElement>("[data-chat-media-viewport]");
-    if (!loaded && viewport?.clientHeight && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2) {
-      readingPosition.current = { viewport, top: viewport.scrollTop, height: viewport.scrollHeight };
+    if (
+      !loaded &&
+      viewport?.clientHeight &&
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2
+    ) {
+      readingPosition.current = {
+        viewport,
+        top: viewport.scrollTop,
+        height: viewport.scrollHeight,
+      };
     }
     setLoaded(true);
   };
   return (
     <div className={styles.media} hidden={!loaded} data-chat-session-image>
-      <button type="button" className={styles.open} onClick={() => onOpen(src, "image")} aria-label={openLabel} title={openLabel}>
-        <img className="chat-att-thumb" src={src} alt={label} decoding="async"
-          onLoad={event => showPreview(event.currentTarget)} onError={() => setFailed(true)} />
+      <button
+        type="button"
+        className={styles.open}
+        onClick={() => onOpen(src, "image")}
+        aria-label={openLabel}
+        title={openLabel}
+      >
+        <img
+          className="chat-att-thumb"
+          src={src}
+          alt={label}
+          decoding="async"
+          onLoad={(event) => showPreview(event.currentTarget)}
+          onError={() => setFailed(true)}
+        />
       </button>
     </div>
   );
@@ -179,7 +269,10 @@ type ChatPublishedMediaProps = {
   onOpen: (src: string, kind: MediaKind) => void;
 };
 
-function arePublishedMediaPropsEqual(prev: ChatPublishedMediaProps, next: ChatPublishedMediaProps): boolean {
+function arePublishedMediaPropsEqual(
+  prev: ChatPublishedMediaProps,
+  next: ChatPublishedMediaProps,
+): boolean {
   if (prev.onOpen !== next.onOpen) return false;
   if (prev.markdownParts === next.markdownParts) return true;
   if (prev.markdownParts.length !== next.markdownParts.length) return false;
@@ -189,12 +282,21 @@ function arePublishedMediaPropsEqual(prev: ChatPublishedMediaProps, next: ChatPu
   return true;
 }
 
-const ChatPublishedMedia = memo(function ChatPublishedMedia({ markdownParts, onOpen }: ChatPublishedMediaProps) {
+const ChatPublishedMedia = memo(function ChatPublishedMedia({
+  markdownParts,
+  onOpen,
+}: ChatPublishedMediaProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
   const imageContext = useContext(ChatMediaContext);
-  const files = useMemo(() => managedAgentFileLinksInMarkdown(markdownParts, window.location.href), [markdownParts]);
-  const sessionImages = useMemo(() => sessionImageLinksInMarkdown(markdownParts, imageContext), [markdownParts, imageContext]);
+  const files = useMemo(
+    () => managedAgentFileLinksInMarkdown(markdownParts, window.location.href),
+    [markdownParts],
+  );
+  const sessionImages = useMemo(
+    () => sessionImageLinksInMarkdown(markdownParts, imageContext),
+    [markdownParts, imageContext],
+  );
   const hasMedia = files.size > 0 || sessionImages.length > 0;
   useEffect(() => {
     if (!hasMedia || nearViewport) return;
@@ -216,8 +318,14 @@ const ChatPublishedMedia = memo(function ChatPublishedMedia({ markdownParts, onO
   if (!hasMedia) return null;
   return (
     <div ref={rowRef} className={`chat-att-row ${styles.row}`}>
-      {nearViewport && Array.from(files, ([key, file]) => <PublishedMedia key={key} file={file} onOpen={onOpen} />)}
-      {nearViewport && sessionImages.map(image => <SessionImageMedia key={image.src} image={image} onOpen={onOpen} />)}
+      {nearViewport &&
+        Array.from(files, ([key, file]) => (
+          <PublishedMedia key={key} file={file} onOpen={onOpen} />
+        ))}
+      {nearViewport &&
+        sessionImages.map((image) => (
+          <SessionImageMedia key={image.src} image={image} onOpen={onOpen} />
+        ))}
     </div>
   );
 }, arePublishedMediaPropsEqual);

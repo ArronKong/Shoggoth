@@ -1,13 +1,15 @@
 // Real member modal + model menu + translations/styles. All API data is isolated.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-const root = path.resolve(import.meta.dirname, '..'), require = createRequire(path.join(root, 'app/manage-ui/package.json'));
-const { build } = require('esbuild');
-const output = path.join(root, '.artifacts/group-member-model/ui'); fs.mkdirSync(output, { recursive: true });
-const temp = fs.realpathSync(fs.mkdtempSync('/private/tmp/shoggoth-group-model-ui-'));
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = require("esbuild");
+const output = path.join(root, ".artifacts/group-member-model/ui");
+fs.mkdirSync(output, { recursive: true });
+const temp = fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-model-ui-"));
 const fixture = String.raw`
 import React,{useState}from'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import{UiProvider}from'./app/manage-ui/src/components/ui';
 import Member from'./app/manage-ui/src/pages/GroupChatMemberModal';import i18n from'./app/manage-ui/src/i18n';
@@ -39,16 +41,46 @@ state.exercise=async()=>{await choose();await until(()=>trigger().textContent?.i
  holdWrite=true;await choose();await until(()=>release,'pending save');const before=applied;current=false;release();await pause(100);assert(applied===before,'late owner response ignored');assert(!errors.length,errors.join('\n'));return{language,theme,writes:writes.length,applied,passed:true};};
 state.ready=true;`;
 try {
-  await build({ stdin: { contents: fixture, loader: 'tsx', resolveDir: root }, bundle: true, format: 'esm', jsx: 'automatic',
-    nodePaths: [path.join(root, 'app/manage-ui/node_modules')], loader: { '.woff2':'dataurl','.svg':'dataurl','.webp':'dataurl' },
-    define: { 'process.env.NODE_ENV':'"production"' }, outfile: path.join(temp, 'fixture.js'), logLevel: 'silent' });
-  fs.writeFileSync(path.join(temp, 'index.html'), '<link rel="stylesheet" href="fixture.css"><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>');
-  fs.writeFileSync(path.join(temp, 'main.cjs'), `const{app,BrowserWindow,session}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp,'profile'))});app.setPath('sessionData',${JSON.stringify(path.join(temp,'sessions'))});
-app.whenReady().then(async()=>{const outside=[];session.defaultSession.webRequest.onBeforeRequest((d,cb)=>{if(/^https?:|^wss?:/.test(d.url)){outside.push(d.url);cb({cancel:true})}else cb({cancel:false})});const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});const results=[];let ok=false;try{for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){w.setSize(width,950);await w.loadFile(${JSON.stringify(path.join(temp,'index.html'))},{query:{language,theme}});await w.webContents.executeJavaScript('new Promise(async r=>{while(!window.ready)await new Promise(r=>setTimeout(r,10));r(true)})');await w.webContents.executeJavaScript('window.showDefault()');fs.writeFileSync(${JSON.stringify(output)}+'/default-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.showMenu()');fs.writeFileSync(${JSON.stringify(output)}+'/menu-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.closeMenu()');const r=await w.webContents.executeJavaScript('window.exercise()');results.push({width,...r});console.log(JSON.stringify({width,...r}))}if(outside.length)throw Error('outside network used');fs.writeFileSync(${JSON.stringify(path.join(output,'results.json'))},JSON.stringify({results,outside,completed:true},null,2));ok=true}catch(e){console.error(e.stack||e);fs.writeFileSync(${JSON.stringify(path.join(output,'failed.png'))},(await w.webContents.capturePage()).toPNG())}finally{w.destroy();if(ok)app.quit();else app.exit(1)}});`);
-  const child = spawn(require('electron'), [path.join(temp,'main.cjs')], { env: { PATH:process.env.PATH, HOME:path.join(temp,'home'), TMPDIR:temp, ELECTRON_DISABLE_SECURITY_WARNINGS:'true' }, stdio:['ignore','pipe','pipe'] });
-  child.stdout.on('data',data=>process.stdout.write(data));child.stderr.on('data',data=>process.stderr.write(data));
-  const timer=setTimeout(()=>child.kill('SIGTERM'),60000);
-  const result=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}))});clearTimeout(timer);
-  assert.deepEqual(result,{code:0,signal:null});assert.equal(JSON.parse(fs.readFileSync(path.join(output,'results.json'))).results.length,8);
-  console.log('PASS group member models: eight real Electron dialog scenarios');
-} finally { fs.rmSync(temp,{recursive:true,force:true}); }
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
+    define: { "process.env.NODE_ENV": '"production"' },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<link rel="stylesheet" href="fixture.css"><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>',
+  );
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    `const{app,BrowserWindow,session}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.setPath('sessionData',${JSON.stringify(path.join(temp, "sessions"))});
+app.whenReady().then(async()=>{const outside=[];session.defaultSession.webRequest.onBeforeRequest((d,cb)=>{if(/^https?:|^wss?:/.test(d.url)){outside.push(d.url);cb({cancel:true})}else cb({cancel:false})});const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});const results=[];let ok=false;try{for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){w.setSize(width,950);await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language,theme}});await w.webContents.executeJavaScript('new Promise(async r=>{while(!window.ready)await new Promise(r=>setTimeout(r,10));r(true)})');await w.webContents.executeJavaScript('window.showDefault()');fs.writeFileSync(${JSON.stringify(output)}+'/default-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.showMenu()');fs.writeFileSync(${JSON.stringify(output)}+'/menu-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.closeMenu()');const r=await w.webContents.executeJavaScript('window.exercise()');results.push({width,...r});console.log(JSON.stringify({width,...r}))}if(outside.length)throw Error('outside network used');fs.writeFileSync(${JSON.stringify(path.join(output, "results.json"))},JSON.stringify({results,outside,completed:true},null,2));ok=true}catch(e){console.error(e.stack||e);fs.writeFileSync(${JSON.stringify(path.join(output, "failed.png"))},(await w.webContents.capturePage()).toPNG())}finally{w.destroy();if(ok)app.quit();else app.exit(1)}});`,
+  );
+  const child = spawn(require("electron"), [path.join(temp, "main.cjs")], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: path.join(temp, "home"),
+      TMPDIR: temp,
+      ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (data) => process.stdout.write(data));
+  child.stderr.on("data", (data) => process.stderr.write(data));
+  const timer = setTimeout(() => child.kill("SIGTERM"), 60000);
+  const result = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  clearTimeout(timer);
+  assert.deepEqual(result, { code: 0, signal: null });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(output, "results.json"))).results.length, 8);
+  console.log("PASS group member models: eight real Electron dialog scenarios");
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

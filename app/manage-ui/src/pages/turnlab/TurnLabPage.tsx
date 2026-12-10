@@ -9,7 +9,13 @@ import { Option, Select, Switch } from "../../components/Field";
 import TurnTimeline from "../../components/TurnTimeline/TurnTimeline";
 import { createTimeline, reduceTimeline, type TurnTimelineState } from "../../lib/turnTimeline";
 import { SCENARIOS, type ScenarioEvent, type ScenarioId } from "./scenarios";
-import { ChatWsClient, fetchReplayTurns, listReplaySessions, type ReplaySessionRow, type ReplayTurn } from "./historyReplay";
+import {
+  ChatWsClient,
+  fetchReplayTurns,
+  listReplaySessions,
+  type ReplaySessionRow,
+  type ReplayTurn,
+} from "./historyReplay";
 import styles from "./TurnLabPage.module.css";
 
 // ---- 事件播放引擎:单 setTimeout 链;调度延时按倍速缩放,但传给 reducer 的虚拟
@@ -24,8 +30,14 @@ interface PlayerEngine {
   remainingVirtual: number | null; // 暂停时存「未走完的虚拟毫秒」,恢复/变速时按新倍速换算
 }
 
-function useEventPlayer(events: ScenarioEvent[] | null, deriveDurations: boolean, resetKey: string) {
-  const [timeline, setTimeline] = useState<TurnTimelineState>(() => createTimeline({ deriveDurations }));
+function useEventPlayer(
+  events: ScenarioEvent[] | null,
+  deriveDurations: boolean,
+  resetKey: string,
+) {
+  const [timeline, setTimeline] = useState<TurnTimelineState>(() =>
+    createTimeline({ deriveDurations }),
+  );
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [index, setIndex] = useState(0);
@@ -72,7 +84,15 @@ function useEventPlayer(events: ScenarioEvent[] | null, deriveDurations: boolean
 
   const reset = useCallback(() => {
     stopTimer();
-    engRef.current = { idx: 0, vts: 0, tl: createTimeline({ deriveDurations }), timer: null, armedAt: 0, armedVirtual: 0, remainingVirtual: null };
+    engRef.current = {
+      idx: 0,
+      vts: 0,
+      tl: createTimeline({ deriveDurations }),
+      timer: null,
+      armedAt: 0,
+      armedVirtual: 0,
+      remainingVirtual: null,
+    };
     setTimeline(engRef.current.tl);
     setIndex(0);
     setPlaying(false);
@@ -124,12 +144,23 @@ function useEventPlayer(events: ScenarioEvent[] | null, deriveDurations: boolean
   }, [reset, scheduleNext]);
 
   // 换剧本/换回合:全量重置并自动开播(演示页要「进来就有效果」)。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     restart();
     return stopTimer;
   }, [resetKey, restart, stopTimer]);
 
-  return { timeline, playing, speed, index, total: events?.length ?? 0, play, pause, changeSpeed, restart };
+  return {
+    timeline,
+    playing,
+    speed,
+    index,
+    total: events?.length ?? 0,
+    play,
+    pause,
+    changeSpeed,
+    restart,
+  };
 }
 
 // ---- 剧本演示 tab -----------------------------------------------------------
@@ -145,7 +176,13 @@ function ScriptedTab() {
       <aside className={styles.side}>
         <div className={styles.sideLabel}>{t("turnLab.scenarioLabel")}</div>
         {SCENARIOS.map((s) => (
-          <button key={s.id} type="button" className={styles.scenarioCard} data-on={s.id === scenarioId ? "1" : undefined} onClick={() => setScenarioId(s.id)}>
+          <button
+            key={s.id}
+            type="button"
+            className={styles.scenarioCard}
+            data-on={s.id === scenarioId ? "1" : undefined}
+            onClick={() => setScenarioId(s.id)}
+          >
             <span className={styles.scenarioName}>{t(`turnLab.scenarios.${s.id}.name`)}</span>
             <span className={styles.scenarioDesc}>{t(`turnLab.scenarios.${s.id}.desc`)}</span>
           </button>
@@ -153,23 +190,42 @@ function ScriptedTab() {
       </aside>
       <section className={styles.panel}>
         <div className="ui-toolbar">
-          <button type="button" className="ui-cbtn" onClick={player.playing ? player.pause : player.play}>
+          <button
+            type="button"
+            className="ui-cbtn"
+            onClick={player.playing ? player.pause : player.play}
+          >
             {player.playing ? t("turnLab.pause") : t("turnLab.play")}
           </button>
           <button type="button" className="ui-cbtn" onClick={player.restart}>
             {t("turnLab.restart")}
           </button>
           {[1, 2, 4].map((v) => (
-            <button key={v} type="button" className="ui-cbtn" aria-pressed={player.speed === v} onClick={() => player.changeSpeed(v)} aria-label={`${t("turnLab.speed")} ${v}x`}>
+            <button
+              key={v}
+              type="button"
+              className="ui-cbtn"
+              aria-pressed={player.speed === v}
+              onClick={() => player.changeSpeed(v)}
+              aria-label={`${t("turnLab.speed")} ${v}x`}
+            >
               {v}x
             </button>
           ))}
-          <span className={styles.progress}>{t("turnLab.progress", { done: player.index, total: player.total })}</span>
+          <span className={styles.progress}>
+            {t("turnLab.progress", { done: player.index, total: player.total })}
+          </span>
           <div className="ui-toolbar-end">
             <Switch checked={follow} onChange={setFollow} label={t("turnLab.autoFollow")} />
           </div>
         </div>
-        <TurnTimeline steps={player.timeline.steps} status={player.timeline.status} autoFollow={follow} onUserScrollAway={() => setFollow(false)} className={styles.timeline} />
+        <TurnTimeline
+          steps={player.timeline.steps}
+          status={player.timeline.status}
+          autoFollow={follow}
+          onUserScrollAway={() => setFollow(false)}
+          className={styles.timeline}
+        />
       </section>
     </div>
   );
@@ -231,7 +287,10 @@ function ReplayTab() {
   }, []);
 
   const turn = turns && turnIdx >= 0 ? turns[turnIdx] : null;
-  const stepEvents = useMemo(() => (turn ? turn.events.map((ev): ScenarioEvent => ({ dt: 350, ev })) : null), [turn]);
+  const stepEvents = useMemo(
+    () => (turn ? turn.events.map((ev): ScenarioEvent => ({ dt: 350, ev })) : null),
+    [turn],
+  );
   const instantTimeline = useMemo(() => {
     if (!turn) return null;
     let tl = createTimeline({ deriveDurations: false });
@@ -240,7 +299,11 @@ function ReplayTab() {
     });
     return tl;
   }, [turn]);
-  const player = useEventPlayer(mode === "step" ? stepEvents : null, false, `${sessionKey}:${turnIdx}:${mode}`);
+  const player = useEventPlayer(
+    mode === "step" ? stepEvents : null,
+    false,
+    `${sessionKey}:${turnIdx}:${mode}`,
+  );
 
   if (phase === "connecting") {
     return <div className={styles.centerHint}>{t("turnLab.replay.loading")}</div>;
@@ -249,7 +312,9 @@ function ReplayTab() {
     return (
       <div className={styles.centerHint}>
         <div className={styles.hint}>{t("turnLab.replay.unavailable")}</div>
-        <div className={styles.hintSub}>{t("turnLab.replay.connectFailed", { msg: connectErr })}</div>
+        <div className={styles.hintSub}>
+          {t("turnLab.replay.connectFailed", { msg: connectErr })}
+        </div>
       </div>
     );
   }
@@ -278,7 +343,14 @@ function ReplayTab() {
             <div className={styles.hintSub}>{t("turnLab.replay.noTurns")}</div>
           ) : (
             (turns ?? []).map((tn, i) => (
-              <button key={i} type="button" className={styles.turnRow} data-on={i === turnIdx ? "1" : undefined} onClick={() => setTurnIdx(i)}>
+              <button
+                // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                key={i}
+                type="button"
+                className={styles.turnRow}
+                data-on={i === turnIdx ? "1" : undefined}
+                onClick={() => setTurnIdx(i)}
+              >
                 {tn.label}
               </button>
             ))
@@ -288,21 +360,37 @@ function ReplayTab() {
       <section className={styles.panel}>
         <div className={styles.hint}>{t("turnLab.replay.degraded")}</div>
         <div className="ui-toolbar">
-          <button type="button" className="ui-cbtn" aria-pressed={mode === "instant"} onClick={() => setMode("instant")}>
+          <button
+            type="button"
+            className="ui-cbtn"
+            aria-pressed={mode === "instant"}
+            onClick={() => setMode("instant")}
+          >
             {t("turnLab.replay.modeInstant")}
           </button>
-          <button type="button" className="ui-cbtn" aria-pressed={mode === "step"} onClick={() => setMode("step")}>
+          <button
+            type="button"
+            className="ui-cbtn"
+            aria-pressed={mode === "step"}
+            onClick={() => setMode("step")}
+          >
             {t("turnLab.replay.modeStep")}
           </button>
           {mode === "step" && turn ? (
             <>
-              <button type="button" className="ui-cbtn" onClick={player.playing ? player.pause : player.play}>
+              <button
+                type="button"
+                className="ui-cbtn"
+                onClick={player.playing ? player.pause : player.play}
+              >
                 {player.playing ? t("turnLab.pause") : t("turnLab.play")}
               </button>
               <button type="button" className="ui-cbtn" onClick={player.restart}>
                 {t("turnLab.restart")}
               </button>
-              <span className={styles.progress}>{t("turnLab.progress", { done: player.index, total: player.total })}</span>
+              <span className={styles.progress}>
+                {t("turnLab.progress", { done: player.index, total: player.total })}
+              </span>
             </>
           ) : null}
           <div className="ui-toolbar-end">

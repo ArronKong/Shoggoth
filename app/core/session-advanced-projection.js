@@ -69,9 +69,7 @@ function projectWorkerSlots(value) {
 function projectWorkerBundle(value) {
   if (value?.status === "missing") return { status: "missing" };
   const version = safeString(value?.version, 128);
-  return value?.status === "installed" && version
-    ? { status: "installed", version }
-    : undefined;
+  return value?.status === "installed" && version ? { status: "installed", version } : undefined;
 }
 
 function projectEnvironmentIssues(value) {
@@ -207,7 +205,13 @@ function projectPlacement(value) {
     const text = safeString(value[field], field === "terminalReason" ? 1024 : 256);
     if (text) output[field] = text;
   }
-  for (const field of ["generation", "createdAtMs", "updatedAtMs", "stateChangedAtMs", "terminalAtMs"]) {
+  for (const field of [
+    "generation",
+    "createdAtMs",
+    "updatedAtMs",
+    "stateChangedAtMs",
+    "terminalAtMs",
+  ]) {
     const number = safeNonNegativeInteger(value[field]);
     if (number !== undefined) output[field] = number;
   }
@@ -221,8 +225,16 @@ function projectSessionDescription(value) {
   if (!key || !agentId) return null;
   const output = { key, agentId };
   for (const field of [
-    "kind", "label", "displayName", "derivedTitle", "lastMessagePreview", "status",
-    "model", "modelProvider", "activeLeafEntryId", "parentSessionKey",
+    "kind",
+    "label",
+    "displayName",
+    "derivedTitle",
+    "lastMessagePreview",
+    "status",
+    "model",
+    "modelProvider",
+    "activeLeafEntryId",
+    "parentSessionKey",
   ]) {
     const text = safeString(value[field], field === "lastMessagePreview" ? 4096 : 1024);
     if (text) output[field] = text;
@@ -252,7 +264,12 @@ function projectSessionBranch(value) {
   const leafEntryId = safeId(value.leafEntryId);
   const headline = safeString(value.headline, 512);
   const messageCount = safeNonNegativeInteger(value.messageCount);
-  if (!leafEntryId || headline === undefined || messageCount === undefined || typeof value.active !== "boolean") {
+  if (
+    !leafEntryId ||
+    headline === undefined ||
+    messageCount === undefined ||
+    typeof value.active !== "boolean"
+  ) {
     return null;
   }
   const updatedAt = safeString(value.updatedAt, 128);
@@ -307,11 +324,11 @@ function projectForkAttachments(value) {
     const mimeType = safeString(item?.mimeType, 255);
     const data = item?.data;
     if (
-      !mimeType
-      || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(mimeType)
-      || !isCanonicalBase64(data)
-      || data.length > FORK_ATTACHMENT_MAX_BASE64_BYTES
-      || total + data.length > FORK_ATTACHMENTS_MAX_BASE64_BYTES
+      !mimeType ||
+      !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(mimeType) ||
+      !isCanonicalBase64(data) ||
+      data.length > FORK_ATTACHMENT_MAX_BASE64_BYTES ||
+      total + data.length > FORK_ATTACHMENTS_MAX_BASE64_BYTES
     ) {
       omitted = true;
       continue;

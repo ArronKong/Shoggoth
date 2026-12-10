@@ -13,8 +13,16 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
     inputSchema: {
       type: "object",
       properties: {
-        uri: { type: "string", maxLength: 1024, description: "Listed URI to sample with serverId." },
-        serverId: { type: "string", maxLength: 128, description: "With topic=data, list this connector’s resources." },
+        uri: {
+          type: "string",
+          maxLength: 1024,
+          description: "Listed URI to sample with serverId.",
+        },
+        serverId: {
+          type: "string",
+          maxLength: 128,
+          description: "With topic=data, list this connector’s resources.",
+        },
         topic: {
           type: "string",
           enum: SDK_TOPICS,
@@ -57,7 +65,8 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
           type: "object",
           maxProperties: 16,
           additionalProperties: { type: "string", minLength: 1, maxLength: 1024 },
-          description: "Optional map of assetName (e.g. 'chart.png') to workspace-relative file path, exposed as asset:<assetName>.",
+          description:
+            "Optional map of assetName (e.g. 'chart.png') to workspace-relative file path, exposed as asset:<assetName>.",
         },
       },
       oneOf: [
@@ -75,7 +84,8 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
         pageId: {
           type: "string",
           pattern: PAGE_ID_PATTERN,
-          description: "Page ID to read. Omit to list existing pages (current session pages first).",
+          description:
+            "Page ID to read. Omit to list existing pages (current session pages first).",
         },
         offset: {
           type: "integer",
@@ -102,17 +112,20 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
           type: "string",
           minLength: 1,
           maxLength: 1024,
-          description: "Relative path inside the current WorkRun workspace to a local image, audio, or video file (max 5 MiB).",
+          description:
+            "Relative path inside the current WorkRun workspace to a local image, audio, or video file (max 5 MiB).",
         },
         assetName: {
           type: "string",
           pattern: ASSET_NAME_PATTERN,
-          description: "Optional asset identifier used in TSX as asset:<assetName>. Defaults to the sanitized file basename.",
+          description:
+            "Optional asset identifier used in TSX as asset:<assetName>. Defaults to the sanitized file basename.",
         },
         pageId: {
           type: "string",
           pattern: PAGE_ID_PATTERN,
-          description: "Optional existing pageId to attach the asset to immediately. Omit to stage for the next page_write in this session.",
+          description:
+            "Optional existing pageId to attach the asset to immediately. Omit to stage for the next page_write in this session.",
         },
       },
       required: ["relativePath"],
@@ -127,13 +140,23 @@ const PAGE_ID_RE = new RegExp(PAGE_ID_PATTERN, "u");
 const ASSET_NAME_RE = new RegExp(ASSET_NAME_PATTERN, "u");
 
 function isPlainObject(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function validString(value, { min = 0, max = Infinity, allowEmpty = false } = {}) {
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && value.length >= min && value.length <= max && (allowEmpty || Boolean(value.trim()));
+  return (
+    typeof value === "string" &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    value.length >= min &&
+    value.length <= max &&
+    (allowEmpty || Boolean(value.trim()))
+  );
 }
 
 function isPageMcpTool(name) {
@@ -151,24 +174,52 @@ function validatePageMcpArguments(name, args) {
   if (name === "page_sdk_reference") {
     const keys = Object.keys(args);
     if (keys.some((k) => k !== "topic" && k !== "serverId" && k !== "uri")) return false;
-    if (args.serverId !== undefined && (args.topic !== "data" || typeof args.serverId !== "string"
-      || !/^[\w.:-]{1,128}$/u.test(args.serverId))) return false;
-    if (args.uri !== undefined && (args.topic !== "data" || !validDataSources([{ id: "preview", kind: "mcp-resource", serverId: args.serverId, uri: args.uri }]))) return false;
-    return args.topic === undefined || (typeof args.topic === "string" && SDK_TOPICS.includes(args.topic));
+    if (
+      args.serverId !== undefined &&
+      (args.topic !== "data" ||
+        typeof args.serverId !== "string" ||
+        !/^[\w.:-]{1,128}$/u.test(args.serverId))
+    )
+      return false;
+    if (
+      args.uri !== undefined &&
+      (args.topic !== "data" ||
+        !validDataSources([
+          { id: "preview", kind: "mcp-resource", serverId: args.serverId, uri: args.uri },
+        ]))
+    )
+      return false;
+    return (
+      args.topic === undefined ||
+      (typeof args.topic === "string" && SDK_TOPICS.includes(args.topic))
+    );
   }
 
   if (name === "page_write") {
-    const allowed = new Set(["source", "sourceFile", "pageId", "note", "assetFiles", "dataSources"]);
+    const allowed = new Set([
+      "source",
+      "sourceFile",
+      "pageId",
+      "note",
+      "assetFiles",
+      "dataSources",
+    ]);
     if (Object.keys(args).some((k) => !allowed.has(k))) return false;
     const hasSource = Object.hasOwn(args, "source");
     const hasFile = Object.hasOwn(args, "sourceFile");
     if (Number(hasSource) + Number(hasFile) !== 1) return false;
     if (hasSource && !validString(args.source, { min: 1, max: 48 * 1024 })) return false;
     if (hasFile && !validString(args.sourceFile, { min: 1, max: 1024 })) return false;
-    if (Object.hasOwn(args, "pageId") && (!validString(args.pageId, { min: 1, max: 64 }) || !PAGE_ID_RE.test(args.pageId))) {
+    if (
+      Object.hasOwn(args, "pageId") &&
+      (!validString(args.pageId, { min: 1, max: 64 }) || !PAGE_ID_RE.test(args.pageId))
+    ) {
       return false;
     }
-    if (Object.hasOwn(args, "note") && !validString(args.note, { min: 0, max: 240, allowEmpty: true })) {
+    if (
+      Object.hasOwn(args, "note") &&
+      !validString(args.note, { min: 0, max: 240, allowEmpty: true })
+    ) {
       return false;
     }
     if (Object.hasOwn(args, "dataSources") && !validDataSources(args.dataSources)) return false;
@@ -186,13 +237,19 @@ function validatePageMcpArguments(name, args) {
   if (name === "page_read") {
     const allowed = new Set(["pageId", "offset", "maxBytes"]);
     if (Object.keys(args).some((k) => !allowed.has(k))) return false;
-    if (Object.hasOwn(args, "pageId") && (!validString(args.pageId, { min: 1, max: 64 }) || !PAGE_ID_RE.test(args.pageId))) {
+    if (
+      Object.hasOwn(args, "pageId") &&
+      (!validString(args.pageId, { min: 1, max: 64 }) || !PAGE_ID_RE.test(args.pageId))
+    ) {
       return false;
     }
     if (Object.hasOwn(args, "offset") && (!Number.isSafeInteger(args.offset) || args.offset < 0)) {
       return false;
     }
-    if (Object.hasOwn(args, "maxBytes") && (!Number.isSafeInteger(args.maxBytes) || args.maxBytes < 256 || args.maxBytes > 32 * 1024)) {
+    if (
+      Object.hasOwn(args, "maxBytes") &&
+      (!Number.isSafeInteger(args.maxBytes) || args.maxBytes < 256 || args.maxBytes > 32 * 1024)
+    ) {
       return false;
     }
     return true;
@@ -201,13 +258,22 @@ function validatePageMcpArguments(name, args) {
   if (name === "page_asset_upload") {
     const allowed = new Set(["relativePath", "assetName", "pageId"]);
     if (Object.keys(args).some((k) => !allowed.has(k))) return false;
-    if (!Object.hasOwn(args, "relativePath") || !validString(args.relativePath, { min: 1, max: 1024 })) {
+    if (
+      !Object.hasOwn(args, "relativePath") ||
+      !validString(args.relativePath, { min: 1, max: 1024 })
+    ) {
       return false;
     }
-    if (Object.hasOwn(args, "assetName") && (!validString(args.assetName, { min: 1, max: 128 }) || !ASSET_NAME_RE.test(args.assetName))) {
+    if (
+      Object.hasOwn(args, "assetName") &&
+      (!validString(args.assetName, { min: 1, max: 128 }) || !ASSET_NAME_RE.test(args.assetName))
+    ) {
       return false;
     }
-    if (Object.hasOwn(args, "pageId") && (!validString(args.pageId, { min: 1, max: 64 }) || !PAGE_ID_RE.test(args.pageId))) {
+    if (
+      Object.hasOwn(args, "pageId") &&
+      (!validString(args.pageId, { min: 1, max: 64 }) || !PAGE_ID_RE.test(args.pageId))
+    ) {
       return false;
     }
     return true;

@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 // Actual production search and full-message components, synthetic read-only API, isolated Electron profile; no Service/Provider.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-const root = path.resolve(import.meta.dirname, '..'), require = createRequire(path.join(root, 'app/manage-ui/package.json'));
-const output = path.resolve(process.env.GROUP_SEARCH_UI_OUTPUT || path.join(root, '.artifacts/group-plan-completion-20261015/search-execution-ui'));
-const temp = fs.realpathSync(fs.mkdtempSync('/private/tmp/shoggoth-group-search-ui-')); fs.chmodSync(temp, 0o700);
-const body = '回复 #1\nSearchable saved source. 已保存的群消息全文。 needle Evidence at the end. 尾部证据。';
-const digest = crypto.createHash('sha256').update(body).digest('hex');
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const output = path.resolve(
+  process.env.GROUP_SEARCH_UI_OUTPUT ||
+    path.join(root, ".artifacts/group-plan-completion-20261015/search-execution-ui"),
+);
+const temp = fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-search-ui-"));
+fs.chmodSync(temp, 0o700);
+const body =
+  "回复 #1\nSearchable saved source. 已保存的群消息全文。 needle Evidence at the end. 尾部证据。";
+const digest = crypto.createHash("sha256").update(body).digest("hex");
 const fixture = String.raw`
 import React from 'react';import{createRoot}from'react-dom/client';import{UiProvider}from'./app/manage-ui/src/components/ui';
 import Search from './app/manage-ui/src/pages/GroupChatSearch';import Source from './app/manage-ui/src/pages/GroupChatFullMessage';
@@ -45,15 +51,54 @@ state.read=async()=>{button('groupChat.search.read').click();await wait(()=>docu
 state.finish=async()=>{equal(writes,0,'zero writes');equal(reads.length,3,'two searches and one source read');return{language,theme,reads,writes,errors,passed:true}};state.fixtureReady=true;`;
 try {
   fs.mkdirSync(output, { recursive: true });
-  await require('esbuild').build({ stdin: { contents: fixture.replace('FIXTURE', JSON.stringify({ body, digest })), loader: 'tsx', resolveDir: root }, bundle: true, format: 'esm', jsx: 'automatic', nodePaths: [path.join(root, 'app/manage-ui/node_modules')], loader: { '.woff2': 'dataurl', '.svg': 'dataurl', '.webp': 'dataurl' }, define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(temp, 'fixture.js'), logLevel: 'silent' });
-  fs.writeFileSync(path.join(temp, 'index.html'), '<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;min-height:100%}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
-  fs.writeFileSync(path.join(temp, 'main.cjs'), `const{app,BrowserWindow,session}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, 'profile'))});app.setPath('sessionData',${JSON.stringify(path.join(temp, 'session'))});app.on('window-all-closed',()=>{});
+  await require("esbuild").build({
+    stdin: {
+      contents: fixture.replace("FIXTURE", JSON.stringify({ body, digest })),
+      loader: "tsx",
+      resolveDir: root,
+    },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
+    define: { "process.env.NODE_ENV": '"production"' },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;min-height:100%}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    `const{app,BrowserWindow,session}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.setPath('sessionData',${JSON.stringify(path.join(temp, "session"))});app.on('window-all-closed',()=>{});
   app.whenReady().then(async()=>{const forbidden=[];session.defaultSession.webRequest.onBeforeRequest((details,cb)=>{const url=new URL(details.url);if(['http:','https:','ws:','wss:'].includes(url.protocol)){forbidden.push(url.origin);return cb({cancel:true})}cb({cancel:false})});const window=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});let ok=false;const cases=[];
-  try{for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){window.setSize(width,950);await window.loadFile(${JSON.stringify(path.join(temp, 'index.html'))},{query:{language,theme}});await window.webContents.executeJavaScript('new Promise(async resolve=>{while(!window.fixtureReady)await new Promise(r=>setTimeout(r,10));resolve(true)})');for(const stage of['search','more','read']){await window.webContents.executeJavaScript('window.'+stage+'()');fs.writeFileSync(${JSON.stringify(output)}+'/'+stage+'-'+width+'-'+language+'-'+theme+'.png',(await window.webContents.capturePage()).toPNG())}const result=await window.webContents.executeJavaScript('window.finish()');cases.push({width,...result});console.log(JSON.stringify({width,language,theme,passed:result.passed}))}if(forbidden.length)throw Error('outside requests');fs.writeFileSync(${JSON.stringify(path.join(output, 'results.json'))},JSON.stringify({cases,forbidden,completed:true},null,2));ok=true}catch(error){console.error(error.stack||error);fs.writeFileSync(${JSON.stringify(path.join(output, 'failed.png'))},(await window.webContents.capturePage()).toPNG())}finally{window.destroy();if(ok)app.quit();else app.exit(1)}});`);
-  const child = spawn(require('electron'), [path.join(temp, 'main.cjs')], { env: { PATH: process.env.PATH, HOME: path.join(temp, 'home'), TMPDIR: temp, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', chunk => process.stdout.write(chunk)); child.stderr.on('data', chunk => process.stderr.write(chunk));
-  const timer = setTimeout(() => child.kill('SIGTERM'), 60000);
-  const status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (code, signal) => resolve({ code, signal })); }); clearTimeout(timer);
-  assert.deepEqual(status, { code: 0, signal: null }); assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'results.json'), 'utf8')).cases.length, 8);
-  console.log('PASS search production UI: eight combinations; ' + output);
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  try{for(const width of[1200,390])for(const language of['zh-CN','en'])for(const theme of['light','dark']){window.setSize(width,950);await window.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language,theme}});await window.webContents.executeJavaScript('new Promise(async resolve=>{while(!window.fixtureReady)await new Promise(r=>setTimeout(r,10));resolve(true)})');for(const stage of['search','more','read']){await window.webContents.executeJavaScript('window.'+stage+'()');fs.writeFileSync(${JSON.stringify(output)}+'/'+stage+'-'+width+'-'+language+'-'+theme+'.png',(await window.webContents.capturePage()).toPNG())}const result=await window.webContents.executeJavaScript('window.finish()');cases.push({width,...result});console.log(JSON.stringify({width,language,theme,passed:result.passed}))}if(forbidden.length)throw Error('outside requests');fs.writeFileSync(${JSON.stringify(path.join(output, "results.json"))},JSON.stringify({cases,forbidden,completed:true},null,2));ok=true}catch(error){console.error(error.stack||error);fs.writeFileSync(${JSON.stringify(path.join(output, "failed.png"))},(await window.webContents.capturePage()).toPNG())}finally{window.destroy();if(ok)app.quit();else app.exit(1)}});`,
+  );
+  const child = spawn(require("electron"), [path.join(temp, "main.cjs")], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: path.join(temp, "home"),
+      TMPDIR: temp,
+      ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  const timer = setTimeout(() => child.kill("SIGTERM"), 60000);
+  const status = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  clearTimeout(timer);
+  assert.deepEqual(status, { code: 0, signal: null });
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(output, "results.json"), "utf8")).cases.length,
+    8,
+  );
+  console.log("PASS search production UI: eight combinations; " + output);
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

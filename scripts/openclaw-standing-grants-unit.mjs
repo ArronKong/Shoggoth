@@ -18,35 +18,37 @@ function negotiated(methods) {
 
 {
   const backend = new OpenClawBackend();
-  backend._acceptGatewayHello(negotiated([
-    "exec.approval.grants.list",
-    "exec.approval.grants.revoke",
-  ]));
+  backend._acceptGatewayHello(
+    negotiated(["exec.approval.grants.list", "exec.approval.grants.revoke"]),
+  );
   backend._connect = async () => {};
   const calls = [];
   backend.request = async (method, params) => {
     calls.push({ method, params });
     if (method === "exec.approval.grants.list") {
       return {
-        grants: [{
-          grantId: "grant-1",
-          mintedByApprovalId: "approval-1",
-          agentId: "main",
-          cronJobId: "cron-1",
-          cronJobName: "nightly",
-          command: "npm test",
-          cwd: "/workspace",
-          rawSecret: "must-not-cross-rest-boundary",
-          createdAtMs: 1,
-          expiresAtMs: 2,
-          revokedAtMs: null,
-          revokedBy: null,
-          lastUsedAtMs: null,
-          useCount: 0,
-        }, {
-          command: "invalid rows must be dropped",
-          rawSecret: "must-not-cross-rest-boundary",
-        }],
+        grants: [
+          {
+            grantId: "grant-1",
+            mintedByApprovalId: "approval-1",
+            agentId: "main",
+            cronJobId: "cron-1",
+            cronJobName: "nightly",
+            command: "npm test",
+            cwd: "/workspace",
+            rawSecret: "must-not-cross-rest-boundary",
+            createdAtMs: 1,
+            expiresAtMs: 2,
+            revokedAtMs: null,
+            revokedBy: null,
+            lastUsedAtMs: null,
+            useCount: 0,
+          },
+          {
+            command: "invalid rows must be dropped",
+            rawSecret: "must-not-cross-rest-boundary",
+          },
+        ],
       };
     }
     return {
@@ -115,26 +117,29 @@ function negotiated(methods) {
         calls.push({ method: "list", backendId, options });
         return {
           supported: true,
-          grants: [{
-            backendId: "spoofed",
-            grantId: "grant/with/slash",
-            mintedByApprovalId: "approval-2",
-            agentId: "main",
-            cronJobId: "cron-2",
-            cronJobName: "nightly",
-            command: "printenv SECRET",
-            cwd: "/sensitive/workspace",
-            rawSecret: "must-not-cross-rest-boundary",
-            createdAtMs: 10,
-            expiresAtMs: null,
-            revokedAtMs: null,
-            revokedBy: null,
-            lastUsedAtMs: 20,
-            useCount: 3,
-          }, {
-            command: "invalid rows must be dropped",
-            rawSecret: "must-not-cross-rest-boundary",
-          }],
+          grants: [
+            {
+              backendId: "spoofed",
+              grantId: "grant/with/slash",
+              mintedByApprovalId: "approval-2",
+              agentId: "main",
+              cronJobId: "cron-2",
+              cronJobName: "nightly",
+              command: "printenv SECRET",
+              cwd: "/sensitive/workspace",
+              rawSecret: "must-not-cross-rest-boundary",
+              createdAtMs: 10,
+              expiresAtMs: null,
+              revokedAtMs: null,
+              revokedBy: null,
+              lastUsedAtMs: 20,
+              useCount: 3,
+            },
+            {
+              command: "invalid rows must be dropped",
+              rawSecret: "must-not-cross-rest-boundary",
+            },
+          ],
         };
       },
       async revokeStandingGrant(backendId, grantId) {
@@ -154,20 +159,22 @@ function negotiated(methods) {
     assert.equal(listed.status, 200);
     assert.deepEqual(await listed.json(), {
       supported: true,
-      grants: [{
-        backendId: "openclaw",
-        grantId: "grant/with/slash",
-        mintedByApprovalId: "approval-2",
-        agentId: "main",
-        cronJobId: "cron-2",
-        cronJobName: "nightly",
-        createdAtMs: 10,
-        expiresAtMs: null,
-        revokedAtMs: null,
-        revokedBy: null,
-        lastUsedAtMs: 20,
-        useCount: 3,
-      }],
+      grants: [
+        {
+          backendId: "openclaw",
+          grantId: "grant/with/slash",
+          mintedByApprovalId: "approval-2",
+          agentId: "main",
+          cronJobId: "cron-2",
+          cronJobName: "nightly",
+          createdAtMs: 10,
+          expiresAtMs: null,
+          revokedAtMs: null,
+          revokedBy: null,
+          lastUsedAtMs: 20,
+          useCount: 3,
+        },
+      ],
     });
 
     const revoked = await fetch(
@@ -196,7 +203,11 @@ function negotiated(methods) {
   try {
     const response = await fetch(`${server.url}/__api/approval-grants?backend=openclaw`);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { supported: false, reason: "unsupported", grants: [] });
+    assert.deepEqual(await response.json(), {
+      supported: false,
+      reason: "unsupported",
+      grants: [],
+    });
   } finally {
     await server.close();
   }

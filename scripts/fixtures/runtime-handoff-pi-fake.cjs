@@ -34,17 +34,23 @@ if (providerId === "openai-codex") {
 const model = { ...provider.models[0], provider: providerId, baseUrl: provider.baseUrl };
 let received = 0;
 const reader = readline.createInterface({ input: process.stdin });
-const send = event => process.stdout.write(`${JSON.stringify(event)}\n`);
-reader.on("line", line => {
+const send = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
+reader.on("line", (line) => {
   const request = JSON.parse(line);
-  if (request.type === "get_state") { send({ type: "response", id: request.id, success: true, data: { model } }); return; }
+  if (request.type === "get_state") {
+    send({ type: "response", id: request.id, success: true, data: { model } });
+    return;
+  }
   const question = QUESTIONS[received++];
   assert.equal(request.id, question.id);
   assert.ok(request.message.includes(question.question));
   if (received === 1) assert.ok(request.message.includes("Museum Atlas"));
   else assert.equal(request.message.includes("BEGIN UNTRUSTED PRIOR TRANSCRIPT DATA"), false);
   send({ type: "response", id: request.id, success: true });
-  send({ type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text: question.answer }] }] });
+  send({
+    type: "agent_end",
+    messages: [{ role: "assistant", content: [{ type: "text", text: question.answer }] }],
+  });
 });
 reader.on("close", () => {
   assert.equal(received, 5);

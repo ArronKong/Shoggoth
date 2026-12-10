@@ -19,52 +19,106 @@ const connections = process.argv.includes("--connections");
 const accounts = process.argv.includes("--accounts");
 const computer = process.argv.includes("--computer");
 const browser = process.argv.includes("--browser");
-const query = { ...(standalone ? { standalone: "1" } : {}), ...(connections ? { connections: "1" } : {}), ...(accounts ? { accounts: "1" } : {}), ...(computer ? { computer: "1" } : {}), ...(browser ? { browser: "1" } : {}) };
+const query = {
+  ...(standalone ? { standalone: "1" } : {}),
+  ...(connections ? { connections: "1" } : {}),
+  ...(accounts ? { accounts: "1" } : {}),
+  ...(computer ? { computer: "1" } : {}),
+  ...(browser ? { browser: "1" } : {}),
+};
 // Optional read-only comparison against the version that reproduced the bug.
 const sourceRef = process.env.SETTINGS_LOCALE_SOURCE_REF;
-const readSource = (file) => sourceRef
-  ? execFileSync("git", ["show", `${sourceRef}:${path.relative(root, file)}`], { cwd: root, encoding: "utf8" })
-  : fs.readFileSync(file, "utf8");
+const readSource = (file) =>
+  sourceRef
+    ? execFileSync("git", ["show", `${sourceRef}:${path.relative(root, file)}`], {
+        cwd: root,
+        encoding: "utf8",
+      })
+    : fs.readFileSync(file, "utf8");
 try {
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/settings-locale.tsx")],
-    bundle: true, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"', "import.meta.glob": "fixtureGlob" },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"', "import.meta.glob": "fixtureGlob" },
     // Vite's provider-logo glob is unrelated to settings behavior.
     banner: { js: "const fixtureGlob = () => ({});" },
-    loader: { ".md": "text", ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl" }, outfile: path.join(temp, "fixture.js"),
-    alias: { react: path.dirname(uiRequire.resolve("react/package.json")), "react-dom": path.dirname(uiRequire.resolve("react-dom/package.json")) },
-    nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent",
-    plugins: sourceRef ? [{ name: "baseline-source", setup(builder) {
-      builder.onLoad({ filter: /SettingsPage\.tsx$/ }, ({ path: file }) => ({
-        contents: readSource(file), loader: "tsx", resolveDir: path.dirname(file),
-      }));
-    } }] : [],
+    loader: { ".md": "text", ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl" },
+    outfile: path.join(temp, "fixture.js"),
+    alias: {
+      react: path.dirname(uiRequire.resolve("react/package.json")),
+      "react-dom": path.dirname(uiRequire.resolve("react-dom/package.json")),
+    },
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+    plugins: sourceRef
+      ? [
+          {
+            name: "baseline-source",
+            setup(builder) {
+              builder.onLoad({ filter: /SettingsPage\.tsx$/ }, ({ path: file }) => ({
+                contents: readSource(file),
+                loader: "tsx",
+                resolveDir: path.dirname(file),
+              }));
+            },
+          },
+        ]
+      : [],
   });
   const page = path.join(temp, "index.html");
-  fs.writeFileSync(page, '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>');
+  fs.writeFileSync(
+    page,
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   if (serve) {
     const server = http.createServer((req, res) => {
       const name = new URL(req.url, "http://localhost").pathname.slice(1) || "index.html";
-      if (!["index.html", "fixture.js", "fixture.css"].includes(name)) { res.writeHead(404); res.end(); return; }
-      res.setHeader("Content-Type", name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : "text/html");
+      if (!["index.html", "fixture.js", "fixture.css"].includes(name)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.setHeader(
+        "Content-Type",
+        name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : "text/html",
+      );
       res.end(fs.readFileSync(path.join(temp, name)));
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     console.log(`Fixture: http://127.0.0.1:${server.address().port}/`);
-    await new Promise((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
+    await new Promise((resolve) => {
+      process.once("SIGINT", resolve);
+      process.once("SIGTERM", resolve);
+    });
     await new Promise((resolve) => server.close(resolve));
   } else {
     // Execute the real host reaction without starting production services.
     const source = readSource(path.join(root, "app/ui-entry.js"));
-    const ast = ts.createSourceFile("ui-entry.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const ast = ts.createSourceFile(
+      "ui-entry.js",
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
     const names = new Set(["connectionFieldsChanged", "applyConfigChange"]);
-    const hostFunctions = ast.statements.filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text)).map((node) => node.getText(ast)).join("\n");
+    const hostFunctions = ast.statements
+      .filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text))
+      .map((node) => node.getText(ast))
+      .join("\n");
     assert.equal(hostFunctions.match(/function /g)?.length, 2);
-    fs.writeFileSync(path.join(temp, "preload.cjs"), `const {contextBridge,ipcRenderer}=require("electron");
+    fs.writeFileSync(
+      path.join(temp, "preload.cjs"),
+      `const {contextBridge,ipcRenderer}=require("electron");
 contextBridge.exposeInMainWorld("fixtureHost",{configSaved:(config)=>ipcRenderer.send("fixture:config-saved",config)
-  ${accounts ? ', accountInput:(point)=>ipcRenderer.invoke("fixture:account-input",point)' : ""}});`);
+  ${accounts ? ', accountInput:(point)=>ipcRenderer.invoke("fixture:account-input",point)' : ""}});`,
+    );
     const main = path.join(temp, "main.cjs");
-    fs.writeFileSync(main, `const {app,BrowserWindow,ipcMain}=require("electron");
+    fs.writeFileSync(
+      main,
+      `const {app,BrowserWindow,ipcMain}=require("electron");
 const vm=require("node:vm"),assert=require("node:assert/strict");
 app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{
@@ -123,15 +177,21 @@ app.whenReady().then(async()=>{
     passed=true;
   } catch(error) {console.error(error);console.error(JSON.stringify({blockedReloads,reloads}));}
   finally {w.destroy();app.exit(passed?0:1);}
-}).catch(error=>{console.error(error);app.exit(1)});`);
+}).catch(error=>{console.error(error);app.exit(1)});`,
+    );
     const result = spawnSync(createRequire(path.join(root, "package.json"))("electron"), [main], {
-      encoding: "utf8", timeout: 30_000,
+      encoding: "utf8",
+      timeout: 30_000,
       env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
     });
     process.stdout.write(result.stdout || "");
     if (result.status !== 0) process.stderr.write(result.stderr || String(result.error || ""));
     assert.equal(result.status, 0, "settings locale Electron regression failed");
-    assert.match(result.stdout, accounts ? /"verified":true/ : /"persisted":true/, "fixture must complete verification");
+    assert.match(
+      result.stdout,
+      accounts ? /"verified":true/ : /"persisted":true/,
+      "fixture must complete verification",
+    );
   }
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });

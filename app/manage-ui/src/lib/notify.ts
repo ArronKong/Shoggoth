@@ -11,9 +11,15 @@
 export type NotifyCategory = "chat" | "cron" | "task" | "proactive";
 
 export type TaskNotificationTarget = {
-  kind: "task"; backendId: string; taskId: string; boardId?: string; sessionKey?: string;
+  kind: "task";
+  backendId: string;
+  taskId: string;
+  boardId?: string;
+  sessionKey?: string;
 };
-export type NotifyTarget = string | TaskNotificationTarget
+export type NotifyTarget =
+  | string
+  | TaskNotificationTarget
   | { kind: "cron"; backendId: string; jobId: string }
   | { kind: "chat"; backendId: string; agentId: string; sessionKey: string };
 
@@ -53,7 +59,10 @@ export function agentOf(key: string): string {
 // something I drove from the UI) vs channel/cron/internal (handled elsewhere or
 // not "me"). Mirrors the conventions used in ChatPage.
 export function sessionTailKind(key: string): "chat" | "cron" | "channel" | "internal" {
-  const tail = String(key || "").split(":").slice(2).join(":");
+  const tail = String(key || "")
+    .split(":")
+    .slice(2)
+    .join(":");
   if (/^cron/i.test(tail)) return "cron";
   if (/^(sub-?agent|dream|dashboard:inspiration-)/i.test(tail)) return "internal";
   if (/^telegram/i.test(tail)) return "channel";
@@ -70,7 +79,8 @@ export function extractAssistantText(message: unknown): string {
   let text = "";
   if (Array.isArray(m.content)) {
     for (const c of m.content as Array<{ type?: string; text?: string }>) {
-      if (c && c.type !== "thinking" && c.type !== "toolCall" && typeof c.text === "string") text += c.text;
+      if (c && c.type !== "thinking" && c.type !== "toolCall" && typeof c.text === "string")
+        text += c.text;
     }
   } else if (typeof m.content === "string") {
     text = m.content;
@@ -89,22 +99,41 @@ export function snippet(s: string, max = 120): string {
 // their own apps.
 export function chatNotificationFor(message: unknown, sessionKey: string): NotifyPayload | null {
   if (message && typeof message === "object" && "shoggoth" in message) {
-    const meta = message.shoggoth as { source?: string; notificationCategory?: string; proactiveNotice?: unknown } | null;
+    const meta = message.shoggoth as {
+      source?: string;
+      notificationCategory?: string;
+      proactiveNotice?: unknown;
+    } | null;
     const source = meta?.source;
-    if (source === "cron" || source === "inspiration" || source === "proactive" || meta?.notificationCategory === "proactive" || meta?.proactiveNotice) return null;
+    if (
+      source === "cron" ||
+      source === "inspiration" ||
+      source === "proactive" ||
+      meta?.notificationCategory === "proactive" ||
+      meta?.proactiveNotice
+    )
+      return null;
   }
   if (sessionTailKind(sessionKey) !== "chat") return null;
   const m = message as { stopReason?: string; isError?: boolean } | null;
   if (m?.stopReason === "error" || m?.isError) return null;
   const text = extractAssistantText(message);
   if (!text || HEARTBEAT.test(text)) return null;
-  return { category: "chat", title: cap(agentOf(sessionKey)) || "OpenClaw", body: snippet(text), target: sessionKey };
+  return {
+    category: "chat",
+    title: cap(agentOf(sessionKey)) || "OpenClaw",
+    body: snippet(text),
+    target: sessionKey,
+  };
 }
 
 // Fire a notification through the best available channel. In Electron the main
 // process re-gates authoritatively (config toggle + window focus); the optional
 // onClick is only used by the Web fallback (Electron routes clicks via IPC).
-export async function fireNotification(p: NotifyPayload, opts?: { onClick?: () => void }): Promise<boolean> {
+export async function fireNotification(
+  p: NotifyPayload,
+  opts?: { onClick?: () => void },
+): Promise<boolean> {
   const d = desktop();
   if (d?.notify) {
     try {
@@ -121,7 +150,11 @@ export async function fireNotification(p: NotifyPayload, opts?: { onClick?: () =
       const n = new Notification(p.title, { body: p.body });
       if (opts?.onClick) {
         n.onclick = () => {
-          try { window.focus(); } catch { /* ignore */ }
+          try {
+            window.focus();
+          } catch {
+            /* ignore */
+          }
           opts.onClick?.();
         };
       }

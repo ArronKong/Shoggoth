@@ -69,7 +69,9 @@ function failSoftSyncCall(backend, method, ...args) {
       // Attach a rejection handler even though this violates the sync contract;
       // otherwise merely skipping the value would create an unhandled rejection.
       void Promise.resolve(value).catch(() => {});
-      console.error(`[registry] ${backend.id} ${method} returned a Promise; expected a synchronous result`);
+      console.error(
+        `[registry] ${backend.id} ${method} returned a Promise; expected a synchronous result`,
+      );
       return { ok: false, value: undefined };
     }
     return { ok: true, value };
@@ -114,13 +116,17 @@ class BackendRegistry extends EventEmitter {
    */
   setDisabledBackendsProvider(fn) {
     this._getDisabledIds = typeof fn === "function" ? fn : null;
-    for (const backend of this.backends.values()) backend.setDisabledBackendsProvider?.(this._getDisabledIds);
+    for (const backend of this.backends.values())
+      backend.setDisabledBackendsProvider?.(this._getDisabledIds);
   }
 
   setInspirationOwner(owner) {
     this._inspirationOwner = owner || null;
     for (const backend of this.backends.values()) {
-      if (["openclaw", "hermes"].includes(backend.id) && typeof backend.setInspirationOwner === "function") {
+      if (
+        ["openclaw", "hermes"].includes(backend.id) &&
+        typeof backend.setInspirationOwner === "function"
+      ) {
         backend.setInspirationOwner(this._inspirationOwner);
       }
     }
@@ -133,9 +139,19 @@ class BackendRegistry extends EventEmitter {
 
   async chatSecretRequest(action, input) {
     const agentId = /^agent:([^:]+):.+$/u.exec(String(input?.sessionKey || ""))?.[1];
-    const backend = agentId && (this.route(agentId) || (!this.claimsAgentId(agentId) ? this.getBackend("openclaw") : null));
-    if (!backend || !this._chatSecretOwner?.chatSecretRequest) throw Object.assign(new Error(require("./chat-secret-contract").SECRET_MESSAGES.SECRET_PROCESSING_UNAVAILABLE), { code: "SECRET_PROCESSING_UNAVAILABLE" });
-    return this._chatSecretOwner.chatSecretRequest(action, { ...input, backendId: backend.id, agentId });
+    const backend =
+      agentId &&
+      (this.route(agentId) || (!this.claimsAgentId(agentId) ? this.getBackend("openclaw") : null));
+    if (!backend || !this._chatSecretOwner?.chatSecretRequest)
+      throw Object.assign(
+        new Error(require("./chat-secret-contract").SECRET_MESSAGES.SECRET_PROCESSING_UNAVAILABLE),
+        { code: "SECRET_PROCESSING_UNAVAILABLE" },
+      );
+    return this._chatSecretOwner.chatSecretRequest(action, {
+      ...input,
+      backendId: backend.id,
+      agentId,
+    });
   }
 
   _requireInspirationOwner() {
@@ -147,10 +163,18 @@ class BackendRegistry extends EventEmitter {
     return this._inspirationOwner;
   }
 
-  listInspirations(query) { return this._requireInspirationOwner().listInspirations(query); }
-  getInspirationCounts() { return this._requireInspirationOwner().getInspirationCounts(); }
-  proactiveCall(method, params) { return this._requireInspirationOwner().proactiveCall(method, params); }
-  webSettingsCall(method, params) { return this._requireInspirationOwner().webSettingsCall(method, params); }
+  listInspirations(query) {
+    return this._requireInspirationOwner().listInspirations(query);
+  }
+  getInspirationCounts() {
+    return this._requireInspirationOwner().getInspirationCounts();
+  }
+  proactiveCall(method, params) {
+    return this._requireInspirationOwner().proactiveCall(method, params);
+  }
+  webSettingsCall(method, params) {
+    return this._requireInspirationOwner().webSettingsCall(method, params);
+  }
 
   // 群聊由同一个共享产品 owner 持有；成员可来自不同后端，群本身不属于任何单个后端。
   _requireGroupChatOwner() {
@@ -161,39 +185,102 @@ class BackendRegistry extends EventEmitter {
     }
     return this._inspirationOwner;
   }
-  listGroupChats(opts) { return this._requireGroupChatOwner().listGroupChats(opts); }
-  listGroupChatHostMembers() { return this._requireGroupChatOwner().listGroupChatHostMembers(); }
-  testGroupChatHost(peer) { return this._requireGroupChatOwner().testGroupChatHost(peer); }
-  getGroupChat(id) { return this._requireGroupChatOwner().getGroupChat(id); }
-  createGroupChat(input) { return this._requireGroupChatOwner().createGroupChat(input); }
-  updateGroupChat(id, input) { return this._requireGroupChatOwner().updateGroupChat(id, input); }
-  deleteGroupChat(id, input) { return this._requireGroupChatOwner().deleteGroupChat(id, input); }
-  addGroupChatMember(id, input) { return this._requireGroupChatOwner().addGroupChatMember(id, input); }
-  updateGroupChatMembers(id, input) { return this._requireGroupChatOwner().updateGroupChatMembers(id, input); }
-  getGroupChatMemberModels(id, memberId) { return this._requireGroupChatOwner().getGroupChatMemberModels(id, memberId); }
-  setGroupChatMemberModel(id, input) { return this._requireGroupChatOwner().setGroupChatMemberModel(id, input); }
-  removeGroupChatMember(id, input) { return this._requireGroupChatOwner().removeGroupChatMember(id, input); }
-  getGroupChatMemberRole(id, memberId, query) { return this._requireGroupChatOwner().getGroupChatMemberRole(id, memberId, query); }
-  getGroupChatMemberRoleHistory(id, memberId, query) { return this._requireGroupChatOwner().getGroupChatMemberRoleHistory(id, memberId, query); }
-  listGroupChatMessages(id, query) { return this._requireGroupChatOwner().listGroupChatMessages(id, query); }
-  searchGroupChatMessages(id, query) { return this._requireGroupChatOwner().searchGroupChatMessages(id, query); }
-  readGroupChatMessage(id, query) { return this._requireGroupChatOwner().readGroupChatMessage(id, query); }
-  reconcileGroupChatExecution(id, input) { return this._requireGroupChatOwner().reconcileGroupChatExecution(id, input); }
-  sendGroupChatMessage(id, input) { return this._requireGroupChatOwner().sendGroupChatMessage(id, input); }
-  lookupGroupChatSend(id, query) { return this._requireGroupChatOwner().lookupGroupChatSend(id, query); }
-  stopGroupChatDiscussion(id) { return this._requireGroupChatOwner().stopGroupChatDiscussion(id); }
-  stopGroupChatMember(id, input) { return this._requireGroupChatOwner().stopGroupChatMember(id, input); }
-  retryGroupChatTurn(id, input) { return this._requireGroupChatOwner().retryGroupChatTurn(id, input); }
-  respondGroupChatInteraction(id, input) { return this._requireGroupChatOwner().respondGroupChatInteraction(id, input); }
-  getGroupChatDiagnostics() { return this._requireGroupChatOwner().getGroupChatDiagnostics(); }
-  getInspirationGrowth() { return this._requireInspirationOwner().getInspirationGrowth(); }
+  listGroupChats(opts) {
+    return this._requireGroupChatOwner().listGroupChats(opts);
+  }
+  listGroupChatHostMembers() {
+    return this._requireGroupChatOwner().listGroupChatHostMembers();
+  }
+  testGroupChatHost(peer) {
+    return this._requireGroupChatOwner().testGroupChatHost(peer);
+  }
+  getGroupChat(id) {
+    return this._requireGroupChatOwner().getGroupChat(id);
+  }
+  createGroupChat(input) {
+    return this._requireGroupChatOwner().createGroupChat(input);
+  }
+  updateGroupChat(id, input) {
+    return this._requireGroupChatOwner().updateGroupChat(id, input);
+  }
+  deleteGroupChat(id, input) {
+    return this._requireGroupChatOwner().deleteGroupChat(id, input);
+  }
+  addGroupChatMember(id, input) {
+    return this._requireGroupChatOwner().addGroupChatMember(id, input);
+  }
+  updateGroupChatMembers(id, input) {
+    return this._requireGroupChatOwner().updateGroupChatMembers(id, input);
+  }
+  getGroupChatMemberModels(id, memberId) {
+    return this._requireGroupChatOwner().getGroupChatMemberModels(id, memberId);
+  }
+  setGroupChatMemberModel(id, input) {
+    return this._requireGroupChatOwner().setGroupChatMemberModel(id, input);
+  }
+  removeGroupChatMember(id, input) {
+    return this._requireGroupChatOwner().removeGroupChatMember(id, input);
+  }
+  getGroupChatMemberRole(id, memberId, query) {
+    return this._requireGroupChatOwner().getGroupChatMemberRole(id, memberId, query);
+  }
+  getGroupChatMemberRoleHistory(id, memberId, query) {
+    return this._requireGroupChatOwner().getGroupChatMemberRoleHistory(id, memberId, query);
+  }
+  listGroupChatMessages(id, query) {
+    return this._requireGroupChatOwner().listGroupChatMessages(id, query);
+  }
+  searchGroupChatMessages(id, query) {
+    return this._requireGroupChatOwner().searchGroupChatMessages(id, query);
+  }
+  readGroupChatMessage(id, query) {
+    return this._requireGroupChatOwner().readGroupChatMessage(id, query);
+  }
+  reconcileGroupChatExecution(id, input) {
+    return this._requireGroupChatOwner().reconcileGroupChatExecution(id, input);
+  }
+  sendGroupChatMessage(id, input) {
+    return this._requireGroupChatOwner().sendGroupChatMessage(id, input);
+  }
+  lookupGroupChatSend(id, query) {
+    return this._requireGroupChatOwner().lookupGroupChatSend(id, query);
+  }
+  stopGroupChatDiscussion(id) {
+    return this._requireGroupChatOwner().stopGroupChatDiscussion(id);
+  }
+  stopGroupChatMember(id, input) {
+    return this._requireGroupChatOwner().stopGroupChatMember(id, input);
+  }
+  retryGroupChatTurn(id, input) {
+    return this._requireGroupChatOwner().retryGroupChatTurn(id, input);
+  }
+  respondGroupChatInteraction(id, input) {
+    return this._requireGroupChatOwner().respondGroupChatInteraction(id, input);
+  }
+  getGroupChatDiagnostics() {
+    return this._requireGroupChatOwner().getGroupChatDiagnostics();
+  }
+  getInspirationGrowth() {
+    return this._requireInspirationOwner().getInspirationGrowth();
+  }
   async updateInspirationGrowth(input) {
-    const { validateInspirationServiceParams } = require("../agent-service/inspiration-service-protocol");
+    const {
+      validateInspirationServiceParams,
+    } = require("../agent-service/inspiration-service-protocol");
     validateInspirationServiceParams("inspiration.growth.set", input);
     if (input.enabled) {
       const { agents } = await this.getInspirationAgents();
-      if (input.executors.some(value => !agents.some(agent => agent.id === value.agentId
-        && agent.backendId === value.backendId && agent.capabilities.execute))) {
+      if (
+        input.executors.some(
+          (value) =>
+            !agents.some(
+              (agent) =>
+                agent.id === value.agentId &&
+                agent.backendId === value.backendId &&
+                agent.capabilities.execute,
+            ),
+        )
+      ) {
         const error = new Error("所选执行者当前不可用，请重新选择 Agent");
         error.code = "INSPIRATION_UNSUPPORTED";
         throw error;
@@ -201,20 +288,48 @@ class BackendRegistry extends EventEmitter {
     }
     return this._requireInspirationOwner().updateInspirationGrowth(input);
   }
-  getInspiration(id) { return this._requireInspirationOwner().getInspiration(id); }
-  createInspiration(input) { return this._requireInspirationOwner().createInspiration(input); }
-  importInspirations(input) { return this._requireInspirationOwner().importInspirations(input); }
-  writeInspirationMedia(input) { return this._requireInspirationOwner().writeInspirationMedia(input); }
-  referenceChatLocalFile(input) { return this._requireInspirationOwner().referenceChatLocalFile(input); }
-  chatLocalFilePath(id) { return this._requireInspirationOwner().chatLocalFilePath(id); }
-  readInspirationMedia(input) { return this._requireInspirationOwner().readInspirationMedia(input); }
-  updateInspiration(id, input) { return this._requireInspirationOwner().updateInspiration(id, input); }
-  deleteInspiration(id, input) { return this._requireInspirationOwner().deleteInspiration(id, input); }
-  getInspirationExecutions(id, query) { return this._requireInspirationOwner().getInspirationExecutions(id, query); }
-  getInspirationActivity(id, runId) { return require("./inspiration-activity").loadInspirationActivity(this, id, runId); }
-  getIdleInspirationAgents() { return require("./inspiration-presence").loadIdleInspirationAgents(this); }
-  respondInspiration(id, input) { return this._requireInspirationOwner().respondInspiration(id, input); }
-  cancelInspiration(id, input) { return this._requireInspirationOwner().cancelInspiration(id, input); }
+  getInspiration(id) {
+    return this._requireInspirationOwner().getInspiration(id);
+  }
+  createInspiration(input) {
+    return this._requireInspirationOwner().createInspiration(input);
+  }
+  importInspirations(input) {
+    return this._requireInspirationOwner().importInspirations(input);
+  }
+  writeInspirationMedia(input) {
+    return this._requireInspirationOwner().writeInspirationMedia(input);
+  }
+  referenceChatLocalFile(input) {
+    return this._requireInspirationOwner().referenceChatLocalFile(input);
+  }
+  chatLocalFilePath(id) {
+    return this._requireInspirationOwner().chatLocalFilePath(id);
+  }
+  readInspirationMedia(input) {
+    return this._requireInspirationOwner().readInspirationMedia(input);
+  }
+  updateInspiration(id, input) {
+    return this._requireInspirationOwner().updateInspiration(id, input);
+  }
+  deleteInspiration(id, input) {
+    return this._requireInspirationOwner().deleteInspiration(id, input);
+  }
+  getInspirationExecutions(id, query) {
+    return this._requireInspirationOwner().getInspirationExecutions(id, query);
+  }
+  getInspirationActivity(id, runId) {
+    return require("./inspiration-activity").loadInspirationActivity(this, id, runId);
+  }
+  getIdleInspirationAgents() {
+    return require("./inspiration-presence").loadIdleInspirationAgents(this);
+  }
+  respondInspiration(id, input) {
+    return this._requireInspirationOwner().respondInspiration(id, input);
+  }
+  cancelInspiration(id, input) {
+    return this._requireInspirationOwner().cancelInspiration(id, input);
+  }
   getExternalInspirationSessionRoute(input) {
     return this._inspirationOwner?.getExternalInspirationSessionRoute?.(input) ?? null;
   }
@@ -228,28 +343,50 @@ class BackendRegistry extends EventEmitter {
     const counts = new Map();
     // Bound each Service message without limiting the number of visible Agents.
     for (let offset = 0; offset < agents.length; offset += 50) {
-      const batch = agents.slice(offset, offset + 50).map(agent => ({ backendId: agent.backendId, agentId: agent.id }));
+      const batch = agents
+        .slice(offset, offset + 50)
+        .map((agent) => ({ backendId: agent.backendId, agentId: agent.id }));
       const result = await owner.getInspirationAgentStats(batch);
-      for (const agent of result.agents) counts.set(`${agent.backendId}/${agent.agentId}`, agent.executionCount);
+      for (const agent of result.agents)
+        counts.set(`${agent.backendId}/${agent.agentId}`, agent.executionCount);
     }
-    return { agents: agents.map(agent => ({ ...agent, executionCount: counts.get(`${agent.backendId}/${agent.id}`) || 0 }))
-      .sort((a, b) => b.executionCount - a.executionCount) };
+    return {
+      agents: agents
+        .map((agent) => ({
+          ...agent,
+          executionCount: counts.get(`${agent.backendId}/${agent.id}`) || 0,
+        }))
+        .sort((a, b) => b.executionCount - a.executionCount),
+    };
   }
 
   async getInspirationAgents() {
-    const groups = await Promise.all(this._activeBackends().map(async (backend) => {
-      try {
-        const agents = await backend.listAgents();
-        const capabilities = backend.getInspirationCapabilities();
-        const status = capabilities.execute
-          ? await backend.getStatus().catch(() => ({ connected: false })) : null;
-        return agents.map((agent) => ({ id: agent.id, name: agent.name || agent.id,
-          backendId: backend.id, backendName: backend.name,
-          capabilities: status && (!status.connected || (Array.isArray(status.info?.readyAgentIds)
-            && !status.info.readyAgentIds.includes(agent.id)))
-            ? { ...capabilities, execute: false, reason: "backend-unavailable" } : capabilities }));
-      } catch { return []; }
-    }));
+    const groups = await Promise.all(
+      this._activeBackends().map(async (backend) => {
+        try {
+          const agents = await backend.listAgents();
+          const capabilities = backend.getInspirationCapabilities();
+          const status = capabilities.execute
+            ? await backend.getStatus().catch(() => ({ connected: false }))
+            : null;
+          return agents.map((agent) => ({
+            id: agent.id,
+            name: agent.name || agent.id,
+            backendId: backend.id,
+            backendName: backend.name,
+            capabilities:
+              status &&
+              (!status.connected ||
+                (Array.isArray(status.info?.readyAgentIds) &&
+                  !status.info.readyAgentIds.includes(agent.id)))
+                ? { ...capabilities, execute: false, reason: "backend-unavailable" }
+                : capabilities,
+          }));
+        } catch {
+          return [];
+        }
+      }),
+    );
     return { agents: groups.flat() };
   }
 
@@ -264,11 +401,15 @@ class BackendRegistry extends EventEmitter {
   async getInspirationModels({ backendId, agentId }) {
     const protocol = require("../agent-service/inspiration-service-protocol");
     if (!protocol.validInspirationAgentRef({ backendId, agentId })) {
-      throw Object.assign(new Error(protocol.PUBLIC_MESSAGES.INSPIRATION_INVALID), { code: "INSPIRATION_INVALID" });
+      throw Object.assign(new Error(protocol.PUBLIC_MESSAGES.INSPIRATION_INVALID), {
+        code: "INSPIRATION_INVALID",
+      });
     }
     const backend = this._activeGet(backendId);
     if (backend?.getInspirationCapabilities().execute !== true) {
-      throw Object.assign(new Error(protocol.PUBLIC_MESSAGES.INSPIRATION_UNSUPPORTED), { code: "INSPIRATION_UNSUPPORTED" });
+      throw Object.assign(new Error(protocol.PUBLIC_MESSAGES.INSPIRATION_UNSUPPORTED), {
+        code: "INSPIRATION_UNSUPPORTED",
+      });
     }
     return backend.getInspirationModels(agentId);
   }
@@ -298,7 +439,7 @@ class BackendRegistry extends EventEmitter {
     const ids = status.info?.readyAgentIds;
     if (Array.isArray(ids)) return { ready: ids.includes(agentId) };
     const agents = await backend.listAgents().catch(() => []);
-    return { ready: agents.some(agent => agent.id === agentId) };
+    return { ready: agents.some((agent) => agent.id === agentId) };
   }
 
   /** @returns {Set<string>} 当前断开的后端 id（provider 失败视作全部启用）。 */
@@ -310,11 +451,15 @@ class BackendRegistry extends EventEmitter {
       for (const id of Array.isArray(ids) ? ids : []) {
         const backend = this._registeredGet(id);
         if (!backend) continue;
-        if (id !== backend.id) { disabled.add(id); continue; }
+        if (id !== backend.id) {
+          disabled.add(id);
+          continue;
+        }
         try {
-          const descriptor = typeof backend.getBackendDescriptor === "function"
-            ? backend.getBackendDescriptor()
-            : null;
+          const descriptor =
+            typeof backend.getBackendDescriptor === "function"
+              ? backend.getBackendDescriptor()
+              : null;
           // Respect the same connection policy for native and external backends.
           // Legacy adapters without descriptors also honor disabledBackends.
           if (descriptor?.disconnectable !== false) disabled.add(id);
@@ -342,7 +487,9 @@ class BackendRegistry extends EventEmitter {
    */
   keepsRunningWhenDisconnected(backendId) {
     try {
-      return this._registeredGet(backendId)?.getBackendDescriptor()?.connectionMode === "builtin-service";
+      return (
+        this._registeredGet(backendId)?.getBackendDescriptor()?.connectionMode === "builtin-service"
+      );
     } catch {
       return false;
     }
@@ -354,14 +501,20 @@ class BackendRegistry extends EventEmitter {
    * @param {string} backendId
    */
   getServiceBackend(backendId) {
-    return this._activeGet(backendId)
-      || (this.keepsRunningWhenDisconnected(backendId) ? this._registeredGet(backendId) : null);
+    return (
+      this._activeGet(backendId) ||
+      (this.keepsRunningWhenDisconnected(backendId) ? this._registeredGet(backendId) : null)
+    );
   }
 
   /** Settings saved a connection change; each backend may react in place. */
   notifyConnectionsChanged() {
     for (const backend of this.backends.values()) {
-      try { backend.onConnectionsChanged?.(); } catch { /* one backend cannot block the others */ }
+      try {
+        backend.onConnectionsChanged?.();
+      } catch {
+        /* one backend cannot block the others */
+      }
     }
   }
 
@@ -413,22 +566,39 @@ class BackendRegistry extends EventEmitter {
     // Native facades share one Service. Select one capability owner; never sum
     // its counters once per facade or broadcast the same configuration write.
     const backend = this._activeBackends().find((candidate) => {
-      try { return candidate.getBackendDescriptor()?.surfaces?.nativeCapacity === true; }
-      catch { return false; }
+      try {
+        return candidate.getBackendDescriptor()?.surfaces?.nativeCapacity === true;
+      } catch {
+        return false;
+      }
     });
-    if (!backend) throw Object.assign(new Error("Native capacity is unavailable"), { code: "NATIVE_RUNTIME_CONFIG_UNAVAILABLE" });
+    if (!backend)
+      throw Object.assign(new Error("Native capacity is unavailable"), {
+        code: "NATIVE_RUNTIME_CONFIG_UNAVAILABLE",
+      });
     return backend;
   }
 
-  getNativeCapacity() { return this._nativeCapacityBackend().getNativeCapacity(); }
+  getNativeCapacity() {
+    return this._nativeCapacityBackend().getNativeCapacity();
+  }
 
   async getRuntimeStatuses(options) {
-    return (await Promise.all([...this.backends.values()].map(async (backend) => {
-      try {
-        if (backend.getBackendDescriptor()?.surfaces?.runtimeStatus !== true) return [];
-        return (await backend.getRuntimeStatuses(options)).map(row => ({ ...row, backendId: backend.id }));
-      } catch { return []; }
-    }))).flat();
+    return (
+      await Promise.all(
+        [...this.backends.values()].map(async (backend) => {
+          try {
+            if (backend.getBackendDescriptor()?.surfaces?.runtimeStatus !== true) return [];
+            return (await backend.getRuntimeStatuses(options)).map((row) => ({
+              ...row,
+              backendId: backend.id,
+            }));
+          } catch {
+            return [];
+          }
+        }),
+      )
+    ).flat();
   }
 
   _runtimeCliBackend(backendId) {
@@ -438,45 +608,83 @@ class BackendRegistry extends EventEmitter {
     return backend;
   }
 
-  getRuntimeCliVersion(backendId, params) { return this._runtimeCliBackend(backendId).getRuntimeCliVersion(params); }
-  updateRuntimeCli(backendId, params) { return this._runtimeCliBackend(backendId).updateRuntimeCli(params); }
+  getRuntimeCliVersion(backendId, params) {
+    return this._runtimeCliBackend(backendId).getRuntimeCliVersion(params);
+  }
+  updateRuntimeCli(backendId, params) {
+    return this._runtimeCliBackend(backendId).updateRuntimeCli(params);
+  }
 
   async getRuntimeCliLocations() {
-    return (await Promise.all([...this.backends.values()].map(async (backend) => {
-      try {
-        if (backend.getBackendDescriptor()?.surfaces?.runtimeStatus !== true) return [];
-        return (await backend.getRuntimeCliLocations()).map(row => ({ ...row, backendId: backend.id }));
-      } catch { return []; }
-    }))).flat();
+    return (
+      await Promise.all(
+        [...this.backends.values()].map(async (backend) => {
+          try {
+            if (backend.getBackendDescriptor()?.surfaces?.runtimeStatus !== true) return [];
+            return (await backend.getRuntimeCliLocations()).map((row) => ({
+              ...row,
+              backendId: backend.id,
+            }));
+          } catch {
+            return [];
+          }
+        }),
+      )
+    ).flat();
   }
 
   applyNativeRuntimeConfig(projection) {
     return this._nativeCapacityBackend().applyNativeRuntimeConfig(projection);
   }
   _nativeMemoryConfigBackend() {
-    const backend = this._activeBackends().find(candidate => {
-      try { return candidate.getBackendDescriptor()?.surfaces?.nativeMemoryConfig === true; }
-      catch { return false; }
+    const backend = this._activeBackends().find((candidate) => {
+      try {
+        return candidate.getBackendDescriptor()?.surfaces?.nativeMemoryConfig === true;
+      } catch {
+        return false;
+      }
     });
-    if (!backend) throw Object.assign(new Error("Memory configuration is unavailable"), { code: "NATIVE_MEMORY_CONFIG_UNAVAILABLE" });
+    if (!backend)
+      throw Object.assign(new Error("Memory configuration is unavailable"), {
+        code: "NATIVE_MEMORY_CONFIG_UNAVAILABLE",
+      });
     return backend;
   }
-  applyNativeMemoryConfig(projection) { return this._nativeMemoryConfigBackend().applyNativeMemoryConfig(projection); }
-  getNativeMemoryContext() { return this._nativeMemoryConfigBackend().getNativeMemoryContext(); }
+  applyNativeMemoryConfig(projection) {
+    return this._nativeMemoryConfigBackend().applyNativeMemoryConfig(projection);
+  }
+  getNativeMemoryContext() {
+    return this._nativeMemoryConfigBackend().getNativeMemoryContext();
+  }
   _nativeMemorySharingConfigBackend() {
-    const backend = this._activeBackends().find(candidate => {
-      try { return candidate.getBackendDescriptor()?.surfaces?.nativeMemorySharingConfig === true; }
-      catch { return false; }
+    const backend = this._activeBackends().find((candidate) => {
+      try {
+        return candidate.getBackendDescriptor()?.surfaces?.nativeMemorySharingConfig === true;
+      } catch {
+        return false;
+      }
     });
-    if (!backend) throw Object.assign(new Error("Memory sharing configuration is unavailable"), { code: "NATIVE_MEMORY_SHARING_UNAVAILABLE" });
+    if (!backend)
+      throw Object.assign(new Error("Memory sharing configuration is unavailable"), {
+        code: "NATIVE_MEMORY_SHARING_UNAVAILABLE",
+      });
     return backend;
   }
-  applyNativeMemorySharingConfig(projection) { return this._nativeMemorySharingConfigBackend().applyNativeMemorySharingConfig(projection); }
-  getNativeMemorySharingContext() { return this._nativeMemorySharingConfigBackend().getNativeMemorySharingContext(); }
-  getMemoryProviderOwners(input) { return this._nativeMemoryConfigBackend().getMemoryProviderOwners(input); }
-  applyMemoryProviderOwner(input) { return this._nativeMemoryConfigBackend().applyMemoryProviderOwner(input); }
-  recoverMemoryProviderOwner(input) { return this._nativeMemoryConfigBackend().recoverMemoryProviderOwner(input); }
-
+  applyNativeMemorySharingConfig(projection) {
+    return this._nativeMemorySharingConfigBackend().applyNativeMemorySharingConfig(projection);
+  }
+  getNativeMemorySharingContext() {
+    return this._nativeMemorySharingConfigBackend().getNativeMemorySharingContext();
+  }
+  getMemoryProviderOwners(input) {
+    return this._nativeMemoryConfigBackend().getMemoryProviderOwners(input);
+  }
+  applyMemoryProviderOwner(input) {
+    return this._nativeMemoryConfigBackend().applyMemoryProviderOwner(input);
+  }
+  recoverMemoryProviderOwner(input) {
+    return this._nativeMemoryConfigBackend().recoverMemoryProviderOwner(input);
+  }
 
   /**
    * Register a backend. Must be called before start().
@@ -492,11 +700,18 @@ class BackendRegistry extends EventEmitter {
     this.backends.set(backend.id, backend);
     backend.setDisabledBackendsProvider?.(this._getDisabledIds);
     backend.setChatSecretOwner?.(this._chatSecretOwner);
-    if (["openclaw", "hermes"].includes(backend.id) && typeof backend.setInspirationOwner === "function") {
+    if (
+      ["openclaw", "hermes"].includes(backend.id) &&
+      typeof backend.setInspirationOwner === "function"
+    ) {
       backend.setInspirationOwner(this._inspirationOwner);
     }
     if (this._dashboardJournal && typeof backend.attachDashboardJournal === "function") {
-      try { backend.attachDashboardJournal(this._dashboardJournal); } catch { /* 可选能力 */ }
+      try {
+        backend.attachDashboardJournal(this._dashboardJournal);
+      } catch {
+        /* 可选能力 */
+      }
     }
     console.log(`[registry] registered backend: ${backend.id}`);
   }
@@ -509,7 +724,11 @@ class BackendRegistry extends EventEmitter {
     this._dashboardJournal = journal || null;
     for (const backend of this.backends.values()) {
       if (typeof backend.attachDashboardJournal === "function") {
-        try { backend.attachDashboardJournal(journal); } catch { /* 可选能力 */ }
+        try {
+          backend.attachDashboardJournal(journal);
+        } catch {
+          /* 可选能力 */
+        }
       }
     }
   }
@@ -543,7 +762,11 @@ class BackendRegistry extends EventEmitter {
   /** 45s 健康采样定时器（启动即采一轮）；stop() 清理。 */
   startDashboardHealthSampler({ intervalMs = 45000 } = {}) {
     if (this._healthSamplerTimer) return;
-    const tick = () => { this.sampleDashboardHealthOnce().catch(() => { /* 采样绝不抛 */ }); };
+    const tick = () => {
+      this.sampleDashboardHealthOnce().catch(() => {
+        /* 采样绝不抛 */
+      });
+    };
     tick();
     this._healthSamplerTimer = setInterval(tick, intervalMs);
     if (typeof this._healthSamplerTimer.unref === "function") this._healthSamplerTimer.unref();
@@ -565,7 +788,8 @@ class BackendRegistry extends EventEmitter {
   async start(backendId) {
     const results = new Map();
     const backends = (backendId === undefined ? [...this.backends.keys()] : [backendId])
-      .map((id) => this.getServiceBackend(id)).filter(Boolean);
+      .map((id) => this.getServiceBackend(id))
+      .filter(Boolean);
     await Promise.all(
       backends.map(async (backend) => {
         // 分阶段启动的后端（Hermes 每 profile 一个 dashboard 进程）每就绪一批就
@@ -606,7 +830,9 @@ class BackendRegistry extends EventEmitter {
           // 后端异步 ready 后主动通知上层。UI 首轮 agents.list 可能早于
           // Hermes 等慢启动后端完成，事件让 proxy 可以触发一次轻量刷新。
           const finalAgentIds = JSON.stringify(
-            failSoftSyncRows(backend, "getAgents").map((agent) => agent?.id).filter(Boolean),
+            failSoftSyncRows(backend, "getAgents")
+              .map((agent) => agent?.id)
+              .filter(Boolean),
           );
           if (ok && finalAgentIds !== lastReadyAgentIds) emitReady();
         } catch (err) {
@@ -670,9 +896,15 @@ class BackendRegistry extends EventEmitter {
   }
 
   async listBackgroundTaskApprovals() {
-    const results = await Promise.all(this._activeBackends().map(async (backend) => {
-      try { return await backend.listBackgroundTaskApprovals(); } catch { return []; }
-    }));
+    const results = await Promise.all(
+      this._activeBackends().map(async (backend) => {
+        try {
+          return await backend.listBackgroundTaskApprovals();
+        } catch {
+          return [];
+        }
+      }),
+    );
     return results.flat();
   }
 
@@ -681,7 +913,11 @@ class BackendRegistry extends EventEmitter {
   }
 
   async getBackgroundTaskChatPage(sessionKey, taskId, options = {}) {
-    return this.#backgroundTaskOwner(sessionKey).getBackgroundTaskChatPage(sessionKey, taskId, options);
+    return this.#backgroundTaskOwner(sessionKey).getBackgroundTaskChatPage(
+      sessionKey,
+      taskId,
+      options,
+    );
   }
 
   async controlBackgroundTask(sessionKey, taskId, input) {
@@ -691,19 +927,29 @@ class BackendRegistry extends EventEmitter {
   /** An enabled namespace owner can verify a saved chat before publishing its roster. */
   async getChatHistoryPage(sessionKey, options = {}) {
     const agentId = /^agent:([^:]+):.+$/u.exec(String(sessionKey || ""))?.[1];
-    const backend = agentId && (this.route(agentId)
-      || (!this.claimsAgentId(agentId) ? this.getBackend("openclaw") : null));
+    const backend =
+      agentId &&
+      (this.route(agentId) || (!this.claimsAgentId(agentId) ? this.getBackend("openclaw") : null));
     if (!backend) {
-      const owner = agentId && this._activeBackends().find(candidate =>
-        failSoftSyncCall(candidate, "claimsAgentId", agentId).value === true);
+      const owner =
+        agentId &&
+        this._activeBackends().find(
+          (candidate) => failSoftSyncCall(candidate, "claimsAgentId", agentId).value === true,
+        );
       if (owner?.getStartupHistoryPage) {
         const payload = await owner.getStartupHistoryPage(sessionKey, options);
         if (this.getBackend(owner.id) === owner) return { payload, observer: owner };
       }
       throw Object.assign(new Error("会话后端暂不可用"), { code: "BACKEND_NOT_READY" });
     }
-    const bridge = ["openclaw", "hermes"].includes(backend.id) && this.hasExternalInspirationSessionBridge()
-      ? await this.getExternalInspirationSessionRoute({ backendId: backend.id, agentId, sessionKey }) : null;
+    const bridge =
+      ["openclaw", "hermes"].includes(backend.id) && this.hasExternalInspirationSessionBridge()
+        ? await this.getExternalInspirationSessionRoute({
+            backendId: backend.id,
+            agentId,
+            sessionKey,
+          })
+        : null;
     const page = await backend.getHistoryPage(sessionKey, options);
     const payload = bridge?.projectHistory ? await bridge.projectHistory(page) : page;
     return { payload, observer: bridge || backend };
@@ -743,18 +989,24 @@ class BackendRegistry extends EventEmitter {
 
   /** Chat roster, with explicit ownership and incomplete backend partitions. */
   aggregateAgentSnapshot() {
-    const agents = [], incompleteBackends = [];
+    const agents = [],
+      incompleteBackends = [];
     for (const backend of this._activeBackends()) {
       try {
-        const snapshot = typeof backend.getAgentsSnapshot === "function"
-          ? backend.getAgentsSnapshot()
-          : { agents: backend.getAgents(), complete: true };
-        if (!Array.isArray(snapshot?.agents)
-          || snapshot.agents.some(agent => !agent || typeof agent.id !== "string" || !agent.id.trim())) {
+        const snapshot =
+          typeof backend.getAgentsSnapshot === "function"
+            ? backend.getAgentsSnapshot()
+            : { agents: backend.getAgents(), complete: true };
+        if (
+          !Array.isArray(snapshot?.agents) ||
+          snapshot.agents.some(
+            (agent) => !agent || typeof agent.id !== "string" || !agent.id.trim(),
+          )
+        ) {
           throw new Error("Invalid Agent roster");
         }
         if (snapshot.complete === false) incompleteBackends.push(backend.id);
-        agents.push(...snapshot.agents.map(agent => ({ ...agent, backendId: backend.id })));
+        agents.push(...snapshot.agents.map((agent) => ({ ...agent, backendId: backend.id })));
       } catch {
         incompleteBackends.push(backend.id);
       }
@@ -837,7 +1089,10 @@ class BackendRegistry extends EventEmitter {
       const result = await backend.listEnvironments();
       if (result?.supported !== true) {
         return {
-          ...unsupportedAdvancedSessionResult(advancedSessionFailureReason(result?.reason), result?.methods),
+          ...unsupportedAdvancedSessionResult(
+            advancedSessionFailureReason(result?.reason),
+            result?.methods,
+          ),
           environments: [],
           profiles: [],
         };
@@ -856,7 +1111,10 @@ class BackendRegistry extends EventEmitter {
       const result = await backend.describeSession(agentId, sessionKey);
       if (result?.supported !== true) {
         return {
-          ...unsupportedAdvancedSessionResult(advancedSessionFailureReason(result?.reason), result?.methods),
+          ...unsupportedAdvancedSessionResult(
+            advancedSessionFailureReason(result?.reason),
+            result?.methods,
+          ),
           session: null,
         };
       }
@@ -868,12 +1126,18 @@ class BackendRegistry extends EventEmitter {
   }
 
   _pageOwner() {
-    if (this._inspirationOwner && typeof this._inspirationOwner.listPages === "function"
-      && this._inspirationOwner.getBackendDescriptor?.().surfaces?.agentHarness === true) {
+    if (
+      this._inspirationOwner &&
+      typeof this._inspirationOwner.listPages === "function" &&
+      this._inspirationOwner.getBackendDescriptor?.().surfaces?.agentHarness === true
+    ) {
       return this._inspirationOwner;
     }
     for (const backend of this._activeBackends()) {
-      if (backend?.getBackendDescriptor?.().surfaces?.agentHarness === true && typeof backend.listPages === "function") {
+      if (
+        backend?.getBackendDescriptor?.().surfaces?.agentHarness === true &&
+        typeof backend.listPages === "function"
+      ) {
         return backend;
       }
     }
@@ -940,7 +1204,10 @@ class BackendRegistry extends EventEmitter {
       const result = await backend.listSessionBranches(agentId, sessionKey);
       if (result?.supported !== true) {
         return {
-          ...unsupportedAdvancedSessionResult(advancedSessionFailureReason(result?.reason), result?.methods),
+          ...unsupportedAdvancedSessionResult(
+            advancedSessionFailureReason(result?.reason),
+            result?.methods,
+          ),
           branches: [],
         };
       }
@@ -1213,12 +1480,22 @@ class BackendRegistry extends EventEmitter {
   }
 
   async selfImprovement(backendId, agentId, action, input = {}) {
-    const methods = { status: "getSelfImprovement", configure: "configureSelfImprovement", request: "requestSelfImprovement",
-      history: "getLearningHistory", skills: "getLearnedSkills", read: "readLearnedSkill",
-      change: "changeLearnedSkill", proposal: "readLearningProposal", resolve: "resolveLearningProposal" };
-    if (!Object.hasOwn(methods, action)) throw Object.assign(new Error("Invalid learning action"), { code: "LEARNING_INVALID" });
+    const methods = {
+      status: "getSelfImprovement",
+      configure: "configureSelfImprovement",
+      request: "requestSelfImprovement",
+      history: "getLearningHistory",
+      skills: "getLearnedSkills",
+      read: "readLearnedSkill",
+      change: "changeLearnedSkill",
+      proposal: "readLearningProposal",
+      resolve: "resolveLearningProposal",
+    };
+    if (!Object.hasOwn(methods, action))
+      throw Object.assign(new Error("Invalid learning action"), { code: "LEARNING_INVALID" });
     const backend = this._activeGet(backendId);
-    if (!backend) throw Object.assign(new Error("Backend unavailable"), { code: "LEARNING_UNAVAILABLE" });
+    if (!backend)
+      throw Object.assign(new Error("Backend unavailable"), { code: "LEARNING_UNAVAILABLE" });
     return backend[methods[action]](agentId, input);
   }
 
@@ -1232,18 +1509,31 @@ class BackendRegistry extends EventEmitter {
   /** Read-only plugin catalog page for one backend. */
   async getExternalPluginCatalog(backendId, query = {}) {
     const backend = this._activeGet(backendId);
-    const unavailable = reasonCode => ({ supported: false, reasonCode, items: [], nextCursor: null });
+    const unavailable = (reasonCode) => ({
+      supported: false,
+      reasonCode,
+      items: [],
+      nextCursor: null,
+    });
     if (!backend) return unavailable("BACKEND_UNAVAILABLE");
-    try { return await backend.getExternalPluginCatalog(query); }
-    catch (error) {
-      if (["PLUGIN_EXTERNAL_QUERY_INVALID", "PLUGIN_EXTERNAL_CATALOG_CHANGED"].includes(error?.code)) throw error;
+    try {
+      return await backend.getExternalPluginCatalog(query);
+    } catch (error) {
+      if (
+        ["PLUGIN_EXTERNAL_QUERY_INVALID", "PLUGIN_EXTERNAL_CATALOG_CHANGED"].includes(error?.code)
+      )
+        throw error;
       return unavailable("PLUGIN_EXTERNAL_UNAVAILABLE");
     }
   }
 
   async listExternalPluginCatalogs() {
-    return Promise.all(this._activeBackends().map(async backend => ({ backend: backend.id,
-      catalog: await this.getExternalPluginCatalog(backend.id) })));
+    return Promise.all(
+      this._activeBackends().map(async (backend) => ({
+        backend: backend.id,
+        catalog: await this.getExternalPluginCatalog(backend.id),
+      })),
+    );
   }
 
   /**
@@ -1335,31 +1625,54 @@ class BackendRegistry extends EventEmitter {
   async getFederatedKanban(opts = {}) {
     const errors = [];
     const targets = this._kanbanBackends();
-    const snapshots = await Promise.all(targets.map(async (target) => {
-      let boards = [];
-      let agents = [];
-      let workboard = null;
-      await Promise.all([
-        Promise.resolve().then(() => target.backend.listAgents()).then((rows) => {
-          agents = Array.isArray(rows) ? rows : [];
-        }).catch((err) => {
-          errors.push({ backendId: target.backend.id, stage: "agents", error: err?.message || String(err) });
-        }),
-        target.kind === "workboard"
-          ? Promise.resolve().then(() => target.backend.getTaskBoard({ includeArchived: true, readOnly: true })).then((board) => {
-              workboard = board && typeof board === "object" ? board : { columns: [] };
-            }).catch((err) => {
-              errors.push({ backendId: target.backend.id, stage: "board", error: err?.message || String(err) });
-              workboard = { columns: [] };
+    const snapshots = await Promise.all(
+      targets.map(async (target) => {
+        let boards = [];
+        let agents = [];
+        let workboard = null;
+        await Promise.all([
+          Promise.resolve()
+            .then(() => target.backend.listAgents())
+            .then((rows) => {
+              agents = Array.isArray(rows) ? rows : [];
             })
-          : Promise.resolve().then(() => target.backend.getBoards()).then((rows) => {
-              boards = Array.isArray(rows) ? rows : [];
-            }).catch((err) => {
-              errors.push({ backendId: target.backend.id, stage: "boards", error: err?.message || String(err) });
+            .catch((err) => {
+              errors.push({
+                backendId: target.backend.id,
+                stage: "agents",
+                error: err?.message || String(err),
+              });
             }),
-      ]);
-      return { ...target, boards, agents, workboard };
-    }));
+          target.kind === "workboard"
+            ? Promise.resolve()
+                .then(() => target.backend.getTaskBoard({ includeArchived: true, readOnly: true }))
+                .then((board) => {
+                  workboard = board && typeof board === "object" ? board : { columns: [] };
+                })
+                .catch((err) => {
+                  errors.push({
+                    backendId: target.backend.id,
+                    stage: "board",
+                    error: err?.message || String(err),
+                  });
+                  workboard = { columns: [] };
+                })
+            : Promise.resolve()
+                .then(() => target.backend.getBoards())
+                .then((rows) => {
+                  boards = Array.isArray(rows) ? rows : [];
+                })
+                .catch((err) => {
+                  errors.push({
+                    backendId: target.backend.id,
+                    stage: "boards",
+                    error: err?.message || String(err),
+                  });
+                }),
+        ]);
+        return { ...target, boards, agents, workboard };
+      }),
+    );
 
     const projectRows = [];
     for (const snapshot of snapshots) {
@@ -1409,50 +1722,62 @@ class BackendRegistry extends EventEmitter {
       projects = mergeProjectRows([], [{ key: "default", name: "Default" }]);
     }
     const requestedKey = normalizeProjectKey(opts.project || "default");
-    const selected = projects.find((project) => project.key === requestedKey)
-      || projects.find((project) => project.key === "default")
-      || projects[0];
+    const selected =
+      projects.find((project) => project.key === requestedKey) ||
+      projects.find((project) => project.key === "default") ||
+      projects[0];
     const snapshotById = new Map(snapshots.map((snapshot) => [snapshot.backend.id, snapshot]));
     const taskRows = [];
     const selectedSources = [];
 
-    await Promise.all(selected.sources.map(async (source) => {
-      const snapshot = snapshotById.get(source.backendId);
-      if (!snapshot) return;
-      let board = snapshot.workboard;
-      if (snapshot.kind !== "workboard") {
-        const boardSelector = snapshot.kind === "native" ? source.boardId : source.slug;
-        try {
-          board = await snapshot.backend.getTaskBoard({
-            includeArchived: true,
-            board: boardSelector,
-            readOnly: true,
-          });
-        } catch (err) {
-          errors.push({ backendId: source.backendId, stage: "board", error: err?.message || String(err) });
-          return;
+    await Promise.all(
+      selected.sources.map(async (source) => {
+        const snapshot = snapshotById.get(source.backendId);
+        if (!snapshot) return;
+        let board = snapshot.workboard;
+        if (snapshot.kind !== "workboard") {
+          const boardSelector = snapshot.kind === "native" ? source.boardId : source.slug;
+          try {
+            board = await snapshot.backend.getTaskBoard({
+              includeArchived: true,
+              board: boardSelector,
+              readOnly: true,
+            });
+          } catch (err) {
+            errors.push({
+              backendId: source.backendId,
+              stage: "board",
+              error: err?.message || String(err),
+            });
+            return;
+          }
         }
-      }
-      const sourceWithCapabilities = { ...source, capabilities: board?.capabilities || {} };
-      selectedSources.push(sourceWithCapabilities);
-      for (const task of (board?.columns || []).flatMap((column) => column.tasks || [])) {
-        const stored = this._kanbanProjectStore?.projectForTask(source.backendId, task.id);
-        if (snapshot.kind === "workboard" && taskProjectKey(task, stored) !== selected.key) continue;
-        taskRows.push(normalizeFederatedTask(task, sourceWithCapabilities, stored));
-      }
-    }));
+        const sourceWithCapabilities = { ...source, capabilities: board?.capabilities || {} };
+        selectedSources.push(sourceWithCapabilities);
+        for (const task of (board?.columns || []).flatMap((column) => column.tasks || [])) {
+          const stored = this._kanbanProjectStore?.projectForTask(source.backendId, task.id);
+          if (snapshot.kind === "workboard" && taskProjectKey(task, stored) !== selected.key)
+            continue;
+          taskRows.push(normalizeFederatedTask(task, sourceWithCapabilities, stored));
+        }
+      }),
+    );
 
-    const agents = snapshots.flatMap((snapshot) => snapshot.agents.map((agent) => ({
-      ...agent,
-      backendId: snapshot.backend.id,
-      backendName: snapshot.name,
-      sourceKind: snapshot.kind,
-      agentKey: agentIdentity(snapshot.backend.id, agent.id),
-    })));
+    const agents = snapshots.flatMap((snapshot) =>
+      snapshot.agents.map((agent) => ({
+        ...agent,
+        backendId: snapshot.backend.id,
+        backendName: snapshot.name,
+        sourceKind: snapshot.kind,
+        agentKey: agentIdentity(snapshot.backend.id, agent.id),
+      })),
+    );
     const columns = buildCanonicalColumns(taskRows);
     const total = taskRows.length;
     const selectedProject = { ...selected, total, sources: selectedSources };
-    projects = projects.map((project) => project.key === selected.key ? selectedProject : project);
+    projects = projects.map((project) =>
+      project.key === selected.key ? selectedProject : project,
+    );
     return {
       project: selectedProject,
       projects,
@@ -1486,9 +1811,13 @@ class BackendRegistry extends EventEmitter {
       const backends = [...new Set(unavailable.map((error) => error.backendId))];
       throw new Error(`${backends.join("、")} 当前不可用；未删除任何后端数据`);
     }
-    const unsupported = board.project.sources.filter((source) => !["workboard", "hermes"].includes(source.kind));
+    const unsupported = board.project.sources.filter(
+      (source) => !["workboard", "hermes"].includes(source.kind),
+    );
     if (unsupported.length > 0) {
-      const backends = [...new Set(unsupported.map((source) => source.backendName || source.backendId))];
+      const backends = [
+        ...new Set(unsupported.map((source) => source.backendName || source.backendId)),
+      ];
       throw new Error(`${backends.join("、")} 不支持永久删除项目；未删除任何后端数据`);
     }
 
@@ -1497,7 +1826,8 @@ class BackendRegistry extends EventEmitter {
     const operations = [];
     for (const source of board.project.sources) {
       const target = targetById.get(source.backendId);
-      if (!target) throw new Error(`${source.backendName || source.backendId} 当前不可用；未删除任何后端数据`);
+      if (!target)
+        throw new Error(`${source.backendName || source.backendId} 当前不可用；未删除任何后端数据`);
       if (source.kind === "workboard") {
         for (const task of tasks.filter((row) => row.backendId === source.backendId)) {
           operations.push({
@@ -1509,7 +1839,10 @@ class BackendRegistry extends EventEmitter {
         continue;
       }
       const selector = source.slug || source.boardId;
-      if (!selector) throw new Error(`${source.backendName || source.backendId} 项目缺少看板标识；未删除任何后端数据`);
+      if (!selector)
+        throw new Error(
+          `${source.backendName || source.backendId} 项目缺少看板标识；未删除任何后端数据`,
+        );
       operations.push({
         type: "board",
         backendName: source.backendName || source.backendId,
@@ -1518,11 +1851,13 @@ class BackendRegistry extends EventEmitter {
     }
 
     const results = await Promise.allSettled(operations.map((operation) => operation.run()));
-    const failed = results.flatMap((result, index) => (
-      result.status === "rejected" ? [operations[index].backendName] : []
-    ));
+    const failed = results.flatMap((result, index) =>
+      result.status === "rejected" ? [operations[index].backendName] : [],
+    );
     if (failed.length > 0) {
-      throw new Error(`项目后端数据删除部分失败（${[...new Set(failed)].join("、")}）；本地项目记录已保留，请刷新后重试`);
+      throw new Error(
+        `项目后端数据删除部分失败（${[...new Set(failed)].join("、")}）；本地项目记录已保留，请刷新后重试`,
+      );
     }
 
     this._kanbanProjectStore.deleteProject(key);
@@ -1537,7 +1872,9 @@ class BackendRegistry extends EventEmitter {
     const projectKey = normalizeProjectKey(project);
     const identity = parseAgentIdentity(agentKey);
     if (!identity) throw new Error("请选择执行 Agent");
-    const target = this._kanbanBackends().find((row) => row.backend === this._activeGet(identity.backendId));
+    const target = this._kanbanBackends().find(
+      (row) => row.backend === this._activeGet(identity.backendId),
+    );
     if (!target) throw new Error(`unknown Kanban backend ${identity.backendId}`);
     const agents = await target.backend.listAgents();
     const agent = (Array.isArray(agents) ? agents : []).find((row) => row.id === identity.agentId);
@@ -1549,15 +1886,17 @@ class BackendRegistry extends EventEmitter {
       throw new Error(`不支持的目标状态 ${canonical}`);
     }
 
-    const storedProject = this._kanbanProjectStore?.listProjects()
+    const storedProject = this._kanbanProjectStore
+      ?.listProjects()
       .find((row) => row.key === projectKey);
     let boardSelector;
     if (target.kind !== "workboard") {
       const boards = await target.backend.getBoards();
-      let board = (Array.isArray(boards) ? boards : []).find((row) => (
-        normalizeProjectKey(row.projectKey || row.slug || row.id) === projectKey
-        && (target.kind !== "native" || row.agentId === identity.agentId)
-      ));
+      let board = (Array.isArray(boards) ? boards : []).find(
+        (row) =>
+          normalizeProjectKey(row.projectKey || row.slug || row.id) === projectKey &&
+          (target.kind !== "native" || row.agentId === identity.agentId),
+      );
       if (!board) {
         board = await target.backend.createBoard({
           slug: projectKey,
@@ -1566,26 +1905,39 @@ class BackendRegistry extends EventEmitter {
           ...(target.kind === "native" ? { agentId: identity.agentId } : { switch: false }),
         });
       }
-      boardSelector = target.kind === "native" ? (board.id || board.slug) : board.slug;
+      boardSelector = target.kind === "native" ? board.id || board.slug : board.slug;
     }
 
     let created;
     if (target.kind === "workboard") {
-      const status = canonical === "archived" ? "todo"
-        : nativeTargetForCanonical(target.kind, canonical, "blocked")?.status || "todo";
-      created = await target.backend.createTask({ ...spec, title, status, agentId: identity.agentId });
-      if (canonical === "archived") await target.backend.archiveTask(created.id, true);
-    } else if (target.kind === "hermes") {
-      const status = canonical === "archived" || canonical === "done" ? "todo"
-        : nativeTargetForCanonical(target.kind, canonical, "blocked")?.status || "todo";
+      const status =
+        canonical === "archived"
+          ? "todo"
+          : nativeTargetForCanonical(target.kind, canonical, "blocked")?.status || "todo";
       created = await target.backend.createTask({
         ...spec,
         title,
         status,
-        triage: status === "triage",
-        assignee: agent.kanbanAssignee,
-      }, { board: boardSelector });
-      if (canonical === "archived") await target.backend.archiveTask(created.id, true, { board: boardSelector });
+        agentId: identity.agentId,
+      });
+      if (canonical === "archived") await target.backend.archiveTask(created.id, true);
+    } else if (target.kind === "hermes") {
+      const status =
+        canonical === "archived" || canonical === "done"
+          ? "todo"
+          : nativeTargetForCanonical(target.kind, canonical, "blocked")?.status || "todo";
+      created = await target.backend.createTask(
+        {
+          ...spec,
+          title,
+          status,
+          triage: status === "triage",
+          assignee: agent.kanbanAssignee,
+        },
+        { board: boardSelector },
+      );
+      if (canonical === "archived")
+        await target.backend.archiveTask(created.id, true, { board: boardSelector });
       if (canonical === "done") {
         const summary = String(spec.summary || spec.body || title);
         created = await target.backend.moveTask(created.id, "done", undefined, {
@@ -1614,20 +1966,26 @@ class BackendRegistry extends EventEmitter {
       }
     }
     this._kanbanProjectStore?.bindTask(target.backend.id, created.id, projectKey);
-    return normalizeFederatedTask(created, {
-      backendId: target.backend.id,
-      backendName: target.name,
-      kind: target.kind,
-      boardId: boardSelector || projectKey,
-      slug: projectKey,
+    return normalizeFederatedTask(
+      created,
+      {
+        backendId: target.backend.id,
+        backendName: target.name,
+        kind: target.kind,
+        boardId: boardSelector || projectKey,
+        slug: projectKey,
+        projectKey,
+        agentId: identity.agentId,
+      },
       projectKey,
-      agentId: identity.agentId,
-    }, projectKey);
+    );
   }
 
   async moveFederatedTask(ref = {}, targetStatus, position, completion = {}) {
     const backendId = String(ref.backendId || "");
-    const backendTarget = this._kanbanBackends().find((row) => row.backend === this._activeGet(backendId));
+    const backendTarget = this._kanbanBackends().find(
+      (row) => row.backend === this._activeGet(backendId),
+    );
     if (!backendTarget) throw new Error(`unknown Kanban backend ${backendId}`);
     const id = String(ref.id || "");
     if (!id) throw new Error("missing task id");
@@ -1640,19 +1998,19 @@ class BackendRegistry extends EventEmitter {
     const current = canonicalStatus(backendTarget.kind, rawStatus, ref);
     if (current === targetStatus) return { ok: true, unchanged: true };
 
-    let nativeTarget = nativeTargetForCanonical(
-      backendTarget.kind,
-      targetStatus,
-      rawStatus,
-      ref,
-    );
+    let nativeTarget = nativeTargetForCanonical(backendTarget.kind, targetStatus, rawStatus, ref);
     if (!nativeTarget) throw new Error(`该后端无法移动到 ${targetStatus}`);
     if (nativeTarget.action === "unarchive") {
       const restored = await backendTarget.backend.archiveTask(id, false, boardOpts);
       rawStatus = String(restored?.rawStatus || restored?.column || restored?.status || rawStatus);
       // Re-resolve from the backend's authoritative restored status, without the
       // browser snapshot's stale archive marker.
-      nativeTarget = nativeTargetForCanonical(backendTarget.kind, targetStatus, rawStatus, restored);
+      nativeTarget = nativeTargetForCanonical(
+        backendTarget.kind,
+        targetStatus,
+        rawStatus,
+        restored,
+      );
       if (!nativeTarget) throw new Error(`该后端无法移动到 ${targetStatus}`);
     }
     if (nativeTarget.action === "none") return { ok: true, unchanged: true };
@@ -1739,7 +2097,8 @@ class BackendRegistry extends EventEmitter {
     if (!this._inspirationOwner?.listGroupChats) return { exclusions: new Map() };
     // internalSessions is complete even when the group list is limited to the sidebar scope.
     const result = await this.listGroupChats({ includeArchived: !includeGroups });
-    if (!Array.isArray(result?.internalSessions)) throw new Error("Group session scope unavailable");
+    if (!Array.isArray(result?.internalSessions))
+      throw new Error("Group session scope unavailable");
     const byBackend = new Map();
     for (const session of result.internalSessions) {
       if (typeof session?.backendId !== "string" || typeof session.key !== "string") {
@@ -1754,7 +2113,7 @@ class BackendRegistry extends EventEmitter {
   async _searchGroupChatHits(groups, query) {
     const results = [];
     if (!Array.isArray(groups)) return { status: "unavailable", results };
-    const activeGroups = groups.filter(view => view?.group?.status === "active");
+    const activeGroups = groups.filter((view) => view?.group?.status === "active");
     if (activeGroups.length === 0) return { status: "complete", results };
     // group.search has a stricter query contract than direct chat search.
     if (!query.isWellFormed() || query.includes("\0") || [...query].length > 200) {
@@ -1762,37 +2121,43 @@ class BackendRegistry extends EventEmitter {
     }
     let searched = 0;
     let incomplete = false;
-    await Promise.all(activeGroups.map(async ({ group, members, ownerScope }) => {
-      let cursor = null;
-      try {
-        if (!ownerScope) throw new Error("Missing group owner scope");
-        // Like direct search, use a fixed candidate budget across global offsets.
-        // A page with zero hits may still have a cursor over legacy excerpts.
-        for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
-          const page = await this.searchGroupChatMessages(group.id, { query, cursor, limit: 20 });
-          if (pageIndex === 0) searched++;
-          if (page.partial) incomplete = true;
-          for (const { message, snippet, snippetOffset } of page.hits) {
-            const memberId = message.author.memberId;
-            const authorName = memberId ? members.find(member => member.id === memberId)?.displayName : undefined;
-            results.push({
-              kind: "group",
-              groupName: group.name,
-              ownerScope,
-              message,
-              ...(authorName ? { authorName } : {}),
-              snippet: snippetOffset > 0 ? `…${snippet}` : snippet,
-              ts: Number.isFinite(message.createdAt) ? message.createdAt : null,
-            });
+    await Promise.all(
+      activeGroups.map(async ({ group, members, ownerScope }) => {
+        let cursor = null;
+        try {
+          if (!ownerScope) throw new Error("Missing group owner scope");
+          // Like direct search, use a fixed candidate budget across global offsets.
+          // A page with zero hits may still have a cursor over legacy excerpts.
+          for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
+            const page = await this.searchGroupChatMessages(group.id, { query, cursor, limit: 20 });
+            if (pageIndex === 0) searched++;
+            if (page.partial) incomplete = true;
+            for (const { message, snippet, snippetOffset } of page.hits) {
+              const memberId = message.author.memberId;
+              const authorName = memberId
+                ? members.find((member) => member.id === memberId)?.displayName
+                : undefined;
+              results.push({
+                kind: "group",
+                groupName: group.name,
+                ownerScope,
+                message,
+                ...(authorName ? { authorName } : {}),
+                snippet: snippetOffset > 0 ? `…${snippet}` : snippet,
+                ts: Number.isFinite(message.createdAt) ? message.createdAt : null,
+              });
+            }
+            if (!page.hasMore) return;
+            cursor = page.nextCursor;
           }
-          if (!page.hasMore) return;
-          cursor = page.nextCursor;
+        } catch (error) {
+          console.error(
+            `[registry] group chat search unavailable: ${error?.code || "UNAVAILABLE"}`,
+          );
         }
-      } catch (error) {
-        console.error(`[registry] group chat search unavailable: ${error?.code || "UNAVAILABLE"}`);
-      }
-      incomplete = true;
-    }));
+        incomplete = true;
+      }),
+    );
     const status = searched === 0 ? "unavailable" : incomplete ? "partial" : "complete";
     return { status, results };
   }
@@ -1812,8 +2177,10 @@ class BackendRegistry extends EventEmitter {
     try {
       const { exclusions } = await this._chatSearchScope();
       const excluded = exclusions.get(backendId) ?? new Set();
-      const result = await backend.searchChat(agentId, query,
-        { ...opts, ...(excluded.size ? { excludeSessionKeys: [...excluded] } : {}) });
+      const result = await backend.searchChat(agentId, query, {
+        ...opts,
+        ...(excluded.size ? { excludeSessionKeys: [...excluded] } : {}),
+      });
       return { ...result, results: (result.results ?? []).filter((hit) => !excluded.has(hit.key)) };
     } catch (err) {
       console.error(`[registry] ${backendId} searchChat failed:`, err?.message || err);
@@ -1829,10 +2196,14 @@ class BackendRegistry extends EventEmitter {
    * @returns {Promise<{query:string,offset:number,searchedAgents:number,unsupportedAgents:number,failedAgents:number,groupSearch?:string,truncated:boolean,hasMore:boolean,nextOffset?:number,results:Array<object>}>}
    */
   async searchAllChat(query, opts = {}) {
-    const q = String(query || "").trim().slice(0, 4096);
-    const limit = Number(opts.limit) > 0 ? Math.max(1, Math.min(Math.floor(Number(opts.limit)), 100)) : 50;
+    const q = String(query || "")
+      .trim()
+      .slice(0, 4096);
+    const limit =
+      Number(opts.limit) > 0 ? Math.max(1, Math.min(Math.floor(Number(opts.limit)), 100)) : 50;
     const maxOffset = 10_000;
-    const offset = Number(opts.offset) >= 0 ? Math.min(Math.floor(Number(opts.offset)), maxOffset) : 0;
+    const offset =
+      Number(opts.offset) >= 0 ? Math.min(Math.floor(Number(opts.offset)), maxOffset) : 0;
     if (!q) {
       return {
         query: "",
@@ -1848,38 +2219,46 @@ class BackendRegistry extends EventEmitter {
 
     // 群 owner 是内部会话归属的权威；无法核对时不把隐藏回合原文当成普通搜索结果返回。
     const scopePromise = this._chatSearchScope(opts.includeGroups).catch((error) => {
-      console.error(`[registry] group session scope for chat search unavailable: ${error?.code || "UNAVAILABLE"}`);
+      console.error(
+        `[registry] group session scope for chat search unavailable: ${error?.code || "UNAVAILABLE"}`,
+      );
       return null;
     });
     const groupSearchPromise = opts.includeGroups
-      ? scopePromise.then(scope => this._searchGroupChatHits(scope?.groups, q))
+      ? scopePromise.then((scope) => this._searchGroupChatHits(scope?.groups, q))
       : null;
-    const targetGroups = await Promise.all(this._activeBackends().map(async (backend) => {
-      const seen = new Set();
-      let listed = [];
-      try {
-        const value = await backend.listAgents();
-        if (Array.isArray(value)) listed = value;
-        else console.error(`[registry] ${backend.id} listAgents returned a non-array result`);
-      } catch (err) {
-        console.error(`[registry] ${backend.id} listAgents for chat search failed:`, err?.message || err);
-      }
-      const targets = [];
-      // listAgents is required for passthrough backends such as OpenClaw, whose
-      // synchronous getAgents() intentionally injects no rows into the proxy.
-      // Keep getAgents as a compatibility supplement for small test/adapters.
-      for (const agent of [...listed, ...failSoftSyncRows(backend, "getAgents")]) {
-        const agentId = typeof agent?.id === "string" ? agent.id.trim() : "";
-        if (!agentId || seen.has(agentId)) continue;
-        seen.add(agentId);
-        targets.push({
-          backend,
-          agentId,
-          agentName: typeof agent?.name === "string" && agent.name.trim() ? agent.name.trim() : agentId,
-        });
-      }
-      return targets;
-    }));
+    const targetGroups = await Promise.all(
+      this._activeBackends().map(async (backend) => {
+        const seen = new Set();
+        let listed = [];
+        try {
+          const value = await backend.listAgents();
+          if (Array.isArray(value)) listed = value;
+          else console.error(`[registry] ${backend.id} listAgents returned a non-array result`);
+        } catch (err) {
+          console.error(
+            `[registry] ${backend.id} listAgents for chat search failed:`,
+            err?.message || err,
+          );
+        }
+        const targets = [];
+        // listAgents is required for passthrough backends such as OpenClaw, whose
+        // synchronous getAgents() intentionally injects no rows into the proxy.
+        // Keep getAgents as a compatibility supplement for small test/adapters.
+        for (const agent of [...listed, ...failSoftSyncRows(backend, "getAgents")]) {
+          const agentId = typeof agent?.id === "string" ? agent.id.trim() : "";
+          if (!agentId || seen.has(agentId)) continue;
+          seen.add(agentId);
+          targets.push({
+            backend,
+            agentId,
+            agentName:
+              typeof agent?.name === "string" && agent.name.trim() ? agent.name.trim() : agentId,
+          });
+        }
+        return targets;
+      }),
+    );
     const targets = targetGroups.flat();
     const scope = await scopePromise;
 
@@ -1888,44 +2267,58 @@ class BackendRegistry extends EventEmitter {
     let failedAgents = 0;
     let truncated = false;
     const results = [];
-    await Promise.all(targets.map(async ({ backend, agentId, agentName }) => {
-      if (scope === null) { failedAgents += 1; return; }
-      const excluded = scope.exclusions.get(backend.id) ?? new Set();
-      let search;
-      try {
-        // Fetch the same bounded candidate pool for every page. Varying this by
-        // offset would let newly included candidates reorder earlier pages.
-        // Individual backends keep their own stricter protocol caps.
-        search = await backend.searchChat(agentId, q, { limit: 100,
-          ...(excluded.size ? { excludeSessionKeys: [...excluded] } : {}) });
-      } catch (err) {
-        failedAgents += 1;
-        console.error(`[registry] ${backend.id} searchChat(${agentId}) failed:`, err?.message || err);
-        return;
-      }
-      if (search?.supported !== true) {
-        unsupportedAgents += 1;
-        return;
-      }
-      searchedAgents += 1;
-      if (search.truncated === true) truncated = true;
-      for (const hit of Array.isArray(search.results) ? search.results : []) {
-        const key = typeof hit?.key === "string" ? hit.key.trim() : "";
-        const snippet = typeof hit?.snippet === "string" ? hit.snippet : "";
-        if (!key || !snippet || excluded.has(key)) continue;
-        results.push({
-          backendId: backend.id,
-          agentId,
-          agentName,
-          key,
-          snippet,
-          ts: Number.isFinite(hit.ts) ? hit.ts : null,
-          ...(typeof hit.sessionId === "string" && hit.sessionId ? { sessionId: hit.sessionId } : {}),
-          ...(typeof hit.messageId === "string" && hit.messageId ? { messageId: hit.messageId } : {}),
-          ...(typeof hit.role === "string" ? { role: hit.role } : {}),
-        });
-      }
-    }));
+    await Promise.all(
+      targets.map(async ({ backend, agentId, agentName }) => {
+        if (scope === null) {
+          failedAgents += 1;
+          return;
+        }
+        const excluded = scope.exclusions.get(backend.id) ?? new Set();
+        let search;
+        try {
+          // Fetch the same bounded candidate pool for every page. Varying this by
+          // offset would let newly included candidates reorder earlier pages.
+          // Individual backends keep their own stricter protocol caps.
+          search = await backend.searchChat(agentId, q, {
+            limit: 100,
+            ...(excluded.size ? { excludeSessionKeys: [...excluded] } : {}),
+          });
+        } catch (err) {
+          failedAgents += 1;
+          console.error(
+            `[registry] ${backend.id} searchChat(${agentId}) failed:`,
+            err?.message || err,
+          );
+          return;
+        }
+        if (search?.supported !== true) {
+          unsupportedAgents += 1;
+          return;
+        }
+        searchedAgents += 1;
+        if (search.truncated === true) truncated = true;
+        for (const hit of Array.isArray(search.results) ? search.results : []) {
+          const key = typeof hit?.key === "string" ? hit.key.trim() : "";
+          const snippet = typeof hit?.snippet === "string" ? hit.snippet : "";
+          if (!key || !snippet || excluded.has(key)) continue;
+          results.push({
+            backendId: backend.id,
+            agentId,
+            agentName,
+            key,
+            snippet,
+            ts: Number.isFinite(hit.ts) ? hit.ts : null,
+            ...(typeof hit.sessionId === "string" && hit.sessionId
+              ? { sessionId: hit.sessionId }
+              : {}),
+            ...(typeof hit.messageId === "string" && hit.messageId
+              ? { messageId: hit.messageId }
+              : {}),
+            ...(typeof hit.role === "string" ? { role: hit.role } : {}),
+          });
+        }
+      }),
+    );
 
     const groupSearch = await groupSearchPromise;
     for (const hit of groupSearch?.results ?? []) results.push(hit);
@@ -1937,9 +2330,11 @@ class BackendRegistry extends EventEmitter {
       }
       if (a.kind === "group") return 1;
       if (b.kind === "group") return -1;
-      return a.agentName.localeCompare(b.agentName)
-        || a.key.localeCompare(b.key)
-        || String(a.messageId || "").localeCompare(String(b.messageId || ""));
+      return (
+        a.agentName.localeCompare(b.agentName) ||
+        a.key.localeCompare(b.key) ||
+        String(a.messageId || "").localeCompare(String(b.messageId || ""))
+      );
     });
     const page = results.slice(offset, offset + limit);
     const nextOffset = offset + page.length;
@@ -1970,7 +2365,13 @@ class BackendRegistry extends EventEmitter {
         // 断开的后端不触碰实例（openclaw getStatus 会惰性重连）——直接合成
         // 「已断开」行，设置页据此渲染卡片和「重新连接」按钮。
         if (disabled.has(backend.id)) {
-          out.push({ id: backend.id, name: backend.name, connected: false, disabled: true, info: {} });
+          out.push({
+            id: backend.id,
+            name: backend.name,
+            connected: false,
+            disabled: true,
+            info: {},
+          });
           return;
         }
         try {
@@ -2002,29 +2403,31 @@ class BackendRegistry extends EventEmitter {
   }
 
   async _dashboardSection(label, fn, backends = this._activeBackends()) {
-    return Promise.all(backends.map(async (backend) => {
-      try {
-        const r = await fn(backend);
-        return {
-          backend: backend.id,
-          supported: !!r?.supported,
-          ...(r?.reason ? { reason: r.reason } : {}),
-          ...(r?.partial ? { partial: true } : {}),
-          items: Array.isArray(r?.items) ? r.items : [],
-        };
-      } catch (err) {
-        console.error(`[registry] ${backend.id} ${label} failed:`, err?.message || err);
-        return { backend: backend.id, supported: false, reason: "error", items: [] };
-      }
-    }));
+    return Promise.all(
+      backends.map(async (backend) => {
+        try {
+          const r = await fn(backend);
+          return {
+            backend: backend.id,
+            supported: !!r?.supported,
+            ...(r?.reason ? { reason: r.reason } : {}),
+            ...(r?.partial ? { partial: true } : {}),
+            items: Array.isArray(r?.items) ? r.items : [],
+          };
+        } catch (err) {
+          console.error(`[registry] ${backend.id} ${label} failed:`, err?.message || err);
+          return { backend: backend.id, supported: false, reason: "error", items: [] };
+        }
+      }),
+    );
   }
 
   // Live status polling must not repeatedly fetch usage, artifacts or history.
   async getDashboardLiveWork() {
     const backends = this._activeBackends();
     const [running, approvals] = await Promise.all([
-      this._dashboardSection("getRunningWork", b => b.getRunningWork(), backends),
-      this._dashboardSection("getPendingApprovals", b => b.getPendingApprovals(), backends),
+      this._dashboardSection("getRunningWork", (b) => b.getRunningWork(), backends),
+      this._dashboardSection("getPendingApprovals", (b) => b.getPendingApprovals(), backends),
     ]);
     return { generatedAt: Date.now(), running, approvals };
   }
@@ -2038,7 +2441,12 @@ class BackendRegistry extends EventEmitter {
     let snapshot;
     switch (section) {
       case "activity":
-        snapshot = await this._dashboardActivitySummary({ since, runsLimit, backends, fresh: true });
+        snapshot = await this._dashboardActivitySummary({
+          since,
+          runsLimit,
+          backends,
+          fresh: true,
+        });
         break;
       case "usage":
         snapshot = await this._dashboardUsage(backends, { waitMs: null });
@@ -2073,63 +2481,94 @@ class BackendRegistry extends EventEmitter {
       this._dashboardUsage(backends),
       this._dashboardActivitySummary({ since, runsLimit, backends }),
     ]);
-    return { generatedAt: Date.now(), sinceMs: since, status, running, approvals, ...artifacts, usage, ...activity };
+    return {
+      generatedAt: Date.now(),
+      sinceMs: since,
+      status,
+      running,
+      approvals,
+      ...artifacts,
+      usage,
+      ...activity,
+    };
   }
 
   async _dashboardArtifacts({ since, artifactsLimit, backends }) {
     const [artifacts, groupArtifacts] = await Promise.all([
-      this._dashboardSection("getRecentArtifacts",
-        backend => backend.getRecentArtifacts({ limit: artifactsLimit, sinceMs: since }), backends),
+      this._dashboardSection(
+        "getRecentArtifacts",
+        (backend) => backend.getRecentArtifacts({ limit: artifactsLimit, sinceMs: since }),
+        backends,
+      ),
       this._dashboardGroupArtifacts({ sinceMs: since, limit: artifactsLimit, backends }),
     ]);
     return { artifacts, groupArtifacts };
   }
 
   async _dashboardUsage(backends, { waitMs = DASHBOARD_USAGE_WAIT_MS } = {}) {
-    const results = await Promise.all(backends.map(async (backend) => {
-      let timer;
-      try {
-        // Today and yesterday have separate failure boundaries. A failed
-        // trend query must not discard a valid full today's total.
-        const read = Promise.allSettled([
-          backend.getUsageSeries("today"),
-          backend.getUsageSeries("7d"),
-        ]);
-        const series = waitMs === null ? await read : await Promise.race([
-          read,
-          new Promise(resolve => { timer = setTimeout(() => resolve(null), waitMs); }),
-        ]);
-        if (!series) return { entry: { backend: backend.id, error: "pending" } };
-        const [todayResult, weekResult] = series;
-        const todaySeries = todayResult.status === "fulfilled" ? todayResult.value : null;
-        const series7d = weekResult.status === "fulfilled" ? weekResult.value : null;
-        const now = Date.now();
-        const yesterdayKey = this._localDateStr(now - 86_400_000);
-        const daily = Array.isArray(series7d?.daily) ? series7d.daily : [];
-        if (todayResult.status !== "fulfilled") {
-          return { entry: { backend: backend.id, error: "unavailable", availability: "unavailable" }, trend: { daily } };
+    const results = await Promise.all(
+      backends.map(async (backend) => {
+        let timer;
+        try {
+          // Today and yesterday have separate failure boundaries. A failed
+          // trend query must not discard a valid full today's total.
+          const read = Promise.allSettled([
+            backend.getUsageSeries("today"),
+            backend.getUsageSeries("7d"),
+          ]);
+          const series =
+            waitMs === null
+              ? await read
+              : await Promise.race([
+                  read,
+                  new Promise((resolve) => {
+                    timer = setTimeout(() => resolve(null), waitMs);
+                  }),
+                ]);
+          if (!series) return { entry: { backend: backend.id, error: "pending" } };
+          const [todayResult, weekResult] = series;
+          const todaySeries = todayResult.status === "fulfilled" ? todayResult.value : null;
+          const series7d = weekResult.status === "fulfilled" ? weekResult.value : null;
+          const now = Date.now();
+          const yesterdayKey = this._localDateStr(now - 86_400_000);
+          const daily = Array.isArray(series7d?.daily) ? series7d.daily : [];
+          if (todayResult.status !== "fulfilled") {
+            return {
+              entry: { backend: backend.id, error: "unavailable", availability: "unavailable" },
+              trend: { daily },
+            };
+          }
+          const yesterday = daily.find((d) => d?.date === yesterdayKey);
+          const tt = todaySeries?.totals;
+          const valid = tt && Number.isFinite(tt.totalTokens) && Number.isFinite(tt.totalCost);
+          const availability = !valid
+            ? "unavailable"
+            : todaySeries.availability ||
+              (todaySeries.cacheStatus === "refreshing" ? "partial" : "complete");
+          return {
+            entry: {
+              backend: backend.id,
+              availability,
+              ...(valid
+                ? { today: { date: this._localDateStr(now), ...tt } }
+                : { error: "unavailable" }),
+              ...(yesterday ? { yesterday } : {}),
+              yesterdayComplete:
+                !!series7d && !["partial", "unavailable"].includes(series7d.availability),
+            },
+            trend: { daily },
+          };
+        } catch (err) {
+          return { entry: { backend: backend.id, error: err?.message || String(err) } };
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-        const yesterday = daily.find(d => d?.date === yesterdayKey);
-        const tt = todaySeries?.totals;
-        const valid = tt && Number.isFinite(tt.totalTokens) && Number.isFinite(tt.totalCost);
-        const availability = !valid ? "unavailable" : todaySeries.availability
-          || (todaySeries.cacheStatus === "refreshing" ? "partial" : "complete");
-        return {
-          entry: {
-            backend: backend.id, availability,
-            ...(valid ? { today: { date: this._localDateStr(now), ...tt } } : { error: "unavailable" }),
-            ...(yesterday ? { yesterday } : {}),
-            yesterdayComplete: !!series7d && !["partial", "unavailable"].includes(series7d.availability),
-          },
-          trend: { daily },
-        };
-      } catch (err) {
-        return { entry: { backend: backend.id, error: err?.message || String(err) } };
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    }));
-    return { usage: results.map(({ entry }) => entry), trends: results.flatMap(({ trend }) => trend ? [trend] : []) };
+      }),
+    );
+    return {
+      usage: results.map(({ entry }) => entry),
+      trends: results.flatMap(({ trend }) => (trend ? [trend] : [])),
+    };
   }
 
   async _dashboardActivitySummary({ since, runsLimit, backends, fresh = false }) {
@@ -2142,17 +2581,22 @@ class BackendRegistry extends EventEmitter {
     let activityRuns = Array.isArray(activity?.runs) ? activity.runs.slice() : null;
     // 只在活动层整体失败/旧桩未提供 runs 时回退，保持 summary 的 fail-soft 契约。
     if (!activityRuns) {
-      activityRuns = (await Promise.all(
-        backends.map(async (backend) => {
-          try {
-            const r = await backend.getRecentCronRuns({ sinceMs: since, limit: runsLimit });
-            return Array.isArray(r?.runs) ? r.runs : [];
-          } catch (err) {
-            console.error(`[registry] ${backend.id} getRecentCronRuns failed:`, err?.message || err);
-            return [];
-          }
-        }),
-      )).flat();
+      activityRuns = (
+        await Promise.all(
+          backends.map(async (backend) => {
+            try {
+              const r = await backend.getRecentCronRuns({ sinceMs: since, limit: runsLimit });
+              return Array.isArray(r?.runs) ? r.runs : [];
+            } catch (err) {
+              console.error(
+                `[registry] ${backend.id} getRecentCronRuns failed:`,
+                err?.message || err,
+              );
+              return [];
+            }
+          }),
+        )
+      ).flat();
     }
     const runs = activityRuns
       .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
@@ -2163,7 +2607,9 @@ class BackendRegistry extends EventEmitter {
     let runStats;
     if (activity) {
       try {
-        activityPage = buildActivityPage(activity.entries, { degradedSources: activity.degradedSources });
+        activityPage = buildActivityPage(activity.entries, {
+          degradedSources: activity.degradedSources,
+        });
         runStats = activity.runStats;
       } catch (err) {
         console.error("[registry] dashboard activity page failed:", err?.message || err);
@@ -2178,14 +2624,24 @@ class BackendRegistry extends EventEmitter {
   }
 
   async _dashboardGroupArtifacts({ sinceMs, limit, backends }) {
-    if (!this._inspirationOwner?.getRecentGroupArtifacts) return { supported: false, reason: "unsupported", items: [] };
-    const backendIds = backends.map(backend => backend.id);
+    if (!this._inspirationOwner?.getRecentGroupArtifacts)
+      return { supported: false, reason: "unsupported", items: [] };
+    const backendIds = backends.map((backend) => backend.id);
     try {
-      const result = await this._inspirationOwner.getRecentGroupArtifacts({ sinceMs,
-        limit: Math.min(100, Math.max(1, Math.floor(Number(limit) || 20))), backendIds });
-      return { ...result, items: result.items.filter(item => backendIds.includes(item.backendId)) };
+      const result = await this._inspirationOwner.getRecentGroupArtifacts({
+        sinceMs,
+        limit: Math.min(100, Math.max(1, Math.floor(Number(limit) || 20))),
+        backendIds,
+      });
+      return {
+        ...result,
+        items: result.items.filter((item) => backendIds.includes(item.backendId)),
+      };
     } catch (error) {
-      console.error("[registry] dashboard group artifacts failed:", error?.code || error?.message || error);
+      console.error(
+        "[registry] dashboard group artifacts failed:",
+        error?.code || error?.message || error,
+      );
       return { supported: false, reason: "unavailable", items: [] };
     }
   }
@@ -2199,8 +2655,12 @@ class BackendRegistry extends EventEmitter {
     // 断开集合进缓存键：断开/重连后 30s TTL 内不能回吐旧后端集的活动流。
     const disabledKey = [...this._disabledSet()].sort().join(",");
     const cached = this._activityCache;
-    if (cached && cached.sinceMs === sinceMs && cached.disabledKey === disabledKey
-      && (!cached.settled || (!fresh && now - cached.at < 30_000))) {
+    if (
+      cached &&
+      cached.sinceMs === sinceMs &&
+      cached.disabledKey === disabledKey &&
+      (!cached.settled || (!fresh && now - cached.at < 30_000))
+    ) {
       return cached.promise;
     }
     const promise = collectActivities({
@@ -2233,7 +2693,11 @@ class BackendRegistry extends EventEmitter {
     if (backend) backend = this._activeGet(backend).id;
     const data = await this.getDashboardActivityData({ sinceMs: since });
     const page = buildActivityPage(data.entries, {
-      limit, cursor, backend, kind, degradedSources: data.degradedSources,
+      limit,
+      cursor,
+      backend,
+      kind,
+      degradedSources: data.degradedSources,
     });
     return { ...page, sinceMs: since, generatedAt: Date.now() };
   }
@@ -2288,12 +2752,14 @@ class BackendRegistry extends EventEmitter {
             latestSource: dash.latestSource || row.latestSource || latestInfo.source,
             error: dash.error || (!hasBackendDashboardLatest ? latestInfo.error : undefined),
           });
-          const { updateAvailable: inferredUpdateAvailable, ...dashboardVersion } = dashboardSummary;
-          const dashboardUpdateAvailable = typeof dash.updateAvailable === "boolean"
-            ? dash.updateAvailable
-            : dashboardSummary.error
-              ? undefined
-              : inferredUpdateAvailable;
+          const { updateAvailable: inferredUpdateAvailable, ...dashboardVersion } =
+            dashboardSummary;
+          const dashboardUpdateAvailable =
+            typeof dash.updateAvailable === "boolean"
+              ? dash.updateAvailable
+              : dashboardSummary.error
+                ? undefined
+                : inferredUpdateAvailable;
           return {
             ...dash,
             ...dashboardVersion,
@@ -2305,8 +2771,9 @@ class BackendRegistry extends EventEmitter {
       : undefined;
     const connectedDashboards = dashboards?.filter((dash) => dash.connected) || [];
     const anyDashboardUpdate = connectedDashboards.some((dash) => dash.updateAvailable === true);
-    const allDashboardsCompared = connectedDashboards.length > 0
-      && connectedDashboards.every((dash) => typeof dash.updateAvailable === "boolean");
+    const allDashboardsCompared =
+      connectedDashboards.length > 0 &&
+      connectedDashboards.every((dash) => typeof dash.updateAvailable === "boolean");
     const updateAvailable =
       typeof row.updateAvailable === "boolean"
         ? row.updateAvailable
@@ -2325,7 +2792,8 @@ class BackendRegistry extends EventEmitter {
       ...versionSummary,
       ...(row.updateTarget !== undefined ? { updateTarget: row.updateTarget } : {}),
       ...(typeof row.comparisonSupported === "boolean"
-        ? { comparisonSupported: row.comparisonSupported } : {}),
+        ? { comparisonSupported: row.comparisonSupported }
+        : {}),
       ...(typeof updateAvailable === "boolean" ? { updateAvailable } : {}),
       ...(dashboards ? { dashboards } : {}),
     };
@@ -2343,11 +2811,21 @@ class BackendRegistry extends EventEmitter {
     try {
       const disconnected = this._disabledSet().has(backend.id);
       if (disconnected && !backend.supportsDisconnectedSelfUpdate) return null;
-      return { id: backend.id, name: backend.name, ...backend.runSelfUpdate({
-        ...options, disconnected,
-      }) };
+      return {
+        id: backend.id,
+        name: backend.name,
+        ...backend.runSelfUpdate({
+          ...options,
+          disconnected,
+        }),
+      };
     } catch (err) {
-      return { id: backend.id, name: backend.name, supported: false, reason: err?.message || String(err) };
+      return {
+        id: backend.id,
+        name: backend.name,
+        supported: false,
+        reason: err?.message || String(err),
+      };
     }
   }
 
@@ -2365,7 +2843,12 @@ class BackendRegistry extends EventEmitter {
           }
           return { id: backend.id, name: backend.name, ...backend.getSelfUpdateStatus() };
         } catch (err) {
-          return { id: backend.id, name: backend.name, supported: false, reason: err?.message || String(err) };
+          return {
+            id: backend.id,
+            name: backend.name,
+            supported: false,
+            reason: err?.message || String(err),
+          };
         }
       })
       .sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -2500,12 +2983,12 @@ class BackendRegistry extends EventEmitter {
    * @returns {Promise<import('./agent-backend').AgentBackend|null>}
    */
   async resolveResourceOwner(kind, id) {
-    if (typeof kind !== "string" || kind.length === 0
-      || typeof id !== "string" || id.length === 0) return null;
+    if (typeof kind !== "string" || kind.length === 0 || typeof id !== "string" || id.length === 0)
+      return null;
     const claims = await Promise.all(
       this._activeBackends().map(async (backend) => {
         try {
-          return await backend.ownsResourceId(kind, id) === true ? backend : null;
+          return (await backend.ownsResourceId(kind, id)) === true ? backend : null;
         } catch (err) {
           console.error(
             `[registry] ${backend.id} ownsResourceId(${kind}) failed:`,

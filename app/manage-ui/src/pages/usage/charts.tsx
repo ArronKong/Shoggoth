@@ -28,7 +28,11 @@ export const fmtTokens = (n: number): string =>
 export const fmtCost = (n: number): string => `$${n.toFixed(2)}`;
 
 export const fmtMs = (ms: number): string =>
-  ms >= 60_000 ? `${(ms / 60_000).toFixed(1)}m` : ms >= 1_000 ? `${(ms / 1_000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+  ms >= 60_000
+    ? `${(ms / 60_000).toFixed(1)}m`
+    : ms >= 1_000
+      ? `${(ms / 1_000).toFixed(1)}s`
+      : `${Math.round(ms)}ms`;
 
 // 模型堆叠图的 8 色序列（固定顺序不循环重排；变量定义在 pages/usage/UsagePage.css）
 export const SERIES_COLORS = [
@@ -153,9 +157,13 @@ interface TipState {
 
 function ChartTip({ tip }: { tip: TipState }) {
   return (
-    <div className={tip.flip ? "uc-tip uc-tip--flip" : "uc-tip"} style={{ left: tip.x, top: tip.y }}>
+    <div
+      className={tip.flip ? "uc-tip uc-tip--flip" : "uc-tip"}
+      style={{ left: tip.x, top: tip.y }}
+    >
       <div className="uc-tip-title">{tip.title}</div>
       {tip.rows.map((r, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
         <div className="uc-tip-row" key={`${r.label}-${i}`}>
           {r.color && <span className="uc-tip-key" style={{ background: r.color }} />}
           <span className="uc-tip-label">{r.label}</span>
@@ -165,6 +173,7 @@ function ChartTip({ tip }: { tip: TipState }) {
       {tip.foot && tip.foot.length > 0 && (
         <div className="uc-tip-foot">
           {tip.foot.map((r, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
             <div className="uc-tip-row" key={`${r.label}-${i}`}>
               <span className="uc-tip-label">{r.label}</span>
               <span className="uc-tip-v">{r.value}</span>
@@ -192,9 +201,12 @@ function ChartLegend({
   onFocus: (i: number | null) => void;
 }) {
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
     <div className="uc-legend" onMouseLeave={() => onFocus(null)}>
       {items.map((it, i) => (
+        // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
         <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
           key={`${it.label}-${i}`}
           className={focus != null && focus !== i ? "uc-legend-item uc-fade" : "uc-legend-item"}
           onMouseEnter={() => onFocus(i)}
@@ -248,9 +260,13 @@ const calmed = () => window.matchMedia("(prefers-reduced-motion: reduce)").match
 // grow=播放。必须有 wait 这一帧——否则滚到时会先看见终态再被打回零态重长。
 // 重播靠 grow→wait→grow 的 class 切换（移除再添加 animation 是重放的可靠手段，
 // 改属性不会重放）；IO 在元素仍处视口时重新 observe 会立刻再次回调，故无需手动排程。
-export function useGrow(boxRef: { current: Element | null }, sig: string): (kind: string) => string {
+export function useGrow(
+  boxRef: { current: Element | null },
+  sig: string,
+): (kind: string) => string {
   // 初值也要判：默认 "wait" 会让 reduced-motion 用户先吃一帧零态空白再跳终态。
   const [st, setSt] = useState<"wait" | "grow" | "">(() => (calmed() ? "" : "wait"));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (calmed()) {
       setSt("");
@@ -375,7 +391,12 @@ export function StackedBars({
   const tip: TipState | null = hover
     ? (() => {
         const rows = series
-          .map((s, si) => ({ color: s.color, label: s.label, value: fmtTokens(hover.parts[si] ?? 0), v: hover.parts[si] ?? 0 }))
+          .map((s, si) => ({
+            color: s.color,
+            label: s.label,
+            value: fmtTokens(hover.parts[si] ?? 0),
+            v: hover.parts[si] ?? 0,
+          }))
           .filter((r) => r.v > 0);
         const foot: TipRow[] = [];
         const total = hover.parts.reduce((s, v) => s + v, 0);
@@ -385,8 +406,16 @@ export function StackedBars({
     : null;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
     <div className="uc-box" ref={boxRef} onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
-      <svg ref={svgRef} className="usage-chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img">
+      <svg
+        aria-hidden="true"
+        ref={svgRef}
+        className="usage-chart"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+      >
         {hi != null && hi < n && (
           <rect x={x(hi) - colW / 2} y={P.t} width={colW} height={ih} className="uc-cursor" />
         )}
@@ -447,8 +476,18 @@ export function StackedBars({
             </g>
           );
         })}
-        <XLabels n={n} x={x} half={bw / 2} step={step} h={H} fx={fx} labelOf={(i) => buckets[i].label} bottomGap={2} />
+        <XLabels
+          n={n}
+          x={x}
+          half={bw / 2}
+          step={step}
+          h={H}
+          fx={fx}
+          labelOf={(i) => buckets[i].label}
+          bottomGap={2}
+        />
         {buckets.map((b, i) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
           <rect
             key={`h${b.key}`}
             x={x(i) - colW / 2}
@@ -461,7 +500,11 @@ export function StackedBars({
         ))}
       </svg>
       {legend && (
-        <ChartLegend items={series.map((s) => ({ label: s.label, color: s.color }))} focus={fs} onFocus={setFs} />
+        <ChartLegend
+          items={series.map((s) => ({ label: s.label, color: s.color }))}
+          focus={fs}
+          onFocus={setFs}
+        />
       )}
       {tip && <ChartTip tip={tip} />}
     </div>
@@ -511,7 +554,8 @@ export function StackedArea({
   const fx = W <= 700 ? 10 : 12;
 
   const totals = buckets.map((b) => b.parts.reduce((s, v) => s + Math.max(0, v), 0));
-  const norm = (i: number, v: number) => (percent ? (totals[i] > 0 ? Math.max(0, v) / totals[i] : 0) : Math.max(0, v));
+  const norm = (i: number, v: number) =>
+    percent ? (totals[i] > 0 ? Math.max(0, v) / totals[i] : 0) : Math.max(0, v);
   // cum[i][k] = 第 i 列前 k+1 段的累积高度（percent 下累积到 1）。
   const cum = buckets.map((b, i) => {
     let acc = 0;
@@ -544,24 +588,45 @@ export function StackedArea({
           }))
           .filter((r) => r.v > 0);
         // 份额图丢了绝对量：footer 恒补当列总 token。
-        const foot: TipRow[] = rows.length > 0 ? [{ label: t("usage.totalTokens"), value: fmtTokens(totals[hi as number]) }] : [];
+        const foot: TipRow[] =
+          rows.length > 0
+            ? [{ label: t("usage.totalTokens"), value: fmtTokens(totals[hi as number]) }]
+            : [];
         return { ...pos, title: hover.key, rows, foot };
       })()
     : null;
   const segOp = (si: number) => (fs != null ? (fs === si ? 1 : 0.1) : 1);
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
     <div className="uc-box" ref={boxRef} onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
-      <svg ref={svgRef} className="usage-chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img">
-        {hi != null && hi < n && <line x1={x(hi)} y1={P.t} x2={x(hi)} y2={base} className="uc-cross" />}
+      <svg
+        aria-hidden="true"
+        ref={svgRef}
+        className="usage-chart"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+      >
+        {hi != null && hi < n && (
+          <line x1={x(hi)} y1={P.t} x2={x(hi)} y2={base} className="uc-cross" />
+        )}
         {/* 生长：整叠一起从基线 scaleY 撑开（逐条各自缩放会彼此错位，堆叠面积必须整组动） */}
         <g className={growCls("area")}>
           {series.map((s, si) => (
-            <path key={`${s.label}-${si}`} className="uc-seg" d={bandPath(si)} fill={s.color} opacity={segOp(si)} />
+            <path
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+              key={`${s.label}-${si}`}
+              className="uc-seg"
+              d={bandPath(si)}
+              fill={s.color}
+              opacity={segOp(si)}
+            />
           ))}
         </g>
         <XLabels n={n} x={x} half={0} step={step} h={H} fx={fx} labelOf={(i) => buckets[i].label} />
         {buckets.map((b, i) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
           <rect
             key={`h${b.key}`}
             x={x(i) - colW / 2}
@@ -573,7 +638,13 @@ export function StackedArea({
           />
         ))}
       </svg>
-      {legend && <ChartLegend items={series.map((s) => ({ label: s.label, color: s.color }))} focus={fs} onFocus={setFs} />}
+      {legend && (
+        <ChartLegend
+          items={series.map((s) => ({ label: s.label, color: s.color }))}
+          focus={fs}
+          onFocus={setFs}
+        />
+      )}
       {tip && <ChartTip tip={tip} />}
     </div>
   );
@@ -662,22 +733,47 @@ export function MultiLine({
   const segOp = (si: number) => (fs != null ? (fs === si ? 1 : 0.1) : 1);
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
     <div className="uc-box" ref={boxRef} onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
-      <svg ref={svgRef} className="usage-chart" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img">
+      <svg
+        aria-hidden="true"
+        ref={svgRef}
+        className="usage-chart"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+      >
         <defs>
           {/* 曲线下渐变面积（stop-color 直接吃 series.color） */}
           {series.map((s, si) => (
-            <linearGradient key={`${s.label}${si}`} id={`${gid}-g${si}`} x1="0" y1="0" x2="0" y2="1">
+            <linearGradient
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+              key={`${s.label}${si}`}
+              id={`${gid}-g${si}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
               <stop offset="0" style={{ stopColor: s.color, stopOpacity: 0.18 }} />
               <stop offset="1" style={{ stopColor: s.color, stopOpacity: 0 }} />
             </linearGradient>
           ))}
         </defs>
-        {hi != null && hi < n && <line x1={x(hi)} y1={P.t} x2={x(hi)} y2={base} className="uc-cross" />}
+        {hi != null && hi < n && (
+          <line x1={x(hi)} y1={P.t} x2={x(hi)} y2={base} className="uc-cross" />
+        )}
         {series.map((s, si) => (
           // --i 逐条错峰；生长 class 在子元素上各取所需（线描边/面积淡入/点弹出）。
-          <g key={`${s.label}-${si}`} className="uc-seg" opacity={segOp(si)} style={{ "--i": si } as CSSProperties}>
+          <g
+            // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+            key={`${s.label}-${si}`}
+            className="uc-seg"
+            opacity={segOp(si)}
+            style={{ "--i": si } as CSSProperties}
+          >
             {runsOf(si).map((run, ri) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
               <g key={ri}>
                 {run.length > 1 && (
                   <path
@@ -689,9 +785,20 @@ export function MultiLine({
                 {run.length > 1 ? (
                   // pathLength=1 把路径长度归一化，dashoffset 1→0 即「从头描到尾」，
                   // 不用测真实长度（getTotalLength 要 DOM，实测在 React 里必然慢一帧）。
-                  <path className={`uc-l ${growCls("line")}`} pathLength={1} stroke={s.color} d={smoothPath(run, [P.t, base])} />
+                  <path
+                    className={`uc-l ${growCls("line")}`}
+                    pathLength={1}
+                    stroke={s.color}
+                    d={smoothPath(run, [P.t, base])}
+                  />
                 ) : (
-                  <circle className={growCls("dot")} fill={s.color} cx={run[0].x} cy={run[0].y} r={3} />
+                  <circle
+                    className={growCls("dot")}
+                    fill={s.color}
+                    cx={run[0].x}
+                    cy={run[0].y}
+                    r={3}
+                  />
                 )}
               </g>
             ))}
@@ -701,19 +808,35 @@ export function MultiLine({
                 const v = points[i].values[si];
                 if (v != null) {
                   // 末端锚点跟着线一起入场（hover 点是交互产物，不参与生长）。
-                  return <circle className={`uc-dot ${growCls("dot")}`} fill={s.color} cx={x(i)} cy={y(v)} r={3.5} />;
+                  return (
+                    <circle
+                      className={`uc-dot ${growCls("dot")}`}
+                      fill={s.color}
+                      cx={x(i)}
+                      cy={y(v)}
+                      r={3.5}
+                    />
+                  );
                 }
               }
               return null;
             })()}
             {hi != null && hi < n && points[hi].values[si] != null && (
-              <circle className="uc-dot" fill={s.color} cx={x(hi)} cy={y(points[hi].values[si] as number)} r={4} />
+              <circle
+                className="uc-dot"
+                fill={s.color}
+                cx={x(hi)}
+                cy={y(points[hi].values[si] as number)}
+                r={4}
+              />
             )}
           </g>
         ))}
         <XLabels n={n} x={x} half={0} step={step} h={H} fx={fx} labelOf={(i) => points[i].label} />
         {points.map((p, i) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
           <rect
+            // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
             key={`h${p.label}${i}`}
             x={x(i) - colW / 2}
             y={P.t}
@@ -724,7 +847,13 @@ export function MultiLine({
           />
         ))}
       </svg>
-      {legend && <ChartLegend items={series.map((s) => ({ label: s.label, color: s.color }))} focus={fs} onFocus={setFs} />}
+      {legend && (
+        <ChartLegend
+          items={series.map((s) => ({ label: s.label, color: s.color }))}
+          focus={fs}
+          onFocus={setFs}
+        />
+      )}
       {tip && <ChartTip tip={tip} />}
     </div>
   );
@@ -757,11 +886,13 @@ export function RankBars({
   const total = (totalValue ?? rows.reduce((s, r) => s + r.value, 0)) || 1;
   const hovered = hi != null ? rows[hi] : null;
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
     <div className="rank" ref={boxRef} onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
       {rows.map((r, i) => (
         // key 用 label+index：label（模型名等）跨 provider 可能重名，单用 label 会
         // 触发 React duplicate key（实测 token 页 deepseek-v4-flash 重复）。
         <Meter.Root
+          // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
           key={`${r.label}-${i}`}
           className="rank-row"
           value={r.value}
@@ -779,12 +910,17 @@ export function RankBars({
           <Meter.Track className="rank-bar">
             {/* 生长：条从左伸展（--i 逐行错峰）。base-ui 用 inline width 定长度，
                 这里只叠一层 scaleX，不碰它算出来的宽度。 */}
-            <Meter.Indicator className={`rank-fill ${growCls("rank")}`} style={{ "--i": i } as CSSProperties} />
+            <Meter.Indicator
+              className={`rank-fill ${growCls("rank")}`}
+              style={{ "--i": i } as CSSProperties}
+            />
           </Meter.Track>
         </Meter.Root>
       ))}
       {hovered?.tipRows && (
-        <ChartTip tip={{ x: pos.x, y: pos.y, flip: pos.flip, title: hovered.label, rows: hovered.tipRows }} />
+        <ChartTip
+          tip={{ x: pos.x, y: pos.y, flip: pos.flip, title: hovered.label, rows: hovered.tipRows }}
+        />
       )}
     </div>
   );

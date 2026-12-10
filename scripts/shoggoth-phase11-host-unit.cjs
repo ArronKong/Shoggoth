@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { SERVICE_PROTOCOL_VERSION: PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
 const {
-  validateChatServiceRequest,
-} = require("../app/agent-service/chat-service-protocol");
+  SERVICE_PROTOCOL_VERSION: PROTOCOL_VERSION,
+} = require("../app/agent-service/service-protocol-version");
+const { validateChatServiceRequest } = require("../app/agent-service/chat-service-protocol");
 const {
   SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
 } = require("../app/agent-service/runtime-account");
@@ -15,8 +15,11 @@ const {
   LAUNCH_AGENT_LABEL,
   createLaunchAgentController,
 } = require("../app/agent-service/launch-agent");
-assert.equal(require.cache[require.resolve("../app/agent-service/server")], undefined,
-  "Loading the desktop LaunchAgent controller must not initialize the Service implementation");
+assert.equal(
+  require.cache[require.resolve("../app/agent-service/server")],
+  undefined,
+  "Loading the desktop LaunchAgent controller must not initialize the Service implementation",
+);
 const {
   createProductHostController,
   projectSafeProvider,
@@ -91,15 +94,29 @@ async function testSafeProviderProjectionNeverLeaksStorageFieldsOrUrlSecrets() {
     validationStatus: "protocol_valid",
   });
   const encoded = JSON.stringify(projected);
-  for (const secret of ["credential-internal-id", "internal-header-value", "user", "password", "private=query"]) {
+  for (const secret of [
+    "credential-internal-id",
+    "internal-header-value",
+    "user",
+    "password",
+    "private=query",
+  ]) {
     assert.ok(!encoded.includes(secret), secret);
   }
   const hostile = Object.create(Object.prototype, {
     id: { enumerable: true, value: "provider-hostile" },
     kind: { enumerable: true, value: "openrouter" },
-    name: { enumerable: true, get() { throw new Error("getter ran"); } },
+    name: {
+      enumerable: true,
+      get() {
+        throw new Error("getter ran");
+      },
+    },
   });
-  assert.throws(() => projectSafeProvider(hostile), (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID");
+  assert.throws(
+    () => projectSafeProvider(hostile),
+    (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID",
+  );
 }
 
 async function testCustomEndpointEditorReceivesOnlySafeApiRoots() {
@@ -112,7 +129,9 @@ async function testCustomEndpointEditorReceivesOnlySafeApiRoots() {
     "https://gateway.example/v1?api_key=private",
     "https://gateway.example/v1#private",
   ]) {
-    const projected = projectSafeProvider(rawProvider({ kind: "custom-responses", baseUrl: unsafeUrl }));
+    const projected = projectSafeProvider(
+      rawProvider({ kind: "custom-responses", baseUrl: unsafeUrl }),
+    );
     assert.equal(projected.baseUrl, undefined);
     assert.equal(projected.baseUrlHost, "gateway.example");
     assert.ok(!JSON.stringify(projected).includes("private"));
@@ -121,30 +140,50 @@ async function testCustomEndpointEditorReceivesOnlySafeApiRoots() {
 }
 
 async function testCustomEndpointModelListsFromProductStoreKeepProviderSettingsAvailable() {
-  const { JsonlProductStore, validateModelProvider } = require("../app/agent-service/product-store");
+  const {
+    JsonlProductStore,
+    validateModelProvider,
+  } = require("../app/agent-service/product-store");
   const { resolveServicePaths } = require("../app/agent-service/paths");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-host-custom-models-"));
-  const store = new JsonlProductStore({ paths: resolveServicePaths({
-    stateRoot: path.join(root, "state"), cacheRoot: path.join(root, "cache"),
-  }) });
+  const store = new JsonlProductStore({
+    paths: resolveServicePaths({
+      stateRoot: path.join(root, "state"),
+      cacheRoot: path.join(root, "cache"),
+    }),
+  });
   try {
     store.open();
-    const provider = store.putModelProvider(rawProvider({
-      id: "provider-custom-models", kind: "custom-responses", name: "Custom models",
-      baseUrl: "https://gateway.example/v1", model: "fixture-primary",
-      models: ["fixture-primary", "fixture-secondary"],
-    }));
+    const provider = store.putModelProvider(
+      rawProvider({
+        id: "provider-custom-models",
+        kind: "custom-responses",
+        name: "Custom models",
+        baseUrl: "https://gateway.example/v1",
+        model: "fixture-primary",
+        models: ["fixture-primary", "fixture-secondary"],
+      }),
+    );
     const host = createProductHostController({
       serviceRequest: async (method) => {
         // Use the store's public view and the same validation as provider.list,
         // so the fixture cannot silently retain the former single-model shape.
-        if (method === "provider.list") return store.listModelProviders().map(validateModelProvider);
-        if (method === "profile.list") return { profiles: [{ ...PROFILE,
-          providerRef: provider.id, defaultModel: provider.model }], nextCursor: null, hasMore: false };
+        if (method === "provider.list")
+          return store.listModelProviders().map(validateModelProvider);
+        if (method === "profile.list")
+          return {
+            profiles: [{ ...PROFILE, providerRef: provider.id, defaultModel: provider.model }],
+            nextCursor: null,
+            hasMore: false,
+          };
         if (method === "auth.read") return { account: null };
         throw new Error(`unexpected ${method}`);
       },
-      launchAgent: { async status() { return { supported: false }; } },
+      launchAgent: {
+        async status() {
+          return { supported: false };
+        },
+      },
     });
     const snapshot = await host.listProviders();
     assert.equal(snapshot.profile.ready, true);
@@ -165,55 +204,77 @@ async function testCustomEndpointModelListsFromProductStoreKeepProviderSettingsA
 
 async function testCustomEndpointProjectionRejectsMalformedModelLists() {
   const custom = rawProvider({ kind: "custom-responses", baseUrl: "https://gateway.example/v1" });
-  for (const models of [undefined, null, "model", [], [custom.model, custom.model],
-    ["different-model"], [custom.model, " padded "], [custom.model, "bad\nmodel"],
-    [custom.model, "x".repeat(513)], [custom.model, "\ud800"],
-    [custom.model, ...Array.from({ length: 500 }, (_, index) => `model-${index}`)]]) {
-    assert.throws(() => projectSafeProvider({ ...custom, models }),
-      (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID");
+  for (const models of [
+    undefined,
+    null,
+    "model",
+    [],
+    [custom.model, custom.model],
+    ["different-model"],
+    [custom.model, " padded "],
+    [custom.model, "bad\nmodel"],
+    [custom.model, "x".repeat(513)],
+    [custom.model, "\ud800"],
+    [custom.model, ...Array.from({ length: 500 }, (_, index) => `model-${index}`)],
+  ]) {
+    assert.throws(
+      () => projectSafeProvider({ ...custom, models }),
+      (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID",
+    );
   }
-  assert.throws(() => projectSafeProvider(rawProvider({ models: [custom.model] })),
-    (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID");
-  assert.throws(() => projectSafeProvider({ ...custom, models: [custom.model], unexpected: true }),
-    (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID");
+  assert.throws(
+    () => projectSafeProvider(rawProvider({ models: [custom.model] })),
+    (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID",
+  );
+  assert.throws(
+    () => projectSafeProvider({ ...custom, models: [custom.model], unexpected: true }),
+    (error) => error.code === "HOST_PROVIDER_RESPONSE_INVALID",
+  );
 }
 
 async function testProductHostCombinesSafeServiceBackgroundAndProviderAuthority() {
   const calls = [];
   const serviceRequest = async (method, params) => {
     calls.push({ method, params });
-    if (method === "service.status") return {
-      healthy: true,
-      pid: 999,
-      ppid: 1,
-      protocolVersion: 1,
-      serviceVersion: "test",
-      startedAt: 100,
-      instanceNonce: "internal-nonce",
-      domainAvailability: { kanban: true, cron: false },
-      pendingCommandsLocked: true,
-      mcpCredentialsLocked: false,
-      internalPath: "/private/path",
-    };
+    if (method === "service.status")
+      return {
+        healthy: true,
+        pid: 999,
+        ppid: 1,
+        protocolVersion: 1,
+        serviceVersion: "test",
+        startedAt: 100,
+        instanceNonce: "internal-nonce",
+        domainAvailability: { kanban: true, cron: false },
+        pendingCommandsLocked: true,
+        mcpCredentialsLocked: false,
+        internalPath: "/private/path",
+      };
     if (method === "provider.list") return [rawProvider()];
     if (method === "profile.list") return { profiles: [PROFILE], nextCursor: null, hasMore: false };
-    if (method === "auth.read") return {
-      account: { type: "chatgpt", planType: "plus" },
-      requiresOpenaiAuth: true,
-      login: null,
-    };
-    if (method === "profile.models.list") return {
-      models: [{ id: "gpt-5", displayName: "GPT-5", description: "Current model", isDefault: true }],
-      nextCursor: null,
-      hasMore: false,
-    };
+    if (method === "auth.read")
+      return {
+        account: { type: "chatgpt", planType: "plus" },
+        requiresOpenaiAuth: true,
+        login: null,
+      };
+    if (method === "profile.models.list")
+      return {
+        models: [
+          { id: "gpt-5", displayName: "GPT-5", description: "Current model", isDefault: true },
+        ],
+        nextCursor: null,
+        hasMore: false,
+      };
     throw new Error(`unexpected ${method}`);
   };
   const launch = {
     async status() {
       return { supported: true, installed: true, enabled: true, loaded: true, needsRepair: false };
     },
-    async repair() { calls.push({ method: "launch.repair" }); },
+    async repair() {
+      calls.push({ method: "launch.repair" });
+    },
   };
   const host = createProductHostController({ serviceRequest, launchAgent: launch });
   const status = await host.getStatus();
@@ -227,7 +288,13 @@ async function testProductHostCombinesSafeServiceBackgroundAndProviderAuthority(
       pendingCommandsLocked: true,
       mcpCredentialsLocked: false,
     },
-    background: { supported: true, installed: true, enabled: true, loaded: true, needsRepair: false },
+    background: {
+      supported: true,
+      installed: true,
+      enabled: true,
+      loaded: true,
+      needsRepair: false,
+    },
   });
   assert.ok(!JSON.stringify(status).includes("internal-nonce"));
   assert.ok(!JSON.stringify(status).includes("/private/path"));
@@ -249,10 +316,16 @@ async function testProductHostCombinesSafeServiceBackgroundAndProviderAuthority(
   assert.deepEqual(models, {
     models: [{ id: "gpt-5", displayName: "GPT-5", description: "Current model", isDefault: true }],
   });
-  assert.equal(calls.some((call) => call.method === "profile.models.list"), true);
+  assert.equal(
+    calls.some((call) => call.method === "profile.models.list"),
+    true,
+  );
 
   const repaired = await host.runBackgroundAction("repair");
-  assert.equal(calls.some((call) => call.method === "launch.repair"), true);
+  assert.equal(
+    calls.some((call) => call.method === "launch.repair"),
+    true,
+  );
   assert.equal(repaired.background.loaded, true);
   await assert.rejects(
     () => host.runBackgroundAction("delete"),
@@ -287,8 +360,13 @@ async function testProductHostInstallActionStartsServiceInOneStep() {
           needsRepair: false,
         };
       },
-      async install() { actions.push("install-only"); },
-      async start() { actions.push("start"); loaded = true; },
+      async install() {
+        actions.push("install-only");
+      },
+      async start() {
+        actions.push("start");
+        loaded = true;
+      },
     },
   });
 
@@ -304,14 +382,27 @@ async function testAutomaticStartupVerifiesLoadedServiceThroughLaunchAgent() {
   const host = createProductHostController({
     launchAgent: {
       async status() {
-        return { supported: true, installed: true, enabled: true, loaded: true, needsRepair: false };
+        return {
+          supported: true,
+          installed: true,
+          enabled: true,
+          loaded: true,
+          needsRepair: false,
+        };
       },
-      async start() { starts += 1; serviceVersion = "current-app"; },
+      async start() {
+        starts += 1;
+        serviceVersion = "current-app";
+      },
     },
     serviceRequest: async () => healthyServiceStatus(serviceVersion),
   });
   const result = await host.ensureBackgroundRunning();
-  assert.equal(starts, 1, "a healthy response from the previous App cannot bypass launchAgent's version check");
+  assert.equal(
+    starts,
+    1,
+    "a healthy response from the previous App cannot bypass launchAgent's version check",
+  );
   assert.equal(serviceVersion, "current-app");
   assert.equal(host.isBackgroundStartupCurrent(result), true);
 }
@@ -340,7 +431,10 @@ async function testProductHostAutoStartsBackgroundServiceIdempotently() {
         };
       },
       async start() {
-        if (!loaded) { actions.push("start"); loaded = true; }
+        if (!loaded) {
+          actions.push("start");
+          loaded = true;
+        }
       },
     },
   });
@@ -369,10 +463,19 @@ async function testProductHostAutoRecoversLoadedButUnhealthyBackgroundService() 
     },
     launchAgent: {
       async status() {
-        return { supported: true, installed: true, enabled: true, loaded: true, needsRepair: false };
+        return {
+          supported: true,
+          installed: true,
+          enabled: true,
+          loaded: true,
+          needsRepair: false,
+        };
       },
       async start() {
-        if (!serviceHealthy) { actions.push("start"); serviceHealthy = true; }
+        if (!serviceHealthy) {
+          actions.push("start");
+          serviceHealthy = true;
+        }
       },
     },
   });
@@ -397,7 +500,13 @@ async function testProductHostDelegatesAStartFailureWithoutOpeningASecondHealthW
     }),
     launchAgent: {
       async status() {
-        return { supported: true, installed: true, enabled: true, loaded: false, needsRepair: false };
+        return {
+          supported: true,
+          installed: true,
+          enabled: true,
+          loaded: false,
+          needsRepair: false,
+        };
       },
       async start() {
         actions.push("start");
@@ -426,7 +535,10 @@ async function testManualStopSupersedesPendingAutomaticStartWithoutReloadingStop
   let serviceHealthy = true;
   const runner = async (_command, args) => {
     if (args[0] === "print-disabled") {
-      return { code: 0, stdout: `"${LAUNCH_AGENT_LABEL}" => ${launchd.enabled ? "false" : "true"}\n` };
+      return {
+        code: 0,
+        stdout: `"${LAUNCH_AGENT_LABEL}" => ${launchd.enabled ? "false" : "true"}\n`,
+      };
     }
     if (args[0] === "print") {
       if (!launchd.loaded) {
@@ -479,7 +591,9 @@ async function testManualStopSupersedesPendingAutomaticStartWithoutReloadingStop
   const readyEvents = [];
   const host = createProductHostController({
     launchAgent,
-    onBackgroundReady(status) { readyEvents.push(status); },
+    onBackgroundReady(status) {
+      readyEvents.push(status);
+    },
     serviceRequest: async () => {
       if (!serviceHealthy) throw new Error("fixture Service unavailable");
       return healthyServiceStatus("test");
@@ -503,7 +617,11 @@ async function testManualStopSupersedesPendingAutomaticStartWithoutReloadingStop
   assert.equal(stopped.background.enabled, false);
   assert.equal(stopped.background.loaded, false);
   assert.deepEqual(await launchAgent.status(), {
-    supported: true, installed: true, enabled: false, loaded: false, needsRepair: false,
+    supported: true,
+    installed: true,
+    enabled: false,
+    loaded: false,
+    needsRepair: false,
   });
 }
 
@@ -514,20 +632,35 @@ async function testCurrentAutomaticStartCarriesAnOpaqueReloadAuthority() {
       async status() {
         return { supported: true, installed: loaded, enabled: loaded, loaded, needsRepair: false };
       },
-      async start() { loaded = true; },
-      async stop() { loaded = false; },
+      async start() {
+        loaded = true;
+      },
+      async stop() {
+        loaded = false;
+      },
     },
     serviceRequest: async () => healthyServiceStatus(),
   });
 
   const result = await host.ensureBackgroundRunning();
   let reloads = 0;
-  if (host.isBackgroundStartupCurrent(result)
-    && result.supported === true && result.loaded === true
-    && result.enabled === true && result.needsRepair === false) reloads += 1;
+  if (
+    host.isBackgroundStartupCurrent(result) &&
+    result.supported === true &&
+    result.loaded === true &&
+    result.enabled === true &&
+    result.needsRepair === false
+  )
+    reloads += 1;
 
   assert.equal(reloads, 1);
-  assert.deepEqual(Object.keys(result).sort(), ["enabled", "installed", "loaded", "needsRepair", "supported"]);
+  assert.deepEqual(Object.keys(result).sort(), [
+    "enabled",
+    "installed",
+    "loaded",
+    "needsRepair",
+    "supported",
+  ]);
   const stop = host.runBackgroundAction("stop");
   assert.equal(
     host.isBackgroundStartupCurrent(result),
@@ -559,7 +692,9 @@ async function testManualRepairSupersedesAutomaticStartAndSignalsReadyExactlyOnc
         serviceHealthy = true;
       },
     },
-    onBackgroundReady(status) { readyEvents.push(status.service.healthy); },
+    onBackgroundReady(status) {
+      readyEvents.push(status.service.healthy);
+    },
     serviceRequest: async () => {
       if (!serviceHealthy) throw new Error("fixture Service unavailable");
       return healthyServiceStatus();
@@ -583,11 +718,21 @@ async function testSupersededManualActionNeverSignalsReady() {
   const host = createProductHostController({
     launchAgent: {
       async status() {
-        return { supported: true, installed: true, enabled: true, loaded: true, needsRepair: false };
+        return {
+          supported: true,
+          installed: true,
+          enabled: true,
+          loaded: true,
+          needsRepair: false,
+        };
       },
-      async repair() { await repairRelease.promise; },
+      async repair() {
+        await repairRelease.promise;
+      },
     },
-    onBackgroundReady(status) { readyEvents.push(status.service.healthy); },
+    onBackgroundReady(status) {
+      readyEvents.push(status.service.healthy);
+    },
     serviceRequest: async () => healthyServiceStatus(),
   });
 
@@ -611,7 +756,9 @@ async function testManualReadyAuthorityIsRevokedSynchronouslyByNewerStop() {
         return { supported: true, installed: true, enabled: loaded, loaded, needsRepair: false };
       },
       async repair() {},
-      async stop() { loaded = false; },
+      async stop() {
+        loaded = false;
+      },
     },
     async onBackgroundReady(_status, stillCurrent) {
       readyCalls += 1;
@@ -641,7 +788,9 @@ async function testBackgroundRecoveryRefreshesDesktopBackendOnce() {
   const readyEvents = [];
   let serviceHealthy = false;
   const host = createProductHostController({
-    onBackgroundReady(status) { readyEvents.push(status.service.healthy); },
+    onBackgroundReady(status) {
+      readyEvents.push(status.service.healthy);
+    },
     serviceRequest: async (method) => {
       assert.equal(method, "service.status");
       if (!serviceHealthy) throw new Error("fixture service unavailable");
@@ -657,9 +806,17 @@ async function testBackgroundRecoveryRefreshesDesktopBackendOnce() {
     },
     launchAgent: {
       async status() {
-        return { supported: true, installed: true, enabled: true, loaded: true, needsRepair: false };
+        return {
+          supported: true,
+          installed: true,
+          enabled: true,
+          loaded: true,
+          needsRepair: false,
+        };
       },
-      async repair() { serviceHealthy = true; },
+      async repair() {
+        serviceHealthy = true;
+      },
     },
   });
 
@@ -679,10 +836,20 @@ async function testStoppedServiceStillExposesBackgroundRecoveryWithoutInternalEr
     },
     launchAgent: {
       async status() {
-        return { supported: true, installed: true, enabled: true, loaded: false, needsRepair: false };
+        return {
+          supported: true,
+          installed: true,
+          enabled: true,
+          loaded: false,
+          needsRepair: false,
+        };
       },
-      async start() { actions.push("start"); },
-      async stop() { actions.push("stop"); },
+      async start() {
+        actions.push("start");
+      },
+      async stop() {
+        actions.push("stop");
+      },
     },
   });
   const status = await host.getStatus();
@@ -693,7 +860,13 @@ async function testStoppedServiceStillExposesBackgroundRecoveryWithoutInternalEr
       pendingCommandsLocked: true,
       mcpCredentialsLocked: true,
     },
-    background: { supported: true, installed: true, enabled: true, loaded: false, needsRepair: false },
+    background: {
+      supported: true,
+      installed: true,
+      enabled: true,
+      loaded: false,
+      needsRepair: false,
+    },
   });
   assert.ok(!JSON.stringify(status).includes("agent.sock"));
   const stopped = await host.runBackgroundAction("stop");
@@ -744,8 +917,13 @@ async function testProviderOnboardingUsesServiceSagaAndReturnsOnlySafeProjection
   const calls = [];
   const configuredEvents = [];
   const openai = rawProvider({
-    id: "provider-openai", kind: "openai-api-key", name: "OpenAI API Key",
-    baseUrl: null, model: "gpt-5", credentialRef: null, headers: null,
+    id: "provider-openai",
+    kind: "openai-api-key",
+    name: "OpenAI API Key",
+    baseUrl: null,
+    model: "gpt-5",
+    credentialRef: null,
+    headers: null,
     validationStatus: "unverified",
   });
   const profile = { ...PROFILE, providerRef: null, defaultModel: null };
@@ -753,37 +931,73 @@ async function testProviderOnboardingUsesServiceSagaAndReturnsOnlySafeProjection
     calls.push([method, structuredClone(params)]);
     if (method === "profile.list") return { profiles: [profile], nextCursor: null, hasMore: false };
     if (method === "provider.save") return openai;
-    if (method === "profile.configure") return {
-      profile: { ...profile, providerRef: openai.id, defaultModel: openai.model, updatedAt: params.createdAt },
-    };
-    if (method === "auth.read") return {
-      account: { type: "chatgpt", planType: "plus" }, requiresOpenaiAuth: true, login: null,
-    };
-    if (method === "auth.login.start") return {
-      requestId: "request-chatgpt", mode: "browser", status: "waiting",
-      loginId: "login-chatgpt", authUrl: "https://auth.openai.test/device",
-    };
-    if (method === "profile.bind") return {
-      profile: { ...profile, providerRef: params.providerRef, defaultModel: params.defaultModel, updatedAt: params.createdAt },
-    };
+    if (method === "profile.configure")
+      return {
+        profile: {
+          ...profile,
+          providerRef: openai.id,
+          defaultModel: openai.model,
+          updatedAt: params.createdAt,
+        },
+      };
+    if (method === "auth.read")
+      return {
+        account: { type: "chatgpt", planType: "plus" },
+        requiresOpenaiAuth: true,
+        login: null,
+      };
+    if (method === "auth.login.start")
+      return {
+        requestId: "request-chatgpt",
+        mode: "browser",
+        status: "waiting",
+        loginId: "login-chatgpt",
+        authUrl: "https://auth.openai.test/device",
+      };
+    if (method === "profile.bind")
+      return {
+        profile: {
+          ...profile,
+          providerRef: params.providerRef,
+          defaultModel: params.defaultModel,
+          updatedAt: params.createdAt,
+        },
+      };
     throw new Error(`unexpected ${method}`);
   };
   const host = createProductHostController({
     serviceRequest,
-    launchAgent: { async status() { return { supported: false }; } },
-    async onProfileConfigured(profile) { configuredEvents.push(profile.defaultModel); },
+    launchAgent: {
+      async status() {
+        return { supported: false };
+      },
+    },
+    async onProfileConfigured(profile) {
+      configuredEvents.push(profile.defaultModel);
+    },
   });
   const secret = "host-openai-secret-canary-000001";
   const configured = await host.configureProvider({
-    operationId: "configure-openai-1", createdAt: 1_800_000_000_000, secret,
+    operationId: "configure-openai-1",
+    createdAt: 1_800_000_000_000,
+    secret,
     provider: {
-      id: openai.id, kind: openai.kind, name: openai.name, model: openai.model,
-      baseUrl: null, awsRegion: null, awsProfile: null,
+      id: openai.id,
+      kind: openai.kind,
+      name: openai.name,
+      model: openai.model,
+      baseUrl: null,
+      awsRegion: null,
+      awsProfile: null,
     },
   });
   assert.deepEqual(configured.provider, {
-    id: openai.id, kind: openai.kind, displayName: openai.name,
-    authState: "configured", defaultModel: openai.model, validationStatus: "protocol_valid",
+    id: openai.id,
+    kind: openai.kind,
+    displayName: openai.name,
+    authState: "configured",
+    defaultModel: openai.model,
+    validationStatus: "protocol_valid",
   });
   assert.equal(configured.profile.ready, true);
   assert.equal(JSON.stringify(configured).includes(secret), false);
@@ -792,7 +1006,9 @@ async function testProviderOnboardingUsesServiceSagaAndReturnsOnlySafeProjection
   assert.equal(configureCall[1].profileId, PROFILE.id);
 
   const chatgpt = await host.bindChatGpt({
-    operationId: "bind-chatgpt-1", defaultModel: "gpt-5", createdAt: 1_800_000_000_001,
+    operationId: "bind-chatgpt-1",
+    defaultModel: "gpt-5",
+    createdAt: 1_800_000_000_001,
   });
   assert.equal(chatgpt.profile.configuredProviderId, null);
   assert.equal(chatgpt.profile.ready, true);
@@ -800,18 +1016,32 @@ async function testProviderOnboardingUsesServiceSagaAndReturnsOnlySafeProjection
   assert.ok(!JSON.stringify(chatgpt).includes(PROFILE.runtimeProfileId));
   // A saved custom endpoint becomes the default only through this explicit bind.
   const endpointDefault = await host.bindEndpoint({
-    operationId: "bind-endpoint-1", providerRef: "ceshigpt", defaultModel: "gpt-6.1-terra", createdAt: 1_800_000_000_002,
+    operationId: "bind-endpoint-1",
+    providerRef: "ceshigpt",
+    defaultModel: "gpt-6.1-terra",
+    createdAt: 1_800_000_000_002,
   });
   assert.equal(endpointDefault.profile.configuredProviderId, "ceshigpt");
   const endpointBind = calls.filter(([method]) => method === "profile.bind").at(-1)[1];
-  assert.deepEqual([endpointBind.profileId, endpointBind.providerRef, endpointBind.defaultModel],
-    [PROFILE.id, "ceshigpt", "gpt-6.1-terra"]);
-  await assert.rejects(host.bindEndpoint({ operationId: "bind-endpoint-2", providerRef: "../x", defaultModel: "m",
-    createdAt: 1_800_000_000_003 }), { code: "HOST_PROVIDER_PARAMS_INVALID" });
+  assert.deepEqual(
+    [endpointBind.profileId, endpointBind.providerRef, endpointBind.defaultModel],
+    [PROFILE.id, "ceshigpt", "gpt-6.1-terra"],
+  );
+  await assert.rejects(
+    host.bindEndpoint({
+      operationId: "bind-endpoint-2",
+      providerRef: "../x",
+      defaultModel: "m",
+      createdAt: 1_800_000_000_003,
+    }),
+    { code: "HOST_PROVIDER_PARAMS_INVALID" },
+  );
   assert.deepEqual(configuredEvents, [openai.model, "gpt-5", "gpt-6.1-terra"]);
   const login = await host.startChatGptLogin({ mode: "browser" });
   assert.deepEqual(login, {
-    mode: "browser", status: "waiting", authUrl: "https://auth.openai.test/device",
+    mode: "browser",
+    status: "waiting",
+    authUrl: "https://auth.openai.test/device",
   });
   assert.ok(!JSON.stringify(login).includes("login-chatgpt"));
 }
@@ -823,17 +1053,54 @@ async function testProviderRemovalIsLimitedToOwnNonDefaultPresets() {
   const otherOllama = "provider-ollama-profile-other-0badc0de";
   const serviceRequest = async (method, params) => {
     if (method === "profile.list") return { profiles: [PROFILE], nextCursor: null, hasMore: false };
-    if (method === "provider.list") return [rawProvider(), rawProvider({ id: "provider-ollama", kind: "ollama", name: "Ollama",
-      baseUrl: "http://127.0.0.1:11434/v1", credentialRef: null, headers: null, model: "qwen3" }),
-    rawProvider({ id: otherOllama, kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/v1",
-      credentialRef: null, headers: null }),
-    rawProvider({ id: "ceshigpt", kind: "custom-responses", name: "ceshigpt", baseUrl: "https://gateway.example/v1",
-      headers: null })];
-    if (method === "provider.delete") { deleted.push(params.providerId); return null; }
+    if (method === "provider.list")
+      return [
+        rawProvider(),
+        rawProvider({
+          id: "provider-ollama",
+          kind: "ollama",
+          name: "Ollama",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          credentialRef: null,
+          headers: null,
+          model: "qwen3",
+        }),
+        rawProvider({
+          id: otherOllama,
+          kind: "ollama",
+          name: "Ollama",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          credentialRef: null,
+          headers: null,
+        }),
+        rawProvider({
+          id: "ceshigpt",
+          kind: "custom-responses",
+          name: "ceshigpt",
+          baseUrl: "https://gateway.example/v1",
+          headers: null,
+        }),
+      ];
+    if (method === "provider.delete") {
+      deleted.push(params.providerId);
+      return null;
+    }
     throw new Error(`unexpected ${method}`);
   };
-  const host = createProductHostController({ serviceRequest, launchAgent: { async status() { return { supported: false }; } } });
-  const remove = (providerId, n) => host.removeProvider({ operationId: `remove-${n}`, providerId, createdAt: 1_800_000_000_000 + n });
+  const host = createProductHostController({
+    serviceRequest,
+    launchAgent: {
+      async status() {
+        return { supported: false };
+      },
+    },
+  });
+  const remove = (providerId, n) =>
+    host.removeProvider({
+      operationId: `remove-${n}`,
+      providerId,
+      createdAt: 1_800_000_000_000 + n,
+    });
   assert.deepEqual(await remove("provider-ollama", 1), { removed: "provider-ollama" });
   await assert.rejects(remove("provider-openrouter", 2), { code: "HOST_PROVIDER_IN_USE" });
   await assert.rejects(remove("ceshigpt", 3), { code: "HOST_PROVIDER_TARGET_FORBIDDEN" });
@@ -856,7 +1123,11 @@ async function testProductHostScopesProfileEnumerationToShoggothBackend() {
           params,
         });
         profileListParams.push(request.params);
-        return { profiles: [{ ...PROFILE, providerRef: null, defaultModel: null }], nextCursor: null, hasMore: false };
+        return {
+          profiles: [{ ...PROFILE, providerRef: null, defaultModel: null }],
+          nextCursor: null,
+          hasMore: false,
+        };
       }
       if (method === "auth.login.start") {
         return {
@@ -869,16 +1140,22 @@ async function testProductHostScopesProfileEnumerationToShoggothBackend() {
       }
       throw new Error(`unexpected ${method}`);
     },
-    launchAgent: { async status() { return { supported: false }; } },
+    launchAgent: {
+      async status() {
+        return { supported: false };
+      },
+    },
   });
 
   await host.startChatGptLogin({ mode: "browser" });
-  assert.deepEqual(profileListParams, [{
-    backendId: "shoggoth",
-    cursor: null,
-    limit: 100,
-    enabledOnly: false,
-  }]);
+  assert.deepEqual(profileListParams, [
+    {
+      backendId: "shoggoth",
+      cursor: null,
+      limit: 100,
+      enabledOnly: false,
+    },
+  ]);
 }
 
 async function testProviderHostTargetsNonDefaultManagedProfileAndClearsItIndependently() {
@@ -909,9 +1186,12 @@ async function testProviderHostTargetsNonDefaultManagedProfileAndClearsItIndepen
       if (method === "profile.list") {
         return { profiles: [defaultProfile, second], nextCursor: null, hasMore: false };
       }
-      if (method === "auth.read") return {
-        account: { type: "chatgpt", planType: "plus" }, requiresOpenaiAuth: true, login: null,
-      };
+      if (method === "auth.read")
+        return {
+          account: { type: "chatgpt", planType: "plus" },
+          requiresOpenaiAuth: true,
+          login: null,
+        };
       if (method === "provider.list") return [openai];
       if (method === "provider.save") return openai;
       if (method === "profile.configure") {
@@ -929,7 +1209,11 @@ async function testProviderHostTargetsNonDefaultManagedProfileAndClearsItIndepen
       }
       throw new Error(`unexpected ${method}`);
     },
-    launchAgent: { async status() { return { supported: false }; } },
+    launchAgent: {
+      async status() {
+        return { supported: false };
+      },
+    },
   });
 
   const snapshot = await host.listProviders({ profileId: second.id });
@@ -959,23 +1243,26 @@ async function testProviderHostTargetsNonDefaultManagedProfileAndClearsItIndepen
   assert.equal(calls.find(([method]) => method === "profile.configure")[1].profileId, second.id);
   assert.equal(defaultProfile.providerRef, null);
 
-  const savesBeforeCrossProfileAttempt = calls.filter(([method]) => method === "provider.save").length;
+  const savesBeforeCrossProfileAttempt = calls.filter(
+    ([method]) => method === "provider.save",
+  ).length;
   await assert.rejects(
-    () => host.configureProvider({
-      operationId: "configure-default-with-second-provider",
-      profileId: defaultProfile.id,
-      createdAt: 1_800_000_000_011,
-      secret: "must-not-rotate-second-profile-key",
-      provider: {
-        id: openai.id,
-        kind: openai.kind,
-        name: openai.name,
-        model: openai.model,
-        baseUrl: null,
-        awsRegion: null,
-        awsProfile: null,
-      },
-    }),
+    () =>
+      host.configureProvider({
+        operationId: "configure-default-with-second-provider",
+        profileId: defaultProfile.id,
+        createdAt: 1_800_000_000_011,
+        secret: "must-not-rotate-second-profile-key",
+        provider: {
+          id: openai.id,
+          kind: openai.kind,
+          name: openai.name,
+          model: openai.model,
+          baseUrl: null,
+          awsRegion: null,
+          awsProfile: null,
+        },
+      }),
     (error) => error.code === "HOST_PROVIDER_TARGET_FORBIDDEN",
   );
   assert.equal(
@@ -1026,7 +1313,10 @@ async function testLaunchAgentStatusUsesLaunchdTruthWithoutLeakingPaths() {
   const launchd = { enabled: false, loaded: false, executable: null };
   const runner = async (_command, args) => {
     if (args[0] === "print-disabled") {
-      return { code: 0, stdout: `"${LAUNCH_AGENT_LABEL}" => ${launchd.enabled ? "false" : "true"}\n` };
+      return {
+        code: 0,
+        stdout: `"${LAUNCH_AGENT_LABEL}" => ${launchd.enabled ? "false" : "true"}\n`,
+      };
     }
     if (args[0] === "print") {
       if (!launchd.loaded) {
@@ -1139,13 +1429,26 @@ async function testAuthenticatedCodexDefaultModelDoesNotRequireProviderSetup() {
   for (const authenticated of [true, false]) {
     const host = createProductHostController({
       serviceRequest: async (method) => {
-        if (method === "profile.list") return { profiles: [{ ...PROFILE, providerRef: null, defaultModel: null }], nextCursor: null, hasMore: false };
+        if (method === "profile.list")
+          return {
+            profiles: [{ ...PROFILE, providerRef: null, defaultModel: null }],
+            nextCursor: null,
+            hasMore: false,
+          };
         if (method === "provider.list") return [];
-        if (method === "auth.read") return { account: authenticated ? { type: "chatgpt", planType: "plus" } : null,
-          requiresOpenaiAuth: true, login: null };
+        if (method === "auth.read")
+          return {
+            account: authenticated ? { type: "chatgpt", planType: "plus" } : null,
+            requiresOpenaiAuth: true,
+            login: null,
+          };
         throw new Error(`unexpected ${method}`);
       },
-      launchAgent: { async status() { return { supported: false }; } },
+      launchAgent: {
+        async status() {
+          return { supported: false };
+        },
+      },
     });
     const snapshot = await host.listProviders();
     assert.equal(snapshot.profile.ready, authenticated);
@@ -1155,17 +1458,40 @@ async function testAuthenticatedCodexDefaultModelDoesNotRequireProviderSetup() {
 }
 
 async function testConfirmedStorageRecoveryIsClosedSafeStickyAndNeverRestartsFromStatus() {
-  let mode = "recovery", actions = 0, getterCalls = 0;
+  let mode = "recovery",
+    actions = 0,
+    getterCalls = 0;
   const host = createProductHostController({
     serviceRequest: async () => {
       if (mode === "healthy") return healthyServiceStatus();
       const error = new Error("private path and secret must stay private");
-      if (mode === "getter") Object.defineProperty(error, "code", { get() { getterCalls++; return "SERVICE_RECOVERY_REQUIRED"; } });
+      if (mode === "getter")
+        Object.defineProperty(error, "code", {
+          get() {
+            getterCalls++;
+            return "SERVICE_RECOVERY_REQUIRED";
+          },
+        });
       else error.code = mode === "recovery" ? "SERVICE_RECOVERY_REQUIRED" : mode;
       throw error;
     },
-    launchAgent: { async status() { return { supported: true, installed: true, loaded: true, enabled: true, needsRepair: false }; },
-      async start() { actions++; }, async stop() { actions++; } },
+    launchAgent: {
+      async status() {
+        return {
+          supported: true,
+          installed: true,
+          loaded: true,
+          enabled: true,
+          needsRepair: false,
+        };
+      },
+      async start() {
+        actions++;
+      },
+      async stop() {
+        actions++;
+      },
+    },
   });
   const failed = await host.getStatus();
   assert.equal(failed.service.healthy, false);
@@ -1176,7 +1502,12 @@ async function testConfirmedStorageRecoveryIsClosedSafeStickyAndNeverRestartsFro
   assert.equal((await host.getStatus()).service.recoveryCode, "SERVICE_RECOVERY_REQUIRED");
   mode = "healthy";
   assert.equal((await host.getStatus()).service.recoveryCode, undefined);
-  for (mode of ["REQUEST_TIMEOUT", "STORE_COMMIT_UNCERTAIN", "SERVICE_RECOVERY_REQUIRED_EXTRA", "getter"]) {
+  for (mode of [
+    "REQUEST_TIMEOUT",
+    "STORE_COMMIT_UNCERTAIN",
+    "SERVICE_RECOVERY_REQUIRED_EXTRA",
+    "getter",
+  ]) {
     assert.equal((await host.getStatus()).service.recoveryCode, undefined);
   }
   assert.equal(getterCalls, 0);
@@ -1185,16 +1516,35 @@ async function testConfirmedStorageRecoveryIsClosedSafeStickyAndNeverRestartsFro
 
 async function testLateStorageStatusSamplesCannotUndoNewerRecoveryEvidence() {
   for (const oldHealthy of [true, false]) {
-    const gate = deferred(); let calls = 0;
-    const fault = () => Object.assign(new Error("private old status"), { code: "SERVICE_RECOVERY_REQUIRED" });
+    const gate = deferred();
+    let calls = 0;
+    const fault = () =>
+      Object.assign(new Error("private old status"), { code: "SERVICE_RECOVERY_REQUIRED" });
     const host = createProductHostController({
       serviceRequest: async () => {
         const call = ++calls;
-        if (call === 1) { await gate.promise; if (oldHealthy) return healthyServiceStatus(); throw fault(); }
-        if (call === 2) { if (!oldHealthy) return healthyServiceStatus(); throw fault(); }
+        if (call === 1) {
+          await gate.promise;
+          if (oldHealthy) return healthyServiceStatus();
+          throw fault();
+        }
+        if (call === 2) {
+          if (!oldHealthy) return healthyServiceStatus();
+          throw fault();
+        }
         throw Object.assign(new Error("later unavailable"), { code: "REQUEST_TIMEOUT" });
       },
-      launchAgent: { async status() { return { supported: true, installed: true, loaded: true, enabled: true, needsRepair: false }; } },
+      launchAgent: {
+        async status() {
+          return {
+            supported: true,
+            installed: true,
+            loaded: true,
+            enabled: true,
+            needsRepair: false,
+          };
+        },
+      },
     });
     const old = host.getStatus();
     const latest = await host.getStatus();
@@ -1203,7 +1553,10 @@ async function testLateStorageStatusSamplesCannotUndoNewerRecoveryEvidence() {
     const late = await old;
     assert.equal(late.service.recoveryCode, oldHealthy ? "SERVICE_RECOVERY_REQUIRED" : undefined);
     if (oldHealthy) assert.equal(late.service.healthy, false);
-    assert.equal((await host.getStatus()).service.recoveryCode, oldHealthy ? "SERVICE_RECOVERY_REQUIRED" : undefined);
+    assert.equal(
+      (await host.getStatus()).service.recoveryCode,
+      oldHealthy ? "SERVICE_RECOVERY_REQUIRED" : undefined,
+    );
   }
 }
 

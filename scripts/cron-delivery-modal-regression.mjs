@@ -4,14 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cronPage = fs.readFileSync(
-  path.join(root, "app/manage-ui/src/pages/CronPage.tsx"),
-  "utf8",
-);
+const cronPage = fs.readFileSync(path.join(root, "app/manage-ui/src/pages/CronPage.tsx"), "utf8");
 
-const openDeliveryBody = cronPage.match(
-  /const openRunReport = useCallback\(async \(job: UnifiedCronJob, occurrenceMs\?: number\) => \{([\s\S]*?)\n  \},/,
-)?.[1] || "";
+const openDeliveryBody =
+  cronPage.match(
+    /const openRunReport = useCallback\(async \(job: UnifiedCronJob, occurrenceMs\?: number\) => \{([\s\S]*?)\n  \},/,
+  )?.[1] || "";
 
 assert.ok(openDeliveryBody, "必须找到共享的 Cron 运行结果打开流程");
 

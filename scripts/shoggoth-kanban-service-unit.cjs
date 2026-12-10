@@ -8,20 +8,19 @@ const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  DEFAULT_AGENT_PROFILE_ID,
-  JsonlProductStore,
-} = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
+const { DEFAULT_AGENT_PROFILE_ID, JsonlProductStore } = require(
+  path.join(ROOT, "app", "agent-service", "product-store.js"),
+);
 const { createWorkDispatcher } = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
-const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require(path.join(
-  ROOT, "app", "agent-service", "runtime-account.js",
-));
-const { MAX_NATIVE_KANBAN_STORE_BYTES, NativeKanbanStore } = require(path.join(
-  ROOT, "app", "agent-service", "native-kanban-store.js",
-));
-const { atomicWritePrivateFile } = require(path.join(
-  ROOT, "app", "agent-service", "private-file.js",
-));
+const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
+const { MAX_NATIVE_KANBAN_STORE_BYTES, NativeKanbanStore } = require(
+  path.join(ROOT, "app", "agent-service", "native-kanban-store.js"),
+);
+const { atomicWritePrivateFile } = require(
+  path.join(ROOT, "app", "agent-service", "private-file.js"),
+);
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -29,16 +28,18 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 let KanbanRunService;
 let moduleLoadError = null;
 try {
-  ({ KanbanRunService } = require(path.join(
-    ROOT, "app", "agent-service", "kanban-run-service.js",
-  )));
+  ({ KanbanRunService } = require(
+    path.join(ROOT, "app", "agent-service", "kanban-run-service.js"),
+  ));
 } catch (error) {
   moduleLoadError = error;
 }
 
 const tests = [];
 const fixtureRoots = new Set();
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function codedError(code) {
   const error = new Error(code);
@@ -49,7 +50,10 @@ function codedError(code) {
 function deferred() {
   let resolve;
   let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
   return { promise, resolve, reject };
 }
 
@@ -73,8 +77,12 @@ class FakeExecutor {
     this.canceled = [];
   }
 
-  schedule(payload) { return this.#execute("schedule", payload); }
-  recover(payload) { return this.#execute("recover", payload); }
+  schedule(payload) {
+    return this.#execute("schedule", payload);
+  }
+  recover(payload) {
+    return this.#execute("recover", payload);
+  }
 
   #execute(kind, payload) {
     this.calls.push({
@@ -288,14 +296,16 @@ test("KanbanRunService 模块可用", () => {
 test("构造器严格要求 workspace resolver", () => {
   const ctx = openStores();
   assert.throws(
-    () => new KanbanRunService({
-      dispatcher: ctx.dispatcher,
-      kanbanStore: ctx.kanbanStore,
-      executor: new FakeExecutor(),
-      resolveTargetState: enabledTargetResolver,
-    }),
-    (error) => error.code === "KANBAN_SERVICE_OPTIONS_INVALID"
-      && error.message === "resolveWorkspace 必须是函数",
+    () =>
+      new KanbanRunService({
+        dispatcher: ctx.dispatcher,
+        kanbanStore: ctx.kanbanStore,
+        executor: new FakeExecutor(),
+        resolveTargetState: enabledTargetResolver,
+      }),
+    (error) =>
+      error.code === "KANBAN_SERVICE_OPTIONS_INVALID" &&
+      error.message === "resolveWorkspace 必须是函数",
   );
   closeStores(ctx);
 });
@@ -303,14 +313,16 @@ test("构造器严格要求 workspace resolver", () => {
 test("构造器严格要求 target state resolver", () => {
   const ctx = openStores();
   assert.throws(
-    () => new KanbanRunService({
-      dispatcher: ctx.dispatcher,
-      kanbanStore: ctx.kanbanStore,
-      executor: new FakeExecutor(),
-      resolveWorkspace: identityWorkspaceResolver,
-    }),
-    (error) => error.code === "KANBAN_SERVICE_OPTIONS_INVALID"
-      && error.message === "resolveTargetState 必须是函数",
+    () =>
+      new KanbanRunService({
+        dispatcher: ctx.dispatcher,
+        kanbanStore: ctx.kanbanStore,
+        executor: new FakeExecutor(),
+        resolveWorkspace: identityWorkspaceResolver,
+      }),
+    (error) =>
+      error.code === "KANBAN_SERVICE_OPTIONS_INVALID" &&
+      error.message === "resolveTargetState 必须是函数",
   );
   closeStores(ctx);
 });
@@ -330,12 +342,13 @@ test("dispatch 先取 Card，再按 Card profile 解析并冻结 canonical works
   service.open();
 
   assert.throws(
-    () => service.dispatchCard({
-      operationId: "dispatch-missing-card-workspace",
-      cardId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      workspace: null,
-      createdAt: ctx.clock.value,
-    }),
+    () =>
+      service.dispatchCard({
+        operationId: "dispatch-missing-card-workspace",
+        cardId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        workspace: null,
+        createdAt: ctx.clock.value,
+      }),
     (error) => error.code === "KANBAN_CARD_NOT_FOUND",
   );
   assert.deepEqual(resolutions, []);
@@ -369,12 +382,13 @@ test("dispatch resolver 失败时不创建 Run/Link 且 Card 不变", () => {
   service.open();
 
   assert.throws(
-    () => service.dispatchCard({
-      operationId: "dispatch-resolver-failure",
-      cardId: card.id,
-      workspace: null,
-      createdAt: ctx.clock.value,
-    }),
+    () =>
+      service.dispatchCard({
+        operationId: "dispatch-resolver-failure",
+        cardId: card.id,
+        workspace: null,
+        createdAt: ctx.clock.value,
+      }),
     (error) => error === failure,
   );
   assert.equal(ctx.dispatcher.listRuns({ source: "kanban", sourceId: card.id }).length, 0);
@@ -390,7 +404,10 @@ test("dispatch 先持久化 WorkRun/CardRunLink/queued Card，之后才交给 ex
   const card = createCard(ctx);
   const order = [];
   const dispatcher = {
-    enqueue(input) { order.push("workrun"); return ctx.dispatcher.enqueue(input); },
+    enqueue(input) {
+      order.push("workrun");
+      return ctx.dispatcher.enqueue(input);
+    },
     enqueueSkipped: (...args) => ctx.dispatcher.enqueueSkipped(...args),
     getRun: (id) => ctx.dispatcher.getRun(id),
     listRuns: (query) => ctx.dispatcher.listRuns(query),
@@ -398,14 +415,16 @@ test("dispatch 先持久化 WorkRun/CardRunLink/queued Card，之后才交给 ex
   };
   const kanbanStore = new Proxy(ctx.kanbanStore, {
     get(target, property) {
-      if (property === "linkCardRun") return (input, prepared) => {
-        order.push("link");
-        return target.linkCardRun(input, prepared);
-      };
-      if (property === "setCardStatus") return (input) => {
-        order.push(`card:${input.status}`);
-        return target.setCardStatus(input);
-      };
+      if (property === "linkCardRun")
+        return (input, prepared) => {
+          order.push("link");
+          return target.linkCardRun(input, prepared);
+        };
+      if (property === "setCardStatus")
+        return (input) => {
+          order.push(`card:${input.status}`);
+          return target.setCardStatus(input);
+        };
       const value = target[property];
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -463,7 +482,10 @@ test("disabled Profile 的新 dispatch 可审计跳过，且不影响共享 Serv
 
   const healthy = service.dispatchCard(dispatchInput(healthyCard, "healthy-target"));
   await service.waitForIdle(healthy.run.id);
-  assert.deepEqual(executor.calls.map((call) => call.runId), [healthy.run.id]);
+  assert.deepEqual(
+    executor.calls.map((call) => call.runId),
+    [healthy.run.id],
+  );
   assert.equal(service.opened, true);
   assert.equal(service.poisonError, null);
   service.close();
@@ -490,7 +512,9 @@ test("Run queued/running/waiting/completed 自动投影；有效完成请求进�
   });
   execution.onStateChange();
   assert.equal(ctx.kanbanStore.getCard(card.id).status, "running");
-  ctx.dispatcher.transition(dispatched.run.id, "waiting_approval", { waitingRequestId: "approval-1" });
+  ctx.dispatcher.transition(dispatched.run.id, "waiting_approval", {
+    waitingRequestId: "approval-1",
+  });
   execution.onStateChange();
   assert.equal(ctx.kanbanStore.getCard(card.id).status, "waiting");
   ctx.dispatcher.transition(dispatched.run.id, "running");
@@ -510,8 +534,11 @@ test("Run queued/running/waiting/completed 自动投影；有效完成请求进�
   assert.equal(ctx.kanbanStore.getCard(card.id).completion, null);
   assert.equal(ctx.kanbanStore.getCard(card.id).completionRequest.runId, dispatched.run.id);
   const accepted = service.completeCardManually({
-    operationId: "accept-review", cardId: card.id, actorId: "user-1",
-    note: "Reviewed", createdAt: ctx.clock.value,
+    operationId: "accept-review",
+    cardId: card.id,
+    actorId: "user-1",
+    note: "Reviewed",
+    createdAt: ctx.clock.value,
   });
   assert.equal(accepted.status, "done");
   gate.resolve();
@@ -561,7 +588,11 @@ test("waiting 状态已有完成请求时，WorkRun 可直接完成并进入 rev
   const dispatched = service.dispatchCard(dispatchInput(card));
   const runId = dispatched.run.id;
   ctx.dispatcher.admit(runId);
-  ctx.dispatcher.transition(runId, "running", runtimePatch("thread-waiting-review", "turn-waiting-review"));
+  ctx.dispatcher.transition(
+    runId,
+    "running",
+    runtimePatch("thread-waiting-review", "turn-waiting-review"),
+  );
   service.reconcileRun(runId);
   service.requestCompletionFromAgent({
     operationId: "agent-request-from-waiting",
@@ -620,8 +651,11 @@ test("failed/interrupted 与 canceled/skipped 映射准确，人工 done 不被�
   service.open();
   const { run } = service.dispatchCard(dispatchInput(card, "manual-active"));
   service.completeCardManually({
-    operationId: "manual-active-done", cardId: card.id, actorId: "user-1",
-    note: null, createdAt: ctx.clock.value,
+    operationId: "manual-active-done",
+    cardId: card.id,
+    actorId: "user-1",
+    note: null,
+    createdAt: ctx.clock.value,
   });
   ctx.dispatcher.transition(run.id, "canceled");
   service.reconcileRun(run.id);
@@ -702,19 +736,21 @@ test("retry 按 Card profile 解析 workspace，resolver 失败时不创建 Run/
   service.reconcileRun(first.id);
 
   const beforeCard = ctx.kanbanStore.getCard(card.id);
-  const beforeRunIds = ctx.dispatcher.listRuns({ source: "kanban", sourceId: card.id })
+  const beforeRunIds = ctx.dispatcher
+    .listRuns({ source: "kanban", sourceId: card.id })
     .map((run) => run.id);
   const beforeLinks = ctx.kanbanStore.listCardRunLinks(card.id);
   const beforeExecutorCalls = executor.calls.length;
   failResolution = true;
   assert.throws(
-    () => service.retryCard({
-      operationId: "retry-resolver-failure",
-      cardId: card.id,
-      retryOf: first.id,
-      workspace: null,
-      createdAt: ctx.clock.value,
-    }),
+    () =>
+      service.retryCard({
+        operationId: "retry-resolver-failure",
+        cardId: card.id,
+        retryOf: first.id,
+        workspace: null,
+        createdAt: ctx.clock.value,
+      }),
     (error) => error === failure,
   );
   assert.deepEqual(resolutions.at(-1), { profileId: card.profileId, requested: null });
@@ -754,13 +790,14 @@ test("retry 时间戳早于 prior link 时在创建 WorkRun 前拒绝", async ()
   service.reconcileRun(first.id);
 
   assert.throws(
-    () => service.retryCard({
-      operationId: "retry-clock-old",
-      cardId: card.id,
-      retryOf: first.id,
-      workspace: "/tmp/kanban-retry-clock",
-      createdAt: 9_999,
-    }),
+    () =>
+      service.retryCard({
+        operationId: "retry-clock-old",
+        cardId: card.id,
+        retryOf: first.id,
+        workspace: "/tmp/kanban-retry-clock",
+        createdAt: 9_999,
+      }),
     (error) => error.code === "KANBAN_RETRY_TIMESTAMP_INVALID",
   );
   assert.deepEqual(
@@ -819,17 +856,19 @@ test("dispatch 在 enqueue 前拒绝 future/expired/capacity 且不留下 orphan
   linkCapacity.dispatcher.transition(firstRun.id, "failed", { errorCode: "CAPACITY_FIXTURE" });
   linkService.reconcileRun(firstRun.id);
   assert.throws(
-    () => linkService.retryCard({
-      operationId: "retry-preflight-link-capacity",
-      cardId: firstCard.id,
-      retryOf: firstRun.id,
-      workspace: null,
-      createdAt: 10_000,
-    }),
+    () =>
+      linkService.retryCard({
+        operationId: "retry-preflight-link-capacity",
+        cardId: firstCard.id,
+        retryOf: firstRun.id,
+        workspace: null,
+        createdAt: 10_000,
+      }),
     (error) => error.code === "KANBAN_CAPACITY",
   );
   assert.deepEqual(
-    linkCapacity.dispatcher.listRuns({ source: "kanban", sourceId: firstCard.id })
+    linkCapacity.dispatcher
+      .listRuns({ source: "kanban", sourceId: firstCard.id })
       .map((run) => run.id),
     [firstRun.id],
   );
@@ -862,12 +901,13 @@ test("dispatch 在 enqueue 前拒绝 future/expired/capacity 且不留下 orphan
   uncertain.clock.value += 1;
   injectUncertain = true;
   assert.throws(
-    () => uncertainService.dispatchCard({
-      operationId: "dispatch-preflight-commit-uncertain",
-      cardId: uncertainCard.id,
-      workspace: null,
-      createdAt: uncertain.clock.value,
-    }),
+    () =>
+      uncertainService.dispatchCard({
+        operationId: "dispatch-preflight-commit-uncertain",
+        cardId: uncertainCard.id,
+        workspace: null,
+        createdAt: uncertain.clock.value,
+      }),
     (error) => error.code === "KANBAN_COMMIT_UNCERTAIN" && error.committedUncertain === true,
   );
   assert.equal(uncertain.dispatcher.listRuns({ source: "kanban" }).length, 0);
@@ -877,8 +917,10 @@ test("dispatch 在 enqueue 前拒绝 future/expired/capacity 且不留下 orphan
 
 test("dispatch exact dry-run 在 64MiB UTF-8 边界前拒绝并保证零 orphan", async () => {
   const runId = "90000000-0000-4000-8000-000000000001";
-  const linkOperationId = `ks-link-${crypto.createHash("sha256")
-    .update(JSON.stringify(["link", runId])).digest("hex")}`;
+  const linkOperationId = `ks-link-${crypto
+    .createHash("sha256")
+    .update(JSON.stringify(["link", runId]))
+    .digest("hex")}`;
   const inputFor = (ctx) => ({
     operationId: "capacity-exact-dispatch",
     cardId: ctx.targetCardId,
@@ -921,8 +963,10 @@ test("dispatch exact dry-run 在 64MiB UTF-8 边界前拒绝并保证零 orphan"
   const exactPrepared = exact.kanbanStore.preflightCardRunLink(exactLinkInput, exactRun);
   exact.dispatcher.enqueue(exactRun);
   exact.kanbanStore.linkCardRun(exactLinkInput, exactPrepared);
-  assert.equal(fs.statSync(path.join(exact.paths.stateDir, "native-kanban.json")).size,
-    MAX_NATIVE_KANBAN_STORE_BYTES);
+  assert.equal(
+    fs.statSync(path.join(exact.paths.stateDir, "native-kanban.json")).size,
+    MAX_NATIVE_KANBAN_STORE_BYTES,
+  );
   assert.equal(exact.dispatcher.listRuns({ source: "kanban" }).length, 1);
   assert.equal(exact.kanbanStore.listCardRunLinks(exact.targetCardId).length, 1);
   exact.service.close();
@@ -1019,13 +1063,14 @@ test("dispatch intent 使用 canonical workspace 做同参 replay 与换参冲�
     );
   }
   assert.throws(
-    () => service.retryCard({
-      operationId: original.operationId,
-      cardId: card.id,
-      retryOf: first.run.id,
-      workspace: realWorkspace,
-      createdAt: original.createdAt,
-    }),
+    () =>
+      service.retryCard({
+        operationId: original.operationId,
+        cardId: card.id,
+        retryOf: first.run.id,
+        workspace: realWorkspace,
+        createdAt: original.createdAt,
+      }),
     (error) => error.code === "KANBAN_OPERATION_ID_CONFLICT",
   );
   ctx.clock.value += 31 * DAY;
@@ -1288,13 +1333,14 @@ test("WorkRun 已提交但 link 写失败的 crash cut 可在 open 时修复且�
   let failLink = true;
   const throwingKanbanStore = new Proxy(ctx.kanbanStore, {
     get(target, property) {
-      if (property === "linkCardRun") return (input, prepared) => {
-        if (failLink) {
-          failLink = false;
-          throw codedError("INJECTED_LINK_FAILURE");
-        }
-        return target.linkCardRun(input, prepared);
-      };
+      if (property === "linkCardRun")
+        return (input, prepared) => {
+          if (failLink) {
+            failLink = false;
+            throw codedError("INJECTED_LINK_FAILURE");
+          }
+          return target.linkCardRun(input, prepared);
+        };
       const value = target[property];
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -1321,7 +1367,11 @@ test("WorkRun 已提交但 link 写失败的 crash cut 可在 open 时修复且�
   await settle();
   const recoveredLink = restartedCtx.kanbanStore.getCardRunLinkByRunId(durableRun.id);
   assert.equal(recoveredLink.cardId, card.id);
-  assert.equal(recoveredLink.createdAt, ctx.clock.value, "过期 crash intent 应使用当前可信时间补链");
+  assert.equal(
+    recoveredLink.createdAt,
+    ctx.clock.value,
+    "过期 crash intent 应使用当前可信时间补链",
+  );
   assert.equal(restartedCtx.kanbanStore.getCard(card.id).status, "queued");
   assert.equal(recoveryExecutor.calls.length, 1);
   assert.equal(recoveryExecutor.calls[0].recovered, true);
@@ -1338,13 +1388,14 @@ test("dispatch reservation 跨长空闲 crash 与时钟回拨仍可恢复 root o
   let failLink = true;
   const throwingKanbanStore = new Proxy(ctx.kanbanStore, {
     get(target, property) {
-      if (property === "linkCardRun") return (input, prepared) => {
-        if (failLink) {
-          failLink = false;
-          throw codedError("INJECTED_ROOT_LINK_FAILURE");
-        }
-        return target.linkCardRun(input, prepared);
-      };
+      if (property === "linkCardRun")
+        return (input, prepared) => {
+          if (failLink) {
+            failLink = false;
+            throw codedError("INJECTED_ROOT_LINK_FAILURE");
+          }
+          return target.linkCardRun(input, prepared);
+        };
       const value = target[property];
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -1353,12 +1404,13 @@ test("dispatch reservation 跨长空闲 crash 与时钟回拨仍可恢复 root o
   first.open();
   ctx.clock.value = 10 * DAY_MS;
   assert.throws(
-    () => first.dispatchCard({
-      operationId: "dispatch-root-clock-reservation",
-      cardId: card.id,
-      workspace: "/tmp/kanban-root-clock-reservation",
-      createdAt: ctx.clock.value,
-    }),
+    () =>
+      first.dispatchCard({
+        operationId: "dispatch-root-clock-reservation",
+        cardId: card.id,
+        workspace: "/tmp/kanban-root-clock-reservation",
+        createdAt: ctx.clock.value,
+      }),
     (error) => error.code === "INJECTED_ROOT_LINK_FAILURE",
   );
   const [orphan] = ctx.dispatcher.listRuns({ source: "kanban", sourceId: card.id });
@@ -1384,13 +1436,14 @@ test("首次 dispatch 补链失败后不同 operationId 不得创建第二个 ro
   let failLink = true;
   const throwingKanbanStore = new Proxy(ctx.kanbanStore, {
     get(target, property) {
-      if (property === "linkCardRun") return (input, prepared) => {
-        if (failLink) {
-          failLink = false;
-          throw codedError("INJECTED_ROOT_LINK_FAILURE");
-        }
-        return target.linkCardRun(input, prepared);
-      };
+      if (property === "linkCardRun")
+        return (input, prepared) => {
+          if (failLink) {
+            failLink = false;
+            throw codedError("INJECTED_ROOT_LINK_FAILURE");
+          }
+          return target.linkCardRun(input, prepared);
+        };
       const value = target[property];
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -1445,13 +1498,14 @@ test("retry link crash 后跨 Store 重启与大幅时钟回拨仍可按持久�
   let failRetryLink = true;
   const throwingKanbanStore = new Proxy(ctx.kanbanStore, {
     get(target, property) {
-      if (property === "linkCardRun") return (input, prepared) => {
-        if (input.retryOf !== null && failRetryLink) {
-          failRetryLink = false;
-          throw codedError("INJECTED_RETRY_LINK_FAILURE");
-        }
-        return target.linkCardRun(input, prepared);
-      };
+      if (property === "linkCardRun")
+        return (input, prepared) => {
+          if (input.retryOf !== null && failRetryLink) {
+            failRetryLink = false;
+            throw codedError("INJECTED_RETRY_LINK_FAILURE");
+          }
+          return target.linkCardRun(input, prepared);
+        };
       const value = target[property];
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -1471,13 +1525,14 @@ test("retry link crash 后跨 Store 重启与大幅时钟回拨仍可按持久�
   ctx.dispatcher.transition(firstRun.id, "failed", { errorCode: "FIRST_FAILED" });
   first.reconcileRun(firstRun.id);
   assert.throws(
-    () => first.retryCard({
-      operationId: "retry-link-clock-rollback",
-      cardId: card.id,
-      retryOf: firstRun.id,
-      workspace: "/tmp/kanban-retry-link-clock-rollback",
-      createdAt: ctx.clock.value,
-    }),
+    () =>
+      first.retryCard({
+        operationId: "retry-link-clock-rollback",
+        cardId: card.id,
+        retryOf: firstRun.id,
+        workspace: "/tmp/kanban-retry-link-clock-rollback",
+        createdAt: ctx.clock.value,
+      }),
     (error) => error.code === "INJECTED_RETRY_LINK_FAILURE",
   );
   const runs = ctx.dispatcher.listRuns({ source: "kanban", sourceId: card.id });
@@ -1498,17 +1553,18 @@ test("retry link crash 后跨 Store 重启与大幅时钟回拨仍可按持久�
   assert.equal(link.createdAt, trustedHighWater, "补链必须使用已持久化的安全单调时间");
   assert.equal(executor.calls.filter((call) => call.runId === orphan.id).length, 1);
 
-  const rejectedFuture = trustedHighWater + (5 * 60 * 1_000) + 1;
+  const rejectedFuture = trustedHighWater + 5 * 60 * 1_000 + 1;
 
   assert.throws(
-    () => restartedCtx.kanbanStore.setCardStatus({
-      operationId: "malicious-future-after-rollback",
-      cardId: card.id,
-      status: "canceled",
-      actor: "human",
-      actorId: "attacker",
-      createdAt: rejectedFuture,
-    }),
+    () =>
+      restartedCtx.kanbanStore.setCardStatus({
+        operationId: "malicious-future-after-rollback",
+        cardId: card.id,
+        status: "canceled",
+        actor: "human",
+        actorId: "attacker",
+        createdAt: rejectedFuture,
+      }),
     (error) => error.code === "KANBAN_TIMESTAMP_INVALID",
     "任意 future input 不能抬高持久时钟门禁",
   );
@@ -1517,14 +1573,15 @@ test("retry link crash 后跨 Store 重启与大幅时钟回拨仍可按持久�
 
   const secondRestart = openStores({ paths: ctx.paths, clock: ctx.clock });
   assert.throws(
-    () => secondRestart.kanbanStore.setCardStatus({
-      operationId: "malicious-future-after-second-restart",
-      cardId: card.id,
-      status: "canceled",
-      actor: "human",
-      actorId: "attacker",
-      createdAt: rejectedFuture,
-    }),
+    () =>
+      secondRestart.kanbanStore.setCardStatus({
+        operationId: "malicious-future-after-second-restart",
+        cardId: card.id,
+        status: "canceled",
+        actor: "human",
+        actorId: "attacker",
+        createdAt: rejectedFuture,
+      }),
     (error) => error.code === "KANBAN_TIMESTAMP_INVALID",
     "可信高水位必须跨重启保持且不能由拒绝的 future input 改写",
   );
@@ -1535,9 +1592,13 @@ test("Store 全重启从 durable Run/link 恢复，外部来源不参与 Kanban 
   const ctx = openStores();
   const card = createCard(ctx);
   ctx.dispatcher.enqueue({
-    id: "chat-run", source: "chat", sourceId: "chat-session",
-    idempotencyKey: "chat-idem", profileId: DEFAULT_AGENT_PROFILE_ID,
-    workspace: "/tmp/chat", retryOf: null,
+    id: "chat-run",
+    source: "chat",
+    sourceId: "chat-session",
+    idempotencyKey: "chat-idem",
+    profileId: DEFAULT_AGENT_PROFILE_ID,
+    workspace: "/tmp/chat",
+    retryOf: null,
   });
   const first = createService(ctx, new FakeExecutor());
   first.open();
@@ -1552,7 +1613,10 @@ test("Store 全重启从 durable Run/link 恢复，外部来源不参与 Kanban 
   await settle();
   assert.equal(restartedCtx.productStore.getWorkRun(run.id).status, "queued");
   assert.equal(restartedCtx.kanbanStore.getCardRunLinkByRunId(run.id).cardId, card.id);
-  assert.deepEqual(executor.calls.map((call) => call.runId), [run.id]);
+  assert.deepEqual(
+    executor.calls.map((call) => call.runId),
+    [run.id],
+  );
   restarted.close();
   closeStores(restartedCtx);
 });
@@ -1625,11 +1689,14 @@ test("disabled Profile 的 active Run 保持 recover 语义，不被伪装成未
   assert.equal(active.status, "running");
   assert.equal(active.resultSummary, null);
   assert.equal(active.errorCode, null);
-  assert.deepEqual(recoveryExecutor.calls.map((call) => ({
-    kind: call.kind,
-    runId: call.runId,
-    recovered: call.recovered,
-  })), [{ kind: "recover", runId: run.id, recovered: true }]);
+  assert.deepEqual(
+    recoveryExecutor.calls.map((call) => ({
+      kind: call.kind,
+      runId: call.runId,
+      recovered: call.recovered,
+    })),
+    [{ kind: "recover", runId: run.id, recovered: true }],
+  );
   recovered.close();
   closeStores(ctx);
 });
@@ -1645,12 +1712,15 @@ test("queued recovery 的 missing Profile target state 继续 fail closed", asyn
 
   const executor = new FakeExecutor();
   const recovered = createService(ctx, executor, {
-    resolveTargetState() { throw codedError("PROFILE_MISSING"); },
+    resolveTargetState() {
+      throw codedError("PROFILE_MISSING");
+    },
   });
   assert.throws(
     () => recovered.open(),
-    (error) => error.code === "KANBAN_RUN_CORRUPT"
-      && error.message === "Kanban AgentProfile target state 无效",
+    (error) =>
+      error.code === "KANBAN_RUN_CORRUPT" &&
+      error.message === "Kanban AgentProfile target state 无效",
   );
   assert.equal(ctx.dispatcher.getRun(run.id).status, "queued");
   assert.equal(ctx.kanbanStore.getCard(card.id).status, "queued");
@@ -1666,9 +1736,10 @@ test("durable Run 与 Card 的 Profile 绑定损坏仍在 recovery 前 fail clos
   const foreignProfile = createProfile(ctx, "foreign-binding");
   const workspace = path.join(fs.realpathSync("/tmp"), "kanban-profile-binding-corrupt");
   const operationHash = crypto.createHash("sha256").update("profile-binding-corrupt").digest("hex");
-  const fingerprint = crypto.createHash("sha256").update(JSON.stringify([
-    card.id, workspace, null, ctx.clock.value,
-  ])).digest("hex");
+  const fingerprint = crypto
+    .createHash("sha256")
+    .update(JSON.stringify([card.id, workspace, null, ctx.clock.value]))
+    .digest("hex");
   ctx.dispatcher.enqueue({
     id: "33333333-3333-4333-8333-333333333333",
     source: "kanban",
@@ -1695,7 +1766,9 @@ test("executor 启动失败不回滚 durable queue，新 Service open 可重新�
   const failedExecutor = new FakeExecutor({ failures: ["EXECUTOR_UNAVAILABLE"] });
   const fatalSignals = [];
   const first = createService(ctx, failedExecutor, {
-    onFatalError(error) { fatalSignals.push(error); },
+    onFatalError(error) {
+      fatalSignals.push(error);
+    },
   });
   first.open();
   const { run } = first.dispatchCard(dispatchInput(card));
@@ -1733,30 +1806,42 @@ test("background hostile fatal 只做一次 descriptor-safe 分类并固定脱�
       },
     });
   }
-  cases.push({ name: "accessor", error: accessorError, assertSafe() {
-    assert.deepEqual(getterReads, { committedUncertain: 0, code: 0, message: 0, cause: 0 });
-  } });
+  cases.push({
+    name: "accessor",
+    error: accessorError,
+    assertSafe() {
+      assert.deepEqual(getterReads, { committedUncertain: 0, code: 0, message: 0, cause: 0 });
+    },
+  });
 
   let descriptorReads = 0;
   let rawReads = 0;
-  const proxyError = new Proxy({}, {
-    getOwnPropertyDescriptor(_target, property) {
-      if (property === "code") descriptorReads += 1;
-      throw new Error("proxy-descriptor-secret");
+  const proxyError = new Proxy(
+    {},
+    {
+      getOwnPropertyDescriptor(_target, property) {
+        if (property === "code") descriptorReads += 1;
+        throw new Error("proxy-descriptor-secret");
+      },
+      get() {
+        rawReads += 1;
+        return "proxy-raw-secret";
+      },
     },
-    get() {
-      rawReads += 1;
-      return "proxy-raw-secret";
+  );
+  cases.push({
+    name: "proxy",
+    error: proxyError,
+    assertSafe() {
+      assert.equal(descriptorReads, 1, "fatal kind 不得对同一 background error 重复分类");
+      assert.equal(rawReads, 0, "分类与脱敏不得触发 Proxy raw getter");
     },
   });
-  cases.push({ name: "proxy", error: proxyError, assertSafe() {
-    assert.equal(descriptorReads, 1, "fatal kind 不得对同一 background error 重复分类");
-    assert.equal(rawReads, 0, "分类与脱敏不得触发 Proxy raw getter");
-  } });
 
   let deepPrototype = Object.create(null);
   Object.defineProperty(deepPrototype, "code", {
-    value: "STORE_COMMIT_UNCERTAIN", configurable: true,
+    value: "STORE_COMMIT_UNCERTAIN",
+    configurable: true,
   });
   for (let depth = 0; depth < 20; depth += 1) deepPrototype = Object.create(deepPrototype);
   cases.push({ name: "overdeep", error: deepPrototype, assertSafe() {} });
@@ -1768,13 +1853,19 @@ test("background hostile fatal 只做一次 descriptor-safe 分类并固定脱�
     let reentrantError = null;
     let service;
     const executor = {
-      schedule() { return Promise.reject(hostile.error); },
-      recover() { return this.schedule(); },
+      schedule() {
+        return Promise.reject(hostile.error);
+      },
+      recover() {
+        return this.schedule();
+      },
     };
     service = createService(ctx, executor, {
       onFatalError(error) {
         fatalSignals.push(error);
-        try { service.reconcileRun("hostile-reentrant"); } catch (failure) {
+        try {
+          service.reconcileRun("hostile-reentrant");
+        } catch (failure) {
           reentrantError = failure;
         }
         return Promise.reject(new Error("fatal-callback-secret"));
@@ -1784,17 +1875,21 @@ test("background hostile fatal 只做一次 descriptor-safe 分类并固定脱�
     const { run } = service.dispatchCard(dispatchInput(card, `hostile-fatal-${index}`));
     await assert.rejects(
       () => service.waitForIdle(run.id),
-      (error) => error === fatalSignals[0]
-        && error.code === "KANBAN_COMMIT_UNCERTAIN"
-        && error.message === "Kanban 持久化状态不确定，必须重启 Service"
-        && !Object.prototype.hasOwnProperty.call(error, "cause")
-        && !String(error.stack).includes("secret"),
+      (error) =>
+        error === fatalSignals[0] &&
+        error.code === "KANBAN_COMMIT_UNCERTAIN" &&
+        error.message === "Kanban 持久化状态不确定，必须重启 Service" &&
+        !Object.prototype.hasOwnProperty.call(error, "cause") &&
+        !String(error.stack).includes("secret"),
     );
     assert.equal(fatalSignals.length, 1, `${hostile.name} 只能发送一次 fatal signal`);
     assert.strictEqual(reentrantError, fatalSignals[0]);
     hostile.assertSafe();
     service.close();
-    assert.throws(() => service.open(), (error) => error === fatalSignals[0]);
+    assert.throws(
+      () => service.open(),
+      (error) => error === fatalSignals[0],
+    );
     assert.equal(fatalSignals.length, 1, `${hostile.name} sticky poison 不得重复 signal`);
     closeStores(ctx);
   }
@@ -1820,7 +1915,9 @@ test("background executor durable uncertainty 保留 canonical code 并仅发送
         error.cause = new Error(secret);
         return Promise.reject(error);
       },
-      recover() { return this.schedule(); },
+      recover() {
+        return this.schedule();
+      },
     };
     const fatalSignals = [];
     const service = createService(ctx, executor, {
@@ -1833,43 +1930,53 @@ test("background executor durable uncertainty 保留 canonical code 并仅发送
       },
     });
     service.open();
-    const runs = cards.map((card, index) => service.dispatchCard(
-      dispatchInput(card, `fatal-executor-${caseIndex}-${index}`),
-    ).run);
+    const runs = cards.map(
+      (card, index) =>
+        service.dispatchCard(dispatchInput(card, `fatal-executor-${caseIndex}-${index}`)).run,
+    );
 
     const results = await Promise.allSettled(runs.map((run) => service.waitForIdle(run.id)));
-    assert.equal(results.every((result) => result.status === "rejected"), true);
+    assert.equal(
+      results.every((result) => result.status === "rejected"),
+      true,
+    );
     const [fatal] = fatalSignals;
     assert.equal(fatalSignals.length, 1, `${sourceCode} 同一 Service 只允许一次 fatal signal`);
     assert.equal(fatal.code, expectedCode);
     assert.equal(fatal.message, "Kanban 持久化状态不确定，必须重启 Service");
     assert.equal(Object.prototype.hasOwnProperty.call(fatal, "cause"), false);
     assert.equal(String(fatal.stack).includes(secret), false);
-    assert.equal(results.every((result) => result.reason === fatal), true);
+    assert.equal(
+      results.every((result) => result.reason === fatal),
+      true,
+    );
 
     for (const operation of [
       () => service.dispatchCard(dispatchInput(cards[0], `fatal-after-${caseIndex}`)),
-      () => service.retryCard({
-        operationId: `fatal-retry-${caseIndex}`,
-        cardId: cards[0].id,
-        retryOf: runs[0].id,
-        workspace: null,
-        createdAt: ctx.clock.value,
-      }),
+      () =>
+        service.retryCard({
+          operationId: `fatal-retry-${caseIndex}`,
+          cardId: cards[0].id,
+          retryOf: runs[0].id,
+          workspace: null,
+          createdAt: ctx.clock.value,
+        }),
       () => service.reconcileRun(runs[0].id),
-      () => service.requestCompletionFromAgent({
-        operationId: `fatal-completion-${caseIndex}`,
-        cardId: cards[0].id,
-        runId: runs[0].id,
-        createdAt: ctx.clock.value,
-      }),
-      () => service.completeCardManually({
-        operationId: `fatal-manual-${caseIndex}`,
-        cardId: cards[0].id,
-        actorId: "user-1",
-        note: null,
-        createdAt: ctx.clock.value,
-      }),
+      () =>
+        service.requestCompletionFromAgent({
+          operationId: `fatal-completion-${caseIndex}`,
+          cardId: cards[0].id,
+          runId: runs[0].id,
+          createdAt: ctx.clock.value,
+        }),
+      () =>
+        service.completeCardManually({
+          operationId: `fatal-manual-${caseIndex}`,
+          cardId: cards[0].id,
+          actorId: "user-1",
+          note: null,
+          createdAt: ctx.clock.value,
+        }),
     ]) {
       assert.throws(operation, (error) => error === fatal);
     }
@@ -1877,7 +1984,10 @@ test("background executor durable uncertainty 保留 canonical code 并仅发送
     service.close();
     assert.equal(service.runTails.size, 0);
     assert.equal(service.launchedRunIds.size, 0);
-    assert.throws(() => service.open(), (error) => error === fatal);
+    assert.throws(
+      () => service.open(),
+      (error) => error === fatal,
+    );
     assert.equal(fatalSignals.length, 1, "close/open 不得重置 sticky poison 或重复信号");
     closeStores(ctx);
   }
@@ -1890,15 +2000,16 @@ test("background reconcile STORE_COMMIT_UNCERTAIN 在 callback 重入与抛错�
   let injectUncertain = false;
   const kanbanStore = new Proxy(ctx.kanbanStore, {
     get(target, property) {
-      if (property === "setCardStatus") return (input) => {
-        if (injectUncertain) {
-          const error = codedError("STORE_COMMIT_UNCERTAIN");
-          error.message = secret;
-          error.cause = new Error(secret);
-          throw error;
-        }
-        return target.setCardStatus(input);
-      };
+      if (property === "setCardStatus")
+        return (input) => {
+          if (injectUncertain) {
+            const error = codedError("STORE_COMMIT_UNCERTAIN");
+            error.message = secret;
+            error.cause = new Error(secret);
+            throw error;
+          }
+          return target.setCardStatus(input);
+        };
       const value = target[property];
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -1912,7 +2023,9 @@ test("background reconcile STORE_COMMIT_UNCERTAIN 在 callback 重入与抛错�
       injectUncertain = true;
       payload.onStateChange();
     },
-    async recover(payload) { return this.schedule(payload); },
+    async recover(payload) {
+      return this.schedule(payload);
+    },
   };
   const fatalSignals = [];
   let reentrantError = null;
@@ -1920,7 +2033,11 @@ test("background reconcile STORE_COMMIT_UNCERTAIN 在 callback 重入与抛错�
   service = createService(ctx, executor, {
     onFatalError(error) {
       fatalSignals.push(error);
-      try { service.reconcileRun("not-a-run"); } catch (reentrant) { reentrantError = reentrant; }
+      try {
+        service.reconcileRun("not-a-run");
+      } catch (reentrant) {
+        reentrantError = reentrant;
+      }
       throw new Error("fatal-callback-secret-must-not-escape");
     },
     kanbanStore,
@@ -1930,10 +2047,11 @@ test("background reconcile STORE_COMMIT_UNCERTAIN 在 callback 重入与抛错�
 
   await assert.rejects(
     () => service.waitForIdle(run.id),
-    (error) => error === fatalSignals[0]
-      && error.code === "STORE_COMMIT_UNCERTAIN"
-      && error.message === "Kanban 持久化状态不确定，必须重启 Service"
-      && !String(error.stack).includes(secret),
+    (error) =>
+      error === fatalSignals[0] &&
+      error.code === "STORE_COMMIT_UNCERTAIN" &&
+      error.message === "Kanban 持久化状态不确定，必须重启 Service" &&
+      !String(error.stack).includes(secret),
   );
   assert.equal(fatalSignals.length, 1);
   assert.strictEqual(reentrantError, fatalSignals[0]);
@@ -1950,7 +2068,9 @@ test("旧 generation 迟到 durable uncertainty 会 poison 当前 Service 且绝
   const executor = new FakeExecutor({ gates: [gate] });
   const fatalSignals = [];
   const service = createService(ctx, executor, {
-    onFatalError(error) { fatalSignals.push(error); },
+    onFatalError(error) {
+      fatalSignals.push(error);
+    },
   });
   service.open();
   const { run } = service.dispatchCard(dispatchInput(card, "fatal-late-generation"));
@@ -1965,9 +2085,15 @@ test("旧 generation 迟到 durable uncertainty 会 poison 当前 Service 且绝
 
   assert.equal(executor.calls.length, 1, "durable uncertainty 后不得重启旧 WorkRun");
   assert.equal(fatalSignals.length, 1);
-  await assert.rejects(() => service.waitForIdle(run.id), (error) => error === fatalSignals[0]);
+  await assert.rejects(
+    () => service.waitForIdle(run.id),
+    (error) => error === fatalSignals[0],
+  );
   service.close();
-  assert.throws(() => service.open(), (error) => error === fatalSignals[0]);
+  assert.throws(
+    () => service.open(),
+    (error) => error === fatalSignals[0],
+  );
   closeStores(ctx);
 });
 
@@ -1994,7 +2120,9 @@ test("旧 executor 普通失败后 handoff 遇 durable uncertainty 不得被先�
   const fatalSignals = [];
   const service = createService(ctx, executor, {
     dispatcher,
-    onFatalError(error) { fatalSignals.push(error); },
+    onFatalError(error) {
+      fatalSignals.push(error);
+    },
   });
   service.open();
   const { run } = service.dispatchCard(dispatchInput(card, "fatal-late-handoff"));
@@ -2011,7 +2139,10 @@ test("旧 executor 普通失败后 handoff 遇 durable uncertainty 不得被先�
   assert.equal(fatalSignals.length, 1);
   assert.equal(fatalSignals[0].code, "STORE_COMMIT_UNCERTAIN");
   assert.equal(String(fatalSignals[0].stack).includes("fatal-late-handoff-secret"), false);
-  await assert.rejects(() => service.waitForIdle(run.id), (error) => error === fatalSignals[0]);
+  await assert.rejects(
+    () => service.waitForIdle(run.id),
+    (error) => error === fatalSignals[0],
+  );
   assert.equal(service.runErrors.has(run.id), false, "fatal 不得污染普通 runErrors");
   service.close();
   closeStores(ctx);
@@ -2038,7 +2169,10 @@ test("executor 成功 settle 后清理 run tail 与 ownership", async () => {
     runIds.push(service.dispatchCard(dispatchInput(card, suffix)).run.id);
   }
   await Promise.allSettled([...service.runTails.values()]);
-  assert.equal(runIds.every((runId) => ctx.dispatcher.getRun(runId).status === "canceled"), true);
+  assert.equal(
+    runIds.every((runId) => ctx.dispatcher.getRun(runId).status === "canceled"),
+    true,
+  );
   assert.equal(service.runTails.size, 0);
   assert.equal(service.launchedRunIds.size, 0);
   service.close();
@@ -2057,15 +2191,24 @@ test("executor 原始错误不保留且失败记录有界并在 close 清空", a
     service.dispatchCard(dispatchInput(card, suffix));
   }
   const results = await Promise.allSettled([...service.runTails.values()]);
-  assert.equal(results.every((result) => result.status === "rejected"
-    && result.reason?.code === "KANBAN_EXECUTOR_FAILED"
-    && !String(result.reason?.message).includes(secret)), true);
+  assert.equal(
+    results.every(
+      (result) =>
+        result.status === "rejected" &&
+        result.reason?.code === "KANBAN_EXECUTOR_FAILED" &&
+        !String(result.reason?.message).includes(secret),
+    ),
+    true,
+  );
   assert.equal(service.runTails.size, 0);
   assert.equal(service.launchedRunIds.size, 0);
   assert.ok(service.runErrors.size <= 64);
-  assert.equal([...service.runErrors.values()].some(
-    (error) => String(error?.message).includes(secret) || error?.code === secret,
-  ), false);
+  assert.equal(
+    [...service.runErrors.values()].some(
+      (error) => String(error?.message).includes(secret) || error?.code === secret,
+    ),
+    false,
+  );
   service.close();
   assert.equal(service.runErrors.size, 0);
   closeStores(ctx);

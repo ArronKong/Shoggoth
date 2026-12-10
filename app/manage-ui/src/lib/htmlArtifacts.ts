@@ -30,11 +30,12 @@ let currentScope: string | null = null;
 
 export function setHtmlArtifactScope(scope: string | null): void {
   currentScope = scope;
-  document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach(el => {
+  document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach((el) => {
     if (el.dataset.htmlScope === scope) return;
     el.querySelector("iframe.chat-html-frame")?.remove();
     el.querySelector(".chat-html-bar")?.remove();
-    el.removeAttribute("data-mounted"); el.setAttribute("data-view", "source");
+    el.removeAttribute("data-mounted");
+    el.setAttribute("data-view", "source");
   });
   if (scope) sweep();
 }
@@ -104,7 +105,9 @@ function currentTheme(): "light" | "dark" {
 function buildSrcdoc(rawHtml: string, theme: "light" | "dark"): string {
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">${themeStyle(theme)}${HEAD_SCRIPT}`;
   const withEnd = (html: string) =>
-    /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`) : html + BODY_SCRIPT;
+    /<\/body>/i.test(html)
+      ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`)
+      : html + BODY_SCRIPT;
 
   const headOpen = rawHtml.match(/<head[^>]*>/i);
   if (headOpen) {
@@ -151,9 +154,7 @@ function mount(el: HTMLElement) {
 }
 
 function sweep() {
-  document
-    .querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])")
-    .forEach(mount);
+  document.querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])").forEach(mount);
 }
 
 // Sync pass (runs in the observer microtask, before paint): re-mount only
@@ -161,9 +162,12 @@ function sweep() {
 // DOM. New/streaming content is left for the debounced sweep, so a half-typed
 // ```html isn't mounted mid-stream.
 function remountKnown() {
-  document.querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])").forEach((el) => {
-    if (currentScope && mountedKeys.has(`${currentScope}:${el.getAttribute("data-html") || ""}`)) mount(el);
-  });
+  document
+    .querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])")
+    .forEach((el) => {
+      if (currentScope && mountedKeys.has(`${currentScope}:${el.getAttribute("data-html") || ""}`))
+        mount(el);
+    });
 }
 
 // Registered by ChatPage so window.sendPrompt(text) inside a widget forwards to
@@ -194,7 +198,10 @@ export function installHtmlArtifacts(): void {
           foundUnmounted = true;
           break;
         }
-        if (el.firstElementChild !== null && el.querySelector(".chat-html-artifact:not([data-mounted])")) {
+        if (
+          el.firstElementChild !== null &&
+          el.querySelector(".chat-html-artifact:not([data-mounted])")
+        ) {
           foundUnmounted = true;
           break;
         }
@@ -219,10 +226,17 @@ export function installHtmlArtifacts(): void {
         }
       });
     } else if (d.__chatHtmlArtifact === "sendPrompt") {
-      const fromOurFrame = Array.from(frames).find((f) => f.contentWindow === e.source
-        && currentScope !== null && f.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope === currentScope);
-      const text = String(d.text ?? "").slice(0, SENDPROMPT_MAX).trim();
-      if (fromOurFrame && currentScope && text && sendPromptHandler) sendPromptHandler(text, currentScope);
+      const fromOurFrame = Array.from(frames).find(
+        (f) =>
+          f.contentWindow === e.source &&
+          currentScope !== null &&
+          f.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope === currentScope,
+      );
+      const text = String(d.text ?? "")
+        .slice(0, SENDPROMPT_MAX)
+        .trim();
+      if (fromOurFrame && currentScope && text && sendPromptHandler)
+        sendPromptHandler(text, currentScope);
     }
   });
 

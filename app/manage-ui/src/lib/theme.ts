@@ -40,7 +40,8 @@ export function applyTheme(p: ThemePref) {
 export function setTheme(p: ThemePref) {
   applyTheme(p);
   try {
-    if (p === "light") localStorage.removeItem(THEME_KEY); // default needs no seed
+    if (p === "light")
+      localStorage.removeItem(THEME_KEY); // default needs no seed
     else localStorage.setItem(THEME_KEY, p);
   } catch {
     /* ignore */

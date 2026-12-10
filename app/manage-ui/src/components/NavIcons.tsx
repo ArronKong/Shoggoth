@@ -62,7 +62,10 @@ function DashboardIcon({ className }: IconProps) {
 export function ChatIcon({ className }: IconProps) {
   return (
     <Frame className={className}>
-      <path d="M12 13H22C25.3137 13 28 15.6863 28 19V21C28 24.3137 25.3137 27 22 27H18C14.6863 27 12 24.3137 12 21Z" strokeLinejoin="miter" />
+      <path
+        d="M12 13H22C25.3137 13 28 15.6863 28 19V21C28 24.3137 25.3137 27 22 27H18C14.6863 27 12 24.3137 12 21Z"
+        strokeLinejoin="miter"
+      />
       <path className="ni-dot ni-dot--1" d="M16 20H16.01" strokeWidth={CHAT_DOT_STROKE} />
       <path className="ni-dot ni-dot--2" d="M20 20H20.01" strokeWidth={CHAT_DOT_STROKE} />
       <path className="ni-dot ni-dot--3" d="M24 20H24.01" strokeWidth={CHAT_DOT_STROKE} />
@@ -118,7 +121,10 @@ function AgentsIcon({ className }: IconProps) {
     <Frame className={className}>
       <path d="M24 18H16C13.7909 18 12 19.7909 12 22V24C12 26.2091 13.7909 28 16 28H24C26.2091 28 28 26.2091 28 24V22C28 19.7909 26.2091 18 24 18Z" />
       <path className="ni-antenna" d="M20 18V14" />
-      <path className="ni-bulb" d="M20 14C21.1046 14 22 13.1046 22 12C22 10.8954 21.1046 10 20 10C18.8954 10 18 10.8954 18 12C18 13.1046 18.8954 14 20 14Z" />
+      <path
+        className="ni-bulb"
+        d="M20 14C21.1046 14 22 13.1046 22 12C22 10.8954 21.1046 10 20 10C18.8954 10 18 10.8954 18 12C18 13.1046 18.8954 14 20 14Z"
+      />
       <path className="ni-eye ni-eye--l" d="M16 22H16.01" strokeWidth={DOT_STROKE} />
       <path className="ni-eye ni-eye--r" d="M24 22H24.01" strokeWidth={DOT_STROKE} />
     </Frame>
@@ -147,10 +153,18 @@ function TokenIcon({ className }: IconProps) {
 // 关系就恒定不变，绝不会出现框缩了、线还钉在原处的脱开。内框单独缩放，幅度略大
 // 一点做出层次。（引脚外端在 11/29，×1.05 后到 10.55/29.45，仍在 viewBox 内。）
 const MODEL_PINS = [
-  "M16 13V11", "M20 13V11", "M25 13V11",       // 上
-  "M27 16H29", "M27 20H29", "M27 25H29",       // 右
-  "M25 27V29", "M20 27V29", "M16 27V29",       // 下
-  "M13 25H11", "M13 20H11", "M13 16H11",       // 左
+  "M16 13V11",
+  "M20 13V11",
+  "M25 13V11", // 上
+  "M27 16H29",
+  "M27 20H29",
+  "M27 25H29", // 右
+  "M25 27V29",
+  "M20 27V29",
+  "M16 27V29", // 下
+  "M13 25H11",
+  "M13 20H11",
+  "M13 16H11", // 左
 ];
 
 function ModelsIcon({ className }: IconProps) {
@@ -162,7 +176,10 @@ function ModelsIcon({ className }: IconProps) {
           <path key={d} className="ni-pin" d={d} />
         ))}
       </g>
-      <path className="ni-core" d="M21.6667 17H18.3333C17.597 17 17 17.597 17 18.3333V21.6667C17 22.403 17.597 23 18.3333 23H21.6667C22.403 23 23 22.403 23 21.6667V18.3333C23 17.597 22.403 17 21.6667 17Z" />
+      <path
+        className="ni-core"
+        d="M21.6667 17H18.3333C17.597 17 17 17.597 17 18.3333V21.6667C17 22.403 17.597 23 18.3333 23H21.6667C22.403 23 23 22.403 23 21.6667V18.3333C23 17.597 22.403 17 21.6667 17Z"
+      />
     </Frame>
   );
 }

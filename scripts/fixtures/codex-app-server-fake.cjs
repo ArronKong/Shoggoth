@@ -31,7 +31,8 @@ const independentProtocolIds = process.env.CODEX_FAKE_INDEPENDENT_IDS === "1";
 // RuntimeHost treats spawn environment values as secrets. Derive a namespace
 // so fake protocol IDs are distinct without embedding a redacted env value.
 const independentIdPrefix = process.env.CODEX_FAKE_ID_NAMESPACE
-  ? `${crypto.createHash("sha256").update(process.env.CODEX_FAKE_ID_NAMESPACE).digest("hex").slice(0, 10)}-` : "";
+  ? `${crypto.createHash("sha256").update(process.env.CODEX_FAKE_ID_NAMESPACE).digest("hex").slice(0, 10)}-`
+  : "";
 const autocompleteDomain = process.env.CODEX_FAKE_AUTOCOMPLETE_DOMAIN === "1";
 // Completes every turn without an elicitation (group chat turns run in hidden chat sessions).
 const autocompleteAll = process.env.CODEX_FAKE_AUTOCOMPLETE_ALL === "1";
@@ -48,12 +49,13 @@ const allowedElicitationModes = new Set([
   "unknown-response",
 ]);
 const validOverrideId = (value) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u.test(value);
-const elicitationEnabled = elicitationBehavior
-  && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(elicitationProfile)
-  && allowedElicitationModes.has(elicitationMode)
-  && path.isAbsolute(elicitationResponsePath)
-  && (elicitationMode !== "cross-profile"
-    || (validOverrideId(elicitationThreadId) && validOverrideId(elicitationTurnId)));
+const elicitationEnabled =
+  elicitationBehavior &&
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(elicitationProfile) &&
+  allowedElicitationModes.has(elicitationMode) &&
+  path.isAbsolute(elicitationResponsePath) &&
+  (elicitationMode !== "cross-profile" ||
+    (validOverrideId(elicitationThreadId) && validOverrideId(elicitationTurnId)));
 const threads = new Map();
 let pendingServerRequestId = null;
 let pendingTurn = null;
@@ -110,56 +112,83 @@ function emitElicitation(threadId, turnId) {
     setTimeout(() => send({ id: 999999, result: {} }), 20);
     return;
   }
-  const requestThreadId = elicitationMode === "wrong-thread"
-    ? `${threadId}-wrong`
-    : elicitationMode === "cross-profile" ? elicitationThreadId : threadId;
-  const requestTurnId = elicitationMode === "wrong-turn"
-    ? `${turnId}-wrong`
-    : elicitationMode === "cross-profile" ? elicitationTurnId : turnId;
+  const requestThreadId =
+    elicitationMode === "wrong-thread"
+      ? `${threadId}-wrong`
+      : elicitationMode === "cross-profile"
+        ? elicitationThreadId
+        : threadId;
+  const requestTurnId =
+    elicitationMode === "wrong-turn"
+      ? `${turnId}-wrong`
+      : elicitationMode === "cross-profile"
+        ? elicitationTurnId
+        : turnId;
   let fixture = null;
   if (path.isAbsolute(elicitationSchemaPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(elicitationSchemaPath, "utf8"));
-      if (parsed && typeof parsed.message === "string"
-        && parsed.requestedSchema && typeof parsed.requestedSchema === "object") fixture = parsed;
+      if (
+        parsed &&
+        typeof parsed.message === "string" &&
+        parsed.requestedSchema &&
+        typeof parsed.requestedSchema === "object"
+      )
+        fixture = parsed;
     } catch {}
   }
   pendingServerRequestId = `fake-elicitation-${elicitationProfile}-${turnSequence}`;
   pendingTurn = { threadId, turnId };
   if (process.env.CODEX_FAKE_INSPIRATION_APPROVALS === "1" && turnSequence % 2 === 0) {
-    setTimeout(() => send({
-      id: pendingServerRequestId, method: "item/commandExecution/requestApproval",
-      params: { threadId: requestThreadId, turnId: requestTurnId, itemId: `command-${turnSequence}`,
-        startedAtMs: Date.now(), environmentId: null,
-        command: process.env.CODEX_FAKE_INSPIRATION_APPROVAL_COMMAND ?? "mkdir -p inspiration-demo",
-        cwd: process.cwd(), reason: "Create the demo directory" },
-    }), 20);
+    setTimeout(
+      () =>
+        send({
+          id: pendingServerRequestId,
+          method: "item/commandExecution/requestApproval",
+          params: {
+            threadId: requestThreadId,
+            turnId: requestTurnId,
+            itemId: `command-${turnSequence}`,
+            startedAtMs: Date.now(),
+            environmentId: null,
+            command:
+              process.env.CODEX_FAKE_INSPIRATION_APPROVAL_COMMAND ?? "mkdir -p inspiration-demo",
+            cwd: process.cwd(),
+            reason: "Create the demo directory",
+          },
+        }),
+      20,
+    );
     return;
   }
-  setTimeout(() => send({
-    id: pendingServerRequestId,
-    method: "mcpServer/elicitation/request",
-    params: {
-      serverName: "shoggoth",
-      threadId: requestThreadId,
-      turnId: requestTurnId,
-      mode: "form",
-      message: fixture?.message || "Choose one",
-      requestedSchema: fixture?.requestedSchema || {
-        type: "object",
-        properties: {
-          choice: {
-            type: "string",
-            title: "Choice",
-            description: "Choose one\nAlpha: First\nBeta: Second",
-            enum: ["Alpha", "Beta"],
-            enumNames: ["Alpha", "Beta"],
+  setTimeout(
+    () =>
+      send({
+        id: pendingServerRequestId,
+        method: "mcpServer/elicitation/request",
+        params: {
+          serverName: "shoggoth",
+          threadId: requestThreadId,
+          turnId: requestTurnId,
+          mode: "form",
+          message: fixture?.message || "Choose one",
+          requestedSchema: fixture?.requestedSchema || {
+            type: "object",
+            properties: {
+              choice: {
+                type: "string",
+                title: "Choice",
+                description: "Choose one\nAlpha: First\nBeta: Second",
+                enum: ["Alpha", "Beta"],
+                enumNames: ["Alpha", "Beta"],
+              },
+            },
+            required: ["choice"],
           },
         },
-        required: ["choice"],
-      },
-    },
-  }), 20);
+      }),
+    20,
+  );
 }
 
 function completeTurn(threadId, turnId, text) {
@@ -180,12 +209,15 @@ function completeTurn(threadId, turnId, text) {
   turn.completedAt = Math.floor(Date.now() / 1_000);
   turn.durationMs = 1;
   turn.error = null;
-  send({ method: "item/completed", params: {
-    threadId: current.id,
-    turnId: turn.id,
-    item,
-    completedAtMs: Date.now(),
-  } });
+  send({
+    method: "item/completed",
+    params: {
+      threadId: current.id,
+      turnId: turn.id,
+      item,
+      completedAtMs: Date.now(),
+    },
+  });
   send({ method: "turn/completed", params: { threadId: current.id, turn } });
 }
 
@@ -193,11 +225,19 @@ function completeTurn(threadId, turnId, text) {
 // server requests and pass the production Host schema and Coordinator routing.
 if (controlledGroup && path.isAbsolute(groupControlPath || "")) {
   setInterval(() => {
-    for (const name of fs.readdirSync(groupControlPath).filter(name => name.endsWith(".request.json"))) {
+    for (const name of fs
+      .readdirSync(groupControlPath)
+      .filter((name) => name.endsWith(".request.json"))) {
       const file = path.join(groupControlPath, name);
       let request;
-      try { request = JSON.parse(fs.readFileSync(file, "utf8")); } catch { continue; }
-      const active = threads.get(request.threadId)?.turns.find(turn => turn.id === request.turnId && turn.status === "inProgress");
+      try {
+        request = JSON.parse(fs.readFileSync(file, "utf8"));
+      } catch {
+        continue;
+      }
+      const active = threads
+        .get(request.threadId)
+        ?.turns.find((turn) => turn.id === request.turnId && turn.status === "inProgress");
       if (!active) continue;
       fs.unlinkSync(file);
       const responsePath = path.join(groupControlPath, `${request.id}.response.json`);
@@ -207,22 +247,63 @@ if (controlledGroup && path.isAbsolute(groupControlPath || "")) {
       } else if (request.action === "activity") {
         const marker = request.marker ?? request.title;
         const itemId = request.toolCallId ?? request.itemId ?? `activity-${crypto.randomUUID()}`;
-        if (typeof marker !== "string" || !marker || marker.length > 96 || !marker.isWellFormed() || marker.includes("\0")
-          || typeof itemId !== "string" || !itemId || itemId.length > 96 || !itemId.isWellFormed() || itemId.includes("\0")) {
-          fs.writeFileSync(responsePath, JSON.stringify({ error: { code: "FIXTURE_ACTIVITY_INVALID" } }), { mode: 0o600 });
+        if (
+          typeof marker !== "string" ||
+          !marker ||
+          marker.length > 96 ||
+          !marker.isWellFormed() ||
+          marker.includes("\0") ||
+          typeof itemId !== "string" ||
+          !itemId ||
+          itemId.length > 96 ||
+          !itemId.isWellFormed() ||
+          itemId.includes("\0")
+        ) {
+          fs.writeFileSync(
+            responsePath,
+            JSON.stringify({ error: { code: "FIXTURE_ACTIVITY_INVALID" } }),
+            { mode: 0o600 },
+          );
           continue;
         }
-        const item = { id: itemId, type: "mcpToolCall", server: "shoggoth", tool: "exec_command", status: "inProgress",
-          arguments: { title: marker, command: "fixture" }, result: null, error: null, durationMs: null };
+        const item = {
+          id: itemId,
+          type: "mcpToolCall",
+          server: "shoggoth",
+          tool: "exec_command",
+          status: "inProgress",
+          arguments: { title: marker, command: "fixture" },
+          result: null,
+          error: null,
+          durationMs: null,
+        };
         active.items.push(item);
         const emittedAt = Date.now();
-        send({ method: "item/started", params: { threadId: request.threadId, turnId: request.turnId, item, startedAtMs: emittedAt } });
-        fs.writeFileSync(responsePath, JSON.stringify({ result: { emittedAt, itemId, marker } }), { mode: 0o600 });
+        send({
+          method: "item/started",
+          params: {
+            threadId: request.threadId,
+            turnId: request.turnId,
+            item,
+            startedAtMs: emittedAt,
+          },
+        });
+        fs.writeFileSync(responsePath, JSON.stringify({ result: { emittedAt, itemId, marker } }), {
+          mode: 0o600,
+        });
       } else if (request.action === "binding") {
         const requestId = `group-binding-${crypto.randomUUID()}`;
         groupBindingRequests.set(requestId, { responsePath });
-        send({ id: requestId, method: "mcpServer/elicitation/request", params: { ...request.params,
-          serverName: "shoggoth", threadId: request.threadId, turnId: request.turnId } });
+        send({
+          id: requestId,
+          method: "mcpServer/elicitation/request",
+          params: {
+            ...request.params,
+            serverName: "shoggoth",
+            threadId: request.threadId,
+            turnId: request.turnId,
+          },
+        });
       }
     }
   }, 10);
@@ -237,26 +318,34 @@ process.stdin.on("data", (chunk) => {
     if (newline < 0) break;
     const message = JSON.parse(buffer.slice(0, newline));
     buffer = buffer.slice(newline + 1);
-    if (process.env.CODEX_FAKE_MODEL_CAPTURE_URL && ["thread/start", "thread/resume", "turn/start", "turn/steer"].includes(message.method)) {
+    if (
+      process.env.CODEX_FAKE_MODEL_CAPTURE_URL &&
+      ["thread/start", "thread/resume", "turn/start", "turn/steer"].includes(message.method)
+    ) {
       const capture = new URL(process.env.CODEX_FAKE_MODEL_CAPTURE_URL);
-      if (capture.hostname !== "127.0.0.1" || capture.protocol !== "http:") throw Error("Capture fixture requires loopback HTTP");
-      void fetch(capture, { method: "POST", body: JSON.stringify(message), headers: { "Content-Type": "application/json" } }).catch(() => {});
+      if (capture.hostname !== "127.0.0.1" || capture.protocol !== "http:")
+        throw Error("Capture fixture requires loopback HTTP");
+      void fetch(capture, {
+        method: "POST",
+        body: JSON.stringify(message),
+        headers: { "Content-Type": "application/json" },
+      }).catch(() => {});
     }
     if (Object.prototype.hasOwnProperty.call(message, "id") && !message.method) {
       if (groupBindingRequests.has(message.id)) {
         const pending = groupBindingRequests.get(message.id);
         groupBindingRequests.delete(message.id);
         const value = message.error ? { error: message.error } : { result: message.result };
-        if (pending.responsePath) fs.writeFileSync(pending.responsePath, JSON.stringify(value), { mode: 0o600 });
+        if (pending.responsePath)
+          fs.writeFileSync(pending.responsePath, JSON.stringify(value), { mode: 0o600 });
         else send({ id: pending, ...value });
         continue;
       }
       if (message.id === pendingServerRequestId && elicitationEnabled) {
-        fs.writeFileSync(
-          elicitationResponsePath,
-          `${JSON.stringify(message)}\n`,
-          { mode: 0o600, flag: elicitationRepeat ? "a" : "w" },
-        );
+        fs.writeFileSync(elicitationResponsePath, `${JSON.stringify(message)}\n`, {
+          mode: 0o600,
+          flag: elicitationRepeat ? "a" : "w",
+        });
         if (completeAfterElicitation && pendingTurn) {
           completeTurn(pendingTurn.threadId, pendingTurn.turnId);
         }
@@ -280,37 +369,71 @@ process.stdin.on("data", (chunk) => {
           platformOs: process.platform === "darwin" ? "macos" : process.platform,
         },
       });
-    } else if (message.method === "initialized"
-      && process.env.CODEX_FAKE_BEHAVIOR === "fork-descendant") {
+    } else if (
+      message.method === "initialized" &&
+      process.env.CODEX_FAKE_BEHAVIOR === "fork-descendant"
+    ) {
       forkDescendant();
     } else if (message.method === "account/read") {
-      send({ id: message.id, result: {
-        account: { type: "chatgpt", email: null, planType: "plus" },
-        requiresOpenaiAuth: true,
-      } });
+      send({
+        id: message.id,
+        result: {
+          account: { type: "chatgpt", email: null, planType: "plus" },
+          requiresOpenaiAuth: true,
+        },
+      });
     } else if (message.method === "model/list") {
-      const data = process.env.CODEX_FAKE_MODEL_CATALOG === "1" ? [{
-        id: "fake-model", model: "fake-model", displayName: "Fixture model", description: "Isolated catalog",
-        upgrade: null, upgradeInfo: null, availabilityNux: null, modelSpecialty: null,
-        hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium",
-        inputModalities: ["text"], supportsPersonality: false, multiAgentVersion: null,
-        additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null, availableAccessPrograms: null,
-      }] : [];
+      const data =
+        process.env.CODEX_FAKE_MODEL_CATALOG === "1"
+          ? [
+              {
+                id: "fake-model",
+                model: "fake-model",
+                displayName: "Fixture model",
+                description: "Isolated catalog",
+                upgrade: null,
+                upgradeInfo: null,
+                availabilityNux: null,
+                modelSpecialty: null,
+                hidden: false,
+                isDefault: true,
+                supportedReasoningEfforts: [],
+                defaultReasoningEffort: "medium",
+                inputModalities: ["text"],
+                supportsPersonality: false,
+                multiAgentVersion: null,
+                additionalSpeedTiers: [],
+                serviceTiers: [],
+                defaultServiceTier: null,
+                availableAccessPrograms: null,
+              },
+            ]
+          : [];
       send({ id: message.id, result: { data, nextCursor: null } });
     } else if (elicitationEnabled && message.method === "thread/resume") {
-      send({ id: message.id, result: threadConfigResponse(thread(message.params.threadId), message.params) });
+      send({
+        id: message.id,
+        result: threadConfigResponse(thread(message.params.threadId), message.params),
+      });
     } else if (elicitationEnabled && message.method === "thread/inject_items") {
       thread(message.params.threadId);
       send({ id: message.id, result: {} });
     } else if (elicitationEnabled && message.method === "thread/read") {
       send({ id: message.id, result: { thread: thread(message.params.threadId) } });
     } else if (elicitationEnabled && message.method === "thread/list") {
-      send({ id: message.id, result: {
-        data: [...threads.values()], nextCursor: null, backwardsCursor: null,
-      } });
+      send({
+        id: message.id,
+        result: {
+          data: [...threads.values()],
+          nextCursor: null,
+          backwardsCursor: null,
+        },
+      });
     } else if (elicitationEnabled && message.method === "thread/start") {
       const created = thread(
-        independentProtocolIds ? `thread-fixture-${independentIdPrefix}${threads.size + 1}` : `thread-${elicitationProfile}`,
+        independentProtocolIds
+          ? `thread-fixture-${independentIdPrefix}${threads.size + 1}`
+          : `thread-${elicitationProfile}`,
         message.params.threadSource ?? null,
       );
       send({ id: message.id, result: threadConfigResponse(created, message.params) });
@@ -323,12 +446,14 @@ process.stdin.on("data", (chunk) => {
           : `turn-${elicitationProfile}-${turnSequence}`,
         status: "inProgress",
         itemsView: "full",
-        items: [{
-          type: "userMessage",
-          id: `user-${turnSequence}`,
-          content: message.params.input,
-          clientId: message.params.clientUserMessageId ?? null,
-        }],
+        items: [
+          {
+            type: "userMessage",
+            id: `user-${turnSequence}`,
+            content: message.params.input,
+            clientId: message.params.clientUserMessageId ?? null,
+          },
+        ],
         startedAt: Math.floor(Date.now() / 1_000),
         completedAt: null,
         durationMs: null,
@@ -336,9 +461,13 @@ process.stdin.on("data", (chunk) => {
       };
       current.turns.push(turn);
       send({ id: message.id, result: { turn } });
-      if (autocompleteAll || autocompleteDomain && typeof current.threadSource === "string"
-        && (current.threadSource.startsWith("shoggoth:work:")
-          || current.threadSource.startsWith("shoggoth:cron:"))) {
+      if (
+        autocompleteAll ||
+        (autocompleteDomain &&
+          typeof current.threadSource === "string" &&
+          (current.threadSource.startsWith("shoggoth:work:") ||
+            current.threadSource.startsWith("shoggoth:cron:")))
+      ) {
         setTimeout(() => completeTurn(current.id, turn.id), 20);
       } else if (!controlledGroup) {
         emitElicitation(current.id, turn.id);

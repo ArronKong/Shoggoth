@@ -82,10 +82,7 @@ export interface EndpointController {
   readonly cacheKey?: string;
   adoptSnapshot?(snapshot: CustomEndpointsSnapshot): void;
   list(signal?: AbortSignal): Promise<CustomEndpointsSnapshot>;
-  validate(
-    input: CustomEndpointInput,
-    signal?: AbortSignal,
-  ): Promise<CustomEndpointValidation>;
+  validate(input: CustomEndpointInput, signal?: AbortSignal): Promise<CustomEndpointValidation>;
   save(
     input: CustomEndpointInput,
     session: EndpointMutationSession,
@@ -96,10 +93,7 @@ export interface EndpointController {
     session: EndpointMutationSession,
     force: boolean,
   ): Promise<EndpointMutationOutcome>;
-  revealApiKey?(
-    endpoint: CustomEndpoint,
-    signal?: AbortSignal,
-  ): Promise<string | null>;
+  revealApiKey?(endpoint: CustomEndpoint, signal?: AbortSignal): Promise<string | null>;
   clearApiKey?(
     endpoint: CustomEndpoint,
     session: EndpointMutationSession,
@@ -122,24 +116,39 @@ export function createEndpointRootOperationId(): string {
   return `endpoint-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-export function canConfirmEndpointRemoval(step: Pick<EndpointMutationStep,
-  "code" | "blockers" | "references" | "canForce">): boolean {
+export function canConfirmEndpointRemoval(
+  step: Pick<EndpointMutationStep, "code" | "blockers" | "references" | "canForce">,
+): boolean {
   const codes = (step.blockers ?? []).map((blocker) => blocker.code);
-  if (!step.references?.length || (step.code !== "references_exist" && !codes.includes("references_exist"))) return false;
+  if (
+    !step.references?.length ||
+    (step.code !== "references_exist" && !codes.includes("references_exist"))
+  )
+    return false;
   if (typeof step.canForce === "boolean") return step.canForce;
   // Older servers did not expose a decision; retain their narrow behavior.
   return codes.every((code) => code === "references_exist");
 }
 
-export function endpointOutcomeReferences(outcome: EndpointMutationOutcome): EndpointSafeReference[] {
+export function endpointOutcomeReferences(
+  outcome: EndpointMutationOutcome,
+): EndpointSafeReference[] {
   const seen = new Set<string>();
-  return [...(outcome.recovery?.references ?? []), ...outcome.steps.flatMap((step) => step.references ?? [])]
-    .filter((reference) => {
-      const key = JSON.stringify([reference.store, reference.referenceKey, reference.scope, reference.agent, reference.profile]);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  return [
+    ...(outcome.recovery?.references ?? []),
+    ...outcome.steps.flatMap((step) => step.references ?? []),
+  ].filter((reference) => {
+    const key = JSON.stringify([
+      reference.store,
+      reference.referenceKey,
+      reference.scope,
+      reference.agent,
+      reference.profile,
+    ]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function createEndpointMutationSession(
@@ -158,9 +167,7 @@ export function isEndpointMutationComplete(
   snapshot: CustomEndpointsSnapshot;
 } {
   return (
-    outcome.status === "applied"
-    && outcome.sync === "synced"
-    && outcome.snapshot !== undefined
+    outcome.status === "applied" && outcome.sync === "synced" && outcome.snapshot !== undefined
   );
 }
 
@@ -206,11 +213,9 @@ export function createHermesEndpointController(backend: string): EndpointControl
   return {
     backend,
     cacheKey: `models:endpoints:${backend}`,
-    list: (signal) =>
-      withAbortSignal(signal, () => listCustomEndpoints(backend)),
+    list: (signal) => withAbortSignal(signal, () => listCustomEndpoints(backend)),
     validate: (input, signal) =>
-      withAbortSignal(signal, () =>
-        validateCustomEndpoint(backend, undefined, input)),
+      withAbortSignal(signal, () => validateCustomEndpoint(backend, undefined, input)),
     async save(input, session) {
       const snapshot = await saveCustomEndpoint(backend, undefined, input);
       return appliedSnapshot(session, snapshot);

@@ -1,4 +1,4 @@
-const { OpenClawBackend } = require('./app/core/openclaw-backend.js');
+const { OpenClawBackend } = require("./app/core/openclaw-backend.js");
 async function run() {
   const oc = new OpenClawBackend();
   const costAll = await oc.getUsageSeries("all");

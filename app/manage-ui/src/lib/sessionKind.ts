@@ -43,10 +43,27 @@ export function sessionKindOf(key: string, declaredKind?: string): SessionKind {
 }
 
 /** 展示分类独立于代表会话和未读判定。 */
-export type SessionCategory = "app" | "codex-desktop" | "task" | "inspiration" | "channel" | "subagent" | "dream" | "system" | "other";
+export type SessionCategory =
+  | "app"
+  | "codex-desktop"
+  | "task"
+  | "inspiration"
+  | "channel"
+  | "subagent"
+  | "dream"
+  | "system"
+  | "other";
 
 export const SESSION_CATEGORY_ORDER: SessionCategory[] = [
-  "app", "codex-desktop", "task", "inspiration", "channel", "subagent", "dream", "system", "other",
+  "app",
+  "codex-desktop",
+  "task",
+  "inspiration",
+  "channel",
+  "subagent",
+  "dream",
+  "system",
+  "other",
 ];
 
 export interface SessionCategoryRow {
@@ -60,30 +77,60 @@ export interface SessionCategoryRow {
 }
 
 /** Keep external records and child history; hide only their session-list projection. */
-export function isVisibleSession(row?: Pick<SessionCategoryRow, "source"> & Partial<Pick<SessionCategoryRow, "key" | "kind">>): boolean {
-  return row?.source !== "codex-desktop" && row?.source !== "subagent"
-    && (!row?.key || sessionKindOf(row.key, row.kind) !== "subagent");
+export function isVisibleSession(
+  row?: Pick<SessionCategoryRow, "source"> & Partial<Pick<SessionCategoryRow, "key" | "kind">>,
+): boolean {
+  return (
+    row?.source !== "codex-desktop" &&
+    row?.source !== "subagent" &&
+    (!row?.key || sessionKindOf(row.key, row.kind) !== "subagent")
+  );
 }
 
 export function sessionCategoryOf(row: SessionCategoryRow): SessionCategory {
   if (row.source === "codex-desktop") return "codex-desktop";
   const tail = sessionTail(row.key);
   const sources = [row.kind, row.source].map((value) => value?.toLowerCase());
-  if (row.inspirationId || sources.includes("inspiration")
-    || /^(?:dashboard:)?inspiration(?:[:_-]|$)/i.test(tail)) return "inspiration";
+  if (
+    row.inspirationId ||
+    sources.includes("inspiration") ||
+    /^(?:dashboard:)?inspiration(?:[:_-]|$)/i.test(tail)
+  )
+    return "inspiration";
   // 旧 Hermes 列表没有灵感关联字段，只兼容产品生成的固定开场，不按普通关键词猜。
-  const inspirationPrompt = /^(?:这是用户当前委派的灵感任务[。.]|The user has captured the following idea and entrusted you with moving it forward\.)/;
-  if ([row.title, row.sub].some((text) => inspirationPrompt.test(text?.trim() || ""))) return "inspiration";
-  if (sources.some((source) => source && ["cron", "kanban", "workboard", "task"].includes(source))
-    || /^(?:cron(?:[:_-]|$)|(?:work[:_-])?(?:kanban|workboard)(?:[:_-]|$)|sub-?agent:workboard-)/i.test(tail)
-    || /^work kanban task t_[a-z0-9]+$/i.test(row.title?.trim() || "")) return "task";
+  const inspirationPrompt =
+    /^(?:这是用户当前委派的灵感任务[。.]|The user has captured the following idea and entrusted you with moving it forward\.)/;
+  if ([row.title, row.sub].some((text) => inspirationPrompt.test(text?.trim() || "")))
+    return "inspiration";
+  if (
+    sources.some((source) => source && ["cron", "kanban", "workboard", "task"].includes(source)) ||
+    /^(?:cron(?:[:_-]|$)|(?:work[:_-])?(?:kanban|workboard)(?:[:_-]|$)|sub-?agent:workboard-)/i.test(
+      tail,
+    ) ||
+    /^work kanban task t_[a-z0-9]+$/i.test(row.title?.trim() || "")
+  )
+    return "task";
 
-  if (sources.some((source) => source && ["telegram", "discord", "slack", "whatsapp", "signal", "imessage"].includes(source))) return "channel";
+  if (
+    sources.some(
+      (source) =>
+        source &&
+        ["telegram", "discord", "slack", "whatsapp", "signal", "imessage"].includes(source),
+    )
+  )
+    return "channel";
   const kind = sessionKindOf(row.key, row.kind);
   if (kind === "main" || kind === "web") return "app";
   if (kind === "cron") return "task";
   if (kind !== "other") return kind;
-  if (sources.some((source) => source && ["direct", "chat", "desktop", "dashboard", "web", "app", "acp", "cli"].includes(source))) return "app";
+  if (
+    sources.some(
+      (source) =>
+        source &&
+        ["direct", "chat", "desktop", "dashboard", "web", "app", "acp", "cli"].includes(source),
+    )
+  )
+    return "app";
   return "other";
 }
 

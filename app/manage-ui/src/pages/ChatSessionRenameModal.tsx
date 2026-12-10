@@ -9,7 +9,11 @@ export interface SessionRenameTarget {
 }
 
 /** The target is captured when the dialog opens, never read from the active tab at submit time. */
-export default function ChatSessionRenameModal({ target, onClose, onSubmit }: {
+export default function ChatSessionRenameModal({
+  target,
+  onClose,
+  onSubmit,
+}: {
   target: SessionRenameTarget;
   onClose(): void;
   onSubmit(key: string, label: string): Promise<boolean>;
@@ -30,21 +34,50 @@ export default function ChatSessionRenameModal({ target, onClose, onSubmit }: {
       setSaving(false);
     }
   };
-  return <Modal open title={t("chat.renameSession")} width={480}
-    dismissible={!saving} onClose={() => { if (!submittingRef.current) onClose(); }}
-    footer={<>
-      <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>{t("common.cancel")}</button>
-      <button type="submit" form="chat-session-rename" className="btn-primary" disabled={saving || !label.trim()}>
-        {t(saving ? "common.saving" : "common.save")}
-      </button>
-    </>}>
-    <form id="chat-session-rename" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <Field label={t("chat.sessionNamePrompt")}>
-        <TextInput autoFocus value={label} disabled={saving} onChange={(event) => setLabel(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
-          }} />
-      </Field>
-    </form>
-  </Modal>;
+  return (
+    <Modal
+      open
+      title={t("chat.renameSession")}
+      width={480}
+      dismissible={!saving}
+      onClose={() => {
+        if (!submittingRef.current) onClose();
+      }}
+      footer={
+        <>
+          <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          <button
+            type="submit"
+            form="chat-session-rename"
+            className="btn-primary"
+            disabled={saving || !label.trim()}
+          >
+            {t(saving ? "common.saving" : "common.save")}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="chat-session-rename"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <Field label={t("chat.sessionNamePrompt")}>
+          <TextInput
+            autoFocus
+            value={label}
+            disabled={saving}
+            onChange={(event) => setLabel(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+            }}
+          />
+        </Field>
+      </form>
+    </Modal>
+  );
 }

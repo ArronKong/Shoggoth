@@ -20,7 +20,9 @@ async function createFixture({ reused = false, withChat = false } = {}) {
   if (reused) {
     fs.mkdirSync(hermesHome, { recursive: true });
     fs.writeFileSync(profilesFile, JSON.stringify(profiles));
-    fs.writeFileSync(bin, `#!/usr/bin/env node
+    fs.writeFileSync(
+      bin,
+      `#!/usr/bin/env node
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -42,27 +44,40 @@ if (oldName === "default") {
   profile.name = newName.toLowerCase();
 }
 fs.writeFileSync(profilesFile, JSON.stringify(profiles));
-`, { mode: 0o700 });
+`,
+      { mode: 0o700 },
+    );
   }
   const writes = [];
-  const state = { rejectRename: false, omitReceiptName: false, notifications: 0, startedProfiles: [] };
+  const state = {
+    rejectRename: false,
+    omitReceiptName: false,
+    notifications: 0,
+    startedProfiles: [],
+  };
   const upstream = http.createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url, "http://127.0.0.1");
-      let status = 200, data;
+      let status = 200,
+        data;
       if (url.pathname === "/api/profiles" && req.method === "GET") {
-        if (reused) profiles.splice(0, profiles.length, ...JSON.parse(fs.readFileSync(profilesFile, "utf8")));
+        if (reused)
+          profiles.splice(0, profiles.length, ...JSON.parse(fs.readFileSync(profilesFile, "utf8")));
         data = { profiles };
       } else if (url.pathname.startsWith("/api/profiles/") && req.method === "PATCH") {
         let raw = "";
         for await (const chunk of req) raw += chunk;
         const body = JSON.parse(raw);
-        const profile = profiles.find(row => row.name === decodeURIComponent(url.pathname.split("/").pop()));
+        const profile = profiles.find(
+          (row) => row.name === decodeURIComponent(url.pathname.split("/").pop()),
+        );
         writes.push({ profile: profile?.name, body });
         if (reused) {
-          status = 500; data = { detail: "[Errno 32] Broken pipe" };
+          status = 500;
+          data = { detail: "[Errno 32] Broken pipe" };
         } else if (state.rejectRename || !profile) {
-          status = 400; data = { detail: "Profile rename rejected" };
+          status = 400;
+          data = { detail: "Profile rename rejected" };
         } else {
           const name = body.new_name.trim();
           // Matches Hermes ProfileRename: default changes only display_name;
@@ -72,41 +87,82 @@ fs.writeFileSync(profilesFile, JSON.stringify(profiles));
           data = { ok: true, name: profile.name, display_name: profile.display_name };
           if (state.omitReceiptName) delete data.name;
         }
-      } else if (url.pathname === "/api/status") data = { version: "0.0.0-fixture", hermes_home: hermesHome };
-      else if (url.pathname === "/api/model/info") data = { model: "fixture-model", provider: "fixture" };
+      } else if (url.pathname === "/api/status")
+        data = { version: "0.0.0-fixture", hermes_home: hermesHome };
+      else if (url.pathname === "/api/model/info")
+        data = { model: "fixture-model", provider: "fixture" };
       else if (url.pathname === "/api/sessions") data = { sessions: [] };
-      else { status = 404; data = { detail: "Unknown fixture route" }; }
+      else {
+        status = 404;
+        data = { detail: "Unknown fixture route" };
+      }
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(data));
-    })().catch(error => { res.writeHead(500); res.end(JSON.stringify({ error: error.message })); });
+    })().catch((error) => {
+      res.writeHead(500);
+      res.end(JSON.stringify({ error: error.message }));
+    });
   });
-  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${upstream.address().port}`;
   const backend = new HermesBackend({ bin, getConfig: () => ({ hermesMode: "local" }) });
-  backend._hermesHomeForProfile = profile => profile === "default" ? hermesHome : path.join(hermesHome, "profiles", profile);
+  backend._hermesHomeForProfile = (profile) =>
+    profile === "default" ? hermesHome : path.join(hermesHome, "profiles", profile);
   for (const profile of profiles) {
-    backend.dashboards.set(profile.name, { profile: profile.name, baseUrl, token: "fixture", spawned: false, reused });
+    backend.dashboards.set(profile.name, {
+      profile: profile.name,
+      baseUrl,
+      token: "fixture",
+      spawned: false,
+      reused,
+    });
   }
-  backend._startHooks = { onPartialReady() { state.notifications++; } };
+  backend._startHooks = {
+    onPartialReady() {
+      state.notifications++;
+    },
+  };
   // Rebinding a renamed profile uses the same loopback fixture, never a CLI.
-  backend._spawnOrReuseDashboard = async profile => {
-    if (!profiles.some(row => row.name === profile)) throw Error("Unknown fixture profile");
+  backend._spawnOrReuseDashboard = async (profile) => {
+    if (!profiles.some((row) => row.name === profile)) throw Error("Unknown fixture profile");
     state.startedProfiles.push(profile);
     return { profile, baseUrl, token: "fixture", spawned: false };
   };
   await backend._refreshAgentsFor(backend._defaultDash());
   const registry = new BackendRegistry();
   registry.register(backend);
-  const proxy = withChat ? await startProxyGateway({ port: 0, registry, getUpstreamUrl: () => "" }) : null;
+  const proxy = withChat
+    ? await startProxyGateway({ port: 0, registry, getUpstreamUrl: () => "" })
+    : null;
   if (proxy) await backend.refreshSessions();
-  const config = { locale: "zh-CN", theme: "light", setupCompletedAt: 1, disabledBackends: [], gatewayUrl: "", token: "" };
-  const server = await startStaticServer(0, { registry, homeDir: root, userDataRoot: path.join(root, "data"),
-    chatUpstreamUrl: proxy?.url, authResolver: { getGatewayUrl: () => "" },
-    configStore: { read: () => config } });
-  return { root, profiles, writes, state, backend, registry, server,
+  const config = {
+    locale: "zh-CN",
+    theme: "light",
+    setupCompletedAt: 1,
+    disabledBackends: [],
+    gatewayUrl: "",
+    token: "",
+  };
+  const server = await startStaticServer(0, {
+    registry,
+    homeDir: root,
+    userDataRoot: path.join(root, "data"),
+    chatUpstreamUrl: proxy?.url,
+    authResolver: { getGatewayUrl: () => "" },
+    configStore: { read: () => config },
+  });
+  return {
+    root,
+    profiles,
+    writes,
+    state,
+    backend,
+    registry,
+    server,
     async request(suffix = "/hermes-default", method = "GET", body) {
       const response = await fetch(`${server.url}/__api/agents${suffix}?backend=hermes`, {
-        method, headers: { "content-type": "application/json", origin: server.url },
+        method,
+        headers: { "content-type": "application/json", origin: server.url },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       return { status: response.status, body: await response.json() };
@@ -115,7 +171,7 @@ fs.writeFileSync(profilesFile, JSON.stringify(profiles));
       await server.close();
       await proxy?.close();
       await backend.stop();
-      await new Promise(resolve => upstream.close(resolve));
+      await new Promise((resolve) => upstream.close(resolve));
       fs.rmSync(root, { recursive: true, force: true });
     },
   };

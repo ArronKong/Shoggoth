@@ -11,9 +11,14 @@ const { TranscriptStore } = require("../app/agent-service/transcript-store");
 const { NativeMcpStore } = require("../app/agent-service/native-mcp-store");
 const { DESKTOP_PRESETS } = require("../app/agent-service/mcp-desktop-presets");
 const { computeNextOccurrence } = require("../app/agent-service/native-cron-store");
-const { validTimezone, validateOccurrence } = require("../app/agent-service/proactive-service-protocol");
+const {
+  validTimezone,
+  validateOccurrence,
+} = require("../app/agent-service/proactive-service-protocol");
 const { createFederationMcpRegistrar } = require("../app/federation-mcp-registrar");
-const { createExternalPluginAdapterRegistrar } = require("../app/external-plugin-adapter-registrar");
+const {
+  createExternalPluginAdapterRegistrar,
+} = require("../app/external-plugin-adapter-registrar");
 const { createAgentService } = require("../app/agent-service/server");
 
 function makeTempRoot(prefix) {
@@ -66,10 +71,22 @@ test("TranscriptStore.registerExistingSession defers loading settled journals wh
     store1.close();
 
     // Inject an unsettled partial crash tail into sess-partial
-    const partialLog = path.join(paths.agentsDir, "profile-1", "transcripts", "sess-partial", "events.jsonl");
-    fs.appendFileSync(partialLog, "{\"truncated\":true", "utf8");
+    const partialLog = path.join(
+      paths.agentsDir,
+      "profile-1",
+      "transcripts",
+      "sess-partial",
+      "events.jsonl",
+    );
+    fs.appendFileSync(partialLog, '{"truncated":true', "utf8");
     // Remove manifest from sess-no-manifest
-    const missingManifest = path.join(paths.agentsDir, "profile-1", "transcripts", "sess-no-manifest", "manifest.json");
+    const missingManifest = path.join(
+      paths.agentsDir,
+      "profile-1",
+      "transcripts",
+      "sess-no-manifest",
+      "manifest.json",
+    );
     fs.unlinkSync(missingManifest);
 
     const store2 = new TranscriptStore({ paths });
@@ -81,7 +98,11 @@ test("TranscriptStore.registerExistingSession defers loading settled journals wh
     // Partial tail falls back immediately to _load + _repairPartialTail
     store2.registerExistingSession({ profileId: "profile-1", sessionId: "sess-partial" });
     assert.equal(store2.sessions.size, 1, "partial tail session must eagerly load and repair");
-    assert.equal(fs.readFileSync(partialLog).at(-1), 0x0a, "partial crash tail must be truncated to trailing LF");
+    assert.equal(
+      fs.readFileSync(partialLog).at(-1),
+      0x0a,
+      "partial crash tail must be truncated to trailing LF",
+    );
 
     // Missing manifest falls back immediately to _load + manifest creation
     store2.registerExistingSession({ profileId: "profile-1", sessionId: "sess-no-manifest" });
@@ -107,11 +128,21 @@ test("NativeMcpStore.openAsync validates presets asynchronously and honors close
     const preset = DESKTOP_PRESETS[0];
     const fileSystem = {
       ...fs,
-      statSync(value) { return value === preset.command ? { isFile: () => true } : fs.statSync(value); },
-      realpathSync(value) { return value === preset.command ? "/vendor/FantasticalMCP" : fs.realpathSync(value); },
-      accessSync(value, mode) { if (value !== preset.command) fs.accessSync(value, mode); },
+      statSync(value) {
+        return value === preset.command ? { isFile: () => true } : fs.statSync(value);
+      },
+      realpathSync(value) {
+        return value === preset.command ? "/vendor/FantasticalMCP" : fs.realpathSync(value);
+      },
+      accessSync(value, mode) {
+        if (value !== preset.command) fs.accessSync(value, mode);
+      },
     };
-    const seed = new NativeMcpStore({ paths, fs: fileSystem, validateDesktopPreset: () => {} }).open();
+    const seed = new NativeMcpStore({
+      paths,
+      fs: fileSystem,
+      validateDesktopPreset: () => {},
+    }).open();
     seed.add({
       expectedRevision: 1,
       server: {
@@ -119,7 +150,12 @@ test("NativeMcpStore.openAsync validates presets asynchronously and honors close
         name: "Desktop Async",
         enabled: true,
         source: { kind: "custom" },
-        transport: { kind: "stdio-command", command: preset.command, args: [...preset.args], cwd: paths.defaultWorkspaceDir },
+        transport: {
+          kind: "stdio-command",
+          command: preset.command,
+          args: [...preset.args],
+          cwd: paths.defaultWorkspaceDir,
+        },
         auth: { kind: "none" },
         secretRef: null,
         setup: { requiredFields: [], configuredFields: [] },
@@ -150,7 +186,10 @@ test("NativeMcpStore.openAsync validates presets asynchronously and honors close
     const store2 = new NativeMcpStore({
       paths,
       fs: fileSystem,
-      validateDesktopPresetAsync: () => new Promise((resolve) => { releaseValidator = resolve; }),
+      validateDesktopPresetAsync: () =>
+        new Promise((resolve) => {
+          releaseValidator = resolve;
+        }),
     });
     const opening = store2.openAsync();
     await new Promise((r) => setTimeout(r, 5));
@@ -165,10 +204,26 @@ test("NativeMcpStore.openAsync validates presets asynchronously and honors close
 
 test("NativeCronStore cached CronExpression preserves exact timezone and DST semantics across alternating zones", () => {
   const cases = [
-    [{ kind: "cron", expr: "30 2 * * *", tz: "America/New_York" }, Date.UTC(2026, 2, 8, 5, 0, 0), Date.UTC(2026, 2, 8, 7, 30, 0)],
-    [{ kind: "cron", expr: "30 2 * * *", tz: "Asia/Shanghai" }, Date.UTC(2026, 2, 8, 5, 0, 0), Date.UTC(2026, 2, 8, 18, 30, 0)],
-    [{ kind: "cron", expr: "30 1 * * *", tz: "America/New_York" }, Date.UTC(2026, 10, 1, 4, 0, 0), Date.UTC(2026, 10, 1, 5, 30, 0)],
-    [{ kind: "cron", expr: "30 2 * * *", tz: "America/New_York" }, Date.UTC(2026, 2, 9, 5, 0, 0), Date.UTC(2026, 2, 9, 6, 30, 0)],
+    [
+      { kind: "cron", expr: "30 2 * * *", tz: "America/New_York" },
+      Date.UTC(2026, 2, 8, 5, 0, 0),
+      Date.UTC(2026, 2, 8, 7, 30, 0),
+    ],
+    [
+      { kind: "cron", expr: "30 2 * * *", tz: "Asia/Shanghai" },
+      Date.UTC(2026, 2, 8, 5, 0, 0),
+      Date.UTC(2026, 2, 8, 18, 30, 0),
+    ],
+    [
+      { kind: "cron", expr: "30 1 * * *", tz: "America/New_York" },
+      Date.UTC(2026, 10, 1, 4, 0, 0),
+      Date.UTC(2026, 10, 1, 5, 30, 0),
+    ],
+    [
+      { kind: "cron", expr: "30 2 * * *", tz: "America/New_York" },
+      Date.UTC(2026, 2, 9, 5, 0, 0),
+      Date.UTC(2026, 2, 9, 6, 30, 0),
+    ],
   ];
   for (let round = 0; round < 3; round += 1) {
     for (const [schedule, afterMs, expected] of cases) {
@@ -203,7 +258,11 @@ test("federationMcpRegistrar and externalPluginAdapterRegistrar skip disabled ex
     const mcpOutcome = await mcpRegistrar.reconcile();
     assert.equal(mcpOutcome.openclaw, false);
     assert.deepEqual(mcpOutcome.hermes, []);
-    assert.equal(calls.length, 0, "disabled external backends must not spawn openclaw/hermes MCP CLI");
+    assert.equal(
+      calls.length,
+      0,
+      "disabled external backends must not spawn openclaw/hermes MCP CLI",
+    );
 
     const adapterRegistrar = createExternalPluginAdapterRegistrar({
       paths,
@@ -216,7 +275,11 @@ test("federationMcpRegistrar and externalPluginAdapterRegistrar skip disabled ex
     const adapterOutcome = await adapterRegistrar.reconcile();
     assert.equal(adapterOutcome.openclaw, false);
     assert.deepEqual(adapterOutcome.hermes, []);
-    assert.equal(calls.length, 0, "disabled external backends must not spawn openclaw/hermes adapter CLI");
+    assert.equal(
+      calls.length,
+      0,
+      "disabled external backends must not spawn openclaw/hermes adapter CLI",
+    );
   } finally {
     cleanup();
   }
@@ -229,9 +292,15 @@ test("createAgentService overlaps non-crypto startup with slow cryptoBroker.open
     const plainBroker = {
       open() {},
       close() {},
-      loadOrCreateForService() { return Promise.reject(new Error("unused")); },
-      async encrypt(buf) { return Buffer.from(buf); },
-      async decrypt(buf) { return Buffer.from(buf); },
+      loadOrCreateForService() {
+        return Promise.reject(new Error("unused"));
+      },
+      async encrypt(buf) {
+        return Buffer.from(buf);
+      },
+      async decrypt(buf) {
+        return Buffer.from(buf);
+      },
     };
     // 1. Seed initial state.snapshot.json so restart enters overlap path
     const first = createAgentService({ paths, cryptoBroker: plainBroker, runtimePool });
@@ -242,7 +311,9 @@ test("createAgentService overlaps non-crypto startup with slow cryptoBroker.open
     // 2. Restart with delayed cryptoBroker.open (120ms): overlap succeeds cleanly
     const slowBroker = {
       ...plainBroker,
-      async open() { await new Promise((r) => setTimeout(r, 120)); },
+      async open() {
+        await new Promise((r) => setTimeout(r, 120));
+      },
     };
     const second = createAgentService({ paths, cryptoBroker: slowBroker, runtimePool });
     await second.start();
@@ -261,8 +332,16 @@ test("createAgentService overlaps non-crypto startup with slow cryptoBroker.open
     };
     const third = createAgentService({ paths, cryptoBroker: failingBroker, runtimePool });
     await assert.rejects(() => third.start(), { code: "MCP_CRYPTO_UNAVAILABLE" });
-    assert.equal(fs.existsSync(paths.lockPath), false, "failed overlap start must release instance lock");
-    assert.equal(fs.existsSync(paths.socketPath), false, "failed overlap start must not leave stale socket");
+    assert.equal(
+      fs.existsSync(paths.lockPath),
+      false,
+      "failed overlap start must release instance lock",
+    );
+    assert.equal(
+      fs.existsSync(paths.socketPath),
+      false,
+      "failed overlap start must not leave stale socket",
+    );
   } finally {
     cleanup();
   }

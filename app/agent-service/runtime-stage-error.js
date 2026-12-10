@@ -13,13 +13,15 @@ const STARTUP_STAGES = Object.freeze([
   "running",
 ]);
 const FAILURE_STAGES = new Set(STARTUP_STAGES.filter((stage) => stage !== "running"));
-const CODE_BY_STAGE = new Map([...FAILURE_STAGES].map((stage) => (
-  [stage, `RUNTIME_START_${stage.toUpperCase()}_FAILED`]
-)));
-const STAGE_BY_CODE = new Map([...CODE_BY_STAGE].flatMap(([stage, code]) => [
-  [code, stage],
-  [`CODEX_START_${stage.toUpperCase()}_FAILED`, stage],
-]));
+const CODE_BY_STAGE = new Map(
+  [...FAILURE_STAGES].map((stage) => [stage, `RUNTIME_START_${stage.toUpperCase()}_FAILED`]),
+);
+const STAGE_BY_CODE = new Map(
+  [...CODE_BY_STAGE].flatMap(([stage, code]) => [
+    [code, stage],
+    [`CODEX_START_${stage.toUpperCase()}_FAILED`, stage],
+  ]),
+);
 STAGE_BY_CODE.set("RUNTIME_SESSION_WRITER_BUSY", "session_start_or_resume");
 const RETRYABLE_PRE_TURN_STAGES = new Set([
   "runtime_acquire",
@@ -35,23 +37,43 @@ const RETRYABLE_PRE_TURN_STAGES = new Set([
 const NON_RETRYABLE_START_CODES = new Set([
   ...Object.keys(require("../core/chat-secret-contract").SECRET_MESSAGES),
   "RUNTIME_INCOMPATIBLE",
-  "RUNTIME_EXECUTABLE_CHANGED", "RUNTIME_IDENTITY_UNAVAILABLE", "RUNTIME_CAPABILITY_UNSUPPORTED",
+  "RUNTIME_EXECUTABLE_CHANGED",
+  "RUNTIME_IDENTITY_UNAVAILABLE",
+  "RUNTIME_CAPABILITY_UNSUPPORTED",
   "RUNTIME_ATTACHMENT_UNSUPPORTED",
   "RUNTIME_WORKSPACE_UNAVAILABLE",
-  "PROACTIVE_RUNTIME_UNVERIFIED", "PROACTIVE_SCOPE_INVALID",
+  "PROACTIVE_RUNTIME_UNVERIFIED",
+  "PROACTIVE_SCOPE_INVALID",
   "EXECUTION_CONTRACT_STALE",
-  "AUTH_REQUIRED", "RUNTIME_AUTH_REQUIRED", "RUNTIME_ACCOUNT_BLOCKED",
-  "RUNTIME_QUOTA_EXHAUSTED", "RUNTIME_SPENDING_LIMIT_REACHED",
-  "RUNTIME_PERMISSION_REQUIRED", "RUNTIME_APPROVAL_UNAVAILABLE",
-  "RUNTIME_SESSION_BUSY", "RUNTIME_SESSION_WRITER_BUSY", "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN",
-  "RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "RUNTIME_TURN_OUTCOME_UNKNOWN",
+  "AUTH_REQUIRED",
+  "RUNTIME_AUTH_REQUIRED",
+  "RUNTIME_ACCOUNT_BLOCKED",
+  "RUNTIME_QUOTA_EXHAUSTED",
+  "RUNTIME_SPENDING_LIMIT_REACHED",
+  "RUNTIME_PERMISSION_REQUIRED",
+  "RUNTIME_APPROVAL_UNAVAILABLE",
+  "RUNTIME_SESSION_BUSY",
+  "RUNTIME_SESSION_WRITER_BUSY",
+  "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN",
+  "RUNTIME_TURN_ACCEPTANCE_UNKNOWN",
+  "RUNTIME_TURN_OUTCOME_UNKNOWN",
   "RUNTIME_SESSION_RECOVERY_HISTORY_REQUIRED",
-  "RUNTIME_MODEL_UNAVAILABLE", "RUNTIME_MODEL_SETTINGS_INVALID", "RUNTIME_MODEL_CATALOG_INVALID", "RUNTIME_MODEL_CATALOG_TOO_LARGE",
-  "CODEX_ACCOUNT_PROTOCOL_INVALID", "CODEX_SCHEMA_ERROR", "RUNTIME_PROTOCOL_ERROR", "RUNTIME_OUTPUT_LIMIT_EXCEEDED",
-  "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE", "ANTIGRAVITY_ACP_OUTBOUND_FRAME_TOO_LARGE",
-  "ANTIGRAVITY_NETWORK_UNAVAILABLE", "ANTIGRAVITY_REGION_UNSUPPORTED",
+  "RUNTIME_MODEL_UNAVAILABLE",
+  "RUNTIME_MODEL_SETTINGS_INVALID",
+  "RUNTIME_MODEL_CATALOG_INVALID",
+  "RUNTIME_MODEL_CATALOG_TOO_LARGE",
+  "CODEX_ACCOUNT_PROTOCOL_INVALID",
+  "CODEX_SCHEMA_ERROR",
+  "RUNTIME_PROTOCOL_ERROR",
+  "RUNTIME_OUTPUT_LIMIT_EXCEEDED",
+  "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE",
+  "ANTIGRAVITY_ACP_OUTBOUND_FRAME_TOO_LARGE",
+  "ANTIGRAVITY_NETWORK_UNAVAILABLE",
+  "ANTIGRAVITY_REGION_UNSUPPORTED",
   "ANTIGRAVITY_CONTEXT_CHECKPOINT_FAILED",
-  "ANTIGRAVITY_ACP_NOT_INSTALLED", "ANTIGRAVITY_ACP_INTEGRITY_FAILED", "ANTIGRAVITY_ACP_PLATFORM_UNSUPPORTED",
+  "ANTIGRAVITY_ACP_NOT_INSTALLED",
+  "ANTIGRAVITY_ACP_INTEGRITY_FAILED",
+  "ANTIGRAVITY_ACP_PLATFORM_UNSUPPORTED",
 ]);
 // A process-local WeakMap makes this a trusted adapter contract: remote JSON,
 // stderr text, and arbitrary Error properties cannot forge account backoff.
@@ -61,9 +83,13 @@ const RUNTIME_ACCOUNT_RETRY_AT = new WeakMap();
 const SESSION_RESUME_RETRY = new WeakMap();
 
 function runtimeSessionResumeError(error, { retryable = false, preserveSession = true } = {}) {
-  if (!error || (typeof error !== "object" && typeof error !== "function")
-    || typeof retryable !== "boolean" || typeof preserveSession !== "boolean"
-    || (retryable && error.code !== "ANTIGRAVITY_NETWORK_UNAVAILABLE")) {
+  if (
+    !error ||
+    (typeof error !== "object" && typeof error !== "function") ||
+    typeof retryable !== "boolean" ||
+    typeof preserveSession !== "boolean" ||
+    (retryable && error.code !== "ANTIGRAVITY_NETWORK_UNAVAILABLE")
+  ) {
     throw new TypeError("Runtime session resume retry metadata is invalid");
   }
   SESSION_RESUME_RETRY.set(error, { retryable, preserveSession });
@@ -76,14 +102,20 @@ function runtimeSessionResumePreservesSession(error) {
     try {
       if (SESSION_RESUME_RETRY.get(current)?.preserveSession === true) return true;
       current = Object.getOwnPropertyDescriptor(current, "cause")?.value ?? null;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
   return false;
 }
 
 function runtimeAccountBackoffError(error, retryAt) {
-  if ((!error || (typeof error !== "object" && typeof error !== "function"))
-    || !Number.isSafeInteger(retryAt) || retryAt < 0) {
+  if (
+    !error ||
+    (typeof error !== "object" && typeof error !== "function") ||
+    !Number.isSafeInteger(retryAt) ||
+    retryAt < 0
+  ) {
     throw new TypeError("Runtime account backoff metadata is invalid");
   }
   RUNTIME_ACCOUNT_RETRY_AT.set(error, retryAt);
@@ -112,8 +144,15 @@ function runtimeStageCode(stage) {
 }
 
 function runtimeStageFromError(error) {
-  if (["RUNTIME_INCOMPATIBLE", "RUNTIME_EXECUTABLE_CHANGED", "RUNTIME_IDENTITY_UNAVAILABLE",
-    "RUNTIME_CAPABILITY_UNSUPPORTED", "RUNTIME_WORKSPACE_UNAVAILABLE"].includes(error?.code)) {
+  if (
+    [
+      "RUNTIME_INCOMPATIBLE",
+      "RUNTIME_EXECUTABLE_CHANGED",
+      "RUNTIME_IDENTITY_UNAVAILABLE",
+      "RUNTIME_CAPABILITY_UNSUPPORTED",
+      "RUNTIME_WORKSPACE_UNAVAILABLE",
+    ].includes(error?.code)
+  ) {
     const stage = Object.getOwnPropertyDescriptor(error, "stage")?.value;
     return FAILURE_STAGES.has(stage) ? stage : null;
   }
@@ -132,18 +171,35 @@ function runtimeOperationalError(error) {
 
 function runtimeStageError(stage, cause = null) {
   const code = runtimeStageCode(stage);
-  if (isRuntimeIncompatible(cause)) return Object.assign(new Error("RUNTIME_INCOMPATIBLE"), {
-    code: "RUNTIME_INCOMPATIBLE", stage: runtimeStageFromError(cause) || stage,
-  });
+  if (isRuntimeIncompatible(cause))
+    return Object.assign(new Error("RUNTIME_INCOMPATIBLE"), {
+      code: "RUNTIME_INCOMPATIBLE",
+      stage: runtimeStageFromError(cause) || stage,
+    });
   const operational = runtimeOperationalError(cause);
   for (let current = operational, depth = 0; current && depth < 8; depth++) {
     const blocked = Object.getOwnPropertyDescriptor(current, "code")?.value;
-    if (["RUNTIME_EXECUTABLE_CHANGED", "RUNTIME_IDENTITY_UNAVAILABLE", "RUNTIME_CAPABILITY_UNSUPPORTED", "RUNTIME_ATTACHMENT_UNSUPPORTED", "RUNTIME_WORKSPACE_UNAVAILABLE"].includes(blocked)) {
-      return Object.assign(new Error(blocked), { code: blocked, stage: runtimeStageFromError(current) || stage });
+    if (
+      [
+        "RUNTIME_EXECUTABLE_CHANGED",
+        "RUNTIME_IDENTITY_UNAVAILABLE",
+        "RUNTIME_CAPABILITY_UNSUPPORTED",
+        "RUNTIME_ATTACHMENT_UNSUPPORTED",
+        "RUNTIME_WORKSPACE_UNAVAILABLE",
+      ].includes(blocked)
+    ) {
+      return Object.assign(new Error(blocked), {
+        code: blocked,
+        stage: runtimeStageFromError(current) || stage,
+      });
     }
     current = Object.getOwnPropertyDescriptor(current, "cause")?.value;
   }
-  if (operational?.code === "RUNTIME_AUTH_REQUIRED" || operational?.code === "RUNTIME_SESSION_WRITER_BUSY" || runtimeStageFromError(operational)) {
+  if (
+    operational?.code === "RUNTIME_AUTH_REQUIRED" ||
+    operational?.code === "RUNTIME_SESSION_WRITER_BUSY" ||
+    runtimeStageFromError(operational)
+  ) {
     return operational;
   }
   // assigned Host 的终止通知拥有 durable 收敛权；不能把它改写成普通启动失败，
@@ -160,17 +216,21 @@ function runtimeStageError(stage, cause = null) {
 
 function isRetryablePreTurnStageError(error) {
   if (isRuntimeIncompatible(error)) return false;
-  if (!RETRYABLE_PRE_TURN_STAGES.has(runtimeStageFromError(error))
-    || runtimeAccountRetryAt(error) !== null) return false;
+  if (
+    !RETRYABLE_PRE_TURN_STAGES.has(runtimeStageFromError(error)) ||
+    runtimeAccountRetryAt(error) !== null
+  )
+    return false;
   let current = error;
   for (let depth = 0; depth < 8 && current; depth += 1) {
     try {
       const code = Object.getOwnPropertyDescriptor(current, "code")?.value;
       const resumeRetry = SESSION_RESUME_RETRY.get(current)?.retryable;
       if (resumeRetry === false) return false;
-      const safeNetworkResume = resumeRetry === true
-        && runtimeStageFromError(error) === "session_start_or_resume"
-        && code === "ANTIGRAVITY_NETWORK_UNAVAILABLE";
+      const safeNetworkResume =
+        resumeRetry === true &&
+        runtimeStageFromError(error) === "session_start_or_resume" &&
+        code === "ANTIGRAVITY_NETWORK_UNAVAILABLE";
       if (NON_RETRYABLE_START_CODES.has(code) && !safeNetworkResume) return false;
       current = Object.getOwnPropertyDescriptor(current, "cause")?.value ?? null;
     } catch {

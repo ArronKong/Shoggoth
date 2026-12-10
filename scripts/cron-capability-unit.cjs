@@ -73,26 +73,29 @@ function testOpenClawCronPatchMapsFailureAlertForGateway() {
 }
 
 function testHermesNormalizationKeepsAutomationFields() {
-  const job = normalizeHermesCronJob({
-    id: "h-1",
-    name: "script job",
-    prompt: "noop",
-    schedule: { kind: "interval", minutes: 30 },
-    enabled: false,
-    deliver: "local",
-    model: "qwen",
-    provider: "openrouter",
-    base_url: "https://models.example",
-    script: "watchdog.sh",
-    no_agent: true,
-    repeat: { times: 3, completed: 1 },
-    skills: ["watchers"],
-    context_from: ["previous"],
-    enabled_toolsets: ["terminal"],
-    workdir: "/tmp/project",
-    profile: "ops",
-    state: "paused",
-  }, "hermes-default");
+  const job = normalizeHermesCronJob(
+    {
+      id: "h-1",
+      name: "script job",
+      prompt: "noop",
+      schedule: { kind: "interval", minutes: 30 },
+      enabled: false,
+      deliver: "local",
+      model: "qwen",
+      provider: "openrouter",
+      base_url: "https://models.example",
+      script: "watchdog.sh",
+      no_agent: true,
+      repeat: { times: 3, completed: 1 },
+      skills: ["watchers"],
+      context_from: ["previous"],
+      enabled_toolsets: ["terminal"],
+      workdir: "/tmp/project",
+      profile: "ops",
+      state: "paused",
+    },
+    "hermes-default",
+  );
 
   assert.equal(job.backendId, "hermes");
   assert.equal(job.id, "hermes-default:h-1");

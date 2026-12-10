@@ -93,7 +93,8 @@ const VECTOR: PropGroup = {
 // there font-size/color ARE the size and color controls.
 export function catalogFor(el: HTMLElement | null): PropGroup[] {
   if (!el) return CATALOG;
-  const swap = el.namespaceURI === "http://www.w3.org/2000/svg" ? VECTOR : el.tagName === "IMG" ? IMAGE : null;
+  const swap =
+    el.namespaceURI === "http://www.w3.org/2000/svg" ? VECTOR : el.tagName === "IMG" ? IMAGE : null;
   return swap ? CATALOG.map((g) => (g.id === "typography" ? swap : g)) : CATALOG;
 }
 
