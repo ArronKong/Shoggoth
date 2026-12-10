@@ -238,7 +238,7 @@ function createWorkDispatcher(options = {}) {
   function assertThreadAdmission(candidate) {
     const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
     if (!ACTIVE_WORK_RUN_STATUSES.has(candidate.status) || owned === null) return;
-    const conflict = store.listWorkRuns().find((run) => run.id !== candidate.id
+    const conflict = store.listWorkRuns({ activeOnly: true }).find((run) => run.id !== candidate.id
       && ACTIVE_WORK_RUN_STATUSES.has(run.status)
       && sameRuntimeSessionRef(run.runtimeSessionRef ?? run.runtimeAttemptRef, owned));
     if (conflict) {
@@ -381,7 +381,7 @@ function createWorkDispatcher(options = {}) {
     if (!profile || !profile.enabled) {
       throw workRunError("AGENT_PROFILE_DISABLED", `AgentProfile 不可用: ${run.profileId}`);
     }
-    const active = store.listWorkRuns().filter((candidate) => candidate.id !== run.id
+    const active = store.listWorkRuns({ activeOnly: true }).filter((candidate) => candidate.id !== run.id
       && ACTIVE_WORK_RUN_STATUSES.has(candidate.status));
     const policy = EXECUTION_LIMITS.resolveAdmissionPolicy(getNativeRuntimeConfig());
     if (policy.enabled && active.length >= policy.maxActive) {

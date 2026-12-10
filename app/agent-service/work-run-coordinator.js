@@ -1599,7 +1599,7 @@ class WorkRunCoordinator {
 
   nativeCapacitySnapshot() {
     const config = this.getNativeRuntimeConfig();
-    const runs = this.dispatcher.listRuns();
+    const runs = this.dispatcher.listRuns({ liveOnly: true });
     const queued = runs.filter((run) => run.status === "queued");
     const reasons = new Map();
     for (const run of queued) {
@@ -5188,7 +5188,7 @@ class WorkRunCoordinator {
   // admission share this coordinator with the local RPC server.
   quiesceIfIdle() {
     this.#assertOpen();
-    if (this.listRuns().some(run => ACTIVE_RUN_STATES.has(run.status))
+    if (this.listRuns({ activeOnly: true }).some(run => ACTIVE_RUN_STATES.has(run.status))
       || this.pendingSessionSends.size || this.startupControllers.size || this.chatPreparations.size
       || (this.inbox.isLocked?.() !== true && this.inbox.list({ state: "pending" }).some(command => command.acceptance))
       || this.manualCompactions.size || this.memoryExtractionTasks.size) {
@@ -5488,8 +5488,8 @@ class WorkRunCoordinator {
     wait.timer.unref();
   }
 
-  #admissionSessionRuns(sessionKey, run) {
-    const runs = this.listSessionRuns(sessionKey);
+  #admissionSessionRuns(sessionKey, run, query = { liveOnly: true }) {
+    const runs = this.listSessionRuns(sessionKey, query);
     return this.summaryWaits.get(run.id)?.expired
       ? runs.filter(candidate => !this.automaticSummaries.get(candidate.id)?.controller.signal.aborted) : runs;
   }
@@ -8320,7 +8320,7 @@ class WorkRunCoordinator {
   }
 
   #admissionCapacityFingerprint(run) {
-    const others = this.dispatcher.listRuns()
+    const others = this.dispatcher.listRuns({ liveOnly: true })
       .filter(candidate => candidate.id !== run.id && (candidate.status === "queued" || ACTIVE_RUN_STATES.has(candidate.status)))
       .map(candidate => `${candidate.id}:${candidate.status}`).sort();
     const profile = this.productStore.getAgentProfile(run.profileId);
@@ -8703,13 +8703,17 @@ class WorkRunCoordinator {
     // thread natively or renews it (Antigravity has no native command).
     const manualNativeCompact = run.source === "chat"
       && command?.prompt === "/compact" && !command.attachments?.length;
-    if (run.source !== "compaction" && !manualNativeCompact && automaticNative && !summaryTimeout && !resuming) {
-      const session = sessionKey && this.chatSessionStore.getSession(sessionKey);
+    if (run.source !== "compaction" && !manualNativeCompact && automaticNative && !summaryTimeout && !resuming
+      && sessionKey
+      && this.dispatcher.listRuns({ source: "compaction", sourceId: sessionKey })
+        .some(candidate => candidate.id.startsWith("native-compaction-"))) {
+      const session = this.chatSessionStore.getSession(sessionKey);
       const advisoryRecords = session ? this.#maintenanceState(session, executionContract, "native_compaction").records : new Map();
+      const historySessionRuns = this.#admissionSessionRuns(sessionKey, run, {});
       // The durable WorkRun is also the restart barrier. A failed native compact
       // must not make its queued input sendable simply by clearing the meter.
-      const inputIndex = sessionRuns.findIndex(candidate => candidate.id === run.id);
-      const nativeIndex = sessionRuns.findLastIndex((candidate, index) => candidate.source === "compaction"
+      const inputIndex = historySessionRuns.findIndex(candidate => candidate.id === run.id);
+      const nativeIndex = historySessionRuns.findLastIndex((candidate, index) => candidate.source === "compaction"
         && candidate.id.startsWith("native-compaction-")
         && advisoryRecords.get(candidate.id)?.action !== "native_compaction"
         && (!candidate.runtimeSessionRef ? !(session?.retiredRuntimeSessions?.at(-1)?.retiredAt
@@ -8725,9 +8729,9 @@ class WorkRunCoordinator {
           && candidate.runtimeSessionRef === null && candidate.runtimeTurnRef === null
           && candidate.runtimeAttemptRef === null
           && inputIndex > index));
-      const compact = sessionRuns[nativeIndex];
+      const compact = historySessionRuns[nativeIndex];
       const repaired = compact && Number.isSafeInteger(compact.finishedAt)
-        && (sessionRuns.some(candidate => candidate.source === "chat"
+        && (historySessionRuns.some(candidate => candidate.source === "chat"
         && candidate.status === "completed" && candidate.runtimeTurnRef === null
         && candidate.finishedAt > compact.finishedAt
         && candidate.resultSummary === "Conversation context compacted."
@@ -9026,7 +9030,7 @@ class WorkRunCoordinator {
       return this.#queuedAdmission(run, "CHAT_SESSION_BUSY", null, true);
     }
     const nativePolicy = require("./execution-policy").resolveAdmissionPolicy(this.getNativeRuntimeConfig());
-    const globalFull = nativePolicy.enabled && this.dispatcher.listRuns()
+    const globalFull = nativePolicy.enabled && this.dispatcher.listRuns({ activeOnly: true })
       .filter((candidate) => ACTIVE_RUN_STATES.has(candidate.status)).length >= nativePolicy.maxActive;
     if (accountAdmission?.disposition === "queued") {
       return this.#queuedAdmission(run, globalFull && accountAdmission.reason === "RUNTIME_ACCOUNT_ACTIVE_LIMIT"
@@ -9064,7 +9068,7 @@ class WorkRunCoordinator {
       this.hookWorkspaceWriters?.acquire(runId, run.workspace, executionContract.permissionPolicy.sandbox, executionContract.agentWorkspace);
       this.telemetry.record("runtime.admission.admitted", { runId, source: run.source });
       this.telemetry.record("runtime.startup.started", { runId });
-      this.fairQueue.admitted(run, this.dispatcher.listRuns()
+      this.fairQueue.admitted(run, this.dispatcher.listRuns({ status: "queued" })
         .filter(candidate => candidate.status === "queued").map(candidate => candidate.source));
       this.queueArrivalTimes.delete(runId);
       this.runQueueStates.delete(runId);
@@ -11095,7 +11099,7 @@ class WorkRunCoordinator {
 
   async #drainQueuedRuns(lifecycle) {
     this.#fenceLifecycle(lifecycle);
-    let candidates = this.dispatcher.listRuns().filter((run) => run.status === "queued");
+    let candidates = this.dispatcher.listRuns({ status: "queued" }).filter((run) => run.status === "queued");
     for (const run of candidates) if (!this.queueArrivalTimes.has(run.id)) this.queueArrivalTimes.set(run.id,
       this.#commandForRun(run)?.command?.createdAt ?? this.now());
     while (candidates.length) {
@@ -11165,10 +11169,17 @@ class WorkRunCoordinator {
     this.chatProjectionDeferred = false;
     const incompleteProjection = this.#projectAcceptedChats(lifecycle);
     if (this.chatPreparations.size >= limit) return;
-    const runs = this.dispatcher.listRuns();
+    const runs = this.dispatcher.listRuns({ liveOnly: true });
+    const seenRunIds = new Set(runs.map(run => run.id));
     const busy = new Set(runs.filter(run => (ACTIVE_RUN_STATES.has(run.status) || this.terminalizingRuns.has(run.id))
       && !this.automaticSummaries.get(run.id)?.controller.signal.aborted)
       .map(run => this.getRunSessionKey(run)).filter(Boolean));
+    for (const runId of this.terminalizingRuns) {
+      if (seenRunIds.has(runId) || this.automaticSummaries.get(runId)?.controller.signal.aborted) continue;
+      const terminalizingRun = this.dispatcher.getRun(runId);
+      const sessionKey = terminalizingRun ? this.getRunSessionKey(terminalizingRun) : null;
+      if (sessionKey) busy.add(sessionKey);
+    }
     for (const sessionKey of incompleteProjection) busy.add(sessionKey);
     const activeProfiles = new Set([...this.chatPreparations.values()].map(task => task.profileId));
     for (const task of this.chatPreparations.values()) busy.add(task.sessionKey);

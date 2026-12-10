@@ -65,6 +65,8 @@ class CodexAutomationWorkRunStore {
     this.assertOpen();
     return [...this.runs.values()].filter(run =>
       ["source", "sourceId", "profileId", "workspace", "status", "retryOf"].every(key => query[key] === undefined || run[key] === query[key])
+      && (query.activeOnly !== true || ACTIVE.has(run.status))
+      && (query.liveOnly !== true || live(run))
       && (query.runtimeSessionId === undefined || run.runtimeSessionRef?.sessionId === query.runtimeSessionId)).map(run => structuredClone(run));
   }
   putWorkRun(record) {
@@ -92,7 +94,7 @@ class CodexAutomationWorkRunStore {
     const priorId = this.idempotency.get(run.idempotencyKey);
     if ((priorId && priorId !== run.id) || this.productStore.getWorkRun(run.id)
       || this.productStore.getWorkRunByIdempotencyKey(run.idempotencyKey)) fail("WORK_RUN_IDEMPOTENCY_CONFLICT");
-    if (ACTIVE.has(run.status) && run.runtimeSessionRef && [...this.runs.values(), ...this.productStore.listWorkRuns()].some(prior =>
+    if (ACTIVE.has(run.status) && run.runtimeSessionRef && [...this.runs.values(), ...this.productStore.listWorkRuns({ activeOnly: true })].some(prior =>
       prior.id !== run.id && ACTIVE.has(prior.status) && same(prior.runtimeSessionRef, run.runtimeSessionRef))) fail("THREAD_ACTIVE_TURN_CONFLICT");
     const updated = new Map(this.runs); updated.set(run.id, run);
     const data = JSON.stringify({ version: 1, runs: [...updated.values()] });

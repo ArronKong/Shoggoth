@@ -7770,6 +7770,163 @@ test("Chat Run 在 Runtime admission 前持久化 user Transcript，失败时保
   await failing.coordinator.close();
 });
 
+test("WorkDispatcher and WorkRunCoordinator scheduling hot paths only issue filtered listWorkRuns queries", async () => {
+  const { JsonlProductStore, DEFAULT_AGENT_PROFILE_ID } = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
+  const { createWorkDispatcher } = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
+  const isFilteredQuery = (query) => Boolean(
+    query && (query.activeOnly === true || query.liveOnly === true || query.status === "queued"
+      || query.source !== undefined || query.profileId !== undefined),
+  );
+
+  // Part A: WorkDispatcher.admit, prepareAttempt, markAttemptDispatch, bindAcceptedAttempt
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-filter-hotpath-"));
+  const paths = resolveServicePaths({
+    stateRoot: path.join(tmpRoot, "state"),
+    cacheRoot: path.join(tmpRoot, "cache"),
+  });
+  let clock = 5000;
+  const store = new JsonlProductStore({ paths, now: () => (clock += 1) });
+  store.open();
+  const dispatcherQueries = [];
+  const origListWorkRuns = store.listWorkRuns.bind(store);
+  store.listWorkRuns = (query = {}) => {
+    dispatcherQueries.push({ ...query });
+    return origListWorkRuns(query);
+  };
+  try {
+    const dispatcher = createWorkDispatcher({ store, now: () => (clock += 1) });
+    const profile = store.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
+    const binding = {
+      runtime: profile.runtime,
+      runtimeProfileId: profile.runtimeProfileId,
+      runtimeAccountId: profile.runtimeAccountId,
+    };
+    const fp = "b".repeat(64);
+    dispatcher.enqueue({
+      id: "run-hot-1",
+      source: "chat",
+      sourceId: "chat-hot-1",
+      idempotencyKey: "idem-hot-1",
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      workspace: null,
+    });
+    dispatcherQueries.length = 0;
+    const admitted = dispatcher.admit("run-hot-1", { writable: false });
+    assert.equal(admitted.disposition, "started");
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `admit issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+
+    dispatcherQueries.length = 0;
+    dispatcher.prepareAttempt("run-hot-1", {
+      ...binding,
+      sessionId: "sess-hot-1",
+      turnId: "turn-hot-1",
+      attemptId: "att-hot-1",
+      operationId: "op-hot-1",
+      fingerprint: fp,
+      dispatchState: "prepared",
+    });
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `prepareAttempt issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+
+    dispatcherQueries.length = 0;
+    dispatcher.markAttemptDispatch("run-hot-1", {
+      sessionId: "sess-hot-1",
+      turnId: "turn-hot-1",
+      attemptId: "att-hot-1",
+      operationId: "op-hot-1",
+      fingerprint: fp,
+    });
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `markAttemptDispatch issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+
+    dispatcherQueries.length = 0;
+    dispatcher.bindAcceptedAttempt("run-hot-1", {
+      sessionId: "sess-hot-1",
+      turnId: "turn-hot-1",
+      attemptId: "att-hot-1",
+    });
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `bindAcceptedAttempt issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+  } finally {
+    store.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // Part B: WorkRunCoordinator #drainQueuedRuns, #admit, #admissionCapacityFingerprint, nativeCapacitySnapshot, quiesceIfIdle
+  const value = await openFixture({
+    busy: true,
+    getNativeRuntimeConfig: () => ({
+      revision: 1,
+      maxActive: 2,
+      startupConcurrency: 2,
+      flags: { runtimeAdmissionV1: true },
+    }),
+  });
+  const coordinatorQueries = [];
+  const origListRuns = value.dispatcher.listRuns.bind(value.dispatcher);
+  value.dispatcher.listRuns = (query = {}) => {
+    coordinatorQueries.push({ ...query });
+    return origListRuns(query);
+  };
+  try {
+    // Send a turn while dispatcher is busy: it queues and gets parked via #admissionCapacityFingerprint
+    const queuedAck = await value.coordinator.send({
+      operationId: "hotpath-queued-1",
+      sessionKey: SESSION_KEY,
+      prompt: "queued turn",
+    });
+    assert.equal(queuedAck.disposition, "queued");
+    assert.equal(value.coordinator.getRun(queuedAck.run.id).status, "queued");
+
+    // Trigger capacityChanged -> #drainQueuedRuns while still busy (re-evaluates queued run + fingerprint)
+    coordinatorQueries.length = 0;
+    await value.coordinator.capacityChanged();
+    assert.ok(coordinatorQueries.length >= 1, "expected #drainQueuedRuns to query dispatcher.listRuns");
+    assert.ok(
+      coordinatorQueries.every(isFilteredQuery),
+      `#drainQueuedRuns (busy) issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`,
+    );
+
+    // nativeCapacitySnapshot must issue filtered { liveOnly: true } query
+    coordinatorQueries.length = 0;
+    const snap = value.coordinator.nativeCapacitySnapshot();
+    assert.equal(snap.queued, 1);
+    assert.ok(coordinatorQueries.length >= 1);
+    assert.ok(coordinatorQueries.every((q) => q.liveOnly === true),
+      `nativeCapacitySnapshot issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`);
+
+    // Release capacity -> #drainQueuedRuns admits and starts the queued run
+    value.dispatcher.busy = false;
+    coordinatorQueries.length = 0;
+    await value.coordinator.capacityChanged();
+    await value.coordinator.waitForIdle(queuedAck.run.id);
+    assert.equal(value.host.turnStartCalls, 1);
+    assert.ok(coordinatorQueries.length >= 1);
+    assert.ok(
+      coordinatorQueries.every(isFilteredQuery),
+      `#drainQueuedRuns (admit) issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`,
+    );
+
+    // Verify quiesceIfIdle issues { activeOnly: true } query
+    coordinatorQueries.length = 0;
+    try {
+      assert.deepEqual(value.coordinator.quiesceIfIdle(), { quiesced: true });
+    } catch (error) {
+      assert.equal(error.code, "SERVICE_MAINTENANCE_BUSY");
+    }
+    assert.ok(coordinatorQueries.length >= 1);
+    assert.ok(coordinatorQueries.every((q) => q.activeOnly === true),
+      `quiesceIfIdle issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`);
+  } finally {
+    await value.coordinator.close();
+  }
+});
+
 module.exports = { openFixture, sendAndDrain, waitUntil, FakeChatSessionStore, FakeHost,
   createRealTransportHost, codexRuntimeEnvironment, recoveryStore, directRuntimeManager,
   SESSION_KEY, PROFILE_ID, RUNTIME_ACCOUNT_ID };
