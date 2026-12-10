@@ -186,7 +186,13 @@ jobs:
       - name: Prepare pinned build inputs
         run: |
           npm run build:manage
-          npm run prepare:runtimes
+          node scripts/fetch-codex-runtime.mjs --platform "darwin-${BUILD_ARCH}"
+          npm run fetch:cua
+          npm run fetch:sqlite
+          npm run fetch:e5
+          npm run build:workspace-execution
+          npm run build:apple-device
+          npm run build:secret-media
           node scripts/release-package-checks.cjs preflight
           npm run release:metadata
           npm run licenses:check

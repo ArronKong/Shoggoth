@@ -4,7 +4,16 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { evaluateAudit, ADVISORY, REVIEW_EXPIRES, GLOB_ADVISORY, GLOB_REVIEW_EXPIRES } = require("./dependency-audit-policy.cjs");
+const {
+  evaluateAudit,
+  runDependencyAudit,
+  parseAuditResult,
+  DEFAULT_AUDIT_MAX_RETRIES,
+  ADVISORY,
+  REVIEW_EXPIRES,
+  GLOB_ADVISORY,
+  GLOB_REVIEW_EXPIRES,
+} = require("./dependency-audit-policy.cjs");
 const root = path.resolve(__dirname, "..");
 const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
 const legacy = Object.entries(lock.packages).find(([name, pkg]) =>
@@ -105,4 +114,129 @@ test("accepts verified dev-only legacy glob@7.2.3 and blocks tampered, productio
   const prodEntry = structuredClone(fProd.legacyGlob[1]); delete prodEntry.dev;
   fs.writeFileSync(path.join(fProd.directory, "package-lock.json"), JSON.stringify({ packages: { [fProd.legacyGlob[0]]: prodEntry } }));
   assert.equal(evaluateAudit(fProd.report, fProd.options).passed, false);
+});
+
+test("parseAuditResult prioritizes report.error before summary validation", () => {
+  assert.throws(
+    () => parseAuditResult({
+      status: 1,
+      stdout: JSON.stringify({ error: { code: "E503", summary: "503 Service Unavailable" } }),
+    }),
+    (error) => {
+      assert.match(error.message, /DEPENDENCY_AUDIT_REPORT_ERROR.*E503/u);
+      assert.doesNotMatch(error.message, /DEPENDENCY_AUDIT_SUMMARY_INVALID/u);
+      assert.equal(error.transient, true);
+      return true;
+    },
+  );
+  assert.throws(
+    () => parseAuditResult({
+      status: 1,
+      stdout: JSON.stringify({ error: { code: "ENOLOCK", summary: "audit requires a lockfile" } }),
+    }),
+    (error) => {
+      assert.match(error.message, /DEPENDENCY_AUDIT_REPORT_ERROR.*ENOLOCK/u);
+      assert.equal(error.transient, false);
+      return true;
+    },
+  );
+});
+
+test("runDependencyAudit retries transient report.error and command failures with exponential backoff and succeeds", async (t) => {
+  const f = fixture(t);
+  const cleanReport = {
+    auditReportVersion: 2,
+    vulnerabilities: {},
+    metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } },
+  };
+  const responses = [
+    { status: 1, stdout: JSON.stringify({ error: { code: "E503", summary: "503 Service Unavailable" } }) },
+    { status: 1, stdout: JSON.stringify({ error: { code: "ECONNRESET", summary: "socket hang up" } }) },
+    { status: null, error: Object.assign(new Error("spawnSync npm ETIMEDOUT"), { code: "ETIMEDOUT" }), stdout: "" },
+    { status: 0, stdout: JSON.stringify(cleanReport) },
+  ];
+  let calls = 0;
+  const delays = [];
+  const outcome = await runDependencyAudit({
+    root: f.directory,
+    now: f.options.now,
+    baseDelayMs: 50,
+    maxRetries: DEFAULT_AUDIT_MAX_RETRIES,
+    spawnImpl: () => responses[calls++],
+    sleepImpl: async (ms) => { delays.push(ms); },
+  });
+  assert.equal(calls, 4);
+  assert.deepEqual(delays, [50, 100, 200]);
+  assert.equal(outcome.npmExitCode, 0);
+  assert.equal(outcome.decision.passed, true);
+  assert.equal(outcome.attempts, 4);
+});
+
+test("runDependencyAudit fails after exhausting transient retries without misreporting summary invalid", async (t) => {
+  const f = fixture(t);
+  let calls = 0;
+  const delays = [];
+  await assert.rejects(
+    runDependencyAudit({
+      root: f.directory,
+      now: f.options.now,
+      baseDelayMs: 25,
+      maxRetries: 3,
+      spawnImpl: () => {
+        calls += 1;
+        return {
+          status: 1,
+          stdout: JSON.stringify({ error: { code: "E429", summary: "429 Too Many Requests" } }),
+        };
+      },
+      sleepImpl: async (ms) => { delays.push(ms); },
+    }),
+    (error) => {
+      assert.match(error.message, /DEPENDENCY_AUDIT_REPORT_ERROR.*E429/u);
+      assert.doesNotMatch(error.message, /DEPENDENCY_AUDIT_SUMMARY_INVALID/u);
+      return true;
+    },
+  );
+  assert.equal(calls, 4);
+  assert.deepEqual(delays, [25, 50, 100]);
+});
+
+test("runDependencyAudit does not retry non-transient errors or real vulnerability failures", async (t) => {
+  const f = fixture(t);
+  let nonTransientCalls = 0;
+  await assert.rejects(
+    runDependencyAudit({
+      root: f.directory,
+      now: f.options.now,
+      spawnImpl: () => {
+        nonTransientCalls += 1;
+        return {
+          status: 1,
+          stdout: JSON.stringify({ error: { code: "ENOLOCK", summary: "missing package-lock.json" } }),
+        };
+      },
+      sleepImpl: async () => assert.fail("non-transient errors must not retry"),
+    }),
+    /DEPENDENCY_AUDIT_REPORT_ERROR.*ENOLOCK/u,
+  );
+  assert.equal(nonTransientCalls, 1);
+
+  let vulnCalls = 0;
+  const vulnOutcome = await runDependencyAudit({
+    root: f.directory,
+    now: REVIEW_EXPIRES,
+    spawnImpl: () => {
+      vulnCalls += 1;
+      return {
+        status: 1,
+        stdout: JSON.stringify({
+          ...f.report,
+          metadata: { vulnerabilities: { info: 0, low: 0, moderate: 3, high: 0, critical: 0, total: 3 } },
+        }),
+      };
+    },
+    sleepImpl: async () => assert.fail("vulnerability failures must not retry"),
+  });
+  assert.equal(vulnCalls, 1);
+  assert.equal(vulnOutcome.decision.passed, false);
 });
