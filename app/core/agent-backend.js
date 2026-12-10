@@ -1312,6 +1312,7 @@ class AgentBackend {
   }
   async respondInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration response not supported`); }
   async cancelInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration cancellation not supported`); }
+  async abandonInspiration(_id, _input) { throw new Error(`${this.id}: Inspiration abandonment not supported`); }
   async getInspirationExecutions(_id, _query) { throw new Error(`${this.id}: Inspiration history not supported`); }
   /**
    * Optional run-scoped Chat history projection; null keeps the adapter's normal history path.

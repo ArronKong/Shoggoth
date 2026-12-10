@@ -201,7 +201,7 @@ class BackendRegistry extends EventEmitter {
     }
     return this._requireInspirationOwner().updateInspirationGrowth(input);
   }
-  getInspiration(id) { return this._requireInspirationOwner().getInspiration(id); }
+  getInspiration(id, opts) { return this._requireInspirationOwner().getInspiration(id, opts); }
   createInspiration(input) { return this._requireInspirationOwner().createInspiration(input); }
   importInspirations(input) { return this._requireInspirationOwner().importInspirations(input); }
   writeInspirationMedia(input) { return this._requireInspirationOwner().writeInspirationMedia(input); }
@@ -215,6 +215,7 @@ class BackendRegistry extends EventEmitter {
   getIdleInspirationAgents() { return require("./inspiration-presence").loadIdleInspirationAgents(this); }
   respondInspiration(id, input) { return this._requireInspirationOwner().respondInspiration(id, input); }
   cancelInspiration(id, input) { return this._requireInspirationOwner().cancelInspiration(id, input); }
+  abandonInspiration(id, input) { return this._requireInspirationOwner().abandonInspiration(id, input); }
   getExternalInspirationSessionRoute(input) {
     return this._inspirationOwner?.getExternalInspirationSessionRoute?.(input) ?? null;
   }

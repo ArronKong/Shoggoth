@@ -439,3 +439,93 @@ test("ordinary-chat routing can read durable ownership while inspiration workers
   f.store.close();
   await assert.rejects(f.call("session.get", binding), { code: "INSPIRATION_UNAVAILABLE" }, "missing durable authority stays unknown");
 });
+
+test("unknown polling uses bounded backoff, pauses after window, and resumes on recheck", async t => {
+  const f = fixture(t);
+  let clock = 1000;
+  f.executor.now = () => clock;
+  f.executor.unknownPollBaseMs = 20;
+  f.executor.unknownPollMaxMs = 60;
+  f.executor.unknownPollWindowMs = 150;
+  const idea = await f.create();
+  const started = (await f.call("start", f.params(idea))).idea;
+  const runId = started.latestExecution.runId;
+  await f.settle(runId);
+  f.snapshots.set(runId, { status: "unknown", errorCode: "EXTERNAL_EXECUTION_UNCONFIRMED" });
+  f.executor.stopPolling(runId);
+  await f.reconcile(runId);
+  assert.equal(f.executor.unknownPolling.get(runId)?.paused, false);
+  assert.equal(f.executor.timers.has(runId), true);
+  // Advance clock past the bounded window and trigger one more reconciliation pass.
+  f.executor.stopPolling(runId);
+  f.executor.unknownPolling.set(runId, { startedAt: clock, attempts: 3, paused: false });
+  clock += 200;
+  await f.reconcile(runId);
+  assert.equal(f.executor.unknownPolling.get(runId)?.paused, true);
+  assert.equal(f.executor.timers.has(runId), false, "paused unknown run stops scheduling background timers");
+  const getsBefore = f.calls.filter(call => call.method === "inspiration.external.get").length;
+  // Ordinary inspiration.get does NOT resume background polling.
+  await f.call("get", { id: idea.id });
+  assert.equal(f.calls.filter(call => call.method === "inspiration.external.get").length, getsBefore);
+  assert.equal(f.executor.timers.has(runId), false);
+  // Explicit recheck resumes polling immediately and starts a fresh bounded window.
+  await f.call("get", { id: idea.id, recheck: true });
+  assert.equal(f.calls.filter(call => call.method === "inspiration.external.get").length, getsBefore + 1);
+  assert.equal(f.executor.unknownPolling.get(runId)?.paused, false);
+  assert.equal(f.executor.timers.has(runId), true);
+});
+
+test("inspiration.abandon is idempotent, guards state, unlocks fresh session with handoff, and releases growth agent", async t => {
+  const f = fixture(t, { uncertainStart: true });
+  const idea1 = await f.create();
+  const idea2 = await f.create();
+  await f.call("growth.set", { expectedRevision: 1, enabled: true, executors: [{ backendId: "hermes", agentId: "main" }] });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const stuck = f.service.view(idea1.id);
+  assert.equal(stuck.status, "unknown");
+  const stuckRunId = stuck.latestExecution.runId;
+  const stuckSessionKey = stuck.latestExecution.sessionKey;
+  assert.equal(f.service.growth.busyAgents().has("hermes/main"), true);
+  // Delete and start are blocked while unknown.
+  await assert.rejects(f.call("delete", { id: idea1.id, operationId: id(), expectedRevision: stuck.revision }), { code: "INSPIRATION_BUSY" });
+  // Abandon succeeds and transitions to terminal interrupted with EXTERNAL_RUN_ABANDONED_BY_USER.
+  const abandonOp = id();
+  const abandoned = (await f.call("abandon", { id: idea1.id, operationId: abandonOp, runId: stuckRunId })).idea;
+  assert.equal(abandoned.status, "interrupted");
+  assert.equal(abandoned.latestExecution.errorCode, "EXTERNAL_RUN_ABANDONED_BY_USER");
+  assert.equal(typeof abandoned.latestExecution.finishedAt, "number");
+  // Replaying exact same operationId is strictly idempotent.
+  const replayed = (await f.call("abandon", { id: idea1.id, operationId: abandonOp, runId: stuckRunId })).idea;
+  assert.equal(replayed.status, "interrupted");
+  assert.equal(replayed.latestExecution.errorCode, "EXTERNAL_RUN_ABANDONED_BY_USER");
+  // Conflicting operationId with different payload fails.
+  await assert.rejects(f.call("abandon", { id: idea1.id, operationId: abandonOp, runId: id() }), { code: "INSPIRATION_BINDING_INVALID" });
+  // Different operationId on already-terminal execution is rejected.
+  await assert.rejects(f.call("abandon", { id: idea1.id, operationId: id(), runId: stuckRunId }), { code: "INSPIRATION_REQUEST_EXPIRED" });
+  // Growth marks idea1's job as blocked without retrying and dispatches idea2 to the freed agent!
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const jobs = f.store.growthJobs(["blocked", "running", "pending", "retry", "done"]);
+  const job1 = jobs.find(job => job.ideaId === idea1.id);
+  assert.equal(job1.state, "blocked");
+  assert.equal(job1.errorCode, "EXTERNAL_RUN_ABANDONED_BY_USER");
+  assert.equal(f.store.executions(idea1.id).length, 1, "abandoned run is never automatically retried");
+  assert.equal(f.store.executions(idea2.id).length, 1, "freed agent immediately picks up the next seed");
+  // Pause growth and abandon idea2 so we can test manual follow-up start on idea1.
+  const growth = await f.call("growth.get", {});
+  await f.call("growth.set", { expectedRevision: growth.settings.revision, enabled: false, executors: [] });
+  await f.call("abandon", { id: idea2.id, operationId: id(), runId: f.service.view(idea2.id).latestExecution.runId });
+  assert.equal(f.service.growth.busyAgents().has("hermes/main"), false);
+  // Follow-up round on the same external agent allocates a fresh session with handoff context!
+  const next = (await f.call("start", f.params(f.service.view(idea1.id)))).idea;
+  await f.settle(next.latestExecution.runId);
+  const nextExec = f.store.executionForRun(next.latestExecution.runId);
+  assert.notEqual(nextExec.sessionKey, stuckSessionKey, "must not reuse session from abandoned run");
+  assert.ok(nextExec.handoffContext.includes("EXTERNAL_RUN_ABANDONED_BY_USER"), "fresh session receives handoff context");
+  // Reject abandon while actively running.
+  f.snapshots.set(nextExec.runId, { status: "running" });
+  await f.reconcile(nextExec.runId);
+  await assert.rejects(f.call("abandon", { id: idea1.id, operationId: id(), runId: nextExec.runId }), { code: "INSPIRATION_REQUEST_EXPIRED" });
+  // Delete succeeds on idea2 now that it is abandoned.
+  const deleted = await f.call("delete", { id: idea2.id, operationId: id(), expectedRevision: f.service.view(idea2.id).revision });
+  assert.equal(deleted.deleted, true);
+});

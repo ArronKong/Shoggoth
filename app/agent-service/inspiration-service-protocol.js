@@ -35,6 +35,7 @@ const METHODS = Object.freeze({
   "inspiration.activity.binding": ["id", "runId"],
   "inspiration.respond": ["id", "operationId", "runId", "requestId", "response"],
   "inspiration.cancel": ["id", "operationId", "runId"],
+  "inspiration.abandon": ["id", "operationId", "runId"],
   "inspiration.session.get": ["backendId", "agentId", "sessionKey"],
   "inspiration.session.execution": ["backendId", "agentId", "sessionKey", "runId"],
   "inspiration.session.messages": ["backendId", "agentId", "sessionKey", "cursor", "limit"],
@@ -94,11 +95,13 @@ function validateInspirationServiceParams(method, input) {
   const fields = method === "inspiration.create" ? attachmentFields(input, paperFields(input, METHODS[method]))
     : method === "inspiration.list" && input && (own(input, "backendId") || own(input, "agentId"))
       ? [...METHODS[method], "backendId", "agentId"]
+    : method === "inspiration.get" && input && own(input, "recheck") ? [...METHODS[method], "recheck"]
     : method === "inspiration.media.read" && input && own(input, "preview") ? [...METHODS[method], "preview"]
     : method === "inspiration.session.messages" && input && own(input, "includeChatSend") ? [...METHODS[method], "includeChatSend"]
     : method === "inspiration.start" && input && own(input, "modelSelection") ? [...METHODS[method], "modelSelection"] : METHODS[method];
   if (!fields || !exact(input, fields) || Buffer.byteLength(JSON.stringify(input)) > 48 * 1024) invalid();
   if (fields.includes("includeChatSend") && (input.includeChatSend !== true || input.backendId !== "openclaw")) invalid();
+  if (fields.includes("recheck") && input.recheck !== true) invalid();
   if (method === "inspiration.agent-stats" && (!Array.isArray(input.agents) || input.agents.length > 50
     || !input.agents.every(agent => exact(agent, ["backendId", "agentId"])
       && publicId(agent.backendId) && publicId(agent.agentId))

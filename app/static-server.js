@@ -1343,7 +1343,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (segs.length === 2 && segs[1] === "growth" && method === "PATCH") return sendJson(res, 200,
           await registry.updateInspirationGrowth(await readJsonBody(req)));
         if (segs.length === 2 && segs[1] === "detail" && method === "GET") return sendJson(res, 200,
-          await registry.getInspiration(id));
+          await registry.getInspiration(id, requestUrl?.searchParams.get("recheck") === "1" ? { recheck: true } : undefined));
         if (segs.length === 2 && segs[1] === "executions" && method === "GET") return sendJson(res, 200,
           await registry.getInspirationExecutions(id, page));
         if (segs.length === 2 && segs[1] === "activity" && method === "GET") return sendJson(res, 200,
@@ -1352,8 +1352,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           await registry.updateInspiration(id, await readJsonBody(req)));
         if (segs.length === 2 && segs[1] === "detail" && method === "DELETE") return sendJson(res, 200,
           await registry.deleteInspiration(id, await readJsonBody(req)));
-        if (segs.length === 2 && method === "POST" && ["start", "respond", "cancel"].includes(segs[1])) {
-          const operation = { start: "startInspiration", respond: "respondInspiration", cancel: "cancelInspiration" }[segs[1]];
+        if (segs.length === 2 && method === "POST" && ["start", "respond", "cancel", "abandon"].includes(segs[1])) {
+          const operation = { start: "startInspiration", respond: "respondInspiration", cancel: "cancelInspiration", abandon: "abandonInspiration" }[segs[1]];
           return sendJson(res, 200, await registry[operation](id, await readJsonBody(req)));
         }
         return sendJson(res, 404, { error: "Unknown Inspiration endpoint" });

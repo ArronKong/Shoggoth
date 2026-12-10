@@ -3088,9 +3088,13 @@ export function listInspirations(query: { query: string; filter: import('../type
   if (query.agentId !== undefined) params.set('agentId', query.agentId);
   return jsonFetch<import('../types').InspirationPageResult>(`/__api/inspirations?${params}`);
 }
-export function getInspiration(id: string, signal?: AbortSignal) {
+export function getInspiration(id: string, signalOrOptions?: AbortSignal | { signal?: AbortSignal; recheck?: boolean }) {
+  const signal = signalOrOptions instanceof AbortSignal ? signalOrOptions : signalOrOptions?.signal;
+  const recheck = signalOrOptions instanceof AbortSignal ? false : Boolean(signalOrOptions?.recheck);
+  const params = new URLSearchParams({ id });
+  if (recheck) params.set('recheck', '1');
   return jsonFetch<{ idea: import('../types').InspirationIdea; acceptedExecution?: import('../types').InspirationExecution }>(
-    `/__api/inspirations/detail?id=${encodeURIComponent(id)}`, { signal });
+    `/__api/inspirations/detail?${params}`, { signal });
 }
 export function getInspirationAgents() {
   return jsonFetch<{ agents: import('../types').InspirationAgent[] }>('/__api/inspirations/agents');
@@ -3156,6 +3160,9 @@ export function respondInspiration(id: string, input: { operationId: string; run
 }
 export function cancelInspiration(id: string, input: { operationId: string; runId: string }) {
   return jsonFetch<{ idea: import('../types').InspirationIdea }>(`/__api/inspirations/cancel?id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(input) });
+}
+export function abandonInspiration(id: string, input: { operationId: string; runId: string }) {
+  return jsonFetch<{ idea: import('../types').InspirationIdea }>(`/__api/inspirations/abandon?id=${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 // ---- 多 Agent 群聊：群 id 一律走 ?id=（ARCHITECTURE.md 高频雷区）----

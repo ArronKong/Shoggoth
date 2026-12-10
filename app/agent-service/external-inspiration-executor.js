@@ -13,17 +13,22 @@ const bound = execution => ({ ...common(execution), mode: execution.external.mod
 
 /** Persists intent before every model start; recovery only reconciles that exact run. */
 class ExternalInspirationExecutor {
-  constructor({ store, client, prompt, sanitizeSummary = value => value, now = Date.now, pollMs = 1500 } = {}) {
+  constructor({ store, client, prompt, sanitizeSummary = value => value, now = Date.now, pollMs = 1500,
+    unknownPollBaseMs = Math.max(pollMs, 5000), unknownPollMaxMs = 60_000, unknownPollWindowMs = 5 * 60_000 } = {}) {
     this.store = store;
     this.client = client;
     this.prompt = prompt;
     this.sanitizeSummary = sanitizeSummary;
     this.now = now;
     this.pollMs = pollMs;
+    this.unknownPollBaseMs = unknownPollBaseMs;
+    this.unknownPollMaxMs = unknownPollMaxMs;
+    this.unknownPollWindowMs = unknownPollWindowMs;
     this.opened = false;
     this.generation = 0;
     this.pending = new Map();
     this.timers = new Map();
+    this.unknownPolling = new Map();
   }
 
   open() {
@@ -41,6 +46,7 @@ class ExternalInspirationExecutor {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.pending.clear();
+    this.unknownPolling.clear();
   }
 
   terminal(execution) {
@@ -57,11 +63,42 @@ class ExternalInspirationExecutor {
     return promise;
   }
 
+  #clearTimer(runId) {
+    const timer = this.timers.get(runId);
+    if (timer) {
+      clearTimeout(timer);
+      this.timers.delete(runId);
+    }
+  }
+
+  stopPolling(runId) {
+    this.#clearTimer(runId);
+    this.unknownPolling.delete(runId);
+  }
+
   #later(runId, generation) {
     if (!this.#alive(generation) || this.timers.has(runId)) return;
     const execution = this.store.executionForRun(runId);
-    if (!execution || this.terminal(execution)) return;
-    const delay = execution.external.status === "unknown" ? Math.max(this.pollMs, 5000) : this.pollMs;
+    if (!execution || this.terminal(execution)) {
+      this.unknownPolling.delete(runId);
+      return;
+    }
+    let delay = this.pollMs;
+    if (execution.external.status === "unknown") {
+      let state = this.unknownPolling.get(runId);
+      if (!state) {
+        state = { startedAt: this.now(), attempts: 0, paused: false };
+        this.unknownPolling.set(runId, state);
+      }
+      if (this.now() - state.startedAt >= this.unknownPollWindowMs) {
+        state.paused = true;
+        return;
+      }
+      delay = Math.min(this.unknownPollMaxMs, this.unknownPollBaseMs * (2 ** state.attempts));
+      state.attempts += 1;
+    } else {
+      this.unknownPolling.delete(runId);
+    }
     const timer = setTimeout(() => {
       this.timers.delete(runId);
       this.schedule(execution, true);
@@ -156,8 +193,15 @@ class ExternalInspirationExecutor {
     if (this.#alive(generation)) this.#save(execution, "cancel", result);
   }
 
+  recheck(execution) {
+    if (this.terminal(execution)) return Promise.resolve();
+    this.stopPolling(execution.runId);
+    return this.schedule(this.store.executionForRun(execution.runId) || execution, true);
+  }
+
   cancel(execution, operationId) {
     if (this.terminal(execution)) return Promise.resolve();
+    this.stopPolling(execution.runId);
     this.store.setExternalCancel(execution.id, operationId);
     return this.schedule(this.store.executionForRun(execution.runId), true);
   }

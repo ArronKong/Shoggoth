@@ -6308,7 +6308,7 @@ class ShoggothBackend extends AgentBackend {
   }
   getInspirationGrowth() { return this._inspirationCall("inspiration.growth.get", {}); }
   updateInspirationGrowth(input) { return this._inspirationCall("inspiration.growth.set", input); }
-  getInspiration(id) { return this._inspirationCall("inspiration.get", { id }); }
+  getInspiration(id, opts) { return this._inspirationCall("inspiration.get", opts?.recheck ? { id, recheck: true } : { id }); }
   createInspiration(input) { return this._inspirationCall("inspiration.create", input); }
   importInspirations(input) { return this._inspirationCall("inspiration.import", input); }
   writeInspirationMedia(input) { return this._inspirationCall("inspiration.media.write", input); }
@@ -6341,6 +6341,7 @@ class ShoggothBackend extends AgentBackend {
   }
   respondInspiration(id, input) { return this._inspirationCall("inspiration.respond", { ...input, id }); }
   cancelInspiration(id, input) { return this._inspirationCall("inspiration.cancel", { ...input, id }); }
+  abandonInspiration(id, input) { return this._inspirationCall("inspiration.abandon", { ...input, id }); }
 
   async getExternalInspirationSessionRoute(input) {
     const result = await this._call("inspiration.session.get", input);
