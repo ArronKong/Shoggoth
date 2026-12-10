@@ -4483,6 +4483,7 @@ function startStaticServer(
     packaged = false,
     resourcesPath = process.resourcesPath,
     chatReadStateStore,
+    cliExecutionGate: providedCliExecutionGate,
   } = {},
 ) {
   // Development/isolated servers have their own config root. Never fall back to
@@ -4505,7 +4506,7 @@ function startStaticServer(
     migrateLegacyDesktopAssets(assetPaths);
     assetsMigrated = true;
   }
-  const cliExecutionGate = createCliExecutionGate();
+  const cliExecutionGate = providedCliExecutionGate || createCliExecutionGate();
   const attachmentRevealer = typeof hostOps?.reveal === "function"
     ? createChatAttachmentRevealer((file) => hostOps.reveal(file)) : null;
   const { GoogleWorkspaceSetup } = require("./google-workspace-setup");
@@ -4859,4 +4860,4 @@ function startStaticServer(
   });
 }
 
-module.exports = { startStaticServer };
+module.exports = { startStaticServer, createCliExecutionGate };

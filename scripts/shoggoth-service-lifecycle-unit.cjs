@@ -512,8 +512,8 @@ test("错误 parent 由可信 Service 拒绝，MCP 不得在消费前分派", as
   let parentExecutable = executable;
   const issuer = new RuntimeMcpGateIssuer({
     paths: resolveServicePaths({ homeDir: path.join(value.root, "gate-home") }),
-    mcpHelperLaunch: { command: executable, argsPrefix: [path.join(ROOT, "main.js")] },
-    bootstrapPath: path.join(ROOT, "main.js"),
+    mcpHelperLaunch: { command: executable, argsPrefix: [path.join(ROOT, "app", "bootstrap.js")] },
+    bootstrapPath: path.join(ROOT, "app", "bootstrap.js"),
     now: () => 10_000,
     getProcessIdentity: () => "fixture-parent-start",
     getProcessLink: () => ({ ppid: process.pid, executable: parentExecutable, command: "fixture cli" }),
