@@ -2797,12 +2797,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         const shoggothService = typeof registry?.getServiceBackend === "function"
           ? registry.getServiceBackend("shoggoth")
           : getActiveBackend(registry, "shoggoth");
-        const evaluateNonShoggoth = async (rule, notified = {}) => {
+        const evaluateFallback = async (evalBackendId, rule, notified = {}) => {
           const now = Date.now();
           const monthPrefix = localMonthKey(now);
           const [todaySeries, monthSeries] = await Promise.all([
-            registry.getUsageSeries(backendId, "today").catch(() => null),
-            registry.getUsageSeries(backendId, "30d").catch(() => null),
+            registry.getUsageSeries(evalBackendId, "today").catch(() => null),
+            registry.getUsageSeries(evalBackendId, "30d").catch(() => null),
           ]);
           const daily = todaySeries?.totals || { totalCost: 0, estimatedCostEntries: 0, missingCostEntries: 0 };
           const monthRows = Array.isArray(monthSeries?.daily)
@@ -2823,24 +2823,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           if (monthly.missingCostEntries === 0 && (monthSeries?.totals?.missingCostEntries || 0) > 0 && monthRows.length > 0) {
             monthly.missingCostEntries = monthSeries.totals.missingCostEntries;
           }
-          return evaluateSpendAlerts({ backendId, rule, daily, monthly, notified, now });
+          return evaluateSpendAlerts({ backendId: evalBackendId, rule, daily, monthly, notified, now });
         };
 
         if (method === "GET") {
           try {
+            const targetObj = getActiveBackend(registry, backendId);
+            if (targetObj && typeof targetObj.getSpendAlerts === "function") {
+              return sendJson(res, 200, { alerts: await targetObj.getSpendAlerts(backendId) });
+            }
             if (shoggothService && typeof shoggothService.getSpendAlerts === "function") {
               const serviceRes = await shoggothService.getSpendAlerts(backendId);
-              if (backendId === "shoggoth") {
-                return sendJson(res, 200, { alerts: serviceRes });
-              }
               return sendJson(res, 200, {
-                alerts: await evaluateNonShoggoth(serviceRes.rule, serviceRes.notified || {}),
+                alerts: await evaluateFallback(backendId, serviceRes.rule, serviceRes.notified || {}),
               });
             }
             const fallbackStore = getFallbackAlertStore();
             const rule = fallbackStore ? fallbackStore.getRule(backendId) : undefined;
             const notified = fallbackStore ? fallbackStore.getNotified(backendId) : {};
-            return sendJson(res, 200, { alerts: await evaluateNonShoggoth(rule, notified) });
+            return sendJson(res, 200, { alerts: await evaluateFallback(backendId, rule, notified) });
           } catch (error) {
             return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 500, {
               error: error?.message || "failed to load spend alerts",
@@ -2863,13 +2864,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
               warningPercent: body.warningPercent,
               desktopNotifications: body.desktopNotifications,
             });
+            const targetObj = getActiveBackend(registry, targetBackend);
+            if (targetObj && typeof targetObj.setSpendAlerts === "function") {
+              return sendJson(res, 200, { alerts: await targetObj.setSpendAlerts(targetBackend, rule) });
+            }
             if (shoggothService && typeof shoggothService.setSpendAlerts === "function") {
               const serviceRes = await shoggothService.setSpendAlerts(targetBackend, rule);
-              if (targetBackend === "shoggoth") {
-                return sendJson(res, 200, { alerts: serviceRes });
-              }
               return sendJson(res, 200, {
-                alerts: await evaluateNonShoggoth(serviceRes.rule, serviceRes.notified || {}),
+                alerts: await evaluateFallback(targetBackend, serviceRes.rule, serviceRes.notified || {}),
               });
             }
             const fallbackStore = getFallbackAlertStore();
@@ -2878,7 +2880,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
             }
             const savedRule = fallbackStore.setRule(targetBackend, rule);
             return sendJson(res, 200, {
-              alerts: await evaluateNonShoggoth(savedRule, fallbackStore.getNotified(targetBackend)),
+              alerts: await evaluateFallback(targetBackend, savedRule, fallbackStore.getNotified(targetBackend)),
             });
           } catch (error) {
             return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 500, {
