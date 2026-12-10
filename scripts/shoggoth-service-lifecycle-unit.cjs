@@ -2803,12 +2803,21 @@ test("Computer Use 随 Service 生命周期启停，锁屏与睡眠只暂停且�
   const service = await startAgentServiceProcess({
     paths, electronApp, powerMonitor, computerUseController, version: "computer-lifecycle-fixture",
   });
+  let resumeCalls = 0;
+  const originalResume = service.nativeCronScheduler.resume.bind(service.nativeCronScheduler);
+  service.nativeCronScheduler.resume = () => {
+    resumeCalls += 1;
+    return originalResume();
+  };
   try {
     assert.deepEqual(lifecycle, ["open"]);
     powerMonitor.emit("lock-screen");
     powerMonitor.emit("unlock-screen");
     powerMonitor.emit("suspend");
+    powerMonitor.emit("resume");
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(lifecycle, ["open", "pause:screen_locked", "pause:system_suspended"]);
+    assert.equal(resumeCalls, 1);
   } finally {
     await service.stop({ notify: false });
   }
@@ -2816,6 +2825,9 @@ test("Computer Use 随 Service 生命周期启停，锁屏与睡眠只暂停且�
   assert.equal(powerMonitor.listenerCount("lock-screen"), 0);
   assert.equal(powerMonitor.listenerCount("unlock-screen"), 0);
   assert.equal(powerMonitor.listenerCount("suspend"), 0);
+  assert.equal(powerMonitor.listenerCount("resume"), 0);
+  powerMonitor.emit("resume");
+  assert.equal(resumeCalls, 1);
 });
 
 test("后台 Service 收到 macOS activate 时单飞拉起独立 UI，停止后解除监听", async () => {

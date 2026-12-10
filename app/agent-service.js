@@ -338,9 +338,15 @@ async function startAgentService(options, paths, detachFailureHandler) {
   const pauseComputer = (reason) => {
     try { service.computerUseController?.pauseAll(reason); } catch {}
   };
+  const resumeCronScheduler = () => {
+    try {
+      Promise.resolve(service.nativeCronScheduler?.resume?.()).catch(() => {});
+    } catch {}
+  };
   addPowerHandler("lock-screen", () => { screenLocked = true; pauseComputer("screen_locked"); });
   addPowerHandler("unlock-screen", () => { screenLocked = false; });
   addPowerHandler("suspend", () => pauseComputer("system_suspended"));
+  addPowerHandler("resume", resumeCronScheduler);
   const detachPowerHandlers = () => {
     for (const [event, handler] of powerHandlers.splice(0)) {
       if (typeof ElectronPowerMonitor?.off === "function") ElectronPowerMonitor.off(event, handler);
