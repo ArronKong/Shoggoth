@@ -17,6 +17,7 @@ const { UI_CONTENT_SECURITY_POLICY } = require("./ui-content-security");
 const { createHash, randomUUID } = require("node:crypto");
 const { SYSTEM_ISSUE_CODES, storageIssueCode } = require("./system-issue");
 const { createChatAttachmentRevealer, validAttachmentName, MAX_OPEN_ATTACHMENT_BYTES } = require("./chat-attachment-open");
+const { resolveSafeOpenPath } = require("./host-path-open");
 const {
   AVATAR_EXTS: AGENT_AVATAR_EXTS,
   BG_STATES: IMMERSIVE_BG_STATES,
@@ -500,6 +501,32 @@ function isLoopbackHost(hostHeader) {
 function hasShoggothMutationOrigin(req) {
   return typeof req.headers.origin === "string"
     && isAllowedBrowserOrigin(req.headers.origin);
+}
+
+// Strict origin + port check for POST /__api/host/open-path: requires a
+// loopback browser Origin matching this server's listening port, or the
+// configured Vite dev server port when UI_DEV_URL is set.
+function hasHostOpenPathOrigin(req, selfPort) {
+  if (!hasShoggothMutationOrigin(req)) return false;
+  let originUrl;
+  try {
+    originUrl = new URL(req.headers.origin);
+  } catch {
+    return false;
+  }
+  const originPort = originUrl.port ? Number(originUrl.port) : (originUrl.protocol === "https:" ? 443 : 80);
+  if (selfPort && originPort === selfPort) return true;
+  const devUrlRaw = process.env.UI_DEV_URL;
+  if (devUrlRaw && isAllowedBrowserOrigin(devUrlRaw)) {
+    try {
+      const devUrl = new URL(devUrlRaw);
+      const devPort = devUrl.port ? Number(devUrl.port) : (devUrl.protocol === "https:" ? 443 : 80);
+      if (originPort === devPort) return true;
+    } catch {
+      /* ignore malformed UI_DEV_URL */
+    }
+  }
+  return false;
 }
 
 const SHOGGOTH_PROFILE_PUBLIC_CODES = new Set([
@@ -1128,6 +1155,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     oauthAccountQuotaCache,
     googleWorkspaceSetup,
     getPageApi,
+    getServerPort,
+    openPathOptions,
   } = deps;
   const method = req.method || "GET";
   let rawPath = pathname;
@@ -3407,13 +3436,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     // agent 页 workspace row. Host-side capability like /cli/reveal, never the registry.
     if (segs[0] === "host" && segs[1] === "open-path" && segs.length === 2) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      if (!hasHostOpenPathOrigin(req, getServerPort?.())) {
+        return sendJson(res, 403, { error: "browser origin required" });
+      }
+      if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+        return sendJson(res, 415, { error: "expected application/json" });
+      }
       const body = await readJsonBody(req);
-      if (!body || !body.path) return sendJson(res, 400, { error: "missing path" });
+      if (!body || !isBoundedApiString(body.path, 4096)) {
+        return sendJson(res, 400, { error: "missing or invalid path" });
+      }
+      const resolved = resolveSafeOpenPath(body.path, openPathOptions);
+      if (!resolved.ok) {
+        return sendJson(res, 400, { ok: false, error: resolved.error });
+      }
       if (!hostOps || typeof hostOps.openPath !== "function") {
         return sendJson(res, 501, { error: "openPath unavailable (non-Electron host)" });
       }
       // shell.openPath resolves to "" on success, else the OS error message.
-      const failure = await hostOps.openPath(body.path);
+      const failure = await hostOps.openPath(resolved.path);
       if (failure) return sendJson(res, 500, { ok: false, error: failure });
       return sendJson(res, 200, { ok: true });
     }
@@ -4480,6 +4521,7 @@ function startStaticServer(
     workAdmissionGate,
     homeDir = os.homedir(),
     userDataRoot,
+    allowedOpenFileRoots,
     packaged = false,
     resourcesPath = process.resourcesPath,
     chatReadStateStore,
@@ -4544,6 +4586,8 @@ function startStaticServer(
     oauthAccountQuotaCache,
     googleWorkspaceSetup,
     getPageApi,
+    getServerPort: () => server.address()?.port,
+    openPathOptions: { homeDir, userDataRoot, allowedFileRoots: allowedOpenFileRoots },
     productHost,
     managedOpenClawHost,
     managedHermesHost,

@@ -207,15 +207,48 @@ try {
   assert.match(chatSource, /<ChatFileCard[\s\S]*?revealLocalFile\(artifact\.path, artifact\.fileId\)/);
   assert.match(clientSource, /export async function revealPath[\s\S]*\/__api\/host\/reveal-path/);
   assert.match(clientSource, /export function locateSessionFile[\s\S]*\/__api\/sessions\/locate-file/);
+  assert.match(clientSource, /export async function revealManagedAgentFile[\s\S]*hasDisallowedOpenExtension[\s\S]*return revealPath\(path\)/);
+  const uiEntrySource = fs.readFileSync(path.join(root, "app/ui-entry.js"), "utf8");
+  assert.match(uiEntrySource, /resolveSafeOpenPath/);
+
+  const fakeHome = path.join(outDir, "home");
+  const fakeUserData = path.join(outDir, "user-data");
+  const workspaceDir = path.join(fakeHome, "workspace");
+  const failDir = path.join(fakeHome, "fail-open-dir");
+  const managedDir = path.join(fakeUserData, "shoggoth-core", "agents", "agent-1", "files", "file-1");
+  fs.mkdirSync(workspaceDir, { recursive: true });
+  fs.mkdirSync(failDir, { recursive: true });
+  fs.mkdirSync(managedDir, { recursive: true });
+
+  const safeManagedFile = path.join(managedDir, "report.pdf");
+  fs.writeFileSync(safeManagedFile, "pdf-bytes", { mode: 0o644 });
+  const execCommandFile = path.join(managedDir, "launch.command");
+  fs.writeFileSync(execCommandFile, "#!/bin/sh\necho hi\n", { mode: 0o644 });
+  const execBitFile = path.join(managedDir, "runnable.txt");
+  fs.writeFileSync(execBitFile, "echo hi\n", { mode: 0o755 });
+  const outsideFile = path.join(outDir, "outside.txt");
+  fs.writeFileSync(outsideFile, "outside", { mode: 0o644 });
+  const outsideSymlink = path.join(managedDir, "escape.txt");
+  fs.symlinkSync(outsideFile, outsideSymlink);
+  const appBundle = path.join(fakeHome, "Calculator.app");
+  fs.mkdirSync(appBundle, { recursive: true });
+  const symlinkedBundle = path.join(fakeHome, "innocent-link");
+  fs.symlinkSync(appBundle, symlinkedBundle);
+
+  const realWorkspaceDir = fs.realpathSync(workspaceDir);
+  const realFailDir = fs.realpathSync(failDir);
+  const realSafeManagedFile = fs.realpathSync(safeManagedFile);
 
   const revealCalls = [];
   const openCalls = [];
   const { startStaticServer } = createRequire(import.meta.url)(path.join(root, "app/static-server.js"));
   server = await startStaticServer(0, {
     registry: {},
+    homeDir: fakeHome,
+    userDataRoot: fakeUserData,
     hostOps: {
       reveal: (target) => { revealCalls.push(target); return true; },
-      openPath: async (target) => { openCalls.push(target); return target === "/tmp/missing.txt" ? "File not found" : ""; },
+      openPath: async (target) => { openCalls.push(target); return target === realFailDir ? "Finder failed" : ""; },
     },
   });
   const missing = await fetch(`${server.url}/__api/host/reveal-path`, {
@@ -232,20 +265,89 @@ try {
   assert.equal(revealed.status, 200);
   assert.deepEqual(await revealed.json(), { ok: true });
   assert.deepEqual(revealCalls, [expected]);
+
+  // Allowed same-origin JSON requests: real directories and non-executable managed files.
   for (const [target, status, body] of [
-    [expected, 200, { ok: true }],
-    ["~/Desktop/报告.pdf", 200, { ok: true }],
-    ["/tmp/missing.txt", 500, { ok: false, error: "File not found" }],
+    [workspaceDir, 200, { ok: true }],
+    ["~/workspace", 200, { ok: true }],
+    [safeManagedFile, 200, { ok: true }],
+    [failDir, 500, { ok: false, error: "Finder failed" }],
   ]) {
     const opened = await fetch(`${server.url}/__api/host/open-path`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        Origin: server.url,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ path: target }),
     });
     assert.equal(opened.status, status);
     assert.deepEqual(await opened.json(), body);
   }
-  assert.deepEqual(openCalls, [expected, "~/Desktop/报告.pdf", "/tmp/missing.txt"]);
+  assert.deepEqual(openCalls, [realWorkspaceDir, realWorkspaceDir, realSafeManagedFile, realFailDir]);
+
+  // Rejected requests must never invoke hostOps.openPath.
+  const callsBeforeRejected = openCalls.length;
+  const textPlainSameOrigin = await fetch(`${server.url}/__api/host/open-path`, {
+    method: "POST",
+    headers: {
+      Origin: server.url,
+      "Content-Type": "text/plain",
+    },
+    body: JSON.stringify({ path: workspaceDir }),
+  });
+  assert.equal(textPlainSameOrigin.status, 415);
+
+  const crossPortTextPlain = await fetch(`${server.url}/__api/host/open-path`, {
+    method: "POST",
+    headers: {
+      Origin: "http://127.0.0.1:9999",
+      "Sec-Fetch-Site": "same-site",
+      "Content-Type": "text/plain",
+    },
+    body: JSON.stringify({ path: execCommandFile }),
+  });
+  assert.equal(crossPortTextPlain.status, 403);
+
+  const crossPortJson = await fetch(`${server.url}/__api/host/open-path`, {
+    method: "POST",
+    headers: {
+      Origin: "http://127.0.0.1:9999",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ path: workspaceDir }),
+  });
+  assert.equal(crossPortJson.status, 403);
+
+  const missingOrigin = await fetch(`${server.url}/__api/host/open-path`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: workspaceDir }),
+  });
+  assert.equal(missingOrigin.status, 403);
+
+  for (const disallowedPath of [
+    execCommandFile,
+    execBitFile,
+    appBundle,
+    symlinkedBundle,
+    "~/innocent-link",
+    outsideSymlink,
+    outsideFile,
+    path.join(managedDir, "missing.txt"),
+    `${workspaceDir}\0`,
+  ]) {
+    const blocked = await fetch(`${server.url}/__api/host/open-path`, {
+      method: "POST",
+      headers: {
+        Origin: server.url,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ path: disallowedPath }),
+    });
+    assert.equal(blocked.status, 400, `expected 400 for ${JSON.stringify(disallowedPath)}, got ${blocked.status}`);
+  }
+  assert.equal(openCalls.length, callsBeforeRejected, "rejected open-path requests must not invoke hostOps.openPath");
 
   console.log("✓ chat-local-file-link-unit: all cases passed");
 } finally {

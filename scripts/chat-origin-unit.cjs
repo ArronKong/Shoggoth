@@ -78,5 +78,138 @@ check("null Origin 拒绝", () => assert.strictEqual(apiAllow("null"), false));
 check("前缀伪装域名拒绝", () =>
   assert.strictEqual(apiAllow("http://127.0.0.1.evil.com"), false));
 
-console.log(failed === 0 ? "\nchat-origin-unit: all passed" : `\nchat-origin-unit: ${failed} FAILED`);
-process.exit(failed === 0 ? 0 : 1);
+// ---- /__api/host/open-path strict origin, port, and Content-Type guard ----
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { startStaticServer } = require("../app/static-server");
+
+function postRaw(targetUrl, pathname, headers, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: targetUrl.hostname,
+      port: targetUrl.port,
+      path: pathname,
+      method: "POST",
+      headers: { Host: targetUrl.host, ...headers },
+    }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => { data += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+(async () => {
+  console.log("\nstatic-server /__api/host/open-path origin & Content-Type guard");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-origin-open-path-"));
+  const markerPath = path.join(tmpDir, "marker.command");
+  fs.writeFileSync(markerPath, "#!/bin/sh\necho nope\n", { mode: 0o644 });
+  const openCalls = [];
+  const prevDevUrl = process.env.UI_DEV_URL;
+  delete process.env.UI_DEV_URL;
+  let server = null;
+  try {
+    server = await startStaticServer(0, {
+      registry: {},
+      hostOps: {
+        openPath: async (target) => { openCalls.push(target); return ""; },
+      },
+    });
+    const targetUrl = new URL(server.url);
+
+    const checkAsync = async (name, fn) => {
+      try {
+        await fn();
+        console.log(`  ok  ${name}`);
+      } catch (err) {
+        failed++;
+        console.log(`  FAIL ${name}\n       ${err.message}`);
+      }
+    };
+
+    await checkAsync("cross-port text/plain POST with .command rejected without invoking openPath", async () => {
+      const res = await postRaw(
+        targetUrl,
+        "/__api/host/open-path",
+        {
+          Origin: "http://127.0.0.1:9999",
+          "Sec-Fetch-Site": "same-site",
+          "Content-Type": "text/plain",
+        },
+        JSON.stringify({ path: markerPath }),
+      );
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(openCalls.length, 0);
+    });
+
+    await checkAsync("same-port text/plain POST rejected with 415 without invoking openPath", async () => {
+      const res = await postRaw(
+        targetUrl,
+        "/__api/host/open-path",
+        {
+          Origin: server.url,
+          "Content-Type": "text/plain",
+        },
+        JSON.stringify({ path: tmpDir }),
+      );
+      assert.strictEqual(res.status, 415);
+      assert.strictEqual(openCalls.length, 0);
+    });
+
+    await checkAsync("same-port application/json POST for real directory succeeds", async () => {
+      const res = await postRaw(
+        targetUrl,
+        "/__api/host/open-path",
+        {
+          Origin: server.url,
+          "Content-Type": "application/json",
+        },
+        JSON.stringify({ path: tmpDir }),
+      );
+      assert.strictEqual(res.status, 200);
+      assert.deepStrictEqual(openCalls, [fs.realpathSync(tmpDir)]);
+    });
+
+    await checkAsync("UI_DEV_URL port allowed in Vite dev proxy mode while other loopback ports stay rejected", async () => {
+      process.env.UI_DEV_URL = "http://127.0.0.1:5173";
+      try {
+        const devAllowed = await postRaw(
+          targetUrl,
+          "/__api/host/open-path",
+          {
+            Origin: "http://127.0.0.1:5173",
+            "Content-Type": "application/json",
+          },
+          JSON.stringify({ path: tmpDir }),
+        );
+        assert.strictEqual(devAllowed.status, 200);
+
+        const rogueRejected = await postRaw(
+          targetUrl,
+          "/__api/host/open-path",
+          {
+            Origin: "http://127.0.0.1:9999",
+            "Content-Type": "application/json",
+          },
+          JSON.stringify({ path: tmpDir }),
+        );
+        assert.strictEqual(rogueRejected.status, 403);
+      } finally {
+        if (prevDevUrl === undefined) delete process.env.UI_DEV_URL;
+        else process.env.UI_DEV_URL = prevDevUrl;
+      }
+    });
+  } finally {
+    if (prevDevUrl === undefined) delete process.env.UI_DEV_URL;
+    else process.env.UI_DEV_URL = prevDevUrl;
+    if (server) await server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log(failed === 0 ? "\nchat-origin-unit: all passed" : `\nchat-origin-unit: ${failed} FAILED`);
+  process.exit(failed === 0 ? 0 : 1);
+})();
