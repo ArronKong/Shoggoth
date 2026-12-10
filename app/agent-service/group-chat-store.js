@@ -239,6 +239,7 @@ class GroupChatStore {
       }
       if (this.db.prepare("PRAGMA quick_check").get().quick_check !== "ok") fail("GROUP_CHAT_STORE_CORRUPT");
       this.db.exec("CREATE INDEX IF NOT EXISTS messages_revision ON messages(group_id,json_extract(data,'$.revision'))");
+      this.db.exec("CREATE INDEX IF NOT EXISTS messages_member_artifacts ON messages(group_id, json_extract(data,'$.createdAt')) WHERE json_extract(data,'$.author.kind')='member' AND json_type(data,'$.attachments')='array' AND json_array_length(data,'$.attachments')>0");
       this.tables = new Set(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
       this.internalSessionKeys = new Set(this.db.prepare("SELECT session_key, external FROM session_bindings").all()
         .flatMap((row) => [row.session_key, ...retiredSessions(row.external)].filter(Boolean)));
@@ -720,6 +721,8 @@ class GroupChatStore {
       JOIN members m ON m.group_id=g.id AND m.id=json_extract(msg.data,'$.author.memberId')
       JOIN json_each(msg.data,'$.attachments') a
       WHERE g.status='active' AND json_extract(msg.data,'$.author.kind')='member'
+        AND json_type(msg.data,'$.attachments')='array'
+        AND json_array_length(msg.data,'$.attachments')>0
         AND json_extract(msg.data,'$.createdAt')>=?
         AND json_extract(m.data,'$.backendId') IN (${backendIds.map(() => "?").join(",")})
     ) SELECT attachment,groupId,groupName,messageSeq,backendId,agentId,agentName,createdAt
