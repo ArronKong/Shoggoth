@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import type { TFunction } from "i18next";
 import type { CronDelivery, UnifiedAgent, UnifiedCronJob } from "../types";
 import {
@@ -691,7 +692,7 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
         )}
       </div>
 
-      {error && <div className="error">{t("settings.error", { msg: error })}</div>}
+      {error && <ErrorBanner message={t("settings.error", { msg: error })} onRetry={refresh} loading={loading} />}
 
       {showLoading ? (
         <p className="muted">{t("common.loading")}</p>

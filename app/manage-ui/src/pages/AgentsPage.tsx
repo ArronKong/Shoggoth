@@ -15,6 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import type {
   AgentDefinitionState,
   AgentTranscriptEvent,
@@ -1286,7 +1287,7 @@ export default function AgentsPage() {
         />
       </div>
 
-      {error && <div className="error">{t("agents.error", { msg: error })}</div>}
+      {error && <ErrorBanner message={t("agents.error", { msg: error })} onRetry={doRefresh} loading={loading} />}
       {!loading && !error && agents.length === 0 && (
         <div className="empty-hint agents-empty">
           <div className="agents-empty-icon" aria-hidden="true">

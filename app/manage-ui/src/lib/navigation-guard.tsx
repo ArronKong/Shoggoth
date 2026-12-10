@@ -112,3 +112,7 @@ export function useNavigationRequest(): NavigationGuardContextValue["requestNavi
   if (!context) throw new Error("useNavigationRequest 必须位于 NavigationGuardProvider 内");
   return context.requestNavigation;
 }
+
+export function useOptionalNavigationRequest(): NavigationGuardContextValue["requestNavigation"] | null {
+  return useContext(NavigationGuardContext)?.requestNavigation ?? null;
+}

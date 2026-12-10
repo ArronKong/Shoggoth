@@ -19,6 +19,7 @@ import { Field, Option, Select, TextArea, TextInput } from "../components/Field"
 import FusionLoader from "../components/FusionLoader";
 import Modal from "../components/Modal";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import SearchCapsule from "../components/SearchCapsule";
 import { useConfirm, usePrompt, useToast } from "../components/ui";
 import { findKanbanDeepLinkTask, resolveKanbanDeepLinkSource } from "../lib/kanbanDeepLink";
@@ -365,7 +366,13 @@ export default function FederatedTasksPage() {
         </span>
       </div>
 
-      {error && <div className={styles.error} role="alert">{t("tasks.error", { msg: error })}</div>}
+      {error && (
+        <ErrorBanner
+          message={t("tasks.error", { msg: error })}
+          onRetry={refresh}
+          loading={loading}
+        />
+      )}
       {!!board?.errors.length && (
         <div className={styles.degraded} role="status">
           {t("tasks.partialBackendError", { count: board.errors.length })}

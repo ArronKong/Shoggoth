@@ -94,6 +94,7 @@ async function fixture(agentsLoader = async () => [{ id: "fixture-agent", name: 
       const pair = React.useState(new URLSearchParams()); state.setSearchParams = pair[1]; return pair;
     } },
     "../components/PageHead": { PageHead: host("header") },
+    "../components/ErrorBanner": { ErrorBanner: host("error-banner") },
     "../components/PillTabs": host("pill-tabs"),
     "../components/SearchCapsule": host("search-capsule"),
     "../components/BackendTabIcon": host("backend-icon"),
