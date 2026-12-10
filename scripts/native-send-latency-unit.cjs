@@ -269,3 +269,64 @@ test("chat prewarm derives the same Codex host options as turn execution", () =>
   assert.equal(routeModelProvider(productStore, { ...bundled, provider: undefined }).kind, "chatgpt");
   assert.equal(routeModelProvider(productStore, { ...bundled, runtime: "pi" }), undefined);
 });
+
+test("preparation prewarms reusable controlInstance hosts for OpenCode and DeepSeek without workspace or executionRunId", async () => {
+  for (const runtime of ["opencode", "deepseek-harness"]) {
+    const acquiredOptions = [], warmed = [], events = [];
+    let authCalls = 0, modelCalls = 0, live = false;
+    const host = {
+      authenticationState: async () => { authCalls++; return { authenticated: true, credentialPresent: true }; },
+      modelsList: async () => { modelCalls++; return { data: [{ model: "fixture/model" }], nextCursor: null }; },
+      sessionStart() { assert.fail("prewarm must not create a session"); },
+      turnStart() { assert.fail("prewarm must not start a turn"); },
+    };
+    const prep = new NativeChatPreparation({
+      resolve: () => ({
+        profileId: "profile",
+        binding: { runtime, runtimeProfileId: `${runtime}-profile`, runtimeAccountId: `${runtime}-account` },
+        identity: 1,
+        options: {
+          permissionPolicy: { approvalPolicy: "on-request", sandbox: runtime === "opencode" ? "danger-full-access" : "workspace-write" },
+          workspace: "/tmp/should-be-stripped",
+          executionRunId: "run-should-be-stripped",
+          modelOnly: true,
+          executionContract: { runtime, runId: "run-should-be-stripped", workspace: "/tmp/should-be-stripped", profileId: "profile" },
+        },
+        assertCurrent() {},
+      }),
+      telemetry: { record: (_name, event) => events.push(event) },
+      runtimeManager: {
+        acquireObserved: async (_binding, options) => {
+          acquiredOptions.push(options);
+          live = true;
+          return { handle: host, hostState: "created" };
+        },
+        peek: (_binding, options) => {
+          assert.equal(Object.prototype.hasOwnProperty.call(options, "workspace"), false);
+          return live ? host : null;
+        },
+        keepWarm: binding => warmed.push(binding),
+      },
+    });
+    const first = await prep.prepare({ sessionKey: `sess-${runtime}` });
+    assert.deepEqual(first, { supported: true, state: "ready" });
+    assert.equal(acquiredOptions.length, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(acquiredOptions[0], "workspace"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(acquiredOptions[0], "executionRunId"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(acquiredOptions[0], "modelOnly"), false);
+    assert.equal(acquiredOptions[0].executionContract?.runId, undefined);
+    assert.equal(authCalls, 1);
+    assert.equal(modelCalls, 1);
+    assert.equal(warmed.length, 1);
+    assert.equal(warmed[0].runtime, runtime);
+    assert.equal(events[0].stage, "runtime_prewarm");
+    assert.equal(events[0].source, runtime);
+    assert.equal(events[0].outcome, "success");
+
+    const second = await prep.prepare({ sessionKey: `sess-${runtime}-2` });
+    assert.deepEqual(second, { supported: true, state: "ready" });
+    assert.equal(acquiredOptions.length, 1);
+    assert.equal(events.at(-1).hostState, "reused");
+    prep.close();
+  }
+});

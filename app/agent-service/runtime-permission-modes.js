@@ -61,11 +61,20 @@ function catalogFor(runtime) {
 }
 
 function runtimePermissionModeOptions(runtime) {
-  const workspaceExecution = ["antigravity", "pi", "opencode", "deepseek-harness"].includes(runtime);
+  const workspaceExecution = ["antigravity", "pi", "deepseek-harness"].includes(runtime);
+  const opencodeDescriptions = {
+    [CHAT_PERMISSION_MODES.ask]:
+      "Ask via application permission prompts for native OpenCode tools (without OS sandboxing).",
+    [CHAT_PERMISSION_MODES.auto]:
+      "Run workspace commands via Shoggoth's sandboxed workspace_execute tool and ask before wider access; native OpenCode tools use application permission prompts without OS sandboxing.",
+    [CHAT_PERMISSION_MODES.full]:
+      "Allow broad access to files, network, and tools via application permissions without OS sandboxing.",
+  };
   return catalogFor(runtime) ? CHAT_MODE_OPTIONS.map((option) => ({ ...option,
-    ...(workspaceExecution && option.id === CHAT_PERMISSION_MODES.auto ? {
-      description: "Automatically run workspace files and commands in a sandbox; ask before wider access.",
-    } : {}),
+    ...(runtime === "opencode" ? { description: opencodeDescriptions[option.id] }
+      : workspaceExecution && option.id === CHAT_PERMISSION_MODES.auto ? {
+        description: "Automatically run workspace files and commands in a sandbox; ask before wider access.",
+      } : {}),
   })) : [];
 }
 
@@ -91,7 +100,7 @@ function adapterPermissionMode(runtime, mode) {
     antigravity: ["ask", "auto-review", "full"],
     pi: ["ask", "auto-review", "full"],
     opencode: ["ask", "auto-review", "full"],
-    "deepseek-harness": ["workspace-write", "workspace-write", "danger-full-access"],
+    "deepseek-harness": ["workspace-write", "auto-review", "danger-full-access"],
   };
   return modes[runtime]?.[index] ?? mode;
 }
@@ -106,8 +115,10 @@ function unifiedPermission(runtime, mode) {
     // open and review in Shoggoth instead of claiming auto_edit is auto review.
     antigravity: full ? "yolo" : "default",
     pi: full ? "full" : "ask",
-    opencode: "ask",
-    "deepseek-harness": full ? "danger-full-access" : "workspace-write",
+    // OpenCode's native "never" maps to "deny", so full-access stays on-request
+    // at the policy layer and is auto-approved by WorkRunCoordinator.
+    opencode: adapterPermissionMode(runtime, mode),
+    "deepseek-harness": full ? "danger-full-access" : mode === CHAT_PERMISSION_MODES.auto ? "auto-review" : "workspace-write",
   }[runtime];
   return Object.freeze({ mode, nativeMode, permissionPolicy: policy(
     full && !["codex", "opencode"].includes(runtime) ? "never" : "on-request",
