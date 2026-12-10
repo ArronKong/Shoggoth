@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const { DesktopGroupSendJournalStore } = require("../app/desktop-group-send-journal-store");
 const { CHANNEL, registerDesktopGroupSendJournalIpc } = require("../app/desktop-group-send-journal-ipc");
 const tests = [], test = (name, run) => tests.push({ name, run });
@@ -11,7 +11,7 @@ const scope = { ownerScope: "owner", groupId: "g" };
 const quoteOf = message => JSON.parse(JSON.stringify({ id: message.id, groupId: message.groupId, seq: message.seq, threadId: message.threadId,
   author: message.author, body: message.body, mentions: message.mentions, createdAt: message.createdAt, origin: message.origin, attachments: message.attachments }));
 async function fixture(options = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-native-journal-")); fs.chmodSync(root, 0o700);
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "shoggoth-group-native-journal-"))); fs.chmodSync(root, 0o700);
   const store = new DesktopGroupSendJournalStore({ userDataRoot: root, ...options }); await store.open();
   const save = (text, revision = 1, expectedStorageRevision = 0) => store.saveComposer({ ...scope, draftId: "draft", revision, composer: compose(text), expectedStorageRevision });
   const prepare = draft => store.prepare({ ...scope, inputSnapshot: input(), draft });
@@ -226,7 +226,7 @@ test("single writer, symlink and malformed metadata refuse unsafe storage",async
 });
 test("legacy adoption preserves original IDs, requires fresh verification and cannot replace Main's newer draft",async()=>{
   const f=await fixture();try{const draft=await f.save("A"),record=await f.prepare(draft);await f.store.close();
-    const otherRoot=fs.realpathSync(fs.mkdtempSync("/private/tmp/shoggoth-group-journal-import-")),other=new DesktopGroupSendJournalStore({userDataRoot:otherRoot});
+    const otherRoot=fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),"shoggoth-group-journal-import-"))),other=new DesktopGroupSendJournalStore({userDataRoot:otherRoot});
     try{await other.open();await other.importLegacy({sends:[record],drafts:[draft]});assert.equal((await other.read(scope)).sends[0].phase,"needs_verification");
       const saved=await other.saveComposer({...scope,draftId:"draft",revision:2,composer:compose("B"),expectedStorageRevision:draft.storageRevision});await other.importLegacy({sends:[record],drafts:[draft]});assert.equal((await other.read(scope)).draft.storageRevision,saved.storageRevision);
     }finally{await other.close();fs.rmSync(otherRoot,{recursive:true,force:true})}
@@ -290,5 +290,113 @@ test("IPC verifies exact main frame, current authority and accepted receipts thr
     owner="other-owner";assert.equal((await invoke("read",scope)).error.code,"GROUP_JOURNAL_OWNER_CHANGED");
     frame.url="https://external.invalid/";assert.equal((await invoke("read",scope)).error.code,"GROUP_JOURNAL_CALLER_REQUIRED");assert.equal(calls.every(value=>value.endsWith("readonly")),true);
   }finally{ipc.dispose();await f.cleanup()}
+});
+test("bounded storage evicts oldest terminal records at MAX_SENDS=1000 in deterministic order", async () => {
+  const { groupSendPayloadDigest } = require("../app/group-send-payload");
+  const f = await fixture();
+  let reopened;
+  try {
+    const savedDraft = await f.save("active draft");
+    await f.store.close();
+    const baseTime = Date.now() - 60_000;
+    const makeRecord = (id, { phase = "observed", createdAt, lastCheckedAt }) => {
+      const inp = input(id);
+      return {
+        journalVersion: 1, key: JSON.stringify([scope.ownerScope, scope.groupId, id]),
+        ownerScope: scope.ownerScope, groupId: scope.groupId, clientMessageId: id,
+        payloadDigest: groupSendPayloadDigest({ groupId: scope.groupId, ...inp }),
+        inputSnapshot: inp, draftId: savedDraft.draftId, draftRevision: savedDraft.revision,
+        composerSnapshot: savedDraft.composer, attachmentRefs: [], phase, revision: 2,
+        createdAt, lastCheckedAt, lastError: null,
+        acceptedMessageId: phase === "observed" ? `msg-${id}` : null,
+        acceptedSeq: phase === "observed" ? 1 : null, discussionId: null,
+      };
+    };
+    // Seed 1000 terminal records with deterministic tie-break ordering:
+    // 1) tie-a and tie-b share lastCheckedAt and createdAt -> tie-a evicted first (key asc)
+    // 2) created-older has same lastCheckedAt as tie-a/tie-b but smaller createdAt -> evicted even earlier
+    // 3) rejected-null has lastCheckedAt: null, createdAt even older -> evicted very first
+    const sends = [
+      makeRecord("tie-b", { phase: "observed", createdAt: baseTime + 10, lastCheckedAt: baseTime + 50 }),
+      makeRecord("tie-a", { phase: "observed", createdAt: baseTime + 10, lastCheckedAt: baseTime + 50 }),
+      makeRecord("created-older", { phase: "observed", createdAt: baseTime + 5, lastCheckedAt: baseTime + 50 }),
+      makeRecord("rejected-null", { phase: "rejected", createdAt: baseTime + 1, lastCheckedAt: null }),
+    ];
+    for (let i = 4; i < 1000; i++) {
+      sends.push(makeRecord(`term-${String(i).padStart(4, "0")}`, { phase: "observed", createdAt: baseTime + 100 + i, lastCheckedAt: baseTime + 100 + i }));
+    }
+    const state = JSON.parse(fs.readFileSync(f.file, "utf8"));
+    state.sends = sends;
+    fs.writeFileSync(f.file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+
+    reopened = new DesktopGroupSendJournalStore({ userDataRoot: f.root });
+    await reopened.open();
+    assert.equal((await reopened.read(scope)).sends.length, 1000);
+
+    // Prepare 3 new sends: should evict rejected-null, created-older, tie-a in exact order, keeping tie-b.
+    for (const id of ["new-1", "new-2", "new-3"]) {
+      const prepared = await reopened.prepare({ ...scope, inputSnapshot: input(id), draft: savedDraft });
+      assert.equal(prepared.clientMessageId, id);
+    }
+    const after = await reopened.read(scope);
+    assert.equal(after.sends.length, 1000);
+    const ids = new Set(after.sends.map(row => row.clientMessageId));
+    assert.equal(ids.has("rejected-null"), false, "oldest terminal (lastCheckedAt ?? createdAt) evicted first");
+    assert.equal(ids.has("created-older"), false, "createdAt tie-breaker evicted second");
+    assert.equal(ids.has("tie-a"), false, "lexicographical key tie-breaker evicted third");
+    assert.equal(ids.has("tie-b"), true, "later key retained");
+    assert.equal(ids.has("new-1") && ids.has("new-2") && ids.has("new-3"), true, "all new sends persisted");
+  } finally { await reopened?.close(); await f.cleanup(); }
+});
+test("bounded storage evicts only oldest terminal records on byte-limit overflow and protects non-terminal records", async () => {
+  const { groupSendPayloadDigest } = require("../app/group-send-payload");
+  const byteLimit = 14000;
+  const f = await fixture({ limits: { records: 20, bytes: byteLimit, entryBytes: 8000 } });
+  let reopened;
+  try {
+    const savedDraft = await f.save("protected draft");
+    await f.store.close();
+    const baseTime = Date.now() - 30_000;
+    const makeRow = (id, phase, bodySize, ts) => {
+      const inp = { ...input(id), body: "x".repeat(bodySize) };
+      return {
+        journalVersion: 1, key: JSON.stringify([scope.ownerScope, scope.groupId, id]),
+        ownerScope: scope.ownerScope, groupId: scope.groupId, clientMessageId: id,
+        payloadDigest: groupSendPayloadDigest({ groupId: scope.groupId, ...inp }),
+        inputSnapshot: inp, draftId: savedDraft.draftId, draftRevision: savedDraft.revision,
+        composerSnapshot: savedDraft.composer, attachmentRefs: [], phase, revision: 1,
+        createdAt: ts, lastCheckedAt: phase === "observed" ? ts : null, lastError: null,
+        acceptedMessageId: phase === "observed" ? `m-${id}` : null,
+        acceptedSeq: phase === "observed" ? 1 : null, discussionId: null,
+      };
+    };
+    const state = JSON.parse(fs.readFileSync(f.file, "utf8"));
+    state.sends = [
+      makeRow("term-old-1", "observed", 2500, baseTime + 1),
+      makeRow("term-old-2", "rejected", 2500, baseTime + 2),
+      makeRow("nonterm-submitting", "submitting", 1500, baseTime + 3),
+      makeRow("nonterm-verify", "needs_verification", 1500, baseTime + 4),
+      makeRow("term-newest", "observed", 1500, baseTime + 5),
+    ];
+    fs.writeFileSync(f.file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+
+    reopened = new DesktopGroupSendJournalStore({ userDataRoot: f.root, limits: { records: 20, bytes: byteLimit, entryBytes: 8000 } });
+    await reopened.open();
+    // Adding a 3500-byte send exceeds 14000 bytes -> must evict term-old-1 (and term-old-2 if needed), never non-terminal records.
+    await reopened.prepare({ ...scope, inputSnapshot: { ...input("new-large"), body: "y".repeat(3500) }, draft: savedDraft });
+    const after = await reopened.read(scope);
+    const ids = new Set(after.sends.map(row => row.clientMessageId));
+    assert.equal(ids.has("term-old-1"), false, "oldest large terminal evicted");
+    assert.equal(ids.has("nonterm-submitting"), true, "submitting record protected");
+    assert.equal(ids.has("nonterm-verify"), true, "needs_verification record protected");
+    assert.equal(ids.has("new-large"), true, "new send committed");
+    assert.equal(after.draft.composer.text, "protected draft", "draft protected");
+    assert.ok(fs.statSync(f.file).size <= byteLimit + 1);
+
+    // Now try adding a send so large that even after evicting all remaining terminal records, non-terminal records + new send exceed byteLimit.
+    const beforeFail = fs.readFileSync(f.file);
+    await assert.rejects(reopened.prepare({ ...scope, inputSnapshot: { ...input("too-big-total"), body: "z".repeat(6500) }, draft: savedDraft }), { code: "GROUP_JOURNAL_FULL" });
+    assert.deepEqual(fs.readFileSync(f.file), beforeFail, "disk file unchanged on fail-closed GROUP_JOURNAL_FULL");
+  } finally { await reopened?.close(); await f.cleanup(); }
 });
 (async()=>{for(const {name,run} of tests){await run();console.log("PASS "+name)}console.log(`desktop group send journal: ${tests.length}/${tests.length}; Provider / group execution calls 0`)})().catch(error=>{console.error(error);process.exitCode=1});

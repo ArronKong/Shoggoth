@@ -14,6 +14,12 @@ const part = value => typeof value === "string" && value.length > 0 && value.len
 const number = value => Number.isSafeInteger(value) && value >= 0;
 const emptyComposer = () => ({ text: "", mentionIds: [], replyTo: null, replyTask: null, requestRef: null, newRequest: false, summaryMemberId: "", files: [] });
 const terminal = row => row.phase === "observed" || row.phase === "rejected";
+function compareTerminalSend(a, b) {
+  const aTime = a.lastCheckedAt ?? a.createdAt, bTime = b.lastCheckedAt ?? b.createdAt;
+  if (aTime !== bTime) return aTime - bTime;
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+}
 const clone = value => JSON.parse(JSON.stringify(value));
 const failure = code => Object.assign(new Error(code), { code });
 function closed(value, required, optional = []) {
@@ -218,7 +224,23 @@ class DesktopGroupSendJournalStore {
     return guarded;
   }
   bounded(state, prune = true) {
-    if (prune) state.sends = state.sends.filter(row => !terminal(row) || Date.now() - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
+    if (prune) {
+      const now = Date.now();
+      state.sends = state.sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
+      let totalBytes = Buffer.byteLength(JSON.stringify(state));
+      if (state.sends.length > this.limits.records || totalBytes > this.limits.bytes) {
+        const evictable = state.sends.filter(terminal).sort(compareTerminalSend);
+        const evictedKeys = new Set();
+        let remainingCount = state.sends.length;
+        for (const candidate of evictable) {
+          if (remainingCount <= this.limits.records && totalBytes <= this.limits.bytes) break;
+          evictedKeys.add(candidate.key);
+          totalBytes -= Buffer.byteLength(JSON.stringify(candidate)) + (remainingCount > 1 ? 1 : 0);
+          remainingCount--;
+        }
+        if (evictedKeys.size > 0) state.sends = state.sends.filter(row => !evictedKeys.has(row.key));
+      }
+    }
     if (state.sends.length > this.limits.records || state.drafts.length > this.limits.drafts
       || [...state.sends, ...state.drafts].some(row => Buffer.byteLength(JSON.stringify(row)) > this.limits.entryBytes)
       || Buffer.byteLength(JSON.stringify(state)) > this.limits.bytes) throw failure("GROUP_JOURNAL_FULL");

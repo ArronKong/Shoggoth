@@ -54,3 +54,47 @@ test("authority backup excludes lease evidence and restore preserves current no-
  const records=JSON.parse(fs.readFileSync(path.join(destination,name))).receipts;assert.equal(records["mcp-request-one"].status,"unknown");assert.equal(records["mcp-request-two"].status,"unknown");assert.deepEqual(fs.readFileSync(path.join(f.stateDir,name)),before);
  const lease=acquireMcpConnectionAckLease({paths:f.paths});lease.release();
 });
+test("restore merge overflow evicts oldest accepted receipts first while preserving current unknown and rejecting conflicts",t=>{
+ const f=fixture(t);
+ const now=1_800_000_000_000;
+ const make=(status,ts,char="a")=>({fingerprint:char.repeat(64),sessionKey:"agent:a:chat",status,createdAt:ts,updatedAt:ts});
+ const staged={},current={};
+ // 900 accepted in historical backup + 200 current (100 accepted + 100 pending/unknown) = 1100 merged (>1024)
+ for(let i=0;i<900;i++)staged[`mcp-request-bak-${String(i).padStart(4,"0")}`]=make("accepted",now-5000+i,"a");
+ for(let i=0;i<100;i++)current[`mcp-request-cur-acc-${String(i).padStart(4,"0")}`]=make("accepted",now-1000+i,"b");
+ for(let i=0;i<50;i++)current[`mcp-request-cur-pend-${String(i).padStart(4,"0")}`]=make("pending",now-500+i,"c");
+ for(let i=0;i<50;i++)current[`mcp-request-cur-unk-${String(i).padStart(4,"0")}`]=make("unknown",now-400+i,"d");
+ f.write(f.stagedStateDir,staged);f.write(f.stateDir,current);
+ const overlay=prepareMcpConnectionAckRestore({paths:f.paths,stagedStateDir:f.stagedStateDir,now:()=>now});
+ try{
+  assert.equal(overlay.restoredCount,1024);
+  const restored=JSON.parse(fs.readFileSync(path.join(f.stagedStateDir,name),"utf8")).receipts;
+  assert.equal(Object.keys(restored).length,1024);
+  // Oldest 76 backup accepted receipts (0..75) must be evicted; 76..899 retained.
+  assert.equal("mcp-request-bak-0000" in restored,false);
+  assert.equal("mcp-request-bak-0075" in restored,false);
+  assert.equal("mcp-request-bak-0076" in restored,true);
+  // All current pending (->unknown) and unknown receipts must be preserved.
+  for(let i=0;i<50;i++){
+    assert.equal(restored[`mcp-request-cur-pend-${String(i).padStart(4,"0")}`].status,"unknown");
+    assert.equal(restored[`mcp-request-cur-unk-${String(i).padStart(4,"0")}`].status,"unknown");
+  }
+ }finally{overlay.release();}
+
+ // Conflict still rejected even when merged count exceeds 1024.
+ staged["mcp-request-cur-unk-0000"]={...make("accepted",now-9000,"e"),sessionKey:"agent:other:chat"};
+ f.write(f.stagedStateDir,staged);
+ const beforeConflict=fs.readFileSync(path.join(f.stagedStateDir,name));
+ assert.throws(()=>prepareMcpConnectionAckRestore({paths:f.paths,stagedStateDir:f.stagedStateDir,now:()=>now}),{code:"MCP_CONNECTION_ACK_RESTORE_CONFLICT"});
+ assert.deepEqual(fs.readFileSync(path.join(f.stagedStateDir,name)),beforeConflict);
+
+ // Fail-closed when merged protected unknown receipts exceed 1024.
+ const protectedStaged={},protectedCurrent={};
+ for(let i=0;i<600;i++)protectedStaged[`mcp-request-p-bak-${String(i).padStart(4,"0")}`]=make("unknown",now-1000+i,"a");
+ for(let i=0;i<500;i++)protectedCurrent[`mcp-request-p-cur-${String(i).padStart(4,"0")}`]=make("pending",now-1000+i,"b");
+ f.write(f.stagedStateDir,protectedStaged);f.write(f.stateDir,protectedCurrent);
+ const beforeFull=fs.readFileSync(path.join(f.stagedStateDir,name));
+ assert.throws(()=>prepareMcpConnectionAckRestore({paths:f.paths,stagedStateDir:f.stagedStateDir,now:()=>now}),{code:"MCP_CONNECTION_ACK_CAPACITY"});
+ assert.deepEqual(fs.readFileSync(path.join(f.stagedStateDir,name)),beforeFull);
+ const lease=acquireMcpConnectionAckLease({paths:f.paths});lease.release();
+});
