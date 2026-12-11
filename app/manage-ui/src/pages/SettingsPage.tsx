@@ -14,12 +14,14 @@ import type {
   StandingGrantList,
 } from "../types";
 import {
+  desktopBackgroundRestartAvailable,
   getConfig,
   getLanDiscovery,
   getShoggothProductStatus,
   getStatus,
   getRuntimeStatuses,
   listStandingGrants,
+  reloadDesktopComputerPermissions,
   revokeStandingGrant,
   runShoggothBackgroundAction,
   setLanDiscovery,
@@ -160,7 +162,7 @@ export default function SettingsPage() {
   const shoggothStatusRef = useRef(shoggothStatus);
   shoggothStatusRef.current = shoggothStatus;
   const [shoggothError, setShoggothError] = useState(false);
-  const [shoggothBusy, setShoggothBusy] = useState<"install" | "start" | "stop" | "repair" | null>(null);
+  const [shoggothBusy, setShoggothBusy] = useState<"install" | "start" | "stop" | "repair" | "restart" | null>(null);
   const serviceRetrySequence = useRef(0);
   const [loading, setLoading] = useState(true);
   const [themeLoaded, setThemeLoaded] = useState(false);
@@ -393,12 +395,18 @@ export default function SettingsPage() {
     });
   }, [lifecycleGuard]);
 
-  const runShoggothAction = async (action: "install" | "start" | "stop" | "repair") => {
+  const runShoggothAction = async (action: "install" | "start" | "stop" | "repair" | "restart") => {
     if (action === "stop") { setStopDialogOpen(true); return; }
     serviceRetrySequence.current += 1;
     setShoggothBusy(action);
     try {
-      const next = await runShoggothBackgroundAction(action);
+      let next: ShoggothProductStatus;
+      if (action === "restart") {
+        await reloadDesktopComputerPermissions();
+        next = await getShoggothProductStatus();
+      } else {
+        next = await runShoggothBackgroundAction(action);
+      }
       if (!lifecycleGuard.isMounted()) return;
       setShoggothStatus(next);
       setShoggothError(false);
@@ -418,8 +426,8 @@ export default function SettingsPage() {
           }
         }
       }
-      toast.success(t("settings.shoggothActionDone"));
-    } catch {
+      toast.success(t(action === "restart" ? "common.agentServiceRestarted" : "settings.shoggothActionDone"));
+    } catch (cause) {
       if (!lifecycleGuard.isMounted()) return;
       // launchctl 的 stop/repair 是异步收敛：动作响应可能在权威状态已经变化后
       // 仍返回失败。立即回读一次，让页面保留“启动/重新连接”出口；错误 toast
@@ -433,7 +441,13 @@ export default function SettingsPage() {
         if (!lifecycleGuard.isMounted()) return;
         setShoggothError(true);
       }
-      toast.error(t("settings.shoggothActionFailed"));
+      if (action === "restart") {
+        const code = (cause as { code?: string })?.code;
+        toast.error(t(code === "COMPUTER_PERMISSION_RELOAD_BUSY"
+          ? "settings.computerUse.reloadBusy" : "settings.computerUse.reloadFailed"));
+      } else {
+        toast.error(t("settings.shoggothActionFailed"));
+      }
     } finally {
       if (lifecycleGuard.isMounted()) setShoggothBusy(null);
     }
@@ -1008,6 +1022,7 @@ export default function SettingsPage() {
               </header>
               <ServiceSettings
                 status={shoggothStatus} error={shoggothError} busy={shoggothBusy}
+                canRestart={desktopBackgroundRestartAvailable()}
                 onRetry={shoggothRetry} onAction={(action) => void runShoggothAction(action)}
                 dependents={dependentChips}
                 quitSetting={(shoggothStatus?.background.supported || cfg.stopBackendOnQuit) && <div className="settings-service-quit">

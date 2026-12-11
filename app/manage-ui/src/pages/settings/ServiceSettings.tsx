@@ -2,15 +2,16 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ShoggothProductStatus } from "../../types";
 
-type ServiceAction = "install" | "start" | "stop" | "repair";
+export type ServiceAction = "install" | "start" | "stop" | "repair" | "restart";
 
 // The background service is shared by every connection (tasks, schedules and
 // cross-agent collaboration for OpenClaw and Hermes run through it), so it
 // stays in its own card after the backend connections.
-export default function ServiceSettings({ status, error, busy, onRetry, onAction, dependents, quitSetting }: {
+export default function ServiceSettings({ status, error, busy, canRestart = false, onRetry, onAction, dependents, quitSetting }: {
   status: ShoggothProductStatus | null;
   error: boolean;
   busy: ServiceAction | null;
+  canRestart?: boolean;
   onRetry: () => void;
   onAction: (action: ServiceAction) => void;
   /** The connections that rely on this service, shown as a row of chips. */
@@ -49,6 +50,7 @@ export default function ServiceSettings({ status, error, busy, onRetry, onAction
             {background?.supported && !background.installed && action("install", "settings.shoggothInstall", true)}
             {background?.supported && background.installed && !background.loaded && action("start", "settings.shoggothStart", true)}
             {background?.supported && background.loaded && !status.service.healthy && !background.needsRepair && action("repair", "settings.reconnect", true)}
+            {canRestart && action("restart", "settings.shoggothRestart")}
             {background?.supported && background.loaded && action("stop", "settings.shoggothStop")}
             {background?.supported && background.needsRepair && action("repair", "settings.shoggothRepair", true)}
           </div>

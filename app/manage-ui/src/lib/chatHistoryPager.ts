@@ -1,3 +1,5 @@
+import i18next from "../i18n";
+
 export const CHAT_HISTORY_PAGE_SIZE = 50;
 export interface HistoryTransportPage<T> {
   messages: T[];
@@ -22,7 +24,8 @@ interface HistoryState<T> {
   expanded: boolean;
   token: string;
 }
-const failure = () => new Error("无法完整读取历史，请重试");
+const failure = (code = "CHAT_HISTORY_READ_INCOMPLETE") =>
+  Object.assign(new Error(i18next.t("apiErrors.chatHistoryReadIncomplete")), { code });
 
 function utf8ByteLength(text: string): number {
   let bytes = 0;
@@ -96,7 +99,7 @@ export function createChatHistoryPager<T>(deps: {
     if (!Array.isArray(page?.messages) || typeof page.hasMore !== "boolean"
       || typeof page.sourceId !== "string" || !page.sourceId
       || (page.hasMore ? typeof page.nextCursor !== "string" || !page.nextCursor : page.nextCursor !== null)) throw failure();
-    if (state.sourceId && state.sourceId !== page.sourceId) throw Object.assign(failure(), { code: "CHAT_HISTORY_CURSOR_INVALID" });
+    if (state.sourceId && state.sourceId !== page.sourceId) throw failure("CHAT_HISTORY_CURSOR_INVALID");
     read.bytes += utf8ByteLength(JSON.stringify(page.messages));
     if (read.bytes > 8 * 1024 * 1024) throw failure();
     if (page.hasMore && (page.nextCursor === state.cursor || read.cursors.has(page.nextCursor!))) throw failure();

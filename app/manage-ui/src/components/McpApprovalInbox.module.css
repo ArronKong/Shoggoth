@@ -1,2 +1,14 @@
 .notice { position: fixed; z-index: 110; right: 24px; bottom: 24px; border: 1px solid var(--ui-hairline); border-radius: 12px; background: var(--ui-surface-1); color: var(--ui-text-1); padding: 12px 18px; font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 5px 24px color-mix(in srgb, var(--ui-text-1) 10%, transparent); }
+.queueNav { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; }
+.queueCount { font-size: 13px; font-weight: 500; color: var(--ui-text-2); margin-right: 4px; white-space: nowrap; }
+.queueBtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ui-text-2); cursor: pointer; }
+.queueBtn:hover:not(:disabled) { background: var(--ui-surface-2); color: var(--ui-text-1); }
+.queueBtn:disabled { opacity: .35; cursor: default; }
+.techDetails { margin-top: 10px; font-size: 12px; color: var(--ui-text-2); }
+.techDetails summary { cursor: pointer; user-select: none; font-weight: 500; }
+.techList { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--ui-surface-2); border: 1px solid var(--ui-hairline); display: grid; gap: 4px; }
+.techList > div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.techList dt { color: var(--ui-text-2); min-width: 72px; font-size: 11px; }
+.techList dd { margin: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--ui-text-1); word-break: break-all; }
+.autoAdvanceHint { margin: 10px 0 0; text-align: right; font-size: 12px; color: var(--ui-text-2); }
 @media (max-width: 680px) { .notice { right: 16px; bottom: 16px; max-width: calc(100vw - 32px); } }

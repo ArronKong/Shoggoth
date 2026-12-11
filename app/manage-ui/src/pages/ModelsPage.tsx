@@ -1532,12 +1532,12 @@ export default function ModelsPage() {
                       {customByCatalogId.has(customKey(m.provider, m.id)) && <span className="tag">{t("models.customTag")}</span>}
                       {m.reasoning && <span className="tag tag-reason">{t("common.reasoning")}</span>}
                       {typeof m.contextWindow === "number" && m.contextWindow > 0 && (
-                        <span className="tag">{Math.round(m.contextWindow / 1000)}K ctx</span>
+                        <span className="tag">{t("models.contextShort", { k: Math.round(m.contextWindow / 1000) })}</span>
                       )}
                       {m.pricing?.free && <span className="tag">{t("models.free")}</span>}
                       {!m.pricing?.free && m.pricing?.input && (
-                        <span className="tag" title={`in ${m.pricing.input} · out ${m.pricing.output || "—"} / Mtok`}>
-                          {m.pricing.input}/M
+                        <span className="tag" title={t("models.pricingTooltip", { input: m.pricing.input, output: m.pricing.output || "—" })}>
+                          {t("models.pricingInputShort", { input: m.pricing.input })}
                         </span>
                       )}
                     </div>
@@ -1594,7 +1594,7 @@ export default function ModelsPage() {
               </DetailRow>
               {typeof selected.contextWindow === "number" && selected.contextWindow > 0 && (
                 <DetailRow label={t("models.contextWindow")}>
-                  {selected.contextWindow.toLocaleString()} tokens
+                  {t("models.contextTokens", { count: selected.contextWindow.toLocaleString() })}
                 </DetailRow>
               )}
               <DetailRow label={t("models.reasoningModel")}>{selected.reasoning ? t("models.yes") : t("models.no")}</DetailRow>
@@ -1604,8 +1604,16 @@ export default function ModelsPage() {
                     t("models.free")
                   ) : (
                     <span className="mono">
-                      in {selected.pricing.input || "—"} · out {selected.pricing.output || "—"}
-                      {selected.pricing.cache ? ` · cache ${selected.pricing.cache}` : ""} / Mtok
+                      {selected.pricing.cache
+                        ? t("models.pricingDetailWithCache", {
+                          input: selected.pricing.input || "—",
+                          output: selected.pricing.output || "—",
+                          cache: selected.pricing.cache,
+                        })
+                        : t("models.pricingDetail", {
+                          input: selected.pricing.input || "—",
+                          output: selected.pricing.output || "—",
+                        })}
                     </span>
                   )}
                 </DetailRow>
