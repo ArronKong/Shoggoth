@@ -15,6 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { startStaticServer } = require("./static-server");
 const { revealHostPath } = require("./host-path-reveal");
+const { resolveSafeOpenPath } = require("./host-path-open");
 const { createDesktopSystemIssueReporter } = require("./desktop-system-issue");
 const { resolveDesktopProxyPort } = require("./desktop-dev-proxy-port");
 const { assertUiHostOpsCoverage } = require("./host-capability-manifest");
@@ -448,10 +449,12 @@ const hostOps = {
   // only the shell expands — do it here, the host owns filesystem semantics.
   // Resolves to "" on success / an error message on failure (shell.openPath).
   openPath: async (p) => {
-    const raw = String(p || "");
-    if (!raw) return "empty path";
-    const abs = raw === "~" || raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(1)) : raw;
-    try { return await shell.openPath(abs); } catch (e) { return e?.message || String(e); }
+    const resolved = resolveSafeOpenPath(p, {
+      homeDir: os.homedir(),
+      userDataRoot: app.getPath("userData"),
+    });
+    if (!resolved.ok) return resolved.error;
+    try { return await shell.openPath(resolved.path); } catch (e) { return e?.message || String(e); }
   },
   openExternal: async (url) => {
     if (typeof url === "string" && /^https?:\/\//i.test(url)) { await shell.openExternal(url); return true; }

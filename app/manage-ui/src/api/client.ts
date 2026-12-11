@@ -2299,12 +2299,33 @@ export function locateManagedAgentFile(backend: string, id: string, fileId: stri
   return jsonFetch<{ path: string }>(agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}/locate`), { method: "POST" });
 }
 
+const DISALLOWED_OPEN_PATH_EXTENSIONS = new Set([
+  ".command", ".terminal", ".sh", ".bash", ".zsh", ".csh", ".ksh", ".fish", ".tool",
+  ".dmg", ".pkg", ".mpkg", ".app", ".bundle", ".framework", ".prefpane",
+  ".scpt", ".scptd", ".applescript", ".workflow", ".action",
+  ".inetloc", ".webloc", ".fileloc", ".mobileconfig",
+  ".exe", ".bat", ".cmd", ".com", ".msi", ".ps1", ".vbs", ".jar", ".jnlp", ".desktop",
+]);
+
+function hasDisallowedOpenExtension(target: string | null | undefined): boolean {
+  if (!target) return false;
+  const normalized = target.replace(/[/\\]+$/, "");
+  const slash = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
+  const base = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return DISALLOWED_OPEN_PATH_EXTENSIONS.has(base.slice(dot).toLowerCase());
+}
+
 export async function revealManagedAgentFile(backend: string, id: string, fileId: string, open = false) {
   if (open) {
     const { file, path } = await getManagedAgentFile(backend, id, fileId);
     if (!path) throw new ApiError("The file is no longer available.", {
       status: 404, code: file.status === "deleted" ? "AGENT_FILE_DELETED" : "AGENT_FILE_MISSING",
     });
+    if (hasDisallowedOpenExtension(path) || hasDisallowedOpenExtension(file.name)) {
+      return revealPath(path);
+    }
     return openPath(path);
   }
   const { path } = await locateManagedAgentFile(backend, id, fileId);
