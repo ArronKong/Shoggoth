@@ -36,7 +36,53 @@ function stable(value) {
     .map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
   return JSON.stringify(value);
 }
-function fail(code = "CHECKPOINT_INVALID") { throw serviceError(code, "会话摘要无效或原文已变化"); }
+const MAX_SUMMARY_BYTES = 16 * 1024;
+const MAX_SUMMARY_RAW_BYTES = 32 * 1024;
+const MAX_SUMMARY_ITEMS_PER_FIELD = 64;
+const MAX_SUMMARY_ITEM_BYTES = 4096;
+const SUMMARY_SECRET_PATTERNS = Object.freeze([
+  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/giu,
+  /\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b/giu,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu,
+  /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu,
+]);
+const SUMMARY_OTP_PATTERN = /\b\d{6}\b.*(?:验证码|verification code|otp)|(?:验证码|verification code|otp).*\b\d{6}\b/iu;
+const SUMMARY_ASSIGNED_SECRET = /(\b(?:token|api[_-]?key|secret|password|authorization)\s*[:=]\s*)([^\r\n]{8,})/giu;
+function fail(code = "CHECKPOINT_INVALID", reason = null) {
+  const error = serviceError(code, reason ? `会话摘要无效或原文已变化: ${reason}` : "会话摘要无效或原文已变化");
+  if (reason) error.validationReason = reason;
+  throw error;
+}
+function truncateUtf8(text, maxBytes) {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  if (maxBytes <= 3) return "";
+  const ellipsis = "…";
+  const target = maxBytes - Buffer.byteLength(ellipsis);
+  let out = "", bytes = 0;
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch);
+    if (bytes + chBytes > target) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out.trimEnd() ? `${out.trimEnd()}${ellipsis}` : ellipsis;
+}
+function scrubSummarySecrets(text) {
+  if (!hasSecret(text)) return text;
+  let scrubbed = text;
+  for (const pattern of SUMMARY_SECRET_PATTERNS) {
+    scrubbed = scrubbed.replace(pattern, "<redacted>");
+  }
+  if (SUMMARY_OTP_PATTERN.test(scrubbed)) {
+    scrubbed = scrubbed.replace(/\b\d{6}\b/gu, "<redacted>");
+  }
+  if (hasSecret(scrubbed)) {
+    scrubbed = scrubbed.replace(SUMMARY_ASSIGNED_SECRET, (full, prefix) =>
+      hasSecret(full) ? `${prefix}<redacted>` : full);
+  }
+  if (hasSecret(scrubbed)) return "<redacted>";
+  return scrubbed;
+}
 // A new memory item reaches a continuing native session through the current
 // memory block, so it does not invalidate earlier context. Only an edit,
 // removal or retirement of an existing item does. Records written before
@@ -51,14 +97,109 @@ function exact(value, fields) {
   return value && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
-function validateSummary(value) {
-  if (!exact(value, SUMMARY_FIELDS)) fail();
-  for (const field of SUMMARY_FIELDS) {
-    if (!Array.isArray(value[field]) || value[field].length > 64
-      || value[field].some(text => typeof text !== "string" || !text.trim() || !text.isWellFormed()
-        || text.includes("\0") || Buffer.byteLength(text) > 4096 || hasSecret(text))) fail();
+function trimSummaryToBudget(summary, maxBytes = MAX_SUMMARY_BYTES) {
+  if (Buffer.byteLength(stable(summary)) <= maxBytes) return summary;
+  // Pass 1: Deterministically shorten verbose entries down to progressively smaller caps.
+  for (const cap of [2048, 1024, 512, 256, 128, 64]) {
+    let changed = false;
+    for (const field of SUMMARY_FIELDS) {
+      summary[field] = summary[field].map(item => {
+        if (Buffer.byteLength(item) <= cap) return item;
+        changed = true;
+        return truncateUtf8(item, cap);
+      });
+    }
+    if (changed && Buffer.byteLength(stable(summary)) <= maxBytes) return summary;
   }
-  if (Buffer.byteLength(stable(value)) > 16 * 1024) fail("CHECKPOINT_SUMMARY_TOO_LARGE");
+  // Pass 2: If still slightly over budget, drop tail entries from the largest arrays
+  // deterministically (keeping at least 1 entry per non-empty field while possible).
+  while (Buffer.byteLength(stable(summary)) > maxBytes) {
+    let targetField = null, maxLen = 1;
+    for (const field of SUMMARY_FIELDS) {
+      if (summary[field].length > maxLen) {
+        maxLen = summary[field].length;
+        targetField = field;
+      }
+    }
+    if (!targetField) {
+      for (const field of SUMMARY_FIELDS) {
+        if (summary[field].length > 0) {
+          targetField = field;
+          break;
+        }
+      }
+    }
+    if (!targetField) break;
+    summary[targetField].pop();
+  }
+  return summary;
+}
+function normalizeSummary(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || Object.getPrototypeOf(value) !== Object.prototype) {
+    fail("CHECKPOINT_INVALID", "summary must be a plain JSON object");
+  }
+  if (!SUMMARY_FIELDS.some(field => Object.hasOwn(value, field))) {
+    fail("CHECKPOINT_INVALID", `summary object must contain at least one required field (${SUMMARY_FIELDS.join(", ")})`);
+  }
+  const normalized = {};
+  for (const field of SUMMARY_FIELDS) {
+    const raw = Object.hasOwn(value, field) ? value[field] : undefined;
+    if (raw === undefined || raw === null) {
+      normalized[field] = [];
+      continue;
+    }
+    let items;
+    if (typeof raw === "string") {
+      items = [raw];
+    } else if (Array.isArray(raw)) {
+      items = raw;
+    } else {
+      fail("CHECKPOINT_INVALID", `field "${field}" must be an array of strings`);
+    }
+    const cleaned = [];
+    for (const entry of items) {
+      if (entry === null || entry === undefined) continue;
+      if (typeof entry !== "string") {
+        fail("CHECKPOINT_INVALID", `field "${field}" must only contain strings`);
+      }
+      let text = entry.replace(/\0/gu, "");
+      if (typeof text.toWellFormed === "function") text = text.toWellFormed();
+      text = text.trim();
+      if (!text) continue;
+      text = scrubSummarySecrets(text);
+      text = truncateUtf8(text, MAX_SUMMARY_ITEM_BYTES);
+      if (!text.trim()) continue;
+      cleaned.push(text);
+      if (cleaned.length >= MAX_SUMMARY_ITEMS_PER_FIELD) break;
+    }
+    normalized[field] = cleaned;
+  }
+  const rawBytes = Buffer.byteLength(stable(normalized));
+  if (rawBytes > MAX_SUMMARY_BYTES && rawBytes <= MAX_SUMMARY_RAW_BYTES) {
+    trimSummaryToBudget(normalized, MAX_SUMMARY_BYTES);
+  }
+  return validateSummary(normalized);
+}
+function validateSummary(value) {
+  if (!exact(value, SUMMARY_FIELDS)) {
+    fail("CHECKPOINT_INVALID", `summary must be a plain object with exact fields: ${SUMMARY_FIELDS.join(", ")}`);
+  }
+  for (const field of SUMMARY_FIELDS) {
+    if (!Array.isArray(value[field])) fail("CHECKPOINT_INVALID", `field "${field}" must be an array`);
+    if (value[field].length > MAX_SUMMARY_ITEMS_PER_FIELD) {
+      fail("CHECKPOINT_INVALID", `field "${field}" exceeds ${MAX_SUMMARY_ITEMS_PER_FIELD} items`);
+    }
+    for (const text of value[field]) {
+      if (typeof text !== "string" || !text.trim() || !text.isWellFormed()
+        || text.includes("\0") || Buffer.byteLength(text) > MAX_SUMMARY_ITEM_BYTES || hasSecret(text)) {
+        fail("CHECKPOINT_INVALID", `field "${field}" contains an invalid or disallowed entry`);
+      }
+    }
+  }
+  if (Buffer.byteLength(stable(value)) > MAX_SUMMARY_BYTES) {
+    fail("CHECKPOINT_SUMMARY_TOO_LARGE", `serialized summary exceeds ${MAX_SUMMARY_BYTES} bytes`);
+  }
   return structuredClone(value);
 }
 
@@ -624,4 +765,4 @@ class ConversationCheckpointStore {
 }
 
 module.exports = { ConversationCheckpointStore, CHECKPOINT_VERSION, SUMMARY_FIELDS, MAX_CHECKPOINT_BYTES,
-  validateSummary, validateCheckpoint, coveredTranscript, revocationVisibility };
+  normalizeSummary, scrubSummarySecrets, validateSummary, validateCheckpoint, coveredTranscript, revocationVisibility };
