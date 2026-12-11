@@ -291,7 +291,7 @@ function normalizeConfig(parsed) {
     openclawPluginHostMode: p.openclawPluginHostMode === "managed" ? "managed" : "existing",
     hermesPluginHostMode: p.hermesPluginHostMode === "managed" ? "managed" : "existing",
     locale: SUPPORTED_LOCALES.has(localeRaw) ? localeRaw : "",
-    theme: p.theme === "dark" || p.theme === "system" ? p.theme : "light",
+    theme: p.theme === "light" || p.theme === "dark" || p.theme === "system" ? p.theme : "system",
     appIcon: APP_ICON_IDS.includes(p.appIcon) ? p.appIcon : DEFAULT_APP_ICON,
     autoAppUpdates: p.autoAppUpdates === true,
     stopBackendOnQuit: p.stopBackendOnQuit === true,
