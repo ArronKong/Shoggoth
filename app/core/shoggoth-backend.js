@@ -4314,6 +4314,8 @@ class ShoggothBackend extends AgentBackend {
   _clearSessionRuntime(sessionKey, runId = null) {
     const active = this._activeBySession.get(sessionKey);
     if (runId === null || active?.runId === runId) this._activeBySession.delete(sessionKey);
+    const accepted = this._acceptedChatOperations.get(sessionKey);
+    if (runId === null || accepted?.runId === runId) this._acceptedChatOperations.delete(sessionKey);
     for (const [requestId, record] of this._promptByRequest) {
       if (record.sessionKey === sessionKey && (runId === null || record.runId === runId)) {
         this._promptByRequest.delete(requestId);
@@ -8383,6 +8385,9 @@ class ShoggothBackend extends AgentBackend {
       recall?.stop(false);
       removeAbort?.();
       this._polls.delete(poll);
+      if (this._acceptedChatOperations.get(sessionKey)?.operationId === operationId) {
+        this._acceptedChatOperations.delete(sessionKey);
+      }
     }
   }
 
@@ -9277,13 +9282,18 @@ class ShoggothBackend extends AgentBackend {
       return { stateAuthority: "native-service", status: "terminal", runId: run.id, runStatus: run.status };
     };
     const cached = runId === undefined ? this._acceptedChatOperations.get(sessionKey) : null;
-    const operationId = idempotencyKey === undefined ? cached?.operationId
-      : sendOperationId(sessionKey, idempotencyKey, this.randomUUID);
+    const explicitOperationId = idempotencyKey === undefined
+      ? null : sendOperationId(sessionKey, idempotencyKey, this.randomUUID);
+    const operationId = explicitOperationId ?? cached?.operationId ?? null;
+    const usingCachedReceipt = !explicitOperationId && !!cached;
     let active;
     if (operationId) {
-      const original = cached?.operationId === operationId && !observeOnly
-        ? { status: "accepted", receipt: cached } : await this._readChatOperation(target, operationId);
-      if (original.status === "unresolved") return observation(null);
+      const original = await this._readChatOperation(target, operationId);
+      const evictCached = () => {
+        if (cached && this._acceptedChatOperations.get(sessionKey)?.operationId === cached.operationId) {
+          this._acceptedChatOperations.delete(sessionKey);
+        }
+      };
       if (original.status === "accepted") {
         if (observeOnly) return { ...observation(null), runId: original.receipt.runId };
         const canceled = await this._call("chat.send.cancel", { operationId, sessionKey });
@@ -9297,7 +9307,17 @@ class ShoggothBackend extends AgentBackend {
         }
         return latest.status === "found" ? observation(latest.run) : { ...observation(null), runId: canceled.runId };
       }
-      active = original.run;
+      if (original.status === "found" && ACTIVE_RUN_STATUSES.has(original.run.status)) {
+        if (cached?.operationId === operationId) evictCached();
+        active = original.run;
+      } else if (usingCachedReceipt) {
+        evictCached();
+        active = await this._findActiveRun(target);
+      } else {
+        if (cached?.operationId === operationId) evictCached();
+        if (original.status === "unresolved") return observation(null);
+        active = original.run;
+      }
     } else if (runId !== undefined) {
       if (!safeString(runId, 128)) throw safeError(null, "WORK_RUN_CONTROL_MISMATCH");
       const result = await this._call("run.get", { runId });
