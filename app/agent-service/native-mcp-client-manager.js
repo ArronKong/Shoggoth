@@ -1,5 +1,6 @@
 "use strict";
 
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const { Client, StreamableHTTPClientTransport, SSEClientTransport, UnsupportedProtocolVersionError,
@@ -381,8 +382,12 @@ class RemoteMcpClient {
     this.fetch = options.fetch || require("./mcp-http-fetch").getMcpFetch(); this.headers = validatedHeaders(options.headers || {});
     this.query = validatedQueryCredentials(spec.transport, options.query);
     this.oauth = options.oauth; this.timeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
-    this.client = null; this.transport = null; this.ready = null; this.closed = false; this.activeCall = null;
-    this.queue = Promise.resolve();
+    this.client = null; this.transport = null; this.ready = null; this.closed = false;
+    this.callContext = new AsyncLocalStorage();
+    this.inFlightCalls = new Map();
+    this.activeCallCount = 0;
+    this.closeWhenDrained = false;
+    this._onClosedCallbacks = new Set();
   }
   start() { if (!this.ready) this.ready = this._start(); return this.ready; }
   async _fetch(input, init = {}, retried = false) {
@@ -397,7 +402,7 @@ class RemoteMcpClient {
       if (Array.isArray(message)) throw clientError("MCP_SERVER_REQUEST_INVALID", "MCP 批量派发未开放");
     }
     const business = message?.method === "tools/call";
-    const call = business ? this.activeCall : null;
+    const call = business ? (this.callContext.getStore() || null) : null;
     const checkingAccount = call?.checkAccount === true;
     const headers = new Headers(init.headers);
     for (const [key, value] of Object.entries(this.headers)) headers.set(key, value);
@@ -406,10 +411,12 @@ class RemoteMcpClient {
       for (const [key, value] of Object.entries(await this.oauth.authorization(this.spec.id))) headers.set(key, value);
     }
     if (business) {
-      if (!call || this.activeCall !== call || call.sent || message.params?.name !== call.name || JSON.stringify(message.params?.arguments || {}) !== call.args) throw clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用没有可重放的派发凭证");
+      if (!call || this.callContext.getStore() !== call || call.sent || message.params?.name !== call.name || JSON.stringify(message.params?.arguments || {}) !== call.args
+        || message.id === undefined || message.id === null || this.inFlightCalls.has(message.id)) throw clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用没有可重放的派发凭证");
       call.assertCurrent?.();
       call.requestId = message.id;
       call.sent = true;
+      this.inFlightCalls.set(message.id, call);
     }
     let response;
     try {
@@ -447,7 +454,7 @@ class RemoteMcpClient {
         ? clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用结果未知，未自动重发")
         : clientError("MCP_AUTH_REQUIRED", "MCP 连接需要重新登录或更新凭据");
     }
-    if (call && this.activeCall === call && response.status === 400) {
+    if (call && this.callContext.getStore() === call && response.status === 400) {
       call.jsonBadRequest = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() === "application/json";
     }
     return boundedHttpResponse(response);
@@ -466,8 +473,9 @@ class RemoteMcpClient {
     // Connect preserves the transport's existing message observer. An SDK
     // exception with the same numeric code is insufficient evidence of a reply.
     transport.onmessage = message => {
-      const call = this.activeCall;
-      if (this.transport !== transport || !call?.sent || call.responseObserved || message.id !== call.requestId
+      if (this.transport !== transport || !message || !Object.hasOwn(message, "id")) return;
+      const call = this.inFlightCalls.get(message.id);
+      if (!call?.sent || call.responseObserved || message.id !== call.requestId
         || Object.hasOwn(message, "method") || (!Object.hasOwn(message, "error") && !Object.hasOwn(message, "result"))) return;
       call.responseObserved = true;
       call.rejectedArguments = isInvalidParamsReply(message, call.requestId);
@@ -504,28 +512,51 @@ class RemoteMcpClient {
     } while (cursor);
     return boundedJson(tools);
   }
-  callTool(name, args, { assertCurrent, signal, checkAccount = false } = {}) {
-    const run = async () => {
+  async callTool(name, args, { assertCurrent, signal, checkAccount = false } = {}) {
+    this.activeCallCount += 1;
+    let call = null;
+    try {
       await this.start(); assertCurrent?.();
-      const call = this.activeCall = { name, args: JSON.stringify(args || {}), assertCurrent, sent: false, checkAccount };
-      try { return boundedJson(await this.client.callTool({ name, arguments: args }, { signal, timeout: MCP_PROGRESS_IDLE_TIMEOUT_MS,
-        resetTimeoutOnProgress: true, onprogress: () => {} })); }
-      catch (error) {
-        // Legacy HTTP transports put non-2xx bodies on the typed HTTP error.
-        // A bare HTTP 400 or a JSON error for another request stays uncertain.
-        let rejected = call.rejectedArguments;
-        if (!call.responseObserved && call.jsonBadRequest && error instanceof SdkHttpError && error.status === 400
-          && typeof error.data?.text === "string" && Buffer.byteLength(error.data.text) <= MAX_RESPONSE_BYTES) {
-          try { rejected = isInvalidParamsReply(JSON.parse(error.data.text), call.requestId); } catch {}
+      call = { name, args: JSON.stringify(args || {}), assertCurrent, sent: false, checkAccount };
+      return await this.callContext.run(call, async () => {
+        try { return boundedJson(await this.client.callTool({ name, arguments: args }, { signal, timeout: MCP_PROGRESS_IDLE_TIMEOUT_MS,
+          resetTimeoutOnProgress: true, onprogress: () => {} })); }
+        catch (error) {
+          // Legacy HTTP transports put non-2xx bodies on the typed HTTP error.
+          // A bare HTTP 400 or a JSON error for another request stays uncertain.
+          let rejected = call.rejectedArguments;
+          if (!call.responseObserved && call.jsonBadRequest && error instanceof SdkHttpError && error.status === 400
+            && typeof error.data?.text === "string" && Buffer.byteLength(error.data.text) <= MAX_RESPONSE_BYTES) {
+            try { rejected = isInvalidParamsReply(JSON.parse(error.data.text), call.requestId); } catch {}
+          }
+          if (rejected) throw createMcpRemoteArgumentRejection();
+          throw innerError(error) || clientError(call.sent ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_CALL_FAILED", call.sent ? "MCP 调用结果未知，未自动重发" : "MCP 调用失败");
         }
-        if (rejected) throw createMcpRemoteArgumentRejection();
-        throw innerError(error) || clientError(call.sent ? "MCP_SERVER_RESULT_UNKNOWN" : "MCP_SERVER_CALL_FAILED", call.sent ? "MCP 调用结果未知，未自动重发" : "MCP 调用失败");
-      }
-      finally { this.activeCall = null; }
-    };
-    const result = this.queue.then(run, run); this.queue = result.catch(() => {}); return result;
+      });
+    }
+    finally {
+      if (call && call.requestId !== undefined) this.inFlightCalls.delete(call.requestId);
+      this.activeCallCount -= 1;
+      if (this.closeWhenDrained && !this.hasInFlightCalls()) void this.close();
+    }
   }
-  async close() { this.closed = true; await this.client?.close().catch(() => {}); }
+  hasInFlightCalls() { return this.inFlightCalls.size > 0 || this.activeCallCount > 0; }
+  deferClose(onClosed) {
+    this.closeWhenDrained = true;
+    if (typeof onClosed === "function") {
+      if (this.closed) { onClosed(); return; }
+      this._onClosedCallbacks.add(onClosed);
+    }
+    if (!this.hasInFlightCalls()) void this.close();
+  }
+  async close() {
+    this.closed = true;
+    try { await this.client?.close().catch(() => {}); }
+    finally {
+      for (const callback of this._onClosedCallbacks) { try { callback(); } catch {} }
+      this._onClosedCallbacks.clear();
+    }
+  }
 }
 class NativeMcpClientManager {
   constructor(options = {}) {
@@ -535,7 +566,7 @@ class NativeMcpClientManager {
     this.oauth = options.oauth || null; this.fetch = options.fetch || require("./mcp-http-fetch").getMcpFetch();
     this.googleDesktopClient = options.googleDesktopClient;
     this.readinessTimeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
-    this.clients = new Map(); this.closed = false;
+    this.clients = new Map(); this.drainingClients = new Set(); this.closed = false;
   }
   open() { if(this.clients.size) throw clientError("MCP_SERVER_STOP_UNCONFIRMED", "MCP 子进程退出尚未确认"); this.closed=false; return this; }
   setOAuth(oauth) { this.oauth = oauth; }
@@ -637,6 +668,17 @@ class NativeMcpClientManager {
       if (client instanceof GoogleWorkspaceCliClient && error.code !== "MCP_SERVER_PATH_INVALID") throw error;
       const record = this.clients.get(id);
       const existing = record ? await record.promise.catch(() => null) : null;
+      if (client instanceof RemoteMcpClient) {
+        if (existing === client) this.clients.delete(id);
+        if (client.hasInFlightCalls()) {
+          const entry = { id, client };
+          this.drainingClients.add(entry);
+          client.deferClose(() => this.drainingClients.delete(entry));
+        } else {
+          await client.close();
+        }
+        throw error;
+      }
       try { await client.close(); if(existing===client)this.clients.delete(id); }
       catch(stopError) { if(record&&existing===client)this.clients.set(id,record); throw stopError; }
       throw error;
@@ -724,11 +766,20 @@ class NativeMcpClientManager {
       await client.close(); resolved?.();
     }
   }
-  async closeServer(id) { const entry = this.clients.get(id); if (entry) { await entry.promise.then(client => client.close()); if(this.clients.get(id)===entry)this.clients.delete(id); } }
+  async closeServer(id) {
+    const entry = this.clients.get(id);
+    if (entry) { await entry.promise.then(client => client.close()); if (this.clients.get(id) === entry) this.clients.delete(id); }
+    const draining = [...this.drainingClients].filter(item => item.id === id);
+    await Promise.allSettled(draining.map(async item => { await item.client.close(); this.drainingClients.delete(item); }));
+  }
   async close() {
     this.closed = true; const entries = [...this.clients.entries()];
-    const results=await Promise.allSettled(entries.map(async ([id,entry])=>{await entry.promise.then(client=>client.close());if(this.clients.get(id)===entry)this.clients.delete(id);}));
-    const failed=results.find(result=>result.status==="rejected");if(failed)throw failed.reason;
+    const draining = [...this.drainingClients];
+    const results = await Promise.allSettled([
+      ...entries.map(async ([id, entry]) => { await entry.promise.then(client => client.close()); if (this.clients.get(id) === entry) this.clients.delete(id); }),
+      ...draining.map(async item => { await item.client.close(); this.drainingClients.delete(item); }),
+    ]);
+    const failed = results.find(result => result.status === "rejected"); if (failed) throw failed.reason;
   }
 }
 module.exports = { NativeMcpClientManager, StdioMcpClient, RemoteMcpClient, safeEnvironment };
