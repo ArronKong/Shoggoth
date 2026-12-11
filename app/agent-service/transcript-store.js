@@ -1,5 +1,3 @@
-"use strict";
-
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -41,6 +39,7 @@ const MAX_USAGE_TOOL_ROWS = 32;
 const MAX_USAGE_ACTIVITY_ROWS = 240;
 const {
   normalizeBorrowedMemoryRefs,
+  isBorrowedMemoryDerived,
   extractBorrowedMemoryRefs,
   mergeBorrowedMemoryRefs,
   isReferentialMemoryRequest,
@@ -517,6 +516,7 @@ class TranscriptStore {
       eventIdsByRun: new Map(),
       visibleUserEventsByRun: new Map(),
       visibleNoticeCount: 0,
+      watchNoticeIds: [],
       indexDigests: [INDEX_CHAIN_SEED],
       derivedTitleRevision: -1,
       derivedTitle: null,
@@ -583,7 +583,11 @@ class TranscriptStore {
       }
       state.lastEventSeq = event.seq;
       this._updateVisibleUserRun(state, event, 1);
-      if (isPublishedNoticeEvent(event)) state.visibleNoticeCount++;
+      if (isPublishedNoticeEvent(event)) {
+        state.visibleNoticeCount++;
+        if (event.content.proactiveNotice?.kind === "condition_watch")
+          state.watchNoticeIds.push(event.id);
+      }
       if (event.kind === "status" && event.content?.transcriptType === "context.transfer") {
         state.contextTransferEvents.push(event);
       }
@@ -954,8 +958,15 @@ class TranscriptStore {
     let content = input.content;
     let contextContent = input.contextContent;
     const output = ["assistant", "tool_call", "tool_result", "artifact"].includes(input.kind);
+    const independentWatch =
+      input.independentWatchPublication === true &&
+      !input.borrowedMemoryProjection &&
+      isPublishedNoticeEvent(input) &&
+      content.proactiveNotice?.kind === "condition_watch" &&
+      (!existing || !isBorrowedMemoryDerived(existing));
     const history =
-      output || (input.kind === "user" && isReferentialMemoryRequest(content?.text))
+      (output && !independentWatch) ||
+      (input.kind === "user" && isReferentialMemoryRequest(content?.text))
         ? this._borrowedHistory(state, existing?.seq ?? state.lastEventSeq)
         : null;
     let inherited = history?.refs ?? [];
@@ -1125,6 +1136,11 @@ class TranscriptStore {
     if (runId === undefined) return state.events;
     if (runId === null) return state.events.filter((event) => event.runId === null);
     return (state.eventIdsByRun.get(runId) || []).map((id) => state.byId.get(id));
+  }
+
+  watchNoticesView(profileId, sessionId) {
+    const state = this._load(profileId, sessionId);
+    return state.watchNoticeIds.map((id) => state.byId.get(id));
   }
 
   runEventsView(profileId, sessionId, runId) {

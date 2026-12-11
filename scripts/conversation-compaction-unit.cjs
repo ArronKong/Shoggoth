@@ -413,67 +413,75 @@ test("runtime context queries only its session's compaction runs and reports the
   }
 });
 
-test("an upgrade retains a failed legacy summary instead of silently starting it again, and the input falls back", async () => {
-  const f = await compactionFixture();
-  try {
-    const sent = await f.coordinator.send({
-      operationId: "legacy-summary-before-upgrade",
-      sessionKey: SESSION_KEY,
-      prompt: "continue",
-    });
-    await waitUntil(() => f.calls() === 1, 2000, "legacy request planned");
-    const run = f.dispatcher.listRuns({ source: "compaction" })[0];
-    const plan = f.execution.records.get(run.id).command.plan;
-    const legacyId = `compaction-${crypto
-      .createHash("sha256")
-      .update(
-        JSON.stringify([
-          PROFILE_ID,
-          f.sessions.session.id,
-          plan.previousId,
-          plan.throughSeq,
-          plan.coveredHash,
-          null,
-        ]),
-      )
-      .digest("hex")}`;
-    f.reject(Object.assign(new Error("legacy failure"), { code: "AUTH_REQUIRED" }));
-    await waitUntil(
-      () => f.dispatcher.getRun(sent.run.id).status === "failed",
-      2000,
-      "legacy failure settled",
-    );
-    const failed = f.dispatcher.getRun(run.id);
-    f.dispatcher.runs.delete(run.id);
-    f.dispatcher.runs.set(legacyId, {
-      ...failed,
-      id: legacyId,
-      idempotencyKey: legacyId,
-      errorCode: "COMPACTION_FAILED",
-    });
-    f.coordinator.compactionBarriers.clear();
-    const after = await f.coordinator.send({
-      operationId: "legacy-summary-after-upgrade",
-      sessionKey: SESSION_KEY,
-      prompt: "continue",
-    });
-    // The retained failure is not generated again; the input takes the fallback.
-    await waitUntil(
-      () => ["running", "failed"].includes(f.dispatcher.getRun(after.run.id).status),
-      2000,
-      "legacy failure retained",
-    );
-    assert.equal(
-      f.dispatcher.getRun(after.run.id).status,
-      "running",
-      f.dispatcher.getRun(after.run.id).errorCode,
-    );
-    assert.equal(f.calls(), 1);
-    assert.equal(f.dispatcher.listRuns({ source: "compaction" }).length, 1);
-  } finally {
-    await f.cleanup();
-  }
-});
+for (const errorCode of ["CHECKPOINT_STALE", "COMPACTION_FAILED"])
+  test(`a new input rechecks a legacy summary receipt with ${errorCode}`, async () => {
+    const f = await compactionFixture();
+    try {
+      const sent = await f.coordinator.send({
+        operationId: "legacy-summary-before-upgrade",
+        sessionKey: SESSION_KEY,
+        prompt: "continue",
+      });
+      await waitUntil(() => f.calls() === 1, 2000, "legacy request planned");
+      const run = f.dispatcher.listRuns({ source: "compaction" })[0];
+      const plan = f.execution.records.get(run.id).command.plan;
+      const legacyId = `compaction-${crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify([
+            PROFILE_ID,
+            f.sessions.session.id,
+            plan.previousId,
+            plan.throughSeq,
+            plan.coveredHash,
+            null,
+          ]),
+        )
+        .digest("hex")}`;
+      f.reject(Object.assign(new Error("legacy failure"), { code: "AUTH_REQUIRED" }));
+      await waitUntil(
+        () => f.dispatcher.getRun(sent.run.id).status === "failed",
+        2000,
+        "legacy failure settled",
+      );
+      const failed = f.dispatcher.getRun(run.id);
+      f.dispatcher.runs.delete(run.id);
+      f.dispatcher.runs.set(legacyId, {
+        ...failed,
+        id: legacyId,
+        idempotencyKey: legacyId,
+        errorCode,
+      });
+      f.coordinator.compactionBarriers.clear();
+      f.reset();
+      f.resolve();
+      const after = await f.coordinator.send({
+        operationId: "legacy-summary-after-upgrade",
+        sessionKey: SESSION_KEY,
+        prompt: "continue",
+      });
+      await waitUntil(
+        () => ["running", "failed"].includes(f.dispatcher.getRun(after.run.id).status),
+        3000,
+        "input admitted",
+      );
+      assert.equal(
+        f.dispatcher.getRun(after.run.id).status,
+        "running",
+        f.dispatcher.getRun(after.run.id).errorCode,
+      );
+      const summaries = f.dispatcher.listRuns({ source: "compaction" });
+      if (errorCode === "CHECKPOINT_STALE") {
+        assert.ok(f.calls() > 1);
+        assert.ok(summaries.some((item) => item.id !== legacyId && item.status === "completed"));
+      } else {
+        assert.equal(f.calls(), 1);
+        assert.equal(summaries.length, 1);
+      }
+    } finally {
+      await f.cleanup();
+    }
+  });
 
 test("a confirmed native host restart stays distinct from an unknown interrupted result", async () => {
   const f = await openFixture();
@@ -543,7 +551,13 @@ test("automatic product compaction occupies its own run, queues chat, commits ac
   }
 });
 
-for (const mutation of ["queued chat", "queued /compact", "unowned user", "edited history"]) {
+for (const mutation of [
+  "queued chat",
+  "queued /compact",
+  "unowned user",
+  "watch notice",
+  "edited history",
+]) {
   test(`post-turn summary checks transcript changes between planning and dispatch: ${mutation}`, async () => {
     const f = await compactionFixture();
     let unblock;
@@ -592,6 +606,16 @@ for (const mutation of ["queued chat", "queued /compact", "unowned user", "edite
           kind: "user",
           content: { text: "another input" },
         });
+      } else if (mutation === "watch notice") {
+        f.context.transcripts.appendEvent({
+          ...scope,
+          id: "new-watch",
+          kind: "assistant",
+          content: {
+            text: "A watch update",
+            proactiveNotice: { id: "notice-watch", kind: "condition_watch" },
+          },
+        });
       } else {
         f.context.transcripts.setContextExcluded({
           ...scope,
@@ -602,7 +626,7 @@ for (const mutation of ["queued chat", "queued /compact", "unowned user", "edite
       f.resolve();
       unblock();
       await f.coordinator.waitForIdle(summary.id);
-      if (queued) {
+      if (mutation !== "edited history") {
         assert.equal(f.dispatcher.getRun(summary.id).status, "completed");
         assert.ok(f.calls() >= 1);
       } else {

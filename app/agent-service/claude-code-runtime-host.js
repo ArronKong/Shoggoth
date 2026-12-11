@@ -1,4 +1,4 @@
-"use strict";
+const { modelOnlyOutputError } = require("./runtime-model-only");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 
@@ -2632,7 +2632,7 @@ class ClaudeCodeRuntimeHost {
                     !safeString(delta, 32 * 1024, { empty: true }) ||
                     Buffer.byteLength(text) + Buffer.byteLength(delta) > 32 * 1024
                   ) {
-                    throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+                    throw modelOnlyOutputError(delta, Buffer.byteLength(text));
                   }
                   if (delta.length) input.onProgress?.();
                   text += delta;
@@ -2655,8 +2655,7 @@ class ClaudeCodeRuntimeHost {
                   .filter((block) => block.type === "text")
                   .map((block) => block.text)
                   .join("");
-                if (!safeString(text, 32 * 1024, { empty: true }))
-                  throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+                if (!safeString(text, 32 * 1024, { empty: true })) throw modelOnlyOutputError(text);
                 input.onText?.(text);
               }
               if (event.type !== "result") continue;

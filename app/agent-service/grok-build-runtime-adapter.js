@@ -1,5 +1,3 @@
-"use strict";
-
 const { assertRuntimeAdapter, runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
 const { GROK_BUILD_RUNTIME } = require("./grok-build-runtime-paths");
 const { serviceError } = require("./security");
@@ -132,7 +130,11 @@ class GrokBuildRuntimeAdapter {
     }
     this.runtimePool = options.runtimePool;
     this.modelOnly = true;
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review"]);
+    this.modelOnlyPurposes = Object.freeze([
+      "memory_review",
+      "condition_watch_review",
+      "conversation_compaction",
+    ]);
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }

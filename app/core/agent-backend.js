@@ -1,5 +1,3 @@
-"use strict";
-
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -2719,6 +2717,7 @@ class AgentBackend {
     throw new Error(`${this.id}: session runtime switching not supported`);
   }
   /** Connected CLI catalogs for this Agent's conversation; choices retain their Runtime Binding identity.
+   * `defaultRuntime` identifies the Agent default used to compute its readiness, independently of the session selection.
    * A choice may carry `modelProviderRef` when one Binding offers several model sources; it is
    * opaque to the UI and is echoed back on selection (the snapshot reports the current one). */
   async getSessionRuntimeModels(_id, _key) {

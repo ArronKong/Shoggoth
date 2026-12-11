@@ -15,6 +15,7 @@ import "../../app/manage-ui/src/manage-skin.css";
 
 // Full production pages (no ChatPage testDeps). Only external I/O is mocked.
 const preview = new URL(location.href).searchParams.has("preview");
+const pausedDefault = new URL(location.href).searchParams.has("pausedDefault");
 const scope = window as any;
 scope.fixtureErrors = [];
 window.addEventListener("error", (event) => scope.fixtureErrors.push(event.message));
@@ -75,6 +76,7 @@ const managedSamples: AgentManagedFile[] = Array.from({ length: 21 }, (_, index)
 const sessionKey = `agent:${agentId}:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
 const first = "11111111-1111-8111-8111-111111111111",
   second = "22222222-2222-8222-8222-222222222222";
+const savedClaudeBinding = "44444444-4444-8444-8444-444444444444";
 const descriptors = FALLBACK_BACKEND_DESCRIPTORS.filter((item) => item.id === "shoggoth").map(
   (item) => ({ ...item, surfaces: { ...item.surfaces, nativeCapacity: false, agentFiles: true } }),
 );
@@ -85,7 +87,7 @@ const row = () => ({
   agentName: "独立 Agent",
   displayName: preview ? "模型与 Runtime" : "Runtime 入口验收",
   kind: "direct",
-  updatedAt: preview ? Date.now() : 123456,
+  updatedAt: preview || pausedDefault ? Date.now() : 123456,
   runtime: session.runtime,
   model: session.model,
 });
@@ -98,6 +100,12 @@ let session = {
   canSwitch: true,
   contextUsage: null,
 };
+if (pausedDefault)
+  Object.assign(session, {
+    bindingId: savedClaudeBinding,
+    runtime: "claude-code",
+    model: "sonnet",
+  });
 const third = "33333333-3333-8333-8333-333333333333";
 const bindings = [
   { id: first, runtime: "codex", name: "Shoggoth" },
@@ -134,6 +142,7 @@ const previewModels: Record<string, string[]> = {
 const catalog = () => ({
   selection: snapshot(),
   capabilities,
+  defaultRuntime: agentDetail().runtime,
   runtimes: bindings.map((binding) => ({
     runtime: binding.runtime,
     bindingId: binding.id,
@@ -142,7 +151,7 @@ const catalog = () => ({
     capabilities,
   })),
   models: bindings.flatMap((binding) =>
-    (preview
+    (preview || pausedDefault
       ? previewModels[binding.runtime]
       : [
           "shared-model",
@@ -163,9 +172,9 @@ const catalog = () => ({
   ),
 });
 let bindingRevision = 1,
-  defaultBindingId = first;
-let defaultModel = preview ? "gpt-5.4" : "shared-model";
-let defaultProvider: string | undefined = "@chatgpt",
+  defaultBindingId = session.bindingId;
+let defaultModel = session.model;
+let defaultProvider: string | undefined = pausedDefault ? undefined : "@chatgpt",
   defaultReject = false,
   defaultReads = 0,
   defaultWrites = 0;
@@ -176,7 +185,10 @@ const agentDetail = () => ({
   profile: agentId,
   model: defaultModel,
   provider: defaultProvider === "@chatgpt" ? "ChatGPT" : (defaultProvider ?? "pi"),
-  runtime: bindings.find((binding) => binding.id === defaultBindingId)!.runtime,
+  runtime:
+    defaultBindingId === savedClaudeBinding
+      ? "claude-code"
+      : bindings.find((binding) => binding.id === defaultBindingId)!.runtime,
   environmentKind: defaultBindingId === first ? "shoggoth-managed" : "native-user",
   files: [],
   isDefault: true,
@@ -197,7 +209,9 @@ const defaultCatalog = () => {
       : item,
   );
   const duplicate = choices.find(
-    (item) => item.bindingId === first && item.id === (preview ? "gpt-5.4" : "shared-model"),
+    (item) =>
+      item.bindingId === first &&
+      item.id === (preview || pausedDefault ? "gpt-5.4" : "shared-model"),
   )!;
   return {
     selection: agentDefault(),
@@ -212,7 +226,7 @@ const defaultCatalog = () => {
     runtimes,
   };
 };
-let writes: string[] = [];
+const writes: string[] = [];
 const cfg = {
   disabledBackends: [] as string[],
   theme: "light",
@@ -242,8 +256,15 @@ scope.fetch = async (input: string, init?: RequestInit) => {
   const route = url.pathname;
   if (route === `/__api/agents/${agentId}/default-model`) {
     if (init?.method !== "PUT") {
+      const result = defaultCatalog();
+      if (url.searchParams.get("scope") === "default")
+        return Response.json({
+          ...result,
+          models: result.models.filter((model) => model.bindingId === defaultBindingId),
+          runtimes: result.runtimes.filter((group) => group.bindingId === defaultBindingId),
+        });
       defaultReads++;
-      return Response.json(defaultCatalog());
+      return Response.json(result);
     }
     const body = JSON.parse(String(init.body));
     check(body.revision === bindingRevision, "Agent selection uses its binding revision");
@@ -328,7 +349,12 @@ scope.fetch = async (input: string, init?: RequestInit) => {
   if (route === "/__api/status")
     return Response.json({
       backends: [
-        { id: "shoggoth", name: "Shoggoth", connected: true, info: { readyAgentIds: [agentId] } },
+        {
+          id: "shoggoth",
+          name: "Shoggoth",
+          connected: true,
+          info: { readyAgentIds: defaultBindingId === savedClaudeBinding ? [] : [agentId] },
+        },
       ],
     });
   if (route === "/__api/runtime-status")
@@ -506,9 +532,14 @@ class FixtureSocket {
           ? { agents: [{ id: agentId, name: "独立 Agent" }] }
           : request.method === "chat.history"
             ? {
+                sourceId: sessionKey,
+                hasMore: false,
+                nextCursor: null,
                 messages: [
                   {
+                    id: "saved-message",
                     role: "user",
+                    timestamp: filesTime,
                     content: [
                       {
                         type: "text",
@@ -637,18 +668,47 @@ const choose = async (runtime: string, model = "shared-model") => {
   await openModels();
   const tab = button(bindings.find((binding) => binding.runtime === runtime)!.name);
   if (tab.getAttribute("aria-selected") !== "true") tab.click();
-  await wait(
-    () =>
-      document.querySelectorAll(".model-menu__label").length === 1 &&
-      document.querySelector(".model-menu__label")?.textContent ===
-        bindings.find((binding) => binding.runtime === runtime)!.name,
-    "CLI tab applied",
-  );
+  await wait(() => tab.getAttribute("aria-selected") === "true", "CLI tab applied");
   const option = [
     ...document.querySelectorAll<HTMLButtonElement>('.model-menu [role="option"]'),
   ].find((item) => item.title === model);
   check(option && !option.disabled, "available model directly selectable");
   option!.click();
+};
+scope.checkPausedRuntime = async () => {
+  scope.showAgents(true);
+  await wait(
+    () => document.querySelector(`button[data-agent-id="${agentId}"]`),
+    "legacy Agent remains listed",
+  );
+  scope.showAgents(false);
+  await wait(
+    () => document.body.innerText.includes("保留这段历史"),
+    "legacy conversation history visible",
+  );
+  const input = document.querySelector<HTMLTextAreaElement>(".chat-composer textarea")!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+    input,
+    "继续这段对话",
+  );
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const send = () =>
+    document.querySelector<HTMLButtonElement>('[data-send-entry="composerButton"]');
+  await openModels();
+  check(send()?.disabled && !button("Claude Code"), "paused Runtime cannot send or be selected");
+  await choose("codex", "gpt-5.4");
+  await wait(
+    () =>
+      session.runtime === "codex" &&
+      picker()?.textContent?.includes("gpt-5.4") &&
+      !document.querySelector(".model-menu") &&
+      send()?.disabled === false,
+    "alternate Runtime can send with the same Agent",
+  );
+  check(
+    input.value === "继续这段对话" && document.body.innerText.includes("保留这段历史"),
+    "draft and history retained",
+  );
 };
 scope.checkCliDiscovery = async () => {
   const selectedCliPath = "/fixture/service bin/codex";

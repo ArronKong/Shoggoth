@@ -155,6 +155,96 @@ test("flush reads the tape after an additive journal event at the worker boundar
   assert.equal(f.modelCalls(), 1);
 });
 
+test("a completed turn appended during a flush keeps the original draft valid", async (t) => {
+  const { f, input, turn } = await source(t);
+  const newText = "The violet lens is ready for a separate observation.";
+  const note = "The telescope calibration happens every evening.";
+  f.model = async (request) => {
+    assert.ok(request.prompt.includes(note));
+    await f.finish(f.turn(newText, turn.session));
+    assert.ok(!request.prompt.includes(newText));
+    return { text: JSON.stringify({ append: note }) };
+  };
+  const result = await f.owner.flushBeforeCompaction(input);
+  assert.equal(result.appended, true);
+  assert.deepEqual(await f.owner.flushBeforeCompaction(input), {
+    status: "already-flushed",
+    id: result.id,
+  });
+  assert.equal(f.modelCalls(), 1);
+  assert.deepEqual(
+    f.owner.store.list(A).map((item) => item.content),
+    [note],
+  );
+});
+
+test("a legacy source-invalidated receipt can retry the same source hash after reopening", async (t) => {
+  const { f, input } = await source(t);
+  f.model = async () => ({ text: "NO_REPLY" });
+  const old = await f.owner.flushBeforeCompaction(input);
+  const db = f.owner.database.db;
+  db.prepare("UPDATE memory_flush_runs SET state='failed',receipt=? WHERE id=?").run(
+    JSON.stringify({ error: "MEMORY_SOURCE_REVOKED", outcome: "blocked" }),
+    old.id,
+  );
+  await f.owner.maintenance.close();
+  f.owner.maintenance.open();
+  const note = "The telescope calibration happens every evening.";
+  f.model = async () => ({ text: JSON.stringify({ append: note }) });
+  const options = {
+    ...input,
+    contextWindowTokens: 128000,
+    contextUsage: { usedTokens: 127000, quality: "exact", observedAt: f.now() },
+  };
+  const result = await f.owner.observeBeforeSend(options);
+  assert.equal(result.id, old.id);
+  assert.equal(result.appended, true);
+  assert.deepEqual(await f.owner.flushBeforeCompaction(input), result);
+  assert.equal(f.modelCalls(), 2);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM memory_flush_runs").get().n, 1);
+  assert.deepEqual(
+    f.owner.store.list(A).map((item) => item.content),
+    [note],
+  );
+});
+
+test("withdrawal before file publication discards the draft and the next flush reads only visible sources", async (t) => {
+  const { f, input, turn } = await source(t);
+  const visible = "The observatory opens at dusk.";
+  await f.finish(f.turn(visible, turn.session));
+  f.model = async () => ({ text: JSON.stringify({ append: turn.query }) });
+  const original = f.owner.store.upsertMany.bind(f.owner.store);
+  const write = t.mock.method(f.owner.store, "upsertMany", (items, options) => {
+    f.service.transcriptStore.setContextExcluded({
+      profileId: A,
+      sessionId: input.sessionId,
+      eventId: turn.event.id,
+      contextExcluded: true,
+    });
+    return original(items, options);
+  });
+  await assert.rejects(f.owner.flushBeforeCompaction(input), { code: "MEMORY_SOURCE_REVOKED" });
+  write.mock.restore();
+  const failed = f.owner.database.db
+    .prepare("SELECT id, state, receipt FROM memory_flush_runs")
+    .get();
+  assert.equal(failed.state, "failed");
+  assert.equal(JSON.parse(failed.receipt).outcome, "source-invalidated");
+  assert.equal(f.owner.store.list(A).length, 0);
+  f.model = async (request) => {
+    assert.ok(request.prompt.includes(visible));
+    assert.ok(!request.prompt.includes(turn.query));
+    return { text: JSON.stringify({ append: visible }) };
+  };
+  const retried = await f.owner.flushBeforeCompaction(input);
+  assert.notEqual(retried.id, failed.id);
+  assert.equal(retried.appended, true);
+  assert.deepEqual(
+    f.owner.store.list(A).map((item) => item.content),
+    [visible],
+  );
+});
+
 test("flush deadline returns a durable failure even if the model ignores cancellation; late text and restart cannot replay", async (t) => {
   const { f, input } = await source(t);
   let release,

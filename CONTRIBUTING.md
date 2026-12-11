@@ -36,3 +36,6 @@ use of the corresponding trademark.
 
 Do not commit credentials, user data, screenshots of private sessions, downloaded
 runtime binaries, dependencies, build output or internal acceptance reports.
+
+Use the [pull request template](.github/pull_request_template.md) to describe the
+change and its verification. Maintainers follow the [PR review workflow](.github/PR_TRIAGE.md).

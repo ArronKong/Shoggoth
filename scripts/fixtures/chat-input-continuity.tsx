@@ -156,6 +156,15 @@ class Socket {
   }
   send(raw: string) {
     const req = JSON.parse(raw);
+    if (req.method === "chat.send") {
+      state.sent = req.params.message;
+      setTimeout(
+        () =>
+          this.emit({ type: "res", id: req.id, ok: true, payload: { status: "started", runId } }),
+        0,
+      );
+      return;
+    }
     if (req.method === "chat.respond") {
       const index = prompts.findIndex((prompt) => prompt.requestId === req.params.requestId);
       check(
@@ -207,10 +216,16 @@ class Socket {
   }
 }
 state.WebSocket = Socket;
-state.fetch = async (url: unknown) => {
+state.fetch = async (url: unknown, init?: RequestInit) => {
   const name = String(url);
+  if (name.includes("/__api/chat/secrets/prepare"))
+    return Response.json({ text: JSON.parse(String(init?.body)).text, references: [], version: 1 });
   const payload = name.includes("/__api/status")
-    ? { backends: [{ id: "shoggoth", connected: true }] }
+    ? {
+        backends: [
+          { id: "shoggoth", connected: true, info: { readyAgentIds: ["shoggoth-default"] } },
+        ],
+      }
     : name.includes("/__api/backends")
       ? { backends: [{ id: "shoggoth", surfaces: { agentHarness: true, chat: true } }] }
       : name.includes("runtime-models")
@@ -351,5 +366,89 @@ state.runFixture = async () => {
     unchangedOrder: true,
     earlyResume: true,
     qrLightbox: true,
+  };
+};
+
+// Runtimes without a commentary phase keep the text before a request in the
+// live bubble. The card, its answer and the resumed reply follow that text, and
+// a long reply opens at its first item.
+state.runUnphasedFixture = async () => {
+  await wait(() => sequence().includes(user.content), "initial conversation");
+  const ask = "帮我规划一个15天新疆旅游行程";
+  const field = () => document.querySelector<HTMLTextAreaElement>("[data-chat-composer] textarea");
+  await wait(() => field() && !field()!.disabled, "composer ready");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field()!, ask);
+  field()!.dispatchEvent(new Event("input", { bubbles: true }));
+  const sendButton = () =>
+    document.querySelector<HTMLButtonElement>(
+      `[data-send-entry="${immersive ? "immersiveButton" : "composerButton"}"]:enabled`,
+    );
+  await wait(sendButton, "send control ready");
+  sendButton()!.click();
+  await wait(() => state.sent === ask, "the composer sent the request");
+  const first = "我先确认一下有没有合适的行程规划流程。";
+  const second = Array.from(
+    { length: 14 },
+    (_, index) =>
+      `第 ${index + 1} 段：新疆 15 天最关键的是季节和进出城市，不同答案会完全改变路线。`,
+  ).join("\n\n");
+  const reply = (text: string) =>
+    chat("delta", { message: { role: "assistant", content: [{ type: "text", text }] } });
+  reply(first);
+  await wait(() => sequence().some((text) => text.startsWith(first)), "first unphased text");
+  tool(0, "start");
+  tool(0, "result");
+  reply(`${first}${second}`);
+  chat("prompt", { prompt: prompts[0] });
+  await wait(() => document.querySelector(".chat-prompt__input"), "input card");
+  await pause(200);
+  const card = thread().querySelector<HTMLElement>(".chat-prompt")!;
+  const textBubble = bodies().find((node) => node.textContent?.includes("第 14 段"))!;
+  check(textBubble && precedes(textBubble, card), "the card follows the text written before it");
+  const scroller = thread();
+  const firstReply = bodies().find((node) => node.textContent?.includes(first))!;
+  const contentTop =
+    scroller.getBoundingClientRect().top +
+    (parseFloat(getComputedStyle(scroller).getPropertyValue("--chat-fade-top")) || 0);
+  const offset = firstReply.getBoundingClientRect().top - contentTop;
+  const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  check(
+    below > 80 && Math.abs(offset - 24) <= 30,
+    `a long reply opens at its first item: ${JSON.stringify({ offset, below })}`,
+  );
+  const input = document.querySelector<HTMLTextAreaElement>(".chat-prompt__input")!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+    input,
+    "门店 A",
+  );
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await pause(20);
+  document.querySelector<HTMLButtonElement>(".chat-prompt__actions .is-primary")!.click();
+  const expectedAnswer = receipts[0][1].content[0].text;
+  await wait(() => sequence().includes(expectedAnswer), "accepted answer");
+  const resumed = "好的，下面是按北疆环线整理的逐日行程。";
+  reply(`${first}${second}${resumed}`);
+  await wait(() => sequence().includes(resumed), "resumed reply");
+  const rows = sequence();
+  const textRow = rows.findIndex((text) => text.includes("第 14 段"));
+  check(
+    textRow >= 0 && textRow < rows.indexOf(expectedAnswer),
+    `text before the request stays above the answer: ${JSON.stringify(rows)}`,
+  );
+  check(
+    rows.indexOf(expectedAnswer) < rows.indexOf(resumed),
+    "the resumed reply follows the answer",
+  );
+  check(
+    rows.filter((text) => text.includes(first)).length === 1,
+    "the resumed bubble does not repeat earlier text",
+  );
+  check(state.replies === 1, "the response is sent once");
+  return {
+    passed: true,
+    scenario: "unphased",
+    immersive,
+    width: innerWidth,
+    offset: Math.round(offset),
   };
 };

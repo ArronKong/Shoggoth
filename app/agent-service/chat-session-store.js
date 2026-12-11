@@ -1,5 +1,3 @@
-"use strict";
-
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -128,7 +126,7 @@ function exactObject(value, fields) {
     !Array.isArray(value) &&
     Object.getPrototypeOf(value) === Object.prototype &&
     Object.keys(value).length === fields.length &&
-    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+    fields.every((field) => Object.hasOwn(value, field))
   );
 }
 
@@ -2176,7 +2174,7 @@ class ChatSessionStore {
     const sessions = { ...this.container.sessions };
     const createOperations = { ...this.container.createOperations };
     const bindingOperations = { ...this.container.bindingOperations };
-    let remoteOperations = { ...this.container.remoteOperations, [operationId]: completed };
+    const remoteOperations = { ...this.container.remoteOperations, [operationId]: completed };
     let result = existingSession;
     if (operation.kind === "delete") {
       delete sessions[operation.sessionKey];
@@ -2406,7 +2404,13 @@ class ChatSessionStore {
     const sessions = { ...candidate.sessions };
     for (const [key, session] of Object.entries(sessions)) {
       const prior = this.container.sessions[key];
-      if (prior && JSON.stringify(session) !== JSON.stringify(prior)) {
+      // Timeline activity updates the list's container revision. Only a change
+      // to the session itself invalidates an in-flight model choice or handoff.
+      if (
+        prior &&
+        session !== prior &&
+        JSON.stringify({ ...session, updatedAt: prior.updatedAt }) !== JSON.stringify(prior)
+      ) {
         sessions[key] = { ...session, revision: prior.revision + 1 };
       }
     }

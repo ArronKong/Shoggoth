@@ -1,4 +1,3 @@
-"use strict";
 const {
   runtimeFailureDetail,
   failureDetailText,
@@ -696,9 +695,7 @@ function ownDataObject(value) {
   return Reflect.ownKeys(value).every((key) => {
     if (typeof key !== "string") return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return (
-      descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value")
-    );
+    return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
   });
 }
 
@@ -706,7 +703,7 @@ function exactObject(value, fields) {
   return (
     ownDataObject(value) &&
     Object.keys(value).length === fields.length &&
-    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+    fields.every((field) => Object.hasOwn(value, field))
   );
 }
 
@@ -801,6 +798,7 @@ function normalizeRuntimeCliAuth(entries) {
     ) {
       throw new TypeError("ShoggothBackend runtimeCliAuth 条目无效");
     }
+    if (!isRuntimeAvailable(entry.runtime)) continue;
     result.set(
       entry.runtimeAccountId,
       Object.freeze({
@@ -1035,11 +1033,7 @@ function safeError(error, fallback = "SERVICE_UNAVAILABLE") {
       error && (typeof error === "object" || typeof error === "function")
         ? Object.getOwnPropertyDescriptor(error, "code")
         : null;
-    if (
-      descriptor &&
-      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
-      typeof descriptor.value === "string"
-    )
+    if (descriptor && Object.hasOwn(descriptor, "value") && typeof descriptor.value === "string")
       candidate = descriptor.value;
   } catch {
     /* hostile errors always collapse to the fixed fallback */
@@ -1094,6 +1088,15 @@ function sendOperationId(sessionKey, clientKey, randomUUID) {
 
 function gatewaySessionKey(agentId, sessionKey) {
   return `agent:${agentId}:${sessionKey}`;
+}
+
+// Where a delivered watch notice was posted, as the chat page addresses it.
+function watchActivityConversation({ conversation, agentId }) {
+  if (conversation?.kind === "group")
+    return { kind: "group", groupId: conversation.groupId, ownerScope: conversation.ownerScope };
+  if (conversation?.kind === "chat" && agentId)
+    return { kind: "chat", sessionKey: gatewaySessionKey(agentId, conversation.sessionKey) };
+  return undefined;
 }
 
 function parseGatewaySessionKey(value) {
@@ -3843,11 +3846,10 @@ class ShoggothBackend extends AgentBackend {
       if (!runtime || !this._bindingAvailability("", runtime, account).available)
         throw safeError(null, "AGENT_CREATE_MODEL_UNAVAILABLE");
     }
-    if (
-      runtimeAccountId !== null &&
-      !DEFAULT_RUNTIME_ACCOUNTS.some((account) => account.id === runtimeAccountId)
-    ) {
-      throw safeError(null, "INVALID_PARAMS");
+    if (runtimeAccountId !== null) {
+      const account = DEFAULT_RUNTIME_ACCOUNTS.find((entry) => entry.id === runtimeAccountId);
+      if (!account) throw safeError(null, "INVALID_PARAMS");
+      if (!isRuntimeAvailable(account.runtime)) throw safeError(null, "NATIVE_RUNTIME_DISABLED");
     }
     const result = await this._call("agent.create", {
       operationId: spec.operationId || `agent-create-${this.randomUUID()}`,
@@ -5026,8 +5028,12 @@ class ShoggothBackend extends AgentBackend {
         if (model.thinkingOptions) model.thinkingDefault = conversationThinkingDefault(model);
       }
     }
+    const defaultRuntime = bindings.bindings.find(
+      (binding) => binding.id === bindings.defaultBindingId,
+    )?.runtime;
     return {
       selection: { ...selection, model: selectedModel },
+      defaultRuntime,
       models,
       runtimes: groups.map(({ models: _models, ...group }) => group),
       capabilities: { ...currentCapabilities, steer: activeCapabilities?.steer === true },
@@ -7359,7 +7365,7 @@ class ShoggothBackend extends AgentBackend {
   }
 
   _optionalSelector(value, key, code) {
-    if (!Object.prototype.hasOwnProperty.call(value || {}, key)) return undefined;
+    if (!Object.hasOwn(value || {}, key)) return undefined;
     const selector = value[key];
     if (typeof selector !== "string" || selector.length === 0) {
       throw safeError(null, code);
@@ -7889,9 +7895,7 @@ class ShoggothBackend extends AgentBackend {
       "KANBAN_TASK_PATCH_UNSUPPORTED",
     );
     const status = patch.status || patch.column || null;
-    const dataKeys = ["title", "body", "position"].filter((key) =>
-      Object.prototype.hasOwnProperty.call(patch, key),
-    );
+    const dataKeys = ["title", "body", "position"].filter((key) => Object.hasOwn(patch, key));
     if (status !== null) {
       if (dataKeys.length > 0) throw safeError(null, "KANBAN_PATCH_MIXED_UNSUPPORTED");
       return this.moveTask(id, status, patch.position, patch);
@@ -7917,12 +7921,11 @@ class ShoggothBackend extends AgentBackend {
     delete scalarUpdate.body;
     if (
       !fieldsMatch(result.card, scalarUpdate) ||
-      (Object.prototype.hasOwnProperty.call(update, "body") &&
-        !contentMetaMatches(result.card.bodyMeta, update.body))
+      (Object.hasOwn(update, "body") && !contentMetaMatches(result.card.bodyMeta, update.body))
     ) {
       throw safeError(null, "KANBAN_MUTATION_BINDING_INVALID");
     }
-    const body = Object.prototype.hasOwnProperty.call(update, "body")
+    const body = Object.hasOwn(update, "body")
       ? update.body || ""
       : result.card.bodyMeta?.preview || "";
     return this._mapTaskDetail(result.card, body, target.profile);
@@ -8642,6 +8645,10 @@ class ShoggothBackend extends AgentBackend {
           summary: hit.summary,
           agentId: hit.agentId ?? undefined,
           severity: "success",
+          ...(hit.summary && {
+            sources: hit.sources ?? [],
+            conversation: watchActivityConversation(hit),
+          }),
         });
       }
       const next = page.nextCursor;
@@ -9263,7 +9270,7 @@ class ShoggothBackend extends AgentBackend {
     const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
     if (keys.length === 0) throw safeError(null, "CRON_PATCH_INVALID");
     const createdAt = this.now();
-    if (Object.prototype.hasOwnProperty.call(patch, "enabled")) {
+    if (Object.hasOwn(patch, "enabled")) {
       if (keys.length !== 1) throw safeError(null, "CRON_PATCH_MIXED_UNSUPPORTED");
       const result = await this._call("cron.job.enabled.set", {
         operationId: `cron-enabled-${this.randomUUID()}`,
@@ -9285,9 +9292,9 @@ class ShoggothBackend extends AgentBackend {
           ? this._cronScheduleFromUi(patch.schedule, createdAt, target.job.schedule)
           : patch[key];
     }
-    if (Object.prototype.hasOwnProperty.call(update, "threadPolicy")) {
+    if (Object.hasOwn(update, "threadPolicy")) {
       if (update.threadPolicy === "new") update.threadId = null;
-      else if (!Object.prototype.hasOwnProperty.call(update, "threadId")) {
+      else if (!Object.hasOwn(update, "threadId")) {
         if (target.job.threadPolicy === update.threadPolicy && target.job.threadId !== null) {
           update.threadId = target.job.threadId;
         } else {
@@ -11166,7 +11173,7 @@ class ShoggothBackend extends AgentBackend {
   async chatSecretRequest(action, input) {
     if (!require("./chat-secret-contract").SECRET_METHODS.includes(`chat.secret.${action}`))
       throw safeError(null, "SECRET_INPUT_INVALID");
-    let params = { ...input };
+    const params = { ...input };
     if (params.backendId === this.id) {
       await this._ensureCodexDesktopSession(params.sessionKey);
       const target = this._sessionTarget(params.sessionKey);
@@ -11338,7 +11345,7 @@ class ShoggothBackend extends AgentBackend {
     const { sessionKey } = target;
     const operationId = sendOperationId(sessionKey, runId, this.randomUUID);
     diagnosticOperation = operationId;
-    let generation = this._generation;
+    const generation = this._generation;
     let resolveConsumerCancellation;
     const poll = {
       cancelled: false,

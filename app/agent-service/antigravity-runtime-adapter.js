@@ -1,5 +1,3 @@
-"use strict";
-
 const { assertRuntimeAdapter, runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
 const { ANTIGRAVITY_RUNTIME } = require("./antigravity-runtime-paths");
 const { serviceError } = require("./security");
@@ -129,7 +127,11 @@ class AntigravityRuntimeAdapter {
     }
     this.runtimePool = options.runtimePool;
     this.modelOnly = true;
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review"]);
+    this.modelOnlyPurposes = Object.freeze([
+      "memory_review",
+      "condition_watch_review",
+      "conversation_compaction",
+    ]);
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }

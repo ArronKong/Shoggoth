@@ -50,10 +50,11 @@ export interface ChatSendReadiness {
   connected: boolean;
   connectedBackends: ReadonlySet<string> | null;
   disabledBackends?: ReadonlySet<string>;
+  sessionRuntimeReady?: boolean;
 }
 
 /**
- * Hermes 与 Shoggoth 必须精确到当前 agent 已就绪；未知 readiness 一律不放行。
+ * Hermes 与 Shoggoth 默认按助理判断就绪。默认运行时暂停时，当前会话可按已选运行时判断。
  * OpenClaw 继续使用既有的断线排队/重连补发，传输连通性仍由 queueSendable 负责。
  */
 export function canSendSession(
@@ -67,7 +68,7 @@ export function canSendSession(
   return (
     readiness.connected &&
     readiness.connectedBackends?.has(backend) === true &&
-    readiness.readyAgentIds.has(readiness.agentOfSession(key))
+    (readiness.sessionRuntimeReady ?? readiness.readyAgentIds.has(readiness.agentOfSession(key)))
   );
 }
 

@@ -3,11 +3,14 @@ import type { InspirationGrowthResult } from "../types";
 
 type Failure = InspirationGrowthResult["failures"][number];
 const READ_KEY = "shoggoth.inspiration.notices.read.v1";
+const VIEWED_KEY = "shoggoth.inspiration.notices.viewed.v1";
 const EMPTY_FAILURES: Failure[] = [];
+const signatureOf = (failure: Failure) =>
+  JSON.stringify([failure.runId, failure.attempts, failure.errorCode]);
 
-function restoreReadNotices(): Map<string, string> {
+function restoreNotices(key: string): Map<string, string> {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(READ_KEY) || "[]");
+    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
     if (Array.isArray(stored))
       return new Map(
         stored.filter(
@@ -24,21 +27,22 @@ function restoreReadNotices(): Map<string, string> {
 }
 
 export function useInspirationNoticeBadge(failures = EMPTY_FAILURES, open = false) {
-  const [read, setRead] = useState(restoreReadNotices);
+  const [read, setRead] = useState(() => restoreNotices(READ_KEY));
+  const [viewed, setViewed] = useState(() => restoreNotices(VIEWED_KEY));
+  // A notice the user clicked through leaves the list until that idea fails
+  // again with a different run or error.
+  const visible = useMemo(
+    () => failures.filter((failure) => viewed.get(failure.ideaId) !== signatureOf(failure)),
+    [failures, viewed],
+  );
   // A retry can fail again on the same idea without changing the list's size.
   // Track its execution and error, rather than acknowledging a total count.
   const unread = useMemo(
     () =>
-      failures
-        .map(
-          (failure) =>
-            [
-              failure.ideaId,
-              JSON.stringify([failure.runId, failure.attempts, failure.errorCode]),
-            ] as const,
-        )
+      visible
+        .map((failure) => [failure.ideaId, signatureOf(failure)] as const)
         .filter(([id, signature]) => read.get(id) !== signature),
-    [failures, read],
+    [visible, read],
   );
   const markRead = useCallback(() => {
     if (!unread.length) return;
@@ -57,5 +61,18 @@ export function useInspirationNoticeBadge(failures = EMPTY_FAILURES, open = fals
   useEffect(() => {
     if (open) markRead();
   }, [open, markRead]);
-  return { unreadCount: open ? 0 : unread.length, markRead };
+  const markViewed = useCallback(
+    (failure: Failure) => {
+      const next = new Map(viewed);
+      next.set(failure.ideaId, signatureOf(failure));
+      setViewed(next);
+      try {
+        localStorage.setItem(VIEWED_KEY, JSON.stringify([...next]));
+      } catch {
+        /* Keep the current page's viewed state when storage is unavailable. */
+      }
+    },
+    [viewed],
+  );
+  return { failures: visible, unreadCount: open ? 0 : unread.length, markRead, markViewed };
 }

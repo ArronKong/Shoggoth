@@ -1,5 +1,3 @@
-"use strict";
-
 const { fail, literalText, validText } = require("./condition-watch-protocol");
 
 const SLUG = "GMAIL_NEW_GMAIL_MESSAGE";
@@ -197,9 +195,10 @@ class GmailReader {
       );
       upper = page.historyId;
     }
-    if (!ids.every(mailId) || (page.nextPageToken != null && !validText(page.nextPageToken, 2048)))
+    const next = page.nextPageToken === "" ? null : (page.nextPageToken ?? null);
+    if (!ids.every(mailId) || (next !== null && !validText(next, 2048)))
       fail("WATCH_MAIL_EVIDENCE");
-    return { ids: [...new Set(ids)], upper, next: page.nextPageToken || null };
+    return { ids: [...new Set(ids)], upper, next };
   }
 }
 module.exports = {

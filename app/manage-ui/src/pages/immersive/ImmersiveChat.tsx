@@ -48,7 +48,7 @@ import ImmersiveOverlay from "./ImmersiveOverlay";
 import ImmersiveCronPanel from "./ImmersiveCronPanel";
 import ImmersiveKanbanPanel from "./ImmersiveKanbanPanel";
 import ImmersiveProfilePanel from "./ImmersiveProfilePanel";
-import { type ImmersivePhase } from "./immersiveBg";
+import type { ImmersivePhase } from "./immersiveBg";
 import type { MediaSource } from "../glass/scene";
 import {
   IconSend,
@@ -1316,7 +1316,11 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                   <ChatPublishedMedia markdownParts={m.publishedFileParts} onOpen={openLightbox} />
                 )}
                 {prompts.length > 0 && (
-                  <div className={`${styles.asstCard} ${styles.promptCard}`} data-glass-panel>
+                  <div
+                    className={`${styles.asstCard} ${styles.promptCard}`}
+                    data-glass-panel
+                    data-chat-reply-bubble={m.replyInLatestTurn || undefined}
+                  >
                     {prompts.map((p) => (
                       <ChatPromptCard
                         key={p.id}

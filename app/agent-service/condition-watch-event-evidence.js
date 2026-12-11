@@ -1,4 +1,3 @@
-"use strict";
 const { literalText } = require("./condition-watch-protocol");
 const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 function scalarAt(data, field) {
@@ -57,6 +56,29 @@ function eventEvidence({ source, predicate }, data, provider) {
     const raw = scalarAt(data, field);
     if (raw) summary.push({ field, value: literalText(raw.slice(0, 2048), 240) });
     if (summary.length === 6) break;
+  }
+  // Keep the event's own web page so the delivered notice can link its source.
+  // API URLs serve JSON, so only browser pages qualify.
+  if (!summary.some((item) => /(?:^|[._])(?:url|link|href)$/iu.test(item.field))) {
+    for (const field of [
+      "html_url",
+      "url",
+      "pull_request.html_url",
+      "issue.html_url",
+      "release.html_url",
+      "head_commit.url",
+    ]) {
+      const raw = scalarAt(data, field);
+      if (
+        raw &&
+        /^https:\/\//iu.test(raw) &&
+        !/^https:\/\/api\./iu.test(raw) &&
+        raw.length <= 2048
+      ) {
+        summary.push({ field, value: literalText(raw, 2048) });
+        break;
+      }
+    }
   }
   return { summary };
 }

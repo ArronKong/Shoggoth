@@ -1,5 +1,3 @@
-"use strict";
-
 const crypto = require("node:crypto");
 const { ChatUiStore } = require("./chat-ui-store");
 const { PageController } = require("./page-controller");
@@ -499,7 +497,7 @@ function exactObject(value, fields) {
     !Array.isArray(value) &&
     Object.getPrototypeOf(value) === Object.prototype &&
     Object.keys(value).length === fields.length &&
-    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+    fields.every((field) => Object.hasOwn(value, field))
   );
 }
 
@@ -543,9 +541,7 @@ function cloneMcpToolResult(value, state = { nodes: 0 }, depth = 0) {
       );
     }
     const length =
-      lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, "value")
-        ? lengthDescriptor.value
-        : -1;
+      lengthDescriptor && Object.hasOwn(lengthDescriptor, "value") ? lengthDescriptor.value : -1;
     if (
       keys.some(
         (key) => key !== "length" && !(typeof key === "string" && /^(?:0|[1-9][0-9]*)$/u.test(key)),
@@ -570,11 +566,7 @@ function cloneMcpToolResult(value, state = { nodes: 0 }, depth = 0) {
           MCP_TOOL_PUBLIC_MESSAGES.MCP_TOOL_RESPONSE_INVALID,
         );
       }
-      if (
-        !descriptor ||
-        descriptor.enumerable !== true ||
-        !Object.prototype.hasOwnProperty.call(descriptor, "value")
-      ) {
+      if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, "value")) {
         throw serviceError(
           "MCP_TOOL_RESPONSE_INVALID",
           MCP_TOOL_PUBLIC_MESSAGES.MCP_TOOL_RESPONSE_INVALID,
@@ -612,11 +604,7 @@ function cloneMcpToolResult(value, state = { nodes: 0 }, depth = 0) {
         MCP_TOOL_PUBLIC_MESSAGES.MCP_TOOL_RESPONSE_INVALID,
       );
     }
-    if (
-      !descriptor ||
-      !Object.prototype.hasOwnProperty.call(descriptor, "value") ||
-      descriptor.enumerable !== true
-    ) {
+    if (!descriptor || !Object.hasOwn(descriptor, "value") || descriptor.enumerable !== true) {
       throw serviceError(
         "MCP_TOOL_RESPONSE_INVALID",
         MCP_TOOL_PUBLIC_MESSAGES.MCP_TOOL_RESPONSE_INVALID,
@@ -644,7 +632,7 @@ function probeDataProperty(target, property) {
       seen.add(cursor);
       const descriptor = Object.getOwnPropertyDescriptor(cursor, property);
       if (descriptor) {
-        if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+        if (!Object.hasOwn(descriptor, "value")) {
           return { ok: false, found: true, value: undefined };
         }
         return { ok: true, found: true, value: descriptor.value };
@@ -730,8 +718,7 @@ function providerParamsValid(method, params) {
         exactObject(params, ["providerId", "runtimeProfileId", "secret"])) &&
       validBoundedString(params.providerId, 128) &&
       validBoundedString(params.secret, 64 * 1024) &&
-      (!Object.prototype.hasOwnProperty.call(params, "runtimeProfileId") ||
-        validRuntimeProfileId(params.runtimeProfileId))
+      (!Object.hasOwn(params, "runtimeProfileId") || validRuntimeProfileId(params.runtimeProfileId))
     );
   }
   if (method === "provider.secret.clear") {
@@ -739,8 +726,7 @@ function providerParamsValid(method, params) {
       (exactObject(params, ["providerId"]) ||
         exactObject(params, ["providerId", "runtimeProfileId"])) &&
       validBoundedString(params.providerId, 128) &&
-      (!Object.prototype.hasOwnProperty.call(params, "runtimeProfileId") ||
-        validRuntimeProfileId(params.runtimeProfileId))
+      (!Object.hasOwn(params, "runtimeProfileId") || validRuntimeProfileId(params.runtimeProfileId))
     );
   }
   if (method === "provider.validate") {
@@ -749,7 +735,7 @@ function providerParamsValid(method, params) {
         exactObject(params, ["providerId", "level", "allowPaidModelRequest"])) &&
       validBoundedString(params.providerId, 128) &&
       (params.level === "protocol" || params.level === "agent") &&
-      (!Object.prototype.hasOwnProperty.call(params, "allowPaidModelRequest") ||
+      (!Object.hasOwn(params, "allowPaidModelRequest") ||
         typeof params.allowPaidModelRequest === "boolean")
     );
   }
@@ -4292,6 +4278,8 @@ function createAgentService(options) {
       chatSessionStore,
       workDispatcher,
       memoryStore,
+      verifyWatchPublication: (...args) =>
+        conditionWatchService.verifyHistoricalPublication(...args),
       isPrivateSession: (key) => backgroundTaskStore.isSideChatSession(key),
       isProactiveRunCurrent: (run) => {
         try {
@@ -6967,7 +6955,7 @@ function createAgentService(options) {
     let result;
     if (PAGE_RPC_METHODS.includes(request.method)) {
       try {
-        const hasParams = Object.prototype.hasOwnProperty.call(request, "params");
+        const hasParams = Object.hasOwn(request, "params");
         if (!exactObject(request, hasParams ? [...baseFields, "params"] : baseFields)) {
           throw Object.assign(new Error(), { code: "PAGE_REQUEST_INVALID" });
         }
@@ -7320,8 +7308,7 @@ function createAgentService(options) {
         return;
       }
     } else if (request.method === "events.subscribe") {
-      const hasCursor =
-        request.params != null && Object.prototype.hasOwnProperty.call(request.params, "afterSeq");
+      const hasCursor = request.params != null && Object.hasOwn(request.params, "afterSeq");
       const rawCursor = request.params?.afterSeq;
       if (hasCursor && (!Number.isSafeInteger(rawCursor) || rawCursor < 0)) {
         errorResponse(socket, id, "INVALID_PARAMS", "afterSeq 必须是非负安全整数");

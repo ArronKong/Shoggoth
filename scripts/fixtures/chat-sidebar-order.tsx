@@ -828,6 +828,23 @@ async function runNativeSessionMenuFixture() {
     "Main must precede all topics, which remain ordered newest first",
   );
   if (!immersive) {
+    const plus = document.querySelector(".session-menu__create")!.getBoundingClientRect();
+    const scrollList = list()!;
+    const trackWidth = scrollList.offsetWidth - scrollList.clientWidth;
+    check(
+      scrollList.scrollHeight > scrollList.clientHeight &&
+        trackWidth > 0 &&
+        scrollList.getBoundingClientRect().right - trackWidth > plus.right &&
+        items().every((item) => item.getBoundingClientRect().right === plus.right),
+      "all long-list rows must align with the add button, with a native scrollbar outside the rows",
+    );
+    scrollList.scrollTop = scrollList.scrollHeight;
+    check(
+      scrollList.scrollTop > 0 &&
+        items().at(-1)!.getBoundingClientRect().bottom <= scrollList.getBoundingClientRect().bottom,
+      "the scrollable list must reach its last topic",
+    );
+    scrollList.scrollTop = 0;
     const newestTopic = topics[0];
     const row = () => items().find((item) => item.title === newestTopic.key)!;
     const dot = () => row()?.querySelector(".chat-agent__unread-dot");

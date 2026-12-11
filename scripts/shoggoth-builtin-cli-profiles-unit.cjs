@@ -65,19 +65,19 @@ function test(name, action) {
   }
 }
 
-test("首次启动幂等补建七个可用 CLI AgentProfile", () => {
+test("首次启动幂等补建六个可用 CLI AgentProfile", () => {
   const ctx = fixture();
   const created = ensureBuiltinCliAgentProfiles(ctx.store, installedAccounts, ctx.state);
-  assert.equal(created.length, 7);
+  assert.equal(created.length, 6);
   assert.deepEqual(
     created.map((profile) => profile.name),
-    ["Codex", "Grok", "Antigravity", "Pi", "Claude Code", "OpenCode", "DeepSeek"],
+    ["Codex", "Grok", "Antigravity", "Pi", "OpenCode", "DeepSeek"],
   );
   assert.deepEqual(
     created.map((profile) => profile.runtime),
-    ["codex", "grok-build", "antigravity", "pi", "claude-code", "opencode", "deepseek-harness"],
+    ["codex", "grok-build", "antigravity", "pi", "opencode", "deepseek-harness"],
   );
-  assert.equal(new Set(created.map((profile) => profile.runtimeProfileId)).size, 7);
+  assert.equal(new Set(created.map((profile) => profile.runtimeProfileId)).size, 6);
   assert.equal(
     created.every((profile) => profile.backendId === "shoggoth"),
     true,
@@ -95,7 +95,7 @@ test("首次启动幂等补建七个可用 CLI AgentProfile", () => {
     true,
   );
   assert.equal(ensureBuiltinCliAgentProfiles(ctx.store, installedAccounts, ctx.state).length, 0);
-  assert.equal(ctx.writes.length, 7);
+  assert.equal(ctx.writes.length, 6);
 });
 
 test("全新安装仅连接已安装的 CLI，未安装的 Runtime 不创建 AgentProfile", () => {
@@ -172,8 +172,8 @@ test("已存在的内置 Agent 保留用户可变配置", () => {
   assert.deepEqual(ctx.profiles.get(spec.id), existing);
   assert.equal(
     ctx.writes.length,
-    6,
-    "只应补建缺失的 Grok、Antigravity、Pi、Claude Code、DeepSeek 与 OpenCode profile",
+    5,
+    "只应补建缺失的 Grok、Antigravity、Pi、DeepSeek 与 OpenCode profile",
   );
 });
 

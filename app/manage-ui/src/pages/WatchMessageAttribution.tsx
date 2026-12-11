@@ -3,12 +3,22 @@ import type { WatchMessageDetails } from "../types";
 import { watchSourceHref } from "../lib/watchMessage";
 import styles from "./WatchMessageAttribution.module.css";
 
-export default function WatchMessageAttribution({ details }: { details: WatchMessageDetails }) {
+export default function WatchMessageAttribution({
+  details,
+  sourcesOnly,
+}: {
+  details: WatchMessageDetails;
+  sourcesOnly?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <dl className={styles.attribution} data-watch-attribution="">
-      <dt>{t("dashboard.watchHit")}</dt>
-      <dd>{details.title || "—"}</dd>
+      {!sourcesOnly && (
+        <>
+          <dt>{t("dashboard.watchHit")}</dt>
+          <dd>{details.title || "—"}</dd>
+        </>
+      )}
       <dt>{t("chat.watchMessage.source")}</dt>
       <dd>
         {details.sources.length

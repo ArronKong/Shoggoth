@@ -110,6 +110,11 @@ w=new BrowserWindow({show:false,width,height:950,webPreferences:{backgroundThrot
 await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{immersive:String(immersive)}});
 const result=await w.webContents.executeJavaScript('window.runFixture()');results.push(result);
 fs.writeFileSync(${JSON.stringify(output)}+'/input-'+immersive+'-'+width+'.png',(await w.webContents.capturePage()).toPNG());w.destroy();w=null;
+}for(const immersive of [0,1]){
+w=new BrowserWindow({show:false,width:1200,height:950,webPreferences:{backgroundThrottling:false}});
+await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{immersive:String(immersive)}});
+const result=await w.webContents.executeJavaScript('window.runUnphasedFixture()');results.push(result);
+fs.writeFileSync(${JSON.stringify(output)}+'/unphased-'+immersive+'.png',(await w.webContents.capturePage()).toPNG());w.destroy();w=null;
 }console.log(JSON.stringify({passed:true,results}));app.exit(0);
 }catch(error){console.error(error.stack||error);if(w){fs.writeFileSync(${JSON.stringify(output)}+'/input-failed.png',(await w.webContents.capturePage()).toPNG());w.destroy()}app.exit(1)}});`,
   );

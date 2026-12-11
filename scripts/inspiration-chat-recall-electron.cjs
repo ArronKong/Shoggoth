@@ -501,13 +501,24 @@ if (!process.versions.electron) {
       );
       assert.equal(service.inspirationStore.get(specialNote.id).chatRecallHidden, true);
       await js("location.hash=" + JSON.stringify("#/inspirations?id=" + specialNote.id));
-      const allow = "document.querySelector('button[aria-label=\"允许 Agent 主动提起这条便签\"]')";
+      // The note detail no longer exposes a recall toggle; reset the preference in the store instead.
       await wait(
-        () => js(`!!(${allow}) && !(${allow}).disabled`),
-        "the source note shows the opt-out",
+        () =>
+          js('!!document.querySelector(\'[role="dialog"] svg[data-inspiration-icon="favorite"]\')'),
+        "the source note detail is open",
+      );
+      assert.equal(
+        await js("document.querySelectorAll('button[aria-label*=\"主动提起这条便签\"]').length"),
+        0,
       );
       await shot("note-recall-paused");
-      await js(`(${allow}).click()`);
+      const paused = service.inspirationStore.get(specialNote.id);
+      service.inspirationStore.update({
+        id: specialNote.id,
+        expectedRevision: paused.revision,
+        operationId: crypto.randomUUID(),
+        patch: { chatRecallHidden: false },
+      });
       await wait(
         () => service.inspirationStore.get(specialNote.id).chatRecallHidden !== true,
         "the note can be included again",

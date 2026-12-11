@@ -128,6 +128,65 @@ test("new appends keep coverage valid; excluding covered source invalidates the 
   }
 });
 
+test("a rebuilt checkpoint can cover the journal while omitting outputs with unavailable own memory", () => {
+  const f = fixture();
+  try {
+    const { profileId, sessionId } = f.input;
+    const hidden = f.transcripts
+      .listEvents(profileId, sessionId)
+      .find((event) => event.id === "assistant-0");
+    const old = f.store.commit({
+      ...f.input,
+      summary: { ...f.input.summary, constraints: ["Stale answer marker"] },
+    });
+    const policy = f.compiler.memoryEngine.recallPolicy;
+    const snapshot = policy.snapshot.bind(policy);
+    policy.requireOwnMemoryProvenance = true;
+    policy.snapshot = (id) => {
+      const view = snapshot(id);
+      return {
+        ...view,
+        isEventVisible: (event) => event.id !== hidden.id && view.isEventVisible(event),
+      };
+    };
+    f.store.recallPolicy = policy;
+    assert.equal(policy.hasRevocations(profileId), false);
+    assert.equal(f.store.compatible(profileId, sessionId), null);
+    const { planConversationCompaction } = require("../app/agent-service/conversation-compaction");
+    const plan = planConversationCompaction({
+      profileId,
+      sessionId,
+      transcriptStore: f.transcripts,
+      checkpointStore: f.store,
+      force: true,
+      currentOperationId: "current",
+    });
+    assert.ok(plan.throughSeq > hidden.seq);
+    assert.doesNotMatch(plan.prompt, new RegExp(`"seq":${hidden.seq},"kind":"assistant"`, "u"));
+    const rebuilt = f.store.commit({
+      ...plan,
+      summary: f.input.summary,
+      provenance: { ...f.input.provenance, runId: "summary-2" },
+    });
+    assert.notEqual(rebuilt.id, old.id);
+    assert.equal(f.store.compatible(profileId, sessionId)?.id, rebuilt.id);
+    const context = f.compiler.compile({
+      profile: f.profile,
+      run: f.run,
+      transcriptSessionId: sessionId,
+      contextLifecycleV1: true,
+      currentOperationId: "current",
+      transcriptBudget: 48 * 1024,
+    });
+    assert.match(context.dynamicContext, /Preserve blue triangles/u);
+    assert.match(context.dynamicContext, /Round 49/u);
+    assert.doesNotMatch(context.dynamicContext, /Stale answer marker/u);
+    assert.equal(f.transcripts.listEvents(profileId, sessionId).length, 102);
+  } finally {
+    f.close();
+  }
+});
+
 test("stale generation, wrong coverage and corrupted provenance cannot commit", () => {
   const f = fixture();
   try {

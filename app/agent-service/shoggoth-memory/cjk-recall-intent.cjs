@@ -6,6 +6,7 @@
 // text, hypotheticals and future reminders never trigger it.
 const RETROSPECTIVE =
   /(之前|以前|上次|上回|曾经|刚才|前面|早先|那天|那次|上周|上週|上个月|上個月|昨天)/u;
+const RECENT_REFERENCE = /(?:刚才|剛才|前面)(?=的|[这這那]一?[条條份段封篇则則项項个個])/gu;
 const RECALLED =
   /(用的|用过|用過|用了|说的|說的|说过|說過|提到|提过|提過|讨论|討論|聊过|聊過|聊的|告诉|告訴|记下|記下|保存|定的|决定|決定|选的|選的|推荐|推薦|发的|發的|写的|寫的|做的|查的|找的|安排|约定|約定|那个|那個|那件|那篇)/u;
 const DISCUSSED =
@@ -19,16 +20,18 @@ const QUOTED = /[「『“"][^」』”"]*[」』”"]/gu;
 
 function hasLocalizedRecallIntent(message) {
   if (typeof message !== "string") return false;
-  const text = message
-    .normalize("NFKC")
-    .replace(QUOTED, " ")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, 2000);
+  const text = message.normalize("NFKC").replace(QUOTED, " ").trim().slice(0, 2000);
   if (!text || HYPOTHETICAL.test(text)) return false;
-  const retrospective = RETROSPECTIVE.test(text);
-  if (FUTURE.test(text) && !retrospective) return false;
-  return (retrospective && RECALLED.test(text)) || DISCUSSED.test(text) || PREFERENCE.test(text);
+  return text.split(/[。！？!?；;\r\n]+/u).some((sentence) => {
+    // In “刚才那条提醒提到了什么”, 刚才 identifies the record in the
+    // current conversation. It does not date an earlier user action.
+    const clause = sentence.replace(RECENT_REFERENCE, "").replace(/\s+/gu, " ").trim();
+    const retrospective = RETROSPECTIVE.test(clause);
+    if (FUTURE.test(clause) && !retrospective) return false;
+    return (
+      (retrospective && RECALLED.test(clause)) || DISCUSSED.test(clause) || PREFERENCE.test(clause)
+    );
+  });
 }
 
 module.exports = { hasLocalizedRecallIntent };

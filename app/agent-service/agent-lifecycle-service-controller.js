@@ -1,5 +1,3 @@
-"use strict";
-
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -602,9 +600,6 @@ function createAgentLifecycleServiceController(options = {}) {
   async function restore(binding, expectedGeneration) {
     let profile = loadProfile(binding.targetProfileId);
     options.archiveRetention?.assertRestorable(profile.id);
-    if (!require("../runtime-availability").isRuntimeAvailable(profile.runtime)) {
-      throw lifecycleError("AGENT_BACKEND_NOT_SUPPORTED");
-    }
     if (profile.enabled) {
       await activate(profile, expectedGeneration);
       options.archiveRetention?.cancel(profile.id);

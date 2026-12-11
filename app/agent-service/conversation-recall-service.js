@@ -1,4 +1,3 @@
-"use strict";
 const { matchesHistoricalWorkspace } = require("./chat-workspace");
 
 const { isDeepStrictEqual } = require("node:util");
@@ -30,7 +29,7 @@ function recallError(code, message) {
 
 function boundedText(text, maxBytes) {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return { text, truncated: false };
-  let chars = [...text];
+  const chars = [...text];
   let left = 0,
     right = chars.length;
   while (left < right) {
@@ -109,6 +108,58 @@ function lexicallyMatches(text, query) {
   return terms.every((term) => available.has(term));
 }
 
+// The date and minute belong to the local clock shown in the chat UI.
+function noticeLocator(query) {
+  const date = query.match(
+    /(?:(\d{4})\s*(?:年|[-/])\s*)?(\d{1,2})\s*(?:月|[-/])\s*(\d{1,2})(?:\s*日)?/u,
+  );
+  const time = query.match(/(?:^|[^\d])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/u);
+  const quoted = query.match(/[「“"]([^」”"]+)[」”"]/u);
+  const named = /^\s*(?:notice|提醒|守望)\s*[:：]\s*/iu.test(query);
+  if (
+    !named &&
+    !((date || time || quoted) && /提醒|守望|\b(?:notice|watch|reminder|alert)\b/iu.test(query))
+  )
+    return null;
+  const remaining = query
+    .replace(date?.[0] ?? "", "")
+    .replace(time?.[0]?.trim() ?? "", "")
+    .replace(/^\s*(?:notice|提醒|守望)\s*[:：]/iu, "")
+    .replace(/(?:的)?(?:守望提醒|守望通知|提醒|通知)\s*$/u, "")
+    .trim();
+  const title = quoted?.[1]?.trim() || remaining.replace(/^的\s*/u, "").trim();
+  if (!date && !time && !title) return null;
+  return {
+    year: date?.[1] && Number(date[1]),
+    month: date && Number(date[2]),
+    day: date && Number(date[3]),
+    hour: time && Number(time[1]),
+    minute: time && Number(time[2]),
+    title,
+  };
+}
+
+function matchesNotice(event, locator) {
+  if (
+    !locator ||
+    !isPublishedNoticeEvent(event) ||
+    event.content.proactiveNotice?.kind !== "condition_watch"
+  )
+    return false;
+  const d = new Date(event.occurredAt);
+  const normalize = (value) =>
+    value.normalize("NFKC").replace(/\s+/gu, " ").trim().toLocaleLowerCase();
+  return (
+    (!locator.year || d.getFullYear() === locator.year) &&
+    (locator.month == null ||
+      (d.getMonth() + 1 === locator.month && d.getDate() === locator.day)) &&
+    (locator.hour == null ||
+      (d.getHours() === locator.hour && d.getMinutes() === locator.minute)) &&
+    (!locator.title ||
+      normalize(event.content.proactiveNotice.title || "") === normalize(locator.title))
+  );
+}
+
 function semanticSnippet(text, range) {
   if (
     !range ||
@@ -135,6 +186,7 @@ class ConversationRecallService {
     workDispatcher,
     getRunSessionKey,
     getInspirationOrigin = null,
+    verifyWatchPublication = null,
     recallPolicy,
     memoryStore = null,
     index = null,
@@ -167,6 +219,7 @@ class ConversationRecallService {
     this.getRunSessionKey = getRunSessionKey;
     this.getInspirationOrigin = getInspirationOrigin;
     this.isProactiveRunCurrent = isProactiveRunCurrent;
+    this.verifyWatchPublication = verifyWatchPublication;
     this.policy = recallPolicy;
     this.memories = memoryStore;
     this.now = now;
@@ -247,6 +300,7 @@ class ConversationRecallService {
     }
     this._caller(profileId, args, run);
     const policyView = this._policyView(profileId);
+    const locator = noticeLocator(args.query.trim()) ?? { title: args.query.trim() };
     const outdatedView = result.results.length ? this._outdatedView(profileId) : null;
     const sessions = new Map(this.sessions.listSessions().map((session) => [session.id, session]));
     for (const row of result.results) {
@@ -262,14 +316,16 @@ class ConversationRecallService {
       ) {
         throw recallError("CONVERSATION_EVENT_NOT_FOUND", "会话事件已变化");
       }
-      const item = this._event(profileId, current, row.eventId, null, policyView);
+      const item = this._event(profileId, current, row.eventId, null, policyView, null, true);
       const snippet =
         item &&
         (row.semanticEvidence
           ? semanticSnippet(item.text, row.semanticEvidence)
-          : lexicallyMatches(item.text, result.query)
-            ? snippetFor(item.text, result.query)
-            : null);
+          : row.scoreBasis === "notice-metadata"
+            ? this._noticeSnippet(item.event, locator, policyView)
+            : lexicallyMatches(item.text, result.query)
+              ? snippetFor(item.text, result.query)
+              : null);
       if (
         !item ||
         item.event.kind !== row.kind ||
@@ -889,11 +945,10 @@ class ConversationRecallService {
     return context.runs.get(runId);
   }
 
-  _resolvedText(profileId, session, event, policyView = null) {
+  _resolvedText(profileId, session, event, policyView = null, historicalRead = false) {
     if (
       event.contextExcluded ||
       !["user", "assistant"].includes(event.kind) ||
-      isBorrowedMemoryDerived(event) ||
       isUiActionSubmission(event)
     )
       return null;
@@ -903,7 +958,19 @@ class ConversationRecallService {
     } catch {
       return null;
     }
-    if (isBorrowedMemoryDerived(current) || isUiActionSubmission(current)) return null;
+    if (isUiActionSubmission(current)) return null;
+    if (isBorrowedMemoryDerived(event) || isBorrowedMemoryDerived(current)) {
+      // Only an exact, independently reverified outbox publication may recover
+      // a legacy prefix-derived label for an explicit history read.
+      if (
+        !historicalRead ||
+        !isPublishedNoticeEvent(event) ||
+        event.content.proactiveNotice?.kind !== "condition_watch" ||
+        current.content?.text !== event.content.text ||
+        !this.verifyWatchPublication?.(profileId, session, event)
+      )
+        return null;
+    }
     const text = current.content?.text;
     if (
       typeof text !== "string" ||
@@ -1027,7 +1094,15 @@ class ConversationRecallService {
     return { rows, throughSeq, hasMore: throughSeq < session.lastSeq };
   }
 
-  _event(profileId, session, eventId, expected = null, policyView = null, context = null) {
+  _event(
+    profileId,
+    session,
+    eventId,
+    expected = null,
+    policyView = null,
+    context = null,
+    historicalRead = false,
+  ) {
     if (!context && !this.transcripts.getEvent) context = this._eventContext(profileId, session);
     const event = context
       ? context.byId.get(eventId)
@@ -1040,7 +1115,7 @@ class ConversationRecallService {
           : this._verifiedRun(profileId, session, event.runId, null)))
     )
       return null;
-    const text = this._resolvedText(profileId, session, event, policyView);
+    const text = this._resolvedText(profileId, session, event, policyView, historicalRead);
     if (
       text === null ||
       (expected &&
@@ -1113,12 +1188,82 @@ class ConversationRecallService {
     return this._search({ profileId, args, run });
   }
 
+  _noticeSnippet(event, locator, policy) {
+    if (!matchesNotice(event, locator)) return null;
+    const title = event.content.proactiveNotice.title;
+    if (
+      typeof title !== "string" ||
+      hasSecret(title) ||
+      !policy.isEventVisible({ ...event, content: { ...event.content, text: title } })
+    )
+      return null;
+    return title;
+  }
+
   _search({ profileId, args, run }) {
     const query = args.query.trim();
     if (!query || hasSecret(query)) throw recallError("CONVERSATION_SEARCH_INVALID", "检索词无效");
     const limit = args.limit ?? 5;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10) {
       throw recallError("CONVERSATION_SEARCH_INVALID", "检索数量无效");
+    }
+    const locator = noticeLocator(query);
+    // Also accept a bare display title in the current chat. Other queries keep
+    // their full-text and semantic behavior when no title matches.
+    const current =
+      !locator &&
+      (args.sessionId
+        ? findProfileSession(this.sessions, profileId, args.sessionId)
+        : run.source === "chat"
+          ? this.sessions.getSession(run.sourceId)
+          : null);
+    if (locator || current) {
+      const filter = locator ?? { title: query };
+      const policy = this._policyView(profileId);
+      const results = [];
+      const sessions = current
+        ? [current]
+        : args.sessionId
+          ? [findProfileSession(this.sessions, profileId, args.sessionId)]
+          : listProfileSessions(this.sessions, profileId);
+      for (const session of sessions) {
+        if (
+          !session ||
+          session.profileId !== profileId ||
+          session.workspace !== run.workspace ||
+          !this._isRecallableSession(profileId, session) ||
+          this.sessions.getCronSessionOrigin?.(session.sessionKey)
+        )
+          continue;
+        const events =
+          this.transcripts.watchNoticesView?.(profileId, session.id) ??
+          (locator ? this.transcripts.listEvents(profileId, session.id) : []);
+        for (const event of events) {
+          const snippet = this._noticeSnippet(event, filter, policy);
+          if (snippet === null) continue;
+          const text = this._resolvedText(profileId, session, event, policy, true);
+          if (text === null) continue;
+          results.push({
+            sessionId: session.id,
+            eventId: event.id,
+            kind: event.kind,
+            occurredAt: event.occurredAt,
+            snippet,
+            score: 1,
+            scoreBasis: "notice-metadata",
+            source: "untrusted-transcript",
+          });
+        }
+      }
+      results.sort((a, b) => b.occurredAt - a.occurredAt || a.eventId.localeCompare(b.eventId));
+      if (locator || results.length)
+        return {
+          query,
+          results: results.slice(0, limit),
+          count: Math.min(limit, results.length),
+          status: "ready",
+          indexRevision: policy.revision,
+        };
     }
     const sessions = this._targetSessions(profileId);
     const byId = new Map(sessions.map((session) => [session.id, session]));
@@ -1199,12 +1344,20 @@ class ConversationRecallService {
 
   async searchWithSemantic(input, withReadView = (read) => read()) {
     const { profileId, args, run } = input;
-    const prepared = withReadView(() => ({
-      lexical: this.search(input),
-      job: this._ensureSemantic(profileId),
-    }));
+    if (noticeLocator(args.query.trim())) return withReadView(() => this.search(input));
+    const prepared = withReadView(() => {
+      const lexical = this.search(input);
+      return {
+        lexical,
+        job:
+          lexical.results[0]?.scoreBasis === "notice-metadata"
+            ? null
+            : this._ensureSemantic(profileId),
+      };
+    });
     const { lexical, job } = prepared?.then ? await prepared : prepared;
-    if (!this.semanticSearch) return lexical;
+    if (!this.semanticSearch || lexical.results[0]?.scoreBasis === "notice-metadata")
+      return lexical;
     const semantic = await this.semanticSearch.query({
       profileId,
       domain: "conversation",
@@ -1332,7 +1485,7 @@ class ConversationRecallService {
         ? found
         : null;
     if (!session) throw recallError("CONVERSATION_EVENT_NOT_FOUND", "会话事件不可检索");
-    const target = this._event(profileId, session, args.eventId, null, policyView);
+    const target = this._event(profileId, session, args.eventId, null, policyView, null, true);
     if (!target) throw recallError("CONVERSATION_EVENT_NOT_FOUND", "会话事件不可检索");
     const current = this.sessions.getSession(session.sessionKey);
     if (
@@ -1356,7 +1509,7 @@ class ConversationRecallService {
         (target.context
           ? this._contextRun(profileId, current, event.runId, target.context)
           : this._verifiedRun(profileId, current, event.runId, null))
-          ? this._resolvedText(profileId, current, event, policyView)
+          ? this._resolvedText(profileId, current, event, policyView, true)
           : null;
       if (visible === null) return { hidden: true };
       const bounded = boundedText(visible, MAX_READ_TEXT_BYTES);

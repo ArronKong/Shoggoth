@@ -1151,7 +1151,10 @@ async function verifyClaudeSdkJavaScriptOnly(archivePath, electronExecutable) {
     "Claude Code uses the installed CLI; platform SDK packages bundle a CLI and must stay out",
   );
   const policy = JSON.parse(extractAsarFile(archivePath, "app/release-policy.json"));
-  assert.equal(policy.disabledRuntimes.includes("claude-code"), false);
+  assert.ok(
+    policy.disabledRuntimes.includes("claude-code"),
+    "the packaged policy must pause native Claude Code",
+  );
   const pkg = JSON.parse(extractAsarFile(archivePath, "package.json"));
   assert.equal(pkg.dependencies?.["@anthropic-ai/claude-agent-sdk"], CLAUDE_AGENT_SDK_VERSION);
   const sdkEntry = path.join(

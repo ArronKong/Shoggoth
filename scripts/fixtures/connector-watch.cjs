@@ -130,12 +130,29 @@ async function checkChat({
     .filter((r) => r.content?.proactiveNotice);
   assert.equal(notice.length, 1);
   assert.match(JSON.stringify(notice), /Native fixture PR/u);
+  const verified = (target, row) =>
+    service.conditionWatchService.verifyHistoricalPublication(profileId, target, row);
+  assert.equal(
+    verified(session, notice[0]),
+    true,
+    "matching receipt and currently visible review inputs",
+  );
+  assert.equal(verified({ ...session, id: "other-session" }, notice[0]), false);
+  assert.equal(
+    verified(session, { ...notice[0], content: { ...notice[0].content, text: "changed" } }),
+    false,
+  );
   await ipc("connector.mcp.agents.set", {
     id: serverId,
     expectedRevision: service.nativeMcpStore.revision,
     disabledProfileIds: [profileId],
   });
   assert.equal(await post(), 404);
+  assert.equal(
+    verified(session, notice[0]),
+    false,
+    "revoked connector cannot authorize a legacy read",
+  );
   assert.equal((await ipc("watch.get", { watchId: w.id })).watch.state, "blocked");
   await ipc("watch.connector.configure", { remove: { profileId, alias: grant.alias } });
 }

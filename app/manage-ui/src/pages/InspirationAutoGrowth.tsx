@@ -92,7 +92,12 @@ export default function InspirationAutoGrowth({
   const catalog = useBackendCatalog("agents");
   const [open, setOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
-  const { unreadCount, markRead } = useInspirationNoticeBadge(data.data?.failures, noticesOpen);
+  const {
+    failures: notices,
+    unreadCount,
+    markRead,
+    markViewed,
+  } = useInspirationNoticeBadge(data.data?.failures, noticesOpen);
   const [view, setView] = useState<"overview" | "picker">("overview");
   const [selected, setSelected] = useState<Executor[]>([]);
   const [editRevision, setEditRevision] = useState<number | null>(null);
@@ -165,7 +170,7 @@ export default function InspirationAutoGrowth({
     (data.data?.errorCode && data.data.errorCode !== "INSPIRATION_EXECUTOR_UNAVAILABLE"
       ? t("inspiration.growth.serviceError", { code: data.data.errorCode })
       : "");
-  const needsAttention = Boolean(data.data?.failures.length);
+  const needsAttention = notices.length > 0;
   useEffect(() => {
     if (!needsAttention) setNoticesOpen(false);
   }, [needsAttention]);
@@ -549,17 +554,17 @@ export default function InspirationAutoGrowth({
               title={t("inspiration.growth.needsYou")}
             >
               <svg
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.5"
+                strokeWidth="1"
                 aria-hidden="true"
               >
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 7v6" strokeLinecap="round" />
-                <circle cx="12" cy="17" r=".8" fill="currentColor" stroke="none" />
+                <circle cx="8" cy="8" r="6.5" />
+                <path d="M8 4.75v4" strokeLinecap="round" />
+                <circle cx="8" cy="11.25" r=".6" fill="currentColor" stroke="none" />
               </svg>
               {unreadCount > 0 && (
                 // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
@@ -589,12 +594,13 @@ export default function InspirationAutoGrowth({
                     {t("inspiration.growth.needsYou")}
                   </h2>
                   <div className={styles.failures}>
-                    {data.data?.failures.map((failure) => (
+                    {notices.map((failure) => (
                       <button
                         key={failure.ideaId}
                         type="button"
                         onClick={() => {
                           setNoticesOpen(false);
+                          markViewed(failure);
                           onOpen(failure.ideaId);
                         }}
                       >

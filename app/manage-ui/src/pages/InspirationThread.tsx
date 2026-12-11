@@ -47,7 +47,7 @@ import type {
 } from "../types";
 import ChatPromptCard, { type ChatPromptResponse } from "./ChatPromptCard";
 import ChatModelMenu from "./ChatModelMenu";
-import { IconExcerptMessage, IconModel, IconSend, IconStop } from "./chatIcons";
+import { IconModel, IconSend, IconStop } from "./chatIcons";
 import InspirationStatusIcon from "./InspirationStatusIcon";
 import InspirationActionIcon from "./InspirationActionIcon";
 import InspirationMediaEditor from "./InspirationMedia";
@@ -1364,16 +1364,6 @@ export function IdeaDetail({
       }),
     );
   };
-  const changeChatRecall = () => {
-    if (!idea) return;
-    void act(["chat-recall", idea.revision], (operationId) =>
-      updateInspiration(id, {
-        operationId,
-        expectedRevision: idea.revision,
-        patch: { chatRecallHidden: !idea.chatRecallHidden },
-      }),
-    );
-  };
   const relay = () => {
     setPickerOpen(true);
     input.current?.focus({ preventScroll: true });
@@ -1462,13 +1452,6 @@ export function IdeaDetail({
               <InspirationActionIcon name="favorite" filled={idea.favorite} toolbar />,
               busy || Boolean(edit),
               idea.favorite,
-            )}
-            {headButton(
-              t(idea.chatRecallHidden ? "inspirationRecall:allow" : "inspirationRecall:hide"),
-              changeChatRecall,
-              <IconExcerptMessage />,
-              busy || Boolean(edit),
-              !idea.chatRecallHidden,
             )}
             {sessionExecution?.sessionHref && (
               <Link

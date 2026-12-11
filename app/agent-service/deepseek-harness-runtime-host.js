@@ -1,4 +1,4 @@
-"use strict";
+const { modelOnlyOutputError } = require("./runtime-model-only");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
@@ -1110,7 +1110,7 @@ class DeepSeekHarnessRuntimeHost {
             !safeString(delta, 32 * 1024, { empty: true }) ||
             Buffer.byteLength(streamedText) + Buffer.byteLength(delta) > 32 * 1024
           ) {
-            throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Invalid streamed model output");
+            throw modelOnlyOutputError(delta, Buffer.byteLength(streamedText));
           }
           streamedText += delta;
           input.onText(streamedText);
@@ -1147,7 +1147,13 @@ class DeepSeekHarnessRuntimeHost {
         if (streamError) throw streamError;
         return result;
       } catch (error) {
-        throw streamError || error;
+        if (streamError) throw streamError;
+        if (error.code === "MODEL_ONLY_OUTPUT_TOO_LARGE") {
+          throw Object.assign(hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large"), {
+            outputTooLarge: true,
+          });
+        }
+        throw error;
       } finally {
         signal.removeEventListener("abort", cancel);
         this.modelTextObservers.delete(input.operationId);

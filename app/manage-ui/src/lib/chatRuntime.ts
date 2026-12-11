@@ -174,7 +174,7 @@ export function runtimeComposerChoice(
   const bindingId = row?.bindingId ?? selection?.bindingId;
   const modelProviderRef = row ? row.modelProviderRef : selection?.modelProviderRef;
   const expectedModel =
-    (row?.runtime ?? selection?.runtime) === "codex" && model && bindingId
+    model && bindingId
       ? { bindingId, model, ...(modelProviderRef ? { modelProviderRef } : {}) }
       : undefined;
   return { row, model, bindingId, modelProviderRef, expectedModel };

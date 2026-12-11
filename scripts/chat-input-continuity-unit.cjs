@@ -207,3 +207,113 @@ test("an early resumed bubble remains after the accepted input even if the promp
     "a stale receipt cannot enter a replacement run",
   );
 });
+
+test("text written before the request stays above the answer and the run continues below it", () => {
+  const user = { id: "ask", role: "user", parts: [{ type: "text", text: "plan a trip" }] };
+  const live = {
+    role: "assistant",
+    pending: true,
+    parts: [
+      { type: "toolCall" },
+      { type: "text", text: "I need three details." },
+      { type: "prompt", promptEntry: { requestId: "input" } },
+    ],
+  };
+  const receipt = [
+    { id: "question", role: "assistant", parts: [{ type: "text" }] },
+    { id: "answer", role: "user", parts: [{ type: "text" }] },
+  ];
+  const split = {
+    freeze: (message) => ({
+      ...message,
+      id: "frozen",
+      pending: false,
+      parts: message.parts.filter((part) => part.type === "text"),
+    }),
+    continuation: () => ({
+      id: "continuation",
+      role: "assistant",
+      pending: true,
+      parts: [{ type: "text", text: "" }],
+    }),
+  };
+  const result = applyPromptHistory(
+    [user, live],
+    "input",
+    receipt,
+    promptHistoryAnchor([user, live], "input"),
+    split,
+  );
+  assert.deepEqual(
+    Array.from(result, (item) => item.id),
+    ["ask", "frozen", "question", "answer", "continuation"],
+  );
+  assert.equal(result[1].pending, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(result[1].parts)), [
+    { type: "text", text: "I need three details." },
+  ]);
+  assert.equal(
+    result.filter((item) => item.pending).length,
+    1,
+    "only the continuation keeps streaming",
+  );
+  // The runtime resumes and expires the card before the acknowledgement returns.
+  const expired = { ...live, parts: live.parts.filter((part) => part.type !== "prompt") };
+  const late = applyPromptHistory(
+    [user, expired],
+    "input",
+    receipt,
+    promptHistoryAnchor([user, live], "input"),
+    split,
+  );
+  assert.deepEqual(
+    Array.from(late, (item) => item.id),
+    ["ask", "frozen", "question", "answer", "continuation"],
+    "an expired card still places the answer below the text written before it",
+  );
+  const emptyLive = {
+    role: "assistant",
+    pending: true,
+    parts: [
+      { type: "text", text: "" },
+      { type: "prompt", promptEntry: { requestId: "input" } },
+    ],
+  };
+  const plain = applyPromptHistory([user, emptyLive], "input", receipt, [], split);
+  assert.deepEqual(
+    Array.from(plain, (item) => item.id ?? "live"),
+    ["ask", "question", "answer", "live"],
+    "a card without preceding text keeps the existing placement",
+  );
+});
+
+test("interaction cards follow the streaming text in pending bubbles", () => {
+  const source = fs.readFileSync(
+    path.resolve(__dirname, "../app/manage-ui/src/pages/ChatPage.tsx"),
+    "utf8",
+  );
+  const compose = source.slice(
+    source.indexOf("function composePendingParts("),
+    source.indexOf("function isPendingTailPart("),
+  );
+  assert.ok(
+    compose.indexOf('{ type: "text", text }') < compose.indexOf('type: "prompt"'),
+    "cards render after the text the runtime wrote first",
+  );
+  assert.equal(
+    /pi === m\.parts\.length - 1/.test(
+      source.slice(source.indexOf("if (m.pending) {"), source.indexOf("if (m.pending) {") + 1200),
+    ),
+    false,
+    "the streaming cursor ignores trailing cards",
+  );
+  const scroll = fs.readFileSync(
+    path.resolve(__dirname, "../app/manage-ui/src/lib/chatReplyScroll.ts"),
+    "utf8",
+  );
+  assert.match(
+    scroll,
+    /\.chat-prompt\)/,
+    "a card at the start of a long reply anchors the reply top",
+  );
+});

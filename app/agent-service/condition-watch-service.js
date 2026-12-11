@@ -1,5 +1,3 @@
-"use strict";
-
 const path = require("node:path");
 const { realpathSync } = require("node:fs");
 const { bindConversationSource } = require("./conversation-source");
@@ -28,6 +26,7 @@ const {
   readTools,
   watchUrl,
   validWatchActivityText,
+  validActivitySource,
 } = require("./condition-watch-protocol");
 const { destinationKey, REVIEW_LIMITS, RETAIN_MS } = require("./condition-watch-store");
 const { watchNoticeEventId } = require("./notice-delivery-controller");
@@ -44,6 +43,17 @@ const BUSY_DELAY = 1000;
 const PROBE_TIMEOUT = 8_000;
 const REVIEW_CONCURRENCY = 2;
 const MAX_REVIEW_OUTPUT = 2048;
+const MAIL_RECONCILE_INTERVAL_MS = 5 * 60_000;
+const MAIL_RESUME_COOLDOWN_MS = 30_000;
+const MAIL_SWEEP_OVERLAP_MS = 5 * 60_000;
+const MAIL_SWEEP_FORWARD_MS = 60_000;
+const MAIL_DEGRADED_ATTEMPTS = 5;
+const MAIL_DEGRADED_DELAY_MS = 15 * 60_000;
+const MAIL_COOLDOWN_REASONS = new Set([
+  "WATCH_MAIL_EVIDENCE",
+  "WATCH_SOURCE_INVALID",
+  "WATCH_MAIL_PAGE_EXPIRED",
+]);
 const MAIL_BODY_FIELDS = new Set(["snippet", "message_text", "messageText", "mailBody"]);
 const MAIL_METADATA_FIELDS = new Set([
   "sender",
@@ -59,6 +69,8 @@ const MAIL_METADATA_FIELDS = new Set([
   "inbox",
 ]);
 const SETUP_RUN_STATES = new Set(["starting", "running", "waiting_approval", "waiting_input"]);
+const mailHealthNoticeId = (watch, kind, since) =>
+  `notice-${digest([watch.id, watch.epoch, kind, since])}`;
 
 function publicWatch(watch, target, agentId) {
   const checkpoint = watch.checkpoint;
@@ -116,7 +128,7 @@ function publicWatch(watch, target, agentId) {
 }
 
 function escaped(text) {
-  return literalText(String(text)).replace(/[\\\[\]()*_`<>@~|#!]/gu, "\\$&");
+  return literalText(String(text)).replace(/[\\[\]()*_`<>@~|#!]/gu, "\\$&");
 }
 
 function watchNotice(watch, members) {
@@ -318,6 +330,7 @@ class ConditionWatchService {
     readProbe = probe,
     composio = null,
     connectors = null,
+    mailReconcileIntervalMs = MAIL_RECONCILE_INTERVAL_MS,
   }) {
     Object.assign(this, {
       store,
@@ -344,6 +357,7 @@ class ConditionWatchService {
       readProbe,
       composio,
       connectors,
+      mailReconcileIntervalMs,
     });
     this.running = false;
     this.generation = 0;
@@ -358,7 +372,7 @@ class ConditionWatchService {
     this.systemNotices = new Set();
     this.gmailJobs = new Map();
     this.deliveryChecks = new Map();
-    if (composio) composio.onReconnect = () => this.resumeMail();
+    if (composio) composio.onReconnect = () => this.resumeMail({ immediate: true });
   }
 
   async open() {
@@ -373,7 +387,7 @@ class ConditionWatchService {
     }
     if (generation !== this.generation) return;
     this.running = true;
-    this.resumeMail();
+    this.resumeMail({ immediate: true });
     this.wake();
   }
 
@@ -418,7 +432,7 @@ class ConditionWatchService {
       this.timerAt = null;
       if (this.running && generation === this.generation) {
         try {
-          if (this.now() - (now + delay) >= MAX_TIMER) this.resumeMail();
+          if (this.now() - (now + delay) >= MAX_TIMER) this.resumeMail({ immediate: true });
           this.tick();
         } catch (error) {
           this.onError(error);
@@ -1177,23 +1191,30 @@ class ConditionWatchService {
     return provider;
   }
 
-  resumeMail() {
+  resumeMail({ immediate = true } = {}) {
     if (!this.running) return;
     for (const watch of this.store.eventWatches()) {
       if (isGmail(watch.definition.source) && this.composio?.authorized(watch))
-        this.#scheduleMail(watch);
+        this.#scheduleMail(watch, { immediate });
     }
     this.wake();
   }
 
-  #scheduleMail(watch) {
+  #scheduleMail(watch, { immediate = false } = {}) {
     const job = this.gmailJobs.get(watch.id);
     if (job) {
       job.again = true;
       return;
     }
-    if (watch.mailSync?.retryAt == null)
-      this.store.updateMailSync(watch.id, watch.epoch, { retryAt: this.now() });
+    const now = this.now();
+    const { retryAt, lastFailedAt, reason } = watch.mailSync ?? {};
+    const coolingDown =
+      MAIL_COOLDOWN_REASONS.has(reason) &&
+      lastFailedAt != null &&
+      now - lastFailedAt < MAIL_RESUME_COOLDOWN_MS;
+    if (retryAt == null || (immediate && retryAt > now && !coolingDown)) {
+      this.store.updateMailSync(watch.id, watch.epoch, { retryAt: now });
+    }
   }
 
   #acceptMail(watch, incoming, recovering = false) {
@@ -1257,6 +1278,95 @@ class ConditionWatchService {
     return watch.definition.source.mail?.readBody ?? !!watch.definition.reviewInstruction;
   }
 
+  #mailHealthReceipt(watch, noticeId) {
+    const { profileId, sessionId } = watch.target;
+    return this.transcripts.getEvent(profileId, sessionId, watchNoticeEventId(watch.id, noticeId));
+  }
+
+  #publishMailHealth(watch, noticeId, now, body) {
+    const existing = this.#mailHealthReceipt(watch, noticeId);
+    if (existing) return existing;
+    const title = this.sanitize(watch.definition.name) || "Gmail 守望";
+    const text = this.sanitize(escaped(`「${title}」${body}`));
+    if (!text) fail("WATCH_DELIVERY_UNAVAILABLE");
+    return this.#publishDirectNotice(watch.target, watch.id, noticeId, now, text, {
+      title,
+      sources: [],
+    });
+  }
+
+  #alertMailDegradation(watch, now) {
+    const { degradedSince, reason } = watch.mailSync;
+    const noticeId = mailHealthNoticeId(watch, "mail_health", degradedSince);
+    try {
+      const message = this.#publishMailHealth(
+        watch,
+        noticeId,
+        now,
+        `的邮箱补扫暂时受阻。${MESSAGES[reason]}。系统仍在自动重试，期间部分邮件提醒可能延迟或漏收。`,
+      );
+      const alerted = this.store.updateMailSync(watch.id, watch.epoch, {
+        degradedAlertedAt: message.occurredAt,
+      });
+      if (!alerted || !this.sendSystemNotice) return;
+      const generation = this.generation;
+      this.#trackSystemNotice(
+        Promise.resolve().then(() => {
+          const saved = this.store.get(watch.id);
+          if (
+            !this.running ||
+            this.generation !== generation ||
+            saved?.epoch !== watch.epoch ||
+            saved.mailSync?.degradedSince !== degradedSince ||
+            !["enabled", "finishing"].includes(saved.state)
+          )
+            return;
+          this.#target(saved.target);
+          this.#assertEventAccess(saved);
+          return this.sendSystemNotice({
+            noticeId: `condition-watch-${noticeId}`,
+            category: "proactive",
+            title: "Shoggoth",
+            body: `「${literalText(message.content.proactiveNotice.title, 128)}」的邮箱补扫受阻，正在自动重试。`,
+          });
+        }),
+      );
+    } catch (error) {
+      this.onError(error);
+    }
+  }
+
+  #completeMailSync(watch, now, patch) {
+    const { degradedSince, degradedAlertedAt } = watch.mailSync ?? {};
+    let health = { degradedSince: null, degradedAlertedAt: null, lastFailedAt: null };
+    if (degradedSince != null) {
+      try {
+        if (
+          degradedAlertedAt != null ||
+          this.#mailHealthReceipt(watch, mailHealthNoticeId(watch, "mail_health", degradedSince))
+        ) {
+          this.#publishMailHealth(
+            watch,
+            mailHealthNoticeId(watch, "mail_recovered", degradedSince),
+            now,
+            "的邮箱补扫已恢复正常。",
+          );
+        }
+      } catch (error) {
+        // Keep a pending recovery notice retryable even after the Gmail cursor advances.
+        health = { lastFailedAt: null };
+        this.onError(error);
+      }
+    }
+    this.store.updateMailSync(watch.id, watch.epoch, {
+      ...patch,
+      ...health,
+      attempts: 0,
+      reason: null,
+      lastSyncedAt: now,
+    });
+  }
+
   #syncMail(watch) {
     if (this.gmailJobs.has(watch.id) || this.gmailJobs.size >= CONCURRENCY) return;
     const controller = new AbortController(),
@@ -1279,23 +1389,57 @@ class ConditionWatchService {
     this.gmailJobs.set(watch.id, job);
     job.promise = Promise.resolve()
       .then(async () => {
-        const reader = this.composio.gmail(current(), controller.signal);
-        let sync = watch.mailSync;
-        if (!sync?.historyId) {
-          const baseline = await reader.profile();
+        const saved = current();
+        const reader = this.composio.gmail(saved, controller.signal);
+        const config = saved.definition.source.config ?? {};
+        let sync = saved.mailSync,
+          profile = null;
+        if (!sync?.historyId || (!sync.toAt && !sync.pageToken)) {
+          profile = await reader.profile();
           current();
-          sync = {
-            ...baseline,
-            minReceivedAt: this.now(),
-            fromAt: this.now(),
-            gap: { from: watch.anchorAt, to: this.now(), reason: "before_verified_cursor" },
-          };
-          this.store.updateMailSync(watch.id, watch.epoch, sync);
-        } else if (!sync.toAt && !sync.pageToken && (await reader.profile()).email !== sync.email)
+        }
+        const email = sync?.historyId ? sync.email : profile.email;
+        if (
+          (profile && profile.email !== email) ||
+          (config.userId && config.userId !== "me" && config.userId.toLowerCase() !== email)
+        )
           fail("WATCH_SOURCE_DENIED");
-        current();
-        const started = sync.toAt ?? this.now();
-        if (!sync.toAt) {
+        const now = this.now();
+        if (!sync?.historyId) {
+          const baseline = {
+            ...profile,
+            minReceivedAt: now,
+            fromAt: now,
+            gap: { from: saved.anchorAt, to: now, reason: "before_verified_cursor" },
+          };
+          sync = this.store.updateMailSync(watch.id, watch.epoch, baseline).mailSync;
+        } else if (
+          profile &&
+          !sync.fallback &&
+          !sync.querySweep &&
+          BigInt(profile.historyId) <= BigInt(sync.historyId)
+        ) {
+          this.#completeMailSync(current(), now, { fromAt: now, retryAt: job.again ? now : null });
+          return;
+        }
+        const started = sync.toAt ?? now;
+        const sweeping = sync.fallback || sync.querySweep;
+        if (sweeping && !sync.sweepBounds) {
+          // A saved token from the old query window cannot resume the widened query.
+          const sweepBounds = {
+            fromAt: Math.max(
+              saved.anchorAt ?? 0,
+              sync.minReceivedAt ?? 0,
+              (sync.fromAt ?? 0) - MAIL_SWEEP_OVERLAP_MS,
+            ),
+            toAt: started + MAIL_SWEEP_FORWARD_MS,
+          };
+          sync = this.store.updateMailSync(watch.id, watch.epoch, {
+            toAt: started,
+            sweepBounds,
+            pageToken: null,
+          }).mailSync;
+        } else if (!sync.toAt) {
           const oldest = started - RETAIN_MS;
           this.store.updateMailSync(watch.id, watch.epoch, {
             toAt: started,
@@ -1304,38 +1448,30 @@ class ConditionWatchService {
             }),
           });
         }
-        const config = watch.definition.source.config ?? {};
-        if (config.userId && config.userId !== "me" && config.userId.toLowerCase() !== sync.email)
-          fail("WATCH_SOURCE_DENIED");
+        const bounds = sweeping ? sync.sweepBounds : null;
         let page;
         try {
-          page = await reader.page(sync, config);
+          page = await reader.page(bounds ? { ...sync, ...bounds } : sync, config);
         } catch (error) {
-          if (error.code === "WATCH_MAIL_PAGE_EXPIRED" && sync.pageToken) {
-            this.store.updateMailSync(watch.id, watch.epoch, {
-              pageToken: null,
-              reason: error.code,
-              retryAt: this.now() + 30000,
-            });
-            return;
-          }
-          if (error.code !== "WATCH_GMAIL_HISTORY_EXPIRED" || sync.fallback) throw error;
+          if (error?.code !== "WATCH_GMAIL_HISTORY_EXPIRED" || sweeping) throw error;
           const fresh = await reader.profile();
           current();
           if (fresh.email !== sync.email) fail("WATCH_SOURCE_DENIED");
-          const fromAt = Math.max(sync.fromAt, this.now() - RETAIN_MS);
+          const at = this.now();
+          const gapFrom = sync.fromAt ?? saved.anchorAt ?? at;
+          const fromAt = Math.max(gapFrom, at - RETAIN_MS);
           this.store.updateMailSync(watch.id, watch.epoch, {
             upper: fresh.historyId,
             pageToken: null,
-            toAt: this.now(),
+            toAt: at,
             fromAt,
-            retryAt: this.now(),
+            retryAt: at,
             fallback: true,
-            gap: { from: sync.fromAt, to: this.now(), reason: "visible_mail_only" },
+            gap: { from: gapFrom, to: at, reason: "visible_mail_only" },
           });
           return;
         }
-        if (config.query && !sync.querySweep && !sync.fallback && (page.ids.length || page.next)) {
+        if (config.query && !sweeping && (page.ids.length || page.next)) {
           const fresh = await reader.profile();
           current();
           if (fresh.email !== sync.email) fail("WATCH_SOURCE_DENIED");
@@ -1370,69 +1506,81 @@ class ConditionWatchService {
             });
             continue;
           }
-          const saved = current();
-          if (
-            (sync.fallback || sync.querySweep) &&
-            (data.receivedAt < sync.fromAt || data.receivedAt > started)
-          )
+          const active = current();
+          if (bounds && (data.receivedAt < bounds.fromAt || data.receivedAt > bounds.toAt))
             continue;
-          this.#acceptMail(saved, { id, triggerId: watch.binding.triggerId, data }, true);
+          this.#acceptMail(active, { id, triggerId: active.binding.triggerId, data }, true);
         }
-        current();
-        this.store.updateMailSync(
-          watch.id,
-          watch.epoch,
-          page.next
-            ? {
-                pageToken: page.next,
-                toAt: started,
-                retryAt: this.now(),
-                attempts: 0,
-                reason: null,
-              }
-            : {
-                pageToken: null,
-                toAt: null,
-                upper: null,
-                fallback: false,
-                querySweep: false,
-                historyId: page.upper,
-                fromAt: started,
-                lastSyncedAt: this.now(),
-                attempts: 0,
-                reason: null,
-                retryAt: job.again || sync.fallback ? this.now() : null,
-              },
-        );
+        const active = current(),
+          syncedAt = this.now();
+        if (page.next)
+          this.store.updateMailSync(watch.id, watch.epoch, {
+            pageToken: page.next,
+            toAt: started,
+            retryAt: syncedAt,
+          });
+        else
+          this.#completeMailSync(active, syncedAt, {
+            pageToken: null,
+            toAt: null,
+            upper: null,
+            sweepBounds: null,
+            fallback: false,
+            querySweep: false,
+            historyId: page.upper,
+            fromAt: started,
+            retryAt: job.again || sync.fallback ? syncedAt : null,
+          });
       })
       .catch((error) => {
         if (
           !this.running ||
           generation !== this.generation ||
           controller.signal.aborted ||
-          error.code === "WATCH_CANCELED"
+          error?.code === "WATCH_CANCELED"
         )
           return;
+        const saved = this.store.get(watch.id);
+        if (saved?.epoch !== watch.epoch || !["enabled", "finishing"].includes(saved.state)) return;
         if (
           ["WATCH_TARGET_INVALID", "WATCH_SOURCE_DENIED", "WATCH_COMPOSIO_SETUP"].includes(
-            error.code,
+            error?.code,
           )
         ) {
           this.store.block(watch.id, error.code);
           this.#cancelWatchWork(watch.id);
           return;
         }
-        const attempts = (this.store.get(watch.id)?.mailSync?.attempts ?? 0) + 1;
-        this.store.updateMailSync(watch.id, watch.epoch, {
+        const sync = saved.mailSync,
+          now = this.now();
+        const attempts = (sync?.attempts ?? 0) + 1,
+          reason = probeCode(error);
+        const degradedSince = sync?.degradedSince ?? now;
+        const resetPage = reason === "WATCH_MAIL_PAGE_EXPIRED" && !!sync?.pageToken;
+        const backoff = Math.min(3_600_000, 1000 * 2 ** Math.min(12, attempts));
+        const retryAt = now + (resetPage ? Math.max(MAIL_RESUME_COOLDOWN_MS, backoff) : backoff);
+        const failed = this.store.updateMailSync(watch.id, watch.epoch, {
           attempts,
-          reason: probeCode(error),
-          retryAt: this.now() + Math.min(3600000, 1000 * 2 ** Math.min(12, attempts)),
+          reason,
+          retryAt,
+          degradedSince,
+          lastFailedAt: now,
+          ...(resetPage && { pageToken: null }),
         });
+        if (
+          failed &&
+          attempts >= MAIL_DEGRADED_ATTEMPTS &&
+          now - degradedSince >= MAIL_DEGRADED_DELAY_MS &&
+          sync?.degradedAlertedAt == null
+        ) {
+          this.#alertMailDegradation(failed, now);
+        }
       })
       .finally(() => {
         this.gmailJobs.delete(watch.id);
         if (this.running && this.generation === generation) this.wake();
       });
+    void job.promise.catch(this.onError);
   }
 
   acceptComposioEvent(incoming) {
@@ -1468,7 +1616,7 @@ class ConditionWatchService {
         this.#target(watch.target);
         this.#assertEventAccess(watch);
         if (isGmail(definition.source)) {
-          this.#scheduleMail(watch);
+          this.#scheduleMail(watch, { immediate: false });
           this.#acceptMail(watch, incoming);
           queued = true;
           continue;
@@ -1838,7 +1986,7 @@ class ConditionWatchService {
   }
 
   #publishedActivityText({ id, watchId, target, messageId }) {
-    let text;
+    let text, sources;
     if (target?.kind === "group") {
       const store = this.groups.store;
       if (target.ownerScope !== store.getOwnerScope()) return null;
@@ -1850,13 +1998,24 @@ class ConditionWatchService {
         message.origin?.watchId === watchId &&
         message.origin?.watchEventId === id
       )
-        text = message.body;
+        ({
+          body: text,
+          watchDetails: { sources } = {},
+        } = message);
     } else if (target?.kind === "chat") {
       const message = this.transcripts.getEvent(target.profileId, target.sessionId, messageId);
       if (message?.kind === "assistant" && message.content.proactiveNotice?.id === `notice-${id}`)
-        text = message.content.text;
+        ({
+          text,
+          proactiveNotice: { sources },
+        } = message.content);
     }
-    return validWatchActivityText(text) ? text : null;
+    return validWatchActivityText(text)
+      ? {
+          text,
+          sources: Array.isArray(sources) ? sources.filter(validActivitySource).slice(0, 50) : [],
+        }
+      : null;
   }
 
   #verifyDeliveryAccess(watch, event) {
@@ -1882,6 +2041,82 @@ class ConditionWatchService {
         this.deliveryChecks.delete(event.id);
         if (this.running && this.generation === generation) this.wake();
       });
+  }
+
+  verifyHistoricalPublication(profileId, session, message) {
+    // Legacy transcripts inherited the entire chat prefix for runless watch
+    // publications. Rebuild only the original, still-authorized publication.
+    try {
+      const notice = message.content.proactiveNotice;
+      const event = this.store.event(notice.id.slice("notice-".length));
+      if (
+        !event ||
+        event.state !== "published" ||
+        event.watchId !== notice.watchId ||
+        event.target.kind !== "chat" ||
+        event.target.profileId !== profileId ||
+        event.target.sessionId !== session.id ||
+        event.target.sessionKey !== session.sessionKey ||
+        event.receipt?.kind !== "chat" ||
+        event.receipt.messageId !== message.id ||
+        event.createdAt !== message.occurredAt
+      )
+        return false;
+      const watch = this.store.get(event.watchId);
+      if (
+        !watch ||
+        watch.epoch !== event.epoch ||
+        destinationKey(watch.target) !== destinationKey(event.target)
+      )
+        return false;
+      this.#assertEventAccess(watch);
+      const hash = digest(watchConversation(watch, this, event));
+      const reports = event.digestIds?.map((id) => this.store.event(id)) ?? [event];
+      if (
+        !reports.length ||
+        reports.some(
+          (row) =>
+            !row ||
+            row.watchId !== watch.id ||
+            row.epoch !== event.epoch ||
+            row.review?.decision !== "report" ||
+            row.review.conversationHash !== hash,
+        )
+      )
+        return false;
+      const original = watchNotice(watch, reports);
+      return (
+        this.sanitize(original.text) === message.content.text &&
+        original.details.title === notice.title &&
+        digest(original.details.sources) === digest(notice.sources)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  #publishDirectNotice(target, watchId, noticeId, occurredAt, text, details) {
+    const { profileId, sessionId } = target;
+    const session = this.#directSession(target);
+    this.transcripts.ensureSession({ profileId, sessionId });
+    const message = this.transcripts.appendEvent({
+      profileId,
+      sessionId,
+      id: watchNoticeEventId(watchId, noticeId),
+      runId: null,
+      runtimeRef: null,
+      kind: "assistant",
+      occurredAt,
+      contextExcluded: false,
+      independentWatchPublication: true,
+      content: {
+        text,
+        proactiveNotice: { id: noticeId, kind: "condition_watch", watchId, ...details, items: [] },
+      },
+    });
+    this.sessions.touchSession(session.sessionKey, occurredAt);
+    this.onDirectPublished?.({ noticeId, profileId, sessionKey: session.sessionKey });
+    return message;
   }
 
   #deliver(event, verifiedMail = false) {
@@ -1963,40 +2198,15 @@ class ConditionWatchService {
             watchDetails: notice.details,
           });
         } else {
-          const target = event.target;
-          const session = this.#directSession(target);
-          const noticeId = `notice-${event.id}`;
-          this.transcripts.ensureSession({
-            profileId: target.profileId,
-            sessionId: target.sessionId,
-          });
-          const message = this.transcripts.appendEvent({
-            profileId: target.profileId,
-            sessionId: target.sessionId,
-            id: this.#messageId(event),
-            runId: null,
-            runtimeRef: null,
-            kind: "assistant",
-            occurredAt: event.createdAt,
-            contextExcluded: false,
-            content: {
-              text,
-              proactiveNotice: {
-                id: noticeId,
-                kind: "condition_watch",
-                watchId: watch.id,
-                ...notice.details,
-                items: [],
-              },
-            },
-          });
+          const message = this.#publishDirectNotice(
+            event.target,
+            watch.id,
+            `notice-${event.id}`,
+            event.createdAt,
+            text,
+            notice.details,
+          );
           receipt = { messageId: message.id, kind: "chat" };
-          this.sessions.touchSession(session.sessionKey, event.createdAt);
-          this.onDirectPublished?.({
-            noticeId,
-            profileId: target.profileId,
-            sessionKey: session.sessionKey,
-          });
         }
         if (!receipt?.messageId) fail("WATCH_TARGET_INVALID");
       } catch (error) {
@@ -2064,6 +2274,10 @@ class ConditionWatchService {
         );
       }
     });
+    this.#trackSystemNotice(task);
+  }
+
+  #trackSystemNotice(task) {
     this.systemNotices.add(task);
     void task.catch(this.onError).finally(() => this.systemNotices.delete(task));
   }
@@ -2072,12 +2286,17 @@ class ConditionWatchService {
     this.#assertOpen();
     const now = this.now();
     for (const watch of this.store.eventWatches()) {
-      if (
-        isGmail(watch.definition.source) &&
-        watch.mailSync?.retryAt != null &&
-        watch.mailSync.retryAt <= now
-      )
-        this.#syncMail(watch);
+      if (!isGmail(watch.definition.source)) continue;
+      const sync = watch.mailSync;
+      const due =
+        sync?.retryAt ??
+        (sync?.lastSyncedAt ?? sync?.fromAt ?? watch.anchorAt ?? 0) + this.mailReconcileIntervalMs;
+      if (due > now) continue;
+      if (this.composio?.authorized(watch)) this.#syncMail(watch);
+      else if (sync?.retryAt != null) {
+        this.store.block(watch.id, "WATCH_SOURCE_DENIED");
+        this.#cancelWatchWork(watch.id);
+      }
     }
     for (const event of this.store.pending(now)) this.#deliver(event);
     const reviewSlots = REVIEW_CONCURRENCY - this.reviews.size;

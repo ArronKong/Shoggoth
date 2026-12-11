@@ -291,6 +291,14 @@ export default {
       "The model returned an invalid summary. Your transcript is saved.",
     PRODUCT_COMPACTION_OUTCOME_UNKNOWN:
       "The runtime could not confirm the outcome of the previous summary request. Your transcript is saved.",
+    PRODUCT_COMPACTION_MODEL_FAILED:
+      "The summary model failed to generate a conversation summary. Your transcript is saved.",
+    PRODUCT_COMPACTION_UNSUPPORTED:
+      "The current runtime does not support tool-free conversation summaries. Your transcript is saved.",
+    PRODUCT_COMPACTION_SOURCE_STALE:
+      "The conversation or memory changed while generating the summary. Your transcript is saved; try again.",
+    PRODUCT_COMPACTION_BUDGET_TOO_SMALL:
+      "The summary model's context window is too small to fit the conversation history for compaction. Your transcript is saved; switch to a model with a larger context window and try again.",
   },
   chatUi: {
     CODEX_DESKTOP_BUSY:

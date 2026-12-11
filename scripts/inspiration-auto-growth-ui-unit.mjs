@@ -478,6 +478,11 @@ await click(
 );
 assert.deepEqual(opened, ["idea-1"]);
 assert.equal(renderer.root.findAllByType("dialog").length, 0);
+assert.equal(
+  renderer.root.findAllByProps({ "data-inspiration-notices": true }).length,
+  0,
+  "Once every notice has been opened, the notices button disappears",
+);
 
 connectedRuntimeIds = ["shoggoth"];
 agents = [agent("Only Agent")];
@@ -647,6 +652,25 @@ assert.equal(
   "Unavailable persistence never prevents clearing the visible badge",
 );
 localStorage.setItem = saveNotice;
+await settle(() =>
+  renderer.update(
+    React.createElement(NoticeProbe, { failures: [failure("viewed-a"), failure("viewed-b")] }),
+  ),
+);
+await settle(() => noticeState.markViewed(failure("viewed-a")));
+assert.deepEqual(
+  noticeState.failures.map((item) => item.ideaId),
+  ["viewed-b"],
+  "A clicked notice leaves the list",
+);
+await settle(() =>
+  renderer.update(
+    React.createElement(NoticeProbe, {
+      failures: [failure("viewed-a", "viewed-retry"), failure("viewed-b")],
+    }),
+  ),
+);
+assert.equal(noticeState.failures.length, 2, "A new failure on a viewed idea returns to the list");
 act(() => renderer.unmount());
 
 const visibilityListeners = new Set();

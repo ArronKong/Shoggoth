@@ -3956,6 +3956,7 @@ export interface SessionRuntimeModel extends UnifiedModel {
 }
 export interface SessionRuntimeModels {
   selection: SessionRuntimeSnapshot;
+  defaultRuntime?: string;
   models: SessionRuntimeModel[];
   runtimes: Array<{
     runtime: string;
@@ -4269,6 +4270,11 @@ export interface DashboardActivityInspiration extends DashboardActivityBase {
 export interface DashboardActivityWatchHit extends DashboardActivityBase {
   kind: "condition_watch";
   summary: string;
+  sources?: WatchMessageDetails["sources"];
+  /** 通知送达的位置；chat 的 sessionKey 已是聊天页可直接打开的 agent:<id>:<key>。 */
+  conversation?:
+    | { kind: "chat"; sessionKey: string }
+    | { kind: "group"; groupId: string; ownerScope: string };
 }
 
 export type DashboardActivityEntry =

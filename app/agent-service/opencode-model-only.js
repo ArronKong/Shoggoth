@@ -1,9 +1,7 @@
-"use strict";
-
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { serviceError } = require("./security");
-const { runBoundedModelOnly } = require("./runtime-model-only");
+const { runBoundedModelOnly, modelOnlyOutputError } = require("./runtime-model-only");
 const { effortId } = require("./model-reasoning-catalog");
 const { providerRetryAfterMs } = require("./runtime-provider-errors");
 
@@ -204,6 +202,7 @@ async function generateOpenCodeModelOnly(host, input) {
         spawnProcess: host.spawnProcess,
         controlInstance: true,
         modelOnlyInstance: true,
+        modelCatalogFromConfig: host.privateConfig,
         secretGateway: host.secretGateway,
         modelProjectionPluginPath: host.modelProjectionPluginPath,
         permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
@@ -240,19 +239,18 @@ async function generateOpenCodeModelOnly(host, input) {
         await worker.initialize();
         fence();
         let settings = {};
-        if (input.execution) {
-          if (!requested) {
-            const config = (await worker.client.request("GET", "/config", undefined, { signal }))
-              .data;
-            requested = modelRef(config?.model);
-          }
+        if (input.execution && !requested) {
+          const config = (await worker.client.request("GET", "/config", undefined, { signal }))
+            .data;
+          requested = modelRef(config?.model);
           if (!requested) throw fail("MODEL_ONLY_SETTINGS_UNAVAILABLE");
-          const catalog = await worker.readConfiguredProviderCatalog(signal);
-          const provider = catalog?.all?.find((item) => item.id === requested.providerID);
-          const model = provider?.models?.[requested.id];
-          if (!catalog?.connected?.includes(requested.providerID) || !model)
-            throw fail("RUNTIME_MODEL_UNAVAILABLE");
-          settings = resolveOpenCodeModelSettings(input.execution, model);
+        }
+        if (requested) {
+          const model = await worker.assertModelAvailable(
+            `${requested.providerID}/${requested.id}`,
+            signal,
+          );
+          if (input.execution) settings = resolveOpenCodeModelSettings(input.execution, model);
           fence();
         }
         const created = (
@@ -391,7 +389,7 @@ async function generateOpenCodeModelOnly(host, input) {
           !text.trim() ||
           Buffer.byteLength(text) > 32 * 1024
         )
-          throw fail("MODEL_ONLY_OUTPUT_INVALID");
+          throw modelOnlyOutputError(text);
         fence();
         input.onText?.(text);
         return {

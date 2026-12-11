@@ -1,4 +1,3 @@
-"use strict";
 const { serviceError } = require("./security");
 const exact = (value, fields) =>
   value &&
@@ -47,6 +46,34 @@ function compactionErrorCode(error) {
     return "PRODUCT_COMPACTION_OUTPUT_INVALID";
   if (["MODEL_ONLY_ACCEPTANCE_UNKNOWN", "COMPACTION_RECOVERY_UNAVAILABLE"].includes(code))
     return "PRODUCT_COMPACTION_OUTCOME_UNKNOWN";
+  if (code === "MODEL_ONLY_FAILED") return "PRODUCT_COMPACTION_MODEL_FAILED";
+  if (
+    [
+      "MODEL_ONLY_UNSUPPORTED",
+      "MODEL_ONLY_TOOLS_FORBIDDEN",
+      "MODEL_ONLY_SETTINGS_UNAVAILABLE",
+    ].includes(code)
+  )
+    return "PRODUCT_COMPACTION_UNSUPPORTED";
+  if (
+    [
+      "CHECKPOINT_STALE",
+      "CONTEXT_SOURCE_STALE",
+      "MEMORY_REVISION_CONFLICT",
+      "MEMORY_READ_VIEW_STALE",
+    ].includes(code)
+  )
+    return "PRODUCT_COMPACTION_SOURCE_STALE";
+  if (
+    [
+      "CONTEXT_RECORD_TOO_LARGE",
+      "CONTEXT_INPUT_TOO_LARGE",
+      "CONTEXT_INPUT_TRANSPORT_TOO_LARGE",
+      "CONTEXT_BUDGET_TOO_SMALL",
+      "COMPACTION_BUDGET_TOO_SMALL",
+    ].includes(code)
+  )
+    return "PRODUCT_COMPACTION_BUDGET_TOO_SMALL";
   return "PRODUCT_COMPACTION_FAILED";
 }
 // Only a classified temporary failure may authorize a second generation.
@@ -55,8 +82,16 @@ const TRANSIENT_SUMMARY_FAILURES = new Set([
   "PRODUCT_COMPACTION_UPSTREAM_UNAVAILABLE",
   "PRODUCT_COMPACTION_RATE_LIMITED",
 ]);
+const CORRECTIVE_SUMMARY_FAILURES = new Set([
+  "MODEL_ONLY_OUTPUT_INVALID",
+  "CHECKPOINT_INVALID",
+  "CHECKPOINT_SUMMARY_TOO_LARGE",
+]);
 function retryableSummaryFailure(code) {
   return TRANSIENT_SUMMARY_FAILURES.has(compactionErrorCode({ code }));
+}
+function isCorrectiveSummaryRetryable(code) {
+  return CORRECTIVE_SUMMARY_FAILURES.has(code);
 }
 function summaryRetryDelay(error, code, remainingMs, now = Date.now()) {
   if (!retryableSummaryFailure(code) || error?.acceptance === "unknown") return null;
@@ -215,6 +250,7 @@ module.exports = {
   COMPOSITION_FIELDS,
   compactionErrorCode,
   retryableSummaryFailure,
+  isCorrectiveSummaryRetryable,
   summaryRetryDelay,
   validateProductContext,
   validateParams,

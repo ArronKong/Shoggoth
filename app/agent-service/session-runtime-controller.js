@@ -1,5 +1,3 @@
-"use strict";
-
 const { supports, runtimeSupportFactsForHandle } = require("./runtime-support");
 const { resolveRuntimePermissionMode } = require("./runtime-permission-modes");
 const { serviceError } = require("./security");
@@ -31,7 +29,6 @@ const QUEUED_PICK_REJECTIONS = new Set([
   "PERMISSION_ENFORCEMENT_UNPROVEN",
   "POLICY_REJECTED",
   "SESSION_MODEL_PROVIDER_UNAVAILABLE",
-  "CONTEXT_COMPACTION_REQUIRED",
 ]);
 
 function createSessionRuntimeController({
@@ -603,14 +600,16 @@ function createSessionRuntimeController({
       !isDesktop(before) &&
       !keepsNativeSession &&
       !unchangedPick &&
-      reconciled.status === "ready" &&
-      reconciled.runtimeSessionId
+      ((reconciled.status === "ready" && reconciled.runtimeSessionId) ||
+        (reconciled.status === "draft" &&
+          (reconciled.retiredRuntimeSessions?.length ||
+            transcriptStore?.getIndexSnapshot?.(reconciled.profileId, reconciled.id)?.lastSeq > 0)))
     ) {
       // A pick that would retire a native session becomes the next turn's choice, as a
       // pick during a turn does: the checks above already ran, and only the send hands off
       // to the last pick and renews the native session (selectForSend), so trying several
-      // models never hands off once per pick. A conversation with no native session yet
-      // switches at once; it has nothing to hand off.
+      // models never hands off once per pick. A detached conversation can still
+      // have a product transcript. Only a genuinely new chat can switch immediately.
       const current = sessionFor(params);
       if (current.revision !== reconciled.revision)
         throw serviceError("CHAT_SESSION_REVISION_CONFLICT", "会话已更新");
@@ -645,10 +644,11 @@ function createSessionRuntimeController({
     if (!freshSession && !isDesktop(before) && !keepsNativeSession && !unchangedPick)
       await currentCoordinator().prepareRuntimeHandoff?.(reconciled, target, {
         model: params.model,
+        modelProviderRef: pinnedProviderRef,
         clearModelOverride,
         permissionMode,
         excludingRunId,
-        ...(cronModel ? { beforeSend: true, modelProviderRef: pinnedProviderRef ?? null } : {}),
+        ...(cronModel ? { beforeSend: true } : {}),
       });
     // Nothing may yield between the last busy check and the CAS. A concurrent
     // send reserves the session even while its inbox encryption is pending.
@@ -801,6 +801,20 @@ function createSessionRuntimeController({
           : found;
       if (session.nextRuntimeSelection && canSelect()) {
         const next = session.nextRuntimeSelection;
+        if (input.expectedModel) {
+          const expected = input.expectedModel;
+          const profile = productStore.getAgentProfile(session.profileId);
+          const binding = productStore.getAgentRuntimeBinding(session.profileId, next.bindingId);
+          if (
+            !binding ||
+            expected.bindingId !== next.bindingId ||
+            expected.model !== next.model ||
+            (expected.modelProviderRef ?? null) !==
+              displaySelection(profile, binding, next.modelProviderRef)
+          ) {
+            throw serviceError("EXECUTION_CONTRACT_STALE", "排队期间所选模型已变化");
+          }
+        }
         try {
           const profile = productStore.getAgentProfile(session.profileId);
           const target = productStore.getAgentRuntimeBinding(profile.id, next.bindingId);
@@ -820,7 +834,7 @@ function createSessionRuntimeController({
           input.assertCurrent?.();
           await currentCoordinator().prepareRuntimeHandoff?.(session, target, {
             model: next.model,
-            modelProviderRef: next.modelProviderRef,
+            modelProviderRef: next.modelProviderRef ?? null,
             permissionMode: next.permissionMode,
             excludingRunId: input.excludingRunId ?? input.queuedRunId ?? null,
             beforeSend: true,
@@ -859,7 +873,7 @@ function createSessionRuntimeController({
         }
         return; // Respect this explicit next-turn choice before automatic selection.
       }
-      if (!policyStore) return;
+      if (input.expectedModel || !policyStore) return;
       const policy = policyStore.get(session.profileId);
       if (
         policy.mode === "fixed" ||
