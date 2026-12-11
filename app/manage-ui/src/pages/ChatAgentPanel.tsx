@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { ApiError, getAgent, getAgentFile, listCronJobs, updateAgent } from "../api/client";
 import type { UnifiedCronJob } from "../types";
 import AgentAvatar from "../components/AgentAvatar";
@@ -18,11 +19,13 @@ export type ChatAgentPanelKind = "profile" | "avatar" | "cron" | "inspiration" |
 
 type ProfileProps = {
   backendId: string; backendName: string; agentId: string; name: string; avatarVersion: number;
+  hasAgentHarness?: boolean;
+  onClose?: () => void;
   onRenamed?: (nextId: string, name: string) => Promise<void>;
   onEditAvatar: () => void; onAvatarSaved: (returnToProfile: boolean) => void; onAvatarSavingChange: (saving: boolean) => void;
 };
 
-function Profile({ backendId, backendName, agentId, name, avatarVersion, editingAvatar, onRenamed,
+function Profile({ backendId, backendName, agentId, name, avatarVersion, hasAgentHarness, onClose, editingAvatar, onRenamed,
   onEditAvatar, onAvatarSaved, onAvatarSavingChange }: ProfileProps & { editingAvatar: boolean }) {
   const { t } = useTranslation();
   const prompt = usePrompt();
@@ -81,6 +84,24 @@ function Profile({ backendId, backendName, agentId, name, avatarVersion, editing
           <BackendTabIcon backend={backendId} label={backendName} />
           <span>{backendName}</span>
         </div>
+        {hasAgentHarness && (
+          <div className={styles.quickActions}>
+            <Link
+              className={styles.quickAction}
+              to={`/agents?${new URLSearchParams({ backend: backendId, agent: agentId, tab: "memory" })}`}
+              onClick={onClose}
+            >
+              {t("agents.tabMemory")}
+            </Link>
+            <Link
+              className={styles.quickAction}
+              to={`/agents?${new URLSearchParams({ backend: backendId, agent: agentId, tab: "tools" })}`}
+              onClick={onClose}
+            >
+              {t("agents.tabTools")}
+            </Link>
+          </div>
+        )}
       </div>
     </div>
     {detail.error && <p className={styles.error} role="alert">{detail.error}</p>}
