@@ -174,6 +174,7 @@ const VALID_PARAMS = new Map([
     operationId: "op-retry", cardId: CARD_ID, retryOf: PRIOR_RUN_ID,
     workspace: "/tmp/project", createdAt: 108,
   }],
+  ["kanban.activities", { backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 25 }],
   ["cron.job.list", { profileId: PROFILE_ID, enabled: null, cursor: null, limit: 25 }],
   ["cron.job.get", { jobId: JOB_ID }],
   ["cron.job.prompt.read", { jobId: JOB_ID, cursor: null, maxBytes: 4_096 }],
@@ -232,6 +233,13 @@ const VALID_RESULTS = new Map([
   ["kanban.run.retry", {
     run: workRun({ retryOf: PRIOR_RUN_ID }), card: card({ status: "queued" }),
     link: cardRunLink({ retryOf: PRIOR_RUN_ID }),
+  }],
+  ["kanban.activities", {
+    items: [{
+      cardId: CARD_ID, boardId: BOARD_ID, profileId: PROFILE_ID, agentId: "agent-1",
+      action: "completed", occurredAt: 200, title: "Ship", runId: null, summary: null,
+    }],
+    nextCursor: null, hasMore: false,
   }],
   ["cron.job.list", { jobs: [cronJob()], nextCursor: null, hasMore: false }],
   ["cron.job.get", { job: cronJob() }],

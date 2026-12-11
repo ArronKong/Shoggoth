@@ -148,6 +148,7 @@ function run(overrides = {}) {
     contextSnapshotId: null,
     runtimeSessionRef: null,
     runtimeTurnRef: null,
+    runtimeAttemptRef: null,
     eventSeq: 1,
     waitingRequestId: null,
     startedAt: null,
@@ -497,6 +498,13 @@ function makeFixture(options = {}) {
       return undefined;
     },
     cursorSecret: options.cursorSecret || CURSOR_SECRET,
+    getProfilesByBackend: options.getProfilesByBackend === null
+      ? undefined
+      : (options.getProfilesByBackend || ((backendId) => (
+        backendId === "shoggoth"
+          ? [{ id: PROFILE_ID, agentId: "agent-1", backendId: "shoggoth" }]
+          : []
+      ))),
     describeCronRun: options.describeCronRun || (() => ({ kind: "manual", createdAt: 200 })),
     now: () => 500,
     randomUUID: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -536,7 +544,7 @@ test("constructor 拒绝缺失核心依赖与不安全 cursor secret", () => {
   }), TypeError);
 });
 
-test("31 个方法完成路由并且 DTO 从不包含 Card/Comment body 或 Cron prompt", async () => {
+test("32 个方法完成路由并且 DTO 从不包含 Card/Comment body 或 Cron prompt", async () => {
   const fixture = makeFixture({ links: [] });
   const originalHandle = fixture.controller.handle.bind(fixture.controller);
   fixture.controller.handle = async (method, params) => {
@@ -606,6 +614,9 @@ test("31 个方法完成路由并且 DTO 从不包含 Card/Comment body 或 Cron
     { cardId: CARD_ID, status: null, cursor: null, limit: 25 }));
   results.push(await fixture.controller.handle("kanban.run.dispatch", p.dispatch));
   results.push(await fixture.controller.handle("kanban.run.retry", p.retry));
+  results.push(await fixture.controller.handle("kanban.activities", {
+    backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 25,
+  }));
   results.push(await fixture.controller.handle("cron.job.list", p.cronList));
   results.push(await fixture.controller.handle("cron.job.get", { jobId: JOB_ID }));
   results.push(await fixture.controller.handle("cron.job.prompt.read",
@@ -620,7 +631,7 @@ test("31 个方法完成路由并且 DTO 从不包含 Card/Comment body 或 Cron
   results.push(await fixture.controller.handle("cron.run.retry", p.cronRetry));
   results.push(await fixture.controller.handle("cron.job.delete", p.cronDelete));
 
-  assert.equal(results.length, 31);
+  assert.equal(results.length, 32);
   for (const result of results) {
     const serialized = JSON.stringify(result);
     assert.equal(/"body":/u.test(serialized), false, serialized);
@@ -628,10 +639,10 @@ test("31 个方法完成路由并且 DTO 从不包含 Card/Comment body 或 Cron
   }
   assert.deepEqual(results[5].card.bodyMeta.preview, "A😀BC");
   assert.equal(results[12].comments[0].bodyMeta.preview, "comment body");
-  assert.equal(results[22].job.promptMeta.preview, "Run checks");
+  assert.equal(results[23].job.promptMeta.preview, "Run checks");
   assert.equal(results[6].text, "A😀");
   assert.equal(results[13].text, "comment body");
-  assert.equal(results[23].text, "Run checks");
+  assert.equal(results[24].text, "Run checks");
   assert.equal(fixture.cronScheduler.tickCount, 4);
 });
 
@@ -1197,6 +1208,139 @@ test("locked/unavailable domain 在 guard 后固定失败且零触碰对应 Stor
     assert.equal(lockedDomain === "kanban" ? other.job.id : other.board.id,
       lockedDomain === "kanban" ? JOB_ID : BOARD_ID);
   }
+});
+
+test("kanban.activities 按 backendId 与 sinceMs 聚合、分页并强制所有权校验", async () => {
+  const OTHER_BOARD_ID = "22222222-2222-4222-8222-333333333333";
+  const ARCHIVED_CARD_ID = "33333333-3333-4333-8333-444444444444";
+  const OTHER_CARD_ID = "33333333-3333-4333-8333-555555555555";
+  const STALE_CARD_ID = "33333333-3333-4333-8333-666666666666";
+  const fixture = makeFixture({
+    boards: [
+      board(),
+      board({ id: OTHER_BOARD_ID, profileId: OTHER_PROFILE_ID, slug: "other-board" }),
+    ],
+    cards: [
+      card({
+        id: CARD_ID,
+        boardId: BOARD_ID,
+        profileId: PROFILE_ID,
+        title: "Failed card",
+        updatedAt: 250,
+      }),
+      card({
+        id: ARCHIVED_CARD_ID,
+        boardId: BOARD_ID,
+        profileId: PROFILE_ID,
+        title: "Archived done card",
+        status: "done",
+        archivedAt: 300,
+        completion: { mode: "manual", runId: null, actorId: TRUSTED_LOCAL_ACTOR_ID, at: 220, note: "shipped" },
+        updatedAt: 300,
+      }),
+      card({
+        id: STALE_CARD_ID,
+        boardId: BOARD_ID,
+        profileId: PROFILE_ID,
+        title: "Old done card",
+        status: "done",
+        completion: { mode: "manual", runId: null, actorId: TRUSTED_LOCAL_ACTOR_ID, at: 50, note: "old" },
+        updatedAt: 50,
+      }),
+      card({
+        id: OTHER_CARD_ID,
+        boardId: OTHER_BOARD_ID,
+        profileId: OTHER_PROFILE_ID,
+        title: "Other backend card",
+        status: "done",
+        completion: { mode: "manual", runId: null, actorId: TRUSTED_LOCAL_ACTOR_ID, at: 260, note: "other" },
+        updatedAt: 260,
+      }),
+    ],
+    links: [
+      link({ cardId: CARD_ID, runId: PRIOR_RUN_ID, createdAt: 170 }),
+      link({ id: "88888888-8888-4888-8888-111111111111", cardId: CARD_ID, runId: RUN_ID, createdAt: 190 }),
+    ],
+    runs: [
+      run({ id: PRIOR_RUN_ID, status: "failed", finishedAt: 180, errorCode: "ERR_BOOM" }),
+      run({ id: RUN_ID, status: "completed", finishedAt: 210 }),
+    ],
+    getProfilesByBackend: (backendId) => (
+      backendId === "shoggoth"
+        ? [{ id: PROFILE_ID, agentId: "agent-1", backendId: "shoggoth" }]
+        : [{ id: OTHER_PROFILE_ID, agentId: "agent-2", backendId }]
+    ),
+  });
+
+  const page1 = await fixture.controller.handle("kanban.activities", {
+    backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 1,
+  });
+  assert.equal(page1.items.length, 1);
+  assert.equal(page1.hasMore, true);
+  assert.ok(page1.nextCursor);
+
+  const page2 = await fixture.controller.handle("kanban.activities", {
+    backendId: "shoggoth", sinceMs: 100, cursor: page1.nextCursor, limit: 1,
+  });
+  assert.equal(page2.items.length, 1);
+  assert.equal(page2.hasMore, false);
+  assert.equal(page2.nextCursor, null);
+
+  assert.deepEqual([...page1.items, ...page2.items], [
+    {
+      cardId: CARD_ID,
+      boardId: BOARD_ID,
+      profileId: PROFILE_ID,
+      agentId: "agent-1",
+      action: "failed",
+      occurredAt: 180,
+      title: "Failed card",
+      runId: PRIOR_RUN_ID,
+      summary: "ERR_BOOM",
+    },
+    {
+      cardId: ARCHIVED_CARD_ID,
+      boardId: BOARD_ID,
+      profileId: PROFILE_ID,
+      agentId: "agent-1",
+      action: "completed",
+      occurredAt: 220,
+      title: "Archived done card",
+      runId: null,
+      summary: "shipped",
+    },
+  ]);
+
+  const noLookup = makeFixture({ getProfilesByBackend: null });
+  await expectCode(
+    () => noLookup.controller.handle("kanban.activities", {
+      backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 10,
+    }),
+    "KANBAN_UNAVAILABLE",
+  );
+  assert.equal((await noLookup.controller.handle("kanban.board.get", { boardId: BOARD_ID })).board.id, BOARD_ID);
+
+  const mismatchedCard = makeFixture({
+    cards: [card({ profileId: OTHER_PROFILE_ID, updatedAt: 200 })],
+  });
+  await expectCode(
+    () => mismatchedCard.controller.handle("kanban.activities", {
+      backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 10,
+    }),
+    "STATE_CONFLICT",
+  );
+
+  const mismatchedRun = makeFixture({
+    cards: [card({ updatedAt: 250 })],
+    links: [link({ cardId: CARD_ID, runId: PRIOR_RUN_ID })],
+    runs: [run({ id: PRIOR_RUN_ID, profileId: OTHER_PROFILE_ID, status: "failed", finishedAt: 200 })],
+  });
+  await expectCode(
+    () => mismatchedRun.controller.handle("kanban.activities", {
+      backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 10,
+    }),
+    "STATE_CONFLICT",
+  );
 });
 
 async function main() {

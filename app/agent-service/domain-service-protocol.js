@@ -31,6 +31,7 @@ const MAX_CONTENT_READ_BYTES = 32 * 1024;
 const MAX_QUERY_POSITION_BYTES = 256;
 const MAX_TEXT_BYTES = 1024 * 1024;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
+const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
@@ -57,6 +58,7 @@ const DOMAIN_SERVICE_METHODS = Object.freeze([
   "kanban.run.list",
   "kanban.run.dispatch",
   "kanban.run.retry",
+  "kanban.activities",
   "cron.job.list",
   "cron.job.get",
   "cron.job.prompt.read",
@@ -154,6 +156,7 @@ const DOMAIN_INPUT_ERROR_CODES = new Set([
 ]);
 
 const DOMAIN_STATE_ERROR_CODES = new Set([
+  "KANBAN_PROFILE_MISMATCH",
   "KANBAN_RUN_BINDING_INVALID",
   "KANBAN_RUN_LINEAGE_INVALID",
   "KANBAN_RUN_LINK_MISSING",
@@ -185,6 +188,9 @@ const AUDIT_FIELDS = Object.freeze([
 ]);
 const CARD_RUN_LINK_FIELDS = Object.freeze([
   "id", "cardId", "runId", "retryOf", "createdAt",
+]);
+const KANBAN_ACTIVITY_ITEM_FIELDS = Object.freeze([
+  "cardId", "boardId", "profileId", "agentId", "action", "occurredAt", "title", "runId", "summary",
 ]);
 const CRON_JOB_FIELDS = Object.freeze([
   "id", "name", "enabled", "profileId", "promptMeta", "workspace", "schedule",
@@ -261,6 +267,10 @@ function validOpaqueIdWithLimit(value, maxBytes) {
 
 function validOpaqueId(value) {
   return validOpaqueIdWithLimit(value, 128);
+}
+
+function validBackendId(value) {
+  return validString(value, 64) && BACKEND_ID_PATTERN.test(value);
 }
 
 function validUuid(value) {
@@ -532,6 +542,9 @@ function validateDomainServiceParams(method, params) {
       ["operationId", "cardId", "retryOf", "workspace", "createdAt"],
     ) && validUuid(params.cardId) && validWorkRunId(params.retryOf)
       && validKanbanWorkspace(params.workspace);
+  } else if (method === "kanban.activities") {
+    valid = validPage(params, ["backendId", "sinceMs", "cursor", "limit"],
+      (value) => validBackendId(value.backendId) && validTimestamp(value.sinceMs));
   } else if (method === "cron.job.list") {
     valid = validPage(params, ["profileId", "enabled", "cursor", "limit"],
       (value) => validUuid(value.profileId)
@@ -751,6 +764,23 @@ function validateKanbanRunItem(value, params) {
     return { ...validateKanbanRunItem(run, params), sessionKey };
   }
   return validateRunListBinding(validateRun(value, "kanban"), params, "cardId");
+}
+
+function validateKanbanActivityItem(value, params) {
+  if (!exactObject(value, KANBAN_ACTIVITY_ITEM_FIELDS)
+    || !validUuid(value.cardId)
+    || !validUuid(value.boardId)
+    || !validUuid(value.profileId)
+    || !validOpaqueId(value.agentId)
+    || !["completed", "failed"].includes(value.action)
+    || !validTimestamp(value.occurredAt)
+    || value.occurredAt < params.sinceMs
+    || !validString(value.title, 2048)
+    || (value.action === "failed" ? !validWorkRunId(value.runId) : value.runId !== null)
+    || !validString(value.summary, 4096, { nullable: true, allowEmpty: true })) {
+    failResponse();
+  }
+  return cloneCanonical(value);
 }
 
 function validateCronRunItem(value, params) {
@@ -993,6 +1023,11 @@ function validateDomainServiceResult(method, result, params) {
     output = validateDispatchResult(
       result, validatedResultParams(method, params), true,
     );
+  } else if (method === "kanban.activities") {
+    const resultParams = validatedResultParams(method, params);
+    output = validatePageResult(
+      result, "items", (value) => validateKanbanActivityItem(value, resultParams),
+    );
   } else if (method === "cron.job.list") {
     output = validatePageResult(result, "jobs", validateCronJob);
   } else if (["cron.job.get", "cron.job.create", "cron.job.update", "cron.job.enabled.set"].includes(method)) {
@@ -1051,6 +1086,7 @@ const PAGED_METHOD_FIELDS = Object.freeze({
   "kanban.artifact.list": "artifacts",
   "kanban.audit.list": "auditEvents",
   "kanban.run.list": "runs",
+  "kanban.activities": "items",
   "cron.job.list": "jobs",
   "cron.run.list": "runs",
 });
@@ -1080,6 +1116,7 @@ function validateListItem(method, item, params) {
   if (method === "kanban.artifact.list") return validateArtifact(item);
   if (method === "kanban.audit.list") return validateAuditEvent(item);
   if (method === "kanban.run.list") return validateKanbanRunItem(item, params);
+  if (method === "kanban.activities") return validateKanbanActivityItem(item, params);
   if (method === "cron.job.list") return validateCronJob(item);
   if (method === "cron.run.list") return validateCronRunItem(item, params);
   failResponse();

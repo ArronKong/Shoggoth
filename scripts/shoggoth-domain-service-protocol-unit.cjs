@@ -186,6 +186,21 @@ function cronRunListItem(overrides = {}) {
   };
 }
 
+function kanbanActivityItem(overrides = {}) {
+  return {
+    cardId: CARD_ID,
+    boardId: BOARD_ID,
+    profileId: PROFILE_ID,
+    agentId: "agent-1",
+    action: "completed",
+    occurredAt: 200,
+    title: "Ship protocol",
+    runId: null,
+    summary: "done",
+    ...overrides,
+  };
+}
+
 function cronJob(overrides = {}) {
   return {
     id: JOB_ID,
@@ -273,6 +288,9 @@ const VALID_PARAMS = new Map([
     operationId: "op-retry", cardId: CARD_ID,
     retryOf: PRIOR_RUN_ID, workspace: "/tmp/project", createdAt: 108,
   }],
+  ["kanban.activities", {
+    backendId: "shoggoth", sinceMs: 100, cursor: null, limit: 25,
+  }],
   ["cron.job.list", {
     profileId: PROFILE_ID, enabled: null, cursor: null, limit: 25,
   }],
@@ -312,7 +330,7 @@ test("注册唯一且顺序稳定的 Native Kanban/Cron Service 方法集", () =
     "kanban.card.complete.manual",
     "kanban.comment.list", "kanban.comment.body.read", "kanban.comment.add",
     "kanban.attachment.list", "kanban.artifact.list", "kanban.audit.list",
-    "kanban.run.list", "kanban.run.dispatch", "kanban.run.retry",
+    "kanban.run.list", "kanban.run.dispatch", "kanban.run.retry", "kanban.activities",
     "cron.job.list", "cron.job.get", "cron.job.prompt.read", "cron.job.create",
     "cron.job.update", "cron.job.delete", "cron.job.enabled.set",
     "cron.run.list", "cron.run.trigger", "cron.run.retry",
@@ -659,6 +677,7 @@ test("每个 method 接受 method-specific exact result DTO", () => {
     ["kanban.run.list", { runs: [run], nextCursor: null, hasMore: false }],
     ["kanban.run.dispatch", dispatch],
     ["kanban.run.retry", retryDispatch],
+    ["kanban.activities", { items: [kanbanActivityItem()], nextCursor: null, hasMore: false }],
     ["cron.job.list", { jobs: [cronJob()], nextCursor: null, hasMore: false }],
     ["cron.job.get", { job: cronJob() }],
     ["cron.job.prompt.read", chunk],
@@ -682,7 +701,7 @@ test("每个 method 接受 method-specific exact result DTO", () => {
   ]);
   assert.deepEqual([...valid.keys()], [...DOMAIN_SERVICE_METHODS]);
   const contextual = new Set([
-    "kanban.run.list", "kanban.run.dispatch", "kanban.run.retry",
+    "kanban.run.list", "kanban.run.dispatch", "kanban.run.retry", "kanban.activities",
     "cron.run.list", "cron.run.trigger", "cron.run.retry",
   ]);
   for (const [method, result] of valid) {
@@ -1416,6 +1435,81 @@ test("返回对象安全保留 __proto__ own data property 且不污染原型", 
   const output = validateDomainServiceResult("kanban.board.get", { board: value });
   assert.equal(output.board.description, "safe");
   assert.equal({}.polluted, undefined);
+});
+
+test("kanban.activities 严格校验 backendId、sinceMs 与 activity item 结构", () => {
+  const params = VALID_PARAMS.get("kanban.activities");
+  for (const badParams of [
+    { ...params, backendId: "" },
+    { ...params, backendId: "UPPERCASE" },
+    { ...params, backendId: "bad/id" },
+    { ...params, backendId: `a${"b".repeat(64)}` },
+    { ...params, sinceMs: -1 },
+    { ...params, sinceMs: 1.5 },
+    { ...params, sinceMs: null },
+    { ...params, limit: 0 },
+  ]) {
+    expectCode(() => validateDomainServiceParams("kanban.activities", badParams), "INVALID_PARAMS");
+  }
+
+  const validFailed = kanbanActivityItem({
+    action: "failed",
+    occurredAt: 250,
+    runId: RUN_ID,
+    summary: "ERR_TIMEOUT",
+  });
+  const validResult = { items: [kanbanActivityItem(), validFailed], nextCursor: null, hasMore: false };
+  assert.deepEqual(validateDomainServiceResult("kanban.activities", validResult, params), validResult);
+
+  for (const badItem of [
+    kanbanActivityItem({ cardId: "not-a-uuid" }),
+    kanbanActivityItem({ boardId: "not-a-uuid" }),
+    kanbanActivityItem({ profileId: "not-a-uuid" }),
+    kanbanActivityItem({ agentId: "bad/agent" }),
+    kanbanActivityItem({ action: "moved" }),
+    kanbanActivityItem({ occurredAt: 99 }),
+    kanbanActivityItem({ title: "" }),
+    kanbanActivityItem({ action: "completed", runId: RUN_ID }),
+    kanbanActivityItem({ action: "failed", runId: null }),
+    kanbanActivityItem({ summary: "x".repeat(4097) }),
+    { ...kanbanActivityItem(), extra: true },
+  ]) {
+    expectCode(
+      () => validateDomainServiceResult(
+        "kanban.activities",
+        { items: [badItem], nextCursor: null, hasMore: false },
+        params,
+      ),
+      "DOMAIN_RESPONSE_INVALID",
+    );
+  }
+
+  const cursorCodec = createDomainQueryCursorCodec({ secret: Buffer.alloc(32, 7) });
+  const page1 = paginateDomainServiceItems({
+    method: "kanban.activities",
+    params: { ...params, limit: 1 },
+    entries: [
+      { key: "0000000000000200:c1:completed", item: kanbanActivityItem() },
+      { key: "0000000000000250:c1:failed:run-1", item: validFailed },
+    ],
+    cursorCodec,
+    responseId: "req-1",
+  });
+  assert.equal(page1.items.length, 1);
+  assert.equal(page1.hasMore, true);
+  const page2 = paginateDomainServiceItems({
+    method: "kanban.activities",
+    params: { ...params, cursor: page1.nextCursor, limit: 1 },
+    entries: [
+      { key: "0000000000000200:c1:completed", item: kanbanActivityItem() },
+      { key: "0000000000000250:c1:failed:run-1", item: validFailed },
+    ],
+    cursorCodec,
+    responseId: "req-2",
+  });
+  assert.deepEqual(page2.items, [validFailed]);
+  assert.equal(page2.hasMore, false);
+  assert.equal(page2.nextCursor, null);
 });
 
 (async () => {
