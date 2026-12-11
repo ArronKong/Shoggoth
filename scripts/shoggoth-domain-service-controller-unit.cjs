@@ -836,6 +836,134 @@ test("Controller 映射 derived thread、capacity、timestamp 与 state 的固�
   }
 });
 
+test("cron.job.update 在 queued/running 活跃运行期间拦截全部执行指纹字段变更并保留幂等重放", async () => {
+  const BINDING_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const initialModel = { bindingId: BINDING_ID, model: "model-a" };
+  const nextModel = { bindingId: BINDING_ID, model: "model-b" };
+
+  for (const activeStatus of ["queued", "running"]) {
+    const fixture = makeFixture({
+      jobs: [cronJob({
+        prompt: "Original prompt",
+        workspace: "/tmp/cron-ws-a",
+        threadPolicy: "continue",
+        threadId: "thread-a",
+        modelSelection: initialModel,
+      })],
+      runs: [run({
+        id: `cron-active-${activeStatus}`,
+        source: "cron",
+        sourceId: JOB_ID,
+        idempotencyKey: `cron-intent-${activeStatus}`,
+        status: activeStatus,
+      })],
+    });
+    fixture.controller.validateCronModel = async () => {};
+
+    // prompt, workspace, threadPolicy, threadId, and combined prompt+modelSelection -> CRON_UPDATE_BUSY
+    for (const [suffix, patch] of [
+      ["prompt", { prompt: "Updated prompt" }],
+      ["workspace", { workspace: "/tmp/cron-ws-b" }],
+      ["threadPolicy", { threadPolicy: "new", threadId: null }],
+      ["threadId", { threadId: "thread-b" }],
+      ["prompt-and-model", { prompt: "Updated prompt", modelSelection: nextModel }],
+    ]) {
+      const beforeUpdateCalls = fixture.calls.filter((entry) => entry.name === "cron.updateJobDerived").length;
+      const beforeTicks = fixture.cronScheduler.tickCount;
+      await expectCode(() => fixture.controller.handle("cron.job.update", {
+        operationId: `busy-${activeStatus}-${suffix}`,
+        jobId: JOB_ID,
+        patch,
+        createdAt: 395,
+      }), "CRON_UPDATE_BUSY");
+      assert.equal(fixture.calls.filter((entry) => entry.name === "cron.updateJobDerived").length, beforeUpdateCalls);
+      assert.equal(fixture.cronScheduler.tickCount, beforeTicks);
+      assert.equal(fixture.fatalSignals.length, 0);
+    }
+
+    // modelSelection-only change -> CRON_MODEL_UPDATE_BUSY
+    await expectCode(() => fixture.controller.handle("cron.job.update", {
+      operationId: `busy-${activeStatus}-model-only`,
+      jobId: JOB_ID,
+      patch: { modelSelection: nextModel },
+      createdAt: 396,
+    }), "CRON_MODEL_UPDATE_BUSY");
+    await expectCode(() => fixture.controller.handle("cron.job.update", {
+      operationId: `busy-${activeStatus}-model-with-unchanged-prompt`,
+      jobId: JOB_ID,
+      patch: { prompt: "Original prompt", modelSelection: null },
+      createdAt: 397,
+    }), "CRON_MODEL_UPDATE_BUSY");
+
+    // Non-execution fields and unchanged execution fields are allowed during active runs
+    const allowed = await fixture.controller.handle("cron.job.update", {
+      operationId: `allow-${activeStatus}-metadata-and-unchanged`,
+      jobId: JOB_ID,
+      patch: {
+        name: `Renamed-${activeStatus}`,
+        schedule: { kind: "every", everyMs: 120_000, anchorMs: 1_000 },
+        prompt: "Original prompt",
+        workspace: "/tmp/cron-ws-a",
+        threadPolicy: "continue",
+        threadId: "thread-a",
+        modelSelection: { bindingId: BINDING_ID, model: "model-a" },
+      },
+      createdAt: 398,
+    });
+    assert.equal(allowed.job.name, `Renamed-${activeStatus}`);
+    assert.equal(fixture.fatalSignals.length, 0);
+  }
+
+  // Terminal runs do not block execution fingerprint edits, and committed operationId replays bypass the guard
+  const replayFixture = makeFixture({
+    jobs: [cronJob({
+      prompt: "Before replay",
+      workspace: "/tmp/cron-ws-a",
+      threadPolicy: "new",
+      threadId: null,
+    })],
+    runs: [
+      run({ id: "cron-done", source: "cron", sourceId: JOB_ID, status: "completed", finishedAt: 200 }),
+      run({ id: "cron-fail", source: "cron", sourceId: JOB_ID, status: "failed", finishedAt: 201 }),
+      run({ id: "cron-cancel", source: "cron", sourceId: JOB_ID, status: "canceled", finishedAt: 202 }),
+      run({ id: "cron-interrupt", source: "cron", sourceId: JOB_ID, status: "interrupted", finishedAt: 203 }),
+      run({ id: "cron-skip", source: "cron", sourceId: JOB_ID, status: "skipped", finishedAt: 204 }),
+    ],
+  });
+  const committedOps = new Set();
+  const originalUpdate = replayFixture.cronStore.updateJobDerived.bind(replayFixture.cronStore);
+  replayFixture.cronStore.updateJobDerived = (input) => {
+    const result = originalUpdate(input);
+    committedOps.add(input.operationId);
+    return result;
+  };
+  replayFixture.cronStore.getOperation = (operationId) => (
+    committedOps.has(operationId) ? { operationId } : null
+  );
+
+  const replayParams = {
+    operationId: "cron-update-idempotent-replay",
+    jobId: JOB_ID,
+    patch: { prompt: "After terminal runs", workspace: "/tmp/cron-ws-b" },
+    createdAt: 400,
+  };
+  const firstCommit = await replayFixture.controller.handle("cron.job.update", replayParams);
+  assert.equal(firstCommit.job.workspace, "/tmp/cron-ws-b");
+
+  // Start an active running WorkRun and mutate the job state in memory to simulate subsequent drift,
+  // then replay the exact committed operationId — guard must not block replay.
+  replayFixture.state.runs.push(run({
+    id: "cron-active-after-commit",
+    source: "cron",
+    sourceId: JOB_ID,
+    idempotencyKey: "cron-intent-after-commit",
+    status: "running",
+  }));
+  replayFixture.state.jobs[0].prompt = "Different current prompt";
+  const replayed = await replayFixture.controller.handle("cron.job.update", replayParams);
+  assert.equal(replayed.job.id, JOB_ID);
+});
+
 test("Cron manual trigger/retry 立即返回 durable WorkRun 并保留 operation/retry lineage", async () => {
   const fixture = makeFixture();
   const triggerParams = { operationId: "manual-cron", jobId: JOB_ID, createdAt: 400 };

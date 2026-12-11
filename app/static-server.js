@@ -4319,7 +4319,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       // the pending chat settles or the Inbox can be checked.
       return sendJson(res, 409, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
     }
-    if (segs[0] === "cron" && segs[1] === "jobs" && ["CRON_MODEL_UNAVAILABLE", "CRON_MODEL_UPDATE_BUSY"].includes(err?.code)) {
+    if (segs[0] === "cron" && segs[1] === "jobs" && ["CRON_MODEL_UNAVAILABLE", "CRON_MODEL_UPDATE_BUSY", "CRON_UPDATE_BUSY"].includes(err?.code)) {
       const { PUBLIC_MESSAGES } = require("./agent-service/domain-service-protocol");
       return sendJson(res, 409, { code: err.code, error: PUBLIC_MESSAGES[err.code] });
     }
