@@ -321,13 +321,45 @@ const zhCN = {
   managedPluginHost: {
     openclaw: { title: "OpenClaw 运行环境",
       configureModels: "模型在模型页配置，服务账号在连接器页连接",
-      unsupported: "当前电脑或软件版本暂不支持" },
+      unsupported: "需要受支持的 OpenClaw 2026.9.9 与 Node 24.16+（支持 Apple Silicon 与 Intel Mac）" },
     hermes: { title: "Hermes 运行环境",
       configureModels: "模型在模型页配置，服务账号在连接器页连接",
-      unsupported: "请安装所需软件后重新检查" },
+      unsupported: "需要受支持的本地 Hermes 与 Python 3.11–3.13 环境（支持 Apple Silicon 与 Intel Mac）" },
     description: "为连接器、技能和群聊准备运行环境，首次准备需几分钟",
     verification: "正在核对操作结果，可重新检查",
     error: "状态未确认，请重新检查",
+    diagnostics: {
+      architecture_unsupported: {
+        summary: "当前架构暂不支持。",
+        openclaw: "托管 OpenClaw 支持 macOS Apple Silicon（arm64）与 Intel（x64），请确认 Shoggoth 与本地 Node 架构一致后重试。",
+        hermes: "托管 Hermes 支持 macOS Apple Silicon（arm64）与 Intel（x64），请确认 Shoggoth 与本地 Python 架构一致后重试。",
+      },
+      interpreter_incompatible: {
+        summary: "本地解释器版本或架构不兼容。",
+        openclaw: "请安装与当前 Mac 架构（arm64 或 x64）一致的 Node.js 24.16+（或 26.1+）并确保可在 PATH 中找到，随后重试。",
+        hermes: "请在 Hermes 虚拟环境中安装与当前 Mac 架构一致的 Python 3.11–3.13 及 uvicorn，随后重试。",
+      },
+      host_version_mismatch: {
+        summary: "本地宿主版本与受支持版本不匹配。",
+        openclaw: "请将本地 OpenClaw 安装切换至受支持的 2026.9.9 原始版本后重试。",
+        hermes: "请将 ~/.hermes/hermes-agent 切换至受支持的上游提交且无冲突修改后重试。",
+      },
+      dependency_not_self_contained: {
+        summary: "本地依赖缺失或未满足自包含安全边界。",
+        openclaw: "请重新安装 OpenClaw 依赖，确保无损坏/越界符号链接及全局可写文件后重试。",
+        hermes: "请重建 Hermes 虚拟环境与前端资源，确保所有 Python 依赖、符号链接与原生动态库自包含且无外部 Mach-O rpath 后重试。",
+      },
+      integrity_mismatch: {
+        summary: "补丁载荷或许可证文件完整性校验失败。",
+        openclaw: "请重新安装 Shoggoth 或恢复原始 OpenClaw LICENSE 与声明文件后重试。",
+        hermes: "请重新安装 Shoggoth 或恢复原始 Hermes LICENSE 文件后重试。",
+      },
+      local_runtime_unavailable: {
+        summary: "未检测到本地安装环境。",
+        openclaw: "请按上游文档安装 OpenClaw 2026.9.9 与 Node 24.16+ 后点击启动运行环境重试。",
+        hermes: "请按上游文档安装 Hermes 及其 Python 3.11–3.13 虚拟环境后点击启动运行环境重试。",
+      },
+    },
     prepare: "开始准备", start: "启动运行环境", restart: "重新启动", stop: "停止运行", check: "重新检查",
     state: { idle: "尚未准备", preparing: "正在准备", activating: "正在启动并检查", running: "可以使用",
       stopping: "等待任务结束后停止", stopped: "已停止", failed: "准备失败", needs_verification: "状态待确认" },

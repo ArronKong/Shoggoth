@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 "use strict";
-const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-const { createManagedHermesProductHost, projectManagedHermesHostStatus } = require("../app/managed-hermes-product-host");
+const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const { createManagedHermesProductHost, projectManagedHermesHostStatus, classifyManagedHostError } = require("../app/managed-hermes-product-host");
 const { createManagedHermesProductAuth } = require("../app/managed-hermes-product-auth");
 const { resolveManagedHermesProductInputs, prepareManagedHermesProductInput, materializeManagedHermesInput, _test } = require("../app/managed-hermes-product-inputs");
 const { _protocol: supervisor } = require("../app/managed-hermes-host-supervisor");
-function fixture({ healthy = true, waiting = false, closeFails = false, mismatch = false } = {}) {
+function fixture({ healthy = true, waiting = false, closeFails = false, mismatch = false, prepareError = null } = {}) {
   let mode = "existing", state = "absent", enabled = true, candidate = null;
   let copies = 0, activations = 0, stops = 0, clients = 0, unavailable = 0, ready = 0, release;
+  let nextPrepareError = prepareError;
   const identity = { pid: 123, startIdentity: "captured start identity", nonce: "b".repeat(64) };
   const endpoint = { baseUrl: "http://127.0.0.1:9999", token: "e".repeat(64), identity,
     dataRoot: "/private/test/hermes", runtimeRoot: "/private/test/runtime", interpreterPath: "/private/test/runtime/venv/bin/python", entryPath: "/private/test/runtime/hermes_cli/main.py" };
@@ -19,7 +20,11 @@ function fixture({ healthy = true, waiting = false, closeFails = false, mismatch
       dataRoot: endpoint.dataRoot, runtimeRoot: endpoint.runtimeRoot }),
     getEndpoint: () => state === "running" ? endpoint : null, getExecution: () => state === "running" ? execution : null,
     controller: { getCandidate: async args => { assert.deepEqual(args, {}); return candidate; },
-      prepareCandidate: async args => { assert.deepEqual(args, {}); copies++; return candidate = { candidateId: "a".repeat(64) }; },
+      prepareCandidate: async args => {
+        assert.deepEqual(args, {});
+        if (nextPrepareError) { const err = nextPrepareError; nextPrepareError = null; throw err; }
+        copies++; return candidate = { candidateId: "a".repeat(64) };
+      },
       activateCandidate: async args => { assert.equal(args.candidateId, candidate.candidateId); activations++; state = "running"; return { healthVerified: healthy }; },
       stopOwned: async args => { assert.equal(args.timeoutMs, 60000); stops++; state = "absent"; return { ownership: "absent" }; } },
     close: async () => { stops++; if (closeFails) { closeFails = false; throw Object.assign(Error("fixture failed"), { code: "MANAGED_HERMES_STOP_TIMEOUT" }); } state = "closed"; },
@@ -101,7 +106,7 @@ async function main() {
   assert.equal(current.agent.clarify_timeout, undefined);
   assert.equal(current.dashboard.input_mode, "steer"); assert.throws(() => supervisor.managedConfiguration({}, { model: new Date() }), { code: "MANAGED_HERMES_CONFIGURATION_INVALID" });
   cases.push("private current model/provider/agent/skills survive restart; trusted plugin/queue/isolation/title fences override without mutating input");
-  const root = fs.realpathSync(fs.mkdtempSync("/private/tmp/sgh-hermes-product-unit-")); fs.chmodSync(root, 0o700);
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync("/private/tmp") ? "/private/tmp" : os.tmpdir(), "sgh-hermes-product-unit-"))); fs.chmodSync(root, 0o700);
   try {
     const source = path.join(root, ".hermes/hermes-agent");
     for (const dir of [".git", "venv/bin", ".hermes-runtime/python", "hermes_cli/web_dist"]) fs.mkdirSync(path.join(source, dir), { recursive: true, mode: 0o700 });
@@ -109,7 +114,9 @@ async function main() {
     fs.writeFileSync(path.join(source, "hermes_cli/main.py"), "fake-not-run"); fs.writeFileSync(path.join(source, "hermes_cli/web_dist/index.html"), "local");
     const found = resolveManagedHermesProductInputs({ homeDir: root, architecture: "arm64", runtimePath: "", hermesBin: "hermes" });
     assert.equal(found.sourceRoot, source); assert.equal(found.inputMode, "original"); assert(Object.isFrozen(found));
-    assert.throws(() => resolveManagedHermesProductInputs({ homeDir: root, architecture: "x64" }), { code: "MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE" });
+    const foundX64 = resolveManagedHermesProductInputs({ homeDir: root, architecture: "x64", runtimePath: "", hermesBin: "hermes" });
+    assert.equal(foundX64.sourceRoot, source); assert.equal(foundX64.inputMode, "original"); assert(Object.isFrozen(foundX64));
+    assert.throws(() => resolveManagedHermesProductInputs({ homeDir: root, architecture: "ia32" }), { code: "RUNTIME_ARCHITECTURE_UNSUPPORTED" });
     assert.throws(() => resolveManagedHermesProductInputs({ homeDir: path.join(root, "missing"), architecture: "arm64" }), { code: "MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE" });
     await assert.rejects(prepareManagedHermesProductInput({ sourceRoot: source }), { code: "MANAGED_HERMES_NORMALIZATION_WORKER_REQUIRED" });
     await assert.rejects(materializeManagedHermesInput({ sourceRoot: source }), { code: "MANAGED_HERMES_NORMALIZATION_WORKER_REQUIRED" });
@@ -120,8 +127,25 @@ async function main() {
     let checks = 0; const copied = path.join(root, "copy");
     assert.throws(() => _test.copyRecords(inventoryRoot, copied, inventory, () => { if (++checks === 2) throw Object.assign(Error("cancel"), { code: "CANCELED" }); }), { code: "CANCELED" });
     assert.deepEqual(fs.readdirSync(copied), []);
-    cases.push("main path discovery performs no Python/hash/copy; unknown/Intel inputs explicit unavailable; normalization main-thread call and escaping dependency reject; cancellation precedes file effect");
+    cases.push("main path discovery supports arm64 and x64 without Python/hash/copy; unsupported arch throws; normalization main-thread call and escaping dependency reject; cancellation precedes file effect");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  const preActivation = fixture({ prepareError: Object.assign(new Error("rpath escape"), { code: "HERMES_NATIVE_RPATH_ESCAPE" }) });
+  assert.equal(classifyManagedHostError("HERMES_NATIVE_RPATH_ESCAPE"), "dependency_not_self_contained");
+  assert.equal(classifyManagedHostError("RUNTIME_ARCHITECTURE_UNSUPPORTED"), "architecture_unsupported");
+  assert.equal(classifyManagedHostError("RUNTIME_INTERPRETER_VERSION_UNSUPPORTED"), "interpreter_incompatible");
+  assert.equal(classifyManagedHostError("RUNTIME_SOURCE_IDENTITY_MISMATCH"), "host_version_mismatch");
+  assert.equal(classifyManagedHostError("RUNTIME_PAYLOAD_TREE_MISMATCH"), "integrity_mismatch");
+  assert.equal(classifyManagedHostError("MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE"), "local_runtime_unavailable");
+  preActivation.host.prepare({ operationId: "diag-fail" });
+  const failed = await preActivation.host.waitForOperation("diag-fail");
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.errorCode, "HERMES_NATIVE_RPATH_ESCAPE");
+  assert.deepEqual(Object.keys(failed), ["version", "backendId", "mode", "state", "operationId", "selectionSupported", "errorCode"]);
+  preActivation.host.prepare({ operationId: "diag-retry" });
+  const recovered = await preActivation.host.waitForOperation("diag-retry");
+  assert.equal(recovered.state, "running");
+  await preActivation.host.close();
+  cases.push("pre-activation diagnostic failures land in failed state with 7-key DTO and allow immediate retry without needs_verification lock");
   process.stdout.write(JSON.stringify({ status: "PASS", groups: cases.length, cases, modelCalls: 0, globalWrites: 0, remoteCalls: 0 }) + "\n");
 }
 main().catch(error => { process.stderr.write(error.stack + "\n"); process.exitCode = 1; });

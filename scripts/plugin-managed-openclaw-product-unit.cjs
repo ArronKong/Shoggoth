@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 "use strict";
 const assert = require("node:assert/strict");
-const { createManagedOpenClawProductHost, projectManagedOpenClawHostStatus } = require("../app/managed-openclaw-product-host");
-function fixture({ healthy = true, waiting = false, closeFails = false } = {}) {
+const { createManagedOpenClawProductHost, projectManagedOpenClawHostStatus, classifyManagedHostError } = require("../app/managed-openclaw-product-host");
+function fixture({ healthy = true, waiting = false, closeFails = false, prepareError = null } = {}) {
   let mode = "existing", state = "absent", enabled = true, candidate = null, copies = 0, activations = 0, stops = 0, clients = 0, unavailable = 0, ready = 0;
-  let release;
+  let release, nextPrepareError = prepareError;
   const endpoint = { url: "ws://127.0.0.1:9", token: "private-secret", dataRoot: "/private/test" };
   const execution = { home: "/private/test/home", configPath: "/private/test/config" };
   const client = {
@@ -15,7 +15,11 @@ function fixture({ healthy = true, waiting = false, closeFails = false } = {}) {
     getExecution: () => state === "running" ? execution : null,
     controller: {
       getCandidate: async input => { assert.deepEqual(input, {}); return candidate; },
-      prepareCandidate: async input => { assert.deepEqual(input, {}); copies += 1; return candidate = { candidateId: "a".repeat(64) }; },
+      prepareCandidate: async input => {
+        assert.deepEqual(input, {});
+        if (nextPrepareError) { const err = nextPrepareError; nextPrepareError = null; throw err; }
+        copies += 1; return candidate = { candidateId: "a".repeat(64) };
+      },
       activateCandidate: async input => { assert.equal(input.candidateId, candidate.candidateId); activations += 1;
         state = "running"; return { healthVerified: healthy }; },
       stopOwned: async input => { assert.equal(input.timeoutMs, 60000); stops += 1; state = "absent"; },
@@ -111,6 +115,23 @@ async function main() {
   unknown.host.prepare({ operationId: "verified-reenable" }); await unknown.host.waitForOperation("verified-reenable");
   assert.equal(unknown.counts().clients, 2);
   console.log("PASS disable clears readiness immediately; only verified original owned exit permits explicit re-enable with a fresh client");
-  console.log(JSON.stringify({ ok: true, groups: 9, modelCalls: 0, remoteCalls: 0 }));
+  const preActivation = fixture({ prepareError: Object.assign(new Error("source mismatch"), { code: "RUNTIME_SOURCE_IDENTITY_MISMATCH" }) });
+  assert.equal(classifyManagedHostError("RUNTIME_SOURCE_IDENTITY_MISMATCH"), "host_version_mismatch");
+  assert.equal(classifyManagedHostError("RUNTIME_ARCHITECTURE_UNSUPPORTED"), "architecture_unsupported");
+  assert.equal(classifyManagedHostError("RUNTIME_NODE_ENGINE_UNSUPPORTED"), "interpreter_incompatible");
+  assert.equal(classifyManagedHostError("RUNTIME_LINK_ESCAPE"), "dependency_not_self_contained");
+  assert.equal(classifyManagedHostError("RUNTIME_PAYLOAD_TREE_MISMATCH"), "integrity_mismatch");
+  assert.equal(classifyManagedHostError("MANAGED_HOST_LOCAL_RUNTIME_UNAVAILABLE"), "local_runtime_unavailable");
+  preActivation.host.prepare({ operationId: "diag-fail" });
+  const failed = await preActivation.host.waitForOperation("diag-fail");
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.errorCode, "RUNTIME_SOURCE_IDENTITY_MISMATCH");
+  assert.deepEqual(Object.keys(failed), ["version", "backendId", "mode", "state", "operationId", "selectionSupported", "errorCode"]);
+  preActivation.host.prepare({ operationId: "diag-retry" });
+  const recovered = await preActivation.host.waitForOperation("diag-retry");
+  assert.equal(recovered.state, "running");
+  await preActivation.host.close();
+  console.log("PASS pre-activation diagnostic failures land in failed state with 7-key DTO and allow immediate retry without needs_verification lock");
+  console.log(JSON.stringify({ ok: true, groups: 10, modelCalls: 0, remoteCalls: 0 }));
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

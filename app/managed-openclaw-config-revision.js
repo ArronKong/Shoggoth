@@ -33,6 +33,22 @@ try{const file=process.argv[1],raw=process.argv[2],projected=process.argv[3];
 }catch{process.stderr.write('MANAGED_CONFIG_REVISION_OBSERVER_FAILED\n');process.exitCode=1;}
 finally{try{database?.close();}catch{}for(const {fd}of opened)try{fs.closeSync(fd);}catch{}}
 `;
+function allowedOpenClawInterpreterHash(hash,executablePath){
+  const host=pins.hosts.openclaw;
+  if(host.interpreter?.sha256)return hash===host.interpreter.sha256;
+  const targets=host.interpreters?Object.values(host.interpreters):[];
+  const pinnedHashes=targets.flatMap(t=>Array.isArray(t.sha256)?t.sha256:(t.sha256?[t.sha256]:[]));
+  if(pinnedHashes.includes(hash))return true;
+  if(!targets.some(t=>t.allowCompatibleVersion===true))return false;
+  const probe=spawnSync(executablePath,['-p','JSON.stringify({version:process.versions.node,architecture:process.arch,platform:process.platform})'],{encoding:'utf8',timeout:5000,maxBuffer:4096,env:{PATH:'/usr/bin:/bin',NODE_OPTIONS:''}});
+  if(probe.error||probe.status!==0)return false;
+  try{const info=JSON.parse(probe.stdout.trim());
+    const target=host.interpreters?.[`${info.platform}/${info.architecture}`];
+    if(!target||target.allowCompatibleVersion!==true)return false;
+    const parts=String(info.version||'').split('.').map(Number);
+    return parts[0]===24&&parts[1]>=16||parts[0]>26||parts[0]===26&&parts[1]>=1;
+  }catch{return false;}
+}
 function matchesOnce(options){const keys=['runtimeRoot','dataRoot','interpreterPath','rawHash','projectedHash','deadlineAt','assertCurrent'];
  need(plain(options)&&Reflect.ownKeys(options).length===keys.length&&keys.every(key=>Object.hasOwn(options,key))&&typeof options.rawHash==='string'&&HASH.test(options.rawHash)&&typeof options.projectedHash==='string'&&TOKEN.test(options.projectedHash)&&Number.isSafeInteger(options.deadlineAt)&&typeof options.assertCurrent==='function','MANAGED_CONFIG_REVISION_INVALID');
  const guard=()=>{need(options.deadlineAt>Date.now(),'MANAGED_CONFIG_REVISION_DEADLINE');const valid=options.assertCurrent();need(valid===undefined||valid===true,'MANAGED_CONFIG_REVISION_RETIRED');};
@@ -43,7 +59,7 @@ function matchesOnce(options){const keys=['runtimeRoot','dataRoot','interpreterP
  const check=()=>{guard();for(const {dir,stat,privateOnly}of anchors)need(same(statFor(canonical(dir),{directory:true,privateOnly}),stat),'MANAGED_CONFIG_REVISION_CHANGED');for(const entry of opened){const current=statFor(canonical(entry.file),{privateOnly:entry.privateOnly}),held=fs.fstatSync(entry.fd);need(same(current,entry.stat)&&same(held,entry.stat),'MANAGED_CONFIG_REVISION_CHANGED');const changed=entry.kind==='state'?'MANAGED_CONFIG_REVISION_STATE_BUSY':'MANAGED_CONFIG_REVISION_CHANGED';need(stable(current,entry.stat)&&stable(held,entry.stat)&&fdHash(entry.fd,changed)===entry.hash,changed);}};
  try{
   for(const dir of [runtimeRoot,path.dirname(revisionSource),path.dirname(interpreter)])anchor(dir,false);
-  const executable=open(interpreter,false);need(executable.hash===pins.hosts.openclaw.interpreter.sha256,'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
+  const executable=open(interpreter,false);need(allowedOpenClawInterpreterHash(executable.hash,interpreter),'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
   const source=open(revisionSource,false);need(source.hash===REVISION_SOURCE_SHA,'MANAGED_CONFIG_REVISION_SOURCE_UNSUPPORTED');
   const dirs=[dataRoot,path.join(dataRoot,'state'),path.join(dataRoot,'state/state')];for(const dir of dirs)anchor(dir,true);
   const database=path.join(dirs[2],'openclaw.sqlite'),state=[database,database+'-wal',database+'-shm'].map(file=>open(file,true,'state')),total=state.reduce((sum,entry)=>sum+entry.stat.size,0);
@@ -52,7 +68,7 @@ function matchesOnce(options){const keys=['runtimeRoot','dataRoot','interpreterP
   const snapshotDir=path.join(snapshotRoot,'database');fs.mkdirSync(snapshotDir,{mode:0o700});anchor(snapshotDir,true);
   for(const entry of state){const target=path.join(snapshotDir,path.basename(entry.file));snapshotCopy(entry,target);const copied=open(target,true);need(!same(copied.stat,entry.stat),'MANAGED_CONFIG_REVISION_CHANGED');need(copied.hash===entry.hash,'MANAGED_CONFIG_REVISION_STATE_BUSY');opened.splice(opened.indexOf(copied),1);fs.closeSync(copied.fd);}
   const copiedExecutable=path.join(snapshotRoot,'pinned-node');snapshotCopy(executable,copiedExecutable);fs.chmodSync(copiedExecutable,0o500);
-  const clone=open(copiedExecutable,true);need(!same(clone.stat,executable.stat)&&clone.hash===pins.hosts.openclaw.interpreter.sha256,'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
+  const clone=open(copiedExecutable,true);need(!same(clone.stat,executable.stat)&&clone.hash===executable.hash,'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
   // Source replacement cannot substitute the spawned binary. The independent
   // protected private clone itself is pinned and fenced before/after the effect.
   check();

@@ -327,13 +327,45 @@ const en: Dict & {
   managedPluginHost: {
     openclaw: { title: "OpenClaw runtime",
       configureModels: "For first use, configure an OpenClaw model provider on the Models page. Connect service accounts on the Connectors page.",
-      unsupported: "This environment requires OpenClaw 2026.9.5, Node 24.21.0 and macOS Apple Silicon." },
+      unsupported: "This environment requires a supported OpenClaw 2026.9.9 installation and Node 24.16+ (or 26.1+) on macOS (Apple Silicon or Intel)." },
     hermes: { title: "Hermes runtime",
       configureModels: "For first use, configure a Hermes model provider on the Models page. Connect service accounts on the Connectors page.",
-      unsupported: "Install the supported local Hermes and Python environment, then check again." },
+      unsupported: "Install a supported local Hermes checkout and Python 3.11–3.13 environment on macOS (Apple Silicon or Intel), then check again." },
     description: "Prepare the runtime for connectors, Skills and group chats. Initial preparation may take a few minutes; other features remain available.",
     verification: "The original action needs verification. Check again to observe its state without starting it twice.",
     error: "The state could not be confirmed. Check again.",
+    diagnostics: {
+      architecture_unsupported: {
+        summary: "Unsupported CPU architecture.",
+        openclaw: "Managed OpenClaw supports macOS Apple Silicon (arm64) and Intel (x64). Check that Shoggoth and Node match your Mac architecture, then try again.",
+        hermes: "Managed Hermes supports macOS Apple Silicon (arm64) and Intel (x64). Check that Shoggoth and Python match your Mac architecture, then try again.",
+      },
+      interpreter_incompatible: {
+        summary: "Incompatible local interpreter version or architecture.",
+        openclaw: "Install Node.js 24.16+ (or 26.1+) matching your Mac architecture (arm64 or x64), ensure it is discoverable in PATH, then retry.",
+        hermes: "Install Python 3.11–3.13 with uvicorn matching your Mac architecture (arm64 or x64) inside the Hermes venv, then retry.",
+      },
+      host_version_mismatch: {
+        summary: "Local host version does not match the supported release.",
+        openclaw: "Install or switch your local OpenClaw installation to supported version 2026.9.9 (unmodified upstream package), then retry.",
+        hermes: "Check out the supported upstream Hermes commit in ~/.hermes/hermes-agent without local patch conflicts, then retry.",
+      },
+      dependency_not_self_contained: {
+        summary: "Local dependencies are incomplete or not self-contained.",
+        openclaw: "Reinstall OpenClaw dependencies cleanly without broken/escaping symlinks or world-writable files, then retry.",
+        hermes: "Rebuild the Hermes venv and web assets so all Python modules, symlinks, and native dylibs stay self-contained without external Mach-O rpaths, then retry.",
+      },
+      integrity_mismatch: {
+        summary: "Patch payload or license integrity check failed.",
+        openclaw: "Reinstall Shoggoth or restore the original OpenClaw LICENSE and notice files, then retry.",
+        hermes: "Reinstall Shoggoth or restore the original Hermes LICENSE file, then retry.",
+      },
+      local_runtime_unavailable: {
+        summary: "Local installation not found.",
+        openclaw: "Follow the upstream OpenClaw installation guide to install OpenClaw 2026.9.9 and Node 24.16+, then click Start runtime to retry.",
+        hermes: "Follow the upstream Hermes installation guide to install Hermes and its Python 3.11–3.13 venv, then click Start runtime to retry.",
+      },
+    },
     prepare: "Prepare runtime", start: "Start runtime", restart: "Restart", stop: "Stop", check: "Check again",
     state: { idle: "Not prepared", preparing: "Preparing…", activating: "Starting and verifying…", running: "Runtime ready",
       stopping: "Waiting for tasks and stopping…", stopped: "Runtime stopped", failed: "Preparation failed", needs_verification: "Verification needed" },
