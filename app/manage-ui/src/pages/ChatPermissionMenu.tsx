@@ -38,9 +38,36 @@ export default function ChatPermissionMenu({
       if (!triggerRef.current?.contains(target) && !popupRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (event.key === "Escape") {
+        event.preventDefault();
         setOpen(false);
-        triggerRef.current?.focus();
+        triggerRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+      const activeEl = document.activeElement;
+      if (!popupRef.current?.contains(activeEl) && activeEl !== triggerRef.current) return;
+      const items = Array.from(popupRef.current?.querySelectorAll<HTMLButtonElement>(".permission-menu__item:not(:disabled)") ?? []);
+      if (items.length === 0) return;
+      event.preventDefault();
+      const currentIndex = activeEl instanceof HTMLButtonElement ? items.indexOf(activeEl) : -1;
+      let nextIndex = 0;
+      if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = items.length - 1;
+      else if (event.key === "ArrowDown") nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+      else nextIndex = currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
+      const nextItem = items[nextIndex];
+      nextItem.focus({ preventScroll: true });
+      const popup = popupRef.current;
+      if (popup) {
+        const itemRect = nextItem.getBoundingClientRect();
+        const popupRect = popup.getBoundingClientRect();
+        if (itemRect.top < popupRect.top) {
+          popup.scrollTop -= popupRect.top - itemRect.top;
+        } else if (itemRect.bottom > popupRect.bottom) {
+          popup.scrollTop += itemRect.bottom - popupRect.bottom;
+        }
       }
     };
     document.addEventListener("mousedown", onDown);

@@ -439,9 +439,12 @@ function PinnedPageLinks({ pages, label }: { pages: PageMetadata[]; label: strin
   const reorder = usePinnedPageReorder(() => toast.error(t("chat.pageArtifact.pinFailed")));
   const justPinnedId = usePagePinNotice();
   const [hoveredId, setHoveredId] = useState<string>();
+  const [focusedId, setFocusedId] = useState<string>();
   const hoveredPage = pages.find(page => page.id === hoveredId);
-  const noticePage = hoveredPage ?? pages.find(page => page.id === justPinnedId);
-  const revealNewPin = !!noticePage && !hoveredPage;
+  const focusedPage = pages.find(page => page.id === focusedId);
+  const activeNoticePage = hoveredPage ?? focusedPage;
+  const noticePage = activeNoticePage ?? pages.find(page => page.id === justPinnedId);
+  const revealNewPin = !!noticePage && !activeNoticePage;
   const noticeAnchor = useRef<HTMLAnchorElement>(null);
   const noticePill = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -477,7 +480,22 @@ function PinnedPageLinks({ pages, label }: { pages: PageMetadata[]; label: strin
             setHoveredId((event.target as Element).closest<HTMLElement>("[data-pin-id]")?.dataset.pinId);
           }
         }}
-        onPointerLeave={() => setHoveredId(undefined)}>
+        onPointerLeave={() => setHoveredId(undefined)}
+        onFocus={event => {
+          const pin = (event.target as Element).closest<HTMLElement>("[data-pin-id]");
+          setFocusedId(pin?.matches(":focus-visible") ? pin.dataset.pinId : undefined);
+        }}
+        onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setFocusedId(undefined);
+          }
+        }}
+        onKeyDown={event => {
+          reorder.onKeyDown(event);
+          if (event.key === "Escape" && focusedId) {
+            setFocusedId(undefined);
+          }
+        }}>
         {pages.map(page => <GuardedNavLink key={page.id} pinId={page.id} entry={{ to: pinnedPagePath(page.id) }}
           label={page.title} pinNoticeAnchor={page.id === noticePage?.id ? noticeAnchor : undefined} />)}
       </div>

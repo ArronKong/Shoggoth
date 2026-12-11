@@ -1696,6 +1696,12 @@ header.page-head {
   cursor: not-allowed;
 }
 
+.management-page .ui-cbtn:focus-visible,
+.management-page .ui-toggle:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
 /* 区块标题（规范 §6 的 18/24·500）：靠留白与字号分层，不再用 hairline 下划线。 */
 .management-page .ui-secthead {
   display: flex;

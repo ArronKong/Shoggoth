@@ -258,7 +258,7 @@ const STYLE_RULE_REQUIREMENTS = [
     ".page-head .page-head-subtitle",
     ["color: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.5));"],
   ],
-  ["app-keyboard-outline", "styles.css", ":where(:focus-visible)", ["outline: none;"]],
+  ["app-keyboard-outline", "styles.css", ":where(:focus-visible)", ["outline: 2px solid var(--ui-focus);", "outline-offset: 2px;"]],
   ["management-breakpoint-wide", "manage-skin.css", "@media (max-width: 960px)", []],
   ["management-breakpoint-narrow", "manage-skin.css", "@media (max-width: 720px)", []],
   ["management-reduced-motion", "manage-skin.css", "@media (prefers-reduced-motion: reduce)", []],
@@ -306,7 +306,7 @@ const FIELD_FILE_REQUIREMENTS = [
 const NATIVE_FIELD_CSS_REQUIREMENTS = [
   ["native-field-border", "styles.css", ".field-input,\n.field-textarea", ["border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));"], []],
   ["single-line-field-size", "styles.css", "input.field-input", ["font-size: var(--ui-field-value-size);", "line-height: 20px;"], []],
-  ["text-field-focus", "styles.css", "input.field-input:where(:focus),\ntextarea.field-textarea:where(:focus)", ["border-color: #000;"], [], ["background", "background-color"]],
+  ["text-field-focus", "styles.css", "input.field-input:where(:focus),\ntextarea.field-textarea:where(:focus)", ["border-color: var(--ui-focus);"], [], ["background", "background-color"]],
   ["other-native-field-focus", "styles.css", '.field-input:not(input):focus-visible,\n[data-modal-variant="connector"] :is(input:not(.field-input):not([type="checkbox"]):not([type="radio"]), textarea:not(.field-textarea), select):focus-visible', ["background-color: var(--ui-surface-2);"], [], ["border-color", "box-shadow", "outline"]],
   ["native-field-disabled", "styles.css", ".field-input:disabled,\n.field-textarea:disabled", ["color: color-mix(in srgb, var(--ui-text-1) 68%, var(--ui-surface-2));", "cursor: not-allowed;", "opacity: 1;"], []],
   ["native-field-invalid", "styles.css", '.field-input[aria-invalid="true"],\n.field-textarea[aria-invalid="true"]', ["border-color: var(--ui-error);"], []],

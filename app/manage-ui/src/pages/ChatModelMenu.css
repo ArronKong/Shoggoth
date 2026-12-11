@@ -266,10 +266,22 @@
   background: var(--model-menu-hover);
   color: var(--model-menu-text);
 }
+:is(.model-menu--catalog, .chat-mention-menu) .model-menu__item:focus-visible {
+  background: var(--model-menu-hover);
+  color: var(--model-menu-text);
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
 :is(.model-menu--catalog, .chat-mention-menu) .model-menu__item.is-active,
 :is(.model-menu--catalog, .chat-mention-menu) .model-menu__item.is-active:hover:not(:disabled) {
   background: var(--model-menu-ink);
   color: var(--model-menu-selected-text);
+}
+:is(.model-menu--catalog, .chat-mention-menu) .model-menu__item.is-active:focus-visible {
+  background: var(--model-menu-ink);
+  color: var(--model-menu-selected-text);
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
 }
 .model-menu--catalog .model-menu__item:disabled { opacity: 0.5; cursor: not-allowed; }
 :is(.model-menu--catalog, .chat-mention-menu) .model-menu__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
