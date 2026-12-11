@@ -8,6 +8,21 @@ const { PUBLIC_MESSAGES: INSPIRATION_PUBLIC_MESSAGES } = require("./inspiration-
 const { validAttachments, attachmentFields } = require("./inspiration-media");
 const { validModelSettings, validModelSettingsPatch } = require("./chat-model-settings");
 const { validateRuntimeContextUsage, validateRuntimeContextCapabilities } = require("./runtime-context-usage");
+const {
+  createCanonicalCloner,
+  createProtocolErrorFactory,
+  createPublicErrorMapper,
+  createResponseFrameSizer,
+  exactObject,
+  jsonlBytes: sharedJsonlBytes,
+  ownDataObject,
+  queryForPage,
+  validOpaqueId,
+  validRequestId,
+  validString,
+  validTimestamp,
+  validUuid,
+} = require("./service-protocol-common");
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_ITEM_BYTES = 48 * 1024;
@@ -16,8 +31,6 @@ const MAX_PAGE_LIMIT = 100;
 const MAX_CANONICAL_DEPTH = 64;
 const MAX_QUERY_BYTES = 8 * 1024;
 const MAX_POSITION_BYTES = 256;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const HISTORY_TYPES = new Set(["text", "thinking", "plan", "tool", "status", "prompt", "error"]);
 const HISTORY_ROLES = new Set(["user", "assistant", "toolResult", "system"]);
@@ -182,13 +195,7 @@ const DIRECT_INTERNAL_ERROR_MAP = Object.freeze({
   RUNTIME_COMMAND_CLIENT_REQUIRED: "CHAT_COMMAND_CLIENT_REQUIRED",
 });
 
-function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
-  const error = new Error(PUBLIC_MESSAGES[safeCode]);
-  error.code = safeCode;
-  return error;
-}
+const protocolError = createProtocolErrorFactory(PUBLIC_MESSAGES);
 
 function failParams() {
   throw protocolError("INVALID_PARAMS");
@@ -198,43 +205,7 @@ function failResponse(code = "CHAT_RESPONSE_INVALID") {
   throw protocolError(code);
 }
 
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
-
-function validString(value, maxBytes, nullable = false) {
-  if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
-}
-
-function validOpaqueIdWithLimit(value, maxBytes) {
-  return validString(value, maxBytes) && OPAQUE_ID_PATTERN.test(value);
-}
-
-function validOpaqueId(value) {
-  return validOpaqueIdWithLimit(value, 128);
-}
-
-function validUuid(value) {
-  return typeof value === "string" && UUID_PATTERN.test(value);
-}
-
-function validTimestamp(value, nullable = false) {
-  return (nullable && value === null) || (Number.isSafeInteger(value) && value >= 0);
-}
+const validOpaqueIdWithLimit = (value, maxBytes) => validOpaqueId(value, { maxBytes });
 
 function validLimit(value) {
   return Number.isSafeInteger(value) && value >= 1 && value <= MAX_PAGE_LIMIT;
@@ -249,51 +220,10 @@ function validNullableOpaqueId(value) {
   return value === null || validOpaqueId(value);
 }
 
-function cloneCanonical(value, depth = 0, ancestors = new Set()) {
-  if (depth > MAX_CANONICAL_DEPTH) failResponse();
-  if (value === null || typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    if (!value.isWellFormed()) failResponse();
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) failResponse();
-    return value;
-  }
-  if (!value || typeof value !== "object" || ancestors.has(value)) failResponse();
-  ancestors.add(value);
-  try {
-    if (Array.isArray(value)) {
-      const keys = Object.keys(value);
-      if (keys.length !== value.length) failResponse();
-      const output = [];
-      for (let index = 0; index < value.length; index += 1) {
-        if (keys[index] !== String(index)) failResponse();
-        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-        if (!descriptor || descriptor.get || descriptor.set || !descriptor.enumerable) failResponse();
-        output.push(cloneCanonical(descriptor.value, depth + 1, ancestors));
-      }
-      return output;
-    }
-    if (!ownDataObject(value)) failResponse();
-    const output = {};
-    for (const key of Object.keys(value)) {
-      Object.defineProperty(output, key, {
-        configurable: true,
-        enumerable: true,
-        value: cloneCanonical(
-          Object.getOwnPropertyDescriptor(value, key).value,
-          depth + 1,
-          ancestors,
-        ),
-        writable: true,
-      });
-    }
-    return output;
-  } finally {
-    ancestors.delete(value);
-  }
-}
+const cloneCanonical = createCanonicalCloner({
+  maxDepth: MAX_CANONICAL_DEPTH,
+  onInvalid: failResponse,
+});
 
 function cloneParams(value) {
   try {
@@ -303,11 +233,10 @@ function cloneParams(value) {
   }
 }
 
-function jsonlBytes(value) {
-  let encoded;
-  try { encoded = JSON.stringify(value); } catch { failResponse(); }
-  return Buffer.byteLength(`${encoded}\n`, "utf8");
-}
+const jsonlBytes = (value) => sharedJsonlBytes(value, {
+  onInvalid: failResponse,
+  requireString: false,
+});
 
 function validatePageParams(params, fields, extraCheck) {
   if (!exactObject(params, fields) || !validCursor(params.cursor)
@@ -459,11 +388,6 @@ function validateChatServiceParams(method, params) {
   }
   const cloned = cloneParams(params);
   return cloned;
-}
-
-function validRequestId(value) {
-  return (typeof value === "string" && validString(value, 256))
-    || (typeof value === "number" && Number.isFinite(value));
 }
 
 function validateChatServiceRequest(request) {
@@ -1048,16 +972,11 @@ const PAGED_METHOD_FIELDS = Object.freeze({
   "run.list": "runs",
 });
 
-function queryForPage(method, params) {
-  const queryParams = { ...params };
-  delete queryParams.cursor;
-  return { method, params: queryParams };
-}
-
-function responseFrameBytes(responseId, result) {
-  if (!validRequestId(responseId) && responseId !== null) failResponse();
-  return jsonlBytes({ id: responseId, ok: true, result });
-}
+const responseFrameBytes = createResponseFrameSizer({
+  onInvalid: failResponse,
+  checkResponseIdFirst: true,
+  requireString: false,
+});
 
 function pageResult(field, items, nextCursor, hasMore) {
   return { [field]: items, nextCursor, hasMore };
@@ -1297,25 +1216,29 @@ function paginateRunSubscription(options = {}) {
   return result;
 }
 
-function mapChatServiceError(error) {
-  const internalCode = typeof error?.code === "string" ? error.code : "";
-  let publicCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, internalCode)
-    ? internalCode : DIRECT_INTERNAL_ERROR_MAP[internalCode];
-  if (!publicCode && (internalCode.startsWith("CODEX_")
-    || internalCode.startsWith("RPC_")
-    || internalCode.startsWith("PROVIDER_RUNTIME_"))) publicCode = "BACKEND_NOT_READY";
-  if (!publicCode && (internalCode.startsWith("PENDING_COMMAND_")
-    || internalCode.startsWith("WRITER_LEASE_")
-    || internalCode.startsWith("PRIVATE_FILE_")
-    || internalCode.startsWith("UNSAFE_")
-    || internalCode.includes("PATH")
-    || internalCode.endsWith("_STORE_CORRUPT")
-    || internalCode.endsWith("_WRITE_FAILED")
-    || internalCode.endsWith("_STORE_CLOSED")
-    || internalCode === "LEASE_RELEASE_FAILED")) publicCode = "SERVICE_UNAVAILABLE";
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
-  return Object.freeze({ code: publicCode, message: PUBLIC_MESSAGES[publicCode] });
-}
+const mapChatServiceError = createPublicErrorMapper(PUBLIC_MESSAGES, {
+  codeReadMode: "direct",
+  directMap: DIRECT_INTERNAL_ERROR_MAP,
+  resolveCode: (internalCode) => {
+    if (internalCode.startsWith("CODEX_")
+      || internalCode.startsWith("RPC_")
+      || internalCode.startsWith("PROVIDER_RUNTIME_")) {
+      return "BACKEND_NOT_READY";
+    }
+    if (internalCode.startsWith("PENDING_COMMAND_")
+      || internalCode.startsWith("WRITER_LEASE_")
+      || internalCode.startsWith("PRIVATE_FILE_")
+      || internalCode.startsWith("UNSAFE_")
+      || internalCode.includes("PATH")
+      || internalCode.endsWith("_STORE_CORRUPT")
+      || internalCode.endsWith("_WRITE_FAILED")
+      || internalCode.endsWith("_STORE_CLOSED")
+      || internalCode === "LEASE_RELEASE_FAILED") {
+      return "SERVICE_UNAVAILABLE";
+    }
+    return undefined;
+  },
+});
 
 module.exports = {
   CHAT_SERVICE_METHODS,

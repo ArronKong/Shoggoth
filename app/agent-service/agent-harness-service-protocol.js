@@ -5,6 +5,15 @@ const { serviceError } = require("./security");
 const { validateMemoryItem, MAX_READ_CONTENT_BYTES } = require("./memory-store");
 const { validCandidate } = require("./memory-candidate-store");
 const { validateEvent } = require("./transcript-store");
+const {
+  createProtocolErrorFactory,
+  createPublicErrorMapper,
+  exactObject: sharedExactObject,
+  ownDataObject: sharedOwnDataObject,
+  validInteger,
+  validOpaqueId,
+  validString,
+} = require("./service-protocol-common");
 
 const AGENT_HARNESS_METHODS = Object.freeze([
   "harness.definition.meta",
@@ -110,31 +119,15 @@ const PUBLIC_MESSAGES = Object.freeze({
   TRANSCRIPT_EVENT_NOT_FOUND: "会话事件不存在",
   INTERNAL_ERROR: "Service 内部请求处理失败",
 });
-const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const KINDS = new Set(["IDENTITY", "SOUL", "USER", "AGENTS", "TOOLS", "MEMORY"]);
 const MAX_RESULT_BYTES = 56 * 1024;
 
-function protocolError(code) {
-  const safe = Object.hasOwn(PUBLIC_MESSAGES, code) ? code : "INTERNAL_ERROR";
-  return serviceError(safe, PUBLIC_MESSAGES[safe]);
-}
-function own(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Reflect.ownKeys(value).every((key) => typeof key === "string");
-}
-function exact(value, fields) {
-  return own(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
-}
-function id(value) { return typeof value === "string" && ID.test(value); }
-function text(value, max = 32 * 1024, empty = true) {
-  return typeof value === "string" && (empty || value.length > 0) && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= max;
-}
-function integer(value, min = 0, max = Number.MAX_SAFE_INTEGER) {
-  return Number.isSafeInteger(value) && value >= min && value <= max;
-}
+const protocolError = createProtocolErrorFactory(PUBLIC_MESSAGES, { createError: serviceError });
+const own = (value) => sharedOwnDataObject(value, { checkDescriptors: false });
+const exact = (value, fields) => sharedExactObject(value, fields, { checkDescriptors: false });
+const id = (value) => validOpaqueId(value, { maxChars: 256 });
+const text = (value, max = 32 * 1024, empty = true) => validString(value, max, { allowEmpty: empty });
+const integer = (value, min = 0, max = Number.MAX_SAFE_INTEGER) => validInteger(value, { min, max });
 function hash(value) { return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value); }
 function validDefinitionSummary(value) {
   if (!own(value) || !integer(value.revision, 1) || !text(value.actor, 128, false)
@@ -606,20 +599,21 @@ function validateAgentHarnessResult(method, result, params = null) {
   return structuredClone(result);
 }
 
-function mapAgentHarnessError(error) {
-  let code;
-  try { code = error?.code; } catch {}
-  if (code === "MEMORY_REVISION_CONFLICT" || code === "TRANSCRIPT_REVISION_CONFLICT") {
-    code = "HARNESS_REVISION_CONFLICT";
-  }
-  if (code === "SKILL_PROFILE_NOT_FOUND") code = "HARNESS_PROFILE_NOT_FOUND";
-  if (["SKILL_INSTRUCTIONS_INVALID", "SKILL_TEXT_INVALID", "SKILL_PATH_INVALID",
-    "SKILL_PACKAGE_NOT_FOUND", "UNSAFE_HARDLINK", "UNSAFE_OWNER", "UNSAFE_PATH",
-    "UNSAFE_SYMLINK"].includes(code)) code = "SKILL_MANIFEST_INVALID";
-  if (code === "SKILL_REVISION_CHANGED") code = "SKILL_REGISTRY_REVISION_CONFLICT";
-  if (!Object.hasOwn(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
-  return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });
-}
+const mapAgentHarnessError = createPublicErrorMapper(PUBLIC_MESSAGES, {
+  codeReadMode: "tryCatch",
+  mapCode: (code) => {
+    let mapped = code;
+    if (mapped === "MEMORY_REVISION_CONFLICT" || mapped === "TRANSCRIPT_REVISION_CONFLICT") {
+      mapped = "HARNESS_REVISION_CONFLICT";
+    }
+    if (mapped === "SKILL_PROFILE_NOT_FOUND") mapped = "HARNESS_PROFILE_NOT_FOUND";
+    if (["SKILL_INSTRUCTIONS_INVALID", "SKILL_TEXT_INVALID", "SKILL_PATH_INVALID",
+      "SKILL_PACKAGE_NOT_FOUND", "UNSAFE_HARDLINK", "UNSAFE_OWNER", "UNSAFE_PATH",
+      "UNSAFE_SYMLINK"].includes(mapped)) mapped = "SKILL_MANIFEST_INVALID";
+    if (mapped === "SKILL_REVISION_CHANGED") mapped = "SKILL_REGISTRY_REVISION_CONFLICT";
+    return mapped;
+  },
+});
 
 module.exports = {
   AGENT_HARNESS_METHODS,
