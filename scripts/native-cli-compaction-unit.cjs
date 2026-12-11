@@ -615,16 +615,16 @@ for (const runtime of ["codex", "opencode", "grok-build", "antigravity"]) {
   });
 }
 
-function authorizedSummary(f, coordinator, failAt = Infinity, beforeSummary) {
+function authorizedSummary(f, coordinator, failAt = Infinity, beforeSummary, summaryRuntime = "pi") {
   const { SUMMARY_FIELDS } = require("../app/agent-service/conversation-checkpoint-store");
   const policy = coordinator.runtimeSelectionPolicyStore.get(f.profile.id);
-  coordinator.runtimeSelectionPolicyStore.set(f.profile.id, { ...policy, compactionBindingId: f.binding("pi").id });
+  coordinator.runtimeSelectionPolicyStore.set(f.profile.id, { ...policy, compactionBindingId: f.binding(summaryRuntime).id });
   const manager = coordinator.runtimeManager, acquire = manager.acquire.bind(manager);
-  manager.canGenerateModelOnly = runtime => runtime === "pi";
+  manager.canGenerateModelOnly = runtime => runtime === summaryRuntime;
   let calls = 0;
   manager.acquire = async (...args) => {
     const handle = await acquire(...args);
-    if (args[0].runtime === "pi") {
+    if (args[0].runtime === summaryRuntime) {
       handle.capabilities = { ...handle.capabilities, "model.generate.toolFree": true };
       handle.generateModelOnly = async input => {
         calls++;
@@ -663,7 +663,10 @@ for (const [runtime, manual] of [["pi", false], ["deepseek-harness", false], ["d
       .map(item => item.payload.message).filter(Boolean);
     try {
       const old = await workingHistory(f, coordinator, session, "summary-timeout");
-      const calls = authorizedSummary(f, coordinator, Infinity, () => { throw Object.assign(Error("fixture timeout"), { code: "MODEL_ONLY_TIMEOUT" }); });
+      // Foreground compaction uses the conversation's selected runtime.
+      const calls = authorizedSummary(f, coordinator, Infinity, () => {
+        throw Object.assign(Error("fixture timeout"), { code: "MODEL_ONLY_TIMEOUT" });
+      }, runtime);
       const { run } = await coordinator.send({ sessionKey: session.sessionKey, operationId: "summary-timeout-next", prompt });
       let resumedId = run.id;
       if (manual) {
