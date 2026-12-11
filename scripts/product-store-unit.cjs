@@ -1235,6 +1235,193 @@ test("profile.bind 持久绑定允许明确的空 secretDigest", () => {
   store.close();
 });
 
+test("live-run indexes stay consistent across transitions, requeue, recovery, replay, snapshot reload, and purge", () => {
+  const { createWorkDispatcher } = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
+  const paths = fixturePaths("shoggoth-live-index-");
+  let clock = 1000;
+  const store = openStore(paths, { now: () => (clock += 1) });
+  const dispatcher = createWorkDispatcher({ store, now: () => (clock += 1) });
+  const defaultProfile = store.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
+  const binding = {
+    runtime: defaultProfile.runtime,
+    runtimeProfileId: defaultProfile.runtimeProfileId,
+    runtimeAccountId: defaultProfile.runtimeAccountId,
+  };
+  const fp = "a".repeat(64);
+
+  // 1. Enqueue queued run
+  dispatcher.enqueue({
+    id: "run-live-1",
+    source: "chat",
+    sourceId: "chat-live-1",
+    idempotencyKey: "idem-live-1",
+    profileId: DEFAULT_AGENT_PROFILE_ID,
+    workspace: null,
+  });
+  assert.deepEqual([...store.queuedWorkRuns.keys()], ["run-live-1"]);
+  assert.deepEqual([...store.activeWorkRuns.keys()], []);
+  assert.equal(store.activeThreadOwners.size, 0);
+  assert.deepEqual(store.listWorkRuns({ status: "queued" }).map((r) => r.id), ["run-live-1"]);
+  assert.deepEqual(store.listWorkRuns({ liveOnly: true }).map((r) => r.id), ["run-live-1"]);
+  assert.deepEqual(store.listWorkRuns({ activeOnly: true }).map((r) => r.id), []);
+
+  // 2. Admit (queued -> starting) + prepareAttempt -> activeThreadOwners populated
+  const admitted1 = dispatcher.admit("run-live-1", { writable: false });
+  assert.equal(admitted1.disposition, "started");
+  dispatcher.prepareAttempt("run-live-1", {
+    ...binding,
+    sessionId: "sess-live-1",
+    turnId: "turn-live-1",
+    attemptId: "att-live-1",
+    operationId: "op-live-1",
+    fingerprint: fp,
+    dispatchState: "prepared",
+  });
+  assert.deepEqual([...store.queuedWorkRuns.keys()], []);
+  assert.deepEqual([...store.activeWorkRuns.keys()], ["run-live-1"]);
+  assert.equal(store.activeThreadOwners.size, 1);
+  assert.deepEqual(store.listWorkRuns({ activeOnly: true }).map((r) => r.id), ["run-live-1"]);
+  assert.deepEqual(store.listWorkRuns({ status: "starting" }).map((r) => r.id), ["run-live-1"]);
+  assert.deepEqual(store.listWorkRuns({ status: "queued" }).map((r) => r.id), []);
+  // Active thread uniqueness enforced in O(1)
+  assert.throws(() => store.putWorkRun(validRun("run-conflict", {
+    status: "running",
+    startedAt: clock,
+    codexThreadId: "sess-live-1",
+    codexTurnId: "turn-conflict",
+    workspace: null,
+  })), (error) => error.code === "THREAD_ACTIVE_TURN_CONFLICT");
+
+  // 3. Requeue before dispatch (starting -> queued) clears activeWorkRuns & activeThreadOwners
+  dispatcher.requeueBeforeDispatch("run-live-1");
+  assert.deepEqual([...store.queuedWorkRuns.keys()], ["run-live-1"]);
+  assert.deepEqual([...store.activeWorkRuns.keys()], []);
+  assert.equal(store.activeThreadOwners.size, 0);
+
+  // 4. Re-admit -> prepare -> dispatch -> bindAccepted (running) -> completed
+  dispatcher.admit("run-live-1", { writable: false });
+  dispatcher.prepareAttempt("run-live-1", {
+    ...binding,
+    sessionId: "sess-live-1",
+    turnId: "turn-live-1b",
+    attemptId: "att-live-1b",
+    operationId: "op-live-1b",
+    fingerprint: fp,
+    dispatchState: "prepared",
+  });
+  dispatcher.markAttemptDispatch("run-live-1", {
+    sessionId: "sess-live-1",
+    turnId: "turn-live-1b",
+    attemptId: "att-live-1b",
+    operationId: "op-live-1b",
+    fingerprint: fp,
+  });
+  dispatcher.bindAcceptedAttempt("run-live-1", {
+    sessionId: "sess-live-1",
+    turnId: "turn-live-1b",
+    attemptId: "att-live-1b",
+  });
+  assert.deepEqual([...store.activeWorkRuns.keys()], ["run-live-1"]);
+  assert.equal(store.activeThreadOwners.size, 1);
+  assert.deepEqual(store.listWorkRuns({ status: "running" }).map((r) => r.id), ["run-live-1"]);
+  dispatcher.transition("run-live-1", "completed", { resultSummary: "done" });
+  assert.deepEqual([...store.activeWorkRuns.keys()], []);
+  assert.deepEqual([...store.queuedWorkRuns.keys()], []);
+  assert.equal(store.activeThreadOwners.size, 0);
+  assert.deepEqual(store.listWorkRuns({ liveOnly: true }).map((r) => r.id), []);
+
+  // 5. recoverActiveRunAfterServiceRestart removes from activeWorkRuns & activeThreadOwners
+  dispatcher.enqueue({
+    id: "run-live-2",
+    source: "chat",
+    sourceId: "chat-live-2",
+    idempotencyKey: "idem-live-2",
+    profileId: DEFAULT_AGENT_PROFILE_ID,
+    workspace: null,
+  });
+  dispatcher.admit("run-live-2", { writable: false });
+  dispatcher.prepareAttempt("run-live-2", {
+    ...binding,
+    sessionId: "sess-live-2",
+    turnId: "turn-live-2",
+    attemptId: "att-live-2",
+    operationId: "op-live-2",
+    fingerprint: fp,
+    dispatchState: "prepared",
+  });
+  assert.equal(store.activeWorkRuns.has("run-live-2"), true);
+  assert.equal(store.activeThreadOwners.size, 1);
+  store.recoverActiveRunAfterServiceRestart("run-live-2");
+  assert.equal(store.activeWorkRuns.has("run-live-2"), false);
+  assert.equal(store.activeThreadOwners.size, 0);
+
+  // 6. Active + queued runs survive event replay and snapshot reload
+  dispatcher.enqueue({
+    id: "run-live-3",
+    source: "chat",
+    sourceId: "chat-live-3",
+    idempotencyKey: "idem-live-3",
+    profileId: DEFAULT_AGENT_PROFILE_ID,
+    workspace: null,
+  });
+  dispatcher.admit("run-live-3", { writable: false });
+  dispatcher.prepareAttempt("run-live-3", {
+    ...binding,
+    sessionId: "sess-live-3",
+    turnId: "turn-live-3",
+    attemptId: "att-live-3",
+    operationId: "op-live-3",
+    fingerprint: fp,
+    dispatchState: "prepared",
+  });
+  dispatcher.enqueue({
+    id: "run-live-4",
+    source: "chat",
+    sourceId: "chat-live-4",
+    idempotencyKey: "idem-live-4",
+    profileId: DEFAULT_AGENT_PROFILE_ID,
+    workspace: null,
+  });
+
+  // Event replay (before snapshot)
+  const replayed = openStore(paths, { readOnly: true });
+  assert.deepEqual([...replayed.activeWorkRuns.keys()], ["run-live-3"]);
+  assert.deepEqual([...replayed.queuedWorkRuns.keys()], ["run-live-4"]);
+  assert.equal(replayed.activeThreadOwners.size, 1);
+  assert.deepEqual(replayed.listWorkRuns({ liveOnly: true }).map((r) => r.id).sort(), ["run-live-3", "run-live-4"]);
+  replayed.close();
+
+  // 7. purgeArchivedProfile keeps indexes consistent
+  store.putAgentProfile(validProfile("profile-purge-idx"));
+  store.putWorkRun(validRun("run-purge-1", {
+    profileId: "profile-purge-idx",
+    status: "completed",
+    startedAt: clock,
+    finishedAt: clock + 1,
+    workspace: null,
+  }));
+  const archProfile = store.getAgentProfile("profile-purge-idx");
+  delete archProfile.bindings;
+  delete archProfile.bindingOperations;
+  store.putAgentProfile({ ...archProfile, enabled: false });
+  store.purgeArchivedProfile("profile-purge-idx");
+  assert.equal(store.getWorkRun("run-purge-1"), null);
+  assert.deepEqual([...store.activeWorkRuns.keys()], ["run-live-3"]);
+  assert.deepEqual([...store.queuedWorkRuns.keys()], ["run-live-4"]);
+  assert.equal(store.activeThreadOwners.size, 1);
+
+  // Snapshot reload
+  store.close();
+  const reloaded = openStore(paths);
+  assert.deepEqual([...reloaded.activeWorkRuns.keys()], ["run-live-3"]);
+  assert.deepEqual([...reloaded.queuedWorkRuns.keys()], ["run-live-4"]);
+  assert.equal(reloaded.activeThreadOwners.size, 1);
+  assert.deepEqual(reloaded.listWorkRuns({ activeOnly: true }).map((r) => r.id), ["run-live-3"]);
+  assert.deepEqual(reloaded.listWorkRuns({ status: "queued" }).map((r) => r.id), ["run-live-4"]);
+  assert.deepEqual(reloaded.listWorkRuns({ liveOnly: true }).map((r) => r.id).sort(), ["run-live-3", "run-live-4"]);
+  reloaded.close();
+});
+
 (async () => {
   let failed = 0;
   for (const { name, fn } of tests) {

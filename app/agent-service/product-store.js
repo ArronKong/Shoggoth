@@ -860,8 +860,41 @@ class JsonlProductStore extends ProductStore {
     this.workRunsBySourceAndId = new Map();
     this.workRunsBySource = new Map();
     this.workRunsByProfile = new Map();
+    this.activeWorkRuns = new Map();
+    this.queuedWorkRuns = new Map();
+    this.activeThreadOwners = new Map();
     this.workRunReadOnlyCache = new Map();
     this.runNoteCountByRun = new Map();
+  }
+
+  #activeThreadKey(run) {
+    if (!run || !ACTIVE_WORK_RUN_STATUSES.has(run.status)) return null;
+    const owned = run.runtimeSessionRef ?? run.runtimeAttemptRef;
+    if (!owned) return null;
+    return `${owned.runtime}\0${owned.runtimeProfileId}\0${owned.runtimeAccountId}\0${owned.sessionId}`;
+  }
+
+  #syncLiveWorkRunIndexes(previous, next) {
+    if (previous) {
+      if (previous.status === "queued") this.queuedWorkRuns.delete(previous.id);
+      else if (ACTIVE_WORK_RUN_STATUSES.has(previous.status)) this.activeWorkRuns.delete(previous.id);
+      const prevKey = this.#activeThreadKey(previous);
+      if (prevKey !== null && this.activeThreadOwners.get(prevKey) === previous.id) {
+        this.activeThreadOwners.delete(prevKey);
+      }
+    }
+    if (next) {
+      if (next.status === "queued") this.queuedWorkRuns.set(next.id, next);
+      else if (ACTIVE_WORK_RUN_STATUSES.has(next.status)) this.activeWorkRuns.set(next.id, next);
+      const nextKey = this.#activeThreadKey(next);
+      if (nextKey !== null) this.activeThreadOwners.set(nextKey, next.id);
+    }
+  }
+
+  #clearLiveWorkRunIndexes() {
+    this.activeWorkRuns.clear();
+    this.queuedWorkRuns.clear();
+    this.activeThreadOwners.clear();
   }
 
   #bumpWorkRunsVersion(mutatedId = null) {
@@ -897,7 +930,7 @@ class JsonlProductStore extends ProductStore {
     if (!this.readOnly) throw storeError("STORE_READ_ONLY_REQUIRED", "只读打开必须显式声明");
     if (this.opened) return this;
     this.agentProfiles.clear(); this.modelProviders.clear(); this.runtimeAccounts.clear();
-    this.runtimeAccountTombstones.clear(); this.workRuns.clear(); this.workRunIdempotency.clear();
+    this.runtimeAccountTombstones.clear(); this.workRuns.clear(); this.#clearLiveWorkRunIndexes(); this.workRunIdempotency.clear();
     this.runNotes.clear(); this.runNoteCountByRun.clear(); this.mcpToolCalls.clear(); this.lastEventSeq = 0;
     this.#bumpWorkRunsVersion();
     this.commitUncertain = false; this.commitError = null;
@@ -916,6 +949,7 @@ class JsonlProductStore extends ProductStore {
     this.runtimeAccounts.clear();
     this.runtimeAccountTombstones.clear();
     this.workRuns.clear();
+    this.#clearLiveWorkRunIndexes();
     this.workRunIdempotency.clear();
     this.runNotes.clear();
     this.runNoteCountByRun.clear();
@@ -990,8 +1024,10 @@ class JsonlProductStore extends ProductStore {
     }
     this.agentProfiles.delete(profileId);
     for (const id of runs) {
-      this.workRunIdempotency.delete(this.workRuns.get(id).idempotencyKey);
+      const removed = this.workRuns.get(id);
+      this.workRunIdempotency.delete(removed.idempotencyKey);
       this.workRuns.delete(id);
+      this.#syncLiveWorkRunIndexes(removed, null);
     }
     if (runs.size) this.#bumpWorkRunsVersion();
     for (const [id, note] of this.runNotes) {
@@ -1254,11 +1290,13 @@ class JsonlProductStore extends ProductStore {
   }
 
   #bindingInUse(profileId, binding) {
-    return [...this.workRuns.values()].some((run) => run.profileId === profileId
-      && (run.status === "queued" || ACTIVE_WORK_RUN_STATUSES.has(run.status))
+    const matches = (run) => run.profileId === profileId
       && (run.runtimeSessionRef === null || (run.runtimeSessionRef.runtime === binding.runtime
         && run.runtimeSessionRef.runtimeProfileId === binding.runtimeProfileId
-        && run.runtimeSessionRef.runtimeAccountId === binding.runtimeAccountId)));
+        && run.runtimeSessionRef.runtimeAccountId === binding.runtimeAccountId));
+    for (const run of this.queuedWorkRuns.values()) if (matches(run)) return true;
+    for (const run of this.activeWorkRuns.values()) if (matches(run)) return true;
+    return false;
   }
 
   #commitProfileBindings(previous, state, selected) {
@@ -1383,7 +1421,13 @@ class JsonlProductStore extends ProductStore {
   listWorkRuns(query = {}) {
     this.#assertOpen();
     let base;
-    if (query.source !== undefined && query.sourceId !== undefined) {
+    if (query.activeOnly === true || ACTIVE_WORK_RUN_STATUSES.has(query.status)) {
+      base = this.activeWorkRuns.values();
+    } else if (query.status === "queued") {
+      base = this.queuedWorkRuns.values();
+    } else if (query.liveOnly === true) {
+      base = [...this.queuedWorkRuns.values(), ...this.activeWorkRuns.values()];
+    } else if (query.source !== undefined && query.sourceId !== undefined) {
       this.#ensureWorkRunsIndex();
       base = this.workRunsBySourceAndId.get(`${query.source}\0${query.sourceId}`) || [];
     } else if (query.source !== undefined) {
@@ -1406,6 +1450,7 @@ class JsonlProductStore extends ProductStore {
       if (query.profileIds !== undefined && !query.profileIds.has(run.profileId)) continue;
       if (query.sinceMs !== undefined && (run.finishedAt ?? run.startedAt ?? run.createdAt) < query.sinceMs) continue;
       if (query.activeOnly === true && !ACTIVE_WORK_RUN_STATUSES.has(run.status)) continue;
+      if (query.liveOnly === true && run.status !== "queued" && !ACTIVE_WORK_RUN_STATUSES.has(run.status)) continue;
       if (query.runtimeSessionId !== undefined && run.runtimeSessionRef?.sessionId !== query.runtimeSessionId) continue;
       results.push(workRunView(run));
     }
@@ -1721,6 +1766,7 @@ class JsonlProductStore extends ProductStore {
     this.#assertActiveThreadUnique(run, "THREAD_ACTIVE_TURN_CONFLICT");
     this.#append("work_run.put", run.id, { run });
     this.workRuns.set(run.id, run);
+    this.#syncLiveWorkRunIndexes(existing, run);
     this.workRunIdempotency.set(run.idempotencyKey, run.id);
     this.#bumpWorkRunsVersion(run.id);
     return workRunView(run);
@@ -1776,6 +1822,7 @@ class JsonlProductStore extends ProductStore {
     this.#assertActiveThreadUnique(run, "THREAD_ACTIVE_TURN_CONFLICT");
     this.#append("work_run.put", run.id, { run }, false);
     this.workRuns.set(run.id, run);
+    this.#syncLiveWorkRunIndexes(existing, run);
     this.#bumpWorkRunsVersion(run.id);
     return workRunView(run);
   }
@@ -2116,6 +2163,7 @@ class JsonlProductStore extends ProductStore {
     }
     this.#assertActiveThreadUnique(run, corruptCode);
     this.workRuns.set(run.id, run);
+    this.#syncLiveWorkRunIndexes(existing, run);
     this.workRunIdempotency.set(run.idempotencyKey, run.id);
     this.#bumpWorkRunsVersion(run.id);
   }
@@ -2387,17 +2435,14 @@ class JsonlProductStore extends ProductStore {
   }
 
   #assertActiveThreadUnique(candidate, code) {
-    const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
-    if (!ACTIVE_WORK_RUN_STATUSES.has(candidate.status) || owned === null) return;
-    const conflict = [...this.workRuns.values()].find((run) => {
-      const other = run.runtimeSessionRef ?? run.runtimeAttemptRef;
-      return run.id !== candidate.id && ACTIVE_WORK_RUN_STATUSES.has(run.status) && other !== null
-        && ["runtime", "runtimeProfileId", "runtimeAccountId", "sessionId"].every(key => owned[key] === other[key]);
-    });
-    if (conflict) {
+    const key = this.#activeThreadKey(candidate);
+    if (key === null) return;
+    const ownerId = this.activeThreadOwners.get(key);
+    if (ownerId && ownerId !== candidate.id) {
+      const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
       throw storeError(
         code,
-        `Runtime session ${owned.sessionId} 已绑定 active Run ${conflict.id}`,
+        `Runtime session ${owned.sessionId} 已绑定 active Run ${ownerId}`,
       );
     }
   }
