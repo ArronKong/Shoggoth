@@ -73,6 +73,10 @@ jobs:
           node scripts/picomatch-security.cjs apply app/manage-ui
           node --test scripts/runtime-executable-identity-unit.cjs
           node scripts/runtime-compatibility-ui-regression.mjs
+      - name: Apple device native bridge and unit tests
+        run: |
+          npm run build:apple-device
+          npm run test:apple-device
       - name: MCP connector storage, transport and OAuth fixtures
         run: npm run test:mcp-connectors
       - name: Static UI ASAR disk-write failure regressions
@@ -142,6 +146,9 @@ jobs:
           node scripts/ci-install-electron.cjs
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          sudo mkdir -p /private
+          sudo chmod 0755 /private
+          sudo mkdir -p -m 1777 /private/tmp
           Xvfb :99 -screen 0 1440x1000x24 > "$RUNNER_TEMP/shoggoth-xvfb.log" 2>&1 &
           DISPLAY_PID=$!
           echo "$DISPLAY_PID" > "$RUNNER_TEMP/shoggoth-xvfb.pid"
@@ -261,6 +268,14 @@ jobs:
           node scripts/browser-use-settings-ui-unit.mjs
           node scripts/browser-use-service-unit.cjs
           node scripts/shoggoth-mcp-helper-hardening-unit.cjs
+      - name: Domain test suites manifest and coverage drift guard
+        shell: bash
+        run: |
+          export MANAGED_HOST_FIXTURE_NODE="$(command -v node)"
+          export SHOGGOTH_TEST_OPENCLAW_NODE="$MANAGED_HOST_FIXTURE_NODE"
+          export MANAGED_HOST_FIXTURE_PYTHON="$(command -v python3)"
+          npm run test:ci-manifest:guard
+          npm run test:ci-manifest
       - name: Scan the public source export for secrets
         shell: bash
         run: |
