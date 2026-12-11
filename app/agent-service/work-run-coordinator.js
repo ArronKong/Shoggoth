@@ -427,6 +427,12 @@ const HANDOFF_SUMMARY_FAILURES = new Set([
   "CHECKPOINT_STALE", "CHECKPOINT_INVALID", "CHECKPOINT_SUMMARY_TOO_LARGE", "MODEL_ONLY_CANCELED",
 ]);
 
+function summaryGenerationErrorCode(error, codex) {
+  const code = ownDataErrorCode(error);
+  if (code === "MODEL_ONLY_OUTPUT_INVALID" && error?.outputTooLarge === true) return "CHECKPOINT_SUMMARY_TOO_LARGE";
+  return codex ? CODEX_SUMMARY_ERROR_CODES[code] ?? code : code;
+}
+
 function chatPreparationRejection(error, preflight) {
   const code = ownDataErrorCode(error);
   if (workingContextFailureBlocks(error)) return null;
@@ -1776,13 +1782,28 @@ class WorkRunCoordinator {
       usage: freshUsage };
   }
 
-  #planConversationCompaction(session, { force = false, requestPlan = null, currentOperationId = null, advisory = false, restorePolicy = null } = {}) {
+  #planConversationCompaction(session, { force = false, requestPlan = null, currentOperationId = null, advisory = false,
+    restorePolicy = null, useSelectedModel = false } = {}) {
     const { budget, usage } = this.#conversationContextState(session);
     const profile = this.productStore.resolveAgentRuntimeProfile?.(session.profileId, session.runtimeBindingId)
       || this.productStore.getAgentProfile(session.profileId);
+    // Idle work has no compiled request. Start from the input the open thread
+    // actually received instead of estimating its occupancy from the archive.
+    let occupancy = usage;
+    if (!force && !requestPlan && !restorePolicy && runtimeSessionIdOf(session)) {
+      const { nativeContextSeed, maintenanceScope } = require("./context-transfer");
+      const seeded = nativeContextSeed(readEvents(this.transcriptStore, session.profileId, session.id), maintenanceScope(session, profile));
+      const baseline = seeded?.content.baseline;
+      if (Number.isSafeInteger(baseline?.usedTokens) && baseline.usedTokens >= 0
+        && Number.isSafeInteger(baseline.throughSeq) && baseline.throughSeq >= 0
+        && typeof baseline.operationId === "string"
+        && (usage?.usedTokens == null || usage.observedAt < seeded.occurredAt)) {
+        occupancy = { ...baseline, observedAt: seeded.occurredAt };
+      }
+    }
     const key = `${this.#modelContextKey(session, profile)}:${budget.tokens}`;
     const target = this.compactionTargets.get(session.sessionKey);
-    const summaryProfile = this.#summaryProfile(session);
+    const summaryProfile = this.#summaryProfile(session, useSelectedModel);
     const summarySession = summaryProfile && summaryProfile.selectedBindingId !== session.runtimeBindingId
       ? { ...session, runtimeSessionId: null, codexThreadId: null, modelOverride: null,
         runtimeBindingId: summaryProfile.selectedBindingId ?? summaryProfile.defaultBindingId } : session;
@@ -1796,7 +1817,7 @@ class WorkRunCoordinator {
     const summaryOverhead = 2048 + require("./conversation-context-budget").estimateContextTokens(JSON.stringify(previous?.summary ?? {}));
     const plan = require("./conversation-compaction").planConversationCompaction({ profileId: session.profileId,
       sessionId: session.id, transcriptStore: this.transcriptStore, checkpointStore: this.conversationCheckpointStore,
-      budget, usage, force, freshSession: runtimeSessionIdOf(session) === null,
+      budget, usage: occupancy, force, freshSession: runtimeSessionIdOf(session) === null,
       targetThroughSeq: target?.key === key ? target.throughSeq : null, requestPlan, currentOperationId, advisory, restorePolicy,
       maxSourceBytes: require("./context-request-budget").contextTransportLimits(summaryProfile?.runtime).summaryPromptBytes - 32 * 1024,
       maxSourceTokens: Math.max(0, require("./context-request-budget").inputTokenLimit(summaryState.budget, summaryState.limits) - summaryOverhead) });
@@ -1808,37 +1829,46 @@ class WorkRunCoordinator {
     return plan;
   }
 
-  #summaryProfile(session) {
+  #summaryProfile(session, useSelectedModel = false) {
     let profile = this.productStore.resolveAgentRuntimeProfile
       ? this.productStore.resolveAgentRuntimeProfile(session.profileId, session.runtimeBindingId)
       : this.productStore.getAgentProfile(session.profileId);
-    const policy = this.runtimeSelectionPolicyStore?.get(session.profileId);
+    const compactionBindingId = useSelectedModel ? null : this.runtimeSelectionPolicyStore?.get(session.profileId)?.compactionBindingId;
     const bindings = this.productStore.getAgentRuntimeBindings?.(session.profileId)?.bindings || [];
     const eligible = binding => binding.enabled && this.runtimeManager.canGenerateModelOnly?.(binding.runtime,
       { purpose: CONVERSATION_COMPACTION_PURPOSE });
-    // Discovery may add bindings the user never chose. Crossing to another
-    // Runtime for a summary requires an explicit compactionBindingId.
-    const selected = policy?.compactionBindingId ? bindings.find(binding => binding.id === policy.compactionBindingId && eligible(binding))
-      : bindings.find(binding => binding.id === session.runtimeBindingId && eligible(binding));
+    // An explicit model handoff summarizes on its destination. Ordinary
+    // summaries may use another binding only when the user configured it.
+    const selected = bindings.find(binding => binding.id === (compactionBindingId ?? session.runtimeBindingId) && eligible(binding));
     if (selected) profile = this.productStore.resolveAgentRuntimeProfile(session.profileId, selected.id);
     // The Binding lets the adapter rule out the CLI it actually runs (Codex
     // without verified isolation); native compaction then takes over directly.
     const binding = profile.runtimeProfileId && profile.runtimeAccountId
       ? { runtime: profile.runtime, runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId } : null;
-    return (!policy?.compactionBindingId || selected) && this.runtimeManager.canGenerateModelOnly?.(profile.runtime,
+    return (!compactionBindingId || selected) && this.runtimeManager.canGenerateModelOnly?.(profile.runtime,
       { purpose: CONVERSATION_COMPACTION_PURPOSE, binding }) ? profile : null;
   }
 
-  #summaryModel(session, profile) {
+  #summaryModel(session, profile, useSelectedModel = false) {
     // Like background memory work: a model picked from another source of this
     // session is not a route on the Profile's source (#runMemoryExtractionModelOnly).
-    return profile.selectedBindingId === session.runtimeBindingId && !session.modelProviderRef
-      ? session.modelOverride ?? profile.defaultModel ?? null : profile.defaultModel ?? null;
+    const useOverride = useSelectedModel || (profile.selectedBindingId === session.runtimeBindingId && !session.modelProviderRef);
+    return (useOverride ? session.modelOverride : null) ?? profile.defaultModel ?? null;
   }
 
-  #summaryIdentity(session, profile = this.#summaryProfile(session)) {
-    return profile ? [profile.selectedBindingId ?? session.runtimeBindingId, profile.runtime,
-      profile.runtimeProfileId, profile.runtimeAccountId, this.#summaryModel(session, profile)] : null;
+  #summaryProviderRef(session, profile, useSelectedModel) {
+    if (useSelectedModel && codexSessionProvider.supportsSessionProviders(profile)) {
+      return codexSessionProvider.resolveProviderSelection(this.productStore, profile, session.modelProviderRef);
+    }
+    return undefined;
+  }
+
+  #summaryIdentity(session, profile = this.#summaryProfile(session), useSelectedModel = false) {
+    if (!profile) return null;
+    const providerRef = this.#summaryProviderRef(session, profile, useSelectedModel);
+    return [profile.selectedBindingId ?? session.runtimeBindingId, profile.runtime,
+      profile.runtimeProfileId, profile.runtimeAccountId, this.#summaryModel(session, profile, useSelectedModel),
+      ...(providerRef === undefined ? [] : [providerRef])];
   }
 
   #renewFromCheckpoint(session, checkpoint, excludingRunId = null) {
@@ -4081,9 +4111,10 @@ class WorkRunCoordinator {
     this.contextHandoffs.set(key, receipt);
     try {
       record({});
+      const useSelectedModel = model !== undefined || (beforeSend && !advisory);
       const shadow = { ...session, runtimeBindingId: target.id, runtimeSessionId: null, codexThreadId: null,
         status: "draft", permissionMode, modelOverride: model ?? (clearModelOverride ? null : session.modelOverride),
-        ...(modelProviderRef === undefined ? {} : { modelProviderRef }),
+        ...(model !== undefined || clearModelOverride || modelProviderRef !== undefined ? { modelProviderRef: modelProviderRef ?? null } : {}),
         retiredRuntimeSessions: [...(session.retiredRuntimeSessions || []), {
           runtime: this.productStore.resolveAgentRuntimeProfile(session.profileId, session.runtimeBindingId).runtime,
           runtimeSessionId: runtimeSessionIdOf(session), bindingId: session.runtimeBindingId,
@@ -4111,24 +4142,30 @@ class WorkRunCoordinator {
       const operationId = pendingOperationId ?? `handoff-preview-${session.revision}`;
       const waitingRun = excludingRunId ? this.dispatcher.getRun(excludingRunId) : null;
       const waitingCommand = (restorePolicy || pendingOperationId) && waitingRun ? this.#commandForRun(waitingRun)?.command : null;
+      const foregroundChat = beforeSend && !originalOnly && !restorePolicy && !advisory
+        && this.#isDirectChatCommand(waitingRun, waitingCommand) && waitingCommand.operationId === pendingOperationId
+        && !waitingCommand.prompt.trim().startsWith("/") && !parseActionableContinuation(waitingCommand.prompt);
+      const canRestoreRecent = foregroundChat
+        && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 === true
+        && typeof this.transcriptStore.getIndexSnapshot === "function";
+      const foregroundDeadlineAt = canRestoreRecent ? this.now() + this.summaryTurnHoldMs : null;
       const currentAttachments = waitingCommand?.attachments?.length
         ? prepareChatAttachments(this.getMediaStore(), waitingCommand.attachments, key, session.profileId) : [];
       const currentPrompt = attachmentPrompt(waitingCommand?.prompt ?? "", currentAttachments);
       let previousCoverage = null;
       let transportLimited = false;
-      let afterTimeout = false;
+      let recoveryCode = null;
+      let generatedSummary = false;
       for (let step = 0; step < 512; step++) {
         assertCurrent();
         const state = this.#conversationContextState(shadow, profile);
-        const priorCheckpoint = afterTimeout && this.conversationCheckpointStore?.compatible(session.profileId, session.id);
-        const budget = afterTimeout && state.budget.source !== "fallback"
+        const budget = recoveryCode && state.budget.source !== "fallback"
           ? { ...state.budget, triggerTokens: state.budget.tokens } : state.budget;
         const input = { profile,
           run: { id: waitingRun?.id ?? operationId, source: "chat", sourceId: key, workspace: session.workspace },
           transcriptSessionId: session.id, query: "", contextLifecycleV1: true,
           currentOperationId: operationId, currentPrompt, currentAttachments, restorePolicy,
-          allowRecentHistoryRestore: afterTimeout && target.id === session.runtimeBindingId
-            && !!runtimeSessionIdOf(session) && (!priorCheckpoint || !!priorCheckpoint.partial),
+          allowRecentHistoryRestore: recoveryCode !== null && canRestoreRecent,
           requestBudget: budget, contextLimits: state.limits, transcriptTokenBudget: budget.triggerTokens,
           checkPhysicalInput: beforeSend && this.#isDirectChatCommand(waitingRun, waitingCommand),
           freshSession: true, preview: true,
@@ -4144,29 +4181,36 @@ class WorkRunCoordinator {
           transportLimited ||= request.transportLimited || request.transportExceeded;
           const inputError = contextInputCapacityError(request);
           if (inputError) throw inputError;
-          const canSummarize = this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 && this.#summaryProfile(shadow);
-          const remaining = canSummarize && !originalOnly && !afterTimeout ? this.#planConversationCompaction(shadow, {
-            requestPlan: request, currentOperationId: operationId, advisory, restorePolicy,
+          const fits = (!request.historyTruncated || request.recentHistoryOnly) && !request.exceedsBudget && !request.transportExceeded;
+          view?.assertFilesCurrent?.();
+          // A complete checkpoint and a bounded recent tail can seed the same
+          // conversation. One generated batch is also enough to try this
+          // projection if the first batch was only a fragment.
+          if (!fits && !recoveryCode && canRestoreRecent
+            && (request.coverage > 0 || generatedSummary || this.now() >= foregroundDeadlineAt)) {
+            return { restoreRecent: true };
+          }
+          const canSummarize = this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 && this.#summaryProfile(shadow, useSelectedModel);
+          // Admission uses the compiled projection. The summary planner may
+          // still find older raw records worth organizing after the turn.
+          const remaining = canSummarize && !originalOnly && !recoveryCode && !(foregroundChat && fits)
+            ? this.#planConversationCompaction(shadow, {
+            requestPlan: request, currentOperationId: operationId, advisory, restorePolicy, useSelectedModel,
             force: !!restorePolicy && request.coverage === 0 }) : null;
           const checkpoint = this.conversationCheckpointStore?.compatible(session.profileId, session.id);
           const completeCheckpoint = !restorePolicy || (request.coverage > 0 && !checkpoint?.partial);
-          view?.assertFilesCurrent?.();
-          if ((!request.historyTruncated || (afterTimeout && request.recentHistoryOnly)) && !request.exceedsBudget && !request.transportExceeded && !remaining
-            && completeCheckpoint) {
+          if (fits && !remaining && completeCheckpoint) {
             require("./context-request-budget").assertContextTransport({ runtime: profile.runtime, context: snapshot.dynamicContext });
             // Persist prepared material before the controller's revision-checked
             // binding commit. A crash before that commit leaves the old binding.
             const saved = this.contextCompiler.snapshotStore.create(snapshot);
-            if (afterTimeout) {
-              clearTimeout(this.summaryWaits.get(waitingRun.id)?.timer);
-              this.summaryWaits.set(waitingRun.id, { expired: true, timer: null });
-            }
             record({ state: "ready", snapshotId: saved.id, mode: request.completeness === "partial" ? "partial"
               : request.coverage > 0 ? transportLimited ? "transport_summary" : "summary" : "original" });
+            if (foregroundChat) this.compactionTargets.delete(key);
             return { saved };
           }
-          if (afterTimeout) {
-            const error = coordinatorError("PRODUCT_COMPACTION_TIMEOUT", "摘要超时，可用历史无法放入目标模型");
+          if (recoveryCode) {
+            const error = coordinatorError(recoveryCode, "当前消息与可恢复的近期历史无法放入目标模型");
             if (request.exceedsBudget && !request.transportExceeded && !request.historyTruncated && request.windowSource !== "fallback") {
               error.requiredInputTokens = request.estimatedTokens;
             }
@@ -4183,30 +4227,51 @@ class WorkRunCoordinator {
           ? await this.contextCompiler.compileAsync(input, finish, withMemoryView) : finish(this.contextCompiler.compile(input));
         assertCurrent();
         if (compiled.saved) return compiled.saved;
+        if (compiled.restoreRecent) {
+          recoveryCode = "CONTEXT_COMPACTION_REQUIRED";
+          continue;
+        }
         const { request, coverage } = compiled;
-        if (coverage === previousCoverage) throw coordinatorError("PRODUCT_COMPACTION_FAILED", "摘要未能缩小目标输入，原会话已保留");
+        if (coverage === previousCoverage) throw coordinatorError("PRODUCT_COMPACTION_BUDGET_TOO_SMALL", "摘要未能缩小目标输入，原会话已保留");
         previousCoverage = coverage;
-        const summary = await this.#prepareConversationCompaction(shadow, { requestPlan: request,
-          currentOperationId: operationId, advisory, restorePolicy, memoryPrepared, maintenanceController,
+        const summary = await waitForMaintenance(this.#prepareConversationCompaction(shadow, { requestPlan: request,
+          currentOperationId: operationId, advisory, restorePolicy, useSelectedModel, memoryPrepared, maintenanceController, foregroundDeadlineAt,
           waitingRunId: pendingOperationId ? excludingRunId : null,
-          force: !!restorePolicy && request.coverage === 0, assertHandoffCurrent: assertCurrent });
-        if (!summary) throw coordinatorError("CONTEXT_COMPACTION_REQUIRED", "无法生成足够的迁移摘要");
-        await waitForMaintenance(this.waitForIdle(summary.id), maintenanceController?.signal);
+          force: !!restorePolicy && request.coverage === 0, assertHandoffCurrent: assertCurrent,
+          ownerSignal: pendingOperationId && excludingRunId ? signal : undefined }), signal);
+        if (!summary) {
+          if (foregroundDeadlineAt !== null && this.now() >= foregroundDeadlineAt) {
+            recoveryCode = "PRODUCT_COMPACTION_TIMEOUT";
+            continue;
+          }
+          throw coordinatorError("CONTEXT_COMPACTION_REQUIRED", "无法生成足够的迁移摘要");
+        }
+        await waitForMaintenance(this.waitForIdle(summary.id), signal ?? maintenanceController?.signal);
         assertCurrent();
         const completed = this.dispatcher.getRun(summary.id);
         if (completed?.status !== "completed") {
           const code = completed?.errorCode;
-          // This ordinary user turn is still queued. Recompile the exact input
-          // for the selected target once, using the normal source/authority checks.
-          if (code === "PRODUCT_COMPACTION_TIMEOUT" && !afterTimeout && beforeSend && !restorePolicy && !advisory
-            && this.#isDirectChatCommand(waitingRun, waitingCommand) && waitingCommand.operationId === pendingOperationId
-            && waitingCommand.prompt !== "/compact" && !parseActionableContinuation(waitingCommand.prompt)) {
-            afterTimeout = true;
+          // Recompile with the physical limit after a confirmed timeout. A
+          // same-binding send can also recover from an oversized draft using
+          // the last validated checkpoint and visible originals.
+          if ((foregroundChat && code === "PRODUCT_COMPACTION_TIMEOUT")
+            || (canRestoreRecent && code === "CHECKPOINT_SUMMARY_TOO_LARGE")) {
+            recoveryCode = code === "CHECKPOINT_SUMMARY_TOO_LARGE" ? "PRODUCT_COMPACTION_OUTPUT_INVALID" : code;
             continue;
           }
-          throw coordinatorError(["MODEL_ONLY_ACCEPTANCE_UNKNOWN", "COMPACTION_RECOVERY_UNAVAILABLE"].includes(code)
-            ? "PRODUCT_COMPACTION_OUTCOME_UNKNOWN" : code || "PRODUCT_COMPACTION_FAILED", "迁移摘要未完成，原会话已保留");
+          const mappedCode = ["MODEL_ONLY_ACCEPTANCE_UNKNOWN", "COMPACTION_RECOVERY_UNAVAILABLE"].includes(code)
+            ? "PRODUCT_COMPACTION_OUTCOME_UNKNOWN"
+            : code ? require("./product-context-protocol").compactionErrorCode({ code }) : "PRODUCT_COMPACTION_FAILED";
+          const handoffError = coordinatorError(mappedCode, "迁移摘要未完成，原会话已保留");
+          const terminalFailure = completed && this.transcriptStore?.getEvent
+            ? this.transcriptStore.getEvent(session.profileId, session.id,
+              transcriptEventId("chat-terminal", completed.id, completed.status))?.content?.failure ?? null
+            : null;
+          if (terminalFailure) handoffError.failure = terminalFailure;
+          else if (code && code !== mappedCode) handoffError.failure = { message: `Summary runtime failed with ${code}`, upstreamCode: code };
+          throw handoffError;
         }
+        generatedSummary = true;
       }
       throw coordinatorError("PRODUCT_COMPACTION_FAILED", "迁移摘要未完成，原会话已保留");
     } catch (error) {
@@ -4300,12 +4365,12 @@ class WorkRunCoordinator {
     }
   }
 
-  async #prepareConversationCompaction(session, { force = false, operationId = null, requestPlan = null, currentOperationId = null,
-    advisory = false, restorePolicy = null, memoryPrepared = false, waitingRunId = null, assertHandoffCurrent, maintenanceController } = {}) {
+  async #prepareConversationCompaction(session, { force = false, operationId = null, requestPlan = null, currentOperationId = null, useSelectedModel = false,
+    advisory = false, restorePolicy = null, memoryPrepared = false, waitingRunId = null, assertHandoffCurrent, maintenanceController, ownerSignal, foregroundDeadlineAt = null } = {}) {
     if (!this.conversationCheckpointStore || !this.transcriptStore
       || !this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 || !sendableSession(session)) return null;
     const lifecycle = this.lifecycleGeneration;
-    const planInput = { force, requestPlan, currentOperationId, advisory, restorePolicy };
+    const planInput = { force, requestPlan, currentOperationId, advisory, restorePolicy, useSelectedModel };
     const borrowedOwners = () => this.#checkpointBorrowedOwners(session);
     // Completion schedules idle work even after a summary. A pending send
     // owns the next admission and can request another chunk if it still needs one.
@@ -4322,8 +4387,8 @@ class WorkRunCoordinator {
       }
       // A prospective Runtime handoff plans for a shadow session. Its durable
       // binding is committed separately by the controller after preparation.
-      session = this.#refreshCheckpointSession(session, { view });
-      const profile = this.#summaryProfile(session);
+      if (!assertHandoffCurrent && !session.nextRuntimeSelection) session = this.#refreshCheckpointSession(session, { view });
+      const profile = this.#summaryProfile(session, useSelectedModel);
       if (!profile) return {};
       const summaries = this.listSessionRuns(session.sessionKey).filter(run => run.source === "compaction");
       const pending = summaries.find(run => !TERMINAL_RUN_STATES.has(run.status));
@@ -4340,21 +4405,24 @@ class WorkRunCoordinator {
     let { plan } = initial;
     if (!plan) return null;
     if (this.beforeMemoryCompaction && !memoryPrepared) {
-      const summaryRoute = JSON.stringify(this.#summaryIdentity(session, profile));
+      const summaryRoute = JSON.stringify(this.#summaryIdentity(session, profile, useSelectedModel));
       await this.#flushMemoryBeforeCompaction(session);
       this.#fenceLifecycle(lifecycle);
       const stored = this.chatSessionStore.getSession(session.sessionKey);
       if (!sendableSession(stored)) return null;
       // A handoff must keep planning for the destination after the source's
       // memory flush. Ordinary compaction follows the current stored binding.
-      if (!assertHandoffCurrent) session = stored;
+      if (!assertHandoffCurrent) {
+        const selected = useSelectedModel && waitingRunId && this.#commandForRun(this.dispatcher.getRun(waitingRunId))?.command?.expectedModel;
+        session = selected ? { ...stored, modelOverride: selected.model } : stored;
+      }
       const revision = session.revision;
       const planned = this.#withCheckpointMemory(session.profileId, view => {
         this.#fenceLifecycle(lifecycle);
         assertHandoffCurrent?.();
         if (deferMaintenance()) return null;
         if (this.chatSessionStore.getSession(session.sessionKey)?.revision !== revision
-          || JSON.stringify(this.#summaryIdentity(session)) !== summaryRoute) {
+          || JSON.stringify(this.#summaryIdentity(session, this.#summaryProfile(session, useSelectedModel), useSelectedModel)) !== summaryRoute) {
           throw coordinatorError("CONTEXT_SOURCE_STALE", "压缩准备期间摘要来源已变化");
         }
         const currentPlan = this.#planConversationCompaction(session, planInput);
@@ -4366,7 +4434,7 @@ class WorkRunCoordinator {
     }
     this.#fenceLifecycle(lifecycle);
     assertHandoffCurrent?.();
-    if (deferMaintenance()) return null;
+    if (deferMaintenance() || (foregroundDeadlineAt !== null && this.now() >= foregroundDeadlineAt)) return null;
     const waiting = waitingRunId ? this.dispatcher.getRun(waitingRunId) : null;
     if (waitingRunId && (waiting?.status !== "queued" || this.#chatCancellationPending(waiting))) return null;
     let yieldable = !force && !operationId && !restorePolicy && !assertHandoffCurrent;
@@ -4384,27 +4452,48 @@ class WorkRunCoordinator {
     const legacyIdentity = [profile.id, session.id, plan.previousId, plan.throughSeq, plan.coveredHash, operationId];
     const hash = identity => `compaction-${crypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex")}`;
     const legacyId = hash(legacyIdentity);
-    const routeId = operationId ? legacyId : hash([...legacyIdentity, this.#summaryIdentity(session, profile)]);
+    const routeId = operationId ? legacyId : hash([...legacyIdentity, this.#summaryIdentity(session, profile, useSelectedModel)]);
     const retrySummary = profile.runtime === "opencode" || (!!assertHandoffCurrent && !advisory && !restorePolicy)
       || this.productStore.resolveAgentRuntimeProfile?.(session.profileId, session.runtimeBindingId)?.runtime === "opencode";
     const previous = this.dispatcher.getRun(routeId) || (routeId !== legacyId ? this.dispatcher.getRun(legacyId) : null);
-    // A prior single-attempt build can leave this very prefix and model blocked.
-    // Only its confirmed failure on the same route has one attempt remaining.
-    if (previous && (!retrySummary || previous.id !== routeId || previous.status !== "failed"
-      || !require("./product-context-protocol").retryableSummaryFailure(previous.errorCode))) return previous;
-    const id = retrySummary ? hash([routeId, "automatic-summary-retry", currentOperationId]) : routeId;
-    const existing = this.dispatcher.getRun(id);
+    // A rejected source check never published a checkpoint. A new user
+    // operation can build a fresh projection, including for pre-route receipts.
+    const restartableAttempt = !operationId && !!currentOperationId && (previous?.status === "canceled"
+      || (previous?.status === "failed" && previous.errorCode === "CHECKPOINT_STALE"));
+    const retryPrevious = restartableAttempt || (retrySummary && previous?.id === routeId && previous.status === "failed"
+      && require("./product-context-protocol").retryableSummaryFailure(previous.errorCode));
+    if (previous && (operationId || previous.status !== "completed") && !retryPrevious) return previous;
+    let id = retrySummary || restartableAttempt ? hash([routeId, "automatic-summary-retry", currentOperationId]) : routeId;
+    let existing = this.dispatcher.getRun(id);
+    // A repeated manual operation still owns its original receipt.
+    if (operationId && existing) return existing;
+    const completed = existing?.status === "completed" ? existing : previous?.status === "completed" ? previous : null;
+    // Planning starts at the latest compatible checkpoint. A completed Run
+    // for that same plan is obsolete unless coverage advanced during preparation.
+    if (completed && (this.conversationCheckpointStore.compatible(session.profileId, session.id)?.id ?? null) !== plan.previousId) {
+      return completed;
+    }
+    while (existing?.status === "completed") {
+      id = hash([id, "checkpoint-rebuild"]);
+      existing = this.dispatcher.getRun(id);
+    }
     if (existing) return existing;
+    const summaryProviderRef = this.#summaryProviderRef(session, profile, useSelectedModel);
     this.telemetry.record("runtime.compaction.requested", { sessionKey: session.sessionKey, runId: id });
     const run = this.dispatcher.enqueue({ id, source: "compaction", sourceId: session.sessionKey,
       idempotencyKey: id, profileId: profile.id, workspace: session.workspace });
     const command = Object.freeze({ kind: "domain", runId: id, operationId: id, prompt: plan.prompt,
       sessionKey: session.sessionKey, bindingId: profile.selectedBindingId ?? session.runtimeBindingId,
-      summaryModel: this.#summaryModel(session, profile),
-      ...(retrySummary ? { retrySummary: !previous, sourceSessionRevision: session.revision, waitingRunId } : {}),
+      summaryModel: this.#summaryModel(session, profile, useSelectedModel),
+      ...(summaryProviderRef === undefined ? {} : { summaryProviderRef }),
+      ...(retrySummary ? { retrySummary: !retryPrevious } : {}),
+      ...(retrySummary || useSelectedModel ? { sourceSessionRevision: session.revision, waitingRunId } : {}),
       // The chat input this maintenance serves. Its own transcript append
       // can arrive after planning. Only waitingRunId participates in cancellation.
       ...(waitingRunId ? { ownerRunId: waitingRunId } : {}),
+      // Only the foreground chat that created a batch can stop its generation.
+      ...(ownerSignal ? { ownerSignal } : {}),
+      ...(foregroundDeadlineAt !== null ? { foregroundDeadlineAt } : {}),
       sourceNativeSessionId: runtimeSessionIdOf(session), sourceBindingId: session.runtimeBindingId,
       createdAt: this.now(), plan });
     this.domainCommands.set(id, command);
@@ -5400,6 +5489,14 @@ class WorkRunCoordinator {
     return run?.source === "chat" && typeof command?.operationId === "string" && !command.operationId.startsWith("ui-operation-")
       && !this.isInternalChatSession(run.sourceId)
       && !/^shoggoth:chat-send:(?:federation-(?:send|message)|group-(?:turn|task))-/u.test(run.idempotencyKey ?? "");
+  }
+
+  #preparedHandoffRequest(session, run) {
+    const receipt = require("./context-transfer").readContextTransfer(this.transcriptStore, session);
+    if (receipt?.state !== "ready" || !receipt.snapshotId || receipt.targetBindingId !== session.runtimeBindingId
+      || receipt.sourceSessionRevision + 1 !== session.revision || receipt.model !== (session.modelOverride ?? null)) return null;
+    const prepared = this.contextCompiler?.snapshotStore?.get(session.profileId, receipt.snapshotId);
+    return prepared?.runId === run.id ? prepared.report?.request ?? null : null;
   }
 
   #assertAcceptedChatRun(run, command, session) {
@@ -8757,17 +8854,25 @@ class WorkRunCoordinator {
       && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1
       && !(selfManagedCompaction(executionContract.runtime) && !executionContract.contextFresh)) {
       const storedSession = this.chatSessionStore.getSession(sessionKey);
+      const useSelectedModel = this.#isDirectChatCommand(run, command);
+      const foreground = this.summaryWaits.get(run.id)?.expired;
+      const foregroundFits = foreground && requestPlan && !requestPlan.exceedsBudget && !requestPlan.transportExceeded
+        && !(executionContract.contextFresh && requestPlan.historyTruncated && !requestPlan.recentHistoryOnly);
       let prepared;
       if (storedSession) {
         const generation = lifecycle ?? this.lifecycleGeneration;
         try {
           const preparing = this.#withAdmissionCheckpoint(run, storedSession, generation, (view, current) => {
-            const session = this.#refreshCheckpointSession(current, { view });
-            if (!this.#summaryProfile(session)) return { session };
+            const refreshed = this.#refreshCheckpointSession(current, { view });
+            // An inherited catalog default is pinned to the request without
+            // turning it into a permanent override on the chat session.
+            const session = useSelectedModel && command.expectedModel
+              ? { ...refreshed, modelOverride: command.expectedModel.model } : refreshed;
+            if (!this.#summaryProfile(session, useSelectedModel)) return { session };
             const currentOperationId = this.#commandForRun(run)?.command?.operationId ?? null;
             // Advisory summaries pause after failure. Capacity-required ones still run.
             const advisory = !this.advisoryCompactionPaused.has(sessionKey);
-            const plan = this.#planConversationCompaction(session, { requestPlan, currentOperationId, advisory });
+            const plan = foregroundFits ? null : this.#planConversationCompaction(session, { requestPlan, currentOperationId, advisory, useSelectedModel });
             view?.assertFilesCurrent?.();
             return { session, plan, advisory, currentOperationId, summarizable: true };
           }, undefined, signal);
@@ -8793,14 +8898,13 @@ class WorkRunCoordinator {
         if (blocked?.blocked && blocked.waitingRunId === run.id) {
           return { disposition: "rejected", reason: blocked.blocked, run };
         }
-        const foreground = this.summaryWaits.get(run.id)?.expired;
         if (plan?.advisory && (!advisory || foreground)) plan = null;
-        if (foreground && requestPlan && !requestPlan.exceedsBudget && !requestPlan.transportExceeded
-          && !(executionContract.contextFresh && requestPlan.historyTruncated && !requestPlan.recentHistoryOnly)) plan = null;
         if (plan) {
-          const identity = JSON.stringify([plan.previousId, plan.throughSeq, plan.coveredHash, this.#summaryIdentity(session)]);
+          const summaryProfile = this.#summaryProfile(session, useSelectedModel);
+          const identity = JSON.stringify([plan.previousId, plan.throughSeq, plan.coveredHash,
+            this.#summaryIdentity(session, summaryProfile, useSelectedModel)]);
           let barrier = this.compactionBarriers.get(sessionKey);
-          if (!barrier || barrier.identity !== identity) {
+          if (!barrier || barrier.identity !== identity || (barrier.staleSource && barrier.waitingRunId !== run.id)) {
             barrier = { identity, error: null, waiting: false }; this.compactionBarriers.set(sessionKey, barrier);
           }
           if (barrier.error && plan.advisory) {
@@ -8816,7 +8920,6 @@ class WorkRunCoordinator {
           // renewal below instead of refusing the input. An account failure of
           // the chat's own Binding keeps its remedy: both would fail the same way.
           else if (barrier.error) {
-            const summaryProfile = this.#summaryProfile(session);
             if (ACCOUNT_SUMMARY_FAILURES.has(barrier.error)
               && (!summaryProfile || summaryProfile.selectedBindingId === session.runtimeBindingId)) {
               return { disposition: "rejected", reason: barrier.error, run };
@@ -8835,8 +8938,9 @@ class WorkRunCoordinator {
             barrier.waiting = true;
             barrier.waitingRunId = run.id;
             this.#observeSummaryWait(run, null, true);
-            void this.#prepareConversationCompaction(session, { requestPlan, currentOperationId, advisory, waitingRunId: run.id }).then(summary => {
+            void this.#prepareConversationCompaction(session, { requestPlan, currentOperationId, advisory, useSelectedModel, waitingRunId: run.id }).then(summary => {
               if (summary && ["failed", "interrupted", "canceled"].includes(summary.status)) {
+                barrier.staleSource = summary.errorCode === "CHECKPOINT_STALE";
                 barrier.error = require("./product-context-protocol").compactionErrorCode({ code: summary.errorCode });
               }
             }).catch(error => {
@@ -9139,9 +9243,9 @@ class WorkRunCoordinator {
     if (cronModel !== undefined && !cronSessionHasModel(boundSession, cronModel?.bindingId ?? profile.defaultBindingId, cronModel)) {
       throw coordinatorError("CRON_MODEL_UNAVAILABLE", "Cron session model does not match the saved selection");
     }
+    const summaryCommand = run.source === "compaction" ? this.domainCommands.get(run.id) : null;
     if (this.productStore.resolveAgentRuntimeProfile) {
-      const summaryBindingId = run.source === "compaction" ? this.domainCommands.get(run.id)?.bindingId : null;
-      profile = this.productStore.resolveAgentRuntimeProfile(profile.id, summaryBindingId ?? boundSession?.runtimeBindingId ?? undefined);
+      profile = this.productStore.resolveAgentRuntimeProfile(profile.id, summaryCommand?.bindingId ?? boundSession?.runtimeBindingId ?? undefined);
     }
     boundSession = this.#recoverFailedNativeCheckpoint(run, profile, boundSession);
     let defaultModel = profile.defaultModel;
@@ -9165,7 +9269,8 @@ class WorkRunCoordinator {
         modelSettings = { thinkingLevel: null, serviceTier: null };
       }
       transcriptSessionId = session.id;
-      sessionProviderRef = this.#sessionProviderRef(session, profile);
+      sessionProviderRef = summaryCommand?.summaryProviderRef !== undefined
+        ? summaryCommand.summaryProviderRef : this.#sessionProviderRef(session, profile);
       if (sessionProviderRef !== undefined) {
         defaultModel = codexSessionProvider.applyProviderRef(this.productStore, profile, sessionProviderRef).defaultModel;
       }
@@ -9176,7 +9281,7 @@ class WorkRunCoordinator {
     if (expected) {
       const source = sessionProviderRef === undefined ? null
         : codexSessionProvider.selectionForProviderRef(this.productStore, profile, sessionProviderRef);
-      if (profile.runtime !== "codex" || boundSession?.runtimeBindingId !== expected.bindingId
+      if (boundSession?.runtimeBindingId !== expected.bindingId
         || (expected.modelProviderRef ?? null) !== source || (defaultModel != null && defaultModel !== expected.model)) {
         throw coordinatorError("EXECUTION_CONTRACT_STALE", "输入框的模型选择已变化，请确认后重新发送");
       }
@@ -9185,9 +9290,8 @@ class WorkRunCoordinator {
       defaultModel = expected.model;
     }
     if (run.source === "compaction") {
-      // A model identifier from the chatting Runtime is not a route on the
-      // separately authorized summary Runtime. Use that Runtime's default.
-      defaultModel = this.domainCommands.get(run.id)?.summaryModel ?? null;
+      // The plan pins the model on the summary binding before admission.
+      defaultModel = summaryCommand?.summaryModel ?? null;
       sessionModelOverride = null; modelSettings = undefined;
     }
     if (run.source === "automation") {
@@ -9260,7 +9364,9 @@ class WorkRunCoordinator {
       throw coordinatorError("CONTEXT_SOURCE_STALE", "准备灵感便签期间会话已变化");
     }
     const inspirationThread = runtimeSessionIdOf(boundSession);
-    const noteHistory = this.#inspirationThreadRefs(boundSession);
+    // Model-only compaction reads the frozen product projection on an isolated host.
+    // It never resumes the chat thread or owns its renewal.
+    const noteHistory = run.source === "compaction" ? [] : this.#inspirationThreadRefs(boundSession);
     if (noteHistory.length && (!canRecallInspiration || !noteHistory.every(ref => inspiration.isCurrent(ref)))) {
       const native = runtimeSessionIdOf(boundSession);
       boundSession = this.chatSessionStore.switchRuntime(boundSessionKey, { bindingId: boundSession.runtimeBindingId,
@@ -9289,6 +9395,15 @@ class WorkRunCoordinator {
     const handoffSeed = handoff ? require("./runtime-handoff-seed").runtimeHandoffSeed(boundSession, profile) : null;
     const restorePolicy = handoff && this.transcriptStore
       ? require("./context-transfer").workingRestorePolicy(this.transcriptStore, boundSession, profile) : null;
+    const preparedHandoff = directChat && !runtimeSessionIdOf(boundSession) && !restorePolicy && !verifiedContinuation
+      ? this.#preparedHandoffRequest(boundSession, run) : null;
+    // Recompile against live sources, even after a restart between committing
+    // the new route and dispatch. A validated handoff need not re-enter
+    // optional summary maintenance after the new route is committed.
+    if (preparedHandoff) {
+      clearTimeout(this.summaryWaits.get(run.id)?.timer);
+      this.summaryWaits.set(run.id, { expired: true, timer: null });
+    }
     const previousRuntime = handoff ? boundSession.retiredRuntimeSessions.at(-1) : null;
     const recoveryMark = run.source === "cron" && previousRuntime && this.transcriptStore?.getEvent?.(
       boundSession.profileId, boundSession.id,
@@ -9310,11 +9425,12 @@ class WorkRunCoordinator {
         && this.conversationCheckpointStore?.compatible(boundSession.profileId, boundSession.id);
       return !!checkpoint && !checkpoint.partial;
     };
-    const allowRecentHistoryRestore = previousRuntime !== null && previousRuntime.bindingId === boundSession.runtimeBindingId
-      && previousRuntime.runtime === profile.runtime && previousRuntime.runtimeAccountId === profile.runtimeAccountId
-      && conversationTurn && command?.prompt !== "/compact"
+    const sameNativeRoute = !!previousRuntime && previousRuntime.bindingId === boundSession.runtimeBindingId
+      && previousRuntime.runtime === profile.runtime && previousRuntime.runtimeAccountId === profile.runtimeAccountId;
+    const allowRecentHistoryRestore = conversationTurn && command?.prompt !== "/compact"
       && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 === true && !restorePolicy
-      && typeof this.transcriptStore?.getIndexSnapshot === "function" && !completeCheckpoint();
+      && typeof this.transcriptStore?.getIndexSnapshot === "function"
+      && (preparedHandoff?.recentHistoryOnly === true || (sameNativeRoute && !completeCheckpoint()));
     if (continuationRequest && !verifiedContinuation) {
       if (!allowRecentHistoryRestore) throw continuationUnavailable();
       verifiedContinuation = this.#prepareActionableContinuation(run, boundSession, command, continuationRequest);
@@ -10088,8 +10204,11 @@ class WorkRunCoordinator {
     this.#streamFor(run.id).append("status", { status: "running" });
     let errorCode = null, failure = null;
     const maintenance = this.automaticSummaries.get(run.id);
-    const parent = maintenance ? AbortSignal.any([token.controller.signal, maintenance.controller.signal]) : token.controller.signal;
-    const deadline = startSummaryDeadline(parent, this.summaryDeadlineOptions);
+    const parent = AbortSignal.any([token.controller.signal, maintenance?.controller.signal, command.ownerSignal].filter(Boolean));
+    const deadlineOptions = Number.isSafeInteger(command.foregroundDeadlineAt)
+      ? { ...this.summaryDeadlineOptions, totalMs: Math.max(1, Math.min(this.summaryDeadlineOptions?.totalMs ?? Infinity,
+        command.foregroundDeadlineAt - this.now())) } : this.summaryDeadlineOptions;
+    const deadline = startSummaryDeadline(parent, deadlineOptions);
     try {
       // The prompt was frozen when the compaction Run was planned. A forget,
       // correction or newly appended source may have landed while it waited
@@ -10099,6 +10218,11 @@ class WorkRunCoordinator {
         const { sessionId, expectedRevision, expectedLastSeq } = command.plan;
         const revision = this.transcriptStore.getRevision(run.profileId, sessionId);
         if (revision === expectedRevision) return true;
+        // The projection below proves the exact source, previous checkpoint and
+        // borrowed references again. Later appends belong to the next batch.
+        if (revision > expectedRevision && command.plan.sourceProjection
+          && typeof this.conversationCheckpointStore.assertSourceProjectionCurrent === "function") return true;
+        // Legacy plans without a projection can prove only the original exception.
         // The queued user's durable append may follow planning, even when
         // a post-turn summary was planned before the foreground Run existed.
         // Only its one verified append outside the frozen source is harmless.
@@ -10117,14 +10241,23 @@ class WorkRunCoordinator {
         const operationId = this.#operationIdForRun(owner);
         return event.content?.operationId === operationId && event.id === transcriptEventId("chat-user", operationId);
       };
+      const checkOperation = () => {
+        deadline.signal.throwIfAborted();
+        this.#fenceRuntimeAccount(token);
+        if (command.sourceSessionRevision !== undefined
+          && this.chatSessionStore.getSession(command.sessionKey)?.revision !== command.sourceSessionRevision) throw sourceStale();
+        const waiting = command.waitingRunId && this.dispatcher.getRun(command.waitingRunId);
+        if (command.waitingRunId && (waiting?.status !== "queued" || this.#chatCancellationPending(waiting))) {
+          throw coordinatorError("MODEL_ONLY_CANCELED", "原请求已结束");
+        }
+      };
       const checkSource = view => {
         deadline.signal.throwIfAborted();
         this.#fenceRuntimeAccount(token);
         const currentMemory = this.conversationCheckpointStore.memoryState(run.profileId);
         const revocations = require("./conversation-checkpoint-store").revocationVisibility(this.conversationCheckpointStore, run.profileId);
         if (revocations === false || revocations !== (command.plan.expectedRevocationVisibility ?? null)
-          || currentMemory.revision !== command.plan.expectedMemoryRevision
-          || currentMemory.freshUntil !== command.plan.expectedMemoryFreshUntil
+          || !this.conversationCheckpointStore.summaryMemoryCurrent(command.plan, currentMemory)
           || !transcriptCurrent()) throw sourceStale();
         this.conversationCheckpointStore.assertSourceProjectionCurrent?.(command.plan);
         view?.assertFilesCurrent?.();
@@ -10144,7 +10277,9 @@ class WorkRunCoordinator {
         const store = this.conversationCheckpointStore;
         return store.withFreshMemory ? store.withFreshMemory(run.profileId, read, signal) : read();
       };
-      const generate = async operationId => {
+      const { parseConversationSummary, SUMMARY_JSON_SCHEMA } = require("./conversation-compaction");
+      let validationReason = null;
+      const generate = async (operationId, correction = null) => {
         deadline.signal.throwIfAborted();
         deadline.beginAttempt();
         const authentication = await readRuntimeAuthenticationState(host, { allowDeferred: true });
@@ -10155,20 +10290,21 @@ class WorkRunCoordinator {
           || codexSessionProvider.routeRequiresOpenaiAuth(this.productStore, contract))) throw runtimeAuthRequiredError();
         const sourceProof = await withFreshSource(captureSource);
         const assertCurrent = () => {
-          this.#fenceRuntimeAccount(token);
-          if (command.sourceSessionRevision !== undefined
-            && this.chatSessionStore.getSession(command.sessionKey)?.revision !== command.sourceSessionRevision) throw sourceStale();
-          const waiting = command.waitingRunId && this.dispatcher.getRun(command.waitingRunId);
-          if (command.waitingRunId && (waiting?.status !== "queued" || this.#chatCancellationPending(waiting))) {
-            throw coordinatorError("MODEL_ONLY_CANCELED", "原请求已结束");
-          }
+          checkOperation();
           if (sourceProof) sourceProof.read(checkSource);
           else checkSource();
         };
         assertCurrent();
         const modelSecretScope = { profileId: run.profileId, sessionId: this.getRunSessionKey(run) || command.plan.sessionId };
-        const prompt = this.temporarySecrets ? projectTextOrOriginal(this.temporarySecrets, modelSecretScope, command.prompt) : command.prompt;
+        let prompt = this.temporarySecrets ? projectTextOrOriginal(this.temporarySecrets, modelSecretScope, command.prompt) : command.prompt;
+        if (correction) {
+          // Use only a controlled validation reason. Provider messages can contain source text or credentials.
+          const feedback = "\nIMPORTANT: Your previous summary response was rejected (" + correction
+            + "). Return only a valid JSON object using the required array-of-strings fields. Keep it under 12000 UTF-8 bytes.";
+          if (Buffer.byteLength(prompt) + Buffer.byteLength(feedback) <= 128 * 1024) prompt += feedback;
+        }
         const input = { prompt, model: contract.defaultModel, modelSecretScope, operationId,
+          ...(host.capabilities?.["model.generate.structuredOutput"] === true ? { outputSchema: SUMMARY_JSON_SCHEMA } : {}),
           signal: deadline.signal, onText: deadline.observeText, onProgress: deadline.progress };
         const output = codex ? await this.#generateIsolatedCodexText(host, { ...input,
           instructions: "Summarize conversation data without tools or side effects.",
@@ -10185,7 +10321,7 @@ class WorkRunCoordinator {
               runId: run.id, source: "compaction", sourceId: run.sourceId,
               runtime: contract.runtime, runtimeAccountId: contract.runtimeAccountId,
               threadId: `model-only:${run.id}`, turnId: operationId, responseId: operationId,
-              model: output.model || contract.defaultModel, provider: output.provider || null,
+              model: output.model || contract.defaultModel, provider: output.provider ?? contract.provider?.providerRef ?? null,
               usage: output.usage, createdAt: this.now() });
           } catch (error) {
             // Usage is observational. The summary still has to pass parsing and source validation.
@@ -10193,25 +10329,41 @@ class WorkRunCoordinator {
               code: ownDataErrorCode(error) ?? "TOKEN_USAGE_WRITE_FAILED" });
           }
         }
-        return { summary: require("./conversation-compaction").parseConversationSummary(output.text), model: output.model };
+        try {
+          return { summary: parseConversationSummary(output.text), model: output.model };
+        } catch (error) {
+          validationReason = error.validationReason;
+          throw error;
+        }
       };
       let generated;
       try { generated = await generate(command.operationId); } catch (firstError) {
         if (firstError?.code === "RUNTIME_STOP_UNCONFIRMED") throw firstError;
         deadline.signal.throwIfAborted();
-        const delay = command.retrySummary ? require("./product-context-protocol").summaryRetryDelay(firstError,
-          ownDataErrorCode(firstError), deadline.remainingMs()) : null;
-        if (delay === null) throw firstError;
+        const protocol = require("./product-context-protocol");
+        const code = summaryGenerationErrorCode(firstError, codex);
+        const correct = !command.plan.advisory && protocol.isCorrectiveSummaryRetryable(code)
+          && firstError?.acceptance !== "unknown" && deadline.remainingMs() > 0
+          && !(command.ownerRunId && code === "CHECKPOINT_SUMMARY_TOO_LARGE");
+        const delay = command.retrySummary ? protocol.summaryRetryDelay(firstError, code, deadline.remainingMs()) : null;
+        if (!correct && delay === null) throw firstError;
         // Keep the same running WorkRun while retrying the model call. Chat,
         // history and the waiting business operation observe only its final result.
-        await require("node:timers/promises").setTimeout(delay, undefined, { signal: deadline.signal });
-        this.#fenceRuntimeAccount(token);
-        generated = await generate(`${command.operationId}-retry`);
+        if (delay > 0) await require("node:timers/promises").setTimeout(delay, undefined, { signal: deadline.signal });
+        checkOperation();
+        // A dedicated ACP host stops when its isolated generation ends.
+        if (!codex) {
+          const { runtime, runtimeProfileId, runtimeAccountId } = contract;
+          host = await this.runtimeManager.acquire(runtimeBinding({ runtime, runtimeProfileId, runtimeAccountId }),
+            this.#chatHostOptions(contract, true));
+        }
+        // Validation reasons from our parser describe the schema and contain no model output.
+        const reason = correct ? validationReason || code : null;
+        generated = await generate(command.operationId + (correct ? "-format-retry" : "-retry"), reason);
       }
       const { prompt: _prompt, targetThroughSeq: _target, windowTokens, ...coverage } = command.plan;
       const publish = view => {
-        deadline.signal.throwIfAborted();
-        this.#fenceRuntimeAccount(token);
+        checkOperation();
         const session = this.chatSessionStore.getSession(command.sessionKey);
         this.hookService?.observeSession(session, "context.checkpoint.before", command.operationId, { checkpointOperationId: command.operationId });
         view?.assertFilesCurrent?.();
@@ -10230,13 +10382,14 @@ class WorkRunCoordinator {
       this.#fence(token);
       if (error?.code === "RUNTIME_STOP_UNCONFIRMED") { this.#poison(error); throw error; }
       const cause = deadline.signal.aborted ? deadline.signal.reason : error;
-      const rawCode = ownDataErrorCode(cause) ?? ownDataErrorCode(error);
-      const code = codex ? CODEX_SUMMARY_ERROR_CODES[rawCode] ?? rawCode : rawCode;
+      const code = summaryGenerationErrorCode(cause, codex) ?? summaryGenerationErrorCode(error, codex);
       errorCode = ["CHECKPOINT_STALE", "CHECKPOINT_INVALID", "CHECKPOINT_SUMMARY_TOO_LARGE", "MODEL_ONLY_CANCELED", "MODEL_ONLY_ACCEPTANCE_UNKNOWN"].includes(code)
-        ? code : ["MEMORY_REVISION_CONFLICT", "MEMORY_READ_VIEW_STALE"].includes(code)
+        ? code : ["CONTEXT_SOURCE_STALE", "MEMORY_REVISION_CONFLICT", "MEMORY_READ_VIEW_STALE"].includes(code)
           ? "CHECKPOINT_STALE" : require("./product-context-protocol").compactionErrorCode({ code });
-      // The public code is generic; keep the Runtime's own code for diagnosis.
-      if (code && code !== errorCode) failure = { message: `Summary runtime failed with ${code}`, upstreamCode: code };
+      failure = runtimeFailureFromError(cause) ?? runtimeFailureFromError(error);
+      if (code && code !== errorCode) {
+        failure = { message: "Summary runtime failed with " + code, upstreamCode: code, ...failure };
+      }
       if (code === "MODEL_ONLY_TIMEOUT" && ["idle", "total"].includes(cause.timeoutKind)) {
         this.telemetry.record("runtime.stage", { runId: run.id, stage: "summary_timeout", reason: cause.timeoutKind,
           durationMs: cause.budgetMs, outcome: "error", code });
@@ -10246,13 +10399,17 @@ class WorkRunCoordinator {
       }
     } finally { deadline.close(); }
     this.#fence(token);
-    const yielded = maintenance?.controller.signal.aborted && !token.controller.signal.aborted;
-    if (yielded) { errorCode = null; failure = null; }
+    const canceled = (maintenance?.controller.signal.aborted || command.ownerSignal?.aborted)
+      && !token.controller.signal.aborted && errorCode !== null;
+    if (canceled) { errorCode = null; failure = null; }
     const barrier = this.compactionBarriers.get(command.sessionKey);
+    if (errorCode === "CHECKPOINT_STALE" && command.ownerRunId && barrier?.waitingRunId === command.ownerRunId) {
+      barrier.staleSource = true;
+    }
     if (errorCode === "PRODUCT_COMPACTION_TIMEOUT" && command.ownerRunId && barrier?.waitingRunId === command.ownerRunId) {
       barrier.error = errorCode;
     }
-    const status = yielded ? "canceled" : errorCode ? "failed" : "completed";
+    const status = canceled ? "canceled" : errorCode ? "failed" : "completed";
     this.dispatcher.transition(run.id, status, { errorCode });
     this.#appendTerminal(run.id, { status, resultSummary: null, errorCode, ...(failure ? { failure } : {}) });
     this.#releaseTerminalRun(run.id);
@@ -10408,7 +10565,7 @@ class WorkRunCoordinator {
         token,
         async () => {
           try {
-            const acquireOptions = this.#chatHostOptions(executionContract);
+            const acquireOptions = this.#chatHostOptions(executionContract, run.source === "compaction" && !manualCompact);
             const observed = this.runtimeManager.acquireObserved
               ? await this.runtimeManager.acquireObserved(binding, acquireOptions)
               : { handle: await this.runtimeManager.acquire(binding, acquireOptions), hostState: "unknown" };
@@ -10722,7 +10879,14 @@ class WorkRunCoordinator {
     });
   }
 
-  #chatHostOptions(executionContract) {
+  #chatHostOptions(executionContract, modelOnly = false) {
+    if (modelOnly && executionContract.runtime !== "codex") {
+      const permissionPolicy = { approvalPolicy: "never", sandbox: "read-only" };
+      const { runId, source, profileId, runtime, runtimeProfileId, runtimeAccountId, defaultModel, bindingId } = executionContract;
+      return { workspace: null, permissionPolicy, modelOnly: true,
+        executionContract: { runId, source, profileId, runtime, runtimeProfileId, runtimeAccountId, defaultModel, bindingId, workspace: null,
+          permissionPolicy, developerInstructions: "Summarize the supplied conversation data without tools or side effects." } };
+    }
     return {
       permissionPolicy: isUnifiedPermissionMode(executionContract.permissionMode) && executionContract.runtime !== "codex"
         ? executionContract.permissionPolicy : executionContract.runtimeHostPermissionPolicy,
@@ -11290,6 +11454,7 @@ class WorkRunCoordinator {
           }
           await this.beforeSessionSend({ operationId: command.operationId, sessionKey: command.sessionKey,
             prompt: command.prompt, ...(command.attachments?.length ? { attachments: command.attachments } : {}),
+            ...(command.expectedModel ? { expectedModel: command.expectedModel } : {}),
             ...(run.retryOf ? { preserveRuntimeSelection: true } : {}),
             queuedRunId: run.id, signal, assertCurrent: () => {
               signal.throwIfAborted();
@@ -11800,6 +11965,7 @@ class WorkRunCoordinator {
       this.#appendTranscript(runId, { id: transcriptEventId("native-context-seeded", runId), kind: "status", contextExcluded: true,
         content: { transcriptType: "context.native.seeded",
           scope: require("./context-transfer").maintenanceScope(session, contract), baseline: contract.contextRequest.nativeSeed,
+          ...(partial && contract.contextRequest.coverage > 0 ? { checkpointCoverage: contract.contextRequest.coverage } : {}),
           partial: partial === true } });
     } else if (state === "failed" && actionable) {
       this.#appendTranscript(runId, { id: transcriptEventId("native-context-incomplete", runId), kind: "status", contextExcluded: true,
@@ -12020,12 +12186,15 @@ class WorkRunCoordinator {
     return { content, proof: { version: 1, sourceIdentity, eventIds, digest } };
   }
 
-  #assertRecentHistoryCurrent(contract) {
+  // ownAppend names one record this send appended directly on top of the
+  // checked history ({ from, to } index digests); any other change is stale.
+  #assertRecentHistoryCurrent(contract, ownAppend = null) {
     const continuation = contract.contextRequest?.partialContinuation;
     const identity = continuation?.sourceIdentity ?? contract.contextRequest?.recentHistorySourceIdentity;
     if (!identity) return;
     const current = this.transcriptStore.getIndexSnapshot(contract.profileId, contract.transcriptSessionId);
-    if (current.sourceIdentity !== identity) {
+    if (current.sourceIdentity !== identity
+      && !(ownAppend?.from === identity && current.sourceIdentity === ownAppend.to)) {
       throw coordinatorError("CONTEXT_SOURCE_STALE", "会话历史在接续准备后变化");
     }
     if (continuation?.version === 1) {
@@ -12103,13 +12272,14 @@ class WorkRunCoordinator {
     const inspirationStatusId = suppliedNotes.length || profile.inspirationTopicId
       ? transcriptEventId("inspiration-context", token.runId, threadId) : null;
     let anchoredInspiration = false;
+    let ownHistoryAppend = null;
     let anchored = false;
     const stageRecallDelivery = context => memory?.stageFastRecallDelivery?.(
       this.dispatcher.getRun(token.runId), profile.contextSnapshotId, context);
     const checkAuthority = () => {
       this.#fenceRuntimeAccount(token);
       if (token.controller.signal.aborted) throw coordinatorError("WORK_RUN_COORDINATOR_STALE_RUN", "原请求已取消");
-      this.#assertRecentHistoryCurrent(profile);
+      this.#assertRecentHistoryCurrent(profile, ownHistoryAppend);
       if (knownNotes.length) {
         const run = this.dispatcher.getRun(token.runId);
         const owner = this.productStore.getAgentProfile(profile.profileId);
@@ -12149,9 +12319,14 @@ class WorkRunCoordinator {
       }
       if (inspirationStatusId && !anchoredInspiration) {
         if (!this.transcriptStore.getEvent(profile.profileId, session.id, inspirationStatusId)) {
-          this.#appendTranscript(token.runId, { id: inspirationStatusId, kind: "status", contextExcluded: true,
+          // The receipt advances the history identity that a later frame
+          // rechecks. Appends are synchronous, so it is the next record.
+          const checked = this.transcriptStore.getIndexSnapshot(profile.profileId, session.id);
+          const committed = this.#appendTranscript(token.runId, { id: inspirationStatusId, kind: "status", contextExcluded: true,
             content: { transcriptType: "inspiration.context.supplied", nativeSessionId: threadId, refs: suppliedNotes,
               ...(profile.inspirationTopicId ? { topicId: profile.inspirationTopicId } : {}) } });
+          if (committed) ownHistoryAppend = { from: checked.sourceIdentity,
+            to: this.transcriptStore.getIndexPrefixDigest(profile.profileId, session.id, checked.revision + 1) };
         }
         anchoredInspiration = true;
       }
