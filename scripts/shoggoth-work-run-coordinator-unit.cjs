@@ -6655,11 +6655,32 @@ test("Runtime shell 不能经批准绕过 Shoggoth System Host 产品工具", as
       { streamId: null, afterSeq: 0 },
       (event) => events.push(event),
     );
+    let deepNested = "open -a Calculator";
+    for (let depth = 0; depth < 5; depth += 1) {
+      deepNested = `sh -c ${JSON.stringify(deepNested)}`;
+    }
     const commands = [
       "/bin/zsh -lc \"open -a '夸克'\"",
       "/usr/bin/open -a Quark",
       "'/Applications/Quark.app/Contents/MacOS/Quark'",
       "osascript -e 'tell application \"Quark\" to activate'",
+      " ".repeat(65537) + "open -a Calculator",
+      deepNested,
+      "sh -c -- 'open -a Calculator'",
+      "dash -c 'open -a Calculator'",
+      "ksh -c -- 'open -a Calculator'",
+      "fish -c 'open -a Calculator'",
+      "echo `open -a Calculator`",
+      'echo "$(open -a Calculator)"',
+      "osascript <<'EOF'\ntell application \"Calculator\" to activate\nEOF",
+      "echo '1 + 1' | osascript",
+      "osascript -",
+      'eval "open -a Calculator"',
+      "command -p open -a Calculator",
+      "exec -- open -a Calculator",
+      "nohup -- open -a Calculator",
+      'echo "unclosed quote',
+      'echo "$(open -a Calculator"',
     ];
     for (const [index, command] of commands.entries()) {
       const response = await value.host.request("item/commandExecution/requestApproval", {
@@ -6683,36 +6704,43 @@ test("Runtime shell 不能经批准绕过 Shoggoth System Host 产品工具", as
     }
     assert.equal(events.some((event) => event.type === "approval"), false);
 
-    const ordinaryResponse = value.host.request("item/commandExecution/requestApproval", {
-      threadId: running.runtimeSessionRef?.sessionId,
-      turnId: running.runtimeTurnRef?.turnId,
-      itemId: "item-ordinary-command",
-      startedAtMs: 3_000,
-      environmentId: null,
-      command: "printf '%s' \"open -a Quark\"",
-      commandActions: null,
-      cwd: "/tmp/shoggoth-workspace",
-      reason: "print text",
-      approvalId: null,
-      networkApprovalContext: null,
-      proposedExecpolicyAmendment: null,
-      proposedNetworkPolicyAmendments: null,
-    }, "raw-ordinary-command");
-    ordinaryResponse.catch(() => {});
-    await waitUntil(
-      () => value.coordinator.getRun(running.id).status === "waiting_approval",
-      1_000,
-      "ordinary command approval",
-    );
-    const requestId = value.coordinator.getRun(running.id).waitingRequestId;
-    await value.coordinator.respondApproval({
-      operationId: "ordinary-command-deny",
-      runId: running.id,
-      requestId,
-      choice: "deny",
-    });
-    assert.deepEqual(await ordinaryResponse, { decision: "decline" });
-    assert.equal(events.filter((event) => event.type === "approval").length, 1);
+    const ordinaryCommands = [
+      "printf '%s' \"open -a Quark\"",
+      "echo '$(open -a Calculator)'",
+      "echo '`open -a Calculator`'",
+    ];
+    for (const [index, command] of ordinaryCommands.entries()) {
+      const ordinaryResponse = value.host.request("item/commandExecution/requestApproval", {
+        threadId: running.runtimeSessionRef?.sessionId,
+        turnId: running.runtimeTurnRef?.turnId,
+        itemId: `item-ordinary-command-${index}`,
+        startedAtMs: 3_000 + index,
+        environmentId: null,
+        command,
+        commandActions: null,
+        cwd: "/tmp/shoggoth-workspace",
+        reason: "print text",
+        approvalId: null,
+        networkApprovalContext: null,
+        proposedExecpolicyAmendment: null,
+        proposedNetworkPolicyAmendments: null,
+      }, `raw-ordinary-command-${index}`);
+      ordinaryResponse.catch(() => {});
+      await waitUntil(
+        () => value.coordinator.getRun(running.id).status === "waiting_approval",
+        1_000,
+        `ordinary command approval ${index}`,
+      );
+      const requestId = value.coordinator.getRun(running.id).waitingRequestId;
+      await value.coordinator.respondApproval({
+        operationId: `ordinary-command-deny-${index}`,
+        runId: running.id,
+        requestId,
+        choice: "deny",
+      });
+      assert.deepEqual(await ordinaryResponse, { decision: "decline" });
+    }
+    assert.equal(events.filter((event) => event.type === "approval").length, ordinaryCommands.length);
   } finally {
     await value.coordinator.close();
   }
