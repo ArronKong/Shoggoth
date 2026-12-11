@@ -32,8 +32,10 @@ for (const [pendingCommandsLocked, mcpCredentialsLocked] of [[false, false], [tr
   assert.equal(html.includes("is-healthy"), !locked);
   assert.ok(html.includes(`<h4>settings.${locked ? "serviceStopped" : "serviceRunning"}</h4>`));
   assert.equal(html.includes("settings.shoggothLocked"), locked);
+  assert.equal(html.includes('<details class="settings-service-details" open="">'), locked,
+    "service diagnostics expand automatically only when attention is required");
 }
-console.log("Service Settings readiness: PASS (4 lock combinations)");
+console.log("Service Settings readiness: PASS (4 lock combinations + collapsible diagnostics)");
 
 for (const error of [false, true]) {
   const base = { service: { healthy: false, pendingCommandsLocked: true, mcpCredentialsLocked: true,

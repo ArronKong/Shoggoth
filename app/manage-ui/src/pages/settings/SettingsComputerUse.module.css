@@ -1,6 +1,7 @@
 .section { min-width: 0; container: computerUse / inline-size; }
 .card { gap: 0; }
-.permission { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; align-items: center; gap: 16px; }
+.permission { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+.permission:has(> button) { grid-template-columns: 36px minmax(0, 1fr) auto auto; }
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--settings-muted-surface-1); font-size: 12px; white-space: nowrap; }
 .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .granted { color: var(--ui-success); }
