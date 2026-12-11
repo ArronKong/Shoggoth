@@ -45,6 +45,8 @@ function desktopFixture() {
   }
   const context = vm.createContext({
     ipcMain, Notification, process: { argv: [] }, mainWindow: windowFixture(),
+    appIsQuitting: false, serverOrigin: origin,
+    trustedRenderer: require("../app/desktop-model-operation-recovery-ipc").trustedRenderer,
     boardWidgetNavigation: { isBoardFrame: () => false }, desktopSystemIssues: null,
     desktopBoardWidgetIpc: { revokeOwner() {} },
     showNativeNotification: native.showNativeNotification,
@@ -62,7 +64,15 @@ function desktopFixture() {
   }
   attachNavigation();
   return { context, weak, sent, ipcMain, windowFixture,
-    notify(value = payload()) { assert.equal(handlers.get("openclaw:notify")({}, value), true); return weak.at(-1); },
+    notify(value = payload(), event = {}) {
+      const trustedEvent = {
+        sender: context.mainWindow.webContents,
+        senderFrame: context.mainWindow.webContents.mainFrame,
+        ...event,
+      };
+      assert.equal(handlers.get("openclaw:notify")(trustedEvent, value), true);
+      return weak.at(-1);
+    },
     ready(window = context.mainWindow, event = {}) {
       ipcMain.emit("openclaw:open-target-ready", { sender: window.webContents, senderFrame: window.webContents.mainFrame, ...event });
     },

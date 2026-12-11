@@ -18,7 +18,7 @@ const { revealHostPath } = require("./host-path-reveal");
 const { createDesktopSystemIssueReporter } = require("./desktop-system-issue");
 const { resolveDesktopProxyPort } = require("./desktop-dev-proxy-port");
 const { assertUiHostOpsCoverage } = require("./host-capability-manifest");
-const { scanInstalledClis, resolveCliVersion } = require("./cli-scanner");
+const { scanInstalledClis, resolveCliVersion, createCliExecutionGate } = require("./cli-scanner");
 const { startProxyGateway } = require("./core/proxy-gateway");
 const { HermesBackend, agentIdForProfile } = require("./core/hermes-backend");
 const { ShoggothBackend } = require("./core/shoggoth-backend");
@@ -293,6 +293,7 @@ let desktopTelemetryIpc = null;
 let appUpdateController = null;
 let desktopBackendQuitGate = null;
 const boardWidgetNavigation = createBoardWidgetNavigationGuard();
+const cliExecutionGate = createCliExecutionGate();
 
 // Config read/write/ensure delegate to the shared store (config-store.js), which
 // owns the schema (gatewayUrl/token/locale + hermesMode/hermesRemotes).
@@ -851,10 +852,17 @@ function buildMenu() {
 // preload can seed localStorage["openclaw.i18n.locale"] without re-doing the
 // system fallback logic.
 ipcMain.on("openclaw:get-config", (event) => {
+  if (appIsQuitting || !trustedRenderer(event, () => mainWindow, () => serverOrigin)) {
+    event.returnValue = null;
+    return;
+  }
   const cfg = readConfig();
   event.returnValue = {
-    ...cfg,
+    theme: cfg.theme,
+    locale: cfg.locale,
     effectiveLocale: resolveLocale(cfg.locale),
+    disabledBackends: Array.isArray(cfg.disabledBackends) ? [...cfg.disabledBackends] : [],
+    gatewayUrl: cfg.gatewayUrl,
     proxyUrl: gatewayProxyUrl,
   };
 });
@@ -923,10 +931,21 @@ const desktopBoardWidgetIpc = registerDesktopBoardWidgetIpc({
   navigationGuard: boardWidgetNavigation,
 });
 
-ipcMain.handle("openclaw:scan-cli-tools", async () => {
+ipcMain.handle("openclaw:scan-cli-tools", async (event) => {
+  const isCurrent = () => !appIsQuitting && trustedRenderer(event, () => mainWindow, () => serverOrigin);
+  if (!isCurrent()) {
+    return { ok: false, error: "Untrusted renderer", tools: [], scannedAt: Date.now() };
+  }
   try {
     await loginShellEnvReady;
+    if (!isCurrent()) {
+      return { ok: false, error: "Untrusted renderer", tools: [], scannedAt: Date.now() };
+    }
     const tools = await scanInstalledClis();
+    cliExecutionGate.remember(tools);
+    if (!isCurrent()) {
+      return { ok: false, error: "Untrusted renderer", tools: [], scannedAt: Date.now() };
+    }
     return { ok: true, tools, scannedAt: Date.now() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -934,19 +953,40 @@ ipcMain.handle("openclaw:scan-cli-tools", async () => {
   }
 });
 
-ipcMain.handle("openclaw:resolve-cli-version", async (_event, cliPath) => {
+ipcMain.handle("openclaw:resolve-cli-version", async (event, cliPath) => {
+  const isCurrent = () => !appIsQuitting && trustedRenderer(event, () => mainWindow, () => serverOrigin);
+  if (!isCurrent()) {
+    return { ok: false, error: "Untrusted renderer", version: null };
+  }
   const target = typeof cliPath === "string" ? cliPath.trim() : "";
   if (!target) {
     const locale = resolveLocale(readConfig().locale);
-    return { ok: false, error: nativeT(locale, "settings.missingPath") };
+    return { ok: false, error: nativeT(locale, "settings.missingPath"), version: null };
   }
+  let release = null;
   try {
     await loginShellEnvReady;
-    const version = await resolveCliVersion(target);
+    if (!isCurrent()) {
+      return { ok: false, error: "Untrusted renderer", version: null };
+    }
+    const tool = cliExecutionGate.resolve(target);
+    if (!tool) {
+      return { ok: false, error: "CLI path not in latest scan", version: null };
+    }
+    release = cliExecutionGate.acquire();
+    if (!release) {
+      return { ok: false, error: "too many CLI executions", version: null };
+    }
+    const version = await resolveCliVersion(tool.path);
+    if (!isCurrent()) {
+      return { ok: false, error: "Untrusted renderer", version: null };
+    }
     return { ok: true, version };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, error: message, version: null };
+  } finally {
+    release?.();
   }
 });
 
@@ -1003,7 +1043,8 @@ async function openProactiveNotice(id) {
     agentId: profile.agentId, sessionKey: notice.sessionKey } });
 }
 
-ipcMain.handle("openclaw:notify", (_event, opts) => {
+ipcMain.handle("openclaw:notify", (event, opts) => {
+  if (appIsQuitting || !trustedRenderer(event, () => mainWindow, () => serverOrigin)) return false;
   const o = opts && typeof opts === "object" ? opts : {};
   const category = typeof o.category === "string" ? o.category : "";
   if (!["chat", "cron", "task", "proactive"].includes(category)) return false;
@@ -1455,6 +1496,7 @@ if (!gotLock) {
       authResolver,
       modelChangeCoordinator,
       workAdmissionGate,
+      cliExecutionGate,
     });
 
     if (process.env.UI_DEV_URL) {

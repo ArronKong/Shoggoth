@@ -26,7 +26,13 @@ const {
   ensureAssetDirectory, migrateLegacyDesktopAssets,
 } = require("./desktop-assets");
 const { createDefaultAgentAvatarPool, listAgentAvatarPresets, resolveAgentAvatarPreset } = require("./default-agent-avatar-pool");
-const { scanInstalledClis, resolveCliVersion, resolveCliInfo, CLI_CATEGORIES } = require("./cli-scanner");
+const {
+  scanInstalledClis,
+  resolveCliVersion,
+  resolveCliInfo,
+  CLI_CATEGORIES,
+  createCliExecutionGate,
+} = require("./cli-scanner");
 const { detectOpenclawHost, startOpenclawGateway } = require("./openclaw-host");
 const { browseOpenclawGateways } = require("./core/mdns-browser");
 const { attachChatBroker, CHAT_WS_PATH, isAllowedBrowserOrigin } = require("./core/chat-broker");
@@ -66,7 +72,6 @@ const {
 } = require("./core/session-board-projection");
 
 const WS_CLOSE_GRACE_MS = 100;
-const CLI_EXECUTION_LIMIT = 2;
 /**
  * REST 数据面统一从 active 集合取后端。最后的 Map 回退只服务不实现
  * BackendRegistry 接口的轻量测试桩；生产 registry 必须经过 disabled gate。
@@ -85,52 +90,6 @@ function hasAgentScopedSkills(backend) {
     // A broken capability descriptor cannot prove that profile-less access is safe.
     return true;
   }
-}
-
-function canonicalExecutablePath(candidate) {
-  if (typeof candidate !== "string" || !path.isAbsolute(candidate)) return null;
-  try {
-    const canonical = fs.realpathSync.native(candidate);
-    const stat = fs.statSync(canonical);
-    fs.accessSync(canonical, fs.constants.X_OK);
-    return stat.isFile() ? canonical : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 每个 loopback server 独立维护最近一次 /cli 扫描的可执行文件白名单。 */
-function createCliExecutionGate() {
-  let allowlist = new Map();
-  let active = 0;
-  return {
-    remember(tools) {
-      const next = new Map();
-      for (const tool of Array.isArray(tools) ? tools : []) {
-        const canonical = canonicalExecutablePath(tool?.path);
-        if (!canonical || next.has(canonical)) continue;
-        next.set(canonical, {
-          name: String(tool?.name || path.basename(canonical)),
-          path: canonical,
-        });
-      }
-      allowlist = next;
-    },
-    resolve(candidate) {
-      const canonical = canonicalExecutablePath(candidate);
-      return canonical ? allowlist.get(canonical) || null : null;
-    },
-    acquire() {
-      if (active >= CLI_EXECUTION_LIMIT) return null;
-      active += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        active -= 1;
-      };
-    },
-  };
 }
 
 function closeWebSocketServer(wss) {
@@ -4478,6 +4437,7 @@ function startStaticServer(
     authResolver,
     modelChangeCoordinator,
     workAdmissionGate,
+    cliExecutionGate: providedCliExecutionGate,
     homeDir = os.homedir(),
     userDataRoot,
     packaged = false,
@@ -4505,7 +4465,7 @@ function startStaticServer(
     migrateLegacyDesktopAssets(assetPaths);
     assetsMigrated = true;
   }
-  const cliExecutionGate = createCliExecutionGate();
+  const cliExecutionGate = providedCliExecutionGate || createCliExecutionGate();
   const attachmentRevealer = typeof hostOps?.reveal === "function"
     ? createChatAttachmentRevealer((file) => hostOps.reveal(file)) : null;
   const { GoogleWorkspaceSetup } = require("./google-workspace-setup");

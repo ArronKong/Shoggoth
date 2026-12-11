@@ -9,10 +9,6 @@
 //    desktop app the page is served by our loopback static server, so that
 //    default would wrongly point at our own server. On first run we seed the
 //    user's configured gateway URL into the UI's persisted-settings key.
-//  - The gateway TOKEN is stored by the UI in sessionStorage *by design*
-//    ("auth is intentionally in-memory only"), so it is lost on every app
-//    quit. For a desktop app we re-seed it from userData on every load so the
-//    connection survives restarts.
 //  - The UI ships an i18n module that reads localStorage["openclaw.i18n.locale"]
 //    on boot. We seed that key from our config.locale so the desktop language
 //    switch (Gateway settings dialog / menu) drives the official UI's strings,
@@ -22,25 +18,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const SETTINGS_LEGACY_KEY = "openclaw.control.settings.v1";
 const SETTINGS_KEY_PREFIX = "openclaw.control.settings.v1:";
-const TOKEN_KEY_PREFIX = "openclaw.control.token.v1:";
 const I18N_LOCALE_KEY = "openclaw.i18n.locale";
-
-/** Mirror of storage.ts normalizeGatewayTokenScope (pinned upstream). */
-function normalizeGatewayTokenScope(gatewayUrl) {
-  const trimmed = (gatewayUrl || "").trim();
-  if (!trimmed) {
-    return "default";
-  }
-  try {
-    const base = `${location.protocol}//${location.host}${location.pathname || "/"}`;
-    const parsed = new URL(trimmed, base);
-    const pathname =
-      parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "") || parsed.pathname;
-    return `${parsed.protocol}//${parsed.host}${pathname}`;
-  } catch {
-    return trimmed;
-  }
-}
 
 function applyConfig(config) {
   const gatewayUrl = (config && config.gatewayUrl ? String(config.gatewayUrl) : "").trim();
@@ -49,7 +27,6 @@ function applyConfig(config) {
   // gateway (gatewayUrl) and injects foreign agents. Fall back to the direct
   // gateway only if the proxy URL is somehow missing.
   const gatewayForUi = proxyUrl || gatewayUrl;
-  const token = config && config.token ? String(config.token) : "";
   // effectiveLocale comes from main and already collapsed "" → system fallback.
   const effectiveLocale =
     config && typeof config.effectiveLocale === "string" ? config.effectiveLocale : "";
@@ -88,23 +65,16 @@ function applyConfig(config) {
     } catch {
       /* best-effort */
     }
-    // Re-seed token every launch (sessionStorage is cleared on quit), scoped to
-    // the proxy URL the UI now connects to. The token still reaches the real
-    // gateway via the proxy's transparent handshake passthrough.
-    if (token) {
-      try {
-        const key = `${TOKEN_KEY_PREFIX}${normalizeGatewayTokenScope(gatewayForUi)}`;
-        sessionStorage.setItem(key, token);
-      } catch {
-        /* best-effort */
-      }
-    }
   }
 }
 
-let currentConfig = { gatewayUrl: "", token: "", locale: "", effectiveLocale: "" };
+let currentConfig = { gatewayUrl: "", locale: "", effectiveLocale: "" };
 try {
-  currentConfig = ipcRenderer.sendSync("openclaw:get-config") || currentConfig;
+  const rawConfig = ipcRenderer.sendSync("openclaw:get-config");
+  if (rawConfig && typeof rawConfig === "object") {
+    const { token: _ignoredToken, ...safeConfig } = rawConfig;
+    currentConfig = safeConfig;
+  }
 } catch {
   /* main not ready — non-fatal */
 }
