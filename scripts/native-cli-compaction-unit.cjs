@@ -558,12 +558,15 @@ test("a thread's historical scope starts after a recent-originals seed and cover
   const { historicalScopeStart, maintenanceScope } = require("../app/agent-service/context-transfer");
   const scope = maintenanceScope({ runtimeSessionId: "native-1", runtimeBindingId: "binding-1" },
     { runtime: "codex", runtimeProfileId: "profile-1", runtimeAccountId: "account-1" });
-  const seeded = (seq, partial, throughSeq) => ({ seq, contextExcluded: true, kind: "status", content: {
-    transcriptType: "context.native.seeded", scope, partial, baseline: { usedTokens: 1, throughSeq, operationId: "op" } } });
+  const seeded = (seq, partial, throughSeq, checkpointCoverage = 0) => ({ seq, contextExcluded: true, kind: "status", content: {
+    transcriptType: "context.native.seeded", scope, partial, checkpointCoverage,
+    baseline: { usedTokens: 1, throughSeq, operationId: "op" } } });
   const user = seq => ({ seq, kind: "user", content: { text: "u" } });
   assert.equal(historicalScopeStart([user(1), user(2), seeded(4, true, 2), user(3)], scope), 2,
     "the seed record lands after the new thread's first user message");
   assert.equal(historicalScopeStart([user(1), seeded(3, false, 1)], scope), 0, "a complete seed may hold every source");
+  assert.equal(historicalScopeStart([user(1), seeded(4, true, 3, 1)], scope), 0,
+    "a partial seed with a checkpoint may still hold earlier facts");
   assert.equal(historicalScopeStart([user(1)], scope), 0);
   assert.equal(historicalScopeStart([seeded(3, true, 1)], { ...scope, nativeSessionId: "other" }), 0, "another thread's seed");
 });
