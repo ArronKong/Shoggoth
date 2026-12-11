@@ -24,12 +24,30 @@
 // message — React rewrites the bubble's innerHTML on every delta — isn't mounted
 // mid-stream and restarted repeatedly.
 
+import {
+  CHAT_WIDGET_PROMPT_RATE_WINDOW_MS,
+  consumeChatWidgetPromptRate,
+  isOwnedChatWidgetWindowMessage,
+  normalizeChatWidgetPrompt,
+} from "./chatWidget";
+
 let installed = false;
 let sendPromptHandler: ((text: string, scope: string) => void) | null = null;
 let currentScope: string | null = null;
+const promptTimestampsByScope = new Map<string, number[]>();
+
+function pruneExpiredPromptBuckets(now: number): void {
+  const cutoff = now - CHAT_WIDGET_PROMPT_RATE_WINDOW_MS;
+  for (const [scope, timestamps] of promptTimestampsByScope) {
+    if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
+      promptTimestampsByScope.delete(scope);
+    }
+  }
+}
 
 export function setHtmlArtifactScope(scope: string | null): void {
   currentScope = scope;
+  pruneExpiredPromptBuckets(Date.now());
   document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach(el => {
     if (el.dataset.htmlScope === scope) return;
     el.querySelector("iframe.chat-html-frame")?.remove();
@@ -48,7 +66,6 @@ const MOUNT_SETTLE_MS = 350;
 const MIN_H = 60;
 const MAX_H = 2400;
 const INITIAL_H = 220;
-const SENDPROMPT_MAX = 4000;
 
 // CDN allowlist mirrors the real host. connect-src 'none' blocks all fetch/XHR/WS.
 const CDN = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com";
@@ -219,10 +236,28 @@ export function installHtmlArtifacts(): void {
         }
       });
     } else if (d.__chatHtmlArtifact === "sendPrompt") {
-      const fromOurFrame = Array.from(frames).find((f) => f.contentWindow === e.source
-        && currentScope !== null && f.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope === currentScope);
-      const text = String(d.text ?? "").slice(0, SENDPROMPT_MAX).trim();
-      if (fromOurFrame && currentScope && text && sendPromptHandler) sendPromptHandler(text, currentScope);
+      if (!currentScope || !sendPromptHandler) return;
+      const fromOurFrame = Array.from(frames).find((f) =>
+        f.contentWindow !== null
+        && isOwnedChatWidgetWindowMessage(e.source, e.origin, f.contentWindow)
+        && f.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope === currentScope,
+      );
+      if (!fromOurFrame) return;
+      const text = normalizeChatWidgetPrompt(d.text, {
+        documentVisible: document.visibilityState === "visible",
+        documentFocused: document.hasFocus(),
+        frameFocused: document.activeElement === fromOurFrame,
+        userActivated: typeof navigator !== "undefined" && navigator.userActivation?.isActive === true,
+      });
+      if (!text) return;
+      let timestamps = promptTimestampsByScope.get(currentScope);
+      if (!timestamps) {
+        timestamps = [];
+        promptTimestampsByScope.set(currentScope, timestamps);
+      }
+      if (consumeChatWidgetPromptRate(timestamps, Date.now())) {
+        sendPromptHandler(text, currentScope);
+      }
     }
   });
 
