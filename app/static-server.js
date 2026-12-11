@@ -282,6 +282,22 @@ function contentTypeFor(filePath) {
   return CONTENT_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream";
 }
 
+const SANDBOXED_MEDIA_HEADERS = Object.freeze({
+  "Content-Security-Policy": "default-src 'none'; sandbox",
+  "X-Content-Type-Options": "nosniff",
+  "Cross-Origin-Resource-Policy": "same-origin",
+});
+
+// Shared response headers for user-controlled and agent-controlled media routes
+// so active formats such as SVG cannot execute scripts or access the loopback
+// Control UI origin while remaining renderable in same-origin <img> tags.
+function sandboxedMediaHeaders(extraHeaders = {}) {
+  return {
+    ...extraHeaders,
+    ...SANDBOXED_MEDIA_HEADERS,
+  };
+}
+
 // Map a single-segment agent id to its avatar file, trying known image
 // extensions. New assets win across extensions; legacy reads keep avatars visible
 // if migration is temporarily blocked (for example, by a full disk).
@@ -840,15 +856,12 @@ async function handleManagedAgentFiles(req, res, backend, agentId, segments, que
       const rangeHeader = video ? req.headers.range : null;
       const range = rangeHeader ? parseSingleByteRange(rangeHeader, bytes.length) : null;
       const encoded = encodeURIComponent(file.name).replace(/['()*]/gu, character => "%" + character.charCodeAt(0).toString(16));
-      const headers = {
+      const headers = sandboxedMediaHeaders({
         "Content-Type": mime || "application/octet-stream",
         "Content-Disposition": `${mime ? "inline" : "attachment"}; filename*=UTF-8''${encoded}`,
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "Cross-Origin-Resource-Policy": "same-origin",
         "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
         ...(video ? { "Accept-Ranges": "bytes" } : {}),
-      };
+      });
       if (rangeHeader && !range) {
         res.writeHead(416, { ...headers, "Content-Range": `bytes */${bytes.length}`, "Content-Length": 0 });
         return res.end();
@@ -1300,10 +1313,16 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
             ({ start, end } = bounds);
           }
           const { CHUNK_BYTES } = require("./agent-service/inspiration-media");
-          const headers = { "Content-Type": attachment.mimeType, "Content-Length": end - start + 1,
-            ...(!/^(image|video|audio)\//u.test(attachment.mimeType) ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, c => '%' + c.charCodeAt(0).toString(16))}` } : {}),
-            "X-Content-Type-Options": "nosniff", "Cache-Control": attachment.local ? "no-store" : "private, max-age=31536000, immutable", "Accept-Ranges": "bytes",
-            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}) };
+          const forceAttachment = !/^(image|video|audio)\//u.test(attachment.mimeType)
+            || /^image\/svg\+xml\b/iu.test(attachment.mimeType);
+          const headers = sandboxedMediaHeaders({
+            "Content-Type": attachment.mimeType,
+            "Content-Length": end - start + 1,
+            ...(forceAttachment ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, c => '%' + c.charCodeAt(0).toString(16))}` } : {}),
+            "Cache-Control": attachment.local ? "no-store" : "private, max-age=31536000, immutable",
+            "Accept-Ranges": "bytes",
+            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}),
+          });
           async function* mediaChunks() {
             for (let offset = Math.floor(start / CHUNK_BYTES) * CHUNK_BYTES; !res.destroyed && offset <= end; offset += CHUNK_BYTES) {
               const chunk = offset === 0 ? first : await registry.readInspirationMedia({ id, offset, ...preview });
@@ -4194,7 +4213,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
         ".webp": "image/webp", ".svg": "image/svg+xml", ".heic": "image/heic",
       }[ext] || "application/octet-stream";
-      res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store" });
+      res.writeHead(200, sandboxedMediaHeaders({ "Content-Type": mime, "Cache-Control": "no-store" }));
       fs.createReadStream(resolved.absPath)
         .on("error", () => { try { res.destroy(); } catch { /* closing */ } })
         .pipe(res);
@@ -4682,22 +4701,22 @@ function startStaticServer(
           res.end();
           return;
         }
-        res.writeHead(206, {
+        res.writeHead(206, sandboxedMediaHeaders({
           "Content-Type": contentTypeFor(filePath),
           "Content-Length": end - start + 1,
           "Content-Range": `bytes ${start}-${end}/${bgStat.size}`,
           "Accept-Ranges": "bytes",
           "Cache-Control": "no-cache",
-        });
+        }));
         fs.createReadStream(filePath, { start, end }).pipe(res);
         return;
       }
-      res.writeHead(200, {
+      res.writeHead(200, sandboxedMediaHeaders({
         "Content-Type": contentTypeFor(filePath),
         "Content-Length": bgStat.size,
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-cache",
-      });
+      }));
       if (req.method === "HEAD") {
         res.end();
         return;
@@ -4734,11 +4753,11 @@ function startStaticServer(
         res.end("Not Found");
         return;
       }
-      res.writeHead(200, {
+      res.writeHead(200, sandboxedMediaHeaders({
         "Content-Type": contentTypeFor(avatarPath),
         "Content-Length": avatarStat.size,
         "Cache-Control": "no-cache",
-      });
+      }));
       fs.createReadStream(avatarPath).pipe(res);
       return;
     }
@@ -4766,11 +4785,11 @@ function startStaticServer(
         res.end("Not Found");
         return;
       }
-      res.writeHead(200, {
+      res.writeHead(200, sandboxedMediaHeaders({
         "Content-Type": contentTypeFor(mediaPath),
         "Content-Length": mediaStat.size,
         "Cache-Control": "no-cache",
-      });
+      }));
       fs.createReadStream(mediaPath).pipe(res);
       return;
     }
