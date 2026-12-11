@@ -1,8 +1,9 @@
 import { backendTelemetryType, measureTelemetry, restoreChatTelemetryOperation, retainTelemetryOperation, runtimeTelemetryType, startTelemetryOperation,
   telemetryCount, telemetryList, telemetryModel, useTelemetryOperations, useTelemetrySnapshot, type TelemetryOperation } from "../lib/productTelemetry";
-import { Fragment, Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type Dispatch, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SetStateAction, type WheelEvent } from "react";
+import { Fragment, Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SetStateAction, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Menu } from "@base-ui/react/menu";
+import { ContextMenu } from "@base-ui/react/context-menu";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import "../i18n/chatArtifactsResources";
@@ -174,6 +175,7 @@ import {
   type SessionBoardViewMode,
 } from "./chat-session-board/sessionBoardModel";
 import FusionLoader from "../components/FusionLoader";
+import MediaThumbnailButton from "../components/MediaThumbnailButton";
 import ChatLiveActivityBubble from "../components/ChatLiveActivityBubble";
 import ChatTypingText from "../components/ChatTypingText";
 import { getTurnProcessStats, TurnProcessSummary } from "../components/TurnTimeline/TurnProcess";
@@ -3051,11 +3053,12 @@ const ChatThreadView = memo(function ChatThreadView({
                 {m.images?.length ? (
                   <div className="chat-att-row">
                     {keyedImages.map(({ item: src, key: imageRenderKey }, imageIndex) => (
-                      <img
+                      <MediaThumbnailButton
                         key={imageRenderKey}
-                        className="chat-att-thumb"
+                        kind="image"
                         src={src}
-                        alt=""
+                        label={t("chat.imageAttachmentOpen")}
+                        mediaClassName="chat-att-thumb"
                         onContextMenu={e => openMenu?.(e, g, undefined, messageImage(m, src, imageIndex))}
                         onClick={() => setLightbox?.({ src, kind: "image" })}
                       />
@@ -3068,22 +3071,18 @@ const ChatThreadView = memo(function ChatThreadView({
                       // 视频（带 src）= 可播放的预览窗，点击进 lightbox；
                       // 其余（含大到没缓存 src 的视频）= 文件 chip。
                       f.kind === "video" && f.src ? (
-                        <span
+                        <MediaThumbnailButton
                           key={fileRenderKey}
-                          className="chat-att-videowrap"
+                          kind="video"
+                          src={f.src}
+                          label={t("chat.publishedVideoPlay", { name: f.name })}
                           title={attachmentChipTitle(f)}
+                          className="chat-att-videowrap"
+                          mediaClassName="chat-att-thumb chat-att-video"
+                          playClassName="chat-att-play"
                           onContextMenu={e => openMenu?.(e, g, undefined, messageFile(m, f))}
                           onClick={() => setLightbox?.({ src: f.src as string, kind: "video" })}
-                        >
-                          <video
-                            className="chat-att-thumb chat-att-video"
-                            src={f.src}
-                            preload="metadata"
-                            muted
-                            playsInline
-                          />
-                          <span className="chat-att-play">▶</span>
-                        </span>
+                        />
                       ) : (
                         <ChatFileButton key={fileRenderKey} name={f.name}
                           title={`${t("chat.artifactsRevealInFolder")} · ${attachmentChipTitle(f)}`}
@@ -3306,13 +3305,14 @@ const ChatThreadView = memo(function ChatThreadView({
                     {media.srcs.length ? (
                       <div className="chat-att-row">
                         {keyedChatChildren(m, "media", media.srcs).map(({ item: src, key: mediaRenderKey }) => (
-                          <img
-                        key={mediaRenderKey}
-                        className="chat-att-thumb"
-                        src={src}
-                        alt=""
-                        onClick={() => setLightbox?.({ src, kind: "image" })}
-                      />
+                          <MediaThumbnailButton
+                            key={mediaRenderKey}
+                            kind="image"
+                            src={src}
+                            label={t("chat.imageAttachmentOpen")}
+                            mediaClassName="chat-att-thumb"
+                            onClick={() => setLightbox?.({ src, kind: "image" })}
+                          />
                         ))}
                       </div>
                     ) : null}
@@ -3951,7 +3951,6 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     continuationOwnerScope?: string;
     fromLink?: boolean;
   } | null>(null);
-  const [agentMenu, setAgentMenu] = useState<{ x: number; y: number; agent: GroupCandidateAgent } | null>(null);
   const [createDialog, setCreateDialog] = useState<
     { kind: "agent"; backendId: string } | { kind: "group"; initial?: GroupCandidateAgent } | null
   >(null);
@@ -12029,23 +12028,31 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
             // 点击统一使用 g.targetKey，列表位置独立按真实消息时间排序。
             const previewKey = g.previewKey || rep.key;
             const rowTime = g.rowTime;
-            return (
+            const backendId = backendOfKnownAgent(g.agentId);
+            const canCreateGroupFromAgent = GROUP_MEMBER_BACKEND_IDS.has(backendId);
+            const agentButton = (
               <button
-                key={item.key}
+                type="button"
+                key={groupChatEnabled ? undefined : item.key}
                 className={!activeGroupId && isActive ? "chat-agent is-active" : "chat-agent"}
+                aria-haspopup={groupChatEnabled ? "menu" : undefined}
                 onClick={() => {
                   setOpenGroup(null);
                   const key = g.targetKey || rep.key;
                   setOpenBackgroundTask(g.backgroundTaskId ? { key, taskId: g.backgroundTaskId } : null);
                   void openSession(key);
                 }}
-                onContextMenu={(e) => {
-                  // 右键菜单目前只有「创建群组」；群功能关闭时不弹。
-                  if (!groupChatEnabled) return;
-                  e.preventDefault();
-                  setAgentMenu({ x: e.clientX, y: e.clientY,
-                    agent: { backendId: backendOfKnownAgent(g.agentId), agentId: g.agentId, name } });
-                }}
+                onKeyDown={groupChatEnabled ? (event) => {
+                  if (event.target !== event.currentTarget || (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))) return;
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: rect.left + 16,
+                    clientY: rect.top + 16,
+                  }));
+                } : undefined}
                 title={g.agentId}
               >
                 <AgentAvatarView agentId={g.agentId} name={name} className="chat-agent__avatar" version={avatarVersion} />
@@ -12075,6 +12082,26 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                   </span>
                 </span>
               </button>
+            );
+            if (!groupChatEnabled) return agentButton;
+            return (
+              <ContextMenu.Root key={item.key}>
+                <ContextMenu.Trigger render={agentButton} />
+                <ContextMenu.Portal>
+                  <ContextMenu.Positioner className="chat-aside__menu-positioner" collisionPadding={8}>
+                    <ContextMenu.Popup className="chat-ctxmenu chat-ctxmenu--agent ui-floating-surface">
+                      <ContextMenu.Item
+                        className="chat-ctxmenu__item"
+                        disabled={!canCreateGroupFromAgent}
+                        title={!canCreateGroupFromAgent ? t("groupChat.unsupportedBackend") : undefined}
+                        onClick={() => setCreateDialog({ kind: "group", initial: { backendId, agentId: g.agentId, name } })}
+                      >
+                        <span>{t("groupChat.createFromAgent")}</span>
+                      </ContextMenu.Item>
+                    </ContextMenu.Popup>
+                  </ContextMenu.Positioner>
+                </ContextMenu.Portal>
+              </ContextMenu.Root>
             );
           })}
         </div>
@@ -12434,26 +12461,6 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       </section>
     </div>
     </GroupMemberConnectionContext.Provider>
-    {/* 右键菜单：提升到 Fragment 顶层（.chat-shell 外）供普通/沉浸两模式共用——
-        position:fixed + state 驱动，DOM 位置不影响视觉；z 抬到沉浸层(1000)之上
-        （ChatPage.css .chat-ctxmenu* 1199/1200）。 */}
-    {agentMenu && (
-      <>
-        <div className="chat-ctxmenu__backdrop" onClick={() => setAgentMenu(null)} onWheel={() => setAgentMenu(null)}
-          onContextMenu={(e) => { e.preventDefault(); setAgentMenu(null); }} />
-        <div className="chat-ctxmenu chat-ctxmenu--agent ui-floating-surface" style={{
-          "--chat-ctxmenu-x": `${agentMenu.x}px`,
-          top: Math.min(agentMenu.y, window.innerHeight - 80),
-        } as CSSProperties}>
-          <button type="button" className="chat-ctxmenu__item"
-            disabled={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)}
-            title={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId) ? t("groupChat.unsupportedBackend") : undefined}
-            onClick={() => { setCreateDialog({ kind: "group", initial: agentMenu.agent }); setAgentMenu(null); }}>
-            <span>{t("groupChat.createFromAgent")}</span>
-          </button>
-        </div>
-      </>
-    )}
     {creatingBackend && <Suspense fallback={null}>
       <AgentCreateModal key={creatingBackend.id} descriptor={creatingBackend}
         onClose={() => setCreateDialog(null)}

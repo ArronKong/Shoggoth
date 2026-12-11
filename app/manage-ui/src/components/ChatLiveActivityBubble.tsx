@@ -39,10 +39,16 @@ export default function ChatLiveActivityBubble({ preview, onOpen, className, gla
 
   return (
     <div className={`${className} ${hasActivity ? "is-activity-loading" : "is-streaming"} ${styles.bubble}`}
-      data-live-activity-bubble={hasActivity ? "activity" : "waiting"} data-glass-panel={glass || undefined} data-activity-phase={activityPhase}
-      onClick={onOpen && (event => {
-        if (event.target instanceof Element && !event.target.closest("[data-chat-activity-preview]")) onOpen();
-      })}>
+      data-live-activity-bubble={hasActivity ? "activity" : "waiting"} data-glass-panel={glass || undefined} data-activity-phase={activityPhase}>
+      {onOpen && (
+        <button
+          type="button"
+          className={styles.openTrigger}
+          onClick={onOpen}
+          aria-label={t("turnLab.processOpen")}
+          aria-haspopup="dialog"
+        />
+      )}
       <div className={styles.indicator}>
         <FusionLoader size="sm" ariaLabel={t("chat.liveStatus.running")} preserveBallEdges />
       </div>
