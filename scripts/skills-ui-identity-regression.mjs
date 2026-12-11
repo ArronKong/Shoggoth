@@ -146,8 +146,8 @@ try {
           'the catalog must request all Agents');
         assert.equal(globalThis.calls.find(call => call.method === 'page').options.status, '',
           'the catalog must ignore saved status filters');
-        assert.equal(renderer.root.findAllByType('filter-tabs-fixture').length, 0);
-        assert.equal(renderer.root.findAllByType('search-fixture').length, 0);
+        assert.equal(renderer.root.findAllByType('filter-tabs-fixture').length, 1);
+        assert.equal(renderer.root.findAllByType('search-fixture').length, 1);
         assert.equal(renderer.root.findAllByType('select-fixture').length, 0);
         assert.equal(renderer.root.findAllByType('learned-detail-fixture').length, 0,
           'the automatic learning card must not be mounted');
@@ -285,7 +285,7 @@ try {
         assert.equal(cards().length, 73, 'stale catalog revisions must restart from a consistent snapshot');
         assert.equal(globalThis.calls.findLast(call => call.method === 'page').options.pageIndex, 0);
         assert.equal(cards()[0].props.title, 'scale-0000');
-        assert.equal(renderer.root.findAllByType('search-fixture').length, 0);
+        assert.equal(renderer.root.findAllByType('search-fixture').length, 1);
         await act(async () => renderer.unmount());
 
         for (const backend of ['openclaw', 'hermes']) {

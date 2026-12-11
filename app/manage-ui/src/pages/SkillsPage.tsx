@@ -17,11 +17,14 @@ import {
 import { usePageCache } from "../lib/usePageCache";
 import { useRegisterPageRefresh, useRegisterPageLoading } from "../lib/page-refresh";
 import BackendTabs from "../components/BackendTabs";
+import FilterTabs from "../components/FilterTabs";
+import SearchCapsule from "../components/SearchCapsule";
 import Modal from "../components/Modal";
 import ChatMarkdown from "../components/ChatMarkdown";
 import { useBackendCatalog, useBackendState } from "../lib/backends";
 import { Field, Switch, TextArea, TextInput } from "../components/Field";
 import { useConfirm, useToast } from "../components/ui";
+import { matchesExternalSkill, sanitizeSkillQuery, type SkillStatusFilter } from "../lib/catalogFilter";
 import { markdownCodeBlock, splitSkillDocument } from "../lib/skillDocument";
 import { skillIdentity } from "../lib/skillIdentity";
 import styles from "./SkillsPage.module.css";
@@ -54,6 +57,9 @@ export default function SkillsPage() {
   const isNativeSkills = activeBackendDescriptor?.surfaces.agentHarness === true;
   const backendName = activeBackendDescriptor?.name || backend;
   const [page, setPage] = useState(0);
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<SkillStatusFilter>("");
   const [nativeReload, setNativeReload] = useState(0);
   const [nativeRetry, setNativeRetry] = useState(0);
   const nativeRevision = useRef<string | null>(null);
@@ -95,18 +101,51 @@ export default function SkillsPage() {
     return () => window.removeEventListener("shoggoth:skills-changed", changed);
   }, [backend, isNativeSkills]);
 
+  useEffect(() => {
+    if (searchInput === debouncedQuery) return;
+    const timer = window.setTimeout(() => {
+      nativeRevision.current = null;
+      setDebouncedQuery(searchInput);
+      setPage(0);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, debouncedQuery]);
+
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value);
+    if (!isNativeSkills) setPage(0);
+  };
+  const handleStatusChange = (value: string) => {
+    const next = (value === "on" || value === "off" ? value : "") as SkillStatusFilter;
+    nativeRevision.current = null;
+    setStatusFilter(next);
+    setPage(0);
+  };
+  const clearFilters = () => {
+    nativeRevision.current = null;
+    setSearchInput("");
+    setDebouncedQuery("");
+    setStatusFilter("");
+    setPage(0);
+  };
+
   const { data: skillsData, loading: externalLoading, error: externalError,
     refresh: refreshExternal } = usePageCache(
     `skills:${backend}:default`,
     () => isNativeSkills ? Promise.resolve([]) : listSkills(backend),
   );
-  const nativeKey = JSON.stringify([backend, nativeReload]);
+  const sanitizedNativeQuery = useMemo(() => sanitizeSkillQuery(debouncedQuery), [debouncedQuery]);
+  const hasActiveNativeFilter = sanitizedNativeQuery.trim().length > 0 || statusFilter !== "";
+  const hasActiveFilter = isNativeSkills
+    ? hasActiveNativeFilter
+    : searchInput.trim().length > 0 || statusFilter !== "";
+  const nativeKey = JSON.stringify([backend, nativeReload, sanitizedNativeQuery, statusFilter]);
   const nativeRequestKey = JSON.stringify([nativeKey, page, nativeRetry]);
   useEffect(() => {
     if (!isNativeSkills) return;
     let current = true;
     setNativeErrorState(null);
-    void listSkillsPage(backend, undefined, { query: "", status: "", pageIndex: page,
+    void listSkillsPage(backend, undefined, { query: sanitizedNativeQuery, status: statusFilter, pageIndex: page,
       limit: SKILLS_PER_BATCH, expectedRevision: page === 0 ? null : nativeRevision.current })
       .then((value) => {
         if (!current) return;
@@ -131,11 +170,11 @@ export default function SkillsPage() {
           error: error instanceof Error ? error.message : String(error) });
       });
     return () => { current = false; };
-  }, [backend, isNativeSkills, nativeKey, nativeRequestKey, page]);
+  }, [backend, isNativeSkills, nativeKey, nativeRequestKey, page, sanitizedNativeQuery, statusFilter]);
   const nativeSnapshot = nativePageState?.key === nativeKey ? nativePageState : null;
   const nativePage = nativeSnapshot?.page;
   const completeSkills = isNativeSkills
-    ? nativePage && nativeSnapshot?.skills.length === nativePage.total ? nativeSnapshot.skills : null
+    ? !hasActiveNativeFilter && nativePage && nativeSnapshot?.skills.length === nativePage.total ? nativeSnapshot.skills : null
     : externalError ? null : skillsData;
   useTelemetrySnapshot("skill", completeSkills, rows => {
     const enabled = rows.filter(skill => skill.enabled);
@@ -208,12 +247,14 @@ export default function SkillsPage() {
   // usage 到位前全是 0，等价于字母序——叠加层到达后自动重排。
   const shown = useMemo(() => {
     if (isNativeSkills) return skills;
-    return [...skills].sort((a, b) => {
-      const d = (usage.get(b.name) || 0) - (usage.get(a.name) || 0);
-      if (d) return d;
-      return a.name.localeCompare(b.name);
-    });
-  }, [skills, usage, isNativeSkills]);
+    return skills
+      .filter((skill) => matchesExternalSkill(skill, searchInput, statusFilter))
+      .sort((a, b) => {
+        const d = (usage.get(b.name) || 0) - (usage.get(a.name) || 0);
+        if (d) return d;
+        return a.name.localeCompare(b.name);
+      });
+  }, [skills, usage, isNativeSkills, searchInput, statusFilter]);
   const visibleSkills = isNativeSkills ? shown : shown.slice(0, (page + 1) * SKILLS_PER_BATCH);
   const hasMore = isNativeSkills
     ? Boolean(nativePage && nativePage.pageIndex + 1 < nativePage.pageCount)
@@ -352,16 +393,19 @@ export default function SkillsPage() {
     } finally { setPackageBusy(false); }
   };
 
+  const matchedCount = isNativeSkills ? nativePage?.matchCount ?? skills.length : shown.length;
   const subtitle =
     loading && skills.length === 0
       ? t("common.loading")
-      : usageSupported
-        ? t("skills.statLineUsage", { total: totalCount, enabled: enabledCount, used: usedCount })
-        : t("skills.statLine", {
-            total: totalCount,
-            enabled: enabledCount,
-            disabled: totalCount - enabledCount,
-          });
+      : hasActiveFilter
+        ? t("skills.matchingStatLine", { matched: matchedCount, total: totalCount })
+        : usageSupported
+          ? t("skills.statLineUsage", { total: totalCount, enabled: enabledCount, used: usedCount })
+          : t("skills.statLine", {
+              total: totalCount,
+              enabled: enabledCount,
+              disabled: totalCount - enabledCount,
+            });
 
   const saveConfig = async () => {
     if (!selected) return;
@@ -391,10 +435,27 @@ export default function SkillsPage() {
       <PageHead
         title={t("skills.pageTitle")}
         subtitle={subtitle}
+        actions={
+          <SearchCapsule
+            value={searchInput}
+            onChange={handleSearchChange}
+            placeholder={t("skills.searchPlaceholder")}
+          />
+        }
       />
       <div className="ui-toolbar">
         <BackendTabs value={backend} onChange={(value) => {
-          setBackend(value); setPage(0); setSelectedIdentity(null); }} surface="skills" />
+          nativeRevision.current = null; setBackend(value); setPage(0); setSelectedIdentity(null); }} surface="skills" />
+        <FilterTabs
+          value={statusFilter}
+          onChange={handleStatusChange}
+          ariaLabel={t("skills.filterAria")}
+          items={[
+            { value: "", label: t("skills.filterAll") },
+            { value: "on", label: t("skills.filterOn") },
+            { value: "off", label: t("skills.filterOff") },
+          ]}
+        />
       </div>
 
       {/* 详情独立弹出，卡片网格保持原来的列数和滚动位置。 */}
@@ -405,8 +466,16 @@ export default function SkillsPage() {
               {t("skills.retryLoad")}
             </button>}
           </div>}
-          {!loading && !error && totalCount === 0 && (
+          {!loading && !error && !hasActiveFilter && totalCount === 0 && (
             <p className="muted">{t("skills.empty")}</p>
+          )}
+          {!loading && !error && hasActiveFilter && visibleSkills.length === 0 && (
+            <div className={styles.emptyFilter} role="status">
+              <p className="muted">{t("skills.noMatch")}</p>
+              <button type="button" className="btn-secondary" onClick={clearFilters}>
+                {t("skills.clearFilters")}
+              </button>
+            </div>
           )}
           {visibleSkills.length > 0 && (
             <div className="skill-grid">

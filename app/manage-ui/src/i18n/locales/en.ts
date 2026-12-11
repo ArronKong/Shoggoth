@@ -2857,6 +2857,8 @@ const en: Dict & {
     filterOn: "Enabled",
     filterOff: "Disabled",
     noMatch: "No matching skills.",
+    clearFilters: "Clear filters",
+    matchingStatLine: "{{matched}} of {{total}} skills",
     paginationAria: "Skill pages",
     scrollToLoad: "Scroll down to load more skills",
     retryLoad: "Retry loading",

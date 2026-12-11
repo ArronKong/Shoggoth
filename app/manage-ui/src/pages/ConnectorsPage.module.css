@@ -1,11 +1,13 @@
 .page { width: 100%; min-width: 0; max-width: 100%; container: connectors / inline-size; }
 .contentCard > .section:first-of-type { margin-top: 0; }
 .contentCard > .section:last-of-type { margin-bottom: 0; }
-.page input, .page select, .field input, .field select, .field textarea, .actionSearch {
+.page input:not([type="search"]), .page select, .field input, .field select, .field textarea, .actionSearch {
   box-sizing: border-box; border: 1px solid var(--ui-hairline); border-radius: 9px;
   background: var(--ui-surface-1); color: var(--ui-text-1); padding: 10px 12px; font: inherit; font-size: 13px; min-width: 0;
 }
-:is(.page, .detail) button:where(:not(:global(.btn-primary), :global(.btn-secondary), :global(.btn-dark), :global(.btn-subtle), :global(.btn-danger))) { font: inherit; }
+:is(.page, .detail) button:where(:not([role="tab"], :global(.btn-primary), :global(.btn-secondary), :global(.btn-dark), :global(.btn-subtle), :global(.btn-danger))) { font: inherit; }
+.emptyFilter { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 12px 0; }
+.emptyFilter > p { margin: 0; }
 .section { margin: 26px 0 30px; }
 .sectionHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .sectionHeading h2 { font-size: 18px; line-height: 24px; font-weight: 500; margin: 0; color: var(--ui-text-1); }

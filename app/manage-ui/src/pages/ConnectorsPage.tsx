@@ -12,7 +12,11 @@ import ConnectorAddButton from "../components/ConnectorAddButton";
 import McpConnectorIcon from "../components/McpConnectorIcon";
 import { ConnectorInfo } from "../components/ConnectorDetails";
 import { PageHead } from "../components/PageHead";
+import SearchCapsule from "../components/SearchCapsule";
+import FilterTabs from "../components/FilterTabs";
 import Modal from "../components/Modal";
+import { matchesConnectorQuery } from "../lib/catalogFilter";
+import type { AppleDeviceResource } from "../api/appleDevices";
 import { usePageCache } from "../lib/usePageCache";
 import { useRegisterPageLoading, useRegisterPageRefresh } from "../lib/page-refresh";
 import McpConnectorDialog from "./McpConnectorDialog";
@@ -26,6 +30,8 @@ import featuredPresets from "../../../agent-service/data/mcp-featured-presets.js
 import s from "./ConnectorsPage.module.css";
 
 type RecommendationCard = { id: string; kind: "lark" } | { id: string; kind: "official"; definition: OfficialConnectorDefinition } | { id: string; kind: "registry"; item: McpRegistryItem } | { id: string; kind: "preset"; recommendation: McpRecommendation };
+type ConnectorFilterTab = "all" | "added" | "available";
+const APPLE_DEVICE_RESOURCES: readonly AppleDeviceResource[] = ["calendar", "reminders"];
 
 const recommendations = featuredPresets as McpRecommendation[];
 // Keep all presets for existing connections; recommendations only expose usable setup flows.
@@ -81,6 +87,8 @@ export default function ConnectorsPage() {
   const [dialog, setDialog] = useState<{ server?: McpServer; item?: McpRegistryItem; latest?: McpRegistryItem; recommendation?: McpRecommendation; pendingKey?: string; autoAdd?: boolean } | null>(null);
   const [checkedUpdates, setCheckedUpdates] = useState<McpRegistryItem[]>([]);
   const [unavailableDialog, setUnavailableDialog] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterTab, setFilterTab] = useState<ConnectorFilterTab>("all");
   const [deviceRefresh, setDeviceRefresh] = useState(0);
   const devices = useAppleDeviceConnectors(deviceRefresh);
   useMcpConnectorRefresh(installed.refresh);
@@ -126,7 +134,89 @@ export default function ConnectorsPage() {
     return { name, description: description ? mcpRecommendationText(description, language) : card.kind === "registry" ? card.item.description || card.item.registryName : "",
       icon: <McpConnectorIcon name={name} identity={card.kind === "registry" ? card.item.registryName : card.recommendation.url || card.id} iconId={recommendation?.id} icons={card.kind === "registry" ? card.item.icons : undefined} /> };
   };
-  const rows = <div className={s.catalog}>{recommendedCards.map(card => {
+
+  const hasSearch = searchQuery.trim().length > 0;
+  const appleDeviceMatches = (id: AppleDeviceResource) => matchesConnectorQuery(
+    [t(`appleDevices.resources.${id}.name`), t(`appleDevices.resources.${id}.description`), id, "apple"],
+    searchQuery,
+  );
+  const larkMatches = matchesConnectorQuery(
+    [t("larkCli.name"), t("larkCli.description"), "lark-cli", "lark", "feishu"],
+    searchQuery,
+  );
+  const officialDefinitionMatches = (definition: OfficialConnectorDefinition) => matchesConnectorQuery(
+    [definition.name, mcpRecommendationText(definition.description, language), definition.description.en, definition.description["zh-CN"], definition.id, mcpConnectorDeveloper(definition.id, definition.name)],
+    searchQuery,
+  );
+  const cardMatchesQuery = (card: RecommendationCard): boolean => {
+    if (!hasSearch) return true;
+    if (card.kind === "lark") return larkMatches;
+    if (card.kind === "official") return officialDefinitionMatches(card.definition);
+    const content = cardContent(card);
+    const recommendation = card.kind === "preset" ? card.recommendation : mcpRecommendationForTarget(recommendations, { registryName: card.item.registryName, catalogId: card.id });
+    const summary = card.kind === "registry" ? mcpRegistrySummary(card.item.registryName) : undefined;
+    const developer = mcpConnectorDeveloper(
+      recommendation?.id || (card.kind === "registry" ? card.item.registryName : card.id),
+      recommendation?.name || summary?.name || (card.kind === "registry" ? card.item.name : undefined),
+    );
+    return matchesConnectorQuery(
+      [content.name, content.description, card.id, card.kind === "registry" ? card.item.registryName : undefined, developer],
+      searchQuery,
+    );
+  };
+  const filteredRecommendedCards = recommendedCards.filter(cardMatchesQuery);
+  const filteredInstalledRows = installedRows.filter(server => {
+    if (!hasSearch) return true;
+    const local = isFigmaDesktopConnector(server);
+    const identity = local ? FIGMA_REGISTRY_NAME : server.source.kind === "registry" ? server.source.registryName : server.id;
+    const recommendation = mcpRecommendationForTarget(recommendations, { server, catalogId: server.source.kind === "registry" ? mcpBrandId(server.source.registryName) : undefined });
+    const summary = server.source.kind === "registry" ? mcpRegistrySummary(server.source.registryName) : undefined;
+    const group = recommendation && mcpServiceGroupEndpoints(recommendation).length ? mcpServiceGroupSummary(recommendation, unmanagedServers || []) : undefined;
+    const officialDefinition = officialConnectorDefinitions.find(value => value.id === mcpOfficialSkillBrand(server));
+    const brandId = local ? "figma" : officialDefinition?.id || recommendation?.id || mcpBrandId(identity);
+    const name = mcpConnectorName(local ? "figma" : officialDefinition?.id || recommendation?.id || identity, group ? recommendation!.name : server.name);
+    const description = recommendation?.description ? mcpRecommendationText(recommendation.description, language) : summary?.description ? mcpRecommendationText(summary.description, language) : undefined;
+    const developer = mcpConnectorDeveloper(brandId, recommendation?.name || summary?.name);
+    return matchesConnectorQuery([name, server.name, description, brandId, identity, developer], searchQuery);
+  });
+  const filteredPendingCards = pendingCards.filter(cardMatchesQuery);
+  const unavailableName = (id: string) => mcpConnectorName(id.slice(9), mcpRegistrySummary(id.slice(9))?.name || id.slice(9));
+  const filteredUnavailablePending = unavailablePending.filter(id => matchesConnectorQuery(
+    [unavailableName(id), id.slice(9), mcpBrandId(id.slice(9)), mcpConnectorDeveloper(id.slice(9))],
+    searchQuery,
+  ));
+  const appleInstalledIds = typeof devices.added === "function"
+    ? APPLE_DEVICE_RESOURCES.filter(id => devices.added(
+        devices.status?.resources.find(item => item.id === id) || { id, authorization: "unavailable", enabled: false, readPolicy: "ask", writePolicy: "ask", disabledProfileIds: [] },
+      ))
+    : [];
+  const matchingAppleInstalledCount = typeof devices.added === "function"
+    ? appleInstalledIds.filter(appleDeviceMatches).length
+    : hasSearch ? 0 : devices.count;
+  const matchingAppleRecommendedCount = typeof devices.added === "function"
+    ? APPLE_DEVICE_RESOURCES.filter(id => !appleInstalledIds.includes(id) && appleDeviceMatches(id)).length
+    : devices.hasRecommendations && !hasSearch ? 1 : 0;
+  const matchingLarkInstalled = Boolean(lark.data?.canRemove) && larkMatches;
+  const matchingOfficialInstalledCount = official.data?.items.filter(item => {
+    if (!item.canRemove) return false;
+    const definition = officialConnectorDefinitions.find(value => value.id === item.id);
+    return definition ? officialDefinitionMatches(definition) : false;
+  }).length || 0;
+  const visibleInstalledCount = matchingAppleInstalledCount + filteredInstalledRows.length + filteredPendingCards.length + filteredUnavailablePending.length + Number(matchingLarkInstalled) + matchingOfficialInstalledCount;
+  const visibleRecommendedCount = filteredRecommendedCards.length + matchingAppleRecommendedCount;
+  const showAddedTab = filterTab === "all" || filterTab === "added";
+  const showAvailableTab = filterTab === "all" || filterTab === "available";
+  const anyLoading = installed.loading || recommended.loading || lark.loading || official.loading;
+  const noMatches = hasSearch && !anyLoading && (
+    (filterTab === "all" && visibleInstalledCount === 0 && visibleRecommendedCount === 0)
+    || (filterTab === "added" && visibleInstalledCount === 0)
+    || (filterTab === "available" && visibleRecommendedCount === 0)
+  );
+  const renderAddedSection = showAddedTab && !noMatches && (!hasSearch || filterTab === "added" || visibleInstalledCount > 0);
+  const renderRecommendedSection = showAvailableTab && !noMatches && (!hasSearch || filterTab === "available" || visibleRecommendedCount > 0);
+  const clearFilters = () => { setSearchQuery(""); setFilterTab("all"); };
+
+  const rows = <div className={s.catalog}>{filteredRecommendedCards.map(card => {
     if (card.kind === "lark") return <LarkCliRecommendation key={card.id} model={lark} onOpen={() => openCard(card)} onAdd={() => openCard(card, true)} />;
     if (card.kind === "official") return <OfficialSkillRecommendation key={card.id} definition={card.definition} model={official} onOpen={() => openCard(card)} onAdd={() => openCard(card, true)} />;
     const content = cardContent(card);
@@ -137,17 +227,39 @@ export default function ConnectorsPage() {
   })}</div>;
 
   const error = (message: string | null, retry: () => void) => message && <p className={s.error} role="alert">{tr("loadFailed")} <button type="button" className={s.textButton} onClick={retry}>{tr("retry")}</button></p>;
-  const unavailableName = (id: string) => mcpConnectorName(id.slice(9), mcpRegistrySummary(id.slice(9))?.name || id.slice(9));
-  return <div className={`page management-page management-page--scroll-card ${s.page}`}><PageHead title={tr("title")} subtitle={tr("subtitle")} />
+  return <div className={`page management-page management-page--scroll-card ${s.page}`}>
+    <PageHead
+      title={tr("title")}
+      subtitle={tr("subtitle")}
+      actions={<SearchCapsule value={searchQuery} onChange={setSearchQuery} placeholder={tr("searchPlaceholder")} ariaLabel={tr("search")} />}
+    />
+    <div className="ui-toolbar">
+      <FilterTabs
+        value={filterTab}
+        onChange={(value) => setFilterTab(value as ConnectorFilterTab)}
+        ariaLabel={tr("filterAria")}
+        items={[
+          { value: "all", label: tr("filterAll") },
+          { value: "added", label: tr("filterAdded") },
+          { value: "available", label: tr("filterAvailable") },
+        ]}
+      />
+    </div>
     <div className={`management-page__scroll-card ${s.contentCard}`}>
     {new URLSearchParams(location.search).has("legacy") && <p className={s.notice}>{tr("retired")}</p>}
     <McpApprovalInbox embedded />
-    <section className={s.section}><div className={s.sectionHeading}><h2>{tr("installed")}</h2>{(installed.data || lark.data || official.data) && <span className={s.count}>{devices.count + installedRows.length + pendingCards.length + unavailablePending.length + Number(Boolean(lark.data?.canRemove)) + (official.data?.items.filter(item => item.canRemove).length || 0)}</span>}</div>
+    {noMatches && (
+      <div className={s.emptyFilter} role="status">
+        <p className={s.muted}>{tr("noMatch")}</p>
+        <button type="button" className="btn-secondary" onClick={clearFilters}>{tr("clearFilters")}</button>
+      </div>
+    )}
+    {renderAddedSection && <section className={s.section}><div className={s.sectionHeading}><h2>{tr("installed")}</h2>{(installed.data || lark.data || official.data) && <span className={s.count}>{visibleInstalledCount}</span>}</div>
       {error(installed.error, () => void installed.refresh())}
       {lark.error && <p className={s.error} role="alert">{t("larkCli.loadFailed")} <button type="button" className={s.textButton} onClick={() => void lark.refresh()}>{tr("retry")}</button></p>}
       {official.error && <p className={s.error} role="alert">{t("officialConnectors.loadFailed")} <button type="button" className={s.textButton} onClick={() => void official.refresh()}>{tr("retry")}</button></p>}
       {installed.loading && !installed.data && <p className={s.muted} role="status">{tr("loading")}</p>}
-      <ul className={s.installedList}><AppleDeviceRows model={devices} installed /><LarkCliInstalledRow model={lark} onOpen={() => setLarkDialog(true)} /><OfficialSkillInstalledRows model={official} servers={installed.data?.servers} onOpen={setOfficialDialog} />{installedRows.map(server => {
+      <ul className={s.installedList}><AppleDeviceRows model={devices} installed filter={appleDeviceMatches} />{larkMatches && <LarkCliInstalledRow model={lark} onOpen={() => setLarkDialog(true)} />}<OfficialSkillInstalledRows model={official} servers={installed.data?.servers} onOpen={setOfficialDialog} filter={officialDefinitionMatches} />{filteredInstalledRows.map(server => {
         const local = isFigmaDesktopConnector(server);
         const identity = local ? FIGMA_REGISTRY_NAME : server.source.kind === "registry" ? server.source.registryName : server.id;
         const recommendation = mcpRecommendationForTarget(recommendations, { server, catalogId: server.source.kind === "registry" ? mcpBrandId(server.source.registryName) : undefined });
@@ -161,14 +273,14 @@ export default function ConnectorsPage() {
             <span className={s.installedLabel}><strong>{name}</strong>{!ready && <small className={s.connectionHint}>{tr("flow.notConnected")}</small>}</span>
           </button>
         </li>;
-      })}{pendingCards.map(card => {
+      })}{filteredPendingCards.map(card => {
         if (card.kind !== "registry" && card.kind !== "preset") return null;
         const content = cardContent(card);
         return <li className={s.installedItem} key={keyFor(card)}><button type="button" className={s.installedOpen} aria-label={`${tr("manage")} ${content.name}`} onClick={() => openCard(card)}>{content.icon}<span className={s.installedLabel}><strong>{content.name}</strong><small className={s.connectionHint}>{tr("flow.notConnected")}</small></span></button></li>;
-      })}{unavailablePending.map(id => <li className={s.installedItem} key={id}><button type="button" className={s.installedOpen} aria-label={`${tr("manage")} ${unavailableName(id)}`} onClick={() => setUnavailableDialog(id)}><McpConnectorIcon name={unavailableName(id)} identity={id.slice(9)} /><span className={s.installedLabel}><strong>{unavailableName(id)}</strong><small className={s.connectionHint}>{tr("flow.notConnected")}</small></span></button></li>)}</ul>
-      {!installed.loading && !installed.error && !installed.data?.servers.length && !devices.count && !pendingCards.length && !unavailablePending.length && lark.data && !lark.data.canRemove && official.data && !official.data.items.some(item => item.canRemove) && <p className={s.muted}>{tr("empty")}</p>}
-    </section>
-    <section className={s.section}><div className={s.sectionHeading}><h2>{tr("recommended")}</h2></div>{error(recommended.error, () => void recommended.refresh())}{rows}{devices.hasRecommendations && <><div className={s.sectionHeading}><h2>{t("appleDevices.title")}</h2></div><div className={s.catalog}><AppleDeviceRows model={devices} installed={false} /></div></>}{recommended.loading && !recommended.data && <p className={s.muted} role="status">{tr("loading")}</p>}</section>
+      })}{filteredUnavailablePending.map(id => <li className={s.installedItem} key={id}><button type="button" className={s.installedOpen} aria-label={`${tr("manage")} ${unavailableName(id)}`} onClick={() => setUnavailableDialog(id)}><McpConnectorIcon name={unavailableName(id)} identity={id.slice(9)} /><span className={s.installedLabel}><strong>{unavailableName(id)}</strong><small className={s.connectionHint}>{tr("flow.notConnected")}</small></span></button></li>)}</ul>
+      {!hasSearch && !installed.loading && !installed.error && !installed.data?.servers.length && !devices.count && !pendingCards.length && !unavailablePending.length && lark.data && !lark.data.canRemove && official.data && !official.data.items.some(item => item.canRemove) && <p className={s.muted}>{tr("empty")}</p>}
+    </section>}
+    {renderRecommendedSection && <section className={s.section}><div className={s.sectionHeading}><h2>{tr("recommended")}</h2></div>{error(recommended.error, () => void recommended.refresh())}{filteredRecommendedCards.length > 0 && rows}{matchingAppleRecommendedCount > 0 && <><div className={s.sectionHeading}><h2>{t("appleDevices.title")}</h2></div><div className={s.catalog}><AppleDeviceRows model={devices} installed={false} filter={appleDeviceMatches} renderModal={!renderAddedSection} /></div></>}{recommended.loading && !recommended.data && <p className={s.muted} role="status">{tr("loading")}</p>}</section>}
     </div>
     {unavailableDialog && <Modal open title={<span className={s.dialogIdentity}><McpConnectorIcon name={unavailableName(unavailableDialog)} identity={unavailableDialog.slice(9)} />{unavailableName(unavailableDialog)}</span>} onClose={() => setUnavailableDialog(null)} width={640} variant="connector" footer={<div className={s.flowFooter}><p>{tr("flow.pending")}</p><div className={s.flowFooterActions}>
         <button type="button" className="btn-dark btn-sm" onClick={() => { void recommended.refresh(); setUnavailableDialog(null); }}>{tr("retry")}</button>
