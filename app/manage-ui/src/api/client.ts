@@ -910,6 +910,60 @@ export function getDesktopProductTelemetry(): DesktopProductTelemetryBridge | nu
   return typeof bridge?.record === "function" && typeof bridge.getSettings === "function" ? bridge : null;
 }
 
+export function sanitizeLogFilenameSegment(id: string): string {
+  const cleaned = id.trim().replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^\.+/, "").replace(/\.{2,}/gu, ".");
+  return cleaned || "unknown";
+}
+
+function getDesktopOpenLogsFolderFn(): ((relativeFile?: string) => Promise<"opened" | "failed">) | null {
+  if (typeof window === "undefined") return null;
+  const desktop = (window as unknown as {
+    openclawDesktop?: {
+      openLogsFolder?: (relativeFile?: string) => Promise<"opened" | "failed">;
+      productTelemetry?: DesktopProductTelemetryBridge;
+    };
+  }).openclawDesktop;
+  if (typeof desktop?.openLogsFolder === "function") return desktop.openLogsFolder;
+  if (typeof desktop?.productTelemetry?.openLogsFolder === "function") return desktop.productTelemetry.openLogsFolder;
+  return null;
+}
+
+export function canOpenDesktopLogsFolder(): boolean {
+  return getDesktopOpenLogsFolderFn() !== null;
+}
+
+export async function openDesktopLogsFolder(relativeFile?: string): Promise<"opened" | "failed"> {
+  const fn = getDesktopOpenLogsFolderFn();
+  if (!fn) return "failed";
+  try {
+    return await fn(relativeFile);
+  } catch {
+    return "failed";
+  }
+}
+
+export async function recordDesktopUiCrash(payload: {
+  message: string;
+  stack?: string;
+  componentStack?: string;
+  route?: string;
+}): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  const desktop = (window as unknown as {
+    openclawDesktop?: {
+      recordUiCrash?: (p: typeof payload) => Promise<boolean>;
+      productTelemetry?: DesktopProductTelemetryBridge;
+    };
+  }).openclawDesktop;
+  const fn = desktop?.recordUiCrash ?? desktop?.productTelemetry?.recordUiCrash;
+  if (typeof fn !== "function") return false;
+  try {
+    return await fn(payload);
+  } catch {
+    return false;
+  }
+}
+
 type DesktopSecretEnvelope<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: string; message: string } };

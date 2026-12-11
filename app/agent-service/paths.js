@@ -39,6 +39,7 @@ function resolveServicePaths(options = {}) {
   // This path is also shorter than the former cache path on macOS, preserving
   // the sockaddr_un budget for long account names.
   const runtimeDir = path.join(userDataRoot, "run");
+  const logsDir = path.join(userDataRoot, "logs");
   const defaultWorkspaceDir = path.join(stateDir, "workspaces");
   const backupsDir = path.join(stateDir, "backups");
   const agentsDir = path.join(stateDir, "agents");
@@ -71,6 +72,7 @@ function resolveServicePaths(options = {}) {
     profileDir,
     cacheDir,
     runtimeDir,
+    logsDir,
     defaultWorkspaceDir,
     backupsDir,
     agentsDir,

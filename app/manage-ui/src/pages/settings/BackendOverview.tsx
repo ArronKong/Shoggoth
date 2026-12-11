@@ -4,6 +4,24 @@ import type { BackendDescriptor, BackendSelfUpdate, BackendStatus, BackendVersio
 import BackendTabIcon, { sortBackendTabs } from "../../components/BackendTabIcon";
 import SettingsUpdateButton from "./SettingsUpdateButton";
 
+function getDesktopOpenLogsFolder(): ((relativeFile?: string) => Promise<"opened" | "failed">) | null {
+  if (typeof window === "undefined") return null;
+  const host = (window as unknown as {
+    openclawDesktop?: {
+      openLogsFolder?: (relativeFile?: string) => Promise<"opened" | "failed">;
+      productTelemetry?: { openLogsFolder?: (relativeFile?: string) => Promise<"opened" | "failed"> };
+    };
+  }).openclawDesktop;
+  return typeof host?.openLogsFolder === "function"
+    ? host.openLogsFolder
+    : (typeof host?.productTelemetry?.openLogsFolder === "function" ? host.productTelemetry.openLogsFolder : null);
+}
+
+function sanitizeBackendLogId(id: string): string {
+  const cleaned = id.trim().replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^\.+/, "").replace(/\.{2,}/gu, ".");
+  return cleaned || "unknown";
+}
+
 export type ConnectionStatusState = "loading" | "ready" | "failed";
 type BackendIdentity = Pick<BackendStatus, "id" | "name">;
 type ConnectionCard = BackendIdentity & { status?: BackendStatus };
@@ -58,6 +76,18 @@ function BackendRow({ card, cli, statusState, version, update, updatePending, up
     : repair ? t("settings.updateRepairRequired")
     : updateFailed || run?.ok === false ? t("settings.updateFailed", { name: card.name,
       msg: run?.postUpdateError || run?.error || t("common.retry") }) : null;
+  const openLogsFn = getDesktopOpenLogsFolder();
+  const revealLogBtn = openLogsFn ? (
+    <button
+      type="button"
+      className="btn-secondary btn-sm"
+      style={{ marginLeft: "10px" }}
+      data-reveal-backend-log={card.id}
+      onClick={() => void openLogsFn(`backend-${sanitizeBackendLogId(card.id)}.log`)}
+    >
+      {t("common.revealLog")}
+    </button>
+  ) : null;
   return (
     <article className={`settings-backend ${cli ? "settings-backend--local" : "settings-backend--card"}`} data-backend={card.id}>
       <div className="settings-backend-row">
@@ -76,9 +106,9 @@ function BackendRow({ card, cli, statusState, version, update, updatePending, up
         </div>
         <div className="settings-backend-actions">{manage}{toggleButton}</div>
       </div>
-      {issue && <p className="settings-backend-notice status-error" role="status">{issue}</p>}
+      {issue && <p className="settings-backend-notice status-error" role="status">{issue}{!visibleStatus?.info.error && revealLogBtn}</p>}
       {b?.disabled && <p className="settings-backend-notice">{t("settings.backendDisabledNote")}</p>}
-      {visibleStatus?.info.error && <p className="settings-backend-notice status-error" role="status">{visibleStatus.info.error}</p>}
+      {visibleStatus?.info.error && <p className="settings-backend-notice status-error" role="status">{visibleStatus.info.error}{revealLogBtn}</p>}
     </article>
   );
 }

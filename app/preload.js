@@ -181,6 +181,11 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
     setEnabled: enabled => ipcRenderer.invoke("shoggoth:telemetry:set-enabled", enabled),
     saveDiagnosticFile: () => ipcRenderer.invoke("shoggoth:telemetry:save-diagnostic-file"),
   },
+  openLogsFolder: (relativeFile) => ipcRenderer.invoke(
+    "shoggoth:telemetry:open-logs-folder",
+    ...(relativeFile === undefined ? [] : [relativeFile]),
+  ),
+  recordUiCrash: (payload) => ipcRenderer.invoke("shoggoth:telemetry:record-ui-crash", payload),
   appUpdate: {
     getState: () => ipcRenderer.invoke("shoggoth:app-update:get-state"),
     check: () => ipcRenderer.invoke("shoggoth:app-update:check"),

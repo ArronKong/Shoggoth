@@ -14,6 +14,7 @@ const { ticketmasterBridgeEnvironment, validateTicketmasterBridgeCredentials } =
 const { flightawareBridgeEnvironment, validateFlightawareBridgeCredentials } = require("./flightaware-mcp-launch");
 const { GoogleWorkspaceCliClient, isGoogleWorkspaceCommand } = require("./google-workspace-cli");
 const { isGeminiNotebookOAuth } = require("./gemini-notebook-oauth");
+const { createRotatingLineWriter, sanitizeLogId } = require("../core/rotating-log");
 // The SDK requires a finite response timer. Progress renews this idle window;
 // there is no maximum total duration. Cancellation still uses the owning signal.
 const MCP_PROGRESS_IDLE_TIMEOUT_MS = 60 * 60_000;
@@ -88,6 +89,12 @@ class StdioMcpClient {
     this.trustedTicketmasterBridge = options.trustedTicketmasterBridge === true;
     this.trustedFlightawareBridge = options.trustedFlightawareBridge === true;
     this.timeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
+    this.logsDir = typeof options.logsDir === "string" && options.logsDir ? options.logsDir : null;
+    this.serverId = typeof options.serverId === "string" && options.serverId
+      ? options.serverId
+      : (typeof spec?.id === "string" && spec.id ? spec.id : null);
+    this.sensitiveValues = Array.isArray(options.sensitiveValues) ? options.sensitiveValues : [];
+    this.stderrWriter = null;
     this.child = null;
     this.exitPromise = null;
     this.buffer = "";
@@ -118,9 +125,33 @@ class StdioMcpClient {
     this.exitPromise = new Promise(resolve => { this.child.once("exit", resolve); this.child.once("error", resolve); });
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk) => this._consume(chunk));
-    this.child.stderr?.resume();
-    this.child.on("error", () => this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败"));
-    this.child.on("exit", () => this._failAll("MCP_SERVER_EXITED", "MCP Server 已退出"));
+    if (this.child.stderr) {
+      if (this.logsDir && this.serverId) {
+        const extraSecrets = [
+          ...this.sensitiveValues,
+          ...Object.values(this.secretEnv || {}).filter((v) => typeof v === "string" && v.length >= 4),
+        ];
+        const writer = createRotatingLineWriter(this.logsDir, `mcp-${sanitizeLogId(this.serverId)}.log`, { extraSecrets });
+        this.stderrWriter = writer;
+        this.child.stderr.setEncoding("utf8");
+        this.child.stderr.on("data", (chunk) => writer.push(chunk));
+        this.child.stderr.once("end", () => writer.flush());
+      } else {
+        this.child.stderr.resume();
+      }
+    }
+    this.child.on("error", (err) => {
+      this.stderrWriter?.writeLine(`[error] ${err?.message || "MCP Server spawn error"}`);
+      this.stderrWriter?.flush();
+      this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败");
+    });
+    this.child.on("exit", (code, signal) => {
+      this.stderrWriter?.flush();
+      if (code && code !== 0) {
+        this.stderrWriter?.writeLine(`[exit] code=${code}${signal ? ` signal=${signal}` : ""}`);
+      }
+      this._failAll("MCP_SERVER_EXITED", "MCP Server 已退出");
+    });
     const initialized = await this.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
@@ -571,6 +602,7 @@ class NativeMcpClientManager {
       const ticketmasterEnv = ticketmasterBridgeEnvironment(launch.command, launch.args);
       const flightawareEnv = flightawareBridgeEnvironment(launch.command, launch.args);
       client = new StdioMcpClient({ ...launch, args: launch.args || [] }, { spawn: this.spawn, env: this.env, secretEnv: env, trustedEnv: { ...officialEnv, ...ticketmasterEnv, ...flightawareEnv },
+        logsDir: this.store.paths?.logsDir, serverId: spec.id, sensitiveValues: values,
         trustedOfficialBridge: officialEnv.ELECTRON_RUN_AS_NODE === "1", trustedTicketmasterBridge: ticketmasterEnv.ELECTRON_RUN_AS_NODE === "1", trustedFlightawareBridge: flightawareEnv.ELECTRON_RUN_AS_NODE === "1", readinessTimeoutMs: this.readinessTimeoutMs });
     }
     client.secretValues = secret; return client;

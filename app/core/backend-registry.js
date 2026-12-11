@@ -46,6 +46,7 @@ function advancedSessionFailureReason(value) {
 // 降级；原 Promise 继续执行并填充 backend 的单飞缓存，前端随后自动补刷。
 const DASHBOARD_USAGE_WAIT_MS = 5_000;
 const { computeCatalogRevision, normalizeCatalogRows } = require("./model-catalog-revision");
+const { appendRotatingLog, sanitizeLogId } = require("./rotating-log");
 
 /**
  * 给后端目录行补齐可信 backendId，并统一白名单与稳定顺序。
@@ -97,10 +98,12 @@ function failSoftSyncRows(backend, method) {
  *   3. Lifecycle: start/stop all backends
  */
 class BackendRegistry extends EventEmitter {
-  constructor() {
+  constructor(options = {}) {
     super();
     /** @type {Map<string, import('./agent-backend').AgentBackend>} */
     this.backends = new Map();
+    this._logsDir = typeof options?.logsDir === "string" && options.logsDir ? options.logsDir : null;
+    this._lastBackendError = new Map();
     this._inspirationOwner = null;
     // 「断开连接」的后端 id 提供器（入口注入，实时读 config——与 backend 的
     // getUpstreamUrl 同款拉模型）。断开的后端仍保持注册（设置页要显示卡片和
@@ -1974,19 +1977,35 @@ class BackendRegistry extends EventEmitter {
           return;
         }
         try {
-          out.push(await backend.getStatus());
+          const status = await backend.getStatus();
+          if (status?.info?.error) {
+            this._logBackendError(backend.id, status.info.error);
+          } else {
+            this._lastBackendError.delete(backend.id);
+          }
+          out.push(status);
         } catch (err) {
+          const errorMessage = err?.message || String(err);
+          this._logBackendError(backend.id, errorMessage);
           out.push({
             id: backend.id,
             name: backend.name,
             connected: false,
-            info: { error: err?.message || String(err) },
+            info: { error: errorMessage },
           });
         }
       }),
     );
     out.sort((a, b) => String(a.id).localeCompare(String(b.id)));
     return out;
+  }
+
+  _logBackendError(backendId, message) {
+    if (!this._logsDir || !backendId || !message) return;
+    const text = String(message);
+    if (this._lastBackendError.get(backendId) === text) return;
+    this._lastBackendError.set(backendId, text);
+    appendRotatingLog(this._logsDir, `backend-${sanitizeLogId(backendId)}.log`, `[status-error] ${text}`);
   }
 
   // ---- dashboard 总览 (GET /__api/dashboard) ----
