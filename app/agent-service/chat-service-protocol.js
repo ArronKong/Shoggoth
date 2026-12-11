@@ -42,6 +42,7 @@ const CHAT_SERVICE_METHODS = Object.freeze([
   "profile.list",
   "chat.session.list",
   "chat.session.create",
+  "chat.session.fork",
   "chat.session.model.set",
   "chat.session.settings.set",
   "chat.session.permission.set",
@@ -360,6 +361,12 @@ function validateChatServiceParams(method, params) {
       ...(hasParent ? ["parentSessionKey"] : [])])
       || !validOpaqueId(params.profileId) || !validString(params.workspace, 4096, true)
       || (hasParent && !validUuid(params.parentSessionKey))) failParams();
+  } else if (method === "chat.session.fork") {
+    if (!validateOperationBase(params, ["operationId", "sessionKey", "entryId", "createdAt"])
+      || !validUuid(params.sessionKey)
+      || !validString(params.entryId, 1024)
+      || params.entryId !== params.entryId.trim()
+      || /[\0\r\n]/u.test(params.entryId)) failParams();
   } else if (method === "chat.session.model.set") {
     if (!exactObject(params, ["sessionKey", "model"])
       || !validUuid(params.sessionKey) || !validString(params.model, 512)) failParams();
@@ -572,10 +579,22 @@ function withoutRuntimeModelSource(value) {
   return session;
 }
 
+// Optional fork provenance recorded when a session is branched before a user entry.
+function validateForkSourceField(value, recurse) {
+  const { forkSource, ...session } = value;
+  if (!exactObject(forkSource, ["sessionKey", "entryId"])
+    || !validUuid(forkSource.sessionKey)
+    || !validString(forkSource.entryId, 1024)
+    || forkSource.entryId !== forkSource.entryId.trim()
+    || /[\0\r\n]/u.test(forkSource.entryId)) failResponse();
+  return { ...recurse(session), forkSource: cloneCanonical(forkSource) };
+}
+
 function validateSession(value) {
   if (Object.hasOwn(value || {}, "runtimeModelSource")) return validateSession(withoutRuntimeModelSource(value));
   if (Object.hasOwn(value || {}, "nextRuntimeSelection")) return validateNextRuntimeSelection(value, validateSession);
   if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateSession);
+  if (Object.hasOwn(value || {}, "forkSource")) return validateForkSourceField(value, validateSession);
   if (hasRuntimeSessionFields(value)) return validateRuntimeSessionFields(value, validateSession);
   if (Object.hasOwn(value || {}, "modelSettings")) {
     const { modelSettings, ...session } = value;
@@ -600,6 +619,7 @@ function validateListedSession(value) {
   if (Object.hasOwn(value || {}, "runtimeModelSource")) return validateListedSession(withoutRuntimeModelSource(value));
   if (Object.hasOwn(value || {}, "nextRuntimeSelection")) return validateNextRuntimeSelection(value, validateListedSession);
   if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateListedSession);
+  if (Object.hasOwn(value || {}, "forkSource")) return validateForkSourceField(value, validateListedSession);
   if (value?.source === "codex-desktop") {
     const { source, codexDesktopWriter, ...session } = value;
     let writer;
@@ -863,6 +883,33 @@ function validateChatServiceResult(method, result) {
   if (method === "chat.session.create") {
     if (!exactObject(result, ["session"])) failResponse();
     return { session: validateSession(result.session) };
+  }
+  if (method === "chat.session.fork") {
+    const fields = ["session", "editorText",
+      ...(Object.hasOwn(result || {}, "editorAttachments") ? ["editorAttachments"] : []),
+      ...(Object.hasOwn(result || {}, "attachmentsOmitted") ? ["attachmentsOmitted"] : [])];
+    if (!exactObject(result, fields)
+      || typeof result.editorText !== "string" || result.editorText.length > 1024 * 1024
+      || result.editorText.includes("\0")
+      || (Object.hasOwn(result, "attachmentsOmitted") && typeof result.attachmentsOmitted !== "boolean")) failResponse();
+    let editorAttachments;
+    if (Object.hasOwn(result, "editorAttachments")) {
+      if (!Array.isArray(result.editorAttachments) || result.editorAttachments.length > 10) failResponse();
+      editorAttachments = result.editorAttachments.map((item) => {
+        if (!exactObject(item, ["mimeType", "data"])
+          || !validString(item.mimeType, 255)
+          || typeof item.data !== "string" || item.data.length === 0 || item.data.length > 8 * 1024 * 1024) {
+          failResponse();
+        }
+        return { mimeType: item.mimeType, data: item.data };
+      });
+    }
+    return {
+      session: validateSession(result.session),
+      editorText: result.editorText,
+      ...(editorAttachments ? { editorAttachments } : {}),
+      ...(result.attachmentsOmitted === true ? { attachmentsOmitted: true } : {}),
+    };
   }
   if (["chat.session.model.set", "chat.session.permission.set", "chat.session.settings.set"].includes(method)) {
     if (!exactObject(result, ["session"])) failResponse();

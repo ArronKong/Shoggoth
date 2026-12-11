@@ -225,7 +225,7 @@ import { GroupMemberConnectionContext } from "./GroupMemberAvatar";
 import WatchMessageAttribution from "./WatchMessageAttribution";
 import { watchMessage } from "../lib/watchMessage";
 import type { WatchMessageDetails } from "../types";
-import { ChatMessageContextMenu, ChatPinnedMessages, ChatTaskDetailsButton, IconCopy, IconPin, IconQuote, IconTrash, MESSAGE_DELETION_ENABLED, MESSAGE_PINNING_ENABLED } from "./ChatMessageActions";
+import { ChatMessageContextMenu, ChatPinnedMessages, ChatTaskDetailsButton, IconCopy, IconPencil, IconPin, IconQuote, IconTrash, MESSAGE_DELETION_ENABLED, MESSAGE_PINNING_ENABLED } from "./ChatMessageActions";
 import { createGroupPanelCache } from "../lib/groupPanelCache";
 const GroupChatCreateModal = lazy(() => import("./GroupChatCreateModal"));
 import { emitGroupConnection } from "../lib/groupSendJournal";
@@ -291,8 +291,6 @@ import { RuntimeResumeNotice } from "../components/RuntimeFeatureNotice";
 export const createChatHistoryController = createHistoryController;
 export const createChatSendController = createSendController;
 
-// 暂时隐藏普通/沉浸聊天共用菜单的分叉入口，保留底层能力。
-const SHOW_SESSION_FORK = false;
 // The optional header control generates a product summary. The composer meter uses /compact.
 const SHOW_CHAT_CONTEXT_USAGE = false;
 // 报错区的「压缩上下文」发送 /compact：Service 原生压缩线程，压不了就换线程。
@@ -2946,6 +2944,19 @@ interface ChatThreadViewProps {
   pinnedIds?: Set<string>;
   pinGroup?: (group: Group) => void;
   deleteGroup?: (group: Group) => void;
+  editingMessage?: {
+    sessionKey: string;
+    entryId: string;
+    text: string;
+    submitting: boolean;
+  } | null;
+  onChangeEditText?: (text: string) => void;
+  onCancelEdit?: () => void;
+  onSubmitEdit?: () => void;
+  onEditMessage?: (message: ChatMsg) => void;
+  onRegenerateGroup?: (group: Group) => void;
+  canEditMessage?: (message: ChatMsg) => boolean;
+  canRegenerateGroup?: (group: Group) => boolean;
 }
 
 const ChatThreadView = memo(function ChatThreadView({
@@ -2955,6 +2966,7 @@ const ChatThreadView = memo(function ChatThreadView({
   sendCanvasWidgetPrompt, canPinActiveCanvas, pinnedSessionBoardWidgets, sessionBoardMutating, pinCanvasWidget,
   jumpToQuoted, latestUserMessageKey, latestAssistantMessageKeys, latestReplyMessages, imageContext, renderGroupContinuation,
   renderBackgroundTasks, openTaskDetails, sending, retryErrorGroup, renderErrorRecovery, compactContext, copyText, quoteGroup, pinnedIds, pinGroup, deleteGroup,
+  editingMessage, onChangeEditText, onCancelEdit, onSubmitEdit, onEditMessage, onRegenerateGroup, canEditMessage, canRegenerateGroup,
 }: ChatThreadViewProps) {
   const livePending = liveTurn?.pending;
   const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
@@ -3111,7 +3123,50 @@ const ChatThreadView = memo(function ChatThreadView({
                     <ChatRunWait state={runWait} />
                   </div>
                 )}
-                {keyedParts.map(({ item: p, key: k, annotations, replyNotes }, pi) => {
+                {editingMessage && editingMessage.sessionKey === activeKey && m.id && editingMessage.entryId === m.id ? (
+                  <div className="chat-inline-edit" data-testid="chat-inline-edit">
+                    <textarea
+                      className="chat-inline-edit__textarea"
+                      rows={3}
+                      value={editingMessage.text}
+                      disabled={editingMessage.submitting}
+                      autoFocus
+                      onChange={(e) => onChangeEditText?.(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onCancelEdit?.();
+                        } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!editingMessage.submitting && editingMessage.text.trim()) onSubmitEdit?.();
+                        }
+                      }}
+                    />
+                    <div className="chat-inline-edit__footer">
+                      <span className="chat-inline-edit__hint">{t("chat.advanced.savesAsNewBranch")}</span>
+                      <div className="chat-inline-edit__actions">
+                        <button
+                          type="button"
+                          className="chat-inline-edit__btn"
+                          disabled={editingMessage.submitting}
+                          onClick={() => onCancelEdit?.()}
+                        >
+                          {t("common.cancel")}
+                        </button>
+                        <button
+                          type="button"
+                          className="chat-inline-edit__btn chat-inline-edit__btn--primary"
+                          disabled={editingMessage.submitting || !editingMessage.text.trim()}
+                          onClick={() => onSubmitEdit?.()}
+                        >
+                          {t("chat.advanced.saveAndSend")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : keyedParts.map(({ item: p, key: k, annotations, replyNotes }, pi) => {
                 if (p.type === "timeline") {
                   const preview = pi === m.parts.findIndex(part => part.type === "timeline")
                     ? renderActivityBubble(standaloneActivityFor(m), openTimelineModal) : null;
@@ -3391,6 +3446,50 @@ const ChatThreadView = memo(function ChatThreadView({
                 <IconQuote />
               </button>
             )}
+            {(() => {
+              const editableUserMsg = g.role === "user" && !last.pending && onEditMessage && canEditMessage
+                ? [...g.msgs].reverse().find((m) => canEditMessage(m))
+                : undefined;
+              const isGroupEditing = Boolean(
+                editableUserMsg
+                && editingMessage?.sessionKey === activeKey
+                && editingMessage?.entryId === editableUserMsg.id,
+              );
+              const canRegen = g.role === "assistant" && !last.pending && !isErrorTurn(last)
+                && onRegenerateGroup && canRegenerateGroup?.(g);
+              return (
+                <>
+                  {editableUserMsg && !isGroupEditing && (
+                    <button
+                      type="button"
+                      className="chat-copybtn"
+                      data-chat-footer-icon=""
+                      data-testid="chat-edit-btn"
+                      aria-label={t("chat.edit")}
+                      title={t("chat.edit")}
+                      disabled={sending || editingMessage?.submitting}
+                      onClick={() => onEditMessage?.(editableUserMsg)}
+                    >
+                      <IconPencil />
+                    </button>
+                  )}
+                  {canRegen && (
+                    <button
+                      type="button"
+                      className="chat-copybtn"
+                      data-chat-footer-icon=""
+                      data-testid="chat-regenerate-btn"
+                      aria-label={t("chat.regenerate")}
+                      title={t("chat.regenerate")}
+                      disabled={sending || editingMessage?.submitting}
+                      onClick={() => onRegenerateGroup?.(g)}
+                    >
+                      <IconRetry />
+                    </button>
+                  )}
+                </>
+              );
+            })()}
             {(MESSAGE_PINNING_ENABLED || MESSAGE_DELETION_ENABLED) && !last.pending && pinIds.length > 0 && (
               <>
                 {MESSAGE_PINNING_ENABLED && pinGroup && <button
@@ -4637,6 +4736,13 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     description: SessionAdvancedDescription;
   } | null>(null);
   const [advancedModalOpen, setAdvancedModalOpen] = useState(false);
+  const [editingMessage, setEditingMessage] = useState<{
+    sessionKey: string;
+    entryId: string;
+    text: string;
+    attachments: ChatAttachment[];
+    submitting: boolean;
+  } | null>(null);
   const advancedProbeEpochRef = useRef(0);
   const forkRequestEpochRef = useRef(0);
   const [sessionBoardProbe, setSessionBoardProbe] = useState<{
@@ -9134,71 +9240,13 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     return () => window.removeEventListener("keydown", onKey);
   }, [menu]);
 
-  const forkFromEntry = async (sourceKey: string, entryId: string) => {
-    if (!sourceKey || activeKeyRef.current !== sourceKey) return;
-    const backendId = backendOfSession(sourceKey);
-    const agentId = agentOf(sourceKey);
-    const source = sessionsRef.current.find((session) => session.key === sourceKey);
-    const ticket = ++forkRequestEpochRef.current;
-    const pendingToast = { text: t("chat.advanced.forking"), kind: "pending" as const };
-    const clearPendingToast = () => {
-      setToast((current) => current === pendingToast ? null : current);
-    };
-    setMenu(null);
-    setToast(pendingToast);
-    try {
-      const result = await forkSessionAtEntry(backendId, agentId, sourceKey, entryId);
-      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, sourceKey, activeKeyRef.current)) {
-        clearPendingToast();
-        return;
-      }
-      if (result.supported !== true || result.methods["sessions.fork"] !== true || !result.sessionKey) {
-        throw new Error(result.reason || t("chat.advanced.unsupported"));
-      }
-
-      const newKey = result.sessionKey;
-      const draft = forkEditorDraft(result);
-      ensureSessionRow(newKey, Date.now(), {
-        backendId,
-        model: source?.model,
-        modelProvider: source?.modelProvider,
-        thinkingLevel: source?.thinkingLevel,
-        thinkingDefault: source?.thinkingDefault,
-        thinkingOptions: source?.thinkingOptions,
-        contextTokens: source?.contextTokens,
-      });
-      await openSession(newKey);
-      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, newKey, activeKeyRef.current)) {
-        clearPendingToast();
-        return;
-      }
-
-      draftsRef.current.set(newKey, draft.text);
-      setInput(draft.text);
-      inputRef.current = draft.text;
-      setComposerAttachments(draft.attachments);
-      setQuote(null);
-      requestAnimationFrame(() => composerRef.current?.focus());
-      const successToast = {
-        text: draft.attachmentsOmitted
-          ? t("chat.advanced.forkedAttachmentsOmitted")
-          : t("chat.advanced.forked"),
-        kind: "success" as const,
-      };
-      setToast(successToast);
-      setTimeout(() => setToast((current) => current === successToast ? null : current), 2400);
-    } catch (error) {
-      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, sourceKey, activeKeyRef.current)) {
-        clearPendingToast();
-        return;
-      }
-      const failureToast = {
-        text: t("chat.advanced.forkFailed", { msg: error instanceof Error ? error.message : String(error) }),
-        kind: "error" as const,
-      };
-      setToast(failureToast);
-      setTimeout(() => setToast((current) => current === failureToast ? null : current), 4200);
-    }
+  const messageForkAttachments = (m: ChatMsg | undefined): ChatAttachment[] => {
+    if (!m) return [];
+    return m.retryAttachments?.length
+      ? m.retryAttachments
+      : m.nativeAttachments?.length
+        ? m.nativeAttachments
+        : retryChatAttachments(m.images ?? []);
   };
 
   // export the open conversation as a markdown file (client-side, no backend).
@@ -9568,6 +9616,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   }, [activeKey, activeBackend]);
   useEffect(() => {
     setAdvancedModalOpen(false);
+    setEditingMessage(null);
   }, [activeKey]);
   const activeSessionBoardScope = activeKey
     ? sessionBoardScopeKey(activeBackend, agentOf(activeKey), activeKey)
@@ -9853,7 +9902,199 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     ? advancedProbe.description
     : null;
   const activeAdvancedMethods = activeAdvancedDescription?.methods;
+  const activeForkSource = activeAdvancedDescription?.session?.forkSource ?? null;
+  const forkParentSession = activeForkSource?.sessionKey
+    ? sessions.find((s) => s.key === activeForkSource.sessionKey) ?? null
+    : null;
+  const forkParentLabel = activeForkSource?.sessionKey
+    ? (forkParentSession ? sessionName(forkParentSession) : t("chat.advanced.originalSession"))
+    : null;
   const activeRunInFlight = sending || (activeKey ? runningKeys.has(activeKey) : false);
+  const openForkParent = useCallback(() => {
+    if (!activeForkSource?.sessionKey) return;
+    ensureSessionRow(activeForkSource.sessionKey, undefined, { backendId: activeBackend });
+    void openSession(activeForkSource.sessionKey);
+  }, [activeForkSource?.sessionKey, activeBackend, ensureSessionRow, openSession]);
+
+  const canEditUserMessage = useCallback((m: ChatMsg): boolean => {
+    if (activeAdvancedMethods?.["sessions.fork"] !== true) return false;
+    if (m.role !== "user" || m.pending || m.local || m.automation === "cron") return false;
+    if (isInjectedPrompt(m) || isScheduledCronUserMessage(m, msgText(m))) return false;
+    return forkEntryIdAt([m], 0, activeAdvancedMethods) !== null;
+  }, [activeAdvancedMethods]);
+
+  const forkTargetForAssistantGroup = useCallback((g: Group): { entryId: string; sourceMsg?: ChatMsg } | null => {
+    if (activeAdvancedMethods?.["sessions.fork"] !== true || g.role !== "assistant") return null;
+    const last = g.msgs[g.msgs.length - 1];
+    if (!last || last.pending || last.local || last.automation === "cron" || isErrorTurn(last)) return null;
+    const idx = messages.indexOf(g.msgs[0]);
+    if (idx < 0) return null;
+    const entryId = forkEntryIdAt(messages, idx, activeAdvancedMethods);
+    if (!entryId) return null;
+    const sourceMsg = messages.find((m) => m.role === "user" && m.id === entryId);
+    if (sourceMsg && (isInjectedPrompt(sourceMsg) || isScheduledCronUserMessage(sourceMsg, msgText(sourceMsg)))) {
+      return null;
+    }
+    return { entryId, sourceMsg };
+  }, [activeAdvancedMethods, messages]);
+
+  const canRegenerateAssistantGroup = useCallback(
+    (g: Group): boolean => forkTargetForAssistantGroup(g) !== null,
+    [forkTargetForAssistantGroup],
+  );
+
+  const startEditUserMessage = useCallback((m: ChatMsg) => {
+    const key = activeKeyRef.current;
+    if (!key || activeRunInFlight || !canEditUserMessage(m) || !m.id) return;
+    setMenu(null);
+    setEditingMessage({
+      sessionKey: key,
+      entryId: m.id,
+      text: msgText(m),
+      attachments: messageForkAttachments(m),
+      submitting: false,
+    });
+  }, [activeRunInFlight, canEditUserMessage]);
+
+  const submitInlineEdit = async () => {
+    const current = editingMessage;
+    if (!current || current.submitting) return;
+    const trimmedText = current.text.trim();
+    if (!trimmedText) return;
+    const sourceKey = current.sessionKey;
+    if (!sourceKey || activeKeyRef.current !== sourceKey || activeRunInFlight) return;
+    const backendId = backendOfSession(sourceKey);
+    const agentId = agentOf(sourceKey);
+    const source = sessionsRef.current.find((session) => session.key === sourceKey);
+    const ticket = ++forkRequestEpochRef.current;
+    setEditingMessage((prev) => (prev ? { ...prev, submitting: true } : prev));
+    const pendingToast = { text: t("chat.advanced.forking"), kind: "pending" as const };
+    const clearPendingToast = () => {
+      setToast((cur) => (cur === pendingToast ? null : cur));
+    };
+    setToast(pendingToast);
+    try {
+      const result = await forkSessionAtEntry(backendId, agentId, sourceKey, current.entryId);
+      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, sourceKey, activeKeyRef.current)) {
+        clearPendingToast();
+        return;
+      }
+      if (result.supported !== true || result.methods["sessions.fork"] !== true || !result.sessionKey) {
+        throw new Error(result.reason || t("chat.advanced.unsupported"));
+      }
+      const newKey = result.sessionKey;
+      const draft = forkEditorDraft(result);
+      const finalAttachments = draft.attachments.length
+        ? draft.attachments
+        : (draft.attachmentsOmitted ? [] : current.attachments);
+      ensureSessionRow(newKey, Date.now(), {
+        backendId,
+        model: source?.model,
+        modelProvider: source?.modelProvider,
+        thinkingLevel: source?.thinkingLevel,
+        thinkingDefault: source?.thinkingDefault,
+        thinkingOptions: source?.thinkingOptions,
+        contextTokens: source?.contextTokens,
+      });
+      await openSession(newKey);
+      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, newKey, activeKeyRef.current)) {
+        clearPendingToast();
+        return;
+      }
+      setEditingMessage(null);
+      clearPendingToast();
+      if (draft.attachmentsOmitted) {
+        const omitToast = { text: t("chat.advanced.forkedAttachmentsOmitted"), kind: "success" as const };
+        setToast(omitToast);
+        setTimeout(() => setToast((cur) => (cur === omitToast ? null : cur)), 3200);
+      }
+      recentSendRef.current.delete(newKey);
+      await sendChatMessage(trimmedText, finalAttachments, false, trimmedText);
+    } catch (error) {
+      setEditingMessage((prev) => (prev ? { ...prev, submitting: false } : prev));
+      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, sourceKey, activeKeyRef.current)) {
+        clearPendingToast();
+        return;
+      }
+      const failureToast = {
+        text: t("chat.advanced.forkFailed", { msg: error instanceof Error ? error.message : String(error) }),
+        kind: "error" as const,
+      };
+      setToast(failureToast);
+      setTimeout(() => setToast((cur) => (cur === failureToast ? null : cur)), 4200);
+    }
+  };
+
+  const regenerateAssistantGroup = async (g: Group) => {
+    const sourceKey = activeKeyRef.current;
+    if (!sourceKey || activeRunInFlight || editingMessage?.submitting) return;
+    const target = forkTargetForAssistantGroup(g);
+    if (!target) return;
+    const backendId = backendOfSession(sourceKey);
+    const agentId = agentOf(sourceKey);
+    const source = sessionsRef.current.find((session) => session.key === sourceKey);
+    const ticket = ++forkRequestEpochRef.current;
+    const pendingToast = { text: t("chat.advanced.regenerating"), kind: "pending" as const };
+    const clearPendingToast = () => {
+      setToast((cur) => (cur === pendingToast ? null : cur));
+    };
+    setMenu(null);
+    setEditingMessage(null);
+    setToast(pendingToast);
+    try {
+      const result = await forkSessionAtEntry(backendId, agentId, sourceKey, target.entryId);
+      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, sourceKey, activeKeyRef.current)) {
+        clearPendingToast();
+        return;
+      }
+      if (result.supported !== true || result.methods["sessions.fork"] !== true || !result.sessionKey) {
+        throw new Error(result.reason || t("chat.advanced.unsupported"));
+      }
+      const newKey = result.sessionKey;
+      const draft = forkEditorDraft(result);
+      const fallbackText = target.sourceMsg ? msgText(target.sourceMsg) : "";
+      const promptText = draft.text.trim() ? draft.text : fallbackText;
+      const finalAttachments = draft.attachments.length
+        ? draft.attachments
+        : (draft.attachmentsOmitted ? [] : messageForkAttachments(target.sourceMsg));
+      if (!promptText.trim() && !finalAttachments.length) {
+        throw new Error(t("chat.advanced.unsupported"));
+      }
+      ensureSessionRow(newKey, Date.now(), {
+        backendId,
+        model: source?.model,
+        modelProvider: source?.modelProvider,
+        thinkingLevel: source?.thinkingLevel,
+        thinkingDefault: source?.thinkingDefault,
+        thinkingOptions: source?.thinkingOptions,
+        contextTokens: source?.contextTokens,
+      });
+      await openSession(newKey);
+      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, newKey, activeKeyRef.current)) {
+        clearPendingToast();
+        return;
+      }
+      clearPendingToast();
+      if (draft.attachmentsOmitted) {
+        const omitToast = { text: t("chat.advanced.regeneratedAttachmentsOmitted"), kind: "success" as const };
+        setToast(omitToast);
+        setTimeout(() => setToast((cur) => (cur === omitToast ? null : cur)), 3200);
+      }
+      recentSendRef.current.delete(newKey);
+      await sendChatMessage(promptText, finalAttachments, false, promptText);
+    } catch (error) {
+      if (!shouldApplySessionResult(ticket, forkRequestEpochRef.current, sourceKey, activeKeyRef.current)) {
+        clearPendingToast();
+        return;
+      }
+      const failureToast = {
+        text: t("chat.advanced.forkFailed", { msg: error instanceof Error ? error.message : String(error) }),
+        kind: "error" as const,
+      };
+      setToast(failureToast);
+      setTimeout(() => setToast((cur) => (cur === failureToast ? null : cur)), 4200);
+    }
+  };
   const activeAgentId = activeKey ? agentOf(activeKey) : null;
   const agentHeaderScope = JSON.stringify([activeBackend, activeKey]);
   const activeAgentHeaderPanel = agentHeaderPanel?.scope === agentHeaderScope && !immersive
@@ -10851,6 +11092,20 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           || textParts.some(({ p }) => annotationsByPart.has(p) || replyByPart.has(p))
           || textParts.some(({ p }) => p.inspirationCitations?.length)
           || seg.msgs.some(m => m.parts.some(p => p.type === "page_artifact"));
+        const editableUserMsg = g.role === "user" && seg.cls === "chat" && !liveMessage
+          ? [...seg.msgs].reverse().find((m) => canEditUserMessage(m))
+          : undefined;
+        const segInlineEdit = editableUserMsg && editingMessage?.sessionKey === activeKey && editingMessage.entryId === editableUserMsg.id
+          ? {
+            text: editingMessage.text,
+            submitting: editingMessage.submitting,
+            onChange: (text: string) => setEditingMessage((cur) => (cur ? { ...cur, text } : cur)),
+            onCancel: () => setEditingMessage(null),
+            onSubmit: () => { void submitInlineEdit(); },
+          }
+          : undefined;
+        const segCanRegenerate = g.role === "assistant" && seg.cls === "chat" && !liveMessage
+          && seg === lastChatSegment && canRegenerateAssistantGroup(g);
         entries.push({
           id: segId,
           excerptSource: singlePart && seg.cls === "chat" ? messageExcerptSource(activeKey, singlePart.m, singlePart.p, singlePart.pi) : undefined,
@@ -10898,6 +11153,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           // 悬浮操作/右键：无参闭包捕获 Group，动作与普通模式同一套 handler
           onCopy: segText || segmentMedia.length ? () => copyText(segText, segmentMedia) : undefined,
           onQuote: segText || segmentMedia.length ? () => quoteGroup(g) : undefined,
+          onEdit: editableUserMsg ? () => startEditUserMessage(editableUserMsg) : undefined,
+          editDisabled: activeRunInFlight || !!editingMessage?.submitting,
+          onRegenerate: segCanRegenerate ? () => { void regenerateAssistantGroup(g); } : undefined,
+          regenerateDisabled: activeRunInFlight || !!editingMessage?.submitting,
+          inlineEdit: segInlineEdit,
           onOpenActivity: !proactiveNoticeId && !reportTaskId && activity && !activity.live ? () => openTimelineModal(activity) : undefined,
           watchDetails: seg.cls === "chat" ? seg.msgs[0].watchDetails : undefined,
           onOpenTaskDetails: reportTaskId ? () => openTaskDetails(reportTaskId) : undefined,
@@ -10925,7 +11185,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       out.push(...kept);
     }
     return out;
-  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
+  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails, canEditUserMessage, canRegenerateAssistantGroup, startEditUserMessage, editingMessage, activeRunInFlight]);
   // 沉浸模式的 agent 状态相位（背景媒体层 + 轻量状态行共用）。判据全部是「事件到没到」，
   // 零后端特判（铁律 1）：OpenClaw 不发 thinking/prompt 事件 → 对应相位自然不出现，由
   // 素材回退链兜退化。这是未滞回的原始相位——防抖/最短展示在 ImmersiveBackdrop 内做
@@ -11678,9 +11938,19 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     onOpenBackgroundChat={taskId => openTaskDetails(taskId, true)}
     onAsk={activeCaps?.backgroundChat && active && active.kind === "direct" && !active.inspirationId
       ? (selection, text) => setNewSideChat({ key: activeKey, selection, text }) : undefined} /> : null;
-  const menuForkEntryId = messageMenu
-    ? forkEntryIdAt(messageMenu.group.msgs, messageMenu.msgIndex, activeAdvancedMethods)
+  const menuEditableUserMsg = messageMenu && messageMenu.group.role === "user"
+    ? (() => {
+      const candidate = messageMenu.msgIndex != null
+        ? messageMenu.group.msgs[messageMenu.msgIndex]
+        : [...messageMenu.group.msgs].reverse().find((m) => canEditUserMessage(m));
+      return candidate && canEditUserMessage(candidate) ? candidate : null;
+    })()
     : null;
+  const menuCanRegenerate = Boolean(
+    messageMenu
+    && messageMenu.group.role === "assistant"
+    && canRegenerateAssistantGroup(messageMenu.group),
+  );
   const closeGlobalSearch = () => {
     globalSearchTokenRef.current += 1;
     globalSearchMoreAbortRef.current?.abort();
@@ -12212,6 +12482,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
               )}
             </header>
 
+            {activeForkSource?.sessionKey && forkParentLabel && (
+              <div className="chat-fork-banner" data-testid="chat-fork-banner">
+                <span className="chat-fork-banner__info">
+                  <IconFork />
+                  <span>{t("chat.advanced.forkedFrom", { title: forkParentLabel })}</span>
+                </span>
+                <button type="button" className="chat-fork-banner__link" onClick={openForkParent}>
+                  {t("chat.advanced.openOriginal")}
+                </button>
+              </div>
+            )}
+
             <ChatPinnedMessages items={pinnedList} index={pinNavIndex} onIndex={setPinNavIndex}
               onJump={scrollToMessage} onUnpin={unpinId} pinnedOnly={pinnedOnly} onToggle={() => setPinnedOnly(value => !value)} />
             </div>
@@ -12240,8 +12522,16 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                   jumpToQuoted={jumpToQuoted} latestUserMessageKey={latestUserMessageKey}
                   latestAssistantMessageKeys={latestAssistantMessageKeys} latestReplyMessages={latestReplyMessages} imageContext={imageContext}
                   renderGroupContinuation={renderGroupContinuation} renderBackgroundTasks={renderBackgroundTasks} openTaskDetails={openTaskDetails}
-                  sending={sending} retryErrorGroup={retryErrorGroup} renderErrorRecovery={renderErrorRecovery} compactContext={compactContext} copyText={copyText} quoteGroup={quoteGroup}
+                  sending={activeRunInFlight} retryErrorGroup={retryErrorGroup} renderErrorRecovery={renderErrorRecovery} compactContext={compactContext} copyText={copyText} quoteGroup={quoteGroup}
                   pinnedIds={pinnedIds} pinGroup={pinGroup} deleteGroup={deleteGroup}
+                  editingMessage={editingMessage}
+                  onChangeEditText={(text) => setEditingMessage((cur) => (cur ? { ...cur, text } : cur))}
+                  onCancelEdit={() => setEditingMessage(null)}
+                  onSubmitEdit={() => { void submitInlineEdit(); }}
+                  onEditMessage={startEditUserMessage}
+                  onRegenerateGroup={(g) => { void regenerateAssistantGroup(g); }}
+                  canEditMessage={canEditUserMessage}
+                  canRegenerateGroup={canRegenerateAssistantGroup}
                 />
                 {activePluginConversation && <McpApprovalTarget conversation={activePluginConversation}
                   agentName={active ? sessionName(active) : undefined}
@@ -12489,16 +12779,16 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       onPin={messageMenu.group.msgs.some(message => message.actionId) ? () => pinGroup(messageMenu.group) : undefined}
       pinned={messageMenu.group.msgs.some(message => message.actionId && pinnedIds.has(message.actionId))}
       onDelete={messageMenu.group.msgs.some(message => message.actionId) ? () => deleteGroup(messageMenu.group) : undefined}
-      extra={SHOW_SESSION_FORK && menuForkEntryId && activeKey ? <button type="button" role="menuitem"
-        className="chat-ctxmenu__item" disabled={runningKeys.has(activeKey)}
-        onClick={() => { closeMenu(); void forkFromEntry(activeKey, menuForkEntryId); }}>
-        <IconFork /><span>{t("chat.advanced.forkHere")}</span>
-      </button> : undefined} />}
+      onEdit={menuEditableUserMsg ? () => startEditUserMessage(menuEditableUserMsg) : undefined}
+      editDisabled={activeRunInFlight || !!editingMessage?.submitting}
+      onRegenerate={menuCanRegenerate ? () => { void regenerateAssistantGroup(messageMenu.group); } : undefined}
+      regenerateDisabled={activeRunInFlight || !!editingMessage?.submitting} />}
 
     {immersive && (
       <Suspense fallback={null}>
         <ImmersiveChat
           onExit={() => setImmersive(false)}
+          forkParent={activeForkSource?.sessionKey && forkParentLabel ? { label: forkParentLabel, onOpen: openForkParent } : undefined}
           phase={immersivePhase}
           live={immersiveLive}
           sendSeq={sendSeq}
