@@ -97,6 +97,20 @@ function exact(value, fields) {
   return value && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
+function truncateAndScrub(text, maxBytes) {
+  let result = truncateUtf8(text, maxBytes);
+  if (!hasSecret(result)) return result;
+  result = scrubSummarySecrets(result);
+  if (Buffer.byteLength(result) <= maxBytes) return result;
+  // Re-scrubbing can add a few bytes if truncation cut through a placeholder
+  // (e.g. "<redac" -> "<redacted>"). Trim slightly shorter and re-scrub.
+  for (const margin of [16, 32, 64]) {
+    if (maxBytes <= margin) break;
+    const shorter = scrubSummarySecrets(truncateUtf8(text, maxBytes - margin));
+    if (Buffer.byteLength(shorter) <= maxBytes && !hasSecret(shorter)) return shorter;
+  }
+  return maxBytes >= Buffer.byteLength("<redacted>") ? "<redacted>" : "";
+}
 function trimSummaryToBudget(summary, maxBytes = MAX_SUMMARY_BYTES) {
   if (Buffer.byteLength(stable(summary)) <= maxBytes) return summary;
   // Pass 1: Deterministically shorten verbose entries down to progressively smaller caps.
@@ -106,7 +120,7 @@ function trimSummaryToBudget(summary, maxBytes = MAX_SUMMARY_BYTES) {
       summary[field] = summary[field].map(item => {
         if (Buffer.byteLength(item) <= cap) return item;
         changed = true;
-        return truncateUtf8(item, cap);
+        return truncateAndScrub(item, cap);
       });
     }
     if (changed && Buffer.byteLength(stable(summary)) <= maxBytes) return summary;
@@ -168,7 +182,7 @@ function normalizeSummary(value) {
       text = text.trim();
       if (!text) continue;
       text = scrubSummarySecrets(text);
-      text = truncateUtf8(text, MAX_SUMMARY_ITEM_BYTES);
+      text = truncateAndScrub(text, MAX_SUMMARY_ITEM_BYTES);
       if (!text.trim()) continue;
       cleaned.push(text);
       if (cleaned.length >= MAX_SUMMARY_ITEMS_PER_FIELD) break;

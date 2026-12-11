@@ -1,6 +1,6 @@
 "use strict";
 
-const { coveredTranscript, SUMMARY_FIELDS, normalizeSummary, validateSummary, revocationVisibility } = require("./conversation-checkpoint-store");
+const { coveredTranscript, SUMMARY_FIELDS, normalizeSummary, revocationVisibility } = require("./conversation-checkpoint-store");
 const { serviceError } = require("./security");
 const { conversationContextBudget, estimateContextTokens } = require("./conversation-context-budget");
 const { contextTransportLimits } = require("./context-request-budget");

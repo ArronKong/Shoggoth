@@ -1785,8 +1785,11 @@ class WorkRunCoordinator {
     const key = `${this.#modelContextKey(session, profile)}:${budget.tokens}`;
     const target = this.compactionTargets.get(session.sessionKey);
     const summaryProfile = this.#summaryProfile(session, summaryOptions || undefined);
+    const summaryModel = summaryProfile ? this.#summaryModel(session, summaryProfile) : null;
     const summarySession = summaryProfile && summaryProfile.selectedBindingId !== session.runtimeBindingId
-      ? { ...session, runtimeSessionId: null, codexThreadId: null, modelOverride: null,
+      ? { ...session, runtimeSessionId: null, codexThreadId: null,
+        modelOverride: summaryModel !== summaryProfile.defaultModel ? summaryModel : null,
+        modelProviderRef: null,
         runtimeBindingId: summaryProfile.selectedBindingId ?? summaryProfile.defaultBindingId } : session;
     const summaryState = summaryProfile ? this.#conversationContextState(summarySession, summaryProfile) : { budget, limits: {} };
     const previous = this.conversationCheckpointStore?.compatible(session.profileId, session.id);
@@ -1829,6 +1832,7 @@ class WorkRunCoordinator {
     // when falling back to the user's explicitly selected target binding during
     // a model switch.
     if (policy?.compactionBindingId) {
+      if (excludeBindingId && policy.compactionBindingId === excludeBindingId) return null;
       const selected = bindings.find(binding => binding.id === policy.compactionBindingId && eligible(binding));
       if (!selected) return null;
       return verifyProfile(this.productStore.resolveAgentRuntimeProfile(session.profileId, selected.id));
@@ -10292,7 +10296,8 @@ class WorkRunCoordinator {
         if (firstError?.code === "RUNTIME_STOP_UNCONFIRMED") throw firstError;
         deadline.signal.throwIfAborted();
         const protocol = require("./product-context-protocol");
-        const firstCode = ownDataErrorCode(firstError);
+        const rawFirstCode = ownDataErrorCode(firstError);
+        const firstCode = codex ? CODEX_SUMMARY_ERROR_CODES[rawFirstCode] ?? rawFirstCode : rawFirstCode;
         // Advisory/working-target maintenance fails fast so the queued user turn
         // can continue on the existing native session without extra model calls.
         if (!command.plan?.advisory && protocol.isCorrectiveSummaryRetryable(firstCode) && deadline.remainingMs() > 0) {

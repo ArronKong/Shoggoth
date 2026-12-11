@@ -323,3 +323,127 @@ test("model-switch compaction falls back from a failing source binding to an eli
     assert.ok(f.checkpoints.compatible(PROFILE_ID, f.sessions.session.id));
   } finally { await f.cleanup(); }
 });
+
+test("normalizeSummary and trimSummaryToBudget re-scrub when truncation slices through <redacted> or env references", () => {
+  // 1. Truncating through "<redacted>" at MAX_SUMMARY_ITEM_BYTES (4096) in normalizeSummary.
+  const longRedacted = `${"a".repeat(4084)}token=<redacted>`;
+  assert.equal(hasSecret(longRedacted), false);
+  const norm1 = normalizeSummary({ goal: [longRedacted] });
+  assert.equal(hasSecret(norm1.goal[0]), false);
+  assert.ok(Buffer.byteLength(norm1.goal[0]) <= 4096);
+
+  // 2. Truncating through an ENV_REFERENCE at MAX_SUMMARY_ITEM_BYTES (4096).
+  const longEnvRef = `${"b".repeat(4080)}api_key=\${MY_SERVICE_TOKEN}`;
+  assert.equal(hasSecret(longEnvRef), false);
+  const norm2 = normalizeSummary({ goal: [longEnvRef] });
+  assert.equal(hasSecret(norm2.goal[0]), false);
+  assert.ok(Buffer.byteLength(norm2.goal[0]) <= 4096);
+
+  // 3. Truncating through "<redacted>" during trimSummaryToBudget (over 16 KB total, trimmed to <= 2048/1024/etc.).
+  const nearCap = `${"c".repeat(2037)}token=<redacted> extra tail padding`;
+  const big = {
+    goal: Array.from({ length: 12 }, () => nearCap),
+    decisions: [],
+    constraints: [],
+    open_work: [],
+    artifacts: [],
+  };
+  const norm3 = normalizeSummary(big);
+  assert.ok(norm3.goal.length > 0);
+  for (const item of norm3.goal) {
+    assert.equal(hasSecret(item), false);
+    assert.ok(Buffer.byteLength(item) <= 4096);
+  }
+});
+
+test("explicit compactionBindingId does not trigger redundant fallback when excluded after failure", async () => {
+  const f = await makeCompactionFixture();
+  try {
+    const baseProfile = f.productStore.getAgentProfile(PROFILE_ID);
+    const bindings = [
+      { id: "pinned-binding", runtime: baseProfile.runtime, runtimeProfileId: baseProfile.runtimeProfileId, runtimeAccountId: baseProfile.runtimeAccountId, enabled: true, defaultModel: "pinned-model" },
+      { id: "target-binding", runtime: baseProfile.runtime, runtimeProfileId: baseProfile.runtimeProfileId, runtimeAccountId: baseProfile.runtimeAccountId, enabled: true, defaultModel: "tgt-model" },
+    ];
+    f.coordinator.runtimeSelectionPolicyStore = { get: () => ({ compactionBindingId: "pinned-binding" }) };
+    f.productStore.getAgentRuntimeBindings = () => ({ bindings });
+    f.productStore.resolveAgentRuntimeProfile = (_profileId, bindingId) => {
+      const b = bindings.find(item => item.id === bindingId) || bindings[0];
+      return { ...baseProfile, ...b, id: PROFILE_ID, selectedBindingId: b.id, defaultBindingId: b.id };
+    };
+    f.coordinator.runtimeManager.canGenerateModelOnly = () => true;
+    f.sessions.session.runtimeBindingId = "pinned-binding";
+    f.sessions.session.nextRuntimeSelection = { bindingId: "target-binding", model: "tgt-model", modelProviderRef: null };
+
+    let calls = 0;
+    f.setHandler(async () => {
+      calls += 1;
+      throw Object.assign(new Error("pinned failed"), { code: "MODEL_ONLY_FAILED" });
+    });
+
+    const first = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "pinned-fail-1" });
+    await f.coordinator.waitForIdle(first.runId);
+    assert.equal(f.dispatcher.getRun(first.runId).status, "failed");
+    assert.equal(calls, 1);
+
+    // Next automatic compaction on the same session must NOT treat the failed explicit binding as a fallback.
+    const autoPlan = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "pinned-fail-2" });
+    await f.coordinator.waitForIdle(autoPlan.runId);
+    // Explicit manual /compact still runs once on pinned-binding, never switching to target-binding.
+    assert.equal(calls, 2);
+  } finally { await f.cleanup(); }
+});
+
+test("Codex MEMORY_IMPORT_OUTPUT_INVALID gets bounded corrective retry", async () => {
+  const f = await makeCompactionFixture();
+  try {
+    const baseProfile = f.productStore.getAgentProfile(PROFILE_ID);
+    const codexProfile = { ...baseProfile, runtime: "codex" };
+    f.productStore.getAgentProfile = () => codexProfile;
+    f.productStore.resolveAgentRuntimeProfile = () => ({ ...codexProfile, selectedBindingId: baseProfile.selectedBindingId, defaultBindingId: baseProfile.defaultBindingId });
+    f.coordinator.runtimeManager.canGenerateModelOnly = () => true;
+    const origAcquire = f.coordinator.runtimeManager.acquire.bind(f.coordinator.runtimeManager);
+    const prompts = [];
+    f.coordinator.runtimeManager.acquire = async (...args) => {
+      const host = await origAcquire(...args);
+      const listeners = new Set();
+      let seq = 0;
+      const facade = Object.create(host);
+      Object.defineProperties(facade, {
+        capabilities: { value: { ...host.capabilities, "model.generate.toolFree": true, "model.session.release": false } },
+        generateModelOnly: { value: undefined },
+        subscribe: { value: fn => { listeners.add(fn); return () => listeners.delete(fn); } },
+        sessionStart: { value: async () => ({ session: { id: `codex-iso-${++seq}` }, model: "test-model" }) },
+        turnStart: {
+          value: async ({ sessionId, prompt, text, input }) => {
+            prompts.push(prompt ?? text ?? input?.[0]?.text ?? "");
+            const turnId = `turn-${prompts.length}`;
+            const attempt = prompts.length;
+            setImmediate(() => {
+              if (attempt === 2) {
+                for (const fn of listeners) {
+                  fn({ type: "text", sessionId, turnId, itemId: "item-1", text: JSON.stringify(emptySummary({ goal: ["Codex corrective retry succeeded"] })) });
+                }
+              }
+              // Attempt 1 emits complete with empty text -> #generateIsolatedCodexText throws MEMORY_IMPORT_OUTPUT_INVALID.
+              for (const fn of listeners) {
+                fn({ type: "complete", sessionId, turnId, status: "completed" });
+              }
+            });
+            return { turn: { id: turnId } };
+          },
+        },
+        assertExecutionProviderCurrent: { value: () => {} },
+      });
+      return facade;
+    };
+
+    const compacted = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "codex-corrective-retry" });
+    await f.coordinator.waitForIdle(compacted.runId);
+    assert.equal(f.dispatcher.getRun(compacted.runId).status, "completed");
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /IMPORTANT: Your previous summary response was rejected/u);
+    const cp = f.checkpoints.compatible(PROFILE_ID, f.sessions.session.id);
+    assert.deepEqual(cp?.summary?.goal, ["Codex corrective retry succeeded"]);
+  } finally { await f.cleanup(); }
+});
+
