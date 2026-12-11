@@ -10,6 +10,7 @@
 
 import { measureTelemetry, telemetryOnboardingStep } from "../lib/productTelemetry";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { useTranslation } from "react-i18next";
 import {
   ApiError,
@@ -102,19 +103,32 @@ function useLatch(on: boolean, ms: number): boolean {
   return on || latched;
 }
 
-// 视频静音循环；不在画面上时（等淡出完）暂停，重新出现时从头播放。
-function useLoopVideo(ref: RefObject<HTMLVideoElement>, on: boolean) {
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// 视频静音循环；不在画面上时（等淡出完）暂停，重新出现时从头播放；支持手动暂停与减弱动态默认暂停。
+function useLoopVideo(ref: RefObject<HTMLVideoElement>, on: boolean, paused: boolean) {
+  const wasOn = useRef(false);
   useEffect(() => {
     const video = ref.current;
+    const entered = on && !wasOn.current;
+    wasOn.current = on;
     if (!video) return;
+    if (paused) {
+      video.pause();
+      return;
+    }
     if (on) {
-      video.currentTime = 0;
+      if (entered) video.currentTime = 0;
       void video.play().catch(() => {});
       return;
     }
     const timer = window.setTimeout(() => video.pause(), FADE_MS);
     return () => window.clearTimeout(timer);
-  }, [ref, on]);
+  }, [ref, on, paused]);
 }
 
 function fetchableUrl(raw: string): boolean {
@@ -291,6 +305,7 @@ function CustomEndpointForm({ profileId, onConfigured }: {
         )}
         <div className={styles.manualRow}>
           <TextInput value={manual} disabled={busy} spellCheck={false} autoComplete="off"
+            aria-label={t("models.settings.endpoints.manualPlaceholder")}
             placeholder={t("models.settings.endpoints.manualPlaceholder")}
             onChange={(event) => setManual(event.target.value)}
             onKeyDown={(event) => {
@@ -334,6 +349,7 @@ export default function SetupOverlay() {
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
   const [loginFailed, setLoginFailed] = useState(false);
   const [scale, setScale] = useState(1);
+  const [videoPaused, setVideoPaused] = useState(prefersReducedMotion);
   // 首启梯子(S2):本机 openclaw 侦察 + 一键启动状态
   const [ocHost, setOcHost] = useState<OpenclawHostInfo | null>(null);
   const [startState, setStartState] = useState<"idle" | "starting" | "failed">("idle");
@@ -347,6 +363,11 @@ export default function SetupOverlay() {
   const missing = useRef<Record<string, boolean>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
   const configuringRef = useRef<HTMLVideoElement>(null);
+  const detectFocusRef = useRef<HTMLParagraphElement>(null);
+  const setupFocusRef = useRef<HTMLElement>(null);
+  const loginFocusRef = useRef<HTMLElement>(null);
+  const customFocusRef = useRef<HTMLElement>(null);
+  const foundFocusRef = useRef<HTMLButtonElement>(null);
 
   // 只决定一次是否出现；配置拿不到（server 启动窗）宁可不打扰。
   useEffect(() => {
@@ -607,20 +628,39 @@ export default function SetupOverlay() {
   // 自定义模型配置）用「配置中」视频。
   const mediaKind = videoOn ? "video" : phase === "splash" ? "none"
     : fromFound || phase === "custom" ? "configuring" : "notFound";
-  useLoopVideo(videoRef, videoOn);
-  useLoopVideo(configuringRef, mediaKind === "configuring");
+  const hasActiveVideo = mediaKind === "video" || mediaKind === "configuring";
+  useLoopVideo(videoRef, videoOn, videoPaused);
+  useLoopVideo(configuringRef, mediaKind === "configuring", videoPaused);
+
+  // 阶段切换时把焦点移到当前阶段的标题或主动作，避免焦点滞留在淡出区块。
+  useEffect(() => {
+    if (!active || exiting || !phase || phase === "splash") return;
+    const target =
+      phase === "detecting" ? detectFocusRef.current
+      : phase === "setup" ? setupFocusRef.current
+      : phase === "login" ? loginFocusRef.current
+      : phase === "custom" ? customFocusRef.current
+      : phase === "found" ? foundFocusRef.current
+      : null;
+    if (!target) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (target.isConnected) target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, exiting, phase]);
 
   const customMounted = useLatch(phase === "custom", FADE_MS);
 
   if (phase === null) return null;
 
+  const inertProps = (inactive: boolean): { inert?: "" } => (inactive ? { inert: "" } : {});
   const statusText = (key: string) => <span className={styles.status}>{t(`setup.status.${key}`)}</span>;
   const loader = <FusionLoader size="sm" className={styles.loader} />;
   // 标题行：需要返回时，返回箭头和标题合成一个按钮，整行可点。
-  const titleRow = (text: ReactNode, onBack?: () => void) => (
+  const titleRow = (text: ReactNode, onBack?: () => void, focusRef?: RefObject<HTMLElement>) => (
     <div className={styles.titleRow}>
       {onBack ? (
-        <button type="button" className={styles.backTitle} onClick={onBack} title={t("setup.back")}>
+        <button ref={focusRef as RefObject<HTMLButtonElement>} type="button" className={styles.backTitle} onClick={onBack} title={t("setup.back")}>
           <span className={styles.backIcon}>
             <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}
               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -631,7 +671,7 @@ export default function SetupOverlay() {
           <span className={styles.headline}>{text}</span>
         </button>
       ) : (
-        <p className={styles.headline}>{text}</p>
+        <p ref={focusRef as RefObject<HTMLParagraphElement>} tabIndex={-1} className={styles.headline}>{text}</p>
       )}
     </div>
   );
@@ -723,123 +763,181 @@ export default function SetupOverlay() {
   const setupHeadline = fromFound ? t("setup.configureShoggoth") : t("setup.noneFound");
 
   return (
-    <section
-      className={styles.root}
-      data-phase={phase}
-      data-entry={cover ? undefined : "fade"}
-      data-exiting={exiting ? "true" : undefined}
-      aria-labelledby={active ? "setup-title" : undefined}
-      style={{ "--setup-scale": scale } as CSSProperties}
-    >
-      {/* 读到配置、确认要走首启之前只是白屏 Logo 遮罩，不带首启标题。 */}
-      {active && <h1 id="setup-title" className={styles.srOnly}>{t("setup.title")}</h1>}
-      <div className={styles.stage}>
-        <span className={styles.logo} role="img" aria-label="Shoggoth" />
+    <Dialog.Root open modal disablePointerDismissal onOpenChange={() => {}}>
+      <Dialog.Portal>
+        <Dialog.Popup
+          className={styles.root}
+          aria-modal="true"
+          data-phase={phase}
+          data-entry={cover ? undefined : "fade"}
+          data-exiting={exiting ? "true" : undefined}
+          style={{ "--setup-scale": scale } as CSSProperties}
+          {...inertProps(exiting)}
+        >
+          {/* 读到配置、确认要走首启之前只是白屏 Logo 遮罩，不挂 #setup-title，但保留无障碍标题。 */}
+          <Dialog.Title id={active ? "setup-title" : undefined} className={styles.srOnly}>
+            {t("setup.title")}
+          </Dialog.Title>
+          <div className={styles.stage}>
+            <span className={styles.logo} role="img" aria-label="Shoggoth" />
 
-        {/* 确认要走首启后再挂载，老安装只闪一下白屏遮罩时不去下载素材。 */}
-        <div className={styles.media} data-kind={mediaKind} aria-hidden="true">
-          {active && (
-            <>
-              <video
-                ref={videoRef}
-                className={`${styles.layer} ${styles.videoLayer}`}
-                src="/onboarding/detecting.mp4"
-                autoPlay
-                loop
-                muted
-                playsInline
-                preload="auto"
-              />
-              <img className={`${styles.layer} ${styles.notFoundLayer}`} src="/onboarding/not-found.jpg" alt="" />
-              <video
-                ref={configuringRef}
-                className={`${styles.layer} ${styles.configuringLayer}`}
-                src="/onboarding/configuring.mp4"
-                loop
-                muted
-                playsInline
-                preload="auto"
-              />
-            </>
-          )}
-        </div>
+            {/* 确认要走首启后再挂载，老安装只闪一下白屏遮罩时不去下载素材。 */}
+            <div className={styles.media} data-kind={mediaKind}>
+              <div className={styles.mediaLayers} aria-hidden="true">
+                {active && (
+                  <>
+                    <video
+                      ref={videoRef}
+                      className={`${styles.layer} ${styles.videoLayer}`}
+                      src="/onboarding/detecting.mp4"
+                      autoPlay={!videoPaused}
+                      loop
+                      muted
+                      playsInline
+                      preload="auto"
+                    />
+                    <img className={`${styles.layer} ${styles.notFoundLayer}`} src="/onboarding/not-found.jpg" alt="" />
+                    <video
+                      ref={configuringRef}
+                      className={`${styles.layer} ${styles.configuringLayer}`}
+                      src="/onboarding/configuring.mp4"
+                      loop
+                      muted
+                      playsInline
+                      preload="auto"
+                    />
+                  </>
+                )}
+              </div>
+              {active && hasActiveVideo && (
+                <button
+                  type="button"
+                  className={styles.mediaControl}
+                  aria-pressed={videoPaused}
+                  onClick={() => setVideoPaused((paused) => !paused)}
+                >
+                  <svg className={styles.mediaControlIcon} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    {videoPaused ? (
+                      <path d="M4.5 3.25a.75.75 0 0 1 1.15-.63l7.25 4.75a.75.75 0 0 1 0 1.26l-7.25 4.75A.75.75 0 0 1 4.5 12.75V3.25z" />
+                    ) : (
+                      <>
+                        <rect x="3.5" y="3" width="3" height="10" rx="0.75" />
+                        <rect x="9.5" y="3" width="3" height="10" rx="0.75" />
+                      </>
+                    )}
+                  </svg>
+                  <span>{t(videoPaused ? "setup.playAnimation" : "setup.pauseAnimation")}</span>
+                </button>
+              )}
+            </div>
 
-        <p className={`${styles.block} ${styles.detectText}`} data-on={phase === "detecting"} role="status">
-          {t("setup.detectingLocal")}
-          {/* 末尾的三个点依次起伏（文案本身不带省略号） */}
-          <span className={styles.dots} aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
-        </p>
-
-        <div className={`${styles.block} ${styles.column}`} data-on={phase === "setup"}>
-          {titleRow(setupHeadline, fromFound ? () => setPhase("found") : undefined)}
-          <div className={styles.buttons}>
-            <button type="button" className={`btn-dark btn-md ${styles.cta}`} onClick={() => void startLogin()}>
-              <span className={styles.gptIcon} aria-hidden="true" />
-              {t("setup.chatgptLogin")}
-            </button>
-            <button type="button" className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide}`} onClick={() => { telemetryOnboardingStep("configuration_started"); setPhase("custom"); }}>
-              {t("setup.customModel")}
-            </button>
-          </div>
-        </div>
-
-        <div className={`${styles.block} ${styles.column}`} data-on={phase === "login"}>
-          {titleRow(loginFailed ? t("setup.loginFailed") : t("setup.loginWaiting"), () => setPhase("setup"))}
-          <div className={styles.buttons}>
-            <button
-              type="button"
-              className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide}`}
-              disabled={!loginFailed && !loginUrl}
-              onClick={() => {
-                if (loginFailed || !loginUrl) void startLogin();
-                else window.open(loginUrl, "_blank", "noopener,noreferrer");
-              }}
+            <p
+              ref={detectFocusRef}
+              tabIndex={-1}
+              className={`${styles.block} ${styles.detectText}`}
+              data-on={phase === "detecting"}
+              aria-hidden={phase !== "detecting" || undefined}
+              role="status"
+              {...inertProps(phase !== "detecting")}
             >
-              {loginFailed ? t("setup.retry") : t("setup.loginReopen")}
-            </button>
+              {t("setup.detectingLocal")}
+              {/* 末尾的三个点依次起伏（文案本身不带省略号） */}
+              <span className={styles.dots} aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
+            </p>
+
+            <div
+              className={`${styles.block} ${styles.column}`}
+              data-on={phase === "setup"}
+              aria-hidden={phase !== "setup" || undefined}
+              {...inertProps(phase !== "setup")}
+            >
+              {titleRow(setupHeadline, fromFound ? () => setPhase("found") : undefined, setupFocusRef)}
+              <div className={styles.buttons}>
+                <button type="button" className={`btn-dark btn-md ${styles.cta}`} onClick={() => void startLogin()}>
+                  <span className={styles.gptIcon} aria-hidden="true" />
+                  {t("setup.chatgptLogin")}
+                </button>
+                <button type="button" className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide}`} onClick={() => { telemetryOnboardingStep("configuration_started"); setPhase("custom"); }}>
+                  {t("setup.customModel")}
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`${styles.block} ${styles.column}`}
+              data-on={phase === "login"}
+              aria-hidden={phase !== "login" || undefined}
+              {...inertProps(phase !== "login")}
+            >
+              {titleRow(loginFailed ? t("setup.loginFailed") : t("setup.loginWaiting"), () => setPhase("setup"), loginFocusRef)}
+              <div className={styles.buttons}>
+                <button
+                  type="button"
+                  className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide}`}
+                  disabled={!loginFailed && !loginUrl}
+                  onClick={() => {
+                    if (loginFailed || !loginUrl) void startLogin();
+                    else window.open(loginUrl, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  {loginFailed ? t("setup.retry") : t("setup.loginReopen")}
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`${styles.block} ${styles.column} ${styles.customColumn}`}
+              data-on={phase === "custom"}
+              aria-hidden={phase !== "custom" || undefined}
+              {...inertProps(phase !== "custom")}
+            >
+              {titleRow(t("setup.customModel"), () => setPhase("setup"), customFocusRef)}
+              {customMounted && (
+                <CustomEndpointForm
+                  profileId={shoggothProviders?.profile?.id ?? null}
+                  onConfigured={async () => {
+                    const next = await getShoggothProviders();
+                    setShoggothProviders(next);
+                    return next.profile?.ready === true;
+                  }}
+                />
+              )}
+            </div>
+
+            <div
+              className={`${styles.block} ${styles.found}`}
+              data-on={phase === "found"}
+              aria-hidden={phase !== "found" || undefined}
+              {...inertProps(phase !== "found")}
+            >
+              <ul className={styles.rows}>
+                {rows.map((row, i) => (
+                  <li key={row.id} className={styles.row} style={{ "--i": i } as CSSProperties}>
+                    <span className={styles.iconCell}>
+                      <BackendTabIcon backend={row.id} label={row.name} />
+                    </span>
+                    <span className={styles.meta}>
+                      <span className={styles.name}>{row.name}</span>
+                      <span className={styles.desc} title={row.title}>{row.desc}</span>
+                    </span>
+                    <span className={styles.mark}>{row.mark}</span>
+                  </li>
+                ))}
+              </ul>
+              <button
+                ref={foundFocusRef}
+                type="button"
+                className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide} ${styles.startBtn}`}
+                style={{ "--i": rows.length } as CSSProperties}
+                onClick={() => void finish()}
+                disabled={saving}
+              >
+                {saving ? t("common.saving") : t("setup.start")}
+              </button>
+            </div>
           </div>
-        </div>
-
-        <div className={`${styles.block} ${styles.column} ${styles.customColumn}`} data-on={phase === "custom"}>
-          {titleRow(t("setup.customModel"), () => setPhase("setup"))}
-          {customMounted && (
-            <CustomEndpointForm
-              profileId={shoggothProviders?.profile?.id ?? null}
-              onConfigured={async () => {
-                const next = await getShoggothProviders();
-                setShoggothProviders(next);
-                return next.profile?.ready === true;
-              }}
-            />
-          )}
-        </div>
-
-        <div className={`${styles.block} ${styles.found}`} data-on={phase === "found"}>
-          <ul className={styles.rows}>
-            {rows.map((row, i) => (
-              <li key={row.id} className={styles.row} style={{ "--i": i } as CSSProperties}>
-                <span className={styles.iconCell}>
-                  <BackendTabIcon backend={row.id} label={row.name} />
-                </span>
-                <span className={styles.meta}>
-                  <span className={styles.name}>{row.name}</span>
-                  <span className={styles.desc} title={row.title}>{row.desc}</span>
-                </span>
-                <span className={styles.mark}>{row.mark}</span>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide} ${styles.startBtn}`}
-            style={{ "--i": rows.length } as CSSProperties}
-            onClick={() => void finish()}
-            disabled={saving}
-          >
-            {saving ? t("common.saving") : t("setup.start")}
-          </button>
-        </div>
-      </div>
-    </section>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

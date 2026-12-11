@@ -269,7 +269,13 @@ function UiInner({ children }: { children: ReactNode }) {
             <AlertDialog.Title className={styles.modalTitle}>
               {confirmState?.title || t("common.confirm")}
             </AlertDialog.Title>
-            <div className={styles.modalBody}>{confirmState?.message}</div>
+            {confirmState?.message != null ? (
+              <AlertDialog.Description render={<div className={styles.modalBody} />}>
+                {confirmState.message}
+              </AlertDialog.Description>
+            ) : (
+              <div className={styles.modalBody} />
+            )}
             <div className={styles.modalFoot}>
               {/* 文字小弹窗的动作是 Medium 40 档（设计稿 7111:428/430），比内容弹窗矮一档。 */}
               <button
@@ -309,7 +315,11 @@ function UiInner({ children }: { children: ReactNode }) {
               {promptState?.title || t("common.confirm")}
             </AlertDialog.Title>
             <div className={styles.modalBody}>
-              {promptState?.message && <p className="muted">{promptState.message}</p>}
+              {promptState?.message && (
+                <AlertDialog.Description className="muted">
+                  {promptState.message}
+                </AlertDialog.Description>
+              )}
               {promptState?.multiline ? (
                 <textarea
                   ref={promptInputRef as RefObject<HTMLTextAreaElement>}

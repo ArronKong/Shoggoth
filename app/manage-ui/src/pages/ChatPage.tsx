@@ -2958,7 +2958,7 @@ const ChatThreadView = memo(function ChatThreadView({
 }: ChatThreadViewProps) {
   const livePending = liveTurn?.pending;
   const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
-  const openPublishedMedia = useCallback((src: string, kind: ChatLightboxMedia["kind"]) => setLightbox?.({ src, kind }), [setLightbox]);
+  const openPublishedMedia = useCallback((src: string, kind: ChatLightboxMedia["kind"], alt?: string) => setLightbox?.({ src, kind, alt }), [setLightbox]);
   return keyedThreadGroups.map(({ item: g, key: groupRenderKey, messages: keyedMessages }) => {
     if (g.msgs.length === 1 && g.msgs[0].divider) {
       const d = g.msgs[0].divider;
@@ -3073,7 +3073,7 @@ const ChatThreadView = memo(function ChatThreadView({
                           className="chat-att-videowrap"
                           title={attachmentChipTitle(f)}
                           onContextMenu={e => openMenu?.(e, g, undefined, messageFile(m, f))}
-                          onClick={() => setLightbox?.({ src: f.src as string, kind: "video" })}
+                          onClick={() => setLightbox?.({ src: f.src as string, kind: "video", alt: f.name })}
                         >
                           <video
                             className="chat-att-thumb chat-att-video"
@@ -9969,7 +9969,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       const image = (event.target as HTMLElement)?.closest?.("img.markdown-inline-image") as HTMLImageElement | null;
       if (image) {
         event.preventDefault();
-        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image" });
+        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image", alt: image.alt || undefined });
         return;
       }
     };
@@ -12549,7 +12549,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           sessionLabel={active?.label ?? ""}
           onRenameSubmit={(label) => void renameSessionTo(label)}
           onDelete={deleteActiveSession}
-          openLightbox={(src: string, kind?: "image" | "video") => setLightbox({ src, kind: kind ?? "image" })}
+          openLightbox={(src: string, kind?: "image" | "video", alt?: string) => setLightbox({ src, kind: kind ?? "image", alt })}
           revealAttachmentFile={revealAttachmentFile}
           lightboxOpen={!!lightbox}
           onRespondPrompt={respondPrompt}

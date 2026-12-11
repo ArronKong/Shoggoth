@@ -14,11 +14,31 @@ const code = ts.transpileModule(fs.readFileSync('app/manage-ui/src/pages/Inspira
 }).outputText;
 const pending = [];
 const keyListeners = new Set();
+const dialogMock = {
+  Dialog: {
+    Root({ open, onOpenChange, children }) {
+      React.useEffect(() => {
+        if (!open || !onOpenChange) return;
+        const onKey = event => { if (event.key === 'Escape') onOpenChange(false); };
+        keyListeners.add(onKey);
+        return () => keyListeners.delete(onKey);
+      }, [open, onOpenChange]);
+      return open ? React.createElement(React.Fragment, null, children) : null;
+    },
+    Portal({ children }) { return React.createElement(React.Fragment, null, children); },
+    Backdrop(props) { return React.createElement('div', { 'aria-hidden': true, ...props }); },
+    Popup: React.forwardRef(function Popup(props, ref) {
+      return React.createElement('div', { role: 'dialog', 'aria-modal': 'true', ref, ...props });
+    }),
+    Title(props) { return React.createElement('h2', props); },
+  },
+};
 const module = { exports: {} };
 vm.runInNewContext(`(function(require,module,exports){${code}\n})(require,module,module.exports)`, {
   module, AbortController, AbortSignal, document: { body: {} },
   window: { addEventListener: (type, listener) => { keyListeners.add(listener); }, removeEventListener: (type, listener) => { keyListeners.delete(listener); } },
   require: name => name.endsWith('.css') ? {} : name === 'react-dom' ? { createPortal: node => node }
+    : name === '@base-ui/react/dialog' ? dialogMock
     : name === 'react-i18next' ? { useTranslation: () => ({ t: key => key }) }
       : name === '../api/client' ? { getInspirationAgentDock: signal => new Promise((resolve, reject) => pending.push({ resolve, reject, signal })) }
         : name === '../components/AgentAvatar' ? avatarModule : require(name),
