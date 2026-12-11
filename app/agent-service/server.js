@@ -202,6 +202,7 @@ const { COMPUTER_SERVICE_METHODS, handleComputerServiceRequest,
 const { PermissionEngine } = require("./permission-engine");
 const { PendingCommandInbox } = require("./pending-command-inbox");
 const { TokenUsageStore } = require("./token-usage-store");
+const { SpendAlertStore } = require("./spend-alerts");
 const { FederationHostClient } = require("./federation-host-client");
 const { AppStateReadService } = require("./app-state-read-service");
 const { FederationCoordinator } = require("./federation-coordinator");
@@ -212,7 +213,10 @@ const {
   ensureFederationMcpCredential,
 } = require("./federation-mcp-auth");
 const {
+  validateSpendAlertRule,
   validateUsageBreakdown,
+  validateUsageExportPage,
+  validateUsageFilter,
   validateUsageRange,
   validateUsageSeries,
 } = require("./token-usage-protocol");
@@ -1572,6 +1576,37 @@ function createAgentService(options) {
     now: options.now,
     isSensitiveValue,
   });
+  const spendAlertStore = options.spendAlertStore || new SpendAlertStore({
+    paths,
+    fs: options.tokenUsageFs,
+    now: options.now,
+  });
+  const evaluateShoggothSpendAlerts = async () => {
+    try {
+      if (!tokenUsageStore.opened) return;
+      const profiles = productStore.listAgentProfiles()
+        .filter((profile) => profile.enabled && profile.backendId === "shoggoth");
+      const profileIds = new Set(profiles.map((profile) => profile.id));
+      const { daily, monthly } = tokenUsageStore.summarizePeriodSpend({
+        backendId: "shoggoth",
+        profileIds,
+      });
+      await spendAlertStore.checkAndNotify({
+        backendId: "shoggoth",
+        daily,
+        monthly,
+        readConfig: () => browserConfigStore.read(),
+        isFocused: async () => {
+          try { return (await federationHostClient.request("notification.context", {})).focused; }
+          catch { return false; }
+        },
+        sendSystemNotice: options.notificationSender || options.proactiveNotificationSender,
+        now: (options.now || Date.now)(),
+      });
+    } catch {
+      // Soft spend alerts never block or reject runs.
+    }
+  };
   const federationHostClient = options.federationHostClient || new FederationHostClient({ paths });
   const nativeKanbanStore = options.nativeKanbanStore || new NativeKanbanStore({
     paths,
@@ -2627,6 +2662,7 @@ function createAgentService(options) {
     dispatcher: workDispatcher,
     productStore,
     usageStore: tokenUsageStore,
+    onUsageRecorded: () => { void evaluateShoggothSpendAlerts(); },
     cronStore: nativeCronStore,
     cronReportIndex,
     chatSessionStore,
@@ -5122,15 +5158,28 @@ function createAgentService(options) {
         errorResponse(socket, id, mapped.code, mapped.message);
         return;
       }
-    } else if (request.method === "usage.series" || request.method === "usage.breakdown") {
+    } else if (request.method === "usage.series" || request.method === "usage.breakdown" || request.method === "usage.export.page") {
       try {
         if (!exactObject(request, ["id", "token", "version", "method", "params"])
-          || !exactObject(request.params, ["range", "backendId"])
+          || !request.params || typeof request.params !== "object" || Array.isArray(request.params)
+          || Object.getPrototypeOf(request.params) !== Object.prototype
           || typeof request.params.backendId !== "string"
           || request.params.backendId !== "shoggoth") {
           throw serviceError("INVALID_PARAMS", "Token usage 参数无效");
         }
+        const allowedParamKeys = request.method === "usage.export.page"
+          ? new Set(["range", "backendId", "from", "to", "model", "models", "agentId", "cursor"])
+          : new Set(["range", "backendId", "from", "to", "model", "models", "agentId"]);
+        if (!Object.hasOwn(request.params, "range") || !Object.hasOwn(request.params, "backendId")
+          || Object.keys(request.params).some((key) => !allowedParamKeys.has(key))) {
+          throw serviceError("INVALID_PARAMS", "Token usage 参数无效");
+        }
         const range = validateUsageRange(request.params.range);
+        const filterInput = {};
+        for (const key of ["from", "to", "model", "models", "agentId"]) {
+          if (request.params[key] !== undefined) filterInput[key] = request.params[key];
+        }
+        const filter = validateUsageFilter(filterInput);
         const { backendId } = request.params;
         const activeProfiles = () => productStore.listAgentProfiles()
           .filter(profile => profile.enabled && profile.backendId === backendId);
@@ -5143,37 +5192,55 @@ function createAgentService(options) {
           const now = (options.now || Date.now)();
           const start = new Date(now);
           start.setHours(0, 0, 0, 0);
-          start.setDate(start.getDate() - ({ today: 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 }[range] || 1) + 1);
+          start.setDate(start.getDate() - ({ today: 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 }[range] || 30) + 1);
           usageComplete = await reconcileGrokUsage({ profiles, runs,
-            usageStore: tokenUsageStore, sinceMs: range === "all" ? 0 : start.getTime(), now,
+            usageStore: tokenUsageStore, sinceMs: range === "all" || filter.from ? 0 : start.getTime(), now,
             readUsage: (profile, query) => grokBuildRuntimePool.readUsage({ runtime: profile.runtime,
               runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId }, query) });
           // An Agent can be archived or restored while Grok usage is being read.
           profileIds = new Set(activeProfiles().map(profile => profile.id));
         }
-        const summary = tokenUsageStore.summarize(range, {
+        const scopeOptions = {
           backendId,
           profileIds,
-        });
-        if (!usageComplete) summary.series.availability = "partial";
-        if (request.method === "usage.breakdown"
-          && typeof transcriptStore.summarizeUsageActivity === "function") {
-          const activity = transcriptStore.summarizeUsageActivity(range, profileIds);
-          const usageByDate = new Map(summary.series.daily.map((day) => [day.date, day]));
-          summary.breakdown = {
-            ...summary.breakdown,
-            tools: activity.tools,
-            messages: activity.messages,
-            dailyActivity: activity.dailyActivity.map((day) => ({
-              ...day,
-              tokens: Number(usageByDate.get(day.date)?.totalTokens) || 0,
-              cost: Number(usageByDate.get(day.date)?.totalCost) || 0,
-            })),
-          };
+          ...(filter.from ? { from: filter.from } : {}),
+          ...(filter.to ? { to: filter.to } : {}),
+          ...(filter.models.length > 0 ? { models: filter.models } : {}),
+          ...(filter.agentId ? { agentId: filter.agentId } : {}),
+        };
+        if (request.method === "usage.export.page") {
+          const cursor = request.params.cursor === undefined ? 0 : request.params.cursor;
+          result = validateUsageExportPage(tokenUsageStore.exportPage(range, scopeOptions, cursor));
+        } else {
+          const summary = tokenUsageStore.summarize(range, scopeOptions);
+          if (!usageComplete) summary.series.availability = "partial";
+          if (request.method === "usage.breakdown"
+            && typeof transcriptStore.summarizeUsageActivity === "function") {
+            let activityProfileIds = profileIds;
+            if (filter.agentId) {
+              activityProfileIds = new Set(
+                activeProfiles()
+                  .filter((profile) => (profile.agentId || profile.id) === filter.agentId)
+                  .map((profile) => profile.id),
+              );
+            }
+            const activity = transcriptStore.summarizeUsageActivity(range, activityProfileIds, filter);
+            const usageByDate = new Map(summary.series.daily.map((day) => [day.date, day]));
+            summary.breakdown = {
+              ...summary.breakdown,
+              tools: activity.tools,
+              messages: activity.messages,
+              dailyActivity: activity.dailyActivity.map((day) => ({
+                ...day,
+                tokens: Number(usageByDate.get(day.date)?.totalTokens) || 0,
+                cost: Number(usageByDate.get(day.date)?.totalCost) || 0,
+              })),
+            };
+          }
+          result = request.method === "usage.series"
+            ? validateUsageSeries(summary.series)
+            : validateUsageBreakdown(summary.breakdown);
         }
-        result = request.method === "usage.series"
-          ? validateUsageSeries(summary.series)
-          : validateUsageBreakdown(summary.breakdown);
       } catch (error) {
         if (error?.code === "INVALID_PARAMS") {
           errorResponse(socket, id, "INVALID_PARAMS", "Token usage 参数无效");
@@ -5181,6 +5248,41 @@ function createAgentService(options) {
           errorResponse(socket, id, "USAGE_RESPONSE_INVALID", "Token usage 响应无效");
         } else {
           errorResponse(socket, id, "SERVICE_UNAVAILABLE", "Token usage 暂时不可用");
+        }
+        return;
+      }
+    } else if (request.method === "usage.alerts.get" || request.method === "usage.alerts.set") {
+      try {
+        if (!exactObject(request, ["id", "token", "version", "method", "params"])
+          || !request.params || typeof request.params !== "object" || Array.isArray(request.params)
+          || Object.getPrototypeOf(request.params) !== Object.prototype) {
+          throw serviceError("INVALID_PARAMS", "Spend alerts 参数无效");
+        }
+        const backendId = typeof request.params.backendId === "string" && /^[a-z][a-z0-9-]{0,63}$/u.test(request.params.backendId)
+          ? request.params.backendId : null;
+        if (!backendId) throw serviceError("INVALID_PARAMS", "Spend alerts backendId 无效");
+        if (request.method === "usage.alerts.set") {
+          const rule = validateSpendAlertRule(request.params.rule);
+          spendAlertStore.setRule(backendId, rule);
+        }
+        if (backendId === "shoggoth") {
+          const profiles = productStore.listAgentProfiles()
+            .filter((profile) => profile.enabled && profile.backendId === "shoggoth");
+          const profileIds = new Set(profiles.map((profile) => profile.id));
+          const { daily, monthly } = tokenUsageStore.summarizePeriodSpend({ backendId: "shoggoth", profileIds });
+          result = spendAlertStore.evaluate({ backendId: "shoggoth", daily, monthly, now: (options.now || Date.now)() });
+        } else {
+          result = {
+            backendId,
+            rule: spendAlertStore.getRule(backendId),
+            notified: spendAlertStore.getNotified(backendId),
+          };
+        }
+      } catch (error) {
+        if (error?.code === "INVALID_PARAMS") {
+          errorResponse(socket, id, "INVALID_PARAMS", "Spend alerts 参数无效");
+        } else {
+          errorResponse(socket, id, "SERVICE_UNAVAILABLE", "Spend alerts 暂时不可用");
         }
         return;
       }
@@ -5920,6 +6022,7 @@ function createAgentService(options) {
             assertStartGeneration(generation);
             tokenUsageStoreOpened = true;
             await tokenUsageStore.open();
+            spendAlertStore.open();
             assertStartGeneration(generation);
             if (!chatSessionStoreOpened) {
               chatSessionStoreOpened = true;
@@ -6796,6 +6899,7 @@ function createAgentService(options) {
     if (storeOpened) {
       if (tokenUsageStoreOpened) {
         tokenUsageStoreOpened = false;
+        try { spendAlertStore.close(); } catch (error) { errors.push(error); }
         try { await tokenUsageStore.close(); } catch (error) { errors.push(error); }
       }
       storeOpened = false;

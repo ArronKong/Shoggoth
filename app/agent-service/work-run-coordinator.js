@@ -1156,6 +1156,7 @@ class WorkRunCoordinator {
     this.cronStore = options.cronStore || null;
     this.cronReportIndex = options.cronReportIndex || null;
     this.usageStore = options.usageStore || null;
+    this.onUsageRecorded = typeof options.onUsageRecorded === "function" ? options.onUsageRecorded : null;
     this.transcriptStore = options.transcriptStore || null;
     this.verifyMemoryExtractionSource = options.verifyMemoryExtractionSource || null;
     this.readPartialContinuation = options.readPartialContinuation || null;
@@ -7881,6 +7882,7 @@ class WorkRunCoordinator {
           createdAt: Number.isSafeInteger(event.createdAt) && event.createdAt >= (run.startedAt ?? run.createdAt)
             && event.createdAt <= this.now() ? event.createdAt : this.now(),
         });
+        this.#notifyUsageRecorded();
         if (run.source === "proactive" && Number.isSafeInteger(event.usage.totalTokens) && event.usage.totalTokens > 0) {
           this.proactiveModelUsage?.(run, true);
         }
@@ -8473,6 +8475,16 @@ class WorkRunCoordinator {
     this.memoryExtractionTasks.get(transcriptEventId("context-partial-lookup", reviewId))?.controller.abort();
   }
 
+  #notifyUsageRecorded() {
+    if (!this.onUsageRecorded) return;
+    try {
+      const pending = this.onUsageRecorded();
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch {
+      // Soft spend alert evaluation must never interrupt active runs.
+    }
+  }
+
   #recordPartialReviewUsage(run, profile, responseId, output) {
     if (!this.usageStore || !output.usage) return;
     const { inputTokens, outputTokens } = output.usage;
@@ -8486,6 +8498,7 @@ class WorkRunCoordinator {
         threadId: `model-only:${responseId}`, turnId: responseId, responseId,
         model: output.model ?? null, provider: null, createdAt: this.now(),
         usage: { totalTokens, inputTokens, outputTokens, cachedInputTokens: 0, cacheWriteInputTokens: 0, reasoningOutputTokens: 0 } });
+      this.#notifyUsageRecorded();
     } catch (error) { if (workingContextFailureBlocks(error)) throw error; }
   }
 
@@ -10323,6 +10336,7 @@ class WorkRunCoordinator {
               threadId: `model-only:${run.id}`, turnId: operationId, responseId: operationId,
               model: output.model || contract.defaultModel, provider: output.provider ?? contract.provider?.providerRef ?? null,
               usage: output.usage, createdAt: this.now() });
+            this.#notifyUsageRecorded();
           } catch (error) {
             // Usage is observational. The summary still has to pass parsing and source validation.
             this.telemetry.record("runtime.stage", { runId: run.id, stage: "summary_usage", outcome: "error",

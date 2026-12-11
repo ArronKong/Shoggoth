@@ -1174,9 +1174,40 @@ export interface UsageTotals extends UsageTokenParts {
 export interface UsageSeries {
   availability?: "complete" | "partial" | "unavailable";
   availabilityReason?: "unsupported-range";
+  filterMode?: "fallback";
+  filterNotice?: "custom-date-fallback";
   daily: UsageDailyPoint[];
   totals: UsageTotals;
   cacheStatus?: string; // "fresh" | "refreshing"（网关冷扫描中，数值为全零快照）
+}
+export interface UsageFilterParams {
+  from?: string;
+  to?: string;
+  models?: string[];
+  agentId?: string;
+}
+export interface SpendAlertRule {
+  dailyLimitUsd: number | null;
+  monthlyLimitUsd: number | null;
+  warningPercent: number;
+  desktopNotifications: boolean;
+}
+export interface SpendAlertPeriodState {
+  periodKey: string;
+  spendUsd: number;
+  limitUsd: number | null;
+  percent: number | null;
+  status: "ok" | "warning" | "exceeded";
+  estimatedCostEntries: number;
+  missingCostEntries: number;
+  isEstimated: boolean;
+  notifiedForPeriod: { periodKey: string; level: "warning" | "exceeded"; notifiedAt: number } | null;
+}
+export interface SpendAlertsSnapshot {
+  backendId: string;
+  rule: SpendAlertRule;
+  daily: SpendAlertPeriodState;
+  monthly: SpendAlertPeriodState;
 }
 export interface UsageModelRank extends UsageTokenParts {
   model: string;

@@ -11,7 +11,13 @@ const {
   statIfExists,
   writeFully,
 } = require("./private-file");
-const { validateTokenUsageSummary, validateUsageRange } = require("./token-usage-protocol");
+const {
+  MAX_USAGE_EXPORT_PAGE_BYTES,
+  validateTokenUsageSummary,
+  validateUsageExportPage,
+  validateUsageFilter,
+  validateUsageRange,
+} = require("./token-usage-protocol");
 const { resolveUsageCost, validUsd } = require("../core/usage-cost");
 
 const STORE_VERSION = 2;
@@ -208,19 +214,62 @@ function mapRow(map, key, create, parts) {
   return row;
 }
 
+function rangeWindow(range, filter, now) {
+  if (filter.from || filter.to) {
+    let startMs = 0;
+    let endMs = Infinity;
+    if (filter.from) {
+      const [y, m, d] = filter.from.split("-").map(Number);
+      startMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    }
+    if (filter.to) {
+      const [y, m, d] = filter.to.split("-").map(Number);
+      endMs = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+    }
+    const spanDays = Number.isFinite(endMs) && startMs > 0
+      ? Math.ceil((endMs - startMs) / 86_400_000)
+      : 30;
+    const bucketRange = spanDays > 365 ? "all" : spanDays > 90 ? "1y" : "30d";
+    return { startMs, endMs, bucketRange };
+  }
+  const effectiveRange = range === "custom" ? "30d" : range;
+  return { startMs: rangeStart(effectiveRange, now), endMs: Infinity, bucketRange: effectiveRange };
+}
+
 function summaryScope(options) {
-  if (options === undefined) return { backendId: "shoggoth", profileIds: null };
-  if (!exactObject(options, ["backendId", "profileIds"])
-    || typeof options.backendId !== "string" || !BACKEND_ID_PATTERN.test(options.backendId)
-    || !(options.profileIds instanceof Set) || options.profileIds.size > MAX_PROFILE_SCOPE_SIZE) {
+  if (options === undefined) {
+    return { backendId: "shoggoth", profileIds: null, filter: validateUsageFilter(null) };
+  }
+  if (!options || typeof options !== "object" || Array.isArray(options)
+    || Object.getPrototypeOf(options) !== Object.prototype) {
     throw usageError("TOKEN_USAGE_INVALID", "Token usage 归属范围无效");
   }
-  const profileIds = new Set();
-  for (const profileId of options.profileIds) {
-    safeString(profileId, "profileId", 128);
-    profileIds.add(profileId);
+  const allowedKeys = new Set(["backendId", "profileIds", "from", "to", "model", "models", "agentId"]);
+  for (const key of Object.keys(options)) {
+    if (!allowedKeys.has(key)) throw usageError("TOKEN_USAGE_INVALID", "Token usage 归属范围无效");
   }
-  return { backendId: options.backendId, profileIds };
+  const hasScopeKeys = Object.hasOwn(options, "backendId") || Object.hasOwn(options, "profileIds");
+  let backendId = "shoggoth";
+  let profileIds = null;
+  if (hasScopeKeys) {
+    if (!Object.hasOwn(options, "backendId") || !Object.hasOwn(options, "profileIds")
+      || typeof options.backendId !== "string" || !BACKEND_ID_PATTERN.test(options.backendId)
+      || !(options.profileIds instanceof Set) || options.profileIds.size > MAX_PROFILE_SCOPE_SIZE) {
+      throw usageError("TOKEN_USAGE_INVALID", "Token usage 归属范围无效");
+    }
+    backendId = options.backendId;
+    profileIds = new Set();
+    for (const profileId of options.profileIds) {
+      safeString(profileId, "profileId", 128);
+      profileIds.add(profileId);
+    }
+  }
+  const rawFilter = {};
+  for (const key of ["from", "to", "model", "models", "agentId"]) {
+    if (options[key] !== undefined) rawFilter[key] = options[key];
+  }
+  const filter = validateUsageFilter(rawFilter);
+  return { backendId, profileIds, filter };
 }
 
 class TokenUsageStore {
@@ -455,13 +504,26 @@ class TokenUsageStore {
       || left.id.localeCompare(right.id)).map(clone);
   }
 
-  summarize(rawRange = "30d", options) {
-    this.#assertOpen();
+  #filterRecords(rawRange, options) {
     const range = validateUsageRange(rawRange);
     const scope = summaryScope(options);
-    const cutoff = rangeStart(range, this.now());
-    const records = [...this.records.values()].filter((record) => record.createdAt >= cutoff
-      && (scope.profileIds === null || scope.profileIds.has(record.profileId)));
+    const { startMs, endMs, bucketRange } = rangeWindow(range, scope.filter, this.now());
+    const modelSet = scope.filter.models.length > 0 ? new Set(scope.filter.models) : null;
+    const agentId = scope.filter.agentId;
+    const records = [];
+    for (const record of this.records.values()) {
+      if (record.createdAt < startMs || record.createdAt > endMs) continue;
+      if (scope.profileIds !== null && !scope.profileIds.has(record.profileId)) continue;
+      if (agentId !== null && record.agentId !== agentId) continue;
+      if (modelSet !== null && !modelSet.has(record.model || "unknown")) continue;
+      records.push(record);
+    }
+    return { range, scope, bucketRange, records };
+  }
+
+  summarize(rawRange = "30d", options) {
+    this.#assertOpen();
+    const { scope, bucketRange, records } = this.#filterRecords(rawRange, options);
     const totals = emptyParts();
     const daily = new Map();
     const byModel = new Map();
@@ -475,7 +537,7 @@ class TokenUsageStore {
       if (missing) missingCostEntries++;
       if (estimated) estimatedCostEntries++;
       addParts(totals, parts);
-      const date = timelineDate(record.createdAt, range);
+      const date = timelineDate(record.createdAt, bucketRange);
       mapRow(daily, date, () => ({ date, ...emptyParts() }), parts);
       const model = record.model || "unknown";
       const modelKey = `${model}\0${record.provider || ""}`;
@@ -576,6 +638,85 @@ class TokenUsageStore {
       },
     };
     return validateTokenUsageSummary(summary);
+  }
+
+  exportPage(rawRange = "30d", options, cursor = 0) {
+    this.#assertOpen();
+    if (!Number.isSafeInteger(cursor) || cursor < 0) {
+      throw usageError("INVALID_PARAMS", "Token usage export cursor 无效");
+    }
+    const { scope, records } = this.#filterRecords(rawRange, options);
+    records.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+    const totalCount = records.length;
+    const out = [];
+    let approxBytes = 64;
+    let index = cursor;
+    while (index < totalCount) {
+      const record = records[index];
+      const { parts, missing, estimated } = displayParts(record);
+      const row = {
+        timestamp: new Date(record.createdAt).toISOString(),
+        date: dayString(record.createdAt),
+        backend: scope.backendId,
+        agentId: record.agentId,
+        agentName: record.agentName,
+        source: record.source,
+        model: record.model || "unknown",
+        provider: record.provider,
+        inputTokens: parts.inputTokens,
+        outputTokens: parts.outputTokens,
+        cacheReadTokens: parts.cacheReadTokens,
+        cacheWriteTokens: parts.cacheWriteTokens,
+        reasoningTokens: parts.reasoningTokens,
+        totalTokens: parts.totalTokens,
+        costUsd: parts.totalCost,
+        costEstimated: estimated,
+        costMissing: missing,
+      };
+      const rowBytes = Buffer.byteLength(JSON.stringify(row), "utf8") + 1;
+      if (out.length > 0 && approxBytes + rowBytes > MAX_USAGE_EXPORT_PAGE_BYTES) {
+        break;
+      }
+      out.push(row);
+      approxBytes += rowBytes;
+      index += 1;
+    }
+    return validateUsageExportPage({
+      records: out,
+      nextCursor: index < totalCount ? index : null,
+      totalCount,
+    });
+  }
+
+  summarizePeriodSpend(options) {
+    this.#assertOpen();
+    const scope = summaryScope(options);
+    const now = this.now();
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+    const todayStartMs = todayStart.getTime();
+    const monthStart = new Date(now);
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+    const monthStartMs = monthStart.getTime();
+    const daily = { totalCost: 0, totalTokens: 0, estimatedCostEntries: 0, missingCostEntries: 0 };
+    const monthly = { totalCost: 0, totalTokens: 0, estimatedCostEntries: 0, missingCostEntries: 0 };
+    for (const record of this.records.values()) {
+      if (record.createdAt < monthStartMs) continue;
+      if (scope.profileIds !== null && !scope.profileIds.has(record.profileId)) continue;
+      const { parts, missing, estimated } = displayParts(record);
+      monthly.totalCost += parts.totalCost;
+      monthly.totalTokens += parts.totalTokens;
+      if (missing) monthly.missingCostEntries += 1;
+      if (estimated) monthly.estimatedCostEntries += 1;
+      if (record.createdAt >= todayStartMs) {
+        daily.totalCost += parts.totalCost;
+        daily.totalTokens += parts.totalTokens;
+        if (missing) daily.missingCostEntries += 1;
+        if (estimated) daily.estimatedCostEntries += 1;
+      }
+    }
+    return { daily, monthly };
   }
 }
 

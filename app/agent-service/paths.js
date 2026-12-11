@@ -59,6 +59,7 @@ function resolveServicePaths(options = {}) {
     stateSnapshotPath: path.join(stateDir, "state.snapshot.json"),
     eventLogPath: path.join(stateDir, "events.jsonl"),
     tokenUsagePath: path.join(stateDir, "token-usage.jsonl"),
+    spendAlertsPath: path.join(stateDir, "spend-alerts.json"),
     encryptedSecretsPath: path.join(stateDir, "encrypted-secrets.json"),
     mcpAuthPath: path.join(stateDir, "mcp-auth.json"),
     accountAuthStateV2Path: path.join(stateDir, "account-auth-state-v2.json"),

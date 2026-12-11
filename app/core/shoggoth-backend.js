@@ -108,7 +108,10 @@ const {
   validateDomainServiceResult,
 } = require("../agent-service/domain-service-protocol");
 const {
+  validateSpendAlertRule,
   validateUsageBreakdown,
+  validateUsageExportPage,
+  validateUsageFilter,
   validateUsageRange,
   validateUsageSeries,
 } = require("../agent-service/token-usage-protocol");
@@ -4071,14 +4074,57 @@ class ShoggothBackend extends AgentBackend {
     return { supported: true, skills };
   }
 
-  async getUsageSeries(range = "30d") {
+  async getUsageSeries(range = "30d", filters = null) {
     this._assertDomainReady();
-    return this._call("usage.series", { range: validateUsageRange(range), backendId: this.id });
+    const filter = validateUsageFilter(filters);
+    const params = {
+      range: validateUsageRange(range),
+      backendId: this.id,
+      ...(filter.from ? { from: filter.from } : {}),
+      ...(filter.to ? { to: filter.to } : {}),
+      ...(filter.models.length > 0 ? { models: filter.models } : {}),
+      ...(filter.agentId ? { agentId: filter.agentId } : {}),
+    };
+    return this._call("usage.series", params);
   }
 
-  async getUsageBreakdown(range = "30d") {
+  async getUsageBreakdown(range = "30d", filters = null) {
     this._assertDomainReady();
-    return this._call("usage.breakdown", { range: validateUsageRange(range), backendId: this.id });
+    const filter = validateUsageFilter(filters);
+    const params = {
+      range: validateUsageRange(range),
+      backendId: this.id,
+      ...(filter.from ? { from: filter.from } : {}),
+      ...(filter.to ? { to: filter.to } : {}),
+      ...(filter.models.length > 0 ? { models: filter.models } : {}),
+      ...(filter.agentId ? { agentId: filter.agentId } : {}),
+    };
+    return this._call("usage.breakdown", params);
+  }
+
+  async exportUsagePage(range = "30d", filters = null, cursor = 0) {
+    this._assertDomainReady();
+    const filter = validateUsageFilter(filters);
+    const params = {
+      range: validateUsageRange(range),
+      backendId: this.id,
+      cursor,
+      ...(filter.from ? { from: filter.from } : {}),
+      ...(filter.to ? { to: filter.to } : {}),
+      ...(filter.models.length > 0 ? { models: filter.models } : {}),
+      ...(filter.agentId ? { agentId: filter.agentId } : {}),
+    };
+    return validateUsageExportPage(await this._call("usage.export.page", params));
+  }
+
+  async getSpendAlerts(backendId = this.id) {
+    this._assertDomainReady();
+    return this._call("usage.alerts.get", { backendId });
+  }
+
+  async setSpendAlerts(backendId = this.id, rule) {
+    this._assertDomainReady();
+    return this._call("usage.alerts.set", { backendId, rule: validateSpendAlertRule(rule) });
   }
 
   // Models come from runtime sign-in and custom endpoints only; the generic
