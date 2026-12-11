@@ -121,7 +121,7 @@ for (const scenario of ["chat", "model-only", "protected"]) test(scenario === "c
       type: "function", function: { name: "bash", arguments: JSON.stringify({ command: `touch ${marker}` }) } }] }
       : { role: "assistant", content: "MODEL_ONLY_OK" };
     const chunk = (value, finish) => ({ id: "fixture-message", object: "chat.completion.chunk", created: 1,
-      model: "fixture-model", choices: [{ index: 0, delta: value, finish_reason: finish }] });
+      model: body.model, choices: [{ index: 0, delta: value, finish_reason: finish }] });
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write(`data: ${JSON.stringify(chunk(delta, null))}\n\n`);
     res.write(`data: ${JSON.stringify({ ...chunk({}, attemptedTool ? "tool_calls" : "stop"),
@@ -162,6 +162,7 @@ for (const scenario of ["chat", "model-only", "protected"]) test(scenario === "c
     host = new OpenCodeRuntimeHost({ paths, runtimeBinding: binding, runtimeEnvironment: environment,
       parentEnv, secretGateway: gateway, workspace: path.join(root, "workspace"), permissionPolicy: { approvalPolicy: "on-request", sandbox: "read-only" },
       spawnProcess(binary, args, options) {
+        if (scenario === "model-only" && args[0] === "serve") options.env.OPENCODE_DISABLE_MODELS_FETCH = "1";
         if (scenario === "chat" && args[0] === "serve") {
           options.env.OPENCODE_MODELS_PATH = catalogFile;
           options.env.OPENCODE_DISABLE_MODELS_FETCH = "1";
@@ -336,6 +337,27 @@ for (const scenario of ["chat", "model-only", "protected"]) test(scenario === "c
         && message.content.includes(developerInstructions)), "host instructions must not be demoted to task data");
       assert.equal(fs.existsSync(marker), false);
     } finally { await pool.stopAll(); }
+    if (scenario === "model-only") {
+      const modelId = "newly-listed-model";
+      const cacheDir = path.join(host.privateConfig, "cache", "opencode");
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, "models.json"), JSON.stringify({
+        "model-fixture": { id: "model-fixture", name: "Fixture",
+          npm: "@ai-sdk/openai-compatible", api: `http://127.0.0.1:${server.address().port}/v1`,
+          env: [], models: { [modelId]: { id: modelId, name: "Newly listed model", family: "fixture",
+            attachment: false, reasoning: false, tool_call: false, temperature: true, open_weights: false,
+            release_date: "2026-12-10", last_updated: "2026-12-10", limit: { context: 32000, output: 2048 },
+            cost: { input: 0, output: 0 }, modalities: { input: ["text"], output: ["text"] } } } },
+      }));
+      const generated = await handle.generateModelOnly({ ...input, model: `model-fixture/${modelId}`,
+        operationId: "summary-with-downloaded-model" });
+      assert.equal(generated.model, `model-fixture/${modelId}`);
+      assert.equal(requests.at(-1).model, modelId, "a fresh worker sends the selected model from the downloaded catalog");
+      const beforeMissing = requests.length;
+      await assert.rejects(handle.generateModelOnly({ ...input, model: "model-fixture/missing-model",
+        operationId: "summary-with-missing-model" }), { code: "RUNTIME_MODEL_UNAVAILABLE" });
+      assert.equal(requests.length, beforeMissing, "a missing model fails before dispatch");
+    }
     assert.ok(requests.every(request => !request.tools?.length));
     if (protectedModel) {
       assert(requests.every(request => !JSON.stringify(request).includes("123456")

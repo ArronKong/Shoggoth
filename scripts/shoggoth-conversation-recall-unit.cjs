@@ -1040,3 +1040,49 @@ test("small transcript append is indexed incrementally without a rebuild state",
   assert.equal(result.status, "ready");
   assert.equal(result.results[0].eventId, appended.id);
 });
+
+test("watch lookup uses the displayed local minute and title, then revalidates original publication and visibility", async t => {
+  const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
+  const f = storedFixture(t), current = f.addRun("current-watch-lookup");
+  f.append(SESSION_A, current.id, "question", "user", { text: "查看守望提醒" });
+  const watchId = "watch-" + "1".repeat(64);
+  const append = (letter, minute, independentlyPublished) => {
+    const id = "notice-" + letter.repeat(64);
+    return f.transcripts.appendEvent({ profileId: "agent-a", sessionId: SESSION_A, id: watchNoticeEventId(watchId, id),
+      runId: null, runtimeRef: null, kind: "assistant", independentWatchPublication: independentlyPublished,
+      occurredAt: new Date(2025, 4, 9, 7, minute, 23).getTime(),
+      content: { text: "今天看到一个变更", proactiveNotice: { id, kind: "condition_watch", watchId, title: "项目 A", items: [] } } });
+  };
+  const borrowed = { version: 1, requesterProfileId: "agent-a", ownerProfileId: "other", canonicalRelativePath: "MEMORY.md",
+    documentKind: "long_term", startLine: 1, endLine: 1, sourceHash: "a".repeat(64), sourceRevision: "sha256:" + "a".repeat(64), policyRevision: 0 };
+  f.append(SESSION_A, current.id, "older", "assistant", { text: "借阅内容", borrowedMemoryRefs: [borrowed] });
+  const old = append("a", 8, false), fresh = append("b", 9, true);
+  assert.equal(old.content.borrowedMemoryDerived, true);
+  assert.equal(fresh.content.borrowedMemoryDerived, undefined);
+  assert.deepEqual(append("a", 8, true), old, "replaying an old publication preserves the journal");
+  let verified = false;
+  f.service.verifyWatchPublication = (profile, session, event) => verified && event.id === old.id && session.id === SESSION_A;
+  const input = { profileId: "agent-a", run: current, args: { source: "chat", sourceId: KEY_A, sessionId: SESSION_A,
+    query: 'notice: 2025-05-09 07:08 "项目 A"' } };
+  const get = { ...input, args: { ...input.args, eventId: old.id } };
+  assert.equal((await f.service.searchWithSemantic(input)).count, 0);
+  assert.throws(() => f.service.get(get), e => e.code === "CONVERSATION_EVENT_NOT_FOUND");
+  verified = true;
+  const result = await f.service.searchWithSemantic(input);
+  assert.deepEqual(result.results.map(r => r.eventId), [old.id]);
+  assert.equal(result.results[0].snippet, "项目 A", "the metadata hit identifies the notice and get reads the body");
+  f.service.assertResultCurrent({ ...input, name: "conversation_search", result });
+  assert.equal(f.service.get(get).events[0].text, old.content.text);
+  for (const [query, expected] of [['5月9日 07:09 的「项目 A」守望提醒', [fresh.id]], ['notice: 07:01 "项目 A"', []],
+    ['notice: 2024-05-09 07:08 "项目 A"', []], ['notice: 5月9日 07:08 "项目 B"', []],
+    ['notice: "项目 A"', [fresh.id, old.id]], ['项目 A', [fresh.id, old.id]]]) {
+    const found = await f.service.searchWithSemantic({ ...input, args: { ...input.args, query } });
+    assert.deepEqual(found.results.map(r => r.eventId), expected);
+  }
+  const other = { ...input, args: { ...input.args, sessionId: SESSION_B } };
+  assert.equal((await f.service.searchWithSemantic(other)).count, 0);
+  f.revoked.add(old.id); f.bumpPolicy();
+  assert.equal((await f.service.searchWithSemantic(input)).count, 0);
+  assert.throws(() => f.service.get(get), e => e.code === "CONVERSATION_EVENT_NOT_FOUND");
+  assert.throws(() => f.service.assertResultCurrent({ ...input, name: "conversation_search", result }));
+});
