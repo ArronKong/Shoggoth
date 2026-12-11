@@ -213,6 +213,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   APP_STATE_CURSOR_EXPIRED: "状态快照已过期，请从 cursor=null 重新读取",
   APP_STATE_RESPONSE_TOO_LARGE: "状态快照超过读取上限，请缩小查询范围",
   MCP_TOOL_INVALID_ARGUMENTS: "工具参数无效",
+  MCP_SERVER_TIMEOUT: "MCP 连接器请求超时",
   MCP_SERVER_RESULT_UNKNOWN: "连接器调用结果尚未确认，请核对目标状态",
   MCP_TOOL_DEFINITION_NEW_NAME_REQUIRED: "修改助理名称时缺少 newName。请传入与 IDENTITY.md 中更新后的 - Name: 行一致的名称，同一次调用会更新助理资料名和身份文件。",
   MCP_AGENT_FILE_SHOGGOTH_CHAT_REQUIRED: "请直接向 Shoggoth 主 Agent 提出这次设定请求。",
@@ -2632,6 +2633,8 @@ class McpProductToolController {
     this.larkCliConnectorController = options.larkCliConnectorController || null;
     this.requestLarkWriteApproval = options.requestLarkWriteApproval || null;
     this.requestGoogleWorkspaceApproval = options.requestGoogleWorkspaceApproval || null;
+    this.mcpServerCallTimeoutMs = Number.isSafeInteger(options.mcpServerCallTimeoutMs) && options.mcpServerCallTimeoutMs > 0
+      ? options.mcpServerCallTimeoutMs : 10 * 60_000;
     this.appleDeviceController = options.appleDeviceController || null;
     this.getAppleDeviceCaller = options.getAppleDeviceCaller || null;
     this.resolveMcpSubject = options.resolveMcpSubject || null;
@@ -4198,24 +4201,69 @@ class McpProductToolController {
             }
           }
           const callConnector = async actualArgs => {
-            if (localLark) return this.larkCliConnectorController.callAgentTool(args.toolName, actualArgs, { signal: scope?.signal, assertCurrent });
+            const deadlineController = new AbortController();
+            let remainingMs = this.mcpServerCallTimeoutMs;
+            let startedAt = 0;
+            let timer = null;
+            let timedOut = false;
+            const startDeadline = () => {
+              if (timedOut || timer !== null || remainingMs <= 0) return;
+              startedAt = Date.now();
+              timer = setTimeout(() => {
+                timer = null;
+                timedOut = true;
+                deadlineController.abort(serviceError("MCP_SERVER_TIMEOUT", "MCP 连接器请求超时"));
+              }, remainingMs);
+              timer?.unref?.();
+            };
+            const pauseDeadline = () => {
+              if (timer === null) return;
+              clearTimeout(timer);
+              timer = null;
+              remainingMs = Math.max(1, remainingMs - Math.max(0, Date.now() - startedAt));
+            };
+            const disposeDeadline = () => {
+              if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+              }
+            };
+            const callSignal = scope?.signal
+              ? AbortSignal.any([scope.signal, deadlineController.signal])
+              : deadlineController.signal;
+            startDeadline();
+            if (localLark) {
+              try {
+                return await this.larkCliConnectorController.callAgentTool(args.toolName, actualArgs, { signal: callSignal, assertCurrent });
+              } catch (error) {
+                if (timedOut && error?.code !== "MCP_SERVER_RESULT_UNKNOWN") throw serviceError("MCP_SERVER_TIMEOUT", "MCP 连接器请求超时");
+                throw error;
+              } finally {
+                disposeDeadline();
+              }
+            }
             try { return await this.nativeMcpClientManager.callTool(args.serverId, args.toolName, safeJsonClone(actualArgs),
-            { signal: scope?.signal,
+            { signal: callSignal,
               reviewedWrite: !!(authority.federationClient && scope?.mcpRun && authority.confirmation === true),
-              requestApproval: async (message, signal) => {
+              requestApproval: async (message, approvalSignal) => {
                 assertCurrent();
                 const preview = { service: callArgs.service, action: callArgs.action, parameters: callArgs.parameters, confirmation: message };
                 this.#assertSecretSafe(JSON.stringify(preview));
-                if (scope?.mcpRun && scope.mcpApproveHook) {
-                  if (Buffer.byteLength(JSON.stringify(preview)) > 6500) throw toolError("MCP_TOOL_CAPACITY");
-                  try { await scope.mcpApproveHook({ arguments: preview, reason: "Google Workspace", signal }); }
-                  catch (error) { if (error.code === "MCP_EXTERNAL_APPROVAL_DENIED") return false; throw error; }
-                  assertCurrent(); return true;
+                pauseDeadline();
+                try {
+                  if (scope?.mcpRun && scope.mcpApproveHook) {
+                    if (Buffer.byteLength(JSON.stringify(preview)) > 6500) throw toolError("MCP_TOOL_CAPACITY");
+                    try { await scope.mcpApproveHook({ arguments: preview, reason: "Google Workspace", signal: scope?.signal || approvalSignal }); }
+                    catch (error) { if (error.code === "MCP_EXTERNAL_APPROVAL_DENIED") return false; throw error; }
+                    assertCurrent(); return true;
+                  }
+                  if (!run || !this.requestGoogleWorkspaceApproval) throw toolError("MCP_TOOL_CONFIRMATION_REQUIRED");
+                  const decision = await this.requestGoogleWorkspaceApproval({ profileId: authority.profileId, runId: run.id,
+                    toolName: `${callArgs.service}.${callArgs.action}`, arguments: preview, signal: scope?.signal || approvalSignal, assertCurrent });
+                  assertCurrent(); return decision?.approved === true;
+                } finally {
+                  startDeadline();
                 }
-                if (!run || !this.requestGoogleWorkspaceApproval) throw toolError("MCP_TOOL_CONFIRMATION_REQUIRED");
-                const decision = await this.requestGoogleWorkspaceApproval({ profileId: authority.profileId, runId: run.id,
-                  toolName: `${callArgs.service}.${callArgs.action}`, arguments: preview, signal, assertCurrent });
-                assertCurrent(); return decision?.approved === true;
               },
               localResult: !!this.secretExecution,
               ...(this.secretExecution ? { onResultSecrets: values => { resultSecrets = values; } } : {}),
@@ -4223,10 +4271,17 @@ class McpProductToolController {
                 : (run?.runtimeSessionRef?.sessionId ?? run?.runtimeSessionId),
               assertCurrent }); }
             catch (error) {
-              if (!isMcpRemoteArgumentRejection(error)) throw error;
-              // Record a matching peer rejection as a confirmed response. The
-              // broker keeps its receipt and never resends this call identity.
-              return mcpCallFailureResult(mcpCallFailure(error));
+              if (isMcpRemoteArgumentRejection(error)) {
+                // Record a matching peer rejection as a confirmed response. The
+                // broker keeps its receipt and never resends this call identity.
+                return mcpCallFailureResult(mcpCallFailure(error));
+              }
+              if (timedOut && error?.code !== "MCP_SERVER_RESULT_UNKNOWN") {
+                throw serviceError("MCP_SERVER_TIMEOUT", "MCP 连接器请求超时");
+              }
+              throw error;
+            } finally {
+              disposeDeadline();
             }
           };
           const category = localLark ? "local" : this.nativeMcpStore.get(args.serverId)?.source?.kind === "registry"

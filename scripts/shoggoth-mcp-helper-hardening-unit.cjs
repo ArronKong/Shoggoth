@@ -10,6 +10,7 @@ const { PassThrough, Readable } = require("node:stream");
 const { mock } = require("node:test");
 const {
   MCP_CLIENT_REQUEST_TIMEOUT_MS,
+  MCP_SERVER_CALL_IPC_TIMEOUT_MS,
   MCP_MAX_FRAME_BYTES,
   MCP_MAX_CATALOG_FRAME_BYTES,
   MCP_SERVICE_PROTOCOL_VERSION,
@@ -103,18 +104,50 @@ test("workspace commands keep their execution and approval lifecycle across the 
   } finally { handler.close(); }
 });
 
-test("MCP Service calls follow approval and execution lifecycle without a total deadline", async () => {
-  let deadline;
+test("MCP Service calls bound non-approval mcp_server_call IPC waits while preserving approval waits", async () => {
+  const deadlines = [];
   const handler = createMcpStdioHandler({ runtimeProfileId: "runtime-a", sessionToken: token(0x11),
-    requestService: async (_paths, _request, options) => { deadline = options.timeoutMs; return { content: [], isError: false }; } });
+    requestService: async (_paths, request, options) => {
+      deadlines.push({ serverId: request.params.arguments.serverId, toolName: request.params.arguments.toolName, timeoutMs: options.timeoutMs });
+      return { content: [], isError: false };
+    } });
   try {
     await handler(initialize(1));
-    const result = await handler({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+    const ordinary = await handler({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {
       name: "mcp_server_call", arguments: { serverId: "fixture", toolName: "echo", arguments: {} },
     } });
-    assert.equal(result.result.isError, false, JSON.stringify(result));
-    assert.equal(deadline, null);
+    assert.equal(ordinary.result.isError, false, JSON.stringify(ordinary));
+    assert.equal(deadlines[0].timeoutMs, MCP_SERVER_CALL_IPC_TIMEOUT_MS);
+    assert.ok(Number.isSafeInteger(deadlines[0].timeoutMs) && deadlines[0].timeoutMs > 0);
+
+    const gwsApproval = await handler({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {
+      name: "mcp_server_call", arguments: { serverId: "google-workspace", toolName: "run_action", arguments: {} },
+    } });
+    assert.equal(gwsApproval.result.isError, false, JSON.stringify(gwsApproval));
+    assert.equal(deadlines[1].timeoutMs, null);
+
+    const larkApproval = await handler({ jsonrpc: "2.0", id: 4, method: "tools/call", params: {
+      name: "mcp_server_call", arguments: { serverId: "shoggoth-lark-cli", toolName: "lark_sheets_write_cells", arguments: {} },
+    } });
+    assert.equal(larkApproval.result.isError, false, JSON.stringify(larkApproval));
+    assert.equal(deadlines[2].timeoutMs, null);
   } finally { handler.close(); }
+
+  let aborted = false;
+  const stalledHandler = createMcpStdioHandler({ runtimeProfileId: "runtime-a", sessionToken: token(0x11),
+    mcpServerCallTimeoutMs: 60,
+    requestService: (_paths, _request, options) => new Promise((_resolve, reject) => {
+      options.signal?.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); }, { once: true });
+    }) });
+  try {
+    await stalledHandler(initialize(1));
+    const stalled = await stalledHandler({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+      name: "mcp_server_call", arguments: { serverId: "fixture", toolName: "echo", arguments: {} },
+    } });
+    assert.equal(stalled.result.isError, true, JSON.stringify(stalled));
+    assert.equal(stalled.result.structuredContent.error.code, "MCP_SERVER_TIMEOUT");
+    assert.equal(aborted, true);
+  } finally { stalledHandler.close(); }
 });
 
 function token(byte) {

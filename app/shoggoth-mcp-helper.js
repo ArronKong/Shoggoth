@@ -33,6 +33,7 @@ const {
   DEFAULT_SERVER_REQUEST_TIMEOUT_MS,
   serverRequestUsesApprovalWait,
 } = require("./agent-service/interactive-timeouts");
+const { LARK_AGENT_SERVER_ID, larkAgentWrite } = require("./agent-service/lark-cli-agent-tools");
 const {
   resolveCanonicalServicePaths,
 } = require("./agent-service/paths");
@@ -76,6 +77,17 @@ const MCP_OUTPUT_TIMEOUT_MS = 10_000;
 const MCP_CLIENT_REQUEST_TIMEOUT_MS = DEFAULT_SERVER_REQUEST_TIMEOUT_MS;
 const MCP_AUTH_SERVICE_TIMEOUT_MS = 10_000;
 const MCP_PACKAGED_CRYPTO_TIMEOUT_MS = 30_000;
+// Non-approval mcp_server_call IPC waits must stay finite (aligned above the
+// client manager's max total progress cap of 10 minutes). Interactive approval
+// waits remain unbounded until answered, canceled, or the session closes.
+const MCP_SERVER_CALL_IPC_TIMEOUT_MS = 10 * 60_000 + 30_000;
+
+function isApprovalCapableMcpServerCall(args) {
+  if (!args || typeof args !== "object") return false;
+  if (args.serverId === LARK_AGENT_SERVER_ID && larkAgentWrite(args.toolName)) return true;
+  if (args.serverId === "google-workspace" && args.toolName === "run_action") return true;
+  return false;
+}
 const MCP_MAX_QUESTIONS = 3;
 const MCP_MAX_QUESTION_OPTIONS = 3;
 const PUBLIC_PROFILE_FIELDS = Object.freeze([
@@ -1029,10 +1041,13 @@ function createMcpStdioHandler(options = {}) {
   const bindRuntimeCalls = options.bindRuntimeCalls === true;
   const sessionRefreshSkewMs = options.sessionRefreshSkewMs ?? MCP_SESSION_REFRESH_SKEW_MS;
   const refreshTimeoutMs = options.refreshTimeoutMs ?? MCP_SESSION_REFRESH_TIMEOUT_MS;
+  const mcpServerCallTimeoutMs = options.mcpServerCallTimeoutMs ?? MCP_SERVER_CALL_IPC_TIMEOUT_MS;
   if (!Number.isSafeInteger(sessionRefreshSkewMs) || sessionRefreshSkewMs < 0
     || sessionRefreshSkewMs > 60_000
     || !Number.isSafeInteger(refreshTimeoutMs) || refreshTimeoutMs < 1
-    || refreshTimeoutMs > 30_000) {
+    || refreshTimeoutMs > 30_000
+    || !Number.isSafeInteger(mcpServerCallTimeoutMs) || mcpServerCallTimeoutMs < 1
+    || mcpServerCallTimeoutMs > 2_147_000_000) {
     throw helperError("MCP_HELPER_OPTIONS_INVALID", "mcp_helper_options_invalid");
   }
   let sessionToken = options.sessionToken;
@@ -1105,22 +1120,55 @@ function createMcpStdioHandler(options = {}) {
 
   const requestTool = (name, args, callId, confirmed = false, context = {}) => {
     assertRequestCurrent(context);
-    return requestService(paths, {
-    version: MCP_SERVICE_PROTOCOL_VERSION,
-    method: "mcp.tool.call",
-    params: {
-      runtimeProfileId,
-      runtimeAccountId,
-      sessionToken,
-      callId,
-      name,
-      arguments: args,
-      ...(confirmed ? { confirmation: true } : {}),
-    },
-  // Any tool may require a per-use/Hook approval. The execution scope and
-  // transport cancellation own this wait; individual network operations stay bounded.
-  }, { timeoutMs: null,
-    ...(context.signal ? { signal: context.signal } : {}) });
+    const payload = {
+      version: MCP_SERVICE_PROTOCOL_VERSION,
+      method: "mcp.tool.call",
+      params: {
+        runtimeProfileId,
+        runtimeAccountId,
+        sessionToken,
+        callId,
+        name,
+        arguments: args,
+        ...(confirmed ? { confirmation: true } : {}),
+      },
+    };
+    const timeoutMs = name === "mcp_server_call" && !isApprovalCapableMcpServerCall(args)
+      ? mcpServerCallTimeoutMs : null;
+    if (timeoutMs === null) {
+      // Interactive approval and user-wait tools have no elapsed-time deadline;
+      // the execution scope and transport cancellation own this wait.
+      return requestService(paths, payload, {
+        timeoutMs: null,
+        ...(context.signal ? { signal: context.signal } : {}),
+      });
+    }
+    const timeoutController = new AbortController();
+    const signal = context.signal
+      ? AbortSignal.any([context.signal, timeoutController.signal])
+      : timeoutController.signal;
+    let timer = null;
+    let timedOut = false;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        timeoutController.abort();
+        reject(helperError("MCP_SERVER_TIMEOUT", "mcp_server_call_timeout"));
+      }, timeoutMs);
+      timer?.unref?.();
+    });
+    const servicePromise = Promise.resolve().then(() => requestService(paths, payload, { timeoutMs, signal }))
+      .catch(error => {
+        if (timedOut || dataErrorCode(error) === "REQUEST_TIMEOUT") {
+          throw helperError("MCP_SERVER_TIMEOUT", "mcp_server_call_timeout");
+        }
+        throw error;
+      });
+    // Prevent unhandled rejection if timeoutPromise settles first.
+    servicePromise.catch(() => {});
+    return Promise.race([servicePromise, timeoutPromise]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
   };
 
   const invokeTool = async (name, args, confirmed = false, context = {}) => {
@@ -1971,6 +2019,7 @@ module.exports = {
   MCP_MAX_FRAME_BYTES,
   MCP_MAX_CATALOG_FRAME_BYTES,
   MCP_CLIENT_REQUEST_TIMEOUT_MS,
+  MCP_SERVER_CALL_IPC_TIMEOUT_MS,
   MCP_RUNTIME_ACCOUNT_PREFIX,
   MCP_RUNTIME_PROFILE_PREFIX,
   MCP_SERVICE_PROTOCOL_VERSION,
