@@ -1552,6 +1552,7 @@ if (!gotLock) {
       serviceRequest: shoggothServiceRequest,
       backgroundStartup,
       suspendBackgroundActions: () => shoggothProductHost.suspendBackgroundActions(),
+      getManagedHosts: () => [managedOpenClawProductHost, managedHermesProductHost],
     });
     appUpdateController = createDesktopAppUpdateController({
       app,
@@ -1700,6 +1701,7 @@ if (!gotLock) {
 
   const managedQuitGate = installManagedPluginHostQuitGate({ app, getHosts: () => [managedOpenClawProductHost, managedHermesProductHost],
     onFailure: () => {
+      void appUpdateController?.recoverFromQuitAbort?.();
       showMainWindow();
       dialog.showErrorBox("Shoggoth", "暂时无法确认插件后台已停止。请稍后重试退出；原任务不会重复启动。");
     },

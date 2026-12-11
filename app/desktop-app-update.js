@@ -13,6 +13,7 @@ const CHANNELS = Object.freeze({
 });
 const INITIAL_CHECK_DELAY_MS = 30_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const NON_RETRYABLE_BLOCK_REASONS = new Set(["signature-invalid", "install-check-failed"]);
 
 function readReleaseMarker(resourcesPath, readFileSync = fs.readFileSync) {
   try {
@@ -152,7 +153,12 @@ function createDesktopAppUpdateController(options = {}) {
       .then(() => reason, () => "background-restore-failed")
       .then((installBlockReason) => {
         if (installBlockReason === "background-restore-failed") reportFailure("recover", installBlockReason);
-        updateState({ status: "downloaded", canCheck: false, canInstall: true, installBlockReason });
+        const retryable = !NON_RETRYABLE_BLOCK_REASONS.has(reason) && !NON_RETRYABLE_BLOCK_REASONS.has(installBlockReason);
+        if (!retryable) {
+          downloadedFile = null;
+          nativeUpdateReady = false;
+        }
+        updateState({ status: "downloaded", canCheck: true, canInstall: retryable, installBlockReason });
         if (installingOnQuit) resumeQuit();
       })
       .finally(() => { installRecoveryPromise = null; });
@@ -168,7 +174,7 @@ function createDesktopAppUpdateController(options = {}) {
   };
 
   const check = ({ manual = true } = {}) => {
-    if (disposed || !updater || !state.supported || state.canInstall
+    if (disposed || !updater || !state.supported || (!manual && state.canInstall)
       || ["preparing", "installing", "recovering"].includes(state.status)) {
       return Promise.resolve(publicState());
     }
@@ -183,7 +189,7 @@ function createDesktopAppUpdateController(options = {}) {
     if (!state.canCheck) return Promise.resolve(publicState());
     manualCheckRequested = manual;
     updater.autoDownload = manual || state.automaticUpdates;
-    updateState({ status: "checking", progress: null, canCheck: false, canInstall: false });
+    updateState({ status: "checking", progress: null, canCheck: false, canInstall: false, installBlockReason: null });
     checkPromise = Promise.resolve(updater.checkForUpdates())
       .then((result) => { void result?.downloadPromise?.catch(() => {}); })
       .catch(() => {
@@ -240,7 +246,12 @@ function createDesktopAppUpdateController(options = {}) {
     if (disposed) return false;
     if (storage?.blockReason) {
       reportFailure("preflight", storage.blockReason, storage, preflightError);
-      updateState({ status: "downloaded", canCheck: false, canInstall: true, installBlockReason: storage.blockReason });
+      const retryable = !NON_RETRYABLE_BLOCK_REASONS.has(storage.blockReason);
+      if (!retryable) {
+        downloadedFile = null;
+        nativeUpdateReady = false;
+      }
+      updateState({ status: "downloaded", canCheck: true, canInstall: retryable, installBlockReason: storage.blockReason });
       return false;
     }
     updateState({ installPhase: "stoppingBackground" });
@@ -253,7 +264,7 @@ function createDesktopAppUpdateController(options = {}) {
     }
     if (blockReason) {
       reportFailure("prepare", blockReason);
-      updateState({ status: "downloaded", canCheck: false, canInstall: true,
+      updateState({ status: "downloaded", canCheck: true, canInstall: true,
         installBlockReason: blockReason });
       return false;
     }
@@ -357,6 +368,11 @@ function createDesktopAppUpdateController(options = {}) {
   return {
     getState: publicState,
     check,
+    recoverFromQuitAbort(error = new Error("QUIT_ABORTED")) {
+      if (disposed || state.status !== "installing") return Promise.resolve(publicState());
+      installingOnQuit = false;
+      return recoverInstall(error).then(publicState);
+    },
     handleBeforeQuit(event) {
       if (disposed || skipQuitInstall || !state.automaticUpdates) return false;
       if (installingOnQuit && ["preparing", "recovering"].includes(state.status)) {
