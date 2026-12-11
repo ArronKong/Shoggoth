@@ -10293,7 +10293,9 @@ class WorkRunCoordinator {
         deadline.signal.throwIfAborted();
         const protocol = require("./product-context-protocol");
         const firstCode = ownDataErrorCode(firstError);
-        if (protocol.isCorrectiveSummaryRetryable(firstCode) && deadline.remainingMs() > 0) {
+        // Advisory/working-target maintenance fails fast so the queued user turn
+        // can continue on the existing native session without extra model calls.
+        if (!command.plan?.advisory && protocol.isCorrectiveSummaryRetryable(firstCode) && deadline.remainingMs() > 0) {
           const correctiveFeedback = firstError?.validationReason || firstError?.message || firstCode;
           this.#fenceRuntimeAccount(token);
           generated = await generate(`${command.operationId}-format-retry`, { correctiveFeedback });
