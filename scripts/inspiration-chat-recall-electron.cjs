@@ -248,10 +248,13 @@ if (!process.versions.electron) {
       assert.equal(await js(`document.querySelectorAll('a[href*="${outsideRef}"], a[href^="#spark:"], [data-inspiration-source="${outsideRef}"]').length`), 0);
       assert.equal(service.inspirationStore.get(specialNote.id).chatRecallHidden, true);
       await js("location.hash=" + JSON.stringify("#/inspirations?id=" + specialNote.id));
-      const allow = "document.querySelector('button[aria-label=\"允许 Agent 主动提起这条便签\"]')";
-      await wait(() => js(`!!(${allow}) && !(${allow}).disabled`), "the source note shows the opt-out");
+      // The note detail no longer exposes a recall toggle; reset the preference in the store instead.
+      await wait(() => js("!!document.querySelector('[role=\"dialog\"] svg[data-inspiration-icon=\"favorite\"]')"), "the source note detail is open");
+      assert.equal(await js("document.querySelectorAll('button[aria-label*=\"主动提起这条便签\"]').length"), 0);
       await shot("note-recall-paused");
-      await js(`(${allow}).click()`);
+      const paused = service.inspirationStore.get(specialNote.id);
+      service.inspirationStore.update({ id: specialNote.id, expectedRevision: paused.revision, operationId: crypto.randomUUID(),
+        patch: { chatRecallHidden: false } });
       await wait(() => service.inspirationStore.get(specialNote.id).chatRecallHidden !== true, "the note can be included again");
       console.log("opt-out: a real follow-up persisted the preference and the model request contained no stale excerpt");
 
