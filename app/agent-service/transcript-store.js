@@ -19,6 +19,7 @@ const { validateUsageRange } = require("./token-usage-protocol");
 const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
 
 const TRANSCRIPT_SCHEMA_VERSION = 1;
+const USAGE_SUMMARY_SCHEMA_VERSION = 1;
 const TRANSCRIPT_KINDS = Object.freeze([
   "user", "assistant", "tool_call", "tool_result", "approval", "input",
   "status", "artifact", "error",
@@ -28,9 +29,11 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 const RUNTIME_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const RUNTIME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const HASH_PATTERN = /^[a-f0-9]{64}$/u;
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const MAX_EVENT_BYTES = 64 * 1024;
 const MAX_CONTEXT_CONTENT_BYTES = 8 * 1024 * 1024;
 const MAX_LOG_BYTES = 256 * 1024 * 1024;
+const MAX_USAGE_SUMMARY_BYTES = 1 * 1024 * 1024;
 // In-memory caches only; a dropped entry is read and verified again from disk.
 const MAX_CACHED_JOURNAL_BYTES = 256 * 1024 * 1024;
 const MAX_CACHED_CONTEXT_CONTENT_BYTES = 64 * 1024 * 1024;
@@ -105,6 +108,32 @@ function usageRangeStart(range, now) {
   return start.getTime();
 }
 
+function currentTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
+function usageLocalDate(timestamp) {
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function usageRemapTimelineDate(dateKey, range) {
+  if (range !== "1y" && range !== "all") return dateKey;
+  const [year, month, day] = dateKey.split("-").map(Number);
+  if (range === "all") {
+    return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-01`;
+  }
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 function usageTimelineDate(timestamp, range) {
   const date = new Date(timestamp);
   date.setHours(0, 0, 0, 0);
@@ -114,6 +143,14 @@ function usageTimelineDate(timestamp, range) {
     date.setDate(1);
   }
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function createEmptyUsageRollup(timeZone = currentTimeZone()) {
+  return {
+    timeZone,
+    maxOccurredAt: 0,
+    days: new Map(),
+  };
 }
 
 function usageToolName(event) {
@@ -216,6 +253,12 @@ function manifestChecksum(manifest) {
   return sha256(stableJson(copy));
 }
 
+function usageSummaryChecksum(summary) {
+  const copy = { ...summary };
+  delete copy.checksum;
+  return sha256(stableJson(copy));
+}
+
 function transcriptEventId(...parts) {
   return `tr-${sha256(stableJson(parts)).slice(0, 48)}`;
 }
@@ -236,6 +279,9 @@ class TranscriptStore {
     // Aggregate scans still cover every opened session after its body is
     // evicted. Keep only identity here, never another copy of its events.
     this.sessionIdentities = new Map();
+    // Compact per-session daily usage rollups stay resident even when
+    // _evictIdleSessions drops full event arrays from this.sessions.
+    this.sessionUsageSummaries = new Map();
     this.contextContents = new Map();
     this.contextContentBytes = 0;
     this.changeRevisions = new Map();
@@ -261,7 +307,12 @@ class TranscriptStore {
 
   _paths(profileId, sessionId) {
     const dir = this._sessionDir(profileId, sessionId);
-    return { dir, log: path.join(dir, "events.jsonl"), manifest: path.join(dir, "manifest.json") };
+    return {
+      dir,
+      log: path.join(dir, "events.jsonl"),
+      manifest: path.join(dir, "manifest.json"),
+      usageSummary: path.join(dir, "usage-summary.json"),
+    };
   }
 
   _fileIdentity(target) {
@@ -309,7 +360,7 @@ class TranscriptStore {
   openReadOnly() {
     if (!this.readOnly) throw transcriptError("TRANSCRIPT_READ_ONLY_REQUIRED", "只读打开必须显式声明");
     if (this.opened) return this;
-    this.sessions.clear(); this.sessionIdentities.clear();
+    this.sessions.clear(); this.sessionIdentities.clear(); this.sessionUsageSummaries.clear();
     this.changeRevisions.clear(); this.invalidationRevisions.clear(); this.poisonError = null;
     this._clearContextContents();
     this.opened = true;
@@ -322,6 +373,7 @@ class TranscriptStore {
     ensurePrivateDirectoryTree(this.paths.agentsDir, this.paths.trustedRoot);
     this.sessions.clear();
     this.sessionIdentities.clear();
+    this.sessionUsageSummaries.clear();
     this._clearContextContents();
     this.changeRevisions.clear();
     this.invalidationRevisions.clear();
@@ -333,6 +385,7 @@ class TranscriptStore {
     for (const subscription of this.changeSubscriptions) subscription.unsubscribe();
     this.sessions.clear();
     this.sessionIdentities.clear();
+    this.sessionUsageSummaries.clear();
     this._clearContextContents();
     this.changeRevisions.clear();
     this.invalidationRevisions.clear();
@@ -393,6 +446,9 @@ class TranscriptStore {
     for (const [key, session] of this.sessionIdentities) {
       if (session.profileId === profileId) this.sessionIdentities.delete(key);
     }
+    for (const [key, summary] of this.sessionUsageSummaries) {
+      if (summary.profileId === profileId) this.sessionUsageSummaries.delete(key);
+    }
     this._clearContextContents();
   }
 
@@ -446,7 +502,93 @@ class TranscriptStore {
       derivedTitleRevision: -1,
       derivedTitle: null,
       contextTransferEvents: [],
+      usageSummary: createEmptyUsageRollup(),
     };
+  }
+
+  _applyEventToUsageRollup(rollup, event) {
+    if (event.occurredAt > rollup.maxOccurredAt) {
+      rollup.maxOccurredAt = event.occurredAt;
+    }
+    if (event.kind !== "user" && event.kind !== "assistant"
+      && event.kind !== "tool_call" && event.kind !== "error") {
+      return;
+    }
+    const date = usageLocalDate(event.occurredAt);
+    let bucket = rollup.days.get(date);
+    if (!bucket) {
+      bucket = { user: 0, assistant: 0, toolCalls: 0, errors: 0, tools: new Map() };
+      rollup.days.set(date, bucket);
+    }
+    if (event.kind === "user") {
+      bucket.user += 1;
+    } else if (event.kind === "assistant") {
+      bucket.assistant += 1;
+    } else if (event.kind === "tool_call") {
+      const name = usageToolName(event);
+      bucket.toolCalls += 1;
+      bucket.tools.set(name, (bucket.tools.get(name) || 0) + 1);
+    } else if (event.kind === "error") {
+      bucket.errors += 1;
+    }
+  }
+
+  _ensureStateUsageSummaryTimeZone(state, timeZone = currentTimeZone()) {
+    if (state.usageSummary.timeZone === timeZone) return state.usageSummary;
+    const rebuilt = createEmptyUsageRollup(timeZone);
+    for (const event of state.events) this._applyEventToUsageRollup(rebuilt, event);
+    state.usageSummary = rebuilt;
+    return rebuilt;
+  }
+
+  _serializeUsageSummary(state, manifest) {
+    const rollup = this._ensureStateUsageSummaryTimeZone(state, currentTimeZone());
+    const days = {};
+    for (const [date, bucket] of rollup.days) {
+      const tools = {};
+      for (const [name, count] of bucket.tools) {
+        Object.defineProperty(tools, name, {
+          value: count, enumerable: true, writable: true, configurable: true,
+        });
+      }
+      days[date] = {
+        user: bucket.user,
+        assistant: bucket.assistant,
+        toolCalls: bucket.toolCalls,
+        errors: bucket.errors,
+        tools,
+      };
+    }
+    const summary = {
+      schemaVersion: USAGE_SUMMARY_SCHEMA_VERSION,
+      profileId: state.profileId,
+      sessionId: state.sessionId,
+      manifestChecksum: manifest.checksum,
+      timeZone: rollup.timeZone,
+      maxOccurredAt: rollup.maxOccurredAt,
+      days,
+    };
+    summary.checksum = usageSummaryChecksum(summary);
+    return summary;
+  }
+
+  _writeUsageSummary(profileId, sessionId, summary) {
+    if (this.readOnly) return;
+    const targets = this._paths(profileId, sessionId);
+    atomicWritePrivateFile(targets.usageSummary, `${stableJson(summary)}\n`, {
+      fs: this.fs,
+      trustedRoot: this.paths.trustedRoot,
+    });
+  }
+
+  _cacheUsageSummary(key, state, manifestChecksumValue) {
+    this.sessionUsageSummaries.set(key, {
+      profileId: state.profileId,
+      sessionId: state.sessionId,
+      manifestIdentity: state.manifestIdentity,
+      manifestChecksum: manifestChecksumValue,
+      rollup: state.usageSummary,
+    });
   }
 
   _manifest(state) {
@@ -465,10 +607,16 @@ class TranscriptStore {
 
   _writeManifest(state) {
     const targets = this._paths(state.profileId, state.sessionId);
-    atomicWritePrivateFile(targets.manifest, `${stableJson(this._manifest(state))}\n`, {
+    const manifest = this._manifest(state);
+    atomicWritePrivateFile(targets.manifest, `${stableJson(manifest)}\n`, {
       fs: this.fs,
       trustedRoot: this.paths.trustedRoot,
     });
+    if (!this.readOnly) {
+      const summary = this._serializeUsageSummary(state, manifest);
+      this._writeUsageSummary(state.profileId, state.sessionId, summary);
+    }
+    return manifest;
   }
 
   _validateRecord(record, expectedSeq, state) {
@@ -511,6 +659,7 @@ class TranscriptStore {
       if (event.kind === "status" && event.content?.transcriptType === "context.transfer") {
         state.contextTransferEvents.push(event);
       }
+      this._applyEventToUsageRollup(state.usageSummary, event);
     } else {
       if (!exactKeys(record.payload, ["eventId", "contextExcluded"])
         || !ID_PATTERN.test(record.payload.eventId)
@@ -570,13 +719,13 @@ class TranscriptStore {
     return buffer.subarray(0, committedBytes);
   }
 
-  _validateManifest(value, state) {
+  _validateManifestHeader(value, profileId, sessionId) {
     const fields = [
       "schemaVersion", "profileId", "sessionId", "revision", "lastEventSeq",
       "eventCount", "updatedAt", "checksum",
     ];
     if (!exactKeys(value, fields) || value.schemaVersion !== TRANSCRIPT_SCHEMA_VERSION
-      || value.profileId !== state.profileId || value.sessionId !== state.sessionId
+      || value.profileId !== profileId || value.sessionId !== sessionId
       || !Number.isSafeInteger(value.revision) || value.revision < 0
       || !Number.isSafeInteger(value.lastEventSeq) || value.lastEventSeq < 0
       || !Number.isSafeInteger(value.eventCount) || value.eventCount < 0
@@ -584,6 +733,10 @@ class TranscriptStore {
       || !HASH_PATTERN.test(value.checksum) || manifestChecksum(value) !== value.checksum) {
       throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "Transcript manifest 无效");
     }
+  }
+
+  _validateManifest(value, state) {
+    this._validateManifestHeader(value, state.profileId, state.sessionId);
     if (value.revision > state.revision) {
       throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "Transcript manifest 超前于 journal");
     }
@@ -597,15 +750,71 @@ class TranscriptStore {
     return false;
   }
 
-  _load(profileId, sessionId) {
-    this._assertOpen();
-    const key = this._sessionKey(profileId, sessionId);
-    const cached = this.sessions.get(key);
-    if (cached) {
-      this._assertCachedFilesCurrent(cached);
-      if (this.sessions.size > 1) { this.sessions.delete(key); this.sessions.set(key, cached); }
-      return cached;
+  _parseAndValidateUsageSummary(buffer, profileId, sessionId, expectedManifestChecksum, timeZone) {
+    let parsed;
+    try {
+      parsed = JSON.parse(buffer.toString("utf8"));
+    } catch {
+      return null;
     }
+    const fields = [
+      "schemaVersion", "profileId", "sessionId", "manifestChecksum",
+      "timeZone", "maxOccurredAt", "days", "checksum",
+    ];
+    if (!exactKeys(parsed, fields)
+      || parsed.schemaVersion !== USAGE_SUMMARY_SCHEMA_VERSION
+      || parsed.profileId !== profileId
+      || parsed.sessionId !== sessionId
+      || parsed.manifestChecksum !== expectedManifestChecksum
+      || parsed.timeZone !== timeZone
+      || !Number.isSafeInteger(parsed.maxOccurredAt) || parsed.maxOccurredAt < 0
+      || typeof parsed.checksum !== "string" || !HASH_PATTERN.test(parsed.checksum)
+      || usageSummaryChecksum(parsed) !== parsed.checksum
+      || !parsed.days || typeof parsed.days !== "object" || Array.isArray(parsed.days)
+      || Object.getPrototypeOf(parsed.days) !== Object.prototype) {
+      return null;
+    }
+    const days = new Map();
+    for (const [date, bucket] of Object.entries(parsed.days)) {
+      if (!DATE_KEY_PATTERN.test(date)
+        || !exactKeys(bucket, ["user", "assistant", "toolCalls", "errors", "tools"])
+        || !Number.isSafeInteger(bucket.user) || bucket.user < 0
+        || !Number.isSafeInteger(bucket.assistant) || bucket.assistant < 0
+        || !Number.isSafeInteger(bucket.toolCalls) || bucket.toolCalls < 0
+        || !Number.isSafeInteger(bucket.errors) || bucket.errors < 0
+        || !bucket.tools || typeof bucket.tools !== "object" || Array.isArray(bucket.tools)
+        || Object.getPrototypeOf(bucket.tools) !== Object.prototype) {
+        return null;
+      }
+      const tools = new Map();
+      let toolSum = 0;
+      for (const [name, count] of Object.entries(bucket.tools)) {
+        if (typeof name !== "string" || !name || !name.isWellFormed() || name.includes("\0")
+          || Buffer.byteLength(name, "utf8") > 512
+          || !Number.isSafeInteger(count) || count < 1) {
+          return null;
+        }
+        tools.set(name, count);
+        toolSum += count;
+      }
+      if (toolSum !== bucket.toolCalls) return null;
+      days.set(date, {
+        user: bucket.user,
+        assistant: bucket.assistant,
+        toolCalls: bucket.toolCalls,
+        errors: bucket.errors,
+        tools,
+      });
+    }
+    return {
+      timeZone: parsed.timeZone,
+      maxOccurredAt: parsed.maxOccurredAt,
+      days,
+    };
+  }
+
+  _readVerifiedStateUncached(profileId, sessionId) {
+    this._assertOpen();
     const targets = this._paths(profileId, sessionId);
     if (!this.readOnly) ensurePrivateDirectoryTree(targets.dir, this.paths.trustedRoot);
     const state = this._emptyState(profileId, sessionId);
@@ -638,15 +847,34 @@ class TranscriptStore {
       }
       manifestCurrent = this._validateManifest(value, state);
     }
+    let manifest;
+    let manifestWritten = false;
     if (!manifestCurrent) {
       if (this.readOnly) throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "只读来源 manifest 缺失或不一致");
-      this._writeManifest(state);
+      manifest = this._writeManifest(state) || this._manifest(state);
+      manifestWritten = true;
+    } else {
+      manifest = this._manifest(state);
     }
     state.journalIdentity = this._fileIdentity(targets.log);
     state.manifestIdentity = this._fileIdentity(targets.manifest);
     state.journalBytes = buffer.length;
+    return { state, manifest, manifestWritten };
+  }
+
+  _load(profileId, sessionId) {
+    this._assertOpen();
+    const key = this._sessionKey(profileId, sessionId);
+    const cached = this.sessions.get(key);
+    if (cached) {
+      this._assertCachedFilesCurrent(cached);
+      if (this.sessions.size > 1) { this.sessions.delete(key); this.sessions.set(key, cached); }
+      return cached;
+    }
+    const { state, manifest } = this._readVerifiedStateUncached(profileId, sessionId);
     this.sessions.set(key, state);
     this.sessionIdentities.set(key, { profileId, sessionId });
+    this._cacheUsageSummary(key, state, manifest.checksum);
     this._evictIdleSessions(key);
     return state;
   }
@@ -780,9 +1008,10 @@ class TranscriptStore {
     this._bumpChangeRevision(state.profileId);
     if (type !== "event.append") this._bumpInvalidationRevision(state.profileId);
     try {
-      this._writeManifest(state);
+      const manifest = this._writeManifest(state) || this._manifest(state);
       state.journalIdentity = this._fileIdentity(targets.log);
       state.manifestIdentity = this._fileIdentity(targets.manifest);
+      this._cacheUsageSummary(this._sessionKey(state.profileId, state.sessionId), state, manifest.checksum);
     } catch (cause) {
       const error = transcriptError(
         "TRANSCRIPT_COMMIT_UNCERTAIN",
@@ -1190,6 +1419,81 @@ class TranscriptStore {
     return { ...event, content };
   }
 
+  _resolveUsageRollup(profileId, sessionId, key, timeZone) {
+    const targets = this._paths(profileId, sessionId);
+    const manifestIdentity = this._fileIdentity(targets.manifest);
+    const cachedSummary = this.sessionUsageSummaries.get(key);
+    if (cachedSummary && cachedSummary.rollup.timeZone === timeZone) {
+      if (manifestIdentity !== null && cachedSummary.manifestIdentity === manifestIdentity) {
+        return cachedSummary.rollup;
+      }
+      if (manifestIdentity === null && cachedSummary.manifestIdentity === null
+        && this._fileIdentity(targets.log) === null) {
+        return cachedSummary.rollup;
+      }
+    }
+
+    if (manifestIdentity !== null) {
+      let manifestValue;
+      try {
+        manifestValue = JSON.parse(readPrivateFile(targets.manifest, {
+          fs: this.fs, maxBytes: 16 * 1024,
+        }).toString("utf8"));
+      } catch (error) {
+        if (error?.code) throw error;
+        throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "Transcript manifest JSON 无效");
+      }
+      this._validateManifestHeader(manifestValue, profileId, sessionId);
+      if (lstatIfExists(targets.usageSummary)) {
+        let rawSummary = null;
+        try {
+          rawSummary = readPrivateFile(targets.usageSummary, {
+            fs: this.fs, maxBytes: MAX_USAGE_SUMMARY_BYTES,
+          });
+        } catch (error) {
+          if (error?.code?.startsWith("UNSAFE_")) throw error;
+        }
+        if (rawSummary) {
+          const rollup = this._parseAndValidateUsageSummary(
+            rawSummary, profileId, sessionId, manifestValue.checksum, timeZone,
+          );
+          if (rollup) {
+            this.sessionUsageSummaries.set(key, {
+              profileId,
+              sessionId,
+              manifestIdentity,
+              manifestChecksum: manifestValue.checksum,
+              rollup,
+            });
+            return rollup;
+          }
+        }
+      }
+    }
+
+    const cachedState = this.sessions.get(key);
+    if (cachedState) {
+      this._assertCachedFilesCurrent(cachedState);
+      const rollup = this._ensureStateUsageSummaryTimeZone(cachedState, timeZone);
+      const manifest = this._manifest(cachedState);
+      if (!this.readOnly && cachedState.manifestIdentity !== null) {
+        const summary = this._serializeUsageSummary(cachedState, manifest);
+        this._writeUsageSummary(profileId, sessionId, summary);
+      }
+      this._cacheUsageSummary(key, cachedState, manifest.checksum);
+      return rollup;
+    }
+
+    const { state, manifest, manifestWritten } = this._readVerifiedStateUncached(profileId, sessionId);
+    const rollup = this._ensureStateUsageSummaryTimeZone(state, timeZone);
+    if (!manifestWritten && !this.readOnly && state.manifestIdentity !== null) {
+      const summary = this._serializeUsageSummary(state, manifest);
+      this._writeUsageSummary(profileId, sessionId, summary);
+    }
+    this._cacheUsageSummary(key, state, manifest.checksum);
+    return rollup;
+  }
+
   summarizeUsageActivity(rawRange = "30d", profileIds) {
     this._assertOpen();
     const range = validateUsageRange(rawRange);
@@ -1197,30 +1501,33 @@ class TranscriptStore {
       throw transcriptError("TRANSCRIPT_USAGE_SCOPE_INVALID", "Transcript usage Profile 范围无效");
     }
     const cutoff = usageRangeStart(range, this.now());
+    const cutoffDate = cutoff > 0 ? usageLocalDate(cutoff) : null;
+    const timeZone = currentTimeZone();
     const toolCounts = new Map();
     const daily = new Map();
     const messages = { total: 0, user: 0, assistant: 0, toolCalls: 0, errors: 0 };
-    for (const { profileId, sessionId } of this.sessionIdentities.values()) {
+    for (const [key, { profileId, sessionId }] of this.sessionIdentities) {
       if (!profileIds.has(profileId)) continue;
-      const state = this._load(profileId, sessionId);
-      for (const event of state.events) {
-        if (event.occurredAt < cutoff) continue;
-        const date = usageTimelineDate(event.occurredAt, range);
+      const rollup = this._resolveUsageRollup(profileId, sessionId, key, timeZone);
+      if (cutoff > 0 && rollup.maxOccurredAt < cutoff) continue;
+      for (const [dateKey, bucket] of rollup.days) {
+        if (cutoffDate !== null && dateKey < cutoffDate) continue;
+        const bucketMessages = bucket.user + bucket.assistant;
+        if (bucketMessages === 0 && bucket.toolCalls === 0 && bucket.errors === 0) continue;
+        const date = usageRemapTimelineDate(dateKey, range);
         const day = daily.get(date) || { date, messages: 0, toolCalls: 0, errors: 0 };
-        if (event.kind === "user" || event.kind === "assistant") {
-          messages.total += 1;
-          messages[event.kind] += 1;
-          day.messages += 1;
-        } else if (event.kind === "tool_call") {
-          const name = usageToolName(event);
-          messages.toolCalls += 1;
-          day.toolCalls += 1;
-          toolCounts.set(name, (toolCounts.get(name) || 0) + 1);
-        } else if (event.kind === "error") {
-          messages.errors += 1;
-          day.errors += 1;
-        }
+        messages.user += bucket.user;
+        messages.assistant += bucket.assistant;
+        messages.total += bucketMessages;
+        messages.toolCalls += bucket.toolCalls;
+        messages.errors += bucket.errors;
+        day.messages += bucketMessages;
+        day.toolCalls += bucket.toolCalls;
+        day.errors += bucket.errors;
         daily.set(date, day);
+        for (const [name, count] of bucket.tools) {
+          toolCounts.set(name, (toolCounts.get(name) || 0) + count);
+        }
       }
     }
     const tools = [...toolCounts.entries()]
