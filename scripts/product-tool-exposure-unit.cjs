@@ -71,13 +71,37 @@ test("the runtime MCP gate adds the resident flag only when asked and rejects un
     const bootstrap = path.join(root, "app.asar", "app", "bootstrap.js");
     fs.mkdirSync(path.dirname(bootstrap), { recursive: true });
     fs.writeFileSync(bootstrap, "bootstrap\n", { mode: 0o600 });
+    const realHelper = fs.realpathSync(helper);
     const issuer = new RuntimeMcpGateIssuer({ paths, mcpHelperLaunch: { command: helper, argsPrefix: [] },
-      bootstrapPath: bootstrap, setTimeout: () => ({ unref() {} }), clearTimeout: () => {} }).open();
+      bootstrapPath: bootstrap,
+      getProcessIdentity: () => "stable-parent",
+      getProcessLink: () => ({ ppid: 1, executable: realHelper, command: realHelper }),
+      setTimeout: () => ({ unref() {} }), clearTimeout: () => {} }).open();
     const input = { runtimeProfileId: "pi-main", runtimeAccountId: "pi-account", parentExecutable: helper };
     const flag = "--shoggoth-tool-exposure=resident";
-    assert.equal(issuer.reserveMcpServer(input).args.includes(flag), false);
-    assert.equal(issuer.reserveMcpServer({ ...input, toolExposure: "all" }).args.includes(flag), false);
-    assert.equal(issuer.reserveMcpServer({ ...input, toolExposure: "resident" }).args.includes(flag), true);
+    const defaultTicket = issuer.reserveMcpServer(input);
+    const allTicket = issuer.reserveMcpServer({ ...input, toolExposure: "all" });
+    const residentTicket = issuer.reserveMcpServer({ ...input, toolExposure: "resident" });
+    assert.equal(defaultTicket.args.includes(flag), false);
+    assert.equal(allTicket.args.includes(flag), false);
+    assert.equal(residentTicket.args.includes(flag), true);
+    const bindAndConsume = (ticket) => {
+      issuer.bindMcpServer({ reservationId: ticket.reservationId, parentPid: 9527 });
+      const env = Object.fromEntries(ticket.env.map(({ name, value }) => [name, value]));
+      const gateRaw = fs.readFileSync(env.SHOGGOTH_RUNTIME_MCP_GATE_FILE, "utf8");
+      assert.equal(gateRaw.includes("toolExposure"), false);
+      assert.equal(gateRaw.includes("resident"), false);
+      return issuer.consume({
+        runtimeProfileId: input.runtimeProfileId,
+        runtimeAccountId: input.runtimeAccountId,
+        gatePath: env.SHOGGOTH_RUNTIME_MCP_GATE_FILE,
+        nonce: env.SHOGGOTH_RUNTIME_MCP_GATE_NONCE,
+        parentPid: 9527,
+      });
+    };
+    assert.deepEqual(bindAndConsume(defaultTicket), { consumed: true });
+    assert.deepEqual(bindAndConsume(allTicket), { consumed: true });
+    assert.deepEqual(bindAndConsume(residentTicket), { consumed: true, toolExposure: "resident" });
     assert.throws(() => issuer.reserveMcpServer({ ...input, toolExposure: "everything" }), { code: "RUNTIME_MCP_GATE_INPUT_INVALID" });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

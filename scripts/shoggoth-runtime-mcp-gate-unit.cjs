@@ -91,7 +91,56 @@ try {
     nonce: reservationEnv.SHOGGOTH_RUNTIME_MCP_GATE_NONCE,
     parentPid: 9527,
     executionRunId: "forged-bridge-run",
+    toolExposure: "resident",
   }), { consumed: true, executionRunId: "execution-bound-only-in-service-memory" });
+
+  const residentReservation = issuer.reserveMcpServer({
+    runtimeProfileId: "runtime-antigravity",
+    runtimeAccountId,
+    parentExecutable: grok,
+    executionRunId: "execution-resident-in-service-memory",
+    toolExposure: "resident",
+  });
+  const residentEnv = Object.fromEntries(
+    residentReservation.env.map(({ name, value }) => [name, value]),
+  );
+  const residentGatePath = residentEnv.SHOGGOTH_RUNTIME_MCP_GATE_FILE;
+  issuer.bindMcpServer({ reservationId: residentReservation.reservationId, parentPid: 9527 });
+  const residentGateRaw = fs.readFileSync(residentGatePath, "utf8");
+  assert.equal(residentGateRaw.includes("toolExposure"), false, "gate file must not store toolExposure");
+  assert.equal(residentGateRaw.includes("resident"), false, "gate file must not store resident mode");
+  assert.deepEqual(issuer.consume({
+    runtimeProfileId: "runtime-antigravity",
+    runtimeAccountId,
+    gatePath: residentGatePath,
+    nonce: residentEnv.SHOGGOTH_RUNTIME_MCP_GATE_NONCE,
+    parentPid: 9527,
+    toolExposure: "all",
+  }), {
+    consumed: true,
+    executionRunId: "execution-resident-in-service-memory",
+    toolExposure: "resident",
+  });
+
+  const explicitAllDescriptor = issuer.createMcpServer({
+    runtimeProfileId: "runtime-grok",
+    runtimeAccountId,
+    parentPid: 9527,
+    parentExecutable: grok,
+    toolExposure: "all",
+  });
+  const explicitAllEnv = Object.fromEntries(
+    explicitAllDescriptor.env.map(({ name, value }) => [name, value]),
+  );
+  assert.equal(fs.readFileSync(explicitAllEnv.SHOGGOTH_RUNTIME_MCP_GATE_FILE, "utf8").includes("toolExposure"), false);
+  assert.deepEqual(issuer.consume({
+    runtimeProfileId: "runtime-grok",
+    runtimeAccountId,
+    gatePath: explicitAllEnv.SHOGGOTH_RUNTIME_MCP_GATE_FILE,
+    nonce: explicitAllEnv.SHOGGOTH_RUNTIME_MCP_GATE_NONCE,
+    parentPid: 9527,
+    toolExposure: "resident",
+  }), { consumed: true });
 
   const descriptor = issuer.createMcpServer({
     runtime: "grok-build",
@@ -373,6 +422,27 @@ try {
     { code: "RUNTIME_MCP_GATE_EXPIRED" });
   assert.equal(fs.existsSync(stale.env.SHOGGOTH_RUNTIME_MCP_GATE_FILE), false,
     "the renewal window closes the reservation and removes its file");
+
+  const lazyResidentCreated = issuer.createMcpServer({
+    runtimeProfileId: "runtime-antigravity",
+    runtimeAccountId,
+    parentExecutable: harness,
+    ancestorExecutable: acpServer,
+    ancestorPid: 9600,
+    toolExposure: "resident",
+  });
+  const lazyResident = {
+    created: lazyResidentCreated,
+    env: Object.fromEntries(lazyResidentCreated.env.map(({ name, value }) => [name, value])),
+  };
+  const lazyResidentGate = lazyResident.env.SHOGGOTH_RUNTIME_MCP_GATE_FILE;
+  clockNow += 50_000;
+  timerCallback();
+  assert.equal(fs.existsSync(lazyResidentGate), false);
+  assert.deepEqual(issuer.renewMcpServer({ reservationId: lazyResident.created.reservationId }), { renewed: true });
+  assert.equal(fs.readFileSync(lazyResidentGate, "utf8").includes("toolExposure"), false);
+  assert.equal(fs.readFileSync(lazyResidentGate, "utf8").includes("resident"), false);
+  assert.deepEqual(consumeV3(lazyResident), { consumed: true, toolExposure: "resident" });
   console.log("PASS runtime MCP one-shot gate issuer");
 } finally {
   issuer.close();
