@@ -100,7 +100,9 @@ function fsyncPrivateParent(parent, fileSystem = fs) {
 
 function recoverInterruptedPrivateFile(target, options = {}) {
   const fileSystem = options.fs || fs;
-  const parent = preparePrivateParent(target, options.trustedRoot, fileSystem);
+  const parent = options.parentPrepared
+    ? path.dirname(target)
+    : preparePrivateParent(target, options.trustedRoot, fileSystem);
   const basename = path.basename(target);
   const prefix = `${basename}.backup-`;
   const names = fileSystem.readdirSync(parent).filter((name) => name.startsWith(prefix));
@@ -146,8 +148,14 @@ function atomicWritePrivateFile(target, value, options = {}) {
   const fileSystem = options.fs || fs;
   const trustedRoot = options.trustedRoot;
   const tempPath = options.tempPath || `${target}.tmp`;
-  const parent = preparePrivateParent(target, trustedRoot, fileSystem);
-  const recovery = recoverInterruptedPrivateFile(target, { fs: fileSystem, trustedRoot });
+  const parent = options.parentPrepared
+    ? path.dirname(target)
+    : preparePrivateParent(target, trustedRoot, fileSystem);
+  const recovery = recoverInterruptedPrivateFile(target, {
+    fs: fileSystem,
+    trustedRoot,
+    parentPrepared: true,
+  });
   if (recovery === "uncertain") {
     const uncertain = serviceError(
       "PRIVATE_FILE_COMMIT_UNCERTAIN",
@@ -244,37 +252,39 @@ function atomicWritePrivateFile(target, value, options = {}) {
       throw serviceError("UNSAFE_PATH", `私有文件提交后的 identity 无效: ${target}`);
     }
     if (backupPath) validateBackup(fileSystem.lstatSync(backupPath), 1);
-    try {
-      fsyncParent();
-    } catch (error) {
+    if (!options.skipParentFsync || backupPath) {
       try {
-        const current = validatePrivateStat(fileSystem.lstatSync(target), target);
-        if (current.dev !== createdIdentity.dev || current.ino !== createdIdentity.ino) {
-          throw serviceError("UNSAFE_PATH", `私有文件 rollback 前 identity 变化: ${target}`);
-        }
-        if (backupPath) {
-          validateBackup(fileSystem.lstatSync(backupPath), 1);
-          fileSystem.renameSync(backupPath, target);
-          backupPath = null;
-          const restored = validatePrivateStat(fileSystem.lstatSync(target), target);
-          if (restored.dev !== backupIdentity.dev || restored.ino !== backupIdentity.ino) {
-            throw serviceError("PRIVATE_FILE_ROLLBACK_FAILED", "私有文件旧 inode 未恢复");
-          }
-        } else {
-          fileSystem.unlinkSync(target);
-        }
         fsyncParent();
-      } catch {
-        preserveEvidence = true;
-        const uncertain = new AggregateError([
-          serviceError("PRIVATE_FILE_COMMIT_FAILED", "私有文件目录提交失败"),
-          serviceError("PRIVATE_FILE_ROLLBACK_FAILED", "私有文件回滚失败"),
-        ], "私有文件提交状态不确定", { cause: error });
-        uncertain.code = "PRIVATE_FILE_COMMIT_UNCERTAIN";
-        uncertain.committedUncertain = true;
-        throw uncertain;
+      } catch (error) {
+        try {
+          const current = validatePrivateStat(fileSystem.lstatSync(target), target);
+          if (current.dev !== createdIdentity.dev || current.ino !== createdIdentity.ino) {
+            throw serviceError("UNSAFE_PATH", `私有文件 rollback 前 identity 变化: ${target}`);
+          }
+          if (backupPath) {
+            validateBackup(fileSystem.lstatSync(backupPath), 1);
+            fileSystem.renameSync(backupPath, target);
+            backupPath = null;
+            const restored = validatePrivateStat(fileSystem.lstatSync(target), target);
+            if (restored.dev !== backupIdentity.dev || restored.ino !== backupIdentity.ino) {
+              throw serviceError("PRIVATE_FILE_ROLLBACK_FAILED", "私有文件旧 inode 未恢复");
+            }
+          } else {
+            fileSystem.unlinkSync(target);
+          }
+          fsyncParent();
+        } catch {
+          preserveEvidence = true;
+          const uncertain = new AggregateError([
+            serviceError("PRIVATE_FILE_COMMIT_FAILED", "私有文件目录提交失败"),
+            serviceError("PRIVATE_FILE_ROLLBACK_FAILED", "私有文件回滚失败"),
+          ], "私有文件提交状态不确定", { cause: error });
+          uncertain.code = "PRIVATE_FILE_COMMIT_UNCERTAIN";
+          uncertain.committedUncertain = true;
+          throw uncertain;
+        }
+        throw serviceError("PRIVATE_FILE_COMMIT_FAILED", "私有文件目录提交失败", { cause: error });
       }
-      throw serviceError("PRIVATE_FILE_COMMIT_FAILED", "私有文件目录提交失败", { cause: error });
     }
     if (backupPath) {
       try {

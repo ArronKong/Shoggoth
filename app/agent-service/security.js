@@ -74,10 +74,12 @@ function tightenPrivateDirectory(target, before) {
       throw serviceError("UNSAFE_PATH", `目录 inode 在打开时变化: ${target}`);
     }
     assertOwned(opened, target);
-    fs.fchmodSync(fd, 0o700);
-    const secured = fs.fstatSync(fd);
-    if ((secured.mode & 0o077) !== 0) {
-      throw serviceError("UNSAFE_PERMISSIONS", `目录权限过宽: ${target}`);
+    if ((opened.mode & 0o777) !== 0o700) {
+      fs.fchmodSync(fd, 0o700);
+      const secured = fs.fstatSync(fd);
+      if ((secured.mode & 0o077) !== 0) {
+        throw serviceError("UNSAFE_PERMISSIONS", `目录权限过宽: ${target}`);
+      }
     }
   } catch (error) {
     if (error.code === "ELOOP") {

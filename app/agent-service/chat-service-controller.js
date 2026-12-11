@@ -1005,7 +1005,7 @@ function createChatServiceController(options = {}) {
         throw controllerError("CHAT_HISTORY_CURSOR_INVALID", "Codex history migration 页数超限");
       }
     }
-    transcriptStore.importHistoryItems({
+    const importPayload = {
       profileId: session.profileId,
       sessionId: session.id,
       items,
@@ -1015,7 +1015,12 @@ function createChatServiceController(options = {}) {
         runtimeAccountId: profile.runtimeAccountId,
         sessionId: runtimeSessionIdOf(session),
       },
-    });
+    };
+    if (typeof transcriptStore.importHistoryItemsAsync === "function") {
+      await transcriptStore.importHistoryItemsAsync(importPayload);
+    } else {
+      transcriptStore.importHistoryItems(importPayload);
+    }
     return true;
   }
 

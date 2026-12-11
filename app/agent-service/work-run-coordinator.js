@@ -1445,6 +1445,10 @@ class WorkRunCoordinator {
         await Promise.allSettled(tails);
       }
       await Promise.allSettled([...this.memoryExtractionTasks.values()].map((task) => task.promise));
+      if (this.transcriptStore?.opened && !this.transcriptStore?.poisonError
+        && typeof this.transcriptStore.flushAll === "function") {
+        try { await this.transcriptStore.flushAll(); } catch {}
+      }
       const admissionReleaseErrors = this.#releaseAllRuntimeAccountAdmissions();
       this.state = "closed";
       this.runTails.clear(); this.runControlTails.clear();
@@ -6005,6 +6009,38 @@ class WorkRunCoordinator {
     this.runExecutionContracts.set(runId, Object.freeze({ ...contract, borrowedMemoryRefs }));
   }
 
+  #appendTranscriptRecord(payload) {
+    if (payload.kind !== "user"
+      && payload.content?.transcriptType !== "terminal"
+      && typeof this.transcriptStore._enqueueEvent === "function"
+      && !Object.hasOwn(this.transcriptStore, "appendEvent")) {
+      const { event, promise } = this.transcriptStore._enqueueEvent(payload);
+      promise.catch(() => {});
+      return event;
+    }
+    return this.transcriptStore.appendEvent(payload);
+  }
+
+  async #flushTranscriptForRun(run) {
+    if (!this.transcriptStore || typeof this.transcriptStore.flush !== "function" || !run) return;
+    if (this.transcriptStore.opened === false) return;
+    if (run.source === "proactive") {
+      const { proactiveTranscriptId } = require("./notice-delivery-controller");
+      const sessionId = proactiveTranscriptId(run.id);
+      if (this.transcriptStore.hasPendingWrites?.(run.profileId, sessionId) !== false) {
+        await this.transcriptStore.flush(run.profileId, sessionId);
+      }
+      return;
+    }
+    const sessionKey = this.getRunSessionKey(run);
+    if (!sessionKey) return;
+    const session = this.chatSessionStore.getSession(sessionKey);
+    if (!session || session.profileId !== run.profileId) return;
+    if (this.transcriptStore.hasPendingWrites?.(run.profileId, session.id) !== false) {
+      await this.transcriptStore.flush(run.profileId, session.id);
+    }
+  }
+
   #appendTranscript(runId, event) {
     if (!this.transcriptStore) return null;
     const run = this.dispatcher.getRun(runId);
@@ -6014,7 +6050,7 @@ class WorkRunCoordinator {
         const project = text => projectTextOrOriginal(this.temporarySecrets,
           { profileId: run.profileId, sessionId: this.getRunSessionKey(run) || run.sourceId }, text);
         const { projectTranscriptContent } = require("./chat-event-projection");
-        return this.transcriptStore.appendEvent({ ...event, profileId: run.profileId,
+        return this.#appendTranscriptRecord({ ...event, profileId: run.profileId,
           sessionId: proactiveTranscriptId(run.id), runId, contextExcluded: true,
           content: this.temporarySecrets ? projectTranscriptContent(event.content, project) : event.content,
           ...(event.contextContent === undefined ? {} : { contextContent: this.temporarySecrets
@@ -6026,7 +6062,7 @@ class WorkRunCoordinator {
       if (!["tool_call", "tool_result"].includes(event.kind)
         || !/^(?:shoggoth[/.]|mcp__shoggoth__)?proactive_respond$/u.test(tool?.name ?? "")) return null;
       const { proactiveTranscriptId } = require("./notice-delivery-controller");
-      return this.transcriptStore.appendEvent({ profileId: run.profileId, sessionId: proactiveTranscriptId(run.id),
+      return this.#appendTranscriptRecord({ profileId: run.profileId, sessionId: proactiveTranscriptId(run.id),
         id: event.id, runId, kind: event.kind, runtimeRef: event.runtimeRef, occurredAt: event.occurredAt,
         contextExcluded: true, content: { transcriptType: event.content.transcriptType,
           toolCallId: event.content.toolCallId ?? event.content.itemId ?? event.id,
@@ -6058,7 +6094,7 @@ class WorkRunCoordinator {
     };
     const content = { ...withOwnMemoryProof(event.content),
       ...(borrowedMemoryRefs.length ? { borrowedMemoryRefs, borrowedMemoryDerived: true } : {}) };
-    const committed = this.transcriptStore.appendEvent({
+    const committed = this.#appendTranscriptRecord({
       profileId: run.profileId,
       sessionId: session.id,
       id: event.id,
@@ -6170,7 +6206,14 @@ class WorkRunCoordinator {
       }
     }
     if (committedTerminal && cronOutput?.disposition === "deliver") {
-      this.cronReportIndex?.record(run, { terminal: committedTerminal, answer: cron.answer });
+      if (session && this.transcriptStore?.hasPendingWrites?.(run.profileId, session.id)
+        && typeof this.transcriptStore.flush === "function") {
+        this.transcriptStore.flush(run.profileId, session.id)
+          .then(() => { this.cronReportIndex?.record(run, { terminal: committedTerminal, answer: cron.answer }); })
+          .catch(() => {});
+      } else {
+        this.cronReportIndex?.record(run, { terminal: committedTerminal, answer: cron.answer });
+      }
     }
     const appended = this.#streamFor(runId).append("terminal", payload);
     if (run && this.onRunTerminal) {
@@ -6321,6 +6364,12 @@ class WorkRunCoordinator {
     }
     this.terminalizingRuns.add(runId);
     try {
+      try {
+        await this.#flushTranscriptForRun(this.dispatcher.getRun(runId));
+      } catch (error) {
+        if (error?.code === "TRANSCRIPT_COMMIT_UNCERTAIN" || error?.committedUncertain) this.#poison(error);
+        throw error;
+      }
       return await callback();
     } finally {
       this.terminalizingRuns.delete(runId);
@@ -6361,6 +6410,7 @@ class WorkRunCoordinator {
   }
 
   async #completeCommandForRun(run, fence) {
+    await this.#flushTranscriptForRun(run);
     const record = this.#commandForRun(run);
     if (!record || record.kind === "domain") return record?.command || null;
     if (!ACTIVE_COMMAND_STATES.has(record.command.state)) return record.command;
@@ -6368,6 +6418,7 @@ class WorkRunCoordinator {
   }
 
   async #cancelCommandForRun(run, fence) {
+    await this.#flushTranscriptForRun(run);
     const record = this.#commandForRun(run);
     if (!record || record.kind === "domain") return record?.command || null;
     return this.#cancelActiveCommand(record.operationId, record.command, fence);
