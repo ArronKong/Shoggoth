@@ -127,19 +127,38 @@ function recoverInterruptedPrivateFile(target, options = {}) {
   if (!safeRecoveryStat(targetStat) || !safeRecoveryStat(backupStat)) {
     throw serviceError("PRIVATE_FILE_RECOVERY_UNSAFE", "私有文件 backup 恢复证据不安全");
   }
-  if (targetStat.dev !== backupStat.dev || targetStat.ino !== backupStat.ino
-    || targetStat.nlink !== 2 || backupStat.nlink !== 2) {
-    return "uncertain";
+  if (targetStat.dev === backupStat.dev && targetStat.ino === backupStat.ino
+    && targetStat.nlink === 2 && backupStat.nlink === 2) {
+    if (tempStat) validatePrivateStat(tempStat, tempPath);
+    fileSystem.unlinkSync(backupPath);
+    if (tempStat) fileSystem.unlinkSync(tempPath);
+    const restored = validatePrivateStat(fileSystem.lstatSync(target), target);
+    if (restored.dev !== targetStat.dev || restored.ino !== targetStat.ino) {
+      throw serviceError("PRIVATE_FILE_RECOVERY_UNSAFE", "私有文件 recovery 后 identity 变化");
+    }
+    fsyncPrivateParent(parent, fileSystem);
+    return "recovered";
   }
-  if (tempStat) validatePrivateStat(tempStat, tempPath);
-  fileSystem.unlinkSync(backupPath);
-  if (tempStat) fileSystem.unlinkSync(tempPath);
-  const restored = validatePrivateStat(fileSystem.lstatSync(target), target);
-  if (restored.dev !== targetStat.dev || restored.ino !== targetStat.ino) {
-    throw serviceError("PRIVATE_FILE_RECOVERY_UNSAFE", "私有文件 recovery 后 identity 变化");
+  if (targetStat.dev === backupStat.dev && targetStat.ino !== backupStat.ino
+    && targetStat.nlink === 1 && backupStat.nlink === 1 && !tempStat) {
+    validatePrivateStat(targetStat, target);
+    validatePrivateStat(backupStat, backupPath);
+    fsyncPrivateParent(parent, fileSystem);
+    const currentTarget = validatePrivateStat(fileSystem.lstatSync(target), target);
+    const currentBackup = validatePrivateStat(fileSystem.lstatSync(backupPath), backupPath);
+    if (currentTarget.dev !== targetStat.dev || currentTarget.ino !== targetStat.ino
+      || currentBackup.dev !== backupStat.dev || currentBackup.ino !== backupStat.ino) {
+      throw serviceError("PRIVATE_FILE_RECOVERY_UNSAFE", "私有文件 recovery 前 identity 变化");
+    }
+    fileSystem.unlinkSync(backupPath);
+    const restored = validatePrivateStat(fileSystem.lstatSync(target), target);
+    if (restored.dev !== targetStat.dev || restored.ino !== targetStat.ino) {
+      throw serviceError("PRIVATE_FILE_RECOVERY_UNSAFE", "私有文件 recovery 后 identity 变化");
+    }
+    fsyncPrivateParent(parent, fileSystem);
+    return "recovered";
   }
-  fsyncPrivateParent(parent, fileSystem);
-  return "recovered";
+  return "uncertain";
 }
 
 function atomicWritePrivateFile(target, value, options = {}) {

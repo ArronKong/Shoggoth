@@ -274,7 +274,14 @@ test("Registry 提交状态不确定后停用 Store，并拒绝带歧义证据�
     assert.throws(() => value.store.list("profile-a"), { code: "SKILL_REGISTRY_COMMIT_UNCERTAIN" });
     assert.throws(() => value.store.revision, { code: "SKILL_REGISTRY_COMMIT_UNCERTAIN" });
     value.store.close();
+    const tempPath = `${value.paths.skillRegistryPath}.tmp`;
+    fs.writeFileSync(tempPath, "{}\n", { mode: 0o600 });
     assert.throws(() => value.store.open(["profile-a"]), { code: "SKILL_REGISTRY_COMMIT_UNCERTAIN" });
+    fs.unlinkSync(tempPath);
+    value.store.open(["profile-a"]);
+    assert.equal(value.store.revision, 3);
+    assert.equal(fs.readdirSync(path.dirname(value.paths.skillRegistryPath))
+      .filter((name) => name.startsWith(`${path.basename(value.paths.skillRegistryPath)}.backup-`)).length, 0);
   } finally { value.cleanup(); }
 });
 

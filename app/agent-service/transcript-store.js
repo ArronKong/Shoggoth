@@ -5,7 +5,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   atomicWritePrivateFile,
+  fsyncPrivateParent,
   readPrivateFile,
+  recoverInterruptedPrivateFile,
+  statIfExists,
   validatePrivateStat,
   writeFully,
 } = require("./private-file");
@@ -243,12 +246,16 @@ class TranscriptStore {
     this.invalidationRevisions = new Map();
     this.changeSubscriptions = new Set();
     this.poisonError = null;
+    this.sessionPoisonErrors = new Map();
   }
 
-  _assertOpen(write = false) {
+  _assertOpen(write = false, sessionKey = null) {
     if (!this.opened) throw transcriptError("TRANSCRIPT_STORE_CLOSED", "Transcript Store 未打开");
     if (write && this.readOnly) throw transcriptError("TRANSCRIPT_READ_ONLY", "只读来源禁止写入");
     if (write && this.poisonError) throw this.poisonError;
+    if (write && sessionKey && this.sessionPoisonErrors.has(sessionKey)) {
+      throw this.sessionPoisonErrors.get(sessionKey);
+    }
   }
 
   _sessionKey(profileId, sessionId) {
@@ -310,7 +317,8 @@ class TranscriptStore {
     if (!this.readOnly) throw transcriptError("TRANSCRIPT_READ_ONLY_REQUIRED", "只读打开必须显式声明");
     if (this.opened) return this;
     this.sessions.clear(); this.sessionIdentities.clear();
-    this.changeRevisions.clear(); this.invalidationRevisions.clear(); this.poisonError = null;
+    this.changeRevisions.clear(); this.invalidationRevisions.clear();
+    this.poisonError = null; this.sessionPoisonErrors.clear();
     this._clearContextContents();
     this.opened = true;
     return this;
@@ -326,6 +334,7 @@ class TranscriptStore {
     this.changeRevisions.clear();
     this.invalidationRevisions.clear();
     this.poisonError = null;
+    this.sessionPoisonErrors.clear();
     this.opened = true;
   }
 
@@ -337,6 +346,7 @@ class TranscriptStore {
     this.changeRevisions.clear();
     this.invalidationRevisions.clear();
     this.poisonError = null;
+    this.sessionPoisonErrors.clear();
     this.opened = false;
   }
 
@@ -392,6 +402,10 @@ class TranscriptStore {
     }
     for (const [key, session] of this.sessionIdentities) {
       if (session.profileId === profileId) this.sessionIdentities.delete(key);
+    }
+    const prefix = `${profileId}\0`;
+    for (const key of this.sessionPoisonErrors.keys()) {
+      if (key.startsWith(prefix)) this.sessionPoisonErrors.delete(key);
     }
     this._clearContextContents();
   }
@@ -469,6 +483,42 @@ class TranscriptStore {
       fs: this.fs,
       trustedRoot: this.paths.trustedRoot,
     });
+  }
+
+  _regenerateManifestFromJournal(targets, state) {
+    const manifestBasename = path.basename(targets.manifest);
+    const backupPrefix = `${manifestBasename}.backup-`;
+    const tempName = `${manifestBasename}.tmp`;
+    const names = this.fs.readdirSync(targets.dir).filter(
+      (name) => name === tempName || name.startsWith(backupPrefix),
+    );
+    const assertSafeManifestArtifact = (stat, artifactPath) => {
+      if (stat?.isSymbolicLink?.()) throw transcriptError("UNSAFE_SYMLINK", `拒绝符号链接文件: ${artifactPath}`);
+      if (!stat?.isFile?.()) throw transcriptError("UNSAFE_PATH", `路径不是普通文件: ${artifactPath}`);
+      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+        throw transcriptError("UNSAFE_OWNER", `路径不属于当前用户: ${artifactPath}`);
+      }
+      if ((stat.mode & 0o077) !== 0) throw transcriptError("UNSAFE_PERMISSIONS", `文件权限过宽: ${artifactPath}`);
+      if (stat.nlink !== 1 && stat.nlink !== 2) {
+        throw transcriptError("UNSAFE_HARDLINK", `拒绝 hardlink 文件: ${artifactPath}`);
+      }
+      return stat;
+    };
+    for (const name of names) {
+      const artifactPath = path.join(targets.dir, name);
+      const stat = statIfExists(this.fs, artifactPath);
+      if (!stat) continue;
+      assertSafeManifestArtifact(stat, artifactPath);
+      const confirmed = assertSafeManifestArtifact(this.fs.lstatSync(artifactPath), artifactPath);
+      if (confirmed.dev !== stat.dev || confirmed.ino !== stat.ino) {
+        throw transcriptError("PRIVATE_FILE_RECOVERY_UNSAFE", `manifest recovery artifact identity 变化: ${artifactPath}`);
+      }
+      this.fs.unlinkSync(artifactPath);
+    }
+    const manifestStat = statIfExists(this.fs, targets.manifest);
+    if (manifestStat) validatePrivateStat(manifestStat, targets.manifest);
+    if (names.length > 0) fsyncPrivateParent(targets.dir, this.fs);
+    this._writeManifest(state);
   }
 
   _validateRecord(record, expectedSeq, state) {
@@ -621,23 +671,54 @@ class TranscriptStore {
       }
       this._validateRecord(record, index + 1, state);
     }
-    const manifestStat = lstatIfExists(targets.manifest);
-    let manifestCurrent = state.revision === 0 && !manifestStat;
-    if (manifestStat) {
-      let value;
+    let manifestNeedsRegeneration = false;
+    if (!this.readOnly) {
       try {
-        value = JSON.parse(readPrivateFile(targets.manifest, {
-          fs: this.fs, maxBytes: 16 * 1024,
-        }).toString("utf8"));
+        const recovery = recoverInterruptedPrivateFile(targets.manifest, {
+          fs: this.fs,
+          trustedRoot: this.paths.trustedRoot,
+        });
+        if (recovery === "uncertain") manifestNeedsRegeneration = true;
       } catch (error) {
-        if (error?.code) throw error;
-        throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "Transcript manifest JSON 无效");
+        if (["PRIVATE_FILE_RECOVERY_AMBIGUOUS", "PRIVATE_FILE_RECOVERY_UNSAFE"].includes(error?.code)) {
+          manifestNeedsRegeneration = true;
+        } else {
+          throw error;
+        }
       }
-      manifestCurrent = this._validateManifest(value, state);
     }
-    if (!manifestCurrent) {
-      if (this.readOnly) throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "只读来源 manifest 缺失或不一致");
-      this._writeManifest(state);
+    if (manifestNeedsRegeneration) {
+      this._regenerateManifestFromJournal(targets, state);
+    } else {
+      const manifestStat = statIfExists(this.fs, targets.manifest);
+      let manifestCurrent = state.revision === 0 && !manifestStat;
+      if (manifestStat) {
+        let value;
+        try {
+          value = JSON.parse(readPrivateFile(targets.manifest, {
+            fs: this.fs, maxBytes: 16 * 1024,
+          }).toString("utf8"));
+        } catch (error) {
+          if (this.readOnly) {
+            if (error?.code) throw error;
+            throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "Transcript manifest JSON 无效");
+          }
+          if (error?.code && !["TRANSCRIPT_MANIFEST_CORRUPT"].includes(error.code)) throw error;
+          value = null;
+        }
+        if (value !== null) {
+          try {
+            manifestCurrent = this._validateManifest(value, state);
+          } catch (error) {
+            if (this.readOnly || error?.code !== "TRANSCRIPT_MANIFEST_CORRUPT") throw error;
+            manifestCurrent = false;
+          }
+        }
+      }
+      if (!manifestCurrent) {
+        if (this.readOnly) throw transcriptError("TRANSCRIPT_MANIFEST_CORRUPT", "只读来源 manifest 缺失或不一致");
+        this._writeManifest(state);
+      }
     }
     state.journalIdentity = this._fileIdentity(targets.log);
     state.manifestIdentity = this._fileIdentity(targets.manifest);
@@ -663,6 +744,7 @@ class TranscriptStore {
 
   ensureSession(input) {
     this._assertOpen(true);
+    this._assertOpen(true, this._sessionKey(input.profileId, input.sessionId));
     const state = this._load(input.profileId, input.sessionId);
     return this._manifest(state);
   }
@@ -678,17 +760,26 @@ class TranscriptStore {
     const profileId = assertId(input?.profileId, "profileId");
     const sessionId = assertId(input?.sessionId, "sessionId");
     const key = this._sessionKey(profileId, sessionId);
+    this._assertOpen(true, key);
     if (this.sessions.has(key)) return;
     const targets = this._paths(profileId, sessionId);
-    const dirStat = lstatIfExists(targets.dir);
-    const logStat = lstatIfExists(targets.log);
-    const manifestStat = lstatIfExists(targets.manifest);
+    const dirStat = statIfExists(this.fs, targets.dir);
+    const logStat = statIfExists(this.fs, targets.log);
+    const manifestStat = statIfExists(this.fs, targets.manifest);
     if (!dirStat || !dirStat.isDirectory() || dirStat.isSymbolicLink()
       || !logStat || !manifestStat) {
       this._load(profileId, sessionId);
       return;
     }
     validatePrivateStat(logStat, targets.log);
+    const hasPendingManifestRecovery = manifestStat.isFile?.() && !manifestStat.isSymbolicLink?.()
+      && (manifestStat.nlink !== 1
+        || statIfExists(this.fs, `${targets.manifest}.tmp`) !== null
+        || this.fs.readdirSync(targets.dir).some((name) => name.startsWith("manifest.json.backup-")));
+    if (hasPendingManifestRecovery) {
+      this._load(profileId, sessionId);
+      return;
+    }
     validatePrivateStat(manifestStat, targets.manifest);
     if (logStat.size > this.maxLogBytes || manifestStat.size > 16 * 1024) {
       this._load(profileId, sessionId);
@@ -716,11 +807,14 @@ class TranscriptStore {
 
   ensureAndReadEventsView(profileId, sessionId) {
     this._assertOpen(true);
+    this._assertOpen(true, this._sessionKey(profileId, sessionId));
     return this._load(profileId, sessionId).events;
   }
 
   _appendRecord(state, type, payload) {
     this._assertOpen(true);
+    const sessionKey = this._sessionKey(state.profileId, state.sessionId);
+    this._assertOpen(true, sessionKey);
     const targets = this._paths(state.profileId, state.sessionId);
     const record = {
       schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
@@ -781,16 +875,25 @@ class TranscriptStore {
       state.journalIdentity = this._fileIdentity(targets.log);
       state.manifestIdentity = this._fileIdentity(targets.manifest);
     } catch (cause) {
-      const error = transcriptError(
-        "TRANSCRIPT_COMMIT_UNCERTAIN",
-        "Transcript journal 已同步但 manifest 提交不确定",
-      );
-      error.cause = cause;
-      error.committedUncertain = true;
-      this.poisonError = error;
-      throw error;
+      if (cause?.committed === true) {
+        try {
+          state.journalIdentity = this._fileIdentity(targets.log);
+          state.manifestIdentity = this._fileIdentity(targets.manifest);
+        } catch {
+          this.sessions.delete(sessionKey);
+        }
+      } else {
+        const error = transcriptError(
+          "TRANSCRIPT_COMMIT_UNCERTAIN",
+          "Transcript journal 已同步但 manifest 提交不确定",
+        );
+        error.cause = cause;
+        error.committedUncertain = true;
+        this.sessionPoisonErrors.set(sessionKey, error);
+        throw error;
+      }
     }
-    this._evictIdleSessions(this._sessionKey(state.profileId, state.sessionId));
+    this._evictIdleSessions(sessionKey);
     this._queueChange(state, record);
     return record;
   }
@@ -816,6 +919,7 @@ class TranscriptStore {
 
   appendEvent(input) {
     this._assertOpen(true);
+    this._assertOpen(true, this._sessionKey(input.profileId, input.sessionId));
     const state = this._load(input.profileId, input.sessionId);
     const existing = state.byId.get(input.id);
     let content = input.content;
@@ -910,6 +1014,7 @@ class TranscriptStore {
 
   setContextExcluded(input) {
     this._assertOpen(true);
+    this._assertOpen(true, this._sessionKey(input.profileId, input.sessionId));
     const state = this._load(input.profileId, input.sessionId);
     const event = state.byId.get(input.eventId);
     if (!event) throw transcriptError("TRANSCRIPT_EVENT_NOT_FOUND", "Transcript event 不存在");
@@ -1067,6 +1172,7 @@ class TranscriptStore {
 
   saveContextContent(profileId, sessionId, content) {
     this._assertOpen(true);
+    this._assertOpen(true, this._sessionKey(profileId, sessionId));
     if (content?.tool && extractBorrowedMemoryRefs(content).length) {
       content = sanitizeBorrowedToolContent(content);
     }

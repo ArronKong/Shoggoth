@@ -339,15 +339,30 @@ function acquirePrivateWriterLease(options = {}) {
     const names = fileSystem.readdirSync(parent).filter((name) => pattern.test(name));
     for (const name of names) {
       const candidatePath = path.join(parent, name);
-      const candidate = readLeasePath(candidatePath, lockBasename, fileSystem, [1, 2]);
+      let candidate;
+      try {
+        candidate = readLeasePath(candidatePath, lockBasename, fileSystem, [1, 2]);
+      } catch (error) {
+        if (error?.code !== "WRITER_LEASE_CORRUPT") throw error;
+        const match = pattern.exec(name);
+        const candidatePid = match ? Number(match[1]) : 0;
+        const stat = validateLeaseStat(fileSystem.lstatSync(candidatePath), candidatePath, [1, 2]);
+        const fixed = statIfExists(fileSystem, lockPath);
+        if (fixed && sameFile(fixed, stat)) continue;
+        if (stat.nlink !== 1) {
+          throw leaseError("UNSAFE_HARDLINK", "孤立 writer lease candidate link 数量无效");
+        }
+        if (!Number.isSafeInteger(candidatePid) || candidatePid <= 0) throw error;
+        if (!processIsAlive(candidatePid)) {
+          removeQuarantined(candidatePath, stat, "orphan");
+        }
+        continue;
+      }
       if (candidate.record.candidateBasename !== name) {
         throw leaseError("WRITER_LEASE_CORRUPT", "writer lease candidate 名称不匹配");
       }
       const fixed = statIfExists(fileSystem, lockPath);
-      if (fixed) {
-        if (sameFile(fixed, candidate.identity)) continue;
-        throw leaseError("WRITER_LEASE_RECOVERY_RACE", "writer lease candidate 与 fixed 不匹配");
-      }
+      if (fixed && sameFile(fixed, candidate.identity)) continue;
       if (candidate.identity.nlink !== 1) {
         throw leaseError("UNSAFE_HARDLINK", "孤立 writer lease candidate link 数量无效");
       }
