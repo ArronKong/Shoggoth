@@ -184,12 +184,32 @@ export class GroupSendJournal {
       tx.onerror = () => { /* onabort rejects after the transaction has rolled back */ };
     });
   }
-  private bounded(sends: GroupSendRecord[], drafts: ComposerSnapshot[], tx: IDBTransaction) {
-    const retained = sends.filter(row => !terminal(row) || Date.now() - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
-    for (const row of sends) if (!retained.includes(row)) tx.objectStore("send_journal").delete(row.key);
+  private bounded(sends: GroupSendRecord[], drafts: ComposerSnapshot[], tx: IDBTransaction): Set<string> {
+    const now = Date.now();
+    let retained = sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
+    let totalBytes = bytes(retained) + bytes(drafts);
+    if (retained.length > this.limits.records || totalBytes > this.limits.bytes) {
+      const byAge = (a: GroupSendRecord, b: GroupSendRecord) => (a.lastCheckedAt ?? a.createdAt) - (b.lastCheckedAt ?? b.createdAt);
+      const candidates = [
+        ...retained.filter(row => row.phase === "observed").sort(byAge),
+        ...retained.filter(row => row.phase === "rejected").sort(byAge),
+      ];
+      const evicted = new Set<string>();
+      let remaining = retained.length;
+      for (const row of candidates) {
+        if (remaining <= this.limits.records && totalBytes <= this.limits.bytes) break;
+        evicted.add(row.key);
+        totalBytes -= bytes(row) + (remaining > 1 ? 1 : 0);
+        remaining--;
+      }
+      if (evicted.size > 0) retained = retained.filter(row => !evicted.has(row.key));
+    }
     if (retained.length > this.limits.records || drafts.length > this.limits.drafts
       || [...retained, ...drafts].some(row => bytes(row) > this.limits.entryBytes)
       || bytes(retained) + bytes(drafts) > this.limits.bytes) throw new GroupJournalError("GROUP_JOURNAL_FULL");
+    const retainedKeys = new Set(retained.map(row => row.key));
+    for (const row of sends) if (!retainedKeys.has(row.key)) tx.objectStore("send_journal").delete(row.key);
+    return retainedKeys;
   }
   async read(ownerScope: string, groupId: string): Promise<{ sends: GroupSendRecord[]; draft: ComposerSnapshot | null; foreignPending: number }> {
     if (!part(ownerScope) || !part(groupId)) throw new GroupJournalError("GROUP_JOURNAL_SCOPE_UNAVAILABLE");
@@ -338,8 +358,9 @@ export class GroupSendJournal {
       if (current.phase === "accepted_awaiting_echo" && !["observed", "accepted_awaiting_echo"].includes(patch.phase ?? current.phase)) return current;
       const next = { ...current, ...patch, lastError: patch.lastError === undefined ? current.lastError : patch.lastError?.slice(0, 2000) ?? null,
         revision: current.revision + 1 };
-      this.bounded([...sends.filter(row => row.key !== next.key), next], drafts, tx);
-      tx.objectStore("send_journal").put(next); return next;
+      const retained = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts, tx);
+      if (retained.has(next.key)) tx.objectStore("send_journal").put(next);
+      return next;
     });
     this.changed(record.ownerScope, record.groupId); return result;
   }
@@ -361,12 +382,15 @@ export class GroupSendJournal {
       const next: GroupSendRecord = { ...current, phase: "observed", acceptedMessageId: message.id, acceptedSeq: message.seq,
         discussionId, lastCheckedAt: Date.now(), lastError: null, revision: current.revision + 1 };
       let draft = drafts.find(row => row.ownerScope === record.ownerScope && row.groupId === record.groupId && row.draftId === record.draftId) ?? null;
+      let draftUpdated = false;
       if (draft && draft.revision === record.draftRevision && JSON.stringify(draft.composer) === JSON.stringify(record.composerSnapshot)) {
         draft = { ...draft, composer: emptyGroupComposer(), revision: draft.revision + 1, storageRevision: draft.storageRevision + 1, updatedAt: Date.now() };
-        tx.objectStore("composer_snapshots").put(draft);
+        draftUpdated = true;
       }
-      this.bounded([...sends.filter(row => row.key !== next.key), next], drafts.filter(row => row.key !== draft?.key).concat(draft ? [draft] : []), tx);
-      tx.objectStore("send_journal").put(next); return { record: next, draft };
+      const retained = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts.filter(row => row.key !== draft?.key).concat(draft ? [draft] : []), tx);
+      if (draftUpdated && draft) tx.objectStore("composer_snapshots").put(draft);
+      if (retained.has(next.key)) tx.objectStore("send_journal").put(next);
+      return { record: next, draft };
     });
     this.changed(record.ownerScope, record.groupId); return result;
   }
