@@ -1,8 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-// 全站统一的刷新入口：再点一次左侧导航栏里已选中的那颗 icon = 重拉本页主数据
-// （R361 起页面上不再各摆一颗「刷新」按钮）。这里是「路由 → 刷新函数」的登记表，
-// 页面挂载时把自己的重拉函数登进来、卸载时注销，App.tsx 的导航项负责触发。
+// 全站统一的刷新登记表：PageHead 右上角「刷新」按钮与再点一次已选中的左侧导航项
+// 共用同一套「路由 → 刷新函数」登记表；页面挂载时把自己的重拉函数登进来、卸载时注销。
 //
 // 必须按路由分键、不能用单槽位：ChatPage 在路由间常驻不卸载（App.tsx 只隐藏它），
 // 单槽位会被它永久占住，切到别的页面就再也刷不动。
@@ -10,6 +9,7 @@ export type PageRefreshHandler = () => void | Promise<unknown>;
 
 const handlers = new Map<string, PageRefreshHandler>();
 const loadings = new Set<string>();
+const refreshingPaths = new Set<string>();
 const listeners = new Set<() => void>();
 
 function notifyAll(): void {
@@ -62,16 +62,24 @@ export function useRegisterPageLoading(path: string, loading: boolean): void {
 }
 
 export function usePageLoading(path: string): boolean {
-  return useSyncExternalStore(subscribe, () => loadings.has(path));
+  return useSyncExternalStore(subscribe, () => loadings.has(path) || refreshingPaths.has(path));
 }
 
-/** 触发某路由的刷新。返回 null = 该页没登记（玻璃/组件这些无数据的自建页）。 */
+/** 触发某路由的刷新。返回 null = 该页没登记（玻璃/组件这些无数据的自建页）或该路由已在刷新中。 */
 export function runPageRefresh(path: string): Promise<unknown> | null {
+  if (refreshingPaths.has(path)) return null;
   const handler = handlers.get(path);
   if (!handler) return null;
+  refreshingPaths.add(path);
+  notifyAll();
+  let promise: Promise<unknown>;
   try {
-    return Promise.resolve(handler());
+    promise = Promise.resolve(handler());
   } catch (e) {
-    return Promise.reject(e);
+    promise = Promise.reject(e);
   }
+  return promise.finally(() => {
+    refreshingPaths.delete(path);
+    notifyAll();
+  });
 }

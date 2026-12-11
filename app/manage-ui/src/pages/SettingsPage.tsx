@@ -38,6 +38,7 @@ import {
 } from "../lib/shoggothStartupRecovery";
 import { setDebugEnabled, SHOW_UI_TOOLS, useDebugEnabled } from "../components/debug/store";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import Modal from "../components/Modal";
 import SettingsPreferences from "./settings/SettingsPreferences";
 import SettingsTelemetry from "./settings/SettingsTelemetry";
@@ -974,9 +975,9 @@ export default function SettingsPage() {
       />
 
       {configFailed ? (
-        <div className="error">{t("settings.copy.loadFailed")}</div>
+        <ErrorBanner message={t("settings.copy.loadFailed")} onRetry={refresh} loading={loading} />
       ) : (
-        error && <div className="error">{t("settings.copy.error", { msg: error })}</div>
+        error && <ErrorBanner message={t("settings.copy.error", { msg: error })} onRetry={refresh} loading={loading} />
       )}
 
       <div className="settings-workspace">

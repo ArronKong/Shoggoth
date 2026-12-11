@@ -393,29 +393,24 @@ body:has(.nav-pinned[data-reordering]) .nav-pin-notice { display: none; }
    ③ 由 ① 推出的结果：**不能用 animation-delay 做错相**（延迟会让该元素在 1200ms 时
       停在半程）。要错相就写多份关键帧，把相位差做进时间轴里（见三个点、两颗星）。 ── */
 @keyframes nav-icon-spin {
+  from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-/* 设置：转**一圈**就停（0.6s），停在 360° ≡ 静止态的 0°。
-   ★ 旋转类动画（这个齿轮 + 定时任务的两根针）**一律 iteration-count: 1，加载再久也只转
-   一圈**（R373 用户定案：「圈数太多、时间太长」）。整圈旋转是最容易显得「转不完」的动画
-   类型，所以它不参与「加载中持续循环」——那条留给其余 8 个呼吸/跳动型动画，它们循环起来
-   不刺眼。代价是这两个图标在慢加载时没有持续反馈，用户明确取前者。 */
+/* 设置：沿 1.2s 基准周期持续旋转，首尾帧（0°/360°）均等于静止态，慢刷新时保持连续反馈、
+   收尾落在整轮边界上不跳跃。 */
 .nav-link.is-refreshing img.nav-icon {
-  animation: nav-icon-spin 0.6s linear 1;
+  animation: nav-icon-spin 1.2s linear infinite;
 }
 
-/* 定时任务：表盘不动，两根针绕表心 (20,20)，0.6s **各转整一圈**（R373 用户定速）。
-   快慢差不靠圈数、靠**速度曲线**：分针匀速，时针 ease-in（起步慢、末段加速追上）。
-   两者时长相同、都是整圈，所以同时回到原位不跳；但全程时针都落在分针后面——
-   t=25% 时分针 90°、时针才 32°，t=75% 时 270° vs 220°，最后一刻并拢。
-   （用圈数做快慢差要 2:1 起步，圈数就下不来；曲线这条路才能既只转一圈又有快慢。）
-
-   周期 0.6s 短于 SPIN_MS，所以要显式 `iteration-count: 1`：否则 1200ms 的播放窗口里会转
-   两圈。转完停在 360°（≡ 静止态的 0°），窗口剩下的 600ms 静止无妨；加载再久也只转这一圈
-   ——理由见上面齿轮那段。 */
-@keyframes ni-hand { to { transform: rotate(360deg); } }
+/* 定时任务：表盘不动，两根针绕表心 (20,20)，沿 1.2s 基准周期持续转整圈。
+   分针匀速，时针 ease-in（起步慢、末段加速追上），首尾帧（0°/360°）均等于静止态，
+   慢刷新时保持连续反馈、收尾落在整轮边界上不跳跃。 */
+@keyframes ni-hand {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 .nav-link.is-refreshing .ni-minute,
-.nav-link.is-refreshing .ni-hour { transform-origin: 20px 20px; animation-name: ni-hand; animation-duration: 0.6s; animation-iteration-count: 1; }
+.nav-link.is-refreshing .ni-hour { transform-origin: 20px 20px; animation-name: ni-hand; animation-duration: 1.2s; animation-iteration-count: infinite; }
 .nav-link.is-refreshing .ni-minute { animation-timing-function: linear; }
 .nav-link.is-refreshing .ni-hour   { animation-timing-function: cubic-bezier(0.42, 0, 1, 1); }
 
@@ -686,6 +681,53 @@ body[data-immersive] .nav-link:hover:not(.active) {
   padding: 0.5rem 0.75rem;
   border-radius: 999px;
   margin-bottom: 1rem;
+}
+
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border-color: light-dark(#f5c2c2, #5f2828);
+  background: light-dark(#fdf2f2, #3a1d1d);
+  color: light-dark(#b91c1c, #f87171);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.error-banner-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.error-banner-retry {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid light-dark(#e57373, #8f3d3d);
+  background: light-dark(#ffffff, #2a1818);
+  color: light-dark(#b91c1c, #fca5a5);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  transition:
+    background-color var(--ui-motion-state, 150ms) ease,
+    border-color var(--ui-motion-state, 150ms) ease,
+    opacity var(--ui-motion-state, 150ms) ease;
+}
+
+.error-banner-retry:hover:not(:disabled) {
+  background: light-dark(#fef2f2, #472222);
+  border-color: light-dark(#dc2626, #b94a4a);
+  color: light-dark(#991b1b, #fecaca);
+}
+
+.error-banner-retry:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 button {

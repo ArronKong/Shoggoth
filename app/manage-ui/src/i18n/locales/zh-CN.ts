@@ -1036,7 +1036,7 @@ const zhCN = {
       configured: "已设置",
       disconnectNativeConfirmMessage: "账号保留，已开始的任务继续运行",
       error: "出错了：{{msg}}",
-      loadFailed: "设置未能读取，保存已暂停；请刷新",
+      loadFailed: "设置未能读取，保存已暂停；请点刷新或重试。",
       testing: "正在测试",
       gatewayToken: "连接密钥",
       languageEnglish: "英文",

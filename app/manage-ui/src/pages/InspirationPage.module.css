@@ -14,7 +14,7 @@
 }
 .agentPanel { --studio-shadow: light-dark(#363b2424, #11170e66); display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .titleLayer { position: sticky; top: 36px; z-index: 12; height: 0; }
-.page :global(header.page-head) { position: absolute; top: 0; left: 0; align-items: center; margin: 0; }
+.page :global(header.page-head) { position: absolute; top: 0; left: 0; right: 0; align-items: center; margin: 0; }
 .page :global(.page-head .page-head-title) { color: var(--ui-text-1); font-size: 32px; font-weight: 300; letter-spacing: 0; line-height: 32px; }
 .workbench {
   --typewriter-width: 680px;

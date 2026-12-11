@@ -41,3 +41,30 @@
   flex-shrink: 0;
   flex-wrap: wrap;
 }
+
+.refreshBtn {
+  min-width: auto;
+  padding: 6px 14px;
+  gap: 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.refreshIcon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.refreshIconSpin {
+  animation: page-head-refresh-spin 1.2s linear infinite;
+}
+
+@keyframes page-head-refresh-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
