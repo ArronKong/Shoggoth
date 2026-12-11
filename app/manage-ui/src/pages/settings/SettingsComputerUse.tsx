@@ -2,15 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentComputerState } from "../../types";
 import {
-  desktopComputerAvailable, getDesktopComputerState, openDesktopComputerAccessibilitySettings,
-  openDesktopComputerScreenRecordingSettings, reloadDesktopComputerPermissions,
-  requestDesktopComputerPermissions,
+  closeDesktopComputerSession, desktopComputerAvailable, getDesktopComputerState,
+  openDesktopComputerAccessibilitySettings, openDesktopComputerScreenRecordingSettings,
+  reloadDesktopComputerPermissions, requestDesktopComputerPermissions,
 } from "../../api/client";
 import s from "./SettingsComputerUse.module.css";
 import { SettingsIcon } from "./SettingsIcons";
-
-// Session diagnostics remain available in code but are hidden in Settings.
-const SHOW_SESSION_DETAILS = false;
 
 function errorKey(error: unknown): string {
   const code = (error as { code?: string })?.code;
@@ -31,6 +28,9 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [closingId, setClosingId] = useState<string | null>(null);
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const mounted = useRef(false), sequence = useRef(0), operation = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -87,6 +87,21 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
     }
   };
 
+  const closeSession = async (sessionId: string) => {
+    if (!desktop || closingId) return;
+    setClosingId(sessionId);
+    setSessionError(null);
+    try {
+      await closeDesktopComputerSession(sessionId);
+      if (mounted.current && inspectedId === sessionId) setInspectedId(null);
+      await refresh();
+    } catch {
+      if (mounted.current) setSessionError(t("settings.computerUse.closeSessionFailed"));
+    } finally {
+      if (mounted.current) setClosingId(null);
+    }
+  };
+
   const ready = state?.available && state.permissions.accessibility && state.permissions.screenRecording;
   const label = (value: boolean | null) => t(`settings.computerUse.${value === null ? "unknown" : value ? "granted" : "notGranted"}`);
   const unavailable = error || (state?.reason ? errorKey({ code: state.reason }) : null);
@@ -124,14 +139,41 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
         <p className={`ui-hint ${s.reloadHint}`}>{t("settings.computerUse.reloadHint")}</p>
         {state?.available && <span className={s.version}>{t("settings.computerUse.driver", { version: state.driverVersion || "—" })}</span>}
       </div>
-      {SHOW_SESSION_DETAILS && state && <details className={s.sessions}>
+      {desktop && state && <details className={s.sessions} open={state.sessions.length > 0}>
         <summary>{t("settings.computerUse.sessions", { count: state.sessions.length })}</summary>
+        {sessionError && <p className={s.sessionError} role="alert">{sessionError}</p>}
         {state.sessions.length === 0 ? <p className="ui-hint">{t("settings.computerUse.sessionsEmpty")}</p>
-          : <ul>{state.sessions.map(session => <li key={session.id}>
-            <span>{session.allowedApplications.join(", ")}</span>
-            <span>{t(`settings.computerUse.session${session.status === "ready" ? "Ready" : session.status === "paused" ? "Paused" : session.status === "failed" ? "Failed" : session.status === "starting" ? "Starting" : session.status === "closing" ? "Closing" : session.status === "close_failed" ? "CloseFailed" : "Closed"}`)}</span>
-            <small>{t("settings.computerUse.sessionLifetime")}</small>
-          </li>)}</ul>}
+          : <ul>{state.sessions.map(session => {
+            const inspected = inspectedId === session.id;
+            const closing = closingId === session.id;
+            const statusText = t(`settings.computerUse.session${session.status === "ready" ? "Ready" : session.status === "paused" ? "Paused" : session.status === "failed" ? "Failed" : session.status === "starting" ? "Starting" : session.status === "closing" ? "Closing" : session.status === "close_failed" ? "CloseFailed" : "Closed"}`);
+            return <li key={session.id} data-computer-session-id={session.id}>
+              <div className={s.sessionRow}>
+                <span className={s.sessionPrimary}>
+                  <strong>{session.allowedApplications.join(", ")}</strong>
+                  <span>{statusText}</span>
+                  <small>{session.profileId}</small>
+                </span>
+                <span className={s.sessionActions}>
+                  <button type="button" className="btn-secondary btn-sm" data-computer-inspect={session.id}
+                    aria-expanded={inspected} onClick={() => setInspectedId(inspected ? null : session.id)}>
+                    {inspected ? t("settings.computerUse.hideInspect") : t("settings.computerUse.inspectSession")}
+                  </button>
+                  <button type="button" className="btn-secondary btn-sm" data-computer-close={session.id}
+                    disabled={closingId !== null} onClick={() => void closeSession(session.id)}>
+                    {closing ? t("settings.computerUse.closingSession") : t("settings.computerUse.closeSession")}
+                  </button>
+                </span>
+              </div>
+              {inspected && <div className={s.sessionDetails} data-computer-session-details={session.id}>
+                <span>{t("settings.computerUse.sessionIdLabel")}: <code>{session.id}</code></span>
+                <span>{t("settings.computerUse.agentLabel")}: <code>{session.profileId}</code></span>
+                <span>{t("settings.computerUse.workRunLabel")}: <code>{session.workRunId}</code></span>
+                {session.pauseReason && <span>{t("settings.computerUse.pauseReasonLabel")}: <code>{session.pauseReason}</code></span>}
+                <small>{t("settings.computerUse.sessionLifetime")}</small>
+              </div>}
+            </li>;
+          })}</ul>}
       </details>}
     </div>
   </section>;

@@ -779,6 +779,31 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 .chat-headbtn.is-active { background: var(--accent-subtle); color: var(--accent); }
 .chat-headbtn svg { width: 20px; height: 20px; }
 .chat-artifacts-trigger[aria-expanded="false"] > img { width: 15px; height: auto; }
+.chat-browser-trigger { position: relative; }
+.chat-browser-trigger.has-sessions {
+  background: #ffe083;
+  color: #231b00;
+}
+.chat-browser-trigger.has-sessions:hover:not(:disabled) {
+  background: #facc15;
+  color: #231b00;
+}
+.chat-browser-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #1a1b22;
+  color: #fbf8ff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
 .chat-header .chat-header__tools .chat-headbtn:focus-visible {
   background: var(--bg-hover);
   color: var(--chat-text);

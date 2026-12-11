@@ -17,7 +17,11 @@
 .sessions summary { cursor: pointer; color: var(--ui-text-1); }
 .sessions p { margin: 12px 0 0; }
 .sessions ul { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
-.sessions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
-.sessions li > :first-child { flex: 1 1 140px; overflow-wrap: anywhere; }
+.sessions li { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--ui-hairline); border-radius: 10px; }
+.sessionRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.sessionPrimary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; flex: 1 1 180px; overflow-wrap: anywhere; }
+.sessionActions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.sessionDetails { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 8px; border-top: 1px solid var(--ui-hairline); color: var(--settings-muted-surface-1); }
+.sessionError { margin: 8px 0 0; color: var(--ui-error); }
 .sessions small { color: var(--settings-muted-surface-1); }
 @container browserUse (max-width: 400px) { .statusRow { flex-direction: column; align-items: flex-start; } }
