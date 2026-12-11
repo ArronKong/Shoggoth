@@ -44,7 +44,8 @@ function desktopFixture() {
     return window;
   }
   const context = vm.createContext({
-    ipcMain, Notification, process: { argv: [] }, mainWindow: windowFixture(),
+    ipcMain, Notification, process: { argv: [] }, mainWindow: windowFixture(), serverOrigin: origin,
+    trustedRenderer: require("../app/desktop-model-operation-recovery-ipc").trustedRenderer,
     boardWidgetNavigation: { isBoardFrame: () => false }, desktopSystemIssues: null,
     desktopBoardWidgetIpc: { revokeOwner() {} },
     showNativeNotification: native.showNativeNotification,
@@ -61,8 +62,14 @@ function desktopFixture() {
     vm.runInContext(`{ const windowWebContentsId = 1; ${entry.slice(navigationStart, navigationEnd)} }`, context);
   }
   attachNavigation();
-  return { context, weak, sent, ipcMain, windowFixture,
-    notify(value = payload()) { assert.equal(handlers.get("openclaw:notify")({}, value), true); return weak.at(-1); },
+  return { context, weak, sent, ipcMain, windowFixture, handlers,
+    trustedEvent(window = context.mainWindow) {
+      return { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    },
+    notify(value = payload()) {
+      assert.equal(handlers.get("openclaw:notify")({ sender: context.mainWindow.webContents, senderFrame: context.mainWindow.webContents.mainFrame }, value), true);
+      return weak.at(-1);
+    },
     ready(window = context.mainWindow, event = {}) {
       ipcMain.emit("openclaw:open-target-ready", { sender: window.webContents, senderFrame: window.webContents.mainFrame, ...event });
     },
@@ -186,6 +193,15 @@ if (process.argv.includes("--gc-fixture")) {
     f.ready(); f.ready();
     assert.equal(f.sent.length, 1);
     assert.equal(f.sent[0].args[1].target, "agent:last:main");
+  });
+
+  test("untrusted notify callers fail closed without displaying a notification", () => {
+    const f = desktopFixture();
+    const notifyHandler = f.handlers.get("openclaw:notify");
+    assert.equal(notifyHandler({}, payload()), false);
+    assert.equal(notifyHandler({ sender: f.windowFixture().webContents, senderFrame: f.context.mainWindow.webContents.mainFrame }, payload()), false);
+    assert.equal(notifyHandler({ sender: f.context.mainWindow.webContents, senderFrame: { url: "https://untrusted.example/subframe" } }, payload()), false);
+    assert.equal(f.weak.length, 0);
   });
 
   test("readiness before load completion flushes once; a renderer reload requires a new subscriber", () => {

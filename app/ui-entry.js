@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
-const { startStaticServer } = require("./static-server");
+const { startStaticServer, createCliExecutionGate } = require("./static-server");
 const { revealHostPath } = require("./host-path-reveal");
 const { createDesktopSystemIssueReporter } = require("./desktop-system-issue");
 const { resolveDesktopProxyPort } = require("./desktop-dev-proxy-port");
@@ -514,10 +514,20 @@ const hostOps = {
     }
   },
   resolveCliVersion: async (p) => {
-    await loginShellEnvReady;
-    return resolveCliVersion(p);
+    const target = typeof p === "string" ? p.trim() : "";
+    const tool = target ? cliExecutionGate.resolve(target) : null;
+    if (!tool) throw new Error("CLI path not in latest scan");
+    const release = cliExecutionGate.acquire();
+    if (!release) throw new Error("too many CLI executions");
+    try {
+      await loginShellEnvReady;
+      return await resolveCliVersion(tool.path);
+    } finally {
+      release();
+    }
   },
 };
+const cliExecutionGate = createCliExecutionGate();
 assertUiHostOpsCoverage(hostOps);
 
 function isInternalUrl(target) {
@@ -851,7 +861,11 @@ function buildMenu() {
 // preload can seed localStorage["openclaw.i18n.locale"] without re-doing the
 // system fallback logic.
 ipcMain.on("openclaw:get-config", (event) => {
-  const cfg = readConfig();
+  if (!trustedRenderer(event, () => mainWindow, () => serverOrigin)) {
+    event.returnValue = {};
+    return;
+  }
+  const { token: _omittedToken, ...cfg } = readConfig();
   event.returnValue = {
     ...cfg,
     effectiveLocale: resolveLocale(cfg.locale),
@@ -923,10 +937,14 @@ const desktopBoardWidgetIpc = registerDesktopBoardWidgetIpc({
   navigationGuard: boardWidgetNavigation,
 });
 
-ipcMain.handle("openclaw:scan-cli-tools", async () => {
+ipcMain.handle("openclaw:scan-cli-tools", async (event) => {
+  if (!trustedRenderer(event, () => mainWindow, () => serverOrigin)) {
+    return { ok: false, error: "unauthorized", tools: [], scannedAt: Date.now() };
+  }
   try {
     await loginShellEnvReady;
     const tools = await scanInstalledClis();
+    cliExecutionGate.remember(tools);
     return { ok: true, tools, scannedAt: Date.now() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -934,19 +952,32 @@ ipcMain.handle("openclaw:scan-cli-tools", async () => {
   }
 });
 
-ipcMain.handle("openclaw:resolve-cli-version", async (_event, cliPath) => {
+ipcMain.handle("openclaw:resolve-cli-version", async (event, cliPath) => {
+  if (!trustedRenderer(event, () => mainWindow, () => serverOrigin)) {
+    return { ok: false, error: "unauthorized", version: null };
+  }
   const target = typeof cliPath === "string" ? cliPath.trim() : "";
   if (!target) {
     const locale = resolveLocale(readConfig().locale);
-    return { ok: false, error: nativeT(locale, "settings.missingPath") };
+    return { ok: false, error: nativeT(locale, "settings.missingPath"), version: null };
+  }
+  const tool = cliExecutionGate.resolve(target);
+  if (!tool) {
+    return { ok: false, error: "CLI path not in latest scan", version: null };
+  }
+  const release = cliExecutionGate.acquire();
+  if (!release) {
+    return { ok: false, error: "too many CLI executions", version: null };
   }
   try {
     await loginShellEnvReady;
-    const version = await resolveCliVersion(target);
+    const version = await resolveCliVersion(tool.path);
     return { ok: true, version };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, error: message, version: null };
+  } finally {
+    release();
   }
 });
 
@@ -1003,7 +1034,8 @@ async function openProactiveNotice(id) {
     agentId: profile.agentId, sessionKey: notice.sessionKey } });
 }
 
-ipcMain.handle("openclaw:notify", (_event, opts) => {
+ipcMain.handle("openclaw:notify", (event, opts) => {
+  if (!trustedRenderer(event, () => mainWindow, () => serverOrigin)) return false;
   const o = opts && typeof opts === "object" ? opts : {};
   const category = typeof o.category === "string" ? o.category : "";
   if (!["chat", "cron", "task", "proactive"].includes(category)) return false;
@@ -1455,6 +1487,7 @@ if (!gotLock) {
       authResolver,
       modelChangeCoordinator,
       workAdmissionGate,
+      cliExecutionGate,
     });
 
     if (process.env.UI_DEV_URL) {
