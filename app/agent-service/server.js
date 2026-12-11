@@ -6150,10 +6150,16 @@ function createAgentService(options) {
           for (const session of chatSessionStore.listSessions()) {
             hookService.observeSession(session, "session.created", null);
             if (session.status === "archived") hookService.observeSession(session, "session.closed", null);
-            if (typeof transcriptStore.registerExistingSession === "function") {
-              transcriptStore.registerExistingSession({ profileId: session.profileId, sessionId: session.id });
-            } else {
-              transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
+            try {
+              if (typeof transcriptStore.registerExistingSession === "function") {
+                transcriptStore.registerExistingSession({ profileId: session.profileId, sessionId: session.id });
+              } else {
+                transcriptStore.ensureSession({ profileId: session.profileId, sessionId: session.id });
+              }
+            } catch (error) {
+              console.error(
+                `[agent-service] failed to register transcript session ${session.profileId}/${session.id}: ${error?.code || error?.message || "unknown error"}`,
+              );
             }
           }
           // An accepted review receipt can survive a crash before its staged
