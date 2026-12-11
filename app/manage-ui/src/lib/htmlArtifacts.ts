@@ -62,9 +62,9 @@ const CSP =
 // Theme tokens injected into every frame. light-dark() resolves against the
 // color-scheme we stamp per the app's current theme; the frame's own <style>
 // comes later in the document, so a widget that sets its own colors still wins.
-function themeStyle(theme: "light" | "dark"): string {
+function themeCss(theme: "light" | "dark"): string {
   return (
-    `<style>:root{color-scheme:${theme};` +
+    `:root{color-scheme:${theme};` +
     "--bg:light-dark(#ffffff,#1f1f23);--surface:light-dark(#f3f3f3,#28282e);" +
     "--text-primary:light-dark(#1a1a1a,#e4e4e7);--text-secondary:light-dark(rgba(0,0,0,.5),rgba(255,255,255,.62));" +
     "--text-tertiary:light-dark(#7d8796,#a1a1aa);--border:light-dark(rgba(20,24,31,.12),rgba(228,230,235,.16));" +
@@ -74,49 +74,58 @@ function themeStyle(theme: "light" | "dark"): string {
     "--ui-surface-1:var(--bg);--ui-surface-2:var(--surface);--ui-text-1:var(--text-primary);" +
     "--ui-text-2:var(--text-secondary);--ui-text-3:var(--text-tertiary);--ui-focus:var(--accent)}" +
     "html,body{background:var(--bg);color:var(--text-primary)}" +
-    "body{margin:0;padding:16px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.5}</style>"
+    "body{margin:0;padding:16px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.5}"
   );
 }
 
 // Runs FIRST (injected into <head>, before the widget's own scripts): the reverse
 // channel + live theme sync must exist before widget code calls sendPrompt.
 const HEAD_SCRIPT =
-  "<script>" +
   "window.sendPrompt=function(t){try{parent.postMessage({__chatHtmlArtifact:'sendPrompt',text:String(t)},'*')}catch(_){}};" +
-  "addEventListener('message',function(e){var d=e.data;if(d&&d.__chatHtmlArtifact==='theme'){var r=document.documentElement;r.style.colorScheme=d.theme;r.setAttribute('data-theme',d.theme)}});" +
-  "</script>";
+  "addEventListener('message',function(e){var d=e.data;if(d&&d.__chatHtmlArtifact==='theme'){var r=document.documentElement;r.style.colorScheme=d.theme;r.setAttribute('data-theme',d.theme)}});";
 // Runs LAST (end of <body>): content-height reporting (needs the body laid out).
 const BODY_SCRIPT =
-  "<script>(function(){" +
+  "(function(){" +
   "function h(){var b=document.body;return b?Math.max(b.scrollHeight,b.offsetHeight):document.documentElement.scrollHeight}" +
   "function s(){try{parent.postMessage({__chatHtmlArtifact:'height',height:h()},'*')}catch(_){}}" +
   "try{new ResizeObserver(s).observe(document.body||document.documentElement)}catch(_){}" +
-  "addEventListener('load',s);addEventListener('resize',s);setTimeout(s,60);setTimeout(s,300);setTimeout(s,1000);s();})();</script>";
+  "addEventListener('load',s);addEventListener('resize',s);setTimeout(s,60);setTimeout(s,300);setTimeout(s,1000);s();})();";
 
 function currentTheme(): "light" | "dark" {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
-// Wrap the agent's HTML into a document we control: our <head> injections (CSP +
-// charset + theme) go FIRST so they govern everything after; the frame script goes
-// last. Works whether the agent wrote a full document, an <html> without <head>,
+// Wrap the agent's HTML into a document we control: parse with the HTML5
+// DOMParser so comments, rawtext tags, or attribute values cannot trap our
+// <head> injections (charset + CSP + theme + head script) or <body> script.
+// Works whether the agent wrote a full document, an <html> without <head>,
 // or a bare fragment.
-function buildSrcdoc(rawHtml: string, theme: "light" | "dark"): string {
-  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">${themeStyle(theme)}${HEAD_SCRIPT}`;
-  const withEnd = (html: string) =>
-    /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`) : html + BODY_SCRIPT;
+export function buildSrcdoc(rawHtml: string, theme: "light" | "dark"): string {
+  const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+  const root = doc.documentElement;
+  const head = doc.head ?? root.insertBefore(doc.createElement("head"), root.firstChild);
+  const body = doc.body ?? root.appendChild(doc.createElement("body"));
 
-  const headOpen = rawHtml.match(/<head[^>]*>/i);
-  if (headOpen) {
-    const i = headOpen.index! + headOpen[0].length;
-    return withEnd(rawHtml.slice(0, i) + head + rawHtml.slice(i));
-  }
-  const htmlOpen = rawHtml.match(/<html[^>]*>/i);
-  if (htmlOpen) {
-    const i = htmlOpen.index! + htmlOpen[0].length;
-    return withEnd(`${rawHtml.slice(0, i)}<head>${head}</head>${rawHtml.slice(i)}`);
-  }
-  return `<!doctype html><html><head>${head}</head><body>${rawHtml}${BODY_SCRIPT}</body></html>`;
+  const charsetMeta = doc.createElement("meta");
+  charsetMeta.setAttribute("charset", "utf-8");
+
+  const cspMeta = doc.createElement("meta");
+  cspMeta.setAttribute("http-equiv", "Content-Security-Policy");
+  cspMeta.setAttribute("content", CSP);
+
+  const style = doc.createElement("style");
+  style.textContent = themeCss(theme);
+
+  const headScript = doc.createElement("script");
+  headScript.textContent = HEAD_SCRIPT;
+
+  head.prepend(charsetMeta, cspMeta, style, headScript);
+
+  const bodyScript = doc.createElement("script");
+  bodyScript.textContent = BODY_SCRIPT;
+  body.append(bodyScript);
+
+  return `<!doctype html>${root.outerHTML}`;
 }
 
 function mount(el: HTMLElement) {
