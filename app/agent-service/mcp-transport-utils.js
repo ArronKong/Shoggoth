@@ -1,8 +1,160 @@
 "use strict";
+const dns = require("node:dns");
 const http = require("node:http");
+const net = require("node:net");
+const { Agent: UndiciAgent } = require("undici");
 const { serviceError } = require("./security");
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_STREAM_BYTES = 1024 * 1024;
+function stripBrackets(hostname) {
+  return typeof hostname === "string" && hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : String(hostname || "");
+}
+function normalizeHost(hostname) {
+  return stripBrackets(hostname).toLowerCase().replace(/\.+$/u, "");
+}
+function parseIpv4(ip) {
+  if (net.isIP(ip) !== 4) return null;
+  const parts = ip.split(".").map(Number);
+  return parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ? parts : null;
+}
+function isPublicIpv4Bytes(bytes) {
+  const [a, b, c] = bytes;
+  if (a === 0) return false; // 0.0.0.0/8 unspecified
+  if (a === 10) return false; // 10.0.0.0/8 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return false; // 100.64.0.0/10 CGNAT
+  if (a === 127) return false; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return false; // 169.254.0.0/16 link-local
+  if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 IETF protocol
+  if (a === 192 && b === 0 && c === 2) return false; // 192.0.2.0/24 TEST-NET-1
+  if (a === 192 && b === 168) return false; // 192.168.0.0/16 RFC1918
+  if (a === 198 && (b === 18 || b === 19)) return false; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return false; // 198.51.100.0/24 TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return false; // 203.0.113.0/24 TEST-NET-3
+  if (a >= 224) return false; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
+  return true;
+}
+function parseIpv6(ip) {
+  const raw = stripBrackets(ip);
+  if (raw.includes("%") || net.isIP(raw) !== 6) return null;
+  let text = raw.toLowerCase();
+  const lastColon = text.lastIndexOf(":");
+  if (lastColon !== -1 && text.slice(lastColon + 1).includes(".")) {
+    const ipv4 = parseIpv4(text.slice(lastColon + 1));
+    if (!ipv4) return null;
+    const hi = ((ipv4[0] << 8) | ipv4[1]).toString(16);
+    const lo = ((ipv4[2] << 8) | ipv4[3]).toString(16);
+    text = `${text.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+  const groups = [...left, ...Array(missing).fill("0"), ...right].map(part => Number.parseInt(part, 16));
+  return groups.length === 8 && groups.every(n => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? groups : null;
+}
+function isPublicIpAddress(ip) {
+  const raw = stripBrackets(ip);
+  if (!raw || raw.includes("%")) return false;
+  const family = net.isIP(raw);
+  if (family === 4) {
+    const bytes = parseIpv4(raw);
+    return Boolean(bytes && isPublicIpv4Bytes(bytes));
+  }
+  if (family === 6) {
+    const g = parseIpv6(raw);
+    if (!g) return false;
+    const zeroPrefix5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    if (zeroPrefix5 && g[5] === 0) return false; // ::/96 unspecified, ::1 loopback, IPv4-compatible
+    if (zeroPrefix5 && g[5] === 0xffff) return false; // ::ffff:0:0/96 IPv4-mapped IPv6
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) return false; // ::ffff:0:0:0/96 IPv4-translated
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return false; // 64:ff9b:1::/48 local-use NAT64
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+      return isPublicIpv4Bytes([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff]);
+    }
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return false; // 100::/64 discard-only
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return false; // 2001:db8::/32 documentation
+    if (g[0] === 0x2002) {
+      return isPublicIpv4Bytes([g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff]); // 2002::/16 6to4
+    }
+    if ((g[0] & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA
+    if ((g[0] & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
+    if ((g[0] & 0xffc0) === 0xfec0) return false; // fec0::/10 site-local
+    if ((g[0] & 0xff00) === 0xff00) return false; // ff00::/8 multicast
+    return true;
+  }
+  return false;
+}
+function isLoopbackHostname(hostname) {
+  const host = normalizeHost(hostname);
+  if (!host) return false;
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  const v4 = parseIpv4(host);
+  if (v4) return v4[0] === 127;
+  const v6 = parseIpv6(host);
+  if (v6) return v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1;
+  return false;
+}
+function assertSafeOAuthUrl(rawUrl, serverUrl = null) {
+  const url = endpointOf(rawUrl);
+  const server = serverUrl ? endpointOf(serverUrl) : null;
+  if (server && isLoopbackHostname(server.hostname)) {
+    if (url.protocol !== server.protocol || url.hostname !== server.hostname || url.port !== server.port) {
+      throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 地址必须与本机回环服务同源");
+    }
+    return { url, loopback: true };
+  }
+  if (url.protocol !== "https:") {
+    throw serviceError("MCP_SERVER_URL_INVALID", "远程 MCP OAuth 仅允许 HTTPS 地址");
+  }
+  const host = normalizeHost(url.hostname);
+  if (!host || isLoopbackHostname(host)) {
+    throw serviceError("MCP_SERVER_URL_INVALID", "远程 MCP OAuth 拒绝访问本机回环地址");
+  }
+  if (net.isIP(host) && !isPublicIpAddress(host)) {
+    throw serviceError("MCP_SERVER_URL_INVALID", "远程 MCP OAuth 拒绝访问私有或保留网络地址");
+  }
+  return { url, loopback: false };
+}
+async function resolveOAuthEndpoint(rawUrl, { serverUrl = null, lookup = dns.promises.lookup } = {}) {
+  const { url, loopback } = assertSafeOAuthUrl(rawUrl, serverUrl);
+  if (loopback) return { url, loopback: true, addresses: [] };
+  const host = normalizeHost(url.hostname);
+  const literalFamily = net.isIP(host);
+  if (literalFamily) return { url, loopback: false, addresses: [{ address: host, family: literalFamily }] };
+  let resolved;
+  try { resolved = await lookup(host, { all: true, verbatim: true }); }
+  catch { throw serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败"); }
+  const list = (Array.isArray(resolved) ? resolved : [resolved])
+    .filter(entry => entry && typeof entry.address === "string")
+    .map(entry => ({ address: stripBrackets(entry.address), family: entry.family || net.isIP(stripBrackets(entry.address)) }));
+  if (!list.length || list.some(entry => !entry.family || !isPublicIpAddress(entry.address))) {
+    throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 域名解析到非公网地址");
+  }
+  return { url, loopback: false, addresses: list };
+}
+function createPinnedDispatcher(hostname, addresses, { Agent = UndiciAgent } = {}) {
+  const expected = normalizeHost(hostname);
+  const pinned = addresses.map(({ address, family }) => ({ address, family }));
+  return new Agent({
+    connect: {
+      lookup(requestedHost, options, callback) {
+        const cb = typeof options === "function" ? options : callback;
+        const opts = typeof options === "function" ? {} : (options || {});
+        if (normalizeHost(requestedHost) !== expected || !pinned.length) {
+          cb(serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 连接目标主机不匹配"));
+          return;
+        }
+        const matches = opts.family ? pinned.filter(entry => entry.family === opts.family) : pinned;
+        const selected = matches.length ? matches : pinned;
+        if (opts.all) cb(null, selected.map(entry => ({ address: entry.address, family: entry.family })));
+        else cb(null, selected[0].address, selected[0].family);
+      },
+    },
+  });
+}
 function validOAuthToken(value) {
   // Tokens are opaque: Workers OAuth Provider, for example, uses user:grant:secret.
   // Preserve visible ASCII verbatim while rejecting whitespace, controls and oversized headers.
@@ -69,4 +221,9 @@ function validatedHeaders(value = {}) {
   }
   return value;
 }
-module.exports = { endpointOf, boundedJson, boundedHttpResponse, validatedHeaders, validOAuthToken, validatedQuerySecrets, validatedQueryCredentials, querySecretVariants, MAX_RESPONSE_BYTES, MAX_STREAM_BYTES };
+module.exports = {
+  endpointOf, boundedJson, boundedHttpResponse, validatedHeaders, validOAuthToken,
+  validatedQuerySecrets, validatedQueryCredentials, querySecretVariants,
+  isLoopbackHostname, isPublicIpAddress, assertSafeOAuthUrl, resolveOAuthEndpoint, createPinnedDispatcher,
+  MAX_RESPONSE_BYTES, MAX_STREAM_BYTES,
+};
