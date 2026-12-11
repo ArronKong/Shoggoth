@@ -734,6 +734,22 @@ const en: Dict & {
     components: "Components",
     settings: "Settings",
   },
+  commandPalette: {
+    title: "Command Palette",
+    placeholder: "Search chats, views, or commands...",
+    empty: "No matching chats or commands",
+    updatedAgo: "Updated {{time}} ago",
+    sections: {
+      quickActions: "Quick Actions",
+      recentChats: "Recent Chats",
+      navigation: "Navigation",
+    },
+    footer: {
+      navigate: "Navigate",
+      open: "Open",
+      close: "Close",
+    },
+  },
   connectors: {
     cronMigrationRequired: "This task references retired connectors. Edit it to use MCP tools.",
   },

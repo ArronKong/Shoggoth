@@ -728,6 +728,22 @@ const zhCN = {
     components: "组件",
     settings: "设置",
   },
+  commandPalette: {
+    title: "命令面板",
+    placeholder: "搜索聊天、视图或命令…",
+    empty: "没有匹配的聊天或命令",
+    updatedAgo: "{{time}}前更新",
+    sections: {
+      quickActions: "快捷操作",
+      recentChats: "最近聊天",
+      navigation: "导航",
+    },
+    footer: {
+      navigate: "选择",
+      open: "打开",
+      close: "关闭",
+    },
+  },
   connectors: {
     cronMigrationRequired: "此任务引用已退役的连接器，需要编辑并迁移到 MCP 工具。",
   },

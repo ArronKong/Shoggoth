@@ -7,6 +7,15 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import "../i18n/chatArtifactsResources";
 import { formatChatTime as absTime } from "../lib/chatTime";
+import {
+  formatAriaKeyShortcut,
+  formatShortcut,
+  isCommandPaletteOpen,
+  publishChatPaletteSnapshot,
+  registerChatCommandHandler,
+  type ChatCommand,
+  type PaletteChatItem,
+} from "../lib/appCommands";
 import { validPluginAppCallId } from "../lib/turnTimeline";
 import { observedChatTerminal } from "../lib/chatTerminalObservation";
 import { acknowledgeDashboardPrompt } from "../lib/dashboardPromptResponses";
@@ -4580,6 +4589,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     loadingMore: boolean;
     loadMoreError: boolean;
   }>({ status: "idle", data: null, loadingMore: false, loadMoreError: false });
+  const globalSearchInputRef = useRef<HTMLInputElement | null>(null);
   const globalSearchResultsRef = useRef<HTMLDivElement | null>(null);
   const globalSearchSentinelRef = useRef<HTMLDivElement | null>(null);
   const globalSearchMoreAbortRef = useRef<AbortController | null>(null);
@@ -8565,6 +8575,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   // character is inserted and silently drop the first keystroke.
   useEffect(() => {
     const onTypeAnywhere = (e: KeyboardEvent) => {
+      if (isCommandPaletteOpen()) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return; // keep shortcuts as shortcuts
       if (e.isComposing) return;
       if (e.key.length !== 1) return; // printable characters only (skips Enter/Escape/F-keys/arrows…)
@@ -11340,6 +11351,90 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       time: group.lastMessage?.createdAt ?? group.group.createdAt })),
     ...agents.map((agent) => ({ kind: "agent" as const, agent, key: "agent:" + agent.agentId, time: agent.rank })),
   ].sort((a, b) => b.time - a.time || a.key.localeCompare(b.key)), [groupChats, agents]);
+
+  useEffect(() => {
+    const items: PaletteChatItem[] = chatList.map((item) => {
+      if (item.kind === "group") {
+        return {
+          kind: "group",
+          id: item.key,
+          title: item.group.group.name,
+          subtitle: groupChatPreview(item.group, t),
+          time: item.time,
+          groupId: item.group.group.id,
+        };
+      }
+      const rep = item.agent.sessions[0];
+      const title = rep?.agentName || chatAgentDisplayName(item.agent.agentId);
+      const sessionKey = item.agent.targetKey || rep?.key || "";
+      return {
+        kind: "agent",
+        id: item.key,
+        title,
+        time: item.agent.rowTime || item.time,
+        sessionKey,
+        agentId: item.agent.agentId,
+      };
+    });
+    publishChatPaletteSnapshot({
+      items,
+      canCreateAgent: !!preferredCreateBackend,
+      groupChatEnabled,
+    });
+  }, [chatList, chatAgentDisplayName, groupChatEnabled, preferredCreateBackend, t]);
+
+  const preferredCreateBackendRef = useRef(preferredCreateBackend);
+  preferredCreateBackendRef.current = preferredCreateBackend;
+  const groupChatEnabledRef = useRef(groupChatEnabled);
+  groupChatEnabledRef.current = groupChatEnabled;
+  const pendingCreateAgentRef = useRef(false);
+
+  useEffect(() => {
+    if (pendingCreateAgentRef.current && preferredCreateBackend) {
+      pendingCreateAgentRef.current = false;
+      setCreateDialog({ kind: "agent", backendId: preferredCreateBackend.id });
+    }
+  }, [preferredCreateBackend]);
+
+  useEffect(() => {
+    const handleChatCommand = (command: ChatCommand) => {
+      switch (command.type) {
+        case "search-chats":
+          setGlobalSearchOpen(true);
+          window.requestAnimationFrame(() => {
+            globalSearchInputRef.current?.focus();
+            globalSearchInputRef.current?.select();
+          });
+          return;
+        case "new-assistant":
+          if (preferredCreateBackendRef.current) {
+            pendingCreateAgentRef.current = false;
+            setCreateDialog({ kind: "agent", backendId: preferredCreateBackendRef.current.id });
+          } else {
+            pendingCreateAgentRef.current = true;
+          }
+          return;
+        case "create-group":
+          if (groupChatEnabledRef.current) {
+            setCreateDialog({ kind: "group" });
+          }
+          return;
+        case "open-chat":
+          if (command.sessionKey) {
+            setOpenGroup(null);
+            ensureSessionRow(command.sessionKey);
+            void openSession(command.sessionKey);
+          }
+          return;
+        case "open-group":
+          if (groupChatEnabledRef.current && command.groupId) {
+            setOpenGroup({ groupId: command.groupId, activeKey: activeKeyRef.current });
+          }
+          return;
+      }
+    };
+    return registerChatCommandHandler(handleChatCommand);
+  }, [ensureSessionRow, openSession]);
   const agentListRef = useRef<HTMLDivElement>(null);
   const updateAgentListFade = useCallback(() => {
     const list = agentListRef.current;
@@ -11837,6 +11932,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         <label className="chat-global-search__field">
           <span aria-hidden><IconSearch /></span>
           <input
+            ref={globalSearchInputRef}
             autoFocus
             maxLength={4096}
             value={globalSearchQuery}
@@ -11961,15 +12057,21 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
               <button
                 type="button"
                 className="chat-aside__action chat-aside__search"
-                title={t("chat.globalSearchTitle")}
+                title={`${t("chat.globalSearchTitle")} (${formatShortcut("F")})`}
                 aria-label={t("chat.globalSearchTitle")}
+                aria-keyshortcuts={formatAriaKeyShortcut("F")}
                 aria-haspopup="dialog"
                 onClick={() => setGlobalSearchOpen(true)}
               >
                 <IconSearch />
               </button>
               <Menu.Root modal={false}>
-                <Menu.Trigger className="chat-aside__action" title={t("common.create")} aria-label={t("common.create")}>
+                <Menu.Trigger
+                  className="chat-aside__action"
+                  title={`${t("common.create")} (${formatShortcut("N")})`}
+                  aria-label={t("common.create")}
+                  aria-keyshortcuts={formatAriaKeyShortcut("N")}
+                >
                   <IconPlus />
                 </Menu.Trigger>
                 <Menu.Portal>

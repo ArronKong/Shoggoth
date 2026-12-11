@@ -1,8 +1,19 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
+import CommandPalette, { type PaletteNavEntry } from "./components/CommandPalette";
+import {
+  clearPendingChatCommand,
+  dispatchChatCommand,
+  formatAriaKeyShortcut,
+  formatShortcut,
+  matchAppShortcut,
+  parseAppCommand,
+  type AppCommand,
+  type ChatCommand,
+} from "./lib/appCommands";
 import { useInspirationReturnTarget } from "./lib/inspiration-navigation";
 import { pinnedPagePath, usePagePinNotice, usePinnedPages, type PageMetadata } from "./lib/pinnedPages";
 import { useScrollFade } from "./lib/useScrollFade";
@@ -258,8 +269,8 @@ const AGENT_SERVICE_STATUS_POLL_MS = 5_000;
 // 一颗刷新按钮）。查 lib/page-refresh 的登记表，跑完弹右上角 toast；没登记的页
 //（玻璃/组件这类无数据自建页）静默无操作。刷新同样过 requestNavigation
 // 这道门，白拿「有页面正在提交就阻断 + 有未保存改动先确认」两条现成保护。
-function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
-  entry: { to: string; iconSrc?: string }; label: string; pinId?: string; pinNoticeAnchor?: Ref<HTMLAnchorElement>;
+function GuardedNavLink({ entry, label, shortcutKey, pinId, pinNoticeAnchor }: {
+  entry: { to: string; iconSrc?: string }; label: string; shortcutKey?: string; pinId?: string; pinNoticeAnchor?: Ref<HTMLAnchorElement>;
 }) {
   const { t } = useTranslation();
   const requestNavigation = useNavigationRequest();
@@ -381,6 +392,9 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
       });
   };
 
+  const shortcutHint = shortcutKey ? formatShortcut(shortcutKey) : undefined;
+  const labelWithShortcut = shortcutHint ? `${label} (${shortcutHint})` : label;
+
   return (
     <NavLink
       key={entry.to}
@@ -396,14 +410,14 @@ function GuardedNavLink({ entry, label, pinId, pinNoticeAnchor }: {
       ref={pinNoticeAnchor}
       data-pin-id={pinId}
       draggable={pinId ? false : undefined}
-      aria-keyshortcuts={pinId ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+      aria-keyshortcuts={pinId ? "Alt+ArrowUp Alt+ArrowDown" : shortcutKey ? formatAriaKeyShortcut(shortcutKey) : undefined}
       aria-description={pinId ? [isCurrent && refreshable && t("nav.clickToRefresh"), t("chat.pageArtifact.reorderPin")].filter(Boolean).join(" · ") : undefined}
       caseSensitive={!entry.iconSrc}
       className={({ isActive }) =>
         `nav-link${isActive ? " active" : ""}${spinning ? " is-refreshing" : ""}`
       }
       aria-label={label}
-      title={pinId ? undefined : isCurrent && refreshable ? `${label} · ${t("nav.clickToRefresh")}` : label}
+      title={pinId ? undefined : isCurrent && refreshable ? `${labelWithShortcut} · ${t("nav.clickToRefresh")}` : labelWithShortcut}
       onClick={(event) => {
         event.preventDefault();
         requestNavigation(isCurrent ? refreshHere : destination);
@@ -548,17 +562,112 @@ export default function App() {
   // Electron 菜单「设置连接…」经 preload 的 onNavigate 桥送进来一个应用内路径
   //（原生 gateway-config 弹窗已退役，连接设置只有设置页一处）。
   const requestNavigation = useNavigationRequest();
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  const primaryRoutes = useMemo(() => PRIMARY_NAV.map((entry) => entry.to), []);
+  const paletteNavEntries = useMemo<PaletteNavEntry[]>(
+    () => [
+      ...PRIMARY_NAV.map((entry, idx) => ({ ...entry, shortcutKey: String(idx + 1) })),
+      ...BOTTOM_NAV.map((entry) => ({ ...entry, shortcutKey: "," })),
+    ],
+    [],
+  );
+
+  const runChatCommand = useCallback(
+    (command: ChatCommand) => {
+      if (!onChat) {
+        setChatMounted(true);
+        dispatchChatCommand(command);
+        if (!requestNavigation("/chat")) {
+          clearPendingChatCommand();
+        }
+        return;
+      }
+      dispatchChatCommand(command);
+    },
+    [onChat, requestNavigation],
+  );
+
+  const handleAppCommand = useCallback(
+    (command: AppCommand) => {
+      switch (command.type) {
+        case "toggle-command-palette":
+          setCommandPaletteOpen((prev) => !prev);
+          return;
+        case "navigate":
+          setCommandPaletteOpen(false);
+          requestNavigation(command.path);
+          return;
+        case "search-chats":
+          setCommandPaletteOpen(false);
+          runChatCommand({ type: "search-chats" });
+          return;
+        case "new-assistant":
+          setCommandPaletteOpen(false);
+          runChatCommand({ type: "new-assistant" });
+          return;
+        case "create-group":
+          setCommandPaletteOpen(false);
+          runChatCommand({ type: "create-group" });
+          return;
+      }
+    },
+    [requestNavigation, runChatCommand],
+  );
+
   useEffect(() => {
-    const host = (window as unknown as { openclawDesktop?: { onNavigate?: (cb: (p: string) => void) => () => void } })
-      .openclawDesktop;
-    if (!host?.onNavigate) return;
-    return host.onNavigate((p) => {
-      if (typeof p === "string" && p.startsWith("/")) requestNavigation(p);
-    });
-  }, [requestNavigation]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      const command = matchAppShortcut(event, primaryRoutes);
+      if (!command) return;
+      if (event.defaultPrevented && command.type !== "toggle-command-palette") return;
+      event.preventDefault();
+      handleAppCommand(command);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleAppCommand, primaryRoutes]);
+
+  useEffect(() => {
+    const host = (window as unknown as {
+      openclawDesktop?: {
+        onNavigate?: (cb: (p: string) => void) => () => void;
+        onCommand?: (cb: (cmd: unknown) => void) => () => void;
+      };
+    }).openclawDesktop;
+    const unsubs: Array<() => void> = [];
+    if (host?.onNavigate) {
+      unsubs.push(
+        host.onNavigate((p) => {
+          if (typeof p === "string" && p.startsWith("/")) {
+            setCommandPaletteOpen(false);
+            requestNavigation(p);
+          }
+        }),
+      );
+    }
+    if (host?.onCommand) {
+      unsubs.push(
+        host.onCommand((raw) => {
+          const parsed = parseAppCommand(raw);
+          if (parsed) handleAppCommand(parsed);
+        }),
+      );
+    }
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
+  }, [handleAppCommand, requestNavigation]);
+
   return (
     <div className="app">
       <ScrollbarProvider />
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        navEntries={paletteNavEntries}
+        onExecuteCommand={handleAppCommand}
+        onExecuteChatCommand={runChatCommand}
+      />
       {deferredShellReady && <Suspense fallback={null}><Notifier /></Suspense>}
       <SetupOverlayGate />
       {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
@@ -567,13 +676,17 @@ export default function App() {
           <NavActiveBlob pinCount={pinnedPages.length} />
           <div className={pinnedPages.length ? "nav-primary nav-primary-with-pins" : "nav-primary"}>
             <div className="nav-primary-links">
-              {PRIMARY_NAV.map(entry => <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />)}
+              {PRIMARY_NAV.map((entry, idx) => (
+                <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} shortcutKey={String(idx + 1)} />
+              ))}
             </div>
             <PinnedPageLinks pages={pinnedPages} label={t("chat.pageArtifact.pinnedPages")} />
           </div>
           <div className="nav-bottom">
             {deferredShellReady && <Suspense fallback={null}><AppUpdateReminder /></Suspense>}
-            {BOTTOM_NAV.map((entry) => <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />)}
+            {BOTTOM_NAV.map((entry) => (
+              <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} shortcutKey="," />
+            ))}
           </div>
         </nav>
       </aside>
