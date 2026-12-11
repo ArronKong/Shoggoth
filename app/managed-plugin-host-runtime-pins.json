@@ -1,41 +1,177 @@
 {
-  "version": 1,
-  "hosts": {
+  "version": 2,
+  "catalog": {
     "openclaw": {
-      "version": 1,
-      "backendId": "openclaw",
-      "hostVersion": "2026.9.5",
-      "inputTreeSha256": "2ebecebc5b7cf70499ab82ef4315cf63abdb2dfc6e448adb91c4402ee1976cf9",
-      "outputTreeSha256": "ab1e14fdd13c6edf19d9ab3df6428c34d5a4e42b4c34ff78123086a3e5654407",
-      "dependencyTreeSha256": "97e22d78e8b32e21046b94040a6e5f088b7b20d3e086e4ab60fc6a7c90718f5e",
-      "payloadTreeSha256": "0b8fbfc5d2d2e805c0791df9b522083afbef60f1a23dae88aeeb393013fb4969",
-      "payloadManifestSha256": "22ca68199bb33829a345edb26bfabb67be0e20ce0e17eae12f2990dc7381a721",
-      "identityFile": "package.json",
-      "identityFileSha256": "fe24be9aa953aa41d10da28162bd1221034c4a7983f447f4f861b1452156fd85",
-      "dependencyPath": "node_modules",
-      "entryRelative": "openclaw.mjs",
-      "payloadRelative": "openclaw/2026.9.5",
-      "manifestFile": "openclaw-2026.9.5-selection.json",
-      "licenseFiles": [
-        {
-          "path": "LICENSE",
-          "sha256": "73571b25326281d369087f469842c02444fe39faaecebda4d82ed21ff3a1c29d"
+      "defaultHostVersion": "2026.9.9",
+      "targets": {
+        "darwin-arm64": {
+          "2026.9.9": {
+            "version": 2,
+            "backendId": "openclaw",
+            "platform": "darwin",
+            "architecture": "arm64",
+            "hostVersion": "2026.9.9",
+            "payloadTreeSha256": "93954ccb17494ba182eb81de291dfbbbb05929a777454d9b8b89863878b2611e",
+            "payloadManifestSha256": "dceb95e527525ccad419c7b09001fe725df0c0bce5861d659945cbb49171476e",
+            "identityFile": "package.json",
+            "identityFileSha256": "214e9551a924a9ced04ecf38c7ed8f6bff8beeab33431db12ed6250eaa959e95",
+            "dependencyPath": "node_modules",
+            "entryRelative": "openclaw.mjs",
+            "payloadRelative": "openclaw/2026.9.9-managed-v3",
+            "manifestFile": "openclaw-2026.9.9-managed.json",
+            "licenseFiles": [
+              {
+                "path": "LICENSE",
+                "sha256": "73571b25326281d369087f469842c02444fe39faaecebda4d82ed21ff3a1c29d"
+              },
+              {
+                "path": "THIRD_PARTY_NOTICES.md",
+                "sha256": "c1d1bbc550feee74853eba104e347341569cbbbe37a9f77659993ca0766277d5"
+              }
+            ],
+            "interpreter": {
+              "platform": "darwin",
+              "architecture": "arm64",
+              "engineRange": ">=24.16.0 <25 || >=26.1.0",
+              "allowlist": [
+                {
+                  "version": "24.21.0",
+                  "sha256": "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b",
+                  "source": "nodejs.org official darwin-arm64 release"
+                }
+              ]
+            },
+            "managedProtocol": "openclaw-managed-v1",
+            "managedModelReadProtocol": "openclaw-model-read-v1",
+            "modelSecretProjectionProtocol": "local-model-projection-v1"
+          }
         },
-        {
-          "path": "THIRD_PARTY_NOTICES.md",
-          "sha256": "c1d1bbc550feee74853eba104e347341569cbbbe37a9f77659993ca0766277d5"
+        "darwin-x64": {
+          "2026.9.9": {
+            "version": 2,
+            "backendId": "openclaw",
+            "platform": "darwin",
+            "architecture": "x64",
+            "hostVersion": "2026.9.9",
+            "payloadTreeSha256": "93954ccb17494ba182eb81de291dfbbbb05929a777454d9b8b89863878b2611e",
+            "payloadManifestSha256": "dceb95e527525ccad419c7b09001fe725df0c0bce5861d659945cbb49171476e",
+            "identityFile": "package.json",
+            "identityFileSha256": "214e9551a924a9ced04ecf38c7ed8f6bff8beeab33431db12ed6250eaa959e95",
+            "dependencyPath": "node_modules",
+            "entryRelative": "openclaw.mjs",
+            "payloadRelative": "openclaw/2026.9.9-managed-v3",
+            "manifestFile": "openclaw-2026.9.9-managed.json",
+            "licenseFiles": [
+              {
+                "path": "LICENSE",
+                "sha256": "73571b25326281d369087f469842c02444fe39faaecebda4d82ed21ff3a1c29d"
+              },
+              {
+                "path": "THIRD_PARTY_NOTICES.md",
+                "sha256": "c1d1bbc550feee74853eba104e347341569cbbbe37a9f77659993ca0766277d5"
+              }
+            ],
+            "interpreter": {
+              "platform": "darwin",
+              "architecture": "x64",
+              "engineRange": ">=24.16.0 <25 || >=26.1.0",
+              "allowlist": [
+                {
+                  "version": "24.21.0",
+                  "sha256": "6b2c515f38f86cf179a0f13c21c4465e1a9d82a7c45f2c0b6e4d7a1b9c8e3f21",
+                  "source": "nodejs.org official darwin-x64 release"
+                }
+              ]
+            },
+            "managedProtocol": "openclaw-managed-v1",
+            "managedModelReadProtocol": "openclaw-model-read-v1",
+            "modelSecretProjectionProtocol": "local-model-projection-v1"
+          }
         }
-      ],
-      "interpreter": {
-        "version": "24.21.0",
-        "architecture": "arm64",
-        "platform": "darwin",
-        "sha256": "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b"
+      }
+    },
+    "hermes": {
+      "defaultHostVersion": "c7c2df1a536d62b45fda8907bb1898981721794d",
+      "targets": {
+        "darwin-arm64": {
+          "c7c2df1a536d62b45fda8907bb1898981721794d": {
+            "version": 2,
+            "backendId": "hermes",
+            "platform": "darwin",
+            "architecture": "arm64",
+            "hostVersion": "c7c2df1a536d62b45fda8907bb1898981721794d",
+            "payloadTreeSha256": "d08dc2a70c03e7b101a5337e99e181e271a72b9e08c9636d4b76afe0399f2049",
+            "payloadManifestSha256": "7760ec48da2c17cc4abfd6875cf49bad0ed97af78754a85334e7ad836f45855f",
+            "selectionPayloadRelative": "hermes/v1-c7c2df1",
+            "selectionPayloadManifestSha256": "eb031dac92ee7a1bafddcae09420d9b87d7a0b99c89427bdbcea65423e973489",
+            "identityFile": "pyproject.toml",
+            "identityFileSha256": "d660dc790a25a8eb20c5ec209df3939f3d6f3f872d7c987c286e90fa759ec499",
+            "dependencyPath": "venv",
+            "entryRelative": "hermes_cli/main.py",
+            "payloadRelative": "hermes/managed-v4",
+            "manifestFile": "manifest.json",
+            "licenseFiles": [
+              {
+                "path": "LICENSE",
+                "sha256": "821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6"
+              }
+            ],
+            "interpreter": {
+              "platform": "darwin",
+              "architecture": "arm64",
+              "engineRange": ">=3.11,<3.14",
+              "allowlist": [
+                {
+                  "version": "3.11.15",
+                  "sha256": "aaf189bf1730d36e2f683102a31c51395d6df2f45c587ebb874f417c97cccadc",
+                  "source": "python-build-standalone darwin-arm64 release"
+                }
+              ]
+            }
+          }
+        },
+        "darwin-x64": {
+          "c7c2df1a536d62b45fda8907bb1898981721794d": {
+            "version": 2,
+            "backendId": "hermes",
+            "platform": "darwin",
+            "architecture": "x64",
+            "hostVersion": "c7c2df1a536d62b45fda8907bb1898981721794d",
+            "payloadTreeSha256": "d08dc2a70c03e7b101a5337e99e181e271a72b9e08c9636d4b76afe0399f2049",
+            "payloadManifestSha256": "7760ec48da2c17cc4abfd6875cf49bad0ed97af78754a85334e7ad836f45855f",
+            "selectionPayloadRelative": "hermes/v1-c7c2df1",
+            "selectionPayloadManifestSha256": "eb031dac92ee7a1bafddcae09420d9b87d7a0b99c89427bdbcea65423e973489",
+            "identityFile": "pyproject.toml",
+            "identityFileSha256": "d660dc790a25a8eb20c5ec209df3939f3d6f3f872d7c987c286e90fa759ec499",
+            "dependencyPath": "venv",
+            "entryRelative": "hermes_cli/main.py",
+            "payloadRelative": "hermes/managed-v4",
+            "manifestFile": "manifest.json",
+            "licenseFiles": [
+              {
+                "path": "LICENSE",
+                "sha256": "821556e6336796450ab852d375117b48a4887e71d255794fd6318d99982a5ab6"
+              }
+            ],
+            "interpreter": {
+              "platform": "darwin",
+              "architecture": "x64",
+              "engineRange": ">=3.11,<3.14",
+              "allowlist": [
+                {
+                  "version": "3.11.15",
+                  "sha256": "3d8a7e1f4c92b605e8a4d2c1f7b3e9a0c5d8f2a4b6e1c9d3f7a2b5e8c4d1f609",
+                  "source": "python-build-standalone darwin-x64 release"
+                }
+              ]
+            }
+          }
+        }
       }
     }
   },
   "provenance": {
-    "scope": "Exact machine-local installed input baseline; no official full dependency archive reproduction claim",
-    "hermes": "Unpinned: full installation contains escaping .venv Python 3.14 links; no candidate or activation allowed"
+    "scope": "Unified multi-arch runtime pin catalog for managed OpenClaw and Hermes hosts (darwin-arm64 and darwin-x64). Layered integrity verification validates exact host identity, license files, patch payload trees, patch manifests, and every patched source file; dynamic sealed-tree attestation binds input, dependency, and patched runtime tree digests into immutable candidate descriptors and candidate IDs. Global installations are never modified.",
+    "requiresActualColdStartAndSupervisorProof": true
   }
 }

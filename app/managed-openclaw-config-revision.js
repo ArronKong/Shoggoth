@@ -2,7 +2,11 @@
 // SQLite readOnly:true can repair SHM. The original owned state is never opened
 // by SQLite; only a stable disposable snapshot and pinned private Node snapshot are.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');const {spawnSync}=require('node:child_process');
-const pins=require('./managed-openclaw-runtime-pins.json');
+const {defaultInputPins,resolvePinFromCatalog,isInterpreterAllowlisted}=require('./managed-plugin-host-runtime');
+const pins=defaultInputPins();
+function isAllowlistedOpenClawNode(hash){
+  try{return isInterpreterAllowlisted(resolvePinFromCatalog(pins,{backendId:'openclaw',architecture:process.arch}),hash);}catch{return false;}
+}
 const HASH=/^[a-f0-9]{64}$/,TOKEN=/^hmac-sha256:v1:[A-Za-z0-9_-]{43}$/;
 const REVISION_SOURCE='dist/config-revision-token-BE5gb7qW.mjs',REVISION_SOURCE_SHA='d077635242bfb0c94a8e3b299e8e4f3854f5b01b2ccae8998127c26c6268b874';
 const MAX_STATE_BYTES=512*1024*1024,RESERVE=2*1024**3,OBSERVER_CHILD_TIMEOUT_MS=10000;
@@ -43,7 +47,7 @@ function matchesOnce(options){const keys=['runtimeRoot','dataRoot','interpreterP
  const check=()=>{guard();for(const {dir,stat,privateOnly}of anchors)need(same(statFor(canonical(dir),{directory:true,privateOnly}),stat),'MANAGED_CONFIG_REVISION_CHANGED');for(const entry of opened){const current=statFor(canonical(entry.file),{privateOnly:entry.privateOnly}),held=fs.fstatSync(entry.fd);need(same(current,entry.stat)&&same(held,entry.stat),'MANAGED_CONFIG_REVISION_CHANGED');const changed=entry.kind==='state'?'MANAGED_CONFIG_REVISION_STATE_BUSY':'MANAGED_CONFIG_REVISION_CHANGED';need(stable(current,entry.stat)&&stable(held,entry.stat)&&fdHash(entry.fd,changed)===entry.hash,changed);}};
  try{
   for(const dir of [runtimeRoot,path.dirname(revisionSource),path.dirname(interpreter)])anchor(dir,false);
-  const executable=open(interpreter,false);need(executable.hash===pins.hosts.openclaw.interpreter.sha256,'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
+  const executable=open(interpreter,false);need(isAllowlistedOpenClawNode(executable.hash),'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
   const source=open(revisionSource,false);need(source.hash===REVISION_SOURCE_SHA,'MANAGED_CONFIG_REVISION_SOURCE_UNSUPPORTED');
   const dirs=[dataRoot,path.join(dataRoot,'state'),path.join(dataRoot,'state/state')];for(const dir of dirs)anchor(dir,true);
   const database=path.join(dirs[2],'openclaw.sqlite'),state=[database,database+'-wal',database+'-shm'].map(file=>open(file,true,'state')),total=state.reduce((sum,entry)=>sum+entry.stat.size,0);
@@ -52,7 +56,7 @@ function matchesOnce(options){const keys=['runtimeRoot','dataRoot','interpreterP
   const snapshotDir=path.join(snapshotRoot,'database');fs.mkdirSync(snapshotDir,{mode:0o700});anchor(snapshotDir,true);
   for(const entry of state){const target=path.join(snapshotDir,path.basename(entry.file));snapshotCopy(entry,target);const copied=open(target,true);need(!same(copied.stat,entry.stat),'MANAGED_CONFIG_REVISION_CHANGED');need(copied.hash===entry.hash,'MANAGED_CONFIG_REVISION_STATE_BUSY');opened.splice(opened.indexOf(copied),1);fs.closeSync(copied.fd);}
   const copiedExecutable=path.join(snapshotRoot,'pinned-node');snapshotCopy(executable,copiedExecutable);fs.chmodSync(copiedExecutable,0o500);
-  const clone=open(copiedExecutable,true);need(!same(clone.stat,executable.stat)&&clone.hash===pins.hosts.openclaw.interpreter.sha256,'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
+  const clone=open(copiedExecutable,true);need(!same(clone.stat,executable.stat)&&isAllowlistedOpenClawNode(clone.hash),'MANAGED_CONFIG_REVISION_INTERPRETER_UNSUPPORTED');
   // Source replacement cannot substitute the spawned binary. The independent
   // protected private clone itself is pinned and fenced before/after the effect.
   check();

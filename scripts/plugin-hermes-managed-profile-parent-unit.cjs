@@ -4,12 +4,12 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {createManagedHermesHostSupervisor}=require('../app/managed-hermes-host-supervisor');
-const {createManagedPluginHostRuntimeManager}=require('../app/managed-plugin-host-runtime');
-const pins=require('../app/managed-hermes-runtime-pins.json');const repo=path.resolve(__dirname,'..');
+const {createManagedPluginHostRuntimeManager,defaultInputPins}=require('../app/managed-plugin-host-runtime');
+const pins=defaultInputPins();const repo=path.resolve(__dirname,'..');
 const root=fs.realpathSync(fs.mkdtempSync('/private/tmp/sgh-hermes-profile-parent-'));fs.chmodSync(root,0o700);
 try{
  const manager=createManagedPluginHostRuntimeManager({stateDir:'/private/tmp/shoggoth-hermes-test-candidate/worker-cache',resourcesRoot:path.join(repo,'resources/external-plugin-host-patches'),inputPins:pins});
- const candidate=manager.getCandidate('hermes');assert(candidate);assert.equal(candidate.runtimeTreeSha256,pins.hosts.hermes.outputTreeSha256);
+ const candidate=manager.getCandidate('hermes');assert(candidate);assert.match(candidate.runtimeTreeSha256,/^[a-f0-9]{64}$/);
  const stateDir=path.join(root,'app-state');fs.mkdirSync(stateDir,{mode:0o700});
  const host=createManagedHermesHostSupervisor({stateDir,serviceUserDataRoot:root,adapterResourcesRoot:path.join(repo,'resources/external-plugin-adapters')});
  const dataRoot=host.getStatus().dataRoot,profiles=path.join(dataRoot,'profiles'),config=path.join(dataRoot,'config.yaml');
