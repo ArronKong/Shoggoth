@@ -89,6 +89,13 @@ function validWatchQuote(value, max = 2048) {
     && Buffer.byteLength(value) <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
 }
 const validWatchActivityText = value => validWatchQuote(value, 64 * 1024);
+// Sources shown beside a delivered notice: a label, an optional https link and an optional detail line.
+const validActivitySource = source => source !== null && typeof source === "object" && fields(source, ["label"], ["href", "detail"])
+  && validText(source.label, 1024) && (source.href === undefined || validText(source.href, 4096) && /^https:\/\//iu.test(source.href))
+  && (source.detail === undefined || validText(source.detail, 2048));
+const validActivityConversation = value => value !== null && typeof value === "object" && (value.kind === "chat"
+  ? fields(value, ["kind", "sessionKey"]) && opaqueId(value.sessionKey)
+  : value.kind === "group" && fields(value, ["kind", "groupId", "ownerScope"]) && opaqueId(value.groupId) && opaqueId(value.ownerScope));
 const isSetupId = value => typeof value === "string" && /^setup-[a-f0-9]{64}$/u.test(value);
 const opaqueId = value => typeof value === "string" && /^[\w.:-]{1,256}$/u.test(value);
 const isWatchId = value => typeof value === "string" && /^watch-[a-f0-9]{64}$/u.test(value);
@@ -289,9 +296,11 @@ function validateResult(method, result) {
       || result.actions !== undefined && (!Array.isArray(result.actions) || result.actions.some(action => !ACTIONS.includes(action)))) fail("WATCH_UNAVAILABLE");
   } else if (method === "watch.activities") {
     if (!fields(result, ["items", "nextCursor"]) || !Array.isArray(result.items) || result.items.length > 50
-      || result.items.some(row => !fields(row, ["id", "occurredAt", "agentId", "title"], ["summary"]) || !isEventId(row.id)
+      || result.items.some(row => !fields(row, ["id", "occurredAt", "agentId", "title"], ["summary", "sources", "conversation"]) || !isEventId(row.id)
         || !at(row.occurredAt) || !validText(row.title, 160) || row.agentId !== null && !opaqueId(row.agentId)
-        || row.summary !== undefined && !validWatchActivityText(row.summary))
+        || row.summary !== undefined && !validWatchActivityText(row.summary)
+        || row.sources !== undefined && (row.summary === undefined || !Array.isArray(row.sources) || row.sources.length > 50 || !row.sources.every(validActivitySource))
+        || row.conversation !== undefined && (row.summary === undefined || !validActivityConversation(row.conversation)))
       || result.nextCursor !== null && (!validActivityCursor(result.nextCursor) || result.items.at(-1)?.id !== result.nextCursor.id
         || result.items.at(-1)?.occurredAt !== result.nextCursor.at)) fail("WATCH_UNAVAILABLE");
   } else if (method === "watch.list") {
@@ -482,7 +491,7 @@ function toolArguments(name, args) {
   return { ...params, ...(sourceQuote === undefined ? {} : { sourceQuote }) };
 }
 
-module.exports = { MIN_INTERVAL, MAX_INTERVAL, SOURCE_KINDS, ACTIONS, MESSAGES, METHODS, digest, fail, fields, validText, validWatchQuote, validWatchActivityText, isLocalSource,
+module.exports = { MIN_INTERVAL, MAX_INTERVAL, SOURCE_KINDS, ACTIONS, MESSAGES, METHODS, digest, fail, fields, validText, validWatchQuote, validWatchActivityText, validActivitySource, isLocalSource,
   isWatchId, isEventId, at, scalar, watchUrl, normalizeDefinition, explainDefinitionArguments, validateParams, validateResult, toolMethods, toolDescriptions,
   toolDefinitions, toolArguments, readTools, isEventSource, accountAlias, triggerSlug, eventField, watchSetupCommand, literalText,
   composioWatchContinuation, isComposioWatchContinuation, isComposioWatchContinuationRun };
