@@ -41,7 +41,7 @@ class OpenCodeRuntimePool {
     const profileId = binding.runtimeProfileId;
     if (this.closing || this.stoppingProfiles.has(profileId)) throw poolError("OPENCODE_POOL_STOPPING", "OpenCode pool is stopping");
     if (this.blockedProfiles.has(profileId)) throw poolError("OPENCODE_CLEANUP_INCOMPLETE", "OpenCode cleanup is incomplete");
-    const controlInstance = !Object.prototype.hasOwnProperty.call(options, "workspace");
+    const controlInstance = !Object.hasOwn(options, "workspace");
     const workspace = controlInstance ? null : normalizeOpenCodeWorkspace(options.workspace);
     const executionRunId = executionRunIdForPool(options);
     const policy = normalizeOpenCodePermissionPolicy(options.permissionPolicy);

@@ -38,7 +38,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function hostError(code) {
@@ -491,7 +491,7 @@ function createFederationHostServer(options = {}) {
       appleDeviceOperations.set(key, record);
       return record.promise;
     }
-    if (!Object.prototype.hasOwnProperty.call(params, "operationId")) return perform(method, params);
+    if (!Object.hasOwn(params, "operationId")) return perform(method, params);
     const key = EXTERNAL_EXECUTION_METHODS.includes(method) ? `${method}:${params.operationId}` : params.operationId;
     const fingerprint = operationFingerprint(method, params);
     const groupStop = method === "group.external.cancel" && params.stopGroup === true;

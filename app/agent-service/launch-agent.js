@@ -470,7 +470,7 @@ function createLaunchAgentController(options = {}) {
         const codeDescriptor = error && typeof error === "object"
           ? Object.getOwnPropertyDescriptor(error, "code")
           : null;
-        if (codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, "value")
+        if (codeDescriptor && Object.hasOwn(codeDescriptor, "value")
           && codeDescriptor.value === "UNSTABLE_INSTALL_LOCATION") {
           return { supported: false, reason: "unstable-install-location" };
         }

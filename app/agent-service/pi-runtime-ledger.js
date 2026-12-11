@@ -27,7 +27,7 @@ function plain(value) {
 
 function exact(value, keys) {
   return plain(value) && Object.keys(value).length === keys.length
-    && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+    && keys.every((key) => Object.hasOwn(value, key));
 }
 
 function safeString(value, maxBytes, { empty = false, absolute = false } = {}) {

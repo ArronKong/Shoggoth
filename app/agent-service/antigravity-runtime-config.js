@@ -65,7 +65,7 @@ function prepareAntigravityAcpHome(options = {}) {
   const mcpPath = path.join(configRoot, "mcp_config.json");
   const mcpConfig = readManagedJson(fileSystem, mcpPath, trustedRoot);
   if (mcpConfig && plain(mcpConfig.mcpServers)
-    && Object.prototype.hasOwnProperty.call(mcpConfig.mcpServers, RETIRED_GLOBAL_MCP_SERVER)) {
+    && Object.hasOwn(mcpConfig.mcpServers, RETIRED_GLOBAL_MCP_SERVER)) {
     const { [RETIRED_GLOBAL_MCP_SERVER]: _retired, ...mcpServers } = mcpConfig.mcpServers;
     atomicWritePrivateFile(mcpPath, `${JSON.stringify({ ...mcpConfig, mcpServers }, null, 2)}\n`, {
       fs: fileSystem,

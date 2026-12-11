@@ -252,7 +252,7 @@ function nativeT(locale, key, params) {
     return value;
   }
   return value.replace(/\{(\w+)\}/g, (_, name) =>
-    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : `{${name}}`,
+    Object.hasOwn(params, name) ? String(params[name]) : `{${name}}`,
   );
 }
 

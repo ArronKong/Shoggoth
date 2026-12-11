@@ -217,7 +217,7 @@ function assertJsonRoundTripStable(value, location = "payload", seen = new Set()
   seen.add(value);
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(value, index)) {
+      if (!Object.hasOwn(value, index)) {
         throw storeError("STORE_INVALID_JSON", `${location} 不能包含 sparse array`);
       }
       assertJsonRoundTripStable(value[index], `${location}[${index}]`, seen);
@@ -291,8 +291,8 @@ function validateAgentProfileShape(record, fields, allowInheritedConcurrency = f
     || Array.isArray(profile.permissionPolicy)
     || Object.getPrototypeOf(profile.permissionPolicy) !== Object.prototype
     || Object.keys(profile.permissionPolicy).length !== 2
-    || !Object.prototype.hasOwnProperty.call(profile.permissionPolicy, "approvalPolicy")
-    || !Object.prototype.hasOwnProperty.call(profile.permissionPolicy, "sandbox")
+    || !Object.hasOwn(profile.permissionPolicy, "approvalPolicy")
+    || !Object.hasOwn(profile.permissionPolicy, "sandbox")
     || !APPROVAL_POLICIES.has(profile.permissionPolicy.approvalPolicy)
     || !SANDBOX_POLICIES.has(profile.permissionPolicy.sandbox)) {
     throw storeError("STORE_INVALID_RECORD", "AgentProfile.permissionPolicy 无效");
@@ -367,7 +367,7 @@ function isWellFormedUnicode(value) {
 }
 
 function validateModelProvider(record) {
-  const hasModels = Object.prototype.hasOwnProperty.call(record || {}, "models");
+  const hasModels = Object.hasOwn(record || {}, "models");
   const hasRevision = Object.hasOwn(record || {}, "revision");
   const provider = pickExact(record, [...MODEL_PROVIDER_FIELDS, ...(hasModels ? ["models"] : []),
     ...(hasRevision ? ["revision"] : [])], "ModelProvider");
@@ -653,7 +653,7 @@ function validateMcpToolCall(record) {
     if (!call.result || typeof call.result !== "object" || Array.isArray(call.result)
       || Object.getPrototypeOf(call.result) !== Object.prototype
       || !["ok", call.result.ok === true ? "result" : "publicCode"]
-        .every((field) => Object.prototype.hasOwnProperty.call(call.result, field))
+        .every((field) => Object.hasOwn(call.result, field))
       || Object.keys(call.result).length !== 2 || typeof call.result.ok !== "boolean"
       || (call.result.ok === true
         ? !call.result.result || typeof call.result.result !== "object"
@@ -1557,7 +1557,7 @@ class JsonlProductStore extends ProductStore {
       || Object.getPrototypeOf(input) !== Object.prototype
       || Object.keys(input).length !== 4
       || !["profileId", "callId", "name", "fingerprint"]
-        .every((field) => Object.prototype.hasOwnProperty.call(input, field))
+        .every((field) => Object.hasOwn(input, field))
       || typeof input.profileId !== "string" || input.profileId.length > 128
       || !OPAQUE_ID_PATTERN.test(input.profileId) || !UUID_PATTERN.test(input.callId)
       || typeof input.name !== "string" || input.name.length > 64
@@ -1584,7 +1584,7 @@ class JsonlProductStore extends ProductStore {
     if (!input || typeof input !== "object" || Array.isArray(input)
       || Object.keys(input).length !== 6
       || !["profileId", "callId", "name", "fingerprint", "binding", "createdAt"]
-        .every((field) => Object.prototype.hasOwnProperty.call(input, field))) {
+        .every((field) => Object.hasOwn(input, field))) {
       throw storeError("MCP_TOOL_CALL_INVALID", "beginMcpToolCall 输入无效");
     }
     const found = this.lookupMcpToolCall({
@@ -1628,8 +1628,8 @@ class JsonlProductStore extends ProductStore {
     assertJsonRoundTripStable(input);
     if (!input || typeof input !== "object" || Array.isArray(input)
       || Object.keys(input).length !== 2
-      || !Object.prototype.hasOwnProperty.call(input, "id")
-      || !Object.prototype.hasOwnProperty.call(input, "outcome")) {
+      || !Object.hasOwn(input, "id")
+      || !Object.hasOwn(input, "outcome")) {
       throw storeError("MCP_TOOL_CALL_INVALID", "completeMcpToolCall 输入无效");
     }
     const existing = this.getMcpToolCall(input.id);
@@ -2060,7 +2060,7 @@ class JsonlProductStore extends ProductStore {
     }
     if (event.type === "run_note.add" && event.payload?.note
       && Object.keys(event.payload).length === 1
-      && Object.prototype.hasOwnProperty.call(event.payload, "note")) {
+      && Object.hasOwn(event.payload, "note")) {
       const note = validateRunNote(event.payload.note);
       if (note.id !== event.aggregateId) {
         throw storeError("STORE_CORRUPT_EVENT_LOG", "RunNote aggregateId 不匹配");
@@ -2071,8 +2071,8 @@ class JsonlProductStore extends ProductStore {
     if (event.type === "mcp_tool_call.put" && event.payload?.call
       && Array.isArray(event.payload?.evictedIds)
       && Object.keys(event.payload).length === 2
-      && Object.prototype.hasOwnProperty.call(event.payload, "call")
-      && Object.prototype.hasOwnProperty.call(event.payload, "evictedIds")) {
+      && Object.hasOwn(event.payload, "call")
+      && Object.hasOwn(event.payload, "evictedIds")) {
       const call = validateMcpToolCall(event.payload.call);
       if (call.id !== event.aggregateId
         || event.payload.evictedIds.some((id) => typeof id !== "string"

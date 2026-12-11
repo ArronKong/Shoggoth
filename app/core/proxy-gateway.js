@@ -209,12 +209,12 @@ function adaptModelHintsForOpenClaw(frame, raw, defaultPermissionMode) {
   ) {
     return raw;
   }
-  const hasProviderHint = Object.prototype.hasOwnProperty.call(frame.params, "modelProvider");
-  const hasAcpHint = Object.prototype.hasOwnProperty.call(frame.params, "acpProviderRef");
+  const hasProviderHint = Object.hasOwn(frame.params, "modelProvider");
+  const hasAcpHint = Object.hasOwn(frame.params, "acpProviderRef");
   const initializePermission = frame.method === "sessions.create"
     && !frame.params.key && frame.params.fork !== true
     && typeof defaultPermissionMode === "string" && defaultPermissionMode.length > 0
-    && !Object.prototype.hasOwnProperty.call(frame.params, "permissionMode");
+    && !Object.hasOwn(frame.params, "permissionMode");
   if (!hasProviderHint && !hasAcpHint && !initializePermission) return raw;
   const params = { ...frame.params };
   // Persist the same initial mode the composer displays. Patches and explicit
@@ -722,7 +722,7 @@ function startProxyGateway({
         || !isPlainRecord(interaction)
         || Object.keys(interaction).length !== 4
         || !["phase", "eventType", "requestId", "payload"]
-          .every((key) => Object.prototype.hasOwnProperty.call(interaction, key))
+          .every((key) => Object.hasOwn(interaction, key))
         || !["requested", "resolved"].includes(interaction.phase)
         || !["approval", "prompt"].includes(interaction.eventType)
         || typeof interaction.requestId !== "string"
@@ -2094,7 +2094,7 @@ function startProxyGateway({
                 // Answer a blocking agent prompt (approval/clarify/sudo/secret)
                 // surfaced by the `chat` state:"prompt" event.
                 if (!backend?.respondChatPrompt) throw new Error("该后端不支持回应 agent 请求");
-                const hasAnswers = Object.prototype.hasOwnProperty.call(frame.params || {}, "answers");
+                const hasAnswers = Object.hasOwn(frame.params || {}, "answers");
                 if (hasAnswers && !isPlainRecord(frame.params.answers)) {
                   throw new Error("answers 必须是普通对象");
                 }

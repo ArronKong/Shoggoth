@@ -73,7 +73,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validOpaqueId(value) {
@@ -210,7 +210,7 @@ function validatePlaintext(value, version = PENDING_COMMAND_INBOX_VERSION) {
     const tombstone = normalizeTombstone(raw, true);
     if (tombstone.operationId !== operationId
       || (tombstone.receipt && version !== RECOVERABLE_PENDING_COMMAND_INBOX_VERSION)
-      || Object.prototype.hasOwnProperty.call(activeCommands, operationId)) {
+      || Object.hasOwn(activeCommands, operationId)) {
       throw inboxError("PENDING_COMMAND_INBOX_CORRUPT", "PendingCommand inbox 损坏");
     }
     tombstones[operationId] = tombstone;
@@ -817,7 +817,7 @@ class PendingCommandInbox {
 
   list(query = {}) {
     this.#assertOpen();
-    if (!exactObject(query, Object.prototype.hasOwnProperty.call(query, "state") ? ["state"] : [])
+    if (!exactObject(query, Object.hasOwn(query, "state") ? ["state"] : [])
       || (query.state !== undefined && !COMMAND_STATES.has(query.state))) {
       throw inboxError("PENDING_COMMAND_INVALID", "PendingCommand 查询无效");
     }

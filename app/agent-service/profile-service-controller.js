@@ -79,7 +79,7 @@ function dataErrorCode(error) {
   try {
     const descriptor = error && (typeof error === "object" || typeof error === "function")
       ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    return descriptor && Object.hasOwn(descriptor, "value")
       && typeof descriptor.value === "string" && descriptor.value.length <= 128
       ? descriptor.value : null;
   } catch {
@@ -234,7 +234,7 @@ function createProfileServiceController(options = {}) {
     if (!value || typeof value !== "object" || Array.isArray(value)
       || Object.getPrototypeOf(value) !== Object.prototype) return undefined;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    return descriptor && Object.hasOwn(descriptor, "value")
       ? descriptor.value : undefined;
   }
 
@@ -797,13 +797,13 @@ function createProfileServiceController(options = {}) {
   function replayOutcome(method, outcome) {
     if (outcome && Object.getPrototypeOf(outcome) === Object.prototype
       && Object.keys(outcome).length === 2 && outcome.ok === true
-      && Object.prototype.hasOwnProperty.call(outcome, "result")) {
+      && Object.hasOwn(outcome, "result")) {
       return validateProfileServiceResult(method, outcome.result);
     }
     if (outcome && Object.getPrototypeOf(outcome) === Object.prototype
       && Object.keys(outcome).length === 2 && outcome.ok === false
       && typeof outcome.publicCode === "string"
-      && Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, outcome.publicCode)) {
+      && Object.hasOwn(PUBLIC_MESSAGES, outcome.publicCode)) {
       throw profileError(outcome.publicCode, PUBLIC_MESSAGES[outcome.publicCode]);
     }
     throw poison(profileError("PROFILE_RESPONSE_INVALID", "Durable Profile outcome is invalid"));
@@ -839,7 +839,7 @@ function createProfileServiceController(options = {}) {
     ];
     if (!binding || Object.getPrototypeOf(binding) !== Object.prototype
       || Object.keys(binding).length !== fields.length
-      || fields.some((field) => !Object.prototype.hasOwnProperty.call(binding, field))
+      || fields.some((field) => !Object.hasOwn(binding, field))
       || binding.method !== method) {
       throw poison(profileError("PROFILE_RESPONSE_INVALID", "Durable Profile binding is invalid"));
     }

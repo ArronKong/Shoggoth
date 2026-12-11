@@ -63,7 +63,7 @@ function normalizeCatalogRows(rows) {
     const source = row && typeof row === "object" && !Array.isArray(row) ? row : {};
     const output = {};
     for (const field of CATALOG_FIELDS) {
-      if (!Object.prototype.hasOwnProperty.call(source, field)) continue;
+      if (!Object.hasOwn(source, field)) continue;
       const value = normalizePublicValue(source[field]);
       if (value !== undefined) output[field] = value;
     }

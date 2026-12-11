@@ -327,7 +327,7 @@ function ownDataErrorCode(error) {
   if (!error || (typeof error !== "object" && typeof error !== "function")) return null;
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, "code");
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    return descriptor && Object.hasOwn(descriptor, "value")
       && typeof descriptor.value === "string" ? descriptor.value : null;
   } catch {
     return null;
@@ -486,7 +486,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function runtimeSessionIdOf(value) {

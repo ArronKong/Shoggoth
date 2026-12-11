@@ -64,7 +64,7 @@ function probeDataProperty(target, property) {
       seen.add(cursor);
       const descriptor = Object.getOwnPropertyDescriptor(cursor, property);
       if (descriptor) {
-        if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+        if (!Object.hasOwn(descriptor, "value")) {
           return { ok: false, found: true, value: undefined };
         }
         return { ok: true, found: true, value: descriptor.value };
@@ -168,7 +168,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validOpaqueId(value, maxLength = 128) {

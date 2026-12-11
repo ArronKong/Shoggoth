@@ -29,7 +29,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function requirePositiveLimit(value, name) {
@@ -77,7 +77,7 @@ function canonicalJsonSnapshotBounded(payload, maxBytes, tooLargeCode) {
       if (Array.isArray(value)) {
         charge(2 + Math.max(0, value.length - 1));
         for (const key in value) {
-          if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+          if (!Object.hasOwn(value, key)) continue;
           if (!/^(0|[1-9]\d*)$/u.test(key) || Number(key) >= value.length) invalid();
         }
         for (let index = 0; index < value.length; index += 1) {
@@ -100,7 +100,7 @@ function canonicalJsonSnapshotBounded(payload, maxBytes, tooLargeCode) {
       const clone = Object.create(null);
       let keyCount = 0;
       for (const key in value) {
-        if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+        if (!Object.hasOwn(value, key)) continue;
         if (keyCount > 0) charge(1);
         chargeString(key);
         charge(1);

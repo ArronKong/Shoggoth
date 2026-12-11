@@ -42,7 +42,7 @@ const text = (value, max, empty = false) => typeof value === "string" && (empty 
   && value.isWellFormed() && !value.includes("\0") && Buffer.byteLength(JSON.stringify(value)) <= max;
 const exact = (value, fields) => value && typeof value === "object" && !Array.isArray(value)
   && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === fields.length
-  && fields.every(key => Object.prototype.hasOwnProperty.call(value, key));
+  && fields.every(key => Object.hasOwn(value, key));
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 const workspace = value => text(value, 4096) && (path.posix.isAbsolute(value) || path.win32.isAbsolute(value));
 const COMMON_FIELDS = ["executionId", "runId", "backendId", "agentId", "sessionKey", "workspace"];

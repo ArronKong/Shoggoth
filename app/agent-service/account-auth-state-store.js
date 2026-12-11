@@ -34,7 +34,7 @@ function exactObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function clone(value) {
@@ -148,7 +148,7 @@ class AccountAuthStateStore {
   put(input) {
     this.#assertOpen();
     const session = normalizeSession(input);
-    if (!Object.prototype.hasOwnProperty.call(this.container.sessions, session.runtimeAccountId)
+    if (!Object.hasOwn(this.container.sessions, session.runtimeAccountId)
       && Object.keys(this.container.sessions).length >= MAX_AUTH_SESSIONS) {
       throw authStateError("AUTH_STATE_CAPACITY", "Account auth state capacity exceeded");
     }

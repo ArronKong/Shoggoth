@@ -69,7 +69,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const publicId = (value) => typeof value === "string" && ID.test(value);
 const uuid = (value) => typeof value === "string"
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value);
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+const own = (value, key) => Object.hasOwn(value, key);
 const exact = (value, fields) => value && typeof value === "object" && !Array.isArray(value)
   && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === fields.length
   && fields.every((key) => own(value, key));

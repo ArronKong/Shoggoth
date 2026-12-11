@@ -183,7 +183,7 @@ const DIRECT_INTERNAL_ERROR_MAP = Object.freeze({
 });
 
 function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
+  const safeCode = Object.hasOwn(PUBLIC_MESSAGES, code)
     ? code : "INTERNAL_ERROR";
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
@@ -204,14 +204,14 @@ function ownDataObject(value) {
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
   });
 }
 
 function exactObject(value, fields) {
   return ownDataObject(value)
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validString(value, maxBytes, nullable = false) {
@@ -1171,9 +1171,9 @@ function validateRawSubscription(subscription) {
     "runId", "streamId", "events", "gap", "snapshot", "baseSeq", "latestSeq", "nextSeq",
   ];
   const allowed = new Set([...required, "unsubscribe"]);
-  if (!required.every((field) => Object.prototype.hasOwnProperty.call(subscription, field))
+  if (!required.every((field) => Object.hasOwn(subscription, field))
     || Object.keys(subscription).some((field) => !allowed.has(field))
-    || (Object.prototype.hasOwnProperty.call(subscription, "unsubscribe")
+    || (Object.hasOwn(subscription, "unsubscribe")
       && typeof subscription.unsubscribe !== "function")
     || !validOpaqueId(subscription.runId) || !validUuid(subscription.streamId)
     || !Array.isArray(subscription.events) || !Number.isSafeInteger(subscription.baseSeq)
@@ -1299,7 +1299,7 @@ function paginateRunSubscription(options = {}) {
 
 function mapChatServiceError(error) {
   const internalCode = typeof error?.code === "string" ? error.code : "";
-  let publicCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, internalCode)
+  let publicCode = Object.hasOwn(PUBLIC_MESSAGES, internalCode)
     ? internalCode : DIRECT_INTERNAL_ERROR_MAP[internalCode];
   if (!publicCode && (internalCode.startsWith("CODEX_")
     || internalCode.startsWith("RPC_")
@@ -1313,7 +1313,7 @@ function mapChatServiceError(error) {
     || internalCode.endsWith("_WRITE_FAILED")
     || internalCode.endsWith("_STORE_CLOSED")
     || internalCode === "LEASE_RELEASE_FAILED")) publicCode = "SERVICE_UNAVAILABLE";
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
+  if (!Object.hasOwn(PUBLIC_MESSAGES, publicCode)) publicCode = "INTERNAL_ERROR";
   return Object.freeze({ code: publicCode, message: PUBLIC_MESSAGES[publicCode] });
 }
 
