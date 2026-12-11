@@ -289,6 +289,99 @@
   color: inherit;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
+.model-menu--catalog .session-menu__row {
+  padding: 0 14px 0 0;
+  gap: 6px;
+}
+.model-menu--catalog .session-menu__select {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 0 8px 14px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.model-menu--catalog .session-menu__select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.model-menu--catalog .session-menu__actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, max-width 0.14s ease;
+}
+.model-menu--catalog .session-menu__row:hover .session-menu__actions,
+.model-menu--catalog .session-menu__row:focus-within .session-menu__actions {
+  max-width: 60px;
+  overflow: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+.model-menu--catalog .session-menu__action {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--model-menu-muted);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.model-menu--catalog .session-menu__action > svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.model-menu--catalog .session-menu__action:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: var(--model-menu-text);
+}
+.model-menu--catalog .session-menu__action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.model-menu--catalog .session-menu__row.is-active .session-menu__action {
+  color: inherit;
+  opacity: 0.85;
+}
+.model-menu--catalog .session-menu__row.is-active .session-menu__action:hover {
+  opacity: 1;
+}
+.model-menu--catalog .session-menu__action--danger,
+.model-menu--catalog .session-menu__row.is-active .session-menu__action--danger {
+  color: #e5484d;
+  opacity: 1;
+}
+.model-menu--catalog .session-menu__action--danger:hover {
+  background: color-mix(in srgb, #e5484d 14%, transparent);
+  color: #e5484d;
+}
+@media (hover: none) {
+  .model-menu--catalog .session-menu__actions {
+    max-width: 60px;
+    overflow: visible;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .model-menu--catalog .model-menu__empty {
   /* The fusion filter needs opaque balls even when the label uses muted text. */
   --fusion-loader-color: var(--model-menu-text);
