@@ -1087,6 +1087,26 @@ class InspirationStore extends EventEmitter {
     });
   }
 
+  abandonExternalExecution(executionId, { id, operationId, runId }) {
+    this.#externalExecution(executionId);
+    if (!validId(operationId)) fail("INSPIRATION_INVALID", "放弃操作标识无效");
+    return this.#operate("abandon-external", { executionId, id, operationId, runId }, (candidate) => {
+      const execution = candidate.executions[executionId];
+      if (!execution?.external || execution.ideaId !== id || execution.runId !== runId) {
+        fail("INSPIRATION_BINDING_INVALID", "运行不属于这条灵感");
+      }
+      if (execution.preparationFailure !== null || execution.external.status !== "unknown") {
+        fail("INSPIRATION_REQUEST_EXPIRED", "当前执行状态已变化，无法放弃");
+      }
+      execution.external.status = "interrupted";
+      execution.external.errorCode = "EXTERNAL_RUN_ABANDONED_BY_USER";
+      execution.external.finishedAt = this.#at();
+      execution.external.reconcileFingerprint = null;
+      if (execution.external.attention) execution.external.attention.active = false;
+      return { type: "executions", id: executionId };
+    });
+  }
+
   markExternalUnknown(executionId, code) {
     const execution = this.#externalExecution(executionId);
     if (EXTERNAL_TERMINAL.has(execution.external.status)) return clone(execution);

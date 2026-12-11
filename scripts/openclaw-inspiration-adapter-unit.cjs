@@ -589,11 +589,32 @@ test("cancellation requires terminal ledger plus observed inactivity and preserv
 });
 
 test("missing task can only be canceled by exact abort confirmation and a verified inactive session", async () => {
-  for (const [runIds, active, expected] of [[[TARGET.runId], false, "canceled"], [["other-run"], false, "unknown"], [[TARGET.runId], true, "unknown"], [[], false, "unknown"]]) {
+  for (const [runIds, active, expected, expectedCode] of [
+    [[TARGET.runId], false, "canceled", null],
+    [["other-run"], false, "unknown", "OPENCLAW_STOP_UNCONFIRMED"],
+    [[TARGET.runId], true, "unknown", "OPENCLAW_STOP_UNCONFIRMED"],
+    [[], false, "interrupted", "OPENCLAW_RUN_UNCONFIRMED_STOPPED"],
+  ]) {
     const { state, adapter } = fixture();
     state.active = active;
     state.overrides["chat.abort"] = () => ({ ok: true, aborted: runIds.length > 0, runIds });
-    assert.equal((await adapter.cancel(TARGET)).status, expected);
+    const result = await adapter.cancel(TARGET);
+    assert.equal(result.status, expected);
+    if (expectedCode) assert.equal(result.errorCode, expectedCode);
+  }
+});
+
+test("Spark Note cancel without ledger retires verified inactive session as interrupted while active stays running", async () => {
+  for (const [active, expectedStatus, expectedCode] of [
+    [false, "interrupted", "OPENCLAW_RUN_UNCONFIRMED_STOPPED"],
+    [true, "running", "OPENCLAW_STOP_UNCONFIRMED"],
+  ]) {
+    const { state, adapter } = waitFixture();
+    state.active = active;
+    state.overrides["chat.abort"] = () => ({ ok: true, aborted: false, runIds: [] });
+    const result = await adapter.cancel(TARGET);
+    assert.equal(result.status, expectedStatus);
+    assert.equal(result.errorCode, expectedCode);
   }
 });
 

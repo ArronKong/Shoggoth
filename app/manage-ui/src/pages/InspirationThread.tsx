@@ -25,7 +25,7 @@ import { useScrollFade } from '../lib/useScrollFade';
 import { useSessionRuntimeModels } from '../lib/useSessionRuntimeModels';
 import { formatTurnElapsed, stepsFromParts, turnElapsedMs } from '../lib/turnTimeline';
 import { getInspiration, getInspirationAgents, getIdleInspirationAgents, getInspirationExecutions, getInspirationModels, updateInspiration,
-  startInspiration, respondInspiration, cancelInspiration, revealPath, revealManagedAgentFile } from '../api/client';
+  startInspiration, respondInspiration, cancelInspiration, abandonInspiration, revealPath, revealManagedAgentFile } from '../api/client';
 import type { InspirationAgent, InspirationAttachment, InspirationExecution, InspirationIdea, InspirationModels, InspirationModelSelection } from '../types';
 import ChatPromptCard, { type ChatPromptResponse } from './ChatPromptCard';
 import ChatModelMenu from './ChatModelMenu';
@@ -263,21 +263,24 @@ type RoundProps = {
   latest: boolean; archived: boolean; busy: boolean; accepted: boolean; canAdopt: boolean;
   compact: boolean; showTrajectory: boolean;
   onToggleTrajectory: () => void; onChange: () => Promise<void>; onAccept: () => void; onRelay: () => void;
-  onRedo: () => void; onCheck: () => void;
+  onRedo: () => void; onCheck: () => void; onAbandon: () => void;
 };
 
 // One round: what the user asked for (black bubble), then the agent's reply under its name.
 function Round({ ideaId, execution, number, agentName, latest, archived, busy, accepted, canAdopt, compact, showTrajectory,
-  onToggleTrajectory, onChange, onAccept, onRelay, onRedo, onCheck }: RoundProps) {
+  onToggleTrajectory, onChange, onAccept, onRelay, onRedo, onCheck, onAbandon }: RoundProps) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
   const live = ACTIVE.has(execution.status) && execution.status !== 'unknown';
   const completed = execution.status === 'completed';
   const failed = execution.status === 'failed' || execution.status === 'interrupted';
+  const canAbandon = execution.status === 'unknown' && ['openclaw', 'hermes'].includes(execution.backendId);
   const { activity, error, retry } = useInspirationActivity(ideaId, execution, showTrajectory || completed || failed);
   const steps = useMemo(() => stepsFromParts(activity?.trajectory.parts || [], { live, includeText: true }), [activity, live]);
   const [now, setNow] = useState(Date.now);
   const [revealing, setRevealing] = useState<string | null>(null);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  useEffect(() => { setConfirmAbandon(false); }, [execution.runId, execution.status]);
   useEffect(() => {
     if (!live) return;
     setNow(Date.now());
@@ -385,13 +388,31 @@ function Round({ ideaId, execution, number, agentName, latest, archived, busy, a
         </ContextMenu.Portal>}
       </ContextMenu.Root> : !live && <div className={styles.aiCard}>
         {execution.attention && !execution.attention.active && <Attention ideaId={ideaId} execution={execution} onChange={onChange} agentName={agentName} />}
-        {execution.status === 'unknown' ? <p className={styles.progressHint}>{t('inspiration.progressHint.unknown')}</p>
+        {execution.status === 'unknown' ? <div className={styles.unknownNotice}>
+          <span className={styles.unknownNoticeMark} aria-hidden="true">i</span>
+          <p>{t('inspiration.unknownNotice')}</p>
+        </div>
           : reason || code ? <p className={styles.runFailure}><span className={styles.runFailureMark} aria-hidden="true">!</span>
             <span className={styles.runFailureText}>{reason && <span>{reason}</span>}{code && <code>{code}</code>}</span></p> : null}
         {latest && !archived && <div className={styles.aiActions}>
-          {execution.status === 'unknown' ? <button type="button" className={`btn-subtle btn-sm ${styles.chip}`} disabled={busy} onClick={onCheck}>
-            {t('inspiration.checkStatus')}</button>
+          {execution.status === 'unknown' ? <>
+            <button type="button" className={`btn-subtle btn-sm ${styles.chip}`} disabled={busy} onClick={onCheck}>
+              {t('inspiration.checkStatus')}</button>
+            {canAbandon && <button type="button" className={`btn-subtle btn-sm ${styles.chip} ${styles.abandonChip}`}
+              aria-expanded={confirmAbandon} disabled={busy} onClick={() => setConfirmAbandon(open => !open)}>
+              {t('inspiration.abandonRun')}</button>}
+          </>
             : <button type="button" className={`btn-subtle btn-sm ${styles.chip}`} disabled={busy} onClick={onRelay}>{t('inspiration.thread.switchAgent')}</button>}
+        </div>}
+        {latest && !archived && canAbandon && confirmAbandon && <div className={styles.abandonConfirm} role="region" aria-label={t('inspiration.abandonRun')}>
+          <p>{t('inspiration.abandonConfirm')}</p>
+          <div className={styles.abandonConfirmActions}>
+            <button type="button" className="btn-subtle btn-sm" disabled={busy} onClick={() => setConfirmAbandon(false)}>
+              {t('common.cancel')}</button>
+            <button type="button" className={styles.abandonConfirmButton} disabled={busy}
+              onClick={() => { setConfirmAbandon(false); onAbandon(); }}>
+              {t('inspiration.abandonConfirmAction')}</button>
+          </div>
         </div>}
       </div>}
     </div>
@@ -775,7 +796,11 @@ export function IdeaDetail({ id, open = true, onClose, onOpenChangeComplete, onC
               onToggleTrajectory={() => setTrajectories(previous => ({ ...previous, [execution.runId]: !(previous[execution.runId] ?? live) }))}
               onChange={refresh} onAccept={() => accept(execution)} onRelay={relay}
               onRedo={() => { void startWith(agent, execution.instruction || ''); }}
-              onCheck={() => { void act(['refresh', execution.runId], async () => { await Promise.all([roster.refresh(), detail.refresh()]); }); }} />;
+              onCheck={() => { void act(['refresh', execution.runId], async () => {
+                await getInspiration(id, { recheck: true });
+                await Promise.all([roster.refresh(), detail.refresh()]);
+              }); }}
+              onAbandon={() => { void act(['abandon', execution.runId], (operationId) => abandonInspiration(id, { operationId, runId: execution.runId })); }} />;
           })}
           {!compact && queued && <div className={`${styles.turnYou} ${styles.queued}`}>
             <span className={styles.turnMeta}>
