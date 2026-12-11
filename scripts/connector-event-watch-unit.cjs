@@ -393,3 +393,15 @@ test("remote MCP sends its first resources/read only after an update on the nego
   assert.deepEqual(received,[{title:"remote change"}]);
   assert.deepEqual(calls,["initialize","resources/list","resources/subscribe","resources/read","resources/unsubscribe"]);
 });
+
+test("event evidence keeps the event's web page so the notice source links to it", () => {
+  const { eventEvidence } = require("../app/agent-service/condition-watch-event-evidence");
+  const pr = { kind: "composio_trigger", slug: "GITHUB_PULL_REQUEST_EVENT" };
+  const commit = { kind: "composio_trigger", slug: "GITHUB_COMMIT_EVENT" };
+  assert.deepEqual(eventEvidence({ source: pr, predicate: {} }, { action: "opened", title: "T", url: "https://api.github.com/repos/a/b/pulls/9", html_url: "https://github.com/a/b/pull/9" }).summary,
+    [{ field: "action", value: "opened" }, { field: "title", value: "T" }, { field: "html_url", value: "https://github.com/a/b/pull/9" }]);
+  assert.deepEqual(eventEvidence({ source: commit, predicate: {} }, { message: "m", author: "c", url: "https://github.com/a/b/commit/faf866c5" }).summary.at(-1),
+    { field: "url", value: "https://github.com/a/b/commit/faf866c5" });
+  assert.equal(eventEvidence({ source: pr, predicate: {} }, { title: "T", url: "https://api.github.com/x" }).summary.length, 1);
+  assert.equal(eventEvidence({ source: { ...commit, select: ["id", "url"] }, predicate: {} }, { id: "1", url: "https://github.com/a/b/commit/1", html_url: "https://github.com/x" }).summary.length, 2);
+});

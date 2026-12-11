@@ -1,4 +1,5 @@
 "use strict";
+const { modelOnlyOutputError } = require("./runtime-model-only");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
@@ -1893,14 +1894,14 @@ class PiRuntimeHost {
             if (update?.type === "text_delta") {
               if (!safeString(update.delta, 32 * 1024, { empty: true })
                 || Buffer.byteLength(streamedText) + Buffer.byteLength(update.delta) > 32 * 1024) {
-                throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+                throw modelOnlyOutputError(update.delta, Buffer.byteLength(streamedText));
               }
               if (update.delta.length) input.onProgress?.();
               streamedText += update.delta; input.onText?.(streamedText);
             }
             if (event.type === "message_end" && event.message?.role === "assistant") {
               const text = messageText(event.message);
-              if (!safeString(text, 32 * 1024, { empty: true })) throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+              if (!safeString(text, 32 * 1024, { empty: true })) throw modelOnlyOutputError(text);
               input.onText?.(text);
             }
             if (event.type === "tool_execution_start") {
