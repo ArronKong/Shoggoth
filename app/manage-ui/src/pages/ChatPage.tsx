@@ -3781,6 +3781,8 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
 function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicationsFolder: boolean }) {
   const routerLocation = useLocation();
   const { t, i18n } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const confirm = useConfirm();
   const appToast = useToast();
   const chatBackendCatalog = useBackendCatalog("chat");
@@ -3791,6 +3793,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     [chatBackendCatalog],
   );
   const wsRef = useRef<WebSocket | null>(null);
+  const hadConnectedRef = useRef(false);
   const pending = useRef<Map<string, PendingRpcEntry<WebSocket>>>(new Map());
   const reqId = useRef(1);
   const activeKeyRef = useRef<string | null>(null);
@@ -4662,11 +4665,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const send = useCallback((method: string, params: unknown) => {
     return new Promise<any>((resolve, reject) => {
       const ws = wsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return reject(Object.assign(new Error(t("chat.notConnected")), { requestNotSent: true }));
+      if (!ws || ws.readyState !== WebSocket.OPEN) return reject(Object.assign(new Error(tRef.current("chat.notConnected")), { requestNotSent: true }));
       const id = String(reqId.current++);
       const timer = setTimeout(() => {
         const entry = takePendingRpc(pending.current, id, ws);
-        if (entry) entry.reject(Object.assign(new Error(t("chat.requestTimeout", { method })),
+        if (entry) entry.reject(Object.assign(new Error(tRef.current("chat.requestTimeout", { method })),
           { receiptUncertain: true }));
       }, 20000);
       pending.current.set(id, { socket: ws, timer, resolve, reject });
@@ -5087,7 +5090,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
             restored = restoreRejectedSend(entry.idem, entry.key);
           }
           if (activeKeyRef.current === entry.key) {
-            const notice = { text: t(resend ? "chat.resendingUnsentMessage"
+            const notice = { text: tRef.current(resend ? "chat.resendingUnsentMessage"
               : restored ? "chat.unsentMessageRestored" : "chat.messageNotSent"), kind: "success" as const };
             setToast(notice);
             setTimeout(() => setToast(current => current === notice ? null : current), 7000);
@@ -5164,7 +5167,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         if (pendingReceiptReadsRef.current.get(entry.key) === epoch) pendingReceiptReadsRef.current.delete(entry.key);
       }
     }));
-  }, [send, markInFlight, loadHistory, backendOfSession, t, timelineFeed, updateSessionMessages, replacePendingPrompts, clearNativeStop]);
+  }, [send, markInFlight, loadHistory, backendOfSession, timelineFeed, updateSessionMessages, replacePendingPrompts, clearNativeStop]);
   verifyTrackedSendRef.current = verifyPendingTrackedSends;
 
   const requestNativeStop = useCallback(async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<void> {
@@ -5596,7 +5599,6 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     // (or once retries keep failing past the grace window).
     let closed = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let hadConnected = false;
     let failedAttempts = 0;
     const connect = () => {
       if (closed) return;
@@ -5613,8 +5615,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       const nativeFrames = createNativeChatFrameAssembler();
       let incoming = Promise.resolve();
       ws.onopen = async () => {
-      const isReconnect = hadConnected;
-      hadConnected = true;
+      const isReconnect = hadConnectedRef.current;
+      hadConnectedRef.current = true;
       failedAttempts = 0;
       setConnected(true);
       subagentActivity.connect([]);
@@ -5656,7 +5658,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       ws.onclose = () => {
         // close 必须结算该 socket 的请求；随后再核对身份，避免旧 close 改写新连接状态。
         rejectPendingRpcForSocket(pending.current, ws,
-          Object.assign(new Error(t("chat.connectionError")), { receiptUncertain: true }));
+          Object.assign(new Error(tRef.current("chat.connectionError")), { receiptUncertain: true }));
         if (wsRef.current !== ws) return;
         wsRef.current = null;
         gatewayContractRef.current = null;
@@ -5671,7 +5673,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         // 曾经连上过 → 这是**掉线**，不是错误：3s 自动重连就在跑，横幅走下面 `!connected`
         // 那支中性的「正在重连」。此前这里一律翻红「连接出错」，让一次几秒就自愈的抖动
         // 看起来像需要用户动手修的故障。只有冷启动连续失败（≈9s 仍连不上）才算真出错。
-        if (!hadConnected && failedAttempts >= 3) setError(t("chat.connectionError"));
+        if (!hadConnectedRef.current && failedAttempts >= 3) setError(tRef.current("chat.connectionError"));
       };
       const consumeMessage = async (ev: MessageEvent) => {
       let f: any;
@@ -5713,7 +5715,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         if (f.ok === false) {
           const storageFull = f.error?.systemIssue === "STORAGE_FULL";
           if (storageFull) publishSystemIssue("STORAGE_FULL");
-          p.reject(Object.assign(new Error(storageFull ? t("common.diskFull") : f.error?.message || t("chat.requestFailed")), {
+          p.reject(Object.assign(new Error(storageFull ? tRef.current("common.diskFull") : f.error?.message || tRef.current("chat.requestFailed")), {
             ...(typeof f.error?.code === "string" ? { code: f.error.code } : {}),
             ...(f.error?.admissionAccepted === false ? { admissionAccepted: false } : {}),
             ...(f.error?.receiptUncertain === true ? { receiptUncertain: true } : {}),
@@ -6548,7 +6550,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       if (retryTimer) clearTimeout(retryTimer);
       const currentSocket = wsRef.current;
       if (currentSocket) {
-        rejectPendingRpcForSocket(pending.current, currentSocket, new Error(t("chat.connectionError")));
+        rejectPendingRpcForSocket(pending.current, currentSocket,
+          Object.assign(new Error(tRef.current("chat.connectionError")), { receiptUncertain: true }));
       }
       try {
         currentSocket?.close();
@@ -8063,13 +8066,26 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       }
       case "stop":
         echo();
-        try {
-          await send("chat.abort", { sessionKey: key });
-          markInFlight(key, false);
-          if (activeKeyRef.current === key) setSending(false);
-          pushLocal(t("chat.stopRequested"));
-        } catch (e) {
-          pushLocal(t("chat.stopFailed", { msg: e instanceof Error ? e.message : String(e) }));
+        if (sessionSupportsDurableStop(key)) {
+          const outcome = await abortSession(key);
+          if (outcome === "requested" || outcome === "already_stopping" || outcome === "idle") {
+            pushLocal(t("chat.stopRequested"));
+          } else if (outcome === "disconnected") {
+            pushLocal(t("chat.stopFailed", { msg: t("chat.notConnected") }));
+          } else if (outcome === "unavailable") {
+            pushLocal(t("chat.stopFailed", { msg: t("chat.stopTargetUnavailable") }));
+          } else if (outcome === "busy") {
+            pushLocal(t("chat.stopFailed", { msg: t("chat.connectionError") }));
+          }
+        } else {
+          try {
+            await send("chat.abort", { sessionKey: key });
+            markInFlight(key, false);
+            if (activeKeyRef.current === key) setSending(false);
+            pushLocal(t("chat.stopRequested"));
+          } catch (e) {
+            pushLocal(t("chat.stopFailed", { msg: e instanceof Error ? e.message : String(e) }));
+          }
         }
         return true;
       case "clear":
@@ -8732,24 +8748,23 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     }
   };
 
-  // Stop the active session's run (composer Stop button → chat.abort).
-  const abortActive = async () => {
-    const key = activeKeyRef.current;
-    if (!key || serviceRecoveryBusyRef.current || recoveryBackends.has(backendOfSession(key))) return;
+  // Stop a session's active run (composer Stop button and /stop → durable native stop or chat.abort).
+  const abortSession = async (key: string): Promise<"requested" | "already_stopping" | "unavailable" | "disconnected" | "idle" | "busy" | "failed"> => {
+    if (!key || serviceRecoveryBusyRef.current || recoveryBackends.has(backendOfSession(key))) return "busy";
     if (sessionSupportsDurableStop(key)) {
-      if (nativeStopsRef.current.has(key)) return;
+      if (nativeStopsRef.current.has(key)) return "already_stopping";
       const backendId = backendOfSession(key);
       const tracked = readPendingTrackedSends().find(entry => entry.key === key && (!entry.backendId || entry.backendId === backendId));
       const runId = observedNativeRunBySessionRef.current.get(key);
       const target: PendingNativeChatStop | null = tracked ? { key, backendId, idempotencyKey: tracked.idem }
         : runId ? { key, backendId, runId } : null;
       if (!target) {
-        if (!inFlightRef.current.has(key)) return;
+        if (!inFlightRef.current.has(key)) return "idle";
         void loadHistory(key, { refresh: true });
         setError(t("chat.stopTargetUnavailable"));
-        return;
+        return "unavailable";
       }
-      if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+      if (wsRef.current?.readyState !== WebSocket.OPEN) return "disconnected";
       const next = new Map(nativeStopsRef.current).set(key, target);
       nativeStopsRef.current = next;
       setPendingNativeStops(next);
@@ -8758,7 +8773,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       const thread = threadRef.current;
       thread?.scrollTo({ top: thread.scrollTop, behavior: "instant" });
       await requestNativeStop(target, false);
-      return;
+      return "requested";
     }
     const previousScrollKey = stoppedScrollKeyRef.current;
     stoppedScrollKeyRef.current = key;
@@ -8770,7 +8785,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     } catch (error) {
       if (stoppedScrollKeyRef.current === key) stoppedScrollKeyRef.current = previousScrollKey;
       setError(error instanceof Error ? error.message : String(error));
-      return;
+      return "failed";
     }
     markInFlight(key, false);
     if (activeKeyRef.current === key) {
@@ -8778,6 +8793,14 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       const timeline = liveTimelinesRef.current.get(key);
       setMessages(prev => settlePendingAssistant(prev, timeline?.nativeRunId ? timeline.steps : undefined, timeline?.nativeRunId));
     }
+    return "requested";
+  };
+
+  // Stop the active session's run (composer Stop button → chat.abort).
+  const abortActive = async () => {
+    const key = activeKeyRef.current;
+    if (!key) return;
+    await abortSession(key);
   };
 
   // Manual refresh: re-pull sessions, groups, active history, and the current model menu.

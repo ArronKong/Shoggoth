@@ -6929,6 +6929,111 @@ test("a stale, foreign or invalid targeted abort never falls back to the active 
   assert.deepEqual(backend._activeBySession.get(SESSION_A), producer);
 });
 
+test("sendMessage evicts _acceptedChatOperations in finally when confirmation returns null or throws", async () => {
+  let seenDuringConfirm = false;
+  let throwOnRead = false;
+  const { backend } = await readyBackend((request) => {
+    if (request.method === "chat.send.accept") {
+      return {
+        version: 1,
+        operationId: request.params.operationId,
+        sessionKey: SESSION_A,
+        runId: "run-unconfirmed",
+        acceptedAt: 100,
+      };
+    }
+    if (request.method === "chat.operation.get") {
+      seenDuringConfirm = backend._acceptedChatOperations.has(SESSION_A);
+      if (throwOnRead) throw Object.assign(new Error("boom"), { code: "INTERNAL_ERROR" });
+      return { status: "unresolved", run: null };
+    }
+    if (request.method === "memory.active.status") return { status: "idle" };
+    throw new Error(`unexpected ${request.method}`);
+  });
+  backend._chatAcceptanceV1 = true;
+  backend.maxPollErrors = 1;
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+  const statuses = [];
+  await backend.sendMessage(key, "first", "op-null", { status: s => statuses.push(s) });
+  assert.equal(seenDuringConfirm, true);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.ok(statuses.some(s => s?.kind === "needs_verification"));
+
+  seenDuringConfirm = false;
+  throwOnRead = true;
+  await backend.sendMessage(key, "second", "op-throw", { status: s => statuses.push(s) });
+  assert.equal(seenDuringConfirm, true);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+});
+
+test("_clearSessionRuntime evicts matching or unconditional _acceptedChatOperations entries", () => {
+  const backend = new ShoggothBackend({});
+  const receipt = { version: 1, operationId: "op-1", sessionKey: SESSION_A, runId: "run-1", acceptedAt: 100 };
+  backend._acceptedChatOperations.set(SESSION_A, receipt);
+  backend._clearSessionRuntime(SESSION_A, "run-other");
+  assert.equal(backend._acceptedChatOperations.get(SESSION_A), receipt);
+  backend._clearSessionRuntime(SESSION_A, "run-1");
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  backend._acceptedChatOperations.set(SESSION_A, receipt);
+  backend._clearSessionRuntime(SESSION_A);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+});
+
+test("bare abortChat validates cached receipt, evicts stale entries, and falls back to _findActiveRun", async () => {
+  const staleReceipt = {
+    version: 1,
+    operationId: "op-stale",
+    sessionKey: SESSION_A,
+    runId: "run-stale",
+    acceptedAt: 100,
+  };
+  const currentRun = run("running", { id: "run-current", idempotencyKey: "shoggoth:chat-send:op-current" });
+  let operationGetResponse = {
+    status: "found",
+    run: run("completed", { id: "run-stale", idempotencyKey: `shoggoth:chat-send:${staleReceipt.operationId}` }),
+  };
+  const methods = [];
+  const aborts = [];
+  const { backend } = await readyBackend((request) => {
+    methods.push(request.method);
+    if (request.method === "chat.operation.get") {
+      assert.equal(request.params.operationId, staleReceipt.operationId);
+      return operationGetResponse;
+    }
+    if (request.method === "run.list") return page("runs", [currentRun]);
+    if (request.method === "chat.abort") {
+      aborts.push(structuredClone(request.params));
+      return { run: run("canceled", { id: currentRun.id, idempotencyKey: currentRun.idempotencyKey }) };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  });
+  backend._chatAcceptanceV1 = true;
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+
+  // Case 1: cached receipt already completed -> evict and abort current active run
+  backend._acceptedChatOperations.set(SESSION_A, staleReceipt);
+  assert.deepEqual(
+    await backend.abortChat(key),
+    { stateAuthority: "native-service", status: "terminal", runId: currentRun.id, runStatus: "canceled" },
+  );
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.equal(aborts.length, 1);
+  assert.equal(aborts[0].runId, currentRun.id);
+  assert.equal(methods.includes("chat.send.cancel"), false);
+
+  // Case 2: cached receipt is unresolved -> evict and abort current active run
+  operationGetResponse = { status: "unresolved", run: null };
+  backend._acceptedChatOperations.set(SESSION_A, staleReceipt);
+  assert.deepEqual(
+    await backend.abortChat(key),
+    { stateAuthority: "native-service", status: "terminal", runId: currentRun.id, runStatus: "canceled" },
+  );
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.equal(aborts.length, 2);
+  assert.equal(aborts[1].runId, currentRun.id);
+  assert.equal(methods.includes("chat.send.cancel"), false);
+});
+
 test("abort is best-effort, while local cancellation and stop never call chat.abort", async () => {
   const methods = [];
   let release;
