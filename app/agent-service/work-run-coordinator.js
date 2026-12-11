@@ -15,7 +15,7 @@ const { TextDecoder } = require("node:util");
 const { inspirationUserText, inspirationUserAttachments } = require("../core/inspiration-chat-history");
 const { validAttachments, attachmentFields } = require("./inspiration-media");
 
-const { prepareChatAttachments, chatAttachmentDirectory, attachmentPrompt } = require("./chat-attachments");
+const { prepareChatAttachments, prepareChatAttachmentsAsync, chatAttachmentDirectory, attachmentPrompt } = require("./chat-attachments");
 const { parseActionableContinuation, continuationPrompt, unavailable: continuationUnavailable } = require("./actionable-continuation");
 const { prepareForSend, projectTextOrOriginal } = require("../core/chat-secret-fallback");
 const CHAT_PROJECTION_POLL_MS = 10;
@@ -4150,7 +4150,7 @@ class WorkRunCoordinator {
         && typeof this.transcriptStore.getIndexSnapshot === "function";
       const foregroundDeadlineAt = canRestoreRecent ? this.now() + this.summaryTurnHoldMs : null;
       const currentAttachments = waitingCommand?.attachments?.length
-        ? prepareChatAttachments(this.getMediaStore(), waitingCommand.attachments, key, session.profileId) : [];
+        ? await prepareChatAttachmentsAsync(this.getMediaStore(), waitingCommand.attachments, key, session.profileId) : [];
       const currentPrompt = attachmentPrompt(waitingCommand?.prompt ?? "", currentAttachments);
       let previousCoverage = null;
       let transportLimited = false;
@@ -4921,7 +4921,7 @@ class WorkRunCoordinator {
       if (this.#handoffBlocksChat(input.sessionKey)) throw coordinatorError("SESSION_BUSY", "正在准备会话上下文");
       if (!retryOf) session = this.adoptIdleChatWorkspace(session, true);
       if (input.attachments?.length) {
-        prepareChatAttachments(this.getMediaStore(), input.attachments, session.sessionKey, session.profileId);
+        await prepareChatAttachmentsAsync(this.getMediaStore(), input.attachments, session.sessionKey, session.profileId);
       }
     }
     setChatSendDiagnosticPhase("run_input");
@@ -9449,7 +9449,7 @@ class WorkRunCoordinator {
         : [...(execution?.attachments || []), ...(execution?.turnAttachments || [])];
     })() : command?.attachments || [];
     const currentAttachments = mediaAttachments.length && boundSessionKey
-      ? prepareChatAttachments(this.getMediaStore(), mediaAttachments, boundSessionKey, run.profileId) : mediaAttachments;
+      ? await prepareChatAttachmentsAsync(this.getMediaStore(), mediaAttachments, boundSessionKey, run.profileId) : mediaAttachments;
     const currentPrompt = attachmentPrompt(continuationPrompt(command?.prompt ?? "", verifiedContinuation?.content), currentAttachments);
     const prepareHooks = async () => this.hookService && !["compaction", "automation"].includes(run.source)
       ? await this.hookService.prepareRun(run, profile, () => {
@@ -12375,11 +12375,11 @@ class WorkRunCoordinator {
       response = await this.#runtimeStageCall(
         "turn_start",
         token,
-        () => {
+        async () => {
           const owners = !useSendGuard && memory?.withMemoryOwnerReadViews ? memoryOwners() : undefined;
           const guardHostEntry = !useSendGuard && (needsMemoryView || Boolean(owners?.size));
           if (!useSendGuard && !guardHostEntry) checkAuthority();
-          const params = this.#turnStartParams(threadId, profile, session, command, fresh);
+          const params = await this.#turnStartParams(threadId, profile, session, command, fresh);
           if (this.temporarySecrets) {
             const secretScope = this.#modelSecretScope(profile, session);
             for (const key of ["context", "turnDeveloperInstructions"]) if (typeof params[key] === "string") {
@@ -12539,9 +12539,9 @@ class WorkRunCoordinator {
     });
   }
 
-  #turnStartParams(threadId, profile, session, command, fresh = false) {
+  async #turnStartParams(threadId, profile, session, command, fresh = false) {
     const media = this.getMediaStore?.();
-    const attachments = command.attachments?.length ? prepareChatAttachments(media, command.attachments, session.sessionKey, session.profileId) : [];
+    const attachments = command.attachments?.length ? await prepareChatAttachmentsAsync(media, command.attachments, session.sessionKey, session.profileId) : [];
     // Protect the chat text before appending the original file input.
     const prompt = this.temporarySecrets && typeof command.prompt === "string"
       ? projectTextOrOriginal(this.temporarySecrets, this.#modelSecretScope(profile, session), command.prompt) : command.prompt;

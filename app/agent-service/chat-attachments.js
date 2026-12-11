@@ -3,12 +3,42 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-const { atomicWritePrivateFile, fsyncPrivateParent, preparePrivateParent, readPrivateFile } = require("./private-file");
+const { execFile, execFileSync } = require("node:child_process");
+const { promisify } = require("node:util");
+const {
+  atomicWritePrivateFile,
+  atomicWritePrivateFileAsync,
+  fsyncPrivateParent,
+  fsyncPrivateParentAsync,
+  preparePrivateParent,
+  readPrivateFile,
+  readPrivateFileAsync,
+} = require("./private-file");
 const { validAttachment, validAttachments, MAX_ATTACHMENTS, MAX_CHAT_MEDIA_BYTES, MAX_VIDEO_BYTES,
   CHUNK_BYTES, mediaId } = require("./inspiration-media");
 const { serviceError } = require("./security");
-const { deliverInboundFile } = require("./chat-inbound-file");
+const { deliverInboundFile, deliverInboundFileAsync } = require("./chat-inbound-file");
+
+const execFileAsync = promisify(execFile);
+const pendingAttachmentPreparations = new Map();
+
+async function serializeAttachmentTarget(target, task) {
+  const key = path.resolve(target);
+  const previous = pendingAttachmentPreparations.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  const chain = previous.then(() => current);
+  pendingAttachmentPreparations.set(key, chain);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (pendingAttachmentPreparations.get(key) === chain) {
+      pendingAttachmentPreparations.delete(key);
+    }
+  }
+}
 const { LOCAL_FILE_READ_INSTRUCTIONS } = require("./chat-local-file");
 const { ensureAgentWorkspace } = require("./chat-workspace");
 const { IMAGE_TYPES, MAX_TEXT_BYTES, ATTACHMENT_TEXT_HEADER, isText, utf8, attachmentText, attachmentTextParts } = require("./chat-attachment-text");
@@ -129,6 +159,24 @@ function clonePrivateFile(source, target, data, trustedRoot) {
   }
 }
 
+async function clonePrivateFileAsync(source, target, data, trustedRoot) {
+  if (process.platform !== "darwin") return false;
+  const temp = `${target}.clone-${process.pid}-${crypto.randomBytes(6).toString("hex")}.tmp`;
+  try {
+    const parent = preparePrivateParent(target, trustedRoot);
+    await fs.promises.rm(temp, { force: true });
+    await execFileAsync("/bin/cp", ["-c", source, temp], { timeout: 120000 });
+    await fs.promises.chmod(temp, 0o600);
+    if (!(await readPrivateFileAsync(temp, { maxBytes: MAX_VIDEO_BYTES })).equals(data)) throw new Error("clone mismatch");
+    await fs.promises.rename(temp, target);
+    await fsyncPrivateParentAsync(parent);
+    return true;
+  } catch {
+    try { await fs.promises.rm(temp, { force: true }); } catch { /* 留给下一次清理 */ }
+    return false;
+  }
+}
+
 function chatAttachmentPath(stateDir, sessionKey, attachment) {
   return path.join(stateDir, "chat-attachments", sessionKey, attachment.id, attachmentName(attachment.name));
 }
@@ -193,6 +241,62 @@ function prepareChatAttachments(media, attachments, sessionKey, profileId, { his
     }
     return { ...attachment, path: file, ...(workspacePath ? { workspacePath } : {}) };
   });
+}
+
+async function prepareChatAttachmentsAsync(media, attachments, sessionKey, profileId, { history = false } = {}) {
+  // Inspiration follow-ups can carry both the note's and this turn's attachments.
+  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS * 2
+    || !attachments.every(validAttachment) || !mediaId(sessionKey)) throw attachmentError("附件描述无效");
+  for (const attachment of attachments) media.assertAvailable([attachment]);
+  const workspace = attachments.length && profileId
+    ? await fs.promises.realpath(ensureAgentWorkspace(media.paths, profileId)) : null;
+  const prepared = [];
+  for (const attachment of attachments) {
+    if (attachment.local) {
+      const filename = media.localPath(attachment);
+      prepared.push({ ...attachment, path: filename, workspacePath: filename });
+      continue;
+    }
+    let source, data;
+    if (typeof media.materializeWithDataAsync === "function") {
+      ({ file: source, data } = await media.materializeWithDataAsync(attachment));
+    } else {
+      source = typeof media.materializeAsync === "function"
+        ? await media.materializeAsync(attachment)
+        : media.materialize(attachment);
+      data = await readPrivateFileAsync(source, { maxBytes: MAX_VIDEO_BYTES });
+    }
+    // Keep the original for native image input and verified transcript replay.
+    const file = chatAttachmentPath(media.paths.stateDir, sessionKey, attachment);
+    const result = await serializeAttachmentTarget(file, async () => {
+      let existing;
+      try { existing = await readPrivateFileAsync(file, { maxBytes: MAX_VIDEO_BYTES }); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+      if (!existing?.equals(data) && !(await clonePrivateFileAsync(source, file, data, media.paths.trustedRoot))) {
+        await atomicWritePrivateFileAsync(file, data, { trustedRoot: media.paths.trustedRoot });
+      }
+      let workspacePath;
+      if (workspace) {
+        // The receipt is beside the private attachment directory, out of the
+        // editable workspace. History can deliver pre-upgrade files once without
+        // restoring a working copy the Agent or user subsequently deleted.
+        const receipt = path.join(path.dirname(path.dirname(file)), `${attachment.id}.${profileId}.inbound`);
+        const delivered = await fs.promises.access(receipt).then(() => true, () => false);
+        if (history && delivered) {
+          workspacePath = path.join(workspace, "inbound", attachment.id, path.basename(file));
+        } else {
+          workspacePath = await deliverInboundFileAsync(workspace, attachment, file);
+          if (!delivered) {
+            try { await fs.promises.writeFile(receipt, "", { flag: "wx", mode: 0o600 }); }
+            catch (error) { if (error.code !== "EEXIST") throw error; }
+          }
+        }
+      }
+      return { ...attachment, path: file, ...(workspacePath ? { workspacePath } : {}) };
+    });
+    prepared.push(result);
+  }
+  return prepared;
 }
 
 function chatAttachmentDirectory(media, sessionKey) {
@@ -272,5 +376,5 @@ function imageAttachments(attachments, options) {
 }
 
 module.exports = { CHAT_MAX_PROMPT_BYTES, CHAT_ATTACHMENT_CAPABILITIES, explicitPathAttachment,
-  uploadChatAttachments, prepareChatAttachments, chatAttachmentDirectory, attachmentPrompt, imageAttachments, inlineImageAttachments,
+  uploadChatAttachments, prepareChatAttachments, prepareChatAttachmentsAsync, chatAttachmentDirectory, attachmentPrompt, imageAttachments, inlineImageAttachments,
   attachmentName, mimeForFileName, verifiedAttachmentTextRanges, readContinuationAttachment };

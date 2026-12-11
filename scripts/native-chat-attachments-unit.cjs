@@ -6,8 +6,9 @@ const { pathToFileURL } = require("node:url");
 const { randomUUID: id, createHash } = require("node:crypto");
 const { test } = require("node:test");
 const { fixture, until } = require("./fixtures/inspiration-coordinator-fixture.cjs");
-const { uploadChatAttachments, explicitPathAttachment, prepareChatAttachments,
+const { uploadChatAttachments, explicitPathAttachment, prepareChatAttachments, prepareChatAttachmentsAsync,
   chatAttachmentDirectory, attachmentPrompt, imageAttachments } = require("../app/agent-service/chat-attachments");
+const { deliverInboundFileAsync } = require("../app/agent-service/chat-inbound-file");
 const { CHUNK_BYTES } = require("../app/agent-service/inspiration-media");
 const { validateInspirationServiceParams } = require("../app/agent-service/inspiration-service-protocol");
 const { validateParams: validateGroupParams } = require("../app/agent-service/group-chat-protocol");
@@ -441,4 +442,104 @@ test("an attachment sent to several sessions is stored once: each session's file
   assert.ok(fs.readFileSync(prepareChatAttachments(f.store.media, [ref], sessions[0])[0].path).equals(big));
   // macOS（APFS）上四个会话只多占媒体库落盘的那一份，而不是五份；别的进程同时写盘会带来少量误差。
   if (process.platform === "darwin") assert.ok(used < 60 * 1024 * 1024, `four sessions used ${Math.round(used / 1048576)} MB`);
+});
+
+test("prepareChatAttachmentsAsync preserves edits, rejects symlinks, restores tampered copies, and handles concurrent calls", async t => {
+  const f = await fixture(t), session = id();
+  const refs = await upload(f, [file("async-report.txt", Buffer.from("original-async")), file("async-report.txt", Buffer.from("second-async"))]);
+  const prepare = (opts) => prepareChatAttachmentsAsync(f.store.media, refs, session, f.profile.id, opts);
+  const [first, second] = await prepare();
+  const home = path.join(f.paths.defaultWorkspaceDir, f.profile.id);
+  assert.equal(first.workspacePath, path.join(fs.realpathSync(home), "inbound", refs[0].id, refs[0].name));
+  assert.notEqual(first.workspacePath, second.workspacePath);
+  assert.equal(fs.readFileSync(second.workspacePath, "utf8"), "second-async");
+  assert.equal(fs.statSync(first.path).mode & 0o777, 0o600);
+
+  // Concurrent async preparations for the same session & attachment do not collide on temp files or receipts.
+  const concurrent = await Promise.all([prepare(), prepare(), prepare()]);
+  for (const batch of concurrent) {
+    assert.equal(batch[0].path, first.path);
+    assert.equal(batch[0].workspacePath, first.workspacePath);
+  }
+
+  // Inbound copy preserves user/Agent edits while private copy retains original bytes.
+  fs.writeFileSync(first.workspacePath, "edited-async");
+  const prompt = attachmentPrompt("read", await prepare());
+  assert.ok(prompt.includes(first.workspacePath) && !prompt.includes(first.path));
+  assert.ok(prompt.includes("original-async") && !prompt.includes("edited-async"));
+  assert.equal(fs.readFileSync(first.workspacePath, "utf8"), "edited-async");
+
+  // History mode does not restore a deleted inbound copy once a receipt exists.
+  fs.unlinkSync(first.workspacePath);
+  const history = await prepareChatAttachmentsAsync(f.store.media, [refs[0]], session, f.profile.id, { history: true });
+  assert.equal(history[0].workspacePath, first.workspacePath);
+  assert.equal(fs.existsSync(first.workspacePath), false);
+  assert.equal(fs.readFileSync((await prepare())[0].workspacePath, "utf8"), "original-async");
+
+  // Tampered private copy is restored on re-preparation; multi-session copies stay independent.
+  const otherSession = id();
+  const [otherCopy] = await prepareChatAttachmentsAsync(f.store.media, [refs[0]], otherSession);
+  assert.notEqual(otherCopy.path, first.path);
+  assert.equal(fs.readFileSync(otherCopy.path, "utf8"), "original-async");
+  fs.writeFileSync(first.path, "tampered-copy");
+  assert.equal(fs.readFileSync(otherCopy.path, "utf8"), "original-async");
+  await prepare();
+  assert.equal(fs.readFileSync(first.path, "utf8"), "original-async");
+
+  // Symlinked inbound directory fails with UNSAFE_PATH and writes zero files outside workspace.
+  const dir = path.join(home, "inbound");
+  fs.renameSync(dir, dir + "-moved");
+  const elsewhere = fs.mkdtempSync(path.join(f.root, "outside-async-"));
+  fs.symlinkSync(elsewhere, dir);
+  await assert.rejects(prepare(), { code: "UNSAFE_PATH" });
+  await assert.rejects(deliverInboundFileAsync(f.paths, f.profile.id, refs[0], first.path), { code: "UNSAFE_PATH" });
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
+});
+
+test("deliverInboundFileAsync keeps the event loop responsive for 8 x 10 MB attachments", async t => {
+  const f = await fixture(t);
+  const rawWorkspace = path.join(f.paths.defaultWorkspaceDir, f.profile.id);
+  fs.mkdirSync(rawWorkspace, { recursive: true, mode: 0o700 });
+  const workspace = fs.realpathSync(rawWorkspace);
+  const staging = fs.mkdtempSync(path.join(f.root, "async-bench-"));
+  const payload = Buffer.alloc(10 * 1024 * 1024, 0x41);
+  const items = Array.from({ length: 8 }, (_, index) => {
+    const attachmentId = id();
+    const filePath = path.join(staging, `file-${index}.bin`);
+    fs.writeFileSync(filePath, payload, { mode: 0o600 });
+    return { attachment: { id: attachmentId, name: `file-${index}.bin`, mimeType: "application/octet-stream", size: payload.length }, filePath };
+  });
+
+  let maxLagMs = 0;
+  let ticks = 0;
+  let running = true;
+  let scheduledAt = performance.now();
+  const scheduleTick = () => {
+    setTimeout(() => {
+      const lag = performance.now() - scheduledAt - 5;
+      if (lag > maxLagMs) maxLagMs = lag;
+      ticks += 1;
+      if (running) {
+        scheduledAt = performance.now();
+        scheduleTick();
+      }
+    }, 5);
+  };
+  scheduleTick();
+
+  const delivered = [];
+  try {
+    for (const item of items) {
+      delivered.push(await deliverInboundFileAsync(workspace, item.attachment, item.filePath));
+    }
+  } finally {
+    running = false;
+  }
+
+  assert.equal(delivered.length, 8);
+  for (const target of delivered) {
+    assert.equal(fs.statSync(target).size, payload.length);
+  }
+  assert.ok(ticks > 0, "5ms timer should fire during async inbound delivery");
+  assert.ok(maxLagMs < 50, `expected event-loop timer lag < 50ms during async delivery, got ${maxLagMs.toFixed(1)}ms`);
 });

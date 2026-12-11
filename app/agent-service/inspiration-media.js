@@ -3,7 +3,12 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const { transaction } = require("./inspiration-database");
-const { atomicWritePrivateFile, readPrivateFile } = require("./private-file");
+const {
+  atomicWritePrivateFile,
+  atomicWritePrivateFileAsync,
+  readPrivateFile,
+  readPrivateFileAsync,
+} = require("./private-file");
 const { serviceError } = require("./security");
 const { PAGE_QUOTE_MIME_TYPE } = require("./page-contract");
 const { captureLocalFile, localFileError, readLocalFile } = require("./chat-local-file");
@@ -208,6 +213,24 @@ class InspirationMediaStore {
     let previous;
     try { previous = readPrivateFile(file, { maxBytes: MAX_VIDEO_BYTES }); } catch (error) { if (error.code !== "ENOENT") throw error; }
     if (!previous?.equals(data)) atomicWritePrivateFile(file, data, { trustedRoot: this.paths.trustedRoot });
+    return file;
+  }
+
+  async materializeWithDataAsync(attachment) {
+    if (attachment.local) throw localFileError();
+    this.assertAvailable([attachment]);
+    const file = this.filePath(attachment);
+    const data = Buffer.concat(this.db.prepare("SELECT data FROM inspiration_media_chunks WHERE media_id=? ORDER BY offset")
+      .all(attachment.id).map(row => Buffer.from(row.data)));
+    // Runtime tools receive only a file generated from the saved bytes, never a user-supplied path.
+    let previous;
+    try { previous = await readPrivateFileAsync(file, { maxBytes: MAX_VIDEO_BYTES }); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (!previous?.equals(data)) await atomicWritePrivateFileAsync(file, data, { trustedRoot: this.paths.trustedRoot });
+    return { file, data };
+  }
+
+  async materializeAsync(attachment) {
+    const { file } = await this.materializeWithDataAsync(attachment);
     return file;
   }
 }
