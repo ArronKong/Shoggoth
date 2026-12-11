@@ -7,10 +7,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "build", "cua-driver-manifest.json"), "utf8"));
+const manifest = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "build", "cua-driver-manifest.json"), "utf8"),
+);
 const sbom = JSON.parse(fs.readFileSync(path.join(ROOT, "build", "release-sbom.cdx.json"), "utf8"));
 const builder = fs.readFileSync(path.join(ROOT, "electron-builder.yml"), "utf8");
-const controller = fs.readFileSync(path.join(ROOT, "app", "agent-service", "computer-use-controller.js"), "utf8");
+const controller = fs.readFileSync(
+  path.join(ROOT, "app", "agent-service", "computer-use-controller.js"),
+  "utf8",
+);
 
 function sha256(target) {
   return crypto.createHash("sha256").update(fs.readFileSync(target)).digest("hex");
@@ -22,8 +27,13 @@ assert.deepEqual(manifest.architectures, ["arm64", "x86_64"]);
 const binary = path.join(ROOT, ...manifest.destination.split("/"));
 assert.equal(fs.statSync(binary).size, manifest.binarySizeBytes);
 assert.equal(sha256(binary), manifest.binarySha256);
-assert.deepEqual(execFileSync("/usr/bin/lipo", ["-archs", binary], { encoding: "utf8" })
-  .trim().split(/\s+/u).sort(), ["arm64", "x86_64"]);
+assert.deepEqual(
+  execFileSync("/usr/bin/lipo", ["-archs", binary], { encoding: "utf8" })
+    .trim()
+    .split(/\s+/u)
+    .sort(),
+  ["arm64", "x86_64"],
+);
 
 assert.equal(manifest.nodePackages.length, 4);
 assert.equal(new Set(manifest.nodePackages.map((entry) => entry.destination)).size, 4);
@@ -36,12 +46,16 @@ for (const entry of manifest.nodePackages) {
   assert.equal(packageJson.version, entry.version);
   assert.deepEqual(packageJson.os, ["darwin"]);
   assert.deepEqual(packageJson.cpu, [entry.arch]);
-  const sbomComponent = sbom.components.find((component) => (
-    component.name === entry.name && component.version === entry.version
-  ));
-  assert.equal(sbomComponent.hashes.some((hash) => (
-    hash.alg === "SHA-256" && hash.content === entry.archiveSha256
-  )), true, `${entry.name} archive hash must be in the SBOM`);
+  const sbomComponent = sbom.components.find(
+    (component) => component.name === entry.name && component.version === entry.version,
+  );
+  assert.equal(
+    sbomComponent.hashes.some(
+      (hash) => hash.alg === "SHA-256" && hash.content === entry.archiveSha256,
+    ),
+    true,
+    `${entry.name} archive hash must be in the SBOM`,
+  );
 }
 
 assert.match(builder, /from: \.vendor\/cua\/node-modules\/\$\{arch\}\/node_modules/u);
@@ -59,6 +73,9 @@ for (const file of [
   "resources/legal/CUA-LICENSE.md",
   "resources/legal/CUA-NOTICE.md",
   "resources/legal/THIRD-PARTY-NOTICES.md",
-]) assert.equal(fs.statSync(path.join(ROOT, file)).isFile(), true);
+])
+  assert.equal(fs.statSync(path.join(ROOT, file)).isFile(), true);
 
-console.log("Cua release supply-chain unit: PASS (binary, 4 native packages, SBOM, licenses, no self-update)");
+console.log(
+  "Cua release supply-chain unit: PASS (binary, 4 native packages, SBOM, licenses, no self-update)",
+);

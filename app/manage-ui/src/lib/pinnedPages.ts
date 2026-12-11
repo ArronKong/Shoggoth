@@ -13,11 +13,19 @@ function readPin(id: string): PagePin | null {
   if (!isPageId(id)) return null;
   try {
     const pin = JSON.parse(localStorage.getItem(PREFIX + id) || "null");
-    if (pin && typeof pin.title === "string" && pin.title.trim() && Number.isSafeInteger(pin.pinnedAt)
-      && Number.isSafeInteger(pin.revision) && pin.revision > 0) {
+    if (
+      pin &&
+      typeof pin.title === "string" &&
+      pin.title.trim() &&
+      Number.isSafeInteger(pin.pinnedAt) &&
+      Number.isSafeInteger(pin.revision) &&
+      pin.revision > 0
+    ) {
       return { id, title: pin.title, revision: pin.revision, pinnedAt: pin.pinnedAt };
     }
-  } catch { /* A damaged shortcut must not prevent opening the navigation. */ }
+  } catch {
+    /* A damaged shortcut must not prevent opening the navigation. */
+  }
   return null;
 }
 
@@ -25,17 +33,27 @@ function readOrder(): string[] {
   try {
     const ids = JSON.parse(localStorage.getItem(ORDER) || "[]");
     return Array.isArray(ids) ? ids.filter(isPageId) : [];
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
 function listPins(): PagePin[] {
   try {
     const positions = new Map(readOrder().map((id, index) => [id, index]));
-    return Object.keys(localStorage).filter(key => key.startsWith(PREFIX))
-      .map(key => readPin(key.slice(PREFIX.length))).filter((pin): pin is PagePin => !!pin)
-      .sort((a, b) => (positions.get(a.id) ?? positions.size) - (positions.get(b.id) ?? positions.size)
-        || a.pinnedAt - b.pinnedAt || a.id.localeCompare(b.id));
-  } catch { return []; }
+    return Object.keys(localStorage)
+      .filter((key) => key.startsWith(PREFIX))
+      .map((key) => readPin(key.slice(PREFIX.length)))
+      .filter((pin): pin is PagePin => !!pin)
+      .sort(
+        (a, b) =>
+          (positions.get(a.id) ?? positions.size) - (positions.get(b.id) ?? positions.size) ||
+          a.pinnedAt - b.pinnedAt ||
+          a.id.localeCompare(b.id),
+      );
+  } catch {
+    return [];
+  }
 }
 
 export function usePinnedPages() {
@@ -81,20 +99,24 @@ export function setPagePinned(page: PageMetadata, pinned: boolean) {
   if (pinned) {
     const previous = readPin(page.id);
     const pin = previous && previous.revision > page.revision ? previous : page;
-    localStorage.setItem(PREFIX + page.id, JSON.stringify({ ...pin, pinnedAt: previous?.pinnedAt ?? Date.now() }));
+    localStorage.setItem(
+      PREFIX + page.id,
+      JSON.stringify({ ...pin, pinnedAt: previous?.pinnedAt ?? Date.now() }),
+    );
     added = !previous;
   } else {
     localStorage.removeItem(PREFIX + page.id);
     const ids = readOrder();
-    if (ids.includes(page.id)) localStorage.setItem(ORDER, JSON.stringify(ids.filter(id => id !== page.id)));
+    if (ids.includes(page.id))
+      localStorage.setItem(ORDER, JSON.stringify(ids.filter((id) => id !== page.id)));
   }
   window.dispatchEvent(new CustomEvent(CHANGED, { detail: added ? page.id : undefined }));
 }
 
 export function movePinnedPage(id: string, target: string, after: boolean) {
-  const ids = listPins().map(page => page.id);
+  const ids = listPins().map((page) => page.id);
   if (id === target || !ids.includes(id) || !ids.includes(target)) return;
-  const next = ids.filter(item => item !== id);
+  const next = ids.filter((item) => item !== id);
   next.splice(next.indexOf(target) + Number(after), 0, id);
   localStorage.setItem(ORDER, JSON.stringify(next));
   window.dispatchEvent(new Event(CHANGED));
@@ -103,6 +125,10 @@ export function movePinnedPage(id: string, target: string, after: boolean) {
 export function updatePinnedPageMetadata(page: PageMetadata) {
   const previous = readPin(page.id);
   if (previous && page.revision > previous.revision) {
-    try { setPagePinned(page, true); } catch { /* Keep the last saved navigation label. */ }
+    try {
+      setPagePinned(page, true);
+    } catch {
+      /* Keep the last saved navigation label. */
+    }
   }
 }

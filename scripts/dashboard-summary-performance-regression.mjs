@@ -13,7 +13,9 @@ let cronCalls = 0;
 let cronStarted = false;
 let usageStarted = false;
 let release;
-const concurrentStart = new Promise((resolve) => { release = resolve; });
+const concurrentStart = new Promise((resolve) => {
+  release = resolve;
+});
 const markStarted = (kind) => {
   if (kind === "cron") cronStarted = true;
   if (kind === "usage") usageStarted = true;
@@ -29,10 +31,12 @@ const backend = {
     cronCalls++;
     markStarted("cron");
     await concurrentStart;
-    return { runs: [
-      { backendId: "stub", jobId: "older", startedAt: sinceMs + 1, status: "error" },
-      { backendId: "stub", jobId: "newer", startedAt: sinceMs + 2, status: "ok" },
-    ] };
+    return {
+      runs: [
+        { backendId: "stub", jobId: "older", startedAt: sinceMs + 1, status: "error" },
+        { backendId: "stub", jobId: "newer", startedAt: sinceMs + 2, status: "ok" },
+      ],
+    };
   },
   getRecentKanbanActivities: async () => ({ supported: false, reason: "unsupported", items: [] }),
   getRunningWork: async () => ({ supported: true, items: [] }),
@@ -50,7 +54,9 @@ registry.register(backend);
 
 const summary = await Promise.race([
   registry.getDashboardSummary({ sinceMs, runsLimit: 1 }),
-  new Promise((_, reject) => setTimeout(() => reject(new Error("Dashboard 独立数据源未并发启动")), 500)),
+  new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("Dashboard 独立数据源未并发启动")), 500),
+  ),
 ]);
 
 assert.equal(cronCalls, 1, "Dashboard summary 不应重复调用 getRecentCronRuns");
@@ -68,17 +74,25 @@ fallbackRegistry.register({
   ...backend,
   id: "fallback",
   getStatus: async () => ({ id: "fallback", name: "Fallback", connected: true, info: {} }),
-  getRecentCronRuns: async () => ({ runs: [
-    { backendId: "fallback", jobId: "fallback-run", startedAt: sinceMs + 3, status: "ok" },
-  ] }),
+  getRecentCronRuns: async () => ({
+    runs: [{ backendId: "fallback", jobId: "fallback-run", startedAt: sinceMs + 3, status: "ok" }],
+  }),
 });
-fallbackRegistry.getDashboardActivityData = async () => { throw new Error("synthetic activity failure"); };
+fallbackRegistry.getDashboardActivityData = async () => {
+  throw new Error("synthetic activity failure");
+};
 const fallback = await fallbackRegistry.getDashboardSummary({ sinceMs, runsLimit: 1 });
-assert.equal(fallback.runs[0]?.jobId, "fallback-run", "活动层整体失败时 summary 回退到独立 cron 读取");
+assert.equal(
+  fallback.runs[0]?.jobId,
+  "fallback-run",
+  "活动层整体失败时 summary 回退到独立 cron 读取",
+);
 assert.equal(fallback.activityPage, undefined);
 
 let releaseSlowUsage;
-const slowUsage = new Promise((resolve) => { releaseSlowUsage = resolve; });
+const slowUsage = new Promise((resolve) => {
+  releaseSlowUsage = resolve;
+});
 const boundedRegistry = new BackendRegistry();
 boundedRegistry.register({
   ...backend,
@@ -90,9 +104,12 @@ boundedRegistry.register({
 mock.timers.enable({ apis: ["setTimeout"] });
 try {
   let settled = false;
-  const bounded = boundedRegistry.getDashboardSummary({ sinceMs }).then(value => { settled = true; return value; });
+  const bounded = boundedRegistry.getDashboardSummary({ sinceMs }).then((value) => {
+    settled = true;
+    return value;
+  });
   mock.timers.tick(4_999);
-  await new Promise(resolve => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(settled, false, "旧聚合接口应给慢用量保留 5 秒预算");
   mock.timers.tick(1);
   assert.deepEqual((await bounded).usage, [{ backend: "slow-usage", error: "pending" }]);
@@ -106,22 +123,43 @@ assert.equal(warmed.usage[0]?.today?.totalTokens, 7, "后台预热完成后下�
 
 let finishUsage;
 let finishFiles;
-const heldUsage = new Promise(resolve => { finishUsage = resolve; });
-const heldFiles = new Promise(resolve => { finishFiles = resolve; });
+const heldUsage = new Promise((resolve) => {
+  finishUsage = resolve;
+});
+const heldFiles = new Promise((resolve) => {
+  finishFiles = resolve;
+});
 const isolated = new BackendRegistry();
 const calls = [];
 let latestJob = "old";
 isolated.register({
   ...backend,
-  getStatus: async () => { calls.push("status"); return new Promise(() => {}); },
-  getRunningWork: async () => { calls.push("running"); return new Promise(() => {}); },
-  getPendingApprovals: async () => { calls.push("approvals"); return new Promise(() => {}); },
+  getStatus: async () => {
+    calls.push("status");
+    return new Promise(() => {});
+  },
+  getRunningWork: async () => {
+    calls.push("running");
+    return new Promise(() => {});
+  },
+  getPendingApprovals: async () => {
+    calls.push("approvals");
+    return new Promise(() => {});
+  },
   getRecentCronRuns: async () => {
     calls.push("cron");
-    return { runs: [{ backendId: backend.id, jobId: latestJob, startedAt: sinceMs + 1, status: "ok" }] };
+    return {
+      runs: [{ backendId: backend.id, jobId: latestJob, startedAt: sinceMs + 1, status: "ok" }],
+    };
   },
-  getUsageSeries: range => { calls.push(range); return heldUsage; },
-  getRecentArtifacts: () => { calls.push("files"); return heldFiles; },
+  getUsageSeries: (range) => {
+    calls.push(range);
+    return heldUsage;
+  },
+  getRecentArtifacts: () => {
+    calls.push("files");
+    return heldFiles;
+  },
 });
 await isolated.getDashboardActivityPage({ sinceMs });
 assert.deepEqual(calls.splice(0), ["cron"]);
@@ -132,15 +170,18 @@ const [freshActivity, sameRead] = await Promise.all([
   isolated.getDashboardSection("activity", { sinceMs }),
   isolated.getDashboardSection("activity", { sinceMs }),
 ]);
-assert.deepEqual(calls, ["today", "7d", "files", "cron"],
-  "活动分区重读并共享在途计算，分区接口不探测状态、运行记录或审批");
+assert.deepEqual(
+  calls,
+  ["today", "7d", "files", "cron"],
+  "活动分区重读并共享在途计算，分区接口不探测状态、运行记录或审批",
+);
 assert.deepEqual(freshActivity.status, [{ id: backend.id, name: backend.name }]);
 assert.equal(freshActivity.activityPage.items[0].run.jobId, "new");
 assert.deepEqual(sameRead.activityPage.items, freshActivity.activityPage.items);
 assert.equal(freshActivity.taskStats.total.ok, 1);
 const firstPage = await isolated.getDashboardActivityPage({ sinceMs });
 assert.deepEqual(firstPage.items, freshActivity.activityPage.items, "分页共享新首屏的活动快照");
-assert.equal(calls.filter(value => value === "cron").length, 1);
+assert.equal(calls.filter((value) => value === "cron").length, 1);
 const trend = { date: "2026-11-09", totalTokens: 13, totalCost: 1 };
 finishUsage({ totals: { totalTokens: 19, totalCost: 2 }, daily: [trend] });
 const metrics = await usageSection;
@@ -151,21 +192,41 @@ assert.equal((await filesSection).artifacts[0].supported, true);
 
 const liveRegistry = new BackendRegistry();
 const liveCalls = [];
-const expensive = async () => { throw new Error('Live polling must not fetch history, usage or artifacts'); };
-liveRegistry.register({ ...backend, id: 'live',
-  getRecentCronRuns: expensive, getUsageSeries: expensive, getRecentArtifacts: expensive,
-  getRunningWork: async () => { liveCalls.push('running'); return { supported: true, items: [{ id: 'live-run', kind: 'inspiration' }] }; },
-  getPendingApprovals: async () => { liveCalls.push('approvals'); return { supported: true, items: [{ id: 'live-request', runId: 'live-run' }] }; },
+const expensive = async () => {
+  throw new Error("Live polling must not fetch history, usage or artifacts");
+};
+liveRegistry.register({
+  ...backend,
+  id: "live",
+  getRecentCronRuns: expensive,
+  getUsageSeries: expensive,
+  getRecentArtifacts: expensive,
+  getRunningWork: async () => {
+    liveCalls.push("running");
+    return { supported: true, items: [{ id: "live-run", kind: "inspiration" }] };
+  },
+  getPendingApprovals: async () => {
+    liveCalls.push("approvals");
+    return { supported: true, items: [{ id: "live-request", runId: "live-run" }] };
+  },
 });
 const live = await liveRegistry.getDashboardLiveWork();
-assert.deepEqual(liveCalls.sort(), ['approvals', 'running']);
-assert.equal(live.running[0].backend, 'live');
-assert.equal(live.running[0].items[0].id, 'live-run');
-assert.equal(live.approvals[0].items[0].runId, 'live-run');
+assert.deepEqual(liveCalls.sort(), ["approvals", "running"]);
+assert.equal(live.running[0].backend, "live");
+assert.equal(live.running[0].items[0].id, "live-run");
+assert.equal(live.approvals[0].items[0].runId, "live-run");
 assert.ok(live.generatedAt > 0);
 assert.equal(live.usage, undefined);
-liveRegistry.register({ ...backend, id: 'failing', getRunningWork: async () => { throw new Error('synthetic live failure'); } });
+liveRegistry.register({
+  ...backend,
+  id: "failing",
+  getRunningWork: async () => {
+    throw new Error("synthetic live failure");
+  },
+});
 const partialLive = await liveRegistry.getDashboardLiveWork();
-assert.equal(partialLive.running.find(section => section.backend === 'failing').reason, 'error');
-assert.equal(partialLive.running.find(section => section.backend === 'live').items.length, 1);
-console.log("PASS dashboard summary, independent sections, activity freshness, usage trends and live-state isolation");
+assert.equal(partialLive.running.find((section) => section.backend === "failing").reason, "error");
+assert.equal(partialLive.running.find((section) => section.backend === "live").items.length, 1);
+console.log(
+  "PASS dashboard summary, independent sections, activity freshness, usage trends and live-state isolation",
+);

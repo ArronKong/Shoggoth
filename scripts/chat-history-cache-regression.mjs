@@ -9,15 +9,28 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const uiRoot = path.join(root, "app/manage-ui");
 const source = path.join(uiRoot, "src/lib/chatHistoryCache.ts");
-if (!fs.existsSync(source)) { console.error("FAIL missing chatHistoryCache module"); process.exit(1); }
+if (!fs.existsSync(source)) {
+  console.error("FAIL missing chatHistoryCache module");
+  process.exit(1);
+}
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "chat-history-cache-"));
 try {
   const bundle = path.join(temp, "cache.mjs");
   // Read-only before/after comparison without replacing dirty workspace files.
   const sourceRef = process.env.CHAT_CACHE_SOURCE_REF;
   const cacheSource = sourceRef ? path.join(temp, "baseline.ts") : source;
-  if (sourceRef) fs.writeFileSync(cacheSource, execFileSync("git", ["show", `${sourceRef}:app/manage-ui/src/lib/chatHistoryCache.ts`], { cwd: root }));
-  execFileSync(path.join(uiRoot, "node_modules/.bin/esbuild"), [cacheSource, "--bundle", "--platform=browser", "--format=esm", `--outfile=${bundle}`], { stdio: "pipe" });
+  if (sourceRef)
+    fs.writeFileSync(
+      cacheSource,
+      execFileSync("git", ["show", `${sourceRef}:app/manage-ui/src/lib/chatHistoryCache.ts`], {
+        cwd: root,
+      }),
+    );
+  execFileSync(
+    path.join(uiRoot, "node_modules/.bin/esbuild"),
+    [cacheSource, "--bundle", "--platform=browser", "--format=esm", `--outfile=${bundle}`],
+    { stdio: "pipe" },
+  );
   const renderer = `(async () => {
     const fail = (message) => { throw new Error(message); };
     const equal = (actual, expected, message) => actual === expected || fail(message + ": " + actual);
@@ -88,11 +101,21 @@ try {
     equal(await api.getCachedChatHistory("lru-scope", "agent:lru-1:main"), undefined, "post-clear capacity eviction removes the true LRU entry");
   })()`;
   const page = path.join(temp, "index.html");
-  fs.writeFileSync(page, "<!doctype html><meta charset=\"utf-8\"><title>cache</title>");
+  fs.writeFileSync(page, '<!doctype html><meta charset="utf-8"><title>cache</title>');
   const fixture = path.join(temp, "fixture.mjs");
-  fs.writeFileSync(fixture, `import { app, BrowserWindow } from "electron";
+  fs.writeFileSync(
+    fixture,
+    `import { app, BrowserWindow } from "electron";
 app.setPath("userData", ${JSON.stringify(path.join(temp, "profile"))});
-app.whenReady().then(async () => { const window = new BrowserWindow({ show: false, webPreferences: { contextIsolation: false, sandbox: false } }); window.webContents.on("console-message", (_event, _level, message) => console.log(message)); try { await window.loadFile(${JSON.stringify(page)}); await window.webContents.executeJavaScript(${JSON.stringify(renderer)}); console.log("chat history cache regression: PASS"); } finally { window.destroy(); app.quit(); } }).catch((error) => { console.error(error); app.exit(1); });`);
-  const result = spawnSync(path.join(root, "node_modules/.bin/electron"), [fixture], { encoding: "utf8", env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" } });
-  process.stdout.write(result.stdout); process.stderr.write(result.stderr); assert.equal(result.status, 0, "Electron IndexedDB fixture failed");
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+app.whenReady().then(async () => { const window = new BrowserWindow({ show: false, webPreferences: { contextIsolation: false, sandbox: false } }); window.webContents.on("console-message", (_event, _level, message) => console.log(message)); try { await window.loadFile(${JSON.stringify(page)}); await window.webContents.executeJavaScript(${JSON.stringify(renderer)}); console.log("chat history cache regression: PASS"); } finally { window.destroy(); app.quit(); } }).catch((error) => { console.error(error); app.exit(1); });`,
+  );
+  const result = spawnSync(path.join(root, "node_modules/.bin/electron"), [fixture], {
+    encoding: "utf8",
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+  });
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  assert.equal(result.status, 0, "Electron IndexedDB fixture failed");
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

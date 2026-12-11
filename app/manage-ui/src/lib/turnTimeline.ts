@@ -18,8 +18,14 @@ export function validPluginAppCallId(value: unknown): string | undefined {
 }
 
 export type TurnPrompt = {
-  kind: string; requestId?: string; question?: string; command?: string; description?: string; choices?: string[];
-  title?: string; message?: string;
+  kind: string;
+  requestId?: string;
+  question?: string;
+  command?: string;
+  description?: string;
+  choices?: string[];
+  title?: string;
+  message?: string;
 };
 
 export type TurnEvent =
@@ -53,17 +59,50 @@ export type TurnEvent =
   | { kind: "promptAnswer"; requestId?: string; choice?: string } // 合成:用户已应答
   | { kind: "error"; message: string }
   | { kind: "aborted"; message?: string } // OpenClaw chat state:"aborted"(用户停止/超时);message = 线上 errorMessage
-  | { kind: "toolTiming"; toolCallId: string; startedAt?: number; endedAt?: number; failed?: boolean; error?: string } // OpenClaw stream:"item"(kind:"tool") 的服务端毫秒起止
+  | {
+      kind: "toolTiming";
+      toolCallId: string;
+      startedAt?: number;
+      endedAt?: number;
+      failed?: boolean;
+      error?: string;
+    } // OpenClaw stream:"item"(kind:"tool") 的服务端毫秒起止
   | {
       kind: "final";
       text: string;
       errored?: boolean;
-      meta?: { usage?: { input?: number; output?: number; contextUsed?: number; contextMax?: number; contextPercent?: number }; model?: string };
+      meta?: {
+        usage?: {
+          input?: number;
+          output?: number;
+          contextUsed?: number;
+          contextMax?: number;
+          contextPercent?: number;
+        };
+        model?: string;
+      };
     };
 
-export type StepKind = "user" | "thinking" | "tool" | "text" | "plan" | "prompt" | "status" | "error" | "final";
+export type StepKind =
+  | "user"
+  | "thinking"
+  | "tool"
+  | "text"
+  | "plan"
+  | "prompt"
+  | "status"
+  | "error"
+  | "final";
 export type StepStatus = "running" | "ok" | "error" | "pending" | "aborted";
-export type ToolCategory = "gather" | "read" | "execute" | "message" | "workboard" | "cron" | "inspiration" | "other";
+export type ToolCategory =
+  | "gather"
+  | "read"
+  | "execute"
+  | "message"
+  | "workboard"
+  | "cron"
+  | "inspiration"
+  | "other";
 
 export interface TurnStep {
   subagent?: import("./chatSubagentActivity").SubagentProgress;
@@ -97,7 +136,13 @@ export interface TurnStep {
   statusKind?: string;
   startupWait?: import("./chatRunWait").ChatRunWaitState; // transient presentation only; never persisted as an activity
   model?: string;
-  usage?: { input?: number; output?: number; contextUsed?: number; contextMax?: number; contextPercent?: number };
+  usage?: {
+    input?: number;
+    output?: number;
+    contextUsed?: number;
+    contextMax?: number;
+    contextPercent?: number;
+  };
 }
 
 export interface TurnTimelineState {
@@ -110,7 +155,14 @@ export interface TurnTimelineState {
 }
 
 export function createTimeline(opts?: { deriveDurations?: boolean }): TurnTimelineState {
-  return { steps: [], status: "idle", deriveDurations: opts?.deriveDurations !== false, thinkingSealed: "", answerSealed: "", nextId: 1 };
+  return {
+    steps: [],
+    status: "idle",
+    deriveDurations: opts?.deriveDurations !== false,
+    thinkingSealed: "",
+    answerSealed: "",
+    nextId: 1,
+  };
 }
 
 // ---- 工具名归并与分类 -------------------------------------------------------
@@ -267,7 +319,20 @@ export function capText(v: unknown): { text: string; truncated: boolean } {
 
 // Language-neutral argument excerpt retained for diagnostic callers.
 // Compact activity surfaces use toolActivityTitle instead of raw arguments.
-const PRIMARY_ARG_KEYS = ["command", "path", "file_path", "filePath", "url", "query", "pattern", "name", "message", "title", "summary", "server"];
+const PRIMARY_ARG_KEYS = [
+  "command",
+  "path",
+  "file_path",
+  "filePath",
+  "url",
+  "query",
+  "pattern",
+  "name",
+  "message",
+  "title",
+  "summary",
+  "server",
+];
 
 function compactPath(value: string): string {
   const managed = /\/shoggoth-core\/workspaces\/[^/]+\/(.+)$/u.exec(value);
@@ -299,19 +364,47 @@ function primaryArgText(key: string, value: string): string {
 
 // Display aliases are deliberately separate from capability/approval matching.
 const ACTIVITY_ALIASES: Record<string, string> = {
-  exec_command: "exec", run_shell_command: "exec", execute_bash: "exec", shell: "exec", execute: "exec", fetch: "web_fetch",
+  exec_command: "exec",
+  run_shell_command: "exec",
+  execute_bash: "exec",
+  shell: "exec",
+  execute: "exec",
+  fetch: "web_fetch",
   "terminal command": "exec",
-  readfile: "read_file", view_image: "image_view", notebookedit: "edit", write_to_file: "write_file", replace_file_content: "edit",
-  multi_replace_file_content: "edit", edit_file: "edit", multiedit: "edit",
-  grep_search: "grep", glob: "find", find_by_name: "find", list_dir: "ls",
-  browse_page: "web_fetch", todo_list: "update_plan", process_manage: "process", cronjob_manage: "cronjob",
+  readfile: "read_file",
+  view_image: "image_view",
+  notebookedit: "edit",
+  write_to_file: "write_file",
+  replace_file_content: "edit",
+  multi_replace_file_content: "edit",
+  edit_file: "edit",
+  multiedit: "edit",
+  grep_search: "grep",
+  glob: "find",
+  find_by_name: "find",
+  list_dir: "ls",
+  browse_page: "web_fetch",
+  todo_list: "update_plan",
+  process_manage: "process",
+  cronjob_manage: "cronjob",
   automations: "cron",
-  spawnagent: "spawn_agent", sendinput: "send_input", resumeagent: "resume_agent", closeagent: "close_agent",
+  spawnagent: "spawn_agent",
+  sendinput: "send_input",
+  resumeagent: "resume_agent",
+  closeagent: "close_agent",
 };
 
 function activityCommand(args: Record<string, unknown>): string | undefined {
-  return [args.command, args.cmd, args.CommandLine, args.command_line, args.commandLine, args.Command]
-    .find((value): value is string => typeof value === "string" && !!value.trim())?.trim();
+  return [
+    args.command,
+    args.cmd,
+    args.CommandLine,
+    args.command_line,
+    args.commandLine,
+    args.Command,
+  ]
+    .find((value): value is string => typeof value === "string" && !!value.trim())
+    ?.trim();
 }
 
 function activityToolName(name?: string, args?: unknown): string {
@@ -323,9 +416,14 @@ function activityToolName(name?: string, args?: unknown): string {
   if (args && typeof args === "object" && !Array.isArray(args)) {
     const a = args as Record<string, unknown>;
     const command = activityCommand(a);
-    if (!tool.startsWith("mcp__") && !tool.includes("/") && a.nativeToolKind === "execute") return "exec";
-    if (command && !tool.startsWith("mcp__") && (tool === "tool"
-      || rawName.replace(/\s+/gu, " ") === command.replace(/\s+/gu, " ").trim())) return "exec";
+    if (!tool.startsWith("mcp__") && !tool.includes("/") && a.nativeToolKind === "execute")
+      return "exec";
+    if (
+      command &&
+      !tool.startsWith("mcp__") &&
+      (tool === "tool" || rawName.replace(/\s+/gu, " ") === command.replace(/\s+/gu, " ").trim())
+    )
+      return "exec";
   }
   return ACTIVITY_ALIASES[tool] ?? tool;
 }
@@ -339,7 +437,9 @@ export function toolActionTitle(name?: string, args?: unknown): string {
   const a = args as Record<string, unknown>;
   const toolId = productActivityTool(name);
   const actionTitle = (value: unknown) => {
-    if (typeof value !== "string" || value.length > 120 || /[\u0000-\u001f\u007f]/u.test(value)) return "";
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+    if (typeof value !== "string" || value.length > 120 || /[\u0000-\u001f\u007f]/u.test(value))
+      return "";
     const title = value.trim();
     const titleId = productActivityTool(title);
     // Antigravity can pass the flattened MCP identifier as its title. Check at
@@ -358,8 +458,13 @@ export function toolActionTitle(name?: string, args?: unknown): string {
   const command = activityCommand(a)?.replace(/\s+/gu, " ");
   // ACP may title an execution with the command itself. That belongs in the
   // expanded arguments, while the headline uses its localized action type.
-  if (native && command && name?.replace(/\s+/gu, " ").trim() === command
-    && command.startsWith(native.replace(/\s+/gu, " "))) return "";
+  if (
+    native &&
+    command &&
+    name?.replace(/\s+/gu, " ").trim() === command &&
+    command.startsWith(native.replace(/\s+/gu, " "))
+  )
+    return "";
   return native;
 }
 
@@ -369,7 +474,8 @@ export function summarizeArgs(name?: string, args?: unknown): string {
   const actionTitle = toolActionTitle(name, args);
   if (actionTitle) return actionTitle.length > 90 ? actionTitle.slice(0, 90) + "…" : actionTitle;
   // Language-neutral: the step label already says what kind of action it is.
-  if (canonicalToolName(name ?? "") === "web_search" && typeof a.query === "string") return `"${a.query}"`;
+  if (canonicalToolName(name ?? "") === "web_search" && typeof a.query === "string")
+    return `"${a.query}"`;
   if (canonicalToolName(name ?? "") === "web_fetch" && typeof a.url === "string") return a.url;
   for (const k of PRIMARY_ARG_KEYS) {
     const v = a[k];
@@ -391,7 +497,8 @@ function productActivityTool(name: string | undefined): string | undefined {
   let bare = raw.replace(/^(?:mcp__shoggoth__|shoggoth__|shoggoth\/)/u, "");
   // OpenCode flattens the server prefix with one underscore. These two names
   // already contain Shoggoth as part of the product tool's own identity.
-  if (!["shoggoth_capability_search", "shoggoth_plugin_call"].includes(bare)) bare = bare.replace(/^shoggoth_/u, "");
+  if (!["shoggoth_capability_search", "shoggoth_plugin_call"].includes(bare))
+    bare = bare.replace(/^shoggoth_/u, "");
   return /^[a-z][a-z0-9_]*$/u.test(bare) ? bare : undefined;
 }
 
@@ -401,10 +508,15 @@ export function mergeToolArgs(current: unknown, incoming: unknown): unknown {
   if (incoming === undefined) return current;
   const record = (value: unknown): Record<string, unknown> | undefined => {
     if (typeof value === "string" && value.trimStart().startsWith("{")) {
-      try { value = JSON.parse(value); } catch { return undefined; }
+      try {
+        value = JSON.parse(value);
+      } catch {
+        return undefined;
+      }
     }
     return value && typeof value === "object" && !Array.isArray(value)
-      ? value as Record<string, unknown> : undefined;
+      ? (value as Record<string, unknown>)
+      : undefined;
   };
   const prior = record(current);
   const next = record(incoming);
@@ -417,47 +529,94 @@ export function toolResultFailed(result: unknown, isError?: boolean): boolean {
   if (typeof isError === "boolean") return isError;
   let value = result;
   if (typeof value === "string" && value.trimStart().startsWith("{")) {
-    try { value = JSON.parse(value); } catch { return false; }
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return false;
+    }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const data = value as Record<string, unknown>;
-  return data.isError === true || data.is_error === true || data.status === "error"
-    || data.status === "failed" || data.success === false;
+  return (
+    data.isError === true ||
+    data.is_error === true ||
+    data.status === "error" ||
+    data.status === "failed" ||
+    data.success === false
+  );
 }
 
 const ACTIVITY_ACTIONS: Record<string, string> = {
-  read: "readFile", read_file: "readFile", image_view: "viewImage",
-  write: "writeFile", write_file: "writeFile", edit: "editFile", patch: "editFile",
-  apply_patch: "editFile", file_change: "editFile", ls: "listDirectory",
-  find: "findFiles", grep: "searchFiles", search_files: "searchFiles",
-  web_search: "webSearch", x_search: "xSearch", x_semantic_search: "xSemanticSearch",
-  x_keyword_search: "xKeywordSearch", x_thread_fetch: "xThread", web_fetch: "openPage", web_extract: "openPage",
+  read: "readFile",
+  read_file: "readFile",
+  image_view: "viewImage",
+  write: "writeFile",
+  write_file: "writeFile",
+  edit: "editFile",
+  patch: "editFile",
+  apply_patch: "editFile",
+  file_change: "editFile",
+  ls: "listDirectory",
+  find: "findFiles",
+  grep: "searchFiles",
+  search_files: "searchFiles",
+  web_search: "webSearch",
+  x_search: "xSearch",
+  x_semantic_search: "xSemanticSearch",
+  x_keyword_search: "xKeywordSearch",
+  x_thread_fetch: "xThread",
+  web_fetch: "openPage",
+  web_extract: "openPage",
   search: "searchContent",
   browser_navigate: "navigatePage",
-  process: "process", update_plan: "plan", todo: "plan", todowrite: "plan",
+  process: "process",
+  update_plan: "plan",
+  todo: "plan",
+  todowrite: "plan",
   search_tool: "findTools",
-  message: "message", sessions_send: "message", delegate_task: "delegate", task: "delegate",
+  message: "message",
+  sessions_send: "message",
+  delegate_task: "delegate",
+  task: "delegate",
 };
 
 /** A compact activity headline, never a raw command, result, or JSON payload.
  * Labels describe the requested action; status remains a separate, factual field.
  * All backends use this after their normal argument projection/redaction. */
-export function toolActivityTitle(name: string | undefined, args: unknown, t: ActivityTranslate, wrapperDepth = 0): string {
+export function toolActivityTitle(
+  name: string | undefined,
+  args: unknown,
+  t: ActivityTranslate,
+  wrapperDepth = 0,
+): string {
   const short = (value: string, max = 90) => {
     const text = value.replace(/\s+/gu, " ").trim();
     return text.length > max ? `${text.slice(0, max)}…` : text;
   };
   let input = args;
   if (typeof input === "string" && input.trimStart().startsWith("{")) {
-    try { input = JSON.parse(input); } catch { /* A raw command is also valid. */ }
+    try {
+      input = JSON.parse(input);
+    } catch {
+      /* A raw command is also valid. */
+    }
   }
-  const a = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-  const first = (...keys: string[]) => keys.map(key => a[key]).find((value): value is string => typeof value === "string" && Boolean(value.trim()))?.trim();
+  const a =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  const first = (...keys: string[]) =>
+    keys
+      .map((key) => a[key])
+      .find((value): value is string => typeof value === "string" && Boolean(value.trim()))
+      ?.trim();
   const tool = activityToolName(name, a);
   const explicit = toolActionTitle(name, a);
   if (explicit) return short(explicit);
-  const action = (key: string, values?: Record<string, unknown>) => t(`turnLab.activity.${key}`, values);
-  const withTarget = (key: string, target?: string) => short(target ? `${action(key)} · ${target}` : action(key));
+  const action = (key: string, values?: Record<string, unknown>) =>
+    t(`turnLab.activity.${key}`, values);
+  const withTarget = (key: string, target?: string) =>
+    short(target ? `${action(key)} · ${target}` : action(key));
   const translated = (key: string) => {
     const text = t(key, { defaultValue: "" });
     return text && text !== key ? text : "";
@@ -466,20 +625,28 @@ export function toolActivityTitle(name: string | undefined, args: unknown, t: Ac
   // wrappers for its headline, without changing identity, pairing, or statuses.
   if (wrapperDepth < 2) {
     const rawName = name?.trim().toLowerCase();
-    if (["call_mcp_tool", "use_tool", "callmcptool", "usetool", "tool_call"].includes(rawName || "")) {
+    if (
+      ["call_mcp_tool", "use_tool", "callmcptool", "usetool", "tool_call"].includes(rawName || "")
+    ) {
       const referenced = first("toolName", "tool_name", "tool", "name");
       const server = first("server", "serverName", "server_name")?.toLowerCase();
       const scoped = referenced && /^(?:mcp__shoggoth__|shoggoth__|shoggoth\/)/iu.test(referenced);
       if (referenced && (scoped || server === "shoggoth" || rawName === "tool_call")) {
-        const nested = [a.arguments, a.args, a.parameters, a.input]
-          .find(value => value && typeof value === "object" && !Array.isArray(value));
+        const nested = [a.arguments, a.args, a.parameters, a.input].find(
+          (value) => value && typeof value === "object" && !Array.isArray(value),
+        );
         return toolActivityTitle(referenced, nested || a, t, wrapperDepth + 1);
       }
       if (rawName === "tool_call" && Array.isArray(a.calls) && a.calls.length) {
-        const titles = a.calls.slice(0, 2).map(call => {
-          const value = call && typeof call === "object" ? call as Record<string, unknown> : {};
+        const titles = a.calls.slice(0, 2).map((call) => {
+          const value = call && typeof call === "object" ? (call as Record<string, unknown>) : {};
           const callName = typeof value.name === "string" ? value.name : undefined;
-          return toolActivityTitle(callName, value.arguments || value.args || value.parameters, t, wrapperDepth + 1);
+          return toolActivityTitle(
+            callName,
+            value.arguments || value.args || value.parameters,
+            t,
+            wrapperDepth + 1,
+          );
         });
         return short(`${action("batchTools", { count: a.calls.length })} · ${titles.join(" / ")}`);
       }
@@ -505,29 +672,49 @@ export function toolActivityTitle(name: string | undefined, args: unknown, t: Ac
   }
 
   const operation = first("action", "operation");
-  if (operation && /^[a-z_.-]+$/u.test(operation)
-    && ["process", "cron", "cronjob", "browser", "gateway", "message", "memory", "subagents", "terminal"].includes(tool)) {
-    const operationTitle = translated(`turnLab.operations.${tool}.${operation.replace(/[.-]/gu, "_")}`);
+  if (
+    operation &&
+    /^[a-z_.-]+$/u.test(operation) &&
+    [
+      "process",
+      "cron",
+      "cronjob",
+      "browser",
+      "gateway",
+      "message",
+      "memory",
+      "subagents",
+      "terminal",
+    ].includes(tool)
+  ) {
+    const operationTitle = translated(
+      `turnLab.operations.${tool}.${operation.replace(/[.-]/gu, "_")}`,
+    );
     if (operationTitle) return short(operationTitle);
     const familyTitle = translated(`turnLab.builtinTools.${tool}`);
     if (familyTitle) return short(familyTitle);
   }
 
   if (tool === "exec" || tool === "terminal") {
-    const command = unwrapShellCommand(activityCommand(a) || (typeof input === "string" ? input : "")).trim();
+    const command = unwrapShellCommand(
+      activityCommand(a) || (typeof input === "string" ? input : ""),
+    ).trim();
     if (!command && a.nativeToolKind === "execute") {
       if (a.nativeCommandKind === "python") return action("runScript", { language: "Python" });
       if (a.nativeCommandKind === "node") return action("runScript", { language: "Node.js" });
     }
     const program = /^(?:[\w./~-]*\/)?([\w.+-]+)(?=\s|$)/u.exec(command)?.[1];
-    if (program && /^python(?:\d+(?:\.\d+)*)?$/u.test(program)) return action("runScript", { language: "Python" });
-    if (program === "node" || program === "nodejs") return action("runScript", { language: "Node.js" });
+    if (program && /^python(?:\d+(?:\.\d+)*)?$/u.test(program))
+      return action("runScript", { language: "Python" });
+    if (program === "node" || program === "nodejs")
+      return action("runScript", { language: "Node.js" });
     // Only classify a single, simple command. Pipelines, substitutions and shell
     // scripts can do more than their first command suggests, so keep those generic.
     if (command && !/[\r\n;&|><`$()]/u.test(command)) {
       const words = command.split(/\s+/u);
       const operation = words[1];
-      if (program === "git" && ["status", "diff", "log"].includes(operation)) return action(`git_${operation}`);
+      if (program === "git" && ["status", "diff", "log"].includes(operation))
+        return action(`git_${operation}`);
       if (program === "pwd") return action("workingDirectory");
       if (program === "ls") return action("listDirectory");
       if (program && ["cat", "head", "tail"].includes(program)) return action("readFile");
@@ -542,50 +729,101 @@ export function toolActivityTitle(name: string | undefined, args: unknown, t: Ac
     return action("runCommand");
   }
 
-  const path = first("path", "file_path", "filePath", "file", "notebook_path", "TargetFile", "target_file", "AbsolutePath", "DirectoryPath", "SearchDirectory", "SearchPath", "directory", "output_path", "output_file");
+  const path = first(
+    "path",
+    "file_path",
+    "filePath",
+    "file",
+    "notebook_path",
+    "TargetFile",
+    "target_file",
+    "AbsolutePath",
+    "DirectoryPath",
+    "SearchDirectory",
+    "SearchPath",
+    "directory",
+    "output_path",
+    "output_file",
+  );
   const file = path?.replace(/\\/gu, "/").replace(/\/$/u, "").split("/").at(-1) || path;
-  const query = first("query", "pattern", "Query", "Pattern")
-    || (Array.isArray(a.queries) ? a.queries.filter((value): value is string => typeof value === "string").join(" · ") : undefined);
-  const xOperation = tool === "x_search" && ["x_semantic_search", "x_keyword_search", "x_thread_fetch"].includes(operation || "")
-    ? operation! : tool;
+  const query =
+    first("query", "pattern", "Query", "Pattern") ||
+    (Array.isArray(a.queries)
+      ? a.queries.filter((value): value is string => typeof value === "string").join(" · ")
+      : undefined);
+  const xOperation =
+    tool === "x_search" &&
+    ["x_semantic_search", "x_keyword_search", "x_thread_fetch"].includes(operation || "")
+      ? operation!
+      : tool;
   const key = ACTIVITY_ACTIONS[xOperation] || ACTIVITY_ACTIONS[product || ""];
   if (key === "xThread") return withTarget(key, first("post_id"));
   if (["xSearch", "xSemanticSearch", "xKeywordSearch"].includes(key)) return withTarget(key, query);
   if (key === "openPage" || key === "navigatePage") {
-    const url = first("url", "Url", "URL") || (Array.isArray(a.urls) && typeof a.urls[0] === "string" ? a.urls[0] : undefined);
+    const url =
+      first("url", "Url", "URL") ||
+      (Array.isArray(a.urls) && typeof a.urls[0] === "string" ? a.urls[0] : undefined);
     // Host only: query strings and credentials are unnecessary in a step title.
     const host = url && /^https?:\/\/(?:[^@/?#]*@)?([^/?#]+)/iu.exec(url)?.[1];
     return withTarget(key, host || undefined);
   }
-  if (key === "webSearch" || key === "searchFiles" || key === "findFiles" || key === "findTools") return withTarget(key, query || file);
+  if (key === "webSearch" || key === "searchFiles" || key === "findFiles" || key === "findTools")
+    return withTarget(key, query || file);
   if (["readFile", "writeFile", "editFile", "listDirectory", "viewImage"].includes(key)) {
-    const count = typeof a.changeCount === "number" ? a.changeCount : Array.isArray(a.changes) ? a.changes.length : 0;
+    const count =
+      typeof a.changeCount === "number"
+        ? a.changeCount
+        : Array.isArray(a.changes)
+          ? a.changes.length
+          : 0;
     if (key === "editFile" && count > 1) return action("editFiles", { count });
-    const changed = Array.isArray(a.changes) ? a.changes[0] as { path?: unknown } | undefined : undefined;
-    return withTarget(key, file || (typeof changed?.path === "string" ? changed.path.split("/").at(-1) : undefined));
+    const changed = Array.isArray(a.changes)
+      ? (a.changes[0] as { path?: unknown } | undefined)
+      : undefined;
+    return withTarget(
+      key,
+      file || (typeof changed?.path === "string" ? changed.path.split("/").at(-1) : undefined),
+    );
   }
   if (key) return action(key);
   const builtinTitle = translated(`turnLab.builtinTools.${tool}`);
   if (builtinTitle) return short(builtinTitle);
   if (tool.startsWith("browser")) return action("browser");
   if (tool.startsWith("memory_") || tool.startsWith("wiki_")) return action("memory");
-  if (tool.startsWith("mcp__") || tool.includes("/")) return withTarget("externalTool", first("title", "name"));
+  if (tool.startsWith("mcp__") || tool.includes("/"))
+    return withTarget("externalTool", first("title", "name"));
   // ACP can use a prose title as its tool name. Keep that supplied label when
   // it contains ordinary words, rather than replacing it with an identifier.
   const supplied = name?.trim();
-  if (supplied && /^[\p{L}\p{N} ,，。.!?'’()-]+$/u.test(supplied)
-    && (/\p{Script=Han}/u.test(supplied) || /^[A-Z][a-z]+ /u.test(supplied))) return short(supplied);
+  if (
+    supplied &&
+    /^[\p{L}\p{N} ,，。.!?'’()-]+$/u.test(supplied) &&
+    (/\p{Script=Han}/u.test(supplied) || /^[A-Z][a-z]+ /u.test(supplied))
+  )
+    return short(supplied);
   // Known product tools retain their translated family name. Unknown identifiers
   // stay in the tooltip/details instead of becoming the primary activity text.
   const label = t(toolLabelKey(name || "tool"), { defaultValue: "" });
-  return short(label && (label !== tool || tool === "kanban" || tool === "workboard") ? label : action("tool"));
+  return short(
+    label && (label !== tool || tool === "kanban" || tool === "workboard") ? label : action("tool"),
+  );
 }
 
 export type TurnTiming = { startedAt: number; finishedAt?: number };
 
-export function turnElapsedMs(startedAt: number | null | undefined, finishedAt: number | null | undefined): number | undefined {
-  if (typeof startedAt !== "number" || !Number.isFinite(startedAt) || startedAt < 0
-    || typeof finishedAt !== "number" || !Number.isFinite(finishedAt) || finishedAt < startedAt) return undefined;
+export function turnElapsedMs(
+  startedAt: number | null | undefined,
+  finishedAt: number | null | undefined,
+): number | undefined {
+  if (
+    typeof startedAt !== "number" ||
+    !Number.isFinite(startedAt) ||
+    startedAt < 0 ||
+    typeof finishedAt !== "number" ||
+    !Number.isFinite(finishedAt) ||
+    finishedAt < startedAt
+  )
+    return undefined;
   return finishedAt - startedAt;
 }
 
@@ -603,7 +841,9 @@ export function formatTurnElapsed(ms?: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const remainder = seconds % 60;
-  return [hours && `${hours}h`, minutes && `${minutes}m`, remainder && `${remainder}s`].filter(Boolean).join(" ");
+  return [hours && `${hours}h`, minutes && `${minutes}m`, remainder && `${remainder}s`]
+    .filter(Boolean)
+    .join(" ");
 }
 
 // ---- reducer ---------------------------------------------------------------
@@ -627,12 +867,24 @@ function sliceAccumulated(full: string, sealed: string): { segment: string; seal
 
 // Status kinds that are real process steps: a running kind and the kind that completes it.
 const STATUS_STEP_DONE: Record<string, string> = { compacting: "compacted", recalling: "recalled" };
-const STATUS_STEP_RUNNING: Record<string, string> = { compacted: "compacting", recalled: "recalling" };
+const STATUS_STEP_RUNNING: Record<string, string> = {
+  compacted: "compacting",
+  recalled: "recalling",
+};
 
-export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: number): TurnTimelineState {
+export function reduceTimeline(
+  state: TurnTimelineState,
+  ev: TurnEvent,
+  ts: number,
+): TurnTimelineState {
   if (ev.kind === "accepted") return state;
   // 运行生命周期不属于过程步骤，也不能打断思考/回答分段或提前结束上下文压缩/记忆回忆。
-  if (ev.kind === "status" && !STATUS_STEP_DONE[ev.status.kind] && !STATUS_STEP_RUNNING[ev.status.kind]) return state;
+  if (
+    ev.kind === "status" &&
+    !STATUS_STEP_DONE[ev.status.kind] &&
+    !STATUS_STEP_RUNNING[ev.status.kind]
+  )
+    return state;
 
   let { steps, status, thinkingSealed, answerSealed, nextId } = state;
   const { deriveDurations } = state;
@@ -658,7 +910,10 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
 
   switch (ev.kind) {
     case "user": {
-      steps = [...steps, { id: takeId(), kind: "user", status: "ok", startTs: ts, endTs: ts, text: ev.text }];
+      steps = [
+        ...steps,
+        { id: takeId(), kind: "user", status: "ok", startTs: ts, endTs: ts, text: ev.text },
+      ];
       break;
     }
     case "thinking": {
@@ -666,7 +921,11 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
       thinkingSealed = cut.sealed;
       const i = lastIndexWhere(steps, (s) => s.kind === "thinking" && s.status === "running");
       if (i >= 0) steps = replaceStep(steps, i, { text: cut.segment });
-      else if (cut.segment) steps = [...steps, { id: takeId(), kind: "thinking", status: "running", startTs: ts, text: cut.segment }];
+      else if (cut.segment)
+        steps = [
+          ...steps,
+          { id: takeId(), kind: "thinking", status: "running", startTs: ts, text: cut.segment },
+        ];
       break;
     }
     case "delta": {
@@ -676,34 +935,61 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
       if (i >= 0) {
         // 乱序/迟到的更短全量帧直接丢弃(startsWith 守卫的另一半)。
         const cur = steps[i].text ?? "";
-        if (!(cut.segment.length < cur.length && cur.startsWith(cut.segment))) steps = replaceStep(steps, i, { text: cut.segment });
+        if (!(cut.segment.length < cur.length && cur.startsWith(cut.segment)))
+          steps = replaceStep(steps, i, { text: cut.segment });
       } else if (cut.segment) {
-        steps = [...steps, { id: takeId(), kind: "final", status: "running", startTs: ts, text: cut.segment }];
+        steps = [
+          ...steps,
+          { id: takeId(), kind: "final", status: "running", startTs: ts, text: cut.segment },
+        ];
       }
       break;
     }
     case "progress": {
       if (!ev.text.trim()) break;
       const id = `progress:${ev.activityId}`;
-      const i = steps.findIndex(s => s.id === id);
+      const i = steps.findIndex((s) => s.id === id);
       if (i >= 0) steps = replaceStep(steps, i, { text: ev.text });
-      else steps = [...steps, { id, kind: "text", activity: true, status: "ok", startTs: ts, endTs: ts, text: ev.text }];
+      else
+        steps = [
+          ...steps,
+          { id, kind: "text", activity: true, status: "ok", startTs: ts, endTs: ts, text: ev.text },
+        ];
       break;
     }
     case "interim": {
       // interim 携带的就是本段权威文本;上游随后把累积清零重来。
       const progressId = ev.activity && ev.activityId ? `progress:${ev.activityId}` : undefined;
-      const existing = progressId ? steps.findIndex(s => s.id === progressId) : -1;
+      const existing = progressId ? steps.findIndex((s) => s.id === progressId) : -1;
       if (existing >= 0) {
         steps = replaceStep(steps, existing, { text: ev.text });
         answerSealed = "";
         break;
       }
       const i = lastIndexWhere(steps, (s) => s.kind === "final" && s.status === "running");
-      if (i >= 0) steps = replaceStep(steps, i, { kind: "text", status: "ok", endTs: ts, text: ev.text,
-        ...(ev.activity ? { activity: true, ...(ev.activityId ? { id: `progress:${ev.activityId}` } : {}) } : {}) });
-      else if (ev.text) steps = [...steps, { id: ev.activityId ? `progress:${ev.activityId}` : takeId(), kind: "text", status: "ok", startTs: ts, endTs: ts, text: ev.text,
-        ...(ev.activity ? { activity: true } : {}) }];
+      if (i >= 0)
+        steps = replaceStep(steps, i, {
+          kind: "text",
+          status: "ok",
+          endTs: ts,
+          text: ev.text,
+          ...(ev.activity
+            ? { activity: true, ...(ev.activityId ? { id: `progress:${ev.activityId}` } : {}) }
+            : {}),
+        });
+      else if (ev.text)
+        steps = [
+          ...steps,
+          {
+            id: ev.activityId ? `progress:${ev.activityId}` : takeId(),
+            kind: "text",
+            status: "ok",
+            startTs: ts,
+            endTs: ts,
+            text: ev.text,
+            ...(ev.activity ? { activity: true } : {}),
+          },
+        ];
       answerSealed = "";
       break;
     }
@@ -737,7 +1023,8 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
       }
       if (ev.args !== undefined) patch.args = mergeToolArgs(cur.args, ev.args);
       if (cur.diff === undefined && ev.diff) patch.diff = ev.diff;
-      if (cur.diffText === undefined && typeof ev.diffText === "string" && ev.diffText) patch.diffText = ev.diffText;
+      if (cur.diffText === undefined && typeof ev.diffText === "string" && ev.diffText)
+        patch.diffText = ev.diffText;
       if (typeof ev.durationS === "number" && ev.durationS > 0) patch.durationS = ev.durationS;
       if (ev.phase === "update" && ev.partialResult !== undefined) {
         const capped = capText(ev.partialResult);
@@ -752,13 +1039,17 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
           patch.outputTruncated = capped.truncated;
         }
         patch.endTs = ts;
-        const failed = typeof ev.isError === "boolean" ? ev.isError
-          : cur.isError === true || toolResultFailed(ev.result ?? cur.output);
+        const failed =
+          typeof ev.isError === "boolean"
+            ? ev.isError
+            : cur.isError === true || toolResultFailed(ev.result ?? cur.output);
         patch.isError = failed;
         patch.status = patch.isError ? "error" : "ok";
-        const backendS = typeof ev.durationS === "number" && ev.durationS > 0 ? ev.durationS : cur.durationS;
+        const backendS =
+          typeof ev.durationS === "number" && ev.durationS > 0 ? ev.durationS : cur.durationS;
         if (backendS) patch.durationS = backendS;
-        else if (deriveDurations && cur.status === "running") patch.durationS = Math.max(0.05, (ts - cur.startTs) / 1000);
+        else if (deriveDurations && cur.status === "running")
+          patch.durationS = Math.max(0.05, (ts - cur.startTs) / 1000);
       } else if (ev.isError === true) {
         patch.isError = true;
       }
@@ -767,31 +1058,86 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
     }
     case "plan": {
       const i = steps.findIndex((s) => s.kind === "plan");
-      if (i >= 0) steps = replaceStep(steps, i, { planEntries: ev.entries, planVersion: (steps[i].planVersion ?? 1) + 1, endTs: ts });
-      else steps = [...steps, { id: takeId(), kind: "plan", status: "ok", startTs: ts, endTs: ts, planEntries: ev.entries, planVersion: 1 }];
+      if (i >= 0)
+        steps = replaceStep(steps, i, {
+          planEntries: ev.entries,
+          planVersion: (steps[i].planVersion ?? 1) + 1,
+          endTs: ts,
+        });
+      else
+        steps = [
+          ...steps,
+          {
+            id: takeId(),
+            kind: "plan",
+            status: "ok",
+            startTs: ts,
+            endTs: ts,
+            planEntries: ev.entries,
+            planVersion: 1,
+          },
+        ];
       break;
     }
     case "status": {
       const kind = ev.status.kind;
       const runningKind = STATUS_STEP_DONE[kind] ? kind : STATUS_STEP_RUNNING[kind];
-      const open = lastIndexWhere(steps, (s) => s.kind === "status" && s.status === "running" && s.statusKind === runningKind);
+      const open = lastIndexWhere(
+        steps,
+        (s) => s.kind === "status" && s.status === "running" && s.statusKind === runningKind,
+      );
       if (STATUS_STEP_DONE[kind]) {
-        if (open >= 0) steps = replaceStep(steps, open, { text: ev.status.text ?? steps[open].text });
-        else steps = [...steps, { id: takeId(), kind: "status", status: "running", startTs: ts, statusKind: kind, text: ev.status.text }];
+        if (open >= 0)
+          steps = replaceStep(steps, open, { text: ev.status.text ?? steps[open].text });
+        else
+          steps = [
+            ...steps,
+            {
+              id: takeId(),
+              kind: "status",
+              status: "running",
+              startTs: ts,
+              statusKind: kind,
+              text: ev.status.text,
+            },
+          ];
       } else if (open >= 0) {
-        steps = replaceStep(steps, open, { status: "ok", endTs: ts, statusKind: kind, text: ev.status.text ?? steps[open].text });
+        steps = replaceStep(steps, open, {
+          status: "ok",
+          endTs: ts,
+          statusKind: kind,
+          text: ev.status.text ?? steps[open].text,
+        });
       } else {
         const last = steps.length - 1;
-        if (steps[last]?.kind === "status" && steps[last].statusKind === kind && steps[last].status === "ok") {
+        if (
+          steps[last]?.kind === "status" &&
+          steps[last].statusKind === kind &&
+          steps[last].status === "ok"
+        ) {
           steps = replaceStep(steps, last, { text: ev.status.text ?? steps[last].text });
         } else {
-          steps = [...steps, { id: takeId(), kind: "status", status: "ok", startTs: ts, endTs: ts, statusKind: ev.status.kind, text: ev.status.text }];
+          steps = [
+            ...steps,
+            {
+              id: takeId(),
+              kind: "status",
+              status: "ok",
+              startTs: ts,
+              endTs: ts,
+              statusKind: ev.status.kind,
+              text: ev.status.text,
+            },
+          ];
         }
       }
       break;
     }
     case "prompt": {
-      steps = [...steps, { id: takeId(), kind: "prompt", status: "pending", startTs: ts, prompt: ev.prompt }];
+      steps = [
+        ...steps,
+        { id: takeId(), kind: "prompt", status: "pending", startTs: ts, prompt: ev.prompt },
+      ];
       break;
     }
     case "toolTiming": {
@@ -800,7 +1146,11 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
       const i = steps.findIndex((s) => s.id === `tool:${ev.toolCallId}`);
       if (i >= 0) {
         const patch: Partial<TurnStep> = {};
-        if (typeof ev.startedAt === "number" && typeof ev.endedAt === "number" && ev.endedAt > ev.startedAt) {
+        if (
+          typeof ev.startedAt === "number" &&
+          typeof ev.endedAt === "number" &&
+          ev.endedAt > ev.startedAt
+        ) {
           patch.durationS = (ev.endedAt - ev.startedAt) / 1000;
         }
         if (ev.failed) {
@@ -818,12 +1168,30 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
     }
     case "aborted": {
       steps = steps.map((s) => {
-        if (s.kind === "status" && s.status === "running") return { ...s, status: "aborted" as const, endTs: ts };
-        if (s.status === "running") return { ...s, status: s.kind === "tool" ? ("aborted" as const) : ("ok" as const), endTs: s.endTs ?? ts };
-        if (s.status === "pending") return { ...s, status: "aborted" as const, endTs: s.endTs ?? ts };
+        if (s.kind === "status" && s.status === "running")
+          return { ...s, status: "aborted" as const, endTs: ts };
+        if (s.status === "running")
+          return {
+            ...s,
+            status: s.kind === "tool" ? ("aborted" as const) : ("ok" as const),
+            endTs: s.endTs ?? ts,
+          };
+        if (s.status === "pending")
+          return { ...s, status: "aborted" as const, endTs: s.endTs ?? ts };
         return s;
       });
-      if (ev.message) steps = [...steps, { id: takeId(), kind: "error", status: "aborted", startTs: ts, endTs: ts, text: ev.message }];
+      if (ev.message)
+        steps = [
+          ...steps,
+          {
+            id: takeId(),
+            kind: "error",
+            status: "aborted",
+            startTs: ts,
+            endTs: ts,
+            text: ev.message,
+          },
+        ];
       status = "done";
       break;
     }
@@ -831,11 +1199,21 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
     case "promptExpire": {
       const i = lastIndexWhere(
         steps,
-        (s) => s.kind === "prompt" && s.status === "pending" && (!ev.requestId || !s.prompt?.requestId || s.prompt.requestId === ev.requestId),
+        (s) =>
+          s.kind === "prompt" &&
+          s.status === "pending" &&
+          (!ev.requestId || !s.prompt?.requestId || s.prompt.requestId === ev.requestId),
       );
       if (i >= 0) {
-        if (ev.kind === "promptAnswer") steps = replaceStep(steps, i, { status: "ok", endTs: ts, promptOutcome: "answered", promptChoice: ev.choice });
-        else steps = replaceStep(steps, i, { status: "aborted", endTs: ts, promptOutcome: "expired" });
+        if (ev.kind === "promptAnswer")
+          steps = replaceStep(steps, i, {
+            status: "ok",
+            endTs: ts,
+            promptOutcome: "answered",
+            promptChoice: ev.choice,
+          });
+        else
+          steps = replaceStep(steps, i, { status: "aborted", endTs: ts, promptOutcome: "expired" });
       }
       break;
     }
@@ -844,14 +1222,34 @@ export function reduceTimeline(state: TurnTimelineState, ev: TurnEvent, ts: numb
       // 终结:所有仍在跑的步收敛(没等到结果的工具标「中断」,挂起的确认同样中断)。
       steps = steps.map((s) => {
         if (s.kind === "status" && s.status === "running") {
-          return { ...s, status: ev.kind === "error" || ev.errored ? ("error" as const) : ("aborted" as const), endTs: ts };
+          return {
+            ...s,
+            status: ev.kind === "error" || ev.errored ? ("error" as const) : ("aborted" as const),
+            endTs: ts,
+          };
         }
-        if (s.status === "running") return { ...s, status: s.kind === "tool" ? ("aborted" as const) : ("ok" as const), endTs: s.endTs ?? ts };
-        if (s.status === "pending") return { ...s, status: "aborted" as const, endTs: s.endTs ?? ts };
+        if (s.status === "running")
+          return {
+            ...s,
+            status: s.kind === "tool" ? ("aborted" as const) : ("ok" as const),
+            endTs: s.endTs ?? ts,
+          };
+        if (s.status === "pending")
+          return { ...s, status: "aborted" as const, endTs: s.endTs ?? ts };
         return s;
       });
       if (ev.kind === "error") {
-        steps = [...steps, { id: takeId(), kind: "error", status: "error", startTs: ts, endTs: ts, text: ev.message }];
+        steps = [
+          ...steps,
+          {
+            id: takeId(),
+            kind: "error",
+            status: "error",
+            startTs: ts,
+            endTs: ts,
+            text: ev.message,
+          },
+        ];
         status = "error";
       } else {
         // final 文本 = 最后一段(把已封存前缀切掉,OpenClaw 的 final 是整轮全量)。
@@ -900,7 +1298,10 @@ export interface TimelinePartLike {
 // 语义:toolCall↔toolResult 按出现顺序 FIFO(历史丢配对 id),没等到结果的调用
 // 收敛为「中断」。ts 用序号占位(showDurations=false 场景,耗时仅采 part 自带的
 // durationS)。
-export function stepsFromParts(seq: TimelinePartLike[], options: { live?: boolean; includeText?: boolean } = {}): TurnStep[] {
+export function stepsFromParts(
+  seq: TimelinePartLike[],
+  options: { live?: boolean; includeText?: boolean } = {},
+): TurnStep[] {
   const steps: TurnStep[] = [];
   const open: TurnStep[] = [];
   const calls = new Map<string, TurnStep>();
@@ -910,13 +1311,35 @@ export function stepsFromParts(seq: TimelinePartLike[], options: { live?: boolea
   for (const p of seq) {
     ts += 1;
     if (p.type === "contextCompacted") {
-      steps.push({ id: p.segmentId ? `compact:${p.segmentId}` : `h${n++}`,
-        kind: "status", statusKind: "compacted", status: "ok", startTs: ts, endTs: ts });
+      steps.push({
+        id: p.segmentId ? `compact:${p.segmentId}` : `h${n++}`,
+        kind: "status",
+        statusKind: "compacted",
+        status: "ok",
+        startTs: ts,
+        endTs: ts,
+      });
     } else if (p.type === "text" && p.activity === true) {
-      if (p.text?.trim()) steps.push({ id: p.segmentId ? `progress:${p.segmentId}` : `h${n++}`, kind: "text", activity: true,
-        status: "ok", startTs: ts, endTs: ts, text: p.text });
+      if (p.text?.trim())
+        steps.push({
+          id: p.segmentId ? `progress:${p.segmentId}` : `h${n++}`,
+          kind: "text",
+          activity: true,
+          status: "ok",
+          startTs: ts,
+          endTs: ts,
+          text: p.text,
+        });
     } else if (p.type === "thinking") {
-      if (p.text?.trim()) steps.push({ id: `h${n++}`, kind: "thinking", status: "ok", startTs: ts, endTs: ts, text: p.text });
+      if (p.text?.trim())
+        steps.push({
+          id: `h${n++}`,
+          kind: "thinking",
+          status: "ok",
+          startTs: ts,
+          endTs: ts,
+          text: p.text,
+        });
     } else if (p.type === "toolCall") {
       const name = p.toolName?.trim() || "tool";
       const st: TurnStep = {
@@ -937,10 +1360,22 @@ export function stepsFromParts(seq: TimelinePartLike[], options: { live?: boolea
       if (p.toolCallId) calls.set(p.toolCallId, st);
     } else if (p.type === "toolResult") {
       let st = p.toolCallId ? calls.get(p.toolCallId) : open[0];
-      if (st) { const index = open.indexOf(st); if (index >= 0) open.splice(index, 1); }
+      if (st) {
+        const index = open.indexOf(st);
+        if (index >= 0) open.splice(index, 1);
+      }
       if (!st) {
         const name = p.toolName?.trim() || "tool";
-        st = { id: `h${n++}`, toolCallId: p.toolCallId, kind: "tool", status: "running", startTs: ts, toolName: name, canonicalName: canonicalToolName(name), category: categorizeTool(name) };
+        st = {
+          id: `h${n++}`,
+          toolCallId: p.toolCallId,
+          kind: "tool",
+          status: "running",
+          startTs: ts,
+          toolName: name,
+          canonicalName: canonicalToolName(name),
+          category: categorizeTool(name),
+        };
         steps.push(st);
       } else if (p.toolName?.trim() && st.toolName === "tool") {
         st.toolName = p.toolName;
@@ -956,17 +1391,33 @@ export function stepsFromParts(seq: TimelinePartLike[], options: { live?: boolea
       st.status = st.isError ? "error" : "ok";
       st.endTs = ts;
       if (typeof p.durationS === "number" && p.durationS > 0) st.durationS = p.durationS;
-      if (st.diffText === undefined && typeof p.diffText === "string" && p.diffText) st.diffText = p.diffText;
+      if (st.diffText === undefined && typeof p.diffText === "string" && p.diffText)
+        st.diffText = p.diffText;
       if (st.diff === undefined && p.diff) st.diff = p.diff;
     } else if (p.type === "text" && options.includeText && p.text?.trim()) {
-      steps.push({ id: `h${n++}`, kind: "text", status: "ok", startTs: ts, endTs: ts, text: p.text });
+      steps.push({
+        id: `h${n++}`,
+        kind: "text",
+        status: "ok",
+        startTs: ts,
+        endTs: ts,
+        text: p.text,
+      });
     } else if (p.type === "plan" && p.planEntries?.length) {
       if (plan) {
         plan.planEntries = p.planEntries;
         plan.planVersion = (plan.planVersion ?? 1) + 1;
         plan.endTs = ts;
       } else {
-        plan = { id: `h${n++}`, kind: "plan", status: "ok", startTs: ts, endTs: ts, planEntries: p.planEntries, planVersion: 1 };
+        plan = {
+          id: `h${n++}`,
+          kind: "plan",
+          status: "ok",
+          startTs: ts,
+          endTs: ts,
+          planEntries: p.planEntries,
+          planVersion: 1,
+        };
         steps.push(plan);
       }
     }
@@ -986,79 +1437,160 @@ export function mergeNativeTurnSteps(saved: TurnStep[], observed: TurnStep[]): T
   for (const step of saved) {
     const index = live.findIndex((candidate, i) => {
       if (matched.has(i) || step.kind !== candidate.kind) return false;
-      if (step.kind === "tool") return !!step.toolCallId && step.toolCallId === candidate.toolCallId;
+      if (step.kind === "tool")
+        return !!step.toolCallId && step.toolCallId === candidate.toolCallId;
       if (step.kind === "status") return step.statusKind === candidate.statusKind;
-      if (step.activity && candidate.activity && step.id.startsWith("progress:") && candidate.id.startsWith("progress:")) {
+      if (
+        step.activity &&
+        candidate.activity &&
+        step.id.startsWith("progress:") &&
+        candidate.id.startsWith("progress:")
+      ) {
         return step.id === candidate.id;
       }
       return !!step.text?.trim() && step.text.trim() === candidate.text?.trim();
     });
-    if (index < 0) { unobserved.push(step); continue; }
+    if (index < 0) {
+      unobserved.push(step);
+      continue;
+    }
     matched.add(index);
     before.set(index, unobserved);
     unobserved = [];
     if (step.kind !== "tool") continue;
     const seen = live[index];
     const savedName = step.toolName && (!seen.toolName || seen.toolName === "tool");
-    const tool = { ...seen,
-      ...(savedName ? { toolName: step.toolName, canonicalName: step.canonicalName, category: step.category } : {}),
-      args: mergeToolArgs(step.args, seen.args), diff: seen.diff ?? step.diff, diffText: seen.diffText ?? step.diffText };
+    const tool = {
+      ...seen,
+      ...(savedName
+        ? { toolName: step.toolName, canonicalName: step.canonicalName, category: step.category }
+        : {}),
+      args: mergeToolArgs(step.args, seen.args),
+      diff: seen.diff ?? step.diff,
+      diffText: seen.diffText ?? step.diffText,
+    };
     // A result saved before the last history read can settle a tool whose
     // result frame did not reach this renderer. A start-only record cannot.
-    live[index] = step.status === "ok" || step.status === "error"
-      ? { ...tool, status: step.status, isError: step.isError,
-        output: step.output || seen.output, durationS: step.durationS ?? seen.durationS,
-        endTs: seen.endTs ?? seen.startTs, pluginAppCallId: step.pluginAppCallId ?? seen.pluginAppCallId }
-      : tool;
+    live[index] =
+      step.status === "ok" || step.status === "error"
+        ? {
+            ...tool,
+            status: step.status,
+            isError: step.isError,
+            output: step.output || seen.output,
+            durationS: step.durationS ?? seen.durationS,
+            endTs: seen.endTs ?? seen.startTs,
+            pluginAppCallId: step.pluginAppCallId ?? seen.pluginAppCallId,
+          }
+        : tool;
   }
-  return matched.size ? [...live.flatMap((step, index) => [...(before.get(index) ?? []), step]), ...unobserved]
+  return matched.size
+    ? [...live.flatMap((step, index) => [...(before.get(index) ?? []), step]), ...unobserved]
     : [...saved, ...live];
 }
 
 // Only already-public fields of known tools can identify an activity's target.
 // This is a display comparison, never an execution or authorization identity.
-function activityTarget(name: string | undefined, args: unknown, depth = 0): { tool: string; key: string; label: string } | undefined {
+function activityTarget(
+  name: string | undefined,
+  args: unknown,
+  depth = 0,
+): { tool: string; key: string; label: string } | undefined {
   let input = args;
   if (typeof input === "string" && input.trimStart().startsWith("{")) {
-    try { input = JSON.parse(input); } catch { return; }
+    try {
+      input = JSON.parse(input);
+    } catch {
+      return;
+    }
   }
-  const a = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-  const first = (...keys: string[]) => keys.map(key => a[key]).find((value): value is string => typeof value === "string" && !!value.trim())?.trim();
+  const a =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  const first = (...keys: string[]) =>
+    keys
+      .map((key) => a[key])
+      .find((value): value is string => typeof value === "string" && !!value.trim())
+      ?.trim();
   const rawName = name?.trim().toLowerCase() || "";
-  if (depth < 2 && ["call_mcp_tool", "use_tool", "callmcptool", "usetool", "tool_call"].includes(rawName)) {
+  if (
+    depth < 2 &&
+    ["call_mcp_tool", "use_tool", "callmcptool", "usetool", "tool_call"].includes(rawName)
+  ) {
     const referenced = first("toolName", "tool_name", "tool", "name");
-    if (referenced && (/^(?:mcp__shoggoth__|shoggoth__|shoggoth\/)/iu.test(referenced)
-      || first("server", "serverName", "server_name")?.toLowerCase() === "shoggoth" || rawName === "tool_call")) {
-      return activityTarget(referenced, a.arguments || a.args || a.parameters || a.input, depth + 1);
+    if (
+      referenced &&
+      (/^(?:mcp__shoggoth__|shoggoth__|shoggoth\/)/iu.test(referenced) ||
+        first("server", "serverName", "server_name")?.toLowerCase() === "shoggoth" ||
+        rawName === "tool_call")
+    ) {
+      return activityTarget(
+        referenced,
+        a.arguments || a.args || a.parameters || a.input,
+        depth + 1,
+      );
     }
     return;
   }
   const product = productActivityTool(name);
   const tool = activityToolName(product || name, a);
-  let kind = "", value = "", label = "";
+  let kind = "",
+    value = "",
+    label = "";
   if (product === "agent_definition_read" || product === "agent_definition_update") {
     const definition = first("kind");
     if (!definition || !["IDENTITY", "SOUL", "AGENTS"].includes(definition)) return;
-    kind = "definition"; value = definition;
+    kind = "definition";
+    value = definition;
   } else if (product === "native_agent_get" || product === "native_agent_update") {
-    const backend = first("backendId"), agent = first("agentId");
+    const backend = first("backendId"),
+      agent = first("agentId");
     if (!backend || !agent) return;
-    kind = "agent"; value = JSON.stringify([backend, agent]);
+    kind = "agent";
+    value = JSON.stringify([backend, agent]);
   } else if (["web_search", "x_search", "x_semantic_search", "x_keyword_search"].includes(tool)) {
-    kind = "query"; value = first("query", "Query") || ""; label = value;
+    kind = "query";
+    value = first("query", "Query") || "";
+    label = value;
   } else if (["web_fetch", "browser_navigate", "read_url"].includes(tool)) {
     const url = first("url", "Url", "URL");
     if (!url) return;
     try {
       const parsed = new URL(url);
       if (!["http:", "https:"].includes(parsed.protocol)) return;
-      kind = "url"; value = `${parsed.origin}${parsed.pathname}${parsed.search}`;
+      kind = "url";
+      value = `${parsed.origin}${parsed.pathname}${parsed.search}`;
       label = `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`;
-    } catch { return; }
+    } catch {
+      return;
+    }
   } else if (["exec", "terminal"].includes(tool)) {
-    kind = "command"; value = unwrapShellCommand(activityCommand(a) || (typeof input === "string" ? input : ""));
-  } else if (["read", "read_file", "write", "write_file", "edit", "ls", "list_directory", "image_view"].includes(tool)) {
-    kind = "path"; value = first("path", "file_path", "filePath", "file", "TargetFile", "AbsolutePath", "DirectoryPath") || "";
+    kind = "command";
+    value = unwrapShellCommand(activityCommand(a) || (typeof input === "string" ? input : ""));
+  } else if (
+    [
+      "read",
+      "read_file",
+      "write",
+      "write_file",
+      "edit",
+      "ls",
+      "list_directory",
+      "image_view",
+    ].includes(tool)
+  ) {
+    kind = "path";
+    value =
+      first(
+        "path",
+        "file_path",
+        "filePath",
+        "file",
+        "TargetFile",
+        "AbsolutePath",
+        "DirectoryPath",
+      ) || "";
   }
   return value ? { tool, key: `${kind}:${value}`, label } : undefined;
 }
@@ -1067,15 +1599,18 @@ function activityTarget(name: string | undefined, args: unknown, depth = 0): { t
 export function toolActivityTitles(steps: TurnStep[], t: ActivityTranslate): Map<string, string> {
   const titles = new Map<string, string>();
   const targets = new Map<string, Set<string>>();
-  const rows = steps.filter(step => step.kind === "tool").map(step => {
-    const title = toolActivityTitle(step.toolName, step.args, t), target = activityTarget(step.toolName, step.args);
-    titles.set(step.id, title);
-    if (target?.label) {
-      if (!targets.has(title)) targets.set(title, new Set());
-      targets.get(title)!.add(target.key);
-    }
-    return { step, title, target };
-  });
+  const rows = steps
+    .filter((step) => step.kind === "tool")
+    .map((step) => {
+      const title = toolActivityTitle(step.toolName, step.args, t),
+        target = activityTarget(step.toolName, step.args);
+      titles.set(step.id, title);
+      if (target?.label) {
+        if (!targets.has(title)) targets.set(title, new Set());
+        targets.get(title)!.add(target.key);
+      }
+      return { step, title, target };
+    });
   for (const { step, title, target } of rows) {
     if (!target?.label || (targets.get(title)?.size ?? 0) < 2) continue;
     const base = title.length > 38 ? `${title.slice(0, 37)}…` : title;
@@ -1102,9 +1637,13 @@ export function deriveRelations(steps: TurnStep[]): Map<string, StepRelation> {
     if (cur.kind !== "tool") continue;
     const target = activityTarget(cur.toolName, cur.args);
     if (!target) continue;
-    const previous = latest.get(target.key), prev = previous?.step;
+    const previous = latest.get(target.key),
+      prev = previous?.step;
     if (previous && prev?.isError && prev.endTs !== undefined && prev.endTs <= cur.startTs) {
-      rel.set(cur.id, { type: previous.tool === target.tool ? "retry" : "switch", fromStepId: prev.id });
+      rel.set(cur.id, {
+        type: previous.tool === target.tool ? "retry" : "switch",
+        fromStepId: prev.id,
+      });
     }
     // A newer success or overlapping call supersedes an older failure.
     latest.set(target.key, { step: cur, tool: target.tool });
@@ -1116,7 +1655,10 @@ export function deriveRelations(steps: TurnStep[]): Map<string, StepRelation> {
 // history. Bound ordinary notes per turn and keep user decisions in context.
 const INLINE_PROGRESS_LIMIT = 2;
 
-export function activityOnlyProgress(steps: TurnStep[], interactionProgress: ReadonlySet<string>): Set<string> {
+export function activityOnlyProgress(
+  steps: TurnStep[],
+  interactionProgress: ReadonlySet<string>,
+): Set<string> {
   const notes: { id: string; text: string; nextTool?: string; interaction: boolean }[] = [];
   let nextTool: string | undefined;
   let beforePrompt = false;
@@ -1127,9 +1669,18 @@ export function activityOnlyProgress(steps: TurnStep[], interactionProgress: Rea
     } else if (step.kind === "prompt") {
       beforePrompt = true;
       nextTool = undefined;
-    } else if (step.kind === "text" && step.activity && step.id.startsWith("progress:") && step.text?.trim()) {
-      notes.push({ id: step.id, text: step.text.trim(), nextTool,
-        interaction: beforePrompt || interactionProgress.has(step.id) });
+    } else if (
+      step.kind === "text" &&
+      step.activity &&
+      step.id.startsWith("progress:") &&
+      step.text?.trim()
+    ) {
+      notes.push({
+        id: step.id,
+        text: step.text.trim(),
+        nextTool,
+        interaction: beforePrompt || interactionProgress.has(step.id),
+      });
       beforePrompt = false;
     }
   }
@@ -1145,8 +1696,7 @@ export function activityOnlyProgress(steps: TurnStep[], interactionProgress: Rea
     const retry = note.nextTool !== undefined && retries.has(note.nextTool);
     if (inline.size && (retry || inline.has(note.text) || inline.size >= INLINE_PROGRESS_LIMIT)) {
       folded.add(note.id);
-    }
-    else inline.add(note.text);
+    } else inline.add(note.text);
   }
   return folded;
 }

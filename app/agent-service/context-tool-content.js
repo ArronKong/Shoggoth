@@ -9,6 +9,8 @@ function contextToolContent(value) {
     const encoded = JSON.stringify(content);
     if (Buffer.byteLength(encoded) > 8 * 1024 * 1024 - 128 * 1024) return {};
     return { contextTool: content };
-  } catch { return {}; }
+  } catch {
+    return {};
+  }
 }
 module.exports = { contextToolContent };

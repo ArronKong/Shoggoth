@@ -14,11 +14,20 @@ import styles from "./ImmersiveActivityView.module.css";
 // dashboard/ActivityFeed.tsx。设计偏差（已与设计稿核对）：稿里的「模型名」列在活动
 // 数据里不存在 → 以 kind 徽标（定时/看板/系统）替代；勾选圆点是视觉样式不可交互。
 
-function mergeEntries(base: DashboardActivityEntry[], incoming: DashboardActivityEntry[]): DashboardActivityEntry[] {
+function mergeEntries(
+  base: DashboardActivityEntry[],
+  incoming: DashboardActivityEntry[],
+): DashboardActivityEntry[] {
   const byId = new Map<string, DashboardActivityEntry>();
   for (const e of [...base, ...incoming]) byId.set(e.id, e);
   return [...byId.values()].sort((a, b) =>
-    a.occurredAt !== b.occurredAt ? b.occurredAt - a.occurredAt : a.id < b.id ? 1 : a.id > b.id ? -1 : 0,
+    a.occurredAt !== b.occurredAt
+      ? b.occurredAt - a.occurredAt
+      : a.id < b.id
+        ? 1
+        : a.id > b.id
+          ? -1
+          : 0,
   );
 }
 
@@ -32,10 +41,14 @@ async function fetchAllToday(): Promise<DashboardActivityEntry[]> {
     items = mergeEntries(items, page.items);
     guard += 1;
   }
-  return items.filter(entry => entry.kind !== "condition_watch" || !!entry.summary?.trim());
+  return items.filter((entry) => entry.kind !== "condition_watch" || !!entry.summary?.trim());
 }
 
-const stripMdMarks = (s: string): string => s.replace(/[*_`#]{1,}/g, "").replace(/\s+/g, " ").trim();
+const stripMdMarks = (s: string): string =>
+  s
+    .replace(/[*_`#]{1,}/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
 function fmtClock(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -44,7 +57,12 @@ function fmtClock(ts: number): string {
 export default function ImmersiveActivityView() {
   const { t } = useTranslation();
   const [openWatch, setOpenWatch] = useState<DashboardActivityWatchHit | null>(null);
-  const { data: entries, loading, error, refresh } = usePageCache<DashboardActivityEntry[]>("immersive:activity", fetchAllToday);
+  const {
+    data: entries,
+    loading,
+    error,
+    refresh,
+  } = usePageCache<DashboardActivityEntry[]>("immersive:activity", fetchAllToday);
   // 视图打开期间 45s 轮询 + 标签页回前台立刻补一拍（Dashboard 同口径）。
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
@@ -74,8 +92,13 @@ export default function ImmersiveActivityView() {
   }, [entries]);
 
   const kindLabel = (e: DashboardActivityEntry): string =>
-    e.kind === "condition_watch" ? t("dashboard.watchHit") :
-    e.kind === "cron" ? t("dashboard.filterCron") : e.kind === "kanban" ? t("dashboard.filterKanban") : t("dashboard.filterSystem");
+    e.kind === "condition_watch"
+      ? t("dashboard.watchHit")
+      : e.kind === "cron"
+        ? t("dashboard.filterCron")
+        : e.kind === "kanban"
+          ? t("dashboard.filterKanban")
+          : t("dashboard.filterSystem");
 
   const rowSubtitle = (e: DashboardActivityEntry): string => {
     if (e.kind === "condition_watch") return watchActivityPreview(e.summary);
@@ -83,11 +106,16 @@ export default function ImmersiveActivityView() {
       return translateGatewayError(e.run.error, t);
     }
     if (e.kind === "kanban") {
-      const move = e.kanban.fromStatus && e.kanban.toStatus ? ` ${e.kanban.fromStatus} → ${e.kanban.toStatus}` : "";
+      const move =
+        e.kanban.fromStatus && e.kanban.toStatus
+          ? ` ${e.kanban.fromStatus} → ${e.kanban.toStatus}`
+          : "";
       return `${t(`dashboard.activityAction.${e.kanban.action}`, { defaultValue: e.kanban.action })}${move}`;
     }
     if (e.kind === "health") {
-      return e.health.state === "connected" ? t("dashboard.activityHealthUp") : t("dashboard.activityHealthDown");
+      return e.health.state === "connected"
+        ? t("dashboard.activityHealthUp")
+        : t("dashboard.activityHealthDown");
     }
     return e.summary ? stripMdMarks(e.summary) : "";
   };
@@ -101,7 +129,13 @@ export default function ImmersiveActivityView() {
       </div>
       <div className={styles.list} data-glass-clip>
         {(entries?.length ?? 0) === 0 && (
-          <div className={styles.empty}>{loading ? t("common.loading") : error ? t("dashboard.activityFetchFailed") : t("dashboard.feedEmpty")}</div>
+          <div className={styles.empty}>
+            {loading
+              ? t("common.loading")
+              : error
+                ? t("dashboard.activityFetchFailed")
+                : t("dashboard.feedEmpty")}
+          </div>
         )}
         {hourGroups.map(([hour, list]) => (
           <div key={hour} className={styles.hourGroup}>
@@ -111,33 +145,52 @@ export default function ImmersiveActivityView() {
                 const watch = e.kind === "condition_watch" ? e : null;
                 const Row = watch ? "button" : "div";
                 const subtitle = rowSubtitle(e);
-                return <Row key={e.id} className={styles.row} type={watch ? "button" : undefined}
-                  aria-haspopup={watch ? "dialog" : undefined} onClick={watch ? () => setOpenWatch(watch) : undefined}>
-                  <span
-                    className={
-                      e.severity === "error"
-                        ? `${styles.mark} ${styles.markError}`
-                        : e.severity === "success"
-                          ? `${styles.mark} ${styles.markDone}`
-                          : styles.mark
-                    }
-                    aria-hidden="true"
+                return (
+                  <Row
+                    key={e.id}
+                    className={styles.row}
+                    type={watch ? "button" : undefined}
+                    aria-haspopup={watch ? "dialog" : undefined}
+                    onClick={watch ? () => setOpenWatch(watch) : undefined}
                   >
-                    {e.severity === "error" ? "✗" : e.severity === "success" ? "✓" : ""}
-                  </span>
-                  <span className={styles.rowMain}>
-                    <span className={styles.rowMeta}>
-                      {e.agentId && <span className={styles.agent}>{e.agentId}</span>}
-                      <span className={styles.kind}>{kindLabel(e)}</span>
-                      <span className={styles.time}>{fmtClock(e.occurredAt)}</span>
+                    <span
+                      className={
+                        e.severity === "error"
+                          ? `${styles.mark} ${styles.markError}`
+                          : e.severity === "success"
+                            ? `${styles.mark} ${styles.markDone}`
+                            : styles.mark
+                      }
+                      aria-hidden="true"
+                    >
+                      {e.severity === "error" ? "✗" : e.severity === "success" ? "✓" : ""}
                     </span>
-                    <span className={e.severity === "error" ? `${styles.rowTitle} ${styles.rowTitleError}` : styles.rowTitle}>
-                      {e.title || e.id}
+                    <span className={styles.rowMain}>
+                      <span className={styles.rowMeta}>
+                        {e.agentId && <span className={styles.agent}>{e.agentId}</span>}
+                        <span className={styles.kind}>{kindLabel(e)}</span>
+                        <span className={styles.time}>{fmtClock(e.occurredAt)}</span>
+                      </span>
+                      <span
+                        className={
+                          e.severity === "error"
+                            ? `${styles.rowTitle} ${styles.rowTitleError}`
+                            : styles.rowTitle
+                        }
+                      >
+                        {e.title || e.id}
+                      </span>
+                      {subtitle && (
+                        <span
+                          className={styles.rowSub}
+                          title={e.severity === "error" ? subtitle : undefined}
+                        >
+                          {subtitle}
+                        </span>
+                      )}
                     </span>
-                    {subtitle && <span className={styles.rowSub}
-                      title={e.severity === "error" ? subtitle : undefined}>{subtitle}</span>}
-                  </span>
-                </Row>;
+                  </Row>
+                );
               })}
             </div>
           </div>

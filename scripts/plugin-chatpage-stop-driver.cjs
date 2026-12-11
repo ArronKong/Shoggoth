@@ -13,22 +13,40 @@ const MARKER = "@@SHOGGOTH_CHAT_STOP@@";
 
 function within(promise, label, timeoutMs = 20_000) {
   let timer;
-  return Promise.race([promise, new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
-  })]).finally(() => clearTimeout(timer));
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
-async function createChatPageStopDriver({ root, proxyUrl, registry, sessionKey,
-  backendId, agentId, token }) {
-  assert.ok(fs.existsSync(path.join(__dirname, "../app/manage-ui/dist/index.html")),
-    "built management UI is required: run npm run build:manage");
+async function createChatPageStopDriver({
+  root,
+  proxyUrl,
+  registry,
+  sessionKey,
+  backendId,
+  agentId,
+  token,
+}) {
+  assert.ok(
+    fs.existsSync(path.join(__dirname, "../app/manage-ui/dist/index.html")),
+    "built management UI is required: run npm run build:manage",
+  );
   const identity = generateIdentity();
   const staticServer = await startStaticServer(0, {
-    homeDir: root, userDataRoot: root, registry,
-    chatUpstreamUrl: proxyUrl, chatOrigin: "http://127.0.0.1",
+    homeDir: root,
+    userDataRoot: root,
+    registry,
+    chatUpstreamUrl: proxyUrl,
+    chatOrigin: "http://127.0.0.1",
     authResolver: {
-      resolveConnectAuth: () => ({ ...identity, token,
-        scopes: ["operator.read", "operator.write"] }),
+      resolveConnectAuth: () => ({
+        ...identity,
+        token,
+        scopes: ["operator.read", "operator.write"],
+      }),
       storeDeviceToken() {},
     },
   });
@@ -65,7 +83,9 @@ async function createChatPageStopDriver({ root, proxyUrl, registry, sessionKey,
       };
       location.hash="/chat?session="+encodeURIComponent(session.key);
     })()`;
-    fs.writeFileSync(main, `
+    fs.writeFileSync(
+      main,
+      `
 const {app,BrowserWindow}=require("electron");
 const readline=require("node:readline");
 app.setPath("userData",${JSON.stringify(path.join(root, `electron-stop-${backendId}`))});
@@ -122,7 +142,8 @@ app.whenReady().then(async()=>{
     });
   }catch(error){emit({type:"fatal",message:String(error?.stack||error)});app.exit(1)}
 }).catch(error=>{emit({type:"fatal",message:String(error?.stack||error)});app.exit(1)});
-`);
+`,
+    );
     const syntax = spawnSync(process.execPath, ["--check", main], { encoding: "utf8" });
     assert.equal(syntax.status, 0, syntax.stderr);
     child = spawn(require("electron"), [main], {
@@ -133,39 +154,52 @@ app.whenReady().then(async()=>{
     let output = "";
     let buffered = "";
     let sequence = 0;
-    let readyResolve; let readyReject;
+    let readyResolve;
+    let readyReject;
     const ready = new Promise((resolve, reject) => {
-      readyResolve = resolve; readyReject = reject;
+      readyResolve = resolve;
+      readyReject = reject;
     });
     const pending = new Map();
-    const fail = error => {
+    const fail = (error) => {
       readyReject(error);
       for (const entry of pending.values()) entry.reject(error);
       pending.clear();
     };
-    child.stdout.on("data", chunk => {
-      const raw = chunk.toString(); output += raw; buffered += raw;
+    child.stdout.on("data", (chunk) => {
+      const raw = chunk.toString();
+      output += raw;
+      buffered += raw;
       while (buffered.includes("\n")) {
         const index = buffered.indexOf("\n");
-        const line = buffered.slice(0, index); buffered = buffered.slice(index + 1);
+        const line = buffered.slice(0, index);
+        buffered = buffered.slice(index + 1);
         if (!line.startsWith(MARKER)) continue;
         let event;
-        try { event = JSON.parse(line.slice(MARKER.length)); }
-        catch { continue; }
+        try {
+          event = JSON.parse(line.slice(MARKER.length));
+        } catch {
+          continue;
+        }
         if (event.type === "ready") readyResolve();
         else if (event.type === "fatal") fail(new Error(event.message));
         else if (event.id && pending.has(event.id)) {
-          const entry = pending.get(event.id); pending.delete(event.id);
+          const entry = pending.get(event.id);
+          pending.delete(event.id);
           if (event.type === "result") entry.resolve(event.trace);
           else entry.reject(new Error(event.message));
         }
       }
     });
-    child.stderr.on("data", chunk => { output += chunk.toString(); });
+    child.stderr.on("data", (chunk) => {
+      output += chunk.toString();
+    });
     child.once("error", fail);
-    child.once("close", code => fail(new Error(`ChatPage fixture exited ${code}: ${output.slice(-2000)}`)));
+    child.once("close", (code) =>
+      fail(new Error(`ChatPage fixture exited ${code}: ${output.slice(-2000)}`)),
+    );
     return {
-      ready: within(ready, "ChatPage UI startup", 25_000).catch(error => {
+      ready: within(ready, "ChatPage UI startup", 25_000).catch((error) => {
         throw new Error(`${error.message}: ${output.slice(-2500)}`);
       }),
       async command(action) {
@@ -178,9 +212,14 @@ app.whenReady().then(async()=>{
         if (child.exitCode === null) {
           child.kill("SIGTERM");
           try {
-            await within(new Promise(resolve => child.once("close", resolve)),
-              "ChatPage Electron shutdown", 2_000);
-          } catch { child.kill("SIGKILL"); }
+            await within(
+              new Promise((resolve) => child.once("close", resolve)),
+              "ChatPage Electron shutdown",
+              2_000,
+            );
+          } catch {
+            child.kill("SIGKILL");
+          }
         }
         await staticServer.close();
       },

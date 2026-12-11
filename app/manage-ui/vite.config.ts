@@ -18,11 +18,13 @@ function isAllowedDevWsUpgrade(req: IncomingMessage): boolean {
 
   try {
     const url = new URL(origin);
-    return url.protocol === "http:"
-      && url.hostname === "127.0.0.1"
-      && url.port !== ""
-      && url.origin === origin
-      && url.host === host;
+    return (
+      url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      url.port !== "" &&
+      url.origin === origin &&
+      url.host === host
+    );
   } catch {
     return false;
   }
@@ -76,7 +78,8 @@ function sharedCommonJsDevExports(): Plugin {
     transform(code, id) {
       if (!SHARED_COMMONJS.has(id.split("?")[0])) return null;
       const match = /^module\.exports = \{([\w$,\s]+)\};$/mu.exec(code);
-      if (!match || /\brequire\(/u.test(code)) throw new Error(`${id} is not a plain shared CommonJS module`);
+      if (!match || /\brequire\(/u.test(code))
+        throw new Error(`${id} is not a plain shared CommonJS module`);
       return { code: code.replace(match[0], `export {${match[1]}};`), map: null };
     },
   };
@@ -94,13 +97,15 @@ export default defineConfig(async ({ mode }) => {
     plugins: [dynamicLocaleBundle(), react(), ...plugins, sharedCommonJsDevExports()],
     server: {
       host: "127.0.0.1",
-      proxy: preview ? undefined : {
-        "/__api": DESKTOP_TARGET,
-        "/__widget": DESKTOP_TARGET,
-        "/avatar": DESKTOP_TARGET,
-        "/__chatws": devWsProxy(),
-        "/__kanbanws": devWsProxy(),
-      },
+      proxy: preview
+        ? undefined
+        : {
+            "/__api": DESKTOP_TARGET,
+            "/__widget": DESKTOP_TARGET,
+            "/avatar": DESKTOP_TARGET,
+            "/__chatws": devWsProxy(),
+            "/__kanbanws": devWsProxy(),
+          },
     },
     build: {
       outDir: "dist",

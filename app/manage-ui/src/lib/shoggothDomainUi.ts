@@ -1,4 +1,10 @@
-import type { KanbanBoard, TaskBoardCapabilities, TaskInput, UnifiedTaskDetail, WorkboardRunMode } from "../types";
+import type {
+  KanbanBoard,
+  TaskBoardCapabilities,
+  TaskInput,
+  UnifiedTaskDetail,
+  WorkboardRunMode,
+} from "../types";
 
 export interface NativeTaskRunCommand {
   mode: WorkboardRunMode;
@@ -10,15 +16,19 @@ export function nativeBoardsForProfile(
   profileId: string | undefined,
 ): Array<KanbanBoard & { id: string }> {
   if (!profileId) return [];
-  return boards.filter((board): board is KanbanBoard & { id: string } =>
-    board.profileId === profileId && typeof board.id === "string" && board.id.length > 0,
+  return boards.filter(
+    (board): board is KanbanBoard & { id: string } =>
+      board.profileId === profileId && typeof board.id === "string" && board.id.length > 0,
   );
 }
 
 export function usesExplicitBoardIdentity(boards: KanbanBoard[]): boolean {
-  return boards.some((board) =>
-    typeof board.id === "string" && board.id.length > 0
-      && typeof board.profileId === "string" && board.profileId.length > 0,
+  return boards.some(
+    (board) =>
+      typeof board.id === "string" &&
+      board.id.length > 0 &&
+      typeof board.profileId === "string" &&
+      board.profileId.length > 0,
   );
 }
 
@@ -31,11 +41,16 @@ export function fallbackBoardIdentity(boards: KanbanBoard[]): string {
 export function resolveNativeBoardId(boards: KanbanBoard[], selectedSlug: string): string | null {
   const exactId = selectedSlug ? boards.filter((board) => board.id === selectedSlug) : [];
   const current = selectedSlug ? [] : boards.filter((board) => board.current === true);
-  const candidates = exactId.length > 0
-    ? exactId
-    : selectedSlug
-      ? boards.filter((board) => board.slug === selectedSlug)
-      : current.length === 1 ? current : boards.length === 1 ? boards : [];
+  const candidates =
+    exactId.length > 0
+      ? exactId
+      : selectedSlug
+        ? boards.filter((board) => board.slug === selectedSlug)
+        : current.length === 1
+          ? current
+          : boards.length === 1
+            ? boards
+            : [];
   if (candidates.length !== 1) return null;
   const id = candidates[0].id;
   return typeof id === "string" && id.length > 0 ? id : null;
@@ -78,7 +93,7 @@ export function nativeTaskRunCommand(
 ): NativeTaskRunCommand | null {
   if (intent === "run") return capabilities.run === true ? { mode: "autonomous" } : null;
   if (capabilities.retry !== true || !detail.runs?.length) return null;
-  const latest = detail.runs.reduce((best, run) => runTime(run) >= runTime(best) ? run : best);
+  const latest = detail.runs.reduce((best, run) => (runTime(run) >= runTime(best) ? run : best));
   return latest.id && RETRYABLE_STATUSES.has(latest.status || "")
     ? { mode: "retry", retryOf: latest.id }
     : null;

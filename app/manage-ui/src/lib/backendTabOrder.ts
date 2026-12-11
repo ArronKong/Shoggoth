@@ -1,7 +1,14 @@
 // Keep the default backend selection in the same order as the visible tabs.
 export const BACKEND_ORDER = [
-  "shoggoth", "hermes", "openclaw", "codex", "claude-code", "grok-build",
-  "antigravity", "deepseek-harness", "pi",
+  "shoggoth",
+  "hermes",
+  "openclaw",
+  "codex",
+  "claude-code",
+  "grok-build",
+  "antigravity",
+  "deepseek-harness",
+  "pi",
 ];
 
 export function sortBackendTabs<T extends { id: string }>(backends: readonly T[]): T[] {

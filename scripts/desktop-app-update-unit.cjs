@@ -7,8 +7,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { createConfigStore } = require("../app/core/config-store");
 const { createDesktopAppInstallPreparation } = require("../app/desktop-app-install-preparation");
-const { INSTALL_SPACE_RESERVE_BYTES, checkDesktopAppInstallSpace, installFailureReason,
-  recordAppUpdateFailure } = require("../app/desktop-app-update-install-check");
+const {
+  INSTALL_SPACE_RESERVE_BYTES,
+  checkDesktopAppInstallSpace,
+  installFailureReason,
+  recordAppUpdateFailure,
+} = require("../app/desktop-app-update-install-check");
 const {
   CHANNELS,
   CHECK_INTERVAL_MS,
@@ -29,21 +33,39 @@ class FakeUpdater extends EventEmitter {
     if (!this.pendingCheck) this.pendingCheck = Promise.resolve(null);
     return this.pendingCheck;
   }
-  quitAndInstall() { this.installs += 1; }
+  quitAndInstall() {
+    this.installs += 1;
+  }
 }
 
-function fixture({ packaged = true, marker = "official", config = true,
-  automaticUpdates = true, saveAutomaticUpdates, quit,
-  nativeUpdater = null, updaterInstance,
+function fixture({
+  packaged = true,
+  marker = "official",
+  config = true,
+  automaticUpdates = true,
+  saveAutomaticUpdates,
+  quit,
+  nativeUpdater = null,
+  updaterInstance,
   checkInstallSpace = async () => null,
-  prepareInstall = async () => null, restoreAfterInstallFailure = async () => {} } = {}) {
+  prepareInstall = async () => null,
+  restoreAfterInstallFailure = async () => {},
+} = {}) {
   const handlers = new Map();
   const ipcMain = {
-    handle(name, handler) { handlers.set(name, handler); },
-    removeHandler(name) { handlers.delete(name); },
+    handle(name, handler) {
+      handlers.set(name, handler);
+    },
+    removeHandler(name) {
+      handlers.delete(name);
+    },
   };
   const sends = [];
-  const webContents = { mainFrame: {}, send: (...args) => sends.push(args), isDestroyed: () => false };
+  const webContents = {
+    mainFrame: {},
+    send: (...args) => sends.push(args),
+    isDestroyed: () => false,
+  };
   const window = { webContents, isDestroyed: () => false };
   const updater = updaterInstance || new FakeUpdater();
   const timeouts = [];
@@ -51,9 +73,15 @@ function fixture({ packaged = true, marker = "official", config = true,
   const deferred = [];
   const notifications = [];
   const failures = [];
-  const markerValue = marker === "official"
-    ? { schemaVersion: 1, distribution: "official", signingMode: "developer-id", updateChannel: "stable" }
-    : { schemaVersion: 1, distribution: "internal", signingMode: "adhoc", updateChannel: null };
+  const markerValue =
+    marker === "official"
+      ? {
+          schemaVersion: 1,
+          distribution: "official",
+          signingMode: "developer-id",
+          updateChannel: "stable",
+        }
+      : { schemaVersion: 1, distribution: "internal", signingMode: "adhoc", updateChannel: null };
   const controller = createDesktopAppUpdateController({
     app: { isPackaged: packaged, getVersion: () => "0.8.125", quit },
     platform: "darwin",
@@ -67,10 +95,22 @@ function fixture({ packaged = true, marker = "official", config = true,
     },
     loadUpdater: () => updater,
     loadNativeUpdater: () => nativeUpdater,
-    setTimeoutFn: (callback, ms) => { const timer = { callback, ms, unref() {} }; timeouts.push(timer); return timer; },
-    clearTimeoutFn: (timer) => { timer.cleared = true; },
-    setIntervalFn: (callback, ms) => { const timer = { callback, ms, unref() {} }; intervals.push(timer); return timer; },
-    clearIntervalFn: (timer) => { timer.cleared = true; },
+    setTimeoutFn: (callback, ms) => {
+      const timer = { callback, ms, unref() {} };
+      timeouts.push(timer);
+      return timer;
+    },
+    clearTimeoutFn: (timer) => {
+      timer.cleared = true;
+    },
+    setIntervalFn: (callback, ms) => {
+      const timer = { callback, ms, unref() {} };
+      intervals.push(timer);
+      return timer;
+    },
+    clearIntervalFn: (timer) => {
+      timer.cleared = true;
+    },
     defer: (callback) => deferred.push(callback),
     onDownloaded: (state) => notifications.push(state),
     automaticUpdates,
@@ -81,7 +121,19 @@ function fixture({ packaged = true, marker = "official", config = true,
     recordFailure: (record) => failures.push(record),
   });
   const event = { sender: webContents, senderFrame: webContents.mainFrame };
-  return { controller, handlers, sends, updater, timeouts, intervals, deferred, notifications, failures, event, webContents };
+  return {
+    controller,
+    handlers,
+    sends,
+    updater,
+    timeouts,
+    intervals,
+    deferred,
+    notifications,
+    failures,
+    event,
+    webContents,
+  };
 }
 
 async function main() {
@@ -92,21 +144,31 @@ async function main() {
     const native = new EventEmitter();
     let checks = 0;
     let quits = 0;
-    native.checkForUpdates = () => { checks += 1; };
-    native.quitAndInstall = () => { quits += 1; };
+    native.checkForUpdates = () => {
+      checks += 1;
+    };
+    native.quitAndInstall = () => {
+      quits += 1;
+    };
     const updater = Object.create(MacUpdater.prototype);
     Object.assign(updater, { nativeUpdater: native, squirrelDownloadedUpdate: false });
-    native.on("error", error => updater.emit("error", error));
-    native.on("update-downloaded", () => { updater.squirrelDownloadedUpdate = true; });
+    native.on("error", (error) => updater.emit("error", error));
+    native.on("update-downloaded", () => {
+      updater.squirrelDownloadedUpdate = true;
+    });
     const item = fixture({ nativeUpdater: native, updaterInstance: updater });
     updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
     for (let attempt = 0; attempt < 3; attempt += 1) {
       assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
       item.deferred.shift()();
       native.emit("error", new Error("ditto: No space left on device"));
-      await new Promise(resolve => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
       assert.equal(item.controller.getState().installBlockReason, "disk-space");
-      assert.equal(native.listenerCount("update-downloaded"), 2, "failed retries cannot add native quit callbacks");
+      assert.equal(
+        native.listenerCount("update-downloaded"),
+        2,
+        "failed retries cannot add native quit callbacks",
+      );
     }
     assert.equal(checks, 3);
     assert.equal(quits, 0);
@@ -117,27 +179,39 @@ async function main() {
     const progressStart = item.sends.length;
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
     item.deferred.shift()();
-    assert.deepEqual(item.sends.slice(progressStart).map(([, state]) => state.installPhase),
-      ["checkingSpace", "stoppingBackground", "preparingPackage", "restarting"]);
+    assert.deepEqual(
+      item.sends.slice(progressStart).map(([, state]) => state.installPhase),
+      ["checkingSpace", "stoppingBackground", "preparingPackage", "restarting"],
+    );
     assert.equal(quits, 1, "successful retry quits exactly once with the real MacUpdater");
     assert.equal(checks, 3, "a completed native stage does not need another download");
     item.controller.dispose();
-    assert.equal(native.listenerCount("update-downloaded"), 1, "dispose preserves only the library's own listener");
+    assert.equal(
+      native.listenerCount("update-downloaded"),
+      1,
+      "dispose preserves only the library's own listener",
+    );
     native.emit("update-downloaded");
     assert.equal(quits, 1, "no install action survives disposal");
   }
 
   {
     const native = new EventEmitter();
-    native.checkForUpdates = () => { throw new Error("native check failed to start"); };
+    native.checkForUpdates = () => {
+      throw new Error("native check failed to start");
+    };
     const item = fixture({ nativeUpdater: native });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     await item.handlers.get(CHANNELS.install)(item.event);
     item.deferred.shift()();
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(item.controller.getState().installBlockReason, "install-failed");
     native.emit("update-downloaded");
-    assert.equal(item.updater.installs, 0, "synchronous staging failure cancels the install intent");
+    assert.equal(
+      item.updater.installs,
+      0,
+      "synchronous staging failure cancels the install intent",
+    );
     item.controller.dispose();
   }
 
@@ -149,10 +223,15 @@ async function main() {
     let applicationAvailableBytes = 10 * 1024 ** 3;
     let output = `1677 files, ${unpackedBytes} bytes uncompressed, 667163535 bytes compressed: 52.5%\n`;
     const input = {
-      downloadedFile: "/cache/update.zip", applicationPath: "/Applications/Shoggoth.app", stagingPath: "/cache",
+      downloadedFile: "/cache/update.zip",
+      applicationPath: "/Applications/Shoggoth.app",
+      stagingPath: "/cache",
       fileSystem: {
         stat: async () => ({ isFile: () => true, size: archiveBytes }),
-        statfs: async (target) => ({ bsize: 1, bavail: target === "/cache" ? availableBytes : applicationAvailableBytes }),
+        statfs: async (target) => ({
+          bsize: 1,
+          bavail: target === "/cache" ? availableBytes : applicationAvailableBytes,
+        }),
       },
       run: async (file, args, options) => {
         assert.equal(file, "/usr/bin/zipinfo");
@@ -162,16 +241,32 @@ async function main() {
         return { stdout: output };
       },
     };
-    assert.deepEqual(await checkDesktopAppInstallSpace(input), { blockReason: "disk-space", availableBytes, requiredBytes },
-      "a completed download still needs space for Squirrel's ZIP copy and extracted app");
+    assert.deepEqual(
+      await checkDesktopAppInstallSpace(input),
+      { blockReason: "disk-space", availableBytes, requiredBytes },
+      "a completed download still needs space for Squirrel's ZIP copy and extracted app",
+    );
     availableBytes = requiredBytes;
-    assert.equal((await checkDesktopAppInstallSpace(input)).blockReason, null, "exactly enough space passes");
+    assert.equal(
+      (await checkDesktopAppInstallSpace(input)).blockReason,
+      null,
+      "exactly enough space passes",
+    );
     applicationAvailableBytes = unpackedBytes;
-    assert.deepEqual(await checkDesktopAppInstallSpace(input), {
-      blockReason: "disk-space", availableBytes: unpackedBytes, requiredBytes: unpackedBytes + INSTALL_SPACE_RESERVE_BYTES,
-    }, "also check the application volume when it differs from the download volume");
+    assert.deepEqual(
+      await checkDesktopAppInstallSpace(input),
+      {
+        blockReason: "disk-space",
+        availableBytes: unpackedBytes,
+        requiredBytes: unpackedBytes + INSTALL_SPACE_RESERVE_BYTES,
+      },
+      "also check the application volume when it differs from the download volume",
+    );
     applicationAvailableBytes = 10 * 1024 ** 3;
-    await assert.rejects(checkDesktopAppInstallSpace({ ...input, downloadedFile: null }), /PACKAGE_UNAVAILABLE/u);
+    await assert.rejects(
+      checkDesktopAppInstallSpace({ ...input, downloadedFile: null }),
+      /PACKAGE_UNAVAILABLE/u,
+    );
     output = "invalid archive";
     await assert.rejects(checkDesktopAppInstallSpace(input), /PACKAGE_SIZE_UNKNOWN/u);
     output = "1 file, 9007199254740992 bytes uncompressed, 1 bytes compressed:";
@@ -182,27 +277,57 @@ async function main() {
   }
 
   {
-    for (const error of [Object.assign(new Error("private"), { code: "ENOSPC" }),
+    for (const error of [
+      Object.assign(new Error("private"), { code: "ENOSPC" }),
       new Error("ditto: /private/path: No space left on device"),
-      new Error("The volume is full", { cause: { code: "EDQUOT" } })]) {
+      new Error("The volume is full", { cause: { code: "EDQUOT" } }),
+    ]) {
       assert.equal(installFailureReason(error), "disk-space");
     }
-    assert.equal(installFailureReason(new Error("Code signature at URL /private/path did not pass validation")), "signature-invalid");
-    assert.equal(installFailureReason(new Error("Cannot update on a read-only volume")), "install-permission");
-    assert.equal(installFailureReason({ domain: "NSCocoaErrorDomain", code: 640, message: "localized" }), "disk-space");
+    assert.equal(
+      installFailureReason(
+        new Error("Code signature at URL /private/path did not pass validation"),
+      ),
+      "signature-invalid",
+    );
+    assert.equal(
+      installFailureReason(new Error("Cannot update on a read-only volume")),
+      "install-permission",
+    );
+    assert.equal(
+      installFailureReason({ domain: "NSCocoaErrorDomain", code: 640, message: "localized" }),
+      "disk-space",
+    );
     assert.equal(installFailureReason({ domain: "NSPOSIXErrorDomain", code: 28 }), "disk-space");
-    assert.equal(installFailureReason({ domain: "SQRLCodeSignatureErrorDomain", code: -1 }), "signature-invalid");
-    assert.equal(installFailureReason({ domain: "SQRLUpdaterErrorDomain", code: 8 }), "install-permission");
+    assert.equal(
+      installFailureReason({ domain: "SQRLCodeSignatureErrorDomain", code: -1 }),
+      "signature-invalid",
+    );
+    assert.equal(
+      installFailureReason({ domain: "SQRLUpdaterErrorDomain", code: 8 }),
+      "install-permission",
+    );
     assert.equal(installFailureReason(new Error("unknown")), "install-failed");
-    const cycle = new Error("unknown"); cycle.cause = cycle;
+    const cycle = new Error("unknown");
+    cycle.cause = cycle;
     assert.equal(installFailureReason(cycle), "install-failed");
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-update-diagnostics-"));
     try {
       const app = { getPath: () => dir, getVersion: () => "0.8.319" };
-      assert.equal(recordAppUpdateFailure(app, { phase: "preflight", reason: "disk-space", availableVersion: "0.8.320",
-        storage: { availableBytes: 100, requiredBytes: 200, privatePath: "/private/path" },
-        error: Object.assign(new Error("https://example.invalid?secret=hidden"), { code: 640, domain: "NSCocoaErrorDomain" }) }), true);
+      assert.equal(
+        recordAppUpdateFailure(app, {
+          phase: "preflight",
+          reason: "disk-space",
+          availableVersion: "0.8.320",
+          storage: { availableBytes: 100, requiredBytes: 200, privatePath: "/private/path" },
+          error: Object.assign(new Error("https://example.invalid?secret=hidden"), {
+            code: 640,
+            domain: "NSCocoaErrorDomain",
+          }),
+        }),
+        true,
+      );
       const file = path.join(dir, "run", "app-update-diagnostics.json");
       const record = JSON.parse(fs.readFileSync(file, "utf8"));
       assert.equal(record.reason, "disk-space");
@@ -210,30 +335,70 @@ async function main() {
       assert.deepEqual(record.storage, { availableBytes: 100, requiredBytes: 200 });
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
       assert.doesNotMatch(JSON.stringify(record), /private|secret|hidden/u);
-      assert.equal(recordAppUpdateFailure(app, { phase: "install", reason: "install-failed", availableVersion: "/private/path" }), true);
+      assert.equal(
+        recordAppUpdateFailure(app, {
+          phase: "install",
+          reason: "install-failed",
+          availableVersion: "/private/path",
+        }),
+        true,
+      );
       const replaced = JSON.parse(fs.readFileSync(file, "utf8"));
       assert.equal(replaced.availableVersion, null);
       assert.equal(replaced.reason, "install-failed");
-      assert.equal(recordAppUpdateFailure(app, { phase: "install", reason: "/private/path" }), false);
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-    assert.equal(recordAppUpdateFailure({ getPath: () => { throw new Error("disk full"); }, getVersion: () => "0.8.319" },
-      { phase: "install", reason: "disk-space" }), false, "diagnostic failure cannot replace the install failure");
+      assert.equal(
+        recordAppUpdateFailure(app, { phase: "install", reason: "/private/path" }),
+        false,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    assert.equal(
+      recordAppUpdateFailure(
+        {
+          getPath: () => {
+            throw new Error("disk full");
+          },
+          getVersion: () => "0.8.319",
+        },
+        { phase: "install", reason: "disk-space" },
+      ),
+      false,
+      "diagnostic failure cannot replace the install failure",
+    );
   }
 
   {
     let blockReason = "disk-space";
     let stops = 0;
-    const item = fixture({ checkInstallSpace: async (file) => {
-      assert.equal(file, "/cache/update.zip");
-      return { blockReason, availableBytes: 100, requiredBytes: 200 };
-    }, prepareInstall: async () => { stops += 1; return null; } });
-    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
+    const item = fixture({
+      checkInstallSpace: async (file) => {
+        assert.equal(file, "/cache/update.zip");
+        return { blockReason, availableBytes: 100, requiredBytes: 200 };
+      },
+      prepareInstall: async () => {
+        stops += 1;
+        return null;
+      },
+    });
+    item.updater.emit("update-downloaded", {
+      version: "0.8.126",
+      downloadedFile: "/cache/update.zip",
+    });
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
     assert.equal(stops, 0, "insufficient space must not stop background tasks");
     assert.equal(item.deferred.length, 0);
     assert.equal(item.controller.getState().installBlockReason, "disk-space");
-    assert.equal(item.controller.getState().installPhase, null, "blocked updates clear the install progress");
-    assert.equal(item.controller.getState().canInstall, true, "freeing space permits retry without downloading again");
+    assert.equal(
+      item.controller.getState().installPhase,
+      null,
+      "blocked updates clear the install progress",
+    );
+    assert.equal(
+      item.controller.getState().canInstall,
+      true,
+      "freeing space permits retry without downloading again",
+    );
     assert.equal(item.failures[0].phase, "preflight");
     blockReason = null;
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
@@ -242,14 +407,22 @@ async function main() {
     assert.equal(item.updater.installs, 1);
     item.updater.emit("error", new Error("ditto: No space left on device"));
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(item.controller.getState().installBlockReason, "disk-space", "space exhausted after preflight must stay actionable");
+    assert.equal(
+      item.controller.getState().installBlockReason,
+      "disk-space",
+      "space exhausted after preflight must stay actionable",
+    );
     assert.equal(item.failures.at(-1).reason, "disk-space");
     item.controller.dispose();
   }
 
   {
-    const item = fixture({ checkInstallSpace: async () => { throw new Error("cannot read package"); },
-      prepareInstall: async () => assert.fail("an unreadable update must not stop the service") });
+    const item = fixture({
+      checkInstallSpace: async () => {
+        throw new Error("cannot read package");
+      },
+      prepareInstall: async () => assert.fail("an unreadable update must not stop the service"),
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
     assert.equal(item.controller.getState().installBlockReason, "install-check-failed");
@@ -258,10 +431,14 @@ async function main() {
 
   {
     let finishCheck;
-    const checked = new Promise(resolve => { finishCheck = resolve; });
-    const item = fixture({ checkInstallSpace: () => checked,
+    const checked = new Promise((resolve) => {
+      finishCheck = resolve;
+    });
+    const item = fixture({
+      checkInstallSpace: () => checked,
       prepareInstall: async () => assert.fail("closing during preflight must not stop the service"),
-      restoreAfterInstallFailure: async () => assert.fail("preflight never stopped the service") });
+      restoreAfterInstallFailure: async () => assert.fail("preflight never stopped the service"),
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     const pending = item.handlers.get(CHANNELS.install)(item.event);
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
@@ -270,9 +447,14 @@ async function main() {
     assert.equal(await pending, false);
   }
 
-  assert.deepEqual(supportStatus({
-    platform: "linux", isPackaged: true, resourcesPath: "/app",
-  }), { supported: false, reason: "platform" });
+  assert.deepEqual(
+    supportStatus({
+      platform: "linux",
+      isPackaged: true,
+      resourcesPath: "/app",
+    }),
+    { supported: false, reason: "platform" },
+  );
 
   {
     const item = fixture({ packaged: false });
@@ -295,10 +477,11 @@ async function main() {
     try {
       const file = path.join(dir, "config.json");
       const store = createConfigStore(file);
-      const fromStore = () => fixture({
-        automaticUpdates: createConfigStore(file).read().autoAppUpdates,
-        saveAutomaticUpdates: (enabled) => store.write({ autoAppUpdates: enabled }),
-      });
+      const fromStore = () =>
+        fixture({
+          automaticUpdates: createConfigStore(file).read().autoAppUpdates,
+          saveAutomaticUpdates: (enabled) => store.write({ autoAppUpdates: enabled }),
+        });
       const initial = fromStore();
       assert.equal(initial.controller.getState().automaticUpdates, false);
       assert.equal(initial.timeouts[0].ms, INITIAL_CHECK_DELAY_MS);
@@ -309,7 +492,11 @@ async function main() {
       initial.updater.emit("update-available", { version: "0.8.126" });
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(initial.controller.getState().availableVersion, "0.8.126");
-      assert.equal(initial.controller.getState().canCheck, true, "a detected update can be downloaded manually");
+      assert.equal(
+        initial.controller.getState().canCheck,
+        true,
+        "a detected update can be downloaded manually",
+      );
       assert.equal(initial.notifications.length, 0);
       const set = initial.handlers.get(CHANNELS.setAutomatic);
       assert.equal(set({ ...initial.event, senderFrame: {} }, true), null);
@@ -325,12 +512,20 @@ async function main() {
       const disable = reopened.handlers.get(CHANNELS.setAutomatic);
       assert.equal(disable(reopened.event, false).automaticUpdates, false);
       assert.equal(reopened.timeouts[0].cleared && reopened.intervals[0].cleared, true);
-      assert.equal(reopened.updater.autoDownload, false, "turning off automatic updates applies to an in-flight background check");
+      assert.equal(
+        reopened.updater.autoDownload,
+        false,
+        "turning off automatic updates applies to an in-flight background check",
+      );
       assert.equal(reopened.intervals[1].ms, CHECK_INTERVAL_MS);
       reopened.updater.emit("update-available", { version: "0.8.126" });
       await new Promise((resolve) => setImmediate(resolve));
       await reopened.handlers.get(CHANNELS.check)(reopened.event);
-      assert.equal(reopened.updater.checks, 2, "turning off automatic updates preserves manual checking");
+      assert.equal(
+        reopened.updater.checks,
+        2,
+        "turning off automatic updates preserves manual checking",
+      );
       assert.equal(reopened.updater.autoDownload, true, "a manual check starts the download");
       reopened.updater.emit("update-downloaded", { version: "0.8.126" });
       assert.equal(reopened.controller.handleBeforeQuit({ preventDefault: assert.fail }), false);
@@ -339,7 +534,9 @@ async function main() {
       assert.equal(reopened.updater.autoRunAppAfterInstall, true);
       assert.equal(createConfigStore(file).read().autoAppUpdates, false);
       reopened.controller.dispose();
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   {
@@ -362,30 +559,55 @@ async function main() {
       launchAgent: {
         whenIdle: async () => {},
         status: async () => ({ supported: true, loaded: true }),
-        stop: async () => { stops += 1; },
-        start: async () => { restores += 1; },
+        stop: async () => {
+          stops += 1;
+        },
+        start: async () => {
+          restores += 1;
+        },
       },
       serviceRequest: async (name) => {
-        if (name === "service.stopImpact") return {
-          availability: "available", revision: "b".repeat(64), totalCount: outcome === "busy" ? 1 : 0,
-          runs: outcome === "busy" ? [{ runId: "run-1", source: "chat", status: "running", agentName: null, title: null }] : [],
-        };
+        if (name === "service.stopImpact")
+          return {
+            availability: "available",
+            revision: "b".repeat(64),
+            totalCount: outcome === "busy" ? 1 : 0,
+            runs:
+              outcome === "busy"
+                ? [
+                    {
+                      runId: "run-1",
+                      source: "chat",
+                      status: "running",
+                      agentName: null,
+                      title: null,
+                    },
+                  ]
+                : [],
+          };
         if (name === "service.status") return { instanceNonce: "a".repeat(48) };
         assert.equal(name, "service.quiesceIdle");
         return { quiesced: true, instanceNonce: "a".repeat(48) };
       },
       suspendBackgroundActions: () => () => {},
     });
-    const item = fixture({ ...preparation, quit: () => {
-      resumes += 1;
-      assert.equal(item.controller.handleBeforeQuit({ preventDefault: assert.fail }), false);
-    } });
+    const item = fixture({
+      ...preparation,
+      quit: () => {
+        resumes += 1;
+        assert.equal(item.controller.handleBeforeQuit({ preventDefault: assert.fail }), false);
+      },
+    });
     item.timeouts[0].callback();
     assert.equal(item.updater.checks, 1, "an enabled setting runs the startup check");
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     assert.equal(stops, 0, "automatic download must never stop the service before quitting");
     let prevented = 0;
-    const event = { preventDefault: () => { prevented += 1; } };
+    const event = {
+      preventDefault: () => {
+        prevented += 1;
+      },
+    };
     assert.equal(item.controller.handleBeforeQuit(event), true);
     assert.equal(item.controller.handleBeforeQuit(event), true);
     assert.equal(prevented, 2);
@@ -399,7 +621,11 @@ async function main() {
       assert.equal(stops, 1);
       item.deferred.shift()();
       assert.equal(item.updater.installs, 1);
-      assert.equal(item.updater.autoRunAppAfterInstall, false, "auto-install should not relaunch after quitting");
+      assert.equal(
+        item.updater.autoRunAppAfterInstall,
+        false,
+        "auto-install should not relaunch after quitting",
+      );
       assert.ok(!item.sends.some(([, state]) => state.installPhase === "restarting"));
       if (outcome === "installer-error") {
         item.updater.emit("error", new Error("native installer failed"));
@@ -407,7 +633,11 @@ async function main() {
         assert.equal(restores, 1);
         assert.equal(resumes, 1);
       } else {
-        assert.equal(item.controller.handleBeforeQuit({ preventDefault: assert.fail }), false, "the updater must be allowed to finish quitting");
+        assert.equal(
+          item.controller.handleBeforeQuit({ preventDefault: assert.fail }),
+          false,
+          "the updater must be allowed to finish quitting",
+        );
       }
     }
     item.controller.dispose();
@@ -426,7 +656,9 @@ async function main() {
     assert.equal(item.handlers.get(CHANNELS.check)(untrusted), null);
 
     let releaseCheck;
-    item.updater.pendingCheck = new Promise((resolve) => { releaseCheck = resolve; });
+    item.updater.pendingCheck = new Promise((resolve) => {
+      releaseCheck = resolve;
+    });
     const first = item.handlers.get(CHANNELS.check)(item.event);
     const second = item.handlers.get(CHANNELS.check)(item.event);
     assert.equal(item.updater.checks, 1, "concurrent checks must share one updater request");
@@ -435,7 +667,11 @@ async function main() {
     assert.equal(firstState.status, "checking");
     assert.equal(secondState.status, "checking");
 
-    item.updater.emit("update-available", { version: "0.8.126", releaseName: "Stable", releaseDate: "2026-09-22" });
+    item.updater.emit("update-available", {
+      version: "0.8.126",
+      releaseName: "Stable",
+      releaseDate: "2026-09-22",
+    });
     item.updater.emit("download-progress", { percent: 140 });
     assert.equal(item.controller.getState().progress, 100);
     item.updater.emit("update-downloaded", { version: "0.8.126" });
@@ -459,12 +695,17 @@ async function main() {
     let stops = 0;
     let serviceRequests = 0;
     let held = false;
-    const stopping = new Promise((resolve) => { finishStop = resolve; });
+    const stopping = new Promise((resolve) => {
+      finishStop = resolve;
+    });
     const preparation = createDesktopAppInstallPreparation({
       launchAgent: {
         whenIdle: async () => {},
         status: async () => ({ supported: true, loaded: true }),
-        stop: async () => { stops += 1; await stopping; },
+        stop: async () => {
+          stops += 1;
+          await stopping;
+        },
         start: async () => {},
       },
       serviceRequest: async () => {
@@ -473,7 +714,9 @@ async function main() {
       },
       suspendBackgroundActions: () => {
         held = true;
-        return () => { held = false; };
+        return () => {
+          held = false;
+        };
       },
     });
     const item = fixture(preparation);
@@ -491,7 +734,11 @@ async function main() {
     assert.equal(await install, true);
     item.deferred.shift()();
     assert.equal(item.updater.installs, 1);
-    assert.equal(held, true, "background restarts stay blocked until installation finishes or fails");
+    assert.equal(
+      held,
+      true,
+      "background restarts stay blocked until installation finishes or fails",
+    );
     item.controller.dispose();
     await preparation.restoreAfterInstallFailure();
     assert.equal(held, false);
@@ -505,12 +752,18 @@ async function main() {
       launchAgent: {
         whenIdle: async () => {},
         status: async () => ({ supported: true, loaded: true }),
-        stop: async () => { if (stopFails) throw new Error("stop not confirmed"); },
-        start: async () => { starts += 1; },
+        stop: async () => {
+          if (stopFails) throw new Error("stop not confirmed");
+        },
+        start: async () => {
+          starts += 1;
+        },
       },
       suspendBackgroundActions: () => {
         held = true;
-        return () => { held = false; };
+        return () => {
+          held = false;
+        };
       },
     });
     const item = fixture(preparation);
@@ -550,13 +803,21 @@ async function main() {
 
   {
     let restores = 0;
-    const item = fixture({ restoreAfterInstallFailure: async () => { restores += 1; } });
+    const item = fixture({
+      restoreAfterInstallFailure: async () => {
+        restores += 1;
+      },
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
     item.deferred.shift()();
     item.updater.emit("error", new Error("native installer failed"));
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(restores, 1, "an asynchronous installer error must restore the stopped background service");
+    assert.equal(
+      restores,
+      1,
+      "an asynchronous installer error must restore the stopped background service",
+    );
     assert.equal(item.controller.getState().status, "downloaded");
     assert.equal(item.controller.getState().canInstall, true);
     assert.equal(item.controller.getState().installBlockReason, "install-failed");
@@ -566,8 +827,15 @@ async function main() {
   {
     let finishPreparation;
     let preparations = 0;
-    const preparation = new Promise((resolve) => { finishPreparation = resolve; });
-    const item = fixture({ prepareInstall: async () => { preparations += 1; return preparation; } });
+    const preparation = new Promise((resolve) => {
+      finishPreparation = resolve;
+    });
+    const item = fixture({
+      prepareInstall: async () => {
+        preparations += 1;
+        return preparation;
+      },
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     assert.equal(await item.handlers.get(CHANNELS.install)({ sender: {}, senderFrame: {} }), false);
     assert.equal(preparations, 0, "untrusted renderers cannot stop the background service");
@@ -587,7 +855,11 @@ async function main() {
   }
 
   {
-    const item = fixture({ prepareInstall: async () => { throw new Error("stop failed"); } });
+    const item = fixture({
+      prepareInstall: async () => {
+        throw new Error("stop failed");
+      },
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
     assert.equal(item.controller.getState().installBlockReason, "background-stop-failed");
@@ -599,14 +871,20 @@ async function main() {
   {
     let restores = 0;
     let releaseRestore;
-    const restored = new Promise((resolve) => { releaseRestore = resolve; });
-    const item = fixture({ restoreAfterInstallFailure: async () => {
-      restores += 1;
-      await restored;
-    } });
+    const restored = new Promise((resolve) => {
+      releaseRestore = resolve;
+    });
+    const item = fixture({
+      restoreAfterInstallFailure: async () => {
+        restores += 1;
+        await restored;
+      },
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     await item.handlers.get(CHANNELS.install)(item.event);
-    item.updater.quitAndInstall = () => { throw new Error("installer could not start"); };
+    item.updater.quitAndInstall = () => {
+      throw new Error("installer could not start");
+    };
     item.deferred.shift()();
     item.updater.emit("error", new Error("the same failure also arrived as an event"));
     await new Promise((resolve) => setImmediate(resolve));
@@ -623,7 +901,11 @@ async function main() {
   }
 
   {
-    const item = fixture({ restoreAfterInstallFailure: async () => { throw new Error("restart failed"); } });
+    const item = fixture({
+      restoreAfterInstallFailure: async () => {
+        throw new Error("restart failed");
+      },
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     await item.handlers.get(CHANNELS.install)(item.event);
     item.deferred.shift()();
@@ -637,7 +919,9 @@ async function main() {
   {
     let rejectCheck;
     const item = fixture();
-    item.updater.pendingCheck = new Promise((resolve, reject) => { rejectCheck = reject; });
+    item.updater.pendingCheck = new Promise((resolve, reject) => {
+      rejectCheck = reject;
+    });
     const check = item.controller.check();
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     await item.handlers.get(CHANNELS.install)(item.event);
@@ -653,16 +937,26 @@ async function main() {
   {
     let restores = 0;
     let finishPreparation;
-    const preparation = new Promise((resolve) => { finishPreparation = resolve; });
-    const item = fixture({ prepareInstall: async () => preparation,
-      restoreAfterInstallFailure: async () => { restores += 1; } });
+    const preparation = new Promise((resolve) => {
+      finishPreparation = resolve;
+    });
+    const item = fixture({
+      prepareInstall: async () => preparation,
+      restoreAfterInstallFailure: async () => {
+        restores += 1;
+      },
+    });
     item.updater.emit("update-downloaded", { version: "0.8.126" });
     const install = item.handlers.get(CHANNELS.install)(item.event);
     await Promise.resolve(); // complete preflight and enter background preparation
     item.controller.dispose();
     finishPreparation(null);
     assert.equal(await install, false);
-    assert.equal(restores, 1, "closing the controller during preparation must restore its stopped service");
+    assert.equal(
+      restores,
+      1,
+      "closing the controller during preparation must restore its stopped service",
+    );
     assert.equal(item.deferred.length, 0);
   }
 

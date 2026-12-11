@@ -7,12 +7,13 @@ const { BackendRegistry } = require("../app/core/backend-registry");
 const { startStaticServer } = require("../app/static-server");
 const { advancedSessionMethodMap } = require("../app/core/session-advanced-projection");
 
-const methods = advancedSessionMethodMap(Object.fromEntries([
-  "environments.list",
-  "sessions.describe",
-  "sessions.branches.list",
-  "sessions.fork",
-].map((name) => [name, true])));
+const methods = advancedSessionMethodMap(
+  Object.fromEntries(
+    ["environments.list", "sessions.describe", "sessions.branches.list", "sessions.fork"].map(
+      (name) => [name, true],
+    ),
+  ),
+);
 
 class AdvancedBackend extends AgentBackend {
   constructor(id) {
@@ -21,8 +22,12 @@ class AdvancedBackend extends AgentBackend {
     this.calls = [];
   }
 
-  get id() { return this.backendId; }
-  get name() { return this.backendId; }
+  get id() {
+    return this.backendId;
+  }
+  get name() {
+    return this.backendId;
+  }
   getBackendDescriptor() {
     return {
       id: this.id,
@@ -30,23 +35,37 @@ class AdvancedBackend extends AgentBackend {
       connectionMode: "gateway",
       disconnectable: true,
       surfaces: {
-        chat: false, agents: false, models: false, skills: false, usage: false,
-        oauth: false, dashboardRuns: false, agentHarness: false, cron: null, kanban: null,
+        chat: false,
+        agents: false,
+        models: false,
+        skills: false,
+        usage: false,
+        oauth: false,
+        dashboardRuns: false,
+        agentHarness: false,
+        cron: null,
+        kanban: null,
       },
     };
   }
 
-  ownsAgentId(agentId) { return agentId === `${this.id}-owned`; }
+  ownsAgentId(agentId) {
+    return agentId === `${this.id}-owned`;
+  }
 
   async listEnvironments() {
     this.calls.push(["listEnvironments"]);
     return {
       supported: true,
       methods,
-      environments: [{
-        id: `${this.id}-environment`, type: "local", status: "available",
-        invocableCommands: ["secret-command"],
-      }],
+      environments: [
+        {
+          id: `${this.id}-environment`,
+          type: "local",
+          status: "available",
+          invocableCommands: ["secret-command"],
+        },
+      ],
       profiles: [],
     };
   }
@@ -86,32 +105,43 @@ class AdvancedBackend extends AgentBackend {
 }
 
 class BrokenBackend extends AdvancedBackend {
-  async describeSession() { throw new Error("raw backend secret"); }
+  async describeSession() {
+    throw new Error("raw backend secret");
+  }
 }
 
 function request(base, method, pathname, body) {
   return new Promise((resolve, reject) => {
     const url = new URL(pathname, base);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = http.request({
-      hostname: url.hostname,
-      port: url.port,
-      path: `${url.pathname}${url.search}`,
-      method,
-      headers: payload ? {
-        "Content-Type": "application/json",
-        "Content-Length": payload.length,
-      } : {},
-    }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
-      res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        let json;
-        try { json = JSON.parse(text); } catch { json = null; }
-        resolve({ status: res.statusCode, json, text });
-      });
-    });
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: payload
+          ? {
+              "Content-Type": "application/json",
+              "Content-Length": payload.length,
+            }
+          : {},
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let json;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = null;
+          }
+          resolve({ status: res.statusCode, json, text });
+        });
+      },
+    );
     req.on("error", reject);
     if (payload) req.end(payload);
     else req.end();
@@ -127,10 +157,18 @@ async function main() {
   registry.register(owner);
   registry.register(broken);
 
-  const direct = await registry.describeSession("explicit", "owner-owned", "agent:owner-owned:main");
+  const direct = await registry.describeSession(
+    "explicit",
+    "owner-owned",
+    "agent:owner-owned:main",
+  );
   assert.equal(direct.session.label, "explicit session", "registry must route by exact backend id");
   assert.equal(explicit.calls.at(-1)[0], "describeSession");
-  assert.equal(owner.calls.length, 0, "agent ownership must not override the explicit backend route");
+  assert.equal(
+    owner.calls.length,
+    0,
+    "agent ownership must not override the explicit backend route",
+  );
   assert.equal(JSON.stringify(direct).includes("secret-session-id"), false);
 
   const failed = await registry.describeSession("broken", "main", "agent:main:main");
@@ -176,7 +214,10 @@ async function main() {
     assert.equal(fork.status, 200);
     assert.equal(fork.json.sessionKey, `${key}:fork`);
     assert.deepEqual(explicit.calls.at(-1), [
-      "forkSessionAtEntry", "owner-owned", key, "entry/with/slash",
+      "forkSessionAtEntry",
+      "owner-owned",
+      key,
+      "entry/with/slash",
     ]);
 
     const missingBackend = await request(server.url, "GET", "/__api/environments");

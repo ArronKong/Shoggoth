@@ -24,7 +24,11 @@ const { requestService, readClientToken } = require("../app/agent-service/client
 const { CodexRuntimeAdapter } = require("../app/agent-service/codex-runtime-adapter");
 const { FakeHost } = require("./shoggoth-work-run-coordinator-unit.cjs");
 const { SERVICE_PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
-const { reduceNativeContent, projectNativeContent, projectNativeHistory } = require("../app/core/native-chat-ui-projection");
+const {
+  reduceNativeContent,
+  projectNativeContent,
+  projectNativeHistory,
+} = require("../app/core/native-chat-ui-projection");
 const { BackendRegistry } = require("../app/core/backend-registry");
 const { ShoggothBackend } = require("../app/core/shoggoth-backend");
 const { createPageApiHandler } = require("../app/page-api-handler");
@@ -81,8 +85,9 @@ export default function QuarterlyBrief() {
 `;
 
 // Cross the page.get chunk boundary so a partial read cannot satisfy the quote check.
-const VALID_TSX_V2 = VALID_TSX_V1.replace("季度经营复盘报告", "季度经营复盘报告（修订 v2）")
-  + `\n/* ${"page quote fixture ".repeat(1500)}end of page source */\n`;
+const VALID_TSX_V2 =
+  VALID_TSX_V1.replace("季度经营复盘报告", "季度经营复盘报告（修订 v2）") +
+  `\n/* ${"page quote fixture ".repeat(1500)}end of page source */\n`;
 
 const BROKEN_TSX = `
 import { Page } from "shoggoth/page";
@@ -156,14 +161,30 @@ async function main() {
   });
   const workspace = path.join(root, "workspace");
   fs.mkdirSync(path.join(workspace, "charts"), { recursive: true });
-  const coverSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2563eb"/></svg>';
+  const coverSvg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2563eb"/></svg>';
   fs.writeFileSync(path.join(workspace, "charts", "cover.svg"), coverSvg, "utf8");
   fs.writeFileSync(path.join(workspace, "report-v2.canvas.tsx"), VALID_TSX_V2, "utf8");
   fs.writeFileSync(path.join(workspace, "nonstandard.canvas.tsx"), NONSTANDARD_TSX, "utf8");
 
   const fakeHost = new FakeHost([]);
-  const runtime = new CodexRuntimeAdapter({ runtimePool: { async get() { return fakeHost; }, async stop() {}, async stopAll() {} } });
-  const dataSources = [{ id: "metrics", kind: "https-json", url: "https://metrics.example/report", refreshSeconds: 10 }];
+  const runtime = new CodexRuntimeAdapter({
+    runtimePool: {
+      async get() {
+        return fakeHost;
+      },
+      async stop() {},
+      async stopAll() {},
+    },
+  });
+  const dataSources = [
+    {
+      id: "metrics",
+      kind: "https-json",
+      url: "https://metrics.example/report",
+      refreshSeconds: 10,
+    },
+  ];
   let reads = 0;
   const pageSourceRequest = async (url, options) => {
     assert.equal(url, dataSources[0].url);
@@ -179,8 +200,12 @@ async function main() {
     codexRuntimeAdapter: runtime,
     runtimeManager: runtime,
     runtimeSupportDiscover: async (_binding, profile) => ({
-      installed: true, releaseEnabled: true, authenticated: true, models: [profile.defaultModel],
-      attachmentKinds: ["file"], permissionEnforcementProven: true,
+      installed: true,
+      releaseEnabled: true,
+      authenticated: true,
+      models: [profile.defaultModel],
+      attachmentKinds: ["file"],
+      permissionEnforcementProven: true,
     }),
   });
   let server = null;
@@ -228,7 +253,12 @@ async function main() {
     const auth = () => ({ profileId: profile.id, callId: crypto.randomUUID() });
 
     // 2. Agent calls page_sdk_reference
-    const sdkRes = await service.mcpProductToolController.handle("page_sdk_reference", { topic: "charts" }, auth(), scope);
+    const sdkRes = await service.mcpProductToolController.handle(
+      "page_sdk_reference",
+      { topic: "charts" },
+      auth(),
+      scope,
+    );
     assert.equal(sdkRes.ok, true);
     assert.equal(sdkRes.sdkModule, "shoggoth/page");
     assert.match(sdkRes.referenceMarkdown, /LineChart/);
@@ -237,7 +267,13 @@ async function main() {
 
     // 3. Agent uploads local workspace asset & verifies path traversal rejection
     await assert.rejects(
-      () => service.mcpProductToolController.handle("page_asset_upload", { relativePath: "../outside.svg" }, auth(), scope),
+      () =>
+        service.mcpProductToolController.handle(
+          "page_asset_upload",
+          { relativePath: "../outside.svg" },
+          auth(),
+          scope,
+        ),
       (err) => err?.code === "PAGE_ASSET_INVALID",
       "rejects workspace path escape",
     );
@@ -260,7 +296,10 @@ async function main() {
     );
     assert.equal(badRes.ok, false);
     assert.equal(badRes.compiled, false);
-    assert.ok(Array.isArray(badRes.diagnostics) && badRes.diagnostics.some((d) => d.code === "PAGE_FORM_FORBIDDEN"));
+    assert.ok(
+      Array.isArray(badRes.diagnostics) &&
+        badRes.diagnostics.some((d) => d.code === "PAGE_FORM_FORBIDDEN"),
+    );
     assert.equal(service.mcpProductToolController.poisonError, null);
 
     // 5. Agent self-heals and calls page_write with valid TSX (v1)
@@ -288,9 +327,10 @@ async function main() {
     assert.equal(refusedRevision.ok, false);
     assert.equal(refusedRevision.compiled, false);
     assert.equal(refusedRevision.publishedInChat, undefined);
-    assert.deepEqual(refusedRevision.diagnostics.map(diagnostic => diagnostic.code), [
-      "PAGE_STANDARD_COMPONENT_REQUIRED", "PAGE_STANDARD_COMPONENT_REQUIRED",
-    ]);
+    assert.deepEqual(
+      refusedRevision.diagnostics.map((diagnostic) => diagnostic.code),
+      ["PAGE_STANDARD_COMPONENT_REQUIRED", "PAGE_STANDARD_COMPONENT_REQUIRED"],
+    );
     assert.match(refusedRevision.diagnostics[0].message, /Segmented/);
     assert.match(refusedRevision.diagnostics[1].message, /Bars/);
 
@@ -302,7 +342,9 @@ async function main() {
       params: { sessionKey: session.sessionKey, cursor: null, limit: 50 },
     });
     const pageMsgs = (history.messages || []).filter((item) =>
-      item.payload?.message?.content?.some((p) => p?.type === "page_artifact" && p.pageId === writeV1.pageId),
+      item.payload?.message?.content?.some(
+        (p) => p?.type === "page_artifact" && p.pageId === writeV1.pageId,
+      ),
     );
     assert.equal(pageMsgs.length, 1, "chat.history contains durable page_artifact");
 
@@ -337,7 +379,12 @@ async function main() {
     assert.equal(readRes.uiTarget, undefined);
     assert.equal(readRes.revision, 1);
     assert.deepEqual(readRes.dataSources, dataSources);
-    const discovery = await service.mcpProductToolController.handle("page_sdk_reference", { topic: "data" }, auth(), scope);
+    const discovery = await service.mcpProductToolController.handle(
+      "page_sdk_reference",
+      { topic: "data" },
+      auth(),
+      scope,
+    );
     assert.ok(Array.isArray(discovery.available.connectors));
     assert.match(discovery.referenceMarkdown, /refreshSources/);
     assert.match(readRes.sourceChunk, /季度经营复盘报告/);
@@ -345,14 +392,25 @@ async function main() {
     const legacyArgs = { source: VALID_TSX_V1, note: "初版复盘" };
     const legacyAuth = auth();
     const legacyReceipt = service.productStore.beginMcpToolCall({
-      ...legacyAuth, name: "page_write", fingerprint: fingerprintMcpToolCall("page_write", legacyArgs),
-      binding: null, createdAt: Date.now(),
+      ...legacyAuth,
+      name: "page_write",
+      fingerprint: fingerprintMcpToolCall("page_write", legacyArgs),
+      binding: null,
+      createdAt: Date.now(),
     });
     service.productStore.completeMcpToolCall({
       id: legacyReceipt.id,
-      outcome: { ok: true, result: { ...writeV1, uiTarget: { href: `#/pages?id=${writeV1.pageId}` } } },
+      outcome: {
+        ok: true,
+        result: { ...writeV1, uiTarget: { href: `#/pages?id=${writeV1.pageId}` } },
+      },
     });
-    const replay = await service.mcpProductToolController.handle("page_write", legacyArgs, legacyAuth, scope);
+    const replay = await service.mcpProductToolController.handle(
+      "page_write",
+      legacyArgs,
+      legacyAuth,
+      scope,
+    );
     assert.deepEqual(replay, writeV1, "old receipts replay the Page without a Studio link");
 
     const writeV2 = await service.mcpProductToolController.handle(
@@ -365,7 +423,10 @@ async function main() {
     assert.equal(writeV2.revision, 2);
     assert.equal(writeV2.title, "季度经营复盘报告（修订 v2）");
     const quoteSession = service.chatSessionStore.createSession({
-      profileId: profile.id, workspace, operationId: "page-quote-session", createdAt: Date.now(),
+      profileId: profile.id,
+      workspace,
+      operationId: "page-quote-session",
+      createdAt: Date.now(),
     });
 
     // 8. Wire ShoggothBackend -> BackendRegistry -> Page API Handler over real HTTP
@@ -384,7 +445,10 @@ async function main() {
       const segs = pathname.slice("/__api/".length).split("/").filter(Boolean);
       const sendJson = (r, status, data) => {
         const buf = Buffer.from(JSON.stringify(data), "utf8");
-        r.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": buf.length });
+        r.writeHead(status, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Length": buf.length,
+        });
         r.end(buf);
       };
       void api.handle(req, res, segs, sendJson);
@@ -392,9 +456,12 @@ async function main() {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = server.address().port;
 
-    const compileResponse = await httpRequest(port, "POST", "/__api/pages/compile", { source: NONSTANDARD_TSX });
+    const compileResponse = await httpRequest(port, "POST", "/__api/pages/compile", {
+      source: NONSTANDARD_TSX,
+    });
     const saveResponse = await httpRequest(port, "POST", "/__api/pages/save", {
-      id: writeV1.pageId, source: NONSTANDARD_TSX,
+      id: writeV1.pageId,
+      source: NONSTANDARD_TSX,
     });
     assert.equal(compileResponse.status, 200);
     assert.equal(saveResponse.status, 200);
@@ -410,14 +477,22 @@ async function main() {
     const listJson = JSON.parse(listResp.text);
     assert.equal(listJson.ok, true);
     const found = listJson.pages.find((p) => p.id === writeV1.pageId);
-    assert.ok(found, "Agent-created page appears in /__api/pages via BackendRegistry -> Agent Service");
+    assert.ok(
+      found,
+      "Agent-created page appears in /__api/pages via BackendRegistry -> Agent Service",
+    );
     assert.equal(found.revision, 2);
     assert.equal(found.sourceHash, writeV2.sourceHash);
 
-    const metadataResponse = await httpRequest(port, "GET", `/__api/pages/detail?id=${writeV1.pageId}&metadata=1`);
+    const metadataResponse = await httpRequest(
+      port,
+      "GET",
+      `/__api/pages/detail?id=${writeV1.pageId}&metadata=1`,
+    );
     assert.equal(metadataResponse.status, 200);
     assert.deepEqual(JSON.parse(metadataResponse.text), {
-      ok: true, page: { id: writeV1.pageId, revision: 2, firstAvailableRevision: 1, title: writeV2.title },
+      ok: true,
+      page: { id: writeV1.pageId, revision: 2, firstAvailableRevision: 1, title: writeV2.title },
     });
 
     // Render sandbox frame via registry & fetch isolated frame document
@@ -429,9 +504,12 @@ async function main() {
     assert.equal(renderJson.ok, true);
     assert.equal(renderJson.metadata.revision, 2);
     assert.deepEqual(renderJson.metadata.dataSources, [{ id: "metrics", refreshSeconds: 10 }]);
-    const readSource = async (revision, sourceId = "metrics") => httpRequest(port, "POST", "/__api/pages/source", {
-      id: writeV1.pageId, revision, sourceId,
-    });
+    const readSource = async (revision, sourceId = "metrics") =>
+      httpRequest(port, "POST", "/__api/pages/source", {
+        id: writeV1.pageId,
+        revision,
+        sourceId,
+      });
     const live = JSON.parse((await readSource(2)).text);
     assert.deepEqual(live.value, { total: 1 });
     assert.ok(Date.parse(live.asOf));
@@ -445,16 +523,26 @@ async function main() {
     assert.equal(frameResp.status, 200);
     assert.equal(frameResp.headers["content-security-policy"], PAGE_SANDBOX_CSP);
     assert.match(frameResp.text, /季度经营复盘报告（修订 v2）/);
-    const originalFrame = JSON.parse((await httpRequest(port, "POST", "/__api/pages/render", {
-      id: writeV1.pageId, revision: 1,
-    })).text);
+    const originalFrame = JSON.parse(
+      (
+        await httpRequest(port, "POST", "/__api/pages/render", {
+          id: writeV1.pageId,
+          revision: 1,
+        })
+      ).text,
+    );
     assert.equal(originalFrame.metadata.revision, 1);
     const originalHtml = (await httpRequest(port, "GET", originalFrame.frameUrl)).text;
     assert.ok(originalHtml.includes(writeV1.title));
     assert.ok(!originalHtml.includes(writeV2.title));
-    const unavailable = JSON.parse((await httpRequest(port, "POST", "/__api/pages/render", {
-      id: writeV1.pageId, revision: 3,
-    })).text);
+    const unavailable = JSON.parse(
+      (
+        await httpRequest(port, "POST", "/__api/pages/render", {
+          id: writeV1.pageId,
+          revision: 3,
+        })
+      ).text,
+    );
     assert.equal(unavailable.ok, false);
     assert.equal(unavailable.diagnostics[0].code, "PAGE_REVISION_UNAVAILABLE");
     assert.match(frameResp.text, /data:image\/svg\+xml;base64,/);
@@ -474,29 +562,58 @@ async function main() {
     const quoteKey = `agent:${backend.getAgents()[0].id}:${quoteSession.sessionKey}`;
     const quoteText = `> ${writeV2.title}\n\nWhat does the Page show for January?`;
     const abortQuote = new AbortController();
-    const originalQuote = await backend._resolveChatPageQuote(writeV1.pageId, {
-      profile: { id: profile.id }, sessionKey: quoteSession.sessionKey,
-    }, 1);
+    const originalQuote = await backend._resolveChatPageQuote(
+      writeV1.pageId,
+      {
+        profile: { id: profile.id },
+        sessionKey: quoteSession.sessionKey,
+      },
+      1,
+    );
     assert.ok(Buffer.from(originalQuote.content, "base64").toString("utf8").includes(VALID_TSX_V1));
     assert.equal(originalQuote.fileName, writeV1.pageId + "-v1.tsx");
     let failure;
     const sendId = crypto.randomUUID();
     const phases = [];
-    const quotedSend = backend.sendMessage(quoteKey, quoteText, sendId, {
-      error: (message, details) => { failure = { message, details }; },
-      status: value => { phases.push(value); },
-    }, { attachments: [{ pageQuote: writeV1.pageId }], signal: abortQuote.signal });
+    const quotedSend = backend.sendMessage(
+      quoteKey,
+      quoteText,
+      sendId,
+      {
+        error: (message, details) => {
+          failure = { message, details };
+        },
+        status: (value) => {
+          phases.push(value);
+        },
+      },
+      { attachments: [{ pageQuote: writeV1.pageId }], signal: abortQuote.signal },
+    );
     try {
       const deadline = Date.now() + 8_000;
       while (!fakeHost.lastTurnStartParams && !failure && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      assert.ok(fakeHost.lastTurnStartParams, failure ? JSON.stringify(failure) : `Page quote did not reach turn/start. ${JSON.stringify({
-        phases, runs: service.workRunCoordinator.listSessionRuns(quoteSession.sessionKey).map(r => [r.status, r.errorCode]),
-      })}`);
-      const modelText = fakeHost.lastTurnStartParams.input.filter(part => part.type === "text").map(part => part.text).join("\n");
+      assert.ok(
+        fakeHost.lastTurnStartParams,
+        failure
+          ? JSON.stringify(failure)
+          : `Page quote did not reach turn/start. ${JSON.stringify({
+              phases,
+              runs: service.workRunCoordinator
+                .listSessionRuns(quoteSession.sessionKey)
+                .map((r) => [r.status, r.errorCode]),
+            })}`,
+      );
+      const modelText = fakeHost.lastTurnStartParams.input
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n");
       assert.ok(modelText.includes(quoteText));
-      assert.ok(modelText.includes(VALID_TSX_V2), "Runtime receives the complete quoted revision across IPC chunks");
+      assert.ok(
+        modelText.includes(VALID_TSX_V2),
+        "Runtime receives the complete quoted revision across IPC chunks",
+      );
       assert.match(modelText, /quote-table-row-42571/u);
       assert.match(modelText, /label: "Jan", value: 38 \* mult/u);
     } finally {
@@ -506,15 +623,28 @@ async function main() {
 
     const rejectId = crypto.randomUUID();
     let rejection;
-    await backend.sendMessage(quoteKey, quoteText, rejectId, {
-      error: (_message, details) => { rejection = details; },
-    }, { attachments: [{ pageQuote: "missing-quoted-page" }] });
+    await backend.sendMessage(
+      quoteKey,
+      quoteText,
+      rejectId,
+      {
+        error: (_message, details) => {
+          rejection = details;
+        },
+      },
+      { attachments: [{ pageQuote: "missing-quoted-page" }] },
+    );
     assert.equal(rejection?.code, "CHAT_PAGE_QUOTE_UNAVAILABLE");
     assert.equal(rejection?.admissionAccepted, false);
     assert.equal(fakeHost.turnStartCalls, 1, "A missing quote must not start another turn");
-    await assert.rejects(() => backend._resolveChatPageQuote(writeV1.pageId, {
-      profile: { id: "another-profile" }, sessionKey: crypto.randomUUID(),
-    }), { code: "CHAT_PAGE_QUOTE_UNAVAILABLE", admissionAccepted: false });
+    await assert.rejects(
+      () =>
+        backend._resolveChatPageQuote(writeV1.pageId, {
+          profile: { id: "another-profile" },
+          sessionKey: crypto.randomUUID(),
+        }),
+      { code: "CHAT_PAGE_QUOTE_UNAVAILABLE", admissionAccepted: false },
+    );
 
     // 9. Cold restart durability test
     await new Promise((resolve) => server.close(resolve));
@@ -524,7 +654,8 @@ async function main() {
     await service.stop({ notify: false });
 
     service = createAgentService({
-      pageSourceRequest, paths,
+      pageSourceRequest,
+      paths,
       safeStorage: createMockSafeStorage(),
       builtinCliProfiles: false,
       prewarmMcpAuth: false,
@@ -541,11 +672,19 @@ async function main() {
     assert.equal(persisted.page.revision, 2);
     assert.equal(persisted.page.title, "季度经营复盘报告（修订 v2）");
     assert.match(persisted.sourceChunk, /季度经营复盘报告（修订 v2）/);
-    const restored = await requestService(paths, { version: SERVICE_PROTOCOL_VERSION, token: restartedToken,
-      method: "page.source.read", params: { id: writeV1.pageId, revision: 2, sourceId: "metrics" } });
+    const restored = await requestService(paths, {
+      version: SERVICE_PROTOCOL_VERSION,
+      token: restartedToken,
+      method: "page.source.read",
+      params: { id: writeV1.pageId, revision: 2, sourceId: "metrics" },
+    });
     assert.deepEqual(restored.value, { total: 3 });
-    const original = await requestService(paths, { version: SERVICE_PROTOCOL_VERSION, token: restartedToken,
-      method: "page.get", params: { id: writeV1.pageId, revision: 1, offset: 0, maxBytes: 24 * 1024 } });
+    const original = await requestService(paths, {
+      version: SERVICE_PROTOCOL_VERSION,
+      token: restartedToken,
+      method: "page.get",
+      params: { id: writeV1.pageId, revision: 1, offset: 0, maxBytes: 24 * 1024 },
+    });
     assert.equal(original.page.revision, 1);
     assert.equal(original.sourceChunk, VALID_TSX_V1);
 
@@ -554,9 +693,17 @@ async function main() {
     );
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
-    if (backend) try { await backend.stop(); } catch {}
-    if (service) try { await service.stop({ notify: false }); } catch {}
-    try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+    if (backend)
+      try {
+        await backend.stop();
+      } catch {}
+    if (service)
+      try {
+        await service.stop({ notify: false });
+      } catch {}
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch {}
   }
 }
 

@@ -7,27 +7,31 @@ const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  DEFAULT_AGENT_PROFILE_ID,
-  JsonlProductStore,
-} = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
+const { DEFAULT_AGENT_PROFILE_ID, JsonlProductStore } = require(
+  path.join(ROOT, "app", "agent-service", "product-store.js"),
+);
 const {
   ACTIVE_WORK_RUN_STATUSES,
   TERMINAL_WORK_RUN_STATUSES,
   WORK_RUN_STATUSES,
   createWorkDispatcher,
 } = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
-const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require(path.join(
-  ROOT, "app", "agent-service", "runtime-account.js",
-));
+const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
-function fixture(now = (() => Date.now())) {
+function fixture(now = () => Date.now()) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-runs-"));
-  const paths = resolveServicePaths({ stateRoot: path.join(root, "state"), cacheRoot: path.join(root, "cache") });
+  const paths = resolveServicePaths({
+    stateRoot: path.join(root, "state"),
+    cacheRoot: path.join(root, "cache"),
+  });
   const store = new JsonlProductStore({ paths, now });
   store.open();
   return { paths, store, dispatcher: createWorkDispatcher({ store, now }) };
@@ -45,7 +49,11 @@ function runInput(id, overrides = {}) {
   };
 }
 
-function runtimePatch(sessionId, turnId = null, runtimeProfileId = `shoggoth-${DEFAULT_AGENT_PROFILE_ID}`) {
+function runtimePatch(
+  sessionId,
+  turnId = null,
+  runtimeProfileId = `shoggoth-${DEFAULT_AGENT_PROFILE_ID}`,
+) {
   const binding = {
     runtime: "codex",
     runtimeProfileId,
@@ -59,16 +67,26 @@ function runtimePatch(sessionId, turnId = null, runtimeProfileId = `shoggoth-${D
 
 test("WorkRun 状态集合、完整字段与同 key 幂等", () => {
   assert.deepEqual(WORK_RUN_STATUSES, [
-    "queued", "starting", "running", "waiting_approval", "waiting_input",
-    "completed", "failed", "canceled", "interrupted", "skipped",
+    "queued",
+    "starting",
+    "running",
+    "waiting_approval",
+    "waiting_input",
+    "completed",
+    "failed",
+    "canceled",
+    "interrupted",
+    "skipped",
   ]);
   const clock = { value: 100 };
   const { store, dispatcher } = fixture(() => clock.value);
   const first = dispatcher.enqueue(runInput("run-one"));
-  const duplicate = dispatcher.enqueue(runInput("different-id", {
-    idempotencyKey: "idem-run-one",
-    sourceId: "different-source",
-  }));
+  const duplicate = dispatcher.enqueue(
+    runInput("different-id", {
+      idempotencyKey: "idem-run-one",
+      sourceId: "different-source",
+    }),
+  );
   assert.deepEqual(duplicate, first);
   assert.deepEqual(first, {
     id: "run-one",
@@ -137,7 +155,9 @@ test("显式状态机接受合法迁移、更新时间与事件 seq 单调，拒
 test("已确认的额度拒绝可在 queued 阶段失败，不伪造开始时间或占用执行槽", () => {
   const { store, dispatcher } = fixture(() => 1000);
   dispatcher.enqueue(runInput("quota-rejected"));
-  const rejected = dispatcher.transition("quota-rejected", "failed", { errorCode: "RUNTIME_QUOTA_EXHAUSTED" });
+  const rejected = dispatcher.transition("quota-rejected", "failed", {
+    errorCode: "RUNTIME_QUOTA_EXHAUSTED",
+  });
   assert.equal(rejected.startedAt, null);
   assert.equal(rejected.finishedAt, 1000);
   assert.equal(rejected.eventSeq, 2);
@@ -182,17 +202,22 @@ test("同一 Runtime session 最多一个 active turn", () => {
     isDefault: false,
     concurrency: { maxActive: 2, maxWorkspaceWrites: 2 },
   });
-  dispatcher.enqueue(runInput("run-thread-a", { profileId: "profile-thread", workspace: "/tmp/a" }));
-  dispatcher.enqueue(runInput("run-thread-b", { profileId: "profile-thread", workspace: "/tmp/b" }));
+  dispatcher.enqueue(
+    runInput("run-thread-a", { profileId: "profile-thread", workspace: "/tmp/a" }),
+  );
+  dispatcher.enqueue(
+    runInput("run-thread-b", { profileId: "profile-thread", workspace: "/tmp/b" }),
+  );
   dispatcher.admit("run-thread-a");
   dispatcher.transition("run-thread-a", "running", {
     ...runtimePatch("thread-shared", "turn-a", "thread"),
   });
   dispatcher.admit("run-thread-b");
   assert.throws(
-    () => dispatcher.transition("run-thread-b", "running", {
-      ...runtimePatch("thread-shared", "turn-b", "thread"),
-    }),
+    () =>
+      dispatcher.transition("run-thread-b", "running", {
+        ...runtimePatch("thread-shared", "turn-b", "thread"),
+      }),
     (error) => error.code === "THREAD_ACTIVE_TURN_CONFLICT",
   );
   dispatcher.transition("run-thread-a", "completed");
@@ -238,10 +263,12 @@ test("非空 Runtime session/turn 绑定不可清空或更换，waiting 与 term
 test("同 workspace 默认只准入一个 writable Run：queue 明确保留 queued，reject 明确报错", () => {
   const { store, dispatcher } = fixture();
   dispatcher.enqueue(runInput("run-ws-a", { workspace: "/tmp/shared" }));
-  dispatcher.enqueue(runInput("run-ws-b", {
-    workspace: "/tmp/shared/../shared",
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-  }));
+  dispatcher.enqueue(
+    runInput("run-ws-b", {
+      workspace: "/tmp/shared/../shared",
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+    }),
+  );
   assert.equal(dispatcher.admit("run-ws-a").disposition, "started");
   const queued = dispatcher.admit("run-ws-b");
   assert.equal(queued.disposition, "queued");
@@ -279,12 +306,18 @@ test("workspace 必须是非空路径字符串，symlink alias 不能绕过 writ
     isDefault: false,
     concurrency: { maxActive: 2, maxWorkspaceWrites: 2 },
   });
-  const realRun = dispatcher.enqueue(runInput("run-real", {
-    profileId: "profile-alias", workspace: real,
-  }));
-  const aliasRun = dispatcher.enqueue(runInput("run-alias", {
-    profileId: "profile-alias", workspace: alias,
-  }));
+  const realRun = dispatcher.enqueue(
+    runInput("run-real", {
+      profileId: "profile-alias",
+      workspace: real,
+    }),
+  );
+  const aliasRun = dispatcher.enqueue(
+    runInput("run-alias", {
+      profileId: "profile-alias",
+      workspace: alias,
+    }),
+  );
   assert.equal(realRun.workspace, fs.realpathSync.native(real));
   assert.equal(aliasRun.workspace, realRun.workspace);
   assert.equal(dispatcher.admit("run-real").disposition, "started");
@@ -311,14 +344,18 @@ test("workspace 最长已存在祖先 realpath 会折叠 symlink 下的 nested m
     concurrency: { maxActive: 2, maxWorkspaceWrites: 2 },
   });
   const canonicalMissing = path.join(fs.realpathSync.native(real), "nested", "missing");
-  const realMissing = dispatcher.enqueue(runInput("run-real-missing", {
-    profileId: "profile-missing-alias",
-    workspace: path.relative(process.cwd(), path.join(real, "nested", "missing")),
-  }));
-  const aliasMissing = dispatcher.enqueue(runInput("run-alias-missing", {
-    profileId: "profile-missing-alias",
-    workspace: path.join(alias, "nested", "missing"),
-  }));
+  const realMissing = dispatcher.enqueue(
+    runInput("run-real-missing", {
+      profileId: "profile-missing-alias",
+      workspace: path.relative(process.cwd(), path.join(real, "nested", "missing")),
+    }),
+  );
+  const aliasMissing = dispatcher.enqueue(
+    runInput("run-alias-missing", {
+      profileId: "profile-missing-alias",
+      workspace: path.join(alias, "nested", "missing"),
+    }),
+  );
   assert.equal(realMissing.workspace, canonicalMissing);
   assert.equal(aliasMissing.workspace, canonicalMissing);
   assert.equal(dispatcher.admit("run-real-missing").disposition, "started");
@@ -364,24 +401,33 @@ test("enqueue 持久化 canonical execution workspace，symlink 改指不改变�
     isDefault: false,
     concurrency: { maxActive: 2, maxWorkspaceWrites: 2 },
   });
-  const runA = dispatcher.enqueue(runInput("run-retarget-alias", {
-    profileId: "profile-retarget", workspace: alias,
-  }));
+  const runA = dispatcher.enqueue(
+    runInput("run-retarget-alias", {
+      profileId: "profile-retarget",
+      workspace: alias,
+    }),
+  );
   assert.equal(runA.workspace, fs.realpathSync.native(realA));
   assert.equal(dispatcher.admit("run-retarget-alias").disposition, "started");
   fs.unlinkSync(alias);
   fs.symlinkSync(realB, alias);
   assert.equal(dispatcher.getRun("run-retarget-alias").workspace, fs.realpathSync.native(realA));
 
-  const runB = dispatcher.enqueue(runInput("run-retarget-real-b", {
-    profileId: "profile-retarget", workspace: realB,
-  }));
+  const runB = dispatcher.enqueue(
+    runInput("run-retarget-real-b", {
+      profileId: "profile-retarget",
+      workspace: realB,
+    }),
+  );
   assert.equal(runB.workspace, fs.realpathSync.native(realB));
   assert.equal(dispatcher.admit("run-retarget-real-b").disposition, "started");
 
-  dispatcher.enqueue(runInput("run-retarget-real-a", {
-    profileId: "profile-retarget", workspace: realA,
-  }));
+  dispatcher.enqueue(
+    runInput("run-retarget-real-a", {
+      profileId: "profile-retarget",
+      workspace: realA,
+    }),
+  );
   const blocked = dispatcher.admit("run-retarget-real-a");
   assert.equal(blocked.disposition, "queued");
   assert.equal(blocked.reason, "WORKSPACE_WRITE_BUSY");
@@ -432,11 +478,17 @@ test("profile maxActive 准入与只读 Run 不占 workspace writer 名额", () 
     isDefault: false,
     concurrency: { maxActive: 2, maxWorkspaceWrites: 1 },
   });
-  dispatcher.enqueue(runInput("run-read", { profileId: "profile-parallel", workspace: "/tmp/same" }));
-  dispatcher.enqueue(runInput("run-write", { profileId: "profile-parallel", workspace: "/tmp/same" }));
+  dispatcher.enqueue(
+    runInput("run-read", { profileId: "profile-parallel", workspace: "/tmp/same" }),
+  );
+  dispatcher.enqueue(
+    runInput("run-write", { profileId: "profile-parallel", workspace: "/tmp/same" }),
+  );
   assert.equal(dispatcher.admit("run-read", { writable: false }).disposition, "started");
   assert.equal(dispatcher.admit("run-write").disposition, "started");
-  dispatcher.enqueue(runInput("run-overflow", { profileId: "profile-parallel", workspace: "/tmp/other" }));
+  dispatcher.enqueue(
+    runInput("run-overflow", { profileId: "profile-parallel", workspace: "/tmp/other" }),
+  );
   const queued = dispatcher.admit("run-overflow");
   assert.equal(queued.reason, "PROFILE_ACTIVE_LIMIT");
   store.close();
@@ -471,8 +523,8 @@ test("source/profile/字段补丁校验 fail closed，Store 不保存 transcript
     (error) => error.code === "INVALID_WORK_RUN_PATCH",
   );
   store.close();
-  const disk = fs.readFileSync(paths.stateSnapshotPath, "utf8")
-    + fs.readFileSync(paths.eventLogPath, "utf8");
+  const disk =
+    fs.readFileSync(paths.stateSnapshotPath, "utf8") + fs.readFileSync(paths.eventLogPath, "utf8");
   assert.equal(disk.includes("must-not-persist"), false);
   assert.equal(disk.includes("transcript"), false);
 });

@@ -13,11 +13,18 @@ const {
   CodexSchemaContract,
   validateSchemaValue,
 } = require("../app/agent-service/codex-schema-contract");
-const { CodexRuntimeHost, defaultProcessGroupExists, defaultKillProcessGroup } = require("../app/agent-service/codex-runtime-host");
+const {
+  CodexRuntimeHost,
+  defaultProcessGroupExists,
+  defaultKillProcessGroup,
+} = require("../app/agent-service/codex-runtime-host");
 const { CodexRuntimePool } = require("../app/agent-service/codex-runtime-pool");
 const { probeCodexBinaryVersion } = require("../app/agent-service/codex-binary-probe");
 const { resolveServicePaths } = require("../app/agent-service/paths");
-const { RuntimeAccountResolver, defaultRuntimeAccountLookup } = require("../app/agent-service/runtime-account-resolver");
+const {
+  RuntimeAccountResolver,
+  defaultRuntimeAccountLookup,
+} = require("../app/agent-service/runtime-account-resolver");
 const {
   CODEX_APP_SERVER_ARGS,
   buildCodexSpawnEnv,
@@ -40,8 +47,14 @@ function codexHostRuntimeOptions({
   const home = prepareCodexHome(paths, runtimeProfileId);
   // The checked-in release manifest contains macOS bundles. Synthetic
   // per-host manifests created by writeRuntimeFixture keep the host platform.
-  const manifestPlatform = platform ?? (packaged || repoRoot === REPO_ROOT ? "darwin" : process.platform);
-  const layout = resolveCodexRuntimeLayout({ repoRoot, packaged, resourcesPath, platform: manifestPlatform });
+  const manifestPlatform =
+    platform ?? (packaged || repoRoot === REPO_ROOT ? "darwin" : process.platform);
+  const layout = resolveCodexRuntimeLayout({
+    repoRoot,
+    packaged,
+    resourcesPath,
+    platform: manifestPlatform,
+  });
   const runtimeBinding = Object.freeze({
     runtime: "codex",
     runtimeProfileId,
@@ -84,39 +97,44 @@ function testGeneratedMethodMappingAndContracts() {
   const contract = new CodexSchemaContract({ repoRoot: REPO_ROOT });
   assert.equal(contract.version, "0.170.0");
   assert.equal(CODEX_VERSION, "0.170.0");
-  assert.deepEqual(Object.fromEntries(Object.entries(contract.operations).map(([name, operation]) => [name, operation.method])), {
-    initialize: "initialize",
-    threadStart: "thread/start",
-    threadResume: "thread/resume",
-    threadInjectItems: "thread/inject_items",
-    threadRead: "thread/read",
-    threadTurnsList: "thread/turns/list",
-    threadItemsList: "thread/items/list",
-    threadUnsubscribe: "thread/unsubscribe",
-    threadList: "thread/list",
-    threadSetName: "thread/name/set",
-    threadArchive: "thread/archive",
-    threadUnarchive: "thread/unarchive",
-    threadDelete: "thread/delete",
-    threadCompactStart: "thread/compact/start",
-    threadGoalSet: "thread/goal/set",
-    threadGoalGet: "thread/goal/get",
-    threadGoalClear: "thread/goal/clear",
-    turnStart: "turn/start",
-    turnSteer: "turn/steer",
-    turnInterrupt: "turn/interrupt",
-    accountRead: "account/read",
-    accountRateLimitsRead: "account/rateLimits/read",
-    accountLoginStart: "account/login/start",
-    accountLoginCancel: "account/login/cancel",
-    accountLogout: "account/logout",
-    modelList: "model/list",
-    configRead: "config/read",
-    mcpServerStatusList: "mcpServerStatus/list",
-    experimentalFeatureList: "experimentalFeature/list",
-    mcpServerToolCall: "mcpServer/tool/call",
-    skillsList: "skills/list",
-  });
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(contract.operations).map(([name, operation]) => [name, operation.method]),
+    ),
+    {
+      initialize: "initialize",
+      threadStart: "thread/start",
+      threadResume: "thread/resume",
+      threadInjectItems: "thread/inject_items",
+      threadRead: "thread/read",
+      threadTurnsList: "thread/turns/list",
+      threadItemsList: "thread/items/list",
+      threadUnsubscribe: "thread/unsubscribe",
+      threadList: "thread/list",
+      threadSetName: "thread/name/set",
+      threadArchive: "thread/archive",
+      threadUnarchive: "thread/unarchive",
+      threadDelete: "thread/delete",
+      threadCompactStart: "thread/compact/start",
+      threadGoalSet: "thread/goal/set",
+      threadGoalGet: "thread/goal/get",
+      threadGoalClear: "thread/goal/clear",
+      turnStart: "turn/start",
+      turnSteer: "turn/steer",
+      turnInterrupt: "turn/interrupt",
+      accountRead: "account/read",
+      accountRateLimitsRead: "account/rateLimits/read",
+      accountLoginStart: "account/login/start",
+      accountLoginCancel: "account/login/cancel",
+      accountLogout: "account/logout",
+      modelList: "model/list",
+      configRead: "config/read",
+      mcpServerStatusList: "mcpServerStatus/list",
+      experimentalFeatureList: "experimentalFeature/list",
+      mcpServerToolCall: "mcpServer/tool/call",
+      skillsList: "skills/list",
+    },
+  );
 
   contract.validateParams("initialize", {
     clientInfo: { name: "shoggoth", version: "0.8.41" },
@@ -149,20 +167,32 @@ function testGeneratedMethodMappingAndContracts() {
   contract.validateParams("threadCompactStart", { threadId: "thread-1" });
   contract.validateResponse("threadCompactStart", {});
   contract.validateParams("threadGoalSet", {
-    threadId: "thread-1", objective: "Ship native slash commands", status: "active",
+    threadId: "thread-1",
+    objective: "Ship native slash commands",
+    status: "active",
   });
   contract.validateParams("threadGoalGet", { threadId: "thread-1" });
   contract.validateResponse("threadGoalGet", { goal: null });
   contract.validateParams("threadGoalClear", { threadId: "thread-1" });
   contract.validateResponse("threadGoalClear", { cleared: true });
   contract.validateParams("mcpServerStatusList", {
-    cursor: null, detail: "toolsAndAuthOnly", limit: 100, threadId: "thread-1",
+    cursor: null,
+    detail: "toolsAndAuthOnly",
+    limit: 100,
+    threadId: "thread-1",
   });
   contract.validateResponse("mcpServerStatusList", { data: [], nextCursor: null });
-  contract.validateParams("mcpServerToolCall", { server: "fixture", threadId: "thread-1", tool: "echo",
-    arguments: { value: "local" } });
-  contract.validateResponse("mcpServerToolCall", { content: [{ type: "text", text: "local" }],
-    structuredContent: { value: "local" }, isError: false });
+  contract.validateParams("mcpServerToolCall", {
+    server: "fixture",
+    threadId: "thread-1",
+    tool: "echo",
+    arguments: { value: "local" },
+  });
+  contract.validateResponse("mcpServerToolCall", {
+    content: [{ type: "text", text: "local" }],
+    structuredContent: { value: "local" },
+    isError: false,
+  });
   contract.validateParams("skillsList", { cwds: ["/tmp"], forceReload: false });
   contract.validateResponse("skillsList", { data: [] });
   contract.validateParams("turnStart", {
@@ -183,21 +213,25 @@ function testGeneratedMethodMappingAndContracts() {
   contract.validateParams("modelList", { cursor: null, limit: 100, includeHidden: false });
   contract.validateResponse("accountRead", { account: null, requiresOpenaiAuth: true });
   contract.validateResponse("accountLoginStart", {
-    type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example.test/start",
+    type: "chatgpt",
+    loginId: "login-1",
+    authUrl: "https://auth.example.test/start",
   });
   contract.validateResponse("accountLoginCancel", { status: "canceled" });
   contract.validateResponse("accountLogout", {});
   contract.validateResponse("modelList", {
-    data: [{
-      id: "gpt-fixture",
-      model: "gpt-fixture",
-      displayName: "GPT Fixture",
-      description: "Fixture model",
-      hidden: false,
-      isDefault: true,
-      defaultReasoningEffort: "medium",
-      supportedReasoningEfforts: [],
-    }],
+    data: [
+      {
+        id: "gpt-fixture",
+        model: "gpt-fixture",
+        displayName: "GPT Fixture",
+        description: "Fixture model",
+        hidden: false,
+        isDefault: true,
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [],
+      },
+    ],
     nextCursor: null,
   });
   contract.validateResponse("threadList", {
@@ -214,43 +248,73 @@ function testGeneratedMethodMappingAndContracts() {
 
   rejectsCode(() => contract.validateParams("threadRead", {}), "CODEX_SCHEMA_ERROR");
   rejectsCode(() => contract.validateParams("threadList", { limit: -1 }), "CODEX_SCHEMA_ERROR");
-  rejectsCode(() => contract.validateParams("threadSetName", { threadId: "thread-1" }), "CODEX_SCHEMA_ERROR");
+  rejectsCode(
+    () => contract.validateParams("threadSetName", { threadId: "thread-1" }),
+    "CODEX_SCHEMA_ERROR",
+  );
   rejectsCode(() => contract.validateParams("threadArchive", {}), "CODEX_SCHEMA_ERROR");
   rejectsCode(() => contract.validateParams("threadUnarchive", {}), "CODEX_SCHEMA_ERROR");
   rejectsCode(() => contract.validateParams("threadDelete", {}), "CODEX_SCHEMA_ERROR");
-  rejectsCode(() => contract.validateResponse("threadList", {
-    data: [thread("thread-invalid-source", { threadSource: 7 })],
-  }), "CODEX_SCHEMA_ERROR");
+  rejectsCode(
+    () =>
+      contract.validateResponse("threadList", {
+        data: [thread("thread-invalid-source", { threadSource: 7 })],
+      }),
+    "CODEX_SCHEMA_ERROR",
+  );
   rejectsCode(() => contract.validateResponse("threadUnarchive", {}), "CODEX_SCHEMA_ERROR");
-  rejectsCode(() => contract.validateResponse("initialize", { userAgent: "bad" }), "CODEX_SCHEMA_ERROR");
+  rejectsCode(
+    () => contract.validateResponse("initialize", { userAgent: "bad" }),
+    "CODEX_SCHEMA_ERROR",
+  );
   rejectsCode(() => contract.validateParams("missing", {}), "CODEX_SCHEMA_OPERATION_UNKNOWN");
 }
 
 function testNotificationAndServerRequestGates() {
   const contract = new CodexSchemaContract({ repoRoot: REPO_ROOT });
-  assert.deepEqual(contract.validateNotification({
-    method: "item/agentMessage/delta",
-    params: { threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: "ok" },
-  }), { known: true, method: "item/agentMessage/delta" });
-  rejectsCode(() => contract.validateNotification({
-    method: "item/agentMessage/delta",
-    params: { threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: 7 },
-  }), "CODEX_SCHEMA_ERROR");
-  assert.deepEqual(contract.validateNotification({
-    method: "future/notification",
-    params: { secret: "not-copied" },
-  }), { known: false, method: "future/notification" });
+  assert.deepEqual(
+    contract.validateNotification({
+      method: "item/agentMessage/delta",
+      params: { threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: "ok" },
+    }),
+    { known: true, method: "item/agentMessage/delta" },
+  );
+  rejectsCode(
+    () =>
+      contract.validateNotification({
+        method: "item/agentMessage/delta",
+        params: { threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: 7 },
+      }),
+    "CODEX_SCHEMA_ERROR",
+  );
+  assert.deepEqual(
+    contract.validateNotification({
+      method: "future/notification",
+      params: { secret: "not-copied" },
+    }),
+    { known: false, method: "future/notification" },
+  );
 
-  assert.equal(contract.serverRequests["item/commandExecution/requestApproval"].paramsDefinition, "CommandExecutionRequestApprovalParams");
-  rejectsCode(() => contract.validateServerRequest({
-    id: 1,
-    method: "item/commandExecution/requestApproval",
-    params: {},
-  }), "CODEX_SCHEMA_ERROR");
-  assert.deepEqual(contract.validateServerRequest({ id: 2, method: "future/request", params: {} }), {
-    known: false,
-    method: "future/request",
-  });
+  assert.equal(
+    contract.serverRequests["item/commandExecution/requestApproval"].paramsDefinition,
+    "CommandExecutionRequestApprovalParams",
+  );
+  rejectsCode(
+    () =>
+      contract.validateServerRequest({
+        id: 1,
+        method: "item/commandExecution/requestApproval",
+        params: {},
+      }),
+    "CODEX_SCHEMA_ERROR",
+  );
+  assert.deepEqual(
+    contract.validateServerRequest({ id: 2, method: "future/request", params: {} }),
+    {
+      known: false,
+      method: "future/request",
+    },
+  );
 }
 
 function testDraft07SubsetAndLocalRefs() {
@@ -259,17 +323,31 @@ function testDraft07SubsetAndLocalRefs() {
       Choice: { oneOf: [{ enum: ["a"] }, { type: "integer", minimum: 1 }] },
     },
   };
-  assert.deepEqual(validateSchemaValue({
-    type: "object",
-    required: ["choice", "items"],
-    properties: {
-      choice: { $ref: "#/definitions/Choice" },
-      items: { type: "array", minItems: 1, items: { anyOf: [{ type: "string" }, { type: "null" }] } },
-    },
-    additionalProperties: false,
-  }, { choice: 2, items: ["x", null] }, root), []);
+  assert.deepEqual(
+    validateSchemaValue(
+      {
+        type: "object",
+        required: ["choice", "items"],
+        properties: {
+          choice: { $ref: "#/definitions/Choice" },
+          items: {
+            type: "array",
+            minItems: 1,
+            items: { anyOf: [{ type: "string" }, { type: "null" }] },
+          },
+        },
+        additionalProperties: false,
+      },
+      { choice: 2, items: ["x", null] },
+      root,
+    ),
+    [],
+  );
   assert.ok(validateSchemaValue({ $ref: "#/definitions/Choice" }, 0, root).length > 0);
-  assert.ok(validateSchemaValue({ type: "object", additionalProperties: false }, { extra: true }, root).length > 0);
+  assert.ok(
+    validateSchemaValue({ type: "object", additionalProperties: false }, { extra: true }, root)
+      .length > 0,
+  );
 }
 
 function testGeneratedNumericFormatsAreEnforced() {
@@ -288,7 +366,11 @@ function testGeneratedNumericFormatsAreEnforced() {
     ["uint64", Number.MAX_SAFE_INTEGER],
   ];
   for (const [format, value] of accepts) {
-    assert.deepEqual(validateSchemaValue({ type: "integer", format }, value), [], `${format} boundary`);
+    assert.deepEqual(
+      validateSchemaValue({ type: "integer", format }, value),
+      [],
+      `${format} boundary`,
+    );
   }
   const rejects = [
     ["int32", -2_147_483_649],
@@ -303,7 +385,10 @@ function testGeneratedNumericFormatsAreEnforced() {
     ["uint64", 1e100],
   ];
   for (const [format, value] of rejects) {
-    assert.ok(validateSchemaValue({ type: "integer", format }, value).length > 0, `${format} rejects ${value}`);
+    assert.ok(
+      validateSchemaValue({ type: "integer", format }, value).length > 0,
+      `${format} rejects ${value}`,
+    );
   }
   assert.deepEqual(
     validateSchemaValue({ type: "integer", format: "future-compatible-format" }, 1e100),
@@ -349,7 +434,9 @@ function testSchemaBundlesParseTheSameVerifiedRead() {
     if (path.resolve(String(target)) === v2Path) {
       bundleReads += 1;
       if (bundleReads > 1) {
-        return args[0] === "utf8" ? tamperedContents.toString("utf8") : Buffer.from(tamperedContents);
+        return args[0] === "utf8"
+          ? tamperedContents.toString("utf8")
+          : Buffer.from(tamperedContents);
       }
     }
     return originalReadFileSync.call(fs, target, ...args);
@@ -361,7 +448,10 @@ function testSchemaBundlesParseTheSameVerifiedRead() {
     fs.openSync = originalOpenSync;
     fs.readFileSync = originalReadFileSync;
   }
-  rejectsCode(() => contract.validateParams("initialize", { injected: true }), "CODEX_SCHEMA_ERROR");
+  rejectsCode(
+    () => contract.validateParams("initialize", { injected: true }),
+    "CODEX_SCHEMA_ERROR",
+  );
   assert.equal(bundleReads, 1, "a verified schema bundle must be read exactly once");
 }
 
@@ -453,48 +543,62 @@ class FakeAppServer extends EventEmitter {
     this.requests.push(message);
     let result;
     if (message.method === "initialize") {
-      result = this.invalidInitialize ? { userAgent: "invalid" } : {
-        userAgent: `codex/${CODEX_VERSION}`,
-        codexHome: "/tmp/fake-codex-home",
-        platformFamily: "unix",
-        platformOs: "macos",
-      };
+      result = this.invalidInitialize
+        ? { userAgent: "invalid" }
+        : {
+            userAgent: `codex/${CODEX_VERSION}`,
+            codexHome: "/tmp/fake-codex-home",
+            platformFamily: "unix",
+            platformOs: "macos",
+          };
     } else if (message.method === "thread/start") {
       result = threadConfigResponse("thread-started");
       result.thread.threadSource = message.params.threadSource ?? null;
-    }
-    else if (message.method === "thread/resume") result = threadConfigResponse(message.params.threadId);
+    } else if (message.method === "thread/resume")
+      result = threadConfigResponse(message.params.threadId);
     else if (message.method === "thread/read") result = { thread: thread(message.params.threadId) };
-    else if (message.method === "thread/list") result = {
-      data: [thread("thread-listed", { threadSource: "shoggoth:chat" })],
-      nextCursor: "next-page",
-      backwardsCursor: null,
-    };
+    else if (message.method === "thread/list")
+      result = {
+        data: [thread("thread-listed", { threadSource: "shoggoth:chat" })],
+        nextCursor: "next-page",
+        backwardsCursor: null,
+      };
     else if (message.method === "thread/name/set") result = {};
     else if (message.method === "thread/archive") result = {};
-    else if (message.method === "thread/unarchive") result = {
-      thread: thread(message.params.threadId, { threadSource: "shoggoth:chat" }),
-    };
+    else if (message.method === "thread/unarchive")
+      result = {
+        thread: thread(message.params.threadId, { threadSource: "shoggoth:chat" }),
+      };
     else if (message.method === "thread/delete") result = {};
-    else if (message.method === "turn/start") result = { turn: { id: "turn-started", status: "inProgress", items: [] } };
+    else if (message.method === "turn/start")
+      result = { turn: { id: "turn-started", status: "inProgress", items: [] } };
     else if (message.method === "turn/steer") result = { turnId: message.params.expectedTurnId };
     else if (message.method === "turn/interrupt") result = {};
-    else if (message.method === "account/read") result = this.accountResponse || {
-      account: { type: "chatgpt", email: "private@example.test", planType: "plus" },
-      requiresOpenaiAuth: true,
-    };
-    else if (message.method === "account/login/start" && message.params.type === "chatgpt") result = {
-      type: "chatgpt", loginId: "login-browser", authUrl: "https://auth.example.test/browser",
-    };
-    else if (message.method === "account/login/start" && message.params.type === "chatgptDeviceCode") result = {
-      type: "chatgptDeviceCode",
-      loginId: "login-device",
-      verificationUrl: "https://auth.example.test/device",
-      userCode: "ABCD-EFGH",
-    };
-    else if (message.method === "account/login/start" && message.params.type === "apiKey") result = {
-      type: "apiKey",
-    };
+    else if (message.method === "account/read")
+      result = this.accountResponse || {
+        account: { type: "chatgpt", email: "private@example.test", planType: "plus" },
+        requiresOpenaiAuth: true,
+      };
+    else if (message.method === "account/login/start" && message.params.type === "chatgpt")
+      result = {
+        type: "chatgpt",
+        loginId: "login-browser",
+        authUrl: "https://auth.example.test/browser",
+      };
+    else if (
+      message.method === "account/login/start" &&
+      message.params.type === "chatgptDeviceCode"
+    )
+      result = {
+        type: "chatgptDeviceCode",
+        loginId: "login-device",
+        verificationUrl: "https://auth.example.test/device",
+        userCode: "ABCD-EFGH",
+      };
+    else if (message.method === "account/login/start" && message.params.type === "apiKey")
+      result = {
+        type: "apiKey",
+      };
     else if (message.method === "account/login/cancel") result = { status: "canceled" };
     else if (message.method === "account/logout") result = {};
     else throw new Error(`unexpected method ${message.method}`);
@@ -558,32 +662,41 @@ function writeRuntimeFixture(root) {
   fs.mkdirSync(bin, { recursive: true });
   const runtimePath = path.join(bin, "codex");
   const hostPath = path.join(bin, "codex-code-mode-host");
-  fs.copyFileSync(path.join(REPO_ROOT, "scripts", "fixtures", "codex-app-server-fake.cjs"), runtimePath);
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "scripts", "fixtures", "codex-app-server-fake.cjs"),
+    runtimePath,
+  );
   fs.writeFileSync(hostPath, "#!/bin/sh\nexit 0\n");
   fs.writeFileSync(path.join(bin, "codex-exec-server"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   fs.chmodSync(runtimePath, 0o755);
   fs.chmodSync(hostPath, 0o755);
-  fs.writeFileSync(path.join(packageRoot, "codex-package.json"), `${JSON.stringify({
-    layoutVersion: 1,
-    version: CODEX_VERSION,
-    target: process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin",
-    variant: "codex",
-    entrypoint: "bin/codex",
-    execServer: "bin/codex-exec-server",
-  })}\n`);
+  fs.writeFileSync(
+    path.join(packageRoot, "codex-package.json"),
+    `${JSON.stringify({
+      layoutVersion: 1,
+      version: CODEX_VERSION,
+      target: process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin",
+      variant: "codex",
+      entrypoint: "bin/codex",
+      execServer: "bin/codex-exec-server",
+    })}\n`,
+  );
   fs.mkdirSync(path.join(root, "build"), { recursive: true });
-  fs.writeFileSync(path.join(root, "build", "codex-runtime-manifest.json"), `${JSON.stringify({
-    schemaVersion: 1,
-    runtime: { name: "codex", version: CODEX_VERSION },
-    schema: { version: CODEX_VERSION, includeExperimental: false },
-    platforms: {
-      [`${process.platform}-${process.arch}`]: {
-        destination: path.relative(root, runtimePath),
-        packageDestination: path.relative(root, packageRoot),
-        hostDestination: path.relative(root, hostPath),
+  fs.writeFileSync(
+    path.join(root, "build", "codex-runtime-manifest.json"),
+    `${JSON.stringify({
+      schemaVersion: 1,
+      runtime: { name: "codex", version: CODEX_VERSION },
+      schema: { version: CODEX_VERSION, includeExperimental: false },
+      platforms: {
+        [`${process.platform}-${process.arch}`]: {
+          destination: path.relative(root, runtimePath),
+          packageDestination: path.relative(root, packageRoot),
+          hostDestination: path.relative(root, hostPath),
+        },
       },
-    },
-  })}\n`);
+    })}\n`,
+  );
   return { runtimePath, hostPath, packageRoot };
 }
 
@@ -597,10 +710,16 @@ function testPackagedRuntimeUsesResourcesLayout() {
     for (const name of ["codex", "codex-code-mode-host", "codex-exec-server"]) {
       fs.writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     }
-    fs.writeFileSync(path.join(packageRoot, "codex-package.json"), `${JSON.stringify({
-      layoutVersion: 1, version: CODEX_VERSION, variant: "codex", entrypoint: "bin/codex",
-      execServer: "bin/codex-exec-server",
-    })}\n`);
+    fs.writeFileSync(
+      path.join(packageRoot, "codex-package.json"),
+      `${JSON.stringify({
+        layoutVersion: 1,
+        version: CODEX_VERSION,
+        variant: "codex",
+        entrypoint: "bin/codex",
+        execServer: "bin/codex-exec-server",
+      })}\n`,
+    );
     fs.copyFileSync(
       path.join(REPO_ROOT, "build", "codex-runtime-manifest.json"),
       path.join(resources, "codex", "runtime-manifest.json"),
@@ -613,10 +732,16 @@ function testPackagedRuntimeUsesResourcesLayout() {
     });
     assert.equal(layout.runtimePath, path.join(resources, "codex", "package", "bin", "codex"));
     fs.unlinkSync(path.join(bin, "codex-exec-server"));
-    rejectsCode(() => resolveCodexRuntimeLayout({ packaged: true, platform: "darwin", resourcesPath: resources }),
-      "CODEX_RUNTIME_INVALID");
+    rejectsCode(
+      () =>
+        resolveCodexRuntimeLayout({ packaged: true, platform: "darwin", resourcesPath: resources }),
+      "CODEX_RUNTIME_INVALID",
+    );
     const builder = fs.readFileSync(path.join(REPO_ROOT, "electron-builder.yml"), "utf8");
-    assert.match(builder, /from: build\/codex-runtime-manifest\.json[\s\S]*to: codex\/runtime-manifest\.json/);
+    assert.match(
+      builder,
+      /from: build\/codex-runtime-manifest\.json[\s\S]*to: codex\/runtime-manifest\.json/,
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -644,7 +769,9 @@ function testRuntimeManifestPathsStayInsideTrustedRoot() {
     { packageDestination: path.join(os.tmpdir(), "codex-package-absolute-escape") },
     { hostDestination: path.join(os.tmpdir(), "codex-host-absolute-escape") },
   ]) {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-manifest-containment-")));
+    const root = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "codex-manifest-containment-")),
+    );
     try {
       writeRuntimeFixture(root);
       rewritePlatform(root, update);
@@ -654,8 +781,12 @@ function testRuntimeManifestPathsStayInsideTrustedRoot() {
     }
   }
 
-  const symlinkRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-manifest-symlink-")));
-  const external = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-manifest-external-")));
+  const symlinkRoot = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "codex-manifest-symlink-")),
+  );
+  const external = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "codex-manifest-external-")),
+  );
   try {
     const layout = writeRuntimeFixture(symlinkRoot);
     fs.cpSync(layout.packageRoot, external, { recursive: true });
@@ -667,12 +798,19 @@ function testRuntimeManifestPathsStayInsideTrustedRoot() {
     fs.rmSync(external, { recursive: true, force: true });
   }
 
-  const packagedRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-packaged-containment-")));
-  const packagedExternal = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-packaged-external-")));
+  const packagedRoot = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "codex-packaged-containment-")),
+  );
+  const packagedExternal = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "codex-packaged-external-")),
+  );
   try {
     writeRuntimeFixture(packagedExternal);
     fs.mkdirSync(path.join(packagedRoot, "Resources"), { recursive: true });
-    fs.symlinkSync(path.join(packagedExternal, ".vendor", "codex", process.arch), path.join(packagedRoot, "Resources", "codex"));
+    fs.symlinkSync(
+      path.join(packagedExternal, ".vendor", "codex", process.arch),
+      path.join(packagedRoot, "Resources", "codex"),
+    );
     fs.copyFileSync(
       path.join(packagedExternal, "build", "codex-runtime-manifest.json"),
       path.join(packagedExternal, ".vendor", "codex", process.arch, "runtime-manifest.json"),
@@ -739,7 +877,9 @@ function hostFixture(overrides = {}) {
 }
 
 async function testPackagedHostUsesPhysicalCodexHomeAsProcessCwd() {
-  const packagedRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-packaged-host-cwd-")));
+  const packagedRoot = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "codex-packaged-host-cwd-")),
+  );
   const resourcesPath = path.join(packagedRoot, "Resources");
   const packageRoot = path.join(resourcesPath, "codex", "package");
   const binPath = path.join(packageRoot, "bin");
@@ -747,13 +887,16 @@ async function testPackagedHostUsesPhysicalCodexHomeAsProcessCwd() {
   for (const name of ["codex", "codex-code-mode-host", "codex-exec-server"]) {
     fs.writeFileSync(path.join(binPath, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   }
-  fs.writeFileSync(path.join(packageRoot, "codex-package.json"), `${JSON.stringify({
-    layoutVersion: 1,
-    version: CODEX_VERSION,
-    variant: "codex",
-    entrypoint: "bin/codex",
-    execServer: "bin/codex-exec-server",
-  })}\n`);
+  fs.writeFileSync(
+    path.join(packageRoot, "codex-package.json"),
+    `${JSON.stringify({
+      layoutVersion: 1,
+      version: CODEX_VERSION,
+      variant: "codex",
+      entrypoint: "bin/codex",
+      execServer: "bin/codex-exec-server",
+    })}\n`,
+  );
   fs.copyFileSync(
     path.join(REPO_ROOT, "build", "codex-runtime-manifest.json"),
     path.join(resourcesPath, "codex", "runtime-manifest.json"),
@@ -762,7 +905,9 @@ async function testPackagedHostUsesPhysicalCodexHomeAsProcessCwd() {
   fs.writeFileSync(virtualRepoRoot, "asar is not a process cwd");
   let probeCwd = null;
   const fixture = hostFixture({
-    probeBinary: async (_binary, options) => { probeCwd = options.cwd; },
+    probeBinary: async (_binary, options) => {
+      probeCwd = options.cwd;
+    },
     hostOptions: {
       packaged: true,
       platform: "darwin",
@@ -810,7 +955,10 @@ async function testVersionProbeRunsBeforePrepareAndNeverReceivesProviderEnvironm
     assert.deepEqual(order, ["probe", "prepare"]);
     assert.equal(prepared.spawns.length, 1);
     assert.equal(prepared.spawns[0].options.env[envName], secret);
-    assert.equal(prepared.spawns[0].options.env.AWS_SECRET_ACCESS_KEY, "prepared-aws-secret-000001");
+    assert.equal(
+      prepared.spawns[0].options.env.AWS_SECRET_ACCESS_KEY,
+      "prepared-aws-secret-000001",
+    );
     const events = [];
     prepared.host.subscribe((event) => events.push(event));
     prepared.children[0].sendNotification("future/prepared", { token: secret });
@@ -832,13 +980,12 @@ async function testVersionProbeRunsBeforePrepareAndNeverReceivesProviderEnvironm
       error.code = "credentials_locked";
       throw error;
     },
-    probeBinary: async () => { probed = true; },
+    probeBinary: async () => {
+      probed = true;
+    },
   });
   try {
-    await assert.rejects(
-      locked.host.initialize(),
-      (error) => error.code === "credentials_locked",
-    );
+    await assert.rejects(locked.host.initialize(), (error) => error.code === "credentials_locked");
     assert.equal(probed, true);
     assert.equal(locked.spawns.length, 0);
   } finally {
@@ -851,24 +998,27 @@ async function testVersionProbeRunsBeforePrepareAndNeverReceivesProviderEnvironm
   let poolProbes = 0;
   const pool = bundledPoolFixture({
     paths: poolFixture.paths,
-    hostFactory: (options) => new CodexRuntimeHost({
-      ...options,
-      repoRoot: REPO_ROOT,
-      schemaContract: new CodexSchemaContract({ repoRoot: REPO_ROOT }),
-      prepareRuntime: async () => {
-        const error = new Error("credentials_locked");
-        error.code = "credentials_locked";
-        throw error;
-      },
-      probeBinary: async () => { poolProbes += 1; },
-      spawnProcess: () => { poolSpawns += 1; throw new Error("spawn must not run"); },
-    }),
+    hostFactory: (options) =>
+      new CodexRuntimeHost({
+        ...options,
+        repoRoot: REPO_ROOT,
+        schemaContract: new CodexSchemaContract({ repoRoot: REPO_ROOT }),
+        prepareRuntime: async () => {
+          const error = new Error("credentials_locked");
+          error.code = "credentials_locked";
+          throw error;
+        },
+        probeBinary: async () => {
+          poolProbes += 1;
+        },
+        spawnProcess: () => {
+          poolSpawns += 1;
+          throw new Error("spawn must not run");
+        },
+      }),
   });
   try {
-    await assert.rejects(
-      pool.get("pool-locked"),
-      (error) => error.code === "credentials_locked",
-    );
+    await assert.rejects(pool.get("pool-locked"), (error) => error.code === "credentials_locked");
     assert.equal(poolProbes, 1);
     assert.equal(poolSpawns, 0);
   } finally {
@@ -953,7 +1103,11 @@ async function testHostOwnsFrozenSecretContainersAndIdleStopSettles() {
 }
 
 async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
-  const safeEnv = Object.freeze({ HOME: "/safe/home", CODEX_HOME: "/safe/codex", PATH: "/usr/bin:/bin" });
+  const safeEnv = Object.freeze({
+    HOME: "/safe/home",
+    CODEX_HOME: "/safe/codex",
+    PATH: "/usr/bin:/bin",
+  });
   let nextPid = 7_000;
   const fakeSpawn = ({ stdout = "", stderr = "", code = 0, hang = false } = {}) => {
     const child = new EventEmitter();
@@ -990,7 +1144,17 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
   assert.deepEqual(calls[0].options.stdio, ["ignore", "pipe", "pipe"]);
   assert.equal(calls[0].options.windowsHide, true);
 
-  for (const version of [CODEX_VERSION, "0.171.0", "0.171.0-alpha.2", "0.170.0+build.1", "0.167.1", "0.159.2", "0.170.0-alpha.1", "nightly", "2.0.0"]) {
+  for (const version of [
+    CODEX_VERSION,
+    "0.171.0",
+    "0.171.0-alpha.2",
+    "0.170.0+build.1",
+    "0.167.1",
+    "0.159.2",
+    "0.170.0-alpha.1",
+    "nightly",
+    "2.0.0",
+  ]) {
     const result = await probeCodexBinaryVersion("/safe/system-codex", {
       installationKind: "system",
       env: safeEnv,
@@ -999,17 +1163,26 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
     assert.deepEqual(result, { version });
   }
   for (const version of ["", "bad output", "label\u001b[0m", "x".repeat(129)]) {
-    await assert.rejects(probeCodexBinaryVersion("/safe/system-codex", {
-      installationKind: "system",
-      env: safeEnv,
-      spawnImpl: () => fakeSpawn({ stdout: `codex-cli ${version}\n` }),
-    }), (error) => error.code === "CODEX_RUNTIME_VERSION_MISMATCH");
+    await assert.rejects(
+      probeCodexBinaryVersion("/safe/system-codex", {
+        installationKind: "system",
+        env: safeEnv,
+        spawnImpl: () => fakeSpawn({ stdout: `codex-cli ${version}\n` }),
+      }),
+      (error) => error.code === "CODEX_RUNTIME_VERSION_MISMATCH",
+    );
   }
 
   const secret = "registered-probe-secret";
   const failures = [
-    { child: { stdout: "codex-cli 0.150.0\n", stderr: secret }, code: "CODEX_RUNTIME_VERSION_MISMATCH" },
-    { child: { stdout: `codex-cli ${CODEX_VERSION}\n`, stderr: secret, code: 7 }, code: "CODEX_RUNTIME_VERSION_PROBE_FAILED" },
+    {
+      child: { stdout: "codex-cli 0.150.0\n", stderr: secret },
+      code: "CODEX_RUNTIME_VERSION_MISMATCH",
+    },
+    {
+      child: { stdout: `codex-cli ${CODEX_VERSION}\n`, stderr: secret, code: 7 },
+      code: "CODEX_RUNTIME_VERSION_PROBE_FAILED",
+    },
     { child: { stdout: secret.repeat(2_000) }, code: "CODEX_RUNTIME_VERSION_PROBE_FAILED" },
   ];
   for (const failure of failures) {
@@ -1021,7 +1194,9 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
         killProcessGroup: (_pid, _signal, child) => child.emit("close", null, "SIGTERM"),
         timeoutMs: 10,
       }),
-      (error) => error?.code === failure.code && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(secret),
+      (error) =>
+        error?.code === failure.code &&
+        !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(secret),
     );
   }
 
@@ -1063,7 +1238,8 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
       },
       processGroupExists: () => true,
     }),
-    (error) => error?.code === "CODEX_RUNTIME_VERSION_PROBE_FAILED" && error.cleanupIncomplete === true,
+    (error) =>
+      error?.code === "CODEX_RUNTIME_VERSION_PROBE_FAILED" && error.cleanupIncomplete === true,
   );
   assert.deepEqual(unconfirmedKills, ["SIGTERM", "SIGKILL"]);
 
@@ -1071,10 +1247,13 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
     probeCodexBinaryVersion("/safe/codex", {
       cwd: "/safe/repo",
       env: { ...safeEnv, OPENAI_API_KEY: secret },
-      spawnImpl() { throw new Error(secret); },
+      spawnImpl() {
+        throw new Error(secret);
+      },
     }),
-    (error) => error?.code === "CODEX_RUNTIME_VERSION_PROBE_FAILED"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(secret),
+    (error) =>
+      error?.code === "CODEX_RUNTIME_VERSION_PROBE_FAILED" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(secret),
   );
 
   const rejected = hostFixture({
@@ -1085,19 +1264,34 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
     },
   });
   try {
-    await assert.rejects(rejected.host.initialize(), (error) => error?.code === "CODEX_RUNTIME_VERSION_MISMATCH");
-    assert.equal(rejected.spawns.length, 0, "app-server must not spawn after a rejected binary probe");
+    await assert.rejects(
+      rejected.host.initialize(),
+      (error) => error?.code === "CODEX_RUNTIME_VERSION_MISMATCH",
+    );
+    assert.equal(
+      rejected.spawns.length,
+      0,
+      "app-server must not spawn after a rejected binary probe",
+    );
   } finally {
     await rejected.host.stop().catch(() => {});
     fs.rmSync(rejected.root, { recursive: true, force: true });
   }
 
   let probed = false;
-  const accepted = hostFixture({ probeBinary: async () => { probed = true; } });
+  const accepted = hostFixture({
+    probeBinary: async () => {
+      probed = true;
+    },
+  });
   try {
     await accepted.host.initialize();
     assert.equal(probed, true);
-    assert.equal(accepted.spawns.length, 1, "app-server may spawn only after a successful binary probe");
+    assert.equal(
+      accepted.spawns.length,
+      1,
+      "app-server may spawn only after a successful binary probe",
+    );
   } finally {
     await accepted.host.stop();
     fs.rmSync(accepted.root, { recursive: true, force: true });
@@ -1119,7 +1313,12 @@ async function testBinaryVersionProbeAsyncSpawnFailuresAreContained() {
   ];
   const processErrors = [];
   const captureUncaught = (error, origin) => {
-    processErrors.push({ type: "uncaughtException", origin, code: error?.code, message: error?.message });
+    processErrors.push({
+      type: "uncaughtException",
+      origin,
+      code: error?.code,
+      message: error?.message,
+    });
   };
   const captureUnhandled = (error) => {
     processErrors.push({ type: "unhandledRejection", code: error?.code, message: error?.message });
@@ -1130,7 +1329,9 @@ async function testBinaryVersionProbeAsyncSpawnFailuresAreContained() {
     const outcomes = [];
     for (const [name, runtimePath] of cases) {
       let childClosed;
-      const closed = new Promise((resolve) => { childClosed = resolve; });
+      const closed = new Promise((resolve) => {
+        childClosed = resolve;
+      });
       let rejectionCount = 0;
       let probeFailure;
       const fixture = hostFixture({
@@ -1182,8 +1383,16 @@ async function testBinaryVersionProbeAsyncSpawnFailuresAreContained() {
         fs.rmSync(fixture.root, { recursive: true, force: true });
       }
     }
-    assert.deepEqual(processErrors, [], "async spawn failures must not escape to process-level handlers");
-    assert.equal(outcomes.every((outcome) => outcome.closeObserved), true, "async spawn failures must close child lifecycle");
+    assert.deepEqual(
+      processErrors,
+      [],
+      "async spawn failures must not escape to process-level handlers",
+    );
+    assert.equal(
+      outcomes.every((outcome) => outcome.closeObserved),
+      true,
+      "async spawn failures must close child lifecycle",
+    );
   } finally {
     process.removeListener("uncaughtException", captureUncaught);
     process.removeListener("unhandledRejection", captureUnhandled);
@@ -1239,7 +1448,11 @@ async function testRealVersionProbeKillsTermIgnoringProcessGroup() {
             ready = waitForReady(5_000);
             if (ready) {
               pids = [ready.pid, ready.descendantPid];
-              if (ready.pid !== child.pid || ready.pgid !== child.pid || !pids.every(processAlive)) {
+              if (
+                ready.pid !== child.pid ||
+                ready.pgid !== child.pid ||
+                !pids.every(processAlive)
+              ) {
                 readyError = new Error("probe fixture ready marker is inconsistent");
               }
             }
@@ -1258,23 +1471,37 @@ async function testRealVersionProbeKillsTermIgnoringProcessGroup() {
           }
         },
       }),
-      (error) => error?.code === "CODEX_RUNTIME_VERSION_PROBE_FAILED" && error.cleanupIncomplete !== true,
+      (error) =>
+        error?.code === "CODEX_RUNTIME_VERSION_PROBE_FAILED" && error.cleanupIncomplete !== true,
     );
     if (readyError) throw readyError;
     assert.ok(ready, "probe fixture ready handshake timed out");
     assert.ok(timeoutStartedAt >= startedAt, "probe timeout must start after fixture readiness");
-    assert.ok(Date.now() - timeoutStartedAt < 1_000, "leader-exiting probe must reject within its hard bound");
-    assert.deepEqual(kills, [
-      { signal: "SIGTERM", groupAliveBefore: true },
-      { signal: "SIGKILL", groupAliveBefore: true },
-    ], "descendant process group must survive leader TERM exit and require KILL");
+    assert.ok(
+      Date.now() - timeoutStartedAt < 1_000,
+      "leader-exiting probe must reject within its hard bound",
+    );
+    assert.deepEqual(
+      kills,
+      [
+        { signal: "SIGTERM", groupAliveBefore: true },
+        { signal: "SIGKILL", groupAliveBefore: true },
+      ],
+      "descendant process group must survive leader TERM exit and require KILL",
+    );
     assert.deepEqual(ready, { pid: pids[0], descendantPid: pids[1], pgid: pids[0] });
-    await waitFor(() => pids.every((pid) => !processAlive(pid)), 2_000, "probe process group cleanup");
+    await waitFor(
+      () => pids.every((pid) => !processAlive(pid)),
+      2_000,
+      "probe process group cleanup",
+    );
     assert.equal(processAlive(-ready.pgid), false, "probe process group must no longer exist");
   } finally {
     for (const pid of pids) {
       if (processAlive(pid)) {
-        try { process.kill(pid, "SIGKILL"); } catch {}
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
       }
     }
     fs.rmSync(root, { recursive: true, force: true });
@@ -1288,11 +1515,21 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
     assert.equal(initialized.userAgent, `codex/${CODEX_VERSION}`);
     assert.equal(fixture.spawns.length, 1);
     const spawn = fixture.spawns[0];
-    assert.deepEqual(spawn.args, ["-c", "check_for_update_on_startup=false", "-c", "skills.include_instructions=false", "app-server", "--stdio"]);
+    assert.deepEqual(spawn.args, [
+      "-c",
+      "check_for_update_on_startup=false",
+      "-c",
+      "skills.include_instructions=false",
+      "app-server",
+      "--stdio",
+    ]);
     assert.equal(spawn.options.detached, true);
     assert.equal(spawn.options.env.EVIL_TOKEN, undefined);
     assert.equal(spawn.options.env.OPENAI_API_KEY, "explicit-provider-secret");
-    assert.equal(spawn.options.env.CODEX_HOME, path.join(fixture.paths.stateDir, "codex", "profile-a"));
+    assert.equal(
+      spawn.options.env.CODEX_HOME,
+      path.join(fixture.paths.stateDir, "codex", "profile-a"),
+    );
     assert.equal(fixture.children[0].requests[0].params.clientInfo.name, "shoggoth");
     assert.equal(fixture.children[0].requests[0].params.clientInfo.version, "0.8.41");
     assert.deepEqual(fixture.children[0].notifications[0], { method: "initialized" });
@@ -1308,45 +1545,76 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
     assert.equal(started.thread.id, "thread-started");
     assert.equal(started.thread.threadSource, threadSource);
     assert.equal(
-      fixture.children[0].requests.find((request) => request.method === "thread/start")
-        .params.threadSource,
+      fixture.children[0].requests.find((request) => request.method === "thread/start").params
+        .threadSource,
       threadSource,
     );
-    assert.equal((await fixture.host.threadResume({ threadId: "thread-started" })).thread.id, "thread-started");
-    assert.equal((await fixture.host.threadRead({ threadId: "thread-started", includeTurns: true })).thread.id, "thread-started");
+    assert.equal(
+      (await fixture.host.threadResume({ threadId: "thread-started" })).thread.id,
+      "thread-started",
+    );
+    assert.equal(
+      (await fixture.host.threadRead({ threadId: "thread-started", includeTurns: true })).thread.id,
+      "thread-started",
+    );
     const listed = await fixture.host.threadList({ limit: 10, sourceKinds: ["appServer"] });
     assert.equal(listed.data[0].threadSource, "shoggoth:chat");
     assert.equal(listed.nextCursor, "next-page");
-    assert.deepEqual(await fixture.host.threadSetName({ threadId: "thread-started", name: "Renamed" }), {});
+    assert.deepEqual(
+      await fixture.host.threadSetName({ threadId: "thread-started", name: "Renamed" }),
+      {},
+    );
     assert.deepEqual(await fixture.host.threadArchive({ threadId: "thread-started" }), {});
-    assert.equal((await fixture.host.threadUnarchive({ threadId: "thread-started" })).thread.id, "thread-started");
+    assert.equal(
+      (await fixture.host.threadUnarchive({ threadId: "thread-started" })).thread.id,
+      "thread-started",
+    );
     assert.deepEqual(await fixture.host.threadDelete({ threadId: "thread-started" }), {});
     assert.deepEqual(
       fixture.children[0].requests
-        .filter((request) => [
-          "thread/list",
-          "thread/name/set",
-          "thread/archive",
-          "thread/unarchive",
-          "thread/delete",
-        ].includes(request.method))
+        .filter((request) =>
+          [
+            "thread/list",
+            "thread/name/set",
+            "thread/archive",
+            "thread/unarchive",
+            "thread/delete",
+          ].includes(request.method),
+        )
         .map((request) => request.method),
-      [
-        "thread/list",
-        "thread/name/set",
-        "thread/archive",
-        "thread/unarchive",
-        "thread/delete",
-      ],
+      ["thread/list", "thread/name/set", "thread/archive", "thread/unarchive", "thread/delete"],
     );
-    assert.equal((await fixture.host.turnStart({ threadId: "thread-started", input: [{ type: "text", text: "offline", text_elements: [] }] })).turn.id, "turn-started");
-    assert.equal((await fixture.host.turnSteer({ threadId: "thread-started", expectedTurnId: "turn-started", input: [{ type: "text", text: "steer", text_elements: [] }] })).turnId, "turn-started");
-    assert.deepEqual(await fixture.host.turnInterrupt({ threadId: "thread-started", turnId: "turn-started" }), {});
+    assert.equal(
+      (
+        await fixture.host.turnStart({
+          threadId: "thread-started",
+          input: [{ type: "text", text: "offline", text_elements: [] }],
+        })
+      ).turn.id,
+      "turn-started",
+    );
+    assert.equal(
+      (
+        await fixture.host.turnSteer({
+          threadId: "thread-started",
+          expectedTurnId: "turn-started",
+          input: [{ type: "text", text: "steer", text_elements: [] }],
+        })
+      ).turnId,
+      "turn-started",
+    );
+    assert.deepEqual(
+      await fixture.host.turnInterrupt({ threadId: "thread-started", turnId: "turn-started" }),
+      {},
+    );
 
     const events = [];
     fixture.host.subscribe((event) => events.push(event));
     fixture.children[0].sendNotification("item/agentMessage/delta", {
-      threadId: "thread-started", turnId: "turn-started", itemId: "item-1", delta: "hello",
+      threadId: "thread-started",
+      turnId: "turn-started",
+      itemId: "item-1",
+      delta: "hello",
     });
     fixture.children[0].sendNotification("thread/tokenUsage/updated", {
       threadId: "thread-started",
@@ -1372,7 +1640,9 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
       },
     });
     fixture.children[0].sendNotification("future/notification", {
-      threadId: "thread-started", turnId: "turn-started", token: "explicit-provider-secret",
+      threadId: "thread-started",
+      turnId: "turn-started",
+      token: "explicit-provider-secret",
     });
     await delay(0);
     assert.equal(events[0].type, "text_delta");
@@ -1390,10 +1660,13 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
     assert.equal(JSON.stringify(events[2]).includes("explicit-provider-secret"), false);
 
     let handledApprovalParams;
-    fixture.host.registerServerRequestHandler("item/commandExecution/requestApproval", async (params) => {
-      handledApprovalParams = params;
-      return { decision: "accept" };
-    });
+    fixture.host.registerServerRequestHandler(
+      "item/commandExecution/requestApproval",
+      async (params) => {
+        handledApprovalParams = params;
+        return { decision: "accept" };
+      },
+    );
     fixture.children[0].sendServerRequest("approval-1", "item/commandExecution/requestApproval", {
       threadId: "thread-started",
       turnId: "turn-started",
@@ -1407,7 +1680,11 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
       id: "approval-1",
       result: { decision: "accept" },
     });
-    assert.equal(handledApprovalParams.command, "printf explicit-provider-secret", "handler must receive original params");
+    assert.equal(
+      handledApprovalParams.command,
+      "printf explicit-provider-secret",
+      "handler must receive original params",
+    );
     const publishedApproval = events.find((event) => event.requestId === "approval-1");
     assert.equal(publishedApproval.type, "approval");
     assert.equal(JSON.stringify(publishedApproval).includes("explicit-provider-secret"), false);
@@ -1422,12 +1699,14 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
       turnId: "turn-started",
       itemId: "item-prompt",
       isBlocking: true,
-      questions: [{
-        id: "choice",
-        header: "Choose",
-        question: "Use explicit-provider-secret?",
-        options: [{ label: "Yes", description: "explicit-provider-secret" }],
-      }],
+      questions: [
+        {
+          id: "choice",
+          header: "Choose",
+          question: "Use explicit-provider-secret?",
+          options: [{ label: "Yes", description: "explicit-provider-secret" }],
+        },
+      ],
     });
     await delay(0);
     assert.equal(handledPromptParams.questions[0].question, "Use explicit-provider-secret?");
@@ -1439,7 +1718,10 @@ async function testRuntimeHostCoreApiEnvironmentAndEvents() {
     await fixture.host.stop();
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
-  assert.deepEqual(fixture.kills.map((entry) => entry.signal), ["SIGTERM"]);
+  assert.deepEqual(
+    fixture.kills.map((entry) => entry.signal),
+    ["SIGTERM"],
+  );
 }
 
 async function testAccountAuthHostApiUsesOnlyGeneratedMethods() {
@@ -1471,17 +1753,21 @@ async function testAccountAuthHostApiUsesOnlyGeneratedMethods() {
     assert.equal(fixture.host.rpc.registeredSecrets.includes(forbiddenApiKey), true);
     await assert.rejects(
       fixture.host.accountLoginStart({ type: "apiKey", apiKey: forbiddenApiKey }),
-      (error) => error.code === "CODEX_ACCOUNT_LOGIN_TYPE_UNSUPPORTED"
-        && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(forbiddenApiKey),
+      (error) =>
+        error.code === "CODEX_ACCOUNT_LOGIN_TYPE_UNSUPPORTED" &&
+        !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(forbiddenApiKey),
     );
-    assert.deepEqual(fixture.children[0].requests.slice(-6).map((request) => request.method), [
-      "account/read",
-      "account/login/start",
-      "account/login/start",
-      "account/login/cancel",
-      "account/logout",
-      "account/login/start",
-    ]);
+    assert.deepEqual(
+      fixture.children[0].requests.slice(-6).map((request) => request.method),
+      [
+        "account/read",
+        "account/login/start",
+        "account/login/start",
+        "account/login/cancel",
+        "account/logout",
+        "account/login/start",
+      ],
+    );
     assert.equal(fixture.children[0].requests.at(-1).params.apiKey, forbiddenApiKey);
   } finally {
     await fixture.host.stop().catch(() => {});
@@ -1509,44 +1795,87 @@ async function testAccountAuthHostApiUsesOnlyGeneratedMethods() {
 }
 
 async function testAccountRoutingAndUserIdAreValidatedAndKeptPrivate() {
-  const routing = { chatgptAccountId: "private-routing-account", backendOrigin: "https://routing.example.test",
-    accountRoutingOverride: "us" };
+  const routing = {
+    chatgptAccountId: "private-routing-account",
+    backendOrigin: "https://routing.example.test",
+    accountRoutingOverride: "us",
+  };
   for (const workspaceRouting of [null, routing]) {
-    for (const account of [null, { type: "apiKey" },
+    for (const account of [
+      null,
+      { type: "apiKey" },
       { type: "chatgpt", email: "private@example.test", planType: "plus" },
-      { type: "chatgpt", email: "private@example.test", planType: "plus", workspaceName: "private workspace" }]) {
+      {
+        type: "chatgpt",
+        email: "private@example.test",
+        planType: "plus",
+        workspaceName: "private workspace",
+      },
+    ]) {
       const userId = account?.type === "chatgpt" ? "private-user-id" : null;
-      const fixture = hostFixture({ childOptions: { accountResponse: { account, requiresOpenaiAuth: true, workspaceRouting, userId } } });
+      const fixture = hostFixture({
+        childOptions: {
+          accountResponse: { account, requiresOpenaiAuth: true, workspaceRouting, userId },
+        },
+      });
       try {
         await fixture.host.initialize();
         const result = await fixture.host.accountRead({ refreshToken: false });
-        assert.deepEqual(result, { account: account?.type === "chatgpt" ? { type: "chatgpt", planType: "plus" } : account,
-          requiresOpenaiAuth: true });
+        assert.deepEqual(result, {
+          account: account?.type === "chatgpt" ? { type: "chatgpt", planType: "plus" } : account,
+          requiresOpenaiAuth: true,
+        });
         assert.equal(JSON.stringify(result).includes("private"), false);
         assert.equal(Object.hasOwn(result, "workspaceRouting"), false);
         assert.equal(Object.hasOwn(result, "userId"), false);
-      } finally { await fixture.host.stop().catch(() => {}); fs.rmSync(fixture.root, { recursive: true, force: true }); }
+      } finally {
+        await fixture.host.stop().catch(() => {});
+        fs.rmSync(fixture.root, { recursive: true, force: true });
+      }
     }
   }
-  for (const [workspaceRouting, code] of [["invalid", "CODEX_SCHEMA_ERROR"], [{}, "CODEX_SCHEMA_ERROR"],
+  for (const [workspaceRouting, code] of [
+    ["invalid", "CODEX_SCHEMA_ERROR"],
+    [{}, "CODEX_SCHEMA_ERROR"],
     [{ ...routing, accountRoutingOverride: "unknown" }, "CODEX_SCHEMA_ERROR"],
     [{ ...routing, token: "private-routing-canary" }, "CODEX_ACCOUNT_PROTOCOL_INVALID"],
-    [{ ...routing, backendOrigin: "x".repeat(4097) }, "CODEX_ACCOUNT_PROTOCOL_INVALID"]]) {
-    const fixture = hostFixture({ childOptions: { accountResponse: { account: null, requiresOpenaiAuth: true, workspaceRouting } } });
+    [{ ...routing, backendOrigin: "x".repeat(4097) }, "CODEX_ACCOUNT_PROTOCOL_INVALID"],
+  ]) {
+    const fixture = hostFixture({
+      childOptions: {
+        accountResponse: { account: null, requiresOpenaiAuth: true, workspaceRouting },
+      },
+    });
     try {
       await fixture.host.initialize();
-      await assert.rejects(fixture.host.accountRead({ refreshToken: false }), error => error.code === code
-        && !error.message.includes("private-routing-canary"));
-    } finally { await fixture.host.stop().catch(() => {}); fs.rmSync(fixture.root, { recursive: true, force: true }); }
+      await assert.rejects(
+        fixture.host.accountRead({ refreshToken: false }),
+        (error) => error.code === code && !error.message.includes("private-routing-canary"),
+      );
+    } finally {
+      await fixture.host.stop().catch(() => {});
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
   }
-  const malformed = hostFixture({ childOptions: { accountResponse: {
-    account: null, requiresOpenaiAuth: true, userId: { id: "private-user-id" },
-  } } });
+  const malformed = hostFixture({
+    childOptions: {
+      accountResponse: {
+        account: null,
+        requiresOpenaiAuth: true,
+        userId: { id: "private-user-id" },
+      },
+    },
+  });
   try {
     await malformed.host.initialize();
-    await assert.rejects(malformed.host.accountRead({ refreshToken: false }), error => error.code === "CODEX_SCHEMA_ERROR"
-      && !error.message.includes("private-user-id"));
-  } finally { await malformed.host.stop().catch(() => {}); fs.rmSync(malformed.root, { recursive: true, force: true }); }
+    await assert.rejects(
+      malformed.host.accountRead({ refreshToken: false }),
+      (error) => error.code === "CODEX_SCHEMA_ERROR" && !error.message.includes("private-user-id"),
+    );
+  } finally {
+    await malformed.host.stop().catch(() => {});
+    fs.rmSync(malformed.root, { recursive: true, force: true });
+  }
 }
 
 async function testHostDynamicSecretLimitFailsBeforeAccountRpcWrite() {
@@ -1561,8 +1890,9 @@ async function testHostDynamicSecretLimitFailsBeforeAccountRpcWrite() {
     const before = fixture.children[0].requests.length;
     await assert.rejects(
       fixture.host.accountLoginApiKey(overflow),
-      (error) => error.code === "RPC_REGISTERED_SECRET_LIMIT"
-        && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(overflow),
+      (error) =>
+        error.code === "RPC_REGISTERED_SECRET_LIMIT" &&
+        !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(overflow),
     );
     assert.equal(fixture.children[0].requests.length, before);
     assert.equal(fixture.host.registeredSecrets.includes(overflow), false);
@@ -1587,7 +1917,10 @@ async function testAccountAuthUsesOpaqueLoginIdInternallyAndSanitizesPublicDispl
       "b".repeat(128),
       `${"c".repeat(100)}${registeredSecret}${"d".repeat(133)}`,
     ];
-    assert.deepEqual(loginIds.map((value) => Buffer.byteLength(value)), [100, 128, 256]);
+    assert.deepEqual(
+      loginIds.map((value) => Buffer.byteLength(value)),
+      [100, 128, 256],
+    );
     for (const loginId of loginIds) {
       fixture.children[0].sendNotification("account/login/completed", {
         loginId,
@@ -1608,13 +1941,32 @@ async function testAccountAuthUsesOpaqueLoginIdInternallyAndSanitizesPublicDispl
       onboardingEntrypoint: null,
     });
     await delay(0);
-    assert.deepEqual(internal.map((event) => event.loginId), loginIds);
-    assert.equal(internal.every((event) => event.status === "succeeded"), true);
-    assert.equal(published.every((event) => !Object.hasOwn(event, "loginId")), true);
-    assert.equal(published.every((event) => !Object.hasOwn(event, "requestId")), true);
-    assert.equal(published.filter((event) => event.loginIdDisplay !== undefined)
-      .every((event) => Buffer.byteLength(event.loginIdDisplay) <= 96), true);
-    assert.equal(published.slice(-2).every((event) => event.loginIdDisplay === undefined), true);
+    assert.deepEqual(
+      internal.map((event) => event.loginId),
+      loginIds,
+    );
+    assert.equal(
+      internal.every((event) => event.status === "succeeded"),
+      true,
+    );
+    assert.equal(
+      published.every((event) => !Object.hasOwn(event, "loginId")),
+      true,
+    );
+    assert.equal(
+      published.every((event) => !Object.hasOwn(event, "requestId")),
+      true,
+    );
+    assert.equal(
+      published
+        .filter((event) => event.loginIdDisplay !== undefined)
+        .every((event) => Buffer.byteLength(event.loginIdDisplay) <= 96),
+      true,
+    );
+    assert.equal(
+      published.slice(-2).every((event) => event.loginIdDisplay === undefined),
+      true,
+    );
     assert.equal(JSON.stringify(published).includes(registeredSecret), false);
     assert.deepEqual(await fixture.host.accountRead({ refreshToken: false }), {
       account: { type: "chatgpt", planType: "plus" },
@@ -1631,7 +1983,10 @@ async function testStopKillsOnlyAnExistingOriginalProcessGroup() {
   try {
     await absent.host.initialize();
     await absent.host.stop();
-    assert.deepEqual(absent.kills.map((entry) => entry.signal), ["SIGTERM"]);
+    assert.deepEqual(
+      absent.kills.map((entry) => entry.signal),
+      ["SIGTERM"],
+    );
   } finally {
     fs.rmSync(absent.root, { recursive: true, force: true });
   }
@@ -1646,7 +2001,10 @@ async function testStopKillsOnlyAnExistingOriginalProcessGroup() {
   try {
     await descendant.host.initialize();
     await descendant.host.stop();
-    assert.deepEqual(descendant.kills.map((entry) => entry.signal), ["SIGTERM", "SIGKILL"]);
+    assert.deepEqual(
+      descendant.kills.map((entry) => entry.signal),
+      ["SIGTERM", "SIGKILL"],
+    );
     assert.equal(descendantProbes >= 3, true, "SIGKILL 后必须独立复查 PGID 直至消失");
   } finally {
     fs.rmSync(descendant.root, { recursive: true, force: true });
@@ -1671,28 +2029,37 @@ async function testProcessGroupProbeFailureFailsClosedAndLeavesTombstone() {
   const kills = [];
   const pool = bundledPoolFixture({
     paths: fixture.paths,
-    hostFactory: (options) => new CodexRuntimeHost({
-      ...options,
-      repoRoot: REPO_ROOT,
-      packageVersion: "0.8.41",
-      schemaContract: new CodexSchemaContract({ repoRoot: REPO_ROOT }),
-      probeBinary: async () => {},
-      spawnProcess: () => child,
-      killProcessGroup: (_pid, signal) => {
-        kills.push(signal);
-        if (signal === "SIGTERM") queueMicrotask(() => child.close(0, signal));
-      },
-      processGroupExists: () => { throw new Error("process group probe failed"); },
-      shutdownGraceMs: 10,
-      killGraceMs: 10,
-    }),
+    hostFactory: (options) =>
+      new CodexRuntimeHost({
+        ...options,
+        repoRoot: REPO_ROOT,
+        packageVersion: "0.8.41",
+        schemaContract: new CodexSchemaContract({ repoRoot: REPO_ROOT }),
+        probeBinary: async () => {},
+        spawnProcess: () => child,
+        killProcessGroup: (_pid, signal) => {
+          kills.push(signal);
+          if (signal === "SIGTERM") queueMicrotask(() => child.close(0, signal));
+        },
+        processGroupExists: () => {
+          throw new Error("process group probe failed");
+        },
+        shutdownGraceMs: 10,
+        killGraceMs: 10,
+      }),
   });
   try {
     const host = await pool.get("probe-failure");
-    await assert.rejects(pool.stop("probe-failure"), (error) => error?.code === "CODEX_RUNTIME_STOP_FAILED");
+    await assert.rejects(
+      pool.stop("probe-failure"),
+      (error) => error?.code === "CODEX_RUNTIME_STOP_FAILED",
+    );
     assert.equal(host.cleanupIncomplete, true);
     assert.deepEqual(kills, ["SIGTERM", "SIGKILL"], "unknown group state must fail closed");
-    await assert.rejects(pool.get("probe-failure"), (error) => error?.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE");
+    await assert.rejects(
+      pool.get("probe-failure"),
+      (error) => error?.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+    );
   } finally {
     await pool.stopAll().catch(() => {});
     fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -1703,8 +2070,12 @@ async function testStopCancelsPendingStartupBeforeSpawnAndGatesPoolReplacement()
   const fixture = servicePathsFixture();
   let releaseProbe;
   let notifyProbeStarted;
-  const probeStarted = new Promise((resolve) => { notifyProbeStarted = resolve; });
-  const probeGate = new Promise((resolve) => { releaseProbe = resolve; });
+  const probeStarted = new Promise((resolve) => {
+    notifyProbeStarted = resolve;
+  });
+  const probeGate = new Promise((resolve) => {
+    releaseProbe = resolve;
+  });
   let factoryCalls = 0;
   let spawnCalls = 0;
   const pool = bundledPoolFixture({
@@ -1732,11 +2103,17 @@ async function testStopCancelsPendingStartupBeforeSpawnAndGatesPoolReplacement()
   });
   try {
     const starting = pool.get("startup-stop-race");
-    const startingRejected = assert.rejects(starting, (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
+    const startingRejected = assert.rejects(
+      starting,
+      (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED",
+    );
     await probeStarted;
     const stopping = pool.stop("startup-stop-race");
     await delay(0);
-    await assert.rejects(pool.get("startup-stop-race"), (error) => error?.code === "CODEX_POOL_STOPPING");
+    await assert.rejects(
+      pool.get("startup-stop-race"),
+      (error) => error?.code === "CODEX_POOL_STOPPING",
+    );
     assert.equal(spawnCalls, 0);
     releaseProbe();
     await stopping;
@@ -1774,7 +2151,9 @@ async function testUnconfirmedStartupProbeCleanupLeavesPoolTombstone() {
     },
   });
   try {
-    await assert.rejects(pool.get("probe-cleanup-tombstone"), { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" });
+    await assert.rejects(pool.get("probe-cleanup-tombstone"), {
+      code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+    });
     const [entry] = pool.entries.values();
     await assert.rejects(entry.host.stop(), { code: "CODEX_PROCESS_CLOSE_TIMEOUT" });
     await assert.rejects(
@@ -1791,7 +2170,10 @@ async function testUnconfirmedStartupProbeCleanupLeavesPoolTombstone() {
 async function testQueuedStartupRecoversAfterOriginalVersionProbeExits() {
   const fixture = servicePathsFixture();
   const profile = "late-version-probe";
-  let probeChild, closed, versionChecks = 0, appStarts = 0;
+  let probeChild,
+    closed,
+    versionChecks = 0,
+    appStarts = 0;
   const signals = [];
   const pool = bundledPoolFixture({
     paths: fixture.paths,
@@ -1799,25 +2181,39 @@ async function testQueuedStartupRecoversAfterOriginalVersionProbeExits() {
       repoRoot: REPO_ROOT,
       async probeBinary(binary, options) {
         if (++versionChecks > 1) return;
-        return probeCodexBinaryVersion(binary, { ...options, timeoutMs: 10, killGraceMs: 5, hardSettleMs: 10,
+        return probeCodexBinaryVersion(binary, {
+          ...options,
+          timeoutMs: 10,
+          killGraceMs: 5,
+          hardSettleMs: 10,
           spawnImpl(_file, _args, spawnOptions) {
             // A real isolated group held open until the test releases its pipe.
-            probeChild = spawn(process.execPath, ["-e", "process.stdin.resume()"], { ...spawnOptions, stdio: "pipe" });
-            closed = new Promise(resolve => probeChild.once("close", resolve));
+            probeChild = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+              ...spawnOptions,
+              stdio: "pipe",
+            });
+            closed = new Promise((resolve) => probeChild.once("close", resolve));
             return probeChild;
           },
           killProcessGroup: (_pid, signal) => signals.push(signal),
         });
       },
-      spawnProcess() { appStarts++; return new FakeAppServer(); },
-      killProcessGroup() {}, processGroupExists: () => false,
+      spawnProcess() {
+        appStarts++;
+        return new FakeAppServer();
+      },
+      killProcessGroup() {},
+      processGroupExists: () => false,
     },
   });
   try {
     const blocked = { code: "CODEX_RUNTIME_CLEANUP_INCOMPLETE" };
     await Promise.all([
       assert.rejects(pool.get(profile), blocked),
-      assert.rejects(pool.get(profile, { executionContract: { provider: { providerRef: "queued" } } }), blocked),
+      assert.rejects(
+        pool.get(profile, { executionContract: { provider: { providerRef: "queued" } } }),
+        blocked,
+      ),
     ]);
     await assert.rejects(pool.get(profile), blocked);
     assert.equal(versionChecks, 1);
@@ -1842,7 +2238,10 @@ async function testInvalidCriticalSchemaTerminatesHost() {
   try {
     await fixture.host.initialize();
     fixture.children[0].sendNotification("item/agentMessage/delta", {
-      threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: 7,
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "item-1",
+      delta: 7,
     });
     await assert.rejects(fixture.host.terminated, (error) => error?.code === "CODEX_SCHEMA_ERROR");
     assert.ok(fixture.kills.some((entry) => entry.signal === "SIGTERM"));
@@ -1868,14 +2267,21 @@ async function testFatalTerminationSettlesAfterProcessCleanup() {
     probeBinary: async () => {},
     spawnProcess: () => child,
     killProcessGroup: (_pid, signal) => {
-      if (signal === "SIGTERM") setTimeout(() => { closed = true; child.close(1, signal); }, 15);
+      if (signal === "SIGTERM")
+        setTimeout(() => {
+          closed = true;
+          child.close(1, signal);
+        }, 15);
     },
     shutdownGraceMs: 100,
   });
   try {
     await host.initialize();
     child.sendNotification("item/agentMessage/delta", {
-      threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: 9,
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "item-1",
+      delta: 9,
     });
     await assert.rejects(host.terminated, (error) => error.code === "CODEX_SCHEMA_ERROR" && closed);
   } finally {
@@ -1888,11 +2294,22 @@ async function testInvalidServerReplyTerminatesHost() {
   const fixture = hostFixture();
   try {
     await fixture.host.initialize();
-    fixture.host.registerServerRequestHandler("item/commandExecution/requestApproval", async () => ({ decision: "invalid" }));
-    fixture.children[0].sendServerRequest("approval-invalid", "item/commandExecution/requestApproval", {
-      threadId: "thread-started", turnId: "turn-started", itemId: "item-approval",
-      startedAtMs: 1, environmentId: null, command: "printf ok",
-    });
+    fixture.host.registerServerRequestHandler(
+      "item/commandExecution/requestApproval",
+      async () => ({ decision: "invalid" }),
+    );
+    fixture.children[0].sendServerRequest(
+      "approval-invalid",
+      "item/commandExecution/requestApproval",
+      {
+        threadId: "thread-started",
+        turnId: "turn-started",
+        itemId: "item-approval",
+        startedAtMs: 1,
+        environmentId: null,
+        command: "printf ok",
+      },
+    );
     await assert.rejects(fixture.host.terminated, (error) => error.code === "CODEX_SCHEMA_ERROR");
   } finally {
     await fixture.host.stop().catch(() => {});
@@ -1908,15 +2325,16 @@ async function testRuntimePathAndProfileSymlinkFailBeforeSpawn() {
       runtimeProfileId: "valid-profile",
     });
     assert.throws(
-      () => new CodexRuntimeHost({
-        ...valid,
-        runtimeBinding: {
-          runtime: "codex",
-          runtimeProfileId: "../escape",
-          runtimeAccountId: TEST_RUNTIME_ACCOUNT_ID,
-        },
-        paths: invalidFixture.paths,
-      }),
+      () =>
+        new CodexRuntimeHost({
+          ...valid,
+          runtimeBinding: {
+            runtime: "codex",
+            runtimeProfileId: "../escape",
+            runtimeAccountId: TEST_RUNTIME_ACCOUNT_ID,
+          },
+          paths: invalidFixture.paths,
+        }),
       (error) => error?.code === "RUNTIME_BINDING_INVALID",
     );
   } finally {
@@ -1929,10 +2347,11 @@ async function testRuntimePathAndProfileSymlinkFailBeforeSpawn() {
   fs.symlinkSync(external, path.join(symlinkFixture.paths.stateDir, "codex"));
   try {
     assert.throws(
-      () => codexHostRuntimeOptions({
-        paths: symlinkFixture.paths,
-        runtimeProfileId: "profile-symlink",
-      }),
+      () =>
+        codexHostRuntimeOptions({
+          paths: symlinkFixture.paths,
+          runtimeProfileId: "profile-symlink",
+        }),
       (error) => error?.code === "UNSAFE_SYMLINK",
     );
     assert.deepEqual(fs.readdirSync(external), []);
@@ -1963,8 +2382,12 @@ async function testShutdownTimeoutFailsClosed() {
   });
   try {
     await host.initialize();
-    await assert.rejects(host.stop(), (error) => error?.code === "CODEX_RUNTIME_STOP_FAILED"
-      && error.errors.some((entry) => entry.code === "CODEX_PROCESS_CLOSE_TIMEOUT"));
+    await assert.rejects(
+      host.stop(),
+      (error) =>
+        error?.code === "CODEX_RUNTIME_STOP_FAILED" &&
+        error.errors.some((entry) => entry.code === "CODEX_PROCESS_CLOSE_TIMEOUT"),
+    );
   } finally {
     child.close();
     fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -1973,7 +2396,9 @@ async function testShutdownTimeoutFailsClosed() {
 
 async function testRealProcessGroupDescendantCleanup() {
   if (process.platform === "win32") return;
-  const runtimeRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-process-group-")));
+  const runtimeRoot = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "codex-process-group-")),
+  );
   const serviceFixture = servicePathsFixture();
   const pidPath = path.join(runtimeRoot, "descendant.pid");
   writeRuntimeFixture(runtimeRoot);
@@ -2004,7 +2429,9 @@ async function testRealProcessGroupDescendantCleanup() {
   } finally {
     await host.stop().catch(() => {});
     if (descendantPid && processAlive(descendantPid)) {
-      try { process.kill(descendantPid, "SIGKILL"); } catch {}
+      try {
+        process.kill(descendantPid, "SIGKILL");
+      } catch {}
     }
     fs.rmSync(runtimeRoot, { recursive: true, force: true });
     fs.rmSync(serviceFixture.root, { recursive: true, force: true });
@@ -2016,13 +2443,21 @@ async function testPoolSingleFlightIsolationAndCircuitBreaker() {
   const starts = [];
   const stops = [];
   let release;
-  const startGate = new Promise((resolve) => { release = resolve; });
+  const startGate = new Promise((resolve) => {
+    release = resolve;
+  });
   const pool = bundledPoolFixture({
     paths: fixture.paths,
     hostFactory: (options) => ({
       runtimeProfileId: options.runtimeProfileId,
-      async initialize() { starts.push(options.runtimeProfileId); await startGate; return { ok: true }; },
-      async stop() { stops.push(options.runtimeProfileId); },
+      async initialize() {
+        starts.push(options.runtimeProfileId);
+        await startGate;
+        return { ok: true };
+      },
+      async stop() {
+        stops.push(options.runtimeProfileId);
+      },
     }),
   });
   const first = pool.get("profile-a");
@@ -2060,12 +2495,18 @@ async function testPoolSingleFlightIsolationAndCircuitBreaker() {
     }),
   });
   for (let index = 0; index < 3; index += 1) {
-    await assert.rejects(circuit.get("broken"), (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
+    await assert.rejects(
+      circuit.get("broken"),
+      (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED",
+    );
   }
   await assert.rejects(circuit.get("broken"), (error) => error?.code === "CODEX_CIRCUIT_OPEN");
   assert.equal(attempts, 3);
   now += 30_001;
-  await assert.rejects(circuit.get("broken"), (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
+  await assert.rejects(
+    circuit.get("broken"),
+    (error) => error?.code === "RUNTIME_START_PROCESS_SPAWN_FAILED",
+  );
   assert.equal(attempts, 4);
 
   let resetAttempts = 0;
@@ -2076,17 +2517,27 @@ async function testPoolSingleFlightIsolationAndCircuitBreaker() {
     hostFactory: () => ({
       async initialize() {
         resetAttempts += 1;
-        if (resetAttempts === 1 || resetAttempts === 2 || resetAttempts === 4) throw new Error("fail");
+        if (resetAttempts === 1 || resetAttempts === 2 || resetAttempts === 4)
+          throw new Error("fail");
       },
       async stop() {},
     }),
   });
-  await assert.rejects(resetting.get("reset"), (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
-  await assert.rejects(resetting.get("reset"), (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
+  await assert.rejects(
+    resetting.get("reset"),
+    (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED",
+  );
+  await assert.rejects(
+    resetting.get("reset"),
+    (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED",
+  );
   const resetHost = await resetting.get("reset");
   await resetting.stop("reset");
   assert.ok(resetHost);
-  await assert.rejects(resetting.get("reset"), (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
+  await assert.rejects(
+    resetting.get("reset"),
+    (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED",
+  );
   assert.equal(resetAttempts, 4, "successful initialize resets consecutive failures");
   fs.rmSync(fixture.root, { recursive: true, force: true });
 }
@@ -2099,12 +2550,17 @@ async function testPoolEvictsTerminatedHost() {
     hostFactory: () => {
       let rejectTerminated;
       const host = {
-        terminated: new Promise((_, reject) => { rejectTerminated = reject; }),
+        terminated: new Promise((_, reject) => {
+          rejectTerminated = reject;
+        }),
         rejectTerminated,
         async initialize() {},
         async stop() {},
       };
-      host.crash = () => rejectTerminated(Object.assign(new Error("raw crash detail"), { code: "RPC_PROCESS_EXITED" }));
+      host.crash = () =>
+        rejectTerminated(
+          Object.assign(new Error("raw crash detail"), { code: "RPC_PROCESS_EXITED" }),
+        );
       host.terminated.catch(() => {});
       hosts.push(host);
       return host;
@@ -2124,11 +2580,17 @@ async function testPoolStopInterruptsInitializeAndGatesReplacement() {
   const fixture = servicePathsFixture();
   let rejectInitialize;
   let stopStarted;
-  const stopGate = new Promise((resolve) => { stopStarted = resolve; });
+  const stopGate = new Promise((resolve) => {
+    stopStarted = resolve;
+  });
   const pool = bundledPoolFixture({
     paths: fixture.paths,
     hostFactory: () => ({
-      initialize() { return new Promise((_, reject) => { rejectInitialize = reject; }); },
+      initialize() {
+        return new Promise((_, reject) => {
+          rejectInitialize = reject;
+        });
+      },
       async stop() {
         stopStarted();
         rejectInitialize(Object.assign(new Error("stopped"), { code: "RPC_TERMINATED" }));
@@ -2136,9 +2598,16 @@ async function testPoolStopInterruptsInitializeAndGatesReplacement() {
     }),
   });
   const starting = pool.get("stopping");
-  await waitFor(() => typeof rejectInitialize === "function", 1000, "initialization started after identity capture");
+  await waitFor(
+    () => typeof rejectInitialize === "function",
+    1000,
+    "initialization started after identity capture",
+  );
   const stopping = pool.stop("stopping");
-  await Promise.race([stopGate, delay(50).then(() => assert.fail("host.stop was not called while initialize was pending"))]);
+  await Promise.race([
+    stopGate,
+    delay(50).then(() => assert.fail("host.stop was not called while initialize was pending")),
+  ]);
   await assert.rejects(pool.get("stopping"), (error) => error.code === "CODEX_POOL_STOPPING");
   await stopping;
   await assert.rejects(starting, (error) => error.code === "RUNTIME_START_PROCESS_SPAWN_FAILED");
@@ -2149,12 +2618,19 @@ async function testPoolStopAllIsSingleFlightAndReusable() {
   const fixture = servicePathsFixture();
   let factoryCalls = 0;
   let releaseStop;
-  const stopGate = new Promise((resolve) => { releaseStop = resolve; });
+  const stopGate = new Promise((resolve) => {
+    releaseStop = resolve;
+  });
   const pool = bundledPoolFixture({
     paths: fixture.paths,
     hostFactory: () => {
       factoryCalls += 1;
-      return { async initialize() {}, async stop() { await stopGate; } };
+      return {
+        async initialize() {},
+        async stop() {
+          await stopGate;
+        },
+      };
     },
   });
   await pool.get("singleflight");
@@ -2162,7 +2638,9 @@ async function testPoolStopAllIsSingleFlightAndReusable() {
   const second = pool.stopAll();
   assert.equal(first, second, "concurrent stopAll calls must share one promise");
   let secondSettled = false;
-  second.finally(() => { secondSettled = true; });
+  second.finally(() => {
+    secondSettled = true;
+  });
   await delay(0);
   assert.equal(secondSettled, false);
   releaseStop();
@@ -2176,7 +2654,12 @@ async function testPoolStopAllIsSingleFlightAndReusable() {
   const stopFailure = Object.assign(new Error("fixed stop failure"), { code: "STOP_FAILURE" });
   const failing = bundledPoolFixture({
     paths: failureFixture.paths,
-    hostFactory: () => ({ async initialize() {}, async stop() { throw stopFailure; } }),
+    hostFactory: () => ({
+      async initialize() {},
+      async stop() {
+        throw stopFailure;
+      },
+    }),
   });
   await failing.get("singleflight-error");
   const failedFirst = failing.stopAll();
@@ -2184,7 +2667,11 @@ async function testPoolStopAllIsSingleFlightAndReusable() {
   assert.equal(failedFirst, failedSecond);
   const results = await Promise.allSettled([failedFirst, failedSecond]);
   assert.equal(results[0].status, "rejected");
-  assert.equal(results[0].reason, results[1].reason, "singleflight callers must observe the same aggregate error");
+  assert.equal(
+    results[0].reason,
+    results[1].reason,
+    "singleflight callers must observe the same aggregate error",
+  );
   fs.rmSync(failureFixture.root, { recursive: true, force: true });
 }
 
@@ -2214,12 +2701,21 @@ async function testFatalCleanupTimeoutLeavesPoolTombstone() {
   try {
     const host = await pool.get("fatal-cleanup");
     child.sendNotification("item/agentMessage/delta", {
-      threadId: "thread-1", turnId: "turn-1", itemId: "item-1", delta: 7,
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "item-1",
+      delta: 7,
     });
-    await assert.rejects(host.terminated, (error) => error.code === "CODEX_RUNTIME_FATAL_CLEANUP_FAILED"
-      && error.cleanupIncomplete === true);
+    await assert.rejects(
+      host.terminated,
+      (error) =>
+        error.code === "CODEX_RUNTIME_FATAL_CLEANUP_FAILED" && error.cleanupIncomplete === true,
+    );
     await delay(0);
-    await assert.rejects(pool.get("fatal-cleanup"), (error) => error.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE");
+    await assert.rejects(
+      pool.get("fatal-cleanup"),
+      (error) => error.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+    );
     assert.equal(factoryCalls, 1, "cleanup timeout must not create a replacement host");
     child.close();
     assert.notEqual(await pool.get("fatal-cleanup"), host);
@@ -2253,7 +2749,7 @@ async function testManualCleanupTimeoutLeavesPoolTombstone() {
           probeBinary: async () => {},
           spawnProcess: () => child,
           killProcessGroup: (pid, signal) => signals.push([pid, signal]),
-          processGroupExists: pid => liveGroups.has(pid),
+          processGroupExists: (pid) => liveGroups.has(pid),
           shutdownGraceMs: 5,
           killGraceMs: 5,
         });
@@ -2262,7 +2758,9 @@ async function testManualCleanupTimeoutLeavesPoolTombstone() {
     try {
       const profile = `manual-${stopMode}`;
       const host = await pool.get(profile);
-      await pool.get(profile, { executionContract: { provider: { providerRef: "fixture-provider" } } });
+      await pool.get(profile, {
+        executionContract: { provider: { providerRef: "fixture-provider" } },
+      });
       const stopping = stopMode === "stop" ? pool.stop(profile) : pool.stopAll();
       await assert.rejects(stopping);
       assert.equal(host.cleanupIncomplete, true);
@@ -2275,7 +2773,11 @@ async function testManualCleanupTimeoutLeavesPoolTombstone() {
       await assert.rejects(pool.get(profile), blocked, "each old child must emit close");
       liveGroups.add(children[1].pid);
       children[1].close();
-      await assert.rejects(pool.get(profile), blocked, "a surviving descendant still owns the group");
+      await assert.rejects(
+        pool.get(profile),
+        blocked,
+        "a surviving descendant still owns the group",
+      );
       assert.equal(factoryCalls, 2);
       await pool.get("unaffected-profile");
       liveGroups.delete(children[1].pid);
@@ -2343,17 +2845,29 @@ async function testNativeNpmCliStartsWithLaunchAgentPath() {
   fs.mkdirSync(installBin, { recursive: true });
   fs.symlinkSync(process.execPath, path.join(installBin, "node"));
   const binaryPath = path.join(installBin, "codex");
-  fs.copyFileSync(path.join(REPO_ROOT, "scripts", "fixtures", "codex-app-server-fake.cjs"), binaryPath);
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "scripts", "fixtures", "codex-app-server-fake.cjs"),
+    binaryPath,
+  );
   fs.chmodSync(binaryPath, 0o755);
   const parentEnv = { HOME: fixture.root, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
   const runtimeBinding = {
-    runtime: "codex", runtimeProfileId: "native-npm-cli", runtimeAccountId: "native-codex-default-v1",
+    runtime: "codex",
+    runtimeProfileId: "native-npm-cli",
+    runtimeAccountId: "native-codex-default-v1",
   };
   const runtimeEnvironment = new RuntimeAccountResolver({
-    paths: fixture.paths, homedir: fixture.root, parentEnv, repoRoot: REPO_ROOT,
+    paths: fixture.paths,
+    homedir: fixture.root,
+    parentEnv,
+    repoRoot: REPO_ROOT,
   }).resolve(runtimeBinding, defaultRuntimeAccountLookup(runtimeBinding.runtimeAccountId));
   const host = new CodexRuntimeHost({
-    paths: fixture.paths, repoRoot: REPO_ROOT, runtimeBinding, runtimeEnvironment, parentEnv,
+    paths: fixture.paths,
+    repoRoot: REPO_ROOT,
+    runtimeBinding,
+    runtimeEnvironment,
+    parentEnv,
   });
   try {
     await host.initialize();
@@ -2391,10 +2905,18 @@ async function runRealBinarySmoke() {
   const profile = "real-offline-smoke";
   let probeUnavailable = false;
   const pool = bundledPoolFixture({
-    paths: fixture.paths, repoRoot: REPO_ROOT, parentEnv: cleanEnv, homedir: fixture.root,
+    paths: fixture.paths,
+    repoRoot: REPO_ROOT,
+    parentEnv: cleanEnv,
+    homedir: fixture.root,
     hostOptions: {
-      repoRoot: REPO_ROOT, packageVersion: "0.8.41", schemaContract: contract,
-      requestTimeoutMs: 30_000, initializeTimeoutMs: 30_000, shutdownGraceMs: 1_000, killGraceMs: 1_000,
+      repoRoot: REPO_ROOT,
+      packageVersion: "0.8.41",
+      schemaContract: contract,
+      requestTimeoutMs: 30_000,
+      initializeTimeoutMs: 30_000,
+      shutdownGraceMs: 1_000,
+      killGraceMs: 1_000,
       processGroupExists(pid) {
         if (probeUnavailable) throw Error("fixture cannot observe the old group");
         return defaultProcessGroupExists(pid);

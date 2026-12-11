@@ -13,18 +13,27 @@ function transportError(code, message) {
 }
 
 function plain(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 class DeepSeekHarnessJsonlDecoder {
   constructor(options = {}) {
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     this.maxStreamBytes = options.maxStreamBytes ?? DEFAULT_MAX_STREAM_BYTES;
-    if (!Number.isSafeInteger(this.maxFrameBytes) || this.maxFrameBytes < 1024
-      || this.maxFrameBytes > 256 * 1024 * 1024
-      || (this.maxStreamBytes !== null && (!Number.isSafeInteger(this.maxStreamBytes)
-        || this.maxStreamBytes < this.maxFrameBytes || this.maxStreamBytes > 256 * 1024 * 1024))) {
+    if (
+      !Number.isSafeInteger(this.maxFrameBytes) ||
+      this.maxFrameBytes < 1024 ||
+      this.maxFrameBytes > 256 * 1024 * 1024 ||
+      (this.maxStreamBytes !== null &&
+        (!Number.isSafeInteger(this.maxStreamBytes) ||
+          this.maxStreamBytes < this.maxFrameBytes ||
+          this.maxStreamBytes > 256 * 1024 * 1024))
+    ) {
       throw transportError(
         "DEEPSEEK_HARNESS_DECODER_OPTIONS_INVALID",
         "DeepSeek decoder limits are invalid",
@@ -51,6 +60,7 @@ class DeepSeekHarnessJsonlDecoder {
     this.buffer = Buffer.concat([this.buffer, incoming]);
     const messages = [];
     let newline;
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     while ((newline = this.buffer.indexOf(0x0a)) >= 0) {
       if (newline > this.maxFrameBytes) {
         throw transportError(
@@ -65,11 +75,10 @@ class DeepSeekHarnessJsonlDecoder {
         throw transportError("DEEPSEEK_HARNESS_FRAME_INVALID", "DeepSeek emitted an empty frame");
       }
       let value;
-      try { value = JSON.parse(this.decoder.decode(frame)); } catch {
-        throw transportError(
-          "DEEPSEEK_HARNESS_FRAME_INVALID",
-          "DeepSeek emitted malformed JSON",
-        );
+      try {
+        value = JSON.parse(this.decoder.decode(frame));
+      } catch {
+        throw transportError("DEEPSEEK_HARNESS_FRAME_INVALID", "DeepSeek emitted malformed JSON");
       }
       if (!plain(value) || typeof value.type !== "string" || value.type.length === 0) {
         throw transportError(
@@ -80,10 +89,7 @@ class DeepSeekHarnessJsonlDecoder {
       messages.push(value);
     }
     if (this.buffer.length > this.maxFrameBytes) {
-      throw transportError(
-        "DEEPSEEK_HARNESS_FRAME_TOO_LARGE",
-        "DeepSeek frame exceeds its limit",
-      );
+      throw transportError("DEEPSEEK_HARNESS_FRAME_TOO_LARGE", "DeepSeek frame exceeds its limit");
     }
     return messages;
   }
@@ -92,10 +98,7 @@ class DeepSeekHarnessJsonlDecoder {
     if (this.finished) return [];
     this.finished = true;
     if (this.buffer.length !== 0) {
-      throw transportError(
-        "DEEPSEEK_HARNESS_FRAME_TRUNCATED",
-        "DeepSeek stream ended mid-frame",
-      );
+      throw transportError("DEEPSEEK_HARNESS_FRAME_TRUNCATED", "DeepSeek stream ended mid-frame");
     }
     return [];
   }
@@ -103,10 +106,7 @@ class DeepSeekHarnessJsonlDecoder {
 
 function encodeDeepSeekHarnessMessage(value) {
   if (!plain(value) || typeof value.type !== "string" || value.type.length === 0) {
-    throw transportError(
-      "DEEPSEEK_HARNESS_COMMAND_INVALID",
-      "DeepSeek command is invalid",
-    );
+    throw transportError("DEEPSEEK_HARNESS_COMMAND_INVALID", "DeepSeek command is invalid");
   }
   const encoded = `${JSON.stringify(value)}\n`;
   if (Buffer.byteLength(encoded, "utf8") > DEFAULT_MAX_FRAME_BYTES) {

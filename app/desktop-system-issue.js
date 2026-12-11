@@ -1,7 +1,10 @@
 "use strict";
 
 const { SYSTEM_ISSUE_CODES, storageIssueCode } = require("./system-issue");
-const CHANNELS = Object.freeze({ ready: "shoggoth:system-issue:ready", notice: "shoggoth:system-issue" });
+const CHANNELS = Object.freeze({
+  ready: "shoggoth:system-issue:ready",
+  notice: "shoggoth:system-issue",
+});
 const CODES = new Set(Object.values(SYSTEM_ISSUE_CODES));
 
 // Only caught, recoverable failures enter this channel. Store recovery gates
@@ -15,21 +18,38 @@ function createDesktopSystemIssueReporter({ ipcMain, getMainWindow, getUiOrigin,
     try {
       const window = getMainWindow();
       const contents = window?.webContents;
-      if (!window || window.isDestroyed() || !contents || contents.isDestroyed()
-        || event.sender !== contents || event.senderFrame !== contents.mainFrame) return false;
+      if (
+        !window ||
+        window.isDestroyed() ||
+        !contents ||
+        contents.isDestroyed() ||
+        event.sender !== contents ||
+        event.senderFrame !== contents.mainFrame
+      )
+        return false;
       const url = new URL(event.senderFrame.url);
       return url.origin === getUiOrigin() && ["/", "/index.html"].includes(url.pathname);
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
   function flush() {
     const window = getMainWindow();
-    if (disposed || !window || window !== readyWindow || window.isDestroyed()
-      || window.webContents.isDestroyed()) return;
+    if (
+      disposed ||
+      !window ||
+      window !== readyWindow ||
+      window.isDestroyed() ||
+      window.webContents.isDestroyed()
+    )
+      return;
     for (const code of pending) {
       try {
         window.webContents.send(CHANNELS.notice, { code });
         pending.delete(code);
-      } catch { break; }
+      } catch {
+        break;
+      }
     }
   }
   const onReady = (event, ...args) => {
@@ -51,7 +71,9 @@ function createDesktopSystemIssueReporter({ ipcMain, getMainWindow, getUiOrigin,
       flush();
       return code;
     },
-    reset() { readyWindow = null; },
+    reset() {
+      readyWindow = null;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

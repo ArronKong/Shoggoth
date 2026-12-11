@@ -16,9 +16,13 @@ function withMemoryHost(host, action) {
 
 function callHost(name, ...args) {
   const host = scopes.getStore();
-  if (!host) throw Object.assign(new Error("Memory operation has no Service scope"), { code: "MEMORY_HOST_SCOPE_REQUIRED" });
+  if (!host)
+    throw Object.assign(new Error("Memory operation has no Service scope"), {
+      code: "MEMORY_HOST_SCOPE_REQUIRED",
+    });
   host.assertCurrent();
-  if (typeof host[name] !== "function") throw new Error(`Memory host capability unavailable: ${name}`);
+  if (typeof host[name] !== "function")
+    throw new Error(`Memory host capability unavailable: ${name}`);
   return host[name](...args);
 }
 
@@ -27,9 +31,15 @@ function callHost(name, ...args) {
 // new reads, writes, sessions or model calls after the ordinary scope closes.
 function callCleanupHost(name, ...args) {
   const host = scopes.getStore();
-  if (name !== "closeActiveMemorySearchManager" || !host
-    || typeof host.assertCleanupCurrent !== "function" || typeof host[name] !== "function") {
-    throw Object.assign(new Error("Memory cleanup scope is unavailable"), { code: "MEMORY_HOST_SCOPE_REQUIRED" });
+  if (
+    name !== "closeActiveMemorySearchManager" ||
+    !host ||
+    typeof host.assertCleanupCurrent !== "function" ||
+    typeof host[name] !== "function"
+  ) {
+    throw Object.assign(new Error("Memory cleanup scope is unavailable"), {
+      code: "MEMORY_HOST_SCOPE_REQUIRED",
+    });
   }
   host.assertCleanupCurrent();
   return host[name](...args);
@@ -42,7 +52,8 @@ function withMemoryObserverCleanup(host, action) {
   const scope = Object.freeze({
     assertCurrent() {},
     log(level, subsystem, message) {
-      if (["debug", "info", "warn", "error"].includes(level)) host.searchIndex?.logger?.[level]?.(`[${subsystem}] ${message}`);
+      if (["debug", "info", "warn", "error"].includes(level))
+        host.searchIndex?.logger?.[level]?.(`[${subsystem}] ${message}`);
     },
   });
   return scopes.run(scope, action);

@@ -32,7 +32,8 @@ const loadedLocales = new Set<SupportedLocale>();
 const pendingLocales = new Map<SupportedLocale, Promise<void>>();
 
 export async function ensureLocaleLoaded(rawLocale?: string | null): Promise<void> {
-  const lng: SupportedLocale = rawLocale === "zh-CN" || rawLocale === "en" ? rawLocale : systemLocale();
+  const lng: SupportedLocale =
+    rawLocale === "zh-CN" || rawLocale === "en" ? rawLocale : systemLocale();
   if (loadedLocales.has(lng)) return;
   const inflight = pendingLocales.get(lng);
   if (inflight) return inflight;
@@ -77,7 +78,10 @@ void i18next.use(initReactI18next).init({
 });
 
 const rawChangeLanguage = i18next.changeLanguage.bind(i18next);
-i18next.changeLanguage = (async (lng?: string, callback?: Parameters<typeof rawChangeLanguage>[1]) => {
+i18next.changeLanguage = (async (
+  lng?: string,
+  callback?: Parameters<typeof rawChangeLanguage>[1],
+) => {
   if (lng === "zh-CN" || lng === "en") {
     await ensureLocaleLoaded(lng);
   }
@@ -89,9 +93,10 @@ function syncDocumentLocale(lng: string) {
   try {
     document.documentElement.lang = lng;
     const translated = i18next.getFixedT(lng)("common.documentTitle");
-    document.title = translated && translated !== "common.documentTitle"
-      ? translated
-      : DOCUMENT_TITLES[lng === "en" ? "en" : "zh-CN"];
+    document.title =
+      translated && translated !== "common.documentTitle"
+        ? translated
+        : DOCUMENT_TITLES[lng === "en" ? "en" : "zh-CN"];
   } catch {
     /* no document (non-browser context) — ignore */
   }

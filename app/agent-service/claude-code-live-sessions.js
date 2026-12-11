@@ -18,7 +18,9 @@ function liveSessionKey({ runtimeProfileId, runtimeAccountId, workspace, remoteS
 
 function deferred() {
   let resolve;
-  const promise = new Promise((done) => { resolve = done; });
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
@@ -48,16 +50,23 @@ class ClaudeCodeLiveQuery {
   }
 
   trackChild(child) {
-    if (this.child) throw liveError("CLAUDE_CODE_PROCESS_SPAWN_FAILED", "Claude Code spawned an unexpected process");
+    if (this.child)
+      throw liveError(
+        "CLAUDE_CODE_PROCESS_SPAWN_FAILED",
+        "Claude Code spawned an unexpected process",
+      );
     this.child = child;
     child.once("exit", () => this.exit.resolve());
     // A spawn failure without a PID never emits exit.
-    child.once("error", () => { if (!Number.isSafeInteger(child.pid) || child.pid <= 1) this.exit.resolve(); });
+    child.once("error", () => {
+      if (!Number.isSafeInteger(child.pid) || child.pid <= 1) this.exit.resolve();
+    });
   }
 
   attach(owner) {
     if (this.closed) throw liveError("CLAUDE_CODE_PROCESS_CLOSED", "Claude Code process is closed");
-    if (this.owner) throw liveError("RUNTIME_SESSION_BUSY", "Claude Code session already has an active turn");
+    if (this.owner)
+      throw liveError("RUNTIME_SESSION_BUSY", "Claude Code session already has an active turn");
     this.#clearIdle();
     this.owner = owner;
   }
@@ -111,7 +120,9 @@ class ClaudeCodeLiveQuery {
     this.#clearIdle();
     this.closing = (async () => {
       this.inputQueue.close();
-      try { this.query?.close?.(); } catch {}
+      try {
+        this.query?.close?.();
+      } catch {}
       if (!this.child) return;
       if (await this.#exited(this.shutdownGraceMs)) return;
       this.#signal("SIGTERM");
@@ -125,7 +136,9 @@ class ClaudeCodeLiveQuery {
 
   #signal(signal) {
     if (!Number.isSafeInteger(this.child?.pid) || this.child.pid <= 1) return;
-    try { this.killProcessGroup(this.child.pid, signal); } catch {}
+    try {
+      this.killProcessGroup(this.child.pid, signal);
+    } catch {}
   }
 
   async #exited(ms) {
@@ -162,13 +175,16 @@ class ClaudeCodeLiveSessions {
 
   create(options) {
     const existing = this.get(options.key);
-    if (existing) throw liveError("RUNTIME_SESSION_BUSY", "Claude Code session already has a process");
+    if (existing)
+      throw liveError("RUNTIME_SESSION_BUSY", "Claude Code session already has a process");
     const live = new ClaudeCodeLiveQuery({
       ...options,
       idleMs: this.idleMs,
       setTimer: this.setTimer,
       clearTimer: this.clearTimer,
-      onIdle: (current) => { void this.close(current); },
+      onIdle: (current) => {
+        void this.close(current);
+      },
     });
     this.entries.set(live.key, live);
     return live;
@@ -199,10 +215,7 @@ class ClaudeCodeLiveSessions {
 
   async closeWhere(predicate) {
     const lives = [...this.entries.values()].filter(predicate);
-    await Promise.all([
-      ...lives.map((live) => this.close(live)),
-      ...[...this.closings.values()],
-    ]);
+    await Promise.all([...lives.map((live) => this.close(live)), ...[...this.closings.values()]]);
     return lives.filter((live) => live.cleanupIncomplete);
   }
 

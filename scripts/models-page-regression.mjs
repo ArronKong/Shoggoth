@@ -29,7 +29,10 @@ for (const candidate of [
 assert.ok(chromium, "找不到 Playwright；请先安装项目测试依赖");
 
 // Task 19 的文本契约要求新增界面文案全部经过 i18n，避免英文界面夹杂中文。
-const editorSource = fs.readFileSync(path.join(uiRoot, "src/pages/models/ModelEditorDrawer.tsx"), "utf8");
+const editorSource = fs.readFileSync(
+  path.join(uiRoot, "src/pages/models/ModelEditorDrawer.tsx"),
+  "utf8",
+);
 const modelsSource = fs.readFileSync(path.join(uiRoot, "src/pages/ModelsPage.tsx"), "utf8");
 const apiClientSource = fs.readFileSync(path.join(uiRoot, "src/api/client.ts"), "utf8");
 const agentModelCardsSource = fs.readFileSync(
@@ -42,12 +45,22 @@ const agentModelHookSource = fs.readFileSync(
 );
 const zhLocaleSource = fs.readFileSync(path.join(uiRoot, "src/i18n/locales/zh-CN.ts"), "utf8");
 const enLocaleSource = fs.readFileSync(path.join(uiRoot, "src/i18n/locales/en.ts"), "utf8");
-for (const key of ["editorAddTitle", "saveApply", "impactPreview", "discardNavigation", "changeErrorGeneric"]) {
+for (const key of [
+  "editorAddTitle",
+  "saveApply",
+  "impactPreview",
+  "discardNavigation",
+  "changeErrorGeneric",
+]) {
   assert.match(zhLocaleSource, new RegExp(`${key}:`), `中文 locale 缺少 models.${key}`);
   assert.match(enLocaleSource, new RegExp(`${key}:`), `英文 locale 缺少 models.${key}`);
 }
 assert.match(editorSource, /useTranslation\(\)/, "统一模型编辑器必须通过 i18n 输出文案");
-assert.equal(editorSource.includes("放弃尚未保存的模型修改"), false, "模型编辑器不应硬编码中文确认文案");
+assert.equal(
+  editorSource.includes("放弃尚未保存的模型修改"),
+  false,
+  "模型编辑器不应硬编码中文确认文案",
+);
 assert.equal(modelsSource.includes("显示现有 Key"), false, "Provider reveal 文案不应硬编码中文");
 assert.match(
   apiClientSource,
@@ -72,17 +85,27 @@ async function waitFor(check, label, timeout = 6000) {
   throw new Error(`等待超时：${label}`);
 }
 
-const server = spawn(process.execPath, [viteBin, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
-  cwd: uiRoot,
-  stdio: ["ignore", "pipe", "pipe"],
-});
+const server = spawn(
+  process.execPath,
+  [viteBin, "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
+  {
+    cwd: uiRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+  },
+);
 let serverLog = "";
-server.stdout.on("data", (chunk) => { serverLog += chunk; });
-server.stderr.on("data", (chunk) => { serverLog += chunk; });
+server.stdout.on("data", (chunk) => {
+  serverLog += chunk;
+});
+server.stderr.on("data", (chunk) => {
+  serverLog += chunk;
+});
 let browser;
 const fixtureDisposers = [];
 
-function revision(char) { return char.repeat(64); }
+function revision(char) {
+  return char.repeat(64);
+}
 
 // 每个场景使用独立浏览器上下文与内存后端，真实穿过 React、store 和 API client。
 async function createHarness({
@@ -99,25 +122,57 @@ async function createHarness({
     revision: revision("1"),
     revisionChar: 1,
     models: [
-      { id: "shared-model", name: "Alpha Shared", provider: "alpha", backendId: "openclaw", contextWindow: 8192, reasoning: false },
+      {
+        id: "shared-model",
+        name: "Alpha Shared",
+        provider: "alpha",
+        backendId: "openclaw",
+        contextWindow: 8192,
+        reasoning: false,
+      },
       { id: "shared-model", name: "Beta Shared", provider: "beta", backendId: "openclaw" },
       { id: "builtin", name: "Builtin", provider: "managed", backendId: "openclaw" },
     ],
     config: {
       providers: [
         {
-          key: "alpha", baseUrl: "https://api.alpha.example/v1", api: "openai-responses",
-          hasApiKey: true, source: "config", editable: true,
-          models: [{ id: "shared-model", catalogId: "shared-model", name: "Alpha Shared", contextWindow: 8192, maxTokens: 2048, reasoning: false }],
+          key: "alpha",
+          baseUrl: "https://api.alpha.example/v1",
+          api: "openai-responses",
+          hasApiKey: true,
+          source: "config",
+          editable: true,
+          models: [
+            {
+              id: "shared-model",
+              catalogId: "shared-model",
+              name: "Alpha Shared",
+              contextWindow: 8192,
+              maxTokens: 2048,
+              reasoning: false,
+            },
+          ],
         },
         {
-          key: "beta", baseUrl: "https://api.beta.example/v1", hasApiKey: false,
-          source: "config", editable: true,
+          key: "beta",
+          baseUrl: "https://api.beta.example/v1",
+          hasApiKey: false,
+          source: "config",
+          editable: true,
           models: [{ id: "shared-model", catalogId: "shared-model", name: "Beta Shared" }],
         },
       ],
     },
-    capabilities: { supported: true, create: true, update: true, rename: true, delete: true, updateProvider: true, auxiliary: true, blockers: [] },
+    capabilities: {
+      supported: true,
+      create: true,
+      update: true,
+      rename: true,
+      delete: true,
+      updateProvider: true,
+      auxiliary: true,
+      blockers: [],
+    },
     active: {},
     providerByScope: {},
     previewCalls: [],
@@ -172,19 +227,34 @@ async function createHarness({
     }
     const targetProvider = state.config.providers.find((item) => item.key === body.providerKey);
     if (targetProvider) {
-      targetProvider.models = targetProvider.models.filter((item) => item.id !== (sourceId || target.id));
+      targetProvider.models = targetProvider.models.filter(
+        (item) => item.id !== (sourceId || target.id),
+      );
       targetProvider.models.push({ ...target, catalogId: target.id });
     }
-    state.models = state.models.filter((item) => !(item.provider === body.providerKey && item.id === (sourceId || target.id)));
-    state.models.push({ ...target, name: target.name || target.id, provider: body.providerKey, backendId: "openclaw" });
+    state.models = state.models.filter(
+      (item) => !(item.provider === body.providerKey && item.id === (sourceId || target.id)),
+    );
+    state.models.push({
+      ...target,
+      name: target.name || target.id,
+      provider: body.providerKey,
+      backendId: "openclaw",
+    });
     nextRevision();
   }
 
   // 凭据读取走当前桌面桥；恢复账本使用真实 Store 的隔离目录。
   const recoveryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "models-page-recovery-"));
   const { ModelOperationRecoveryStore } = require("../app/model-operation-recovery-store");
-  const recoveryStore = new ModelOperationRecoveryStore({ userDataRoot: recoveryRoot,
-    coordinator: { observeOperation() { throw new Error("fixture has no verified terminal journal receipt"); } } });
+  const recoveryStore = new ModelOperationRecoveryStore({
+    userDataRoot: recoveryRoot,
+    coordinator: {
+      observeOperation() {
+        throw new Error("fixture has no verified terminal journal receipt");
+      },
+    },
+  });
   fixtureDisposers.push(async () => {
     await recoveryStore.close();
     fs.rmSync(recoveryRoot, { recursive: true, force: true });
@@ -192,21 +262,30 @@ async function createHarness({
   await recoveryStore.open();
   await page.exposeFunction("__modelsFixtureRecovery", async (method, value) => {
     assert.ok(["read", "retain", "ack"].includes(method));
-    try { return { ok: true, value: await recoveryStore[method](value) }; }
-    catch { return { ok: false, error: { code: "MODEL_RECOVERY_STORE_UNAVAILABLE", message: "fixture receipt unavailable" } }; }
+    try {
+      return { ok: true, value: await recoveryStore[method](value) };
+    } catch {
+      return {
+        ok: false,
+        error: { code: "MODEL_RECOVERY_STORE_UNAVAILABLE", message: "fixture receipt unavailable" },
+      };
+    }
   });
   await page.exposeFunction("__modelsFixtureReveal", async (backend, providerKey) => {
     assert.equal(backend, "openclaw");
     assert.equal(providerKey, "alpha");
     state.revealCalls += 1;
     const value = state.deferReveal
-      ? await new Promise((resolve) => { state.pendingRevealResolve = resolve; })
+      ? await new Promise((resolve) => {
+          state.pendingRevealResolve = resolve;
+        })
       : { apiKey: "existing-secret", reason: "env" };
     return { ok: true, value };
   });
   await page.addInitScript(() => {
     window.openclawDesktop = {
-      revealModelProviderKey: (backend, providerKey) => window.__modelsFixtureReveal(backend, providerKey),
+      revealModelProviderKey: (backend, providerKey) =>
+        window.__modelsFixtureReveal(backend, providerKey),
       modelOperationRecovery: {
         read: () => window.__modelsFixtureRecovery("read"),
         retain: (row) => window.__modelsFixtureRecovery("retain", row),
@@ -221,7 +300,19 @@ async function createHarness({
     const method = request.method();
     const backend = url.searchParams.get("backend") || "openclaw";
     if (url.pathname === "/__api/config") {
-      await route.fulfill({ json: { config: { gatewayUrl: "", token: "test", locale: "zh-CN", theme: "light", disabledBackends: [], notifications: {}, setupCompletedAt: 1 } } });
+      await route.fulfill({
+        json: {
+          config: {
+            gatewayUrl: "",
+            token: "test",
+            locale: "zh-CN",
+            theme: "light",
+            disabledBackends: [],
+            notifications: {},
+            setupCompletedAt: 1,
+          },
+        },
+      });
       return;
     }
     if (url.pathname === "/__api/skills") {
@@ -238,9 +329,14 @@ async function createHarness({
     }
     if (url.pathname === "/__api/models/config/pending-identities") {
       state.pendingIdentityReads.push(backend);
-      const operations = state.pendingOperations.filter((operation) => operation.backendId === backend)
+      const operations = state.pendingOperations
+        .filter((operation) => operation.backendId === backend)
         .map(({ operationId, providerKey, status, stage, code }) => ({
-          operationId, providerKey, status, stage, ...(code ? { code } : {}),
+          operationId,
+          providerKey,
+          status,
+          stage,
+          ...(code ? { code } : {}),
         }));
       await route.fulfill({ json: { version: 1, backendId: backend, operations } });
       return;
@@ -248,12 +344,14 @@ async function createHarness({
     if (url.pathname === "/__api/models/config/preview") {
       const body = request.postDataJSON();
       state.previewCalls.push(body);
-      await route.fulfill({ json: {
-        previewToken: `preview-${state.previewCalls.length}`,
-        capabilities: state.capabilities,
-        fingerprints: { config: state.revision },
-        ...state.preview,
-      } });
+      await route.fulfill({
+        json: {
+          previewToken: `preview-${state.previewCalls.length}`,
+          capabilities: state.capabilities,
+          fingerprints: { config: state.revision },
+          ...state.preview,
+        },
+      });
       return;
     }
     if (url.pathname === "/__api/models/config/model") {
@@ -274,14 +372,29 @@ async function createHarness({
       const applyResult = state.applyResults.shift();
       if (applyResult) {
         if (applyResult.status === "applied") applySpec(body);
-        await route.fulfill({ json: { operationId: body.operationId, ...applyResult, ...(applyResult.status === "applied" ? { catalog: catalogWire() } : {}) } });
+        await route.fulfill({
+          json: {
+            operationId: body.operationId,
+            ...applyResult,
+            ...(applyResult.status === "applied" ? { catalog: catalogWire() } : {}),
+          },
+        });
         return;
       }
       const status = state.applyStatuses.shift() || "applied";
       if (status === "applied") applySpec(body);
-      await route.fulfill({ json: status === "applied"
-        ? { operationId: body.operationId, status, stage: "commit", catalog: catalogWire() }
-        : { operationId: body.operationId, status, stage: "migrate", details: [{ stage: "migrate", status: "pending", retryable: true, message: "待重试" }] }
+      await route.fulfill({
+        json:
+          status === "applied"
+            ? { operationId: body.operationId, status, stage: "commit", catalog: catalogWire() }
+            : {
+                operationId: body.operationId,
+                status,
+                stage: "migrate",
+                details: [
+                  { stage: "migrate", status: "pending", retryable: true, message: "待重试" },
+                ],
+              },
       });
       return;
     }
@@ -296,24 +409,36 @@ async function createHarness({
       if (method === "PUT") state.providerPuts += 1;
       if (method === "DELETE") state.deletes += 1;
       const body = method === "PUT" ? request.postDataJSON() : null;
-      const operationId = body?.operationId || url.searchParams.get("operationId") || `compat-${state.providerPuts + state.deletes}`;
+      const operationId =
+        body?.operationId ||
+        url.searchParams.get("operationId") ||
+        `compat-${state.providerPuts + state.deletes}`;
       state.compatCalls.push({ method, operationId, body, url: url.toString() });
       const compatStatus = state.compatStatuses.shift() || state.compatStatus;
       if (compatStatus !== "applied") {
-        await route.fulfill({ json: {
-          operationId,
-          status: compatStatus,
-          stage: "migrate",
-          details: [{ stage: "migrate", status: "pending", message: "兼容写待重试", retryable: true }],
-        } });
+        await route.fulfill({
+          json: {
+            operationId,
+            status: compatStatus,
+            stage: "migrate",
+            details: [
+              { stage: "migrate", status: "pending", message: "兼容写待重试", retryable: true },
+            ],
+          },
+        });
         return;
       }
       nextRevision();
-      await route.fulfill({ json: { operationId, status: "applied", stage: "commit", catalog: catalogWire() } });
+      await route.fulfill({
+        json: { operationId, status: "applied", stage: "commit", catalog: catalogWire() },
+      });
       return;
     }
     if (url.pathname === "/__api/models") {
-      const models = backend === "openclaw" ? state.models : [{ id: "hermes-model", name: "Hermes Model", provider: "hermes", backendId: "hermes" }];
+      const models =
+        backend === "openclaw"
+          ? state.models
+          : [{ id: "hermes-model", name: "Hermes Model", provider: "hermes", backendId: "hermes" }];
       const catalogRevision = backend === "openclaw" ? state.revision : revision("9");
       if (url.searchParams.get("knownRevision") === catalogRevision) {
         await route.fulfill({ json: { catalogRevision, unchanged: true } });
@@ -323,7 +448,9 @@ async function createHarness({
       return;
     }
     if (url.pathname === "/__api/models/active") {
-      await route.fulfill({ json: { byScope: state.active, providerByScope: state.providerByScope } });
+      await route.fulfill({
+        json: { byScope: state.active, providerByScope: state.providerByScope },
+      });
       return;
     }
     if (url.pathname === "/__api/models/auxiliary") {
@@ -343,18 +470,27 @@ async function createHarness({
     await route.fulfill({ json: {} });
   });
 
-  const recoveryRead = entryBackend === "openclaw" ? page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname === "/__api/models/config/pending-identities"
-      && url.searchParams.get("backend") === "openclaw" && response.status() === 200;
-  }) : null;
+  const recoveryRead =
+    entryBackend === "openclaw"
+      ? page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname === "/__api/models/config/pending-identities" &&
+            url.searchParams.get("backend") === "openclaw" &&
+            response.status() === 200
+          );
+        })
+      : null;
   const query = entryBackend ? `?backend=${entryBackend}` : "";
   await page.goto(`${baseUrl}/#/models${query}`, { waitUntil: "domcontentloaded" });
   if (recoveryRead) {
     await recoveryRead;
     await page.locator(".models-page .model-card").first().waitFor();
     await page.locator("[data-model-recovery-unknown]").waitFor({ state: "hidden" });
-    assert.ok(state.pendingIdentityReads.includes("openclaw"), "模型操作恢复必须读取当前 backend 的清单");
+    assert.ok(
+      state.pendingIdentityReads.includes("openclaw"),
+      "模型操作恢复必须读取当前 backend 的清单",
+    );
   }
   return { context, page, state };
 }
@@ -376,9 +512,17 @@ async function openAlphaEdit(page) {
 }
 
 try {
-  await waitFor(async () => {
-    try { return (await fetch(baseUrl)).ok; } catch { return false; }
-  }, "Vite 服务启动", 10_000);
+  await waitFor(
+    async () => {
+      try {
+        return (await fetch(baseUrl)).ok;
+      } catch {
+        return false;
+      }
+    },
+    "Vite 服务启动",
+    10_000,
+  );
   browser = await chromium.launch({ channel: "chrome" });
 
   {
@@ -389,7 +533,10 @@ try {
     assert.equal(await tabs.getByRole("tab").first().getAttribute("aria-label"), "Shoggoth");
 
     await page.addInitScript(() => {
-      localStorage.setItem("shoggoth.ui.v1", JSON.stringify({ version: 1, values: { "backend.models": "openclaw" } }));
+      localStorage.setItem(
+        "shoggoth.ui.v1",
+        JSON.stringify({ version: 1, values: { "backend.models": "openclaw" } }),
+      );
     });
     await page.reload({ waitUntil: "domcontentloaded" });
     await shoggoth.waitFor();
@@ -401,10 +548,16 @@ try {
     await page.getByRole("link", { name: "模型", exact: true }).click();
     await shoggoth.waitFor();
 
-    await page.route("**/__api/backends", (route) => route.fulfill({ json: { backends: [
-      { id: "openclaw", name: "OpenClaw", disconnectable: true, surfaces: { models: true } },
-      { id: "hermes", name: "Hermes", disconnectable: true, surfaces: { models: true } },
-    ] } }));
+    await page.route("**/__api/backends", (route) =>
+      route.fulfill({
+        json: {
+          backends: [
+            { id: "openclaw", name: "OpenClaw", disconnectable: true, surfaces: { models: true } },
+            { id: "hermes", name: "Hermes", disconnectable: true, surfaces: { models: true } },
+          ],
+        },
+      }),
+    );
     await page.reload({ waitUntil: "domcontentloaded" });
     await tabs.getByRole("tab", { name: "Hermes", selected: true }).waitFor();
     await context.close();
@@ -414,7 +567,10 @@ try {
   {
     const { context, page, state } = await createHarness();
     const drawer = await openCreate(page);
-    assert.match(await drawer.getByRole("combobox", { name: "Provider", exact: true }).textContent(), /alpha/);
+    assert.match(
+      await drawer.getByRole("combobox", { name: "Provider", exact: true }).textContent(),
+      /alpha/,
+    );
     await drawer.getByLabel("模型 ID").fill("new-model");
     await drawer.getByLabel("显示名").fill("New Model");
     await drawer.getByRole("button", { name: "保存并应用" }).click();
@@ -428,7 +584,10 @@ try {
     assert.equal(await editor.getByLabel("显示名").inputValue(), "Alpha Shared");
     assert.equal(await editor.getByLabel("上下文窗口").inputValue(), "8192");
     assert.equal(await editor.getByLabel("最大 tokens").inputValue(), "2048");
-    assert.equal(await editor.getByRole("combobox", { name: "Provider", exact: true }).isDisabled(), true);
+    assert.equal(
+      await editor.getByRole("combobox", { name: "Provider", exact: true }).isDisabled(),
+      true,
+    );
     await context.close();
   }
 
@@ -444,24 +603,26 @@ try {
     page.once("dialog", (dialog) => dialog.accept());
     await firstDrawer.getByRole("button", { name: "关闭" }).click();
     await page.evaluate(() => {
-      document.querySelectorAll("[inert]").forEach((node) => node.removeAttribute("inert"));
-      const addButton = [...document.querySelectorAll("button")]
-        .find((button) => button.textContent?.trim() === "新增模型");
+      document.querySelectorAll("[inert]").forEach((node) => {
+        node.removeAttribute("inert");
+      });
+      const addButton = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "新增模型",
+      );
       if (!addButton) throw new Error("快速重开的新增模型按钮不存在");
       addButton.click();
     });
-    await page.waitForFunction(
-      (previous) => {
-        const dialog = [...document.querySelectorAll('[role="dialog"]')]
-          .find((node) => node.getAttribute("aria-labelledby")
-            && node.textContent?.includes("新增模型"));
-        const current = dialog?.querySelector('input[aria-label="模型 ID"]')
-          ?? [...(dialog?.querySelectorAll("label") ?? [])]
-            .find((label) => label.textContent?.includes("模型 ID"))?.querySelector("input");
-        return Boolean(current && current !== previous);
-      },
-      firstInputHandle,
-    );
+    await page.waitForFunction((previous) => {
+      const dialog = [...document.querySelectorAll('[role="dialog"]')].find(
+        (node) => node.getAttribute("aria-labelledby") && node.textContent?.includes("新增模型"),
+      );
+      const current =
+        dialog?.querySelector('input[aria-label="模型 ID"]') ??
+        [...(dialog?.querySelectorAll("label") ?? [])]
+          .find((label) => label.textContent?.includes("模型 ID"))
+          ?.querySelector("input");
+      return Boolean(current && current !== previous);
+    }, firstInputHandle);
     const reopenedDrawer = page.getByRole("dialog", { name: "新增模型" });
     await reopenedDrawer.waitFor();
     const reopenedInput = reopenedDrawer.getByLabel("模型 ID");
@@ -477,7 +638,14 @@ try {
   // 能力门控在填表前生效；rename=false 只锁 ID，不锁其它字段。
   {
     const { context, page } = await createHarness({
-      capabilities: { supported: true, create: false, update: true, rename: false, delete: false, blockers: ["upgrade_required"] },
+      capabilities: {
+        supported: true,
+        create: false,
+        update: true,
+        rename: false,
+        delete: false,
+        blockers: ["upgrade_required"],
+      },
     });
     assert.equal(await page.getByRole("button", { name: "新增模型" }).isDisabled(), true);
     const editor = await openAlphaEdit(page);
@@ -552,15 +720,27 @@ try {
 
   // blocker 保留 Drawer 且零 apply；影响确认默认聚焦取消并列出引用/restart。
   {
-    const blocked = await createHarness({ preview: {
-      references: [],
-      blockers: [{ code: "topology_changed", store: "config", message: "配置变化", referenceKey: "providers.alpha" }],
-      runtimeApply: "hot",
-    } });
+    const blocked = await createHarness({
+      preview: {
+        references: [],
+        blockers: [
+          {
+            code: "topology_changed",
+            store: "config",
+            message: "配置变化",
+            referenceKey: "providers.alpha",
+          },
+        ],
+        runtimeApply: "hot",
+      },
+    });
     let drawer = await openCreate(blocked.page);
     await drawer.getByLabel("模型 ID").fill("blocked-model");
     await drawer.getByRole("button", { name: "保存并应用" }).click();
-    await blocked.page.getByText("模型引用关系已变化，请重新检查。", { exact: true }).first().waitFor();
+    await blocked.page
+      .getByText("模型引用关系已变化，请重新检查。", { exact: true })
+      .first()
+      .waitFor();
     assert.equal(blocked.state.applyCalls.length, 0);
     assert.equal(await drawer.isVisible(), true);
     // blocker 可能是瞬时拓扑变化；重试必须重新 preview，不能被旧 blocker 永久锁死。
@@ -571,11 +751,13 @@ try {
     assert.equal(blocked.state.applyCalls.length, 1);
     await blocked.context.close();
 
-    const impact = await createHarness({ preview: {
-      references: [{ store: "cron", referenceKey: "job-1:model", writable: true }],
-      blockers: [],
-      runtimeApply: "restart-required",
-    } });
+    const impact = await createHarness({
+      preview: {
+        references: [{ store: "cron", referenceKey: "job-1:model", writable: true }],
+        blockers: [],
+        runtimeApply: "restart-required",
+      },
+    });
     drawer = await openAlphaEdit(impact.page);
     await drawer.getByLabel("模型 ID").fill("renamed-model");
     await drawer.getByRole("button", { name: "保存并应用" }).click();
@@ -583,7 +765,12 @@ try {
     await alert.waitFor();
     assert.match(await drawer.textContent(), /cron · 1/);
     assert.match(await drawer.textContent(), /需要重启后端/);
-    assert.equal(await alert.getByRole("button", { name: "取消" }).evaluate((node) => node === document.activeElement), true);
+    assert.equal(
+      await alert
+        .getByRole("button", { name: "取消" })
+        .evaluate((node) => node === document.activeElement),
+      true,
+    );
     await alert.getByRole("button", { name: "确认并应用" }).click();
     await drawer.waitFor({ state: "hidden" });
     assert.equal(impact.state.applyCalls.length, 1);
@@ -609,9 +796,15 @@ try {
     await notices.waitFor();
     assert.match(await notices.textContent(), /只读|未提供/);
     assert.doesNotMatch(await notices.textContent(), /runtime_apply_unsupported/);
-    assert.equal(await provider.getByRole("button", { name: "保存", exact: true }).isDisabled(), true);
+    assert.equal(
+      await provider.getByRole("button", { name: "保存", exact: true }).isDisabled(),
+      true,
+    );
     assert.equal(await provider.getByRole("button", { name: "删除 Provider" }).isDisabled(), true);
-    assert.deepEqual({ puts: readOnly.state.providerPuts, deletes: readOnly.state.deletes }, { puts: 0, deletes: 0 });
+    assert.deepEqual(
+      { puts: readOnly.state.providerPuts, deletes: readOnly.state.deletes },
+      { puts: 0, deletes: 0 },
+    );
     await readOnly.context.close();
   }
 
@@ -641,12 +834,21 @@ try {
       // 完成假后端写入并返回已验证目录。
       const provider = pending.state.config.providers.find((item) => item.key === body.providerKey);
       provider.models.push({ ...body.model, catalogId: body.model.id });
-      pending.state.models.push({ ...body.model, name: body.model.name || body.model.id, provider: body.providerKey, backendId: "openclaw" });
+      pending.state.models.push({
+        ...body.model,
+        name: body.model.name || body.model.id,
+        provider: body.providerKey,
+        backendId: "openclaw",
+      });
       pending.state.revision = revision("7");
-      await pending.state.pendingApplyRoute.fulfill({ json: {
-        operationId: body.operationId, status: "applied", stage: "commit",
-        catalog: { models: pending.state.models, catalogRevision: pending.state.revision },
-      } });
+      await pending.state.pendingApplyRoute.fulfill({
+        json: {
+          operationId: body.operationId,
+          status: "applied",
+          stage: "commit",
+          catalog: { models: pending.state.models, catalogRevision: pending.state.revision },
+        },
+      });
     }
     await drawer.waitFor({ state: "hidden" });
     await pending.context.close();
@@ -696,15 +898,24 @@ try {
     await deletion.page.locator(".model-card").filter({ hasText: "Alpha Shared" }).click();
     const detail = deletion.page.getByRole("dialog", { name: "Alpha Shared" });
     await detail.getByRole("button", { name: "删除模型配置" }).click();
-    await deletion.page.getByRole("alertdialog").getByRole("button", { name: "删除模型配置" }).click();
+    await deletion.page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "删除模型配置" })
+      .click();
     await deletion.page.getByText(/模型变更未完成（阶段：migrate）/).waitFor();
     assert.equal(deletion.state.deletes, 1);
     assert.equal(await detail.isVisible(), true);
     await detail.getByRole("button", { name: "删除模型配置" }).click();
-    await deletion.page.getByRole("alertdialog").getByRole("button", { name: "删除模型配置" }).click();
+    await deletion.page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "删除模型配置" })
+      .click();
     await detail.waitFor({ state: "hidden" });
     assert.equal(deletion.state.deletes, 2);
-    assert.equal(deletion.state.compatCalls[0].operationId, deletion.state.compatCalls[1].operationId);
+    assert.equal(
+      deletion.state.compatCalls[0].operationId,
+      deletion.state.compatCalls[1].operationId,
+    );
     await deletion.context.close();
 
     const providerUpdate = await createHarness({ compatStatuses: ["needs_secret", "applied"] });
@@ -719,23 +930,28 @@ try {
     await providerDrawer.getByRole("button", { name: "保存" }).click();
     await providerDrawer.waitFor({ state: "hidden" });
     assert.equal(providerUpdate.state.providerPuts, 2);
-    assert.equal(providerUpdate.state.compatCalls[0].operationId, providerUpdate.state.compatCalls[1].operationId);
+    assert.equal(
+      providerUpdate.state.compatCalls[0].operationId,
+      providerUpdate.state.compatCalls[1].operationId,
+    );
     await providerUpdate.context.close();
   }
 
   // App 重启后从 pending 查询恢复 Provider operationId，续提不得创建新 operation。
   {
     const resumed = await createHarness({
-      pendingOperations: [{
-        operationId: "persisted-provider-op",
-        backendId: "openclaw",
-        providerKey: "alpha",
-        kind: "update-provider",
-        status: "needs_secret",
-        stage: "stage-target",
-        source: null,
-        target: { provider: "alpha" },
-      }],
+      pendingOperations: [
+        {
+          operationId: "persisted-provider-op",
+          backendId: "openclaw",
+          providerKey: "alpha",
+          kind: "update-provider",
+          status: "needs_secret",
+          stage: "stage-target",
+          source: null,
+          target: { provider: "alpha" },
+        },
+      ],
     });
     await resumed.page.getByRole("button", { name: "编辑端点" }).first().click();
     const drawer = resumed.page.getByRole("dialog", { name: "编辑 provider 端点" });
@@ -774,7 +990,10 @@ try {
     assert.equal(await keyInput.getAttribute("type"), "password");
     assert.equal(await keyInput.inputValue(), "");
     await provider.getByRole("button", { name: "显示现有 Key" }).click();
-    await waitFor(async () => await keyInput.inputValue() === "existing-secret", "显式 reveal 回填 Key");
+    await waitFor(
+      async () => (await keyInput.inputValue()) === "existing-secret",
+      "显式 reveal 回填 Key",
+    );
     assert.equal(await keyInput.inputValue(), "existing-secret");
     await provider.getByRole("button", { name: "隐藏" }).click();
     assert.equal(await keyInput.getAttribute("type"), "password");
@@ -802,12 +1021,18 @@ try {
     await card.focus();
     await page.keyboard.press("Enter");
     await page.getByRole("dialog", { name: "Builtin" }).waitFor();
-    await page.getByRole("dialog", { name: "Builtin" }).getByRole("button", { name: "关闭" }).click();
+    await page
+      .getByRole("dialog", { name: "Builtin" })
+      .getByRole("button", { name: "关闭" })
+      .click();
     const drawer = await openCreate(page);
     await drawer.getByLabel("模型 ID").fill("guarded-model");
     // Modal 将外部导航设为 inert；直接提出 DOM 导航请求，验证共享 dirty guard。
     let navigationConfirmations = 0;
-    const refuseNavigation = async (dialog) => { navigationConfirmations += 1; await dialog.dismiss(); };
+    const refuseNavigation = async (dialog) => {
+      navigationConfirmations += 1;
+      await dialog.dismiss();
+    };
     page.once("dialog", refuseNavigation);
     const hermesTab = page.locator('[role="tab"][aria-label="Hermes"]');
     assert.equal(await hermesTab.count(), 1);
@@ -841,7 +1066,11 @@ try {
     const box = await drawer.boundingBox();
     assert.ok(box && box.height <= 700 && box.y >= 0, "900×700 下 Drawer 必须完整位于视口内");
     assert.equal(await drawer.locator("footer").isVisible(), true, "窄屏下 footer 必须保持可见");
-    assert.equal(await cancel.evaluate((node) => node === document.activeElement), true, "危险确认默认焦点必须可见并落在取消按钮");
+    assert.equal(
+      await cancel.evaluate((node) => node === document.activeElement),
+      true,
+      "危险确认默认焦点必须可见并落在取消按钮",
+    );
     const reference = drawer.getByText(longReference, { exact: true });
     assert.equal(
       await reference.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
@@ -849,10 +1078,12 @@ try {
       "长 reference 必须在容器内换行",
     );
     assert.equal(
-      await drawer.evaluate((node) => [...node.children].some((child) => {
-        const style = getComputedStyle(child);
-        return style.overflowY === "auto" && child.scrollHeight > child.clientHeight;
-      })),
+      await drawer.evaluate((node) =>
+        [...node.children].some((child) => {
+          const style = getComputedStyle(child);
+          return style.overflowY === "auto" && child.scrollHeight > child.clientHeight;
+        }),
+      ),
       true,
       "Drawer 正文必须独立滚动，不能把 footer 推出视口",
     );

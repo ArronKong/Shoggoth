@@ -73,7 +73,11 @@ function resolveLocalRef(root, reference) {
   let cursor = root;
   for (const rawSegment of reference.slice(2).split("/")) {
     const segment = decodePointerSegment(rawSegment);
-    if (!cursor || typeof cursor !== "object" || !Object.prototype.hasOwnProperty.call(cursor, segment)) {
+    if (
+      !cursor ||
+      typeof cursor !== "object" ||
+      !Object.prototype.hasOwnProperty.call(cursor, segment)
+    ) {
       return null;
     }
     cursor = cursor[segment];
@@ -84,7 +88,8 @@ function resolveLocalRef(root, reference) {
 function matchesType(type, value) {
   if (type === "null") return value === null;
   if (type === "array") return Array.isArray(value);
-  if (type === "object") return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (type === "object")
+    return value !== null && typeof value === "object" && !Array.isArray(value);
   if (type === "integer") return Number.isFinite(value) && Number.isInteger(value);
   if (type === "number") return Number.isFinite(value);
   return typeof value === type;
@@ -97,7 +102,8 @@ function matchesNumericFormat(format, value) {
   if (format === "int64") return Number.isSafeInteger(value);
   if (format === "uint" || format === "uint64") return Number.isSafeInteger(value) && value >= 0;
   if (format === "uint16") return Number.isSafeInteger(value) && value >= 0 && value <= 65_535;
-  if (format === "uint32") return Number.isSafeInteger(value) && value >= 0 && value <= 4_294_967_295;
+  if (format === "uint32")
+    return Number.isSafeInteger(value) && value >= 0 && value <= 4_294_967_295;
   return true;
 }
 
@@ -124,8 +130,10 @@ function validateSchemaValue(schema, value, root = schema, location = "$", state
     context.refs.delete(refKey);
     return context.errors;
   }
-  if (Object.prototype.hasOwnProperty.call(schema, "const") && !deepEqual(schema.const, value)) fail("const");
-  if (Array.isArray(schema.enum) && !schema.enum.some((entry) => deepEqual(entry, value))) fail("enum");
+  if (Object.prototype.hasOwnProperty.call(schema, "const") && !deepEqual(schema.const, value))
+    fail("const");
+  if (Array.isArray(schema.enum) && !schema.enum.some((entry) => deepEqual(entry, value)))
+    fail("enum");
   if (schema.type) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
     if (!types.some((type) => matchesType(type, value))) {
@@ -137,40 +145,43 @@ function validateSchemaValue(schema, value, root = schema, location = "$", state
     for (const branch of schema.allOf) validateSchemaValue(branch, value, root, location, context);
   }
   if (Array.isArray(schema.anyOf)) {
-    const matched = schema.anyOf.some((branch) => validateSchemaValue(
-      branch,
-      value,
-      root,
-      location,
-      { errors: [], refs: new Set(context.refs), limit: context.limit },
-    ).length === 0);
+    const matched = schema.anyOf.some(
+      (branch) =>
+        validateSchemaValue(branch, value, root, location, {
+          errors: [],
+          refs: new Set(context.refs),
+          limit: context.limit,
+        }).length === 0,
+    );
     if (!matched) fail("anyOf");
   }
   if (Array.isArray(schema.oneOf)) {
-    const count = schema.oneOf.filter((branch) => validateSchemaValue(
-      branch,
-      value,
-      root,
-      location,
-      { errors: [], refs: new Set(context.refs), limit: context.limit },
-    ).length === 0).length;
+    const count = schema.oneOf.filter(
+      (branch) =>
+        validateSchemaValue(branch, value, root, location, {
+          errors: [],
+          refs: new Set(context.refs),
+          limit: context.limit,
+        }).length === 0,
+    ).length;
     if (count !== 1) fail("oneOf");
   }
-  if (schema.not && validateSchemaValue(
-    schema.not,
-    value,
-    root,
-    location,
-    { errors: [], refs: new Set(context.refs), limit: context.limit },
-  ).length === 0) fail("not");
+  if (
+    schema.not &&
+    validateSchemaValue(schema.not, value, root, location, {
+      errors: [],
+      refs: new Set(context.refs),
+      limit: context.limit,
+    }).length === 0
+  )
+    fail("not");
   if (schema.if) {
-    const condition = validateSchemaValue(
-      schema.if,
-      value,
-      root,
-      location,
-      { errors: [], refs: new Set(context.refs), limit: context.limit },
-    ).length === 0;
+    const condition =
+      validateSchemaValue(schema.if, value, root, location, {
+        errors: [],
+        refs: new Set(context.refs),
+        limit: context.limit,
+      }).length === 0;
     if (condition && schema.then) validateSchemaValue(schema.then, value, root, location, context);
     if (!condition && schema.else) validateSchemaValue(schema.else, value, root, location, context);
   }
@@ -187,34 +198,50 @@ function validateSchemaValue(schema, value, root = schema, location = "$", state
     }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    if (typeof schema.format === "string" && !matchesNumericFormat(schema.format, value)) fail("format");
+    if (typeof schema.format === "string" && !matchesNumericFormat(schema.format, value))
+      fail("format");
     if (typeof schema.minimum === "number" && value < schema.minimum) fail("minimum");
     if (typeof schema.maximum === "number" && value > schema.maximum) fail("maximum");
-    if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum) fail("exclusiveMinimum");
-    if (typeof schema.exclusiveMaximum === "number" && value >= schema.exclusiveMaximum) fail("exclusiveMaximum");
-    if (typeof schema.multipleOf === "number" && schema.multipleOf > 0
-      && Math.abs(value / schema.multipleOf - Math.round(value / schema.multipleOf)) > Number.EPSILON) {
+    if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum)
+      fail("exclusiveMinimum");
+    if (typeof schema.exclusiveMaximum === "number" && value >= schema.exclusiveMaximum)
+      fail("exclusiveMaximum");
+    if (
+      typeof schema.multipleOf === "number" &&
+      schema.multipleOf > 0 &&
+      Math.abs(value / schema.multipleOf - Math.round(value / schema.multipleOf)) > Number.EPSILON
+    ) {
       fail("multipleOf");
     }
   }
   if (Array.isArray(value)) {
     if (Number.isInteger(schema.minItems) && value.length < schema.minItems) fail("minItems");
     if (Number.isInteger(schema.maxItems) && value.length > schema.maxItems) fail("maxItems");
-    if (schema.uniqueItems && new Set(value.map((entry) => JSON.stringify(entry))).size !== value.length) fail("uniqueItems");
+    if (
+      schema.uniqueItems &&
+      new Set(value.map((entry) => JSON.stringify(entry))).size !== value.length
+    )
+      fail("uniqueItems");
     if (schema.items && !Array.isArray(schema.items)) {
-      value.forEach((entry, index) => validateSchemaValue(schema.items, entry, root, `${location}[${index}]`, context));
+      value.forEach((entry, index) => {
+        validateSchemaValue(schema.items, entry, root, `${location}[${index}]`, context);
+      });
     } else if (Array.isArray(schema.items)) {
       schema.items.forEach((itemSchema, index) => {
-        if (index < value.length) validateSchemaValue(itemSchema, value[index], root, `${location}[${index}]`, context);
+        if (index < value.length)
+          validateSchemaValue(itemSchema, value[index], root, `${location}[${index}]`, context);
       });
     }
   }
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     const keys = Object.keys(value);
-    if (Number.isInteger(schema.minProperties) && keys.length < schema.minProperties) fail("minProperties");
-    if (Number.isInteger(schema.maxProperties) && keys.length > schema.maxProperties) fail("maxProperties");
+    if (Number.isInteger(schema.minProperties) && keys.length < schema.minProperties)
+      fail("minProperties");
+    if (Number.isInteger(schema.maxProperties) && keys.length > schema.maxProperties)
+      fail("maxProperties");
     for (const required of schema.required || []) {
-      if (!Object.prototype.hasOwnProperty.call(value, required)) fail("required", `${location}.${required}`);
+      if (!Object.prototype.hasOwnProperty.call(value, required))
+        fail("required", `${location}.${required}`);
     }
     const properties = schema.properties || {};
     const patternProperties = schema.patternProperties || {};
@@ -231,8 +258,13 @@ function validateSchemaValue(schema, value, root = schema, location = "$", state
           validateSchemaValue(propertySchema, value[key], root, childLocation, context);
         }
       }
-      if (!covered && schema.additionalProperties === false) fail("additionalProperties", childLocation);
-      else if (!covered && schema.additionalProperties && typeof schema.additionalProperties === "object") {
+      if (!covered && schema.additionalProperties === false)
+        fail("additionalProperties", childLocation);
+      else if (
+        !covered &&
+        schema.additionalProperties &&
+        typeof schema.additionalProperties === "object"
+      ) {
         validateSchemaValue(schema.additionalProperties, value[key], root, childLocation, context);
       }
     }
@@ -262,20 +294,29 @@ function readVerifiedFile(target, expected, pinnedDigest = null) {
       offset += bytesRead;
     }
     if (offset !== contents.length) {
-      throw contractError("CODEX_SCHEMA_TAMPERED", "Codex schema file could not be read completely");
+      throw contractError(
+        "CODEX_SCHEMA_TAMPERED",
+        "Codex schema file could not be read completely",
+      );
     }
     const digest = sha256(contents);
     if (digest !== expected.sha256 || (pinnedDigest && digest !== pinnedDigest)) {
       throw contractError("CODEX_SCHEMA_TAMPERED", "Codex generated schema integrity check failed");
     }
   } catch (error) {
-    failure = error?.code === "CODEX_SCHEMA_TAMPERED"
-      ? error
-      : contractError("CODEX_SCHEMA_TAMPERED", "Codex schema file is unsafe");
+    failure =
+      error?.code === "CODEX_SCHEMA_TAMPERED"
+        ? error
+        : contractError("CODEX_SCHEMA_TAMPERED", "Codex schema file is unsafe");
   }
   if (fd !== undefined) {
-    try { fs.closeSync(fd); } catch {
-      failure ||= contractError("CODEX_SCHEMA_TAMPERED", "Codex schema file could not be closed safely");
+    try {
+      fs.closeSync(fd);
+    } catch {
+      failure ||= contractError(
+        "CODEX_SCHEMA_TAMPERED",
+        "Codex schema file could not be closed safely",
+      );
     }
   }
   if (failure) throw failure;
@@ -290,7 +331,9 @@ function definitionName(reference) {
 
 function methodOf(variant) {
   const values = variant?.properties?.method?.enum;
-  return Array.isArray(values) && values.length === 1 && typeof values[0] === "string" ? values[0] : null;
+  return Array.isArray(values) && values.length === 1 && typeof values[0] === "string"
+    ? values[0]
+    : null;
 }
 
 class CodexSchemaContract {
@@ -318,24 +361,39 @@ class CodexSchemaContract {
     } catch {
       throw contractError("CODEX_SCHEMA_TAMPERED", "Codex schema manifest is malformed");
     }
-    if (manifest.schemaVersion !== 1 || manifest.codexVersion !== CODEX_VERSION
-      || manifest.includeExperimental !== false || !manifest.files || typeof manifest.files !== "object") {
-      throw contractError("CODEX_SCHEMA_VERSION_MISMATCH", "Codex schema manifest version is incompatible");
+    if (
+      manifest.schemaVersion !== 1 ||
+      manifest.codexVersion !== CODEX_VERSION ||
+      manifest.includeExperimental !== false ||
+      !manifest.files ||
+      typeof manifest.files !== "object"
+    ) {
+      throw contractError(
+        "CODEX_SCHEMA_VERSION_MISMATCH",
+        "Codex schema manifest version is incompatible",
+      );
     }
     const verifiedFiles = new Map();
     for (const [relative, expected] of Object.entries(manifest.files)) {
       if (!relative.startsWith("json/")) continue;
       if (path.isAbsolute(relative) || relative.split(/[\\/]/).includes("..")) {
-        throw contractError("CODEX_SCHEMA_TAMPERED", "Codex schema manifest contains an unsafe path");
+        throw contractError(
+          "CODEX_SCHEMA_TAMPERED",
+          "Codex schema manifest contains an unsafe path",
+        );
       }
-      verifiedFiles.set(relative, readVerifiedFile(
-        path.join(this.schemaRoot, relative),
-        expected,
-        PINNED_BUNDLE_SHA256[relative] || null,
-      ));
+      verifiedFiles.set(
+        relative,
+        readVerifiedFile(
+          path.join(this.schemaRoot, relative),
+          expected,
+          PINNED_BUNDLE_SHA256[relative] || null,
+        ),
+      );
     }
     for (const bundle of Object.values(SCHEMA_BUNDLES)) {
-      if (!manifest.files[bundle]) throw contractError("CODEX_SCHEMA_TAMPERED", "Codex schema bundle is missing");
+      if (!manifest.files[bundle])
+        throw contractError("CODEX_SCHEMA_TAMPERED", "Codex schema bundle is missing");
     }
     try {
       this.legacySchema = JSON.parse(verifiedFiles.get(SCHEMA_BUNDLES.legacy).toString("utf8"));
@@ -343,9 +401,14 @@ class CodexSchemaContract {
     } catch {
       throw contractError("CODEX_SCHEMA_TAMPERED", "Codex schema bundle is malformed");
     }
-    if (this.legacySchema.title !== "CodexAppServerProtocol"
-      || this.v2Schema.title !== "CodexAppServerProtocolV2") {
-      throw contractError("CODEX_SCHEMA_VERSION_MISMATCH", "Codex schema bundle title is incompatible");
+    if (
+      this.legacySchema.title !== "CodexAppServerProtocol" ||
+      this.v2Schema.title !== "CodexAppServerProtocolV2"
+    ) {
+      throw contractError(
+        "CODEX_SCHEMA_VERSION_MISMATCH",
+        "Codex schema bundle title is incompatible",
+      );
     }
     this.version = CODEX_VERSION;
     this.operations = Object.freeze(this._buildOperations());
@@ -356,12 +419,17 @@ class CodexSchemaContract {
 
   _buildOperations() {
     const variants = this.v2Schema.definitions?.ClientRequest?.oneOf;
-    if (!Array.isArray(variants)) throw contractError("CODEX_SCHEMA_TAMPERED", "Codex ClientRequest union is missing");
+    if (!Array.isArray(variants))
+      throw contractError("CODEX_SCHEMA_TAMPERED", "Codex ClientRequest union is missing");
     const operations = {};
-    for (const [name, [paramsDefinition, responseDefinition, explicitMethod]] of Object.entries(OPERATION_DEFINITIONS)) {
-      const matches = variants.filter((variant) => explicitMethod
-        ? methodOf(variant) === explicitMethod
-        : definitionName(variant?.properties?.params?.$ref) === paramsDefinition);
+    for (const [name, [paramsDefinition, responseDefinition, explicitMethod]] of Object.entries(
+      OPERATION_DEFINITIONS,
+    )) {
+      const matches = variants.filter((variant) =>
+        explicitMethod
+          ? methodOf(variant) === explicitMethod
+          : definitionName(variant?.properties?.params?.$ref) === paramsDefinition,
+      );
       const responseRoot = this.v2Schema.definitions?.[responseDefinition]
         ? this.v2Schema
         : this.legacySchema.definitions?.[responseDefinition]
@@ -382,15 +450,18 @@ class CodexSchemaContract {
 
   _buildMessages(root, definition) {
     const variants = root.definitions?.[definition]?.oneOf;
-    if (!Array.isArray(variants)) throw contractError("CODEX_SCHEMA_TAMPERED", `Codex ${definition} union is missing`);
+    if (!Array.isArray(variants))
+      throw contractError("CODEX_SCHEMA_TAMPERED", `Codex ${definition} union is missing`);
     const messages = {};
     for (const variant of variants) {
       const method = methodOf(variant);
-      if (!method || messages[method]) throw contractError("CODEX_SCHEMA_TAMPERED", `Codex ${definition} mapping is invalid`);
+      if (!method || messages[method])
+        throw contractError("CODEX_SCHEMA_TAMPERED", `Codex ${definition} mapping is invalid`);
       const paramsDefinition = definitionName(variant?.properties?.params?.$ref);
-      const responseDefinition = definition === "ServerRequest" && paramsDefinition?.endsWith("Params")
-        ? `${paramsDefinition.slice(0, -"Params".length)}Response`
-        : null;
+      const responseDefinition =
+        definition === "ServerRequest" && paramsDefinition?.endsWith("Params")
+          ? `${paramsDefinition.slice(0, -"Params".length)}Response`
+          : null;
       if (definition === "ServerRequest" && !root.definitions?.[responseDefinition]) {
         throw contractError("CODEX_SCHEMA_TAMPERED", "Codex server response mapping is incomplete");
       }
@@ -414,7 +485,8 @@ class CodexSchemaContract {
 
   validateParams(operationName, params) {
     const operation = this.operations[operationName];
-    if (!operation) throw contractError("CODEX_SCHEMA_OPERATION_UNKNOWN", "Codex operation is not registered");
+    if (!operation)
+      throw contractError("CODEX_SCHEMA_OPERATION_UNKNOWN", "Codex operation is not registered");
     if (operation.paramsDefinition === null) {
       if (params !== undefined) {
         throw contractError("CODEX_SCHEMA_ERROR", "Codex protocol schema validation failed");
@@ -432,7 +504,8 @@ class CodexSchemaContract {
 
   validateResponse(operationName, response) {
     const operation = this.operations[operationName];
-    if (!operation) throw contractError("CODEX_SCHEMA_OPERATION_UNKNOWN", "Codex operation is not registered");
+    if (!operation)
+      throw contractError("CODEX_SCHEMA_OPERATION_UNKNOWN", "Codex operation is not registered");
     this._validate(
       operation.responseRoot.definitions[operation.responseDefinition],
       response,
@@ -441,16 +514,25 @@ class CodexSchemaContract {
     );
     // The pinned CLI sends workspaceRouting in account/read although stable
     // generation omits the property. Reuse its verified generated definition.
-    if (operationName === "accountRead" && response.workspaceRouting !== undefined && response.workspaceRouting !== null) {
-      this._validate(this.v2Schema.definitions.WorkspaceRouting, response.workspaceRouting,
-        this.v2Schema, "accountRead:workspaceRouting");
+    if (
+      operationName === "accountRead" &&
+      response.workspaceRouting !== undefined &&
+      response.workspaceRouting !== null
+    ) {
+      this._validate(
+        this.v2Schema.definitions.WorkspaceRouting,
+        response.workspaceRouting,
+        this.v2Schema,
+        "accountRead:workspaceRouting",
+      );
     }
     return response;
   }
 
   validateNotification(message) {
     const entry = this.notifications[message?.method];
-    if (!entry) return { known: false, method: String(message?.method ?? "<invalid>").slice(0, 96) };
+    if (!entry)
+      return { known: false, method: String(message?.method ?? "<invalid>").slice(0, 96) };
     this._validate(entry.schema, message, entry.root, `notification:${message.method}`);
     validatedNotifications.add(message);
     return { known: true, method: message.method };
@@ -458,14 +540,19 @@ class CodexSchemaContract {
 
   validateServerRequest(message) {
     const entry = this.serverRequests[message?.method];
-    if (!entry) return { known: false, method: String(message?.method ?? "<invalid>").slice(0, 96) };
+    if (!entry)
+      return { known: false, method: String(message?.method ?? "<invalid>").slice(0, 96) };
     this._validate(entry.schema, message, entry.root, `serverRequest:${message.method}`);
     return { known: true, method: message.method };
   }
 
   validateServerResponse(method, response) {
     const entry = this.serverRequests[method];
-    if (!entry) throw contractError("CODEX_SCHEMA_OPERATION_UNKNOWN", "Codex server request method is not registered");
+    if (!entry)
+      throw contractError(
+        "CODEX_SCHEMA_OPERATION_UNKNOWN",
+        "Codex server request method is not registered",
+      );
     this._validate(
       entry.root.definitions[entry.responseDefinition],
       response,
@@ -485,8 +572,12 @@ function isCodexSchemaContract(value) {
 }
 
 function isValidatedCodexNotification(value, method) {
-  return Boolean(value && (typeof value === "object" || typeof value === "function")
-    && validatedNotifications.has(value) && value.method === method);
+  return Boolean(
+    value &&
+      (typeof value === "object" || typeof value === "function") &&
+      validatedNotifications.has(value) &&
+      value.method === method,
+  );
 }
 
 module.exports = {

@@ -15,19 +15,27 @@ function verifyPackagedSqlite(appPath) {
   // A native resource alone is not enough: stale node_modules can make builder
   // silently omit the JS loader even though package-lock declares the dependency.
   const required = [
-    "better-sqlite3/package.json", "better-sqlite3/lib/index.js",
-    "better-sqlite3/lib/database.js", "better-sqlite3/lib/sqlite-error.js",
+    "better-sqlite3/package.json",
+    "better-sqlite3/lib/index.js",
+    "better-sqlite3/lib/database.js",
+    "better-sqlite3/lib/sqlite-error.js",
   ];
   for (const file of required) {
-    try { if (extractFile(archive, `node_modules/${file}`).length > 0) continue; }
-    catch { /* Convert builder's optional-file warning into a release failure. */ }
-    throw new Error(`SQLite runtime missing: node_modules/${file}; run npm ci --ignore-scripts before packaging`);
+    try {
+      if (extractFile(archive, `node_modules/${file}`).length > 0) continue;
+    } catch {
+      /* Convert builder's optional-file warning into a release failure. */
+    }
+    throw new Error(
+      `SQLite runtime missing: node_modules/${file}; run npm ci --ignore-scripts before packaging`,
+    );
   }
   const metadata = JSON.parse(extractFile(archive, "node_modules/better-sqlite3/package.json"));
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, "sqlite", "manifest.json")));
   if (metadata.version !== manifest.version) throw new Error("SQLite JS/native version mismatch");
   for (const file of ["sqlite/better_sqlite3.node", "legal/BETTER-SQLITE3-LICENSE.txt"]) {
-    if (!fs.statSync(path.join(resources, file)).isFile()) throw new Error(`SQLite resource missing: ${file}`);
+    if (!fs.statSync(path.join(resources, file)).isFile())
+      throw new Error(`SQLite resource missing: ${file}`);
   }
 }
 
@@ -37,12 +45,16 @@ function packagedWorkspaceManifest(appPath, update = false) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const executable = path.join(directory, "process-owner");
   const sha256 = crypto.createHash("sha256").update(fs.readFileSync(executable)).digest("hex");
-  if (manifest.version !== 1 || !/^[a-f0-9]{64}$/u.test(manifest.sourceSha256)
-    || (!update && manifest.sha256 !== sha256)) throw new Error("Workspace execution native helper identity mismatch");
-  if (update) fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }, null, 2) + "\n");
+  if (
+    manifest.version !== 1 ||
+    !/^[a-f0-9]{64}$/u.test(manifest.sourceSha256) ||
+    (!update && manifest.sha256 !== sha256)
+  )
+    throw new Error("Workspace execution native helper identity mismatch");
+  if (update)
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }, null, 2) + "\n");
   return executable;
 }
-
 
 function packagedLocalMediaManifest(appPath, update = false) {
   const directory = path.join(appPath, "Contents", "Resources", "local-media");
@@ -50,10 +62,15 @@ function packagedLocalMediaManifest(appPath, update = false) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const executable = path.join(directory, "shoggoth-secret-media");
   const sha256 = crypto.createHash("sha256").update(fs.readFileSync(executable)).digest("hex");
-  if (manifest.version !== 1 || !/^[a-f0-9]{64}$/u.test(manifest.sourceSha256)
-    || !/^[a-f0-9]{64}$/u.test(manifest.builderSha256)
-    || (!update && manifest.sha256 !== sha256)) throw new Error("Local media native helper identity mismatch");
-  if (update) fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }, null, 2) + "\n");
+  if (
+    manifest.version !== 1 ||
+    !/^[a-f0-9]{64}$/u.test(manifest.sourceSha256) ||
+    !/^[a-f0-9]{64}$/u.test(manifest.builderSha256) ||
+    (!update && manifest.sha256 !== sha256)
+  )
+    throw new Error("Local media native helper identity mismatch");
+  if (update)
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sha256 }, null, 2) + "\n");
   return executable;
 }
 
@@ -69,23 +86,35 @@ function appendSigningScope(args, keychainPath) {
   args.push("--keychain", keychainPath);
 }
 
-function buildCodesignArgs({ appPath, entitlementsPath, identity, keychainPath, timestamp = false }) {
+function buildCodesignArgs({
+  appPath,
+  entitlementsPath,
+  identity,
+  keychainPath,
+  timestamp = false,
+}) {
   const args = [
     "--force",
     "--deep",
-    "--options", "runtime",
+    "--options",
+    "runtime",
     timestamp ? "--timestamp" : "--timestamp=none",
-    "--entitlements", entitlementsPath,
+    "--entitlements",
+    entitlementsPath,
   ];
   appendSigningScope(args, keychainPath);
   args.push("--sign", identity, appPath);
   return args;
 }
 
-function buildNestedCodesignArgs({ targetPath, identity, keychainPath, entitlementsPath, timestamp = false }) {
-  const args = [
-    "--force", "--options", "runtime", timestamp ? "--timestamp" : "--timestamp=none",
-  ];
+function buildNestedCodesignArgs({
+  targetPath,
+  identity,
+  keychainPath,
+  entitlementsPath,
+  timestamp = false,
+}) {
+  const args = ["--force", "--options", "runtime", timestamp ? "--timestamp" : "--timestamp=none"];
   if (entitlementsPath) args.push("--entitlements", entitlementsPath);
   appendSigningScope(args, keychainPath);
   args.push("--sign", identity, targetPath);
@@ -95,14 +124,16 @@ function buildNestedCodesignArgs({ targetPath, identity, keychainPath, entitleme
 function electronHelperBundles(appPath) {
   const frameworks = path.join(appPath, "Contents", "Frameworks");
   const helperName = `${path.basename(appPath, ".app")} Helper`;
-  const helperNames = new Set(["", " (GPU)", " (Plugin)", " (Renderer)"]
-    .map(suffix => `${helperName}${suffix}.app`));
-  const bundles = fs.readdirSync(frameworks, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && helperNames.has(entry.name));
-  if (!bundles.some(entry => entry.name === `${helperName} (Renderer).app`)) {
+  const helperNames = new Set(
+    ["", " (GPU)", " (Plugin)", " (Renderer)"].map((suffix) => `${helperName}${suffix}.app`),
+  );
+  const bundles = fs
+    .readdirSync(frameworks, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && helperNames.has(entry.name));
+  if (!bundles.some((entry) => entry.name === `${helperName} (Renderer).app`)) {
     throw new Error("Electron Renderer Helper bundle missing");
   }
-  return bundles.map(entry => path.join(frameworks, entry.name)).sort();
+  return bundles.map((entry) => path.join(frameworks, entry.name)).sort();
 }
 
 function listNativeNodeModules(root) {
@@ -123,7 +154,11 @@ function listNativeNodeModules(root) {
 
 function nestedHostOptionalDependencyPaths(appPath) {
   const nodeModules = path.join(
-    appPath, "Contents", "Resources", "app.asar.unpacked", "node_modules",
+    appPath,
+    "Contents",
+    "Resources",
+    "app.asar.unpacked",
+    "node_modules",
   );
   return [
     path.join(nodeModules, "@trycua", "cua-driver", "node_modules"),
@@ -147,13 +182,22 @@ function writeReleaseMarker(appPath, { mode, version, distribution, telemetryTok
     }
     marker.productTelemetry = { projectToken: telemetryToken };
   }
-  fs.writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`, { encoding: "utf8", mode: 0o644 });
+  fs.writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o644,
+  });
   return markerPath;
 }
 
 const MACHO_MAGIC = new Set([
-  "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
-  "feedface", "cefaedfe", "feedfacf", "cffaedfe",
+  "cafebabe",
+  "bebafeca",
+  "cafebabf",
+  "bfbafeca",
+  "feedface",
+  "cefaedfe",
+  "feedfacf",
+  "cffaedfe",
 ]);
 const PRESERVED_VENDOR_TEAMS = new Set(["2DC432GLL2", "YCK386LBJ7"]);
 
@@ -163,8 +207,10 @@ function isMachOFile(target) {
   const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
     const magic = Buffer.alloc(4);
-    return fs.readSync(fd, magic, 0, magic.length, 0) === magic.length
-      && MACHO_MAGIC.has(magic.toString("hex"));
+    return (
+      fs.readSync(fd, magic, 0, magic.length, 0) === magic.length &&
+      MACHO_MAGIC.has(magic.toString("hex"))
+    );
   } finally {
     fs.closeSync(fd);
   }
@@ -182,8 +228,10 @@ function listMachOFiles(root) {
     }
   };
   visit(root);
-  return output.sort((left, right) => right.split(path.sep).length - left.split(path.sep).length
-    || left.localeCompare(right));
+  return output.sort(
+    (left, right) =>
+      right.split(path.sep).length - left.split(path.sep).length || left.localeCompare(right),
+  );
 }
 
 function inspectCodeSignature(target, options = {}) {
@@ -192,7 +240,8 @@ function inspectCodeSignature(target, options = {}) {
   // (for example inside a restricted build sandbox). Re-signing it would make
   // the runtime's parent-identity gate reject every subsequent MCP connection.
   const details = run("codesign", ["-d", "--verbose=4", target], { encoding: "utf8" });
-  const teamId = /^TeamIdentifier=(.+)$/mu.exec(`${details.stdout || ""}\n${details.stderr || ""}`)?.[1] || null;
+  const teamId =
+    /^TeamIdentifier=(.+)$/mu.exec(`${details.stdout || ""}\n${details.stderr || ""}`)?.[1] || null;
   const verified = run("codesign", ["--verify", "--strict", target], { encoding: "utf8" });
   return { valid: verified.status === 0 && !verified.error, teamId };
 }
@@ -237,29 +286,47 @@ exports.default = async function adhocSign(context) {
   require("./picomatch-security.cjs").verifyPackagedMatcher(appPath);
   const incomplete = [
     ...require("../app/external-plugin-adapter-protocol").checkAdapterProtocols(
-      path.join(appPath, "Contents", "Resources", "external-plugin-adapters")),
+      path.join(appPath, "Contents", "Resources", "external-plugin-adapters"),
+    ),
     ...checkPackagedDependencies(appPath, { arch: require("builder-util").Arch[context.arch] }),
   ];
   if (incomplete.length) throw new Error(`PACKAGED_APP_INCOMPLETE: ${incomplete.join("; ")}`);
   const targetArch = require("builder-util").Arch[context.arch];
-  await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, { arch: targetArch, beforeSigning: true, repo: path.resolve(__dirname, "..") });
+  await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, {
+    arch: targetArch,
+    beforeSigning: true,
+    repo: path.resolve(__dirname, ".."),
+  });
   packagedWorkspaceManifest(appPath);
   packagedLocalMediaManifest(appPath);
-  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, { arch: targetArch });
+  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, {
+    arch: targetArch,
+  });
   console.log("  • packaged dependencies and retired connector absence verified before signing");
   // This marker is covered by the final App signature. Runtime update checks are
   // enabled only when it says this is an official Developer ID build.
-  writeReleaseMarker(appPath, { mode, distribution, version: context.packager.appInfo.version,
-    telemetryToken: process.env.SHOGGOTH_POSTHOG_PROJECT_TOKEN });
+  writeReleaseMarker(appPath, {
+    mode,
+    distribution,
+    version: context.packager.appInfo.version,
+    telemetryToken: process.env.SHOGGOTH_POSTHOG_PROJECT_TOKEN,
+  });
   // arbitrary Resources 目录下的 native Node addons 不属于标准 bundle nesting，
   // --deep 不保证会重签。先逐个签这些 addons，保留 Codex/Cua 自带的第三方
   // Developer ID 可执行文件和 dylib，再签整个 App。
-  for (const targetPath of listNativeNodeModules(path.join(
-    appPath, "Contents", "Resources", "app.asar.unpacked", "node_modules",
-  ))) {
-    execFileSync("codesign", buildNestedCodesignArgs({
-      targetPath, identity, keychainPath, timestamp,
-    }), { stdio: "inherit" });
+  for (const targetPath of listNativeNodeModules(
+    path.join(appPath, "Contents", "Resources", "app.asar.unpacked", "node_modules"),
+  )) {
+    execFileSync(
+      "codesign",
+      buildNestedCodesignArgs({
+        targetPath,
+        identity,
+        keychainPath,
+        timestamp,
+      }),
+      { stdio: "inherit" },
+    );
   }
   // App-level --deep verification can miss unsigned arbitrary dylibs in third-party bundles
   // (Electron x64 libEGL is a real example). Audit physical Mach-O files one by one. A
@@ -268,47 +335,82 @@ exports.default = async function adhocSign(context) {
   for (const targetPath of listMachOFiles(appPath)) {
     const signature = inspectCodeSignature(targetPath);
     if (!shouldSignMachO({ mode, ...signature })) continue;
-    execFileSync("codesign", buildNestedCodesignArgs({
-      targetPath, identity, keychainPath, timestamp,
-    }), { stdio: "inherit" });
+    execFileSync(
+      "codesign",
+      buildNestedCodesignArgs({
+        targetPath,
+        identity,
+        keychainPath,
+        timestamp,
+      }),
+      { stdio: "inherit" },
+    );
   }
   // Re-signing the first-party helper changes its whole-file hash. Seal the
   // final helper hash into the App resource manifest before signing the App.
   packagedWorkspaceManifest(appPath, true);
-  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, true, { arch: targetArch });
+  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, true, {
+    arch: targetArch,
+  });
   // macOS can reattach provenance while nested binaries are being signed.
   // Clear it again before sealing the final Framework/App bundles.
   execFileSync("xattr", ["-cr", appPath], { stdio: "inherit" });
-  execFileSync("codesign", buildCodesignArgs({
-    appPath,
-    entitlementsPath,
-    identity,
-    keychainPath,
-    timestamp,
-  }), { stdio: "inherit" });
+  execFileSync(
+    "codesign",
+    buildCodesignArgs({
+      appPath,
+      entitlementsPath,
+      identity,
+      keychainPath,
+      timestamp,
+    }),
+    { stdio: "inherit" },
+  );
   // A Hardened Runtime helper needs its own JIT entitlements even after the
   // enclosing bundle has been signed with those entitlements.
   for (const targetPath of electronHelperBundles(appPath)) {
-    execFileSync("codesign", buildNestedCodesignArgs({
-      targetPath, identity, keychainPath, entitlementsPath, timestamp,
-    }), { stdio: "inherit" });
+    execFileSync(
+      "codesign",
+      buildNestedCodesignArgs({
+        targetPath,
+        identity,
+        keychainPath,
+        entitlementsPath,
+        timestamp,
+      }),
+      { stdio: "inherit" },
+    );
   }
   // --deep may sign an embedded-plist executable (local media) only while
   // sealing the outer App. Refresh every final helper digest after that pass,
   // then reseal only the outer bundle so nested bytes cannot change again.
   packagedWorkspaceManifest(appPath, true);
   packagedLocalMediaManifest(appPath, true);
-  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, true, { arch: targetArch });
+  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, true, {
+    arch: targetArch,
+  });
   execFileSync("xattr", ["-cr", appPath], { stdio: "inherit" });
-  execFileSync("codesign", buildCodesignArgs({
-    appPath, entitlementsPath, identity, keychainPath, timestamp,
-  }).filter(argument => argument !== "--deep"), { stdio: "inherit" });
+  execFileSync(
+    "codesign",
+    buildCodesignArgs({
+      appPath,
+      entitlementsPath,
+      identity,
+      keychainPath,
+      timestamp,
+    }).filter((argument) => argument !== "--deep"),
+    { stdio: "inherit" },
+  );
   packagedWorkspaceManifest(appPath);
   packagedLocalMediaManifest(appPath);
-  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, { arch: targetArch });
+  require("./apple-device-package.cjs").packagedAppleDeviceManifest(appPath, false, {
+    arch: targetArch,
+  });
   verifyMacAppSigning(appPath, { mode, distribution });
   // Verify retired resources remain absent after nested signing.
-  await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, { arch: targetArch });
+  await require("./connector-package-checks.cjs").checkPackagedConnector(appPath, {
+    arch: targetArch,
+  });
   console.log(`  • ${mode} signed  ${appPath}`);
 };
 

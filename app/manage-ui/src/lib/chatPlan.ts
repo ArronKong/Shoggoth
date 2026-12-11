@@ -37,9 +37,11 @@ export function latestChatPlan(messages: readonly PlanMessage[]): ChatPlanEntry[
       if (part.type === "plan") return part.planEntries ?? [];
       if (part.type === "timeline") {
         const plan = [...(part.steps ?? [])].reverse().find((step) => step.kind === "plan");
-        if (plan) return (plan.planEntries ?? []).map((entry) => ({
-          content: entry.content, status: entry.status ?? "pending",
-        }));
+        if (plan)
+          return (plan.planEntries ?? []).map((entry) => ({
+            content: entry.content,
+            status: entry.status ?? "pending",
+          }));
       }
     }
   }
@@ -56,7 +58,10 @@ export function chatMessagesWithoutPlans<T extends PlanMessage>(messages: readon
     if (message.ephemeral === "progressCard") return [];
     let changed = false;
     const parts = message.parts.flatMap((part) => {
-      if (part.type === "plan") { changed = true; return []; }
+      if (part.type === "plan") {
+        changed = true;
+        return [];
+      }
       if (part.type === "timeline" && part.steps?.some((step) => step.kind === "plan")) {
         changed = true;
         const steps = withoutPlanSteps(part.steps);
@@ -65,8 +70,15 @@ export function chatMessagesWithoutPlans<T extends PlanMessage>(messages: readon
       return [part];
     });
     if (!changed) return [message];
-    if (!parts.length && !message.pending && !message.images?.length && !message.files?.length
-      && !message.divider && !message.notice) return [];
+    if (
+      !parts.length &&
+      !message.pending &&
+      !message.images?.length &&
+      !message.files?.length &&
+      !message.divider &&
+      !message.notice
+    )
+      return [];
     return [{ ...message, parts }];
   });
 }

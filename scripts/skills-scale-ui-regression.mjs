@@ -11,19 +11,36 @@ const uiRoot = path.join(root, "app/manage-ui");
 const { build } = createRequire(path.join(uiRoot, "package.json"))("esbuild");
 const catalogOnly = process.argv.includes("--catalog-only");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-skills-scale-ui-"));
-const outputDir = path.resolve(process.argv.find((value) => value.startsWith("--output-dir="))?.slice(13)
-  || path.join(os.tmpdir(), `shoggoth-skills-scale-ui-${new Date().toISOString().replace(/[:.]/gu, "-")}`));
+const outputDir = path.resolve(
+  process.argv.find((value) => value.startsWith("--output-dir="))?.slice(13) ||
+    path.join(
+      os.tmpdir(),
+      `shoggoth-skills-scale-ui-${new Date().toISOString().replace(/[:.]/gu, "-")}`,
+    ),
+);
 fs.mkdirSync(outputDir, { recursive: true });
 fs.rmSync(path.join(outputDir, "report.json"), { force: true });
 try {
-  await build({ entryPoints: [path.join(root, "scripts/fixtures/skills-scale-page.tsx")],
-    bundle: true, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+  await build({
+    entryPoints: [path.join(root, "scripts/fixtures/skills-scale-page.tsx")],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
-    outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent" });
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+  });
   const page = path.join(temp, "index.html");
-  fs.writeFileSync(page, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>');
+  fs.writeFileSync(
+    page,
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const { app, BrowserWindow, session } = require("electron");
+  fs.writeFileSync(
+    main,
+    `const { app, BrowserWindow, session } = require("electron");
 const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
 app.setPath("userData", ${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async () => {
@@ -76,13 +93,21 @@ app.whenReady().then(async () => {
     console.log("PASS Skills all three backends rendered Electron scroll loading, 5,000 native items, focus and hidden controls at 1280/390 px");
     w.destroy(); app.exit(0);
   } catch (error) { console.error(error); w.destroy(); app.exit(1); }
-}).catch((error) => { console.error(error); app.exit(1); });`);
+}).catch((error) => { console.error(error); app.exit(1); });`,
+  );
   const electron = createRequire(path.join(root, "package.json"))("electron");
-  const run = spawnSync(electron, [main], { encoding: "utf8", timeout: 240_000,
-    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" } });
+  const run = spawnSync(electron, [main], {
+    encoding: "utf8",
+    timeout: 240_000,
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+  });
   if (run.stdout) process.stdout.write(run.stdout);
   if (run.stderr) process.stderr.write(run.stderr);
-  assert.equal(run.status, 0, `Electron Skills scale fixture failed: ${run.error || run.signal || run.status}`);
+  assert.equal(
+    run.status,
+    0,
+    `Electron Skills scale fixture failed: ${run.error || run.signal || run.status}`,
+  );
   const report = JSON.parse(fs.readFileSync(path.join(outputDir, "report.json"), "utf8"));
   assert.equal(report.verified, true);
   assert.equal(report.records.length, 6);

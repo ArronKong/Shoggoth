@@ -45,9 +45,7 @@ export function hasConfiguredModel(
   modelId: string,
 ): boolean {
   const provider = providers.find((item) => item.key === providerKey);
-  return !!provider?.models.some(
-    (model) => model.id === modelId || model.catalogId === modelId,
-  );
+  return !!provider?.models.some((model) => model.id === modelId || model.catalogId === modelId);
 }
 
 // 判断目录模型是否对应某个 scope 的当前值，并在后端提供 provider 时严格消歧。

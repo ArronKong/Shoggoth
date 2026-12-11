@@ -59,10 +59,19 @@ function run(index, status) {
     workspace: session.workspace,
     status,
     contextSnapshotId: null,
-    runtimeSessionRef: { runtime: profile.runtime, runtimeProfileId: profile.runtimeProfileId,
-      runtimeAccountId: profile.runtimeAccountId, sessionId: "thread-capacity" },
-    runtimeTurnRef: { runtime: profile.runtime, runtimeProfileId: profile.runtimeProfileId,
-      runtimeAccountId: profile.runtimeAccountId, sessionId: "thread-capacity", turnId: `turn-${index}` },
+    runtimeSessionRef: {
+      runtime: profile.runtime,
+      runtimeProfileId: profile.runtimeProfileId,
+      runtimeAccountId: profile.runtimeAccountId,
+      sessionId: "thread-capacity",
+    },
+    runtimeTurnRef: {
+      runtime: profile.runtime,
+      runtimeProfileId: profile.runtimeProfileId,
+      runtimeAccountId: profile.runtimeAccountId,
+      sessionId: "thread-capacity",
+      turnId: `turn-${index}`,
+    },
     eventSeq: status === "waiting_input" ? 1 : 2,
     waitingRequestId: status === "waiting_input" ? `request-${index}` : null,
     startedAt: 100 + index,
@@ -85,9 +94,18 @@ const backend = new ShoggothBackend({
     if (request.method === "profile.list") return page("profiles", [profile]);
     // Startup reconciles each Agent's Runtime bindings before listing sessions.
     if (request.method === "agent.binding.sync") {
-      const binding = { id: bindingId(PROFILE_ID, profile.runtimeProfileId), profileId: PROFILE_ID, runtime: profile.runtime,
-        runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId, label: null,
-        enabled: true, revision: 1, createdAt: 100, updatedAt: 100 };
+      const binding = {
+        id: bindingId(PROFILE_ID, profile.runtimeProfileId),
+        profileId: PROFILE_ID,
+        runtime: profile.runtime,
+        runtimeProfileId: profile.runtimeProfileId,
+        runtimeAccountId: profile.runtimeAccountId,
+        label: null,
+        enabled: true,
+        revision: 1,
+        createdAt: 100,
+        updatedAt: 100,
+      };
       return { bindings: [binding], defaultBindingId: binding.id, revision: 1, canAdd: true };
     }
     if (request.method === "chat.session.list") return page("sessions", [session]);
@@ -166,8 +184,10 @@ const backend = new ShoggothBackend({
     assert.equal(backend._promptByRequest.size, 0);
     assert.equal(backend._activeBySession.size, 0);
     const rssGrowth = process.memoryUsage().rss - rssBefore;
-    assert.ok(rssGrowth <= RSS_GROWTH_BUDGET_BYTES,
-      `1k interaction RSS growth ${rssGrowth} exceeded 512 MiB`);
+    assert.ok(
+      rssGrowth <= RSS_GROWTH_BUDGET_BYTES,
+      `1k interaction RSS growth ${rssGrowth} exceeded 512 MiB`,
+    );
     console.log(`PASS 1k interaction create/respond; RSS growth=${rssGrowth}; residual maps=0`);
   } finally {
     await backend.stop().catch(() => {});

@@ -13,16 +13,18 @@ let MAX_ENCRYPTED_SECRET_FILE_BYTES;
 let validateContainer;
 let moduleLoadError = null;
 try {
-  ({ EncryptedSecretStore, MAX_ENCRYPTED_SECRET_FILE_BYTES, validateContainer } = require(path.join(
-    ROOT, "app", "agent-service", "encrypted-secret-store.js",
-  )));
+  ({ EncryptedSecretStore, MAX_ENCRYPTED_SECRET_FILE_BYTES, validateContainer } = require(
+    path.join(ROOT, "app", "agent-service", "encrypted-secret-store.js"),
+  ));
 } catch (error) {
   moduleLoadError = error;
 }
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 test("EncryptedSecretStore 模块可用", () => {
   assert.ifError(moduleLoadError);
@@ -58,7 +60,9 @@ function openStore(paths, options = {}) {
   return store;
 }
 
-function mode(target) { return fs.statSync(target).mode & 0o777; }
+function mode(target) {
+  return fs.statSync(target).mode & 0o777;
+}
 
 test("paths 固定 encrypted-secrets.json，容器只含版本/revision/kind/base64 密文且权限私有", async () => {
   const paths = fixturePaths();
@@ -66,12 +70,19 @@ test("paths 固定 encrypted-secrets.json，容器只含版本/revision/kind/bas
   const canary = "custom-provider-secret-canary-0123456789";
   const store = openStore(paths);
   const result = await store.put("credential-openrouter", canary, { kind: "openrouter" });
-  assert.deepEqual(result, { credentialRef: "credential-openrouter", kind: "openrouter", revision: 1 });
+  assert.deepEqual(result, {
+    credentialRef: "credential-openrouter",
+    kind: "openrouter",
+    revision: 1,
+  });
   const container = JSON.parse(fs.readFileSync(paths.encryptedSecretsPath, "utf8"));
   assert.deepEqual(Object.keys(container), ["version", "revision", "credentials"]);
   assert.equal(container.version, 1);
   assert.equal(container.revision, 1);
-  assert.deepEqual(Object.keys(container.credentials["credential-openrouter"]), ["kind", "ciphertext"]);
+  assert.deepEqual(Object.keys(container.credentials["credential-openrouter"]), [
+    "kind",
+    "ciphertext",
+  ]);
   assert.equal(container.credentials["credential-openrouter"].kind, "openrouter");
   assert.match(container.credentials["credential-openrouter"].ciphertext, /^[A-Za-z0-9+/]+={0,2}$/);
   assert.equal(fs.readFileSync(paths.encryptedSecretsPath, "utf8").includes(canary), false);
@@ -135,14 +146,19 @@ test("matchesPlaintext 动态匹配当前密文，restart/rotation/delete 生效
   await unlocked.close();
   const locked = new EncryptedSecretStore({
     paths: lockedPaths,
-    safeStorage: fakeSafeStorage({ decryptString() { throw new Error(oldValue); } }),
+    safeStorage: fakeSafeStorage({
+      decryptString() {
+        throw new Error(oldValue);
+      },
+    }),
   });
   await locked.open();
   assert.throws(
     () => locked.matchesPlaintext("ordinary-safe-provider-name"),
-    (error) => error.code === "credentials_locked"
-      && error.message === "credentials_locked"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(oldValue),
+    (error) =>
+      error.code === "credentials_locked" &&
+      error.message === "credentials_locked" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(oldValue),
   );
   await locked.close();
 });
@@ -158,7 +174,9 @@ test("withPlaintextMatcher 使用 open 期 cache，操作结束后 escaped match
   });
   const writer = openStore(paths, { safeStorage: storage });
   await writer.put("credential-session-a", "ordinary-session-secret-a", { kind: "openrouter" });
-  await writer.put("credential-session-b", "ordinary-session-secret-b", { kind: "custom-responses" });
+  await writer.put("credential-session-b", "ordinary-session-secret-b", {
+    kind: "custom-responses",
+  });
   await writer.close();
   const store = openStore(paths, { safeStorage: storage });
   await store.ready;
@@ -193,27 +211,36 @@ test("safeStorage unavailable/decrypt failure 固定返回 credentials_locked，
   await locked.open();
   await assert.rejects(
     locked.get("credential-locked"),
-    (error) => error.code === "credentials_locked"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error.code === "credentials_locked" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
   await assert.rejects(
     locked.put("credential-new", canary, { kind: "openrouter" }),
-    (error) => error.code === "credentials_locked"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error.code === "credentials_locked" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
-  assert.deepEqual(locked.listMetadata(), [{ credentialRef: "credential-locked", kind: "openrouter" }]);
+  assert.deepEqual(locked.listMetadata(), [
+    { credentialRef: "credential-locked", kind: "openrouter" },
+  ]);
   await locked.close();
 
   const broken = new EncryptedSecretStore({
     paths,
-    safeStorage: fakeSafeStorage({ decryptString() { throw new Error(canary); } }),
+    safeStorage: fakeSafeStorage({
+      decryptString() {
+        throw new Error(canary);
+      },
+    }),
   });
   await broken.open();
   await assert.rejects(
     broken.get("credential-locked"),
-    (error) => error.code === "credentials_locked"
-      && error.message === "credentials_locked"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error.code === "credentials_locked" &&
+      error.message === "credentials_locked" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
   await broken.close();
   assert.equal(fs.readFileSync(paths.encryptedSecretsPath, "utf8").includes(canary), false);
@@ -225,12 +252,18 @@ test("只允许进程级 Provider secret，拒绝 ChatGPT account auth 与 AWS s
   for (const kind of ["chatgpt", "amazon-bedrock", "account-auth", "aws-secret"]) {
     await assert.rejects(
       store.put(`credential-${kind}`, "forbidden-secret-canary-0001", { kind }),
-      (error) => error.code === "SECRET_KIND_FORBIDDEN"
-        && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes("forbidden-secret-canary-0001"),
+      (error) =>
+        error.code === "SECRET_KIND_FORBIDDEN" &&
+        !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(
+          "forbidden-secret-canary-0001",
+        ),
     );
   }
   for (const kind of ["openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses"]) {
-    assert.equal((await store.put(`credential-${kind}`, `allowed-${kind}-secret-0001`, { kind })).kind, kind);
+    assert.equal(
+      (await store.put(`credential-${kind}`, `allowed-${kind}-secret-0001`, { kind })).kind,
+      kind,
+    );
   }
   await store.close();
   const disk = fs.readFileSync(paths.encryptedSecretsPath, "utf8");
@@ -241,17 +274,27 @@ test("只允许进程级 Provider secret，拒绝 ChatGPT account auth 与 AWS s
 test("并发 put 严格串行，revision 单调且所有成功项都进入最终原子容器", async () => {
   const paths = fixturePaths();
   const store = openStore(paths);
-  const results = await Promise.all(Array.from({ length: 24 }, (_, index) => store.put(
-    `credential-concurrent-${index}`,
-    `concurrent-secret-${String(index).padStart(2, "0")}-00000000`,
-    { kind: "custom-responses" },
-  )));
-  assert.deepEqual(results.map((result) => result.revision), Array.from({ length: 24 }, (_, index) => index + 1));
+  const results = await Promise.all(
+    Array.from({ length: 24 }, (_, index) =>
+      store.put(
+        `credential-concurrent-${index}`,
+        `concurrent-secret-${String(index).padStart(2, "0")}-00000000`,
+        { kind: "custom-responses" },
+      ),
+    ),
+  );
+  assert.deepEqual(
+    results.map((result) => result.revision),
+    Array.from({ length: 24 }, (_, index) => index + 1),
+  );
   const container = JSON.parse(fs.readFileSync(paths.encryptedSecretsPath, "utf8"));
   assert.equal(container.revision, 24);
   assert.equal(Object.keys(container.credentials).length, 24);
   for (let index = 0; index < 24; index += 1) {
-    assert.equal(await store.get(`credential-concurrent-${index}`), `concurrent-secret-${String(index).padStart(2, "0")}-00000000`);
+    assert.equal(
+      await store.get(`credential-concurrent-${index}`),
+      `concurrent-secret-${String(index).padStart(2, "0")}-00000000`,
+    );
   }
   await store.close();
 });
@@ -260,9 +303,8 @@ test("短写会完整循环，写入按 file fsync→rename→dir fsync 顺序�
   const paths = fixturePaths();
   const order = [];
   const partialFs = Object.create(fs);
-  partialFs.writeSync = (fd, bytes, offset, length, position) => fs.writeSync(
-    fd, bytes, offset, Math.min(length, 7), position,
-  );
+  partialFs.writeSync = (fd, bytes, offset, length, position) =>
+    fs.writeSync(fd, bytes, offset, Math.min(length, 7), position);
   partialFs.fsyncSync = (fd) => {
     order.push(fs.fstatSync(fd).isDirectory() ? "directory" : "file");
     return fs.fsyncSync(fd);
@@ -293,8 +335,9 @@ test("rename 失败保留旧容器，错误与 temp 都不泄露 plaintext", asy
   const canary = "atomic-new-secret-00000002";
   await assert.rejects(
     store.put("credential-atomic", canary, { kind: "openrouter" }),
-    (error) => error.code === "SECRET_WRITE_FAILED"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error.code === "SECRET_WRITE_FAILED" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
   assert.deepEqual(fs.readFileSync(paths.encryptedSecretsPath), before);
   assert.equal(fs.existsSync(`${paths.encryptedSecretsPath}.tmp`), false);
@@ -323,9 +366,14 @@ test("首次写 rename 后 dir fsync 失败会删除新文件并持久化 rollba
     fs.readdirSync(paths.stateDir).filter((name) => name.includes("encrypted-secrets.json")),
     [],
   );
-  assert.equal((await store.put(
-    "credential-first-fsync", "ordinary-first-fsync-retry", { kind: "openrouter" },
-  )).revision, 1);
+  assert.equal(
+    (
+      await store.put("credential-first-fsync", "ordinary-first-fsync-retry", {
+        kind: "openrouter",
+      })
+    ).revision,
+    1,
+  );
   await store.close();
 });
 
@@ -382,20 +430,26 @@ test("dir fsync 后 rollback 也失败时抛 committed-uncertain aggregate 并�
   injectFailure = true;
   await assert.rejects(
     store.put("credential-uncertain", canary, { kind: "openrouter" }),
-    (error) => error instanceof AggregateError
-      && error.code === "SECRET_COMMIT_UNCERTAIN"
-      && error.committedUncertain === true
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error instanceof AggregateError &&
+      error.code === "SECRET_COMMIT_UNCERTAIN" &&
+      error.committedUncertain === true &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
   assert.equal(fs.existsSync(`${paths.encryptedSecretsPath}.tmp`), false);
-  assert.equal(fs.readdirSync(paths.stateDir).filter((name) => name.includes(".backup-")).length, 1);
+  assert.equal(
+    fs.readdirSync(paths.stateDir).filter((name) => name.includes(".backup-")).length,
+    1,
+  );
   for (const action of [
     () => store.matchesPlaintext("ordinary-safe-name"),
     () => store.listMetadata(),
     () => store.get("credential-uncertain"),
-    () => store.put("credential-after-uncertain", "ordinary-after-uncertain", { kind: "openrouter" }),
+    () =>
+      store.put("credential-after-uncertain", "ordinary-after-uncertain", { kind: "openrouter" }),
     () => store.delete("credential-uncertain"),
-  ]) assert.throws(action, (error) => error.code === "credentials_locked");
+  ])
+    assert.throws(action, (error) => error.code === "credentials_locked");
   await store.close();
 
   const reopened = new EncryptedSecretStore({ paths, safeStorage: fakeSafeStorage() });
@@ -435,11 +489,19 @@ test("真实子进程在 target→backup hardlink 后崩溃，next open 窄恢�
   assert.equal(fs.statSync(paths.encryptedSecretsPath).ino, beforeIno);
   assert.equal(fs.statSync(paths.encryptedSecretsPath).nlink, 1);
   assert.equal(await recovered.get("credential-crash"), "ordinary-hardlink-old");
-  assert.equal(fs.readdirSync(paths.stateDir).some((name) => name.includes(".backup-")), false);
+  assert.equal(
+    fs.readdirSync(paths.stateDir).some((name) => name.includes(".backup-")),
+    false,
+  );
   assert.equal(fs.existsSync(`${paths.encryptedSecretsPath}.tmp`), false);
-  assert.equal((await recovered.put(
-    "credential-after-crash", "ordinary-hardlink-after", { kind: "openrouter" },
-  )).revision, 2);
+  assert.equal(
+    (
+      await recovered.put("credential-after-crash", "ordinary-hardlink-after", {
+        kind: "openrouter",
+      })
+    ).revision,
+    2,
+  );
   await recovered.close();
 });
 
@@ -447,16 +509,25 @@ test("无 backup 的私有单 link 固定 temp 在 next open 前按未提交事�
   const paths = fixturePaths("shoggoth-secret-orphan-temp-");
   fs.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
   const tempPath = `${paths.encryptedSecretsPath}.tmp`;
-  const fd = fs.openSync(tempPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
+  const fd = fs.openSync(
+    tempPath,
+    fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+    0o600,
+  );
   fs.writeFileSync(fd, '{"partial":"uncommitted"}\n');
   fs.fsyncSync(fd);
   fs.closeSync(fd);
 
   const recovered = openStore(paths);
   assert.equal(fs.existsSync(tempPath), false);
-  assert.equal((await recovered.put(
-    "credential-after-orphan", "ordinary-after-orphan", { kind: "openrouter" },
-  )).revision, 1);
+  assert.equal(
+    (
+      await recovered.put("credential-after-orphan", "ordinary-after-orphan", {
+        kind: "openrouter",
+      })
+    ).revision,
+    1,
+  );
   await recovered.close();
 });
 
@@ -500,21 +571,27 @@ test("当前进程 serialize 后写前精确 hard gate，超限失败保留旧�
     },
   });
   const store = openStore(paths, { safeStorage: hugeSafeStorage });
-  assert.equal((await store.put(
-    "credential-capacity-a", "ordinary-capacity-a", { kind: "openrouter" },
-  )).revision, 1);
+  assert.equal(
+    (await store.put("credential-capacity-a", "ordinary-capacity-a", { kind: "openrouter" }))
+      .revision,
+    1,
+  );
   const before = fs.readFileSync(paths.encryptedSecretsPath);
   const canary = "ordinary-capacity-b";
   await assert.rejects(
     store.put("credential-capacity-b", canary, { kind: "openrouter" }),
-    (error) => error.code === "SECRET_STORE_CAPACITY"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error.code === "SECRET_STORE_CAPACITY" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
   assert.deepEqual(fs.readFileSync(paths.encryptedSecretsPath), before);
   assert.deepEqual(store.listMetadata(), [
     { credentialRef: "credential-capacity-a", kind: "openrouter" },
   ]);
-  assert.equal(fs.readdirSync(paths.stateDir).some((name) => name.includes(".tmp")), false);
+  assert.equal(
+    fs.readdirSync(paths.stateDir).some((name) => name.includes(".tmp")),
+    false,
+  );
   await store.close();
 });
 
@@ -529,9 +606,10 @@ test("final/temp symlink、hardlink、非普通文件与过宽权限均 fail clo
     else if (kind === "hardlink") fs.linkSync(victim, paths.encryptedSecretsPath);
     else if (kind === "directory") fs.mkdirSync(paths.encryptedSecretsPath, { mode: 0o700 });
     else fs.writeFileSync(paths.encryptedSecretsPath, "{}", { mode: 0o644 });
-    await assert.rejects(
-      openStore(paths).ready,
-      (error) => ["UNSAFE_SYMLINK", "UNSAFE_HARDLINK", "UNSAFE_PATH", "UNSAFE_PERMISSIONS"].includes(error.code),
+    await assert.rejects(openStore(paths).ready, (error) =>
+      ["UNSAFE_SYMLINK", "UNSAFE_HARDLINK", "UNSAFE_PATH", "UNSAFE_PERMISSIONS"].includes(
+        error.code,
+      ),
     );
     assert.equal(fs.readFileSync(victim, "utf8"), "victim-secret-evidence");
   }
@@ -545,9 +623,8 @@ test("final/temp symlink、hardlink、非普通文件与过宽权限均 fail clo
     if (kind === "symlink") fs.symlinkSync(victim, temp);
     else if (kind === "hardlink") fs.linkSync(victim, temp);
     else fs.mkdirSync(temp, { mode: 0o700 });
-    await assert.rejects(
-      openStore(paths).ready,
-      (error) => ["UNSAFE_SYMLINK", "UNSAFE_HARDLINK", "UNSAFE_PATH"].includes(error.code),
+    await assert.rejects(openStore(paths).ready, (error) =>
+      ["UNSAFE_SYMLINK", "UNSAFE_HARDLINK", "UNSAFE_PATH"].includes(error.code),
     );
     assert.equal(fs.readFileSync(victim, "utf8"), "temp-victim-evidence");
   }
@@ -558,32 +635,29 @@ test("父路径 symlink 与 uid 不符均在读取/写入前拒绝", async () =>
   const realState = path.join(path.dirname(linkedPaths.stateDir), "real-state");
   fs.mkdirSync(realState, { mode: 0o700 });
   fs.symlinkSync(realState, linkedPaths.stateDir);
-  await assert.rejects(
-    openStore(linkedPaths).ready,
-    (error) => error.code === "UNSAFE_SYMLINK",
-  );
+  await assert.rejects(openStore(linkedPaths).ready, (error) => error.code === "UNSAFE_SYMLINK");
 
   if (typeof process.getuid !== "function") return;
   const ownerPaths = fixturePaths("shoggoth-secret-owner-");
   const first = openStore(ownerPaths);
   await first.put("credential-owner", "owner-secret-canary-0000001", { kind: "openrouter" });
   await first.close();
-      const ownerFs = Object.create(fs);
-      ownerFs.lstatSync = (target) => {
-        const stat = fs.lstatSync(target);
-        if (target !== ownerPaths.encryptedSecretsPath) return stat;
-        return new Proxy(stat, {
-          get(original, property) {
-            if (property === "uid") return process.getuid() + 1;
-            const value = Reflect.get(original, property, original);
-            return typeof value === "function" ? value.bind(original) : value;
-          },
-        });
-      };
-      await assert.rejects(
-        openStore(ownerPaths, { fs: ownerFs }).ready,
-        (error) => error.code === "UNSAFE_OWNER",
-      );
+  const ownerFs = Object.create(fs);
+  ownerFs.lstatSync = (target) => {
+    const stat = fs.lstatSync(target);
+    if (target !== ownerPaths.encryptedSecretsPath) return stat;
+    return new Proxy(stat, {
+      get(original, property) {
+        if (property === "uid") return process.getuid() + 1;
+        const value = Reflect.get(original, property, original);
+        return typeof value === "function" ? value.bind(original) : value;
+      },
+    });
+  };
+  await assert.rejects(
+    openStore(ownerPaths, { fs: ownerFs }).ready,
+    (error) => error.code === "UNSAFE_OWNER",
+  );
 });
 
 test("损坏/未知字段/非规范 base64 容器拒绝且不重写证据", async () => {
@@ -591,19 +665,28 @@ test("损坏/未知字段/非规范 base64 容器拒绝且不重写证据", asyn
     { version: 2, revision: 0, credentials: {} },
     { version: 1, revision: -1, credentials: {} },
     { version: 1, revision: 0, credentials: {}, extra: true },
-    { version: 1, revision: 1, credentials: { "credential-x": { kind: "openrouter", ciphertext: "***" } } },
-    { version: 1, revision: 1, credentials: { "credential-x": { kind: "chatgpt", ciphertext: "YWJj" } } },
-    { version: 1, revision: 1, credentials: { "credential-x": { kind: "openrouter", ciphertext: "YWJj", extra: true } } },
+    {
+      version: 1,
+      revision: 1,
+      credentials: { "credential-x": { kind: "openrouter", ciphertext: "***" } },
+    },
+    {
+      version: 1,
+      revision: 1,
+      credentials: { "credential-x": { kind: "chatgpt", ciphertext: "YWJj" } },
+    },
+    {
+      version: 1,
+      revision: 1,
+      credentials: { "credential-x": { kind: "openrouter", ciphertext: "YWJj", extra: true } },
+    },
   ];
   for (const [index, container] of invalidContainers.entries()) {
     const paths = fixturePaths(`shoggoth-secret-corrupt-${index}-`);
     fs.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     const evidence = `${JSON.stringify(container)}\n`;
     fs.writeFileSync(paths.encryptedSecretsPath, evidence, { mode: 0o600 });
-    await assert.rejects(
-      openStore(paths).ready,
-      (error) => error.code === "SECRET_STORE_CORRUPT",
-    );
+    await assert.rejects(openStore(paths).ready, (error) => error.code === "SECRET_STORE_CORRUPT");
     assert.equal(fs.readFileSync(paths.encryptedSecretsPath, "utf8"), evidence);
   }
 });

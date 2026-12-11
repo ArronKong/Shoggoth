@@ -1,4 +1,4 @@
-const { HermesBackend } = require('./app/core/hermes-backend.js');
+const { HermesBackend } = require("./app/core/hermes-backend.js");
 async function run() {
   const hb = new HermesBackend();
   await hb.start();

@@ -16,19 +16,25 @@ export interface BackgroundChatConnection {
   close(): void;
 }
 
-export type ConnectBackgroundChat = (scope: { sessionKey: string; taskId: string }, handlers: {
-  ready(): void;
-  event(frame: BackgroundChatEvent): void;
-  disconnected(): void;
-}) => BackgroundChatConnection;
+export type ConnectBackgroundChat = (
+  scope: { sessionKey: string; taskId: string },
+  handlers: {
+    ready(): void;
+    event(frame: BackgroundChatEvent): void;
+    disconnected(): void;
+  },
+) => BackgroundChatConnection;
 
 export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskId }, handlers) => {
   const viewKey = `background-task:${sessionKey}:${taskId}`;
-  const pending = new Map<string, {
-    resolve: (result: unknown) => void;
-    reject: (error: Error) => void;
-    timer: ReturnType<typeof setTimeout>;
-  }>();
+  const pending = new Map<
+    string,
+    {
+      resolve: (result: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   let socket: WebSocket | null = null;
   let closed = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -48,9 +54,14 @@ export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskI
         pending.delete(id);
         reject(new Error(`Background chat ${method} timed out`));
       }, 15_000);
-      pending.set(id, { resolve: value => resolve(value as T), reject, timer });
-      try { ws.send(JSON.stringify({ type: "req", id, method, params })); }
-      catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
+      pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
+      try {
+        ws.send(JSON.stringify({ type: "req", id, method, params }));
+      } catch (error) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(error);
+      }
     });
   }
   const open = () => {
@@ -65,26 +76,40 @@ export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskI
       await request(ws, "chat.ui.capabilities", { nativeUiArtifactsV1: true }).catch(() => {});
       if (!closed && socket === ws && ws.readyState === WebSocket.OPEN) handlers.ready();
     };
-    ws.onmessage = message => {
-      incoming = incoming.then(async () => {
-        const frame = await frames.accept(JSON.parse(message.data));
-        if (!frame || closed || socket !== ws) return;
-        if (frame.type === "res") {
-          const request = pending.get(frame.id);
-          if (!request) return;
-          pending.delete(frame.id);
-          clearTimeout(request.timer);
-          if (frame.ok) request.resolve(frame.payload);
-          else request.reject(Object.assign(new Error(frame.error?.message), { code: frame.error?.code }));
-        } else if (frame.type === "event" && frame.payload?.sessionKey === viewKey
-          && (frame.event === "chat" || frame.event === "session.tool")) handlers.event(frame);
-      }).catch(() => { if (!closed && socket === ws) ws.close(); });
+    ws.onmessage = (message) => {
+      incoming = incoming
+        .then(async () => {
+          const frame = await frames.accept(JSON.parse(message.data));
+          if (!frame || closed || socket !== ws) return;
+          if (frame.type === "res") {
+            const request = pending.get(frame.id);
+            if (!request) return;
+            pending.delete(frame.id);
+            clearTimeout(request.timer);
+            if (frame.ok) request.resolve(frame.payload);
+            else
+              request.reject(
+                Object.assign(new Error(frame.error?.message), { code: frame.error?.code }),
+              );
+          } else if (
+            frame.type === "event" &&
+            frame.payload?.sessionKey === viewKey &&
+            (frame.event === "chat" || frame.event === "session.tool")
+          )
+            handlers.event(frame);
+        })
+        .catch(() => {
+          if (!closed && socket === ws) ws.close();
+        });
     };
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null;
       failPending();
-      if (!closed) { handlers.disconnected(); retry = setTimeout(open, 3_000); }
+      if (!closed) {
+        handlers.disconnected();
+        retry = setTimeout(open, 3_000);
+      }
     };
   };
   open();
@@ -92,8 +117,13 @@ export const connectBackgroundChat: ConnectBackgroundChat = ({ sessionKey, taskI
     history(cursor) {
       const ws = socket;
       if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(disconnected());
-      return request<BackgroundChatHistoryPage>(ws, "chat.history",
-        { sessionKey, backgroundTaskId: taskId, page: true, cursor, limit: 50 });
+      return request<BackgroundChatHistoryPage>(ws, "chat.history", {
+        sessionKey,
+        backgroundTaskId: taskId,
+        page: true,
+        cursor,
+        limit: 50,
+      });
     },
     close() {
       closed = true;

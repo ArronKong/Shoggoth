@@ -12,7 +12,11 @@ const {
   assertCodeIdentity,
 } = require("./agent-service/code-identity");
 const { resolveCanonicalServicePaths, resolveServicePaths } = require("./agent-service/paths");
-const { MCP_AUTH_STORAGE_CODES, MCP_HELPER_STARTUP_CODES, markMcpFailureStage } = require("./agent-service/mcp-helper-diagnostics");
+const {
+  MCP_AUTH_STORAGE_CODES,
+  MCP_HELPER_STARTUP_CODES,
+  markMcpFailureStage,
+} = require("./agent-service/mcp-helper-diagnostics");
 const { NATIVE_CODEX_RUNTIME_ACCOUNT_ID } = require("./agent-service/runtime-account");
 const { resolveCodexMcpParentBinaries } = require("./agent-service/codex-runtime-paths");
 const { CODEX_PARENT_VERIFY_TIMEOUT_MS } = require("./agent-service/codex-startup-timeouts");
@@ -44,9 +48,11 @@ function bootstrapFailure(code, cause) {
 function bootstrapFailureCode(error) {
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, "code");
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && PUBLIC_BOOTSTRAP_FAILURE_CODES.has(descriptor.value)
-      ? descriptor.value : "BOOTSTRAP_FAILED";
+    return descriptor &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      PUBLIC_BOOTSTRAP_FAILURE_CODES.has(descriptor.value)
+      ? descriptor.value
+      : "BOOTSTRAP_FAILED";
   } catch {
     return "BOOTSTRAP_FAILED";
   }
@@ -80,10 +86,13 @@ function verifyTestRoleGate(env, runtime) {
 }
 
 function resolveTestRolePaths(env = process.env, runtime = {}) {
-  if (!verifyTestRoleGate(env, {
-    defaultApp: runtime.defaultApp ?? process.defaultApp,
-    ppid: runtime.ppid ?? process.ppid,
-  })) return null;
+  if (
+    !verifyTestRoleGate(env, {
+      defaultApp: runtime.defaultApp ?? process.defaultApp,
+      ppid: runtime.ppid ?? process.ppid,
+    })
+  )
+    return null;
   return resolveServicePaths({ homeDir: path.dirname(env.SHOGGOTH_TEST_ROLE_GATE_FILE) });
 }
 
@@ -108,16 +117,22 @@ function validateInternalRoleGate(env, runtime = {}) {
   const resourcesPath = path.resolve(actual.resourcesPath);
   const expectedResources = path.join(appPath, "Contents", "Resources");
   const expectedBootstrap = path.join(expectedResources, "app.asar", "app", "bootstrap.js");
-  if (resourcesPath !== expectedResources) throw new Error("Service role resources 路径与 App 不一致");
-  if (env.SHOGGOTH_BOOTSTRAP_PATH !== expectedBootstrap) throw new Error("Service role bootstrap 路径校验失败");
-  if (env.SHOGGOTH_LAUNCHD_LABEL !== LAUNCH_AGENT_LABEL) throw new Error("Service role launchd label 校验失败");
+  if (resourcesPath !== expectedResources)
+    throw new Error("Service role resources 路径与 App 不一致");
+  if (env.SHOGGOTH_BOOTSTRAP_PATH !== expectedBootstrap)
+    throw new Error("Service role bootstrap 路径校验失败");
+  if (env.SHOGGOTH_LAUNCHD_LABEL !== LAUNCH_AGENT_LABEL)
+    throw new Error("Service role launchd label 校验失败");
   try {
-    assertStableAppPaths({
-      appPath,
-      executablePath: executable,
-      resourcesPath,
-      bootstrapPath: expectedBootstrap,
-    }, { applicationsRoot });
+    assertStableAppPaths(
+      {
+        appPath,
+        executablePath: executable,
+        resourcesPath,
+        bootstrapPath: expectedBootstrap,
+      },
+      { applicationsRoot },
+    );
   } catch (error) {
     throw new Error(`Service role packaged 路径真实性校验失败: ${error.message}`);
   }
@@ -127,14 +142,22 @@ function mcpParentFields(pid) {
   try {
     return {
       executable: execFileSync("/bin/ps", ["-p", String(pid), "-o", "comm="], {
-        encoding: "utf8", timeout: 500, maxBuffer: 4096,
+        encoding: "utf8",
+        timeout: 500,
+        maxBuffer: 4096,
       }).trim(),
       command: execFileSync("/bin/ps", ["-p", String(pid), "-o", "command="], {
-        encoding: "utf8", timeout: 500, maxBuffer: 16 * 1024,
+        encoding: "utf8",
+        timeout: 500,
+        maxBuffer: 16 * 1024,
       }).trim(),
-      ppid: Number(execFileSync("/bin/ps", ["-p", String(pid), "-o", "ppid="], {
-        encoding: "utf8", timeout: 500, maxBuffer: 4096,
-      }).trim()),
+      ppid: Number(
+        execFileSync("/bin/ps", ["-p", String(pid), "-o", "ppid="], {
+          encoding: "utf8",
+          timeout: 500,
+          maxBuffer: 4096,
+        }).trim(),
+      ),
     };
   } catch {
     throw new Error("MCP helper direct parent 无法验证");
@@ -159,20 +182,34 @@ function mcpRuntimeAccountArg(argv) {
 
 function validatedRuntimeServicePaths(value, canonicalPaths) {
   const expected = ["mcpAuthPath", "runtimeDir", "socketPath", "stateDir", "trustedRoot"];
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).sort().join(",") !== expected.sort().join(",")
-    || !expected.every((field) => typeof value[field] === "string"
-      && path.isAbsolute(value[field]) && !value[field].includes("\0")
-      && value[field] === canonicalPaths[field])
-    || path.dirname(value.socketPath) !== value.runtimeDir
-    || path.basename(value.socketPath) !== "service.sock"
-    || path.dirname(value.mcpAuthPath) !== value.stateDir
-    || path.basename(value.mcpAuthPath) !== "mcp-auth.json") return null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Object.keys(value).sort().join(",") !== expected.sort().join(",") ||
+    !expected.every(
+      (field) =>
+        typeof value[field] === "string" &&
+        path.isAbsolute(value[field]) &&
+        !value[field].includes("\0") &&
+        value[field] === canonicalPaths[field],
+    ) ||
+    path.dirname(value.socketPath) !== value.runtimeDir ||
+    path.basename(value.socketPath) !== "service.sock" ||
+    path.dirname(value.mcpAuthPath) !== value.stateDir ||
+    path.basename(value.mcpAuthPath) !== "mcp-auth.json"
+  )
+    return null;
   for (const target of [value.stateDir, value.runtimeDir]) {
     const relative = path.relative(value.trustedRoot, target);
-    if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`)
-      || path.isAbsolute(relative)) return null;
+    if (
+      relative === "" ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    )
+      return null;
   }
   return Object.freeze({ ...value });
 }
@@ -183,10 +220,16 @@ function validateRuntimeMcpRoleGate(env, actual, runtime, argv) {
   const expectedNonce = env.SHOGGOTH_RUNTIME_MCP_GATE_NONCE;
   const runtimeProfileId = mcpRuntimeProfileArg(argv);
   const runtimeAccountId = mcpRuntimeAccountArg(argv);
-  if (env.ELECTRON_RUN_AS_NODE !== "1"
-    || !path.isAbsolute(gatePath || "") || !/^[a-f0-9]{64}$/u.test(expectedNonce || "")
-    || !runtimeProfileId || !runtimeAccountId
-    || !Number.isSafeInteger(actual.ppid) || actual.ppid <= 1) return "RUNTIME_MCP_GATE_ARGUMENTS_INVALID";
+  if (
+    env.ELECTRON_RUN_AS_NODE !== "1" ||
+    !path.isAbsolute(gatePath || "") ||
+    !/^[a-f0-9]{64}$/u.test(expectedNonce || "") ||
+    !runtimeProfileId ||
+    !runtimeAccountId ||
+    !Number.isSafeInteger(actual.ppid) ||
+    actual.ppid <= 1
+  )
+    return "RUNTIME_MCP_GATE_ARGUMENTS_INVALID";
   let canonicalPaths;
   try {
     canonicalPaths = resolveCanonicalServicePaths({ userInfo: runtime.userInfo });
@@ -194,15 +237,23 @@ function validateRuntimeMcpRoleGate(env, actual, runtime, argv) {
     return "RUNTIME_MCP_GATE_PATHS_INVALID";
   }
   const gateRoot = path.join(canonicalPaths.runtimeDir, "mcp-gates");
-  if (path.dirname(path.resolve(gatePath)) !== gateRoot
-    || path.basename(gateRoot) !== "mcp-gates"
-    || !/^mcp-[a-f0-9]{64}\.gate$/u.test(path.basename(gatePath))) return "RUNTIME_MCP_GATE_PATHS_INVALID";
+  if (
+    path.dirname(path.resolve(gatePath)) !== gateRoot ||
+    path.basename(gateRoot) !== "mcp-gates" ||
+    !/^mcp-[a-f0-9]{64}\.gate$/u.test(path.basename(gatePath))
+  )
+    return "RUNTIME_MCP_GATE_PATHS_INVALID";
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   let fd;
   try {
     const rootStat = fs.lstatSync(gateRoot);
-    if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || (rootStat.mode & 0o077) !== 0
-      || (typeof process.getuid === "function" && rootStat.uid !== process.getuid())) return "RUNTIME_MCP_GATE_UNSAFE";
+    if (
+      !rootStat.isDirectory() ||
+      rootStat.isSymbolicLink() ||
+      (rootStat.mode & 0o077) !== 0 ||
+      (typeof process.getuid === "function" && rootStat.uid !== process.getuid())
+    )
+      return "RUNTIME_MCP_GATE_UNSAFE";
     try {
       fd = fs.openSync(gatePath, flags);
     } catch (error) {
@@ -210,28 +261,46 @@ function validateRuntimeMcpRoleGate(env, actual, runtime, argv) {
       throw error;
     }
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0
-      || stat.size <= 0 || stat.size > 4096
-      || (typeof process.getuid === "function" && stat.uid !== process.getuid())) return "RUNTIME_MCP_GATE_UNSAFE";
-    if (path.dirname(fs.realpathSync(gatePath)) !== fs.realpathSync(gateRoot)) return "RUNTIME_MCP_GATE_UNSAFE";
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      (stat.mode & 0o077) !== 0 ||
+      stat.size <= 0 ||
+      stat.size > 4096 ||
+      (typeof process.getuid === "function" && stat.uid !== process.getuid())
+    )
+      return "RUNTIME_MCP_GATE_UNSAFE";
+    if (path.dirname(fs.realpathSync(gatePath)) !== fs.realpathSync(gateRoot))
+      return "RUNTIME_MCP_GATE_UNSAFE";
     const gate = JSON.parse(fs.readFileSync(fd, "utf8"));
     const keys = gate && typeof gate === "object" ? Object.keys(gate).sort().join(",") : "";
-    const directKeys = "expiresAt,nonce,parentExecutable,parentPid,runtimeAccountId,runtimeProfileId,schemaVersion,servicePaths";
-    const harnessKeys = "ancestorExecutable,ancestorPid,expiresAt,nonce,parentExecutable,parentPid,runtimeAccountId,runtimeProfileId,schemaVersion,servicePaths";
+    const directKeys =
+      "expiresAt,nonce,parentExecutable,parentPid,runtimeAccountId,runtimeProfileId,schemaVersion,servicePaths";
+    const harnessKeys =
+      "ancestorExecutable,ancestorPid,expiresAt,nonce,parentExecutable,parentPid,runtimeAccountId,runtimeProfileId,schemaVersion,servicePaths";
     // v3: the runtime process (ancestor) delegates MCP launch to one signed
     // harness child. Only that executable, directly under the bound ancestor, qualifies.
     const harnessChild = gate?.schemaVersion === 3 && keys === harnessKeys;
-    if (!gate || (!(gate.schemaVersion === 2 && keys === directKeys) && !harnessChild)
-      || (harnessChild
-        && (gate.parentPid !== null || !Number.isSafeInteger(gate.ancestorPid) || gate.ancestorPid <= 1
-          || typeof gate.ancestorExecutable !== "string" || !path.isAbsolute(gate.ancestorExecutable)))
-      || gate.runtimeProfileId !== runtimeProfileId
-      || gate.runtimeAccountId !== runtimeAccountId
-      || !secureEqual(gate.nonce, expectedNonce)
-      || typeof gate.parentExecutable !== "string" || !path.isAbsolute(gate.parentExecutable)
-      || !Number.isSafeInteger(gate.expiresAt)) return "RUNTIME_MCP_GATE_INVALID";
+    if (
+      !gate ||
+      (!(gate.schemaVersion === 2 && keys === directKeys) && !harnessChild) ||
+      (harnessChild &&
+        (gate.parentPid !== null ||
+          !Number.isSafeInteger(gate.ancestorPid) ||
+          gate.ancestorPid <= 1 ||
+          typeof gate.ancestorExecutable !== "string" ||
+          !path.isAbsolute(gate.ancestorExecutable))) ||
+      gate.runtimeProfileId !== runtimeProfileId ||
+      gate.runtimeAccountId !== runtimeAccountId ||
+      !secureEqual(gate.nonce, expectedNonce) ||
+      typeof gate.parentExecutable !== "string" ||
+      !path.isAbsolute(gate.parentExecutable) ||
+      !Number.isSafeInteger(gate.expiresAt)
+    )
+      return "RUNTIME_MCP_GATE_INVALID";
     if (!harnessChild && gate.parentPid !== actual.ppid) return "RUNTIME_MCP_GATE_PARENT_MISMATCH";
-    if (gate.expiresAt < actual.now() || gate.expiresAt > actual.now() + 60_000) return "RUNTIME_MCP_GATE_EXPIRED";
+    if (gate.expiresAt < actual.now() || gate.expiresAt > actual.now() + 60_000)
+      return "RUNTIME_MCP_GATE_EXPIRED";
     const servicePaths = validatedRuntimeServicePaths(gate.servicePaths, canonicalPaths);
     if (!servicePaths) return "RUNTIME_MCP_GATE_PATHS_INVALID";
     // CLI sandboxes can forbid process inspection even while this private gate
@@ -263,23 +332,32 @@ function validateExternalFederationMcpRoleGate(env, actual, runtime, argv) {
   const authFile = env.SHOGGOTH_FEDERATION_MCP_AUTH_FILE;
   const runtimeProfileId = mcpRuntimeProfileArg(argv);
   const runtimeAccountId = mcpRuntimeAccountArg(argv);
-  if (env.ELECTRON_RUN_AS_NODE !== "1" || !FEDERATION_MCP_CLIENTS.has(client)
-    || !runtimeProfileId || !runtimeAccountId
-    || !Number.isSafeInteger(actual.ppid) || actual.ppid <= 1
-    || actual.platform !== "darwin" || actual.defaultApp === true) return null;
+  if (
+    env.ELECTRON_RUN_AS_NODE !== "1" ||
+    !FEDERATION_MCP_CLIENTS.has(client) ||
+    !runtimeProfileId ||
+    !runtimeAccountId ||
+    !Number.isSafeInteger(actual.ppid) ||
+    actual.ppid <= 1 ||
+    actual.platform !== "darwin" ||
+    actual.defaultApp === true
+  )
+    return null;
   let canonicalPaths;
   try {
     canonicalPaths = resolveCanonicalServicePaths({ userInfo: runtime.userInfo });
-    if (typeof authFile !== "string" || !path.isAbsolute(authFile)
-      || path.resolve(authFile) !== federationMcpAuthPath(canonicalPaths)) return null;
+    if (
+      typeof authFile !== "string" ||
+      !path.isAbsolute(authFile) ||
+      path.resolve(authFile) !== federationMcpAuthPath(canonicalPaths)
+    )
+      return null;
     loadFederationMcpCredential(canonicalPaths);
     if (typeof runtime.verifyExternalMcpApp === "function") {
       if (runtime.verifyExternalMcpApp(actual) !== true) return null;
     } else {
       const appPath = inferAppPath(actual.execPath);
-      const expectedBootstrap = path.join(
-        actual.resourcesPath, "app.asar", "app", "bootstrap.js",
-      );
+      const expectedBootstrap = path.join(actual.resourcesPath, "app.asar", "app", "bootstrap.js");
       if (!appPath || !argv.includes(expectedBootstrap)) return null;
       assertStableAppPaths({
         appPath,
@@ -308,17 +386,21 @@ function validateMcpRoleGate(env, runtime = {}, argv = process.argv.slice(1)) {
   // A helper carrying a runtime gate can only proceed through that gate. The
   // Codex parent checks below would just replace its reason with an unrelated one.
   if (env.SHOGGOTH_RUNTIME_MCP_GATE_FILE !== undefined) throw bootstrapFailure(runtimeContext);
-  if (env.SHOGGOTH_FEDERATION_MCP_CLIENT !== undefined
-    || env.SHOGGOTH_FEDERATION_MCP_AUTH_FILE !== undefined) {
-    const federationContext = validateExternalFederationMcpRoleGate(
-      env, actual, runtime, argv,
-    );
+  if (
+    env.SHOGGOTH_FEDERATION_MCP_CLIENT !== undefined ||
+    env.SHOGGOTH_FEDERATION_MCP_AUTH_FILE !== undefined
+  ) {
+    const federationContext = validateExternalFederationMcpRoleGate(env, actual, runtime, argv);
     if (federationContext) return federationContext;
     throw new Error("MCP helper external federation gate 无效");
   }
   if (actual.defaultApp === true) {
-    if (env.NODE_ENV === "test" && typeof runtime.verifyMcpParent === "function"
-      && runtime.verifyMcpParent(actual) === true) return;
+    if (
+      env.NODE_ENV === "test" &&
+      typeof runtime.verifyMcpParent === "function" &&
+      runtime.verifyMcpParent(actual) === true
+    )
+      return;
     if (verifyTestRoleGate(env, actual)) return;
     throw new Error("MCP helper source test gate 无效");
   }
@@ -331,14 +413,17 @@ function validateMcpRoleGate(env, runtime = {}, argv = process.argv.slice(1)) {
   }
   const expectedParents = nativeAccount
     ? resolveCodexMcpParentBinaries({
-      parentEnv: env,
-      homedir: (runtime.userInfo || os.userInfo)().homedir,
-    })
+        parentEnv: env,
+        homedir: (runtime.userInfo || os.userInfo)().homedir,
+      })
     : [path.join(actual.resourcesPath, "codex", "package", "bin", "codex")];
   const parent = runtime.parent || mcpParentFields(actual.ppid);
   const expectedParent = path.resolve(parent.executable || "");
-  if (!expectedParents.includes(expectedParent)
-    || typeof parent.command !== "string" || parent.command.length === 0) {
+  if (
+    !expectedParents.includes(expectedParent) ||
+    typeof parent.command !== "string" ||
+    parent.command.length === 0
+  ) {
     throw new Error("MCP helper direct parent 路径无效");
   }
   if (typeof runtime.verifyCodeIdentity !== "function") {
@@ -352,17 +437,29 @@ function validateMcpRoleGate(env, runtime = {}, argv = process.argv.slice(1)) {
   }
   let identity;
   try {
-    const verify = typeof runtime.verifyCodeIdentity === "function" ? runtime.verifyCodeIdentity : assertCodeIdentity;
-    identity = verify(expectedParent, {
-      teamIdentifier: CODEX_TEAM_IDENTIFIER,
-      designatedRequirement: CODEX_DESIGNATED_REQUIREMENT,
-    }, { verifyTimeoutMs: CODEX_PARENT_VERIFY_TIMEOUT_MS, readAhead: true });
+    const verify =
+      typeof runtime.verifyCodeIdentity === "function"
+        ? runtime.verifyCodeIdentity
+        : assertCodeIdentity;
+    identity = verify(
+      expectedParent,
+      {
+        teamIdentifier: CODEX_TEAM_IDENTIFIER,
+        designatedRequirement: CODEX_DESIGNATED_REQUIREMENT,
+      },
+      { verifyTimeoutMs: CODEX_PARENT_VERIFY_TIMEOUT_MS, readAhead: true },
+    );
   } catch (error) {
-    throw bootstrapFailure(error?.code === "CODE_IDENTITY_TIMEOUT"
-      ? "BOOTSTRAP_CODE_IDENTITY_TIMEOUT" : "BOOTSTRAP_CODE_IDENTITY_INVALID");
+    throw bootstrapFailure(
+      error?.code === "CODE_IDENTITY_TIMEOUT"
+        ? "BOOTSTRAP_CODE_IDENTITY_TIMEOUT"
+        : "BOOTSTRAP_CODE_IDENTITY_INVALID",
+    );
   }
-  if (identity?.teamIdentifier !== CODEX_TEAM_IDENTIFIER
-    || identity?.designatedRequirement !== CODEX_DESIGNATED_REQUIREMENT) {
+  if (
+    identity?.teamIdentifier !== CODEX_TEAM_IDENTIFIER ||
+    identity?.designatedRequirement !== CODEX_DESIGNATED_REQUIREMENT
+  ) {
     throw bootstrapFailure("BOOTSTRAP_CODE_IDENTITY_INVALID");
   }
   return null;
@@ -371,30 +468,36 @@ function validateMcpRoleGate(env, runtime = {}, argv = process.argv.slice(1)) {
 function assertServiceRoleIsolation(moduleCache = require.cache) {
   const forbidden = Object.keys(moduleCache).filter((filename) => {
     const normalized = filename.replaceAll("\\", "/");
-    return normalized.endsWith("/app/ui-entry.js")
-      || normalized.endsWith("/app/static-server.js")
-      || normalized.endsWith("/app/openclaw-host.js")
-      || normalized.includes("/app/core/openclaw-")
-      || normalized.includes("/app/core/hermes-")
-      || normalized.includes("/app/manage-ui/");
+    return (
+      normalized.endsWith("/app/ui-entry.js") ||
+      normalized.endsWith("/app/static-server.js") ||
+      normalized.endsWith("/app/openclaw-host.js") ||
+      normalized.includes("/app/core/openclaw-") ||
+      normalized.includes("/app/core/hermes-") ||
+      normalized.includes("/app/manage-ui/")
+    );
   });
   if (forbidden.length > 0) {
-    throw new Error(`Service role 隔离失败，forbidden UI/product module 已加载: ${forbidden.join(", ")}`);
+    throw new Error(
+      `Service role 隔离失败，forbidden UI/product module 已加载: ${forbidden.join(", ")}`,
+    );
   }
 }
 
 function assertMcpRoleIsolation(moduleCache = require.cache) {
   const forbidden = Object.keys(moduleCache).filter((filename) => {
     const normalized = filename.replaceAll("\\", "/");
-    return normalized.endsWith("/app/ui-entry.js")
-      || normalized.endsWith("/app/static-server.js")
-      || normalized.endsWith("/app/openclaw-host.js")
-      || normalized.endsWith("/app/agent-service.js")
-      || normalized.endsWith("/app/agent-service/server.js")
-      || normalized.endsWith("/app/agent-service/product-store.js")
-      || normalized.includes("/app/core/openclaw-")
-      || normalized.includes("/app/core/hermes-")
-      || normalized.includes("/app/manage-ui/");
+    return (
+      normalized.endsWith("/app/ui-entry.js") ||
+      normalized.endsWith("/app/static-server.js") ||
+      normalized.endsWith("/app/openclaw-host.js") ||
+      normalized.endsWith("/app/agent-service.js") ||
+      normalized.endsWith("/app/agent-service/server.js") ||
+      normalized.endsWith("/app/agent-service/product-store.js") ||
+      normalized.includes("/app/core/openclaw-") ||
+      normalized.includes("/app/core/hermes-") ||
+      normalized.includes("/app/manage-ui/")
+    );
   });
   if (forbidden.length > 0) {
     throw new Error(`MCP role 隔离失败，forbidden product module 已加载: ${forbidden.join(", ")}`);
@@ -404,15 +507,17 @@ function assertMcpRoleIsolation(moduleCache = require.cache) {
 function assertMcpCryptoRoleIsolation(moduleCache = require.cache) {
   const forbidden = Object.keys(moduleCache).filter((filename) => {
     const normalized = filename.replaceAll("\\", "/");
-    return normalized.endsWith("/app/ui-entry.js")
-      || normalized.endsWith("/app/static-server.js")
-      || normalized.endsWith("/app/openclaw-host.js")
-      || normalized.endsWith("/app/agent-service.js")
-      || normalized.endsWith("/app/agent-service/server.js")
-      || normalized.endsWith("/app/agent-service/product-store.js")
-      || normalized.includes("/app/core/openclaw-")
-      || normalized.includes("/app/core/hermes-")
-      || normalized.includes("/app/manage-ui/");
+    return (
+      normalized.endsWith("/app/ui-entry.js") ||
+      normalized.endsWith("/app/static-server.js") ||
+      normalized.endsWith("/app/openclaw-host.js") ||
+      normalized.endsWith("/app/agent-service.js") ||
+      normalized.endsWith("/app/agent-service/server.js") ||
+      normalized.endsWith("/app/agent-service/product-store.js") ||
+      normalized.includes("/app/core/openclaw-") ||
+      normalized.includes("/app/core/hermes-") ||
+      normalized.includes("/app/manage-ui/")
+    );
   });
   if (forbidden.length > 0) {
     throw new Error(`MCP crypto role 隔离失败，forbidden module 已加载: ${forbidden.join(", ")}`);
@@ -440,42 +545,55 @@ function resolveRole(argv = process.argv.slice(1), env = process.env, runtime) {
 }
 
 function dispatchRole(role, loaders = {}, runtimeMcpBridge = null) {
-  const loadUi = loaders.ui || (() => {
-    const paths = require("./desktop-data-bootstrap").prepareDesktopData(require("electron").app);
-    if (!paths) return null;
-    return require("./ui-entry");
-  });
-  const loadService = loaders.service || (() => {
-    assertServiceRoleIsolation();
-    const serviceModule = require("./agent-service");
-    assertServiceRoleIsolation();
-    // The existing defaultApp-only fixture gate owns its isolated directory.
-    // Do not let a test that replaces HOME fall through to the real account's
-    // selected production root after canonical path resolution is enabled.
-    const fixturePaths = resolveTestRolePaths();
-    if (fixturePaths) {
-      return serviceModule.startAgentServiceProcess({ paths: fixturePaths, electronApp: require("electron").app });
-    }
-    return serviceModule.startAgentServiceProcess();
-  });
-  const loadMcp = loaders.mcp || (() => {
-    assertMcpRoleIsolation();
-    const helperModule = require("./shoggoth-mcp-helper");
-    assertMcpRoleIsolation();
-    return helperModule.startShoggothMcpHelper();
-  });
-  const loadRuntimeMcpRelay = loaders.runtimeMcpRelay || (() => {
-    assertMcpRoleIsolation();
-    const relayModule = require("./runtime-mcp-relay");
-    assertMcpRoleIsolation();
-    return relayModule.startRuntimeMcpRelay(runtimeMcpBridge);
-  });
-  const loadMcpCrypto = loaders.mcpCrypto || (() => {
-    assertMcpCryptoRoleIsolation();
-    const workerModule = require("./mcp-crypto-worker");
-    assertMcpCryptoRoleIsolation();
-    return workerModule.startMcpCryptoWorker();
-  });
+  const loadUi =
+    loaders.ui ||
+    (() => {
+      const paths = require("./desktop-data-bootstrap").prepareDesktopData(require("electron").app);
+      if (!paths) return null;
+      return require("./ui-entry");
+    });
+  const loadService =
+    loaders.service ||
+    (() => {
+      assertServiceRoleIsolation();
+      const serviceModule = require("./agent-service");
+      assertServiceRoleIsolation();
+      // The existing defaultApp-only fixture gate owns its isolated directory.
+      // Do not let a test that replaces HOME fall through to the real account's
+      // selected production root after canonical path resolution is enabled.
+      const fixturePaths = resolveTestRolePaths();
+      if (fixturePaths) {
+        return serviceModule.startAgentServiceProcess({
+          paths: fixturePaths,
+          electronApp: require("electron").app,
+        });
+      }
+      return serviceModule.startAgentServiceProcess();
+    });
+  const loadMcp =
+    loaders.mcp ||
+    (() => {
+      assertMcpRoleIsolation();
+      const helperModule = require("./shoggoth-mcp-helper");
+      assertMcpRoleIsolation();
+      return helperModule.startShoggothMcpHelper();
+    });
+  const loadRuntimeMcpRelay =
+    loaders.runtimeMcpRelay ||
+    (() => {
+      assertMcpRoleIsolation();
+      const relayModule = require("./runtime-mcp-relay");
+      assertMcpRoleIsolation();
+      return relayModule.startRuntimeMcpRelay(runtimeMcpBridge);
+    });
+  const loadMcpCrypto =
+    loaders.mcpCrypto ||
+    (() => {
+      assertMcpCryptoRoleIsolation();
+      const workerModule = require("./mcp-crypto-worker");
+      assertMcpCryptoRoleIsolation();
+      return workerModule.startMcpCryptoWorker();
+    });
   if (role === "ui") return loadUi();
   if (role === "agent-service") return loadService();
   if (role === "mcp") {
@@ -491,16 +609,21 @@ function main(argv, env, runtime, loaders) {
     role = resolveRole(argv, env, runtime);
   } catch (error) {
     if ((env || process.env).NODE_ENV === "test") {
-      try { console.error(`[bootstrap-test] role gate failed: ${error?.message || "unknown"}`); } catch {}
+      try {
+        console.error(`[bootstrap-test] role gate failed: ${error?.message || "unknown"}`);
+      } catch {}
     }
     const code = bootstrapFailureCode(error);
-    throw code.startsWith("BOOTSTRAP_CODE_IDENTITY_") ? bootstrapFailure(code)
+    throw code.startsWith("BOOTSTRAP_CODE_IDENTITY_")
+      ? bootstrapFailure(code)
       : bootstrapFailure("BOOTSTRAP_ROLE_REJECTED", error);
   }
   const dispatch = (runtimeMcpBridge = null) => {
-    const rejectMcpStartup = error => {
+    const rejectMcpStartup = (error) => {
       const publicCode = bootstrapFailureCode(error);
-      const failure = bootstrapFailure(publicCode.startsWith("MCP_HELPER_") ? publicCode : "BOOTSTRAP_MCP_START_FAILED");
+      const failure = bootstrapFailure(
+        publicCode.startsWith("MCP_HELPER_") ? publicCode : "BOOTSTRAP_MCP_START_FAILED",
+      );
       throw markMcpFailureStage(failure, error);
     };
     try {
@@ -522,14 +645,19 @@ function main(argv, env, runtime, loaders) {
     } catch (error) {
       throw bootstrapFailure("BOOTSTRAP_ROLE_REJECTED", error);
     }
-    const openBridge = runtime?.openRuntimeMcpBridge
-      || require("./runtime-mcp-relay").openRuntimeMcpBridge;
+    const openBridge =
+      runtime?.openRuntimeMcpBridge || require("./runtime-mcp-relay").openRuntimeMcpBridge;
     return Promise.resolve()
       .then(() => openBridge(context, runtime?.runtimeMcpBridgeOptions))
       .catch((error) => {
         const code = bootstrapFailureCode(error);
-        if (MCP_AUTH_STORAGE_CODES.includes(code)) throw markMcpFailureStage(bootstrapFailure(code), error, "bridge");
-        throw markMcpFailureStage(bootstrapFailure("BOOTSTRAP_ROLE_REJECTED", error), error, "bridge");
+        if (MCP_AUTH_STORAGE_CODES.includes(code))
+          throw markMcpFailureStage(bootstrapFailure(code), error, "bridge");
+        throw markMcpFailureStage(
+          bootstrapFailure("BOOTSTRAP_ROLE_REJECTED", error),
+          error,
+          "bridge",
+        );
       })
       .then((bridge) => {
         delete actualEnv.SHOGGOTH_RUNTIME_MCP_GATE_FILE;

@@ -2,77 +2,177 @@
 
 const http = require("node:http");
 const { randomBytes, createHmac } = require("node:crypto");
-const { fields, validText, digest, fail, accountAlias, triggerSlug, eventField, watchSetupCommand } = require("./condition-watch-protocol");
+const {
+  fields,
+  validText,
+  digest,
+  fail,
+  accountAlias,
+  triggerSlug,
+  eventField,
+  watchSetupCommand,
+} = require("./condition-watch-protocol");
 const { webhookProviders, githubDocs } = require("./connector-watch-providers");
 const { decodeWebhook, equal, error } = require("./connector-webhook");
 
 const { GmailWatchHistory } = require("./gmail-watch-history");
 const REF = "condition-watch.connectors";
 const setupCommand = watchSetupCommand();
-const id = s => typeof s === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/u.test(s);
-const credential = s => typeof s === "string" && /^[!-~]{8,512}$/u.test(s);
+const id = (s) => typeof s === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/u.test(s);
+const credential = (s) => typeof s === "string" && /^[!-~]{8,512}$/u.test(s);
 const randomKey = () => randomBytes(32).toString("hex");
-const hookPath = key => "/webhooks/connector/" + key;
+const hookPath = (key) => "/webhooks/connector/" + key;
 const socketKinds = ["home-assistant", "mijia", "tessie"];
 const directoryKinds = ["filesystem", "obsidian"];
 const streamKinds = [...directoryKinds, "lark-cli", "agently-mail", "mcp-resource", ...socketKinds];
-const streams = p => streamKinds.includes(p);
+const streams = (p) => streamKinds.includes(p);
 
 function validateGrant(row) {
-  if (!fields(row, ["provider", "profileId", "serverId", "alias"], ["events", "resource", "matchField", "principal", "audience", "secret", "expiresAt", "gmail", "vault"])
-    || !id(row.profileId) || !id(row.serverId) || !accountAlias(row.alias)
-    || !Object.hasOwn(webhookProviders, row.provider) && !streams(row.provider)
-    || row.resource !== undefined && !validText(row.resource, 1024)
-    || row.matchField !== undefined && (!eventField(row.matchField) || !row.resource)
-    || row.secret !== undefined && row.secret !== null && !credential(row.secret)
-    || row.expiresAt !== undefined && (!Number.isSafeInteger(row.expiresAt) || row.expiresAt <= 0)) fail();
+  if (
+    !fields(
+      row,
+      ["provider", "profileId", "serverId", "alias"],
+      [
+        "events",
+        "resource",
+        "matchField",
+        "principal",
+        "audience",
+        "secret",
+        "expiresAt",
+        "gmail",
+        "vault",
+      ],
+    ) ||
+    !id(row.profileId) ||
+    !id(row.serverId) ||
+    !accountAlias(row.alias) ||
+    (!Object.hasOwn(webhookProviders, row.provider) && !streams(row.provider)) ||
+    (row.resource !== undefined && !validText(row.resource, 1024)) ||
+    (row.matchField !== undefined && (!eventField(row.matchField) || !row.resource)) ||
+    (row.secret !== undefined && row.secret !== null && !credential(row.secret)) ||
+    (row.expiresAt !== undefined && (!Number.isSafeInteger(row.expiresAt) || row.expiresAt <= 0))
+  )
+    fail();
   const spec = webhookProviders[row.provider];
   if (row.provider === "github") {
-    if (!/^\d{1,22}$/u.test(row.resource ?? "") || !Array.isArray(row.events) || !row.events.length || row.events.length > 128
-      || row.events.some(x => !triggerSlug(x)) || new Set(row.events).size !== row.events.length) fail();
+    if (
+      !/^\d{1,22}$/u.test(row.resource ?? "") ||
+      !Array.isArray(row.events) ||
+      !row.events.length ||
+      row.events.length > 128 ||
+      row.events.some((x) => !triggerSlug(x)) ||
+      new Set(row.events).size !== row.events.length
+    )
+      fail();
   } else if (row.events !== undefined) fail();
   if (row.provider === "obsidian" ? !validText(row.vault, 200) : row.vault !== undefined) fail();
   if (directoryKinds.includes(row.provider) && !row.resource) fail();
   if (spec?.auth === "canva" && (!row.matchField || !row.resource)) fail();
-  if (spec?.auth === "higgsfield" && (!credential(row.secret) || !/^[a-f0-9-]{36}$/iu.test(row.resource ?? "") && row.resource !== "pending")) fail();
-  if (row.gmail !== undefined && (spec?.auth !== "google" || !row.principal
-    || !fields(row.gmail, ["email","topic","clientId","clientSecret","refreshToken"])
-    || !/^[^\s@]+@[^\s@]+$/u.test(row.gmail.email) || !/^projects\/[A-Za-z0-9_.-]+\/topics\/[A-Za-z0-9_.-]+$/u.test(row.gmail.topic)
-    || ![row.gmail.clientId,row.gmail.clientSecret,row.gmail.refreshToken].every(credential))) fail();
+  if (
+    spec?.auth === "higgsfield" &&
+    (!credential(row.secret) ||
+      (!/^[a-f0-9-]{36}$/iu.test(row.resource ?? "") && row.resource !== "pending"))
+  )
+    fail();
+  if (
+    row.gmail !== undefined &&
+    (spec?.auth !== "google" ||
+      !row.principal ||
+      !fields(row.gmail, ["email", "topic", "clientId", "clientSecret", "refreshToken"]) ||
+      !/^[^\s@]+@[^\s@]+$/u.test(row.gmail.email) ||
+      !/^projects\/[A-Za-z0-9_.-]+\/topics\/[A-Za-z0-9_.-]+$/u.test(row.gmail.topic) ||
+      ![row.gmail.clientId, row.gmail.clientSecret, row.gmail.refreshToken].every(credential))
+  )
+    fail();
   if (spec?.auth === "private-url" && row.secret) fail();
   if (spec?.auth === "plaid") {
     if (!credential(row.secret) || !id(row.principal) || row.audience !== undefined) fail();
   } else if (row.principal !== undefined || row.audience !== undefined) {
-    if (spec?.auth !== "google" || !/^[\w.+-]+@[\w.-]+\.gserviceaccount\.com$/u.test(row.principal ?? "")
-      || !validText(row.audience, 512) || !row.audience.startsWith("https://") || !/^projects\/[^/]+\/subscriptions\/[^/]+$/u.test(row.resource ?? "")) fail();
+    if (
+      spec?.auth !== "google" ||
+      !/^[\w.+-]+@[\w.-]+\.gserviceaccount\.com$/u.test(row.principal ?? "") ||
+      !validText(row.audience, 512) ||
+      !row.audience.startsWith("https://") ||
+      !/^projects\/[^/]+\/subscriptions\/[^/]+$/u.test(row.resource ?? "")
+    )
+      fail();
   }
-  if (["graph", "google", "evernote", "withings", "alert-url", "strava", "highlevel", "fal", "plaid"].includes(spec?.auth) && !row.resource) fail();
+  if (
+    [
+      "graph",
+      "google",
+      "evernote",
+      "withings",
+      "alert-url",
+      "strava",
+      "highlevel",
+      "fal",
+      "plaid",
+    ].includes(spec?.auth) &&
+    !row.resource
+  )
+    fail();
   if (["mcp-resource", "agently-mail"].includes(row.provider) && !row.resource) fail();
   if (socketKinds.includes(row.provider)) {
-    if (!credential(row.secret) || !(row.provider === "tessie" ? /^[A-HJ-NPR-Z0-9]{17}$/u : /^[a-z0-9_]+\.[a-z0-9_]+$/u).test(row.resource ?? "")) fail();
+    if (
+      !credential(row.secret) ||
+      !(row.provider === "tessie" ? /^[A-HJ-NPR-Z0-9]{17}$/u : /^[a-z0-9_]+\.[a-z0-9_]+$/u).test(
+        row.resource ?? "",
+      )
+    )
+      fail();
   } else if (streams(row.provider) && row.secret) fail();
   if (streams(row.provider) && (row.matchField || row.principal || row.expiresAt)) fail();
   return row;
 }
 
 class ConnectorEventWatch {
-  constructor({ secretStore, authority, receive, streamDriver, hasWatch, candidates, now = Date.now, fetchImpl = fetch }) {
-    Object.assign(this, { secretStore, authority, receive, streamDriver, hasWatch, candidates, now, fetchImpl });
-    this.gmail = new GmailWatchHistory({ now, fetchImpl }); this.retryAt = new Map();
+  constructor({
+    secretStore,
+    authority,
+    receive,
+    streamDriver,
+    hasWatch,
+    candidates,
+    now = Date.now,
+    fetchImpl = fetch,
+  }) {
+    Object.assign(this, {
+      secretStore,
+      authority,
+      receive,
+      streamDriver,
+      hasWatch,
+      candidates,
+      now,
+      fetchImpl,
+    });
+    this.gmail = new GmailWatchHistory({ now, fetchImpl });
+    this.retryAt = new Map();
     this.config = { port: 18819, routes: [] };
-    this.closed = true; this.server = null; this.change = Promise.resolve();
+    this.closed = true;
+    this.server = null;
+    this.change = Promise.resolve();
   }
   async open() {
-    this.closed = false; this.lifetime = new AbortController();
+    this.closed = false;
+    this.lifetime = new AbortController();
     const raw = await this.secretStore.get(REF);
     if (this.closed || !raw) return;
     const config = JSON.parse(raw);
-    if (!Array.isArray(config.routes) || config.routes.some(r => !/^[a-f0-9]{64}$/u.test(r.key))) fail("WATCH_UNAVAILABLE");
-    this.config = config; this.#armGmail();
-    if (config.routes.some(r => !streams(r.provider))) this.server = await this.#listen(config.port);
+    if (!Array.isArray(config.routes) || config.routes.some((r) => !/^[a-f0-9]{64}$/u.test(r.key)))
+      fail("WATCH_UNAVAILABLE");
+    this.config = config;
+    this.#armGmail();
+    if (config.routes.some((r) => !streams(r.provider)))
+      this.server = await this.#listen(config.port);
   }
   #write(action) {
-    const next = this.change.then(async () => { if (this.closed) fail("WATCH_UNAVAILABLE"); return action(); });
+    const next = this.change.then(async () => {
+      if (this.closed) fail("WATCH_UNAVAILABLE");
+      return action();
+    });
     this.change = next.catch(() => {});
     return next;
   }
@@ -84,114 +184,229 @@ class ConnectorEventWatch {
   #armGmail() {
     clearTimeout(this.renewTimer);
     if (this.closed) return;
-    const rows = this.config.routes.filter(r => r.gmail && !r.historyExpired && this.#permitted(r));
+    const rows = this.config.routes.filter(
+      (r) => r.gmail && !r.historyExpired && this.#permitted(r),
+    );
     if (!rows.length) return;
-    const due = r => Math.max(this.gmail.nextRenewal(r), this.retryAt.get(r.key) || 0);
-    const row = rows.reduce((a,b) => due(a) < due(b) ? a : b);
-    this.renewTimer = setTimeout(() => {
-      void this.#write(async () => {
-        const current = this.config.routes.find(r => r.key === row.key);
-        if (!current || !this.#permitted(current)) return;
-        try {
-          const metadata = await this.gmail.renew(current, this.lifetime.signal);
-          this.retryAt.delete(row.key);
-          await this.#persist({ ...this.config, routes: this.config.routes.map(r => r === current ? { ...r, ...metadata } : r) });
-        } catch { this.retryAt.set(row.key, this.now() + 300_000); }
-      }).catch(() => {}).finally(() => this.#armGmail());
-    }, Math.max(1000, Math.min(2_147_000_000, due(row) - this.now())));
+    const due = (r) => Math.max(this.gmail.nextRenewal(r), this.retryAt.get(r.key) || 0);
+    const row = rows.reduce((a, b) => (due(a) < due(b) ? a : b));
+    this.renewTimer = setTimeout(
+      () => {
+        void this.#write(async () => {
+          const current = this.config.routes.find((r) => r.key === row.key);
+          if (!current || !this.#permitted(current)) return;
+          try {
+            const metadata = await this.gmail.renew(current, this.lifetime.signal);
+            this.retryAt.delete(row.key);
+            await this.#persist({
+              ...this.config,
+              routes: this.config.routes.map((r) => (r === current ? { ...r, ...metadata } : r)),
+            });
+          } catch {
+            this.retryAt.set(row.key, this.now() + 300_000);
+          }
+        })
+          .catch(() => {})
+          .finally(() => this.#armGmail());
+      },
+      Math.max(1000, Math.min(2_147_000_000, due(row) - this.now())),
+    );
     this.renewTimer.unref();
   }
   configure(input) {
     return this.#write(async () => {
       const { port = this.config.port, grant, remove, inspect } = input;
-      if (!Number.isInteger(port) || port < 1024 || port > 65535 || Number(!!grant) + Number(!!remove) + Number(!!inspect) !== 1) fail();
+      if (
+        !Number.isInteger(port) ||
+        port < 1024 ||
+        port > 65535 ||
+        Number(!!grant) + Number(!!remove) + Number(!!inspect) !== 1
+      )
+        fail();
       const selected = grant ?? remove ?? inspect;
-      if (!grant && (!fields(selected, ["profileId", "alias"]) || !id(selected.profileId) || !accountAlias(selected.alias))) fail();
-      const same = row => row.profileId === selected.profileId && row.alias === selected.alias;
+      if (
+        !grant &&
+        (!fields(selected, ["profileId", "alias"]) ||
+          !id(selected.profileId) ||
+          !accountAlias(selected.alias))
+      )
+        fail();
+      const same = (row) => row.profileId === selected.profileId && row.alias === selected.alias;
       const existing = this.config.routes.find(same);
       if (inspect) {
         if (!existing) fail("WATCH_CONNECTOR_SETUP");
-        return { provider: existing.provider, path: hookPath(existing.key), port: this.config.port,
-          ...(existing.provider === "notion" && existing.secret ? { verificationToken: existing.secret } : {}) };
+        return {
+          provider: existing.provider,
+          path: hookPath(existing.key),
+          port: this.config.port,
+          ...(existing.provider === "notion" && existing.secret
+            ? { verificationToken: existing.secret }
+            : {}),
+        };
       }
       if (remove) {
-        if (existing) await this.#persist({ ...this.config, routes: this.config.routes.filter(row => !same(row)) });
-        if (!this.config.routes.some(row => !streams(row.provider))) await this.#stopHttp();
+        if (existing)
+          await this.#persist({
+            ...this.config,
+            routes: this.config.routes.filter((row) => !same(row)),
+          });
+        if (!this.config.routes.some((row) => !streams(row.provider))) await this.#stopHttp();
         return { removed: !!existing };
       }
       validateGrant(grant);
       const authority = this.authority(grant);
       if (!authority) fail("WATCH_CONNECTOR_SETUP");
       if (existing?.historyExpired) fail("WATCH_GMAIL_HISTORY_EXPIRED");
-      const next = this.config.routes.filter(row => !same(row));
+      const next = this.config.routes.filter((row) => !same(row));
       if (next.length >= 128) fail("WATCH_CAPACITY");
-      if (existing && (existing.provider !== grant.provider || existing.serverId !== grant.serverId || existing.authority !== authority
-        || existing.resource !== grant.resource && !(["graph","higgsfield"].includes(webhookProviders[grant.provider]?.auth) && existing.resource === "pending") || existing.matchField !== grant.matchField || existing.principal !== grant.principal
-        || existing.audience !== grant.audience || existing.gmail?.email !== grant.gmail?.email || existing.gmail?.topic !== grant.gmail?.topic
-        || (grant.provider === "github" && grant.secret && !equal(existing.secret, grant.secret)))) fail("WATCH_CONFLICT");
+      if (
+        existing &&
+        (existing.provider !== grant.provider ||
+          existing.serverId !== grant.serverId ||
+          existing.authority !== authority ||
+          (existing.resource !== grant.resource &&
+            !(
+              ["graph", "higgsfield"].includes(webhookProviders[grant.provider]?.auth) &&
+              existing.resource === "pending"
+            )) ||
+          existing.matchField !== grant.matchField ||
+          existing.principal !== grant.principal ||
+          existing.audience !== grant.audience ||
+          existing.gmail?.email !== grant.gmail?.email ||
+          existing.gmail?.topic !== grant.gmail?.topic ||
+          (grant.provider === "github" && grant.secret && !equal(existing.secret, grant.secret)))
+      )
+        fail("WATCH_CONFLICT");
       if (this.server && port !== this.config.port) fail("WATCH_CONFLICT");
-      const autoSecret = !streams(grant.provider) && !["notion", "asana", "challenge-url", "evernote", "withings", "alert-url", "highlevel", "fal", "canva", "private-url"].includes(webhookProviders[grant.provider]?.auth);
+      const autoSecret =
+        !streams(grant.provider) &&
+        ![
+          "notion",
+          "asana",
+          "challenge-url",
+          "evernote",
+          "withings",
+          "alert-url",
+          "highlevel",
+          "fal",
+          "canva",
+          "private-url",
+        ].includes(webhookProviders[grant.provider]?.auth);
       const secret = grant.secret ?? existing?.secret ?? (autoSecret ? randomKey() : null);
       const row = { ...grant, authority, key: existing?.key ?? randomKey(), secret };
       const candidate = !streams(row.provider) && !this.server ? await this.#listen(port) : null;
       try {
-        if (directoryKinds.includes(row.provider)) row.dirIdentity = await this.streamDriver.directoryIdentity(row, this.lifetime.signal);
-        if (row.gmail) Object.assign(row, await this.gmail.renew({ ...row, cursor: existing?.cursor }, this.lifetime.signal));
+        if (directoryKinds.includes(row.provider))
+          row.dirIdentity = await this.streamDriver.directoryIdentity(row, this.lifetime.signal);
+        if (row.gmail)
+          Object.assign(
+            row,
+            await this.gmail.renew({ ...row, cursor: existing?.cursor }, this.lifetime.signal),
+          );
         await this.#persist({ port, routes: [...next, row] });
+      } catch (e) {
+        if (candidate) await this.#closeHttp(candidate);
+        throw e;
       }
-      catch (e) { if (candidate) await this.#closeHttp(candidate); throw e; }
       if (candidate) this.server = candidate;
-      return { configured: true, port, ...(streams(row.provider) ? {} : { path: hookPath(row.key), secret }) };
+      return {
+        configured: true,
+        port,
+        ...(streams(row.provider) ? {} : { path: hookPath(row.key), secret }),
+      };
     });
   }
   revokeServer(serverId) {
-    if (this.closed || !this.config.routes.some(r => r.serverId === serverId)) return Promise.resolve();
+    if (this.closed || !this.config.routes.some((r) => r.serverId === serverId))
+      return Promise.resolve();
     return this.#write(async () => {
-      await this.#persist({ ...this.config, routes: this.config.routes.filter(r => r.serverId !== serverId) });
-      if (!this.config.routes.some(r => !streams(r.provider))) await this.#stopHttp();
+      await this.#persist({
+        ...this.config,
+        routes: this.config.routes.filter((r) => r.serverId !== serverId),
+      });
+      if (!this.config.routes.some((r) => !streams(r.provider))) await this.#stopHttp();
     });
   }
   async #saveSecret(row, value) {
     await this.#write(async () => {
-      const current = this.config.routes.find(r => r.key === row.key);
-      if (!current || current !== row && !equal(current.secret, value) || current.secret && !equal(current.secret, value)) throw error(401);
-      if (!current.secret) await this.#persist({ ...this.config, routes: this.config.routes.map(r => r === current ? { ...r, secret: value } : r) });
+      const current = this.config.routes.find((r) => r.key === row.key);
+      if (
+        !current ||
+        (current !== row && !equal(current.secret, value)) ||
+        (current.secret && !equal(current.secret, value))
+      )
+        throw error(401);
+      if (!current.secret)
+        await this.#persist({
+          ...this.config,
+          routes: this.config.routes.map((r) => (r === current ? { ...r, secret: value } : r)),
+        });
     });
   }
   #listen(port) {
-    const server = http.createServer({ maxHeaderSize: 12_288, headersTimeout: 10_000, requestTimeout: 20_000 }, (req, res) => {
-      void this.#handle(server, req).then(result => {
-        res.writeHead(result.status, { "content-type": result.type ?? "text/plain", "cache-control": "no-store",
-          "x-content-type-options": "nosniff", ...result.headers }); res.end(result.body ?? "");
-      }, cause => { res.writeHead(cause.status ?? 503, { connection: "close" }).end(); });
-    });
-    server.maxConnections = 32; server.setTimeout(20_000, socket => socket.destroy());
+    const server = http.createServer(
+      { maxHeaderSize: 12_288, headersTimeout: 10_000, requestTimeout: 20_000 },
+      (req, res) => {
+        void this.#handle(server, req).then(
+          (result) => {
+            res.writeHead(result.status, {
+              "content-type": result.type ?? "text/plain",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              ...result.headers,
+            });
+            res.end(result.body ?? "");
+          },
+          (cause) => {
+            res.writeHead(cause.status ?? 503, { connection: "close" }).end();
+          },
+        );
+      },
+    );
+    server.maxConnections = 32;
+    server.setTimeout(20_000, (socket) => socket.destroy());
     return new Promise((resolve, reject) => {
       server.once("error", reject);
-      server.listen(port, "127.0.0.1", () => { server.removeListener("error", reject); resolve(server); });
+      server.listen(port, "127.0.0.1", () => {
+        server.removeListener("error", reject);
+        resolve(server);
+      });
     });
   }
   async #handle(server, req) {
     if (this.closed || server !== this.server) throw error(503);
     const u = new URL(req.url, "http://localhost");
     const key = /^\/webhooks\/connector\/([a-f0-9]{64})$/u.exec(u.pathname)?.[1];
-    const row = key && this.config.routes.find(r => equal(r.key, key) && !streams(r.provider));
+    const row = key && this.config.routes.find((r) => equal(r.key, key) && !streams(r.provider));
     if (!row || !this.#permitted(row)) throw error(404);
     if (Number(req.headers["content-length"]) > 25 * 1024 * 1024) throw error(413);
-    const chunks = []; let size = 0;
+    const chunks = [];
+    let size = 0;
     for await (const chunk of req) {
-      size += chunk.length; if (size > 25 * 1024 * 1024) throw error(413); chunks.push(chunk);
+      size += chunk.length;
+      if (size > 25 * 1024 * 1024) throw error(413);
+      chunks.push(chunk);
     }
     const raw = Buffer.concat(chunks, size);
     if (req.method === "POST" && req.headers["x-shoggoth-probe"]) {
       const nonce = req.headers["x-shoggoth-probe"];
       if (!/^[a-f0-9]{32}$/u.test(nonce) || raw.length) throw error(400);
-      return { status: 204, headers: { "x-shoggoth-watch-proof": createHmac("sha256", row.key).update(nonce).digest("hex") } };
+      return {
+        status: 204,
+        headers: {
+          "x-shoggoth-watch-proof": createHmac("sha256", row.key).update(nonce).digest("hex"),
+        },
+      };
     }
-    const result = await decodeWebhook(row, { method: req.method, query: u.searchParams, headers: req.headers, raw }, this.now(),
-      { saveSecret: value => this.#saveSecret(row, value), fetchImpl: this.fetchImpl });
+    const result = await decodeWebhook(
+      row,
+      { method: req.method, query: u.searchParams, headers: req.headers, raw },
+      this.now(),
+      { saveSecret: (value) => this.#saveSecret(row, value), fetchImpl: this.fetchImpl },
+    );
     if (result.events?.length) {
-      if (this.closed || !this.config.routes.includes(row) || !this.#permitted(row)) throw error(503);
+      if (this.closed || !this.config.routes.includes(row) || !this.#permitted(row))
+        throw error(503);
       for (const event of result.events) {
         if (row.gmail) await this.#gmailEvent(row, event);
         else this.#deliver(row, event);
@@ -201,109 +416,237 @@ class ConnectorEventWatch {
   }
   async #gmailEvent(row, event) {
     await this.#write(async () => {
-      const current = this.config.routes.find(r => r.key === row.key);
+      const current = this.config.routes.find((r) => r.key === row.key);
       if (!current || !this.#permitted(current) || current.historyExpired) throw error(503);
       if (event.data?.emailAddress !== current.gmail.email) throw error(401);
       const b = this.#binding(current, "GMAIL_NEW_MESSAGE");
       let cursor;
       try {
         if (!/^\d{1,30}$/u.test(event.data.historyId)) throw error(400);
-        if (this.hasWatch && !this.hasWatch(b.triggerId)) cursor = BigInt(event.data.historyId) > BigInt(current.cursor) ? event.data.historyId : current.cursor;
-        else cursor = await this.gmail.receive(current, event.data, incoming => {
-          if (!this.#permitted(current) || this.closed) throw error(503);
-          this.#deliver(current, incoming);
-        }, this.lifetime.signal);
+        if (this.hasWatch && !this.hasWatch(b.triggerId))
+          cursor =
+            BigInt(event.data.historyId) > BigInt(current.cursor)
+              ? event.data.historyId
+              : current.cursor;
+        else
+          cursor = await this.gmail.receive(
+            current,
+            event.data,
+            (incoming) => {
+              if (!this.#permitted(current) || this.closed) throw error(503);
+              this.#deliver(current, incoming);
+            },
+            this.lifetime.signal,
+          );
       } catch (e) {
-        if (e.code === "WATCH_GMAIL_HISTORY_EXPIRED") await this.#persist({ ...this.config, routes: this.config.routes.map(r => r === current ? { ...r, historyExpired: true } : r) });
+        if (e.code === "WATCH_GMAIL_HISTORY_EXPIRED")
+          await this.#persist({
+            ...this.config,
+            routes: this.config.routes.map((r) =>
+              r === current ? { ...r, historyExpired: true } : r,
+            ),
+          });
         throw e;
       }
-      if (cursor !== current.cursor) await this.#persist({ ...this.config, routes: this.config.routes.map(r => r === current ? { ...r, cursor } : r) });
+      if (cursor !== current.cursor)
+        await this.#persist({
+          ...this.config,
+          routes: this.config.routes.map((r) => (r === current ? { ...r, cursor } : r)),
+        });
     });
   }
   #deliver(row, event) {
     const b = this.#binding(row, event.slug);
-    this.receive({ id: event.id, slug: event.slug, occurredAt: event.occurredAt ?? this.now(), data: event.data,
-      accountId: b.accountId, userId: b.userId, triggerId: b.triggerId });
+    this.receive({
+      id: event.id,
+      slug: event.slug,
+      occurredAt: event.occurredAt ?? this.now(),
+      data: event.data,
+      accountId: b.accountId,
+      userId: b.userId,
+      triggerId: b.triggerId,
+    });
   }
   #permitted(row) {
-    return !this.closed && this.authority(row) === row.authority && (row.expiresAt ?? Infinity) > this.now();
+    return (
+      !this.closed &&
+      this.authority(row) === row.authority &&
+      (row.expiresAt ?? Infinity) > this.now()
+    );
   }
   #binding(row, slug) {
-    const scope = digest([row.key, row.authority, row.provider, row.profileId, row.alias, row.resource ?? null, ...(row.dirIdentity ? [row.dirIdentity] : [])]);
-    return { scope, accountId: row.serverId, userId: row.profileId, triggerId: digest([scope, slug]),
-      provider: row.provider, mode: row.provider === "agently-mail" ? "long_poll" : streams(row.provider) ? "event_stream" : "webhook" };
+    const scope = digest([
+      row.key,
+      row.authority,
+      row.provider,
+      row.profileId,
+      row.alias,
+      row.resource ?? null,
+      ...(row.dirIdentity ? [row.dirIdentity] : []),
+    ]);
+    return {
+      scope,
+      accountId: row.serverId,
+      userId: row.profileId,
+      triggerId: digest([scope, slug]),
+      provider: row.provider,
+      mode:
+        row.provider === "agently-mail"
+          ? "long_poll"
+          : streams(row.provider)
+            ? "event_stream"
+            : "webhook",
+    };
   }
   #account(profileId, alias) {
-    const row = this.config.routes.find(r => r.profileId === profileId && r.alias === alias && this.#permitted(r));
+    const row = this.config.routes.find(
+      (r) => r.profileId === profileId && r.alias === alias && this.#permitted(r),
+    );
     if (!row) fail("WATCH_CONNECTOR_SETUP");
     return row;
   }
   #events(row, signal) {
-    if (row.gmail) return [{ slug: "GMAIL_NEW_MESSAGE", fields: ["id","threadId","sender","subject","date","snippet"] }];
+    if (row.gmail)
+      return [
+        {
+          slug: "GMAIL_NEW_MESSAGE",
+          fields: ["id", "threadId", "sender", "subject", "date", "snippet"],
+        },
+      ];
     if (streams(row.provider)) return this.streamDriver.catalog(row, signal);
-    return (row.events ?? ["NEW_EVENT"]).map(slug => ({ slug, ...(row.provider === "github" ? { payloadDocs: githubDocs } : {}) }));
+    return (row.events ?? ["NEW_EVENT"]).map((slug) => ({
+      slug,
+      ...(row.provider === "github" ? { payloadDocs: githubDocs } : {}),
+    }));
   }
   async catalog(profileId, { account }, signal) {
     if (!account) {
-      const rows = this.config.routes.filter(row => row.profileId === profileId && this.#permitted(row));
-      return { availableConnectors: this.candidates?.(profileId) ?? [], accounts: rows.map(r => ({ alias: r.alias, provider: r.provider, mode: this.#binding(r, "").mode,
-        ...(r.expiresAt ? { expiresAt: r.expiresAt } : {}) })), setupCommand };
+      const rows = this.config.routes.filter(
+        (row) => row.profileId === profileId && this.#permitted(row),
+      );
+      return {
+        availableConnectors: this.candidates?.(profileId) ?? [],
+        accounts: rows.map((r) => ({
+          alias: r.alias,
+          provider: r.provider,
+          mode: this.#binding(r, "").mode,
+          ...(r.expiresAt ? { expiresAt: r.expiresAt } : {}),
+        })),
+        setupCommand,
+      };
     }
     const row = this.#account(profileId, account);
     const triggers = await this.#events(row, signal);
     this.#account(profileId, account);
-    return { account, provider: row.provider, triggers, ...(row.provider === "github" ? { repositoryId: row.resource } : {}),
-      ...(webhookProviders[row.provider] ? { docs: webhookProviders[row.provider].docs } : {}) };
+    return {
+      account,
+      provider: row.provider,
+      triggers,
+      ...(row.provider === "github" ? { repositoryId: row.resource } : {}),
+      ...(webhookProviders[row.provider] ? { docs: webhookProviders[row.provider].docs } : {}),
+    };
   }
   authorized(watch, binding = watch.binding) {
     try {
       const { account, slug } = watch.definition.source;
       const row = this.#account(watch.target.profileId, account);
-      return this.#binding(row, slug).scope === binding?.scope && (!row.events || row.events.includes(slug));
-    } catch { return false; }
+      return (
+        this.#binding(row, slug).scope === binding?.scope &&
+        (!row.events || row.events.includes(slug))
+      );
+    } catch {
+      return false;
+    }
   }
   isReceiving(watch) {
     if (!this.authorized(watch)) return false;
     const row = this.#account(watch.target.profileId, watch.definition.source.account);
     if (row.gmail && (row.historyExpired || row.gmailExpiresAt <= this.now())) return false;
-    return streams(watch.binding.provider) ? this.streamDriver.receiving(watch.binding.triggerId) : this.server?.listening === true;
+    return streams(watch.binding.provider)
+      ? this.streamDriver.receiving(watch.binding.triggerId)
+      : this.server?.listening === true;
   }
   async preview(watch, signal) {
-    const { account, slug } = watch.definition.source, row = this.#account(watch.target.profileId, account);
-    if (!streams(row.provider) && (!this.server?.listening || ["notion", "asana"].includes(row.provider) && !row.secret)) fail("WATCH_CONNECTOR_SETUP");
+    const { account, slug } = watch.definition.source,
+      row = this.#account(watch.target.profileId, account);
+    if (
+      !streams(row.provider) &&
+      (!this.server?.listening || (["notion", "asana"].includes(row.provider) && !row.secret))
+    )
+      fail("WATCH_CONNECTOR_SETUP");
     if (row.historyExpired) fail("WATCH_GMAIL_HISTORY_EXPIRED");
     if (row.gmail && row.gmailExpiresAt <= this.now()) fail("WATCH_CONNECTOR_SETUP");
-    if (["graph","higgsfield"].includes(webhookProviders[row.provider]?.auth) && row.resource === "pending") fail("WATCH_CONNECTOR_SETUP");
-    if (!(await this.#events(row, signal)).some(event => event.slug === slug)) fail("WATCH_CONNECTOR_EVENT");
+    if (
+      ["graph", "higgsfield"].includes(webhookProviders[row.provider]?.auth) &&
+      row.resource === "pending"
+    )
+      fail("WATCH_CONNECTOR_SETUP");
+    if (!(await this.#events(row, signal)).some((event) => event.slug === slug))
+      fail("WATCH_CONNECTOR_EVENT");
     if (!this.#permitted(row)) fail("WATCH_CONNECTOR_SETUP");
     return this.#binding(row, slug);
   }
   async subscribe(watch, signal, assertCurrent) {
     const next = await this.preview(watch, signal);
-    const prior = watch.test?.ok && watch.test.epoch === watch.epoch && watch.test.expiresAt > this.now() ? watch.test.binding : watch.binding;
+    const prior =
+      watch.test?.ok && watch.test.epoch === watch.epoch && watch.test.expiresAt > this.now()
+        ? watch.test.binding
+        : watch.binding;
     if (prior?.scope !== next.scope) fail("WATCH_TEST_REQUIRED");
     assertCurrent();
     return next;
   }
-  get hasStreams() { return this.config.routes.some(row => streams(row.provider)) || this.streamDriver?.active?.size > 0; }
+  get hasStreams() {
+    return (
+      this.config.routes.some((row) => streams(row.provider)) || this.streamDriver?.active?.size > 0
+    );
+  }
   sync(watches) {
     if (this.closed || !this.streamDriver) return;
     const targets = new Map();
     for (const w of watches) {
       if (w.state !== "enabled" || !streams(w.binding?.provider) || !this.authorized(w)) continue;
-      const slug = w.definition.source.slug, row = this.#account(w.target.profileId, w.definition.source.account);
-      targets.set(w.binding.triggerId, { row, slug, deliver: event => {
-        if (!this.#permitted(row) || !this.config.routes.includes(row)) fail("WATCH_SOURCE_DENIED");
-        this.#deliver(row, { ...event, slug });
-      } });
+      const slug = w.definition.source.slug,
+        row = this.#account(w.target.profileId, w.definition.source.account);
+      targets.set(w.binding.triggerId, {
+        row,
+        slug,
+        deliver: (event) => {
+          if (!this.#permitted(row) || !this.config.routes.includes(row))
+            fail("WATCH_SOURCE_DENIED");
+          this.#deliver(row, { ...event, slug });
+        },
+      });
     }
     this.streamDriver.sync(targets);
   }
-  #closeHttp(server) { return new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }); }
-  async #stopHttp() { const server = this.server; this.server = null; if (server) await this.#closeHttp(server); }
+  #closeHttp(server) {
+    return new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
+  async #stopHttp() {
+    const server = this.server;
+    this.server = null;
+    if (server) await this.#closeHttp(server);
+  }
   async close() {
-    this.closed = true; clearTimeout(this.renewTimer); this.lifetime?.abort(); this.retryAt.clear(); await this.change; await this.#stopHttp(); await this.streamDriver?.close();
+    this.closed = true;
+    clearTimeout(this.renewTimer);
+    this.lifetime?.abort();
+    this.retryAt.clear();
+    await this.change;
+    await this.#stopHttp();
+    await this.streamDriver?.close();
     this.config = { port: 18819, routes: [] };
   }
 }
-module.exports = { ConnectorEventWatch, validateGrant, setupCommand, streamKinds, socketKinds, directoryKinds };
+module.exports = {
+  ConnectorEventWatch,
+  validateGrant,
+  setupCommand,
+  streamKinds,
+  socketKinds,
+  directoryKinds,
+};

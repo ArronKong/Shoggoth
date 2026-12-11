@@ -30,11 +30,15 @@ const src = path.join(root, "app/manage-ui/src/lib/cronOccurrences.ts");
 const esbuild = path.join(root, "app/manage-ui/node_modules/.bin/esbuild");
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cronocc-tz-"));
 const out = path.join(outDir, "cronOccurrences.mjs");
-execFileSync(esbuild, [src, "--bundle", "--format=esm", "--loader:.ts=ts", `--outfile=${out}`], { stdio: "pipe" });
+execFileSync(esbuild, [src, "--bundle", "--format=esm", "--loader:.ts=ts", `--outfile=${out}`], {
+  stdio: "pipe",
+});
 const { occurrencesOnDay, hourlyOccurrencesOnDay } = await import(pathToFileURL(out).href);
 
 const results = [];
-const check = (name, cond) => { results.push({ name, ok: !!cond }); };
+const check = (name, cond) => {
+  results.push({ name, ok: !!cond });
+};
 const DAY = new Date(2026, 6, 15); // 本地(上海) 2026-07-15 周三
 const tzJob = (expr, tz) => ({ id: "j", name: "j", schedule: { kind: "cron", expr, tz } });
 
@@ -49,12 +53,20 @@ const tzJob = (expr, tz) => ({ id: "j", name: "j", schedule: { kind: "cron", exp
 // UTC 周二 23:30 = 上海周三 07:30 —— dow 按 schedule tz 判定
 {
   const occ = occurrencesOnDay(tzJob("30 23 * * 2", "UTC"), DAY); // dow=2 = UTC 的周二
-  check("跨日 dow 按 tz 判定：本地周三 07:30 出现", occ.count === 1 && new Date(occ.times[0]).getHours() === 7 && new Date(occ.times[0]).getMinutes() === 30);
+  check(
+    "跨日 dow 按 tz 判定：本地周三 07:30 出现",
+    occ.count === 1 &&
+      new Date(occ.times[0]).getHours() === 7 &&
+      new Date(occ.times[0]).getMinutes() === 30,
+  );
 }
 // 同 tz（Asia/Shanghai 显式声明）与无 tz 行为一致
 {
   const withTz = occurrencesOnDay(tzJob("0 9 * * *", "Asia/Shanghai"), DAY);
-  const noTz = occurrencesOnDay({ id: "j", name: "j", schedule: { kind: "cron", expr: "0 9 * * *" } }, DAY);
+  const noTz = occurrencesOnDay(
+    { id: "j", name: "j", schedule: { kind: "cron", expr: "0 9 * * *" } },
+    DAY,
+  );
   check("同 tz 声明与本地一致", withTz.count === noTz.count && withTz.times[0] === noTz.times[0]);
 }
 // 非法 tz 回退本地解释（fail-soft，不抛）

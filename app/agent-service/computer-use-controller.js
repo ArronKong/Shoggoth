@@ -20,14 +20,47 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES = 36 * 1024;
 const TAKEOVER_TOLERANCE_SECONDS = 2;
 const ALLOWED_CUA_TOOLS = Object.freeze([
-  "start_session", "end_session", "list_apps", "list_windows", "get_window_state",
-  "bring_to_front", "click", "double_click", "drag", "type_text", "press_key",
-  "hotkey", "scroll",
+  "start_session",
+  "end_session",
+  "list_apps",
+  "list_windows",
+  "get_window_state",
+  "bring_to_front",
+  "click",
+  "double_click",
+  "drag",
+  "type_text",
+  "press_key",
+  "hotkey",
+  "scroll",
 ]);
 const SAFE_KEYS = new Set([
-  "return", "tab", "escape", "backspace", "delete", "up", "down", "left", "right",
-  "home", "end", "pageup", "pagedown", "space", "f1", "f2", "f3", "f4", "f5",
-  "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+  "return",
+  "tab",
+  "escape",
+  "backspace",
+  "delete",
+  "up",
+  "down",
+  "left",
+  "right",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "space",
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
 ]);
 const SAFE_MODIFIERS = new Set(["cmd", "shift", "option", "alt", "ctrl", "fn"]);
 
@@ -38,7 +71,10 @@ function computerError(code, message = "Computer Use 暂时不可用") {
 function removePrivateTree(target) {
   const stat = lstatIfExists(target);
   if (!stat) return;
-  if (stat.isSymbolicLink()) { fs.unlinkSync(target); return; }
+  if (stat.isSymbolicLink()) {
+    fs.unlinkSync(target);
+    return;
+  }
   if (stat.isDirectory()) {
     for (const name of fs.readdirSync(target)) removePrivateTree(path.join(target, name));
     fs.rmdirSync(target);
@@ -70,12 +106,20 @@ function sha256File(target) {
 
 function validateDriverBinary(binaryPath, manifest) {
   const stat = lstatIfExists(binaryPath);
-  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1
-    || (stat.mode & 0o111) === 0 || !manifest || manifest.version !== "0.22.0"
-    || manifest.contractVersion !== "0.7.0"
-    || !Number.isSafeInteger(manifest.binarySizeBytes) || stat.size !== manifest.binarySizeBytes
-    || !/^[a-f0-9]{64}$/u.test(manifest.binarySha256)
-    || sha256File(binaryPath) !== manifest.binarySha256) {
+  if (
+    !stat ||
+    stat.isSymbolicLink() ||
+    !stat.isFile() ||
+    stat.nlink !== 1 ||
+    (stat.mode & 0o111) === 0 ||
+    !manifest ||
+    manifest.version !== "0.22.0" ||
+    manifest.contractVersion !== "0.7.0" ||
+    !Number.isSafeInteger(manifest.binarySizeBytes) ||
+    stat.size !== manifest.binarySizeBytes ||
+    !/^[a-f0-9]{64}$/u.test(manifest.binarySha256) ||
+    sha256File(binaryPath) !== manifest.binarySha256
+  ) {
     throw computerError("COMPUTER_DRIVER_INVALID", "Computer Use Driver 完整性校验失败");
   }
 }
@@ -117,14 +161,19 @@ function parseStructured(result, code = "COMPUTER_DRIVER_RESPONSE_INVALID") {
     if (/permission|accessibility|screen_record/i.test(upstream)) {
       throw computerError("COMPUTER_PERMISSION_REQUIRED", "Computer Use 需要系统权限");
     }
-    if (/outside_manifest|resource/i.test(upstream)) throw computerError("COMPUTER_TARGET_FORBIDDEN");
+    if (/outside_manifest|resource/i.test(upstream))
+      throw computerError("COMPUTER_TARGET_FORBIDDEN");
     throw computerError("COMPUTER_ACTION_FAILED");
   }
   if (typeof result.structuredJson !== "string" || result.structuredJson.length > 2 * 1024 * 1024) {
     throw computerError(code);
   }
   let value;
-  try { value = JSON.parse(result.structuredJson); } catch { throw computerError(code); }
+  try {
+    value = JSON.parse(result.structuredJson);
+  } catch {
+    throw computerError(code);
+  }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw computerError(code);
   return value;
 }
@@ -135,11 +184,14 @@ function normalizePublic(value, state = { nodes: 0 }, depth = 0) {
   if (value === null || typeof value === "boolean" || typeof value === "number") return value;
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "string") return boundedString(value, 4096);
-  if (Array.isArray(value)) return value.slice(0, 300).map((entry) => normalizePublic(entry, state, depth + 1));
+  if (Array.isArray(value))
+    return value.slice(0, 300).map((entry) => normalizePublic(entry, state, depth + 1));
   if (typeof value !== "object") return null;
-  return Object.fromEntries(Object.entries(value).slice(0, 100).map(([key, entry]) => (
-    [boundedString(key, 128), normalizePublic(entry, state, depth + 1)]
-  )));
+  return Object.fromEntries(
+    Object.entries(value)
+      .slice(0, 100)
+      .map(([key, entry]) => [boundedString(key, 128), normalizePublic(entry, state, depth + 1)]),
+  );
 }
 
 function isSecureElement(element) {
@@ -163,9 +215,13 @@ function publicSession(record) {
 
 class ComputerUseController {
   constructor(options = {}) {
-    if (!options.paths?.computerEphemeralDir || !options.paths?.computerArtifactsDir
-      || !options.paths?.trustedRoot || !path.isAbsolute(options.binaryPath || "")
-      || typeof options.isAuthorized !== "function") {
+    if (
+      !options.paths?.computerEphemeralDir ||
+      !options.paths?.computerArtifactsDir ||
+      !options.paths?.trustedRoot ||
+      !path.isAbsolute(options.binaryPath || "") ||
+      typeof options.isAuthorized !== "function"
+    ) {
       throw new TypeError("ComputerUseController 配置无效");
     }
     this.paths = options.paths;
@@ -200,38 +256,60 @@ class ComputerUseController {
         removePrivateTree(path.join(this.paths.computerEphemeralDir, name));
       }
     } catch (error) {
-      this.availabilityCode = typeof error?.code === "string" && error.code.startsWith("COMPUTER_")
-        ? error.code : "COMPUTER_DRIVER_UNAVAILABLE";
+      this.availabilityCode =
+        typeof error?.code === "string" && error.code.startsWith("COMPUTER_")
+          ? error.code
+          : "COMPUTER_DRIVER_UNAVAILABLE";
     }
     clearInterval(this.timer);
-    this.timer = setInterval(() => { void this.reconcile().catch(() => {}); }, 1000);
+    this.timer = setInterval(() => {
+      void this.reconcile().catch(() => {});
+    }, 1000);
     this.timer.unref?.();
     return this;
   }
 
   async reconcile() {
-    await Promise.allSettled([...this.sessions.values()].map(async record => {
-      if (!this.opened || !this.isAuthorized(record) || ["failed", "close_failed"].includes(record.status)) {
-        return this.#closeRecord(record);
-      }
-      // Reclaim idle workers without ending the task's authorized session.
-      // An in-flight operation owns the worker until its outcome is settled.
-      if (!record.busy && !record.closing && !record.maintenance && record.driver
-        && this.now() - record.lastUsedAt >= WORKER_IDLE_MS) {
-        record.maintenance = this.#stopWorker(record).catch(error => {
-          record.status = "failed";
-          record.pauseReason = "driver_shutdown_failed";
-          throw error;
-        });
-        try { await record.maintenance; } finally { record.maintenance = null; }
-      }
-    }));
+    await Promise.allSettled(
+      [...this.sessions.values()].map(async (record) => {
+        if (
+          !this.opened ||
+          !this.isAuthorized(record) ||
+          ["failed", "close_failed"].includes(record.status)
+        ) {
+          return this.#closeRecord(record);
+        }
+        // Reclaim idle workers without ending the task's authorized session.
+        // An in-flight operation owns the worker until its outcome is settled.
+        if (
+          !record.busy &&
+          !record.closing &&
+          !record.maintenance &&
+          record.driver &&
+          this.now() - record.lastUsedAt >= WORKER_IDLE_MS
+        ) {
+          record.maintenance = this.#stopWorker(record).catch((error) => {
+            record.status = "failed";
+            record.pauseReason = "driver_shutdown_failed";
+            throw error;
+          });
+          try {
+            await record.maintenance;
+          } finally {
+            record.maintenance = null;
+          }
+        }
+      }),
+    );
   }
 
   #assertCurrent(record) {
     this.#assertOpen();
-    if (this.sessions.get(record.id) !== record || record.closing
-      || !["starting", "ready", "paused"].includes(record.status)) {
+    if (
+      this.sessions.get(record.id) !== record ||
+      record.closing ||
+      !["starting", "ready", "paused"].includes(record.status)
+    ) {
       throw computerError("COMPUTER_SESSION_NOT_FOUND");
     }
     if (!this.isAuthorized(record)) throw computerError("COMPUTER_SESSION_FORBIDDEN");
@@ -249,13 +327,24 @@ class ComputerUseController {
   async #loadSdk() {
     if (this.sdk) return this.sdk;
     let sdk;
-    try { sdk = await this.sdkLoader(); } catch { throw computerError("COMPUTER_DRIVER_UNAVAILABLE"); }
+    try {
+      sdk = await this.sdkLoader();
+    } catch {
+      throw computerError("COMPUTER_DRIVER_UNAVAILABLE");
+    }
     const required = [
-      "CuaDriver", "RuntimeAuthorizationOptions", "ConfiguredDriverOptions",
-      "PrivateWorkerOptions", "EmbeddedEnvironmentVariable", "SessionPermissionMode",
-      "StartSessionInput", "EndSessionInput", "currentMacOsPermissionStatus",
+      "CuaDriver",
+      "RuntimeAuthorizationOptions",
+      "ConfiguredDriverOptions",
+      "PrivateWorkerOptions",
+      "EmbeddedEnvironmentVariable",
+      "SessionPermissionMode",
+      "StartSessionInput",
+      "EndSessionInput",
+      "currentMacOsPermissionStatus",
     ];
-    if (!sdk || required.some((name) => !sdk[name])) throw computerError("COMPUTER_DRIVER_UNAVAILABLE");
+    if (!sdk || required.some((name) => !sdk[name]))
+      throw computerError("COMPUTER_DRIVER_UNAVAILABLE");
     this.sdk = sdk;
     return sdk;
   }
@@ -268,7 +357,10 @@ class ComputerUseController {
       const value = this.permissionStatus
         ? await this.permissionStatus()
         : sdk.currentMacOsPermissionStatus();
-      if (typeof value?.accessibility !== "boolean" || typeof value?.screenRecording !== "boolean") {
+      if (
+        typeof value?.accessibility !== "boolean" ||
+        typeof value?.screenRecording !== "boolean"
+      ) {
         throw new TypeError("invalid permission status");
       }
       return {
@@ -285,8 +377,11 @@ class ComputerUseController {
     let permissions;
     let reason = this.availabilityCode;
     if (!reason) {
-      try { permissions = await this.#permissions(); }
-      catch (error) { reason = error.code; }
+      try {
+        permissions = await this.#permissions();
+      } catch (error) {
+        reason = error.code;
+      }
     }
     if (reason) {
       return {
@@ -313,8 +408,11 @@ class ComputerUseController {
     if (typeof sdk.requestMacOsPermissions !== "function") {
       throw computerError("COMPUTER_DRIVER_UNAVAILABLE");
     }
-    try { await sdk.requestMacOsPermissions(); }
-    catch { throw computerError("COMPUTER_PERMISSION_REQUEST_FAILED"); }
+    try {
+      await sdk.requestMacOsPermissions();
+    } catch {
+      throw computerError("COMPUTER_PERMISSION_REQUEST_FAILED");
+    }
     // Prompting and checking must share the host that spawns private workers.
     // A prompt's return value is not proof that macOS has applied the grant.
     return this.#permissions();
@@ -331,7 +429,8 @@ class ComputerUseController {
   #record(sessionId, profileId, workRunId = undefined) {
     this.#assertOpen();
     const record = this.sessions.get(sessionId);
-    if (!record || record.profileId !== profileId) throw computerError("COMPUTER_SESSION_NOT_FOUND");
+    if (!record || record.profileId !== profileId)
+      throw computerError("COMPUTER_SESSION_NOT_FOUND");
     if (workRunId !== undefined && record.workRunId !== workRunId) {
       throw computerError("COMPUTER_SESSION_FORBIDDEN");
     }
@@ -341,37 +440,65 @@ class ComputerUseController {
 
   async create(input) {
     this.#assertAvailable();
-    if (!input || !SAFE_ID.test(input.profileId || "") || !SAFE_ID.test(input.workRunId || "")
-      || !Array.isArray(input.allowedApplications) || input.allowedApplications.length < 1
-      || input.allowedApplications.length > 8
-      || input.allowedApplications.some(value => !BUNDLE_ID.test(value))
-      || new Set(input.allowedApplications).size !== input.allowedApplications.length) {
+    if (
+      !input ||
+      !SAFE_ID.test(input.profileId || "") ||
+      !SAFE_ID.test(input.workRunId || "") ||
+      !Array.isArray(input.allowedApplications) ||
+      input.allowedApplications.length < 1 ||
+      input.allowedApplications.length > 8 ||
+      input.allowedApplications.some((value) => !BUNDLE_ID.test(value)) ||
+      new Set(input.allowedApplications).size !== input.allowedApplications.length
+    ) {
       throw computerError("COMPUTER_ARGUMENTS_INVALID");
     }
     if (this.sessions.size >= this.maxSessions) throw computerError("COMPUTER_SESSION_CAPACITY");
     const id = this.randomUUID();
-    if (!SAFE_ID.test(id) || this.sessions.has(id)) throw computerError("COMPUTER_SESSION_CAPACITY");
-    const createdAt = this.now(), sessionRoot = path.join(this.paths.computerEphemeralDir, id);
+    if (!SAFE_ID.test(id) || this.sessions.has(id))
+      throw computerError("COMPUTER_SESSION_CAPACITY");
+    const createdAt = this.now(),
+      sessionRoot = path.join(this.paths.computerEphemeralDir, id);
     const record = {
-      id, profileId: input.profileId, workRunId: input.workRunId,
-      allowedApplications: [...input.allowedApplications], status: "starting", pauseReason: null,
-      createdAt, updatedAt: createdAt, sessionRoot,
-      manifestPath: path.join(sessionRoot, "capabilities.yaml"), sessionLabel: `shoggoth-${id}`,
-      driver: null, sdk: null, snapshot: null, idleSeconds: this.getSystemIdleTime(),
-      lastUsedAt: createdAt, driverExpiresAt: null, busy: true, closing: null, maintenance: null,
+      id,
+      profileId: input.profileId,
+      workRunId: input.workRunId,
+      allowedApplications: [...input.allowedApplications],
+      status: "starting",
+      pauseReason: null,
+      createdAt,
+      updatedAt: createdAt,
+      sessionRoot,
+      manifestPath: path.join(sessionRoot, "capabilities.yaml"),
+      sessionLabel: `shoggoth-${id}`,
+      driver: null,
+      sdk: null,
+      snapshot: null,
+      idleSeconds: this.getSystemIdleTime(),
+      lastUsedAt: createdAt,
+      driverExpiresAt: null,
+      busy: true,
+      closing: null,
+      maintenance: null,
     };
     // Reserve capacity and ownership before any asynchronous startup work.
     this.sessions.set(id, record);
     let release, failure;
-    record.pending = new Promise(resolve => { release = resolve; });
+    record.pending = new Promise((resolve) => {
+      release = resolve;
+    });
     try {
       this.#assertCurrent(record);
       await this.#ensureWorker(record);
       this.#assertCurrent(record);
       if (record.status === "starting") record.status = "ready";
       return publicSession(record);
-    } catch (error) { failure = error; }
-    finally { record.busy = false; record.pending = null; release(); }
+    } catch (error) {
+      failure = error;
+    } finally {
+      record.busy = false;
+      record.pending = null;
+      release();
+    }
     await this.#closeRecord(record).catch(() => {});
     if (typeof failure?.code === "string" && failure.code.startsWith("COMPUTER_")) throw failure;
     throw computerError("COMPUTER_DRIVER_START_FAILED");
@@ -380,23 +507,31 @@ class ComputerUseController {
   async #ensureWorker(record) {
     await record.maintenance;
     this.#assertCurrent(record);
-    if (record.driver && (this.now() + DRIVER_RENEW_MARGIN_MS >= record.driverExpiresAt
-      || this.now() - record.lastUsedAt >= WORKER_IDLE_MS)) {
+    if (
+      record.driver &&
+      (this.now() + DRIVER_RENEW_MARGIN_MS >= record.driverExpiresAt ||
+        this.now() - record.lastUsedAt >= WORKER_IDLE_MS)
+    ) {
       await this.#stopWorker(record);
       this.#assertCurrent(record);
     }
     const permissions = await this.#permissions();
     this.#assertCurrent(record);
     if (!permissions.accessibility || !permissions.screenRecording) {
-      throw computerError("COMPUTER_PERMISSION_REQUIRED", "请先在 Shoggoth 设置中授予辅助功能和屏幕录制权限");
+      throw computerError(
+        "COMPUTER_PERMISSION_REQUIRED",
+        "请先在 Shoggoth 设置中授予辅助功能和屏幕录制权限",
+      );
     }
     if (record.driver) return;
     const sdk = await this.#loadSdk();
     this.#assertCurrent(record);
     ensurePrivateDirectoryTree(record.sessionRoot, this.paths.trustedRoot);
-    atomicWritePrivateFile(record.manifestPath, `${JSON.stringify(
-      makeCapabilityManifest(record.allowedApplications), null, 2,
-    )}\n`, { trustedRoot: this.paths.trustedRoot });
+    atomicWritePrivateFile(
+      record.manifestPath,
+      `${JSON.stringify(makeCapabilityManifest(record.allowedApplications), null, 2)}\n`,
+      { trustedRoot: this.paths.trustedRoot },
+    );
     const authorization = sdk.RuntimeAuthorizationOptions.new({
       allowedModes: [sdk.SessionPermissionMode.Bounded],
       compatibilityMode: sdk.SessionPermissionMode.Bounded,
@@ -407,18 +542,35 @@ class ComputerUseController {
     });
     record.sdk = sdk;
     record.driverExpiresAt = this.now() + DRIVER_GRANT_SECONDS * 1000;
-    record.driver = sdk.CuaDriver.createPrivateWorker(sdk.PrivateWorkerOptions.new({
-      binaryPath: this.binaryPath, hostBundleId: this.hostBundleId,
-      startupTimeoutMs: 10_000n, shutdownTimeoutMs: 3_000n,
-      configuredDriver: sdk.ConfiguredDriverOptions.new({ claudeCodeCompatibility: false, authorization }),
-      environment: [sdk.EmbeddedEnvironmentVariable.new({ name: "CUA_DRIVER_RS_TELEMETRY_ENABLED", value: "false" })],
-      inheritStderr: process.env.NODE_ENV === "test",
-    }));
+    record.driver = sdk.CuaDriver.createPrivateWorker(
+      sdk.PrivateWorkerOptions.new({
+        binaryPath: this.binaryPath,
+        hostBundleId: this.hostBundleId,
+        startupTimeoutMs: 10_000n,
+        shutdownTimeoutMs: 3_000n,
+        configuredDriver: sdk.ConfiguredDriverOptions.new({
+          claudeCodeCompatibility: false,
+          authorization,
+        }),
+        environment: [
+          sdk.EmbeddedEnvironmentVariable.new({
+            name: "CUA_DRIVER_RS_TELEMETRY_ENABLED",
+            value: "false",
+          }),
+        ],
+        inheritStderr: process.env.NODE_ENV === "test",
+      }),
+    );
     const metadata = await record.driver.metadata();
     this.#assertCurrent(record);
-    if (!metadata || metadata.driverVersion !== (this.binaryManifest?.version || "0.22.0")
-      || metadata.contractVersion !== (this.binaryManifest?.contractVersion || "0.7.0")
-      || metadata.embedded !== true || !Number.isSafeInteger(metadata.pid) || metadata.pid <= 0) {
+    if (
+      !metadata ||
+      metadata.driverVersion !== (this.binaryManifest?.version || "0.22.0") ||
+      metadata.contractVersion !== (this.binaryManifest?.contractVersion || "0.7.0") ||
+      metadata.embedded !== true ||
+      !Number.isSafeInteger(metadata.pid) ||
+      metadata.pid <= 0
+    ) {
       throw computerError("COMPUTER_DRIVER_INVALID");
     }
     await record.driver.startSession(sdk.StartSessionInput.new({ session: record.sessionLabel }));
@@ -430,9 +582,15 @@ class ComputerUseController {
     record.snapshot = null;
     const driver = record.driver;
     if (!driver) return;
-    try { await driver.endSession(record.sdk.EndSessionInput.new({ session: record.sessionLabel })); } catch {}
+    try {
+      await driver.endSession(record.sdk.EndSessionInput.new({ session: record.sessionLabel }));
+    } catch {}
     // Do not replace a worker or release capacity until its exit is confirmed.
-    try { await driver.shutdown(); } catch { throw computerError("COMPUTER_DRIVER_SHUTDOWN_FAILED"); }
+    try {
+      await driver.shutdown();
+    } catch {
+      throw computerError("COMPUTER_DRIVER_SHUTDOWN_FAILED");
+    }
     record.driver = null;
     record.driverExpiresAt = null;
   }
@@ -442,11 +600,17 @@ class ComputerUseController {
     if (record.busy) throw computerError("COMPUTER_SESSION_BUSY");
     record.busy = true;
     let release;
-    record.pending = new Promise(resolve => { release = resolve; });
+    record.pending = new Promise((resolve) => {
+      release = resolve;
+    });
     try {
-      try { await this.#ensureWorker(record); }
-      catch (error) {
-        if (!record.closing) { record.status = "failed"; record.pauseReason = "driver_failed"; }
+      try {
+        await this.#ensureWorker(record);
+      } catch (error) {
+        if (!record.closing) {
+          record.status = "failed";
+          record.pauseReason = "driver_failed";
+        }
         if (typeof error?.code === "string" && error.code.startsWith("COMPUTER_")) throw error;
         throw computerError("COMPUTER_DRIVER_START_FAILED");
       }
@@ -456,8 +620,10 @@ class ComputerUseController {
     } catch (error) {
       if (["COMPUTER_PERMISSION_REQUIRED", "COMPUTER_SESSION_FORBIDDEN"].includes(error?.code)) {
         void this.#closeRecord(record).catch(() => {});
-      } else if (!["ready", "paused", "closing", "close_failed"].includes(record.status)
-        || error?.code === "COMPUTER_DRIVER_SHUTDOWN_FAILED") {
+      } else if (
+        !["ready", "paused", "closing", "close_failed"].includes(record.status) ||
+        error?.code === "COMPUTER_DRIVER_SHUTDOWN_FAILED"
+      ) {
         record.status = "failed";
         record.pauseReason = "driver_failed";
         record.snapshot = null;
@@ -474,7 +640,9 @@ class ComputerUseController {
   async #call(record, name, args) {
     this.#assertCurrent(record);
     let result;
-    try { result = await record.driver.callTool(name, JSON.stringify(args)); } catch {
+    try {
+      result = await record.driver.callTool(name, JSON.stringify(args));
+    } catch {
       record.status = "failed";
       record.pauseReason = "driver_crashed";
       record.snapshot = null;
@@ -485,9 +653,12 @@ class ComputerUseController {
       return { result, value: parseStructured(result) };
     } catch (error) {
       if (error?.code === "COMPUTER_PERMISSION_REQUIRED") {
-        Promise.resolve(this.closeSession({
-          sessionId: record.id, profileId: record.profileId,
-        })).catch(() => {});
+        Promise.resolve(
+          this.closeSession({
+            sessionId: record.id,
+            profileId: record.profileId,
+          }),
+        ).catch(() => {});
       }
       throw error;
     }
@@ -499,12 +670,13 @@ class ComputerUseController {
       throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
     }
     const allow = new Set(record.allowedApplications);
-    return value.apps.filter((app) => app && allow.has(app.bundle_id)
-      && Number.isSafeInteger(app.pid) && app.pid >= 0);
+    return value.apps.filter(
+      (app) => app && allow.has(app.bundle_id) && Number.isSafeInteger(app.pid) && app.pid >= 0,
+    );
   }
 
   async applicationList(input) {
-    return this.#withSession(input, async record => {
+    return this.#withSession(input, async (record) => {
       const apps = await this.#allowedApps(record);
       return {
         sessionId: record.id,
@@ -521,17 +693,24 @@ class ComputerUseController {
 
   async #allowedWindows(record, onScreenOnly = false) {
     const apps = await this.#allowedApps(record);
-    const pids = new Set(apps.filter((app) => app.running === true && app.pid > 0).map((app) => app.pid));
+    const pids = new Set(
+      apps.filter((app) => app.running === true && app.pid > 0).map((app) => app.pid),
+    );
     const { value } = await this.#call(record, "list_windows", { on_screen_only: onScreenOnly });
     if (!Array.isArray(value.windows) || value.windows.length > 10_000) {
       throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
     }
-    return value.windows.filter((window) => window && pids.has(window.pid)
-      && Number.isSafeInteger(window.window_id) && window.window_id >= 0);
+    return value.windows.filter(
+      (window) =>
+        window &&
+        pids.has(window.pid) &&
+        Number.isSafeInteger(window.window_id) &&
+        window.window_id >= 0,
+    );
   }
 
   async windowList(input) {
-    return this.#withSession(input, async record => {
+    return this.#withSession(input, async (record) => {
       const windows = await this.#allowedWindows(record, input.onScreenOnly === true);
       return {
         sessionId: record.id,
@@ -558,7 +737,7 @@ class ComputerUseController {
   }
 
   async snapshot(input, { textOnly = false, projectImage = null } = {}) {
-    return this.#withSession(input, async record => {
+    return this.#withSession(input, async (record) => {
       if (this.isScreenLocked()) {
         this.#pause(record, "screen_locked");
         throw computerError("COMPUTER_SCREEN_LOCKED");
@@ -573,8 +752,11 @@ class ComputerUseController {
         max_depth: 20,
         include_screenshot: !textOnly,
       });
-      if (!Array.isArray(value.elements) || value.elements.length > MAX_ELEMENTS
-        || typeof value.snapshot_id !== "string") {
+      if (
+        !Array.isArray(value.elements) ||
+        value.elements.length > MAX_ELEMENTS ||
+        typeof value.snapshot_id !== "string"
+      ) {
         throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
       }
       const revision = this.randomUUID();
@@ -605,7 +787,9 @@ class ComputerUseController {
       };
       record.updatedAt = this.now();
       record.idleSeconds = this.getSystemIdleTime();
-      const image = textOnly ? null : await this.#storeSnapshotImage(record, result.images, projectImage);
+      const image = textOnly
+        ? null
+        : await this.#storeSnapshotImage(record, result.images, projectImage);
       return {
         sessionId: record.id,
         snapshotRevision: revision,
@@ -622,19 +806,40 @@ class ComputerUseController {
   async #storeSnapshotImage(record, images, projectImage = null) {
     if (!Array.isArray(images) || images.length === 0) return null;
     let source = images[0];
-    if (!source || !["image/png", "image/jpeg"].includes(source.mimeType)
-      || typeof source.dataBase64 !== "string") throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
+    if (
+      !source ||
+      !["image/png", "image/jpeg"].includes(source.mimeType) ||
+      typeof source.dataBase64 !== "string"
+    )
+      throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
     let data = Buffer.from(source.dataBase64, "base64");
-    if (data.length === 0 || data.length > MAX_IMAGE_BYTES
-      || data.toString("base64") !== source.dataBase64) throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
+    if (
+      data.length === 0 ||
+      data.length > MAX_IMAGE_BYTES ||
+      data.toString("base64") !== source.dataBase64
+    )
+      throw computerError("COMPUTER_DRIVER_RESPONSE_INVALID");
     if (projectImage) {
       try {
         const safe = await projectImage({ mimeType: source.mimeType, data: source.dataBase64 });
-        if (safe?.mimeType !== "image/png" || !Buffer.isBuffer(safe.data) || !safe.data.length || safe.data.length > MAX_IMAGE_BYTES) return null;
-        data = safe.data; source = { mimeType: safe.mimeType };
-      } catch { return null; }
+        if (
+          safe?.mimeType !== "image/png" ||
+          !Buffer.isBuffer(safe.data) ||
+          !safe.data.length ||
+          safe.data.length > MAX_IMAGE_BYTES
+        )
+          return null;
+        data = safe.data;
+        source = { mimeType: safe.mimeType };
+      } catch {
+        return null;
+      }
     }
-    const directoryName = crypto.createHash("sha256").update(record.profileId).digest("hex").slice(0, 32);
+    const directoryName = crypto
+      .createHash("sha256")
+      .update(record.profileId)
+      .digest("hex")
+      .slice(0, 32);
     const directory = path.join(this.paths.computerArtifactsDir, directoryName);
     ensurePrivateDirectoryTree(directory, this.paths.trustedRoot);
     const artifactId = this.randomUUID();
@@ -645,8 +850,13 @@ class ComputerUseController {
     let thumbnail = null;
     if (this.imageTransformer) {
       const transformed = await this.imageTransformer({ data, mimeType: source.mimeType });
-      if (!transformed || transformed.mimeType !== "image/jpeg" || !Buffer.isBuffer(transformed.data)
-        || transformed.data.length === 0 || transformed.data.length > MAX_THUMBNAIL_BYTES) {
+      if (
+        !transformed ||
+        transformed.mimeType !== "image/jpeg" ||
+        !Buffer.isBuffer(transformed.data) ||
+        transformed.data.length === 0 ||
+        transformed.data.length > MAX_THUMBNAIL_BYTES
+      ) {
         throw computerError("COMPUTER_IMAGE_TRANSFORM_FAILED");
       }
       thumbnail = transformed.data.toString("base64");
@@ -655,7 +865,11 @@ class ComputerUseController {
     }
     return {
       mimeType: source.mimeType,
-      thumbnailMimeType: thumbnail ? (this.imageTransformer ? "image/jpeg" : source.mimeType) : null,
+      thumbnailMimeType: thumbnail
+        ? this.imageTransformer
+          ? "image/jpeg"
+          : source.mimeType
+        : null,
       thumbnail,
       artifact: {
         id: artifactId,
@@ -673,14 +887,21 @@ class ComputerUseController {
     }
     if (record.status !== "ready") throw computerError("COMPUTER_SESSION_PAUSED");
     const idle = this.getSystemIdleTime();
-    if (Number.isFinite(idle) && Number.isFinite(record.idleSeconds)
-      && idle + TAKEOVER_TOLERANCE_SECONDS < record.idleSeconds) {
+    if (
+      Number.isFinite(idle) &&
+      Number.isFinite(record.idleSeconds) &&
+      idle + TAKEOVER_TOLERANCE_SECONDS < record.idleSeconds
+    ) {
       this.#pause(record, "user_takeover");
       throw computerError("COMPUTER_USER_TAKEOVER");
     }
     const snapshot = record.snapshot;
-    if (!snapshot || input.snapshotRevision !== snapshot.revision
-      || input.pid !== snapshot.pid || input.windowId !== snapshot.windowId) {
+    if (
+      !snapshot ||
+      input.snapshotRevision !== snapshot.revision ||
+      input.pid !== snapshot.pid ||
+      input.windowId !== snapshot.windowId
+    ) {
       throw computerError("COMPUTER_SNAPSHOT_STALE");
     }
     return snapshot;
@@ -703,25 +924,36 @@ class ComputerUseController {
     };
     if (typeof input.ref === "string") {
       const target = snapshot.refs.get(input.ref);
-      if (!target || (!target.token && target.index === null)) throw computerError("COMPUTER_SNAPSHOT_STALE");
+      if (!target || (!target.token && target.index === null))
+        throw computerError("COMPUTER_SNAPSHOT_STALE");
       return {
         ...common,
-        ...(target.token ? { element_token: target.token } : {
-          element_index: target.index,
-          snapshot_id: snapshot.cuaSnapshotId,
-        }),
+        ...(target.token
+          ? { element_token: target.token }
+          : {
+              element_index: target.index,
+              snapshot_id: snapshot.cuaSnapshotId,
+            }),
         _secure: target.secure,
       };
     }
-    if (!requireRef && allowCoordinates && Number.isFinite(input.x) && Number.isFinite(input.y)
-      && input.x >= 0 && input.y >= 0 && input.x <= 20_000 && input.y <= 20_000) {
+    if (
+      !requireRef &&
+      allowCoordinates &&
+      Number.isFinite(input.x) &&
+      Number.isFinite(input.y) &&
+      input.x >= 0 &&
+      input.y >= 0 &&
+      input.x <= 20_000 &&
+      input.y <= 20_000
+    ) {
       return { ...common, x: input.x, y: input.y, _secure: false };
     }
     throw computerError("COMPUTER_ARGUMENTS_INVALID");
   }
 
   async action(input, { resolveSecretText = null } = {}) {
-    return this.#withSession(input, async record => {
+    return this.#withSession(input, async (record) => {
       const snapshot = this.#assertActionReady(record, input);
       let name;
       let args;
@@ -732,34 +964,56 @@ class ComputerUseController {
         } else if (input.action === "drag") {
           name = "drag";
           args = {
-            session: record.sessionLabel, pid: snapshot.pid, window_id: snapshot.windowId,
-            delivery_mode: "background", from_x: input.fromX, from_y: input.fromY,
-            to_x: input.toX, to_y: input.toY, duration_ms: input.durationMs,
+            session: record.sessionLabel,
+            pid: snapshot.pid,
+            window_id: snapshot.windowId,
+            delivery_mode: "background",
+            from_x: input.fromX,
+            from_y: input.fromY,
+            to_x: input.toX,
+            to_y: input.toY,
+            duration_ms: input.durationMs,
           };
         } else if (input.action === "scroll") {
           name = "scroll";
-          args = input.ref ? this.#targetArgs(snapshot, {
-            ...input, sessionLabel: record.sessionLabel,
-          }) : {
-            session: record.sessionLabel, pid: snapshot.pid, window_id: snapshot.windowId,
-            delivery_mode: "background",
-          };
+          args = input.ref
+            ? this.#targetArgs(snapshot, {
+                ...input,
+                sessionLabel: record.sessionLabel,
+              })
+            : {
+                session: record.sessionLabel,
+                pid: snapshot.pid,
+                window_id: snapshot.windowId,
+                delivery_mode: "background",
+              };
           Object.assign(args, { direction: input.direction, amount: input.amount, by: input.by });
         } else if (input.action === "type") {
           name = "type_text";
-          args = this.#targetArgs(snapshot, { ...input, sessionLabel: record.sessionLabel }, {
-            allowCoordinates: false, requireRef: true,
-          });
-          if (args._secure && !resolveSecretText) throw computerError("COMPUTER_SECURE_INPUT_FORBIDDEN");
+          args = this.#targetArgs(
+            snapshot,
+            { ...input, sessionLabel: record.sessionLabel },
+            {
+              allowCoordinates: false,
+              requireRef: true,
+            },
+          );
+          if (args._secure && !resolveSecretText)
+            throw computerError("COMPUTER_SECURE_INPUT_FORBIDDEN");
           args.text = resolveSecretText ? resolveSecretText(input.text) : input.text;
         } else if (input.action === "key") {
           name = input.modifiers.length > 0 ? "hotkey" : "press_key";
-          args = input.ref ? this.#targetArgs(snapshot, {
-            ...input, sessionLabel: record.sessionLabel,
-          }) : {
-            session: record.sessionLabel, pid: snapshot.pid, window_id: snapshot.windowId,
-            delivery_mode: "background",
-          };
+          args = input.ref
+            ? this.#targetArgs(snapshot, {
+                ...input,
+                sessionLabel: record.sessionLabel,
+              })
+            : {
+                session: record.sessionLabel,
+                pid: snapshot.pid,
+                window_id: snapshot.windowId,
+                delivery_mode: "background",
+              };
           if (name === "hotkey") args.keys = [...input.modifiers, input.key];
           else args.key = input.key;
         } else {
@@ -784,15 +1038,17 @@ class ComputerUseController {
   }
 
   async focus(input) {
-    return this.#withSession(input, async record => {
+    return this.#withSession(input, async (record) => {
       if (this.isScreenLocked()) {
         this.#pause(record, "screen_locked");
         throw computerError("COMPUTER_SCREEN_LOCKED");
       }
       if (record.status !== "ready") throw computerError("COMPUTER_SESSION_PAUSED");
       const apps = await this.#allowedApps(record);
-      const app = apps.find((entry) => entry.bundle_id === input.bundleId && entry.pid === input.pid
-        && entry.running === true);
+      const app = apps.find(
+        (entry) =>
+          entry.bundle_id === input.bundleId && entry.pid === input.pid && entry.running === true,
+      );
       if (!app) throw computerError("COMPUTER_TARGET_FORBIDDEN");
       if (input.windowId !== null) await this.#assertWindow(record, input.pid, input.windowId);
       const { result } = await this.#call(record, "bring_to_front", {
@@ -842,12 +1098,16 @@ class ComputerUseController {
         await this.#stopWorker(record);
         record.status = "closed";
         if (this.sessions.get(record.id) === record) this.sessions.delete(record.id);
-        try { removePrivateTree(record.sessionRoot); } catch {}
+        try {
+          removePrivateTree(record.sessionRoot);
+        } catch {}
       } catch (error) {
         record.status = "close_failed";
         record.pauseReason = "driver_shutdown_failed";
         throw error;
-      } finally { record.closing = null; }
+      } finally {
+        record.closing = null;
+      }
     })();
     return record.closing;
   }
@@ -855,7 +1115,8 @@ class ComputerUseController {
   async closeSession(input) {
     this.#assertOpen();
     const record = this.sessions.get(input.sessionId);
-    if (!record || record.profileId !== input.profileId) throw computerError("COMPUTER_SESSION_NOT_FOUND");
+    if (!record || record.profileId !== input.profileId)
+      throw computerError("COMPUTER_SESSION_NOT_FOUND");
     if (input.workRunId !== undefined && input.workRunId !== record.workRunId) {
       throw computerError("COMPUTER_SESSION_FORBIDDEN");
     }
@@ -865,23 +1126,33 @@ class ComputerUseController {
 
   async closeForWorkRun(profileId, workRunId) {
     if (!this.opened) return;
-    await Promise.allSettled([...this.sessions.values()].filter(record => record.profileId === profileId
-      && record.workRunId === workRunId).map(record => this.#closeRecord(record)));
+    await Promise.allSettled(
+      [...this.sessions.values()]
+        .filter((record) => record.profileId === profileId && record.workRunId === workRunId)
+        .map((record) => this.#closeRecord(record)),
+    );
   }
 
   async closeForProfile(profileId) {
     if (!this.opened) return;
-    const results = await Promise.allSettled([...this.sessions.values()].filter(record => record.profileId === profileId)
-      .map(record => this.#closeRecord(record)));
-    if (results.some(result => result.status === "rejected")) throw computerError("COMPUTER_DRIVER_SHUTDOWN_FAILED");
+    const results = await Promise.allSettled(
+      [...this.sessions.values()]
+        .filter((record) => record.profileId === profileId)
+        .map((record) => this.#closeRecord(record)),
+    );
+    if (results.some((result) => result.status === "rejected"))
+      throw computerError("COMPUTER_DRIVER_SHUTDOWN_FAILED");
   }
 
   async close() {
     this.opened = false;
     clearInterval(this.timer);
     this.timer = null;
-    const results = await Promise.allSettled([...this.sessions.values()].map(record => this.#closeRecord(record)));
-    if (results.some(result => result.status === "rejected")) throw computerError("COMPUTER_DRIVER_SHUTDOWN_FAILED");
+    const results = await Promise.allSettled(
+      [...this.sessions.values()].map((record) => this.#closeRecord(record)),
+    );
+    if (results.some((result) => result.status === "rejected"))
+      throw computerError("COMPUTER_DRIVER_SHUTDOWN_FAILED");
   }
 }
 
@@ -890,9 +1161,12 @@ function validComputerKey(key) {
 }
 
 function validComputerModifiers(modifiers) {
-  return Array.isArray(modifiers) && modifiers.length <= 4
-    && new Set(modifiers).size === modifiers.length
-    && modifiers.every((value) => SAFE_MODIFIERS.has(value));
+  return (
+    Array.isArray(modifiers) &&
+    modifiers.length <= 4 &&
+    new Set(modifiers).size === modifiers.length &&
+    modifiers.every((value) => SAFE_MODIFIERS.has(value))
+  );
 }
 
 module.exports = {

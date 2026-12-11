@@ -16,17 +16,29 @@ const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
   req.on("end", () => {
-    captured.push({ method: req.method, url: req.url, contentType: req.headers["content-type"] || "", raw });
+    captured.push({
+      method: req.method,
+      url: req.url,
+      contentType: req.headers["content-type"] || "",
+      raw,
+    });
     res.writeHead(200, { "content-type": "application/json" });
     if (req.method === "GET" && req.url.includes("/api/plugins/kanban/board")) {
       res.end(JSON.stringify({ columns: [], tenants: [], assignees: [] }));
       return;
     }
     if (req.method === "GET" && req.url.includes("/api/plugins/kanban/diagnostics")) {
-      res.end(JSON.stringify([
-        { task_id: "t9", task_title: "跑偏的任务", task_status: "running", task_assignee: "bull",
-          diagnostics: [{ severity: "critical", message: "worker hallucinating card ids" }] },
-      ]));
+      res.end(
+        JSON.stringify([
+          {
+            task_id: "t9",
+            task_title: "跑偏的任务",
+            task_status: "running",
+            task_assignee: "bull",
+            diagnostics: [{ severity: "critical", message: "worker hallucinating card ids" }],
+          },
+        ]),
+      );
       return;
     }
     if (req.method === "GET" && req.url.includes("/tasks/")) {
@@ -43,7 +55,10 @@ const be = new HermesBackend({ getConfig: () => ({ hermesMode: "local", hermesRe
 be.dashboards.set("default", { profile: "default", baseUrl, token: "tok" });
 
 const results = [];
-const check = (name, cond) => { results.push({ name, ok: !!cond }); if (!cond) process.exitCode = 1; };
+const check = (name, cond) => {
+  results.push({ name, ok: !!cond });
+  if (!cond) process.exitCode = 1;
+};
 const bodyOf = (e) => (e && e.raw ? JSON.parse(e.raw) : null);
 
 // 1. reassign → {profile, reclaim_first}，不带旧键
@@ -79,11 +94,20 @@ const bodyOf = (e) => (e && e.raw ? JSON.parse(e.raw) : null);
 
 // 4. updateTask 拒绝 create-only 字段（KAN-001：官方 UpdateTaskBody 没有它们，
 //    上游 pydantic 静默丢弃 → 200 但没更新。必须响亮报错，且不发请求。）
-for (const patch of [{ tenant: "acme" }, { skills: ["a"] }, { goalMode: true }, { goalMaxTurns: 5 }]) {
+for (const patch of [
+  { tenant: "acme" },
+  { skills: ["a"] },
+  { goalMode: true },
+  { goalMaxTurns: 5 },
+]) {
   const key = Object.keys(patch)[0];
   captured.length = 0;
   let err = null;
-  try { await be.updateTask("t1", patch); } catch (e) { err = e; }
+  try {
+    await be.updateTask("t1", patch);
+  } catch (e) {
+    err = e;
+  }
   check(`updateTask 拒绝 ${key}`, !!err && /仅创建时可设置/.test(err.message));
   check(`updateTask(${key}) 不发任何上游请求`, captured.length === 0);
 }
@@ -92,10 +116,17 @@ for (const patch of [{ tenant: "acme" }, { skills: ["a"] }, { goalMode: true }, 
 {
   captured.length = 0;
   await be.updateTask("t1", { title: "a", body: "b", assignee: "c", priority: 2, column: "done" });
-  const e = captured.find((c) => c.method === "PATCH" && c.url.endsWith("/api/plugins/kanban/tasks/t1"));
+  const e = captured.find(
+    (c) => c.method === "PATCH" && c.url.endsWith("/api/plugins/kanban/tasks/t1"),
+  );
   const b = bodyOf(e);
   check("updateTask PATCH /tasks/{id}", !!e);
-  check("updateTask body 精确 = 官方键", !!b && JSON.stringify(b) === JSON.stringify({ title: "a", body: "b", assignee: "c", priority: 2, status: "done" }));
+  check(
+    "updateTask body 精确 = 官方键",
+    !!b &&
+      JSON.stringify(b) ===
+        JSON.stringify({ title: "a", body: "b", assignee: "c", priority: 2, status: "done" }),
+  );
 }
 
 // 6. board 上下文贯穿（KAN-005/006）：带 opts.board 的操作，上游 URL 必须带 ?board=。
@@ -117,7 +148,11 @@ for (const patch of [{ tenant: "acme" }, { skills: ["a"] }, { goalMode: true }, 
   ];
   for (const [name, run] of opsWithBoard) {
     captured.length = 0;
-    try { await run(); } catch { /* fake 响应形状即可，错误不重要 */ }
+    try {
+      await run();
+    } catch {
+      /* fake 响应形状即可，错误不重要 */
+    }
     const hit = captured.find((c) => c.url.includes("/api/plugins/kanban/"));
     check(`${name} 携带 board=b2`, !!hit && /[?&]board=b2(&|$)/.test(hit.url));
   }
@@ -137,10 +172,14 @@ for (const patch of [{ tenant: "acme" }, { skills: ["a"] }, { goalMode: true }, 
   check("capabilities.moveTargets 存在", Array.isArray(mt));
   check(
     "moveTargets = 官方 PATCH 白名单",
-    Array.isArray(mt) && JSON.stringify([...mt].sort()) ===
-      JSON.stringify(["archived", "blocked", "done", "ready", "scheduled", "todo", "triage"]),
+    Array.isArray(mt) &&
+      JSON.stringify([...mt].sort()) ===
+        JSON.stringify(["archived", "blocked", "done", "ready", "scheduled", "todo", "triage"]),
   );
-  check("moveTargets 不含 running/review", Array.isArray(mt) && !mt.includes("running") && !mt.includes("review"));
+  check(
+    "moveTargets 不含 running/review",
+    Array.isArray(mt) && !mt.includes("running") && !mt.includes("review"),
+  );
 }
 
 // 8. GAP-001/KAN-007: 官方已有真 DELETE /tasks/{id}，deleteTask 不再伪装成
@@ -166,8 +205,17 @@ for (const patch of [{ tenant: "acme" }, { skills: ["a"] }, { goalMode: true }, 
   const rows = await be.getTaskDiagnostics({ board: "b2", severity: "critical" });
   const hit = captured.find((c) => c.url.includes("/api/plugins/kanban/diagnostics"));
   check("diagnostics 打官方端点", !!hit);
-  check("diagnostics 透传 board+severity", !!hit && /[?&]board=b2(&|$)/.test(hit.url) && /[?&]severity=critical(&|$)/.test(hit.url));
-  check("diagnostics 行归一化", Array.isArray(rows) && rows.length === 1 && rows[0].taskId === "t9" && rows[0].diagnostics[0].severity === "critical");
+  check(
+    "diagnostics 透传 board+severity",
+    !!hit && /[?&]board=b2(&|$)/.test(hit.url) && /[?&]severity=critical(&|$)/.test(hit.url),
+  );
+  check(
+    "diagnostics 行归一化",
+    Array.isArray(rows) &&
+      rows.length === 1 &&
+      rows[0].taskId === "t9" &&
+      rows[0].diagnostics[0].severity === "critical",
+  );
 }
 
 await new Promise((r) => server.close(r));

@@ -1,17 +1,16 @@
 "use strict";
 
-const {
-  assertRuntimeAdapter,
-  runtimeBinding,
-  runtimeCapabilities,
-} = require("./runtime-adapter");
+const { assertRuntimeAdapter, runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
 const { serviceError } = require("./security");
 const { runtimeStageError } = require("./runtime-stage-error");
 const { normalizeRuntimeCommands } = require("./runtime-commands");
 const { mergeNativeCommands, requireRuntimeCommand } = require("./native-cli-commands");
 const { codexRuntimeContextUsage, unknownRuntimeContextUsage } = require("./runtime-context-usage");
 const { modelSecretProviderConfig } = require("./codex-runtime-config");
-const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID, NATIVE_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
+const {
+  SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+  NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
+} = require("./runtime-account");
 const crypto = require("node:crypto");
 // Ledger key of the developer instructions a thread holds (hash only).
 const APPLIED_INSTRUCTIONS_KEY = "developer-instructions";
@@ -28,36 +27,40 @@ const CODEX_COMMANDS = normalizeRuntimeCommands([
   { name: "pwd", description: "Show the current working directory", aliases: ["cwd"] },
 ]);
 
-const CODEX_CAPABILITIES = runtimeCapabilities(Object.fromEntries([
-  "session.start",
-  "session.resume",
-  "session.read",
-  "session.read.scoped",
-  "session.list",
-  "session.rename",
-  "session.archive",
-  "session.unarchive",
-  "session.delete",
-  "turn.start",
-  "turn.steer",
-  "turn.interrupt",
-  "models.list",
-  "model.session.release",
-  "model.resolve.toolFree",
-  "model.resolve.explicit",
-  "model.generate.settings",
-  "commands.list",
-  "commands.execute",
-  "account.read",
-  "account.quota.read",
-  "account.login",
-  "account.logout",
-  "events",
-  "serverRequests",
-  "context.usage.exact",
-  "context.compact.native",
-  "context.compact.auto",
-].map((key) => [key, true])));
+const CODEX_CAPABILITIES = runtimeCapabilities(
+  Object.fromEntries(
+    [
+      "session.start",
+      "session.resume",
+      "session.read",
+      "session.read.scoped",
+      "session.list",
+      "session.rename",
+      "session.archive",
+      "session.unarchive",
+      "session.delete",
+      "turn.start",
+      "turn.steer",
+      "turn.interrupt",
+      "models.list",
+      "model.session.release",
+      "model.resolve.toolFree",
+      "model.resolve.explicit",
+      "model.generate.settings",
+      "commands.list",
+      "commands.execute",
+      "account.read",
+      "account.quota.read",
+      "account.login",
+      "account.logout",
+      "events",
+      "serverRequests",
+      "context.usage.exact",
+      "context.compact.native",
+      "context.compact.auto",
+    ].map((key) => [key, true]),
+  ),
+);
 
 function adapterError(code, message) {
   return serviceError(code, message);
@@ -65,23 +68,37 @@ function adapterError(code, message) {
 
 // Stable presentation/routing flags can be forced on by the Runtime. None adds
 // a model tool; MCP inventories are checked separately.
-const PRESENTATION_FEATURES = Object.freeze(["item_ids", "terminal_resize_reflow",
-  "resize_all_images", "tool_search_always_defer_mcp_tools", "tui_app_server"]);
+const PRESENTATION_FEATURES = Object.freeze([
+  "item_ids",
+  "terminal_resize_reflow",
+  "resize_all_images",
+  "tool_search_always_defer_mcp_tools",
+  "tui_app_server",
+]);
 
 function isCodexRetiredFeatureMarker(feature, runtimeVersion) {
   // These versions report removed flags as enabled regardless of overrides.
   // The local Responses regression verifies the isolated model tool list.
-  return (runtimeVersion === "0.167.1" || runtimeVersion === "0.170.0")
-    && feature.stage === "removed"
-    && ["worktrees", "realtime_conversation"].includes(feature.name);
+  return (
+    (runtimeVersion === "0.167.1" || runtimeVersion === "0.170.0") &&
+    feature.stage === "removed" &&
+    ["worktrees", "realtime_conversation"].includes(feature.name)
+  );
 }
 
 function hasIsolatedFeatures(features, runtimeVersion) {
   // unified_exec can also stay enabled in the inventory. With shell_tool
   // disabled, Codex does not expose the execution tools.
-  return features.some(feature => feature.name === "shell_tool" && feature.enabled === false)
-    && !features.some(feature => feature.enabled && feature.name !== "unified_exec"
-      && !PRESENTATION_FEATURES.includes(feature.name) && !isCodexRetiredFeatureMarker(feature, runtimeVersion));
+  return (
+    features.some((feature) => feature.name === "shell_tool" && feature.enabled === false) &&
+    !features.some(
+      (feature) =>
+        feature.enabled &&
+        feature.name !== "unified_exec" &&
+        !PRESENTATION_FEATURES.includes(feature.name) &&
+        !isCodexRetiredFeatureMarker(feature, runtimeVersion),
+    )
+  );
 }
 
 // Codex 0.159.2 advertises its native request_user_input tool even when the
@@ -90,10 +107,13 @@ function isolatedGenerationVerified(runtimeVersion) {
   return runtimeVersion !== "0.159.2";
 }
 
-const runtimeVersionKey = binding => JSON.stringify([binding.runtimeProfileId, binding.runtimeAccountId]);
+const runtimeVersionKey = (binding) =>
+  JSON.stringify([binding.runtimeProfileId, binding.runtimeAccountId]);
 
 function definedProperties(value) {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== null && item !== undefined));
+  return Object.fromEntries(
+    Object.entries(value).filter(([, item]) => item !== null && item !== undefined),
+  );
 }
 
 function codexApprovalPolicy(policy) {
@@ -106,9 +126,14 @@ function approvalsReviewer(mode, fixedReviewer) {
 }
 
 function assertApprovalsReviewer(mode, fixedReviewer, permission, response) {
-  if ((fixedReviewer || mode === "auto-review")
-    && response?.approvalsReviewer !== permission.approvalsReviewer) {
-    throw adapterError("RUNTIME_APPROVAL_UNAVAILABLE", "Codex did not confirm the requested approval reviewer");
+  if (
+    (fixedReviewer || mode === "auto-review") &&
+    response?.approvalsReviewer !== permission.approvalsReviewer
+  ) {
+    throw adapterError(
+      "RUNTIME_APPROVAL_UNAVAILABLE",
+      "Codex did not confirm the requested approval reviewer",
+    );
   }
 }
 
@@ -121,16 +146,25 @@ function permissionParams(policy, mode, fixedReviewer) {
 }
 
 function needsWorkspaceGrant(input) {
-  return input.agentWorkspace && input.agentWorkspace !== input.cwd && input.permissionPolicy?.sandbox === "workspace-write"
-    && !input.isolatedGeneration;
+  return (
+    input.agentWorkspace &&
+    input.agentWorkspace !== input.cwd &&
+    input.permissionPolicy?.sandbox === "workspace-write" &&
+    !input.isolatedGeneration
+  );
 }
 
 async function workspacePolicy(host, input) {
   if (!needsWorkspaceGrant(input)) return undefined;
-  const settings = (await host.configRead?.({ includeLayers: false, cwd: input.cwd }))?.config?.sandbox_workspace_write;
-  return { type: "workspaceWrite", networkAccess: settings?.network_access === true,
-    excludeTmpdirEnvVar: settings?.exclude_tmpdir_env_var === true, excludeSlashTmp: settings?.exclude_slash_tmp === true,
-    writableRoots: [...new Set([...(settings?.writable_roots ?? []), input.agentWorkspace])] };
+  const settings = (await host.configRead?.({ includeLayers: false, cwd: input.cwd }))?.config
+    ?.sandbox_workspace_write;
+  return {
+    type: "workspaceWrite",
+    networkAccess: settings?.network_access === true,
+    excludeTmpdirEnvVar: settings?.exclude_tmpdir_env_var === true,
+    excludeSlashTmp: settings?.exclude_slash_tmp === true,
+    writableRoots: [...new Set([...(settings?.writable_roots ?? []), input.agentWorkspace])],
+  };
 }
 
 function mapThread(thread) {
@@ -147,10 +181,12 @@ function mapThreadEnvelope(response) {
 
 function mapEvent(event) {
   if (!event || typeof event !== "object" || Array.isArray(event)) return event;
-  return Object.freeze(definedProperties({
-    ...event,
-    sessionId: event.sessionId ?? event.threadId,
-  }));
+  return Object.freeze(
+    definedProperties({
+      ...event,
+      sessionId: event.sessionId ?? event.threadId,
+    }),
+  );
 }
 
 class CodexRuntimeHandle {
@@ -166,10 +202,12 @@ class CodexRuntimeHandle {
     this.usesTurnSendGuard = host.usesRpcSendGuard === true;
     this.secretGateway = secretGateway;
     this.secretRoutes = new Map();
-    Promise.resolve(host.terminated).finally(() => {
-      for (const route of this.secretRoutes.values()) route.close();
-      this.secretRoutes.clear();
-    }).catch(() => {});
+    Promise.resolve(host.terminated)
+      .finally(() => {
+        for (const route of this.secretRoutes.values()) route.close();
+        this.secretRoutes.clear();
+      })
+      .catch(() => {});
     this.sessionInstructions = new Map();
     // Provider kind each native thread was started or resumed on.
     this.threadProviders = new Map();
@@ -177,12 +215,18 @@ class CodexRuntimeHandle {
     this.modelOnlySessions = new Set();
     this.compactionCycles = new Map();
     this.promptLedger = new (require("./native-instruction-delivery").PromptBlockLedger)({
-      store: promptLedgerStore, scope: "codex" });
+      store: promptLedgerStore,
+      scope: "codex",
+    });
   }
 
-  get terminated() { return this.host.terminated; }
+  get terminated() {
+    return this.host.terminated;
+  }
 
-  assertExecutionProviderCurrent() { this.host.assertExecutionProviderCurrent?.(); }
+  assertExecutionProviderCurrent() {
+    this.host.assertExecutionProviderCurrent?.();
+  }
 
   _rememberWorkspacePolicy(response, input, policy) {
     const id = response?.thread?.id;
@@ -194,7 +238,8 @@ class CodexRuntimeHandle {
     // the grant again at turn/start, preserving the native host's other limits.
     const sandbox = { ...policy, ...effective, writableRoots: policy.writableRoots };
     this.workspacePolicies.set(id, { cwd: input.cwd, owner: input.agentWorkspace, sandbox });
-    if (this.workspacePolicies.size > 4096) this.workspacePolicies.delete(this.workspacePolicies.keys().next().value);
+    if (this.workspacePolicies.size > 4096)
+      this.workspacePolicies.delete(this.workspacePolicies.keys().next().value);
   }
 
   get registeredSecrets() {
@@ -204,10 +249,19 @@ class CodexRuntimeHandle {
   subscribe(listener) {
     return this.host.subscribe((event) => {
       const mapped = mapEvent(event);
-      if (mapped.known === true && typeof mapped.sessionId === "string" && mapped.sessionId.length > 0) {
-        if (mapped.type === "usage") listener({ known: true, type: "context_usage",
-          sessionId: mapped.sessionId, ...(mapped.turnId ? { turnId: mapped.turnId } : {}),
-          contextUsage: codexRuntimeContextUsage(mapped.sessionId, mapped) });
+      if (
+        mapped.known === true &&
+        typeof mapped.sessionId === "string" &&
+        mapped.sessionId.length > 0
+      ) {
+        if (mapped.type === "usage")
+          listener({
+            known: true,
+            type: "context_usage",
+            sessionId: mapped.sessionId,
+            ...(mapped.turnId ? { turnId: mapped.turnId } : {}),
+            contextUsage: codexRuntimeContextUsage(mapped.sessionId, mapped),
+          });
         if (mapped.type === "context_compacted") {
           // Compacted history may no longer hold earlier injected rules/context.
           // Codex keeps developer items across compaction (observed in its
@@ -216,16 +270,25 @@ class CodexRuntimeHandle {
           const turnKey = mapped.turnId ? JSON.stringify([mapped.sessionId, mapped.turnId]) : null;
           // The item ID distinguishes multiple compactions within one turn.
           // A trailing legacy turn notice refers to the latest item in it.
-          const cycle = mapped.method === "thread/compacted" && turnKey
-            ? this.compactionCycles.get(turnKey) ?? mapped.compactionId : mapped.compactionId;
+          const cycle =
+            mapped.method === "thread/compacted" && turnKey
+              ? (this.compactionCycles.get(turnKey) ?? mapped.compactionId)
+              : mapped.compactionId;
           if (turnKey && cycle) {
             this.compactionCycles.set(turnKey, cycle);
-            while (this.compactionCycles.size > 256) this.compactionCycles.delete(this.compactionCycles.keys().next().value);
+            while (this.compactionCycles.size > 256)
+              this.compactionCycles.delete(this.compactionCycles.keys().next().value);
           }
-          listener({ known: true, type: "context_compacted", sessionId: mapped.sessionId,
+          listener({
+            known: true,
+            type: "context_compacted",
+            sessionId: mapped.sessionId,
             ...(mapped.turnId ? { turnId: mapped.turnId } : {}),
-            ...(cycle ? { compactionId: cycle, compaction: { id: cycle, status: "completed" } } : {}),
-            contextUsage: unknownRuntimeContextUsage(mapped.sessionId) });
+            ...(cycle
+              ? { compactionId: cycle, compaction: { id: cycle, status: "completed" } }
+              : {}),
+            contextUsage: unknownRuntimeContextUsage(mapped.sessionId),
+          });
           return;
         }
       }
@@ -238,125 +301,222 @@ class CodexRuntimeHandle {
   }
 
   registerServerRequestHandler(method, handler) {
-    return this.host.registerServerRequestHandler(method, (params, context) => handler(
-      params && typeof params === "object"
-        ? definedProperties({ ...params, sessionId: params.sessionId ?? params.threadId })
-        : params,
-      context,
-    ));
+    return this.host.registerServerRequestHandler(method, (params, context) =>
+      handler(
+        params && typeof params === "object"
+          ? definedProperties({ ...params, sessionId: params.sessionId ?? params.threadId })
+          : params,
+        context,
+      ),
+    );
   }
 
   async resolveModelOnly(input) {
     this._assertNamedProvider(input);
-    return require("./runtime-model-resolution").runBoundedModelResolution(input, async signal => {
-      const config = { ...await this._isolatedGenerationConfig(), ...this._threadProviderConfig(input) };
-      this.assertExecutionProviderCurrent();
-      if (signal.aborted) throw adapterError("MODEL_ONLY_CANCELED", "Model discovery canceled");
-      let response;
-      try {
-        // Keep ownership of the startup response even when cancellation arrives
-        // during the RPC, so that its ephemeral thread can still be unloaded.
-        try {
-          response = await this.host.threadStart({ ephemeral: true, approvalPolicy: "never", sandbox: "read-only", config,
-            ...(input.model === undefined ? {} : { model: input.model }) });
-        } catch (error) {
-          if (error?.code === "RPC_REMOTE_ERROR") throw error;
-          // Lost startup acceptance leaves no owned thread ID to release.
-          throw adapterError("RUNTIME_STOP_UNCONFIRMED", "Model discovery startup acceptance is unknown");
-        }
-        await this.assertIsolatedGeneration(response);
+    return require("./runtime-model-resolution").runBoundedModelResolution(
+      input,
+      async (signal) => {
+        const config = {
+          ...(await this._isolatedGenerationConfig()),
+          ...this._threadProviderConfig(input),
+        };
         this.assertExecutionProviderCurrent();
         if (signal.aborted) throw adapterError("MODEL_ONLY_CANCELED", "Model discovery canceled");
-        return { model: response.model, provider: response.modelProvider };
-      } finally {
-        if (response?.thread?.id) {
+        let response;
+        try {
+          // Keep ownership of the startup response even when cancellation arrives
+          // during the RPC, so that its ephemeral thread can still be unloaded.
           try {
-            const result = await this.host.threadUnsubscribe({ threadId: response.thread.id }, { timeoutMs: 4_000 });
-            if (!["notLoaded", "notSubscribed", "unsubscribed"].includes(result?.status)) throw new Error("Unconfirmed unsubscribe");
-          } catch { throw adapterError("RUNTIME_STOP_UNCONFIRMED", "Model discovery thread did not unload"); }
+            response = await this.host.threadStart({
+              ephemeral: true,
+              approvalPolicy: "never",
+              sandbox: "read-only",
+              config,
+              ...(input.model === undefined ? {} : { model: input.model }),
+            });
+          } catch (error) {
+            if (error?.code === "RPC_REMOTE_ERROR") throw error;
+            // Lost startup acceptance leaves no owned thread ID to release.
+            throw adapterError(
+              "RUNTIME_STOP_UNCONFIRMED",
+              "Model discovery startup acceptance is unknown",
+            );
+          }
+          await this.assertIsolatedGeneration(response);
+          this.assertExecutionProviderCurrent();
+          if (signal.aborted) throw adapterError("MODEL_ONLY_CANCELED", "Model discovery canceled");
+          return { model: response.model, provider: response.modelProvider };
+        } finally {
+          if (response?.thread?.id) {
+            try {
+              const result = await this.host.threadUnsubscribe(
+                { threadId: response.thread.id },
+                { timeoutMs: 4_000 },
+              );
+              if (!["notLoaded", "notSubscribed", "unsubscribed"].includes(result?.status))
+                // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
+                throw new Error("Unconfirmed unsubscribe");
+            } catch {
+              // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
+              throw adapterError(
+                "RUNTIME_STOP_UNCONFIRMED",
+                "Model discovery thread did not unload",
+              );
+            }
+          }
         }
-      }
-    });
+      },
+    );
   }
 
   async sessionStart(input) {
     if (input.isolatedGeneration && input.persistent !== false) {
-      throw adapterError("MODEL_ONLY_SESSION_INVALID", "Isolated generation requires a dedicated ephemeral thread");
+      throw adapterError(
+        "MODEL_ONLY_SESSION_INVALID",
+        "Isolated generation requires a dedicated ephemeral thread",
+      );
     }
     if (input.isolatedGeneration && !isolatedGenerationVerified(this.host.runtimeVersion)) {
-      throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "This Codex version exposes a native tool during isolated generation");
+      throw adapterError(
+        "RUNTIME_ISOLATION_UNVERIFIED",
+        "This Codex version exposes a native tool during isolated generation",
+      );
     }
-    const isolationConfig = input.isolatedGeneration ? await this._isolatedGenerationConfig() : undefined;
+    const isolationConfig = input.isolatedGeneration
+      ? await this._isolatedGenerationConfig()
+      : undefined;
     const secretConfig = await this._modelSecretConfig(input);
     const providerConfig = secretConfig ? undefined : this._threadProviderConfig(input);
     const workspace = await workspacePolicy(this.host, input);
     const fixedReviewer = this._providerApprovalReviewer(input.modelProvider?.configId);
-    const permission = permissionParams(input.permissionPolicy, input.permissionMode, fixedReviewer);
+    const permission = permissionParams(
+      input.permissionPolicy,
+      input.permissionMode,
+      fixedReviewer,
+    );
     this.assertExecutionProviderCurrent();
-    const response = await this._sessionStartOrResumeRequest(() => this.host.threadStart(definedProperties({
-      threadSource: input.source,
-      ephemeral: input.persistent === undefined ? undefined : !input.persistent,
-      developerInstructions: input.developerInstructions,
-      model: input.model,
-      cwd: input.cwd,
-      ...(isolationConfig || secretConfig || providerConfig || workspace || input.toolOutputTokenLimit
-        ? { config: { ...isolationConfig, ...providerConfig, ...secretConfig,
-          ...(input.toolOutputTokenLimit ? { tool_output_token_limit: input.toolOutputTokenLimit } : {}),
-          ...(workspace ? { "sandbox_workspace_write.writable_roots": workspace.writableRoots } : {}) } } : {}),
-      ...permission,
-    })));
+    const response = await this._sessionStartOrResumeRequest(() =>
+      this.host.threadStart(
+        definedProperties({
+          threadSource: input.source,
+          ephemeral: input.persistent === undefined ? undefined : !input.persistent,
+          developerInstructions: input.developerInstructions,
+          model: input.model,
+          cwd: input.cwd,
+          ...(isolationConfig ||
+          secretConfig ||
+          providerConfig ||
+          workspace ||
+          input.toolOutputTokenLimit
+            ? {
+                config: {
+                  ...isolationConfig,
+                  ...providerConfig,
+                  ...secretConfig,
+                  ...(input.toolOutputTokenLimit
+                    ? { tool_output_token_limit: input.toolOutputTokenLimit }
+                    : {}),
+                  ...(workspace
+                    ? { "sandbox_workspace_write.writable_roots": workspace.writableRoots }
+                    : {}),
+                },
+              }
+            : {}),
+          ...permission,
+        }),
+      ),
+    );
     assertApprovalsReviewer(input.permissionMode, fixedReviewer, permission, response);
     this._rememberWorkspacePolicy(response, input, workspace);
     this._rememberThreadProvider(response?.thread?.id, input);
     if (typeof input.developerInstructions === "string") {
       this.sessionInstructions.set(response.thread.id, {
-        current: input.developerInstructions, applied: input.developerInstructions,
+        current: input.developerInstructions,
+        applied: input.developerInstructions,
       });
-      this.promptLedger.record(response.thread.id, APPLIED_INSTRUCTIONS_KEY, input.developerInstructions);
+      this.promptLedger.record(
+        response.thread.id,
+        APPLIED_INSTRUCTIONS_KEY,
+        input.developerInstructions,
+      );
     }
     if (input.isolatedGeneration) {
       this.modelOnlySessions.add(response.thread.id);
-      try { await this.assertIsolatedGeneration(response); }
-      catch (error) { await this.releaseModelOnlySession({ sessionId: response.thread.id }); throw error; }
+      try {
+        await this.assertIsolatedGeneration(response);
+      } catch (error) {
+        await this.releaseModelOnlySession({ sessionId: response.thread.id });
+        throw error;
+      }
     }
     return mapThreadEnvelope(response);
   }
 
   async releaseModelOnlySession({ sessionId }) {
     if (!this.modelOnlySessions.has(sessionId)) {
-      throw adapterError("MODEL_ONLY_SESSION_UNAVAILABLE", "Model-only thread is not owned by this handle");
+      throw adapterError(
+        "MODEL_ONLY_SESSION_UNAVAILABLE",
+        "Model-only thread is not owned by this handle",
+      );
     }
     try {
-      const result = await this.host.threadUnsubscribe({ threadId: sessionId }, { timeoutMs: 4_000 });
-      if (!["notLoaded", "notSubscribed", "unsubscribed"].includes(result?.status)) throw new Error("Unconfirmed unsubscribe");
+      const result = await this.host.threadUnsubscribe(
+        { threadId: sessionId },
+        { timeoutMs: 4_000 },
+      );
+      if (!["notLoaded", "notSubscribed", "unsubscribed"].includes(result?.status))
+        throw new Error("Unconfirmed unsubscribe");
       this.sessionInstructions.delete(sessionId);
       this.modelOnlySessions.delete(sessionId);
       return { sessionId, released: true };
-    } catch { throw adapterError("RUNTIME_STOP_UNCONFIRMED", "Model-only thread did not unload"); }
+    } catch {
+      throw adapterError("RUNTIME_STOP_UNCONFIRMED", "Model-only thread did not unload");
+    }
   }
 
   async sessionResume(input) {
     if (input.isolatedGeneration) {
-      throw adapterError("MODEL_ONLY_SESSION_INVALID", "Isolated generation cannot resume an existing thread");
+      throw adapterError(
+        "MODEL_ONLY_SESSION_INVALID",
+        "Isolated generation cannot resume an existing thread",
+      );
     }
     const secretConfig = await this._modelSecretConfig(input);
     const providerConfig = secretConfig ? undefined : this._threadProviderConfig(input);
     const workspace = await workspacePolicy(this.host, input);
     const fixedReviewer = this._providerApprovalReviewer(input.modelProvider?.configId);
-    const permission = permissionParams(input.permissionPolicy, input.permissionMode, fixedReviewer);
+    const permission = permissionParams(
+      input.permissionPolicy,
+      input.permissionMode,
+      fixedReviewer,
+    );
     this.assertExecutionProviderCurrent();
-    const response = await this._sessionStartOrResumeRequest(() => this.host.threadResume(definedProperties({
-      threadId: input.sessionId,
-      excludeTurns: true,
-      developerInstructions: input.developerInstructions,
-      model: input.model,
-      cwd: input.cwd,
-      ...(secretConfig || providerConfig || workspace || input.toolOutputTokenLimit
-        ? { config: { ...providerConfig, ...secretConfig,
-          ...(input.toolOutputTokenLimit ? { tool_output_token_limit: input.toolOutputTokenLimit } : {}),
-          ...(workspace ? { "sandbox_workspace_write.writable_roots": workspace.writableRoots } : {}) } } : {}),
-      ...permission,
-    })));
+    const response = await this._sessionStartOrResumeRequest(() =>
+      this.host.threadResume(
+        definedProperties({
+          threadId: input.sessionId,
+          excludeTurns: true,
+          developerInstructions: input.developerInstructions,
+          model: input.model,
+          cwd: input.cwd,
+          ...(secretConfig || providerConfig || workspace || input.toolOutputTokenLimit
+            ? {
+                config: {
+                  ...providerConfig,
+                  ...secretConfig,
+                  ...(input.toolOutputTokenLimit
+                    ? { tool_output_token_limit: input.toolOutputTokenLimit }
+                    : {}),
+                  ...(workspace
+                    ? { "sandbox_workspace_write.writable_roots": workspace.writableRoots }
+                    : {}),
+                },
+              }
+            : {}),
+          ...permission,
+        }),
+      ),
+    );
     assertApprovalsReviewer(input.permissionMode, fixedReviewer, permission, response);
     this._rememberWorkspacePolicy(response, input, workspace);
     this._rememberThreadProvider(input.sessionId, input);
@@ -364,8 +524,9 @@ class CodexRuntimeHandle {
       const previous = this.sessionInstructions.get(response.thread.id);
       // A new Host or Service keeps no copy: the shared ledger proves which
       // instructions this thread already holds, so unchanged ones are not repeated.
-      const recorded = this.promptLedger.deliveredHash(response.thread.id, APPLIED_INSTRUCTIONS_KEY)
-        === crypto.createHash("sha256").update(input.developerInstructions).digest("hex");
+      const recorded =
+        this.promptLedger.deliveredHash(response.thread.id, APPLIED_INSTRUCTIONS_KEY) ===
+        crypto.createHash("sha256").update(input.developerInstructions).digest("hex");
       this.sessionInstructions.set(response.thread.id, {
         current: input.developerInstructions,
         applied: previous ? previous.applied : recorded ? input.developerInstructions : undefined,
@@ -381,7 +542,10 @@ class CodexRuntimeHandle {
 
   _assertNamedProvider(input) {
     if (this._namesProviderRequired() && input?.modelProvider === undefined) {
-      throw adapterError("RUNTIME_MODEL_PROVIDER_REQUIRED", "Shoggoth model requests must specify a source");
+      throw adapterError(
+        "RUNTIME_MODEL_PROVIDER_REQUIRED",
+        "Shoggoth model requests must specify a source",
+      );
     }
   }
 
@@ -390,17 +554,31 @@ class CodexRuntimeHandle {
     const selected = input?.modelProvider;
     if (selected === undefined) return this.host.modelProviderKind;
     if (this.runtimeAccountId === NATIVE_CODEX_RUNTIME_ACCOUNT_ID) {
-      throw adapterError("RUNTIME_PROTOCOL_INVALID", "Native Codex uses its own provider configuration");
+      throw adapterError(
+        "RUNTIME_PROTOCOL_INVALID",
+        "Native Codex uses its own provider configuration",
+      );
     }
-    if (!selected || typeof selected !== "object" || Array.isArray(selected)
-      || Object.keys(selected).sort().join() !== "configId,kind"
-      || typeof selected.kind !== "string" || !/^[a-z][a-z0-9-]{0,63}$/u.test(selected.kind)
-      || typeof selected.configId !== "string"
-      || !/^(?:openai|amazon-bedrock|shoggoth_[0-9a-f]{16})$/u.test(selected.configId)) {
+    if (
+      !selected ||
+      typeof selected !== "object" ||
+      Array.isArray(selected) ||
+      Object.keys(selected).sort().join() !== "configId,kind" ||
+      typeof selected.kind !== "string" ||
+      !/^[a-z][a-z0-9-]{0,63}$/u.test(selected.kind) ||
+      typeof selected.configId !== "string" ||
+      !/^(?:openai|amazon-bedrock|shoggoth_[0-9a-f]{16})$/u.test(selected.configId)
+    ) {
       throw adapterError("RUNTIME_PROTOCOL_INVALID", "Model provider selection is invalid");
     }
-    if (this.host.modelCatalog && this.host.providerCapabilities?.providerConfigId !== selected.configId) {
-      throw adapterError("EXECUTION_CONTRACT_STALE", "The model catalog belongs to a different execution provider");
+    if (
+      this.host.modelCatalog &&
+      this.host.providerCapabilities?.providerConfigId !== selected.configId
+    ) {
+      throw adapterError(
+        "EXECUTION_CONTRACT_STALE",
+        "The model catalog belongs to a different execution provider",
+      );
     }
     return selected.kind;
   }
@@ -411,22 +589,29 @@ class CodexRuntimeHandle {
     // Third-party routes do not guarantee Codex's hosted search contract and
     // can reject the entire request just because the unused tool is present.
     // Product web_search/web_fetch remain available through Shoggoth's MCP.
-    return { model_provider: input.modelProvider.configId,
-      ...(!["chatgpt", "openai-api-key"].includes(kind) ? { web_search: "disabled" } : {}) };
+    return {
+      model_provider: input.modelProvider.configId,
+      ...(!["chatgpt", "openai-api-key"].includes(kind) ? { web_search: "disabled" } : {}),
+    };
   }
 
   _rememberThreadProvider(threadId, input) {
     if (typeof threadId !== "string" || input?.modelProvider === undefined) return;
     this.threadProviders.delete(threadId);
     this.threadProviders.set(threadId, Object.freeze({ ...input.modelProvider }));
-    while (this.threadProviders.size > 4096) this.threadProviders.delete(this.threadProviders.keys().next().value);
+    while (this.threadProviders.size > 4096)
+      this.threadProviders.delete(this.threadProviders.keys().next().value);
   }
 
   _providerApprovalReviewer(configId) {
     const capabilities = this.host.providerCapabilities;
-    if (this._namesProviderRequired() && this.host.runtimeEnvironment?.installationKind === "bundled"
-      && capabilities?.approvalReviewer === "user"
-      && (configId === undefined || capabilities.providerConfigId === configId)) return "user";
+    if (
+      this._namesProviderRequired() &&
+      this.host.runtimeEnvironment?.installationKind === "bundled" &&
+      capabilities?.approvalReviewer === "user" &&
+      (configId === undefined || capabilities.providerConfigId === configId)
+    )
+      return "user";
     return undefined;
   }
 
@@ -437,15 +622,23 @@ class CodexRuntimeHandle {
     // is not advertised as protected by this OpenAI-only integration.
     if (!["chatgpt", "openai-api-key"].includes(providerKind)) return undefined;
     const scope = input.modelSecretScope;
-    if (!scope || Object.keys(scope).sort().join() !== "profileId,sessionId"
-      || ![scope.profileId, scope.sessionId].every(value => typeof value === "string" && value.length > 0 && value.length <= 1024)) {
+    if (
+      !scope ||
+      Object.keys(scope).sort().join() !== "profileId,sessionId" ||
+      ![scope.profileId, scope.sessionId].every(
+        (value) => typeof value === "string" && value.length > 0 && value.length <= 1024,
+      )
+    ) {
       throw adapterError("SECRET_MODEL_SCOPE_INVALID", "Model credential scope is invalid");
     }
     const key = JSON.stringify([providerKind, scope.profileId, scope.sessionId]);
     let route = this.secretRoutes.get(key);
     if (!route) {
-      route = await this.secretGateway.bind({ scope, providerKind,
-        assertCurrent: () => this.host.assertExecutionProviderCurrent?.() });
+      route = await this.secretGateway.bind({
+        scope,
+        providerKind,
+        assertCurrent: () => this.host.assertExecutionProviderCurrent?.(),
+      });
       this.secretRoutes.set(key, route);
     }
     return modelSecretProviderConfig(providerKind, route.baseUrl);
@@ -457,16 +650,26 @@ class CodexRuntimeHandle {
     } catch (error) {
       // Another native client can keep the writer after its turn becomes idle.
       // Retrying or discarding the lock cannot transfer that client's ownership.
-      if (error?.code === "RPC_REMOTE_ERROR" && error.remoteClassification === "SESSION_WRITER_BUSY") {
+      if (
+        error?.code === "RPC_REMOTE_ERROR" &&
+        error.remoteClassification === "SESSION_WRITER_BUSY"
+      ) {
         throw adapterError("RUNTIME_SESSION_WRITER_BUSY", "RUNTIME_SESSION_WRITER_BUSY");
       }
       let diagnostic = "";
-      try { diagnostic = error?.startupDiagnostic || this.host.rpc?.stderrDiagnostic?.() || ""; } catch {}
-      const stage = /\b(?:BOOTSTRAP_ROLE_REJECTED|BOOTSTRAP_CODE_IDENTITY_(?:TIMEOUT|INVALID))\b/u.test(diagnostic)
-        ? "bootstrap_role"
-        : /(?:MCP_INITIALIZE_FAILED|BOOTSTRAP_MCP_START_FAILED|MCP_HELPER_[A-Z0-9_]+)/u.test(diagnostic)
-          ? "mcp_initialize"
-          : "session_start_or_resume";
+      try {
+        diagnostic = error?.startupDiagnostic || this.host.rpc?.stderrDiagnostic?.() || "";
+      } catch {}
+      const stage =
+        /\b(?:BOOTSTRAP_ROLE_REJECTED|BOOTSTRAP_CODE_IDENTITY_(?:TIMEOUT|INVALID))\b/u.test(
+          diagnostic,
+        )
+          ? "bootstrap_role"
+          : /(?:MCP_INITIALIZE_FAILED|BOOTSTRAP_MCP_START_FAILED|MCP_HELPER_[A-Z0-9_]+)/u.test(
+                diagnostic,
+              )
+            ? "mcp_initialize"
+            : "session_start_or_resume";
       throw runtimeStageError(stage, error);
     }
   }
@@ -474,20 +677,32 @@ class CodexRuntimeHandle {
   // A text-only turn for importing memories: every tool feature, every MCP
   // server (Shoggoth's included) and project instruction files are disabled.
   async _isolatedGenerationConfig() {
-    const unverified = () => adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime isolation cannot be configured");
-    const config = { "web_search": "disabled" };
+    const unverified = () =>
+      adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime isolation cannot be configured");
+    const config = { web_search: "disabled" };
     let features;
-    try { features = await this._proactiveFeatures(null, { allowDottedNames: true }); }
-    catch (error) { if (error?.code === "PROACTIVE_RUNTIME_UNVERIFIED") throw unverified(); throw error; }
+    try {
+      features = await this._proactiveFeatures(null, { allowDottedNames: true });
+    } catch (error) {
+      if (error?.code === "PROACTIVE_RUNTIME_UNVERIFIED") throw unverified();
+      throw error;
+    }
     // A dotted name cannot be addressed by a config override; the thread check proves it is off.
-    for (const feature of features) if (!feature.name.includes(".")) config[`features.${feature.name}`] = false;
+    for (const feature of features)
+      if (!feature.name.includes(".")) config[`features.${feature.name}`] = false;
     config.project_doc_max_bytes = 0;
     if (typeof this.host.configRead !== "function") throw unverified();
     const nativeConfig = await this.host.configRead({ includeLayers: false });
     const transports = nativeConfig?.config?.mcp_servers ?? {};
-    if (!nativeConfig?.config || typeof nativeConfig.config !== "object" || Array.isArray(nativeConfig.config)
-      || !transports || typeof transports !== "object" || Array.isArray(transports)
-      || Object.keys(transports).length > 1600) {
+    if (
+      !nativeConfig?.config ||
+      typeof nativeConfig.config !== "object" ||
+      Array.isArray(nativeConfig.config) ||
+      !transports ||
+      typeof transports !== "object" ||
+      Array.isArray(transports) ||
+      Object.keys(transports).length > 1600
+    ) {
       throw unverified();
     }
     // Runtime inventories also contain plugin and synthesized servers with no
@@ -505,74 +720,140 @@ class CodexRuntimeHandle {
   }
   // Codex 0.159 lists namespaced feature names such as "guardianv2.thread_context".
   async _proactiveFeatures(threadId, { allowDottedNames = false } = {}) {
-    if (typeof this.host.experimentalFeatureList !== "function") throw adapterError("PROACTIVE_RUNTIME_UNVERIFIED", "Runtime feature inspection is unavailable");
-    const name = allowDottedNames ? /^[a-z0-9_]{1,128}(?:\.[a-z0-9_]{1,128}){0,3}$/u : /^[a-z0-9_]{1,128}$/u;
-    const features = [], seen = new Set(); let cursor = null;
+    if (typeof this.host.experimentalFeatureList !== "function")
+      throw adapterError(
+        "PROACTIVE_RUNTIME_UNVERIFIED",
+        "Runtime feature inspection is unavailable",
+      );
+    const name = allowDottedNames
+      ? /^[a-z0-9_]{1,128}(?:\.[a-z0-9_]{1,128}){0,3}$/u
+      : /^[a-z0-9_]{1,128}$/u;
+    const features = [],
+      seen = new Set();
+    let cursor = null;
     for (let page = 0; page < 16; page++) {
       const result = await this.host.experimentalFeatureList({ threadId, cursor, limit: 100 });
-      if (!result || !Array.isArray(result.data) || result.data.some(feature => !name.test(feature.name) || typeof feature.enabled !== "boolean")) {
+      if (
+        !result ||
+        !Array.isArray(result.data) ||
+        result.data.some(
+          (feature) => !name.test(feature.name) || typeof feature.enabled !== "boolean",
+        )
+      ) {
         throw adapterError("PROACTIVE_RUNTIME_UNVERIFIED", "Runtime feature evidence is invalid");
       }
       features.push(...result.data);
       if (!result.nextCursor) return features;
-      if (seen.has(result.nextCursor)) break; seen.add(result.nextCursor); cursor = result.nextCursor;
+      if (seen.has(result.nextCursor)) break;
+      seen.add(result.nextCursor);
+      cursor = result.nextCursor;
     }
     throw adapterError("PROACTIVE_RUNTIME_UNVERIFIED", "Runtime feature inventory is incomplete");
   }
   async assertIsolatedGeneration(response) {
-    if (response?.sandbox?.type !== "readOnly" || response.sandbox.networkAccess !== false
-      || response.approvalPolicy !== "never") {
-      throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime did not confirm a read-only sandbox without approvals");
+    if (
+      response?.sandbox?.type !== "readOnly" ||
+      response.sandbox.networkAccess !== false ||
+      response.approvalPolicy !== "never"
+    ) {
+      throw adapterError(
+        "RUNTIME_ISOLATION_UNVERIFIED",
+        "Runtime did not confirm a read-only sandbox without approvals",
+      );
     }
     const threadId = response.thread.id;
     let features;
-    try { features = await this._proactiveFeatures(threadId, { allowDottedNames: true }); }
-    catch { throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime feature inventory is unavailable"); }
+    try {
+      features = await this._proactiveFeatures(threadId, { allowDottedNames: true });
+    } catch {
+      throw adapterError(
+        "RUNTIME_ISOLATION_UNVERIFIED",
+        "Runtime feature inventory is unavailable",
+      );
+    }
     this.host.assertRuntimeIdentityCurrent?.();
     if (!hasIsolatedFeatures(features, this.host.runtimeVersion)) {
       throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime has an enabled tool feature");
     }
     // Codex 0.149 omits disabled servers; 0.159 lists them as disabled with no tools.
-    const result = await this.host.mcpServerStatusList({ threadId, cursor: null, limit: 100, detail: "toolsAndAuthOnly" });
-    if (!result || !Array.isArray(result.data) || result.nextCursor || result.data.some(server => server?.runtimeStatus !== "disabled"
-      || (server.tools && (typeof server.tools !== "object" || Object.keys(server.tools).length !== 0)))) {
+    const result = await this.host.mcpServerStatusList({
+      threadId,
+      cursor: null,
+      limit: 100,
+      detail: "toolsAndAuthOnly",
+    });
+    if (
+      !result ||
+      !Array.isArray(result.data) ||
+      result.nextCursor ||
+      result.data.some(
+        (server) =>
+          server?.runtimeStatus !== "disabled" ||
+          (server.tools &&
+            (typeof server.tools !== "object" || Object.keys(server.tools).length !== 0)),
+      )
+    ) {
       throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime has an MCP server enabled");
     }
   }
   async sessionRead(input) {
-    if (input.includeTurns === true && (input.includeItems === false || input.operationId)
-      && typeof this.host.threadTurnsList === "function" && typeof this.host.threadItemsList === "function") {
-      const response = await this.host.threadRead({ threadId: input.sessionId, includeTurns: false });
-      if (response.thread?.id !== input.sessionId) throw adapterError("CODEX_THREAD_READ_MISMATCH", "Unexpected history session");
+    if (
+      input.includeTurns === true &&
+      (input.includeItems === false || input.operationId) &&
+      typeof this.host.threadTurnsList === "function" &&
+      typeof this.host.threadItemsList === "function"
+    ) {
+      const response = await this.host.threadRead({
+        threadId: input.sessionId,
+        includeTurns: false,
+      });
+      if (response.thread?.id !== input.sessionId)
+        throw adapterError("CODEX_THREAD_READ_MISMATCH", "Unexpected history session");
       // Inline/ephemeral histories do not have a persisted item cursor. Keep
       // the existing complete read as the stronger operation proof there.
       if (response.thread.historyMode !== "paginated") {
-        return mapThreadEnvelope(await this.host.threadRead({ threadId: input.sessionId, includeTurns: true }));
+        return mapThreadEnvelope(
+          await this.host.threadRead({ threadId: input.sessionId, includeTurns: true }),
+        );
       }
       const reader = require("./codex-thread-history-reader");
       if (input.operationId) {
-        return mapThreadEnvelope(await reader.readCodexOperationThread(this.host, response,
-          { operationId: input.operationId, turnId: input.turnId ?? null, verifyRolloutTerminal: input.verifyRolloutTerminal === true }));
+        return mapThreadEnvelope(
+          await reader.readCodexOperationThread(this.host, response, {
+            operationId: input.operationId,
+            turnId: input.turnId ?? null,
+            verifyRolloutTerminal: input.verifyRolloutTerminal === true,
+          }),
+        );
       }
       const turns = await reader.readCodexHistoryTurns(this.host, input.sessionId);
-      return mapThreadEnvelope({ ...response, thread: { ...response.thread,
-        turns: [...turns.values()].map(turn => ({ ...turn, itemsView: "notLoaded" })) } });
+      return mapThreadEnvelope({
+        ...response,
+        thread: {
+          ...response.thread,
+          turns: [...turns.values()].map((turn) => ({ ...turn, itemsView: "notLoaded" })),
+        },
+      });
     }
-    const response = await this.host.threadRead(definedProperties({
-      threadId: input.sessionId,
-      includeTurns: input.includeTurns,
-    }));
+    const response = await this.host.threadRead(
+      definedProperties({
+        threadId: input.sessionId,
+        includeTurns: input.includeTurns,
+      }),
+    );
     return mapThreadEnvelope(response);
   }
 
   async sessionList(input = {}) {
-    const response = await this.host.threadList(definedProperties({
-      limit: input.limit,
-      cursor: input.cursor,
-      sourceKinds: ["appServer"],
-      archived: input.archived,
-      useStateDbOnly: false,
-    }));
+    const response = await this.host.threadList(
+      definedProperties({
+        limit: input.limit,
+        cursor: input.cursor,
+        sourceKinds: ["appServer"],
+        archived: input.archived,
+        useStateDbOnly: false,
+      }),
+    );
     if (!response || typeof response !== "object" || !Array.isArray(response.data)) return response;
     return { ...response, data: response.data.map(mapThread) };
   }
@@ -581,49 +862,80 @@ class CodexRuntimeHandle {
     return this.host.threadSetName({ threadId: input.sessionId, name: input.name });
   }
 
-  sessionArchive(input) { return this.host.threadArchive({ threadId: input.sessionId }); }
-  sessionUnarchive(input) { return this.host.threadUnarchive({ threadId: input.sessionId }); }
-  sessionDelete(input) { return this.host.threadDelete({ threadId: input.sessionId }); }
+  sessionArchive(input) {
+    return this.host.threadArchive({ threadId: input.sessionId });
+  }
+  sessionUnarchive(input) {
+    return this.host.threadUnarchive({ threadId: input.sessionId });
+  }
+  sessionDelete(input) {
+    return this.host.threadDelete({ threadId: input.sessionId });
+  }
 
   async turnStart(input) {
     let sandboxPolicy;
     if (input.readOnlyReview) sandboxPolicy = { type: "readOnly", networkAccess: false };
     else if (needsWorkspaceGrant(input)) {
       const saved = this.workspacePolicies.get(input.sessionId);
-      sandboxPolicy = saved?.cwd === input.cwd && saved.owner === input.agentWorkspace
-        ? saved.sandbox : await workspacePolicy(this.host, input);
+      sandboxPolicy =
+        saved?.cwd === input.cwd && saved.owner === input.agentWorkspace
+          ? saved.sandbox
+          : await workspacePolicy(this.host, input);
     }
     const provider = this.threadProviders.get(input.sessionId);
     if (this._namesProviderRequired() && !provider) {
-      throw adapterError("RUNTIME_MODEL_PROVIDER_REQUIRED", "Shoggoth model requests must specify a source");
+      throw adapterError(
+        "RUNTIME_MODEL_PROVIDER_REQUIRED",
+        "Shoggoth model requests must specify a source",
+      );
     }
     const delivery = require("./native-instruction-delivery");
     const turn = delivery.splitTurnInstructions(delivery.turnInstructions(input));
     // Injected items stay in the thread's history, so unchanged Run rules and
     // dynamic context are not injected again (see PromptBlockLedger); a
     // context_compacted event resets this. The Run ID is sent every turn.
-    const plan = delivery.promptBlockPlan(this.promptLedger, input.sessionId, { rules: turn.rules,
-      context: typeof input.context === "string" ? input.context : "", contextIndex: input.contextIndex ?? null });
+    const plan = delivery.promptBlockPlan(this.promptLedger, input.sessionId, {
+      rules: turn.rules,
+      context: typeof input.context === "string" ? input.context : "",
+      contextIndex: input.contextIndex ?? null,
+    });
     const turnInstructions = [plan.rules, ...plan.notices, turn.run].filter(Boolean).join("\n\n");
     const instructions = this.sessionInstructions.get(input.sessionId);
-    const policyUpdate = instructions && instructions.current !== instructions.applied ? instructions.current : undefined;
+    const policyUpdate =
+      instructions && instructions.current !== instructions.applied
+        ? instructions.current
+        : undefined;
     const items = [];
-    const sendOptions = phase => input.withTurnSendGuard ? { signal: input.signal,
-      withSendGuard: (submit, signal) => input.withTurnSendGuard(phase, submit, signal),
-      beforeSend: () => this.assertExecutionProviderCurrent() } : undefined;
+    const sendOptions = (phase) =>
+      input.withTurnSendGuard
+        ? {
+            signal: input.signal,
+            withSendGuard: (submit, signal) => input.withTurnSendGuard(phase, submit, signal),
+            beforeSend: () => this.assertExecutionProviderCurrent(),
+          }
+        : undefined;
     if (policyUpdate !== undefined) {
       // 0.149.0 accepts developerInstructions on resume but leaves model-visible
       // history unchanged. Append the current trusted policy before the next turn,
       // never while reattaching to a running turn. Failed injection blocks dispatch.
       items.push({
-        type: "message", role: "developer", content: [{ type: "input_text", text:
-          "These are the current Shoggoth developer instructions. They supersede earlier Shoggoth developer instructions; retain the conversation history as context.\n\n"
-          + policyUpdate }],
+        type: "message",
+        role: "developer",
+        content: [
+          {
+            type: "input_text",
+            text:
+              "These are the current Shoggoth developer instructions. They supersede earlier Shoggoth developer instructions; retain the conversation history as context.\n\n" +
+              policyUpdate,
+          },
+        ],
       });
     }
     if (turnInstructions) {
       items.push({
-        type: "message", role: "developer", content: [{ type: "input_text", text: turnInstructions }],
+        type: "message",
+        role: "developer",
+        content: [{ type: "input_text", text: turnInstructions }],
       });
     }
     let effort = input.thinkingLevel;
@@ -632,8 +944,12 @@ class CodexRuntimeHandle {
     // Only OpenAI models are in Codex's GPT catalog. Other sources (custom
     // endpoints, OpenRouter, local servers, Bedrock) use their own settings;
     // their inherited effort carries no native override.
-    if (effort === null && !["chatgpt", "openai-api-key"]
-      .includes(provider?.kind ?? this.host.modelProviderKind ?? "chatgpt")) {
+    if (
+      effort === null &&
+      !["chatgpt", "openai-api-key"].includes(
+        provider?.kind ?? this.host.modelProviderKind ?? "chatgpt",
+      )
+    ) {
       effort = undefined;
     }
     if (effort === null) {
@@ -642,12 +958,22 @@ class CodexRuntimeHandle {
       const seen = new Set();
       for (let index = 0; index < 32; index++) {
         const page = await catalog.modelList({ cursor, limit: 100 });
-        const model = page.data.find(item => input.model ? item.model === input.model : item.isDefault);
-        if (model) { effort = model.defaultReasoningEffort ?? undefined; break; }
+        const model = page.data.find((item) =>
+          input.model ? item.model === input.model : item.isDefault,
+        );
+        if (model) {
+          effort = model.defaultReasoningEffort ?? undefined;
+          break;
+        }
         if (!page.nextCursor || seen.has(page.nextCursor)) break;
-        seen.add(page.nextCursor); cursor = page.nextCursor;
+        seen.add(page.nextCursor);
+        cursor = page.nextCursor;
       }
-      if (effort === null) throw adapterError("RUNTIME_MODEL_CATALOG_INVALID", "Cannot resolve default reasoning effort");
+      if (effort === null)
+        throw adapterError(
+          "RUNTIME_MODEL_CATALOG_INVALID",
+          "Cannot resolve default reasoning effort",
+        );
     }
     if (plan.context) {
       // Raw Responses items are model-visible history, separate from the
@@ -655,33 +981,54 @@ class CodexRuntimeHandle {
       // never put memory/transcripts/catalog data into developer instructions.
       // Failed injection must block dispatch rather than omit frozen context.
       items.push({
-        type: "message", role: "user", content: [{ type: "input_text", text: plan.context }],
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: plan.context }],
       });
     }
     this.assertExecutionProviderCurrent();
     if (items.length) {
       // One ordered request preserves the separate authority of policy, Run
       // rules and untrusted context without a round trip for each block.
-      await this.host.threadInjectItems({ threadId: input.sessionId, items }, sendOptions("context"));
+      await this.host.threadInjectItems(
+        { threadId: input.sessionId, items },
+        sendOptions("context"),
+      );
       if (policyUpdate !== undefined) {
         instructions.applied = policyUpdate;
         this.promptLedger.record(input.sessionId, APPLIED_INSTRUCTIONS_KEY, policyUpdate);
       }
     }
     this.assertExecutionProviderCurrent();
-    const started = await this.host.turnStart({ ...definedProperties({
-      threadId: input.sessionId,
-      clientUserMessageId: input.operationId,
-      input: [{ type: "text", text: input.prompt, text_elements: [] }, ...(input.attachments || [])
-        .filter(item => !item.local && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.mimeType))
-        .map(item => ({ type: "localImage", path: item.path }))],
-      model: input.model,
-      effort,
-      cwd: input.cwd,
-      sandboxPolicy,
-      approvalPolicy: codexApprovalPolicy(input.permissionPolicy?.approvalPolicy),
-      approvalsReviewer: approvalsReviewer(input.permissionMode, this._providerApprovalReviewer(provider?.configId)),
-    }), ...(input.serviceTier !== undefined ? { serviceTier: input.serviceTier } : {}) }, sendOptions("turn"));
+    const started = await this.host.turnStart(
+      {
+        ...definedProperties({
+          threadId: input.sessionId,
+          clientUserMessageId: input.operationId,
+          input: [
+            { type: "text", text: input.prompt, text_elements: [] },
+            ...(input.attachments || [])
+              .filter(
+                (item) =>
+                  !item.local &&
+                  ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.mimeType),
+              )
+              .map((item) => ({ type: "localImage", path: item.path })),
+          ],
+          model: input.model,
+          effort,
+          cwd: input.cwd,
+          sandboxPolicy,
+          approvalPolicy: codexApprovalPolicy(input.permissionPolicy?.approvalPolicy),
+          approvalsReviewer: approvalsReviewer(
+            input.permissionMode,
+            this._providerApprovalReviewer(provider?.configId),
+          ),
+        }),
+        ...(input.serviceTier !== undefined ? { serviceTier: input.serviceTier } : {}),
+      },
+      sendOptions("turn"),
+    );
     plan.commit();
     return started;
   }
@@ -699,20 +1046,35 @@ class CodexRuntimeHandle {
     return this.host.turnInterrupt({ threadId: input.sessionId, turnId: input.turnId });
   }
 
-  async _modelCatalogHost() { return this.catalogHost ? this.catalogHost() : this.host; }
+  async _modelCatalogHost() {
+    return this.catalogHost ? this.catalogHost() : this.host;
+  }
 
-  async modelsList(input) { return (await this._modelCatalogHost()).modelList(input); }
+  async modelsList(input) {
+    return (await this._modelCatalogHost()).modelList(input);
+  }
 
   commandsList() {
-    return Promise.resolve({ supported: true, reason: null, commands: mergeNativeCommands("codex", CODEX_COMMANDS) });
+    return Promise.resolve({
+      supported: true,
+      reason: null,
+      commands: mergeNativeCommands("codex", CODEX_COMMANDS),
+    });
   }
 
   async commandExecute(input) {
-    const parsed = requireRuntimeCommand(input?.text, (await this.commandsList()).commands, "codex");
+    const parsed = requireRuntimeCommand(
+      input?.text,
+      (await this.commandsList()).commands,
+      "codex",
+    );
     if (parsed.command.name === "pwd") {
       if (parsed.args) throw adapterError("RUNTIME_COMMAND_PARAMS_INVALID", "Usage: /pwd");
       if (typeof input.cwd !== "string" || !input.cwd) {
-        throw adapterError("RUNTIME_COMMAND_SESSION_REQUIRED", "A conversation workspace is required");
+        throw adapterError(
+          "RUNTIME_COMMAND_SESSION_REQUIRED",
+          "A conversation workspace is required",
+        );
       }
       return { kind: "output", text: input.cwd, warning: null };
     }
@@ -755,7 +1117,8 @@ class CodexRuntimeHandle {
     }
     if (parsed.args.length > 0) {
       const objective = /^edit(?:\s+|$)/iu.test(parsed.args)
-        ? parsed.args.replace(/^edit\s*/iu, "") : parsed.args;
+        ? parsed.args.replace(/^edit\s*/iu, "")
+        : parsed.args;
       if (objective.length === 0 || objective.length > 4_000) {
         throw adapterError(
           "RUNTIME_COMMAND_PARAMS_INVALID",
@@ -777,9 +1140,7 @@ class CodexRuntimeHandle {
     const goal = response.goal;
     return {
       kind: "output",
-      text: goal
-        ? `Codex goal (${goal.status}): ${goal.objective}`
-        : "No Codex goal is set.",
+      text: goal ? `Codex goal (${goal.status}): ${goal.objective}` : "No Codex goal is set.",
       warning: null,
     };
   }
@@ -799,7 +1160,9 @@ class CodexRuntimeHandle {
     const lines = [];
     for (const server of servers) {
       const name = String(server.serverInfo?.title || server.name)
-        .replace(/\s+/gu, " ").trim().slice(0, 160);
+        .replace(/\s+/gu, " ")
+        .trim()
+        .slice(0, 160);
       const toolNames = Object.keys(server.tools || {});
       lines.push(`- ${name} — ${server.authStatus}; ${toolNames.length} tool(s)`);
       if (verbose) {
@@ -808,13 +1171,16 @@ class CodexRuntimeHandle {
         }
       }
     }
-    const rawOutput = lines.length > 0
-      ? `Codex MCP servers:\n${lines.join("\n")}`
-      : "No Codex MCP servers are configured.";
+    const rawOutput =
+      lines.length > 0
+        ? `Codex MCP servers:\n${lines.join("\n")}`
+        : "No Codex MCP servers are configured.";
     const output = rawOutput.slice(0, 12_000).toWellFormed();
-    const truncated = typeof response.nextCursor === "string"
-      || response.data.length > servers.length || rawOutput.length > output.length
-      || (verbose && servers.some((server) => Object.keys(server.tools || {}).length > 100));
+    const truncated =
+      typeof response.nextCursor === "string" ||
+      response.data.length > servers.length ||
+      rawOutput.length > output.length ||
+      (verbose && servers.some((server) => Object.keys(server.tools || {}).length > 100));
     return {
       kind: "output",
       text: output,
@@ -828,7 +1194,8 @@ class CodexRuntimeHandle {
       cwds: cwd === null ? [] : [cwd],
       forceReload: false,
     });
-    const skills = response.data.flatMap((entry) => entry.skills)
+    const skills = response.data
+      .flatMap((entry) => entry.skills)
       .filter((skill) => skill.enabled !== false);
     if (args.length > 0) {
       const query = args.toLowerCase();
@@ -839,30 +1206,50 @@ class CodexRuntimeHandle {
       return { kind: "prefill", text: `$${skill.name} `, warning: null };
     }
     const lines = skills.slice(0, 100).map((skill) => {
-      const description = String(skill.interface?.shortDescription
-        || skill.shortDescription || skill.description || "")
-        .replace(/\s+/gu, " ").trim().slice(0, 240);
+      const description = String(
+        skill.interface?.shortDescription || skill.shortDescription || skill.description || "",
+      )
+        .replace(/\s+/gu, " ")
+        .trim()
+        .slice(0, 240);
       return description ? `- $${skill.name} — ${description}` : `- $${skill.name}`;
     });
     return {
       kind: "output",
-      text: lines.length > 0 ? `Available Codex skills:\n${lines.join("\n")}` : "No Codex skills are available.",
+      text:
+        lines.length > 0
+          ? `Available Codex skills:\n${lines.join("\n")}`
+          : "No Codex skills are available.",
       warning: skills.length > 100 ? "Showing the first 100 skills." : null,
     };
   }
 
-  accountRead(input) { return this.host.accountRead(input); }
-  accountQuotaRead() { return this.host.accountQuotaRead(); }
-  accountLoginStart(input) { return this.host.accountLoginStart(input); }
-  accountLoginApiKey(input) { return this.host.accountLoginApiKey(input); }
-  accountLoginCancel(input) { return this.host.accountLoginCancel(input); }
-  accountLogout(input) { return this.host.accountLogout(input); }
+  accountRead(input) {
+    return this.host.accountRead(input);
+  }
+  accountQuotaRead() {
+    return this.host.accountQuotaRead();
+  }
+  accountLoginStart(input) {
+    return this.host.accountLoginStart(input);
+  }
+  accountLoginApiKey(input) {
+    return this.host.accountLoginApiKey(input);
+  }
+  accountLoginCancel(input) {
+    return this.host.accountLoginCancel(input);
+  }
+  accountLogout(input) {
+    return this.host.accountLogout(input);
+  }
 }
 
 class CodexRuntimeAdapter {
   constructor(options = {}) {
-    if (!options.runtimePool || ["get"]
-      .some((method) => typeof options.runtimePool[method] !== "function")) {
+    if (
+      !options.runtimePool ||
+      ["get"].some((method) => typeof options.runtimePool[method] !== "function")
+    ) {
       throw adapterError("RUNTIME_ADAPTER_INVALID", "Codex adapter requires a RuntimePool");
     }
     this.runtimePool = options.runtimePool;
@@ -880,14 +1267,20 @@ class CodexRuntimeAdapter {
     assertRuntimeAdapter(this);
   }
 
-  runtimeIdentityKey(value) { return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null; }
+  runtimeIdentityKey(value) {
+    return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null;
+  }
 
   // Unknown (no Host acquired yet) stays eligible; the session guard still
   // refuses an unverified version when the isolated thread is created.
   canGenerateModelOnlyFor(value, purpose) {
     if (!this.modelOnlyPurposes.includes(purpose)) return false;
     let version;
-    try { version = this.observedRuntimeVersions.get(runtimeVersionKey(runtimeBinding(value))); } catch { return true; }
+    try {
+      version = this.observedRuntimeVersions.get(runtimeVersionKey(runtimeBinding(value)));
+    } catch {
+      return true;
+    }
     return version === undefined || isolatedGenerationVerified(version);
   }
 
@@ -902,34 +1295,53 @@ class CodexRuntimeAdapter {
     // maintenance (rename/archive/delete) therefore uses that live host.
     if (typeof sessionAffinity === "string") {
       for (const handle of this.handles.values()) {
-        if (handle.runtimeProfileId === binding.runtimeProfileId
-          && handle.runtimeAccountId === binding.runtimeAccountId
-          && handle.threadProviders.has(sessionAffinity)) return handle;
+        if (
+          handle.runtimeProfileId === binding.runtimeProfileId &&
+          handle.runtimeAccountId === binding.runtimeAccountId &&
+          handle.threadProviders.has(sessionAffinity)
+        )
+          return handle;
       }
     }
-    const projected = this.secretGateway && ["chatgpt", "openai-api-key"].includes(modelSecretProviderKind);
+    const projected =
+      this.secretGateway && ["chatgpt", "openai-api-key"].includes(modelSecretProviderKind);
     const host = await this.runtimePool.get(binding, {
       ...acquireOptions,
       ...(projected ? { modelSecretProviderKind } : {}),
     });
-    if (typeof host?.runtimeVersion === "string") this.observedRuntimeVersions.set(runtimeVersionKey(binding), host.runtimeVersion);
+    if (typeof host?.runtimeVersion === "string")
+      this.observedRuntimeVersions.set(runtimeVersionKey(binding), host.runtimeVersion);
     const existing = this.handles.get(host);
-    if (existing?.runtimeProfileId === binding.runtimeProfileId
-      && existing.runtimeAccountId === binding.runtimeAccountId) return existing;
+    if (
+      existing?.runtimeProfileId === binding.runtimeProfileId &&
+      existing.runtimeAccountId === binding.runtimeAccountId
+    )
+      return existing;
     // A protected ChatGPT host runs on the local projection provider. Codex
     // there rejects the shared models cache (another provider identity) and
     // cannot refresh it, so its model/list holds only the bundled models. The
     // binding's management ChatGPT host serves the catalog that model menus
     // and selection checks read.
-    const catalogHost = projected && modelSecretProviderKind === "chatgpt"
-      ? () => this.runtimePool.get(binding, {}) : null;
-    const handle = Object.freeze(new CodexRuntimeHandle(binding, host, this.secretGateway, catalogHost,
-      this.promptLedgerStore));
+    const catalogHost =
+      projected && modelSecretProviderKind === "chatgpt"
+        ? () => this.runtimePool.get(binding, {})
+        : null;
+    const handle = Object.freeze(
+      new CodexRuntimeHandle(
+        binding,
+        host,
+        this.secretGateway,
+        catalogHost,
+        this.promptLedgerStore,
+      ),
+    );
     this.handles.set(host, handle);
     if (host.terminated && typeof host.terminated.then === "function") {
-      Promise.resolve(host.terminated).finally(() => {
-        if (this.handles.get(host) === handle) this.handles.delete(host);
-      }).catch(() => {});
+      Promise.resolve(host.terminated)
+        .finally(() => {
+          if (this.handles.get(host) === handle) this.handles.delete(host);
+        })
+        .catch(() => {});
     }
     return handle;
   }
@@ -953,7 +1365,10 @@ class CodexRuntimeAdapter {
       if (handle.runtimeProfileId === runtimeProfileId) this.handles.delete(host);
     }
     if (typeof this.runtimePool.stop !== "function") {
-      throw adapterError("RUNTIME_STOP_UNAVAILABLE", "Codex RuntimePool does not support targeted stop");
+      throw adapterError(
+        "RUNTIME_STOP_UNAVAILABLE",
+        "Codex RuntimePool does not support targeted stop",
+      );
     }
     return this.runtimePool.stop(runtimeProfileId);
   }

@@ -10,26 +10,39 @@ const asar = require("@electron/asar");
 
 const repository = path.resolve(__dirname, "..");
 const groups = [
-  { name: "agent-service JS", directory: "app/agent-service", accepts: (name) => /\.(?:js|cjs)$/u.test(name) },
+  {
+    name: "agent-service JS",
+    directory: "app/agent-service",
+    accepts: (name) => /\.(?:js|cjs)$/u.test(name),
+  },
   { name: "core JS", directory: "app/core", accepts: (name) => name.endsWith(".js") },
   { name: "static server", file: "app/static-server.js" },
   { name: "built management UI", directory: "app/manage-ui/dist", accepts: () => true },
 ];
 
 function usage() {
-  throw new Error("Usage: node scripts/shoggoth-memory-package-parity.cjs --app /absolute/path/Shoggoth.app");
+  throw new Error(
+    "Usage: node scripts/shoggoth-memory-package-parity.cjs --app /absolute/path/Shoggoth.app",
+  );
 }
 const argv = process.argv.slice(2);
 if (argv.length !== 2 || argv[0] !== "--app") usage();
 const appInput = argv[1];
-if (typeof appInput !== "string" || !path.isAbsolute(appInput)
-  || appInput.includes("\0") || !appInput.isWellFormed()) usage();
+if (
+  typeof appInput !== "string" ||
+  !path.isAbsolute(appInput) ||
+  appInput.includes("\0") ||
+  !appInput.isWellFormed()
+)
+  usage();
 const appPath = path.normalize(appInput);
 const appStat = fs.lstatSync(appPath);
-if (!appStat.isDirectory() || appStat.isSymbolicLink()) throw new Error("App path must be a directory, not a link");
+if (!appStat.isDirectory() || appStat.isSymbolicLink())
+  throw new Error("App path must be a directory, not a link");
 const archive = path.join(appPath, "Contents", "Resources", "app.asar");
 const archiveStat = fs.lstatSync(archive);
-if (!archiveStat.isFile() || archiveStat.isSymbolicLink()) throw new Error("App archive must be a regular file");
+if (!archiveStat.isFile() || archiveStat.isSymbolicLink())
+  throw new Error("App archive must be a regular file");
 const canonicalApp = fs.realpathSync(appPath);
 const canonicalArchive = fs.realpathSync(archive);
 if (!canonicalArchive.startsWith(`${canonicalApp}${path.sep}`)) {
@@ -43,7 +56,8 @@ function sourceFiles(group) {
     return [group.file];
   }
   const root = path.join(repository, group.directory);
-  if (!fs.lstatSync(root).isDirectory()) throw new Error(`Source directory is missing: ${group.directory}`);
+  if (!fs.lstatSync(root).isDirectory())
+    throw new Error(`Source directory is missing: ${group.directory}`);
   const result = [];
   const visit = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -60,7 +74,8 @@ function sourceFiles(group) {
 }
 
 function inGroup(relative, group) {
-  return group.file ? relative === group.file
+  return group.file
+    ? relative === group.file
     : relative.startsWith(`${group.directory}/`) && group.accepts(relative);
 }
 
@@ -119,7 +134,9 @@ async function main() {
     }
     totalFiles += matched;
     totalBytes += bytes;
-    console.log(`${group.name}: ${matched}/${sources.length} files, ${bytes} bytes, ${extra} extra`);
+    console.log(
+      `${group.name}: ${matched}/${sources.length} files, ${bytes} bytes, ${extra} extra`,
+    );
   }
   if (errors.length) {
     for (const error of errors.slice(0, 50)) console.error(error);
@@ -129,4 +146,7 @@ async function main() {
   console.log(`PASS ${totalFiles} files, ${totalBytes} bytes SHA-256 identical to ${archive}`);
 }
 
-main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

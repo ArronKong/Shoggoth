@@ -86,7 +86,7 @@ const expectedPackageRegularFiles = [
   "codex-resources/voice/licenses/zlib.txt",
   "codex-resources/voice/manifest.json",
   "codex-resources/voice/runtime.json",
-  "codex-resources/voice/sources.json"
+  "codex-resources/voice/sources.json",
 ];
 
 function runtimeError(platform, field, message) {
@@ -119,7 +119,11 @@ export function validateDownloadUrl(value, context = "download URL") {
   return url;
 }
 
-export function selectPlatforms(requestedPlatform, hostPlatform = process.platform, hostArch = process.arch) {
+export function selectPlatforms(
+  requestedPlatform,
+  hostPlatform = process.platform,
+  hostArch = process.arch,
+) {
   if (requestedPlatform === "all") {
     return [...allowedPlatforms];
   }
@@ -131,7 +135,9 @@ export function selectPlatforms(requestedPlatform, hostPlatform = process.platfo
   }
 
   if (hostPlatform !== "darwin" || !["arm64", "x64"].includes(hostArch)) {
-    throw new Error(`[runtime] platform: unsupported host platform/architecture ${hostPlatform}/${hostArch}`);
+    throw new Error(
+      `[runtime] platform: unsupported host platform/architecture ${hostPlatform}/${hostArch}`,
+    );
   }
   return [`darwin-${hostArch}`];
 }
@@ -233,7 +239,11 @@ export async function downloadArchive(urlValue, destination, options = {}) {
                 return;
               }
               if (redirectCount >= maxRedirects) {
-                fail(new Error(`download failed: too many HTTPS redirects from ${currentUrl.hostname}`));
+                fail(
+                  new Error(
+                    `download failed: too many HTTPS redirects from ${currentUrl.hostname}`,
+                  ),
+                );
                 return;
               }
               let redirectedUrl;
@@ -256,7 +266,9 @@ export async function downloadArchive(urlValue, destination, options = {}) {
 
             if (statusCode < 200 || statusCode >= 300) {
               fail(
-                new Error(`download failed: ${safeUrlForMessage(currentUrl)} returned HTTP ${statusCode}`),
+                new Error(
+                  `download failed: ${safeUrlForMessage(currentUrl)} returned HTTP ${statusCode}`,
+                ),
               );
               return;
             }
@@ -313,8 +325,7 @@ export async function downloadArchiveWithCurl(urlValue, destination, options = {
     throw new Error("curl download URL: curl transport only allows releases.openai.com");
   }
 
-  const connectTimeoutSeconds =
-    options.connectTimeoutSeconds ?? defaultCurlConnectTimeoutSeconds;
+  const connectTimeoutSeconds = options.connectTimeoutSeconds ?? defaultCurlConnectTimeoutSeconds;
   const maxTimeSeconds = options.maxTimeSeconds ?? defaultCurlMaxTimeSeconds;
   const sizeLimit = options.expectedSize ?? options.maxDownloadSize ?? defaultMaxDownloadSize;
   if (!Number.isFinite(connectTimeoutSeconds) || connectTimeoutSeconds <= 0) {
@@ -470,9 +481,14 @@ export async function runTar(args, platform, field, captureOutput, options = {})
     function terminate(error) {
       if (settled || terminationError) return;
       terminationError = error;
-      try { child.kill("SIGKILL"); } catch {}
+      try {
+        child.kill("SIGKILL");
+      } catch {}
       terminationTimer = setTimeout(
-        () => finish(runtimeError(platform, field, `${error.message}; tar did not close after termination`)),
+        () =>
+          finish(
+            runtimeError(platform, field, `${error.message}; tar did not close after termination`),
+          ),
         terminationGraceMs,
       );
     }
@@ -496,7 +512,13 @@ export async function runTar(args, platform, field, captureOutput, options = {})
       if (terminationError) return finish(terminationError);
       if (status !== 0) {
         const detail = Buffer.concat(stderr).toString("utf8").trim();
-        return finish(runtimeError(platform, field, `tar exited with status ${status}${detail ? `: ${detail}` : ""}`));
+        return finish(
+          runtimeError(
+            platform,
+            field,
+            `tar exited with status ${status}${detail ? `: ${detail}` : ""}`,
+          ),
+        );
       }
       finish(undefined, captureOutput ? Buffer.concat(stdout).toString("utf8") : "");
     });
@@ -547,8 +569,14 @@ function assertExactEntries(platform, label, actual, expected) {
       missing.length > 0 ? `missing ${missing.join(", ")}` : "",
       extra.length > 0 ? `unexpected ${extra.join(", ")}` : "",
       sortedActual.length !== new Set(sortedActual).size ? "duplicate entries" : "",
-    ].filter(Boolean).join("; ");
-    throw runtimeError(platform, "packageEntries", `${label} do not match (${details || "different entries"})`);
+    ]
+      .filter(Boolean)
+      .join("; ");
+    throw runtimeError(
+      platform,
+      "packageEntries",
+      `${label} do not match (${details || "different entries"})`,
+    );
   }
 }
 
@@ -573,26 +601,36 @@ async function inspectArchive(archivePath, platform, packageEntries) {
       continue;
     }
     if (memberType !== "-") {
-      throw runtimeError(platform, "packageEntries", `archive member ${normalized} must be a regular file`);
+      throw runtimeError(
+        platform,
+        "packageEntries",
+        `archive member ${normalized} must be a regular file`,
+      );
     }
     regularFiles.push(normalized);
   }
 
   assertExactEntries(platform, "archive directories", directories, packageEntries.directories);
-  assertExactEntries(
-    platform,
-    "archive files",
-    regularFiles,
-    [...packageEntries.executableFiles, ...packageEntries.regularFiles],
-  );
+  assertExactEntries(platform, "archive files", regularFiles, [
+    ...packageEntries.executableFiles,
+    ...packageEntries.regularFiles,
+  ]);
 }
 
 function arraysEqual(left, right) {
-  return Array.isArray(left) && left.length === right.length && left.every((value, index) => value === right[index]);
+  return (
+    Array.isArray(left) &&
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
 }
 
 function validatePlatformManifest(platform, platformManifest) {
-  if (!platformManifest || typeof platformManifest !== "object" || Array.isArray(platformManifest)) {
+  if (
+    !platformManifest ||
+    typeof platformManifest !== "object" ||
+    Array.isArray(platformManifest)
+  ) {
     throw runtimeError(platform, "platform", "manifest entry is missing");
   }
   const expectedArch = platformArchitectures[platform];
@@ -609,7 +647,10 @@ function validatePlatformManifest(platform, platformManifest) {
     throw runtimeError(platform, "archiveEntry", "must be a string");
   }
   const normalizedEntry = normalizeArchiveEntry(platformManifest.archiveEntry, platform);
-  if (normalizedEntry !== platformManifest.archiveEntry || platformManifest.archiveEntry.endsWith("/")) {
+  if (
+    normalizedEntry !== platformManifest.archiveEntry ||
+    platformManifest.archiveEntry.endsWith("/")
+  ) {
     throw runtimeError(platform, "archiveEntry", "must be a normalized non-directory path");
   }
   validateDownloadUrl(platformManifest.archiveUrl, `${platform}.archiveUrl download URL`);
@@ -661,7 +702,10 @@ async function prepareDestination(repoRootValue, platform, platformManifest) {
 
   const destinationDirectory = path.dirname(packageDestination);
   let currentDirectory = repoRoot;
-  for (const segment of path.relative(repoRoot, destinationDirectory).split(path.sep).filter(Boolean)) {
+  for (const segment of path
+    .relative(repoRoot, destinationDirectory)
+    .split(path.sep)
+    .filter(Boolean)) {
     currentDirectory = path.join(currentDirectory, segment);
     try {
       const currentStat = await lstat(currentDirectory);
@@ -676,7 +720,11 @@ async function prepareDestination(repoRootValue, platform, platformManifest) {
   try {
     const packageStat = await lstat(packageDestination);
     if (!packageStat.isDirectory() || packageStat.isSymbolicLink()) {
-      throw runtimeError(platform, "packageDestination", "existing package must be a real directory");
+      throw runtimeError(
+        platform,
+        "packageDestination",
+        "existing package must be a real directory",
+      );
     }
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
@@ -693,13 +741,21 @@ async function verifyExtractedPackage(stagingPackage, platform, packageEntries, 
   for (const relativeDirectory of packageEntries.directories) {
     const entryStat = await lstat(path.join(stagingPackage, relativeDirectory));
     if (!entryStat.isDirectory() || entryStat.isSymbolicLink()) {
-      throw runtimeError(platform, "packageEntries", `${relativeDirectory} must extract as a real directory`);
+      throw runtimeError(
+        platform,
+        "packageEntries",
+        `${relativeDirectory} must extract as a real directory`,
+      );
     }
   }
   for (const relativeFile of [...packageEntries.executableFiles, ...packageEntries.regularFiles]) {
     const entryStat = await lstat(path.join(stagingPackage, relativeFile));
     if (!entryStat.isFile() || entryStat.isSymbolicLink() || entryStat.nlink !== 1) {
-      throw runtimeError(platform, "packageEntries", `${relativeFile} must extract as a regular non-linked file`);
+      throw runtimeError(
+        platform,
+        "packageEntries",
+        `${relativeFile} must extract as a regular non-linked file`,
+      );
     }
   }
   for (const relativeFile of packageEntries.executableFiles) {
@@ -732,11 +788,19 @@ async function verifyExtractedPackage(stagingPackage, platform, packageEntries, 
   const actualKeys = Object.keys(metadata).sort();
   const expectedKeys = Object.keys(expectedMetadata).sort();
   if (!arraysEqual(actualKeys, expectedKeys)) {
-    throw runtimeError(platform, "codex-package.json", "fields must match the pinned package contract");
+    throw runtimeError(
+      platform,
+      "codex-package.json",
+      "fields must match the pinned package contract",
+    );
   }
   for (const [field, expected] of Object.entries(expectedMetadata)) {
     if (metadata[field] !== expected) {
-      throw runtimeError(platform, "codex-package.json", `${field} must equal ${JSON.stringify(expected)}`);
+      throw runtimeError(
+        platform,
+        "codex-package.json",
+        `${field} must equal ${JSON.stringify(expected)}`,
+      );
     }
   }
 }
@@ -748,11 +812,8 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
     throw runtimeError(platform, "runtime.version", "must be a non-empty string");
   }
 
-  const { destination, hostDestination, packageDestination, destinationDirectory } = await prepareDestination(
-    repoRoot,
-    platform,
-    platformManifest,
-  );
+  const { destination, hostDestination, packageDestination, destinationDirectory } =
+    await prepareDestination(repoRoot, platform, platformManifest);
   const temporaryDirectory = await mkdtemp(path.join(destinationDirectory, ".codex-install-"));
   const stagingPackage = await mkdtemp(path.join(destinationDirectory, ".codex-package-staging-"));
   const backupDestination = path.join(
@@ -775,12 +836,7 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
     await verifyArchive(archivePath, platform, platformManifest);
 
     await inspectArchive(archivePath, platform, platformManifest.packageEntries);
-    await runTar(
-      ["-xzf", archivePath, "-C", stagingPackage],
-      platform,
-      "packageEntries",
-      false,
-    );
+    await runTar(["-xzf", archivePath, "-C", stagingPackage], platform, "packageEntries", false);
     await verifyExtractedPackage(
       stagingPackage,
       platform,
@@ -793,7 +849,12 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
       await renameImpl(packageDestination, backupDestination);
       backupMoved = true;
     } catch (error) {
-      if (error?.code !== "ENOENT") throw runtimeError(platform, "packageDestination", `could not create backup (${error.message})`);
+      if (error?.code !== "ENOENT")
+        throw runtimeError(
+          platform,
+          "packageDestination",
+          `could not create backup (${error.message})`,
+        );
     }
     try {
       await renameImpl(stagingPackage, packageDestination);
@@ -809,7 +870,11 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
           );
         }
       }
-      throw runtimeError(platform, "packageDestination", `package commit failed (${commitError.message})`);
+      throw runtimeError(
+        platform,
+        "packageDestination",
+        `package commit failed (${commitError.message})`,
+      );
     }
     committed = true;
 
@@ -826,7 +891,11 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
   }
 
   const cleanupErrors = [];
-  for (const cleanupPath of [temporaryDirectory, stagingPackage, ...(committed && backupMoved ? [backupDestination] : [])]) {
+  for (const cleanupPath of [
+    temporaryDirectory,
+    stagingPackage,
+    ...(committed && backupMoved ? [backupDestination] : []),
+  ]) {
     try {
       await cleanup(cleanupPath, { recursive: true, force: true });
       if (cleanupPath === backupDestination) backupMoved = false;
@@ -863,7 +932,9 @@ export async function fetchCodexRuntime(options = {}) {
   try {
     manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   } catch (error) {
-    throw new Error(`[manifest] ${manifestPath}: could not read valid JSON (${error.code ?? error.name})`);
+    throw new Error(
+      `[manifest] ${manifestPath}: could not read valid JSON (${error.code ?? error.name})`,
+    );
   }
 
   const downloader =
@@ -879,7 +950,9 @@ export async function fetchCodexRuntime(options = {}) {
   const renameImpl = options.renameImpl ?? rename;
   const results = [];
   for (const platform of requestedPlatforms) {
-    results.push(await installPlatform({ manifest, repoRoot, platform, downloader, cleanup, renameImpl }));
+    results.push(
+      await installPlatform({ manifest, repoRoot, platform, downloader, cleanup, renameImpl }),
+    );
   }
   return results;
 }

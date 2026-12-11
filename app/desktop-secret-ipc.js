@@ -15,14 +15,21 @@ const MODEL_REASONS = new Set(["none", "env", "managed", "remote"]);
 const MAX_SECRET_BYTES = 1024 * 1024;
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Reflect.ownKeys(value).some((key) => typeof key !== "string")
+  )
+    return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
+    return (
+      descriptor?.enumerable === true &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      descriptor.value !== undefined
+    );
   });
 }
 
@@ -32,8 +39,12 @@ function data(value, key) {
 
 function safeText(value, maxBytes, nullable = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function failure(code, message) {
@@ -42,9 +53,18 @@ function failure(code, message) {
 
 function trustedRenderer(event, getMainWindow) {
   let window;
-  try { window = getMainWindow(); } catch { return false; }
-  if (!window || window.isDestroyed?.() === true || !window.webContents
-    || window.webContents.isDestroyed?.() === true) return false;
+  try {
+    window = getMainWindow();
+  } catch {
+    return false;
+  }
+  if (
+    !window ||
+    window.isDestroyed?.() === true ||
+    !window.webContents ||
+    window.webContents.isDestroyed?.() === true
+  )
+    return false;
   if (event?.sender !== window.webContents) return false;
   // 只接受主 frame；同一窗口中被植入的子 frame 也不能读取明文凭据。
   return Boolean(event.senderFrame && event.senderFrame === window.webContents.mainFrame);
@@ -54,7 +74,11 @@ function resolveBackend(raw, getRegistry) {
   const backendId = data(raw, "backend");
   if (!BACKEND_ID.test(backendId)) return { error: "invalid" };
   let registry;
-  try { registry = getRegistry(); } catch { return { error: "unavailable" }; }
+  try {
+    registry = getRegistry();
+  } catch {
+    return { error: "unavailable" };
+  }
   const backend = registry?.backends instanceof Map ? registry.backends.get(backendId) : null;
   return backend ? { backend } : { error: "unavailable" };
 }
@@ -65,10 +89,12 @@ function projectModelSecret(value) {
   const baseUrl = data(value, "baseUrl");
   const reason = data(value, "reason");
   const envVar = data(value, "envVar");
-  if (!safeText(apiKey, MAX_SECRET_BYTES, true)
-    || (baseUrl !== undefined && !safeText(baseUrl, 4096))
-    || (reason !== undefined && !MODEL_REASONS.has(reason))
-    || (envVar !== undefined && !ENV_KEY.test(envVar))) {
+  if (
+    !safeText(apiKey, MAX_SECRET_BYTES, true) ||
+    (baseUrl !== undefined && !safeText(baseUrl, 4096)) ||
+    (reason !== undefined && !MODEL_REASONS.has(reason)) ||
+    (envVar !== undefined && !ENV_KEY.test(envVar))
+  ) {
     throw new TypeError("invalid model secret response");
   }
   return {
@@ -88,38 +114,74 @@ function projectEnvSecret(value) {
 
 function registerDesktopSecretIpc(options = {}) {
   const { ipcMain, getMainWindow, getRegistry, localSpeech } = options;
-  if (!ipcMain || typeof ipcMain.handle !== "function"
-    || typeof ipcMain.removeHandler !== "function"
-    || typeof getMainWindow !== "function" || typeof getRegistry !== "function") {
+  if (
+    !ipcMain ||
+    typeof ipcMain.handle !== "function" ||
+    typeof ipcMain.removeHandler !== "function" ||
+    typeof getMainWindow !== "function" ||
+    typeof getRegistry !== "function"
+  ) {
     throw new TypeError("registerDesktopSecretIpc 需要 IPC 与宿主依赖");
   }
 
   let disposed = false;
-  const authorize = (event) => !disposed && trustedRenderer(event, getMainWindow)
-    ? null
-    : failure("PRIVILEGED_RENDERER_REQUIRED", "仅桌面应用可读取凭据");
+  const authorize = (event) =>
+    !disposed && trustedRenderer(event, getMainWindow)
+      ? null
+      : failure("PRIVILEGED_RENDERER_REQUIRED", "仅桌面应用可读取凭据");
   let speechPending = null;
-  for (const [channel, request] of [[CHANNELS.speechStatus, false], [CHANNELS.speechRequest, true]]) {
-    ipcMain.handle(channel, async event => {
-      const denied = authorize(event); if (denied) return denied;
+  for (const [channel, request] of [
+    [CHANNELS.speechStatus, false],
+    [CHANNELS.speechRequest, true],
+  ]) {
+    ipcMain.handle(channel, async (event) => {
+      const denied = authorize(event);
+      if (denied) return denied;
       try {
         if (typeof localSpeech !== "function") throw Error("unavailable");
         const window = getMainWindow();
-        const pending = request ? (speechPending ||= Promise.resolve().then(() => localSpeech(true)).finally(() => { speechPending = null; })) : localSpeech(false);
+        const pending = request
+          ? // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+            (speechPending ||= Promise.resolve()
+              .then(() => localSpeech(true))
+              .finally(() => {
+                speechPending = null;
+              }))
+          : localSpeech(false);
         const value = await pending;
-        if (disposed || !trustedRenderer(event, getMainWindow) || getMainWindow() !== window
-          || !ownDataObject(value) || typeof value.authorized !== "boolean" || typeof value.onDevice !== "boolean"
-          || !["authorized", "denied", "restricted", "not-determined", "unavailable"].includes(value.status)) throw Error("invalid status");
-        return { ok: true, value: { authorized: value.authorized, onDevice: value.onDevice, status: value.status } };
-      } catch { return failure("SECRET_MEDIA_SPEECH_UNAVAILABLE", "暂时无法在这台设备上识别语音，附件尚未发送"); }
+        if (
+          disposed ||
+          !trustedRenderer(event, getMainWindow) ||
+          getMainWindow() !== window ||
+          !ownDataObject(value) ||
+          typeof value.authorized !== "boolean" ||
+          typeof value.onDevice !== "boolean" ||
+          !["authorized", "denied", "restricted", "not-determined", "unavailable"].includes(
+            value.status,
+          )
+        )
+          throw Error("invalid status");
+        return {
+          ok: true,
+          value: { authorized: value.authorized, onDevice: value.onDevice, status: value.status },
+        };
+      } catch {
+        return failure(
+          "SECRET_MEDIA_SPEECH_UNAVAILABLE",
+          "暂时无法在这台设备上识别语音，附件尚未发送",
+        );
+      }
     });
   }
 
   ipcMain.handle(CHANNELS.modelProvider, async (event, raw) => {
     const denied = authorize(event);
     if (denied) return denied;
-    if (!ownDataObject(raw) || Object.keys(raw).length !== 2
-      || !PROVIDER_KEY.test(data(raw, "providerKey"))) {
+    if (
+      !ownDataObject(raw) ||
+      Object.keys(raw).length !== 2 ||
+      !PROVIDER_KEY.test(data(raw, "providerKey"))
+    ) {
       return failure("INVALID_SECRET_REQUEST", "凭据请求参数无效");
     }
     const resolved = resolveBackend(raw, getRegistry);
@@ -161,15 +223,23 @@ function registerDesktopSecretIpc(options = {}) {
   ipcMain.handle(CHANNELS.chatResult, async (event, raw) => {
     const denied = authorize(event);
     if (denied) return denied;
-    if (!ownDataObject(raw) || Object.keys(raw).length !== 2
-      || !safeText(data(raw, "sessionKey"), 1024) || !data(raw, "sessionKey")
-      || !/^[a-f0-9]{64}$/u.test(data(raw, "receiptId") || "")) {
+    if (
+      !ownDataObject(raw) ||
+      Object.keys(raw).length !== 2 ||
+      !safeText(data(raw, "sessionKey"), 1024) ||
+      !data(raw, "sessionKey") ||
+      !/^[a-f0-9]{64}$/u.test(data(raw, "receiptId") || "")
+    ) {
       return failure("INVALID_SECRET_REQUEST", "结果读取参数无效");
     }
     try {
       const value = await getRegistry().chatSecretRequest("result", raw);
-      if (!ownDataObject(value) || !["completed", "unknown", "dispatching"].includes(value.status)
-        || !Object.hasOwn(value, "result") || Buffer.byteLength(JSON.stringify(value)) > 8 * 1024 * 1024) {
+      if (
+        !ownDataObject(value) ||
+        !["completed", "unknown", "dispatching"].includes(value.status) ||
+        !Object.hasOwn(value, "result") ||
+        Buffer.byteLength(JSON.stringify(value)) > 8 * 1024 * 1024
+      ) {
         throw new TypeError("invalid local result");
       }
       return { ok: true, value: { status: value.status, result: value.result } };
@@ -181,10 +251,14 @@ function registerDesktopSecretIpc(options = {}) {
   ipcMain.handle(CHANNELS.chatDecision, async (event, raw) => {
     const denied = authorize(event);
     if (denied) return denied;
-    if (!ownDataObject(raw) || Object.keys(raw).sort().join(",") !== "choice,disclosureId,sessionKey"
-      || !safeText(data(raw, "sessionKey"), 1024) || !data(raw, "sessionKey")
-      || !/^[a-f0-9]{64}$/u.test(data(raw, "disclosureId") || "")
-      || !["original", "retry", "cancel"].includes(data(raw, "choice"))) {
+    if (
+      !ownDataObject(raw) ||
+      Object.keys(raw).sort().join(",") !== "choice,disclosureId,sessionKey" ||
+      !safeText(data(raw, "sessionKey"), 1024) ||
+      !data(raw, "sessionKey") ||
+      !/^[a-f0-9]{64}$/u.test(data(raw, "disclosureId") || "") ||
+      !["original", "retry", "cancel"].includes(data(raw, "choice"))
+    ) {
       return failure("INVALID_SECRET_REQUEST", "发送确认无效");
     }
     // Compatibility for a renderer from before silent fallback. A stale click

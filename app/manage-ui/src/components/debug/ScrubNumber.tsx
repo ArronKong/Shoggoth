@@ -21,7 +21,14 @@ export function parse(value: string, defaultUnit: string): { num: number; unit: 
   return { num: 0, unit: defaultUnit };
 }
 
-export function ScrubNumber({ value, onChange, defaultUnit = "px", step = 1, label, title }: Props) {
+export function ScrubNumber({
+  value,
+  onChange,
+  defaultUnit = "px",
+  step = 1,
+  label,
+  title,
+}: Props) {
   const drag = useRef<{ num: number; unit: string } | null>(null);
 
   const onDown = (e: ReactPointerEvent) => {
@@ -64,7 +71,12 @@ export function ScrubNumber({ value, onChange, defaultUnit = "px", step = 1, lab
       >
         {label || "↔"}
       </span>
-      <input className={styles.scrubInput} value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />
+      <input
+        className={styles.scrubInput}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        spellCheck={false}
+      />
     </div>
   );
 }

@@ -12,8 +12,12 @@ const { restoreAuthorityBackup } = require("../app/agent-service/authority-backu
 const { ClaudeCodeRuntimeLedger } = require("../app/agent-service/claude-code-runtime-ledger");
 const { prepareClaudeCodeHome } = require("../app/agent-service/claude-code-runtime-paths");
 const { prepareCodexRuntimeAccountHome } = require("../app/agent-service/codex-runtime-paths");
-const { DeepSeekHarnessRuntimeLedger } = require("../app/agent-service/deepseek-harness-runtime-ledger");
-const { prepareDeepSeekHarnessHome } = require("../app/agent-service/deepseek-harness-runtime-paths");
+const {
+  DeepSeekHarnessRuntimeLedger,
+} = require("../app/agent-service/deepseek-harness-runtime-ledger");
+const {
+  prepareDeepSeekHarnessHome,
+} = require("../app/agent-service/deepseek-harness-runtime-paths");
 const { MemoryEngine } = require("../app/agent-service/memory-engine");
 const { MemoryStore } = require("../app/agent-service/memory-store");
 const { NativeSkillStore } = require("../app/agent-service/native-skill-store");
@@ -98,17 +102,20 @@ function buildAuthorityFixture() {
   const sourceSkill = path.join(root, "source-skill");
   fs.mkdirSync(builtinRoot, { mode: 0o700 });
   fs.mkdirSync(sourceSkill, { mode: 0o700 });
-  fs.writeFileSync(path.join(sourceSkill, "skill.json"), `${JSON.stringify({
-    schemaVersion: 1,
-    id: "upgrade-skill",
-    name: "upgrade-skill",
-    version: "1.0.0",
-    description: "UPGRADE_SKILL_SENTINEL",
-    entry: "SKILL.md",
-    requiredTools: [],
-    requiredRuntimeCapabilities: [],
-    sourceCompatibility: ["shoggoth", "codex"],
-  })}\n`);
+  fs.writeFileSync(
+    path.join(sourceSkill, "skill.json"),
+    `${JSON.stringify({
+      schemaVersion: 1,
+      id: "upgrade-skill",
+      name: "upgrade-skill",
+      version: "1.0.0",
+      description: "UPGRADE_SKILL_SENTINEL",
+      entry: "SKILL.md",
+      requiredTools: [],
+      requiredRuntimeCapabilities: [],
+      sourceCompatibility: ["shoggoth", "codex"],
+    })}\n`,
+  );
   fs.writeFileSync(path.join(sourceSkill, "SKILL.md"), "# UPGRADE_SKILL_SENTINEL\n");
   const skills = new NativeSkillStore({
     paths,
@@ -138,13 +145,24 @@ function buildAuthorityFixture() {
   fs.writeFileSync(computerArtifact, "UPGRADE_COMPUTER_SENTINEL\n", { mode: 0o600 });
   const runtimeAccountId = "upgrade-managed-codex-account";
   const runtimeHome = prepareCodexRuntimeAccountHome(paths, runtimeAccountId);
-  fs.writeFileSync(path.join(runtimeHome, "auth.json"), "UPGRADE_MANAGED_AUTH_SENTINEL\n", { mode: 0o600 });
-  fs.writeFileSync(path.join(runtimeHome, "config.toml"), "UPGRADE_MANAGED_CONFIG_SENTINEL\n", { mode: 0o600 });
-  fs.writeFileSync(path.join(runtimeHome, "thread-fixture.jsonl"), "UPGRADE_RUNTIME_HOME_SENTINEL\n", { mode: 0o600 });
+  fs.writeFileSync(path.join(runtimeHome, "auth.json"), "UPGRADE_MANAGED_AUTH_SENTINEL\n", {
+    mode: 0o600,
+  });
+  fs.writeFileSync(path.join(runtimeHome, "config.toml"), "UPGRADE_MANAGED_CONFIG_SENTINEL\n", {
+    mode: 0o600,
+  });
+  fs.writeFileSync(
+    path.join(runtimeHome, "thread-fixture.jsonl"),
+    "UPGRADE_RUNTIME_HOME_SENTINEL\n",
+    { mode: 0o600 },
+  );
   const claudeCodeRuntimeProfileId = "upgrade-claude-code-runtime";
   const claudeCodeHome = prepareClaudeCodeHome(paths, claudeCodeRuntimeProfileId);
-  fs.writeFileSync(path.join(claudeCodeHome, "upgrade-fixture.txt"),
-    "UPGRADE_CLAUDE_CODE_HOME_SENTINEL\n", { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(claudeCodeHome, "upgrade-fixture.txt"),
+    "UPGRADE_CLAUDE_CODE_HOME_SENTINEL\n",
+    { mode: 0o600 },
+  );
   const claudeCodeWorkspaceShardId = "a".repeat(64);
   const claudeCodeLedger = new ClaudeCodeRuntimeLedger({
     stateRoot: path.join(paths.stateDir, "runtime-ledgers", "claude-code"),
@@ -168,8 +186,11 @@ function buildAuthorityFixture() {
   });
   const deepSeekHarnessRuntimeProfileId = "upgrade-deepseek-harness-runtime";
   const deepSeekHarnessHome = prepareDeepSeekHarnessHome(paths, deepSeekHarnessRuntimeProfileId);
-  fs.writeFileSync(path.join(deepSeekHarnessHome, "upgrade-fixture.txt"),
-    "UPGRADE_DEEPSEEK_HARNESS_HOME_SENTINEL\n", { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(deepSeekHarnessHome, "upgrade-fixture.txt"),
+    "UPGRADE_DEEPSEEK_HARNESS_HOME_SENTINEL\n",
+    { mode: 0o600 },
+  );
   const deepSeekHarnessWorkspaceShardId = "b".repeat(64);
   const deepSeekHarnessLedger = new DeepSeekHarnessRuntimeLedger({
     stateRoot: path.join(paths.stateDir, "runtime-ledgers", "deepseek-harness"),
@@ -238,32 +259,77 @@ function verifyRestoredAuthority(root, stateDir, source) {
     permissions.open([source.profile.id]);
     skills.open([source.profile.id]);
     assert.equal(product.getAgentProfile(source.profile.id).agentId, source.profile.agentId);
-    assert.match(definitions.get(source.profile.id).documents.IDENTITY, /UPGRADE_DEFINITION_SENTINEL/u);
-    assert.equal(memory.list(source.profile.id).some((item) => item.content === "UPGRADE_MEMORY_SENTINEL"), true);
-    assert.equal(transcripts.listEvents(source.profile.id, "session-upgrade")[0].content.text,
-      "UPGRADE_TRANSCRIPT_SENTINEL");
-    assert.equal(permissions.profileProjection(source.profile.id).tools
-      .find((tool) => tool.name === source.toolName).effect, "deny");
-    assert.equal(skills.list(source.profile.id).items
-      .some((skill) => skill.name === "upgrade-skill" && skill.enabled), true);
-    assert.equal(fs.readFileSync(path.join(
-      paths.stateDir, "browser", "legacy-sentinel.txt",
-    ), "utf8"), "UPGRADE_RETIRED_BROWSER_DATA_SENTINEL\n");
-    assert.equal(fs.readFileSync(path.join(
-      paths.computerArtifactsDir, "upgrade-profile", "snapshot.txt",
-    ), "utf8"), "UPGRADE_COMPUTER_SENTINEL\n");
-    assert.equal(fs.readFileSync(path.join(
-      paths.runtimeAccountsDir, "codex", source.runtimeAccountId, "home", "auth.json",
-    ), "utf8"), "UPGRADE_MANAGED_AUTH_SENTINEL\n");
-    assert.equal(fs.readFileSync(path.join(
-      paths.runtimeAccountsDir, "codex", source.runtimeAccountId, "home", "config.toml",
-    ), "utf8"), "UPGRADE_MANAGED_CONFIG_SENTINEL\n");
-    assert.equal(fs.existsSync(path.join(
-      paths.runtimeAccountsDir, "codex", source.runtimeAccountId, "home", "thread-fixture.jsonl",
-    )), false);
-    assert.equal(fs.existsSync(path.join(
-      paths.stateDir, "claude-code", source.claudeCodeRuntimeProfileId,
-    )), false);
+    assert.match(
+      definitions.get(source.profile.id).documents.IDENTITY,
+      /UPGRADE_DEFINITION_SENTINEL/u,
+    );
+    assert.equal(
+      memory.list(source.profile.id).some((item) => item.content === "UPGRADE_MEMORY_SENTINEL"),
+      true,
+    );
+    assert.equal(
+      transcripts.listEvents(source.profile.id, "session-upgrade")[0].content.text,
+      "UPGRADE_TRANSCRIPT_SENTINEL",
+    );
+    assert.equal(
+      permissions
+        .profileProjection(source.profile.id)
+        .tools.find((tool) => tool.name === source.toolName).effect,
+      "deny",
+    );
+    assert.equal(
+      skills
+        .list(source.profile.id)
+        .items.some((skill) => skill.name === "upgrade-skill" && skill.enabled),
+      true,
+    );
+    assert.equal(
+      fs.readFileSync(path.join(paths.stateDir, "browser", "legacy-sentinel.txt"), "utf8"),
+      "UPGRADE_RETIRED_BROWSER_DATA_SENTINEL\n",
+    );
+    assert.equal(
+      fs.readFileSync(
+        path.join(paths.computerArtifactsDir, "upgrade-profile", "snapshot.txt"),
+        "utf8",
+      ),
+      "UPGRADE_COMPUTER_SENTINEL\n",
+    );
+    assert.equal(
+      fs.readFileSync(
+        path.join(paths.runtimeAccountsDir, "codex", source.runtimeAccountId, "home", "auth.json"),
+        "utf8",
+      ),
+      "UPGRADE_MANAGED_AUTH_SENTINEL\n",
+    );
+    assert.equal(
+      fs.readFileSync(
+        path.join(
+          paths.runtimeAccountsDir,
+          "codex",
+          source.runtimeAccountId,
+          "home",
+          "config.toml",
+        ),
+        "utf8",
+      ),
+      "UPGRADE_MANAGED_CONFIG_SENTINEL\n",
+    );
+    assert.equal(
+      fs.existsSync(
+        path.join(
+          paths.runtimeAccountsDir,
+          "codex",
+          source.runtimeAccountId,
+          "home",
+          "thread-fixture.jsonl",
+        ),
+      ),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(paths.stateDir, "claude-code", source.claudeCodeRuntimeProfileId)),
+      false,
+    );
     const claudeCodeLedger = new ClaudeCodeRuntimeLedger({
       stateRoot: path.join(paths.stateDir, "runtime-ledgers", "claude-code"),
       trustedRoot: paths.trustedRoot,
@@ -274,9 +340,12 @@ function verifyRestoredAuthority(root, stateDir, source) {
       claudeCodeLedger.snapshot().sessions[0].title,
       "UPGRADE_CLAUDE_CODE_LEDGER_SENTINEL",
     );
-    assert.equal(fs.existsSync(path.join(
-      paths.stateDir, "deepseek-harness", source.deepSeekHarnessRuntimeProfileId,
-    )), false);
+    assert.equal(
+      fs.existsSync(
+        path.join(paths.stateDir, "deepseek-harness", source.deepSeekHarnessRuntimeProfileId),
+      ),
+      false,
+    );
     const deepSeekHarnessLedger = new DeepSeekHarnessRuntimeLedger({
       stateRoot: path.join(paths.stateDir, "runtime-ledgers", "deepseek-harness"),
       trustedRoot: paths.trustedRoot,
@@ -288,12 +357,24 @@ function verifyRestoredAuthority(root, stateDir, source) {
       "UPGRADE_DEEPSEEK_HARNESS_LEDGER_SENTINEL",
     );
   } finally {
-    try { skills.close(); } catch {}
-    try { permissions.close(); } catch {}
-    try { transcripts.close(); } catch {}
-    try { memory.close(); } catch {}
-    try { definitions.close(); } catch {}
-    try { product.close(); } catch {}
+    try {
+      skills.close();
+    } catch {}
+    try {
+      permissions.close();
+    } catch {}
+    try {
+      transcripts.close();
+    } catch {}
+    try {
+      memory.close();
+    } catch {}
+    try {
+      definitions.close();
+    } catch {}
+    try {
+      product.close();
+    } catch {}
   }
 }
 
@@ -306,21 +387,53 @@ try {
   });
   assert.deepEqual(Object.keys(snapshot.manifest.components), COMPONENTS);
   for (const component of COMPONENTS) {
-    assert.equal(snapshot.manifest.components[component].present, true, `${component} must be present`);
+    assert.equal(
+      snapshot.manifest.components[component].present,
+      true,
+      `${component} must be present`,
+    );
     assert.equal(snapshot.manifest.components[component].files.length > 0, true, component);
   }
-  const runtimeHomeFiles = snapshot.manifest.components.runtimeHome.files.map((entry) => entry.path);
-  assert.equal(runtimeHomeFiles.includes(`runtime-accounts/codex/${fixture.runtimeAccountId}/home/auth.json`), true);
-  assert.equal(runtimeHomeFiles.includes(`runtime-accounts/codex/${fixture.runtimeAccountId}/home/config.toml`), true);
-  assert.equal(runtimeHomeFiles.some((entry) => entry.endsWith("/thread-fixture.jsonl")), false);
-  assert.equal(runtimeHomeFiles.some((entry) => entry.startsWith("claude-code/")), false);
-  assert.equal(runtimeHomeFiles.some((entry) => entry.startsWith("runtime-ledgers/claude-code/")), true);
-  assert.equal(runtimeHomeFiles.some((entry) => entry.startsWith("deepseek-harness/")), false);
-  assert.equal(runtimeHomeFiles.some((entry) => entry.startsWith("runtime-ledgers/deepseek-harness/")), true);
-  assert.equal(verifyUpgradeSnapshot({
-    paths: fixture.paths,
-    generationId: "release-candidate-1",
-  }).manifest.checksum, snapshot.manifest.checksum);
+  const runtimeHomeFiles = snapshot.manifest.components.runtimeHome.files.map(
+    (entry) => entry.path,
+  );
+  assert.equal(
+    runtimeHomeFiles.includes(`runtime-accounts/codex/${fixture.runtimeAccountId}/home/auth.json`),
+    true,
+  );
+  assert.equal(
+    runtimeHomeFiles.includes(
+      `runtime-accounts/codex/${fixture.runtimeAccountId}/home/config.toml`,
+    ),
+    true,
+  );
+  assert.equal(
+    runtimeHomeFiles.some((entry) => entry.endsWith("/thread-fixture.jsonl")),
+    false,
+  );
+  assert.equal(
+    runtimeHomeFiles.some((entry) => entry.startsWith("claude-code/")),
+    false,
+  );
+  assert.equal(
+    runtimeHomeFiles.some((entry) => entry.startsWith("runtime-ledgers/claude-code/")),
+    true,
+  );
+  assert.equal(
+    runtimeHomeFiles.some((entry) => entry.startsWith("deepseek-harness/")),
+    false,
+  );
+  assert.equal(
+    runtimeHomeFiles.some((entry) => entry.startsWith("runtime-ledgers/deepseek-harness/")),
+    true,
+  );
+  assert.equal(
+    verifyUpgradeSnapshot({
+      paths: fixture.paths,
+      generationId: "release-candidate-1",
+    }).manifest.checksum,
+    snapshot.manifest.checksum,
+  );
   const restoredState = path.join(fixture.root, "restored-state");
   restoreAuthorityBackup({
     paths: fixture.paths,
@@ -328,19 +441,31 @@ try {
     destinationStateDir: restoredState,
   });
   verifyRestoredAuthority(fixture.root, restoredState, fixture);
-  console.log("PASS 同代 manifest 覆盖产品 authority、Runtime ledger 与 managed Codex 最小凭据配置");
+  console.log(
+    "PASS 同代 manifest 覆盖产品 authority、Runtime ledger 与 managed Codex 最小凭据配置",
+  );
 
   const crash = new Error("simulated generation manifest crash");
-  assert.throws(() => createUpgradeSnapshot({
-    paths: fixture.paths,
-    generationId: "release-candidate-crash",
-    now: () => 3000,
-    checkpoint(point) { if (point === "before-generation-commit") throw crash; },
-  }), (error) => error === crash);
-  assert.throws(() => verifyUpgradeSnapshot({
-    paths: fixture.paths,
-    generationId: "release-candidate-crash",
-  }), (error) => error.code === "UPGRADE_SNAPSHOT_INCOMPLETE");
+  assert.throws(
+    () =>
+      createUpgradeSnapshot({
+        paths: fixture.paths,
+        generationId: "release-candidate-crash",
+        now: () => 3000,
+        checkpoint(point) {
+          if (point === "before-generation-commit") throw crash;
+        },
+      }),
+    (error) => error === crash,
+  );
+  assert.throws(
+    () =>
+      verifyUpgradeSnapshot({
+        paths: fixture.paths,
+        generationId: "release-candidate-crash",
+      }),
+    (error) => error.code === "UPGRADE_SNAPSHOT_INCOMPLETE",
+  );
   const repaired = createUpgradeSnapshot({
     paths: fixture.paths,
     generationId: "release-candidate-crash",
@@ -353,10 +478,14 @@ try {
   const tampered = JSON.parse(fs.readFileSync(target, "utf8"));
   tampered.components.memory.digest = "0".repeat(64);
   fs.writeFileSync(target, `${JSON.stringify(tampered)}\n`, { mode: 0o600 });
-  assert.throws(() => verifyUpgradeSnapshot({
-    paths: fixture.paths,
-    generationId: "release-candidate-1",
-  }), (error) => error.code === "UPGRADE_SNAPSHOT_CORRUPT");
+  assert.throws(
+    () =>
+      verifyUpgradeSnapshot({
+        paths: fixture.paths,
+        generationId: "release-candidate-1",
+      }),
+    (error) => error.code === "UPGRADE_SNAPSHOT_CORRUPT",
+  );
   console.log("PASS generation manifest/组件摘要篡改 fail closed，不接受混代恢复");
   console.log("PASS shoggoth recovery regression (3)");
 } finally {

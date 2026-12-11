@@ -16,17 +16,33 @@ const { pipeline } = require("node:stream/promises");
 const { UI_CONTENT_SECURITY_POLICY } = require("./ui-content-security");
 const { createHash, randomUUID } = require("node:crypto");
 const { SYSTEM_ISSUE_CODES, storageIssueCode } = require("./system-issue");
-const { createChatAttachmentRevealer, validAttachmentName, MAX_OPEN_ATTACHMENT_BYTES } = require("./chat-attachment-open");
+const {
+  createChatAttachmentRevealer,
+  validAttachmentName,
+  MAX_OPEN_ATTACHMENT_BYTES,
+} = require("./chat-attachment-open");
 const {
   AVATAR_EXTS: AGENT_AVATAR_EXTS,
   BG_STATES: IMMERSIVE_BG_STATES,
   BG_VIDEO_EXTS: IMMERSIVE_BG_VIDEO_EXTS,
   BG_IMAGE_EXTS: IMMERSIVE_BG_IMAGE_EXTS,
-  resolveDesktopAssetPaths, resolveDesktopAssetFile, validAssetName,
-  ensureAssetDirectory, migrateLegacyDesktopAssets,
+  resolveDesktopAssetPaths,
+  resolveDesktopAssetFile,
+  validAssetName,
+  ensureAssetDirectory,
+  migrateLegacyDesktopAssets,
 } = require("./desktop-assets");
-const { createDefaultAgentAvatarPool, listAgentAvatarPresets, resolveAgentAvatarPreset } = require("./default-agent-avatar-pool");
-const { scanInstalledClis, resolveCliVersion, resolveCliInfo, CLI_CATEGORIES } = require("./cli-scanner");
+const {
+  createDefaultAgentAvatarPool,
+  listAgentAvatarPresets,
+  resolveAgentAvatarPreset,
+} = require("./default-agent-avatar-pool");
+const {
+  scanInstalledClis,
+  resolveCliVersion,
+  resolveCliInfo,
+  CLI_CATEGORIES,
+} = require("./cli-scanner");
 const { detectOpenclawHost, startOpenclawGateway } = require("./openclaw-host");
 const { browseOpenclawGateways } = require("./core/mdns-browser");
 const { attachChatBroker, CHAT_WS_PATH, isAllowedBrowserOrigin } = require("./core/chat-broker");
@@ -41,16 +57,34 @@ const { WorkAdmissionError } = require("./core/work-admission-gate");
 const { createChatReadStateStore } = require("./core/chat-read-state-store");
 const { createNativeRuntimeConfigController } = require("./core/native-runtime-config-controller");
 const { createNativeMemoryConfigController } = require("./core/native-memory-config-controller");
-const { NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES } = require("./agent-service/native-memory-config-protocol");
-const { createNativeMemorySharingConfigController } = require("./core/native-memory-sharing-config-controller");
-const { NATIVE_MEMORY_SHARING_PUBLIC_MESSAGES } = require("./agent-service/native-memory-sharing-protocol");
+const {
+  NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES,
+} = require("./agent-service/native-memory-config-protocol");
+const {
+  createNativeMemorySharingConfigController,
+} = require("./core/native-memory-sharing-config-controller");
+const {
+  NATIVE_MEMORY_SHARING_PUBLIC_MESSAGES,
+} = require("./agent-service/native-memory-sharing-protocol");
 const memoryProviderOwnerProtocol = require("./agent-service/memory-provider-owner-protocol.cjs");
-const { MESSAGES: MEMORY_COMMAND_PUBLIC_MESSAGES } = require("./agent-service/active-memory-command-protocol");
-const { NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES } = require("./agent-service/native-runtime-config-protocol");
-const { AGENT_BINDING_PUBLIC_MESSAGES, validateAgentBindingParams } = require("./agent-service/agent-runtime-binding-protocol");
-const { PUBLIC_MESSAGES: AGENT_LIFECYCLE_PUBLIC_MESSAGES } = require("./agent-service/agent-lifecycle-service-protocol");
+const {
+  MESSAGES: MEMORY_COMMAND_PUBLIC_MESSAGES,
+} = require("./agent-service/active-memory-command-protocol");
+const {
+  NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES,
+} = require("./agent-service/native-runtime-config-protocol");
+const {
+  AGENT_BINDING_PUBLIC_MESSAGES,
+  validateAgentBindingParams,
+} = require("./agent-service/agent-runtime-binding-protocol");
+const {
+  PUBLIC_MESSAGES: AGENT_LIFECYCLE_PUBLIC_MESSAGES,
+} = require("./agent-service/agent-lifecycle-service-protocol");
 const agentFileProtocol = require("./agent-service/agent-file-protocol");
-const { SESSION_RUNTIME_PUBLIC_MESSAGES, validateSessionRuntimeParams } = require("./agent-service/session-runtime-protocol");
+const {
+  SESSION_RUNTIME_PUBLIC_MESSAGES,
+  validateSessionRuntimeParams,
+} = require("./agent-service/session-runtime-protocol");
 const {
   projectWidgetResourceResult,
   projectStandingGrantListForBrowser,
@@ -137,12 +171,20 @@ function closeWebSocketServer(wss) {
   if (!wss) return Promise.resolve();
   const clients = [...wss.clients];
   for (const client of clients) {
-    try { client.close(1001, "server shutdown"); } catch { /* already closed */ }
+    try {
+      client.close(1001, "server shutdown");
+    } catch {
+      /* already closed */
+    }
   }
   return new Promise((resolve) => {
     const forceTimer = setTimeout(() => {
       for (const client of clients) {
-        try { client.terminate(); } catch { /* already closed */ }
+        try {
+          client.terminate();
+        } catch {
+          /* already closed */
+        }
       }
     }, WS_CLOSE_GRACE_MS);
     wss.close(() => {
@@ -154,10 +196,7 @@ function closeWebSocketServer(wss) {
 
 // 只有稳定且明确列入映射的服务错误可以控制 HTTP 状态；任意 statusCode 一律忽略。
 const TRUSTED_API_ERROR_STATUS = new Map([
-  [
-    "ERR_HERMES_CATALOG_UNAVAILABLE",
-    { status: 503, ErrorType: HermesCatalogUnavailableError },
-  ],
+  ["ERR_HERMES_CATALOG_UNAVAILABLE", { status: 503, ErrorType: HermesCatalogUnavailableError }],
 ]);
 
 /** 解析可信 API 错误；类型、code 与 statusCode 必须同时精确匹配固定映射。 */
@@ -175,8 +214,22 @@ function trustedApiError(error) {
 }
 
 const MODEL_CHANGE_DETAIL_KEYS = new Set([
-  "operations", "operationId", "code", "backendId", "providerKey", "stage", "reason", "retryable",
-  "profiles", "failedProfiles", "references", "blockers", "store", "referenceKey", "current", "target",
+  "operations",
+  "operationId",
+  "code",
+  "backendId",
+  "providerKey",
+  "stage",
+  "reason",
+  "retryable",
+  "profiles",
+  "failedProfiles",
+  "references",
+  "blockers",
+  "store",
+  "referenceKey",
+  "current",
+  "target",
 ]);
 
 /** details 只输出协议声明字段与 JSON primitive，未知键（尤其凭证字段）全部丢弃。 */
@@ -184,16 +237,21 @@ function safeModelChangeDetails(value, key = null, seen = new Set()) {
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value === "string") {
-    if (/\b(?:bearer|basic)\s+\S+/i.test(value)
-      || /\b(?:api[\s_-]?key|token|password|authorization)\b\s*[:=]/i.test(value)
-      || /https?:\/\/[^\s/@]+:[^\s/@]+@/i.test(value)) return undefined;
+    if (
+      /\b(?:bearer|basic)\s+\S+/i.test(value) ||
+      /\b(?:api[\s_-]?key|token|password|authorization)\b\s*[:=]/i.test(value) ||
+      /https?:\/\/[^\s/@]+:[^\s/@]+@/i.test(value)
+    )
+      return undefined;
     return value.length <= 500 ? value : value.slice(0, 500);
   }
   if (!value || typeof value !== "object" || seen.has(value)) return undefined;
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => safeModelChangeDetails(item, key, seen)).filter((item) => item !== undefined);
+      return value
+        .map((item) => safeModelChangeDetails(item, key, seen))
+        .filter((item) => item !== undefined);
     }
     const out = {};
     for (const [childKey, child] of Object.entries(value)) {
@@ -217,7 +275,10 @@ function requireReadyCoordinator(modelChangeCoordinator) {
   }
   if (typeof modelChangeCoordinator.requireReady === "function") {
     modelChangeCoordinator.requireReady();
-  } else if (typeof modelChangeCoordinator.isReady !== "function" || !modelChangeCoordinator.isReady()) {
+  } else if (
+    typeof modelChangeCoordinator.isReady !== "function" ||
+    !modelChangeCoordinator.isReady()
+  ) {
     throw new ModelChangeError("model_change_recovering", "模型变更恢复尚未完成", {
       stage: "recovery",
       status: 503,
@@ -337,7 +398,11 @@ function listImmersiveBgManifest(assetPaths) {
   for (const directory of [assetPaths.immersiveBgDir, assetPaths.legacyImmersiveBgDir]) {
     const preferredStates = new Set(Object.keys(out));
     let names;
-    try { names = fs.readdirSync(directory); } catch { continue; }
+    try {
+      names = fs.readdirSync(directory);
+    } catch {
+      continue;
+    }
     for (const name of names) {
       const ext = path.extname(name).toLowerCase();
       const state = path.basename(name, path.extname(name)).toLowerCase();
@@ -347,7 +412,11 @@ function listImmersiveBgManifest(assetPaths) {
       const file = resolveDesktopAssetFile(directory, name);
       if (!file) continue;
       let stat;
-      try { stat = fs.statSync(file); } catch { continue; }
+      try {
+        stat = fs.statSync(file);
+      } catch {
+        continue;
+      }
       const prev = out[state];
       if (!prev || stat.mtimeMs > prev.mtime) {
         out[state] = { file: name, type: isVideo ? "video" : "image", mtime: stat.mtimeMs };
@@ -370,10 +439,21 @@ const MEDIA_ROOT = path.join(os.homedir(), ".openclaw");
 const HERMES_ATTACH_ROOT = path.join(os.homedir(), ".hermes", "desktop-attachments");
 const MEDIA_ROOTS = [MEDIA_ROOT, HERMES_ATTACH_ROOT];
 const MEDIA_EXTS = new Set([
-  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".svg",
+  ".bmp",
   // 视频：聊天里的视频附件从服务端取，预览才不依赖浏览器本地缓存（后者按 origin
   // 隔离，换端口/换设备就没了）。
-  ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi",
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".webm",
+  ".mkv",
+  ".avi",
 ]);
 
 // Resolve a requested media path to a real file inside one of MEDIA_ROOTS, or null.
@@ -472,7 +552,11 @@ async function handleAvatarUpload(req, res, agentId, avatarDir, onSaved = () => 
   } catch (err) {
     return sendJson(res, 500, { error: err && err.message ? err.message : "write failed" });
   } finally {
-    try { fs.rmSync(temporary, { force: true }); } catch { /* upload failure already reported */ }
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      /* upload failure already reported */
+    }
   }
   onSaved();
   return sendJson(res, 200, { ok: true });
@@ -498,13 +582,14 @@ function isLoopbackHost(hostHeader) {
 // Shoggoth 原生 Service/LaunchAgent mutation 比旧管理面更高权：只接受真实
 // 浏览器 loopback Origin。全局管理面为兼容本机 CLI 允许缺 Origin；这里不能沿用。
 function hasShoggothMutationOrigin(req) {
-  return typeof req.headers.origin === "string"
-    && isAllowedBrowserOrigin(req.headers.origin);
+  return typeof req.headers.origin === "string" && isAllowedBrowserOrigin(req.headers.origin);
 }
 
 const SHOGGOTH_PROFILE_PUBLIC_CODES = new Set([
   "RUNTIME_INCOMPATIBLE",
-  "RUNTIME_EXECUTABLE_CHANGED", "RUNTIME_IDENTITY_UNAVAILABLE", "RUNTIME_CAPABILITY_UNSUPPORTED",
+  "RUNTIME_EXECUTABLE_CHANGED",
+  "RUNTIME_IDENTITY_UNAVAILABLE",
+  "RUNTIME_CAPABILITY_UNSUPPORTED",
   "PROFILE_AUTH_REQUIRED",
   "PROFILE_MODEL_NOT_AVAILABLE",
   "PROFILE_MODEL_CATALOG_UNAVAILABLE",
@@ -550,10 +635,14 @@ const SHOGGOTH_RUNTIME_ACCOUNT_PUBLIC_CODES = new Set([
 
 function safeShoggothProfileCode(error, fallback) {
   try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    const code = descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      ? descriptor.value : null;
+    const descriptor =
+      error && (typeof error === "object" || typeof error === "function")
+        ? Object.getOwnPropertyDescriptor(error, "code")
+        : null;
+    const code =
+      descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+        ? descriptor.value
+        : null;
     return SHOGGOTH_PROFILE_PUBLIC_CODES.has(code) ? code : fallback;
   } catch {
     return fallback;
@@ -562,10 +651,14 @@ function safeShoggothProfileCode(error, fallback) {
 
 function safeShoggothRuntimeAccountCode(error, fallback) {
   try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    const code = descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      ? descriptor.value : null;
+    const descriptor =
+      error && (typeof error === "object" || typeof error === "function")
+        ? Object.getOwnPropertyDescriptor(error, "code")
+        : null;
+    const code =
+      descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+        ? descriptor.value
+        : null;
     return SHOGGOTH_RUNTIME_ACCOUNT_PUBLIC_CODES.has(code) ? code : fallback;
   } catch {
     return fallback;
@@ -573,10 +666,14 @@ function safeShoggothRuntimeAccountCode(error, fallback) {
 }
 
 function exactJsonObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function sendJson(res, status, obj) {
@@ -646,7 +743,8 @@ function widgetResponseHeaders(contentType, contentLength) {
 }
 
 function sendWidgetFailure(res, status, extraHeaders = {}) {
-  const text = status === 404 ? "Not Found" : status === 405 ? "Method Not Allowed" : "Request Failed";
+  const text =
+    status === 404 ? "Not Found" : status === 405 ? "Method Not Allowed" : "Request Failed";
   const body = Buffer.from(text, "utf8");
   res.writeHead(status, {
     ...widgetResponseHeaders("text/plain; charset=utf-8", body.length),
@@ -656,9 +754,14 @@ function sendWidgetFailure(res, status, extraHeaders = {}) {
 }
 
 function parseWidgetResourceTarget(rawTarget) {
-  if (typeof rawTarget !== "string" || rawTarget.length > 4608
-    || !rawTarget.startsWith(WIDGET_ROUTE_PREFIX)
-    || rawTarget.includes("?") || rawTarget.includes("#")) return null;
+  if (
+    typeof rawTarget !== "string" ||
+    rawTarget.length > 4608 ||
+    !rawTarget.startsWith(WIDGET_ROUTE_PREFIX) ||
+    rawTarget.includes("?") ||
+    rawTarget.includes("#")
+  )
+    return null;
   const rest = rawTarget.slice(WIDGET_ROUTE_PREFIX.length);
   const separator = rest.indexOf("/");
   if (separator <= 0) return null;
@@ -701,7 +804,9 @@ async function handleWidgetResourceRequest(req, res, rawTarget, registry) {
   }
 
   const result = projectWidgetResourceResult(
-    await registry.fetchWidgetResource(target.backendId, target.resourcePath, { method: req.method }),
+    await registry.fetchWidgetResource(target.backendId, target.resourcePath, {
+      method: req.method,
+    }),
     req.method,
   );
   if (result.supported !== true || result.ok !== true) {
@@ -744,7 +849,11 @@ function readJsonBody(req) {
         chunks.length = 0;
         bytes = 0;
         settle(reject, error);
-        try { req.resume(); } catch { /* 已结算，排空失败交给请求自身 close/error 收尾 */ }
+        try {
+          req.resume();
+        } catch {
+          /* 已结算，排空失败交给请求自身 close/error 收尾 */
+        }
         return;
       }
       chunks.push(buffer);
@@ -789,7 +898,11 @@ function readRawBody(req, maxBytes) {
         error.code = "BODY_TOO_LARGE";
         chunks.length = 0;
         settle(reject, error);
-        try { req.resume(); } catch { /* 已结算，排空交给请求自身收尾 */ }
+        try {
+          req.resume();
+        } catch {
+          /* 已结算，排空交给请求自身收尾 */
+        }
         return;
       }
       chunks.push(buffer);
@@ -803,8 +916,10 @@ function readRawBody(req, maxBytes) {
 const AGENT_FILE_PREVIEWS = new Map([
   ...Object.entries(require("./managed-agent-file-media-types.json")),
   [".txt", "text/plain; charset=utf-8"],
-  [".md", "text/plain; charset=utf-8"], [".csv", "text/plain; charset=utf-8"],
-  [".tsv", "text/plain; charset=utf-8"], [".json", "text/plain; charset=utf-8"],
+  [".md", "text/plain; charset=utf-8"],
+  [".csv", "text/plain; charset=utf-8"],
+  [".tsv", "text/plain; charset=utf-8"],
+  [".json", "text/plain; charset=utf-8"],
 ]);
 
 function parseSingleByteRange(header, size) {
@@ -817,29 +932,49 @@ function parseSingleByteRange(header, size) {
 
 async function handleManagedAgentFiles(req, res, backend, agentId, segments, query) {
   const method = req.method || "GET";
-  if (method !== "GET" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+  if (method !== "GET" && !hasShoggothMutationOrigin(req))
+    return sendJson(res, 403, { error: "Forbidden" });
   const [fileId, subresource] = segments;
   try {
     if (!fileId && method === "GET") {
-      return sendJson(res, 200, await backend.agentFiles(agentId, "list", {
-        runId: query.get("runId"), sessionKey: query.get("sessionKey"), cursor: Number(query.get("cursor") ?? 0),
-        limit: Number(query.get("limit") ?? agentFileProtocol.FILE_PAGE_SIZE),
-        includeMissing: query.get("includeMissing") !== "0",
-      }));
+      return sendJson(
+        res,
+        200,
+        await backend.agentFiles(agentId, "list", {
+          runId: query.get("runId"),
+          sessionKey: query.get("sessionKey"),
+          cursor: Number(query.get("cursor") ?? 0),
+          limit: Number(query.get("limit") ?? agentFileProtocol.FILE_PAGE_SIZE),
+          includeMissing: query.get("includeMissing") !== "0",
+        }),
+      );
     }
     if (!fileId && method === "POST") {
       const bytes = await readRawBody(req, agentFileProtocol.MAX_FILE_BYTES);
-      return sendJson(res, 200, await backend.agentFiles(agentId, "import", {
-        operationId: query.get("operationId"), name: query.get("name"), mimeType: query.get("mimeType"), bytes,
-      }));
+      return sendJson(
+        res,
+        200,
+        await backend.agentFiles(agentId, "import", {
+          operationId: query.get("operationId"),
+          name: query.get("name"),
+          mimeType: query.get("mimeType"),
+          bytes,
+        }),
+      );
     }
     if (fileId && subresource === "content" && method === "GET") {
       const { file, bytes } = await backend.agentFiles(agentId, "content", { fileId });
-      const mime = query.get("preview") === "1" ? AGENT_FILE_PREVIEWS.get(path.extname(file.name).toLowerCase()) : null;
+      const mime =
+        query.get("preview") === "1"
+          ? AGENT_FILE_PREVIEWS.get(path.extname(file.name).toLowerCase())
+          : null;
       const video = mime?.startsWith("video/");
       const rangeHeader = video ? req.headers.range : null;
       const range = rangeHeader ? parseSingleByteRange(rangeHeader, bytes.length) : null;
-      const encoded = encodeURIComponent(file.name).replace(/['()*]/gu, character => "%" + character.charCodeAt(0).toString(16));
+      const encoded = encodeURIComponent(file.name).replace(
+        /['()*]/gu,
+        (character) => "%" + character.charCodeAt(0).toString(16),
+      );
       const headers = {
         "Content-Type": mime || "application/octet-stream",
         "Content-Disposition": `${mime ? "inline" : "attachment"}; filename*=UTF-8''${encoded}`,
@@ -850,11 +985,17 @@ async function handleManagedAgentFiles(req, res, backend, agentId, segments, que
         ...(video ? { "Accept-Ranges": "bytes" } : {}),
       };
       if (rangeHeader && !range) {
-        res.writeHead(416, { ...headers, "Content-Range": `bytes */${bytes.length}`, "Content-Length": 0 });
+        res.writeHead(416, {
+          ...headers,
+          "Content-Range": `bytes */${bytes.length}`,
+          "Content-Length": 0,
+        });
         return res.end();
       }
       const content = range ? bytes.subarray(range.start, range.end + 1) : bytes;
-      res.writeHead(range ? 206 : 200, { ...headers, "Content-Length": content.length,
+      res.writeHead(range ? 206 : 200, {
+        ...headers,
+        "Content-Length": content.length,
         ...(range ? { "Content-Range": `bytes ${range.start}-${range.end}/${bytes.length}` } : {}),
       });
       return res.end(content);
@@ -870,20 +1011,42 @@ async function handleManagedAgentFiles(req, res, backend, agentId, segments, que
     if (fileId && !subresource && ["PUT", "DELETE"].includes(method)) {
       const body = await readJsonBody(req);
       const fields = method === "PUT" ? ["expectedRevision", "name"] : ["expectedRevision"];
-      if (!body || Object.keys(body).length !== fields.length || fields.some(key => !Object.hasOwn(body, key))) {
+      if (
+        !body ||
+        Object.keys(body).length !== fields.length ||
+        fields.some((key) => !Object.hasOwn(body, key))
+      ) {
         agentFileProtocol.fail("AGENT_FILE_INVALID");
       }
-      return sendJson(res, 200, await backend.agentFiles(agentId, method === "PUT" ? "rename" : "delete", { ...body, fileId }));
+      return sendJson(
+        res,
+        200,
+        await backend.agentFiles(agentId, method === "PUT" ? "rename" : "delete", {
+          ...body,
+          fileId,
+        }),
+      );
     }
     return sendJson(res, 405, { error: "method not allowed" });
   } catch (error) {
-    const code = error?.code === "BODY_TOO_LARGE" ? "AGENT_FILE_TOO_LARGE"
-      : Object.hasOwn(agentFileProtocol.MESSAGES, error?.code || "") ? error.code : "AGENT_FILE_UNAVAILABLE";
-    const status = {
-      AGENT_FILE_INVALID: 400, AGENT_FILE_CONFLICT: 409, AGENT_FILE_CAPACITY: 409,
-      AGENT_FILE_SOURCE_CHANGED: 409, AGENT_FILE_DELETED: 410, AGENT_FILE_TOO_LARGE: 413,
-      AGENT_FILE_NOT_FOUND: 404, AGENT_FILE_MISSING: 404, AGENT_FILE_UNSUPPORTED: 404,
-    }[code] || 503;
+    const code =
+      error?.code === "BODY_TOO_LARGE"
+        ? "AGENT_FILE_TOO_LARGE"
+        : Object.hasOwn(agentFileProtocol.MESSAGES, error?.code || "")
+          ? error.code
+          : "AGENT_FILE_UNAVAILABLE";
+    const status =
+      {
+        AGENT_FILE_INVALID: 400,
+        AGENT_FILE_CONFLICT: 409,
+        AGENT_FILE_CAPACITY: 409,
+        AGENT_FILE_SOURCE_CHANGED: 409,
+        AGENT_FILE_DELETED: 410,
+        AGENT_FILE_TOO_LARGE: 413,
+        AGENT_FILE_NOT_FOUND: 404,
+        AGENT_FILE_MISSING: 404,
+        AGENT_FILE_UNSUPPORTED: 404,
+      }[code] || 503;
     return sendJson(res, status, { code, error: agentFileProtocol.MESSAGES[code] });
   }
 }
@@ -895,29 +1058,36 @@ function isSingleSegmentAgentId(agentId) {
     agentId.length > 0 &&
     agentId !== "." &&
     agentId !== ".." &&
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
     !/[\\/\0\x00-\x1f\x7f]/.test(agentId)
   );
 }
 
 function isBoundedApiString(value, maxLength = 4096) {
-  return typeof value === "string"
-    && value.length > 0
-    && value.length <= maxLength
-    && !/[\0\r\n]/.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    !/[\0\r\n]/.test(value)
+  );
 }
 
 function hasExactApiKeys(value, keys) {
-  return value !== null
-    && typeof value === "object"
-    && !Array.isArray(value)
-    && Object.keys(value).length === keys.length
-    && keys.every((key) => Object.hasOwn(value, key));
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key))
+  );
 }
 
 function hasExactSearchParams(searchParams, keys) {
   const actual = [...searchParams.keys()];
-  return actual.length === keys.length
-    && keys.every((key) => actual.filter((candidate) => candidate === key).length === 1);
+  return (
+    actual.length === keys.length &&
+    keys.every((key) => actual.filter((candidate) => candidate === key).length === 1)
+  );
 }
 
 // Task B 的路径 helper 目前用普通 Error 表达非法 agentId；兼容未来的
@@ -938,12 +1108,14 @@ function parseOverridesCss(text) {
   const blockRe = /([^{}]+)\{([^}]*)\}/g;
   const clean = text.replace(/\/\*[\s\S]*?\*\//g, ""); // drop comments first
   let m;
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
   while ((m = blockRe.exec(clean))) {
     const sel = m[1].trim();
     if (!sel) continue;
     const decls = {};
     const declRe = /([\w-]+)\s*:\s*([^;]+);/g;
     let d;
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     while ((d = declRe.exec(m[2]))) decls[d[1].trim()] = d[2].trim();
     if (Object.keys(decls).length) out[sel] = { ...(out[sel] || {}), ...decls };
   }
@@ -973,14 +1145,18 @@ function filterCronJobs(jobs, params) {
   const scheduleKind = params.get("scheduleKind");
   const lastStatus = params.get("lastStatus");
   // agentIds 是多选筛选：逗号分隔，命中任一即保留；空值等于不筛。
-  const agentIds = (params.get("agentIds") || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const agentIds = (params.get("agentIds") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const sortBy = params.get("sortBy") || "nextRunAt";
   const sortDir = params.get("sortDir") === "desc" ? "desc" : "asc";
   if (backend && backend !== "all") out = out.filter((job) => job.backendId === backend);
   if (agentIds.length) out = out.filter((job) => agentIds.includes(job.agentId || ""));
   if (enabled === "enabled") out = out.filter((job) => job.enabled !== false);
   if (enabled === "disabled") out = out.filter((job) => job.enabled === false);
-  if (scheduleKind && scheduleKind !== "all") out = out.filter((job) => job.schedule?.kind === scheduleKind);
+  if (scheduleKind && scheduleKind !== "all")
+    out = out.filter((job) => job.schedule?.kind === scheduleKind);
   if (lastStatus && lastStatus !== "all") {
     out = out.filter((job) => (job.lastStatus || "unknown") === lastStatus);
   }
@@ -996,7 +1172,10 @@ function filterCronJobs(jobs, params) {
         job.delivery?.mode,
         ...(job.backendDetails?.capabilityTags || []),
         ...(job.rawCapabilities || []),
-      ].filter(Boolean).join(" ").toLowerCase();
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
       return haystack.includes(query);
     });
   }
@@ -1006,7 +1185,9 @@ function filterCronJobs(jobs, params) {
     if (sortBy === "name") {
       av = a.name || "";
       bv = b.name || "";
-      return sortDir === "desc" ? String(bv).localeCompare(String(av)) : String(av).localeCompare(String(bv));
+      return sortDir === "desc"
+        ? String(bv).localeCompare(String(av))
+        : String(av).localeCompare(String(bv));
     }
     av = a[sortBy] || 0;
     bv = b[sortBy] || 0;
@@ -1143,143 +1324,331 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     .split("/")
     .filter(Boolean)
     .map((s) => {
-      try { return decodeURIComponent(s); } catch { return s; }
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
     });
   try {
     if (segs[0] === "chat" && segs[1] === "secrets" && segs.length === 3) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
-      if (segs[2] === "result") return sendJson(res, 403, { code: "DESKTOP_BRIDGE_REQUIRED", error: "仅桌面应用可读取原始操作结果" });
-      if (segs[2] === "decide") return sendJson(res, 403, { code: "DESKTOP_BRIDGE_REQUIRED", error: "请在桌面应用中确认这次发送" });
-      if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { code: "SECRET_REFERENCE_FORBIDDEN", error: "Forbidden" });
+      if (segs[2] === "result")
+        return sendJson(res, 403, {
+          code: "DESKTOP_BRIDGE_REQUIRED",
+          error: "仅桌面应用可读取原始操作结果",
+        });
+      if (segs[2] === "decide")
+        return sendJson(res, 403, {
+          code: "DESKTOP_BRIDGE_REQUIRED",
+          error: "请在桌面应用中确认这次发送",
+        });
+      if (!hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { code: "SECRET_REFERENCE_FORBIDDEN", error: "Forbidden" });
       const messages = require("./core/chat-secret-contract").SECRET_MESSAGES;
       try {
-        if (!["prepare", "list", "revoke", "result", "results", "capabilities", "disclosures"].includes(segs[2])) throw Object.assign(new Error(), { code: "SECRET_INPUT_INVALID" });
+        if (
+          ![
+            "prepare",
+            "list",
+            "revoke",
+            "result",
+            "results",
+            "capabilities",
+            "disclosures",
+          ].includes(segs[2])
+        )
+          throw Object.assign(new Error(), { code: "SECRET_INPUT_INVALID" });
         const input = await readJsonBody(req);
         return sendJson(res, 200, await registry.chatSecretRequest(segs[2], input));
       } catch (error) {
-        const code = Object.hasOwn(messages, error?.code) ? error.code : "SECRET_PROCESSING_UNAVAILABLE";
+        const code = Object.hasOwn(messages, error?.code)
+          ? error.code
+          : "SECRET_PROCESSING_UNAVAILABLE";
         const systemIssue = storageIssueCode(error);
-        return sendJson(res, 400, { code, error: messages[code], ...(systemIssue ? { systemIssue } : {}),
-          ...(error?.ranges ? { details: { ranges: error.ranges } } : {}) });
+        return sendJson(res, 400, {
+          code,
+          error: messages[code],
+          ...(systemIssue ? { systemIssue } : {}),
+          ...(error?.ranges ? { details: { ranges: error.ranges } } : {}),
+        });
       }
     }
     if (segs[0] === "connectors") {
       if (segs.length === 3 && segs[1] === "official") {
-        const methods = { status: ["GET", "connector.official.status"], install: ["POST", "connector.official.install"],
-          remove: ["POST", "connector.official.remove"], account: ["POST", "connector.official.account"] };
+        const methods = {
+          status: ["GET", "connector.official.status"],
+          install: ["POST", "connector.official.install"],
+          remove: ["POST", "connector.official.remove"],
+          account: ["POST", "connector.official.account"],
+        };
         if (!Object.hasOwn(methods, segs[2])) return sendJson(res, 404, { error: "not found" });
         const route = methods[segs[2]];
         if (method !== route[0]) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { code: "OFFICIAL_SKILL_ACCESS_DENIED", error: "Forbidden" });
+        if (method === "POST" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { code: "OFFICIAL_SKILL_ACCESS_DENIED", error: "Forbidden" });
         const backend = registry.getServiceBackend?.("shoggoth");
-        if (typeof backend?.connectorRequest !== "function") return sendJson(res, 503, { code: "OFFICIAL_SKILL_UNAVAILABLE", error: "Official connectors are unavailable" });
-        const { validateOfficialSkillParams, validateOfficialSkillResult, officialSkillPublicError } = require("./core/official-skill-connector-dto");
+        if (typeof backend?.connectorRequest !== "function")
+          return sendJson(res, 503, {
+            code: "OFFICIAL_SKILL_UNAVAILABLE",
+            error: "Official connectors are unavailable",
+          });
+        const {
+          validateOfficialSkillParams,
+          validateOfficialSkillResult,
+          officialSkillPublicError,
+        } = require("./core/official-skill-connector-dto");
         let input;
         try {
           if ([...requestUrl.searchParams.keys()].length) throw new Error();
-          if (method === "GET" && (req.headers["transfer-encoding"] || req.headers["content-length"] && req.headers["content-length"] !== "0")) throw new Error();
-          input = validateOfficialSkillParams(route[1], method === "GET" ? {} : await readJsonBody(req));
-        } catch { return sendJson(res, 400, { code: "OFFICIAL_SKILL_INVALID_ARGUMENT", error: "Invalid official connector parameters" }); }
-        try { return sendJson(res, 200, validateOfficialSkillResult(route[1], await backend.connectorRequest(route[1], input))); }
-        catch (error) {
+          if (
+            method === "GET" &&
+            (req.headers["transfer-encoding"] ||
+              (req.headers["content-length"] && req.headers["content-length"] !== "0"))
+          )
+            throw new Error();
+          input = validateOfficialSkillParams(
+            route[1],
+            method === "GET" ? {} : await readJsonBody(req),
+          );
+        } catch {
+          return sendJson(res, 400, {
+            code: "OFFICIAL_SKILL_INVALID_ARGUMENT",
+            error: "Invalid official connector parameters",
+          });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            validateOfficialSkillResult(route[1], await backend.connectorRequest(route[1], input)),
+          );
+        } catch (error) {
           const safe = officialSkillPublicError(error);
-          const status = /CONFLICT|BUSY/.test(safe.code) ? 409 : /ACCESS_DENIED/.test(safe.code) ? 403 : /INVALID/.test(safe.code) ? 400 : 503;
+          const status = /CONFLICT|BUSY/.test(safe.code)
+            ? 409
+            : /ACCESS_DENIED/.test(safe.code)
+              ? 403
+              : /INVALID/.test(safe.code)
+                ? 400
+                : 503;
           return sendJson(res, status, { code: safe.code, error: safe.message });
         }
       }
       if (segs.length >= 3 && segs.length <= 4 && segs[1] === "lark") {
-        const methods = { status: ["GET", "connector.lark.status"], install: ["POST", "connector.lark.install"], remove: ["POST", "connector.lark.remove"],
-          "setup.status": ["GET", "connector.lark.setup.status"], "setup.start": ["POST", "connector.lark.setup.start"], "setup.cancel": ["POST", "connector.lark.setup.cancel"] };
+        const methods = {
+          status: ["GET", "connector.lark.status"],
+          install: ["POST", "connector.lark.install"],
+          remove: ["POST", "connector.lark.remove"],
+          "setup.status": ["GET", "connector.lark.setup.status"],
+          "setup.start": ["POST", "connector.lark.setup.start"],
+          "setup.cancel": ["POST", "connector.lark.setup.cancel"],
+        };
         const action = segs.slice(2).join(".");
         if (!Object.hasOwn(methods, action)) return sendJson(res, 404, { error: "not found" });
         const route = methods[action];
         if (method !== route[0]) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { code: "LARK_CLI_ACCESS_DENIED", error: "Forbidden" });
+        if (method === "POST" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { code: "LARK_CLI_ACCESS_DENIED", error: "Forbidden" });
         const backend = registry.getServiceBackend?.("shoggoth");
-        if (typeof backend?.connectorRequest !== "function") return sendJson(res, 503, { code: "LARK_CLI_UNAVAILABLE", error: "Lark connector management is unavailable" });
-        const { validateLarkCliParams, validateLarkCliResult, larkCliPublicError } = require("./core/lark-cli-contract");
+        if (typeof backend?.connectorRequest !== "function")
+          return sendJson(res, 503, {
+            code: "LARK_CLI_UNAVAILABLE",
+            error: "Lark connector management is unavailable",
+          });
+        const {
+          validateLarkCliParams,
+          validateLarkCliResult,
+          larkCliPublicError,
+        } = require("./core/lark-cli-contract");
         let input;
         try {
           if ([...requestUrl.searchParams.keys()].length) throw new Error();
-          if (method === "GET" && (req.headers["transfer-encoding"] || req.headers["content-length"] && req.headers["content-length"] !== "0")) throw new Error();
+          if (
+            method === "GET" &&
+            (req.headers["transfer-encoding"] ||
+              (req.headers["content-length"] && req.headers["content-length"] !== "0"))
+          )
+            throw new Error();
           input = validateLarkCliParams(route[1], method === "GET" ? {} : await readJsonBody(req));
-        } catch { return sendJson(res, 400, { code: "LARK_CLI_INVALID_ARGUMENT", error: "Invalid Lark connector parameters" }); }
-        try { return sendJson(res, 200, validateLarkCliResult(route[1], await backend.connectorRequest(route[1], input))); }
-        catch (error) {
+        } catch {
+          return sendJson(res, 400, {
+            code: "LARK_CLI_INVALID_ARGUMENT",
+            error: "Invalid Lark connector parameters",
+          });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            validateLarkCliResult(route[1], await backend.connectorRequest(route[1], input)),
+          );
+        } catch (error) {
           const safe = larkCliPublicError(error);
-          const status = /CONFLICT|BUSY/.test(safe.code) ? 409 : /ACCESS_DENIED/.test(safe.code) ? 403 : /INVALID/.test(safe.code) ? 400 : 503;
+          const status = /CONFLICT|BUSY/.test(safe.code)
+            ? 409
+            : /ACCESS_DENIED/.test(safe.code)
+              ? 403
+              : /INVALID/.test(safe.code)
+                ? 400
+                : 503;
           return sendJson(res, status, { code: safe.code, error: safe.message });
         }
       }
       if (segs.length === 3 && segs[1] === "apple") {
-        const methods = { status: ["GET", "connector.apple.status"], connect: ["POST", "connector.apple.connect"],
-          policy: ["POST", "connector.apple.policy.set"], settings: ["POST", "connector.apple.settings.open"] };
+        const methods = {
+          status: ["GET", "connector.apple.status"],
+          connect: ["POST", "connector.apple.connect"],
+          policy: ["POST", "connector.apple.policy.set"],
+          settings: ["POST", "connector.apple.settings.open"],
+        };
         const route = methods[segs[2]];
         if (!Object.hasOwn(methods, segs[2])) return sendJson(res, 404, { error: "not found" });
         if (method !== route[0]) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { code: "APPLE_DEVICE_ACCESS_DENIED", error: "Forbidden" });
+        if (method === "POST" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { code: "APPLE_DEVICE_ACCESS_DENIED", error: "Forbidden" });
         const backend = registry.getServiceBackend?.("shoggoth");
-        if (typeof backend?.connectorRequest !== "function") return sendJson(res, 503, { code: "APPLE_DEVICE_UNAVAILABLE", error: "Device connector management is unavailable" });
-        const { validateAppleDeviceParams, validateAppleDeviceResult, APPLE_DEVICE_PUBLIC_MESSAGES } = require("./core/apple-device-contract");
+        if (typeof backend?.connectorRequest !== "function")
+          return sendJson(res, 503, {
+            code: "APPLE_DEVICE_UNAVAILABLE",
+            error: "Device connector management is unavailable",
+          });
+        const {
+          validateAppleDeviceParams,
+          validateAppleDeviceResult,
+          APPLE_DEVICE_PUBLIC_MESSAGES,
+        } = require("./core/apple-device-contract");
         let input;
         try {
           if (method === "GET") {
-            if (req.headers["transfer-encoding"] || req.headers["content-length"] && req.headers["content-length"] !== "0"
-              || [...requestUrl.searchParams.keys()].length) throw new Error();
+            if (
+              req.headers["transfer-encoding"] ||
+              (req.headers["content-length"] && req.headers["content-length"] !== "0") ||
+              [...requestUrl.searchParams.keys()].length
+            )
+              throw new Error();
             input = {};
           } else input = await readJsonBody(req);
           input = validateAppleDeviceParams(route[1], input);
-        } catch { return sendJson(res, 400, { code: "APPLE_DEVICE_INVALID_ARGUMENT", error: "Invalid device connector parameters" }); }
-        try { return sendJson(res, 200, validateAppleDeviceResult(route[1], await backend.connectorRequest(route[1], input))); }
-        catch (error) {
-          const code = Object.hasOwn(APPLE_DEVICE_PUBLIC_MESSAGES, error?.code || "") ? error.code : "APPLE_DEVICE_UNAVAILABLE";
-          const status = /CONFLICT|UNCERTAIN/.test(code) ? 409 : /ACCESS_DENIED/.test(code) ? 403 : /INVALID/.test(code) ? 400 : 503;
+        } catch {
+          return sendJson(res, 400, {
+            code: "APPLE_DEVICE_INVALID_ARGUMENT",
+            error: "Invalid device connector parameters",
+          });
+        }
+        try {
+          return sendJson(
+            res,
+            200,
+            validateAppleDeviceResult(route[1], await backend.connectorRequest(route[1], input)),
+          );
+        } catch (error) {
+          const code = Object.hasOwn(APPLE_DEVICE_PUBLIC_MESSAGES, error?.code || "")
+            ? error.code
+            : "APPLE_DEVICE_UNAVAILABLE";
+          const status = /CONFLICT|UNCERTAIN/.test(code)
+            ? 409
+            : /ACCESS_DENIED/.test(code)
+              ? 403
+              : /INVALID/.test(code)
+                ? 400
+                : 503;
           return sendJson(res, status, { code, error: APPLE_DEVICE_PUBLIC_MESSAGES[code] });
         }
       }
-      if (segs.length !== 3 || segs[1] !== "mcp") return sendJson(res, 410, { code: "OPEN_CONNECTOR_RETIRED", error: "OpenConnector has been retired; use MCP connectors", legacyDataPreserved: true });
-      const reads = { registry: "connector.mcp.registry.list", list: "connector.mcp.list", tools: "connector.mcp.tools.list", subjects: "connector.mcp.agents.list",
-        "oauth-info": "connector.mcp.oauth.info", "signin-status": "connector.mcp.signin.get", approvals: "connector.mcp.approvals.list", requests: "connector.mcp.requests.list",
-        "watch-connect": "connector.mcp.watch-connect.list" };
-      const writes = { add: "connector.mcp.add", import: "connector.mcp.import", verify: "connector.mcp.verify", rebind: "connector.mcp.rebind",
-        signin: "connector.mcp.signin.start", "signin-cancel": "connector.mcp.signin.cancel", credentials: "connector.mcp.credentials.update",
-        "approval-resolve": "connector.mcp.approvals.resolve", agents: "connector.mcp.agents.set", update: "connector.mcp.update", remove: "connector.mcp.remove", "request-complete": "connector.mcp.request.complete",
-        "watch-connect-start": "connector.mcp.watch-connect.start", "watch-connect-cancel": "connector.mcp.watch-connect.cancel" };
-      if (!["GET", "POST"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
+      if (segs.length !== 3 || segs[1] !== "mcp")
+        return sendJson(res, 410, {
+          code: "OPEN_CONNECTOR_RETIRED",
+          error: "OpenConnector has been retired; use MCP connectors",
+          legacyDataPreserved: true,
+        });
+      const reads = {
+        registry: "connector.mcp.registry.list",
+        list: "connector.mcp.list",
+        tools: "connector.mcp.tools.list",
+        subjects: "connector.mcp.agents.list",
+        "oauth-info": "connector.mcp.oauth.info",
+        "signin-status": "connector.mcp.signin.get",
+        approvals: "connector.mcp.approvals.list",
+        requests: "connector.mcp.requests.list",
+        "watch-connect": "connector.mcp.watch-connect.list",
+      };
+      const writes = {
+        add: "connector.mcp.add",
+        import: "connector.mcp.import",
+        verify: "connector.mcp.verify",
+        rebind: "connector.mcp.rebind",
+        signin: "connector.mcp.signin.start",
+        "signin-cancel": "connector.mcp.signin.cancel",
+        credentials: "connector.mcp.credentials.update",
+        "approval-resolve": "connector.mcp.approvals.resolve",
+        agents: "connector.mcp.agents.set",
+        update: "connector.mcp.update",
+        remove: "connector.mcp.remove",
+        "request-complete": "connector.mcp.request.complete",
+        "watch-connect-start": "connector.mcp.watch-connect.start",
+        "watch-connect-cancel": "connector.mcp.watch-connect.cancel",
+      };
+      if (!["GET", "POST"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
       const serviceMethod = (method === "GET" ? reads : writes)[segs[2]];
       if (!serviceMethod) return sendJson(res, 404, { error: "not found" });
-      if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { code: "MCP_CONNECTOR_ACCESS_DENIED", error: "Forbidden" });
+      if (method === "POST" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { code: "MCP_CONNECTOR_ACCESS_DENIED", error: "Forbidden" });
       const backend = registry.getServiceBackend?.("shoggoth");
-      if (typeof backend?.connectorRequest !== "function") return sendJson(res, 503, { code: "MCP_CONNECTORS_UNAVAILABLE", error: "MCP connector management is unavailable" });
+      if (typeof backend?.connectorRequest !== "function")
+        return sendJson(res, 503, {
+          code: "MCP_CONNECTORS_UNAVAILABLE",
+          error: "MCP connector management is unavailable",
+        });
       const { validateConnectorParams } = require("./core/connector-dto");
       const { connectorPublicError } = require("./core/connector-errors");
       let input;
       try {
         if (method === "GET") {
-          if (req.headers["transfer-encoding"] || req.headers["content-length"] && req.headers["content-length"] !== "0") throw new Error();
+          if (
+            req.headers["transfer-encoding"] ||
+            (req.headers["content-length"] && req.headers["content-length"] !== "0")
+          )
+            throw new Error();
           const params = requestUrl.searchParams;
-          if ([...params.keys()].some(key => params.getAll(key).length !== 1)) throw new Error();
+          if ([...params.keys()].some((key) => params.getAll(key).length !== 1)) throw new Error();
           input = Object.fromEntries(params);
         } else input = await readJsonBody(req);
         input = validateConnectorParams(serviceMethod, input);
-      } catch { return sendJson(res, 400, { code: "CONNECTOR_REQUEST_INVALID", error: "Invalid MCP connector parameters" }); }
-      try { return sendJson(res, 200, await backend.connectorRequest(serviceMethod, input)); }
-      catch (error) {
+      } catch {
+        return sendJson(res, 400, {
+          code: "CONNECTOR_REQUEST_INVALID",
+          error: "Invalid MCP connector parameters",
+        });
+      }
+      try {
+        return sendJson(res, 200, await backend.connectorRequest(serviceMethod, input));
+      } catch (error) {
         const safe = connectorPublicError(error);
-        const status = /(?:INVALID|UNSUPPORTED|REQUIRED)$/.test(safe.code) ? 400
-          : /(?:CONFLICT|UNCERTAIN|UNKNOWN)$/.test(safe.code) ? 409 : /ACCESS_DENIED/.test(safe.code) ? 403 : /NOT_FOUND/.test(safe.code) ? 404 : 503;
+        const status = /(?:INVALID|UNSUPPORTED|REQUIRED)$/.test(safe.code)
+          ? 400
+          : /(?:CONFLICT|UNCERTAIN|UNKNOWN)$/.test(safe.code)
+            ? 409
+            : /ACCESS_DENIED/.test(safe.code)
+              ? 403
+              : /NOT_FOUND/.test(safe.code)
+                ? 404
+                : 503;
         return sendJson(res, status, { code: safe.code, error: safe.message });
       }
     }
     if (segs[0] === "inspirations") {
       try {
         const id = requestUrl?.searchParams.get("id") || "";
-        const page = { cursor: requestUrl?.searchParams.get("cursor") || null,
-          limit: Number(requestUrl?.searchParams.get("limit") || 20) };
-        if (segs.length === 2 && segs[1] === "import" && method === "POST") return sendJson(res, 200,
-          await registry.importInspirations(await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "media" && method === "POST") return sendJson(res, 200,
-          await registry.writeInspirationMedia(await readJsonBody(req)));
+        const page = {
+          cursor: requestUrl?.searchParams.get("cursor") || null,
+          limit: Number(requestUrl?.searchParams.get("limit") || 20),
+        };
+        if (segs.length === 2 && segs[1] === "import" && method === "POST")
+          return sendJson(res, 200, await registry.importInspirations(await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "media" && method === "POST")
+          return sendJson(res, 200, await registry.writeInspirationMedia(await readJsonBody(req)));
         if (segs.length === 3 && segs[1] === "media" && segs[2] === "reveal" && method === "POST") {
           if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
           if (!hostOps?.reveal) return sendJson(res, 501, { error: "File manager unavailable" });
@@ -1290,24 +1659,45 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           const preview = requestUrl?.searchParams.get("preview") === "1" ? { preview: true } : {};
           const first = await registry.readInspirationMedia({ id, offset: 0, ...preview });
           const { attachment } = first;
-          let start = 0, end = attachment.size - 1;
+          let start = 0,
+            end = attachment.size - 1;
           const range = req.headers.range;
           if (range) {
             const bounds = parseSingleByteRange(range, attachment.size);
             if (!bounds) {
-              res.writeHead(416, { "Content-Range": `bytes */${attachment.size}` }); return res.end();
+              res.writeHead(416, { "Content-Range": `bytes */${attachment.size}` });
+              return res.end();
             }
             ({ start, end } = bounds);
           }
           const { CHUNK_BYTES } = require("./agent-service/inspiration-media");
-          const headers = { "Content-Type": attachment.mimeType, "Content-Length": end - start + 1,
-            ...(!/^(image|video|audio)\//u.test(attachment.mimeType) ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, c => '%' + c.charCodeAt(0).toString(16))}` } : {}),
-            "X-Content-Type-Options": "nosniff", "Cache-Control": attachment.local ? "no-store" : "private, max-age=31536000, immutable", "Accept-Ranges": "bytes",
-            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}) };
+          const headers = {
+            "Content-Type": attachment.mimeType,
+            "Content-Length": end - start + 1,
+            ...(!/^(image|video|audio)\//u.test(attachment.mimeType)
+              ? {
+                  "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, (c) => "%" + c.charCodeAt(0).toString(16))}`,
+                }
+              : {}),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": attachment.local ? "no-store" : "private, max-age=31536000, immutable",
+            "Accept-Ranges": "bytes",
+            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}),
+          };
           async function* mediaChunks() {
-            for (let offset = Math.floor(start / CHUNK_BYTES) * CHUNK_BYTES; !res.destroyed && offset <= end; offset += CHUNK_BYTES) {
-              const chunk = offset === 0 ? first : await registry.readInspirationMedia({ id, offset, ...preview });
-              yield Buffer.from(chunk.content, "base64").subarray(Math.max(0, start - offset), end - offset + 1);
+            for (
+              let offset = Math.floor(start / CHUNK_BYTES) * CHUNK_BYTES;
+              !res.destroyed && offset <= end;
+              offset += CHUNK_BYTES
+            ) {
+              const chunk =
+                offset === 0
+                  ? first
+                  : await registry.readInspirationMedia({ id, offset, ...preview });
+              yield Buffer.from(chunk.content, "base64").subarray(
+                Math.max(0, start - offset),
+                end - offset + 1,
+              );
             }
           }
           if (attachment.local) {
@@ -1320,146 +1710,339 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           res.writeHead(range ? 206 : 200, headers);
           return res.end(Buffer.concat(chunks));
         }
-        if (segs.length === 1 && method === "GET") return sendJson(res, 200, await registry.listInspirations({
-          ...page, query: requestUrl?.searchParams.get("query") || "",
-          filter: requestUrl?.searchParams.get("filter") || "all",
-          ...(requestUrl?.searchParams.has("backendId") || requestUrl?.searchParams.has("agentId") ? {
-            backendId: requestUrl.searchParams.get("backendId"), agentId: requestUrl.searchParams.get("agentId"),
-          } : {}),
-        }));
-        if (segs.length === 1 && method === "POST") return sendJson(res, 200,
-          await registry.createInspiration(await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "agents" && method === "GET") return sendJson(res, 200,
-          await registry.getInspirationAgents());
-        if (segs.length === 2 && segs[1] === "models" && method === "GET") return sendJson(res, 200,
-          await registry.getInspirationModels({ backendId: requestUrl?.searchParams.get("backendId"),
-            agentId: requestUrl?.searchParams.get("agentId") }));
-        if (segs.length === 2 && segs[1] === "agent-dock" && method === "GET") return sendJson(res, 200,
-          await registry.getInspirationAgentDock());
-        if (segs.length === 2 && segs[1] === "idle-agents" && method === "GET") return sendJson(res, 200,
-          await registry.getIdleInspirationAgents());
-        if (segs.length === 2 && segs[1] === "growth" && method === "GET") return sendJson(res, 200,
-          await registry.getInspirationGrowth());
-        if (segs.length === 2 && segs[1] === "growth" && method === "PATCH") return sendJson(res, 200,
-          await registry.updateInspirationGrowth(await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "detail" && method === "GET") return sendJson(res, 200,
-          await registry.getInspiration(id));
-        if (segs.length === 2 && segs[1] === "executions" && method === "GET") return sendJson(res, 200,
-          await registry.getInspirationExecutions(id, page));
-        if (segs.length === 2 && segs[1] === "activity" && method === "GET") return sendJson(res, 200,
-          await registry.getInspirationActivity(id, requestUrl?.searchParams.get("runId") || ""));
-        if (segs.length === 2 && segs[1] === "detail" && method === "PATCH") return sendJson(res, 200,
-          await registry.updateInspiration(id, await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "detail" && method === "DELETE") return sendJson(res, 200,
-          await registry.deleteInspiration(id, await readJsonBody(req)));
-        if (segs.length === 2 && method === "POST" && ["start", "respond", "cancel"].includes(segs[1])) {
-          const operation = { start: "startInspiration", respond: "respondInspiration", cancel: "cancelInspiration" }[segs[1]];
+        if (segs.length === 1 && method === "GET")
+          return sendJson(
+            res,
+            200,
+            await registry.listInspirations({
+              ...page,
+              query: requestUrl?.searchParams.get("query") || "",
+              filter: requestUrl?.searchParams.get("filter") || "all",
+              ...(requestUrl?.searchParams.has("backendId") ||
+              requestUrl?.searchParams.has("agentId")
+                ? {
+                    backendId: requestUrl.searchParams.get("backendId"),
+                    agentId: requestUrl.searchParams.get("agentId"),
+                  }
+                : {}),
+            }),
+          );
+        if (segs.length === 1 && method === "POST")
+          return sendJson(res, 200, await registry.createInspiration(await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "agents" && method === "GET")
+          return sendJson(res, 200, await registry.getInspirationAgents());
+        if (segs.length === 2 && segs[1] === "models" && method === "GET")
+          return sendJson(
+            res,
+            200,
+            await registry.getInspirationModels({
+              backendId: requestUrl?.searchParams.get("backendId"),
+              agentId: requestUrl?.searchParams.get("agentId"),
+            }),
+          );
+        if (segs.length === 2 && segs[1] === "agent-dock" && method === "GET")
+          return sendJson(res, 200, await registry.getInspirationAgentDock());
+        if (segs.length === 2 && segs[1] === "idle-agents" && method === "GET")
+          return sendJson(res, 200, await registry.getIdleInspirationAgents());
+        if (segs.length === 2 && segs[1] === "growth" && method === "GET")
+          return sendJson(res, 200, await registry.getInspirationGrowth());
+        if (segs.length === 2 && segs[1] === "growth" && method === "PATCH")
+          return sendJson(
+            res,
+            200,
+            await registry.updateInspirationGrowth(await readJsonBody(req)),
+          );
+        if (segs.length === 2 && segs[1] === "detail" && method === "GET")
+          return sendJson(res, 200, await registry.getInspiration(id));
+        if (segs.length === 2 && segs[1] === "executions" && method === "GET")
+          return sendJson(res, 200, await registry.getInspirationExecutions(id, page));
+        if (segs.length === 2 && segs[1] === "activity" && method === "GET")
+          return sendJson(
+            res,
+            200,
+            await registry.getInspirationActivity(id, requestUrl?.searchParams.get("runId") || ""),
+          );
+        if (segs.length === 2 && segs[1] === "detail" && method === "PATCH")
+          return sendJson(res, 200, await registry.updateInspiration(id, await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "detail" && method === "DELETE")
+          return sendJson(res, 200, await registry.deleteInspiration(id, await readJsonBody(req)));
+        if (
+          segs.length === 2 &&
+          method === "POST" &&
+          ["start", "respond", "cancel"].includes(segs[1])
+        ) {
+          const operation = {
+            start: "startInspiration",
+            respond: "respondInspiration",
+            cancel: "cancelInspiration",
+          }[segs[1]];
           return sendJson(res, 200, await registry[operation](id, await readJsonBody(req)));
         }
         return sendJson(res, 404, { error: "Unknown Inspiration endpoint" });
       } catch (error) {
         if (res.headersSent || res.destroyed) return res.destroy();
-        const code = /^INSPIRATION_[A-Z_]+$/u.test(error?.code || "") || error?.code === "CHAT_LOCAL_FILE_UNREADABLE"
-          ? error.code : "INSPIRATION_UNAVAILABLE";
-        const status = code === "INSPIRATION_NOT_FOUND" ? 404
-          : /CONFLICT|BUSY|EXPIRED|ARCHIVED|NOT_COMPLETED/u.test(code) ? 409
-            : /UNAVAILABLE|CORRUPT|UNCERTAIN/u.test(code) ? 503 : 400;
-        return sendJson(res, status, { code, error: code === "INSPIRATION_UNAVAILABLE"
-          ? "灵感服务暂不可用，输入仍保留在本机" : error.message });
+        const code =
+          /^INSPIRATION_[A-Z_]+$/u.test(error?.code || "") ||
+          error?.code === "CHAT_LOCAL_FILE_UNREADABLE"
+            ? error.code
+            : "INSPIRATION_UNAVAILABLE";
+        const status =
+          code === "INSPIRATION_NOT_FOUND"
+            ? 404
+            : /CONFLICT|BUSY|EXPIRED|ARCHIVED|NOT_COMPLETED/u.test(code)
+              ? 409
+              : /UNAVAILABLE|CORRUPT|UNCERTAIN/u.test(code)
+                ? 503
+                : 400;
+        return sendJson(res, status, {
+          code,
+          error:
+            code === "INSPIRATION_UNAVAILABLE"
+              ? "灵感服务暂不可用，输入仍保留在本机"
+              : error.message,
+        });
       }
     }
     if (segs[0] === "group-chats") {
       try {
         const id = requestUrl?.searchParams.get("id") || "";
-        const seqParam = (name) => (requestUrl?.searchParams.has(name) ? Number(requestUrl.searchParams.get(name)) : null);
-        if (segs.length === 1 && method === "GET") return sendJson(res, 200, { ...await registry.listGroupChats({
-          includeArchived: requestUrl?.searchParams.get("includeArchived") === "1" }), enabled: true });
-        if (segs.length === 2 && segs[1] === "hosts" && method === "GET") return sendJson(res, 200, await registry.listGroupChatHostMembers());
-        if (segs.length === 3 && segs[1] === "hosts" && segs[2] === "test" && method === "POST") return sendJson(res, 200,
-          await registry.testGroupChatHost((await readJsonBody(req)).peer));
-        if (segs.length === 2 && segs[1] === "diagnostics" && method === "GET") return sendJson(res, 200,
-          { ...await registry.getGroupChatDiagnostics(), enabled: true });
-        if (segs.length === 1 && method === "POST") return sendJson(res, 200,
-          await registry.createGroupChat(await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "detail" && method === "GET") return sendJson(res, 200,
-          await registry.getGroupChat(id));
-        if (segs.length === 2 && segs[1] === "detail" && method === "PATCH") return sendJson(res, 200,
-          await registry.updateGroupChat(id, await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "detail" && method === "DELETE") return sendJson(res, 200,
-          await registry.deleteGroupChat(id, await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "members" && method === "POST") return sendJson(res, 200,
-          await registry.addGroupChatMember(id, await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "members" && method === "PATCH") return sendJson(res, 200,
-          await registry.updateGroupChatMembers(id, await readJsonBody(req)));
-        if (segs.length === 2 && segs[1] === "members" && method === "DELETE") return sendJson(res, 200,
-          await registry.removeGroupChatMember(id, await readJsonBody(req)));
-        if (segs.length === 3 && segs[1] === "members" && segs[2] === "stop" && method === "POST") return sendJson(res, 200,
-          await registry.stopGroupChatMember(id, await readJsonBody(req)));
-        if (segs.length === 3 && segs[1] === "members" && segs[2] === "models" && method === "GET") return sendJson(res, 200,
-          await registry.getGroupChatMemberModels(id, requestUrl?.searchParams.get("memberId") || ""));
-        if (segs.length === 3 && segs[1] === "members" && segs[2] === "model" && method === "PATCH") return sendJson(res, 200,
-          await registry.setGroupChatMemberModel(id, await readJsonBody(req)));
+        const seqParam = (name) =>
+          requestUrl?.searchParams.has(name) ? Number(requestUrl.searchParams.get(name)) : null;
+        if (segs.length === 1 && method === "GET")
+          return sendJson(res, 200, {
+            ...(await registry.listGroupChats({
+              includeArchived: requestUrl?.searchParams.get("includeArchived") === "1",
+            })),
+            enabled: true,
+          });
+        if (segs.length === 2 && segs[1] === "hosts" && method === "GET")
+          return sendJson(res, 200, await registry.listGroupChatHostMembers());
+        if (segs.length === 3 && segs[1] === "hosts" && segs[2] === "test" && method === "POST")
+          return sendJson(
+            res,
+            200,
+            await registry.testGroupChatHost((await readJsonBody(req)).peer),
+          );
+        if (segs.length === 2 && segs[1] === "diagnostics" && method === "GET")
+          return sendJson(res, 200, {
+            ...(await registry.getGroupChatDiagnostics()),
+            enabled: true,
+          });
+        if (segs.length === 1 && method === "POST")
+          return sendJson(res, 200, await registry.createGroupChat(await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "detail" && method === "GET")
+          return sendJson(res, 200, await registry.getGroupChat(id));
+        if (segs.length === 2 && segs[1] === "detail" && method === "PATCH")
+          return sendJson(res, 200, await registry.updateGroupChat(id, await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "detail" && method === "DELETE")
+          return sendJson(res, 200, await registry.deleteGroupChat(id, await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "members" && method === "POST")
+          return sendJson(res, 200, await registry.addGroupChatMember(id, await readJsonBody(req)));
+        if (segs.length === 2 && segs[1] === "members" && method === "PATCH")
+          return sendJson(
+            res,
+            200,
+            await registry.updateGroupChatMembers(id, await readJsonBody(req)),
+          );
+        if (segs.length === 2 && segs[1] === "members" && method === "DELETE")
+          return sendJson(
+            res,
+            200,
+            await registry.removeGroupChatMember(id, await readJsonBody(req)),
+          );
+        if (segs.length === 3 && segs[1] === "members" && segs[2] === "stop" && method === "POST")
+          return sendJson(
+            res,
+            200,
+            await registry.stopGroupChatMember(id, await readJsonBody(req)),
+          );
+        if (segs.length === 3 && segs[1] === "members" && segs[2] === "models" && method === "GET")
+          return sendJson(
+            res,
+            200,
+            await registry.getGroupChatMemberModels(
+              id,
+              requestUrl?.searchParams.get("memberId") || "",
+            ),
+          );
+        if (segs.length === 3 && segs[1] === "members" && segs[2] === "model" && method === "PATCH")
+          return sendJson(
+            res,
+            200,
+            await registry.setGroupChatMemberModel(id, await readJsonBody(req)),
+          );
         if (segs.length === 3 && segs[1] === "members" && segs[2] === "role" && method === "GET") {
-          return sendJson(res, 200, await registry.getGroupChatMemberRole(id, requestUrl?.searchParams.get("memberId") || "", {
-            ...(requestUrl?.searchParams.has("document") ? { document: requestUrl.searchParams.get("document") } : {}),
-            ...(requestUrl?.searchParams.has("revision") ? { revision: requestUrl.searchParams.get("revision") } : {}),
-            ...(requestUrl?.searchParams.has("cursor") ? { cursor: requestUrl.searchParams.get("cursor") } : {}) }));
+          return sendJson(
+            res,
+            200,
+            await registry.getGroupChatMemberRole(
+              id,
+              requestUrl?.searchParams.get("memberId") || "",
+              {
+                ...(requestUrl?.searchParams.has("document")
+                  ? { document: requestUrl.searchParams.get("document") }
+                  : {}),
+                ...(requestUrl?.searchParams.has("revision")
+                  ? { revision: requestUrl.searchParams.get("revision") }
+                  : {}),
+                ...(requestUrl?.searchParams.has("cursor")
+                  ? { cursor: requestUrl.searchParams.get("cursor") }
+                  : {}),
+              },
+            ),
+          );
         }
-        if (segs.length === 3 && segs[1] === "members" && segs[2] === "role-history" && method === "GET") {
-          return sendJson(res, 200, await registry.getGroupChatMemberRoleHistory(id, requestUrl?.searchParams.get("memberId") || "", {
-            before: requestUrl?.searchParams.get("before") || null, limit: Number(requestUrl?.searchParams.get("limit") || 20) }));
+        if (
+          segs.length === 3 &&
+          segs[1] === "members" &&
+          segs[2] === "role-history" &&
+          method === "GET"
+        ) {
+          return sendJson(
+            res,
+            200,
+            await registry.getGroupChatMemberRoleHistory(
+              id,
+              requestUrl?.searchParams.get("memberId") || "",
+              {
+                before: requestUrl?.searchParams.get("before") || null,
+                limit: Number(requestUrl?.searchParams.get("limit") || 20),
+              },
+            ),
+          );
         }
-        if (segs.length === 2 && segs[1] === "messages" && method === "GET") return sendJson(res, 200,
-          await registry.listGroupChatMessages(id, { afterSeq: seqParam("afterSeq"), beforeSeq: seqParam("beforeSeq"),
-            limit: Number(requestUrl?.searchParams.get("limit") || 50),
-            ...(requestUrl?.searchParams.has("afterRevision") ? { afterRevision: Number(requestUrl.searchParams.get("afterRevision")) } : {}) }));
-        if (segs.length === 3 && segs[1] === "messages" && segs[2] === "lookup" && method === "GET") {
-          return sendJson(res, 200, await registry.lookupGroupChatSend(id, {
-            clientMessageId: requestUrl?.searchParams.get("clientMessageId") || "",
-            ...Object.fromEntries(["payloadDigest", "ownerScope"].filter(key => requestUrl?.searchParams.has(key))
-              .map(key => [key, requestUrl.searchParams.get(key)])) }));
+        if (segs.length === 2 && segs[1] === "messages" && method === "GET")
+          return sendJson(
+            res,
+            200,
+            await registry.listGroupChatMessages(id, {
+              afterSeq: seqParam("afterSeq"),
+              beforeSeq: seqParam("beforeSeq"),
+              limit: Number(requestUrl?.searchParams.get("limit") || 50),
+              ...(requestUrl?.searchParams.has("afterRevision")
+                ? { afterRevision: Number(requestUrl.searchParams.get("afterRevision")) }
+                : {}),
+            }),
+          );
+        if (
+          segs.length === 3 &&
+          segs[1] === "messages" &&
+          segs[2] === "lookup" &&
+          method === "GET"
+        ) {
+          return sendJson(
+            res,
+            200,
+            await registry.lookupGroupChatSend(id, {
+              clientMessageId: requestUrl?.searchParams.get("clientMessageId") || "",
+              ...Object.fromEntries(
+                ["payloadDigest", "ownerScope"]
+                  .filter((key) => requestUrl?.searchParams.has(key))
+                  .map((key) => [key, requestUrl.searchParams.get(key)]),
+              ),
+            }),
+          );
         }
         if (segs.length === 3 && segs[1] === "messages" && segs[2] === "read" && method === "GET") {
-          return sendJson(res, 200, await registry.readGroupChatMessage(id, {
-            seq: seqParam("seq"), offset: seqParam("offset") ?? 0, digest: requestUrl?.searchParams.get("digest") ?? null,
-            ...Object.fromEntries(["part", "ownerScope", "messageId"].filter(key => requestUrl?.searchParams.has(key))
-              .map(key => [key, requestUrl.searchParams.get(key)])) }));
+          return sendJson(
+            res,
+            200,
+            await registry.readGroupChatMessage(id, {
+              seq: seqParam("seq"),
+              offset: seqParam("offset") ?? 0,
+              digest: requestUrl?.searchParams.get("digest") ?? null,
+              ...Object.fromEntries(
+                ["part", "ownerScope", "messageId"]
+                  .filter((key) => requestUrl?.searchParams.has(key))
+                  .map((key) => [key, requestUrl.searchParams.get(key)]),
+              ),
+            }),
+          );
         }
-        if (segs.length === 3 && segs[1] === "messages" && segs[2] === "search" && method === "GET") {
-          return sendJson(res, 200, await registry.searchGroupChatMessages(id, {
-            query: requestUrl?.searchParams.get("query") ?? "",
-            discussionId: requestUrl?.searchParams.get("discussionId") ?? null,
-            authorKind: requestUrl?.searchParams.get("authorKind") ?? null,
-            memberId: requestUrl?.searchParams.get("memberId") ?? null,
-            cursor: requestUrl?.searchParams.get("cursor") ?? null,
-            limit: Number(requestUrl?.searchParams.get("limit") ?? 20) }));
+        if (
+          segs.length === 3 &&
+          segs[1] === "messages" &&
+          segs[2] === "search" &&
+          method === "GET"
+        ) {
+          return sendJson(
+            res,
+            200,
+            await registry.searchGroupChatMessages(id, {
+              query: requestUrl?.searchParams.get("query") ?? "",
+              discussionId: requestUrl?.searchParams.get("discussionId") ?? null,
+              authorKind: requestUrl?.searchParams.get("authorKind") ?? null,
+              memberId: requestUrl?.searchParams.get("memberId") ?? null,
+              cursor: requestUrl?.searchParams.get("cursor") ?? null,
+              limit: Number(requestUrl?.searchParams.get("limit") ?? 20),
+            }),
+          );
         }
-        if (segs.length === 3 && segs[1] === "executions" && segs[2] === "reconcile" && method === "POST") {
-          return sendJson(res, 200, await registry.reconcileGroupChatExecution(id, await readJsonBody(req)));
+        if (
+          segs.length === 3 &&
+          segs[1] === "executions" &&
+          segs[2] === "reconcile" &&
+          method === "POST"
+        ) {
+          return sendJson(
+            res,
+            200,
+            await registry.reconcileGroupChatExecution(id, await readJsonBody(req)),
+          );
         }
-        if (segs.length === 2 && segs[1] === "messages" && method === "POST") return sendJson(res, 200,
-          await registry.sendGroupChatMessage(id, await readJsonBody(req)));
-        if (segs.length === 3 && segs[1] === "discussion" && segs[2] === "stop" && method === "POST") {
+        if (segs.length === 2 && segs[1] === "messages" && method === "POST")
+          return sendJson(
+            res,
+            200,
+            await registry.sendGroupChatMessage(id, await readJsonBody(req)),
+          );
+        if (
+          segs.length === 3 &&
+          segs[1] === "discussion" &&
+          segs[2] === "stop" &&
+          method === "POST"
+        ) {
           return sendJson(res, 200, await registry.stopGroupChatDiscussion(id));
         }
         if (segs.length === 3 && segs[1] === "turns" && segs[2] === "retry" && method === "POST") {
           return sendJson(res, 200, await registry.retryGroupChatTurn(id, await readJsonBody(req)));
         }
-        if (segs.length === 3 && segs[1] === "interactions" && segs[2] === "respond" && method === "POST") {
-          return sendJson(res, 200, await registry.respondGroupChatInteraction(id, await readJsonBody(req)));
+        if (
+          segs.length === 3 &&
+          segs[1] === "interactions" &&
+          segs[2] === "respond" &&
+          method === "POST"
+        ) {
+          return sendJson(
+            res,
+            200,
+            await registry.respondGroupChatInteraction(id, await readJsonBody(req)),
+          );
         }
         return sendJson(res, 404, { error: "Unknown group chat endpoint" });
       } catch (error) {
         const { PUBLIC_MESSAGES } = require("./agent-service/group-chat-protocol");
         const recovery = error?.code === "SERVICE_RECOVERY_REQUIRED";
-        const code = recovery ? "SERVICE_RECOVERY_REQUIRED"
-          : Object.hasOwn(PUBLIC_MESSAGES, error?.code) ? error.code : "GROUP_CHAT_UNAVAILABLE";
+        const code = recovery
+          ? "SERVICE_RECOVERY_REQUIRED"
+          : Object.hasOwn(PUBLIC_MESSAGES, error?.code)
+            ? error.code
+            : "GROUP_CHAT_UNAVAILABLE";
         const systemIssue = storageIssueCode(error);
-        const status = recovery ? 503 : /NOT_FOUND/u.test(code) ? 404
-          : /CONFLICT|ARCHIVED|DUPLICATE|NOTHING|EXPIRED|LIMIT|FORBIDDEN/u.test(code) ? 409
-            : /UNAVAILABLE|CORRUPT/u.test(code) ? 503 : 400;
-        return sendJson(res, status, { code,
-          error: recovery ? "群聊记录需要恢复，请在「设置 → 后台服务」修复或重启后台（或按 ⌘Q 退出并重开 Shoggoth）后核对原消息" : PUBLIC_MESSAGES[code],
+        const status = recovery
+          ? 503
+          : /NOT_FOUND/u.test(code)
+            ? 404
+            : /CONFLICT|ARCHIVED|DUPLICATE|NOTHING|EXPIRED|LIMIT|FORBIDDEN/u.test(code)
+              ? 409
+              : /UNAVAILABLE|CORRUPT/u.test(code)
+                ? 503
+                : 400;
+        return sendJson(res, status, {
+          code,
+          error: recovery
+            ? "群聊记录需要恢复，请在「设置 → 后台服务」修复或重启后台（或按 ⌘Q 退出并重开 Shoggoth）后核对原消息"
+            : PUBLIC_MESSAGES[code],
           ...(systemIssue ? { systemIssue } : {}),
         });
       }
@@ -1467,13 +2050,19 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     if (segs[0] === "proactive" && segs.length === 1 && method === "POST") {
       try {
         const body = await readJsonBody(req);
-        if (!body || Object.keys(body).sort().join() !== "method,params") throw Object.assign(new Error("主动提醒参数无效"), { code: "PROACTIVE_INVALID" });
+        if (!body || Object.keys(body).sort().join() !== "method,params")
+          throw Object.assign(new Error("主动提醒参数无效"), { code: "PROACTIVE_INVALID" });
         return sendJson(res, 200, await registry.proactiveCall(body.method, body.params));
       } catch (error) {
         const { PUBLIC_MESSAGES } = require("./agent-service/proactive-service-protocol");
-        const code = Object.hasOwn(PUBLIC_MESSAGES, error?.code) ? error.code : "PROACTIVE_UNAVAILABLE";
-        return sendJson(res, /CONFLICT|TARGET|SCOPE/u.test(code) ? 409 : /UNAVAILABLE|CORRUPT/u.test(code) ? 503 : 400,
-          { code, error: PUBLIC_MESSAGES[code] });
+        const code = Object.hasOwn(PUBLIC_MESSAGES, error?.code)
+          ? error.code
+          : "PROACTIVE_UNAVAILABLE";
+        return sendJson(
+          res,
+          /CONFLICT|TARGET|SCOPE/u.test(code) ? 409 : /UNAVAILABLE|CORRUPT/u.test(code) ? 503 : 400,
+          { code, error: PUBLIC_MESSAGES[code] },
+        );
       }
     }
     // Shoggoth 产品面只消费 Host/Backend 的安全 DTO；不得把 Service 原始
@@ -1484,10 +2073,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         return sendJson(res, 200, await productHost.getStatus());
       }
       if (segs.length === 2 && segs[1] === "providers" && method === "GET") {
-        return sendJson(res, 200, await productHost.listProviders({
-          profileId: requestUrl?.searchParams.has("profileId")
-            ? requestUrl.searchParams.get("profileId") : null,
-        }));
+        return sendJson(
+          res,
+          200,
+          await productHost.listProviders({
+            profileId: requestUrl?.searchParams.has("profileId")
+              ? requestUrl.searchParams.get("profileId")
+              : null,
+          }),
+        );
       }
       if (segs.length === 2 && segs[1] === "runtime-accounts" && method === "GET") {
         try {
@@ -1501,9 +2095,13 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length === 3 && segs[1] === "runtime-accounts" && method === "GET") {
         try {
-          return sendJson(res, 200, await productHost.readRuntimeAccount({
-            runtimeAccountId: segs[2],
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.readRuntimeAccount({
+              runtimeAccountId: segs[2],
+            }),
+          );
         } catch (error) {
           return sendJson(res, 503, {
             error: "Shoggoth runtime account unavailable",
@@ -1511,12 +2109,20 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 4 && segs[1] === "runtime-accounts"
-        && segs[3] === "auth" && method === "GET") {
+      if (
+        segs.length === 4 &&
+        segs[1] === "runtime-accounts" &&
+        segs[3] === "auth" &&
+        method === "GET"
+      ) {
         try {
-          return sendJson(res, 200, await productHost.readRuntimeAccountAuth({
-            runtimeAccountId: segs[2],
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.readRuntimeAccountAuth({
+              runtimeAccountId: segs[2],
+            }),
+          );
         } catch (error) {
           return sendJson(res, 503, {
             error: "Shoggoth runtime account auth unavailable",
@@ -1524,12 +2130,20 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 4 && segs[1] === "runtime-accounts"
-        && segs[3] === "storage" && method === "GET") {
+      if (
+        segs.length === 4 &&
+        segs[1] === "runtime-accounts" &&
+        segs[3] === "storage" &&
+        method === "GET"
+      ) {
         try {
-          return sendJson(res, 200, await productHost.readRuntimeAccountStorage({
-            runtimeAccountId: segs[2],
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.readRuntimeAccountStorage({
+              runtimeAccountId: segs[2],
+            }),
+          );
         } catch (error) {
           return sendJson(res, 503, {
             error: "Shoggoth runtime account storage unavailable",
@@ -1537,16 +2151,24 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 4 && segs[1] === "runtime-accounts"
-        && segs[3] === "login" && method === "POST") {
+      if (
+        segs.length === 4 &&
+        segs[1] === "runtime-accounts" &&
+        segs[3] === "login" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
           if (!exactJsonObject(body, ["mode"])) throw new Error("invalid login body");
-          return sendJson(res, 200, await productHost.startRuntimeAccountLogin({
-            runtimeAccountId: segs[2],
-            mode: body.mode,
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.startRuntimeAccountLogin({
+              runtimeAccountId: segs[2],
+              mode: body.mode,
+            }),
+          );
         } catch (error) {
           return sendJson(res, 409, {
             error: "Shoggoth runtime account login rejected",
@@ -1554,16 +2176,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 5 && segs[1] === "runtime-accounts"
-        && segs[3] === "login" && segs[4] === "cancel" && method === "POST") {
+      if (
+        segs.length === 5 &&
+        segs[1] === "runtime-accounts" &&
+        segs[3] === "login" &&
+        segs[4] === "cancel" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
           if (!exactJsonObject(body, ["requestId"])) throw new Error("invalid cancel body");
-          return sendJson(res, 200, await productHost.cancelRuntimeAccountLogin({
-            runtimeAccountId: segs[2],
-            requestId: body.requestId,
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.cancelRuntimeAccountLogin({
+              runtimeAccountId: segs[2],
+              requestId: body.requestId,
+            }),
+          );
         } catch (error) {
           return sendJson(res, 409, {
             error: "Shoggoth runtime account login cancellation rejected",
@@ -1571,15 +2202,23 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 4 && segs[1] === "runtime-accounts"
-        && segs[3] === "logout" && method === "POST") {
+      if (
+        segs.length === 4 &&
+        segs[1] === "runtime-accounts" &&
+        segs[3] === "logout" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
           if (!exactJsonObject(body, [])) throw new Error("invalid logout body");
-          return sendJson(res, 200, await productHost.logoutRuntimeAccount({
-            runtimeAccountId: segs[2],
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.logoutRuntimeAccount({
+              runtimeAccountId: segs[2],
+            }),
+          );
         } catch (error) {
           return sendJson(res, 409, {
             error: "Shoggoth runtime account logout rejected",
@@ -1587,13 +2226,17 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "chatgpt" && segs[2] === "models"
-        && method === "GET") {
+      if (segs.length === 3 && segs[1] === "chatgpt" && segs[2] === "models" && method === "GET") {
         try {
-          return sendJson(res, 200, await productHost.listChatGptModels({
-            profileId: requestUrl?.searchParams.has("profileId")
-              ? requestUrl.searchParams.get("profileId") : null,
-          }));
+          return sendJson(
+            res,
+            200,
+            await productHost.listChatGptModels({
+              profileId: requestUrl?.searchParams.has("profileId")
+                ? requestUrl.searchParams.get("profileId")
+                : null,
+            }),
+          );
         } catch (error) {
           return sendJson(res, 503, {
             error: "Shoggoth ChatGPT model catalog unavailable",
@@ -1601,8 +2244,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "providers" && segs[2] === "configure"
-        && method === "POST") {
+      if (
+        segs.length === 3 &&
+        segs[1] === "providers" &&
+        segs[2] === "configure" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
@@ -1614,8 +2261,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "chatgpt" && segs[2] === "bind"
-        && method === "POST") {
+      if (segs.length === 3 && segs[1] === "chatgpt" && segs[2] === "bind" && method === "POST") {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
@@ -1627,8 +2273,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "providers" && segs[2] === "bind-endpoint"
-        && method === "POST") {
+      if (
+        segs.length === 3 &&
+        segs[1] === "providers" &&
+        segs[2] === "bind-endpoint" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
@@ -1640,8 +2290,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "providers" && segs[2] === "remove"
-        && method === "POST") {
+      if (
+        segs.length === 3 &&
+        segs[1] === "providers" &&
+        segs[2] === "remove" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
@@ -1653,8 +2307,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "providers" && segs[2] === "clear"
-        && method === "POST") {
+      if (
+        segs.length === 3 &&
+        segs[1] === "providers" &&
+        segs[2] === "clear" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
@@ -1666,8 +2324,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "chatgpt" && segs[2] === "login"
-        && method === "POST") {
+      if (segs.length === 3 && segs[1] === "chatgpt" && segs[2] === "login" && method === "POST") {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = await readJsonBody(req);
@@ -1679,11 +2336,19 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 3 && segs[1] === "background" && segs[2] === "stop-impact" && method === "GET") {
+      if (
+        segs.length === 3 &&
+        segs[1] === "background" &&
+        segs[2] === "stop-impact" &&
+        method === "GET"
+      ) {
         try {
           return sendJson(res, 200, await productHost.getBackgroundStopImpact());
         } catch {
-          return sendJson(res, 503, { error: "Shoggoth stop impact unavailable", code: "SHOGGOTH_STOP_IMPACT_UNAVAILABLE" });
+          return sendJson(res, 503, {
+            error: "Shoggoth stop impact unavailable",
+            code: "SHOGGOTH_STOP_IMPACT_UNAVAILABLE",
+          });
         }
       }
       if (segs.length === 3 && segs[1] === "background" && method === "POST") {
@@ -1692,13 +2357,21 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           return sendJson(res, 404, { error: "unknown background action" });
         }
         try {
-          const result = segs[2] === "stop"
-            ? await productHost.stopBackground(await readJsonBody(req))
-            : await productHost.runBackgroundAction(segs[2]);
+          const result =
+            segs[2] === "stop"
+              ? await productHost.stopBackground(await readJsonBody(req))
+              : await productHost.runBackgroundAction(segs[2]);
           return sendJson(res, 200, result);
         } catch (error) {
-          if (["SHOGGOTH_STOP_CONFIRMATION_REQUIRED", "SHOGGOTH_STOP_IMPACT_CHANGED"].includes(error?.code)) {
-            return sendJson(res, 409, { error: "Shoggoth stop confirmation required", code: error.code });
+          if (
+            ["SHOGGOTH_STOP_CONFIRMATION_REQUIRED", "SHOGGOTH_STOP_IMPACT_CHANGED"].includes(
+              error?.code,
+            )
+          ) {
+            return sendJson(res, 409, {
+              error: "Shoggoth stop confirmation required",
+              code: error.code,
+            });
           }
           return sendJson(res, 503, {
             error: "Shoggoth background action failed",
@@ -1724,8 +2397,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
     }
 
-    if (segs[0] === "dashboard" && segs[1] === "prompts"
-      && segs[2] === "respond" && segs.length === 3) {
+    if (
+      segs[0] === "dashboard" &&
+      segs[1] === "prompts" &&
+      segs[2] === "respond" &&
+      segs.length === 3
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
@@ -1759,7 +2436,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           });
         }
       }
-      if (segs.length === 4 && segs[2] === "prompts" && segs[3] === "respond" && method === "POST") {
+      if (
+        segs.length === 4 &&
+        segs[2] === "prompts" &&
+        segs[3] === "respond" &&
+        method === "POST"
+      ) {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         const body = await readJsonBody(req);
         if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
@@ -1802,11 +2484,16 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const query = new URL(req.url, "http://127.0.0.1").searchParams;
       const protocol = require("./agent-service/runtime-cli-version-protocol");
       try {
-        const input = protocol.validateParams(protocol.READ, { runtime: query.get("runtime"), check: query.get("check") });
+        const input = protocol.validateParams(protocol.READ, {
+          runtime: query.get("runtime"),
+          check: query.get("check"),
+        });
         const value = await registry.getRuntimeCliVersion(query.get("backend"), input);
         return sendJson(res, 200, protocol.validateResult(value));
       } catch (error) {
-        return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 503, { error: "CLI version unavailable" });
+        return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 503, {
+          error: "CLI version unavailable",
+        });
       }
     }
 
@@ -1814,114 +2501,213 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const url = new URL(req.url, "http://127.0.0.1");
       const forAgentCreation = url.searchParams.get("view") === "agent-create";
-      return sendJson(res, 200, { runtimes: await registry.getRuntimeStatuses({ forAgentCreation }) });
+      return sendJson(res, 200, {
+        runtimes: await registry.getRuntimeStatuses({ forAgentCreation }),
+      });
     }
 
-    if (segs[0] === "web-settings" && (segs.length === 1 || segs.length === 2 && segs[1] === "credentials")) {
+    if (
+      segs[0] === "web-settings" &&
+      (segs.length === 1 || (segs.length === 2 && segs[1] === "credentials"))
+    ) {
       const protocol = require("./agent-service/web-settings-protocol");
       const credentials = segs.length === 2;
-      if (credentials ? !["PUT", "DELETE"].includes(method) : !["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-      if (method !== "GET" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      if (credentials ? !["PUT", "DELETE"].includes(method) : !["GET", "PUT"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
+      if (method !== "GET" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
       try {
-        const rpc = credentials ? method === "PUT" ? "web.credentials.set" : "web.credentials.clear"
-          : method === "GET" ? "web.settings.get" : "web.settings.set";
-        const params = protocol.validateParams(rpc, method === "GET" ? {} : await readJsonBody(req));
-        return sendJson(res, 200, protocol.validateResult(await registry.webSettingsCall(rpc, params)));
+        const rpc = credentials
+          ? method === "PUT"
+            ? "web.credentials.set"
+            : "web.credentials.clear"
+          : method === "GET"
+            ? "web.settings.get"
+            : "web.settings.set";
+        const params = protocol.validateParams(
+          rpc,
+          method === "GET" ? {} : await readJsonBody(req),
+        );
+        return sendJson(
+          res,
+          200,
+          protocol.validateResult(await registry.webSettingsCall(rpc, params)),
+        );
       } catch (error) {
         const safe = protocol.publicError(error);
-        return sendJson(res, safe.code === "WEB_SETTINGS_INVALID" ? 400 : safe.code === "WEB_SETTINGS_CONFLICT" ? 409 : 503,
-          { code: safe.code, error: safe.message });
+        return sendJson(
+          res,
+          safe.code === "WEB_SETTINGS_INVALID"
+            ? 400
+            : safe.code === "WEB_SETTINGS_CONFLICT"
+              ? 409
+              : 503,
+          { code: safe.code, error: safe.message },
+        );
       }
     }
 
     if (segs[0] === "native-capacity" && segs.length === 1) {
-      if (!nativeRuntimeConfigController) return sendJson(res, 501, { error: "Native capacity configuration unavailable" });
-      if (!["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-      if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      if (!nativeRuntimeConfigController)
+        return sendJson(res, 501, { error: "Native capacity configuration unavailable" });
+      if (!["GET", "PUT"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
+      if (method === "PUT" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
       try {
-        const result = method === "GET" ? await nativeRuntimeConfigController.read()
-          : await nativeRuntimeConfigController.update(await readJsonBody(req));
+        const result =
+          method === "GET"
+            ? await nativeRuntimeConfigController.read()
+            : await nativeRuntimeConfigController.update(await readJsonBody(req));
         return sendJson(res, 200, result);
       } catch (error) {
         const code = Object.hasOwn(NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES, error?.code)
-          ? error.code : "NATIVE_RUNTIME_CONFIG_UNAVAILABLE";
+          ? error.code
+          : "NATIVE_RUNTIME_CONFIG_UNAVAILABLE";
         return sendJson(res, code === "NATIVE_RUNTIME_CONFIG_INVALID" ? 400 : 409, {
-          code, error: NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES[code],
+          code,
+          error: NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES[code],
         });
       }
     }
 
-    if (segs[0] === "native-memory-config" && (segs.length === 1 || (segs.length === 2 && segs[1] === "context"))) {
-      if (!nativeMemoryConfigController) return sendJson(res, 501, { error: "Memory configuration unavailable" });
+    if (
+      segs[0] === "native-memory-config" &&
+      (segs.length === 1 || (segs.length === 2 && segs[1] === "context"))
+    ) {
+      if (!nativeMemoryConfigController)
+        return sendJson(res, 501, { error: "Memory configuration unavailable" });
       const context = segs.length === 2;
       if (context && method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-      if (!["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-      if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      if (!["GET", "PUT"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
+      if (method === "PUT" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
       try {
-        const result = context ? await nativeMemoryConfigController.context()
-          : method === "GET" ? await nativeMemoryConfigController.read()
-          : await nativeMemoryConfigController.update(await readJsonBody(req));
+        const result = context
+          ? await nativeMemoryConfigController.context()
+          : method === "GET"
+            ? await nativeMemoryConfigController.read()
+            : await nativeMemoryConfigController.update(await readJsonBody(req));
         return sendJson(res, 200, result);
       } catch (error) {
         const code = Object.hasOwn(NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES, error?.code || "")
-          ? error.code : "NATIVE_MEMORY_CONFIG_UNAVAILABLE";
-        return sendJson(res, code === "NATIVE_MEMORY_CONFIG_INVALID" ? 400 : 409,
-          { code, error: NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES[code] });
+          ? error.code
+          : "NATIVE_MEMORY_CONFIG_UNAVAILABLE";
+        return sendJson(res, code === "NATIVE_MEMORY_CONFIG_INVALID" ? 400 : 409, {
+          code,
+          error: NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES[code],
+        });
       }
     }
 
-    if (segs[0] === "native-memory-sharing-config" && (segs.length === 1 || segs.length === 2 && segs[1] === "context")) {
-      if (!nativeMemorySharingConfigController) return sendJson(res, 501, { error: "Memory sharing configuration unavailable" });
+    if (
+      segs[0] === "native-memory-sharing-config" &&
+      (segs.length === 1 || (segs.length === 2 && segs[1] === "context"))
+    ) {
+      if (!nativeMemorySharingConfigController)
+        return sendJson(res, 501, { error: "Memory sharing configuration unavailable" });
       const context = segs.length === 2;
-      if (context && method !== "GET" || !["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-      if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      if ((context && method !== "GET") || !["GET", "PUT"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
+      if (method === "PUT" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
       try {
-        const result = context ? await nativeMemorySharingConfigController.context()
-          : method === "GET" ? await nativeMemorySharingConfigController.read()
-          : await nativeMemorySharingConfigController.update(await readJsonBody(req));
+        const result = context
+          ? await nativeMemorySharingConfigController.context()
+          : method === "GET"
+            ? await nativeMemorySharingConfigController.read()
+            : await nativeMemorySharingConfigController.update(await readJsonBody(req));
         return sendJson(res, 200, result);
       } catch (error) {
-        const code = Object.hasOwn(NATIVE_MEMORY_SHARING_PUBLIC_MESSAGES, error?.code || "") ? error.code : "NATIVE_MEMORY_SHARING_UNAVAILABLE";
-        return sendJson(res, code === "NATIVE_MEMORY_SHARING_INVALID" ? 400 : 409, { code, error: NATIVE_MEMORY_SHARING_PUBLIC_MESSAGES[code] });
+        const code = Object.hasOwn(NATIVE_MEMORY_SHARING_PUBLIC_MESSAGES, error?.code || "")
+          ? error.code
+          : "NATIVE_MEMORY_SHARING_UNAVAILABLE";
+        return sendJson(res, code === "NATIVE_MEMORY_SHARING_INVALID" ? 400 : 409, {
+          code,
+          error: NATIVE_MEMORY_SHARING_PUBLIC_MESSAGES[code],
+        });
       }
     }
 
-    if (segs[0] === "memory-provider-owners" && (segs.length === 1 || segs.length === 2 && segs[1] === "recover")) {
+    if (
+      segs[0] === "memory-provider-owners" &&
+      (segs.length === 1 || (segs.length === 2 && segs[1] === "recover"))
+    ) {
       const recovering = segs.length === 2;
-      if (recovering ? method !== "POST" : !["GET", "POST"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-      if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      if (recovering ? method !== "POST" : !["GET", "POST"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
+      if (method === "POST" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
       try {
-        const rpcMethod = method === "GET" ? "memory.provider.owner.context"
-          : recovering ? "memory.provider.owner.recover" : "memory.provider.owner.apply";
+        const rpcMethod =
+          method === "GET"
+            ? "memory.provider.owner.context"
+            : recovering
+              ? "memory.provider.owner.recover"
+              : "memory.provider.owner.apply";
         const query = new URL(req.url, "http://127.0.0.1").searchParams;
-        if (method === "GET" && ([...query.keys()].some(key => key !== "profileId") || query.getAll("profileId").length > 1)) memoryProviderOwnerProtocol.fail();
-        const params = memoryProviderOwnerProtocol.validateParams(rpcMethod, method === "GET"
-          ? query.has("profileId") ? { profileId: query.get("profileId") } : {} : await readJsonBody(req));
-        const result = method === "GET" ? await registry.getMemoryProviderOwners(params)
-          : recovering ? await registry.recoverMemoryProviderOwner(params) : await registry.applyMemoryProviderOwner(params);
+        if (
+          method === "GET" &&
+          ([...query.keys()].some((key) => key !== "profileId") ||
+            query.getAll("profileId").length > 1)
+        )
+          memoryProviderOwnerProtocol.fail();
+        const params = memoryProviderOwnerProtocol.validateParams(
+          rpcMethod,
+          method === "GET"
+            ? query.has("profileId")
+              ? { profileId: query.get("profileId") }
+              : {}
+            : await readJsonBody(req),
+        );
+        const result =
+          method === "GET"
+            ? await registry.getMemoryProviderOwners(params)
+            : recovering
+              ? await registry.recoverMemoryProviderOwner(params)
+              : await registry.applyMemoryProviderOwner(params);
         return sendJson(res, 200, memoryProviderOwnerProtocol.validateResult(rpcMethod, result));
       } catch (error) {
         const safe = memoryProviderOwnerProtocol.publicError(error);
-        return sendJson(res, safe.code === "MEMORY_OWNER_INVALID" ? 400 : 409, { code: safe.code, error: safe.message });
+        return sendJson(res, safe.code === "MEMORY_OWNER_INVALID" ? 400 : 409, {
+          code: safe.code,
+          error: safe.message,
+        });
       }
     }
 
     // App-level read receipts are shared across browser profiles and backends.
     // They never mutate a conversation or dispatch work to an Agent.
     if (segs[0] === "chat-read-state" && segs.length === 1) {
-      if (!["GET", "POST"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-      if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
-      if (!chatReadStateStore) return sendJson(res, 503, { code: "CHAT_READ_STATE_UNAVAILABLE", error: "Read state unavailable" });
+      if (!["GET", "POST"].includes(method))
+        return sendJson(res, 405, { error: "method not allowed" });
+      if (method === "POST" && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
+      if (!chatReadStateStore)
+        return sendJson(res, 503, {
+          code: "CHAT_READ_STATE_UNAVAILABLE",
+          error: "Read state unavailable",
+        });
       try {
-        const state = method === "POST" ? chatReadStateStore.merge(await readJsonBody(req)) : chatReadStateStore.read();
-        const unchanged = method === "GET" && requestUrl.searchParams.get("installationId") === state.installationId
-          && requestUrl.searchParams.get("revision") === String(state.revision);
+        const state =
+          method === "POST"
+            ? chatReadStateStore.merge(await readJsonBody(req))
+            : chatReadStateStore.read();
+        const unchanged =
+          method === "GET" &&
+          requestUrl.searchParams.get("installationId") === state.installationId &&
+          requestUrl.searchParams.get("revision") === String(state.revision);
         return sendJson(res, 200, { state: unchanged ? null : state });
       } catch (error) {
         const code = ["CHAT_READ_STATE_INVALID", "CHAT_READ_STATE_STALE"].includes(error?.code)
-          ? error.code : "CHAT_READ_STATE_UNAVAILABLE";
-        return sendJson(res, code === "CHAT_READ_STATE_INVALID" ? 400 : code === "CHAT_READ_STATE_STALE" ? 409 : 503,
-          { code, error: "Read state unavailable" });
+          ? error.code
+          : "CHAT_READ_STATE_UNAVAILABLE";
+        return sendJson(
+          res,
+          code === "CHAT_READ_STATE_INVALID" ? 400 : code === "CHAT_READ_STATE_STALE" ? 409 : 503,
+          { code, error: "Read state unavailable" },
+        );
       }
     }
 
@@ -1939,16 +2725,31 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         // 它打开那一刻的旧值，放行会把用户刚拖出来的尺寸覆盖回去。
         // The shortcut is committed by trusted desktop IPC only, after the OS
         // accepts the new binding. A stale Settings form must not revert it.
-        const { windowBounds: _ignoredWindowBounds, inspirationShortcut: _ignoredInspirationShortcut, telemetry: _ignoredTelemetry,
-          nativeConcurrency: _ignoredNativeConcurrency, runtimeFrameworkFlags: _ignoredRuntimeFlags,
-          nativeMemory: _ignoredNativeMemory, nativeMemorySharing: _ignoredNativeMemorySharing,
-          openclawPluginHostMode: _ignoredPluginHostMode, hermesPluginHostMode: _ignoredHermesPluginHostMode, ...writable } = body;
+        const {
+          windowBounds: _ignoredWindowBounds,
+          inspirationShortcut: _ignoredInspirationShortcut,
+          telemetry: _ignoredTelemetry,
+          nativeConcurrency: _ignoredNativeConcurrency,
+          runtimeFrameworkFlags: _ignoredRuntimeFlags,
+          nativeMemory: _ignoredNativeMemory,
+          nativeMemorySharing: _ignoredNativeMemorySharing,
+          openclawPluginHostMode: _ignoredPluginHostMode,
+          hermesPluginHostMode: _ignoredHermesPluginHostMode,
+          ...writable
+        } = body;
         if (Array.isArray(writable.disabledBackends) && registry) {
-          const disabled = new Set(writable.disabledBackends
-            .filter((id) => typeof id === "string").map((id) => id.trim()));
+          const disabled = new Set(
+            writable.disabledBackends.filter((id) => typeof id === "string").map((id) => id.trim()),
+          );
           const descriptors = registry.listBackendDescriptors();
-          if (descriptors.length > 0 && descriptors.every((backend) => backend.disconnectable && disabled.has(backend.id))) {
-            return sendJson(res, 409, { code: "LAST_BACKEND_REQUIRED", error: "At least one connection must remain enabled." });
+          if (
+            descriptors.length > 0 &&
+            descriptors.every((backend) => backend.disconnectable && disabled.has(backend.id))
+          ) {
+            return sendJson(res, 409, {
+              code: "LAST_BACKEND_REQUIRED",
+              error: "At least one connection must remain enabled.",
+            });
           }
         }
         const saved = configStore.write(writable);
@@ -1957,7 +2758,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         // before it sees the 200), making a successful save look like it failed.
         sendJson(res, 200, { config: saved });
         if (typeof onConfigChanged === "function") {
-          try { await onConfigChanged(saved); } catch (e) { console.error("[config] onConfigChanged:", e?.message || e); }
+          try {
+            await onConfigChanged(saved);
+          } catch (e) {
+            console.error("[config] onConfigChanged:", e?.message || e);
+          }
         }
         return;
       }
@@ -1979,7 +2784,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = url.searchParams.get("backend") || "";
       const sessionKey = url.searchParams.get("sessionKey") || undefined;
       const scope = backendId ? registry.getChatCacheScope(backendId, sessionKey) : null;
-      if (!scope) return sendJson(res, 404, { error: `unknown or unsupported backend: ${backendId}` });
+      if (!scope)
+        return sendJson(res, 404, { error: `unknown or unsupported backend: ${backendId}` });
       return sendJson(res, 200, scope);
     }
 
@@ -1993,7 +2799,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       // 自己的 agent（route 返回 null），可这些能力是**静态的传输属性**，与在线
       // 与否无关——不给回退的话，启动竞态窗口里 UI 会误以为只能传图片。
       const backendId = url.searchParams.get("backend") || "";
-      const backend = (agentId ? registry.route(agentId) : null) || (backendId ? getActiveBackend(registry, backendId) : null);
+      const backend =
+        (agentId ? registry.route(agentId) : null) ||
+        (backendId ? getActiveBackend(registry, backendId) : null);
       if (!backend) return sendJson(res, 404, { error: `unknown agent ${agentId || backendId}` });
       return sendJson(res, 200, backend.getChatCapabilities(agentId));
     }
@@ -2007,18 +2815,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         // 同 capabilities：目录读取允许 backend= 回退（离线后端也能如实回答
         // 「我没有服务端命令面」）。complete/exec 不给回退——它们要真会话。
         const backendId = url.searchParams.get("backend") || "";
-        const backend = (agentId ? registry.route(agentId) : null) || (backendId ? getActiveBackend(registry, backendId) : null);
+        const backend =
+          (agentId ? registry.route(agentId) : null) ||
+          (backendId ? getActiveBackend(registry, backendId) : null);
         if (!backend) return sendJson(res, 404, { error: `unknown agent ${agentId || backendId}` });
-        return sendJson(res, 200, await backend.listSlashCommands(
-          agentId,
-          url.searchParams.get("session") || undefined,
-        ));
+        return sendJson(
+          res,
+          200,
+          await backend.listSlashCommands(agentId, url.searchParams.get("session") || undefined),
+        );
       }
       if (segs[2] === "complete" && segs.length === 3 && method === "GET") {
         const agentId = url.searchParams.get("agent") || "";
         const backend = registry.route(agentId);
         if (!backend) return sendJson(res, 404, { error: `unknown agent ${agentId}` });
-        return sendJson(res, 200, await backend.completeSlash(agentId, url.searchParams.get("text") || ""));
+        return sendJson(
+          res,
+          200,
+          await backend.completeSlash(agentId, url.searchParams.get("text") || ""),
+        );
       }
       if (segs[2] === "exec" && segs.length === 3 && method === "POST") {
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
@@ -2031,12 +2846,21 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         const backend = registry.route(agentId);
         if (!backend) return sendJson(res, 404, { error: `unknown agent ${agentId}` });
-        try { return sendJson(res, 200, await backend.execSlash(agentId, sessionKey, text)); }
-        catch (error) {
-          const messages = { ...MEMORY_COMMAND_PUBLIC_MESSAGES, ...NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES };
+        try {
+          return sendJson(res, 200, await backend.execSlash(agentId, sessionKey, text));
+        } catch (error) {
+          const messages = {
+            ...MEMORY_COMMAND_PUBLIC_MESSAGES,
+            ...NATIVE_MEMORY_CONFIG_PUBLIC_MESSAGES,
+          };
           if (!Object.hasOwn(messages, error?.code || "")) throw error;
-          return sendJson(res, error.code === "MEMORY_COMMAND_INVALID" || error.code === "NATIVE_MEMORY_CONFIG_INVALID" ? 400 : 409,
-            { code: error.code, error: messages[error.code] });
+          return sendJson(
+            res,
+            error.code === "MEMORY_COMMAND_INVALID" || error.code === "NATIVE_MEMORY_CONFIG_INVALID"
+              ? 400
+              : 409,
+            { code: error.code, error: messages[error.code] },
+          );
         }
       }
       return sendJson(res, 405, { error: "method not allowed" });
@@ -2060,7 +2884,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           return sendJson(res, 404, { error: `unknown backend ${backendId}` });
         }
         const body = await readJsonBody(req);
-        if (!body || typeof body.enabled !== "boolean") return sendJson(res, 400, { error: "enabled 必须是布尔" });
+        if (!body || typeof body.enabled !== "boolean")
+          return sendJson(res, 400, { error: "enabled 必须是布尔" });
         return sendJson(res, 200, await registry.setLanDiscovery(backendId, body.enabled));
       }
       return sendJson(res, 405, { error: "method not allowed" });
@@ -2069,23 +2894,40 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const query = new URL(req.url, "http://127.0.0.1").searchParams;
       try {
-        return sendJson(res, 200, await registry.getCronModels({ backendId: query.get("backendId"), agentId: query.get("agentId") }));
+        return sendJson(
+          res,
+          200,
+          await registry.getCronModels({
+            backendId: query.get("backendId"),
+            agentId: query.get("agentId"),
+          }),
+        );
       } catch {
-        return sendJson(res, 503, { code: "AGENT_MODEL_CATALOG_UNAVAILABLE", error: "Agent model catalog unavailable" });
+        return sendJson(res, 503, {
+          code: "AGENT_MODEL_CATALOG_UNAVAILABLE",
+          error: "Agent model catalog unavailable",
+        });
       }
     }
     if (segs[0] === "cron" && segs[1] === "codex") {
-      const backend = getActiveBackend(registry, new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "shoggoth");
-      if (!backend || typeof backend.getCodexAutomationSource !== "function") return sendJson(res, 404, { error: "Codex source unavailable" });
-      if (method === "GET" && segs.length === 2) return sendJson(res, 200, await backend.getCodexAutomationSource());
-      if (method === "GET" && segs[2] === "models") return sendJson(res, 200, await backend.getCodexAutomationModels());
+      const backend = getActiveBackend(
+        registry,
+        new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "shoggoth",
+      );
+      if (!backend || typeof backend.getCodexAutomationSource !== "function")
+        return sendJson(res, 404, { error: "Codex source unavailable" });
+      if (method === "GET" && segs.length === 2)
+        return sendJson(res, 200, await backend.getCodexAutomationSource());
+      if (method === "GET" && segs[2] === "models")
+        return sendJson(res, 200, await backend.getCodexAutomationModels());
       return sendJson(res, 405, { error: "method not allowed" });
     }
     if (segs[0] === "cron" && segs[1] === "jobs") {
       const url = new URL(req.url, "http://127.0.0.1");
       const qid = url.searchParams.get("id");
       if (segs.length === 2 && qid) {
-        if (method !== "GET" && isCodexAutomationId(qid) && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (method !== "GET" && isCodexAutomationId(qid) && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "Forbidden" });
         // Item ops in query form (?id=&action=) — cron ids may contain "/"
         // (OpenClaw), so they can't be a path segment (ARCHITECTURE §9).
         const backend = await resolveResourceBackend(registry, "cron", qid);
@@ -2093,20 +2935,34 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         const action = url.searchParams.get("action");
         if (method === "POST" && action === "control") {
           const body = await readJsonBody(req);
-          if (!body || typeof backend.controlCronRun !== "function") return sendJson(res, 400, { error: "Run control unsupported" });
+          if (!body || typeof backend.controlCronRun !== "function")
+            return sendJson(res, 400, { error: "Run control unsupported" });
           return sendJson(res, 200, await backend.controlCronRun(qid, body));
         }
         if (method === "GET" && action === "result") {
-          if (typeof backend.getCronRunResult !== "function") return sendJson(res, 501, { error: "Result unsupported" });
-          return sendJson(res, 200, await backend.getCronRunResult(qid, url.searchParams.get("runId")));
+          if (typeof backend.getCronRunResult !== "function")
+            return sendJson(res, 501, { error: "Result unsupported" });
+          return sendJson(
+            res,
+            200,
+            await backend.getCronRunResult(qid, url.searchParams.get("runId")),
+          );
         }
         if (method === "GET" && action === "runs") {
-          return sendJson(res, 200, await backend.getCronRuns(qid, cronRunOptionsFromQuery(url.searchParams)));
+          return sendJson(
+            res,
+            200,
+            await backend.getCronRuns(qid, cronRunOptionsFromQuery(url.searchParams)),
+          );
         }
         if (method === "GET" && action === "delivery") {
           const atRaw = url.searchParams.get("at");
           const at = atRaw != null ? Number(atRaw) : NaN;
-          return sendJson(res, 200, await backend.getCronLatestDelivery(qid, Number.isFinite(at) ? at : undefined));
+          return sendJson(
+            res,
+            200,
+            await backend.getCronLatestDelivery(qid, Number.isFinite(at) ? at : undefined),
+          );
         }
         if (method === "GET" && action === "trajectory") {
           const sessionKey = url.searchParams.get("sessionKey") || undefined;
@@ -2127,11 +2983,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (method === "POST" && action === "run") {
           const body = await readJsonBody(req);
           if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
-          const job = await withWorkAdmission(
-            workAdmissionGate,
-            backend.id,
-            "cron.run",
-            () => backend.runCronJob(qid, body.mode, { revision: body.revision, operationId: body.operationId }),
+          const job = await withWorkAdmission(workAdmissionGate, backend.id, "cron.run", () =>
+            backend.runCronJob(qid, body.mode, {
+              revision: body.revision,
+              operationId: body.operationId,
+            }),
           );
           return sendJson(res, 200, { job });
         }
@@ -2148,12 +3004,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length === 2) {
         if (method === "GET") {
-          return sendJson(res, 200, { jobs: filterCronJobs(await registry.aggregateCronJobs(), url.searchParams) });
+          return sendJson(res, 200, {
+            jobs: filterCronJobs(await registry.aggregateCronJobs(), url.searchParams),
+          });
         }
         if (method === "POST") {
           const spec = await readJsonBody(req);
           if (!spec) return sendJson(res, 400, { error: "invalid JSON body" });
-          if (spec.origin === "codex-desktop" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+          if (spec.origin === "codex-desktop" && !hasShoggothMutationOrigin(req))
+            return sendJson(res, 403, { error: "Forbidden" });
           const backend = spec.backendId
             ? getActiveBackend(registry, spec.backendId)
             : spec.agentId
@@ -2165,7 +3024,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         return sendJson(res, 405, { error: "method not allowed" });
       }
       const id = segs[2];
-      if (method !== "GET" && isCodexAutomationId(id) && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      if (method !== "GET" && isCodexAutomationId(id) && !hasShoggothMutationOrigin(req))
+        return sendJson(res, 403, { error: "Forbidden" });
       const backend = await resolveResourceBackend(registry, "cron", id);
       if (!backend) return sendJson(res, 404, { error: `no backend for cron id ${id}` });
       if (segs.length === 3) {
@@ -2183,21 +3043,29 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (segs.length === 4 && segs[3] === "run" && method === "POST") {
         const body = await readJsonBody(req);
         if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
-        const job = await withWorkAdmission(
-          workAdmissionGate,
-          backend.id,
-          "cron.run",
-          () => backend.runCronJob(id, body.mode, { revision: body.revision, operationId: body.operationId }),
+        const job = await withWorkAdmission(workAdmissionGate, backend.id, "cron.run", () =>
+          backend.runCronJob(id, body.mode, {
+            revision: body.revision,
+            operationId: body.operationId,
+          }),
         );
         return sendJson(res, 200, { job });
       }
       if (segs.length === 4 && segs[3] === "runs" && method === "GET") {
-        return sendJson(res, 200, await backend.getCronRuns(id, cronRunOptionsFromQuery(url.searchParams)));
+        return sendJson(
+          res,
+          200,
+          await backend.getCronRuns(id, cronRunOptionsFromQuery(url.searchParams)),
+        );
       }
       if (segs.length === 4 && segs[3] === "delivery" && method === "GET") {
         const atRaw = url.searchParams.get("at");
         const at = atRaw != null ? Number(atRaw) : NaN;
-        return sendJson(res, 200, await backend.getCronLatestDelivery(id, Number.isFinite(at) ? at : undefined));
+        return sendJson(
+          res,
+          200,
+          await backend.getCronLatestDelivery(id, Number.isFinite(at) ? at : undefined),
+        );
       }
       if (segs.length === 4 && segs[3] === "trajectory" && method === "GET") {
         const sessionKey = url.searchParams.get("sessionKey") || undefined;
@@ -2217,8 +3085,10 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const snapshot = await registry.listModelsSnapshot(backendId, { fresh: true });
       const knownRevision = params.get("knownRevision") || "";
       // knownRevision 只在 fresh 读取完成后压缩响应，不能成为跳过后端校验的缓存命中。
-      if (/^[0-9a-f]{64}$/i.test(knownRevision)
-        && knownRevision.toLowerCase() === snapshot.catalogRevision) {
+      if (
+        /^[0-9a-f]{64}$/i.test(knownRevision) &&
+        knownRevision.toLowerCase() === snapshot.catalogRevision
+      ) {
         return sendJson(res, 200, {
           catalogRevision: snapshot.catalogRevision,
           unchanged: true,
@@ -2241,10 +3111,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method === "POST") {
         const body = await readJsonBody(req);
         if (!body || !body.modelId) return sendJson(res, 400, { error: "missing modelId" });
-        return sendJson(res, 200, await backend.setActiveModel(body.modelId, {
-          scope: body.scope,
-          provider: body.provider,
-        }));
+        return sendJson(
+          res,
+          200,
+          await backend.setActiveModel(body.modelId, {
+            scope: body.scope,
+            provider: body.provider,
+          }),
+        );
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
@@ -2262,9 +3136,13 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         // 不再挂 coordinator 条件写门。
         const body = await readJsonBody(req);
         if (!body || !body.task) return sendJson(res, 400, { error: "missing task" });
-        return sendJson(res, 200, await backend.setAuxiliaryModel(body.task, body.provider, body.model, {
-          profile: body.profile || profile,
-        }));
+        return sendJson(
+          res,
+          200,
+          await backend.setAuxiliaryModel(body.task, body.provider, body.model, {
+            profile: body.profile || profile,
+          }),
+        );
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
@@ -2275,7 +3153,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     //   POST /__api/models/settings/fallbacks               fallback_providers 链整体替换
     //   PUT  /__api/models/settings/moa                     MoA 配置整份保存
     //   GET  /__api/models/settings/recommended?provider=   激活后的推荐默认模型
-    if (segs[0] === "models" && segs[1] === "settings" && (segs.length === 2 || segs.length === 3)) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "settings" &&
+      (segs.length === 2 || segs.length === 3)
+    ) {
       const url = new URL(req.url, "http://127.0.0.1");
       const backendId = url.searchParams.get("backend") || "hermes";
       const backend = getActiveBackend(registry, backendId);
@@ -2289,7 +3171,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
         const provider = url.searchParams.get("provider") || "";
         if (!provider) return sendJson(res, 400, { error: "missing provider" });
-        return sendJson(res, 200, await backend.getRecommendedDefaultModel(provider, { profile: queryProfile }));
+        return sendJson(
+          res,
+          200,
+          await backend.getRecommendedDefaultModel(provider, { profile: queryProfile }),
+        );
       }
       if (segs[2] === "moa") {
         if (method !== "PUT") return sendJson(res, 405, { error: "method not allowed" });
@@ -2298,7 +3184,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           return sendJson(res, 400, { error: "missing config" });
         }
         return sendJson(res, 200, {
-          config: await backend.saveMoaConfig(body.config, { profile: body.profile || queryProfile }),
+          config: await backend.saveMoaConfig(body.config, {
+            profile: body.profile || queryProfile,
+          }),
         });
       }
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
@@ -2306,19 +3194,28 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
       const profile = body.profile || queryProfile;
       if (segs[2] === "main") {
-        if (!body.provider || !body.model) return sendJson(res, 400, { error: "missing provider/model" });
-        return sendJson(res, 200, await backend.applyMainModel({
-          profile,
-          provider: body.provider,
-          model: body.model,
-        }));
+        if (!body.provider || !body.model)
+          return sendJson(res, 400, { error: "missing provider/model" });
+        return sendJson(
+          res,
+          200,
+          await backend.applyMainModel({
+            profile,
+            provider: body.provider,
+            model: body.model,
+          }),
+        );
       }
       if (segs[2] === "defaults") {
-        return sendJson(res, 200, await backend.setModelDefaults({
-          profile,
-          reasoningEffort: body.reasoningEffort,
-          serviceTier: body.serviceTier,
-        }));
+        return sendJson(
+          res,
+          200,
+          await backend.setModelDefaults({
+            profile,
+            reasoningEffort: body.reasoningEffort,
+            serviceTier: body.serviceTier,
+          }),
+        );
       }
       if (segs[2] === "fallbacks") {
         if (!Array.isArray(body.entries)) return sendJson(res, 400, { error: "missing entries" });
@@ -2332,7 +3229,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     //   DELETE /__api/models/endpoints?id=                  删除（id 走 query，不进 path）
     //   POST   /__api/models/endpoints/validate             连通性校验（无副作用）
     //   POST   /__api/models/endpoints/activate             激活为主模型（body.id）
-    if (segs[0] === "models" && segs[1] === "endpoints" && (segs.length === 2 || segs.length === 3)) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "endpoints" &&
+      (segs.length === 2 || segs.length === 3)
+    ) {
       const url = new URL(req.url, "http://127.0.0.1");
       const backendId = url.searchParams.get("backend") || "hermes";
       const backend = getActiveBackend(registry, backendId);
@@ -2340,24 +3241,36 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const queryProfile = url.searchParams.get("profile") || undefined;
       if (segs.length === 2) {
         if (method === "GET") {
-          return sendJson(res, 200, await backend.listCustomEndpoints({
-            profile: queryProfile,
-            ...(url.searchParams.get("refreshAuth") === "false" ? { refreshAuth: false } : {}),
-          }));
+          return sendJson(
+            res,
+            200,
+            await backend.listCustomEndpoints({
+              profile: queryProfile,
+              ...(url.searchParams.get("refreshAuth") === "false" ? { refreshAuth: false } : {}),
+            }),
+          );
         }
         if (method === "POST") {
           const body = await readJsonBody(req);
           if (!body || !body.name || !body.baseUrl || !body.model) {
             return sendJson(res, 400, { error: "missing name/baseUrl/model" });
           }
-          return sendJson(res, 200, await backend.saveCustomEndpoint(body, {
-            profile: body.profile || queryProfile,
-          }));
+          return sendJson(
+            res,
+            200,
+            await backend.saveCustomEndpoint(body, {
+              profile: body.profile || queryProfile,
+            }),
+          );
         }
         if (method === "DELETE") {
           const id = url.searchParams.get("id") || "";
           if (!id) return sendJson(res, 400, { error: "missing id" });
-          return sendJson(res, 200, await backend.deleteCustomEndpoint(id, { profile: queryProfile }));
+          return sendJson(
+            res,
+            200,
+            await backend.deleteCustomEndpoint(id, { profile: queryProfile }),
+          );
         }
         return sendJson(res, 405, { error: "method not allowed" });
       }
@@ -2380,11 +3293,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
       const coordinator = requireReadyCoordinator(modelChangeCoordinator);
       const body = await readJsonBody(req);
-      if (!body || typeof body.providerKey !== "string" || !Array.isArray(body.models)) return sendJson(res, 400, { error: "missing providerKey/models" });
+      if (!body || typeof body.providerKey !== "string" || !Array.isArray(body.models))
+        return sendJson(res, 400, { error: "missing providerKey/models" });
       const { operationId, ...input } = body;
-      return sendModelChangeResult(res, await coordinator.saveProviderDraft(backendId, input, {
-        operationId: typeof operationId === "string" && operationId ? operationId : undefined,
-      }));
+      return sendModelChangeResult(
+        res,
+        await coordinator.saveProviderDraft(backendId, input, {
+          operationId: typeof operationId === "string" && operationId ? operationId : undefined,
+        }),
+      );
     }
     // 批量模型变更:草稿层一次性提交(N 个无凭证操作合并成一次网关配置写)
     if (segs[0] === "models" && segs[1] === "config" && segs[2] === "batch" && segs.length === 3) {
@@ -2392,15 +3309,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
       const coordinator = requireReadyCoordinator(modelChangeCoordinator);
       const body = await readJsonBody(req);
-      if (!body || !Array.isArray(body.items)) return sendJson(res, 400, { error: "missing items" });
-      return sendModelChangeResult(res, await coordinator.batchCompat(backendId, body.items, {
-        operationId: typeof body.operationId === "string" && body.operationId ? body.operationId : undefined,
-        confirmReferences: body.confirmReferences === true,
-        force: body.force === true,
-        preservePrimaryRefs: body.preservePrimaryRefs === true,
-      }));
+      if (!body || !Array.isArray(body.items))
+        return sendJson(res, 400, { error: "missing items" });
+      return sendModelChangeResult(
+        res,
+        await coordinator.batchCompat(backendId, body.items, {
+          operationId:
+            typeof body.operationId === "string" && body.operationId ? body.operationId : undefined,
+          confirmReferences: body.confirmReferences === true,
+          force: body.force === true,
+          preservePrimaryRefs: body.preservePrimaryRefs === true,
+        }),
+      );
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "capabilities" && segs.length === 3) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "capabilities" &&
+      segs.length === 3
+    ) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
       // 能力端点是纯只读查询，不触发 coordinator、preview 或 journal。
@@ -2431,15 +3358,31 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (method === "PUT") {
         if (typeof backend.setModelAuthProfileKey !== "function") {
-          return sendJson(res, 409, { error: "auth profile edit not supported", code: "auth_unsupported" });
+          return sendJson(res, 409, {
+            error: "auth profile edit not supported",
+            code: "auth_unsupported",
+          });
         }
         const body = await readJsonBody(req);
-        if (!body?.provider || !body?.apiKey) return sendJson(res, 400, { error: "missing provider/apiKey" });
+        if (!body?.provider || !body?.apiKey)
+          return sendJson(res, 400, { error: "missing provider/apiKey" });
         if ((await backend.getModelChangeCapabilities?.())?.mutationSemantics === "native-config") {
           const coordinator = requireReadyCoordinator(modelChangeCoordinator);
-          return sendModelChangeResult(res, await coordinator.updateProviderCompat(backendId, body.provider,
-            { apiKey: body.apiKey, ...(body.agentId ? { agentId: body.agentId } : {}),
-              ...(body.credentialScope !== undefined ? { credentialScope: body.credentialScope } : {}) }, { operationId: body.operationId }));
+          return sendModelChangeResult(
+            res,
+            await coordinator.updateProviderCompat(
+              backendId,
+              body.provider,
+              {
+                apiKey: body.apiKey,
+                ...(body.agentId ? { agentId: body.agentId } : {}),
+                ...(body.credentialScope !== undefined
+                  ? { credentialScope: body.credentialScope }
+                  : {}),
+              },
+              { operationId: body.operationId },
+            ),
+          );
         }
         return sendJson(res, 200, await backend.setModelAuthProfileKey(body.provider, body.apiKey));
       }
@@ -2447,19 +3390,38 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         // ?provider= 清除该 provider 的全部 API Key；?id= 删除单条授权 profile。
         const provider = url.searchParams.get("provider") || "";
         if (provider) {
-          if ((await backend.getModelChangeCapabilities?.())?.mutationSemantics === "native-config") {
+          if (
+            (await backend.getModelChangeCapabilities?.())?.mutationSemantics === "native-config"
+          ) {
             const coordinator = requireReadyCoordinator(modelChangeCoordinator);
-            return sendModelChangeResult(res, await coordinator.updateProviderCompat(backendId, provider,
-              { clearApiKey: true, ...(url.searchParams.get("agentId") ? { agentId: url.searchParams.get("agentId") } : {}) },
-              { operationId: url.searchParams.get("operationId") || undefined }));
+            return sendModelChangeResult(
+              res,
+              await coordinator.updateProviderCompat(
+                backendId,
+                provider,
+                {
+                  clearApiKey: true,
+                  ...(url.searchParams.get("agentId")
+                    ? { agentId: url.searchParams.get("agentId") }
+                    : {}),
+                },
+                { operationId: url.searchParams.get("operationId") || undefined },
+              ),
+            );
           }
           if (typeof backend.clearModelAuthProviderKeys !== "function") {
-            return sendJson(res, 409, { error: "auth provider clear not supported", code: "auth_unsupported" });
+            return sendJson(res, 409, {
+              error: "auth provider clear not supported",
+              code: "auth_unsupported",
+            });
           }
           return sendJson(res, 200, await backend.clearModelAuthProviderKeys(provider));
         }
         if (typeof backend.deleteModelAuthProfile !== "function") {
-          return sendJson(res, 409, { error: "auth profile delete not supported", code: "auth_unsupported" });
+          return sendJson(res, 409, {
+            error: "auth profile delete not supported",
+            code: "auth_unsupported",
+          });
         }
         const id = url.searchParams.get("id") || "";
         if (!id) return sendJson(res, 400, { error: "missing id" });
@@ -2474,18 +3436,31 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!backend) return sendJson(res, 404, { error: `unknown backend ${backendId}` });
       return sendJson(res, 200, await backend.getProviderDirectory());
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "activate" && segs.length === 3) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "activate" &&
+      segs.length === 3
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       requireReadyCoordinator(modelChangeCoordinator);
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
       const backend = getActiveBackend(registry, backendId);
       if (!backend) return sendJson(res, 404, { error: `unknown backend ${backendId}` });
       if (typeof backend.activateModelConfig !== "function") {
-        return sendJson(res, 409, { error: "activation not supported", code: "activation_unsupported" });
+        return sendJson(res, 409, {
+          error: "activation not supported",
+          code: "activation_unsupported",
+        });
       }
       return sendJson(res, 200, await backend.activateModelConfig());
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "pending" && segs.length === 3) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "pending" &&
+      segs.length === 3
+    ) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       if (!modelChangeCoordinator || typeof modelChangeCoordinator.listPending !== "function") {
         return sendJson(res, 200, { operations: [] });
@@ -2493,63 +3468,166 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
       return sendJson(res, 200, { operations: modelChangeCoordinator.listPending(backendId) });
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "pending-identities" && segs.length === 3) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "pending-identities" &&
+      segs.length === 3
+    ) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const url = new URL(req.url, "http://127.0.0.1");
-      if (url.searchParams.getAll("backend").length !== 1 || [...url.searchParams.keys()].some(key => key !== "backend"))
-        return sendJson(res, 400, { error: "invalid pending observation", code: "invalid_pending_observation" });
-      if (!modelChangeCoordinator || typeof modelChangeCoordinator.listPendingIdentities !== "function")
-        return sendJson(res, 503, { error: "pending observation unavailable", code: "pending_observation_unavailable" });
-      return sendJson(res, 200, modelChangeCoordinator.listPendingIdentities(url.searchParams.get("backend")));
+      if (
+        url.searchParams.getAll("backend").length !== 1 ||
+        [...url.searchParams.keys()].some((key) => key !== "backend")
+      )
+        return sendJson(res, 400, {
+          error: "invalid pending observation",
+          code: "invalid_pending_observation",
+        });
+      if (
+        !modelChangeCoordinator ||
+        typeof modelChangeCoordinator.listPendingIdentities !== "function"
+      )
+        return sendJson(res, 503, {
+          error: "pending observation unavailable",
+          code: "pending_observation_unavailable",
+        });
+      return sendJson(
+        res,
+        200,
+        modelChangeCoordinator.listPendingIdentities(url.searchParams.get("backend")),
+      );
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "operation" && segs[3] === "recover" && segs.length === 4) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "operation" &&
+      segs[3] === "recover" &&
+      segs.length === 4
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
-      const url = new URL(req.url, "http://127.0.0.1"), keys = ["backend", "operationId", "provider"];
-      if (keys.some(key => url.searchParams.getAll(key).length !== 1) || [...url.searchParams.keys()].some(key => !keys.includes(key)))
-        return sendJson(res, 400, { error: "invalid operation observation", code: "invalid_operation_observation" });
+      const url = new URL(req.url, "http://127.0.0.1"),
+        keys = ["backend", "operationId", "provider"];
+      if (
+        keys.some((key) => url.searchParams.getAll(key).length !== 1) ||
+        [...url.searchParams.keys()].some((key) => !keys.includes(key))
+      )
+        return sendJson(res, 400, {
+          error: "invalid operation observation",
+          code: "invalid_operation_observation",
+        });
       const body = await readJsonBody(req);
-      if (!body || Object.getPrototypeOf(body) !== Object.prototype || Reflect.ownKeys(body).length !== 0)
-        return sendJson(res, 400, { error: "invalid original operation recovery", code: "invalid_operation_recovery" });
+      if (
+        !body ||
+        Object.getPrototypeOf(body) !== Object.prototype ||
+        Reflect.ownKeys(body).length !== 0
+      )
+        return sendJson(res, 400, {
+          error: "invalid original operation recovery",
+          code: "invalid_operation_recovery",
+        });
       const coordinator = requireReadyCoordinator(modelChangeCoordinator);
       if (typeof coordinator.recoverOperation !== "function")
-        return sendJson(res, 503, { error: "operation recovery unavailable", code: "operation_recovery_unavailable" });
-      return sendJson(res, 200, await coordinator.recoverOperation(url.searchParams.get("backend"), {
-        operationId: url.searchParams.get("operationId"), providerKey: url.searchParams.get("provider"),
-      }));
+        return sendJson(res, 503, {
+          error: "operation recovery unavailable",
+          code: "operation_recovery_unavailable",
+        });
+      return sendJson(
+        res,
+        200,
+        await coordinator.recoverOperation(url.searchParams.get("backend"), {
+          operationId: url.searchParams.get("operationId"),
+          providerKey: url.searchParams.get("provider"),
+        }),
+      );
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "operation" && segs[3] === "abandon" && segs.length === 4) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "operation" &&
+      segs[3] === "abandon" &&
+      segs.length === 4
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
-      const url = new URL(req.url, "http://127.0.0.1"), keys = ["backend", "operationId", "provider"];
-      if (keys.some(key => url.searchParams.getAll(key).length !== 1) || [...url.searchParams.keys()].some(key => !keys.includes(key)))
-        return sendJson(res, 400, { error: "invalid operation observation", code: "invalid_operation_observation" });
+      const url = new URL(req.url, "http://127.0.0.1"),
+        keys = ["backend", "operationId", "provider"];
+      if (
+        keys.some((key) => url.searchParams.getAll(key).length !== 1) ||
+        [...url.searchParams.keys()].some((key) => !keys.includes(key))
+      )
+        return sendJson(res, 400, {
+          error: "invalid operation observation",
+          code: "invalid_operation_observation",
+        });
       const body = await readJsonBody(req);
-      if (!body || Object.getPrototypeOf(body) !== Object.prototype || Reflect.ownKeys(body).length !== 0)
-        return sendJson(res, 400, { error: "invalid original operation abandon", code: "invalid_operation_abandon" });
+      if (
+        !body ||
+        Object.getPrototypeOf(body) !== Object.prototype ||
+        Reflect.ownKeys(body).length !== 0
+      )
+        return sendJson(res, 400, {
+          error: "invalid original operation abandon",
+          code: "invalid_operation_abandon",
+        });
       const coordinator = requireReadyCoordinator(modelChangeCoordinator);
       if (typeof coordinator.abandonOperation !== "function")
-        return sendJson(res, 503, { error: "operation abandon unavailable", code: "operation_abandon_unavailable" });
-      return sendJson(res, 200, await coordinator.abandonOperation(url.searchParams.get("backend"), {
-        operationId: url.searchParams.get("operationId"), providerKey: url.searchParams.get("provider"),
-      }));
+        return sendJson(res, 503, {
+          error: "operation abandon unavailable",
+          code: "operation_abandon_unavailable",
+        });
+      return sendJson(
+        res,
+        200,
+        await coordinator.abandonOperation(url.searchParams.get("backend"), {
+          operationId: url.searchParams.get("operationId"),
+          providerKey: url.searchParams.get("provider"),
+        }),
+      );
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "operation" && segs.length === 3) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "operation" &&
+      segs.length === 3
+    ) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const url = new URL(req.url, "http://127.0.0.1");
       const keys = ["backend", "operationId", "provider"];
-      if (keys.some(key => url.searchParams.getAll(key).length !== 1)
-        || [...url.searchParams.keys()].some(key => !keys.includes(key))) {
-        return sendJson(res, 400, { error: "invalid operation observation", code: "invalid_operation_observation" });
+      if (
+        keys.some((key) => url.searchParams.getAll(key).length !== 1) ||
+        [...url.searchParams.keys()].some((key) => !keys.includes(key))
+      ) {
+        return sendJson(res, 400, {
+          error: "invalid operation observation",
+          code: "invalid_operation_observation",
+        });
       }
-      if (!modelChangeCoordinator || typeof modelChangeCoordinator.observeOperation !== "function") {
-        return sendJson(res, 503, { error: "operation observation unavailable", code: "operation_observation_unavailable" });
+      if (
+        !modelChangeCoordinator ||
+        typeof modelChangeCoordinator.observeOperation !== "function"
+      ) {
+        return sendJson(res, 503, {
+          error: "operation observation unavailable",
+          code: "operation_observation_unavailable",
+        });
       }
       // Readiness gates mutations; this read-only journal query remains available
       // during startup recovery and never asks a Runtime to repeat an operation.
-      return sendJson(res, 200, modelChangeCoordinator.observeOperation(url.searchParams.get("backend"), {
-        operationId: url.searchParams.get("operationId"), providerKey: url.searchParams.get("provider"),
-      }));
+      return sendJson(
+        res,
+        200,
+        modelChangeCoordinator.observeOperation(url.searchParams.get("backend"), {
+          operationId: url.searchParams.get("operationId"),
+          providerKey: url.searchParams.get("provider"),
+        }),
+      );
     }
-    if (segs[0] === "models" && segs[1] === "config" && segs[2] === "preview" && segs.length === 3) {
+    if (
+      segs[0] === "models" &&
+      segs[1] === "config" &&
+      segs[2] === "preview" &&
+      segs.length === 3
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const coordinator = requireReadyCoordinator(modelChangeCoordinator);
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
@@ -2568,7 +3646,12 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         return sendJson(res, 400, { error: "invalid JSON body" });
       }
       const { previewToken, operationId, ...safeInput } = body;
-      if (typeof previewToken !== "string" || !previewToken || typeof operationId !== "string" || !operationId) {
+      if (
+        typeof previewToken !== "string" ||
+        !previewToken ||
+        typeof operationId !== "string" ||
+        !operationId
+      ) {
         return sendJson(res, 400, { error: "missing previewToken/operationId" });
       }
       return sendModelChangeResult(
@@ -2592,27 +3675,42 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         // 旧 POST 也支持显式幂等键；operationId 属于执行选项，不能混入模型 spec 摘要。
         const { operationId, ...safeInput } = body;
-        return sendModelChangeResult(res, await coordinator.applyCompat(backendId, safeInput, {
-          operationId: typeof operationId === "string" && operationId ? operationId : undefined,
-        }));
+        return sendModelChangeResult(
+          res,
+          await coordinator.applyCompat(backendId, safeInput, {
+            operationId: typeof operationId === "string" && operationId ? operationId : undefined,
+          }),
+        );
       }
       if (method === "PUT") {
         const coordinator = requireReadyCoordinator(modelChangeCoordinator);
         const body = await readJsonBody(req);
         if (!body || !body.providerKey) return sendJson(res, 400, { error: "missing providerKey" });
-        return sendModelChangeResult(res, await coordinator.updateProviderCompat(backendId, body.providerKey, {
-          baseUrl: body.baseUrl,
-          apiKey: body.apiKey,
-          api: body.api,
-          clearBaseUrl: body.clearBaseUrl === true,
-          clearApiKey: body.clearApiKey === true,
-          ...(body.baseHash !== undefined ? { baseHash: body.baseHash } : {}),
-          ...(body.credentialScope !== undefined ? { credentialScope: body.credentialScope } : {}),
-          ...(typeof body.agentId === "string" ? { agentId: body.agentId } : {}),
-          ...(typeof body.renameTo === "string" && body.renameTo ? { renameTo: body.renameTo } : {}),
-        }, {
-          operationId: body.operationId,
-        }));
+        return sendModelChangeResult(
+          res,
+          await coordinator.updateProviderCompat(
+            backendId,
+            body.providerKey,
+            {
+              baseUrl: body.baseUrl,
+              apiKey: body.apiKey,
+              api: body.api,
+              clearBaseUrl: body.clearBaseUrl === true,
+              clearApiKey: body.clearApiKey === true,
+              ...(body.baseHash !== undefined ? { baseHash: body.baseHash } : {}),
+              ...(body.credentialScope !== undefined
+                ? { credentialScope: body.credentialScope }
+                : {}),
+              ...(typeof body.agentId === "string" ? { agentId: body.agentId } : {}),
+              ...(typeof body.renameTo === "string" && body.renameTo
+                ? { renameTo: body.renameTo }
+                : {}),
+            },
+            {
+              operationId: body.operationId,
+            },
+          ),
+        );
       }
       if (method === "DELETE") {
         const coordinator = requireReadyCoordinator(modelChangeCoordinator);
@@ -2623,10 +3721,17 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         const force = url.searchParams.get("force") === "1";
         if (!provider) return sendJson(res, 400, { error: "missing provider" });
         // 带 id 删单个模型；不带 id 删整个 provider
-        return sendModelChangeResult(res, await coordinator.deleteCompat(backendId, {
-          providerKey: provider,
-          ...(id ? { modelId: id } : {}),
-        }, { operationId, force }));
+        return sendModelChangeResult(
+          res,
+          await coordinator.deleteCompat(
+            backendId,
+            {
+              providerKey: provider,
+              ...(id ? { modelId: id } : {}),
+            },
+            { operationId, force },
+          ),
+        );
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
@@ -2642,7 +3747,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (method === "DELETE") {
         const index = Number(url.searchParams.get("index"));
-        if (!Number.isInteger(index) || index < 1) return sendJson(res, 400, { error: "missing index" });
+        if (!Number.isInteger(index) || index < 1)
+          return sendJson(res, 400, { error: "missing index" });
         return sendJson(res, 200, await backend.removeProviderCredential(provider, index));
       }
       return sendJson(res, 405, { error: "method not allowed" });
@@ -2663,11 +3769,16 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method === "GET") return sendJson(res, 200, { vars: await backend.listEnvVars() });
       const body = await readJsonBody(req);
       if (!body || !body.key) return sendJson(res, 400, { error: "missing key" });
-      if (method === "PUT") return sendJson(res, 200, await backend.setEnvVar(body.key, body.value));
+      if (method === "PUT")
+        return sendJson(res, 200, await backend.setEnvVar(body.key, body.value));
       if (method === "DELETE") return sendJson(res, 200, await backend.deleteEnvVar(body.key));
       return sendJson(res, 405, { error: "method not allowed" });
     }
-    if (segs[0] === "env" && (segs[1] === "reveal" || segs[1] === "validate") && segs.length === 2) {
+    if (
+      segs[0] === "env" &&
+      (segs[1] === "reveal" || segs[1] === "validate") &&
+      segs.length === 2
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       if (segs[1] === "reveal") {
         return sendJson(res, 403, {
@@ -2695,12 +3806,20 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         let snapshot;
         if (url.searchParams.get("view") === "quota") {
           // Background inventory must not replace the complete terminal command list.
-          snapshot = backend.getBackendDescriptor?.()?.surfaces?.oauthAccountQuota === true
-            ? await backend.listOAuthProviders({ quotaOnly: true }) : { providers: [], profiles: [] };
+          snapshot =
+            backend.getBackendDescriptor?.()?.surfaces?.oauthAccountQuota === true
+              ? await backend.listOAuthProviders({ quotaOnly: true })
+              : { providers: [], profiles: [] };
         } else {
           snapshot = rememberOAuthCommands(backendId, await backend.listOAuthProviders());
         }
-        return sendJson(res, 200, oauthAccountQuotaCache ? oauthAccountQuotaCache.attach(backendId, snapshot, order) : snapshot);
+        return sendJson(
+          res,
+          200,
+          oauthAccountQuotaCache
+            ? oauthAccountQuotaCache.attach(backendId, snapshot, order)
+            : snapshot,
+        );
       }
       if (segs[1] === "quota") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -2710,9 +3829,19 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         const order = oauthAccountQuotaCache?.begin();
         let quota;
-        try { quota = await backend.getOAuthProviderQuota(providerId); } catch { /* optional provider read */ }
+        try {
+          quota = await backend.getOAuthProviderQuota(providerId);
+        } catch {
+          /* optional provider read */
+        }
         if (!validQuotaSnapshot(quota)) return sendJson(res, 200, { status: "unavailable" });
-        return sendJson(res, 200, oauthAccountQuotaCache ? oauthAccountQuotaCache.complete(backendId, providerId, quota, order) : quota);
+        return sendJson(
+          res,
+          200,
+          oauthAccountQuotaCache
+            ? oauthAccountQuotaCache.complete(backendId, providerId, quota, order)
+            : quota,
+        );
       }
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const body = (await readJsonBody(req)) || {};
@@ -2740,12 +3869,21 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         return sendJson(res, 200, result);
       }
       if (segs[1] === "start") {
-        return sendJson(res, 200, await backend.startOAuthLogin(body.provider, profile, body.target));
+        return sendJson(
+          res,
+          200,
+          await backend.startOAuthLogin(body.provider, profile, body.target),
+        );
       }
       if (!body.sessionId) return sendJson(res, 400, { error: "missing sessionId" });
       if (segs[1] === "submit") {
         if (!body.code) return sendJson(res, 400, { error: "missing code" });
-        const result = await backend.submitOAuthCode(body.provider, body.sessionId, body.code, profile);
+        const result = await backend.submitOAuthCode(
+          body.provider,
+          body.sessionId,
+          body.code,
+          profile,
+        );
         if (result?.status === "approved") oauthAccountQuotaCache?.forget(backendId, body.provider);
         return sendJson(res, 200, result);
       }
@@ -2756,7 +3894,10 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       return sendJson(res, 404, { error: "unknown oauth action" });
     }
-    if (segs[0] === "usage" && (segs.length === 1 || (segs.length === 2 && segs[1] === "breakdown"))) {
+    if (
+      segs[0] === "usage" &&
+      (segs.length === 1 || (segs.length === 2 && segs[1] === "breakdown"))
+    ) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const url = new URL(req.url, "http://127.0.0.1");
       const backendId = url.searchParams.get("backend") || "openclaw";
@@ -2766,76 +3907,150 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           breakdown: await registry.getUsageBreakdown(backendId, range || "all"),
         });
       }
-      return sendJson(res, 200, { series: await registry.getUsageSeries(backendId, range || "all") });
+      return sendJson(res, 200, {
+        series: await registry.getUsageSeries(backendId, range || "all"),
+      });
     }
     if (segs[0] === "plugins" && segs.length >= 3 && segs[1] === "host-runtime") {
-      const invalid = () => sendJson(res, 400, { error: "invalid managed Host request", code: "MANAGED_HOST_OPERATION_INVALID" });
+      const invalid = () =>
+        sendJson(res, 400, {
+          error: "invalid managed Host request",
+          code: "MANAGED_HOST_OPERATION_INVALID",
+        });
       if (!["openclaw", "hermes"].includes(segs[2]) || requestUrl.search !== "") return invalid();
       const managedHost = segs[2] === "openclaw" ? managedOpenClawHost : managedHermesHost;
-      if (!managedHost) return sendJson(res, 501, { error: "managed Host unavailable", code: "MANAGED_HOST_UNAVAILABLE" });
+      if (!managedHost)
+        return sendJson(res, 501, {
+          error: "managed Host unavailable",
+          code: "MANAGED_HOST_UNAVAILABLE",
+        });
       try {
-        const projectStatus = segs[2] === "openclaw"
-          ? require("./managed-openclaw-product-host").projectManagedOpenClawHostStatus
-          : require("./managed-hermes-product-host").projectManagedHermesHostStatus;
-        if (method === "GET" && (segs.length === 3 || (segs.length === 5 && segs[3] === "operations"))) {
-          if ((Number(req.headers["content-length"] || 0) > 0) || req.headers["transfer-encoding"]) return invalid();
+        const projectStatus =
+          segs[2] === "openclaw"
+            ? require("./managed-openclaw-product-host").projectManagedOpenClawHostStatus
+            : require("./managed-hermes-product-host").projectManagedHermesHostStatus;
+        if (
+          method === "GET" &&
+          (segs.length === 3 || (segs.length === 5 && segs[3] === "operations"))
+        ) {
+          if (Number(req.headers["content-length"] || 0) > 0 || req.headers["transfer-encoding"])
+            return invalid();
           if (segs.length === 5) {
             if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(segs[4])) return invalid();
             return sendJson(res, 200, projectStatus(await managedHost.getOperationStatus(segs[4])));
           }
           return sendJson(res, 200, projectStatus(await managedHost.getStatus()));
         }
-        if (method !== "POST" || segs.length !== 4 || !["prepare", "restart", "stop"].includes(segs[3])) {
+        if (
+          method !== "POST" ||
+          segs.length !== 4 ||
+          !["prepare", "restart", "stop"].includes(segs[3])
+        ) {
           return sendJson(res, 405, { error: "method not allowed" });
         }
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         const body = await readJsonBody(req);
-        if (!body || Object.getPrototypeOf(body) !== Object.prototype || Object.keys(body).length !== 1
-          || typeof body.operationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(body.operationId)) return invalid();
+        if (
+          !body ||
+          Object.getPrototypeOf(body) !== Object.prototype ||
+          Object.keys(body).length !== 1 ||
+          typeof body.operationId !== "string" ||
+          !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(body.operationId)
+        )
+          return invalid();
         return sendJson(res, 202, projectStatus(await managedHost[segs[3]](body)));
       } catch (error) {
-        const code = /^(?:MANAGED_HOST|RUNTIME|MANAGED_HERMES|MANAGED_WORKER|HERMES)_[A-Z0-9_]{1,80}$/u.test(error?.code || "") ? error.code : "MANAGED_HOST_ACTION_FAILED";
-        return sendJson(res, error?.status === 400 ? 400 : error?.status === 404 ? 404 : 409,
-          { error: "managed Host action unavailable", code });
+        const code =
+          /^(?:MANAGED_HOST|RUNTIME|MANAGED_HERMES|MANAGED_WORKER|HERMES)_[A-Z0-9_]{1,80}$/u.test(
+            error?.code || "",
+          )
+            ? error.code
+            : "MANAGED_HOST_ACTION_FAILED";
+        return sendJson(res, error?.status === 400 ? 400 : error?.status === 404 ? 404 : 409, {
+          error: "managed Host action unavailable",
+          code,
+        });
       }
     }
     if (segs[0] === "plugins" && segs.length === 2 && segs[1] === "external-calls") {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-      const backend = (typeof registry?.getServiceBackend === "function" ? registry.getServiceBackend("shoggoth") : getActiveBackend(registry, "shoggoth"));
+      const backend =
+        typeof registry?.getServiceBackend === "function"
+          ? registry.getServiceBackend("shoggoth")
+          : getActiveBackend(registry, "shoggoth");
       if (!backend) return sendJson(res, 503, { error: "Shoggoth unavailable" });
       const params = requestUrl?.searchParams;
-      const keys = ["backendId", "agentId", "sessionId", "toolCallId",
-        "limit", "cursorCreatedAt", "cursorCallId"];
-      if (!params || [...params.keys()].some(key => !keys.includes(key) || params.getAll(key).length !== 1)) {
+      const keys = [
+        "backendId",
+        "agentId",
+        "sessionId",
+        "toolCallId",
+        "limit",
+        "cursorCreatedAt",
+        "cursorCallId",
+      ];
+      if (
+        !params ||
+        [...params.keys()].some((key) => !keys.includes(key) || params.getAll(key).length !== 1)
+      ) {
         return sendJson(res, 400, { error: "Invalid plugin call history query" });
       }
-      const backendId = params.get("backendId") || "all", limit = Number(params.get("limit") || "10");
-      const agentId = params.get("agentId"), sessionId = params.get("sessionId");
+      const backendId = params.get("backendId") || "all",
+        limit = Number(params.get("limit") || "10");
+      const agentId = params.get("agentId"),
+        sessionId = params.get("sessionId");
       const toolCallId = params.get("toolCallId");
       const scoped = agentId !== null || sessionId !== null || toolCallId !== null;
       const opaque = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
-      const rawTime = params.get("cursorCreatedAt"), rawCallId = params.get("cursorCallId");
-      const cursor = rawTime === null && rawCallId === null ? null
-        : rawTime !== null && rawCallId !== null && /^[0-9]{1,16}$/u.test(rawTime)
-          && Number.isSafeInteger(Number(rawTime)) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(rawCallId)
-          ? { createdAt: Number(rawTime), callId: rawCallId } : undefined;
-      if (!["all", "openclaw", "hermes"].includes(backendId)
-        || !Number.isSafeInteger(limit) || limit < 1 || limit > 20 || cursor === undefined
-        || (scoped && (backendId === "all"
-          || ![agentId, sessionId, toolCallId].every(value =>
-            typeof value === "string" && opaque.test(value))
-          || Buffer.byteLength(agentId, "utf8") > 128
-          || Buffer.byteLength(sessionId, "utf8") > 256
-          || Buffer.byteLength(toolCallId, "utf8") > 256))) {
+      const rawTime = params.get("cursorCreatedAt"),
+        rawCallId = params.get("cursorCallId");
+      const cursor =
+        rawTime === null && rawCallId === null
+          ? null
+          : rawTime !== null &&
+              rawCallId !== null &&
+              /^[0-9]{1,16}$/u.test(rawTime) &&
+              Number.isSafeInteger(Number(rawTime)) &&
+              /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(rawCallId)
+            ? { createdAt: Number(rawTime), callId: rawCallId }
+            : undefined;
+      if (
+        !["all", "openclaw", "hermes"].includes(backendId) ||
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > 20 ||
+        cursor === undefined ||
+        (scoped &&
+          (backendId === "all" ||
+            ![agentId, sessionId, toolCallId].every(
+              (value) => typeof value === "string" && opaque.test(value),
+            ) ||
+            Buffer.byteLength(agentId, "utf8") > 128 ||
+            Buffer.byteLength(sessionId, "utf8") > 256 ||
+            Buffer.byteLength(toolCallId, "utf8") > 256))
+      ) {
         return sendJson(res, 400, { error: "Invalid plugin call history query" });
       }
-      return sendJson(res, 200, await backend.getPluginExternalCalls({
-        backendId: backendId === "all" ? null : backendId,
-        agentId, sessionId, toolCallId, cursor, limit }));
+      return sendJson(
+        res,
+        200,
+        await backend.getPluginExternalCalls({
+          backendId: backendId === "all" ? null : backendId,
+          agentId,
+          sessionId,
+          toolCallId,
+          cursor,
+          limit,
+        }),
+      );
     }
     if (segs[0] === "plugins") {
-      return sendJson(res, 410, { error: "The plugin platform has retired. Reconnect and grant accounts in Connectors.",
-        code: "PLUGIN_PLATFORM_RETIRED", uiTarget: "/connectors", legacyDataPreserved: true });
+      return sendJson(res, 410, {
+        error: "The plugin platform has retired. Reconnect and grant accounts in Connectors.",
+        code: "PLUGIN_PLATFORM_RETIRED",
+        uiTarget: "/connectors",
+        legacyDataPreserved: true,
+      });
     }
     // Disabled standalone Native MCP registrations stay visible after a
     // machine restore. Browser projection omits old absolute paths and args;
@@ -2846,52 +4061,101 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!backend || typeof backend.getDisabledStandaloneMcpPage !== "function") {
         return sendJson(res, 501, { error: "Standalone MCP management unavailable" });
       }
-      const validAgent = (agentId) => typeof agentId === "string"
-        && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(agentId);
+      const validAgent = (agentId) =>
+        typeof agentId === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(agentId);
       const errors = {
-        INVALID_PARAMS: 400, MCP_SERVER_INVALID: 400, MCP_SERVER_PATH_INVALID: 400,
-        MCP_SERVER_COMMAND_FORBIDDEN: 400, MCP_SERVER_NOT_FOUND: 404,
-        MCP_SERVER_ALREADY_ENABLED: 409, MCP_REGISTRY_REVISION_CONFLICT: 409,
-        MCP_REBIND_REQUIRED: 409, MCP_SERVER_PROBE_FAILED: 409,
-        AGENT_NOT_FOUND: 404, HARNESS_PROFILE_NOT_FOUND: 404, HARNESS_SERVICE_CLOSED: 503,
+        INVALID_PARAMS: 400,
+        MCP_SERVER_INVALID: 400,
+        MCP_SERVER_PATH_INVALID: 400,
+        MCP_SERVER_COMMAND_FORBIDDEN: 400,
+        MCP_SERVER_NOT_FOUND: 404,
+        MCP_SERVER_ALREADY_ENABLED: 409,
+        MCP_REGISTRY_REVISION_CONFLICT: 409,
+        MCP_REBIND_REQUIRED: 409,
+        MCP_SERVER_PROBE_FAILED: 409,
+        AGENT_NOT_FOUND: 404,
+        HARNESS_PROFILE_NOT_FOUND: 404,
+        HARNESS_SERVICE_CLOSED: 503,
       };
       try {
         if (method === "GET") {
           const url = new URL(req.url, "http://127.0.0.1");
           const params = url.searchParams;
-          const agentId = params.get("agentId"), cursor = params.get("cursor") ?? "0";
+          const agentId = params.get("agentId"),
+            cursor = params.get("cursor") ?? "0";
           const limit = params.get("limit") ?? "20";
-          if ([...params.keys()].some((key) => !["agentId", "cursor", "limit"].includes(key)
-            || params.getAll(key).length !== 1)
-            || !validAgent(agentId) || !/^(?:0|[1-9][0-9]*)$/u.test(cursor)
-            || !/^[1-9][0-9]*$/u.test(limit) || Number(cursor) > 64 || Number(limit) > 20) {
-            return sendJson(res, 400, { error: "invalid standalone MCP query", code: "INVALID_PARAMS" });
+          if (
+            [...params.keys()].some(
+              (key) =>
+                !["agentId", "cursor", "limit"].includes(key) || params.getAll(key).length !== 1,
+            ) ||
+            !validAgent(agentId) ||
+            !/^(?:0|[1-9][0-9]*)$/u.test(cursor) ||
+            !/^[1-9][0-9]*$/u.test(limit) ||
+            Number(cursor) > 64 ||
+            Number(limit) > 20
+          ) {
+            return sendJson(res, 400, {
+              error: "invalid standalone MCP query",
+              code: "INVALID_PARAMS",
+            });
           }
-          return sendJson(res, 200, { page: await backend.getDisabledStandaloneMcpPage({ agentId,
-            cursor: Number(cursor), limit: Number(limit) }) });
+          return sendJson(res, 200, {
+            page: await backend.getDisabledStandaloneMcpPage({
+              agentId,
+              cursor: Number(cursor),
+              limit: Number(limit),
+            }),
+          });
         }
         if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
         const body = await readJsonBody(req);
-        if (!body || typeof body !== "object" || Array.isArray(body)
-          || !validAgent(body.agentId) || !["rebind", "activate"].includes(body.action)
-          || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(body.id)
-          || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) {
-          return sendJson(res, 400, { error: "invalid standalone MCP request", code: "INVALID_PARAMS" });
+        if (
+          !body ||
+          typeof body !== "object" ||
+          Array.isArray(body) ||
+          !validAgent(body.agentId) ||
+          !["rebind", "activate"].includes(body.action) ||
+          !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(body.id) ||
+          !Number.isSafeInteger(body.expectedRevision) ||
+          body.expectedRevision < 1
+        ) {
+          return sendJson(res, 400, {
+            error: "invalid standalone MCP request",
+            code: "INVALID_PARAMS",
+          });
         }
         if (body.action === "rebind") {
-          if (Object.keys(body).sort().join(",") !== "action,agentId,args,command,cwd,expectedRevision,id") {
-            return sendJson(res, 400, { error: "invalid standalone MCP request", code: "INVALID_PARAMS" });
+          if (
+            Object.keys(body).sort().join(",") !==
+            "action,agentId,args,command,cwd,expectedRevision,id"
+          ) {
+            return sendJson(res, 400, {
+              error: "invalid standalone MCP request",
+              code: "INVALID_PARAMS",
+            });
           }
           return sendJson(res, 200, { result: await backend.rebindStandaloneMcp(body) });
         }
-        if (Object.keys(body).sort().join(",") !== "action,activationToken,agentId,expectedRevision,id") {
-          return sendJson(res, 400, { error: "invalid standalone MCP request", code: "INVALID_PARAMS" });
+        if (
+          Object.keys(body).sort().join(",") !==
+          "action,activationToken,agentId,expectedRevision,id"
+        ) {
+          return sendJson(res, 400, {
+            error: "invalid standalone MCP request",
+            code: "INVALID_PARAMS",
+          });
         }
         return sendJson(res, 200, { result: await backend.activateStandaloneMcp(body) });
       } catch (error) {
         const code = Object.hasOwn(errors, error?.code) ? error.code : "HARNESS_SERVICE_CLOSED";
-        return sendJson(res, errors[code] || 503, { error: code === "HARNESS_SERVICE_CLOSED"
-          ? "Standalone MCP management unavailable" : error.message, code });
+        return sendJson(res, errors[code] || 503, {
+          error:
+            code === "HARNESS_SERVICE_CLOSED"
+              ? "Standalone MCP management unavailable"
+              : error.message,
+          code,
+        });
       }
     }
     if (segs[0] === "skills" && segs[1] === "learning" && segs.length === 2) {
@@ -2899,16 +4163,47 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const protocol = require("./agent-service/self-improvement/protocol");
       try {
         const body = await readJsonBody(req);
-        if (!protocol.exact(body, ["backend", "agentId", "action", "input"])
-          || !protocol.id(body.backend) || !protocol.id(body.agentId)
-          || !["status", "configure", "request", "history", "skills", "read", "change", "proposal", "resolve"].includes(body.action)
-          || !protocol.object(body.input) || Object.hasOwn(body.input, "profileId")) protocol.fail();
-        const result = await registry.selfImprovement(body.backend, body.agentId, body.action, body.input);
+        if (
+          !protocol.exact(body, ["backend", "agentId", "action", "input"]) ||
+          !protocol.id(body.backend) ||
+          !protocol.id(body.agentId) ||
+          ![
+            "status",
+            "configure",
+            "request",
+            "history",
+            "skills",
+            "read",
+            "change",
+            "proposal",
+            "resolve",
+          ].includes(body.action) ||
+          !protocol.object(body.input) ||
+          Object.hasOwn(body.input, "profileId")
+        )
+          protocol.fail();
+        const result = await registry.selfImprovement(
+          body.backend,
+          body.agentId,
+          body.action,
+          body.input,
+        );
         return sendJson(res, 200, { result });
       } catch (error) {
-        const code = Object.hasOwn(protocol.PUBLIC_ERRORS, error?.code) ? error.code : "LEARNING_UNAVAILABLE";
-        return sendJson(res, code === "LEARNING_CONFLICT" ? 409 : code === "LEARNING_INVALID" ? 400
-          : code === "LEARNING_UNAVAILABLE" ? 503 : 422, { code, error: protocol.PUBLIC_ERRORS[code] });
+        const code = Object.hasOwn(protocol.PUBLIC_ERRORS, error?.code)
+          ? error.code
+          : "LEARNING_UNAVAILABLE";
+        return sendJson(
+          res,
+          code === "LEARNING_CONFLICT"
+            ? 409
+            : code === "LEARNING_INVALID"
+              ? 400
+              : code === "LEARNING_UNAVAILABLE"
+                ? 503
+                : 422,
+          { code, error: protocol.PUBLIC_ERRORS[code] },
+        );
       }
     }
     // Per-backend aggregate: which skills have agents actually loaded. Same
@@ -2930,12 +4225,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (hasAgentScopedSkills(backend) && !agentId) {
         return sendJson(res, 400, { error: "missing agentId", code: "SKILL_AGENT_ID_REQUIRED" });
       }
-      return sendJson(res, 200, { preview: await backend.previewSkill(name, {
-        agentId,
-        id: url.searchParams.get("id") || undefined,
-        source: url.searchParams.get("source") || undefined,
-        version: url.searchParams.get("version") || undefined,
-      }) });
+      return sendJson(res, 200, {
+        preview: await backend.previewSkill(name, {
+          agentId,
+          id: url.searchParams.get("id") || undefined,
+          source: url.searchParams.get("source") || undefined,
+          version: url.searchParams.get("version") || undefined,
+        }),
+      });
     }
     if (segs[0] === "skills" && segs[1] === "install" && segs.length === 2) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
@@ -2970,41 +4267,69 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         if (url.searchParams.has("paged")) {
           const params = url.searchParams;
-          const allowed = new Set(["backend", "agentId", "paged", "page", "limit", "query", "status", "revision"]);
+          const allowed = new Set([
+            "backend",
+            "agentId",
+            "paged",
+            "page",
+            "limit",
+            "query",
+            "status",
+            "revision",
+          ]);
           const pageText = params.get("page") ?? "0";
           const limitText = params.get("limit") ?? "100";
           const query = params.get("query") ?? "";
           const status = params.get("status") ?? "";
           const revision = params.get("revision");
-          if ([...params.keys()].some(key => !allowed.has(key) || params.getAll(key).length !== 1)
-            || params.get("paged") !== "1"
-            || !/^[a-z][a-z0-9-]{0,63}$/u.test(backendId)
-            || (agentId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(agentId))
-            || !/^(?:0|[1-9][0-9]*)$/u.test(pageText) || Number(pageText) > 100_000
-            || !/^[1-9][0-9]*$/u.test(limitText) || Number(limitText) > 100
-            || Buffer.byteLength(query, "utf8") > 256 || /[\x00-\x1f\x7f]/u.test(query)
-            || !["", "on", "off"].includes(status)
-            || (revision !== null && !/^[a-f0-9]{64}$/u.test(revision))
-            || (Number(pageText) === 0 ? revision !== null : revision === null)) {
-            return sendJson(res, 400, { error: "invalid skill page query", code: "INVALID_PARAMS" });
+          if (
+            [...params.keys()].some(
+              (key) => !allowed.has(key) || params.getAll(key).length !== 1,
+            ) ||
+            params.get("paged") !== "1" ||
+            !/^[a-z][a-z0-9-]{0,63}$/u.test(backendId) ||
+            (agentId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(agentId)) ||
+            !/^(?:0|[1-9][0-9]*)$/u.test(pageText) ||
+            Number(pageText) > 100_000 ||
+            !/^[1-9][0-9]*$/u.test(limitText) ||
+            Number(limitText) > 100 ||
+            Buffer.byteLength(query, "utf8") > 256 ||
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+            /[\x00-\x1f\x7f]/u.test(query) ||
+            !["", "on", "off"].includes(status) ||
+            (revision !== null && !/^[a-f0-9]{64}$/u.test(revision)) ||
+            (Number(pageText) === 0 ? revision !== null : revision === null)
+          ) {
+            return sendJson(res, 400, {
+              error: "invalid skill page query",
+              code: "INVALID_PARAMS",
+            });
           }
           try {
-            const page = await registry.getSkillsPage(backendId, { agentId, query, status,
-              pageIndex: Number(pageText), limit: Number(limitText), expectedRevision: revision });
+            const page = await registry.getSkillsPage(backendId, {
+              agentId,
+              query,
+              status,
+              pageIndex: Number(pageText),
+              limit: Number(limitText),
+              expectedRevision: revision,
+            });
             if (page.supported !== true) return sendJson(res, 501, page);
             return sendJson(res, 200, { page });
           } catch (error) {
             const code = error?.code;
-            if (code === "HARNESS_REVISION_CONFLICT") return sendJson(res, 409,
-              { error: "Skill 列表已变化，请刷新后重试", code });
-            if (code === "INVALID_PARAMS") return sendJson(res, 400,
-              { error: "invalid skill page query", code });
+            if (code === "HARNESS_REVISION_CONFLICT")
+              return sendJson(res, 409, { error: "Skill 列表已变化，请刷新后重试", code });
+            if (code === "INVALID_PARAMS")
+              return sendJson(res, 400, { error: "invalid skill page query", code });
             throw error;
           }
         }
-        return sendJson(res, 200, { skills: await registry.listSkills(backendId, {
-          agentId,
-        }) });
+        return sendJson(res, 200, {
+          skills: await registry.listSkills(backendId, {
+            agentId,
+          }),
+        });
       }
       // PUT /__api/skills?backend=&name=  body { enabled?, apiKey?, env? }
       if (method === "PUT") {
@@ -3018,9 +4343,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (hasAgentScopedSkills(backend) && !agentId) {
           return sendJson(res, 400, { error: "missing agentId", code: "SKILL_AGENT_ID_REQUIRED" });
         }
-        return sendJson(res, 200, { skill: await backend.updateSkill(name, body, {
-          agentId,
-        }) });
+        return sendJson(res, 200, {
+          skill: await backend.updateSkill(name, body, {
+            agentId,
+          }),
+        });
       }
       if (method === "DELETE") {
         const name = url.searchParams.get("name");
@@ -3031,13 +4358,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (hasAgentScopedSkills(backend) && !agentId) {
           return sendJson(res, 400, { error: "missing agentId", code: "SKILL_AGENT_ID_REQUIRED" });
         }
-        return sendJson(res, 200, { result: await backend.uninstallSkill(name, {
-          agentId,
-          id: url.searchParams.get("id") || undefined,
-          source: url.searchParams.get("source") || undefined,
-          version: url.searchParams.get("version") || undefined,
-          expectedRevision: Number(url.searchParams.get("expectedRevision")) || undefined,
-        }) });
+        return sendJson(res, 200, {
+          result: await backend.uninstallSkill(name, {
+            agentId,
+            id: url.searchParams.get("id") || undefined,
+            source: url.searchParams.get("source") || undefined,
+            version: url.searchParams.get("version") || undefined,
+            expectedRevision: Number(url.searchParams.get("expectedRevision")) || undefined,
+          }),
+        });
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
@@ -3058,7 +4387,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length === 3 && segs[2] === "move" && method === "POST") {
         const body = await readJsonBody(req);
-        if (!body?.task || !body?.status) return sendJson(res, 400, { error: "task and status required" });
+        if (!body?.task || !body?.status)
+          return sendJson(res, 400, { error: "task and status required" });
         const result = await registry.moveFederatedTask(
           body.task,
           body.status,
@@ -3085,7 +4415,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = url.searchParams.get("backend") || "openclaw";
       const backend = getActiveBackend(registry, backendId);
       if (!backend) return sendJson(res, 400, { error: `unknown backend ${backendId}` });
-      if (method === "GET") return sendJson(res, 200, { orchestration: await backend.getOrchestration() });
+      if (method === "GET")
+        return sendJson(res, 200, { orchestration: await backend.getOrchestration() });
       if (method === "PUT") {
         const body = await readJsonBody(req);
         if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
@@ -3117,7 +4448,10 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         return sendJson(res, 200, { ok: true, result: await backend.updateBoard(segs[2], body) });
       }
       if (segs.length === 3 && method === "DELETE") {
-        return sendJson(res, 200, { ok: true, result: await backend.deleteBoard(segs[2], url.searchParams.get("hard") === "1") });
+        return sendJson(res, 200, {
+          ok: true,
+          result: await backend.deleteBoard(segs[2], url.searchParams.get("hard") === "1"),
+        });
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
@@ -3151,7 +4485,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length === 4 && segs[3] === "describe-auto" && method === "POST") {
         const body = (await readJsonBody(req)) || {};
-        return sendJson(res, 200, { result: await backend.describeBoardProfileAuto(segs[2], body.overwrite) });
+        return sendJson(res, 200, {
+          result: await backend.describeBoardProfileAuto(segs[2], body.overwrite),
+        });
       }
       return sendJson(res, 405, { error: "method not allowed" });
     }
@@ -3177,10 +4513,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         try {
           data = await readRawBody(req, MAX_ATTACHMENT_BYTES);
         } catch (err) {
-          if (err?.code === "BODY_TOO_LARGE") return sendJson(res, 413, { error: "attachment too large" });
+          if (err?.code === "BODY_TOO_LARGE")
+            return sendJson(res, 413, { error: "attachment too large" });
           throw err;
         }
-        const attachment = await backend.addTaskAttachment(id, { filename, contentType, data }, bOpts);
+        const attachment = await backend.addTaskAttachment(
+          id,
+          { filename, contentType, data },
+          bOpts,
+        );
         return sendJson(res, 200, { attachment });
       }
       if (segs.length === 3 && method === "GET") {
@@ -3240,22 +4581,26 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           const backend = getActiveBackend(registry, backendId);
           if (!backend) return sendJson(res, 404, { error: `unknown backend ${backendId}` });
           const severity = url.searchParams.get("severity") || undefined;
-          return sendJson(res, 200, { diagnostics: await backend.getTaskDiagnostics({ board, severity }) });
+          return sendJson(res, 200, {
+            diagnostics: await backend.getTaskDiagnostics({ board, severity }),
+          });
         }
         if (id) {
           const backend = getActiveBackend(registry, backendId);
           if (!backend) return sendJson(res, 404, { error: `unknown backend ${backendId}` });
           return sendJson(res, 200, { task: await backend.getTask(id, bOpts) });
         }
-        return sendJson(res, 200, { board: await registry.getTaskBoard(backendId, {
-          includeArchived: url.searchParams.get("archived") === "1",
-          board,
-          // Workboard manual refresh recomputes diagnostics first (official behavior).
-          refreshDiagnostics: url.searchParams.get("refreshDiagnostics") === "1",
-          // Legacy client hint retained for compatibility; 8.1 board reads are
-          // always pure projections and never perform lifecycle write-back.
-          readOnly: url.searchParams.get("readOnly") === "1",
-        }) });
+        return sendJson(res, 200, {
+          board: await registry.getTaskBoard(backendId, {
+            includeArchived: url.searchParams.get("archived") === "1",
+            board,
+            // Workboard manual refresh recomputes diagnostics first (official behavior).
+            refreshDiagnostics: url.searchParams.get("refreshDiagnostics") === "1",
+            // Legacy client hint retained for compatibility; 8.1 board reads are
+            // always pure projections and never perform lifecycle write-back.
+            readOnly: url.searchParams.get("readOnly") === "1",
+          }),
+        });
       }
       const backend = getActiveBackend(registry, backendId);
       if (!backend) return sendJson(res, 400, { error: `unknown backend ${backendId}` });
@@ -3265,7 +4610,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           if (action === "comment") {
             const body = await readJsonBody(req);
             if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
-            return sendJson(res, 200, { result: await backend.addTaskComment(id, body.body, body.author, bOpts) });
+            return sendJson(res, 200, {
+              result: await backend.addTaskComment(id, body.body, body.author, bOpts),
+            });
           }
           if (action === "move") {
             const body = await readJsonBody(req);
@@ -3274,7 +4621,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
             const moveOpts = { ...(bOpts || {}) };
             if (typeof body.result === "string") moveOpts.result = body.result;
             if (typeof body.summary === "string") moveOpts.summary = body.summary;
-            return sendJson(res, 200, { task: await backend.moveTask(id, body.status, body.position, moveOpts) });
+            return sendJson(res, 200, {
+              task: await backend.moveTask(id, body.status, body.position, moveOpts),
+            });
           }
           if (action === "archive") {
             const body = (await readJsonBody(req)) || {};
@@ -3283,22 +4632,23 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           }
           if (action === "run") {
             const body = (await readJsonBody(req)) || {};
-            const result = await withWorkAdmission(
-              workAdmissionGate,
-              backendId,
-              "task.run",
-              () => backend.runTaskCard(id, body),
+            const result = await withWorkAdmission(workAdmissionGate, backendId, "task.run", () =>
+              backend.runTaskCard(id, body),
             );
             return sendJson(res, 200, { result });
           }
           if (action === "link" || action === "unlink") {
             const body = (await readJsonBody(req)) || {};
             const fn = action === "link" ? "addTaskLink" : "removeTaskLink";
-            return sendJson(res, 200, { result: await backend[fn](body.parent, body.child, bOpts) });
+            return sendJson(res, 200, {
+              result: await backend[fn](body.parent, body.child, bOpts),
+            });
           }
           if (action === "reassign") {
             const body = (await readJsonBody(req)) || {};
-            return sendJson(res, 200, { result: await backend.reassignTask(id, body.assignee, body.reclaim, bOpts) });
+            return sendJson(res, 200, {
+              result: await backend.reassignTask(id, body.assignee, body.reclaim, bOpts),
+            });
           }
           if (action === "reclaim") {
             return sendJson(res, 200, { result: await backend.reclaimTask(id, bOpts) });
@@ -3318,7 +4668,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         if (action === "bulk") {
           const body = (await readJsonBody(req)) || {};
-          return sendJson(res, 200, { result: await backend.bulkUpdateTasks(body.ids, body.patch, bOpts) });
+          return sendJson(res, 200, {
+            result: await backend.bulkUpdateTasks(body.ids, body.patch, bOpts),
+          });
         }
         if (action === "bulkDelete") {
           const body = (await readJsonBody(req)) || {};
@@ -3393,14 +4745,21 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       return sendJson(res, 200, { ok: hostOps.reveal(body.path) !== false });
     }
     // Older renderers may still use open-attachment; both routes only reveal.
-    if (segs[0] === "host" && (segs[1] === "reveal-attachment" || segs[1] === "open-attachment") && segs.length === 2) {
+    if (
+      segs[0] === "host" &&
+      (segs[1] === "reveal-attachment" || segs[1] === "open-attachment") &&
+      segs.length === 2
+    ) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const name = requestUrl?.searchParams.get("name");
-      if (!validAttachmentName(name)) return sendJson(res, 400, { error: "invalid attachment name" });
-      if (!attachmentRevealer) return sendJson(res, 501, { error: "reveal unavailable (non-Electron host)" });
+      if (!validAttachmentName(name))
+        return sendJson(res, 400, { error: "invalid attachment name" });
+      if (!attachmentRevealer)
+        return sendJson(res, 501, { error: "reveal unavailable (non-Electron host)" });
       const bytes = await readRawBody(req, MAX_OPEN_ATTACHMENT_BYTES);
-      const ok = await attachmentRevealer.reveal(name, bytes) !== false;
-      if (!ok) return sendJson(res, 500, { ok: false, error: "Could not reveal attachment in Finder" });
+      const ok = (await attachmentRevealer.reveal(name, bytes)) !== false;
+      if (!ok)
+        return sendJson(res, 500, { ok: false, error: "Could not reveal attachment in Finder" });
       return sendJson(res, 200, { ok: true });
     }
     // Open a folder/file with the OS default handler (Electron host only) — the
@@ -3429,7 +4788,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!hostOps || typeof hostOps.reveal !== "function") {
         return sendJson(res, 501, { error: "reveal unavailable (non-Electron host)" });
       }
-      const ok = await hostOps.reveal(body.path) !== false;
+      const ok = (await hostOps.reveal(body.path)) !== false;
       return sendJson(res, ok ? 200 : 500, { ok });
     }
     if (segs[0] === "host" && segs[1] === "google-workspace" && segs.length === 2) {
@@ -3438,12 +4797,27 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         res.setHeader("Cache-Control", "no-store");
         if (method === "GET") return sendJson(res, 200, await googleWorkspaceSetup.status());
         if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
-        if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "browser origin required" });
-        if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") return sendJson(res, 415, { error: "expected application/json" });
+        if (!hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "browser origin required" });
+        if (
+          String(req.headers["content-type"] || "")
+            .split(";")[0]
+            .trim()
+            .toLowerCase() !== "application/json"
+        )
+          return sendJson(res, 415, { error: "expected application/json" });
         return sendJson(res, 200, googleWorkspaceSetup.start(await readJsonBody(req)));
       } catch (error) {
         const code = publicGoogleWorkspaceError(error);
-        return sendJson(res, code === "MCP_TOOL_INVALID_ARGUMENTS" ? 400 : code === "GOOGLE_WORKSPACE_BUSY" ? 409 : 503, { code });
+        return sendJson(
+          res,
+          code === "MCP_TOOL_INVALID_ARGUMENTS"
+            ? 400
+            : code === "GOOGLE_WORKSPACE_BUSY"
+              ? 409
+              : 503,
+          { code },
+        );
       }
     }
     // 在系统终端里跑 external provider 的登录/断开命令（官方桌面版用内置终端，
@@ -3469,7 +4843,10 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const command = oauthCommands.get(cacheKey)?.[kind] || "";
       if (!command) return sendJson(res, 400, { error: `no ${kind} command for ${body.provider}` });
       if (!hostOps || typeof hostOps.runInTerminal !== "function") {
-        return sendJson(res, 501, { error: "runInTerminal unavailable (non-Electron host)", command });
+        return sendJson(res, 501, {
+          error: "runInTerminal unavailable (non-Electron host)",
+          command,
+        });
       }
       const err = await hostOps.runInTerminal(command);
       if (err) return sendJson(res, 500, { ok: false, command, error: err });
@@ -3487,7 +4864,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const id = new URL(req.url, "http://127.0.0.1").searchParams.get("backend");
       const backend = getActiveBackend(registry, id);
-      if (!backend?.getBackendDescriptor().agentLifecycle?.create) return sendJson(res, 404, { error: "Agent creation unavailable" });
+      if (!backend?.getBackendDescriptor().agentLifecycle?.create)
+        return sendJson(res, 404, { error: "Agent creation unavailable" });
       return sendJson(res, 200, await backend.getAgentCreationModels());
     }
     if (segs[0] === "agents") {
@@ -3497,17 +4875,23 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       // collection: list + create
       if (segs.length === 1) {
         if (method === "GET") {
-          return sendJson(res, 200, { agents: await registry.listAgents(backendId, {
-            lifecycle: url.searchParams.get("lifecycle") || "active",
-          }) });
+          return sendJson(res, 200, {
+            agents: await registry.listAgents(backendId, {
+              lifecycle: url.searchParams.get("lifecycle") || "active",
+            }),
+          });
         }
         if (method === "POST") {
           if (!backend) return sendJson(res, 400, { error: `unknown backend ${backendId}` });
           const spec = await readJsonBody(req);
           if (!spec) return sendJson(res, 400, { error: "invalid JSON body" });
           const result = await backend.createAgent(spec);
-          const createdId = result?.id || result?.agentId
-            || (backendId === "hermes" ? backend.agents?.find((agent) => agent.name === result?.name)?.id : null);
+          const createdId =
+            result?.id ||
+            result?.agentId ||
+            (backendId === "hermes"
+              ? backend.agents?.find((agent) => agent.name === result?.name)?.id
+              : null);
           if (typeof createdId === "string") avatarPool?.select(createdId);
           return sendJson(res, 200, { result });
         }
@@ -3517,10 +4901,13 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const id = segs[1]; // agent ids are [a-z0-9-]; safe as a path segment
       if (segs[2] === "models" && segs.length === 3) {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        try { return sendJson(res, 200, await backend.getAgentModels(id)); }
-        catch (error) {
-          return sendJson(res, error?.statusCode === 501 ? 501 : 503,
-            { code: "AGENT_MODEL_CATALOG_UNAVAILABLE", error: "Agent model catalog unavailable" });
+        try {
+          return sendJson(res, 200, await backend.getAgentModels(id));
+        } catch (error) {
+          return sendJson(res, error?.statusCode === 501 ? 501 : 503, {
+            code: "AGENT_MODEL_CATALOG_UNAVAILABLE",
+            error: "Agent model catalog unavailable",
+          });
         }
       }
       if (segs[2] === "managed-files" && segs.length <= 5) {
@@ -3529,7 +4916,13 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (segs[2] === "chat-prewarm" && segs.length === 3) {
         if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
         const key = url.searchParams.get("sessionKey");
-        if (typeof key !== "string" || !key || key.length > 1024 || !key.isWellFormed() || key.includes("\0")) {
+        if (
+          typeof key !== "string" ||
+          !key ||
+          key.length > 1024 ||
+          !key.isWellFormed() ||
+          key.includes("\0")
+        ) {
           return sendJson(res, 400, { error: "invalid sessionKey" });
         }
         return sendJson(res, 200, await backend.prewarmChatSession(id, key));
@@ -3538,166 +4931,341 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
         const protocol = require("./agent-service/active-memory-status-protocol");
         try {
-          const key = url.searchParams.get("sessionKey"), trace = url.searchParams.get("trace");
-          if (typeof key !== "string" || !key || key.length > 1024 || !key.isWellFormed() || key.includes("\0")
-            || trace !== null && trace !== "0" && trace !== "1") protocol.fail("MEMORY_STATUS_INVALID");
+          const key = url.searchParams.get("sessionKey"),
+            trace = url.searchParams.get("trace");
+          if (
+            typeof key !== "string" ||
+            !key ||
+            key.length > 1024 ||
+            !key.isWellFormed() ||
+            key.includes("\0") ||
+            (trace !== null && trace !== "0" && trace !== "1")
+          )
+            protocol.fail("MEMORY_STATUS_INVALID");
           const includeTrace = trace === "1";
           const result = await backend.getSessionMemoryStatus(id, key, includeTrace);
           return sendJson(res, 200, protocol.validateResult(result, { includeTrace }));
         } catch (error) {
-          const code = Object.hasOwn(protocol.MESSAGES, error?.code || "") ? error.code : "MEMORY_STATUS_UNAVAILABLE";
-          return sendJson(res, code === "MEMORY_STATUS_INVALID" ? 400 : 409, { code, error: protocol.MESSAGES[code] });
+          const code = Object.hasOwn(protocol.MESSAGES, error?.code || "")
+            ? error.code
+            : "MEMORY_STATUS_UNAVAILABLE";
+          return sendJson(res, code === "MEMORY_STATUS_INVALID" ? 400 : 409, {
+            code,
+            error: protocol.MESSAGES[code],
+          });
         }
       }
       if (segs[2] === "default-model" && segs.length === 3) {
-        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true) return sendJson(res, 501, { error: "Agent default models unavailable" });
-        if (!["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true)
+          return sendJson(res, 501, { error: "Agent default models unavailable" });
+        if (!["GET", "PUT"].includes(method))
+          return sendJson(res, 405, { error: "method not allowed" });
+        if (method === "PUT" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "Forbidden" });
         try {
           if (method === "GET") {
             const scope = url.searchParams.get("scope");
-            if (scope !== null && scope !== "default") return sendJson(res, 400, { error: "invalid model scope" });
-            return sendJson(res, 200, await backend.getAgentDefaultModels(id, { defaultBindingOnly: scope === "default" }));
+            if (scope !== null && scope !== "default")
+              return sendJson(res, 400, { error: "invalid model scope" });
+            return sendJson(
+              res,
+              200,
+              await backend.getAgentDefaultModels(id, { defaultBindingOnly: scope === "default" }),
+            );
           }
           const body = await readJsonBody(req);
-          if (!body || Object.hasOwn(body, "profileId")) throw Object.assign(Error("Invalid input"), { code: "AGENT_BINDING_INVALID" });
-          const { profileId: _profileId, ...input } = validateAgentBindingParams("agent.binding.setDefaultModel", { ...body, profileId: "rest" });
+          if (!body || Object.hasOwn(body, "profileId"))
+            throw Object.assign(Error("Invalid input"), { code: "AGENT_BINDING_INVALID" });
+          const { profileId: _profileId, ...input } = validateAgentBindingParams(
+            "agent.binding.setDefaultModel",
+            { ...body, profileId: "rest" },
+          );
           return sendJson(res, 200, await backend.selectAgentDefaultModel(id, input));
         } catch (error) {
-          const messages = { ...AGENT_BINDING_PUBLIC_MESSAGES, ...SESSION_RUNTIME_PUBLIC_MESSAGES,
-            NATIVE_RUNTIME_DISABLED: "该运行环境已停用，请先恢复连接" };
-          const code = Object.hasOwn(messages, error?.code) ? error.code
-            : method === "GET" ? "AGENT_BINDING_UNAVAILABLE" : "AGENT_DEFAULT_MODEL_UNAVAILABLE";
-          return sendJson(res, code === "AGENT_BINDING_INVALID" ? 400 : code === "AGENT_BINDING_NOT_FOUND" ? 404 : 409,
-            { code, error: messages[code] });
+          const messages = {
+            ...AGENT_BINDING_PUBLIC_MESSAGES,
+            ...SESSION_RUNTIME_PUBLIC_MESSAGES,
+            NATIVE_RUNTIME_DISABLED: "该运行环境已停用，请先恢复连接",
+          };
+          const code = Object.hasOwn(messages, error?.code)
+            ? error.code
+            : method === "GET"
+              ? "AGENT_BINDING_UNAVAILABLE"
+              : "AGENT_DEFAULT_MODEL_UNAVAILABLE";
+          return sendJson(
+            res,
+            code === "AGENT_BINDING_INVALID" ? 400 : code === "AGENT_BINDING_NOT_FOUND" ? 404 : 409,
+            { code, error: messages[code] },
+          );
         }
       }
       if (segs[2] === "runtime-models" && segs.length === 3) {
-        if (backend.getBackendDescriptor?.().surfaces?.sessionRuntimeSwitch !== true) return sendJson(res, 501, { error: "Runtime model selection unavailable" });
-        if (!["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (backend.getBackendDescriptor?.().surfaces?.sessionRuntimeSwitch !== true)
+          return sendJson(res, 501, { error: "Runtime model selection unavailable" });
+        if (!["GET", "PUT"].includes(method))
+          return sendJson(res, 405, { error: "method not allowed" });
+        if (method === "PUT" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "Forbidden" });
         try {
           const key = url.searchParams.get("sessionKey");
-          if (typeof key !== "string" || !key || key.length > 1024) throw Object.assign(Error("Invalid session"), { code: "INVALID_PARAMS" });
+          if (typeof key !== "string" || !key || key.length > 1024)
+            throw Object.assign(Error("Invalid session"), { code: "INVALID_PARAMS" });
           const body = method === "GET" ? {} : await readJsonBody(req);
-          if (!body || Object.hasOwn(body, "profileId") || Object.hasOwn(body, "sessionKey")) throw Object.assign(Error("Invalid input"), { code: "INVALID_PARAMS" });
-          validateSessionRuntimeParams(method === "GET" ? "chat.session.runtime.state" : "chat.session.runtime.model.set", {
-            ...body, profileId: "rest", sessionKey: key.split(":").at(-1),
-          });
-          return sendJson(res, 200, method === "GET" ? await backend.getSessionRuntimeModels(id, key) : await backend.selectSessionRuntimeModel(id, key, body));
+          if (!body || Object.hasOwn(body, "profileId") || Object.hasOwn(body, "sessionKey"))
+            throw Object.assign(Error("Invalid input"), { code: "INVALID_PARAMS" });
+          validateSessionRuntimeParams(
+            method === "GET" ? "chat.session.runtime.state" : "chat.session.runtime.model.set",
+            {
+              ...body,
+              profileId: "rest",
+              sessionKey: key.split(":").at(-1),
+            },
+          );
+          return sendJson(
+            res,
+            200,
+            method === "GET"
+              ? await backend.getSessionRuntimeModels(id, key)
+              : await backend.selectSessionRuntimeModel(id, key, body),
+          );
         } catch (error) {
-          const messages = { ...AGENT_BINDING_PUBLIC_MESSAGES, ...SESSION_RUNTIME_PUBLIC_MESSAGES,
-            NATIVE_RUNTIME_DISABLED: "该运行环境已停用，请先恢复连接" };
-          const code = Object.hasOwn(messages, error?.code) ? error.code : "SESSION_RUNTIME_UNAVAILABLE";
-          return sendJson(res, code === "INVALID_PARAMS" ? 400 : 409, { code, error: messages[code] });
+          const messages = {
+            ...AGENT_BINDING_PUBLIC_MESSAGES,
+            ...SESSION_RUNTIME_PUBLIC_MESSAGES,
+            NATIVE_RUNTIME_DISABLED: "该运行环境已停用，请先恢复连接",
+          };
+          const code = Object.hasOwn(messages, error?.code)
+            ? error.code
+            : "SESSION_RUNTIME_UNAVAILABLE";
+          return sendJson(res, code === "INVALID_PARAMS" ? 400 : 409, {
+            code,
+            error: messages[code],
+          });
         }
       }
       if (segs[2] === "session-runtime" && segs.length === 3) {
-        if (backend.getBackendDescriptor?.().surfaces?.sessionRuntimeSwitch !== true) return sendJson(res, 501, { error: "Session Runtime switching unavailable" });
-        if (!["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (backend.getBackendDescriptor?.().surfaces?.sessionRuntimeSwitch !== true)
+          return sendJson(res, 501, { error: "Session Runtime switching unavailable" });
+        if (!["GET", "PUT"].includes(method))
+          return sendJson(res, 405, { error: "method not allowed" });
+        if (method === "PUT" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "Forbidden" });
         try {
           const key = url.searchParams.get("sessionKey");
-          if (typeof key !== "string" || !key || key.length > 1024) throw Object.assign(Error("Invalid session"), { code: "INVALID_PARAMS" });
+          if (typeof key !== "string" || !key || key.length > 1024)
+            throw Object.assign(Error("Invalid session"), { code: "INVALID_PARAMS" });
           const body = method === "GET" ? {} : await readJsonBody(req);
-          if (!body || Object.hasOwn(body, "profileId") || Object.hasOwn(body, "sessionKey")) throw Object.assign(Error("Invalid input"), { code: "INVALID_PARAMS" });
-          validateSessionRuntimeParams(method === "GET" ? "chat.session.runtime.get" : "chat.session.runtime.switch", {
-            ...body, profileId: "rest", sessionKey: key.split(":").at(-1),
-          });
-          return sendJson(res, 200, method === "GET" ? await backend.getSessionRuntime(id, key) : await backend.switchSessionRuntime(id, key, body));
+          if (!body || Object.hasOwn(body, "profileId") || Object.hasOwn(body, "sessionKey"))
+            throw Object.assign(Error("Invalid input"), { code: "INVALID_PARAMS" });
+          validateSessionRuntimeParams(
+            method === "GET" ? "chat.session.runtime.get" : "chat.session.runtime.switch",
+            {
+              ...body,
+              profileId: "rest",
+              sessionKey: key.split(":").at(-1),
+            },
+          );
+          return sendJson(
+            res,
+            200,
+            method === "GET"
+              ? await backend.getSessionRuntime(id, key)
+              : await backend.switchSessionRuntime(id, key, body),
+          );
         } catch (error) {
-          const messages = { ...AGENT_BINDING_PUBLIC_MESSAGES, ...SESSION_RUNTIME_PUBLIC_MESSAGES,
-            NATIVE_RUNTIME_DISABLED: "该运行环境已停用，请先恢复连接" };
-          const code = Object.hasOwn(messages, error?.code) ? error.code : "SESSION_RUNTIME_UNAVAILABLE";
-          return sendJson(res, code === "INVALID_PARAMS" ? 400 : 409, { code, error: messages[code] });
+          const messages = {
+            ...AGENT_BINDING_PUBLIC_MESSAGES,
+            ...SESSION_RUNTIME_PUBLIC_MESSAGES,
+            NATIVE_RUNTIME_DISABLED: "该运行环境已停用，请先恢复连接",
+          };
+          const code = Object.hasOwn(messages, error?.code)
+            ? error.code
+            : "SESSION_RUNTIME_UNAVAILABLE";
+          return sendJson(res, code === "INVALID_PARAMS" ? 400 : 409, {
+            code,
+            error: messages[code],
+          });
         }
       }
       if (segs[2] === "group-continuation" && segs.length === 3) {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        if (typeof backend.getGroupContinuation !== "function") return sendJson(res, 501, { error: "Group continuation unavailable" });
+        if (typeof backend.getGroupContinuation !== "function")
+          return sendJson(res, 501, { error: "Group continuation unavailable" });
         try {
-          const key = url.searchParams.get("sessionKey"), answerEventId = url.searchParams.get("answerEventId");
-          if (typeof key !== "string" || !key || key.length > 1024) return sendJson(res, 400, { error: "Invalid session" });
+          const key = url.searchParams.get("sessionKey"),
+            answerEventId = url.searchParams.get("answerEventId");
+          if (typeof key !== "string" || !key || key.length > 1024)
+            return sendJson(res, 400, { error: "Invalid session" });
           const { validateChatServiceParams } = require("./agent-service/chat-service-protocol");
-          validateChatServiceParams("chat.continuation.group.get", { sessionKey: key.split(":").at(-1), answerEventId });
+          validateChatServiceParams("chat.continuation.group.get", {
+            sessionKey: key.split(":").at(-1),
+            answerEventId,
+          });
           return sendJson(res, 200, await backend.getGroupContinuation(id, key, answerEventId));
         } catch (error) {
-          return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 409, { error: "Group continuation unavailable" });
+          return sendJson(res, error?.code === "INVALID_PARAMS" ? 400 : 409, {
+            error: "Group continuation unavailable",
+          });
         }
       }
       if (segs[2] === "context" && segs.length === 3) {
-        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true) return sendJson(res, 501, { error: "Product context unavailable" });
+        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true)
+          return sendJson(res, 501, { error: "Product context unavailable" });
         if (method === "GET") {
           const protocol = require("./agent-service/product-context-protocol");
           try {
-            const key = url.searchParams.get("sessionKey"), runId = url.searchParams.get("runId");
-            if (typeof key !== "string" || !key || key.length > 1024) throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
-            protocol.validateParams(protocol.BREAKDOWN_METHOD, { profileId: "rest", sessionKey: key.split(":").at(-1), runId });
-            return sendJson(res, 200, protocol.validateBreakdown(await backend.getContextBreakdown(id, key, runId)));
+            const key = url.searchParams.get("sessionKey"),
+              runId = url.searchParams.get("runId");
+            if (typeof key !== "string" || !key || key.length > 1024)
+              throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
+            protocol.validateParams(protocol.BREAKDOWN_METHOD, {
+              profileId: "rest",
+              sessionKey: key.split(":").at(-1),
+              runId,
+            });
+            return sendJson(
+              res,
+              200,
+              protocol.validateBreakdown(await backend.getContextBreakdown(id, key, runId)),
+            );
           } catch (error) {
-            const code = Object.hasOwn(protocol.MESSAGES, error?.code) ? error.code : "PRODUCT_CONTEXT_BREAKDOWN_UNAVAILABLE";
-            return sendJson(res, code === "PRODUCT_CONTEXT_INVALID" ? 400 : 409, { code, error: protocol.MESSAGES[code] });
+            const code = Object.hasOwn(protocol.MESSAGES, error?.code)
+              ? error.code
+              : "PRODUCT_CONTEXT_BREAKDOWN_UNAVAILABLE";
+            return sendJson(res, code === "PRODUCT_CONTEXT_INVALID" ? 400 : 409, {
+              code,
+              error: protocol.MESSAGES[code],
+            });
           }
         }
         if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
         if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
         const protocol = require("./agent-service/product-context-protocol");
         try {
-          const key = url.searchParams.get("sessionKey"), body = await readJsonBody(req);
-          if (typeof key !== "string" || !key || key.length > 1024 || !body) throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
+          const key = url.searchParams.get("sessionKey"),
+            body = await readJsonBody(req);
+          if (typeof key !== "string" || !key || key.length > 1024 || !body)
+            throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
           if (Object.keys(body).join() === "runId") {
-            protocol.validateParams(protocol.RESUME_METHOD, { profileId: "rest", sessionKey: key.split(":").at(-1), runId: body.runId });
-            const result = await withWorkAdmission(workAdmissionGate, backendId, "chat.send",
-              () => backend.resumeChatAfterSummaryTimeout(id, key, body.runId));
+            protocol.validateParams(protocol.RESUME_METHOD, {
+              profileId: "rest",
+              sessionKey: key.split(":").at(-1),
+              runId: body.runId,
+            });
+            const result = await withWorkAdmission(workAdmissionGate, backendId, "chat.send", () =>
+              backend.resumeChatAfterSummaryTimeout(id, key, body.runId),
+            );
             return sendJson(res, 200, protocol.validateResult(result));
           }
-          if (Object.keys(body).join() !== "operationId") throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
-          protocol.validateParams("chat.context.compact", { profileId: "rest", sessionKey: key.split(":").at(-1), operationId: body.operationId });
+          if (Object.keys(body).join() !== "operationId")
+            throw Object.assign(Error(), { code: "PRODUCT_CONTEXT_INVALID" });
+          protocol.validateParams("chat.context.compact", {
+            profileId: "rest",
+            sessionKey: key.split(":").at(-1),
+            operationId: body.operationId,
+          });
           return sendJson(res, 200, await backend.compactConversation(id, key, body.operationId));
         } catch (error) {
-          const code = Object.hasOwn(protocol.MESSAGES, error?.code) ? error.code : "PRODUCT_CONTEXT_FAILED";
+          const code = Object.hasOwn(protocol.MESSAGES, error?.code)
+            ? error.code
+            : "PRODUCT_CONTEXT_FAILED";
           return sendJson(res, 409, { code, error: protocol.MESSAGES[code] });
         }
       }
       if (segs[2] === "runtime-policy" && segs.length === 3) {
-        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true) return sendJson(res, 501, { error: "Runtime policy unavailable" });
-        if (!["GET", "PUT"].includes(method)) return sendJson(res, 405, { error: "method not allowed" });
-        if (method === "PUT" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true)
+          return sendJson(res, 501, { error: "Runtime policy unavailable" });
+        if (!["GET", "PUT"].includes(method))
+          return sendJson(res, 405, { error: "method not allowed" });
+        if (method === "PUT" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "Forbidden" });
         const protocol = require("./agent-service/runtime-selection-policy");
         try {
-          const policy = method === "PUT" ? protocol.validateRuntimeSelectionPolicy(await readJsonBody(req)) : null;
-          return sendJson(res, 200, method === "PUT" ? await backend.setAgentRuntimePolicy(id, policy) : await backend.getAgentRuntimePolicy(id));
+          const policy =
+            method === "PUT"
+              ? protocol.validateRuntimeSelectionPolicy(await readJsonBody(req))
+              : null;
+          return sendJson(
+            res,
+            200,
+            method === "PUT"
+              ? await backend.setAgentRuntimePolicy(id, policy)
+              : await backend.getAgentRuntimePolicy(id),
+          );
         } catch (error) {
-          const code = Object.hasOwn(protocol.RUNTIME_POLICY_MESSAGES, error?.code) ? error.code : "RUNTIME_SELECTION_POLICY_UNAVAILABLE";
-          return sendJson(res, code === "RUNTIME_SELECTION_POLICY_INVALID" ? 400 : 409, { code, error: protocol.RUNTIME_POLICY_MESSAGES[code] });
+          const code = Object.hasOwn(protocol.RUNTIME_POLICY_MESSAGES, error?.code)
+            ? error.code
+            : "RUNTIME_SELECTION_POLICY_UNAVAILABLE";
+          return sendJson(res, code === "RUNTIME_SELECTION_POLICY_INVALID" ? 400 : 409, {
+            code,
+            error: protocol.RUNTIME_POLICY_MESSAGES[code],
+          });
         }
       }
       if (segs[2] === "runtime-bindings") {
-        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true) return sendJson(res, 501, { error: "Runtime bindings unavailable" });
+        if (backend.getBackendDescriptor?.().surfaces?.runtimeBindings !== true)
+          return sendJson(res, 501, { error: "Runtime bindings unavailable" });
         const bindingId = segs[3];
-        const action = segs.length === 3 ? (method === "GET" ? "list" : method === "POST" ? "add" : null)
-          : segs.length === 4 ? (method === "PATCH" ? "update" : method === "DELETE" ? "remove" : null)
-            : segs.length === 5 && segs[4] === "default" && method === "POST" ? "setDefault" : null;
+        const action =
+          segs.length === 3
+            ? method === "GET"
+              ? "list"
+              : method === "POST"
+                ? "add"
+                : null
+            : segs.length === 4
+              ? method === "PATCH"
+                ? "update"
+                : method === "DELETE"
+                  ? "remove"
+                  : null
+              : segs.length === 5 && segs[4] === "default" && method === "POST"
+                ? "setDefault"
+                : null;
         if (!action) return sendJson(res, 405, { error: "method not allowed" });
-        if (action !== "list" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (action !== "list" && !hasShoggothMutationOrigin(req))
+          return sendJson(res, 403, { error: "Forbidden" });
         try {
           const body = action === "list" ? {} : await readJsonBody(req);
           if (!body || Object.hasOwn(body, "profileId") || Object.hasOwn(body, "bindingId")) {
-            throw Object.assign(new Error("Invalid binding input"), { code: "AGENT_BINDING_INVALID" });
+            throw Object.assign(new Error("Invalid binding input"), {
+              code: "AGENT_BINDING_INVALID",
+            });
           }
           const input = validateAgentBindingParams(`agent.binding.${action}`, {
-            ...body, profileId: "rest", ...(bindingId ? { bindingId } : {}),
+            ...body,
+            profileId: "rest",
+            ...(bindingId ? { bindingId } : {}),
           });
-          const result = action === "list" ? await backend.getAgentRuntimeBindings(id)
-            : action === "add" ? await backend.addAgentRuntimeBinding(id, input.spec, { operationId: input.operationId, revision: input.revision })
-              : action === "update" ? await backend.updateAgentRuntimeBinding(id, bindingId, input.patch, { revision: input.revision })
-                : action === "remove" ? await backend.removeAgentRuntimeBinding(id, bindingId, { revision: input.revision })
-                  : await backend.setAgentDefaultBinding(id, bindingId, { revision: input.revision });
+          const result =
+            action === "list"
+              ? await backend.getAgentRuntimeBindings(id)
+              : action === "add"
+                ? await backend.addAgentRuntimeBinding(id, input.spec, {
+                    operationId: input.operationId,
+                    revision: input.revision,
+                  })
+                : action === "update"
+                  ? await backend.updateAgentRuntimeBinding(id, bindingId, input.patch, {
+                      revision: input.revision,
+                    })
+                  : action === "remove"
+                    ? await backend.removeAgentRuntimeBinding(id, bindingId, {
+                        revision: input.revision,
+                      })
+                    : await backend.setAgentDefaultBinding(id, bindingId, {
+                        revision: input.revision,
+                      });
           return sendJson(res, 200, result);
         } catch (error) {
-          const code = Object.hasOwn(AGENT_BINDING_PUBLIC_MESSAGES, error?.code) ? error.code : "AGENT_BINDING_UNAVAILABLE";
-          return sendJson(res, code === "AGENT_BINDING_INVALID" ? 400 : code === "AGENT_BINDING_NOT_FOUND" ? 404 : 409,
-            { code, error: AGENT_BINDING_PUBLIC_MESSAGES[code] });
+          const code = Object.hasOwn(AGENT_BINDING_PUBLIC_MESSAGES, error?.code)
+            ? error.code
+            : "AGENT_BINDING_UNAVAILABLE";
+          return sendJson(
+            res,
+            code === "AGENT_BINDING_INVALID" ? 400 : code === "AGENT_BINDING_NOT_FOUND" ? 404 : 409,
+            { code, error: AGENT_BINDING_PUBLIC_MESSAGES[code] },
+          );
         }
       }
       // item: detail / update / delete
@@ -3715,8 +5283,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           const createdAtValue = url.searchParams.get("createdAt");
           await backend.deleteAgent(id, {
             operationId: url.searchParams.get("operationId") || undefined,
-            expectedUpdatedAt: expectedUpdatedAtValue === null
-              ? undefined : Number(expectedUpdatedAtValue),
+            expectedUpdatedAt:
+              expectedUpdatedAtValue === null ? undefined : Number(expectedUpdatedAtValue),
             createdAt: createdAtValue === null ? undefined : Number(createdAtValue),
           });
           // Group history still shows the deleted Agent with its original avatar.
@@ -3734,14 +5302,17 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (segs.length === 3 && segs[2] === "file") {
         const file = url.searchParams.get("file");
         if (!file) return sendJson(res, 400, { error: "missing ?file=" });
-        if (method === "GET") return sendJson(res, 200, { file: await backend.getAgentFile(id, file) });
+        if (method === "GET")
+          return sendJson(res, 200, { file: await backend.getAgentFile(id, file) });
         if (method === "PUT") {
           const body = await readJsonBody(req);
           if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
-          return sendJson(res, 200, { result: await backend.setAgentFile(id, file, body.content || "", {
-            expectedRevision: body.expectedRevision,
-            reason: body.reason,
-          }) });
+          return sendJson(res, 200, {
+            result: await backend.setAgentFile(id, file, body.content || "", {
+              expectedRevision: body.expectedRevision,
+              reason: body.reason,
+            }),
+          });
         }
         return sendJson(res, 405, { error: "method not allowed" });
       }
@@ -3750,22 +5321,30 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (segs.length === 3 && segs[2] === "definition") {
         if (method === "GET") {
           const format = url.searchParams.get("format");
-          return sendJson(res, 200, format === "export"
-            ? { definition: await backend.exportAgentDefinition(id) }
-            : { definition: await backend.getAgentDefinition(id) });
+          return sendJson(
+            res,
+            200,
+            format === "export"
+              ? { definition: await backend.exportAgentDefinition(id) }
+              : { definition: await backend.getAgentDefinition(id) },
+          );
         }
         if (method === "POST") {
           const body = await readJsonBody(req);
           if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
           if (body.action === "restore") {
-            return sendJson(res, 200, { result: await backend.restoreAgentDefinition(
-              id, body.revision, body.expectedRevision,
-            ) });
+            return sendJson(res, 200, {
+              result: await backend.restoreAgentDefinition(
+                id,
+                body.revision,
+                body.expectedRevision,
+              ),
+            });
           }
           if (body.action === "import") {
-            return sendJson(res, 200, { result: await backend.importAgentDefinition(
-              id, body.bundle, body.expectedRevision,
-            ) });
+            return sendJson(res, 200, {
+              result: await backend.importAgentDefinition(id, body.bundle, body.expectedRevision),
+            });
           }
           return sendJson(res, 400, { error: "unknown definition action" });
         }
@@ -3773,12 +5352,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length === 3 && segs[2] === "memories") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        return sendJson(res, 200, { memories: await backend.listAgentMemories(id, {
-          status: url.searchParams.get("status") || "active",
-          scope: url.searchParams.get("scope") || undefined,
-          cursor: Number(url.searchParams.get("cursor")) || 0,
-          limit: Number(url.searchParams.get("limit")) || 50,
-        }) });
+        return sendJson(res, 200, {
+          memories: await backend.listAgentMemories(id, {
+            status: url.searchParams.get("status") || "active",
+            scope: url.searchParams.get("scope") || undefined,
+            cursor: Number(url.searchParams.get("cursor")) || 0,
+            limit: Number(url.searchParams.get("limit")) || 50,
+          }),
+        });
       }
       if (segs.length === 3 && segs[2] === "memory-import") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -3786,27 +5367,33 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       }
       if (segs.length === 3 && segs[2] === "memory-import-report") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        return sendJson(res, 200, { memoryImportReport: await backend.getAgentMemoryImportReport(id, {
-          runId: url.searchParams.get("runId"), expectedHash: url.searchParams.get("expectedHash"),
-          cursor: url.searchParams.has("cursor") ? Number(url.searchParams.get("cursor")) : 0,
-          limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : 8000,
-        }) });
+        return sendJson(res, 200, {
+          memoryImportReport: await backend.getAgentMemoryImportReport(id, {
+            runId: url.searchParams.get("runId"),
+            expectedHash: url.searchParams.get("expectedHash"),
+            cursor: url.searchParams.has("cursor") ? Number(url.searchParams.get("cursor")) : 0,
+            limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : 8000,
+          }),
+        });
       }
       if (segs.length === 3 && segs[2] === "memory-explain") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        return sendJson(res, 200, { explanation: await backend.explainAgentMemory(
-          id, url.searchParams.get("memoryId") || "",
-        ) });
+        return sendJson(res, 200, {
+          explanation: await backend.explainAgentMemory(id, url.searchParams.get("memoryId") || ""),
+        });
       }
       if (segs.length === 3 && segs[2] === "memory-candidates") {
         if (method === "GET") {
-          return sendJson(res, 200, { candidates: await backend.listAgentMemoryCandidates(id, {
-            status: url.searchParams.get("status") || "pending",
-            cursor: Number(url.searchParams.get("cursor")) || 0,
-            limit: Number(url.searchParams.get("limit")) || 50,
-            expectedRevision: url.searchParams.has("expectedRevision")
-              ? Number(url.searchParams.get("expectedRevision")) : null,
-          }) });
+          return sendJson(res, 200, {
+            candidates: await backend.listAgentMemoryCandidates(id, {
+              status: url.searchParams.get("status") || "pending",
+              cursor: Number(url.searchParams.get("cursor")) || 0,
+              limit: Number(url.searchParams.get("limit")) || 50,
+              expectedRevision: url.searchParams.has("expectedRevision")
+                ? Number(url.searchParams.get("expectedRevision"))
+                : null,
+            }),
+          });
         }
         if (method === "POST") {
           if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
@@ -3815,7 +5402,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
             return sendJson(res, 400, { error: "invalid candidate action" });
           }
           const { action, ...input } = body;
-          return sendJson(res, 200, { result: await backend.mutateAgentMemoryCandidate(id, action, input) });
+          return sendJson(res, 200, {
+            result: await backend.mutateAgentMemoryCandidate(id, action, input),
+          });
         }
         return sendJson(res, 405, { error: "method not allowed" });
       }
@@ -3827,20 +5416,25 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         const body = await readJsonBody(req);
         if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
         const { action: requestedAction, ...input } = body;
-        if (requestedAction !== undefined
-          && (method !== "POST" || !["create", "undo", "forgetSession"].includes(requestedAction))) {
+        if (
+          requestedAction !== undefined &&
+          (method !== "POST" || !["create", "undo", "forgetSession"].includes(requestedAction))
+        ) {
           return sendJson(res, 400, { error: "unknown memory action" });
         }
-        const action = method === "POST" ? requestedAction || "confirm" : method === "PUT" ? "update" : "delete";
+        const action =
+          method === "POST" ? requestedAction || "confirm" : method === "PUT" ? "update" : "delete";
         return sendJson(res, 200, { result: await backend.mutateAgentMemory(id, action, input) });
       }
       if (segs.length === 3 && segs[2] === "transcripts") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        return sendJson(res, 200, { transcripts: await backend.listAgentTranscripts(id, {
-          sessionId: url.searchParams.get("sessionId") || undefined,
-          cursor: Number(url.searchParams.get("cursor")) || 0,
-          limit: Number(url.searchParams.get("limit")) || 50,
-        }) });
+        return sendJson(res, 200, {
+          transcripts: await backend.listAgentTranscripts(id, {
+            sessionId: url.searchParams.get("sessionId") || undefined,
+            cursor: Number(url.searchParams.get("cursor")) || 0,
+            limit: Number(url.searchParams.get("limit")) || 50,
+          }),
+        });
       }
       if (segs.length === 3 && segs[2] === "transcript-context") {
         if (method !== "PUT") return sendJson(res, 405, { error: "method not allowed" });
@@ -3869,15 +5463,19 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       // artifacts：该 agent 的产出文件（read-only，本地磁盘扫描）
       if (segs.length === 3 && segs[2] === "artifacts" && method === "GET") {
         const limit = Number(url.searchParams.get("limit")) || undefined;
-        return sendJson(res, 200, { artifacts: await backend.listAgentArtifacts(id, {
-          limit, includeManaged: url.searchParams.get("scope") !== "workspace",
-        }) });
+        return sendJson(res, 200, {
+          artifacts: await backend.listAgentArtifacts(id, {
+            limit,
+            includeManaged: url.searchParams.get("scope") !== "workspace",
+          }),
+        });
       }
     }
     if (segs[0] === "environments" && segs.length === 1) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const backendId = new URL(req.url, "http://127.0.0.1").searchParams.get("backend") || "";
-      if (!isBoundedApiString(backendId, 64)) return sendJson(res, 400, { error: "missing or invalid ?backend=" });
+      if (!isBoundedApiString(backendId, 64))
+        return sendJson(res, 400, { error: "missing or invalid ?backend=" });
       return sendJson(res, 200, await registry.listEnvironments(backendId));
     }
     if (segs[0] === "pages" && segs.length <= 2 && typeof getPageApi === "function") {
@@ -3885,15 +5483,28 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     }
     if (segs[0] === "background-tasks" && segs.length <= 2) {
       // Details and controls are scoped to the chat that dispatched the task.
-      const sendTaskError = error => {
+      const sendTaskError = (error) => {
         const code = typeof error?.code === "string" ? error.code : "BACKGROUND_TASK_UNAVAILABLE";
-        const status = code === "BACKGROUND_TASK_NOT_FOUND" ? 404
-          : ["INVALID_PARAMS", "CHAT_SESSION_INVALID", "INTERACTION_RESPONSE_INVALID"].includes(code) ? 400
-          : ["BACKGROUND_TASK_WAITING", "BACKGROUND_TASK_STOPPING", "BACKGROUND_TASK_CONFLICT"].includes(code) ? 409 : 503;
+        const status =
+          code === "BACKGROUND_TASK_NOT_FOUND"
+            ? 404
+            : ["INVALID_PARAMS", "CHAT_SESSION_INVALID", "INTERACTION_RESPONSE_INVALID"].includes(
+                  code,
+                )
+              ? 400
+              : [
+                    "BACKGROUND_TASK_WAITING",
+                    "BACKGROUND_TASK_STOPPING",
+                    "BACKGROUND_TASK_CONFLICT",
+                  ].includes(code)
+                ? 409
+                : 503;
         return sendJson(res, status, { error: error?.message || "后台任务暂不可用", code });
       };
-      const validKey = value => isBoundedApiString(value, 512) && /^agent:[A-Za-z0-9][A-Za-z0-9._:-]*:[0-9a-f-]{36}$/u.test(value);
-      const validTask = value => typeof value === "string" && /^bgt-[a-f0-9]{48}$/u.test(value);
+      const validKey = (value) =>
+        isBoundedApiString(value, 512) &&
+        /^agent:[A-Za-z0-9][A-Za-z0-9._:-]*:[0-9a-f-]{36}$/u.test(value);
+      const validTask = (value) => typeof value === "string" && /^bgt-[a-f0-9]{48}$/u.test(value);
       const url = new URL(req.url, "http://127.0.0.1");
       try {
         if (segs.length === 1) {
@@ -3907,23 +5518,34 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (segs[1] === "chat") {
           if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
           const body = await readJsonBody(req);
-          if (!body || !validKey(body.sessionKey)) return sendJson(res, 400, { error: "invalid sessionKey", code: "INVALID_PARAMS" });
+          if (!body || !validKey(body.sessionKey))
+            return sendJson(res, 400, { error: "invalid sessionKey", code: "INVALID_PARAMS" });
           const { sessionKey, ...input } = body;
-          require("./agent-service/background-task-rpc").validateBackgroundTaskParams("background.chat.start",
-            { ...input, sessionKey: sessionKey.slice(sessionKey.lastIndexOf(":") + 1) });
+          require("./agent-service/background-task-rpc").validateBackgroundTaskParams(
+            "background.chat.start",
+            { ...input, sessionKey: sessionKey.slice(sessionKey.lastIndexOf(":") + 1) },
+          );
           return sendJson(res, 200, await registry.startBackgroundChat(sessionKey, input));
         }
         if (segs[1] === "approvals") {
           if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
           if (!hasExactSearchParams(url.searchParams, [])) {
-            return sendJson(res, 400, { error: "invalid background task approvals query", code: "INVALID_PARAMS" });
+            return sendJson(res, 400, {
+              error: "invalid background task approvals query",
+              code: "INVALID_PARAMS",
+            });
           }
           return sendJson(res, 200, { approvals: await registry.listBackgroundTaskApprovals() });
         }
         if (segs[1] === "detail") {
           if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-          const sessionKey = url.searchParams.get("sessionKey") || "", taskId = url.searchParams.get("taskId") || "";
-          if (!hasExactSearchParams(url.searchParams, ["sessionKey", "taskId"]) || !validKey(sessionKey) || !validTask(taskId)) {
+          const sessionKey = url.searchParams.get("sessionKey") || "",
+            taskId = url.searchParams.get("taskId") || "";
+          if (
+            !hasExactSearchParams(url.searchParams, ["sessionKey", "taskId"]) ||
+            !validKey(sessionKey) ||
+            !validTask(taskId)
+          ) {
             return sendJson(res, 400, { error: "invalid background task", code: "INVALID_PARAMS" });
           }
           return sendJson(res, 200, await registry.getBackgroundTask(sessionKey, taskId));
@@ -3931,15 +5553,29 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         if (segs[1] === "control") {
           if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
           const body = await readJsonBody(req);
-          if (!body || !validKey(body.sessionKey) || !validTask(body.taskId)
-            || !isBoundedApiString(body.operationId, 128) || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(body.operationId)) {
-            return sendJson(res, 400, { error: "invalid background task control", code: "INVALID_PARAMS" });
+          if (
+            !body ||
+            !validKey(body.sessionKey) ||
+            !validTask(body.taskId) ||
+            !isBoundedApiString(body.operationId, 128) ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(body.operationId)
+          ) {
+            return sendJson(res, 400, {
+              error: "invalid background task control",
+              code: "INVALID_PARAMS",
+            });
           }
           const { sessionKey, taskId, ...input } = body;
-          return sendJson(res, 200, await registry.controlBackgroundTask(sessionKey, taskId, input));
+          return sendJson(
+            res,
+            200,
+            await registry.controlBackgroundTask(sessionKey, taskId, input),
+          );
         }
         return sendJson(res, 404, { error: "not found" });
-      } catch (error) { return sendTaskError(error); }
+      } catch (error) {
+        return sendTaskError(error);
+      }
     }
     if (segs[0] === "session-board" && segs.length === 1) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -3949,62 +5585,99 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const sessionKey = url.searchParams.get("sessionKey") || "";
       const safeAgentId = normalizeSessionBoardAgentId(agentId);
       const safeSessionKey = normalizeSessionBoardSessionKey(sessionKey);
-      if (!hasExactSearchParams(url.searchParams, ["backend", "agentId", "sessionKey"])
-        || !isBoundedApiString(backendId, 64) || !safeAgentId || !safeSessionKey) {
+      if (
+        !hasExactSearchParams(url.searchParams, ["backend", "agentId", "sessionKey"]) ||
+        !isBoundedApiString(backendId, 64) ||
+        !safeAgentId ||
+        !safeSessionKey
+      ) {
         return sendJson(res, 400, { error: "missing or invalid backend, agentId, or sessionKey" });
       }
-      return sendJson(res, 200, projectSessionBoardEnvelope(
-        await registry.getSessionBoard(backendId, safeAgentId, safeSessionKey),
-        safeSessionKey,
-      ));
+      return sendJson(
+        res,
+        200,
+        projectSessionBoardEnvelope(
+          await registry.getSessionBoard(backendId, safeAgentId, safeSessionKey),
+          safeSessionKey,
+        ),
+      );
     }
     if (segs[0] === "session-board" && segs[1] === "ops" && segs.length === 2) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const body = await readJsonBody(req);
       const safeAgentId = normalizeSessionBoardAgentId(body?.agentId);
       const safeSessionKey = normalizeSessionBoardSessionKey(body?.sessionKey);
-      if (!hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "ops"])
-        || !isBoundedApiString(body.backend, 64) || !safeAgentId || !safeSessionKey) {
+      if (
+        !hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "ops"]) ||
+        !isBoundedApiString(body.backend, 64) ||
+        !safeAgentId ||
+        !safeSessionKey
+      ) {
         return sendJson(res, 400, { error: "invalid session board request" });
       }
       const ops = normalizeSessionBoardOps(body.ops);
       if (!ops) return sendJson(res, 400, { error: "invalid session board ops" });
-      return sendJson(res, 200, projectSessionBoardEnvelope(
-        await registry.updateSessionBoard(body.backend, safeAgentId, safeSessionKey, ops),
-        safeSessionKey,
-      ));
+      return sendJson(
+        res,
+        200,
+        projectSessionBoardEnvelope(
+          await registry.updateSessionBoard(body.backend, safeAgentId, safeSessionKey, ops),
+          safeSessionKey,
+        ),
+      );
     }
     if (segs[0] === "session-board" && segs[1] === "pin-canvas" && segs.length === 2) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const body = await readJsonBody(req);
       const safeAgentId = normalizeSessionBoardAgentId(body?.agentId);
       const safeSessionKey = normalizeSessionBoardSessionKey(body?.sessionKey);
-      if (!hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "spec"])
-        || !isBoundedApiString(body.backend, 64) || !safeAgentId || !safeSessionKey) {
+      if (
+        !hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "spec"]) ||
+        !isBoundedApiString(body.backend, 64) ||
+        !safeAgentId ||
+        !safeSessionKey
+      ) {
         return sendJson(res, 400, { error: "invalid session board request" });
       }
       const spec = normalizeSessionBoardCanvasSpec(body.spec);
       if (!spec) return sendJson(res, 400, { error: "invalid session board canvas spec" });
-      return sendJson(res, 200, projectSessionBoardEnvelope(
-        await registry.pinSessionBoardCanvas(body.backend, safeAgentId, safeSessionKey, spec),
-        safeSessionKey,
-      ));
+      return sendJson(
+        res,
+        200,
+        projectSessionBoardEnvelope(
+          await registry.pinSessionBoardCanvas(body.backend, safeAgentId, safeSessionKey, spec),
+          safeSessionKey,
+        ),
+      );
     }
     if (segs[0] === "session-board" && segs[1] === "grant" && segs.length === 2) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const body = await readJsonBody(req);
       const safeAgentId = normalizeSessionBoardAgentId(body?.agentId);
       const safeSessionKey = normalizeSessionBoardSessionKey(body?.sessionKey);
-      if (!hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "spec"])
-        || !isBoundedApiString(body.backend, 64) || !safeAgentId || !safeSessionKey) {
+      if (
+        !hasExactApiKeys(body, ["backend", "agentId", "sessionKey", "spec"]) ||
+        !isBoundedApiString(body.backend, 64) ||
+        !safeAgentId ||
+        !safeSessionKey
+      ) {
         return sendJson(res, 400, { error: "invalid session board request" });
       }
       const spec = normalizeSessionBoardGrantSpec(body.spec);
       if (!spec) return sendJson(res, 400, { error: "invalid session board grant spec" });
-      return sendJson(res, 200, projectSessionBoardEnvelope(
-        await registry.decideSessionBoardWidgetGrant(body.backend, safeAgentId, safeSessionKey, spec),
-        safeSessionKey,
-      ));
+      return sendJson(
+        res,
+        200,
+        projectSessionBoardEnvelope(
+          await registry.decideSessionBoardWidgetGrant(
+            body.backend,
+            safeAgentId,
+            safeSessionKey,
+            spec,
+          ),
+          safeSessionKey,
+        ),
+      );
     }
     if (segs[0] === "sessions" && segs[1] === "describe" && segs.length === 2) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -4012,8 +5685,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = url.searchParams.get("backend") || "";
       const agentId = url.searchParams.get("agentId") || "";
       const key = url.searchParams.get("key") || "";
-      if (!isBoundedApiString(backendId, 64) || !isSingleSegmentAgentId(agentId)
-        || !isBoundedApiString(key)) {
+      if (
+        !isBoundedApiString(backendId, 64) ||
+        !isSingleSegmentAgentId(agentId) ||
+        !isBoundedApiString(key)
+      ) {
         return sendJson(res, 400, { error: "missing or invalid backend, agentId, or key" });
       }
       return sendJson(res, 200, await registry.describeSession(backendId, agentId, key));
@@ -4024,12 +5700,20 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = url.searchParams.get("backend") || "";
       const key = url.searchParams.get("key") || "";
       const ref = url.searchParams.get("ref") || "";
-      if (!isBoundedApiString(backendId, 64) || !isBoundedApiString(key) || !isBoundedApiString(ref, 4096)) {
+      if (
+        !isBoundedApiString(backendId, 64) ||
+        !isBoundedApiString(key) ||
+        !isBoundedApiString(ref, 4096)
+      ) {
         return sendJson(res, 400, { error: "missing or invalid backend, key, or ref" });
       }
       const backend = getActiveBackend(registry, backendId);
       let image = null;
-      try { image = await backend?.readSessionImage(key, ref); } catch { /* invalid/unavailable session stays closed */ }
+      try {
+        image = await backend?.readSessionImage(key, ref);
+      } catch {
+        /* invalid/unavailable session stays closed */
+      }
       if (!image) return sendJson(res, 404, { error: "not found" });
       res.writeHead(200, {
         "Content-Type": image.mimeType,
@@ -4047,16 +5731,24 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
       const body = await readJsonBody(req);
       const allowed = new Set(["backend", "key", "ref"]);
-      if (!body || typeof body !== "object" || Array.isArray(body)
-        || Object.keys(body).some(k => !allowed.has(k))
-        || !isBoundedApiString(body.backend, 64)
-        || !isBoundedApiString(body.key)
-        || !isBoundedApiString(body.ref, 4096)) {
+      if (
+        !body ||
+        typeof body !== "object" ||
+        Array.isArray(body) ||
+        Object.keys(body).some((k) => !allowed.has(k)) ||
+        !isBoundedApiString(body.backend, 64) ||
+        !isBoundedApiString(body.key) ||
+        !isBoundedApiString(body.ref, 4096)
+      ) {
         return sendJson(res, 400, { error: "missing or invalid backend, key, or ref" });
       }
       const backend = getActiveBackend(registry, body.backend);
       let resolvedPath = null;
-      try { resolvedPath = await backend?.resolveSessionFilePath(body.key, body.ref); } catch { /* invalid/unavailable session stays closed */ }
+      try {
+        resolvedPath = await backend?.resolveSessionFilePath(body.key, body.ref);
+      } catch {
+        /* invalid/unavailable session stays closed */
+      }
       if (!resolvedPath) return sendJson(res, 404, { error: "not found" });
       res.setHeader("Cache-Control", "no-store");
       return sendJson(res, 200, { path: resolvedPath });
@@ -4068,9 +5760,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const agentId = url.searchParams.get("agentId") || "";
       const key = url.searchParams.get("key") || "";
       const limitRaw = Number(url.searchParams.get("limit") || 50);
-      const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 100) : 50;
-      if (!isBoundedApiString(backendId, 64) || !isSingleSegmentAgentId(agentId)
-        || !isBoundedApiString(key)) {
+      const limit = Number.isFinite(limitRaw)
+        ? Math.min(Math.max(Math.floor(limitRaw), 1), 100)
+        : 50;
+      if (
+        !isBoundedApiString(backendId, 64) ||
+        !isSingleSegmentAgentId(agentId) ||
+        !isBoundedApiString(key)
+      ) {
         return sendJson(res, 400, { error: "missing or invalid backend, agentId, or key" });
       }
       return sendJson(res, 200, {
@@ -4083,8 +5780,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const backendId = url.searchParams.get("backend") || "";
       const agentId = url.searchParams.get("agentId") || "";
       const key = url.searchParams.get("key") || "";
-      if (!isBoundedApiString(backendId, 64) || !isSingleSegmentAgentId(agentId)
-        || !isBoundedApiString(key)) {
+      if (
+        !isBoundedApiString(backendId, 64) ||
+        !isSingleSegmentAgentId(agentId) ||
+        !isBoundedApiString(key)
+      ) {
         return sendJson(res, 400, { error: "missing or invalid backend, agentId, or key" });
       }
       return sendJson(res, 200, await registry.listSessionBranches(backendId, agentId, key));
@@ -4094,9 +5794,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const body = await readJsonBody(req);
       if (!body) return sendJson(res, 400, { error: "invalid JSON body" });
       const { backend, agentId, key, entryId } = body;
-      if (!isBoundedApiString(backend, 64) || !isSingleSegmentAgentId(agentId)
-        || !isBoundedApiString(key) || !isBoundedApiString(entryId, 1024)) {
-        return sendJson(res, 400, { error: "missing or invalid backend, agentId, key, or entryId" });
+      if (
+        !isBoundedApiString(backend, 64) ||
+        !isSingleSegmentAgentId(agentId) ||
+        !isBoundedApiString(key) ||
+        !isBoundedApiString(entryId, 1024)
+      ) {
+        return sendJson(res, 400, {
+          error: "missing or invalid backend, agentId, key, or entryId",
+        });
       }
       return sendJson(res, 200, await registry.forkSessionAtEntry(backend, agentId, key, entryId));
     }
@@ -4108,8 +5814,11 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       // session keys contain ":" (agent:sara:main) → always a query param, never a path seg
       const key = url.searchParams.get("key") || "";
       if (!agentId || !key) return sendJson(res, 400, { error: "missing ?agentId= or ?key=" });
-      if (!isSingleSegmentAgentId(agentId)) return sendJson(res, 400, { error: "invalid agent id" });
-      return sendJson(res, 200, { archive: await registry.getSessionArchive(backendId, agentId, key) });
+      if (!isSingleSegmentAgentId(agentId))
+        return sendJson(res, 400, { error: "invalid agent id" });
+      return sendJson(res, 200, {
+        archive: await registry.getSessionArchive(backendId, agentId, key),
+      });
     }
     // Usage Top 会话的 transcript 头部预览；query-param 约定同上（key 含 ":"）。
     if (segs[0] === "sessions" && segs[1] === "preview" && segs.length === 2) {
@@ -4122,8 +5831,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const offset = Number(url.searchParams.get("offset")) || 0;
       const limit = Number(url.searchParams.get("limit")) || undefined;
       if (!agentId || !key) return sendJson(res, 400, { error: "missing ?agentId= or ?key=" });
-      if (!isSingleSegmentAgentId(agentId)) return sendJson(res, 400, { error: "invalid agent id" });
-      return sendJson(res, 200, { preview: await registry.getSessionPreview(backendId, agentId, key, { sessionId, offset, limit }) });
+      if (!isSingleSegmentAgentId(agentId))
+        return sendJson(res, 400, { error: "invalid agent id" });
+      return sendJson(res, 200, {
+        preview: await registry.getSessionPreview(backendId, agentId, key, {
+          sessionId,
+          offset,
+          limit,
+        }),
+      });
     }
     // Global chat search. The chat page includes public groups; references
     // continue to search direct sessions only.
@@ -4133,15 +5849,21 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       const q = url.searchParams.get("q") || "";
       const limit = Number(url.searchParams.get("limit")) || undefined;
       const offset = Number(url.searchParams.get("offset")) || 0;
-      if (!isBoundedApiString(q) || !q.trim()) return sendJson(res, 400, { error: "missing or invalid ?q=" });
+      if (!isBoundedApiString(q) || !q.trim())
+        return sendJson(res, 400, { error: "missing or invalid ?q=" });
       const includeGroups = url.searchParams.get("includeGroups") === "1";
-      return sendJson(res, 200, { search: await registry.searchAllChat(q, { limit, offset, includeGroups }) });
+      return sendJson(res, 200, {
+        search: await registry.searchAllChat(q, { limit, offset, includeGroups }),
+      });
     }
     if (segs[0] === "status" && segs.length === 1) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       // Host discovery runs independently: a slow local CLI must not delay
       // status for every other backend. The next poll observes any correction.
-      if (refreshHostConnections) void Promise.resolve().then(refreshHostConnections).catch(() => {});
+      if (refreshHostConnections)
+        void Promise.resolve()
+          .then(refreshHostConnections)
+          .catch(() => {});
       return sendJson(res, 200, { backends: await registry.getStatus() });
     }
     // Dashboard 总览：registry 聚合（fail-soft，绝不 throw）。生产 UI 无参调用
@@ -4169,9 +5891,10 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         ...(num("runsLimit") != null ? { runsLimit: num("runsLimit") } : {}),
         ...(num("artifactsLimit") != null ? { artifactsLimit: num("artifactsLimit") } : {}),
       };
-      const summary = section === null
-        ? await registry.getDashboardSummary(options)
-        : await registry.getDashboardSection(section, options);
+      const summary =
+        section === null
+          ? await registry.getDashboardSummary(options)
+          : await registry.getDashboardSection(section, options);
       return sendJson(res, 200, { summary });
     }
     // Dashboard 文件缩略图：由对应 backend 重验证（realpath 落在允许根内 +
@@ -4187,16 +5910,30 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       let resolved = null;
       try {
         resolved = await backend.resolveArtifactPreview(reqPath);
-      } catch { /* 验证失败按 404 */ }
+      } catch {
+        /* 验证失败按 404 */
+      }
       if (!resolved || !resolved.absPath) return sendJson(res, 404, { error: "not found" });
       const ext = path.extname(resolved.absPath).toLowerCase();
-      const mime = {
-        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-        ".webp": "image/webp", ".svg": "image/svg+xml", ".heic": "image/heic",
-      }[ext] || "application/octet-stream";
+      const mime =
+        {
+          ".png": "image/png",
+          ".jpg": "image/jpeg",
+          ".jpeg": "image/jpeg",
+          ".gif": "image/gif",
+          ".webp": "image/webp",
+          ".svg": "image/svg+xml",
+          ".heic": "image/heic",
+        }[ext] || "application/octet-stream";
       res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store" });
       fs.createReadStream(resolved.absPath)
-        .on("error", () => { try { res.destroy(); } catch { /* closing */ } })
+        .on("error", () => {
+          try {
+            res.destroy();
+          } catch {
+            /* closing */
+          }
+        })
         .pipe(res);
       return;
     }
@@ -4255,7 +5992,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (!backendId) return sendJson(res, 400, { error: "missing ?backend=" });
       if (method === "GET") {
         const limitRaw = Number(url.searchParams.get("limit") || 100);
-        const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 500) : 100;
+        const limit = Number.isFinite(limitRaw)
+          ? Math.min(Math.max(Math.floor(limitRaw), 1), 500)
+          : 100;
         const result = await registry.listStandingGrants(backendId, { limit });
         return sendJson(res, 200, projectStandingGrantListForBrowser(result, backendId));
       }
@@ -4285,12 +6024,19 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       if (method !== "PUT") return sendJson(res, 405, { error: "method not allowed" });
       const body = await readJsonBody(req);
       const incoming = body && body.overrides;
-      if (!incoming || typeof incoming !== "object") return sendJson(res, 400, { error: "missing overrides" });
+      if (!incoming || typeof incoming !== "object")
+        return sendJson(res, 400, { error: "missing overrides" });
       if (!canSave) {
-        return sendJson(res, 400, { error: "source not available (packaged build) — use Export CSS instead" });
+        return sendJson(res, 400, {
+          error: "source not available (packaged build) — use Export CSS instead",
+        });
       }
       let existing = "";
-      try { existing = fs.readFileSync(file, "utf8"); } catch { /* first write */ }
+      try {
+        existing = fs.readFileSync(file, "utf8");
+      } catch {
+        /* first write */
+      }
       const merged = parseOverridesCss(existing);
       for (const sel of Object.keys(incoming)) {
         merged[sel] = { ...(merged[sel] || {}), ...incoming[sel] };
@@ -4302,36 +6048,64 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
   } catch (err) {
     const systemIssue = storageIssueCode(err);
     if (systemIssue) {
-      try { deps.onSystemIssue?.(err); } catch { /* reporting must not hide the request failure */ }
+      try {
+        deps.onSystemIssue?.(err);
+      } catch {
+        /* reporting must not hide the request failure */
+      }
     }
-    if (segs[0] === "agents" && err?.code === "AGENT_NAME_CONFLICT"
-      && ((method === "POST" && segs.length === 1) || (method === "PUT" && segs.length === 2))) {
+    if (
+      segs[0] === "agents" &&
+      err?.code === "AGENT_NAME_CONFLICT" &&
+      ((method === "POST" && segs.length === 1) || (method === "PUT" && segs.length === 2))
+    ) {
       return sendJson(res, 409, {
-        code: "AGENT_NAME_CONFLICT", field: "name", error: AGENT_LIFECYCLE_PUBLIC_MESSAGES.AGENT_NAME_CONFLICT,
+        code: "AGENT_NAME_CONFLICT",
+        field: "name",
+        error: AGENT_LIFECYCLE_PUBLIC_MESSAGES.AGENT_NAME_CONFLICT,
       });
     }
-    if (segs[0] === "agents" && method === "POST" && err?.code === "AGENT_CREATE_MODEL_UNAVAILABLE") {
-      return sendJson(res, 409, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
+    if (
+      segs[0] === "agents" &&
+      method === "POST" &&
+      err?.code === "AGENT_CREATE_MODEL_UNAVAILABLE"
+    ) {
+      return sendJson(res, 409, {
+        code: err.code,
+        error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code],
+      });
     }
-    if (segs[0] === "agents" && segs.length === 2 && method === "DELETE"
-      && (err?.code === "AGENT_ACTIVE_RUNS" || err?.code === "AGENT_CHAT_STATE_UNAVAILABLE")) {
+    if (
+      segs[0] === "agents" &&
+      segs.length === 2 &&
+      method === "DELETE" &&
+      (err?.code === "AGENT_ACTIVE_RUNS" || err?.code === "AGENT_CHAT_STATE_UNAVAILABLE")
+    ) {
       // Archiving was definitively refused. The UI can make a new attempt after
       // the pending chat settles or the Inbox can be checked.
-      return sendJson(res, 409, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
+      return sendJson(res, 409, {
+        code: err.code,
+        error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code],
+      });
     }
-    if (segs[0] === "cron" && segs[1] === "jobs" && ["CRON_MODEL_UNAVAILABLE", "CRON_MODEL_UPDATE_BUSY"].includes(err?.code)) {
+    if (
+      segs[0] === "cron" &&
+      segs[1] === "jobs" &&
+      ["CRON_MODEL_UNAVAILABLE", "CRON_MODEL_UPDATE_BUSY"].includes(err?.code)
+    ) {
       const { PUBLIC_MESSAGES } = require("./agent-service/domain-service-protocol");
       return sendJson(res, 409, { code: err.code, error: PUBLIC_MESSAGES[err.code] });
     }
     // 参数/路径边界错误保持客户端 400；请求体溢出用 413，其余运行时故障保持 500。
     const trusted = trustedApiError(err);
-    const modelChangeError = err instanceof ModelChangeError || err instanceof ModelChangeJournalError;
-    const admissionError = err instanceof WorkAdmissionError
-      && err.code === "gateway_draining"
-      && err.status === 409;
-    const modelChangeStatus = modelChangeError && Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
-      ? err.status
-      : null;
+    const modelChangeError =
+      err instanceof ModelChangeError || err instanceof ModelChangeJournalError;
+    const admissionError =
+      err instanceof WorkAdmissionError && err.code === "gateway_draining" && err.status === 409;
+    const modelChangeStatus =
+      modelChangeError && Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
+        ? err.status
+        : null;
     const status =
       modelChangeStatus ||
       (admissionError ? 409 : null) ||
@@ -4345,12 +6119,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     return sendJson(res, status, {
       error: systemIssue ? "Disk space is insufficient" : err?.message || String(err),
       ...(systemIssue ? { systemIssue } : {}),
-      ...(modelChangeError ? {
-        code: err.code,
-        stage: err.stage,
-        ...(typeof err.field === "string" ? { field: err.field } : {}),
-        ...(safeDetails && Object.keys(safeDetails).length > 0 ? { details: safeDetails } : {}),
-      } : {}),
+      ...(modelChangeError
+        ? {
+            code: err.code,
+            stage: err.stage,
+            ...(typeof err.field === "string" ? { field: err.field } : {}),
+            ...(safeDetails && Object.keys(safeDetails).length > 0 ? { details: safeDetails } : {}),
+          }
+        : {}),
       ...(trusted ? { code: trusted.code } : {}),
       ...(admissionError ? { code: err.code } : {}),
     });
@@ -4414,7 +6190,11 @@ function serveSpaDir(req, res, baseDir, relPath, { buildHint = "", onSystemIssue
   fs.readFile(target, (error, bytes) => {
     if (res.destroyed || res.writableEnded) return;
     if (error) {
-      try { onSystemIssue?.(error, SYSTEM_ISSUE_CODES.uiResourceUnavailable); } catch { /* best-effort notice */ }
+      try {
+        onSystemIssue?.(error, SYSTEM_ISSUE_CODES.uiResourceUnavailable);
+      } catch {
+        /* best-effort notice */
+      }
       const status = error.code === "ENOENT" || error.code === "ENOTDIR" ? 404 : 500;
       res.writeHead(status, {
         "Content-Type": "text/plain; charset=utf-8",
@@ -4425,15 +6205,25 @@ function serveSpaDir(req, res, baseDir, relPath, { buildHint = "", onSystemIssue
       return;
     }
     const relativeFile = path.relative(baseDir, target);
-    const fingerprinted = /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?)$/u.test(relativeFile);
+    const fingerprinted =
+      /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?)$/u.test(relativeFile);
     // These public font URLs survive upgrades. Validate the actual bytes:
     // Electron's virtual ASAR stats do not reliably identify a replaced font.
     let etag;
     if (relativeFile.startsWith("fonts/") && /\.(?:ttf|otf|woff2?)$/u.test(relativeFile)) {
       etag = '"' + createHash("sha256").update(bytes).digest("base64url") + '"';
-      const validators = req.headers["if-none-match"]?.split(",").map(tag => tag.trim().replace(/^W\//u, ""));
-      if ((req.method === "GET" || req.method === "HEAD") && (validators?.includes(etag) || validators?.includes("*"))) {
-        res.writeHead(304, { ETag: etag, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+      const validators = req.headers["if-none-match"]
+        ?.split(",")
+        .map((tag) => tag.trim().replace(/^W\//u, ""));
+      if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        (validators?.includes(etag) || validators?.includes("*"))
+      ) {
+        res.writeHead(304, {
+          ETag: etag,
+          "Cache-Control": "no-cache",
+          "X-Content-Type-Options": "nosniff",
+        });
         res.end();
         return;
       }
@@ -4445,7 +6235,8 @@ function serveSpaDir(req, res, baseDir, relPath, { buildHint = "", onSystemIssue
       ...(etag ? { ETag: etag } : {}),
       "X-Content-Type-Options": "nosniff",
       ...(path.extname(target) === ".html"
-        ? { "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY } : {}),
+        ? { "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY }
+        : {}),
     });
     res.end(bytes);
   });
@@ -4488,13 +6279,24 @@ function startStaticServer(
   // Development/isolated servers have their own config root. Never fall back to
   // the real user's root when a fixture did not provide one.
   if (!chatReadStateStore && configStore?.path) {
-    chatReadStateStore = createChatReadStateStore({ trustedRoot: path.dirname(configStore.path),
-      directory: `${path.basename(configStore.path)}.ui-state` });
+    chatReadStateStore = createChatReadStateStore({
+      trustedRoot: path.dirname(configStore.path),
+      directory: `${path.basename(configStore.path)}.ui-state`,
+    });
   }
-  try { chatReadStateStore?.ensure(); } catch { /* The API stays unavailable; never reset damaged state. */ }
-  const oauthAccountQuotaCache = userDataRoot ? createOAuthAccountQuotaCache({ trustedRoot: userDataRoot })
-    : configStore?.path ? createOAuthAccountQuotaCache({ trustedRoot: path.dirname(configStore.path),
-      directory: `${path.basename(configStore.path)}.ui-state` }) : null;
+  try {
+    chatReadStateStore?.ensure();
+  } catch {
+    /* The API stays unavailable; never reset damaged state. */
+  }
+  const oauthAccountQuotaCache = userDataRoot
+    ? createOAuthAccountQuotaCache({ trustedRoot: userDataRoot })
+    : configStore?.path
+      ? createOAuthAccountQuotaCache({
+          trustedRoot: path.dirname(configStore.path),
+          directory: `${path.basename(configStore.path)}.ui-state`,
+        })
+      : null;
   const assetPaths = resolveDesktopAssetPaths({ homeDir, userDataRoot });
   const avatarPool = createDefaultAgentAvatarPool(assetPaths, {
     hasCustomAvatar: (agentId) => Boolean(resolveCustomAgentAvatarFile(agentId, assetPaths)),
@@ -4506,24 +6308,43 @@ function startStaticServer(
     assetsMigrated = true;
   }
   const cliExecutionGate = createCliExecutionGate();
-  const attachmentRevealer = typeof hostOps?.reveal === "function"
-    ? createChatAttachmentRevealer((file) => hostOps.reveal(file)) : null;
+  const attachmentRevealer =
+    typeof hostOps?.reveal === "function"
+      ? createChatAttachmentRevealer((file) => hostOps.reveal(file))
+      : null;
   const { GoogleWorkspaceSetup } = require("./google-workspace-setup");
   const googleConnectorRequest = async (method, params = {}) => {
     const backend = registry?.getServiceBackend?.("shoggoth");
-    if (!backend?.connectorRequest) throw Object.assign(new Error("MCP connector management is unavailable"), { code: "MCP_CONNECTORS_UNAVAILABLE" });
+    if (!backend?.connectorRequest)
+      throw Object.assign(new Error("MCP connector management is unavailable"), {
+        code: "MCP_CONNECTORS_UNAVAILABLE",
+      });
     return backend.connectorRequest(method, params);
   };
   const googleWorkspaceSetup = new GoogleWorkspaceSetup({
-    homeDir, selectClient: hostOps?.selectGoogleWorkspaceClient, openExternal: hostOps?.openExternal,
-    sharedClientStatus: async () => (await googleConnectorRequest("connector.mcp.oauth.info", { googleClient: "desktop" }).catch(() => null))?.googleDesktopClient,
-    saveSharedClient: oauthClient => googleConnectorRequest("connector.mcp.oauth.googleClient.save", { oauthClient }),
-    configureSharedClient: () => googleConnectorRequest("connector.mcp.oauth.googleClient.configureWorkspace"),
+    homeDir,
+    selectClient: hostOps?.selectGoogleWorkspaceClient,
+    openExternal: hostOps?.openExternal,
+    sharedClientStatus: async () =>
+      (
+        await googleConnectorRequest("connector.mcp.oauth.info", { googleClient: "desktop" }).catch(
+          () => null,
+        )
+      )?.googleDesktopClient,
+    saveSharedClient: (oauthClient) =>
+      googleConnectorRequest("connector.mcp.oauth.googleClient.save", { oauthClient }),
+    configureSharedClient: () =>
+      googleConnectorRequest("connector.mcp.oauth.googleClient.configureWorkspace"),
     onAuthorized: async () => {
       const backend = registry?.getServiceBackend?.("shoggoth");
       if (!backend?.connectorRequest) return;
       const { servers } = await backend.connectorRequest("connector.mcp.list", {});
-      const pending = servers.find(server => server.recommendationId === "google-workspace" && server.enabled && server.status === "signedOut");
+      const pending = servers.find(
+        (server) =>
+          server.recommendationId === "google-workspace" &&
+          server.enabled &&
+          server.status === "signedOut",
+      );
       if (pending) await backend.connectorRequest("connector.mcp.verify", { id: pending.id });
     },
   });
@@ -4553,12 +6374,18 @@ function startStaticServer(
     cliExecutionGate,
     refreshHostConnections,
     avatarPool,
-    nativeRuntimeConfigController: configStore && typeof configStore.writeNativeRuntimeConfig === "function"
-      ? createNativeRuntimeConfigController({ configStore, registry }) : null,
-    nativeMemoryConfigController: configStore && typeof configStore.writeNativeMemoryConfig === "function"
-      ? createNativeMemoryConfigController({ configStore, registry }) : null,
-    nativeMemorySharingConfigController: configStore && typeof configStore.writeNativeMemorySharingConfig === "function"
-      ? createNativeMemorySharingConfigController({ configStore, registry }) : null,
+    nativeRuntimeConfigController:
+      configStore && typeof configStore.writeNativeRuntimeConfig === "function"
+        ? createNativeRuntimeConfigController({ configStore, registry })
+        : null,
+    nativeMemoryConfigController:
+      configStore && typeof configStore.writeNativeMemoryConfig === "function"
+        ? createNativeMemoryConfigController({ configStore, registry })
+        : null,
+    nativeMemorySharingConfigController:
+      configStore && typeof configStore.writeNativeMemorySharingConfig === "function"
+        ? createNativeMemorySharingConfigController({ configStore, registry })
+        : null,
   };
   const server = http.createServer((req, res) => {
     const rawTarget = typeof req.url === "string" ? req.url : "/";
@@ -4566,10 +6393,11 @@ function startStaticServer(
     // Widget paths must be parsed from the raw request target: URL/pathname
     // normalization would erase encoded traversal evidence before the backend
     // contract validates each Canvas segment.
-    const isWidgetTarget = rawTarget === "/__widget"
-      || rawTarget.startsWith("/__widget/")
-      || rawTarget.startsWith("/__widget?")
-      || rawTarget.startsWith("/__widget#");
+    const isWidgetTarget =
+      rawTarget === "/__widget" ||
+      rawTarget.startsWith("/__widget/") ||
+      rawTarget.startsWith("/__widget?") ||
+      rawTarget.startsWith("/__widget#");
     if (isWidgetTarget) {
       if (!isLoopbackHost(req.headers.host)) {
         res.writeHead(403);
@@ -4644,8 +6472,10 @@ function startStaticServer(
       }
       const ext = path.extname(name).toLowerCase();
       const okExt = IMMERSIVE_BG_VIDEO_EXTS.has(ext) || IMMERSIVE_BG_IMAGE_EXTS.has(ext);
-      const filePath = okExt && (resolveDesktopAssetFile(assetPaths.immersiveBgDir, name)
-        || resolveDesktopAssetFile(assetPaths.legacyImmersiveBgDir, name));
+      const filePath =
+        okExt &&
+        (resolveDesktopAssetFile(assetPaths.immersiveBgDir, name) ||
+          resolveDesktopAssetFile(assetPaths.legacyImmersiveBgDir, name));
       if (!filePath) {
         res.writeHead(404);
         res.end("Not Found");
@@ -4717,7 +6547,9 @@ function startStaticServer(
       prepareDesktopAssets();
       const agentId = pathname.slice("/avatar/".length);
       if (req.method === "PUT" || req.method === "POST") {
-        handleAvatarUpload(req, res, agentId, assetPaths.avatarDir, () => avatarPool.release(agentId));
+        handleAvatarUpload(req, res, agentId, assetPaths.avatarDir, () =>
+          avatarPool.release(agentId),
+        );
         return;
       }
       const avatarPath = resolveAgentAvatarFile(agentId, assetPaths, avatarPool);
@@ -4776,7 +6608,10 @@ function startStaticServer(
     }
 
     // React control-plane UI at the loopback root; the React app owns its shell.
-    serveSpaDir(req, res, MANAGE_DIR, pathname, { buildHint: "npm run build:manage", onSystemIssue });
+    serveSpaDir(req, res, MANAGE_DIR, pathname, {
+      buildHint: "npm run build:manage",
+      onSystemIssue,
+    });
   });
 
   const activeUpgradePaths = new Set();
@@ -4786,11 +6621,13 @@ function startStaticServer(
   // Native React chat: a /__chatws broker that auto-auths to the federating
   // proxy so the browser speaks the plain gateway protocol without device auth.
   if (chatUpstreamUrl) {
-    brokerServers.push(attachChatBroker(server, {
-      getUpstreamUrl: () => chatUpstreamUrl,
-      getOrigin: () => chatOrigin,
-      authResolver,
-    }));
+    brokerServers.push(
+      attachChatBroker(server, {
+        getUpstreamUrl: () => chatUpstreamUrl,
+        getOrigin: () => chatOrigin,
+        authResolver,
+      }),
+    );
     activeUpgradePaths.add(CHAT_WS_PATH);
   }
   // Hermes kanban live event stream (Slice 9): relay the dashboard's
@@ -4809,7 +6646,11 @@ function startStaticServer(
       pathname = req.url;
     }
     if (activeUpgradePaths.has(pathname)) return;
-    try { socket.destroy(); } catch { /* ignore */ }
+    try {
+      socket.destroy();
+    } catch {
+      /* ignore */
+    }
   });
 
   return new Promise((resolve, reject) => {
@@ -4831,7 +6672,11 @@ function startStaticServer(
             server.close(() => resolveClose());
           });
           const forceHttpTimer = setTimeout(() => {
-            try { server.closeAllConnections(); } catch { /* already closed */ }
+            try {
+              server.closeAllConnections();
+            } catch {
+              /* already closed */
+            }
           }, WS_CLOSE_GRACE_MS);
           await Promise.all(brokerServers.map((wss) => closeWebSocketServer(wss)));
           await httpClosed;

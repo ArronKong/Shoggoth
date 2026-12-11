@@ -3,7 +3,21 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, chmod, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,7 +104,9 @@ function spawnCaptured(args, timeoutMs = TIMEOUT_MS) {
       else resolve(result);
     };
     const abort = (message) => {
-      try { terminatePid(child.pid); } catch {}
+      try {
+        terminatePid(child.pid);
+      } catch {}
       finish(new Error(message));
     };
     const append = (name, previous, chunk) => {
@@ -100,12 +116,20 @@ function spawnCaptured(args, timeoutMs = TIMEOUT_MS) {
     };
     const timer = setTimeout(() => abort(`child timed out after ${timeoutMs}ms`), timeoutMs);
     timer.unref();
-    child.stdout.on("data", (chunk) => { stdout = append("stdout", stdout, chunk); });
-    child.stderr.on("data", (chunk) => { stderr = append("stderr", stderr, chunk); });
+    child.stdout.on("data", (chunk) => {
+      stdout = append("stdout", stdout, chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr = append("stderr", stderr, chunk);
+    });
     child.once("error", (error) => finish(error));
     child.once("close", (code, signal) => {
       // group leader 已退出时仍需清掉同组的 app-server 后代。
-      try { terminatePid(child.pid); } catch (error) { return finish(error); }
+      try {
+        terminatePid(child.pid);
+      } catch (error) {
+        return finish(error);
+      }
       finish(undefined, { code, signal, stdout, stderr });
     });
   });
@@ -113,7 +137,12 @@ function spawnCaptured(args, timeoutMs = TIMEOUT_MS) {
 
 function captureCommand(command, args, { cwd, env, timeoutMs = 5_000, limit = 8 * 1024 }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, detached: IS_POSIX, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      detached: IS_POSIX,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -127,21 +156,33 @@ function captureCommand(command, args, { cwd, env, timeoutMs = 5_000, limit = 8 
     const append = (name, previous, chunk) => {
       const next = previous + chunk.toString("utf8");
       if (Buffer.byteLength(next) > limit) {
-        try { terminatePid(child.pid); } catch {}
+        try {
+          terminatePid(child.pid);
+        } catch {}
         finish(new Error(`${name} exceeded ${limit} bytes`));
       }
       return next;
     };
     const timer = setTimeout(() => {
-      try { terminatePid(child.pid); } catch {}
+      try {
+        terminatePid(child.pid);
+      } catch {}
       finish(new Error(`command timed out after ${timeoutMs}ms`));
     }, timeoutMs);
     timer.unref();
-    child.stdout.on("data", (chunk) => { stdout = append("stdout", stdout, chunk); });
-    child.stderr.on("data", (chunk) => { stderr = append("stderr", stderr, chunk); });
+    child.stdout.on("data", (chunk) => {
+      stdout = append("stdout", stdout, chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr = append("stderr", stderr, chunk);
+    });
     child.once("error", (error) => finish(error));
     child.once("close", (code, signal) => {
-      try { terminatePid(child.pid); } catch (error) { return finish(error); }
+      try {
+        terminatePid(child.pid);
+      } catch (error) {
+        return finish(error);
+      }
       finish(undefined, { code, signal, stdout, stderr });
     });
   });
@@ -182,7 +223,8 @@ class JsonlRpcClient {
 
   consume(chunk) {
     this.stdoutBytes += chunk.length;
-    if (this.stdoutBytes > OUTPUT_LIMIT) return this.fail(new Error("app-server stdout limit exceeded"));
+    if (this.stdoutBytes > OUTPUT_LIMIT)
+      return this.fail(new Error("app-server stdout limit exceeded"));
     this.buffer += chunk.toString("utf8");
     for (;;) {
       const newline = this.buffer.indexOf("\n");
@@ -191,7 +233,11 @@ class JsonlRpcClient {
       this.buffer = this.buffer.slice(newline + 1);
       if (!line) continue;
       let message;
-      try { message = JSON.parse(line); } catch { return this.fail(new Error("app-server emitted malformed JSONL")); }
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return this.fail(new Error("app-server emitted malformed JSONL"));
+      }
       this.handleMessage(message);
     }
   }
@@ -206,14 +252,17 @@ class JsonlRpcClient {
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
       if (message.error) pending.reject(new Error(safeRpcError(message.error)));
-      else if (!Object.hasOwn(message, "result")) pending.reject(new Error("response missing result"));
+      else if (!Object.hasOwn(message, "result"))
+        pending.reject(new Error("response missing result"));
       else pending.resolve(message.result);
       return;
     }
-    if (typeof message.method !== "string") return this.fail(new Error("protocol message missing method"));
+    if (typeof message.method !== "string")
+      return this.fail(new Error("protocol message missing method"));
     if (Object.hasOwn(message, "id")) {
-      const validId = (typeof message.id === "string" && message.id.length > 0)
-        || (typeof message.id === "number" && Number.isSafeInteger(message.id));
+      const validId =
+        (typeof message.id === "string" && message.id.length > 0) ||
+        (typeof message.id === "number" && Number.isSafeInteger(message.id));
       if (!validId) return this.fail(new Error("server request has invalid id"));
       this.serverRequests.push(message.method);
       this.send({ id: message.id, error: { code: -32601, message: "unsupported in M0 spike" } });
@@ -258,7 +307,9 @@ class JsonlRpcClient {
     if (existing) return Promise.resolve(existing);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        const remaining = (this.waiters.get(method) ?? []).filter((item) => item.resolve !== resolve);
+        const remaining = (this.waiters.get(method) ?? []).filter(
+          (item) => item.resolve !== resolve,
+        );
         if (remaining.length) this.waiters.set(method, remaining);
         else this.waiters.delete(method);
         reject(new Error(`${method} notification timed out`));
@@ -285,7 +336,9 @@ class JsonlRpcClient {
       }
     }
     this.waiters.clear();
-    try { this.child.kill("SIGKILL"); } catch {}
+    try {
+      this.child.kill("SIGKILL");
+    } catch {}
   }
 
   assertProtocolClean() {
@@ -300,7 +353,9 @@ class JsonlRpcClient {
       delay(timeoutMs).then(() => false),
     ]);
     if (!closed) {
-      try { this.child.kill("SIGKILL"); } catch {}
+      try {
+        this.child.kill("SIGKILL");
+      } catch {}
       closed = await Promise.race([
         this.closePromise.then(() => true),
         delay(timeoutMs).then(() => false),
@@ -353,8 +408,9 @@ function collectTurnEvidence(notifications, turnId) {
     agentMessages,
     reasoningEvents: relevant.filter((event) => event.method.startsWith("item/reasoning/")),
     commandEvents: relevant.filter(
-      (event) => (event.method === "item/started" || event.method === "item/completed")
-        && event.params?.item?.type === "commandExecution",
+      (event) =>
+        (event.method === "item/started" || event.method === "item/completed") &&
+        event.params?.item?.type === "commandExecution",
     ),
   };
 }
@@ -371,7 +427,11 @@ function authFailureSummary(rpc, scenario, turnAcknowledged) {
   for (const event of rpc.notifications) {
     if (event.method === "item/agentMessage/delta") categories.streaming += 1;
     else if (event.method.startsWith("item/reasoning/")) categories.reasoning += 1;
-    else if ((event.method === "item/started" || event.method === "item/completed") && event.params?.item?.type === "commandExecution") categories.command += 1;
+    else if (
+      (event.method === "item/started" || event.method === "item/completed") &&
+      event.params?.item?.type === "commandExecution"
+    )
+      categories.command += 1;
     else if (event.method === "warning") categories.warning += 1;
     else if (event.method === "error") categories.error += 1;
     else categories.other += 1;
@@ -414,20 +474,46 @@ async function hasDescendantProcessNamed(rootPid, executableName) {
 }
 
 function spawnAppServer(mode, scratchPath, runtimePath, behavior, authHome) {
-  const args = mode === "fake"
-    ? [SCRIPT_PATH, "--fake-app-server", behavior ?? "", scratchPath]
-    : ["app-server", "--stdio"];
+  const args =
+    mode === "fake"
+      ? [SCRIPT_PATH, "--fake-app-server", behavior ?? "", scratchPath]
+      : ["app-server", "--stdio"];
   const command = mode === "fake" ? process.execPath : runtimePath;
-  const env = mode === "fake"
-    ? { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() }
-    : mode === "authenticated"
-      ? { CODEX_HOME: authHome, HOME: process.env.HOME ?? path.dirname(authHome), PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() }
-      : { CODEX_HOME: path.join(scratchPath, "codex-home"), HOME: scratchPath, PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() };
+  const env =
+    mode === "fake"
+      ? { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() }
+      : mode === "authenticated"
+        ? {
+            CODEX_HOME: authHome,
+            HOME: process.env.HOME ?? path.dirname(authHome),
+            PATH: process.env.PATH ?? "",
+            TMPDIR: process.env.TMPDIR ?? tmpdir(),
+          }
+        : {
+            CODEX_HOME: path.join(scratchPath, "codex-home"),
+            HOME: scratchPath,
+            PATH: process.env.PATH ?? "",
+            TMPDIR: process.env.TMPDIR ?? tmpdir(),
+          };
   // app-server 与 Service 共用进程组：外层回归杀 Service 组时不会遗留孤儿进程。
-  return spawn(command, args, { cwd: REPO_ROOT, detached: false, env, stdio: ["pipe", "pipe", "pipe"] });
+  return spawn(command, args, {
+    cwd: REPO_ROOT,
+    detached: false,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
 }
 
-async function runService(mode, scratchPath, resultPath, runtimePath, controllerPid, behavior, authHome, authScenario) {
+async function runService(
+  mode,
+  scratchPath,
+  resultPath,
+  runtimePath,
+  controllerPid,
+  behavior,
+  authHome,
+  authScenario,
+) {
   let child;
   try {
     if (mode === "real") {
@@ -437,8 +523,20 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
       await chmod(homePath, 0o700);
     }
     child = spawnAppServer(mode, scratchPath, runtimePath, behavior, authHome);
-    await writeFile(path.join(scratchPath, "app-server.pid"), `${child.pid}\n`, { flag: "wx", mode: 0o600 });
-    const rpc = new JsonlRpcClient(child, behavior ? 400 : mode === "authenticated" ? AUTH_TIMEOUT_MS : mode === "real" ? REAL_TIMEOUT_MS : TIMEOUT_MS);
+    await writeFile(path.join(scratchPath, "app-server.pid"), `${child.pid}\n`, {
+      flag: "wx",
+      mode: 0o600,
+    });
+    const rpc = new JsonlRpcClient(
+      child,
+      behavior
+        ? 400
+        : mode === "authenticated"
+          ? AUTH_TIMEOUT_MS
+          : mode === "real"
+            ? REAL_TIMEOUT_MS
+            : TIMEOUT_MS,
+    );
     const methods = ["initialize"];
     const initialized = await rpc.request("initialize", {
       clientInfo: { name: "shoggoth-m0-spike", title: "Shoggoth M0 Spike", version: "0.0.0" },
@@ -453,7 +551,12 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
       let threadStart;
       let threadStartError;
       try {
-        threadStart = await rpc.request("thread/start", { cwd: REPO_ROOT, approvalPolicy: "never", sandbox: "read-only", ephemeral: true });
+        threadStart = await rpc.request("thread/start", {
+          cwd: REPO_ROOT,
+          approvalPolicy: "never",
+          sandbox: "read-only",
+          ephemeral: true,
+        });
       } catch (error) {
         threadStartError = error.message.slice(0, 320).replaceAll(scratchPath, "<scratch>");
       }
@@ -461,19 +564,32 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
       await atomicWriteJson(resultPath, {
         mode,
         protocol: { methods, initialized: Boolean(initialized) },
-        auth: { authMethod: auth?.authMethod ?? null, requiresOpenaiAuth: auth?.requiresOpenaiAuth ?? null, tokenReturned: auth?.authToken != null },
-        threadStart: { observed: true, accepted: Boolean(threadStart?.thread?.id), error: threadStartError ?? null },
+        auth: {
+          authMethod: auth?.authMethod ?? null,
+          requiresOpenaiAuth: auth?.requiresOpenaiAuth ?? null,
+          tokenReturned: auth?.authToken != null,
+        },
+        threadStart: {
+          observed: true,
+          accepted: Boolean(threadStart?.thread?.id),
+          error: threadStartError ?? null,
+        },
       });
       return;
     }
 
     if (mode === "authenticated") {
       const auth = await rpc.request("getAuthStatus", { includeToken: false, refreshToken: true });
-      if (auth?.authMethod !== "chatgpt") throw new Error("authenticated smoke requires existing ChatGPT login");
+      if (auth?.authMethod !== "chatgpt")
+        throw new Error("authenticated smoke requires existing ChatGPT login");
       requireNoAuthToken(auth);
       const models = await rpc.request("model/list", { limit: 100, includeHidden: false });
       const defaultModel = models?.data?.find((model) => model.isDefault) ?? models?.data?.[0];
-      assert.equal(typeof defaultModel?.model, "string", "authenticated smoke requires an available model");
+      assert.equal(
+        typeof defaultModel?.model,
+        "string",
+        "authenticated smoke requires an available model",
+      );
       methods.push("thread/start");
       const thread = await rpc.request("thread/start", {
         model: defaultModel.model,
@@ -499,68 +615,127 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
         },
         (error) => ({ error }),
       );
-      const turnPromise = rpc.request("turn/start", {
-        threadId: thread.thread.id,
-        input: [{
-          type: "text",
-          text: reasoningScenario
-            ? "请进行多步推理并独立验算 12345 × 6789，最后只回复 SHOGGOTH_REASONING_OK=83810205。不要调用任何工具。"
-            : textOnly
-              ? "只回复 SHOGGOTH_M0_TEXT_OK，不调用任何工具。"
-              : backgroundScenario
-                ? "请调用 shell 工具执行只读命令 /bin/sleep 3; printf SHOGGOTH_BACKGROUND_TOOL_OK，确认输出后只回复 SHOGGOTH_BACKGROUND_OK。不得读写文件、不得访问网络。"
-                : "请调用 shell 工具执行只读命令 printf SHOGGOTH_TOOL_OK，确认输出后只回复 SHOGGOTH_M0_AUTH_OK。不得读写文件、不得访问网络。",
-          text_elements: [],
-        }],
-        effort: reasoningScenario ? "high" : "low",
-        summary: reasoningScenario ? "detailed" : "concise",
-      }).then((response) => {
-        turnAcknowledged = true;
-        return response;
-      });
+      const turnPromise = rpc
+        .request("turn/start", {
+          threadId: thread.thread.id,
+          input: [
+            {
+              type: "text",
+              text: reasoningScenario
+                ? "请进行多步推理并独立验算 12345 × 6789，最后只回复 SHOGGOTH_REASONING_OK=83810205。不要调用任何工具。"
+                : textOnly
+                  ? "只回复 SHOGGOTH_M0_TEXT_OK，不调用任何工具。"
+                  : backgroundScenario
+                    ? "请调用 shell 工具执行只读命令 /bin/sleep 3; printf SHOGGOTH_BACKGROUND_TOOL_OK，确认输出后只回复 SHOGGOTH_BACKGROUND_OK。不得读写文件、不得访问网络。"
+                    : "请调用 shell 工具执行只读命令 printf SHOGGOTH_TOOL_OK，确认输出后只回复 SHOGGOTH_M0_AUTH_OK。不得读写文件、不得访问网络。",
+              text_elements: [],
+            },
+          ],
+          effort: reasoningScenario ? "high" : "low",
+          summary: reasoningScenario ? "detailed" : "concise",
+        })
+        .then((response) => {
+          turnAcknowledged = true;
+          return response;
+        });
       let turn;
       let completed;
       try {
         turn = await turnPromise;
         if (backgroundScenario) {
-          assert.equal(Number.isSafeInteger(controllerPid) && controllerPid > 1, true, "background auth service requires controller PID");
-          await writeFile(path.join(scratchPath, "turn-started"), `${turn?.turn?.id ?? "unknown"}\n`, { flag: "wx", mode: 0o600 });
-          await waitUntil(() => !isAlive(controllerPid), 5_000, "authenticated controller exit observation");
-          assert.equal(completedBeforeControllerExit, false, "authenticated turn completed before controller exited");
+          assert.equal(
+            Number.isSafeInteger(controllerPid) && controllerPid > 1,
+            true,
+            "background auth service requires controller PID",
+          );
+          await writeFile(
+            path.join(scratchPath, "turn-started"),
+            `${turn?.turn?.id ?? "unknown"}\n`,
+            { flag: "wx", mode: 0o600 },
+          );
+          await waitUntil(
+            () => !isAlive(controllerPid),
+            5_000,
+            "authenticated controller exit observation",
+          );
+          assert.equal(
+            completedBeforeControllerExit,
+            false,
+            "authenticated turn completed before controller exited",
+          );
         }
         const completedOutcome = await completedOutcomePromise;
         if (completedOutcome.error) throw completedOutcome.error;
         completed = completedOutcome.value;
       } catch (error) {
-        throw new Error(`authenticated turn failed: ${authFailureSummary(rpc, authScenario, turnAcknowledged)}`);
+        throw new Error(
+          `authenticated turn failed: ${authFailureSummary(rpc, authScenario, turnAcknowledged)}`,
+        );
       }
       assert.equal(typeof turn?.turn?.id, "string");
       assert.equal(completed.params?.turn?.status, "completed");
       const turnId = turn.turn.id;
       const evidence = collectTurnEvidence(rpc.notifications, turnId);
       const agentText = [...evidence.agentMessages.values()].join("\n");
-      const commandStarted = evidence.commandEvents.find((event) => event.method === "item/started");
-      const commandCompleted = evidence.commandEvents.find((event) => event.method === "item/completed");
-      assert.equal(evidence.agentMessages.size > 0, true, "authenticated turn emitted no streaming delta");
+      const commandStarted = evidence.commandEvents.find(
+        (event) => event.method === "item/started",
+      );
+      const commandCompleted = evidence.commandEvents.find(
+        (event) => event.method === "item/completed",
+      );
+      assert.equal(
+        evidence.agentMessages.size > 0,
+        true,
+        "authenticated turn emitted no streaming delta",
+      );
       if (reasoningScenario) {
-        assert.equal(evidence.reasoningEvents.length > 0, true, "reasoning smoke emitted no reasoning event");
-        assert.equal(agentText.includes("SHOGGOTH_REASONING_OK=83810205"), true, "reasoning smoke did not return the expected answer");
+        assert.equal(
+          evidence.reasoningEvents.length > 0,
+          true,
+          "reasoning smoke emitted no reasoning event",
+        );
+        assert.equal(
+          agentText.includes("SHOGGOTH_REASONING_OK=83810205"),
+          true,
+          "reasoning smoke did not return the expected answer",
+        );
         assert.equal(evidence.commandEvents.length, 0, "reasoning smoke must not execute tools");
       } else if (textOnly) {
-        assert.equal(agentText.includes("SHOGGOTH_M0_TEXT_OK"), true, "text smoke marker is missing");
+        assert.equal(
+          agentText.includes("SHOGGOTH_M0_TEXT_OK"),
+          true,
+          "text smoke marker is missing",
+        );
         assert.equal(evidence.commandEvents.length, 0, "text smoke must not execute tools");
       }
       let codeModeHostObserved = false;
       if (toolScenario) {
-        assert.equal(Boolean(commandStarted), true, "authenticated turn emitted no command tool call");
+        assert.equal(
+          Boolean(commandStarted),
+          true,
+          "authenticated turn emitted no command tool call",
+        );
         assert.equal(commandCompleted?.params?.item?.status, "completed");
         assert.equal(commandCompleted?.params?.item?.exitCode, 0);
-        const expectedToolMarker = backgroundScenario ? "SHOGGOTH_BACKGROUND_TOOL_OK" : "SHOGGOTH_TOOL_OK";
-        const expectedFinalMarker = backgroundScenario ? "SHOGGOTH_BACKGROUND_OK" : "SHOGGOTH_M0_AUTH_OK";
-        assert.equal(commandCompleted?.params?.item?.aggregatedOutput?.includes(expectedToolMarker), true);
-        assert.equal(agentText.includes(expectedFinalMarker), true, "tool smoke final marker is missing");
+        const expectedToolMarker = backgroundScenario
+          ? "SHOGGOTH_BACKGROUND_TOOL_OK"
+          : "SHOGGOTH_TOOL_OK";
+        const expectedFinalMarker = backgroundScenario
+          ? "SHOGGOTH_BACKGROUND_OK"
+          : "SHOGGOTH_M0_AUTH_OK";
+        assert.equal(
+          commandCompleted?.params?.item?.aggregatedOutput?.includes(expectedToolMarker),
+          true,
+        );
+        assert.equal(
+          agentText.includes(expectedFinalMarker),
+          true,
+          "tool smoke final marker is missing",
+        );
         const unavailableWarnings = rpc.notifications.filter(
-          (event) => event.method === "warning" && String(event.params?.message ?? "").includes("Code Mode is unavailable"),
+          (event) =>
+            event.method === "warning" &&
+            String(event.params?.message ?? "").includes("Code Mode is unavailable"),
         );
         assert.equal(unavailableWarnings.length, 0, "Code Mode host reported unavailable");
         codeModeHostObserved = await hasDescendantProcessNamed(child.pid, "codex-code-mode-host");
@@ -586,9 +761,18 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
     }
 
     methods.push("thread/start");
-    const thread = await rpc.request("thread/start", { cwd: REPO_ROOT, approvalPolicy: "never", sandbox: "read-only", ephemeral: true });
+    const thread = await rpc.request("thread/start", {
+      cwd: REPO_ROOT,
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      ephemeral: true,
+    });
     assert.equal(typeof thread?.thread?.id, "string");
-    assert.equal(Number.isSafeInteger(controllerPid) && controllerPid > 1, true, "fake service requires controller PID");
+    assert.equal(
+      Number.isSafeInteger(controllerPid) && controllerPid > 1,
+      true,
+      "fake service requires controller PID",
+    );
     methods.push("turn/start");
     const completedPromise = rpc.waitFor("turn/completed");
     let completedBeforeControllerExit = false;
@@ -605,15 +789,27 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
     });
     const turn = await turnPromise;
     assert.equal(typeof turn?.turn?.id, "string");
-    await writeFile(path.join(scratchPath, "turn-started"), `${turn.turn.id}\n`, { flag: "wx", mode: 0o600 });
+    await writeFile(path.join(scratchPath, "turn-started"), `${turn.turn.id}\n`, {
+      flag: "wx",
+      mode: 0o600,
+    });
     await waitUntil(() => !isAlive(controllerPid), 5_000, "controller exit observation");
-    assert.equal(completedBeforeControllerExit, false, "fake turn completed before controller exited");
+    assert.equal(
+      completedBeforeControllerExit,
+      false,
+      "fake turn completed before controller exited",
+    );
     const completedOutcome = await completedOutcomePromise;
     if (completedOutcome.error) throw completedOutcome.error;
     const completed = completedOutcome.value;
     const delta = rpc.notifications.find((event) => event.method === "item/agentMessage/delta");
-    const toolCall = rpc.notifications.find((event) => event.method === "item/started" && event.params?.item?.type === "commandExecution");
-    const toolResult = rpc.notifications.find((event) => event.method === "item/completed" && event.params?.item?.type === "commandExecution");
+    const toolCall = rpc.notifications.find(
+      (event) => event.method === "item/started" && event.params?.item?.type === "commandExecution",
+    );
+    const toolResult = rpc.notifications.find(
+      (event) =>
+        event.method === "item/completed" && event.params?.item?.type === "commandExecution",
+    );
     assert.equal(delta?.params?.delta, "background-complete");
     assert.equal(toolCall?.params?.item?.status, "inProgress");
     assert.equal(toolResult?.params?.item?.status, "completed");
@@ -625,7 +821,13 @@ async function runService(mode, scratchPath, resultPath, runtimePath, controller
       servicePid: process.pid,
       appServerPid: child.pid,
       protocol: { methods },
-      evidence: { controllerExitObserved: true, streamingDelta: delta.params.delta, toolCall: toolCall.params.item.command, toolResult: toolResult.params.item.aggregatedOutput, turnStatus: completed.params.turn.status },
+      evidence: {
+        controllerExitObserved: true,
+        streamingDelta: delta.params.delta,
+        toolCall: toolCall.params.item.command,
+        toolResult: toolResult.params.item.aggregatedOutput,
+        turnStatus: completed.params.turn.status,
+      },
     });
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) {
@@ -658,7 +860,10 @@ async function runFakeAppServer(behavior, scratchPath) {
             detached: false,
             stdio: "ignore",
           });
-          await writeFile(path.join(scratchPath, "grandchild.pid"), `${descendant.pid}\n`, { flag: "wx", mode: 0o600 });
+          await writeFile(path.join(scratchPath, "grandchild.pid"), `${descendant.pid}\n`, {
+            flag: "wx",
+            mode: 0o600,
+          });
           descendant.unref();
           continue;
         }
@@ -691,16 +896,55 @@ async function runFakeAppServer(behavior, scratchPath) {
       } else if (request.method === "initialized") {
         if (Object.hasOwn(request, "id")) throw new Error("initialized must be a notification");
       } else if (request.method === "thread/start") {
-        writeJsonLine({ id: request.id, result: { thread: { id: "thread-m0" }, model: "fake", modelProvider: "fake" } });
+        writeJsonLine({
+          id: request.id,
+          result: { thread: { id: "thread-m0" }, model: "fake", modelProvider: "fake" },
+        });
       } else if (request.method === "turn/start") {
         if (behavior === "turn-timeout") continue;
-        writeJsonLine({ id: request.id, result: { turn: { id: "turn-m0", status: "inProgress" } } });
+        writeJsonLine({
+          id: request.id,
+          result: { turn: { id: "turn-m0", status: "inProgress" } },
+        });
         await delay(behavior === "trailing-malformed" ? 10 : 450);
         const base = { threadId: "thread-m0", turnId: "turn-m0" };
-        writeJsonLine({ method: "item/agentMessage/delta", params: { ...base, itemId: "message-m0", delta: "background-complete" } });
-        writeJsonLine({ method: "item/started", params: { ...base, item: { id: "tool-m0", type: "commandExecution", command: "printf spike", status: "inProgress" } } });
-        writeJsonLine({ method: "item/completed", params: { ...base, item: { id: "tool-m0", type: "commandExecution", command: "printf spike", status: "completed", aggregatedOutput: "spike-tool-result", exitCode: 0 } } });
-        writeJsonLine({ method: "turn/completed", params: { threadId: "thread-m0", turn: { id: "turn-m0", status: "completed", items: [] } } });
+        writeJsonLine({
+          method: "item/agentMessage/delta",
+          params: { ...base, itemId: "message-m0", delta: "background-complete" },
+        });
+        writeJsonLine({
+          method: "item/started",
+          params: {
+            ...base,
+            item: {
+              id: "tool-m0",
+              type: "commandExecution",
+              command: "printf spike",
+              status: "inProgress",
+            },
+          },
+        });
+        writeJsonLine({
+          method: "item/completed",
+          params: {
+            ...base,
+            item: {
+              id: "tool-m0",
+              type: "commandExecution",
+              command: "printf spike",
+              status: "completed",
+              aggregatedOutput: "spike-tool-result",
+              exitCode: 0,
+            },
+          },
+        });
+        writeJsonLine({
+          method: "turn/completed",
+          params: {
+            threadId: "thread-m0",
+            turn: { id: "turn-m0", status: "completed", items: [] },
+          },
+        });
         if (behavior === "trailing-malformed") {
           process.stdout.write("{unterminated-json");
           return;
@@ -714,12 +958,16 @@ async function runFakeAppServer(behavior, scratchPath) {
 
 async function runController(scratchPath, resultPath, behavior = "", handshakeTimeoutMs = 5_000) {
   const pidPath = path.join(scratchPath, "service.pid");
-  const child = spawn(process.execPath, [SCRIPT_PATH, "--service", "fake", scratchPath, resultPath, "", String(process.pid), behavior], {
-    cwd: REPO_ROOT,
-    detached: true,
-    env: { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() },
-    stdio: "ignore",
-  });
+  const child = spawn(
+    process.execPath,
+    [SCRIPT_PATH, "--service", "fake", scratchPath, resultPath, "", String(process.pid), behavior],
+    {
+      cwd: REPO_ROOT,
+      detached: true,
+      env: { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() },
+      stdio: "ignore",
+    },
+  );
   let handedOff = false;
   try {
     await writeFile(pidPath, `${child.pid}\n`, { flag: "wx", mode: 0o600 });
@@ -733,11 +981,15 @@ async function runController(scratchPath, resultPath, behavior = "", handshakeTi
       "service turn start handshake",
     );
     let completed = true;
-    try { await access(resultPath); } catch (error) {
+    try {
+      await access(resultPath);
+    } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       completed = false;
     }
-    process.stdout.write(`${JSON.stringify({ servicePid: child.pid, turnStartedBeforeControllerExit: true, completedBeforeControllerExit: completed })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ servicePid: child.pid, turnStartedBeforeControllerExit: true, completedBeforeControllerExit: completed })}\n`,
+    );
     handedOff = true;
   } finally {
     if (!handedOff) {
@@ -751,17 +1003,35 @@ async function runController(scratchPath, resultPath, behavior = "", handshakeTi
 async function runAuthenticatedController(scratchPath, resultPath, runtimePath, authHome) {
   const child = spawn(
     process.execPath,
-    [SCRIPT_PATH, "--service", "authenticated", scratchPath, resultPath, runtimePath, String(process.pid), "", authHome, "background"],
+    [
+      SCRIPT_PATH,
+      "--service",
+      "authenticated",
+      scratchPath,
+      resultPath,
+      runtimePath,
+      String(process.pid),
+      "",
+      authHome,
+      "background",
+    ],
     {
       cwd: REPO_ROOT,
       detached: true,
-      env: { HOME: process.env.HOME ?? path.dirname(authHome), PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() },
+      env: {
+        HOME: process.env.HOME ?? path.dirname(authHome),
+        PATH: process.env.PATH ?? "",
+        TMPDIR: process.env.TMPDIR ?? tmpdir(),
+      },
       stdio: "ignore",
     },
   );
   let handedOff = false;
   try {
-    await writeFile(path.join(scratchPath, "service.pid"), `${child.pid}\n`, { flag: "wx", mode: 0o600 });
+    await writeFile(path.join(scratchPath, "service.pid"), `${child.pid}\n`, {
+      flag: "wx",
+      mode: 0o600,
+    });
     child.unref();
     await waitUntil(
       async () => {
@@ -772,11 +1042,15 @@ async function runAuthenticatedController(scratchPath, resultPath, runtimePath, 
       "authenticated turn start handshake",
     );
     let completedBeforeControllerExit = true;
-    try { await access(resultPath); } catch (error) {
+    try {
+      await access(resultPath);
+    } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       completedBeforeControllerExit = false;
     }
-    process.stdout.write(`${JSON.stringify({ servicePid: child.pid, turnStartedBeforeControllerExit: true, completedBeforeControllerExit })}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ servicePid: child.pid, turnStartedBeforeControllerExit: true, completedBeforeControllerExit })}\n`,
+    );
     handedOff = true;
   } finally {
     if (!handedOff) {
@@ -804,9 +1078,14 @@ async function verifyControllerFailureCleanup() {
   await chmod(scratchPath, 0o700);
   const resultPath = path.join(scratchPath, "result.json");
   try {
-    const controller = await spawnCaptured(["--test-controller-failure", scratchPath, resultPath], 5_000);
+    const controller = await spawnCaptured(
+      ["--test-controller-failure", scratchPath, resultPath],
+      5_000,
+    );
     assert.notEqual(controller.code, 0, "controller handshake failure must fail closed");
-    const servicePid = Number((await readFile(path.join(scratchPath, "service.pid"), "utf8")).trim());
+    const servicePid = Number(
+      (await readFile(path.join(scratchPath, "service.pid"), "utf8")).trim(),
+    );
     assert.equal(isAlive(servicePid), false, "failed controller must stop its detached Service");
     await assert.rejects(access(resultPath), { code: "ENOENT" });
   } finally {
@@ -833,12 +1112,19 @@ async function verifyForcedGroupCleanup() {
     assert.equal(isAlive(servicePid), true);
     assert.equal(isAlive(appServerPid), true);
     terminatePid(servicePid);
-    await waitUntil(() => !isAlive(servicePid) && !isAlive(appServerPid), 5_000, "forced process-group cleanup");
+    await waitUntil(
+      () => !isAlive(servicePid) && !isAlive(appServerPid),
+      5_000,
+      "forced process-group cleanup",
+    );
     await assert.rejects(access(resultPath), { code: "ENOENT" });
   } finally {
     if (isAlive(servicePid)) terminatePid(servicePid);
     if (isAlive(appServerPid)) {
-      try { process.kill(appServerPid, "SIGKILL"); } catch (error) {
+      try {
+        process.kill(appServerPid, "SIGKILL");
+      } catch (error) {
+        // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
         if (error?.code !== "ESRCH") throw error;
       }
     }
@@ -847,24 +1133,54 @@ async function verifyForcedGroupCleanup() {
 }
 
 async function verifyProtocolFailures() {
-  for (const behavior of ["timeout", "malformed", "stdout-limit", "stderr-limit", "wrong-id", "bad-server-request", "fractional-server-request", "fork-descendant", "turn-timeout", "trailing-malformed"]) {
+  for (const behavior of [
+    "timeout",
+    "malformed",
+    "stdout-limit",
+    "stderr-limit",
+    "wrong-id",
+    "bad-server-request",
+    "fractional-server-request",
+    "fork-descendant",
+    "turn-timeout",
+    "trailing-malformed",
+  ]) {
     const scratchPath = await mkdtemp(path.join(tmpdir(), `shoggoth-codex-spike-${behavior}-`));
     await chmod(scratchPath, 0o700);
     const resultPath = path.join(scratchPath, "result.json");
     try {
       const service = await spawnCaptured(
-        ["--service", "fake", scratchPath, resultPath, "", ["turn-timeout", "trailing-malformed"].includes(behavior) ? "2147483647" : "", behavior],
+        [
+          "--service",
+          "fake",
+          scratchPath,
+          resultPath,
+          "",
+          ["turn-timeout", "trailing-malformed"].includes(behavior) ? "2147483647" : "",
+          behavior,
+        ],
         5_000,
       );
       assert.notEqual(service.code, 0, `${behavior} must fail the service`);
-      const appServerPid = Number((await readFile(path.join(scratchPath, "app-server.pid"), "utf8")).trim());
+      const appServerPid = Number(
+        (await readFile(path.join(scratchPath, "app-server.pid"), "utf8")).trim(),
+      );
       await waitUntil(() => !isAlive(appServerPid), 2_000, `${behavior} app-server cleanup`);
       if (behavior === "fork-descendant") {
-        const descendantPid = Number((await readFile(path.join(scratchPath, "grandchild.pid"), "utf8")).trim());
-        await waitUntil(() => !isAlive(descendantPid), 2_000, "forked app-server descendant cleanup");
+        const descendantPid = Number(
+          (await readFile(path.join(scratchPath, "grandchild.pid"), "utf8")).trim(),
+        );
+        await waitUntil(
+          () => !isAlive(descendantPid),
+          2_000,
+          "forked app-server descendant cleanup",
+        );
       }
       await assert.rejects(access(resultPath), { code: "ENOENT" });
-      assert.equal((await readdir(scratchPath)).some((name) => name.startsWith("result.json.tmp-")), false);
+      assert.equal(
+        (await readdir(scratchPath)).some((name) => name.startsWith("result.json.tmp-")),
+        false,
+      );
     } finally {
       await cleanupService(scratchPath);
       await rm(scratchPath, { recursive: true, force: true });
@@ -876,8 +1192,9 @@ function verifySafetyHelpers() {
   const opaqueToken = "opaque-secret-value-that-must-never-escape";
   assert.throws(
     () => requireNoAuthToken({ authToken: opaqueToken }),
-    (error) => error.message === "authenticated smoke received an unexpected token"
-      && !error.message.includes(opaqueToken),
+    (error) =>
+      error.message === "authenticated smoke received an unexpected token" &&
+      !error.message.includes(opaqueToken),
   );
   assert.equal(safeRpcError({ code: 500, message: opaqueToken }).includes(opaqueToken), false);
   assert.equal(
@@ -885,18 +1202,40 @@ function verifySafetyHelpers() {
     false,
   );
   assert.equal(
-    safeServiceFailure({ code: 1, signal: null, stderr: "reasoning smoke did not return the expected answer" }).includes("category=reasoning-answer"),
+    safeServiceFailure({
+      code: 1,
+      signal: null,
+      stderr: "reasoning smoke did not return the expected answer",
+    }).includes("category=reasoning-answer"),
     true,
   );
 
   const turnId = "turn-target";
-  const evidence = collectTurnEvidence([
-    { method: "item/agentMessage/delta", params: { turnId: "other", itemId: "message-other", delta: "ignore" } },
-    { method: "item/agentMessage/delta", params: { turnId, itemId: "message-a", delta: "SHOGGOTH_" } },
-    { method: "item/agentMessage/delta", params: { turnId, itemId: "message-a", delta: "M0_TEXT_OK" } },
-    { method: "item/reasoning/textDelta", params: { turnId, itemId: "reasoning-a", delta: "753" } },
-    { method: "item/started", params: { turnId, item: { id: "command-a", type: "commandExecution" } } },
-  ], turnId);
+  const evidence = collectTurnEvidence(
+    [
+      {
+        method: "item/agentMessage/delta",
+        params: { turnId: "other", itemId: "message-other", delta: "ignore" },
+      },
+      {
+        method: "item/agentMessage/delta",
+        params: { turnId, itemId: "message-a", delta: "SHOGGOTH_" },
+      },
+      {
+        method: "item/agentMessage/delta",
+        params: { turnId, itemId: "message-a", delta: "M0_TEXT_OK" },
+      },
+      {
+        method: "item/reasoning/textDelta",
+        params: { turnId, itemId: "reasoning-a", delta: "753" },
+      },
+      {
+        method: "item/started",
+        params: { turnId, item: { id: "command-a", type: "commandExecution" } },
+      },
+    ],
+    turnId,
+  );
   assert.deepEqual(evidence.agentMessages, new Map([["message-a", "SHOGGOTH_M0_TEXT_OK"]]));
   assert.equal(evidence.reasoningEvents.length, 1);
   assert.equal(evidence.commandEvents.length, 1);
@@ -913,16 +1252,36 @@ async function runOfflineRegression() {
     assert.equal(handoff.turnStartedBeforeControllerExit, true);
     assert.equal(handoff.completedBeforeControllerExit, false);
     assert.equal(isAlive(handoff.servicePid), true, "service must outlive controller");
-    const persisted = await waitUntil(async () => JSON.parse(await readFile(resultPath, "utf8")), TIMEOUT_MS, "background result");
-    assert.deepEqual(persisted.protocol.methods, ["initialize", "initialized", "thread/start", "turn/start"]);
-    assert.deepEqual(persisted.evidence, { controllerExitObserved: true, streamingDelta: "background-complete", toolCall: "printf spike", toolResult: "spike-tool-result", turnStatus: "completed" });
+    const persisted = await waitUntil(
+      async () => JSON.parse(await readFile(resultPath, "utf8")),
+      TIMEOUT_MS,
+      "background result",
+    );
+    assert.deepEqual(persisted.protocol.methods, [
+      "initialize",
+      "initialized",
+      "thread/start",
+      "turn/start",
+    ]);
+    assert.deepEqual(persisted.evidence, {
+      controllerExitObserved: true,
+      streamingDelta: "background-complete",
+      toolCall: "printf spike",
+      toolResult: "spike-tool-result",
+      turnStatus: "completed",
+    });
     await waitUntil(() => !isAlive(handoff.servicePid), 5_000, "service exit");
     assert.equal(isAlive(persisted.appServerPid), false, "app-server must exit with service");
     await verifyForcedGroupCleanup();
     await verifyControllerFailureCleanup();
     await verifyProtocolFailures();
     verifySafetyHelpers();
-    return { ok: true, mode: "offline-regression", controllerExitedBeforeCompletion: true, ...persisted.evidence };
+    return {
+      ok: true,
+      mode: "offline-regression",
+      controllerExitedBeforeCompletion: true,
+      ...persisted.evidence,
+    };
   } finally {
     await cleanupService(scratchPath);
     await rm(scratchPath, { recursive: true, force: true });
@@ -932,14 +1291,25 @@ async function runOfflineRegression() {
 
 async function runtimeForCurrentPlatform(scratchPath) {
   const manifest = JSON.parse(await readFile(MANIFEST_PATH, "utf8"));
-  assert.equal(manifest.runtime?.version, "0.170.0", "M0 real smoke must stay pinned to Codex 0.170.0");
-  const platform = process.platform === "darwin"
-    ? process.arch === "arm64" ? "darwin-arm64" : process.arch === "x64" ? "darwin-x64" : null
-    : null;
-  if (!platform || !manifest.platforms?.[platform]) throw new Error("real smoke only supports pinned macOS platforms");
-  const expectedDestination = process.arch === "arm64"
-    ? ".vendor/codex/arm64/package/bin/codex"
-    : ".vendor/codex/x64/package/bin/codex";
+  assert.equal(
+    manifest.runtime?.version,
+    "0.170.0",
+    "M0 real smoke must stay pinned to Codex 0.170.0",
+  );
+  const platform =
+    process.platform === "darwin"
+      ? process.arch === "arm64"
+        ? "darwin-arm64"
+        : process.arch === "x64"
+          ? "darwin-x64"
+          : null
+      : null;
+  if (!platform || !manifest.platforms?.[platform])
+    throw new Error("real smoke only supports pinned macOS platforms");
+  const expectedDestination =
+    process.arch === "arm64"
+      ? ".vendor/codex/arm64/package/bin/codex"
+      : ".vendor/codex/x64/package/bin/codex";
   assert.equal(manifest.platforms[platform].destination, expectedDestination);
   const runtimePath = path.resolve(REPO_ROOT, manifest.platforms[platform].destination);
   const runtimeLinkStat = await lstat(runtimePath);
@@ -947,7 +1317,11 @@ async function runtimeForCurrentPlatform(scratchPath) {
   const repoRealPath = await realpath(REPO_ROOT);
   const runtimeRealPath = await realpath(runtimePath);
   const runtimeRelativePath = path.relative(repoRealPath, runtimeRealPath);
-  assert.equal(runtimeRelativePath.startsWith("..") || path.isAbsolute(runtimeRelativePath), false, "runtime escaped repository");
+  assert.equal(
+    runtimeRelativePath.startsWith("..") || path.isAbsolute(runtimeRelativePath),
+    false,
+    "runtime escaped repository",
+  );
   const runtimeStat = await stat(runtimeRealPath);
   assert.equal(runtimeStat.isFile(), true);
   assert.equal((runtimeStat.mode & 0o111) !== 0, true);
@@ -957,7 +1331,11 @@ async function runtimeForCurrentPlatform(scratchPath) {
   assert.equal(hostLinkStat.isSymbolicLink(), false, "Code Mode host must not be a symlink");
   const hostRealPath = await realpath(hostPath);
   const hostRelativePath = path.relative(repoRealPath, hostRealPath);
-  assert.equal(hostRelativePath.startsWith("..") || path.isAbsolute(hostRelativePath), false, "Code Mode host escaped repository");
+  assert.equal(
+    hostRelativePath.startsWith("..") || path.isAbsolute(hostRelativePath),
+    false,
+    "Code Mode host escaped repository",
+  );
   const hostStat = await stat(hostRealPath);
   assert.equal(hostStat.isFile(), true, "Code Mode host must be a regular file");
   assert.equal((hostStat.mode & 0o111) !== 0, true, "Code Mode host must be executable");
@@ -966,7 +1344,12 @@ async function runtimeForCurrentPlatform(scratchPath) {
   await chmod(versionHome, 0o700);
   const checked = await captureCommand(runtimeRealPath, ["--version"], {
     cwd: REPO_ROOT,
-    env: { CODEX_HOME: versionHome, HOME: scratchPath, PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR ?? tmpdir() },
+    env: {
+      CODEX_HOME: versionHome,
+      HOME: scratchPath,
+      PATH: process.env.PATH ?? "",
+      TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    },
   });
   assert.equal(checked.code, 0, "runtime version check failed");
   const version = checked.stdout.trim();
@@ -975,14 +1358,20 @@ async function runtimeForCurrentPlatform(scratchPath) {
 }
 
 async function validateChatGptAuthHome() {
-  const authHome = path.resolve(process.env.CODEX_HOME ?? path.join(process.env.HOME ?? "", ".codex"));
+  const authHome = path.resolve(
+    process.env.CODEX_HOME ?? path.join(process.env.HOME ?? "", ".codex"),
+  );
   const authHomeStat = await lstat(authHome);
   assert.equal(authHomeStat.isDirectory(), true, "CODEX_HOME must be a directory");
   assert.equal(authHomeStat.isSymbolicLink(), false, "CODEX_HOME must not be a symlink");
   const authFileStat = await lstat(path.join(authHome, "auth.json"));
   assert.equal(authFileStat.isFile(), true, "ChatGPT auth file is unavailable");
   assert.equal(authFileStat.isSymbolicLink(), false, "ChatGPT auth file must not be a symlink");
-  assert.equal((authFileStat.mode & 0o077) === 0, true, "ChatGPT auth file permissions are too broad");
+  assert.equal(
+    (authFileStat.mode & 0o077) === 0,
+    true,
+    "ChatGPT auth file permissions are too broad",
+  );
   return authHome;
 }
 
@@ -992,14 +1381,31 @@ async function runRealSmoke() {
   const resultPath = path.join(scratchPath, "result.json");
   try {
     const { runtimePath, version } = await runtimeForCurrentPlatform(scratchPath);
-    const service = await spawnCaptured(["--service", "real", scratchPath, resultPath, runtimePath], REAL_TIMEOUT_MS);
-    assert.equal(service.code, 0, `real service failed: ${service.stderr.slice(0, 500).replaceAll(scratchPath, "<scratch>")}`);
+    const service = await spawnCaptured(
+      ["--service", "real", scratchPath, resultPath, runtimePath],
+      REAL_TIMEOUT_MS,
+    );
+    assert.equal(
+      service.code,
+      0,
+      `real service failed: ${service.stderr.slice(0, 500).replaceAll(scratchPath, "<scratch>")}`,
+    );
     const result = JSON.parse(await readFile(resultPath, "utf8"));
     assert.equal(result.protocol.initialized, true);
     assert.equal(result.auth.tokenReturned, false);
     assert.equal(result.threadStart.observed, true);
-    assert.equal(result.threadStart.accepted, true, result.threadStart.error ?? "real thread/start was not accepted");
-    return { ok: true, mode: "real-smoke", runtime: version, ...result.auth, threadStart: result.threadStart };
+    assert.equal(
+      result.threadStart.accepted,
+      true,
+      result.threadStart.error ?? "real thread/start was not accepted",
+    );
+    return {
+      ok: true,
+      mode: "real-smoke",
+      runtime: version,
+      ...result.auth,
+      threadStart: result.threadStart,
+    };
   } finally {
     await rm(scratchPath, { recursive: true, force: true });
     await assert.rejects(access(scratchPath), { code: "ENOENT" });
@@ -1014,7 +1420,17 @@ async function runAuthenticatedSmoke(authScenario = "tool") {
     const authHome = await validateChatGptAuthHome();
     const { runtimePath, version } = await runtimeForCurrentPlatform(scratchPath);
     const service = await spawnCaptured(
-      ["--service", "authenticated", scratchPath, resultPath, runtimePath, "", "", authHome, authScenario],
+      [
+        "--service",
+        "authenticated",
+        scratchPath,
+        resultPath,
+        runtimePath,
+        "",
+        "",
+        authHome,
+        authScenario,
+      ],
       AUTH_TIMEOUT_MS + 15_000,
     );
     if (service.code !== 0) throw new Error(safeServiceFailure(service));
@@ -1028,11 +1444,12 @@ async function runAuthenticatedSmoke(authScenario = "tool") {
     assert.equal(result.evidence.turnStatus, "completed");
     return {
       ok: true,
-      mode: authScenario === "text-only"
-        ? "authenticated-text-smoke"
-        : authScenario === "reasoning"
-          ? "authenticated-reasoning-smoke"
-          : "authenticated-smoke",
+      mode:
+        authScenario === "text-only"
+          ? "authenticated-text-smoke"
+          : authScenario === "reasoning"
+            ? "authenticated-reasoning-smoke"
+            : "authenticated-smoke",
       runtime: version,
       authMethod: result.auth.authMethod,
       model: result.model,
@@ -1092,21 +1509,47 @@ const [role, ...args] = process.argv.slice(2);
 if (role === "--fake-app-server") {
   await runFakeAppServer(args[0], args[1]);
 } else if (role === "--service") {
-  const [mode, scratchPath, resultPath, runtimePath, controllerPidRaw, behavior, authHome, authScenario] = args;
-  if (!["fake", "real", "authenticated"].includes(mode) || !path.isAbsolute(scratchPath) || !path.isAbsolute(resultPath)) throw new Error("invalid service arguments");
+  const [
+    mode,
+    scratchPath,
+    resultPath,
+    runtimePath,
+    controllerPidRaw,
+    behavior,
+    authHome,
+    authScenario,
+  ] = args;
+  if (
+    !["fake", "real", "authenticated"].includes(mode) ||
+    !path.isAbsolute(scratchPath) ||
+    !path.isAbsolute(resultPath)
+  )
+    throw new Error("invalid service arguments");
   const controllerPid = controllerPidRaw ? Number(controllerPidRaw) : undefined;
-  await runService(mode, scratchPath, resultPath, runtimePath, controllerPid, behavior, authHome, authScenario);
+  await runService(
+    mode,
+    scratchPath,
+    resultPath,
+    runtimePath,
+    controllerPid,
+    behavior,
+    authHome,
+    authScenario,
+  );
 } else if (role === "--test-controller") {
   const [scratchPath, resultPath] = args;
-  if (!path.isAbsolute(scratchPath) || !path.isAbsolute(resultPath)) throw new Error("invalid controller arguments");
+  if (!path.isAbsolute(scratchPath) || !path.isAbsolute(resultPath))
+    throw new Error("invalid controller arguments");
   await runController(scratchPath, resultPath);
 } else if (role === "--test-controller-failure") {
   const [scratchPath, resultPath] = args;
-  if (!path.isAbsolute(scratchPath) || !path.isAbsolute(resultPath)) throw new Error("invalid controller arguments");
+  if (!path.isAbsolute(scratchPath) || !path.isAbsolute(resultPath))
+    throw new Error("invalid controller arguments");
   await runController(scratchPath, resultPath, "timeout", 100);
 } else if (role === "--test-auth-controller") {
   const [scratchPath, resultPath, runtimePath, authHome] = args;
-  if (![scratchPath, resultPath, runtimePath, authHome].every(path.isAbsolute)) throw new Error("invalid authenticated controller arguments");
+  if (![scratchPath, resultPath, runtimePath, authHome].every(path.isAbsolute))
+    throw new Error("invalid authenticated controller arguments");
   await runAuthenticatedController(scratchPath, resultPath, runtimePath, authHome);
 } else if (role === "--real-smoke") {
   console.log(JSON.stringify(await runRealSmoke()));

@@ -22,16 +22,37 @@ const MAX_RESPONSE_ID_RESERVATION = "\u0001".repeat(256);
 const CRON_RUN_KINDS = new Set(["schedule", "manual", "retry"]);
 
 const KANBAN_STORE_METHODS = Object.freeze([
-  "listBoards", "getBoard", "createBoard", "updateBoard",
-  "listCards", "getCard", "createCard", "updateCard", "setCardStatus", "setCardArchived",
-  "listComments", "getComment", "addComment", "listAttachments", "listArtifacts", "listAuditEvents",
-  "listCardRunLinks", "getCardRunLinkByRunId",
+  "listBoards",
+  "getBoard",
+  "createBoard",
+  "updateBoard",
+  "listCards",
+  "getCard",
+  "createCard",
+  "updateCard",
+  "setCardStatus",
+  "setCardArchived",
+  "listComments",
+  "getComment",
+  "addComment",
+  "listAttachments",
+  "listArtifacts",
+  "listAuditEvents",
+  "listCardRunLinks",
+  "getCardRunLinkByRunId",
 ]);
 const KANBAN_RUN_SERVICE_METHODS = Object.freeze([
-  "dispatchCard", "retryCard", "completeCardManually",
+  "dispatchCard",
+  "retryCard",
+  "completeCardManually",
 ]);
 const CRON_STORE_METHODS = Object.freeze([
-  "listJobs", "getJob", "createJob", "updateJobDerived", "deleteJob", "setJobEnabledDerived",
+  "listJobs",
+  "getJob",
+  "createJob",
+  "updateJobDerived",
+  "deleteJob",
+  "setJobEnabledDerived",
 ]);
 const CRON_SCHEDULER_METHODS = Object.freeze(["tick", "triggerJob", "retryRun"]);
 const WORK_DISPATCHER_METHODS = Object.freeze(["getRun", "listRuns"]);
@@ -43,14 +64,21 @@ function requireMethods(value, methods, name) {
 }
 
 function ownDataObject(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Reflect.ownKeys(value).some((key) => typeof key !== "string")
+  )
+    return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
+    return (
+      descriptor?.enumerable === true &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      descriptor.value !== undefined
+    );
   });
 }
 
@@ -98,14 +126,18 @@ function stableJson(value, ancestors = new Set()) {
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      if (Object.keys(value).length !== value.length) throw internalError("DOMAIN_RESPONSE_INVALID");
+      if (Object.keys(value).length !== value.length)
+        throw internalError("DOMAIN_RESPONSE_INVALID");
       return `[${value.map((item) => stableJson(item, ancestors)).join(",")}]`;
     }
     if (!ownDataObject(value)) throw internalError("DOMAIN_RESPONSE_INVALID");
-    return `{${Object.keys(value).sort().map((key) => {
-      const item = Object.getOwnPropertyDescriptor(value, key).value;
-      return `${JSON.stringify(key)}:${stableJson(item, ancestors)}`;
-    }).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => {
+        const item = Object.getOwnPropertyDescriptor(value, key).value;
+        return `${JSON.stringify(key)}:${stableJson(item, ancestors)}`;
+      })
+      .join(",")}}`;
   } finally {
     ancestors.delete(value);
   }
@@ -122,8 +154,18 @@ function dtoContentMeta(content) {
 function cardDto(value) {
   if (!ownDataObject(value)) return value;
   const {
-    id, boardId, profileId, title, body, status, position, archivedAt,
-    completionRequest, completion, createdAt, updatedAt,
+    id,
+    boardId,
+    profileId,
+    title,
+    body,
+    status,
+    position,
+    archivedAt,
+    completionRequest,
+    completion,
+    createdAt,
+    updatedAt,
   } = value;
   return {
     id,
@@ -157,9 +199,21 @@ function commentDto(value) {
 function cronJobDto(value, systemManaged = false) {
   if (!ownDataObject(value)) return value;
   const {
-    id, name, enabled, profileId, prompt, workspace, schedule,
-    misfirePolicy, maxCatchUp, overlapPolicy, threadPolicy, threadId,
-    nextRunAt, createdAt, updatedAt,
+    id,
+    name,
+    enabled,
+    profileId,
+    prompt,
+    workspace,
+    schedule,
+    misfirePolicy,
+    maxCatchUp,
+    overlapPolicy,
+    threadPolicy,
+    threadId,
+    nextRunAt,
+    createdAt,
+    updatedAt,
   } = value;
   return {
     id,
@@ -171,7 +225,8 @@ function cronJobDto(value, systemManaged = false) {
     ...(systemManaged ? { systemManaged: true } : {}),
     ...(value.groupDelivery ? { deliveryTarget: "group" } : {}),
     ...(value.watch !== undefined || value.groupDelivery?.watch
-      ? { watch: value.watch ?? value.groupDelivery.watch } : {}),
+      ? { watch: value.watch ?? value.groupDelivery.watch }
+      : {}),
     ...(value.modelSelection === undefined ? {} : { modelSelection: value.modelSelection }),
     workspace,
     schedule,
@@ -201,8 +256,10 @@ class NativeDomainServiceController {
     if (typeof options.getDomainAvailability !== "function") {
       throw new TypeError("NativeDomainServiceController 需要 getDomainAvailability");
     }
-    if (options.onFatalDomainError !== undefined
-      && typeof options.onFatalDomainError !== "function") {
+    if (
+      options.onFatalDomainError !== undefined &&
+      typeof options.onFatalDomainError !== "function"
+    ) {
       throw new TypeError("NativeDomainServiceController onFatalDomainError 必须是函数");
     }
     if (options.describeCronRun !== undefined && typeof options.describeCronRun !== "function") {
@@ -218,7 +275,8 @@ class NativeDomainServiceController {
     // 由协议 helper 统一检查 secret 的字节下限；Controller 只保留私有副本。
     createDomainQueryCursorCodec({ secret: options.cursorSecret });
     this.cursorSecret = Buffer.isBuffer(options.cursorSecret)
-      ? Buffer.from(options.cursorSecret) : Buffer.from(options.cursorSecret, "utf8");
+      ? Buffer.from(options.cursorSecret)
+      : Buffer.from(options.cursorSecret, "utf8");
     this.kanbanStore = options.kanbanStore;
     this.kanbanRunService = options.kanbanRunService;
     this.cronStore = options.cronStore;
@@ -250,18 +308,26 @@ class NativeDomainServiceController {
     if (this.poisoned[domain]) throw this.poisoned[domain];
     try {
       this.#assertAvailable(domain);
-      if (["cron.job.update", "cron.job.delete", "cron.job.enabled.set", "cron.run.trigger", "cron.run.retry"].includes(method)
-        && this.isSystemCronJob(params.jobId)) throw internalError("CRON_SYSTEM_MANAGED");
+      if (
+        [
+          "cron.job.update",
+          "cron.job.delete",
+          "cron.job.enabled.set",
+          "cron.run.trigger",
+          "cron.run.retry",
+        ].includes(method) &&
+        this.isSystemCronJob(params.jobId)
+      )
+        throw internalError("CRON_SYSTEM_MANAGED");
       const rawResult = await this.#route(method, params, groupDelivery);
       return validateDomainServiceResult(method, rawResult, params);
     } catch (error) {
       const fatal = this.#isFatal(domain, error);
       let safeError = mapDomainServiceError(error, { method });
       if (fatal && safeError.code !== `${domain.toUpperCase()}_COMMIT_UNCERTAIN`) {
-        safeError = mapDomainServiceError(
-          internalError(`${domain.toUpperCase()}_UNAVAILABLE`),
-          { method },
-        );
+        safeError = mapDomainServiceError(internalError(`${domain.toUpperCase()}_UNAVAILABLE`), {
+          method,
+        });
       }
       if (fatal) this.#poison(domain, safeError);
       throw this.poisoned[domain] || safeError;
@@ -292,15 +358,21 @@ class NativeDomainServiceController {
     if (!codeProbe.ok || !committedProbe.ok || !poisonedProbe.ok) return true;
     const code = codeProbe.found && typeof codeProbe.value === "string" ? codeProbe.value : "";
     if (code === `${domain.toUpperCase()}_UNAVAILABLE`) return false;
-    if (committedProbe.value === true || poisonedProbe.value === true
-      || code.endsWith("COMMIT_UNCERTAIN") || code.endsWith("POISONED")) return true;
+    if (
+      committedProbe.value === true ||
+      poisonedProbe.value === true ||
+      code.endsWith("COMMIT_UNCERTAIN") ||
+      code.endsWith("POISONED")
+    )
+      return true;
     const store = domain === "kanban" ? this.kanbanStore : this.cronStore;
     const service = domain === "kanban" ? this.kanbanRunService : this.cronScheduler;
     const healthProbe = probeOwnDataValue(store, "commitUncertain");
     const poisonProbe = probeOwnDataValue(service, "poisonError");
     if (!healthProbe.ok || !poisonProbe.ok) return true;
-    return healthProbe.value === true
-      || poisonProbe.value !== null && poisonProbe.value !== undefined;
+    return (
+      healthProbe.value === true || (poisonProbe.value !== null && poisonProbe.value !== undefined)
+    );
   }
 
   #poison(domain, safeError) {
@@ -315,9 +387,9 @@ class NativeDomainServiceController {
   }
 
   #snapshotCursorCodec(method, entries) {
-    const ordered = [...entries].sort((left, right) => (
-      left.key < right.key ? -1 : left.key > right.key ? 1 : 0
-    ));
+    const ordered = [...entries].sort((left, right) =>
+      left.key < right.key ? -1 : left.key > right.key ? 1 : 0,
+    );
     const digest = crypto.createHash("sha256");
     digest.update(method, "utf8");
     for (const entry of ordered) {
@@ -326,8 +398,7 @@ class NativeDomainServiceController {
       digest.update("\0", "utf8");
       digest.update(stableJson(entry.item), "utf8");
     }
-    const secret = crypto.createHmac("sha256", this.cursorSecret)
-      .update(digest.digest()).digest();
+    const secret = crypto.createHmac("sha256", this.cursorSecret).update(digest.digest()).digest();
     return createDomainQueryCursorCodec({ secret });
   }
 
@@ -342,9 +413,11 @@ class NativeDomainServiceController {
     return validateDomainServiceResult(method, result, params);
   }
 
-  #stableEntries(items, project = (value) => value, key = (value) => (
-    stableTimestampKey(value.createdAt, value.id)
-  )) {
+  #stableEntries(
+    items,
+    project = (value) => value,
+    key = (value) => stableTimestampKey(value.createdAt, value.id),
+  ) {
     return items.map((value) => ({ key: key(value), item: project(value) }));
   }
 
@@ -360,16 +433,25 @@ class NativeDomainServiceController {
   }
 
   #authoritativeKanbanDispatch(method, params, dispatched) {
-    const initial = validateDomainServiceResult(method, {
-      ...dispatched,
-      card: cardDto(dispatched?.card),
-    }, params);
-    const runValue = requireEntity(
-      this.workDispatcher.getRun(initial.run.id), "WORK_RUN_NOT_FOUND",
+    const initial = validateDomainServiceResult(
+      method,
+      {
+        ...dispatched,
+        card: cardDto(dispatched?.card),
+      },
+      params,
     );
-    const cardValue = requireEntity(this.kanbanStore.getCard(params.cardId), "KANBAN_CARD_NOT_FOUND");
+    const runValue = requireEntity(
+      this.workDispatcher.getRun(initial.run.id),
+      "WORK_RUN_NOT_FOUND",
+    );
+    const cardValue = requireEntity(
+      this.kanbanStore.getCard(params.cardId),
+      "KANBAN_CARD_NOT_FOUND",
+    );
     const linkValue = requireEntity(
-      this.kanbanStore.getCardRunLinkByRunId(runValue.id), "STATE_CONFLICT",
+      this.kanbanStore.getCardRunLinkByRunId(runValue.id),
+      "STATE_CONFLICT",
     );
     return { run: runValue, card: cardDto(cardValue), link: linkValue };
   }
@@ -390,39 +472,63 @@ class NativeDomainServiceController {
 
   #listCronRuns(params) {
     if (!this.describeCronRun) throw internalError("CRON_UNAVAILABLE");
-    const job = requireEntity(this.cronStore.getJob(params.jobId) || this.cronStore.getJobTombstone?.(params.jobId), "CRON_JOB_NOT_FOUND");
+    const job = requireEntity(
+      this.cronStore.getJob(params.jobId) || this.cronStore.getJobTombstone?.(params.jobId),
+      "CRON_JOB_NOT_FOUND",
+    );
     const groupBound = this.cronStore.isGroupBoundJob?.(job.id) === true;
-    const runs = this.workDispatcher.listRuns({ source: "cron", sourceId: params.jobId })
+    const runs = this.workDispatcher
+      .listRuns({ source: "cron", sourceId: params.jobId })
       .filter((value) => value.source === "cron" && value.sourceId === params.jobId)
       .filter((value) => value.profileId === job.profileId)
       .filter((value) => params.status === null || value.status === params.status);
     const entries = runs.map((runValue) => {
       const description = this.describeCronRun(runValue);
       const cronOutput = this.getCronOutput(runValue);
-      if (!ownDataObject(description) || Object.keys(description).length !== 2
-        || !CRON_RUN_KINDS.has(description.kind)
-        || !Number.isSafeInteger(description.createdAt) || description.createdAt < 0) {
+      if (
+        !ownDataObject(description) ||
+        Object.keys(description).length !== 2 ||
+        !CRON_RUN_KINDS.has(description.kind) ||
+        !Number.isSafeInteger(description.createdAt) ||
+        description.createdAt < 0
+      ) {
         throw internalError("DOMAIN_RESPONSE_INVALID");
       }
-      const scheduleRecovery = params.includeScheduleRecovery === true && description.kind === "schedule"
-        ? this.cronStore.recovery?.get(runValue, description.createdAt) : null;
+      const scheduleRecovery =
+        params.includeScheduleRecovery === true && description.kind === "schedule"
+          ? this.cronStore.recovery?.get(runValue, description.createdAt)
+          : null;
       const sessionKey = this.getRunSessionKey(runValue);
-      const groupReply = job.groupDelivery && params.groupReplySinceMs !== undefined && runValue.status === "completed"
-        && runValue.finishedAt >= params.groupReplySinceMs && cronOutput?.disposition !== "silent"
-        ? this.getCronGroupReply({ target: job.groupDelivery, jobId: job.id, runId: runValue.id }) : null;
-      const failure = sessionKey && params.failureSinceMs !== undefined && runValue.errorCode
-        && ["failed", "interrupted", "canceled"].includes(runValue.status)
-        && (runValue.finishedAt ?? runValue.startedAt ?? description.createdAt) >= params.failureSinceMs
-        ? this.getCronFailure(runValue, sessionKey) : null;
+      const groupReply =
+        job.groupDelivery &&
+        params.groupReplySinceMs !== undefined &&
+        runValue.status === "completed" &&
+        runValue.finishedAt >= params.groupReplySinceMs &&
+        cronOutput?.disposition !== "silent"
+          ? this.getCronGroupReply({ target: job.groupDelivery, jobId: job.id, runId: runValue.id })
+          : null;
+      const failure =
+        sessionKey &&
+        params.failureSinceMs !== undefined &&
+        runValue.errorCode &&
+        ["failed", "interrupted", "canceled"].includes(runValue.status) &&
+        (runValue.finishedAt ?? runValue.startedAt ?? description.createdAt) >=
+          params.failureSinceMs
+          ? this.getCronFailure(runValue, sessionKey)
+          : null;
       return {
         key: stableTimestampKey(description.createdAt, runValue.id),
-        item: { run: runValue, kind: description.kind, createdAt: description.createdAt,
+        item: {
+          run: runValue,
+          kind: description.kind,
+          createdAt: description.createdAt,
           ...(scheduleRecovery ? { scheduleRecovery } : {}),
           ...(groupBound ? { deliveryTarget: "group" } : {}),
           ...(cronOutput ? { cronOutput } : {}),
           ...(groupReply ? { groupReply } : {}),
           ...(sessionKey ? { sessionKey } : {}),
-          ...(failure ? { failure } : {}) },
+          ...(failure ? { failure } : {}),
+        },
       };
     });
     return this.#page("cron.run.list", params, entries);
@@ -430,12 +536,15 @@ class NativeDomainServiceController {
 
   async #route(method, params, groupDelivery) {
     if (method === "kanban.board.list") {
-      const values = this.kanbanStore.listBoards()
+      const values = this.kanbanStore
+        .listBoards()
         .filter((value) => value.profileId === params.profileId);
       return this.#page(method, params, this.#stableEntries(values));
     }
     if (method === "kanban.board.get") {
-      return { board: requireEntity(this.kanbanStore.getBoard(params.boardId), "KANBAN_BOARD_NOT_FOUND") };
+      return {
+        board: requireEntity(this.kanbanStore.getBoard(params.boardId), "KANBAN_BOARD_NOT_FOUND"),
+      };
     }
     if (method === "kanban.board.create") {
       return { board: await this.kanbanStore.createBoard(params) };
@@ -444,14 +553,17 @@ class NativeDomainServiceController {
       return { board: await this.kanbanStore.updateBoard(params) };
     }
     if (method === "kanban.card.list") {
-      const values = this.kanbanStore.listCards({ boardId: params.boardId })
+      const values = this.kanbanStore
+        .listCards({ boardId: params.boardId })
         .filter((value) => params.status === null || value.status === params.status);
       return this.#page(method, params, this.#stableEntries(values, cardDto));
     }
     if (method === "kanban.card.get") {
-      return { card: cardDto(requireEntity(
-        this.kanbanStore.getCard(params.cardId), "KANBAN_CARD_NOT_FOUND",
-      )) };
+      return {
+        card: cardDto(
+          requireEntity(this.kanbanStore.getCard(params.cardId), "KANBAN_CARD_NOT_FOUND"),
+        ),
+      };
     }
     if (method === "kanban.card.body.read") {
       const value = requireEntity(this.kanbanStore.getCard(params.cardId), "KANBAN_CARD_NOT_FOUND");
@@ -464,29 +576,45 @@ class NativeDomainServiceController {
       return { card: cardDto(await this.kanbanStore.updateCard(params)) };
     }
     if (method === "kanban.card.status.set") {
-      return { card: cardDto(await this.kanbanStore.setCardStatus({
-        ...params,
-        actor: "human",
-        actorId: TRUSTED_LOCAL_ACTOR_ID,
-      })) };
+      return {
+        card: cardDto(
+          await this.kanbanStore.setCardStatus({
+            ...params,
+            actor: "human",
+            actorId: TRUSTED_LOCAL_ACTOR_ID,
+          }),
+        ),
+      };
     }
     if (method === "kanban.card.archived.set") {
-      return { card: cardDto(await this.kanbanStore.setCardArchived({
-        ...params,
-        actor: "human",
-        actorId: TRUSTED_LOCAL_ACTOR_ID,
-      })) };
+      return {
+        card: cardDto(
+          await this.kanbanStore.setCardArchived({
+            ...params,
+            actor: "human",
+            actorId: TRUSTED_LOCAL_ACTOR_ID,
+          }),
+        ),
+      };
     }
     if (method === "kanban.card.complete.manual") {
       await this.kanbanRunService.completeCardManually({
         ...params,
         actorId: TRUSTED_LOCAL_ACTOR_ID,
       });
-      const cardValue = requireEntity(this.kanbanStore.getCard(params.cardId), "KANBAN_CARD_NOT_FOUND");
-      const auditValues = this.kanbanStore.listAuditEvents(params.cardId).filter((value) => (
-        value.kind === "manual_completion" && value.actorId === TRUSTED_LOCAL_ACTOR_ID
-        && value.note === params.note && value.createdAt === params.createdAt
-      ));
+      const cardValue = requireEntity(
+        this.kanbanStore.getCard(params.cardId),
+        "KANBAN_CARD_NOT_FOUND",
+      );
+      const auditValues = this.kanbanStore
+        .listAuditEvents(params.cardId)
+        .filter(
+          (value) =>
+            value.kind === "manual_completion" &&
+            value.actorId === TRUSTED_LOCAL_ACTOR_ID &&
+            value.note === params.note &&
+            value.createdAt === params.createdAt,
+        );
       if (auditValues.length !== 1) throw internalError("DOMAIN_RESPONSE_INVALID");
       return {
         card: cardDto(cardValue),
@@ -494,67 +622,96 @@ class NativeDomainServiceController {
       };
     }
     if (method === "kanban.comment.list") {
-      return this.#page(method, params, this.#stableEntries(
-        this.kanbanStore.listComments(params.cardId), commentDto,
-      ));
+      return this.#page(
+        method,
+        params,
+        this.#stableEntries(this.kanbanStore.listComments(params.cardId), commentDto),
+      );
     }
     if (method === "kanban.comment.body.read") {
       const value = requireEntity(
-        this.kanbanStore.getComment(params.commentId), "KANBAN_COMMENT_NOT_FOUND",
+        this.kanbanStore.getComment(params.commentId),
+        "KANBAN_COMMENT_NOT_FOUND",
       );
       return this.#content(method, params, value.body);
     }
     if (method === "kanban.comment.add") {
-      return { comment: commentDto(await this.kanbanStore.addComment({
-        ...params,
-        authorType: "human",
-        authorId: TRUSTED_LOCAL_ACTOR_ID,
-      })) };
+      return {
+        comment: commentDto(
+          await this.kanbanStore.addComment({
+            ...params,
+            authorType: "human",
+            authorId: TRUSTED_LOCAL_ACTOR_ID,
+          }),
+        ),
+      };
     }
     if (method === "kanban.attachment.list") {
-      return this.#page(method, params, this.#stableEntries(
-        this.kanbanStore.listAttachments(params.cardId),
-      ));
+      return this.#page(
+        method,
+        params,
+        this.#stableEntries(this.kanbanStore.listAttachments(params.cardId)),
+      );
     }
     if (method === "kanban.artifact.list") {
-      return this.#page(method, params, this.#stableEntries(
-        this.kanbanStore.listArtifacts(params.cardId),
-      ));
+      return this.#page(
+        method,
+        params,
+        this.#stableEntries(this.kanbanStore.listArtifacts(params.cardId)),
+      );
     }
     if (method === "kanban.audit.list") {
-      return this.#page(method, params, this.#stableEntries(
-        this.kanbanStore.listAuditEvents(params.cardId),
-      ));
+      return this.#page(
+        method,
+        params,
+        this.#stableEntries(this.kanbanStore.listAuditEvents(params.cardId)),
+      );
     }
     if (method === "kanban.run.list") {
       const entries = [];
       for (const linkValue of this.kanbanStore.listCardRunLinks(params.cardId)) {
-        const runValue = requireEntity(this.workDispatcher.getRun(linkValue.runId), "WORK_RUN_NOT_FOUND");
+        const runValue = requireEntity(
+          this.workDispatcher.getRun(linkValue.runId),
+          "WORK_RUN_NOT_FOUND",
+        );
         if (params.status !== null && runValue.status !== params.status) continue;
         entries.push({
           key: stableTimestampKey(linkValue.createdAt, runValue.id),
-          item: { ...runValue, ...(this.getRunSessionKey(runValue) ? { sessionKey: this.getRunSessionKey(runValue) } : {}) },
+          item: {
+            ...runValue,
+            ...(this.getRunSessionKey(runValue)
+              ? { sessionKey: this.getRunSessionKey(runValue) }
+              : {}),
+          },
         });
       }
       return this.#page(method, params, entries);
     }
     if (method === "kanban.run.dispatch" || method === "kanban.run.retry") {
-      const dispatched = method === "kanban.run.dispatch"
-        ? await this.kanbanRunService.dispatchCard(params)
-        : await this.kanbanRunService.retryCard(params);
+      const dispatched =
+        method === "kanban.run.dispatch"
+          ? await this.kanbanRunService.dispatchCard(params)
+          : await this.kanbanRunService.retryCard(params);
       return this.#authoritativeKanbanDispatch(method, params, dispatched);
     }
     if (method === "cron.job.list") {
       const query = { profileId: params.profileId };
       if (params.enabled !== null) query.enabled = params.enabled;
-      return this.#page(method, params, this.#stableEntries(
-        this.cronStore.listJobs(query), (job) => cronJobDto(job, this.isSystemCronJob(job.id)),
-      ));
+      return this.#page(
+        method,
+        params,
+        this.#stableEntries(this.cronStore.listJobs(query), (job) =>
+          cronJobDto(job, this.isSystemCronJob(job.id)),
+        ),
+      );
     }
     if (method === "cron.job.get") {
-      return { job: cronJobDto(requireEntity(
-        this.cronStore.getJob(params.jobId), "CRON_JOB_NOT_FOUND",
-      ), this.isSystemCronJob(params.jobId)) };
+      return {
+        job: cronJobDto(
+          requireEntity(this.cronStore.getJob(params.jobId), "CRON_JOB_NOT_FOUND"),
+          this.isSystemCronJob(params.jobId),
+        ),
+      };
     }
     if (method === "cron.job.prompt.read") {
       const value = requireEntity(this.cronStore.getJob(params.jobId), "CRON_JOB_NOT_FOUND");
@@ -567,7 +724,12 @@ class NativeDomainServiceController {
       }
       const nextRunAt = this.#nextRunAt(params.schedule, params.enabled, params.createdAt);
       const value = await this.#mutateCronAndTick(
-        () => this.cronStore.createJob({ ...params, nextRunAt, ...(groupDelivery ? { groupDelivery } : {}) }),
+        () =>
+          this.cronStore.createJob({
+            ...params,
+            nextRunAt,
+            ...(groupDelivery ? { groupDelivery } : {}),
+          }),
         true,
       );
       return { job: cronJobDto(value) };
@@ -581,19 +743,20 @@ class NativeDomainServiceController {
           await this.validateCronModel(job.profileId, requestedModel);
         }
       }
-      const value = await this.#mutateCronAndTick(
-        () => {
-          // Cron recovery binds in-flight runs to the saved execution definition.
-          if (requestedModel !== undefined && !this.cronStore.getOperation?.(params.operationId)
-            && !sameCronModel(requestedModel, this.cronStore.getJob(params.jobId)?.modelSelection)
-            && this.workDispatcher.listRuns({ source: "cron", sourceId: params.jobId })
-              .some(run => !TERMINAL_WORK_RUN_STATUSES.has(run.status))) {
-            throw internalError("CRON_MODEL_UPDATE_BUSY");
-          }
-          return this.cronStore.updateJobDerived(params);
-        },
-        true,
-      );
+      const value = await this.#mutateCronAndTick(() => {
+        // Cron recovery binds in-flight runs to the saved execution definition.
+        if (
+          requestedModel !== undefined &&
+          !this.cronStore.getOperation?.(params.operationId) &&
+          !sameCronModel(requestedModel, this.cronStore.getJob(params.jobId)?.modelSelection) &&
+          this.workDispatcher
+            .listRuns({ source: "cron", sourceId: params.jobId })
+            .some((run) => !TERMINAL_WORK_RUN_STATUSES.has(run.status))
+        ) {
+          throw internalError("CRON_MODEL_UPDATE_BUSY");
+        }
+        return this.cronStore.updateJobDerived(params);
+      }, true);
       return { job: cronJobDto(value) };
     }
     if (method === "cron.job.delete") {
@@ -609,12 +772,14 @@ class NativeDomainServiceController {
     }
     if (method === "cron.run.list") return this.#listCronRuns(params);
     if (method === "cron.run.trigger" || method === "cron.run.retry") {
-      const scheduled = method === "cron.run.trigger"
-        ? await this.cronScheduler.triggerJob(params)
-        : await this.cronScheduler.retryRun(params);
+      const scheduled =
+        method === "cron.run.trigger"
+          ? await this.cronScheduler.triggerJob(params)
+          : await this.cronScheduler.retryRun(params);
       const initial = validateDomainServiceResult(method, { run: scheduled }, params);
       const authoritative = requireEntity(
-        this.workDispatcher.getRun(initial.run.id), "WORK_RUN_NOT_FOUND",
+        this.workDispatcher.getRun(initial.run.id),
+        "WORK_RUN_NOT_FOUND",
       );
       return { run: authoritative };
     }

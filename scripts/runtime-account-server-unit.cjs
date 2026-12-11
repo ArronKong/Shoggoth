@@ -29,27 +29,33 @@ function safeStorageFixture() {
   let opened = 0;
   let closed = 0;
   const runtimeAccountServiceController = {
-    open() { opened += 1; },
-    close() { closed += 1; },
+    open() {
+      opened += 1;
+    },
+    close() {
+      closed += 1;
+    },
     handle(method, params) {
       calls.push([method, params]);
       return {
-        accounts: [{
-          id: "native-grok-build-default-v1",
-          runtime: "grok-build",
-          kind: "native-user",
-          installationKind: "system",
-          homeKind: "system-default",
-          isDefault: true,
-          sharedAgentCount: 2,
-          admission: {
-            generation: 1,
-            active: 0,
-            maxActive: 1,
-            mutationActive: false,
-            backoffUntil: null,
+        accounts: [
+          {
+            id: "native-grok-build-default-v1",
+            runtime: "grok-build",
+            kind: "native-user",
+            installationKind: "system",
+            homeKind: "system-default",
+            isDefault: true,
+            sharedAgentCount: 2,
+            admission: {
+              generation: 1,
+              active: 0,
+              maxActive: 1,
+              mutationActive: false,
+              backoffUntil: null,
+            },
           },
-        }],
+        ],
         nextCursor: null,
         hasMore: false,
       };
@@ -72,10 +78,7 @@ function safeStorageFixture() {
       params: { cursor: null, limit: 100 },
     });
     assert.equal(result.accounts[0].runtime, "grok-build");
-    assert.deepEqual(calls, [[
-      "runtime.account.list",
-      { cursor: null, limit: 100 },
-    ]]);
+    assert.deepEqual(calls, [["runtime.account.list", { cursor: null, limit: 100 }]]);
     // 0.8.136 retired legacy home cleanup; a forged request for it never reaches the controller.
     await assert.rejects(
       requestService(paths, {
@@ -84,11 +87,16 @@ function safeStorageFixture() {
         version: PROTOCOL_VERSION,
         params: { planId: "f".repeat(64), path: "/tmp/forged" },
       }),
-      (error) => error.code === "UNKNOWN_METHOD"
-        && !String(error.message).includes("/tmp/forged"),
+      (error) => error.code === "UNKNOWN_METHOD" && !String(error.message).includes("/tmp/forged"),
     );
-    assert.equal(calls.length, 1, "a retired cleanup request is rejected before controller dispatch");
-    process.stdout.write("PASS RuntimeAccount Service dispatch + lifecycle + retired cleanup refused\n");
+    assert.equal(
+      calls.length,
+      1,
+      "a retired cleanup request is rejected before controller dispatch",
+    );
+    process.stdout.write(
+      "PASS RuntimeAccount Service dispatch + lifecycle + retired cleanup refused\n",
+    );
   } finally {
     await service.stop({ notify: false }).catch(() => {});
     assert.equal(closed, opened);

@@ -51,13 +51,17 @@ function recordedProcessHasExited(owner, replacedOwner) {
   // A v1 timestamp records the lock write and may precede process birth after
   // a clock rollback. When the old Service lease is missing, the kernel's real
   // UID can independently rule out the writer of this user-owned lock.
-  if (owner.version === 1
-    && (replacedOwner?.pid !== owner.pid || replacedOwner.createdAt > owner.startedAt)) {
+  if (
+    owner.version === 1 &&
+    (replacedOwner?.pid !== owner.pid || replacedOwner.createdAt > owner.startedAt)
+  ) {
     const serviceUid = process.getuid?.();
     if (!Number.isSafeInteger(serviceUid)) return false;
     const currentUidText = readProcessField(owner.pid, "ruid");
     const currentUid = Number(currentUidText);
-    return /^\d+$/u.test(currentUidText) && Number.isSafeInteger(currentUid) && currentUid !== serviceUid;
+    return (
+      /^\d+$/u.test(currentUidText) && Number.isSafeInteger(currentUid) && currentUid !== serviceUid
+    );
   }
   const startedAt = readProcessStartedAt(owner.pid);
   if (startedAt === null) return false;
@@ -71,7 +75,8 @@ function parseLockRecord(contents) {
     if (Number.isSafeInteger(parsed)) return { pid: parsed, nonce: null, startIdentity: null };
   } catch {
     const legacyPid = Number.parseInt(contents, 10);
-    if (Number.isSafeInteger(legacyPid)) return { pid: legacyPid, nonce: null, startIdentity: null };
+    if (Number.isSafeInteger(legacyPid))
+      return { pid: legacyPid, nonce: null, startIdentity: null };
   }
   return { pid: 0, nonce: null, startIdentity: null };
 }
@@ -100,7 +105,9 @@ function cleanupFailedOwnedLock(fileSystem, lockPath, fd, identity, primaryError
     fileSystem.closeSync(fd);
   } catch (error) {
     errors.push(error);
-    try { fileSystem.closeSync(fd); } catch (retryError) {
+    try {
+      fileSystem.closeSync(fd);
+    } catch (retryError) {
       if (retryError.code !== "EBADF") errors.push(retryError);
     }
   }
@@ -133,13 +140,7 @@ function cleanupFailedOwnedLock(fileSystem, lockPath, fd, identity, primaryError
 }
 
 async function acquireInstanceLock(lockPath, options) {
-  const {
-    paths,
-    instanceNonce,
-    getProcessIdentity,
-    lockProbeTimeoutMs,
-    protocolVersion,
-  } = options;
+  const { paths, instanceNonce, getProcessIdentity, lockProbeTimeoutMs, protocolVersion } = options;
   const fileSystem = options.fs || fs;
   rejectSymlink(lockPath);
   const ownRecord = {
@@ -166,24 +167,34 @@ async function acquireInstanceLock(lockPath, options) {
       if (error.code !== "EEXIST") throw error;
       const before = assertPrivateRegularFile(lockPath);
       let contents = "";
-      try { contents = fs.readFileSync(lockPath, "utf8"); } catch { /* retry stale */ }
+      try {
+        contents = fs.readFileSync(lockPath, "utf8");
+      } catch {
+        /* retry stale */
+      }
       const record = parseLockRecord(contents);
       const ownerAlive = pidIsAlive(record.pid);
-      const currentIdentity = ownerAlive && record.startIdentity
-        ? getProcessIdentity(record.pid)
-        : null;
-      const identityMismatch = ownerAlive && record.startIdentity
-        && currentIdentity && currentIdentity !== record.startIdentity;
+      const currentIdentity =
+        ownerAlive && record.startIdentity ? getProcessIdentity(record.pid) : null;
+      const identityMismatch =
+        ownerAlive &&
+        record.startIdentity &&
+        currentIdentity &&
+        currentIdentity !== record.startIdentity;
       if (ownerAlive) {
         const deadline = Date.now() + lockProbeTimeoutMs;
         while (Date.now() <= deadline) {
           try {
             const token = readClientToken(paths);
-            const status = await requestService(paths, {
-              method: "service.status",
-              token,
-              version: protocolVersion,
-            }, { timeoutMs: Math.max(20, Math.min(100, deadline - Date.now())) });
+            const status = await requestService(
+              paths,
+              {
+                method: "service.status",
+                token,
+                version: protocolVersion,
+              },
+              { timeoutMs: Math.max(20, Math.min(100, deadline - Date.now())) },
+            );
             const nonceMatches = !record.nonce || status.instanceNonce === record.nonce;
             if (status.pid === record.pid && nonceMatches) {
               throw serviceError("SERVICE_ALREADY_RUNNING", `Service 已运行 (pid ${record.pid})`);
@@ -206,14 +217,22 @@ async function acquireInstanceLock(lockPath, options) {
       }
       const after = assertPrivateRegularFile(lockPath);
       let afterContents = "";
-      try { afterContents = fs.readFileSync(lockPath, "utf8"); } catch { /* changed */ }
+      try {
+        afterContents = fs.readFileSync(lockPath, "utf8");
+      } catch {
+        /* changed */
+      }
       if (!sameFile(before, after) || contents !== afterContents) continue;
       fs.unlinkSync(lockPath);
-      replacedOwner = identityMismatch && typeof record.startIdentity === "string"
-        && typeof record.nonce === "string" && record.nonce.length > 0
-        && Number.isSafeInteger(record.createdAt) && record.createdAt > 0
-        ? { pid: record.pid, createdAt: record.createdAt }
-        : null;
+      replacedOwner =
+        identityMismatch &&
+        typeof record.startIdentity === "string" &&
+        typeof record.nonce === "string" &&
+        record.nonce.length > 0 &&
+        Number.isSafeInteger(record.createdAt) &&
+        record.createdAt > 0
+          ? { pid: record.pid, createdAt: record.createdAt }
+          : null;
     }
   }
   throw serviceError("SERVICE_LOCK_FAILED", "无法取得 Service 单实例锁");
@@ -236,14 +255,24 @@ function writePrivateToken(tokenPath) {
     if (current) assertPrivateRegularFile(tokenPath);
     fs.renameSync(tempPath, tokenPath);
     const dirFd = fs.openSync(path.dirname(tokenPath), fs.constants.O_RDONLY);
-    try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+    try {
+      fs.fsyncSync(dirFd);
+    } finally {
+      fs.closeSync(dirFd);
+    }
     return token;
   } catch (error) {
-    if (error.code === "ELOOP") throw serviceError("UNSAFE_SYMLINK", `拒绝 token 符号链接: ${tokenPath}`);
+    if (error.code === "ELOOP")
+      throw serviceError("UNSAFE_SYMLINK", `拒绝 token 符号链接: ${tokenPath}`);
     throw error;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
-    try { fs.unlinkSync(tempPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    try {
+      fs.unlinkSync(tempPath);
+    } catch (error) {
+      // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
+      if (error.code !== "ENOENT") throw error;
+    }
   }
 }
 

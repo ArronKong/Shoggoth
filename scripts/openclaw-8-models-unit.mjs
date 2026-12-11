@@ -10,32 +10,36 @@ const { OpenClawBackend } = backendModule;
   backend.request = async (method, params) => {
     calls.push({ method, params });
     return {
-      models: [{
-        id: "model-1",
-        name: "Model One",
-        provider: "provider",
-        alias: "daily",
-        tags: ["configured"],
-        available: false,
-        unavailableReason: "cooldown",
-        unavailableUntil: 123,
-        contextWindow: 1000,
-        contextWindows: [{ id: "large", label: "Large", contextWindow: 2000 }],
-        contextWindowDefault: "large",
-        reasoning: true,
-        thinkingLevels: [{ id: "high", label: "High" }],
-        thinkingDefault: "high",
-        effectiveFastMode: "auto",
-        supportsTools: true,
-        agentRuntime: { id: "codex", fallback: "openclaw", source: "model" },
-      }],
+      models: [
+        {
+          id: "model-1",
+          name: "Model One",
+          provider: "provider",
+          alias: "daily",
+          tags: ["configured"],
+          available: false,
+          unavailableReason: "cooldown",
+          unavailableUntil: 123,
+          contextWindow: 1000,
+          contextWindows: [{ id: "large", label: "Large", contextWindow: 2000 }],
+          contextWindowDefault: "large",
+          reasoning: true,
+          thinkingLevels: [{ id: "high", label: "High" }],
+          thinkingDefault: "high",
+          effectiveFastMode: "auto",
+          supportsTools: true,
+          agentRuntime: { id: "codex", fallback: "openclaw", source: "model" },
+        },
+      ],
     };
   };
   const models = await backend.getModels();
-  assert.deepEqual(calls, [{
-    method: "models.list",
-    params: { view: "all", includeProviderCapabilities: true },
-  }]);
+  assert.deepEqual(calls, [
+    {
+      method: "models.list",
+      params: { view: "all", includeProviderCapabilities: true },
+    },
+  ]);
   assert.equal(models[0].available, false);
   assert.equal(models[0].unavailableReason, "cooldown");
   assert.equal(models[0].thinkingDefault, "high");

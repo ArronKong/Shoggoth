@@ -12,7 +12,9 @@ const LOGIN_TIMEOUT_MS = 60 * 60 * 1_000;
 const CANCEL_SETTLE_MS = 15_000;
 
 function delay(ms) {
-  return new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms).unref?.();
+  });
 }
 
 function failed() {
@@ -39,9 +41,19 @@ class OpenCodeLoginManager {
 
   async #host(runtimeAccountId) {
     const host = await this.acquireHost(runtimeAccountId);
-    if (!host || ["providerLoginOptions", "providerLoginAuthorize", "providerLoginCallback", "providerLoginApiKey"]
-      .some((method) => typeof host[method] !== "function")) {
-      throw serviceError("RUNTIME_ACCOUNT_AUTH_UNSUPPORTED", "此运行环境不支持在 Shoggoth Service 内登录或退出");
+    if (
+      !host ||
+      [
+        "providerLoginOptions",
+        "providerLoginAuthorize",
+        "providerLoginCallback",
+        "providerLoginApiKey",
+      ].some((method) => typeof host[method] !== "function")
+    ) {
+      throw serviceError(
+        "RUNTIME_ACCOUNT_AUTH_UNSUPPORTED",
+        "此运行环境不支持在 Shoggoth Service 内登录或退出",
+      );
     }
     return host;
   }
@@ -59,13 +71,24 @@ class OpenCodeLoginManager {
     }
     const host = await this.#host(runtimeAccountId);
     let authorization;
-    try { authorization = await host.providerLoginAuthorize({ providerId, method, inputs }); }
-    catch { throw failed(); }
+    try {
+      authorization = await host.providerLoginAuthorize({ providerId, method, inputs });
+    } catch {
+      throw failed();
+    }
     const entry = {
-      requestId: this.randomUUID(), providerId, method, host,
-      status: "waiting", updatedAt: this.now(), errorCode: null,
-      authUrl: authorization.url, instructions: authorization.instructions || null,
-      codeRequired: authorization.mode === "code", controller: new AbortController(), done: null,
+      requestId: this.randomUUID(),
+      providerId,
+      method,
+      host,
+      status: "waiting",
+      updatedAt: this.now(),
+      errorCode: null,
+      authUrl: authorization.url,
+      instructions: authorization.instructions || null,
+      codeRequired: authorization.mode === "code",
+      controller: new AbortController(),
+      done: null,
     };
     this.entries.set(runtimeAccountId, entry);
     if (!entry.codeRequired) this.#settle(entry, undefined);
@@ -73,12 +96,21 @@ class OpenCodeLoginManager {
       // A code never pasted back ends like a browser sign-in nobody finished.
       const timer = setTimeout(() => {
         if (entry.done || TERMINAL.has(entry.status)) return;
-        Object.assign(entry, { status: "timed_out", errorCode: "AUTH_LOGIN_TIMEOUT", updatedAt: this.now() });
+        Object.assign(entry, {
+          status: "timed_out",
+          errorCode: "AUTH_LOGIN_TIMEOUT",
+          updatedAt: this.now(),
+        });
       }, this.timeoutMs);
       timer.unref?.();
     }
-    return { requestId: entry.requestId, mode: "browser", status: "waiting", loginId: entry.requestId,
-      authUrl: entry.authUrl };
+    return {
+      requestId: entry.requestId,
+      mode: "browser",
+      status: "waiting",
+      loginId: entry.requestId,
+      authUrl: entry.authUrl,
+    };
   }
 
   // A sign-in in progress lives in the account's OpenCode server, which must keep running.
@@ -90,7 +122,8 @@ class OpenCodeLoginManager {
   async submit({ runtimeAccountId, requestId, code }) {
     this.#assertOpen();
     const entry = this.entries.get(runtimeAccountId);
-    if (!entry || entry.requestId !== requestId) throw serviceError("AUTH_LOGIN_NOT_FOUND", "登录请求不存在");
+    if (!entry || entry.requestId !== requestId)
+      throw serviceError("AUTH_LOGIN_NOT_FOUND", "登录请求不存在");
     if (!entry.codeRequired || entry.done || TERMINAL.has(entry.status)) {
       throw serviceError("AUTH_LOGIN_NOT_ACTIVE", "登录请求已结束");
     }
@@ -102,8 +135,11 @@ class OpenCodeLoginManager {
     this.#assertOpen();
     const host = await this.#host(runtimeAccountId);
     let saved = false;
-    try { saved = await host.providerLoginApiKey({ providerId, key, metadata: inputs }); }
-    catch { throw failed(); }
+    try {
+      saved = await host.providerLoginApiKey({ providerId, key, metadata: inputs });
+    } catch {
+      throw failed();
+    }
     if (!saved) throw failed();
     return { saved: true };
   }
@@ -113,15 +149,32 @@ class OpenCodeLoginManager {
       if (TERMINAL.has(entry.status)) return;
       Object.assign(entry, patch, { updatedAt: this.now() });
     };
-    const timer = setTimeout(() => { entry.timedOut = true; entry.controller.abort(); }, this.timeoutMs);
+    const timer = setTimeout(() => {
+      entry.timedOut = true;
+      entry.controller.abort();
+    }, this.timeoutMs);
     timer.unref?.();
     entry.done = Promise.resolve()
-      .then(() => entry.host.providerLoginCallback({ providerId: entry.providerId, method: entry.method,
-        ...(code === undefined ? {} : { code }), signal: entry.controller.signal }))
-      .then((ok) => put(ok ? { status: "succeeded" } : { status: "failed", errorCode: "AUTH_LOGIN_FAILED" }),
-        () => put(entry.timedOut ? { status: "timed_out", errorCode: "AUTH_LOGIN_TIMEOUT" }
-          : entry.controller.signal.aborted ? { status: "canceled" }
-            : { status: "failed", errorCode: "AUTH_LOGIN_FAILED" }))
+      .then(() =>
+        entry.host.providerLoginCallback({
+          providerId: entry.providerId,
+          method: entry.method,
+          ...(code === undefined ? {} : { code }),
+          signal: entry.controller.signal,
+        }),
+      )
+      .then(
+        (ok) =>
+          put(ok ? { status: "succeeded" } : { status: "failed", errorCode: "AUTH_LOGIN_FAILED" }),
+        () =>
+          put(
+            entry.timedOut
+              ? { status: "timed_out", errorCode: "AUTH_LOGIN_TIMEOUT" }
+              : entry.controller.signal.aborted
+                ? { status: "canceled" }
+                : { status: "failed", errorCode: "AUTH_LOGIN_FAILED" },
+          ),
+      )
       .finally(() => clearTimeout(timer));
     return entry.done;
   }
@@ -129,24 +182,36 @@ class OpenCodeLoginManager {
   read({ runtimeAccountId }) {
     const entry = this.entries.get(runtimeAccountId);
     return {
-      login: entry ? {
-        requestId: entry.requestId, mode: "browser", status: entry.status, updatedAt: entry.updatedAt,
-        errorCode: entry.errorCode, authUrl: entry.authUrl,
-        stage: TERMINAL.has(entry.status) ? null : "waiting", browserOpened: false,
-        instructions: entry.instructions, codeRequired: entry.codeRequired,
-      } : null,
+      login: entry
+        ? {
+            requestId: entry.requestId,
+            mode: "browser",
+            status: entry.status,
+            updatedAt: entry.updatedAt,
+            errorCode: entry.errorCode,
+            authUrl: entry.authUrl,
+            stage: TERMINAL.has(entry.status) ? null : "waiting",
+            browserOpened: false,
+            instructions: entry.instructions,
+            codeRequired: entry.codeRequired,
+          }
+        : null,
     };
   }
 
   async cancel({ runtimeAccountId, requestId }) {
     const entry = this.entries.get(runtimeAccountId);
-    if (!entry || entry.requestId !== requestId) throw serviceError("AUTH_LOGIN_NOT_FOUND", "登录请求不存在");
+    if (!entry || entry.requestId !== requestId)
+      throw serviceError("AUTH_LOGIN_NOT_FOUND", "登录请求不存在");
     if (!TERMINAL.has(entry.status)) {
       entry.controller.abort();
       if (entry.done) await Promise.race([entry.done, delay(this.cancelSettleMs)]);
       // Nothing was waiting (a code was never sent), or it did not stop in time.
       if (!TERMINAL.has(entry.status)) {
-        Object.assign(entry, { status: entry.done ? "unknown" : "canceled", updatedAt: this.now() });
+        Object.assign(entry, {
+          status: entry.done ? "unknown" : "canceled",
+          updatedAt: this.now(),
+        });
       }
     }
     return { requestId, status: entry.status };

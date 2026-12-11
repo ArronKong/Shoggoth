@@ -19,11 +19,13 @@ class HermesModelMutationError extends Error {
 
 /** 把 Profile 输入归一为排序、去重、非空的稳定锁顺序。 */
 function normalizeProfiles(profiles) {
-  const result = [...new Set(
-    (Array.isArray(profiles) ? profiles : [profiles])
-      .map((profile) => String(profile || "").trim())
-      .filter(Boolean),
-  )].sort();
+  const result = [
+    ...new Set(
+      (Array.isArray(profiles) ? profiles : [profiles])
+        .map((profile) => String(profile || "").trim())
+        .filter(Boolean),
+    ),
+  ].sort();
   if (result.length === 0) {
     throw new HermesModelMutationError("hermes_profile_required", "Hermes mutation 缺少 Profile");
   }
@@ -43,7 +45,9 @@ function createHermesModelMutationGate({ now = Date.now } = {}) {
     const previous = tails.get(profile) || Promise.resolve();
     const ready = previous.catch(() => undefined);
     let release;
-    const current = new Promise((resolve) => { release = resolve; });
+    const current = new Promise((resolve) => {
+      release = resolve;
+    });
     const tail = ready.then(() => current);
     tails.set(profile, tail);
     await ready;
@@ -77,11 +81,13 @@ function createHermesModelMutationGate({ now = Date.now } = {}) {
 
   /** 从白名单响应头建立 store 条件快照；缺任一证明字段都 fail-closed。 */
   const inspectStore = (response, store) => {
-    const headers = response?.headers && typeof response.headers === "object" ? response.headers : {};
+    const headers =
+      response?.headers && typeof response.headers === "object" ? response.headers : {};
     const etag = typeof headers.etag === "string" ? headers.etag.trim() : "";
-    const declaration = typeof headers["x-hermes-conditional-write"] === "string"
-      ? headers["x-hermes-conditional-write"].trim().toLowerCase()
-      : "";
+    const declaration =
+      typeof headers["x-hermes-conditional-write"] === "string"
+        ? headers["x-hermes-conditional-write"].trim().toLowerCase()
+        : "";
     return Object.freeze({
       store: String(store || "unknown"),
       etag,
@@ -115,11 +121,10 @@ function createHermesModelMutationGate({ now = Date.now } = {}) {
       );
     }
     if (status < 200 || status >= 300) {
-      throw new HermesModelMutationError(
-        "hermes_conditional_write_failed",
-        "Hermes 条件写失败",
-        { status: 502, store: snapshot?.store },
-      );
+      throw new HermesModelMutationError("hermes_conditional_write_failed", "Hermes 条件写失败", {
+        status: 502,
+        store: snapshot?.store,
+      });
     }
     return true;
   };
@@ -133,7 +138,10 @@ function createHermesModelMutationGate({ now = Date.now } = {}) {
       enteredAt: now(),
     });
     if (!context.operationId) {
-      throw new HermesModelMutationError("invalid_operation_id", "Hermes coordinator operationId 不能为空");
+      throw new HermesModelMutationError(
+        "invalid_operation_id",
+        "Hermes coordinator operationId 不能为空",
+      );
     }
     return coordinatorContext.run(context, () => run(context));
   };

@@ -79,7 +79,10 @@ function msToLocalInput(ms?: number): string {
 
 // 逗号分隔文本统一清洗为空数组或 undefined，避免提交空字符串项。
 function listFromText(text: string): string[] | undefined {
-  const values = text.split(",").map((value) => value.trim()).filter(Boolean);
+  const values = text
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
   return values.length ? values : undefined;
 }
 
@@ -110,15 +113,22 @@ function scheduleFromDraft(draft: OpenClawCronDraft): CronSchedule {
     };
   }
   if (draft.schedKind === "stream") {
-    const command = draft.streamCommand.split(/\r?\n/).map((part) => part.trim()).filter(Boolean);
+    const command = draft.streamCommand
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .filter(Boolean);
     return {
       kind: "stream",
       command,
       ...(draft.scheduleCwd.trim() ? { cwd: draft.scheduleCwd.trim() } : {}),
       mode: draft.streamMode,
-      ...(draft.streamMode === "match" && draft.streamMatch.trim() ? { match: draft.streamMatch.trim() } : {}),
+      ...(draft.streamMode === "match" && draft.streamMatch.trim()
+        ? { match: draft.streamMatch.trim() }
+        : {}),
       ...(draft.streamBatchMs > 0 ? { batchMs: Math.round(draft.streamBatchMs) } : {}),
-      ...(draft.streamMaxBatchBytes > 0 ? { maxBatchBytes: Math.round(draft.streamMaxBatchBytes) } : {}),
+      ...(draft.streamMaxBatchBytes > 0
+        ? { maxBatchBytes: Math.round(draft.streamMaxBatchBytes) }
+        : {}),
     };
   }
   return {
@@ -135,7 +145,11 @@ function commandArgvFromDraft(draft: OpenClawCronDraft): string[] | null {
   }
   try {
     const argv: unknown = JSON.parse(draft.commandText);
-    if (Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === "string" && arg.length > 0)) {
+    if (
+      Array.isArray(argv) &&
+      argv.length > 0 &&
+      argv.every((arg) => typeof arg === "string" && arg.length > 0)
+    ) {
       return argv;
     }
   } catch {
@@ -269,17 +283,20 @@ export function openClawDraftFromJob(job: UnifiedCronJob): OpenClawCronDraft {
     cronExpr: schedule.kind === "cron" ? schedule.expr : base.cronExpr,
     cronTz: schedule.kind === "cron" ? schedule.tz || "" : "",
     staggerSec: schedule.kind === "cron" ? Math.round((schedule.staggerMs || 0) / 1000) : 0,
-    everyMin: schedule.kind === "every" ? Math.max(1 / 60000, schedule.everyMs / 60000) : base.everyMin,
+    everyMin:
+      schedule.kind === "every" ? Math.max(1 / 60000, schedule.everyMs / 60000) : base.everyMin,
     anchorLocal: schedule.kind === "every" ? msToLocalInput(schedule.anchorMs) : "",
     atLocal: schedule.kind === "at" ? isoToLocalInput(schedule.at) : "",
     onExitCommand: schedule.kind === "on-exit" ? schedule.command : "",
-    scheduleCwd: schedule.kind === "on-exit" || schedule.kind === "stream" ? schedule.cwd || "" : "",
+    scheduleCwd:
+      schedule.kind === "on-exit" || schedule.kind === "stream" ? schedule.cwd || "" : "",
     streamCommand: schedule.kind === "stream" ? schedule.command.join("\n") : "",
     streamMode: schedule.kind === "stream" ? schedule.mode || "line" : "line",
     streamMatch: schedule.kind === "stream" ? schedule.match || "" : "",
     streamBatchMs: schedule.kind === "stream" ? schedule.batchMs || 0 : 0,
     streamMaxBatchBytes: schedule.kind === "stream" ? schedule.maxBatchBytes || 0 : 0,
-    payloadKind: payload?.kind === "command" || payload?.kind === "systemEvent" ? payload.kind : "agentTurn",
+    payloadKind:
+      payload?.kind === "command" || payload?.kind === "systemEvent" ? payload.kind : "agentTurn",
     prompt: payload?.kind === "agentTurn" ? payload.message || "" : job.prompt || "",
     systemText: payload?.kind === "systemEvent" ? payload.text || "" : "",
     commandFormat: shellCommand ? "shell" : "argv",
@@ -292,13 +309,20 @@ export function openClawDraftFromJob(job: UnifiedCronJob): OpenClawCronDraft {
     toolsAllow: payload?.kind === "agentTurn" ? textFromList(payload.toolsAllow) : "",
     sessionTarget: job.sessionTarget || base.sessionTarget,
     wakeMode: job.wakeMode || base.wakeMode,
-    deliveryMode: delivery?.mode || (job.deliver === "announce" || job.deliver === "webhook" ? job.deliver : "none"),
+    deliveryMode:
+      delivery?.mode ||
+      (job.deliver === "announce" || job.deliver === "webhook" ? job.deliver : "none"),
     deliveryChannel: delivery?.channel || "",
     deliveryTo: delivery?.to || "",
-    webhookUrl: typeof delivery?.completionDestination?.url === "string" ? delivery.completionDestination.url : "",
+    webhookUrl:
+      typeof delivery?.completionDestination?.url === "string"
+        ? delivery.completionDestination.url
+        : "",
     failureEnabled: !!failure,
     failureAfter: failure?.after || base.failureAfter,
-    failureCooldownMin: Math.round((failure?.cooldownMs || base.failureCooldownMin * 60000) / 60000),
+    failureCooldownMin: Math.round(
+      (failure?.cooldownMs || base.failureCooldownMin * 60000) / 60000,
+    ),
     failureMode: failure?.mode || base.failureMode,
     failureChannel: failure?.channel || "",
     failureTo: failure?.to || "",
@@ -318,10 +342,12 @@ export function openClawInputFromDraft(draft: OpenClawCronDraft): OpenClawCronJo
     deleteAfterRun: draft.deleteAfterRun,
     schedule: scheduleFromDraft(draft),
     payload,
-    ...(payload.kind !== "command" ? {
-      prompt: payload.kind === "agentTurn" ? draft.prompt : draft.systemText,
-      model: draft.model || undefined,
-    } : {}),
+    ...(payload.kind !== "command"
+      ? {
+          prompt: payload.kind === "agentTurn" ? draft.prompt : draft.systemText,
+          model: draft.model || undefined,
+        }
+      : {}),
     sessionTarget: draft.sessionTarget,
     wakeMode: draft.wakeMode,
     delivery: deliveryFromDraft(draft),
@@ -330,10 +356,17 @@ export function openClawInputFromDraft(draft: OpenClawCronDraft): OpenClawCronJo
   };
 }
 
-export function openClawPatchFromDraft(draft: OpenClawCronDraft, job: UnifiedCronJob): Partial<OpenClawCronJobInput> {
+export function openClawPatchFromDraft(
+  draft: OpenClawCronDraft,
+  job: UnifiedCronJob,
+): Partial<OpenClawCronJobInput> {
   const input = openClawInputFromDraft(draft);
   const { payload, schedule } = input;
-  if (payload?.kind === "agentTurn" && !draft.model && (job.model || (job.payload?.kind === "agentTurn" && job.payload.model))) {
+  if (
+    payload?.kind === "agentTurn" &&
+    !draft.model &&
+    (job.model || (job.payload?.kind === "agentTurn" && job.payload.model))
+  ) {
     return { ...input, payload: { ...payload, model: null } };
   }
   if (payload?.kind !== "command") return input;
@@ -354,7 +387,9 @@ export function openClawPatchFromDraft(draft: OpenClawCronDraft, job: UnifiedCro
 // 避免把空字符串/空 argv 交给网关后才得到难以定位的 schema 错误。
 export function validateOpenClawDraft(draft: OpenClawCronDraft): string | null {
   if (draft.payloadKind === "command" && !commandArgvFromDraft(draft)) {
-    return draft.commandFormat === "shell" ? "cronForm.openclawValidateCommand" : "cronForm.openclawValidateCommandArgv";
+    return draft.commandFormat === "shell"
+      ? "cronForm.openclawValidateCommand"
+      : "cronForm.openclawValidateCommandArgv";
   }
   if (draft.schedKind === "at") {
     const date = new Date(draft.atLocal);
@@ -366,8 +401,8 @@ export function validateOpenClawDraft(draft: OpenClawCronDraft): string | null {
     return "cronForm.openclawValidateOnExitCommand";
   }
   if (
-    draft.schedKind === "stream"
-    && !draft.streamCommand.split(/\r?\n/).some((part) => part.trim())
+    draft.schedKind === "stream" &&
+    !draft.streamCommand.split(/\r?\n/).some((part) => part.trim())
   ) {
     return "cronForm.openclawValidateStreamCommand";
   }
@@ -375,35 +410,68 @@ export function validateOpenClawDraft(draft: OpenClawCronDraft): string | null {
 }
 
 // OpenClaw 表单只表达 OpenClaw 控制面，避免和 Hermes 字段混在一起。
-export default function OpenClawCronForm({ draft, setDraft, assistant, disabled }: {
+export default function OpenClawCronForm({
+  draft,
+  setDraft,
+  assistant,
+  disabled,
+}: {
   draft: OpenClawCronDraft;
   setDraft: (draft: OpenClawCronDraft) => void;
   assistant: ReactNode;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const set = <K extends keyof OpenClawCronDraft>(key: K, value: OpenClawCronDraft[K]) => setDraft({ ...draft, [key]: value });
+  const set = <K extends keyof OpenClawCronDraft>(key: K, value: OpenClawCronDraft[K]) =>
+    setDraft({ ...draft, [key]: value });
   const editsArgv = draft.commandFormat === "argv";
   // Existing hidden options stay in the draft and continue through the original serializers.
-  return <div className="cron-form">
-    <CronTaskNameRow name={draft.name} onChange={(name) => set("name", name)} />
-    {draft.payloadKind === "command" ? (
-      <Field label={t(editsArgv ? "cronForm.openclawCommandArgv" : "cronForm.openclawCommand")}
-        hint={editsArgv ? t("cronForm.openclawCommandArgvHint") : undefined}>
-        <TextArea value={draft.commandText} onChange={(event) => set("commandText", event.target.value)}
-          rows={editsArgv ? 5 : 4} spellCheck={false} autoCapitalize="none" autoCorrect="off" />
-      </Field>
-    ) : (
-      <CronTaskPromptField
-        value={draft.payloadKind === "agentTurn" ? draft.prompt : draft.systemText}
-        onChange={(value) => set(draft.payloadKind === "agentTurn" ? "prompt" : "systemText", value)}
-        label={draft.payloadKind === "agentTurn" ? undefined : t("cronForm.openclawSystemEventText")} />
-    )}
-    <div className="field-row">
-      {assistant}
-      {draft.payloadKind === "agentTurn" && <CronTaskModelField backendId={draft.backendId} agentId={draft.agentId} kind="openclaw"
-        value={draft.model ? { model: draft.model } : null} onChange={(value) => set("model", value?.model ?? "")} disabled={disabled} />}
+  return (
+    <div className="cron-form">
+      <CronTaskNameRow name={draft.name} onChange={(name) => set("name", name)} />
+      {draft.payloadKind === "command" ? (
+        <Field
+          label={t(editsArgv ? "cronForm.openclawCommandArgv" : "cronForm.openclawCommand")}
+          hint={editsArgv ? t("cronForm.openclawCommandArgvHint") : undefined}
+        >
+          <TextArea
+            value={draft.commandText}
+            onChange={(event) => set("commandText", event.target.value)}
+            rows={editsArgv ? 5 : 4}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
+          />
+        </Field>
+      ) : (
+        <CronTaskPromptField
+          value={draft.payloadKind === "agentTurn" ? draft.prompt : draft.systemText}
+          onChange={(value) =>
+            set(draft.payloadKind === "agentTurn" ? "prompt" : "systemText", value)
+          }
+          label={
+            draft.payloadKind === "agentTurn" ? undefined : t("cronForm.openclawSystemEventText")
+          }
+        />
+      )}
+      <div className="field-row">
+        {assistant}
+        {draft.payloadKind === "agentTurn" && (
+          <CronTaskModelField
+            backendId={draft.backendId}
+            agentId={draft.agentId}
+            kind="openclaw"
+            value={draft.model ? { model: draft.model } : null}
+            onChange={(value) => set("model", value?.model ?? "")}
+            disabled={disabled}
+          />
+        )}
+      </div>
+      <CronScheduleField
+        draft={draft}
+        onChange={(patch) => setDraft({ ...draft, ...patch })}
+        minInterval={1 / 60}
+      />
     </div>
-    <CronScheduleField draft={draft} onChange={(patch) => setDraft({ ...draft, ...patch })} minInterval={1 / 60} />
-  </div>;
+  );
 }

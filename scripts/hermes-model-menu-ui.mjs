@@ -14,21 +14,44 @@ const require = createRequire(path.join(root, "package.json"));
 const { HermesBackend } = require("./app/core/hermes-backend");
 const { build } = createRequire(path.join(root, "app/manage-ui/package.json"))("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-hermes-model-menu-"));
-const screenshotArg = process.argv.find(arg => arg.startsWith("--screenshots="));
-const screenshots = screenshotArg ? path.resolve(screenshotArg.slice("--screenshots=".length)) : null;
+const screenshotArg = process.argv.find((arg) => arg.startsWith("--screenshots="));
+const screenshots = screenshotArg
+  ? path.resolve(screenshotArg.slice("--screenshots=".length))
+  : null;
 try {
   const backend = new HermesBackend();
   backend.profileById.set("hermes-default", "default");
   backend.dashboards.set("default", {});
-  backend._dashGet = async () => ({ status: 200, body: JSON.stringify({ providers: [
-    { slug: "xiaomi", name: "Xiaomi MiMo", models: ["mimo-v2.6-pro"] },
-    { slug: "custom:xiaomi", name: "xiaomi1", is_user_defined: true,
-      api_url: "https://token-plan-cn.xiaomimimo.com/v1", api_mode: "codex_responses", models: ["mimo-v2.6-pro", "mimo-v2.6-flash"] },
-    { slug: "declared", name: "Declared fixture", models: ["reasoning-fixture"],
-      capabilities: { "reasoning-fixture": { reasoning: true, supported_efforts: ["low", "high", "max"] } } },
-    { slug: "unknown", name: "Unknown fixture", models: ["unknown-fixture"],
-      capabilities: { "unknown-fixture": { reasoning: true } } },
-  ] }) });
+  backend._dashGet = async () => ({
+    status: 200,
+    body: JSON.stringify({
+      providers: [
+        { slug: "xiaomi", name: "Xiaomi MiMo", models: ["mimo-v2.6-pro"] },
+        {
+          slug: "custom:xiaomi",
+          name: "xiaomi1",
+          is_user_defined: true,
+          api_url: "https://token-plan-cn.xiaomimimo.com/v1",
+          api_mode: "codex_responses",
+          models: ["mimo-v2.6-pro", "mimo-v2.6-flash"],
+        },
+        {
+          slug: "declared",
+          name: "Declared fixture",
+          models: ["reasoning-fixture"],
+          capabilities: {
+            "reasoning-fixture": { reasoning: true, supported_efforts: ["low", "high", "max"] },
+          },
+        },
+        {
+          slug: "unknown",
+          name: "Unknown fixture",
+          models: ["unknown-fixture"],
+          capabilities: { "unknown-fixture": { reasoning: true } },
+        },
+      ],
+    }),
+  });
   await backend.refreshModelChoices();
   const models = await backend.getModels();
   const source = `import React, {useState} from 'react';
@@ -105,15 +128,41 @@ window.runHermesMenu = async () => {
 window.openHermesModels = async () => {document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   await pause();document.querySelector('.chat-model-menu > button').click();await pause();};
 void applyConfiguredLocale('zh-CN').then(()=>createRoot(document.getElementById('root')).render(<Fixture/>));`;
-  await build({ stdin: { contents: source, resolveDir: path.join(root, "scripts"), sourcefile: "hermes-menu.tsx", loader: "tsx" },
-    bundle: true, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
-    nodePaths: [path.join(root, "app/manage-ui/node_modules")], outfile: path.join(temp, "fixture.js"),
-    plugins: [{ name: "local-fonts", setup(builder) { builder.onResolve({ filter: /^\/fonts\// }, args => ({
-      path: pathToFileURL(path.join(root, "app/manage-ui/public", args.path)).href, external: true,
-    })); } }], loader: { ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" }, logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>');
+  await build({
+    stdin: {
+      contents: source,
+      resolveDir: path.join(root, "scripts"),
+      sourcefile: "hermes-menu.tsx",
+      loader: "tsx",
+    },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    outfile: path.join(temp, "fixture.js"),
+    plugins: [
+      {
+        name: "local-fonts",
+        setup(builder) {
+          builder.onResolve({ filter: /^\/fonts\// }, (args) => ({
+            path: pathToFileURL(path.join(root, "app/manage-ui/public", args.path)).href,
+            external: true,
+          }));
+        },
+      },
+    ],
+    loader: { ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const {app,BrowserWindow,session}=require('electron'),fs=require('node:fs'),path=require('node:path');
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow,session}=require('electron'),fs=require('node:fs'),path=require('node:path');
 app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{
 session.defaultSession.webRequest.onBeforeRequest((d,cb)=>cb({cancel:!/^(file:|data:)/.test(d.url)}));
@@ -130,10 +179,17 @@ if(screenshots){
 }
 console.log(JSON.stringify({passed:true,...result}));w.destroy();app.exit(0);
 }catch(e){console.error(e);console.error(await w.webContents.executeJavaScript('document.body.innerText'));w.destroy();app.exit(1);}
-});`);
-  const result = spawnSync(require("electron"), [main], { encoding: "utf8", timeout: 45000,
-    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" } });
+});`,
+  );
+  const result = spawnSync(require("electron"), [main], {
+    encoding: "utf8",
+    timeout: 45000,
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+  });
   process.stdout.write(result.stdout || "");
-  if (result.status !== 0) process.stderr.write(result.stderr || result.error?.message || "Electron failed");
+  if (result.status !== 0)
+    process.stderr.write(result.stderr || result.error?.message || "Electron failed");
   assert.equal(result.status, 0, "Hermes model menu regression failed");
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

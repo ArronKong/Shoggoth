@@ -108,7 +108,8 @@ export function useAgentModelSettings({
   const profileEpoch = useRef(0);
   const activationSeqRef = useRef(0);
   const defaultMutationGuardRef = useRef<ReturnType<typeof createKeyedMutationGuard> | null>(null);
-  if (!defaultMutationGuardRef.current) defaultMutationGuardRef.current = createKeyedMutationGuard();
+  if (!defaultMutationGuardRef.current)
+    defaultMutationGuardRef.current = createKeyedMutationGuard();
   const defaultMutationGuard = defaultMutationGuardRef.current;
   // 最近一次已落盘的后备链序列化（echo 判重，避免 load 回填触发重复写）。
   const fallbackSavedRef = useRef("[]");
@@ -158,7 +159,9 @@ export function useAgentModelSettings({
               prev && next.moa!.presets[prev] ? prev : next.moa!.defaultPreset,
             );
           }
-          setFallbackRows((next.fallbacks || []).map((f) => ({ provider: f.provider, model: f.model })));
+          setFallbackRows(
+            (next.fallbacks || []).map((f) => ({ provider: f.provider, model: f.model })),
+          );
           fallbackSavedRef.current = JSON.stringify(next.fallbacks || []);
         }
         return next;
@@ -180,6 +183,7 @@ export function useAgentModelSettings({
 
   // 换 agent = 换 profile = 换数据源，草稿选择一并作废，重载后以新 profile 的真值为准。
   // profileProp 为空（后端无 profile 概念 / detail 还没到）时不发请求，保持未就绪态。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     setSelectedProvider("");
     setSelectedModel("");
@@ -240,6 +244,7 @@ export function useAgentModelSettings({
   })();
 
   // 切 provider 清掉半输入的 Key，不跨 provider 泄漏（官方同款）。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     setApiKeyDraft("");
   }, [selectedProvider]);
@@ -267,8 +272,16 @@ export function useAgentModelSettings({
   // The menu supplies both identities together; do not read a just-scheduled React selection.
   const doApplyMain = async (provider = selectedProvider, model = selectedModel) => {
     const row = providers.find((candidate) => candidate.slug === provider);
-    if (!profile || profile !== profileProp || error || applyingRef.current || activating || !row?.models.includes(model)
-      || row.unavailableModels?.includes(model)) return;
+    if (
+      !profile ||
+      profile !== profileProp ||
+      error ||
+      applyingRef.current ||
+      activating ||
+      !row?.models.includes(model) ||
+      row.unavailableModels?.includes(model)
+    )
+      return;
     if (provider === main.provider && model === main.model) return;
     const actionEpoch = epoch.current;
     // epoch 判「这次响应还新鲜吗」，profileEpoch 判「还是同一个 agent 吗」。UI 反馈
@@ -280,13 +293,16 @@ export function useAgentModelSettings({
     try {
       const r = await applyMainModel(backend, profile, provider, model);
       if (actionEpoch !== epoch.current) return;
-      setSnapshot((current) => current ? { ...current, main: { provider: r.provider, model: r.model } } : current);
+      setSnapshot((current) =>
+        current ? { ...current, main: { provider: r.provider, model: r.model } } : current,
+      );
       setSwitchStaleAux(r.staleAux || []);
       toast.success(t("models.settings.appliedOk", { provider: r.provider, model: r.model }));
       onMainModelChanged();
       await load(profile, { replaceSelection: true });
     } catch (e) {
-      if (actionProfileEpoch === profileEpoch.current) toast.error(e instanceof Error ? e.message : String(e));
+      if (actionProfileEpoch === profileEpoch.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (actionProfileEpoch === profileEpoch.current) {
         applyingRef.current = false;
@@ -320,7 +336,9 @@ export function useAgentModelSettings({
       toast.success(t("models.settings.activatedOk", { name: row.name || row.slug }));
       const next = await load(profile);
       if (!isActivationCurrent() || !next) return;
-      const refreshedProvider = (next.providers || []).find((provider) => provider.slug === row.slug);
+      const refreshedProvider = (next.providers || []).find(
+        (provider) => provider.slug === row.slug,
+      );
       const refreshedModels = refreshedProvider?.models || [];
       const unavailable = refreshedProvider?.unavailableModels || [];
       const recommended =
@@ -331,12 +349,15 @@ export function useAgentModelSettings({
       setSelectedProvider(row.slug);
       setSelectedModel(
         recommended ||
-          (refreshedMain && refreshedModels.includes(refreshedMain) && !unavailable.includes(refreshedMain)
+          (refreshedMain &&
+          refreshedModels.includes(refreshedMain) &&
+          !unavailable.includes(refreshedMain)
             ? refreshedMain
             : ""),
       );
     } catch (e) {
-      if (actionProfileEpoch === profileEpoch.current) toast.error(e instanceof Error ? e.message : String(e));
+      if (actionProfileEpoch === profileEpoch.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (actionProfileEpoch === profileEpoch.current) setActivating(false);
     }
@@ -354,7 +375,9 @@ export function useAgentModelSettings({
       const snap = await listOAuthProviders(backend);
       const match =
         snap.providers.find((p) => p.id === slug) ||
-        snap.providers.find((p) => p.name.toLowerCase() === (selectedProviderRow?.name || "").toLowerCase());
+        snap.providers.find(
+          (p) => p.name.toLowerCase() === (selectedProviderRow?.name || "").toLowerCase(),
+        );
       if (match && match.flow !== "external") {
         setOauthSetup(match);
         return;
@@ -384,7 +407,9 @@ export function useAgentModelSettings({
     if (!snapshot) return;
     type DefaultField = "reasoningEffort" | "serviceTier";
     const target = [backend, profile || profileProp || ""].join("\u0000");
-    const fields = (Object.keys(patch) as DefaultField[]).filter((field) => patch[field] !== undefined);
+    const fields = (Object.keys(patch) as DefaultField[]).filter(
+      (field) => patch[field] !== undefined,
+    );
     const previous = {
       reasoningEffort: snapshot.defaults?.reasoningEffort ?? "",
       serviceTier: snapshot.defaults?.serviceTier ?? "",
@@ -409,7 +434,8 @@ export function useAgentModelSettings({
       const reconciliations: Array<{ field: DefaultField; value: string }> = [];
       for (const { field, ticket } of tickets) {
         const value = patch[field];
-        if (value === undefined || !defaultMutationGuard.confirm(ticket, target, field, value)) continue;
+        if (value === undefined || !defaultMutationGuard.confirm(ticket, target, field, value))
+          continue;
         const reconciled = defaultMutationGuard.reconcileValue(ticket, target, field);
         if (reconciled !== null) reconciliations.push({ field, value: reconciled });
       }
@@ -482,7 +508,8 @@ export function useAgentModelSettings({
       if (task === "__reset__") setSwitchStaleAux([]);
       await load(profile);
     } catch (e) {
-      if (actionProfileEpoch === profileEpoch.current) toast.error(e instanceof Error ? e.message : String(e));
+      if (actionProfileEpoch === profileEpoch.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (actionProfileEpoch === profileEpoch.current) setAuxBusy(false);
     }
@@ -520,7 +547,10 @@ export function useAgentModelSettings({
   const currentMoaPreset: MoaPreset | null = useMemo(() => {
     if (!moa) return null;
     return (
-      moa.presets[selectedMoaPreset] || moa.presets[moa.defaultPreset] || Object.values(moa.presets)[0] || null
+      moa.presets[selectedMoaPreset] ||
+      moa.presets[moa.defaultPreset] ||
+      Object.values(moa.presets)[0] ||
+      null
     );
   }, [moa, selectedMoaPreset]);
 
@@ -548,7 +578,9 @@ export function useAgentModelSettings({
           .catch((e) => {
             if (moaSaveGeneration.current === generation) {
               toast.error(
-                t("models.settings.moaSaveFailed", { msg: e instanceof Error ? e.message : String(e) }),
+                t("models.settings.moaSaveFailed", {
+                  msg: e instanceof Error ? e.message : String(e),
+                }),
               );
             }
           });
@@ -627,7 +659,9 @@ export function useAgentModelSettings({
         .catch((e) => {
           if (actionProfileEpoch !== profileEpoch.current) return;
           toast.error(
-            t("models.settings.fallbackSaveFailed", { msg: e instanceof Error ? e.message : String(e) }),
+            t("models.settings.fallbackSaveFailed", {
+              msg: e instanceof Error ? e.message : String(e),
+            }),
           );
         });
     }, 600);

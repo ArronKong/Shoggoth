@@ -8,10 +8,14 @@ export const EMPTY_ADVANCED_SESSION_METHODS: AdvancedSessionMethodMap = {
   "sessions.fork": false,
 };
 
-export function hasAdvancedSessionDetails(methods: AdvancedSessionMethodMap | null | undefined): boolean {
-  return methods?.["environments.list"] === true
-    || methods?.["sessions.describe"] === true
-    || methods?.["sessions.branches.list"] === true;
+export function hasAdvancedSessionDetails(
+  methods: AdvancedSessionMethodMap | null | undefined,
+): boolean {
+  return (
+    methods?.["environments.list"] === true ||
+    methods?.["sessions.describe"] === true ||
+    methods?.["sessions.branches.list"] === true
+  );
 }
 
 interface ForkMessageCandidate {
@@ -31,11 +35,11 @@ export function forkEntryIdAt(
   const message = messages[messageIndex as number];
   if (message?.role !== "user" || message.local === true || message.pending === true) return null;
   const id = message.id;
-  return typeof id === "string"
-    && id.length > 0
-    && id === id.trim()
-    && id.length <= 1024
-    && !/[\0\r\n]/.test(id)
+  return typeof id === "string" &&
+    id.length > 0 &&
+    id === id.trim() &&
+    id.length <= 1024 &&
+    !/[\0\r\n]/.test(id)
     ? id
     : null;
 }
@@ -94,9 +98,10 @@ export interface ForkEditorDraft {
 
 /** Revalidate the browser-bound fork payload before putting it into the composer. */
 export function forkEditorDraft(result: SessionForkResult): ForkEditorDraft {
-  const text = typeof result.editorText === "string" && result.editorText.length <= 1024 * 1024
-    ? result.editorText
-    : "";
+  const text =
+    typeof result.editorText === "string" && result.editorText.length <= 1024 * 1024
+      ? result.editorText
+      : "";
   const raw = Array.isArray(result.editorAttachments) ? result.editorAttachments : [];
   const attachments: ChatAttachment[] = [];
   let totalBase64Bytes = 0;
@@ -106,14 +111,14 @@ export function forkEditorDraft(result: SessionForkResult): ForkEditorDraft {
     const mimeType = item?.mimeType;
     const data = item?.data;
     if (
-      typeof mimeType !== "string"
-      || !MIME_RE.test(mimeType)
-      || typeof data !== "string"
-      || data.length === 0
-      || data.length % 4 !== 0
-      || data.length > MAX_ATTACHMENT_BASE64_BYTES
-      || !BASE64_RE.test(data)
-      || totalBase64Bytes + data.length > MAX_ATTACHMENTS_BASE64_BYTES
+      typeof mimeType !== "string" ||
+      !MIME_RE.test(mimeType) ||
+      typeof data !== "string" ||
+      data.length === 0 ||
+      data.length % 4 !== 0 ||
+      data.length > MAX_ATTACHMENT_BASE64_BYTES ||
+      !BASE64_RE.test(data) ||
+      totalBase64Bytes + data.length > MAX_ATTACHMENTS_BASE64_BYTES
     ) {
       omitted = true;
       continue;

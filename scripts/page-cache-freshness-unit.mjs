@@ -12,26 +12,49 @@ const { create, act } = require("react-test-renderer");
 const ts = require("typescript");
 let now = 1_000;
 const module = { exports: {} };
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(uiRoot, "src/lib/usePageCache.ts"), "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText, {
-  module, exports: module.exports, require,
-  Date: class extends Date { static now() { return now; } }, Error,
-});
+vm.runInNewContext(
+  ts.transpileModule(fs.readFileSync(path.join(uiRoot, "src/lib/usePageCache.ts"), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText,
+  {
+    module,
+    exports: module.exports,
+    require,
+    Date: class extends Date {
+      static now() {
+        return now;
+      }
+    },
+    Error,
+  },
+);
 const { usePageCache, invalidatePageCache } = module.exports;
-const settle = (fn) => act(async () => { fn?.(); await new Promise(setImmediate); });
+const settle = (fn) =>
+  act(async () => {
+    fn?.();
+    await new Promise(setImmediate);
+  });
 
 function fixture() {
   const requests = [];
   let latest, renderer;
   function Page({ resource = "models:openclaw", enabled = true }) {
-    latest = usePageCache(resource, () => new Promise((resolve, reject) => requests.push({ resource, resolve, reject })),
-      { staleTime: 30_000, enabled });
+    latest = usePageCache(
+      resource,
+      () => new Promise((resolve, reject) => requests.push({ resource, resolve, reject })),
+      { staleTime: 30_000, enabled },
+    );
     return React.createElement("output", {}, latest.data);
   }
   return {
-    requests, get current() { return latest; },
-    mount: (props) => settle(() => { renderer = create(React.createElement(Page, props)); }),
+    requests,
+    get current() {
+      return latest;
+    },
+    mount: (props) =>
+      settle(() => {
+        renderer = create(React.createElement(Page, props));
+      }),
     update: (props) => settle(() => renderer.update(React.createElement(Page, props))),
     unmount: () => settle(() => renderer.unmount()),
   };
@@ -82,7 +105,9 @@ test("views of the same expired snapshot share its replacement", async () => {
   await settle(() => first.requests[1].resolve("renewed ticket"));
   assert.equal(first.current.data, "renewed ticket");
   assert.equal(second.current.data, "renewed ticket");
-  await settle(() => { void late.current.refreshExpired("expired ticket"); });
+  await settle(() => {
+    void late.current.refreshExpired("expired ticket");
+  });
   assert.equal(late.requests.length, 0);
   assert.equal(late.current.data, "renewed ticket");
   await first.unmount();
@@ -132,7 +157,9 @@ test("manual refresh bypasses freshness and a saved snapshot defeats a late GET"
   const page = fixture();
   await page.mount();
   await settle(() => page.requests[0].resolve("before"));
-  await settle(() => { void page.current.refresh(); });
+  await settle(() => {
+    void page.current.refresh();
+  });
   assert.equal(page.requests.length, 2);
   await settle(() => page.current.replace("after deletion"));
   await settle(() => page.requests[1].resolve("stale endpoint"));

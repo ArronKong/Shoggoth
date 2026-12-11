@@ -15,15 +15,29 @@ const RELEASE = Object.freeze({
 
 const SKILLS = Object.freeze([
   Object.freeze({ upstream: "obsidian-cli", id: "official-obsidian-cli", mcpRequired: true }),
-  Object.freeze({ upstream: "obsidian-markdown", id: "official-obsidian-markdown", mcpRequired: false }),
+  Object.freeze({
+    upstream: "obsidian-markdown",
+    id: "official-obsidian-markdown",
+    mcpRequired: false,
+  }),
   Object.freeze({ upstream: "obsidian-bases", id: "official-obsidian-bases", mcpRequired: false }),
-  Object.freeze({ upstream: "json-canvas", id: "official-obsidian-json-canvas", mcpRequired: false }),
-  Object.freeze({ upstream: "obsidian-headless", id: "official-obsidian-headless", mcpRequired: false }),
+  Object.freeze({
+    upstream: "json-canvas",
+    id: "official-obsidian-json-canvas",
+    mcpRequired: false,
+  }),
+  Object.freeze({
+    upstream: "obsidian-headless",
+    id: "official-obsidian-headless",
+    mcpRequired: false,
+  }),
   Object.freeze({ upstream: "defuddle", id: "official-obsidian-defuddle", mcpRequired: false }),
   Object.freeze({ upstream: "knap", id: "official-obsidian-knap", mcpRequired: false }),
 ]);
 
-const fail = (code = "OFFICIAL_SKILL_INTEGRITY_FAILED") => { throw serviceError(code, code); };
+const fail = (code = "OFFICIAL_SKILL_INTEGRITY_FAILED") => {
+  throw serviceError(code, code);
+};
 
 function cliAdapterInstructions(provider, serverId) {
   return `---
@@ -114,10 +128,25 @@ function sanitizeCliReference(upstreamBytes, adaptedDocumentation) {
   );
 }
 
-async function prepareObsidianSkill({ provider, root, homeDir, serverId, signal, fetch, onStage, downloadPinned, readZip, writePayload, adaptedDocumentation }) {
+async function prepareObsidianSkill({
+  provider,
+  root,
+  homeDir,
+  serverId,
+  signal,
+  fetch,
+  onStage,
+  downloadPinned,
+  readZip,
+  writePayload,
+  adaptedDocumentation,
+}) {
   if (provider.version !== RELEASE.version) fail();
   onStage("download");
-  const archive = await downloadPinned({ url: RELEASE.url, sha256: RELEASE.sha256 }, { fetch, signal });
+  const archive = await downloadPinned(
+    { url: RELEASE.url, sha256: RELEASE.sha256 },
+    { fetch, signal },
+  );
   onStage("verify");
   const files = [];
   const put = (relative, bytes, executable = false) => {
@@ -126,14 +155,20 @@ async function prepareObsidianSkill({ provider, root, homeDir, serverId, signal,
   };
   const repository = readZip(archive);
   const first = Object.keys(repository)[0]?.split("/")[0];
-  if (!first || Object.keys(repository).some(name => !name.startsWith(`${first}/`))) fail();
-  const content = Object.fromEntries(Object.entries(repository).map(([name, bytes]) => [name.slice(first.length + 1), bytes]));
+  if (!first || Object.keys(repository).some((name) => !name.startsWith(`${first}/`))) fail();
+  const content = Object.fromEntries(
+    Object.entries(repository).map(([name, bytes]) => [name.slice(first.length + 1), bytes]),
+  );
 
   const licenseBytes = content["plugins/obsidian/LICENSE"];
   const pluginBytes = content["plugins/obsidian/plugin.json"];
   if (!licenseBytes?.length || !pluginBytes?.length) fail();
   let pluginMeta;
-  try { pluginMeta = JSON.parse(pluginBytes.toString("utf8")); } catch { fail(); }
+  try {
+    pluginMeta = JSON.parse(pluginBytes.toString("utf8"));
+  } catch {
+    fail();
+  }
   if (pluginMeta?.name !== "obsidian" || pluginMeta?.version !== RELEASE.version) fail();
   put("vendor-docs/LICENSE", licenseBytes);
   put("vendor-docs/plugin.json", pluginBytes);
@@ -156,10 +191,19 @@ async function prepareObsidianSkill({ provider, root, homeDir, serverId, signal,
     let description;
     if (spec.mcpRequired) {
       description = provider.description.en;
-      put(`${adapterDir}/references/upstream/SKILL.md`, sanitizeCliReference(upstreamSkill, adaptedDocumentation));
+      put(
+        `${adapterDir}/references/upstream/SKILL.md`,
+        sanitizeCliReference(upstreamSkill, adaptedDocumentation),
+      );
       put(`${adapterDir}/SKILL.md`, Buffer.from(cliAdapterInstructions(provider, serverId)));
     } else {
-      const adapted = rewriteCompanionSkill(spec, upstreamSkill, provider, serverId, adaptedDocumentation);
+      const adapted = rewriteCompanionSkill(
+        spec,
+        upstreamSkill,
+        provider,
+        serverId,
+        adaptedDocumentation,
+      );
       description = `Obsidian · ${adapted.description}`;
       put(`${adapterDir}/SKILL.md`, adapted.content);
       for (const [name, bytes] of upstreamFiles) {
@@ -169,17 +213,24 @@ async function prepareObsidianSkill({ provider, root, homeDir, serverId, signal,
       }
     }
 
-    put(`${adapterDir}/skill.json`, Buffer.from(JSON.stringify({
-      schemaVersion: 1,
-      id: spec.id,
-      name: spec.id,
-      version: provider.version,
-      description,
-      entry: "SKILL.md",
-      requiredTools: spec.mcpRequired ? ["mcp_server_list", "mcp_server_tools", "mcp_server_call"] : [],
-      requiredRuntimeCapabilities: spec.mcpRequired ? ["mcp"] : [],
-      sourceCompatibility: ["shoggoth"],
-    })));
+    put(
+      `${adapterDir}/skill.json`,
+      Buffer.from(
+        JSON.stringify({
+          schemaVersion: 1,
+          id: spec.id,
+          name: spec.id,
+          version: provider.version,
+          description,
+          entry: "SKILL.md",
+          requiredTools: spec.mcpRequired
+            ? ["mcp_server_list", "mcp_server_tools", "mcp_server_call"]
+            : [],
+          requiredRuntimeCapabilities: spec.mcpRequired ? ["mcp"] : [],
+          sourceCompatibility: ["shoggoth"],
+        }),
+      ),
+    );
   }
 
   onStage("installSkills");
@@ -187,16 +238,23 @@ async function prepareObsidianSkill({ provider, root, homeDir, serverId, signal,
     const sourcePath = path.join(root, "adapters", spec.id);
     const scan = scanPackage(sourcePath);
     if (scan.manifest.id !== spec.id || scan.manifest.version !== provider.version) fail();
-    skills.push({ id: scan.manifest.id, version: scan.manifest.version, contentHash: scan.contentHash, sourcePath });
+    skills.push({
+      id: scan.manifest.id,
+      version: scan.manifest.version,
+      contentHash: scan.contentHash,
+      sourcePath,
+    });
   }
 
-  const payloadManifest = Buffer.from(JSON.stringify({
-    schemaVersion: 1,
-    providerId: provider.id,
-    version: provider.version,
-    repository: { repo: RELEASE.repo, ref: RELEASE.ref },
-    files,
-  }));
+  const payloadManifest = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 1,
+      providerId: provider.id,
+      version: provider.version,
+      repository: { repo: RELEASE.repo, ref: RELEASE.ref },
+      files,
+    }),
+  );
   files.push(writePayload(root, "payload-manifest.json", payloadManifest));
 
   return {
@@ -205,7 +263,15 @@ async function prepareObsidianSkill({ provider, root, homeDir, serverId, signal,
     transport: {
       kind: "stdio-command",
       command: process.execPath,
-      args: [path.join(__dirname, "official-skill-mcp-bridge.js"), "--provider", provider.id, "--root", root, "--home", homeDir],
+      args: [
+        path.join(__dirname, "official-skill-mcp-bridge.js"),
+        "--provider",
+        provider.id,
+        "--root",
+        root,
+        "--home",
+        homeDir,
+      ],
       cwd: root,
     },
   };

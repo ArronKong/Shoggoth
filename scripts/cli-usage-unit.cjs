@@ -47,12 +47,19 @@ console.log("✓ cli-usage-unit: all command-parse cases passed");
 
 // --- extractCliCommandsFromLine: returns { id, command } per CLI tool call ---
 function eqArr(got, expected, label) {
-  assert.deepEqual(got, expected, `${label}: → ${JSON.stringify(got)} (want ${JSON.stringify(expected)})`);
+  assert.deepEqual(
+    got,
+    expected,
+    `${label}: → ${JSON.stringify(got)} (want ${JSON.stringify(expected)})`,
+  );
 }
 const cmds = (line) => extractCliCommandsFromLine(line).map((t) => t.command);
 
 eqArr(
-  extractCliCommandsFromLine({ type: "tool.call", data: { name: "bash", arguments: { command: "git status" } } }),
+  extractCliCommandsFromLine({
+    type: "tool.call",
+    data: { name: "bash", arguments: { command: "git status" } },
+  }),
   [{ id: null, command: "git status" }],
   "legacy trajectory bash tool.call",
 );
@@ -64,16 +71,14 @@ eqArr(
 // --- plain transcript (message.content[].toolCall) ---
 eqArr(
   extractCliCommandsFromLine({
-    message: { content: [{ type: "toolCall", id: "call_1", name: "exec", arguments: { command: "npm i" } }] },
+    message: {
+      content: [{ type: "toolCall", id: "call_1", name: "exec", arguments: { command: "npm i" } }],
+    },
   }),
   [{ id: "call_1", command: "npm i" }],
   "plain exec toolCall carries its id",
 );
-eqArr(
-  cmds({ type: "session" }),
-  [],
-  "non-tool line ignored",
-);
+eqArr(cmds({ type: "session" }), [], "non-tool line ignored");
 
 // --- real trajectory schema: toolCalls live in data.messagesSnapshot[].content[],
 // NOT in a top-level `tool.call` event (the shape this file used to assume). ---
@@ -92,14 +97,24 @@ eqArr(
   "trajectory model.completed messagesSnapshot",
 );
 eqArr(
-  cmds({ type: "context.compiled", data: { messages: [{ role: "assistant", content: [tc("call_b", "git log")] }] } }),
+  cmds({
+    type: "context.compiled",
+    data: { messages: [{ role: "assistant", content: [tc("call_b", "git log")] }] },
+  }),
   ["git log"],
   "trajectory context.compiled messages",
 );
 eqArr(
   cmds({
     type: "model.completed",
-    data: { messagesSnapshot: [{ role: "assistant", content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "/x" } }] }] },
+    data: {
+      messagesSnapshot: [
+        {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "/x" } }],
+        },
+      ],
+    },
   }),
   [],
   "trajectory non-CLI tool in snapshot ignored",
@@ -130,7 +145,9 @@ eqArr(
     { agentId: "main", name: "p.jsonl", mtime: 1 },
     { agentId: "main", name: "t.trajectory.jsonl", mtime: 2 },
     { agentId: "main", name: "notes.txt", mtime: 3 },
-  ]).map((f) => `${f.uuid}:${f.kind}`).sort(),
+  ])
+    .map((f) => `${f.uuid}:${f.kind}`)
+    .sort(),
   ["p:plain", "t:trajectory"],
   "plain-only + trajectory-only kept; non-jsonl dropped",
 );

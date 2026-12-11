@@ -1,10 +1,4 @@
-"use strict";
-
-const {
-  assertRuntimeAdapter,
-  runtimeBinding,
-  runtimeCapabilities,
-} = require("./runtime-adapter");
+const { assertRuntimeAdapter, runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
 const { GROK_BUILD_RUNTIME } = require("./grok-build-runtime-paths");
 const { serviceError } = require("./security");
 
@@ -44,47 +38,91 @@ class GrokBuildRuntimeHandle {
     this.runtime = GROK_BUILD_RUNTIME;
     this.runtimeProfileId = binding.runtimeProfileId;
     this.runtimeAccountId = binding.runtimeAccountId;
-    this.capabilities = runtimeCapabilities({ ...GROK_BUILD_CAPABILITIES, "model.generate.toolFree": host.modelOnlyInstance === true });
+    this.capabilities = runtimeCapabilities({
+      ...GROK_BUILD_CAPABILITIES,
+      "model.generate.toolFree": host.modelOnlyInstance === true,
+    });
     this.host = host;
     this.modelOnlyStopsHost = host.modelOnlyInstance === true;
     this.workspace = host.workspace;
     this.controlInstance = host.controlInstance === true;
   }
 
-  get terminated() { return this.host.terminated; }
+  get terminated() {
+    return this.host.terminated;
+  }
   get registeredSecrets() {
     return Array.isArray(this.host.registeredSecrets) ? [...this.host.registeredSecrets] : [];
   }
 
-  authenticationState(input) { return this.host.authenticationState(input); }
-  accountQuotaRead() { return this.host.accountQuotaRead(); }
-  generateModelOnly(input) { return require("./acp-model-only").generateAcpModelOnly(this.host, input); }
-  subscribe(listener) { return this.host.subscribe(listener); }
+  authenticationState(input) {
+    return this.host.authenticationState(input);
+  }
+  accountQuotaRead() {
+    return this.host.accountQuotaRead();
+  }
+  generateModelOnly(input) {
+    return require("./acp-model-only").generateAcpModelOnly(this.host, input);
+  }
+  subscribe(listener) {
+    return this.host.subscribe(listener);
+  }
   registerServerRequestHandler(method, handler) {
     return this.host.registerServerRequestHandler(method, handler);
   }
 
-  sessionStart(input) { return this.host.sessionStart(input); }
-  sessionResume(input) { return this.host.sessionResume(input); }
-  sessionRead(input) { return this.host.sessionRead(input); }
-  sessionList(input) { return this.host.sessionList(input); }
-  sessionRename(input) { return this.host.sessionRename(input); }
-  sessionArchive(input) { return this.host.sessionArchive(input); }
-  sessionUnarchive(input) { return this.host.sessionUnarchive(input); }
-  sessionDelete(input) { return this.host.sessionDelete(input); }
-  turnStart(input) { return this.host.turnStart(input); }
-  turnSteer(input) { return this.host.turnSteer(input); }
-  turnInterrupt(input) { return this.host.turnInterrupt(input); }
-  modelsList(input) { return this.host.modelsList(input); }
-  commandsList(input) { return this.host.commandsList(input); }
-  commandExecute(input) { return this.host.commandExecute(input); }
+  sessionStart(input) {
+    return this.host.sessionStart(input);
+  }
+  sessionResume(input) {
+    return this.host.sessionResume(input);
+  }
+  sessionRead(input) {
+    return this.host.sessionRead(input);
+  }
+  sessionList(input) {
+    return this.host.sessionList(input);
+  }
+  sessionRename(input) {
+    return this.host.sessionRename(input);
+  }
+  sessionArchive(input) {
+    return this.host.sessionArchive(input);
+  }
+  sessionUnarchive(input) {
+    return this.host.sessionUnarchive(input);
+  }
+  sessionDelete(input) {
+    return this.host.sessionDelete(input);
+  }
+  turnStart(input) {
+    return this.host.turnStart(input);
+  }
+  turnSteer(input) {
+    return this.host.turnSteer(input);
+  }
+  turnInterrupt(input) {
+    return this.host.turnInterrupt(input);
+  }
+  modelsList(input) {
+    return this.host.modelsList(input);
+  }
+  commandsList(input) {
+    return this.host.commandsList(input);
+  }
+  commandExecute(input) {
+    return this.host.commandExecute(input);
+  }
 }
 
 class GrokBuildRuntimeAdapter {
   constructor(options = {}) {
-    if (!options.runtimePool || typeof options.runtimePool.get !== "function"
-      || typeof options.runtimePool.stop !== "function"
-      || typeof options.runtimePool.stopAll !== "function") {
+    if (
+      !options.runtimePool ||
+      typeof options.runtimePool.get !== "function" ||
+      typeof options.runtimePool.stop !== "function" ||
+      typeof options.runtimePool.stopAll !== "function"
+    ) {
       throw adapterError(
         "RUNTIME_ADAPTER_INVALID",
         "Grok Build adapter requires a GrokBuildRuntimePool",
@@ -92,20 +130,23 @@ class GrokBuildRuntimeAdapter {
     }
     this.runtimePool = options.runtimePool;
     this.modelOnly = true;
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review", "conversation_compaction"]);
+    this.modelOnlyPurposes = Object.freeze([
+      "memory_review",
+      "condition_watch_review",
+      "conversation_compaction",
+    ]);
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }
 
-  runtimeIdentityKey(value) { return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null; }
+  runtimeIdentityKey(value) {
+    return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null;
+  }
 
   async acquire(value, options = {}) {
     const binding = runtimeBinding(value);
     if (binding.runtime !== GROK_BUILD_RUNTIME) {
-      throw adapterError(
-        "RUNTIME_UNSUPPORTED",
-        `Grok Build adapter cannot run ${binding.runtime}`,
-      );
+      throw adapterError("RUNTIME_UNSUPPORTED", `Grok Build adapter cannot run ${binding.runtime}`);
     }
     const host = await this.runtimePool.get(binding, options);
     const existing = this.handles.get(host);

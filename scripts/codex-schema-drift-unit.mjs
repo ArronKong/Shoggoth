@@ -7,13 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-import {
-  parseCliArgs,
-  runCodexSchema,
-} from "./generate-codex-app-server-schema.mjs";
+import { parseCliArgs, runCodexSchema } from "./generate-codex-app-server-schema.mjs";
 
 const VERSION = "0.170.0";
-const GENERATOR_PATH = path.join(path.dirname(new URL(import.meta.url).pathname), "generate-codex-app-server-schema.mjs");
+const GENERATOR_PATH = path.join(
+  path.dirname(new URL(import.meta.url).pathname),
+  "generate-codex-app-server-schema.mjs",
+);
 
 function sha256(contents) {
   return crypto.createHash("sha256").update(contents).digest("hex");
@@ -42,16 +42,19 @@ function writeManifest(repoRoot, overrides = {}) {
   return manifestPath;
 }
 
-function writeRuntime(repoRoot, {
-  version = VERSION,
-  failGeneration = false,
-  hangGeneration = false,
-  replaceSchemaWithSymlink = false,
-  writeReservedManifest = false,
-  createEmptyDirectory = false,
-  forkInheritedGrandchild = false,
-  floodOutput = false,
-} = {}) {
+function writeRuntime(
+  repoRoot,
+  {
+    version = VERSION,
+    failGeneration = false,
+    hangGeneration = false,
+    replaceSchemaWithSymlink = false,
+    writeReservedManifest = false,
+    createEmptyDirectory = false,
+    forkInheritedGrandchild = false,
+    floodOutput = false,
+  } = {},
+) {
   const runtimePath = path.join(repoRoot, ".vendor", "codex", "arm64", "package", "bin", "codex");
   const logPath = path.join(repoRoot, "runtime-calls.jsonl");
   const grandchildPidPath = path.join(repoRoot, "grandchild.pid");
@@ -60,7 +63,10 @@ function writeRuntime(repoRoot, {
     fs.mkdirSync(path.join(externalSchema, "json"), { recursive: true });
     fs.mkdirSync(path.join(externalSchema, "typescript"), { recursive: true });
     fs.writeFileSync(path.join(externalSchema, "json", "schema.json"), '{"external":true}\n');
-    fs.writeFileSync(path.join(externalSchema, "typescript", "index.ts"), "export type External = true;\n");
+    fs.writeFileSync(
+      path.join(externalSchema, "typescript", "index.ts"),
+      "export type External = true;\n",
+    );
     fs.writeFileSync(path.join(externalSchema, "sentinel.txt"), "do not move\n");
   }
   fs.mkdirSync(path.dirname(runtimePath), { recursive: true });
@@ -131,12 +137,19 @@ function createFixture(options = {}) {
 
 function calls(fixture) {
   if (!fs.existsSync(fixture.logPath)) return [];
-  return fs.readFileSync(fixture.logPath, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
+  return fs
+    .readFileSync(fixture.logPath, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map(JSON.parse);
 }
 
 function residueNames(fixture) {
   const parent = path.dirname(fixture.target);
-  return fs.readdirSync(parent).filter((name) => name.includes("staging") || name.includes("backup"));
+  return fs
+    .readdirSync(parent)
+    .filter((name) => name.includes("staging") || name.includes("backup"));
 }
 
 async function rejectMessage(promise, pattern) {
@@ -206,18 +219,19 @@ async function main() {
     assert.match(writeResult.digest, /^[a-f0-9]{64}$/);
 
     const runtimeCalls = calls(fixture);
-    assert.deepEqual(runtimeCalls.map((call) => call.args.slice(0, 2)), [
-      ["--version"],
-      ["app-server", "generate-json-schema"],
-      ["app-server", "generate-ts"],
-    ]);
+    assert.deepEqual(
+      runtimeCalls.map((call) => call.args.slice(0, 2)),
+      [["--version"], ["app-server", "generate-json-schema"], ["app-server", "generate-ts"]],
+    );
     assert.ok(runtimeCalls.every((call) => !call.args.includes("--experimental")));
     assert.ok(runtimeCalls.every((call) => call.codexHome.includes("staging")));
     assert.notEqual(runtimeCalls[0].codexHome, process.env.CODEX_HOME);
     assert.ok(runtimeCalls.every((call) => call.codexHomeMode === 0o700));
     assert.deepEqual(runtimeCalls[0].envKeys, runtimeCalls[1].envKeys);
     assert.ok(runtimeCalls[0].envKeys.includes("CODEX_HOME"));
-    assert.ok(!runtimeCalls[0].envKeys.some((key) => /TOKEN|SECRET|API_KEY|AWS_|OPENAI/i.test(key)));
+    assert.ok(
+      !runtimeCalls[0].envKeys.some((key) => /TOKEN|SECRET|API_KEY|AWS_|OPENAI/i.test(key)),
+    );
 
     const manifestPath = path.join(fixture.target, "schema-manifest.json");
     const manifestText = fs.readFileSync(manifestPath, "utf8");
@@ -246,13 +260,21 @@ async function main() {
     assert.equal(writeResult.digest, sha256(manifestText));
     assert.deepEqual(residueNames(fixture), []);
 
-    const cli = spawnSync(process.execPath, [
-      GENERATOR_PATH,
-      "--mode", "check",
-      "--platform", "darwin-arm64",
-      "--manifest", fixture.manifestPath,
-      "--repo-root", fixture.repoRoot,
-    ], { encoding: "utf8" });
+    const cli = spawnSync(
+      process.execPath,
+      [
+        GENERATOR_PATH,
+        "--mode",
+        "check",
+        "--platform",
+        "darwin-arm64",
+        "--manifest",
+        fixture.manifestPath,
+        "--repo-root",
+        fixture.repoRoot,
+      ],
+      { encoding: "utf8" },
+    );
     assert.equal(cli.status, 0, cli.stderr);
     assert.deepEqual(JSON.parse(cli.stdout), { ...writeResult, mode: "check" });
 
@@ -269,18 +291,56 @@ async function main() {
     const jsonPath = path.join(fixture.target, "json", "schema.json");
     fs.writeFileSync(jsonPath, "tampered\n");
     const tampered = fs.readFileSync(jsonPath, "utf8");
-    await rejectMessage(runCodexSchema({ mode: "check", platform: "darwin-arm64", manifestPath: fixture.manifestPath, repoRoot: fixture.repoRoot }), /modified: json\/schema\.json/);
-    assert.equal(fs.readFileSync(jsonPath, "utf8"), tampered, "check must not repair a modified target");
+    await rejectMessage(
+      runCodexSchema({
+        mode: "check",
+        platform: "darwin-arm64",
+        manifestPath: fixture.manifestPath,
+        repoRoot: fixture.repoRoot,
+      }),
+      /modified: json\/schema\.json/,
+    );
+    assert.equal(
+      fs.readFileSync(jsonPath, "utf8"),
+      tampered,
+      "check must not repair a modified target",
+    );
 
-    await runCodexSchema({ mode: "write", platform: "darwin-arm64", manifestPath: fixture.manifestPath, repoRoot: fixture.repoRoot });
+    await runCodexSchema({
+      mode: "write",
+      platform: "darwin-arm64",
+      manifestPath: fixture.manifestPath,
+      repoRoot: fixture.repoRoot,
+    });
     const extraPath = path.join(fixture.target, "json", "extra.json");
     fs.writeFileSync(extraPath, "{}\n");
-    await rejectMessage(runCodexSchema({ mode: "check", platform: "darwin-arm64", manifestPath: fixture.manifestPath, repoRoot: fixture.repoRoot }), /added: json\/extra\.json/);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "check",
+        platform: "darwin-arm64",
+        manifestPath: fixture.manifestPath,
+        repoRoot: fixture.repoRoot,
+      }),
+      /added: json\/extra\.json/,
+    );
     assert.ok(fs.existsSync(extraPath));
 
-    await runCodexSchema({ mode: "write", platform: "darwin-arm64", manifestPath: fixture.manifestPath, repoRoot: fixture.repoRoot });
+    await runCodexSchema({
+      mode: "write",
+      platform: "darwin-arm64",
+      manifestPath: fixture.manifestPath,
+      repoRoot: fixture.repoRoot,
+    });
     fs.unlinkSync(jsonPath);
-    await rejectMessage(runCodexSchema({ mode: "check", platform: "darwin-arm64", manifestPath: fixture.manifestPath, repoRoot: fixture.repoRoot }), /deleted: json\/schema\.json/);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "check",
+        platform: "darwin-arm64",
+        manifestPath: fixture.manifestPath,
+        repoRoot: fixture.repoRoot,
+      }),
+      /deleted: json\/schema\.json/,
+    );
     assert.ok(!fs.existsSync(jsonPath));
     assert.deepEqual(residueNames(fixture), []);
   } finally {
@@ -289,13 +349,27 @@ async function main() {
 
   const invalidCases = [
     { options: { runtime: { version: "9.9.9" } }, pattern: /runtime version/i },
-    { options: { manifest: { schema: { includeExperimental: true } } }, pattern: /includeExperimental/i },
-    { options: { manifest: { schema: { directory: "../escaped" } } }, pattern: /schema directory/i },
+    {
+      options: { manifest: { schema: { includeExperimental: true } } },
+      pattern: /includeExperimental/i,
+    },
+    {
+      options: { manifest: { schema: { directory: "../escaped" } } },
+      pattern: /schema directory/i,
+    },
   ];
   for (const testCase of invalidCases) {
     const item = createFixture(testCase.options);
     try {
-      await rejectMessage(runCodexSchema({ mode: "write", platform: "darwin-arm64", manifestPath: item.manifestPath, repoRoot: item.repoRoot }), testCase.pattern);
+      await rejectMessage(
+        runCodexSchema({
+          mode: "write",
+          platform: "darwin-arm64",
+          manifestPath: item.manifestPath,
+          repoRoot: item.repoRoot,
+        }),
+        testCase.pattern,
+      );
       assert.ok(!fs.existsSync(item.target));
       assert.deepEqual(residueNames(item), []);
     } finally {
@@ -308,7 +382,15 @@ async function main() {
     const realRuntime = `${symlinkFixture.runtimePath}.real`;
     fs.renameSync(symlinkFixture.runtimePath, realRuntime);
     fs.symlinkSync(realRuntime, symlinkFixture.runtimePath);
-    await rejectMessage(runCodexSchema({ mode: "write", platform: "darwin-arm64", manifestPath: symlinkFixture.manifestPath, repoRoot: symlinkFixture.repoRoot }), /symlink|regular file/i);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: symlinkFixture.manifestPath,
+        repoRoot: symlinkFixture.repoRoot,
+      }),
+      /symlink|regular file/i,
+    );
   } finally {
     fs.rmSync(symlinkFixture.repoRoot, { recursive: true, force: true });
   }
@@ -318,7 +400,15 @@ async function main() {
     fs.mkdirSync(failureFixture.target, { recursive: true });
     const marker = path.join(failureFixture.target, "old.txt");
     fs.writeFileSync(marker, "keep me\n");
-    await rejectMessage(runCodexSchema({ mode: "write", platform: "darwin-arm64", manifestPath: failureFixture.manifestPath, repoRoot: failureFixture.repoRoot }), /generator command failed/i);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: failureFixture.manifestPath,
+        repoRoot: failureFixture.repoRoot,
+      }),
+      /generator command failed/i,
+    );
     assert.equal(fs.readFileSync(marker, "utf8"), "keep me\n");
     assert.deepEqual(residueNames(failureFixture), []);
   } finally {
@@ -333,19 +423,28 @@ async function main() {
     const marker = path.join(outputLimitFixture.target, "old.txt");
     fs.writeFileSync(marker, "keep after output limit\n");
     const startedAt = Date.now();
-    const safetyKill = setTimeout(() => killRecordedProcess(outputLimitFixture.grandchildPidPath), 7_000);
+    const safetyKill = setTimeout(
+      () => killRecordedProcess(outputLimitFixture.grandchildPidPath),
+      7_000,
+    );
     try {
-      await rejectMessage(runCodexSchema({
-        mode: "write",
-        platform: "darwin-arm64",
-        manifestPath: outputLimitFixture.manifestPath,
-        repoRoot: outputLimitFixture.repoRoot,
-        timeoutMs: 5_000,
-      }), /generator command failed.*output exceeded safe limit/i);
+      await rejectMessage(
+        runCodexSchema({
+          mode: "write",
+          platform: "darwin-arm64",
+          manifestPath: outputLimitFixture.manifestPath,
+          repoRoot: outputLimitFixture.repoRoot,
+          timeoutMs: 5_000,
+        }),
+        /generator command failed.*output exceeded safe limit/i,
+      );
     } finally {
       clearTimeout(safetyKill);
     }
-    assert.ok(Date.now() - startedAt < 4_000, "output-limit termination must not wait for the safety kill");
+    assert.ok(
+      Date.now() - startedAt < 4_000,
+      "output-limit termination must not wait for the safety kill",
+    );
     const grandchildPid = Number(fs.readFileSync(outputLimitFixture.grandchildPidPath, "utf8"));
     await assertProcessExited(grandchildPid);
     assert.equal(fs.readFileSync(marker, "utf8"), "keep after output limit\n");
@@ -361,19 +460,28 @@ async function main() {
     const marker = path.join(timeoutFixture.target, "old.txt");
     fs.writeFileSync(marker, "keep after timeout\n");
     const startedAt = Date.now();
-    const safetyKill = setTimeout(() => killRecordedProcess(timeoutFixture.grandchildPidPath), 7_000);
+    const safetyKill = setTimeout(
+      () => killRecordedProcess(timeoutFixture.grandchildPidPath),
+      7_000,
+    );
     try {
-      await rejectMessage(runCodexSchema({
-        mode: "write",
-        platform: "darwin-arm64",
-        manifestPath: timeoutFixture.manifestPath,
-        repoRoot: timeoutFixture.repoRoot,
-        timeoutMs: 1_500,
-      }), /generator command failed.*timed out/i);
+      await rejectMessage(
+        runCodexSchema({
+          mode: "write",
+          platform: "darwin-arm64",
+          manifestPath: timeoutFixture.manifestPath,
+          repoRoot: timeoutFixture.repoRoot,
+          timeoutMs: 1_500,
+        }),
+        /generator command failed.*timed out/i,
+      );
     } finally {
       clearTimeout(safetyKill);
     }
-    assert.ok(Date.now() - startedAt < 4_000, "timeout termination must not wait for the safety kill");
+    assert.ok(
+      Date.now() - startedAt < 4_000,
+      "timeout termination must not wait for the safety kill",
+    );
     const grandchildPid = Number(fs.readFileSync(timeoutFixture.grandchildPidPath, "utf8"));
     await assertProcessExited(grandchildPid);
     assert.equal(fs.readFileSync(marker, "utf8"), "keep after timeout\n");
@@ -385,12 +493,15 @@ async function main() {
 
   const reservedFixture = createFixture({ runtime: { writeReservedManifest: true } });
   try {
-    await rejectMessage(runCodexSchema({
-      mode: "write",
-      platform: "darwin-arm64",
-      manifestPath: reservedFixture.manifestPath,
-      repoRoot: reservedFixture.repoRoot,
-    }), /reserved output: schema-manifest\.json/i);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: reservedFixture.manifestPath,
+        repoRoot: reservedFixture.repoRoot,
+      }),
+      /reserved output: schema-manifest\.json/i,
+    );
     assert.ok(!fs.existsSync(reservedFixture.target));
     assert.deepEqual(residueNames(reservedFixture), []);
   } finally {
@@ -399,12 +510,15 @@ async function main() {
 
   const generatedEmptyFixture = createFixture({ runtime: { createEmptyDirectory: true } });
   try {
-    await rejectMessage(runCodexSchema({
-      mode: "write",
-      platform: "darwin-arm64",
-      manifestPath: generatedEmptyFixture.manifestPath,
-      repoRoot: generatedEmptyFixture.repoRoot,
-    }), /invalid: json\/empty\/nested\/ \(empty directory\)/i);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: generatedEmptyFixture.manifestPath,
+        repoRoot: generatedEmptyFixture.repoRoot,
+      }),
+      /invalid: json\/empty\/nested\/ \(empty directory\)/i,
+    );
     assert.ok(!fs.existsSync(generatedEmptyFixture.target));
     assert.deepEqual(residueNames(generatedEmptyFixture), []);
   } finally {
@@ -421,13 +535,19 @@ async function main() {
     });
     const emptyDirectory = path.join(targetEmptyFixture.target, "unexpected", "nested");
     fs.mkdirSync(emptyDirectory, { recursive: true });
-    await rejectMessage(runCodexSchema({
-      mode: "check",
-      platform: "darwin-arm64",
-      manifestPath: targetEmptyFixture.manifestPath,
-      repoRoot: targetEmptyFixture.repoRoot,
-    }), /schema drift detected[\s\S]*invalid: unexpected\/nested\/ \(empty directory\)/i);
-    assert.ok(fs.statSync(emptyDirectory).isDirectory(), "check must preserve unexpected empty directories");
+    await rejectMessage(
+      runCodexSchema({
+        mode: "check",
+        platform: "darwin-arm64",
+        manifestPath: targetEmptyFixture.manifestPath,
+        repoRoot: targetEmptyFixture.repoRoot,
+      }),
+      /schema drift detected[\s\S]*invalid: unexpected\/nested\/ \(empty directory\)/i,
+    );
+    assert.ok(
+      fs.statSync(emptyDirectory).isDirectory(),
+      "check must preserve unexpected empty directories",
+    );
     assert.deepEqual(residueNames(targetEmptyFixture), []);
   } finally {
     fs.rmSync(targetEmptyFixture.repoRoot, { recursive: true, force: true });
@@ -438,13 +558,20 @@ async function main() {
     fs.mkdirSync(rootSymlinkFixture.target, { recursive: true });
     const oldMarker = path.join(rootSymlinkFixture.target, "old.txt");
     fs.writeFileSync(oldMarker, "keep old target\n");
-    const externalMarker = path.join(rootSymlinkFixture.repoRoot, "external-schema", "sentinel.txt");
-    await rejectMessage(runCodexSchema({
-      mode: "write",
-      platform: "darwin-arm64",
-      manifestPath: rootSymlinkFixture.manifestPath,
-      repoRoot: rootSymlinkFixture.repoRoot,
-    }), /generated output root.*symlink|generated output root.*directory/i);
+    const externalMarker = path.join(
+      rootSymlinkFixture.repoRoot,
+      "external-schema",
+      "sentinel.txt",
+    );
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: rootSymlinkFixture.manifestPath,
+        repoRoot: rootSymlinkFixture.repoRoot,
+      }),
+      /generated output root.*symlink|generated output root.*directory/i,
+    );
     assert.equal(fs.readFileSync(oldMarker, "utf8"), "keep old target\n");
     assert.equal(fs.readFileSync(externalMarker, "utf8"), "do not move\n");
     assert.ok(fs.lstatSync(path.dirname(externalMarker)).isDirectory());
@@ -457,7 +584,12 @@ async function main() {
   try {
     fs.mkdirSync(replaceFixture.target, { recursive: true });
     fs.writeFileSync(path.join(replaceFixture.target, "old.txt"), "old\n");
-    await runCodexSchema({ mode: "write", platform: "darwin-arm64", manifestPath: replaceFixture.manifestPath, repoRoot: replaceFixture.repoRoot });
+    await runCodexSchema({
+      mode: "write",
+      platform: "darwin-arm64",
+      manifestPath: replaceFixture.manifestPath,
+      repoRoot: replaceFixture.repoRoot,
+    });
     assert.ok(!fs.existsSync(path.join(replaceFixture.target, "old.txt")));
     assert.ok(fs.existsSync(path.join(replaceFixture.target, "schema-manifest.json")));
     assert.deepEqual(residueNames(replaceFixture), []);
@@ -476,13 +608,16 @@ async function main() {
       if (renameCount === 2) throw new Error("injected second rename failure");
       await fs.promises.rename(source, destination);
     };
-    await rejectMessage(runCodexSchema({
-      mode: "write",
-      platform: "darwin-arm64",
-      manifestPath: rollbackFixture.manifestPath,
-      repoRoot: rollbackFixture.repoRoot,
-      rename: injectedRename,
-    }), /injected second rename failure/);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: rollbackFixture.manifestPath,
+        repoRoot: rollbackFixture.repoRoot,
+        rename: injectedRename,
+      }),
+      /injected second rename failure/,
+    );
     assert.equal(renameCount, 3, "failed replacement must rename the backup back into place");
     assert.equal(fs.readFileSync(marker, "utf8"), "restore me\n");
     assert.deepEqual(residueNames(rollbackFixture), []);
@@ -494,13 +629,18 @@ async function main() {
   try {
     fs.mkdirSync(cleanupFixture.target, { recursive: true });
     fs.writeFileSync(path.join(cleanupFixture.target, "old.txt"), "old\n");
-    await rejectMessage(runCodexSchema({
-      mode: "write",
-      platform: "darwin-arm64",
-      manifestPath: cleanupFixture.manifestPath,
-      repoRoot: cleanupFixture.repoRoot,
-      remove: async () => { throw new Error("injected cleanup failure"); },
-    }), /new schema committed but backup cleanup failed/);
+    await rejectMessage(
+      runCodexSchema({
+        mode: "write",
+        platform: "darwin-arm64",
+        manifestPath: cleanupFixture.manifestPath,
+        repoRoot: cleanupFixture.repoRoot,
+        remove: async () => {
+          throw new Error("injected cleanup failure");
+        },
+      }),
+      /new schema committed but backup cleanup failed/,
+    );
     assert.ok(fs.existsSync(path.join(cleanupFixture.target, "schema-manifest.json")));
     assert.ok(residueNames(cleanupFixture).some((name) => name.includes("backup")));
     assert.ok(!residueNames(cleanupFixture).some((name) => name.includes("staging")));

@@ -6,11 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-const root = path.resolve(import.meta.dirname, ".."), require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const { build } = require("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-group-send-ui-"));
 const baseline = process.env.GROUP_SEND_BASELINE === "1";
-const output = process.env.GROUP_SEND_UI_OUTPUT ? path.resolve(process.env.GROUP_SEND_UI_OUTPUT) : null;
+const output = process.env.GROUP_SEND_UI_OUTPUT
+  ? path.resolve(process.env.GROUP_SEND_UI_OUTPUT)
+  : null;
 const fixture = String.raw`
 import React from "react";import{createRoot}from"react-dom/client";
 import GroupChatPanel from "./app/manage-ui/src/pages/GroupChatPanel";
@@ -260,19 +263,50 @@ state.runPanelFixture=async()=>{
  return{passed:true,language,theme,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,checks,sends:sends.length,lookups:lookups.length,reads:reads.length,writes:writes.length,providerCalls:0};
 };`;
 try {
-  await build({stdin:{contents:fixture,loader:"tsx",resolveDir:root},bundle:true,format:"esm",jsx:"automatic",nodePaths:[path.join(root,"app/manage-ui/node_modules")],
-    loader:{".woff2":"dataurl",".svg":"dataurl",".webp":"dataurl",".png":"dataurl"},define:{"process.env.NODE_ENV":'"production"'},outfile:path.join(temp,"fixture.js"),logLevel:"silent",
-    plugins:baseline?[{name:"baseline-panel",setup(builder){builder.onLoad({filter:/GroupChatPanel\.tsx$/},()=>({contents:execFileSync("git",["show","HEAD:app/manage-ui/src/pages/GroupChatPanel.tsx"],{cwd:root,encoding:"utf8"}),loader:"tsx"}))}}]:[]});
-  fs.writeFileSync(path.join(temp,"index.html"),'<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>');if(output)fs.mkdirSync(output,{recursive:true});
-  fs.writeFileSync(path.join(temp,"main.cjs"),`const{app,BrowserWindow}=require('electron'),fs=require('node:fs');
-app.setPath('userData',${JSON.stringify(path.join(temp,"profile"))});app.setPath('sessionData',${JSON.stringify(path.join(temp,"session"))});app.disableHardwareAcceleration();app.on('window-all-closed',()=>{});
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
+    define: { "process.env.NODE_ENV": '"production"' },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+    plugins: baseline
+      ? [
+          {
+            name: "baseline-panel",
+            setup(builder) {
+              builder.onLoad({ filter: /GroupChatPanel\.tsx$/ }, () => ({
+                contents: execFileSync(
+                  "git",
+                  ["show", "HEAD:app/manage-ui/src/pages/GroupChatPanel.tsx"],
+                  { cwd: root, encoding: "utf8" },
+                ),
+                loader: "tsx",
+              }));
+            },
+          },
+        ]
+      : [],
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root" class="chat-shell"></div><script type="module" src="fixture.js"></script>',
+  );
+  if (output) fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(
+    path.join(temp, "main.cjs"),
+    `const{app,BrowserWindow}=require('electron'),fs=require('node:fs');
+app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.setPath('sessionData',${JSON.stringify(path.join(temp, "session"))});app.disableHardwareAcceleration();app.on('window-all-closed',()=>{});
 app.whenReady().then(async()=>{let w,ok=false;
 try{const results=[],cases=${baseline ? "[[1200,'zh-CN','light']]" : "[1200,390].flatMap(width=>['zh-CN','en'].flatMap(language=>['light','dark'].map(theme=>[width,language,theme])))"};
 for(let index=0;index<cases.length;index++){
 const[width,language,theme]=cases[index];w=new BrowserWindow({width,height:850,show:false,webPreferences:{backgroundThrottling:false,partition:'group-send-case-'+index}});
 w.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_request,reply)=>reply({cancel:true}));
 await w.loadURL('about:blank');w.webContents.debugger.attach('1.3');await w.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:width===390?'reduce':'no-preference'}]});
-await w.loadFile(${JSON.stringify(path.join(temp,"index.html"))},{query:{language,theme}});await w.webContents.executeJavaScript('window.baseline=${baseline}');
+await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{language,theme}});await w.webContents.executeJavaScript('window.baseline=${baseline}');
 const result=await w.webContents.executeJavaScript('window.runPanelFixture()');result.width=width;results.push(result);console.log(JSON.stringify(result));
 if(${Boolean(output)}){fs.writeFileSync(${JSON.stringify(output)}+'/pending-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());await w.webContents.executeJavaScript('window.openPendingDetails()');await new Promise(resolve=>setTimeout(resolve,30));if(await w.webContents.executeJavaScript('document.documentElement.scrollWidth>innerWidth+1'))throw Error('expanded journal horizontal overflow');fs.writeFileSync(${JSON.stringify(output)}+'/pending-details-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG())}
 if(!${baseline}){result.recipient=await w.webContents.executeJavaScript('window.runRecipientFixture()');if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/recipient-'+width+'-'+language+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());
@@ -280,9 +314,28 @@ await w.webContents.executeJavaScript('window.selectRecipientDraft()');
 for(const type of ['rawKeyDown','keyUp'])await w.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8});
 result.recipient.fullSelection=await w.webContents.executeJavaScript('window.verifySelectionDeleted()');}
 w.destroy();w=null;}
-if(results.length!==cases.length)throw Error('incomplete visual case matrix');fs.writeFileSync(${JSON.stringify(path.join(temp,"complete.json"))},JSON.stringify({cases:results.length,passed:true}));
+if(results.length!==cases.length)throw Error('incomplete visual case matrix');fs.writeFileSync(${JSON.stringify(path.join(temp, "complete.json"))},JSON.stringify({cases:results.length,passed:true}));
 if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));ok=true;
-}catch(error){console.error(error.stack||error);if(w&&!w.isDestroyed()&&${Boolean(output)})try{fs.writeFileSync(${JSON.stringify(output)}+'/failed.png',(await w.webContents.capturePage()).toPNG())}catch(captureError){console.error(captureError.message)}}finally{if(w&&!w.isDestroyed())w.destroy();app.exit(ok?0:1)}});`);
-  const child=spawn(require("electron"),[path.join(temp,"main.cjs")],{env:{...process.env,ELECTRON_DISABLE_SECURITY_WARNINGS:"true"},stdio:["ignore","pipe","pipe"]});child.stdout.on("data",data=>process.stdout.write(data));child.stderr.on("data",data=>process.stderr.write(data));const timer=setTimeout(()=>child.kill("SIGTERM"),120000);
-  const status=await new Promise((resolve,reject)=>{child.once("exit",resolve);child.once("error",reject)});clearTimeout(timer);assert.equal(status,0,"Group panel acceptance failed");assert.deepEqual(JSON.parse(fs.readFileSync(path.join(temp,"complete.json"))),{cases:baseline?1:8,passed:true},"all UI cases must complete before accepting process exit");
-}finally{fs.rmSync(temp,{recursive:true,force:true})}
+}catch(error){console.error(error.stack||error);if(w&&!w.isDestroyed()&&${Boolean(output)})try{fs.writeFileSync(${JSON.stringify(output)}+'/failed.png',(await w.webContents.capturePage()).toPNG())}catch(captureError){console.error(captureError.message)}}finally{if(w&&!w.isDestroyed())w.destroy();app.exit(ok?0:1)}});`,
+  );
+  const child = spawn(require("electron"), [path.join(temp, "main.cjs")], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (data) => process.stdout.write(data));
+  child.stderr.on("data", (data) => process.stderr.write(data));
+  const timer = setTimeout(() => child.kill("SIGTERM"), 120000);
+  const status = await new Promise((resolve, reject) => {
+    child.once("exit", resolve);
+    child.once("error", reject);
+  });
+  clearTimeout(timer);
+  assert.equal(status, 0, "Group panel acceptance failed");
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(temp, "complete.json"))),
+    { cases: baseline ? 1 : 8, passed: true },
+    "all UI cases must complete before accepting process exit",
+  );
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

@@ -8,24 +8,26 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const { atomicWritePrivateFile } = require(path.join(
-  ROOT, "app", "agent-service", "private-file.js",
-));
+const { atomicWritePrivateFile } = require(
+  path.join(ROOT, "app", "agent-service", "private-file.js"),
+);
 
 let NativeKanbanStore;
 let validateContainer;
 let moduleLoadError = null;
 try {
-  ({ NativeKanbanStore, validateContainer } = require(path.join(
-    ROOT, "app", "agent-service", "native-kanban-store.js",
-  )));
+  ({ NativeKanbanStore, validateContainer } = require(
+    path.join(ROOT, "app", "agent-service", "native-kanban-store.js"),
+  ));
 } catch (error) {
   moduleLoadError = error;
 }
 
 const tests = [];
 const fixtureRoots = new Set();
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixturePaths(prefix = "shoggoth-native-kanban-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -58,7 +60,9 @@ function fixture(options = {}) {
     profiles,
     runs,
     store,
-    setNow(value) { now = value; },
+    setNow(value) {
+      now = value;
+    },
   };
 }
 
@@ -111,29 +115,30 @@ test("新建 Native Kanban 容器使用 schema v4 且 operation 带完整性摘�
   ctx.store.open();
   createBoard(ctx.store);
   ctx.store.close();
-  const raw = JSON.parse(fs.readFileSync(
-    path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8",
-  ));
+  const raw = JSON.parse(
+    fs.readFileSync(path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8"),
+  );
   assert.equal(raw.version, 4);
   assert.match(raw.operations["board-op-1"].integrity, /^[a-f0-9]{64}$/u);
 });
 
 test("current/v3/v2/带高水位 v1 均拒绝 floor 高于 clock high-water", () => {
   assert.throws(
-    () => validateContainer({
-      version: 4,
-      revision: 0,
-      clockHighWaterMs: 10,
-      idempotencyFloorMs: 11,
-      boards: {},
-      cards: {},
-      comments: {},
-      attachments: {},
-      artifacts: {},
-      cardRunLinks: {},
-      auditEvents: {},
-      operations: {},
-    }),
+    () =>
+      validateContainer({
+        version: 4,
+        revision: 0,
+        clockHighWaterMs: 10,
+        idempotencyFloorMs: 11,
+        boards: {},
+        cards: {},
+        comments: {},
+        attachments: {},
+        artifacts: {},
+        cardRunLinks: {},
+        auditEvents: {},
+        operations: {},
+      }),
     (error) => error.code === "KANBAN_STORE_CORRUPT",
   );
 
@@ -149,7 +154,10 @@ test("current/v3/v2/带高水位 v1 均拒绝 floor 高于 clock high-water", ()
     for (const operation of Object.values(raw.operations)) delete operation.integrity;
     fs.writeFileSync(rawPath, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
     const reopened = fixture({
-      paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs, now: 1_000,
+      paths: ctx.paths,
+      profiles: ctx.profiles,
+      runs: ctx.runs,
+      now: 1_000,
     }).store;
     assert.throws(
       () => reopened.open(),
@@ -163,8 +171,12 @@ test("Board/Card 使用 0600 原子私有文件、operationId 幂等并跨重启
   const ctx = fixture();
   ctx.store.open();
   const boardInput = {
-    operationId: "board-op-1", profileId: "profile-a", slug: "main",
-    name: "Main", description: null, createdAt: 1_000,
+    operationId: "board-op-1",
+    profileId: "profile-a",
+    slug: "main",
+    name: "Main",
+    description: null,
+    createdAt: 1_000,
   };
   const board = ctx.store.createBoard(boardInput);
   assert.deepEqual(ctx.store.createBoard(boardInput), board);
@@ -177,7 +189,10 @@ test("Board/Card 使用 0600 原子私有文件、operationId 幂等并跨重启
   assert.equal(card.profileId, board.profileId);
   assert.equal(card.status, "backlog");
   assert.equal(card.archivedAt, null);
-  assert.equal(fs.statSync(path.join(ctx.paths.stateDir, "native-kanban.json")).mode & 0o777, 0o600);
+  assert.equal(
+    fs.statSync(path.join(ctx.paths.stateDir, "native-kanban.json")).mode & 0o777,
+    0o600,
+  );
   ctx.store.close();
 
   const restarted = fixture({ paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs }).store;
@@ -206,21 +221,37 @@ test("Profile/Board/Card/Run 引用严格校验且 CardRun retryOf 保留旧链�
 
   ctx.runs.set("run-1", runFor(card));
   const first = ctx.store.linkCardRun({
-    operationId: "link-run-1", cardId: card.id, runId: "run-1", retryOf: null, createdAt: 1_001,
+    operationId: "link-run-1",
+    cardId: card.id,
+    runId: "run-1",
+    retryOf: null,
+    createdAt: 1_001,
   });
   ctx.runs.set("run-2", runFor(card, { id: "run-2", retryOf: "run-1" }));
   const retry = ctx.store.linkCardRun({
-    operationId: "link-run-2", cardId: card.id, runId: "run-2", retryOf: "run-1", createdAt: 1_002,
+    operationId: "link-run-2",
+    cardId: card.id,
+    runId: "run-2",
+    retryOf: "run-1",
+    createdAt: 1_002,
   });
   assert.notEqual(retry.id, first.id);
-  assert.deepEqual(ctx.store.listCardRunLinks(card.id).map((link) => link.runId), ["run-1", "run-2"]);
+  assert.deepEqual(
+    ctx.store.listCardRunLinks(card.id).map((link) => link.runId),
+    ["run-1", "run-2"],
+  );
   assert.equal(ctx.store.getCardRunLinkByRunId("run-1").id, first.id);
 
   ctx.runs.set("bad-run", runFor(card, { id: "bad-run", profileId: "profile-b" }));
   assert.throws(
-    () => ctx.store.linkCardRun({
-      operationId: "bad-link", cardId: card.id, runId: "bad-run", retryOf: null, createdAt: 1_003,
-    }),
+    () =>
+      ctx.store.linkCardRun({
+        operationId: "bad-link",
+        cardId: card.id,
+        runId: "bad-run",
+        retryOf: null,
+        createdAt: 1_003,
+      }),
     (error) => error.code === "KANBAN_REFERENCE_INVALID",
   );
   ctx.store.close();
@@ -233,20 +264,41 @@ test("Comment/Attachment/Artifact 均为独立实体且 Artifact 必须引用本
   const card = createCard(ctx.store, board);
   ctx.runs.set("run-1", runFor(card));
   ctx.store.linkCardRun({
-    operationId: "link-run-1", cardId: card.id, runId: "run-1", retryOf: null, createdAt: 1_001,
+    operationId: "link-run-1",
+    cardId: card.id,
+    runId: "run-1",
+    retryOf: null,
+    createdAt: 1_001,
   });
   const comment = ctx.store.addComment({
-    operationId: "comment-1", cardId: card.id, authorType: "human", authorId: "user-1",
-    body: "Please verify restart recovery.", createdAt: 1_002,
+    operationId: "comment-1",
+    cardId: card.id,
+    authorType: "human",
+    authorId: "user-1",
+    body: "Please verify restart recovery.",
+    createdAt: 1_002,
   });
   const attachment = ctx.store.addAttachment({
-    operationId: "attachment-1", cardId: card.id, name: "input.txt", mimeType: "text/plain",
-    sizeBytes: 12, sha256: "a".repeat(64), storageKey: "attachments/input.txt", createdAt: 1_003,
+    operationId: "attachment-1",
+    cardId: card.id,
+    name: "input.txt",
+    mimeType: "text/plain",
+    sizeBytes: 12,
+    sha256: "a".repeat(64),
+    storageKey: "attachments/input.txt",
+    createdAt: 1_003,
   });
   const artifact = ctx.store.addArtifact({
-    operationId: "artifact-1", cardId: card.id, runId: "run-1", name: "report.json",
-    kind: "file", mimeType: "application/json", sizeBytes: 24, sha256: "b".repeat(64),
-    storageKey: "artifacts/report.json", createdAt: 1_004,
+    operationId: "artifact-1",
+    cardId: card.id,
+    runId: "run-1",
+    name: "report.json",
+    kind: "file",
+    mimeType: "application/json",
+    sizeBytes: 24,
+    sha256: "b".repeat(64),
+    storageKey: "artifacts/report.json",
+    createdAt: 1_004,
   });
   assert.deepEqual(ctx.store.listComments(card.id), [comment]);
   const fetchedComment = ctx.store.getComment(comment.id);
@@ -261,11 +313,19 @@ test("Comment/Attachment/Artifact 均为独立实体且 Artifact 必须引用本
   assert.deepEqual(ctx.store.listAttachments(card.id), [attachment]);
   assert.deepEqual(ctx.store.listArtifacts(card.id), [artifact]);
   assert.throws(
-    () => ctx.store.addArtifact({
-      operationId: "artifact-bad", cardId: card.id, runId: "run-unlinked", name: "bad",
-      kind: "file", mimeType: null, sizeBytes: 0, sha256: "c".repeat(64),
-      storageKey: "artifacts/bad", createdAt: 1_005,
-    }),
+    () =>
+      ctx.store.addArtifact({
+        operationId: "artifact-bad",
+        cardId: card.id,
+        runId: "run-unlinked",
+        name: "bad",
+        kind: "file",
+        mimeType: null,
+        sizeBytes: 0,
+        sha256: "c".repeat(64),
+        storageKey: "artifacts/bad",
+        createdAt: 1_005,
+      }),
     (error) => error.code === "KANBAN_REFERENCE_INVALID",
   );
   ctx.store.close();
@@ -282,37 +342,64 @@ test("Agent 只能 request-complete；Product 需完成 Run，人工 done 留下
   const card = createCard(ctx.store, board);
   ctx.runs.set("run-1", runFor(card));
   ctx.store.linkCardRun({
-    operationId: "link-run-1", cardId: card.id, runId: "run-1", retryOf: null, createdAt: 1_001,
+    operationId: "link-run-1",
+    cardId: card.id,
+    runId: "run-1",
+    retryOf: null,
+    createdAt: 1_001,
   });
   ctx.store.setCardStatus({
-    operationId: "queue-card", cardId: card.id, status: "queued",
-    actor: "product", actorId: "dispatcher", createdAt: 1_002,
+    operationId: "queue-card",
+    cardId: card.id,
+    status: "queued",
+    actor: "product",
+    actorId: "dispatcher",
+    createdAt: 1_002,
   });
   ctx.store.setCardStatus({
-    operationId: "run-card", cardId: card.id, status: "running",
-    actor: "product", actorId: "dispatcher", createdAt: 1_003,
+    operationId: "run-card",
+    cardId: card.id,
+    status: "running",
+    actor: "product",
+    actorId: "dispatcher",
+    createdAt: 1_003,
   });
   assert.equal(ctx.store.completeCard, undefined, "Store 不暴露可伪造 actor 的通用 done 入口");
   assert.equal(typeof ctx.store.completeCardByProduct, "function");
   assert.equal(typeof ctx.store.completeCardManually, "function");
   const requested = ctx.store.requestCardCompletion({
-    operationId: "request-done", cardId: card.id, runId: "run-1", createdAt: 1_004,
+    operationId: "request-done",
+    cardId: card.id,
+    runId: "run-1",
+    createdAt: 1_004,
   });
   assert.equal(requested.completionRequest.runId, "run-1");
   assert.throws(
-    () => ctx.store.completeCardByProduct({
-      operationId: "product-too-early", cardId: card.id, actorId: "product-core",
-      runId: "run-1", createdAt: 1_005,
-    }),
+    () =>
+      ctx.store.completeCardByProduct({
+        operationId: "product-too-early",
+        cardId: card.id,
+        actorId: "product-core",
+        runId: "run-1",
+        createdAt: 1_005,
+      }),
     (error) => error.code === "KANBAN_RUN_NOT_COMPLETED",
   );
   ctx.runs.set("run-1", { ...ctx.runs.get("run-1"), status: "completed" });
   const done = ctx.store.completeCardByProduct({
-    operationId: "product-done", cardId: card.id, actorId: "product-core",
-    runId: "run-1", createdAt: 1_006,
+    operationId: "product-done",
+    cardId: card.id,
+    actorId: "product-core",
+    runId: "run-1",
+    createdAt: 1_006,
   });
   assert.equal(done.status, "done");
-  assert.deepEqual(done.completion, { mode: "run", runId: "run-1", actorId: "product-core", at: 1_006 });
+  assert.deepEqual(done.completion, {
+    mode: "run",
+    runId: "run-1",
+    actorId: "product-core",
+    at: 1_006,
+  });
   ctx.store.close();
 
   const manualCtx = fixture();
@@ -320,12 +407,19 @@ test("Agent 只能 request-complete；Product 需完成 Run，人工 done 留下
   const manualBoard = createBoard(manualCtx.store);
   const manualCard = createCard(manualCtx.store, manualBoard);
   const manualDone = manualCtx.store.completeCardManually({
-    operationId: "human-done", cardId: manualCard.id, actorId: "user-1",
-    note: "Accepted manually", createdAt: 1_010,
+    operationId: "human-done",
+    cardId: manualCard.id,
+    actorId: "user-1",
+    note: "Accepted manually",
+    createdAt: 1_010,
   });
   assert.equal(manualDone.status, "done");
   assert.deepEqual(manualDone.completion, {
-    mode: "manual", runId: null, actorId: "user-1", at: 1_010, note: "Accepted manually",
+    mode: "manual",
+    runId: null,
+    actorId: "user-1",
+    at: 1_010,
+    note: "Accepted manually",
   });
   const audits = manualCtx.store.listAuditEvents(manualCard.id);
   assert.equal(audits.length, 1);
@@ -336,7 +430,9 @@ test("Agent 只能 request-complete；Product 需完成 Run，人工 done 留下
 
 test("manual completion 必须有且仅有一条字段完全匹配的审计反向证据", () => {
   const mutations = [
-    (raw) => { raw.auditEvents = {}; },
+    (raw) => {
+      raw.auditEvents = {};
+    },
     (raw) => {
       const [audit] = Object.values(raw.auditEvents);
       audit.actorId = "tampered-user";
@@ -365,7 +461,9 @@ test("manual completion 必须有且仅有一条字段完全匹配的审计反�
     mutate(raw);
     fs.writeFileSync(rawPath, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
     const reopened = fixture({
-      paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs,
+      paths: ctx.paths,
+      profiles: ctx.profiles,
+      runs: ctx.runs,
     }).store;
     assert.throws(
       () => reopened.open(),
@@ -380,33 +478,55 @@ test("状态机拒绝非法跃迁，updateCard 不能绕过受管状态", () => 
   const board = createBoard(ctx.store);
   const card = createCard(ctx.store, board);
   assert.throws(
-    () => ctx.store.setCardStatus({
-      operationId: "skip-to-running", cardId: card.id, status: "running",
-      actor: "human", actorId: "user-1", createdAt: 1_001,
-    }),
+    () =>
+      ctx.store.setCardStatus({
+        operationId: "skip-to-running",
+        cardId: card.id,
+        status: "running",
+        actor: "human",
+        actorId: "user-1",
+        createdAt: 1_001,
+      }),
     (error) => error.code === "KANBAN_STATUS_TRANSITION_INVALID",
   );
   assert.throws(
-    () => ctx.store.updateCard({
-      operationId: "patch-status", cardId: card.id, patch: { status: "done" }, createdAt: 1_001,
-    }),
+    () =>
+      ctx.store.updateCard({
+        operationId: "patch-status",
+        cardId: card.id,
+        patch: { status: "done" },
+        createdAt: 1_001,
+      }),
     (error) => error.code === "KANBAN_CARD_INVALID",
   );
   const updated = ctx.store.updateCard({
-    operationId: "patch-card", cardId: card.id,
-    patch: { title: "Updated", body: "Body", position: 50 }, createdAt: 1_002,
+    operationId: "patch-card",
+    cardId: card.id,
+    patch: { title: "Updated", body: "Body", position: 50 },
+    createdAt: 1_002,
   });
   assert.equal(updated.title, "Updated");
   assert.equal(updated.status, "backlog");
   const triage = ctx.store.setCardStatus({
-    operationId: "move-to-triage", cardId: card.id, status: "triage",
-    actor: "human", actorId: "user-1", createdAt: 1_003,
+    operationId: "move-to-triage",
+    cardId: card.id,
+    status: "triage",
+    actor: "human",
+    actorId: "user-1",
+    createdAt: 1_003,
   });
   assert.equal(triage.status, "triage");
-  assert.equal(ctx.store.setCardStatus({
-    operationId: "promote-triage", cardId: card.id, status: "backlog",
-    actor: "human", actorId: "user-1", createdAt: 1_004,
-  }).status, "backlog");
+  assert.equal(
+    ctx.store.setCardStatus({
+      operationId: "promote-triage",
+      cardId: card.id,
+      status: "backlog",
+      actor: "human",
+      actorId: "user-1",
+      createdAt: 1_004,
+    }).status,
+    "backlog",
+  );
   ctx.store.close();
 });
 
@@ -426,47 +546,81 @@ test("建卡只能从 triage/backlog 开始，完成请求绑定当前活动 Run
     (error) => error.code === "KANBAN_CARD_INVALID",
   );
   const triage = createCard(ctx.store, board, {
-    operationId: "create-triage", status: "triage", position: 1,
+    operationId: "create-triage",
+    status: "triage",
+    position: 1,
   });
   assert.equal(triage.status, "triage");
   const card = createCard(ctx.store, board);
   ctx.runs.set("run-1", runFor(card));
   ctx.store.linkCardRun({
-    operationId: "link-run-1", cardId: card.id, runId: "run-1", retryOf: null, createdAt: 1_004,
+    operationId: "link-run-1",
+    cardId: card.id,
+    runId: "run-1",
+    retryOf: null,
+    createdAt: 1_004,
   });
   ctx.store.setCardStatus({
-    operationId: "queue-card", cardId: card.id, status: "queued",
-    actor: "product", actorId: "dispatcher", createdAt: 1_002,
+    operationId: "queue-card",
+    cardId: card.id,
+    status: "queued",
+    actor: "product",
+    actorId: "dispatcher",
+    createdAt: 1_002,
   });
   ctx.store.setCardStatus({
-    operationId: "run-card", cardId: card.id, status: "running",
-    actor: "product", actorId: "dispatcher", createdAt: 1_003,
+    operationId: "run-card",
+    cardId: card.id,
+    status: "running",
+    actor: "product",
+    actorId: "dispatcher",
+    createdAt: 1_003,
   });
   ctx.runs.set("run-2", runFor(card, { id: "run-2", retryOf: "run-1" }));
   ctx.store.linkCardRun({
-    operationId: "link-run-2", cardId: card.id, runId: "run-2", retryOf: "run-1", createdAt: 1_004,
+    operationId: "link-run-2",
+    cardId: card.id,
+    runId: "run-2",
+    retryOf: "run-1",
+    createdAt: 1_004,
   });
   assert.throws(
-    () => ctx.store.requestCardCompletion({
-      operationId: "request-stale-run", cardId: card.id, runId: "run-1", createdAt: 1_004,
-    }),
+    () =>
+      ctx.store.requestCardCompletion({
+        operationId: "request-stale-run",
+        cardId: card.id,
+        runId: "run-1",
+        createdAt: 1_004,
+      }),
     (error) => error.code === "KANBAN_REFERENCE_INVALID",
   );
   ctx.store.requestCardCompletion({
-    operationId: "request-run-2", cardId: card.id, runId: "run-2", createdAt: 1_004,
+    operationId: "request-run-2",
+    cardId: card.id,
+    runId: "run-2",
+    createdAt: 1_004,
   });
   ctx.store.setCardStatus({
-    operationId: "fail-card", cardId: card.id, status: "failed",
-    actor: "product", actorId: "dispatcher", createdAt: 1_005,
+    operationId: "fail-card",
+    cardId: card.id,
+    status: "failed",
+    actor: "product",
+    actorId: "dispatcher",
+    createdAt: 1_005,
   });
   assert.equal(ctx.store.getCard(card.id).completionRequest, null);
   ctx.runs.set("run-2", { ...ctx.runs.get("run-2"), status: "completed" });
   assert.throws(
-    () => ctx.store.completeCardByProduct({
-      operationId: "stale-product-complete", cardId: card.id, actorId: "product-core",
-      runId: "run-2", createdAt: 1_006,
-    }),
-    (error) => ["KANBAN_STATUS_TRANSITION_INVALID", "KANBAN_REFERENCE_INVALID"].includes(error.code),
+    () =>
+      ctx.store.completeCardByProduct({
+        operationId: "stale-product-complete",
+        cardId: card.id,
+        actorId: "product-core",
+        runId: "run-2",
+        createdAt: 1_006,
+      }),
+    (error) =>
+      ["KANBAN_STATUS_TRANSITION_INVALID", "KANBAN_REFERENCE_INVALID"].includes(error.code),
   );
   ctx.store.close();
 });
@@ -477,18 +631,33 @@ test("归档是独立可逆标志，不再把 canceled 当作 archived", () => {
   const board = createBoard(ctx.store);
   const card = createCard(ctx.store, board);
   const archived = ctx.store.setCardArchived({
-    operationId: "archive-card", cardId: card.id, archived: true,
-    actor: "human", actorId: "user-1", createdAt: 1_001,
+    operationId: "archive-card",
+    cardId: card.id,
+    archived: true,
+    actor: "human",
+    actorId: "user-1",
+    createdAt: 1_001,
   });
   assert.equal(archived.status, "backlog");
   assert.equal(archived.archivedAt, 1_001);
-  assert.equal(ctx.store.setCardArchived({
-    operationId: "unarchive-card", cardId: card.id, archived: false,
-    actor: "human", actorId: "user-1", createdAt: 1_002,
-  }).archivedAt, null);
+  assert.equal(
+    ctx.store.setCardArchived({
+      operationId: "unarchive-card",
+      cardId: card.id,
+      archived: false,
+      actor: "human",
+      actorId: "user-1",
+      createdAt: 1_002,
+    }).archivedAt,
+    null,
+  );
   const canceled = ctx.store.setCardStatus({
-    operationId: "cancel-card", cardId: card.id, status: "canceled",
-    actor: "human", actorId: "user-1", createdAt: 1_003,
+    operationId: "cancel-card",
+    cardId: card.id,
+    status: "canceled",
+    actor: "human",
+    actorId: "user-1",
+    createdAt: 1_003,
   });
   assert.equal(canceled.archivedAt, null);
   ctx.store.close();
@@ -499,18 +668,27 @@ test("operationId replay 返回首次响应快照而不是实体后续状态", (
   ctx.store.open();
   const board = createBoard(ctx.store);
   const firstInput = {
-    operationId: "rename-two", boardId: board.id, patch: { name: "Two" }, createdAt: 1_100,
+    operationId: "rename-two",
+    boardId: board.id,
+    patch: { name: "Two" },
+    createdAt: 1_100,
   };
   const first = ctx.store.updateBoard(firstInput);
   assert.equal(first.name, "Two");
   ctx.store.updateBoard({
-    operationId: "rename-three", boardId: board.id, patch: { name: "Three" }, createdAt: 1_200,
+    operationId: "rename-three",
+    boardId: board.id,
+    patch: { name: "Three" },
+    createdAt: 1_200,
   });
   assert.equal(ctx.store.updateBoard(firstInput).name, "Two");
   ctx.store.close();
 
   const restarted = fixture({
-    paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs, now: 2_000,
+    paths: ctx.paths,
+    profiles: ctx.profiles,
+    runs: ctx.runs,
+    now: 2_000,
   }).store;
   restarted.open();
   assert.equal(restarted.updateBoard(firstInput).name, "Two");
@@ -530,7 +708,9 @@ test("operation replay 快照的不可变归属被篡改时 open fail-closed", (
   fs.writeFileSync(rawPath, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
 
   const tampered = fixture({
-    paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs,
+    paths: ctx.paths,
+    profiles: ctx.profiles,
+    runs: ctx.runs,
   }).store;
   assert.throws(
     () => tampered.open(),
@@ -543,10 +723,16 @@ test("operation replay 历史响应的可变字段被篡改时 open fail-closed"
   ctx.store.open();
   const board = createBoard(ctx.store);
   ctx.store.updateBoard({
-    operationId: "rename-two", boardId: board.id, patch: { name: "Two" }, createdAt: 1_100,
+    operationId: "rename-two",
+    boardId: board.id,
+    patch: { name: "Two" },
+    createdAt: 1_100,
   });
   ctx.store.updateBoard({
-    operationId: "rename-three", boardId: board.id, patch: { name: "Three" }, createdAt: 1_200,
+    operationId: "rename-three",
+    boardId: board.id,
+    patch: { name: "Three" },
+    createdAt: 1_200,
   });
   ctx.store.close();
 
@@ -556,7 +742,10 @@ test("operation replay 历史响应的可变字段被篡改时 open fail-closed"
   fs.writeFileSync(rawPath, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
 
   const tampered = fixture({
-    paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs, now: 2_000,
+    paths: ctx.paths,
+    profiles: ctx.profiles,
+    runs: ctx.runs,
+    now: 2_000,
   }).store;
   assert.throws(
     () => tampered.open(),
@@ -569,7 +758,10 @@ test("operation replay 的 resultId/result 整体替换时 open fail-closed", ()
   ctx.store.open();
   createBoard(ctx.store);
   const other = createBoard(ctx.store, {
-    operationId: "board-op-2", profileId: "profile-b", slug: "other", name: "Other",
+    operationId: "board-op-2",
+    profileId: "profile-b",
+    slug: "other",
+    name: "Other",
   });
   ctx.store.close();
 
@@ -580,7 +772,9 @@ test("operation replay 的 resultId/result 整体替换时 open fail-closed", ()
   fs.writeFileSync(rawPath, `${JSON.stringify(raw)}\n`, { mode: 0o600 });
 
   const tampered = fixture({
-    paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs,
+    paths: ctx.paths,
+    profiles: ctx.profiles,
+    runs: ctx.runs,
   }).store;
   assert.throws(
     () => tampered.open(),
@@ -600,29 +794,57 @@ test("大规模 Run/Artifact 引用验证保持线性有界", () => {
     const runId = `run-${index}`;
     links[linkId] = { id: linkId, cardId, runId, retryOf: null, createdAt: index + 1 };
     artifacts[artifactId] = {
-      id: artifactId, cardId, runId, name: `artifact-${index}`, kind: "file",
-      mimeType: null, sizeBytes: 0, sha256: "a".repeat(64),
-      storageKey: `artifacts/${index}`, createdAt: index + 1,
+      id: artifactId,
+      cardId,
+      runId,
+      name: `artifact-${index}`,
+      kind: "file",
+      mimeType: null,
+      sizeBytes: 0,
+      sha256: "a".repeat(64),
+      storageKey: `artifacts/${index}`,
+      createdAt: index + 1,
     };
   }
   const startedAt = Date.now();
   validateContainer({
-    version: 4, revision: 0, clockHighWaterMs: 0, idempotencyFloorMs: 0,
+    version: 4,
+    revision: 0,
+    clockHighWaterMs: 0,
+    idempotencyFloorMs: 0,
     boards: {
       [boardId]: {
-        id: boardId, profileId: "profile-a", slug: "main", name: "Main",
-        description: null, createdAt: 0, updatedAt: 0,
+        id: boardId,
+        profileId: "profile-a",
+        slug: "main",
+        name: "Main",
+        description: null,
+        createdAt: 0,
+        updatedAt: 0,
       },
     },
     cards: {
       [cardId]: {
-        id: cardId, boardId, profileId: "profile-a", title: "Scale", body: null,
-        status: "backlog", position: 0, archivedAt: null,
-        completionRequest: null, completion: null,
-        createdAt: 0, updatedAt: 0,
+        id: cardId,
+        boardId,
+        profileId: "profile-a",
+        title: "Scale",
+        body: null,
+        status: "backlog",
+        position: 0,
+        archivedAt: null,
+        completionRequest: null,
+        completion: null,
+        createdAt: 0,
+        updatedAt: 0,
       },
     },
-    comments: {}, attachments: {}, artifacts, cardRunLinks: links, auditEvents: {}, operations: {},
+    comments: {},
+    attachments: {},
+    artifacts,
+    cardRunLinks: links,
+    auditEvents: {},
+    operations: {},
   });
   assert.ok(Date.now() - startedAt < 750, "4k links/artifacts validation must remain linear");
 });
@@ -824,9 +1046,9 @@ test("持久 high-water reservation 遇 matcher 重入时保留已提交 mutatio
   );
   assert.equal(store.getBoard(board.id).name, "Reservation update survives");
   assert.equal(store.trustedRepairTimestamp(), 10 * DAY);
-  const raw = JSON.parse(fs.readFileSync(
-    path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8",
-  ));
+  const raw = JSON.parse(
+    fs.readFileSync(path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8"),
+  );
   assert.equal(Object.hasOwn(raw.operations, "reservation-reentrant-update"), true);
   store.close();
 });
@@ -914,9 +1136,9 @@ test("CardRunLink prepared commit 遇 resolver 同步重入时保留已提交 mu
   );
   assert.equal(store.getCard(card.id).title, "Reentrant update survives");
   assert.equal(store.listCardRunLinks(card.id).length, 0);
-  const raw = JSON.parse(fs.readFileSync(
-    path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8",
-  ));
+  const raw = JSON.parse(
+    fs.readFileSync(path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8"),
+  );
   assert.equal(Object.hasOwn(raw.operations, "reentrant-card-update"), true);
   assert.equal(Object.hasOwn(raw.operations, linkInput.operationId), false);
   assert.throws(
@@ -957,21 +1179,25 @@ test("普通 mutation 遇 secret matcher 同步重入时不覆盖已提交状态
   armed = true;
 
   assert.throws(
-    () => store.createBoard({
-      operationId: "outer-board-create",
-      profileId: "profile-a",
-      slug: "outer",
-      name: "Outer board",
-      description: null,
-      createdAt: 1_000,
-    }),
+    () =>
+      store.createBoard({
+        operationId: "outer-board-create",
+        profileId: "profile-a",
+        slug: "outer",
+        name: "Outer board",
+        description: null,
+        createdAt: 1_000,
+      }),
     (error) => error.code === "KANBAN_MUTATION_STALE",
   );
   assert.equal(store.getBoard(original.id).name, "Nested update survives");
-  assert.equal(store.listBoards().some((board) => board.slug === "outer"), false);
-  const raw = JSON.parse(fs.readFileSync(
-    path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8",
-  ));
+  assert.equal(
+    store.listBoards().some((board) => board.slug === "outer"),
+    false,
+  );
+  const raw = JSON.parse(
+    fs.readFileSync(path.join(ctx.paths.stateDir, "native-kanban.json"), "utf8"),
+  );
   assert.equal(Object.hasOwn(raw.operations, "nested-board-update"), true);
   assert.equal(Object.hasOwn(raw.operations, "outer-board-create"), false);
   store.close();
@@ -986,13 +1212,19 @@ test("30 天 operationId 窗口拒绝过期/未来操作并清理旧 replay 记�
     (error) => error.code === "KANBAN_OPERATION_EXPIRED",
   );
   assert.throws(
-    () => createBoard(ctx.store, { operationId: "future", createdAt: 40 * DAY + 5 * 60 * 1_000 + 1 }),
+    () =>
+      createBoard(ctx.store, { operationId: "future", createdAt: 40 * DAY + 5 * 60 * 1_000 + 1 }),
     (error) => error.code === "KANBAN_TIMESTAMP_INVALID",
   );
   const board = createBoard(ctx.store, { createdAt: 40 * DAY });
   ctx.store.close();
 
-  const restarted = fixture({ paths: ctx.paths, profiles: ctx.profiles, runs: ctx.runs, now: 71 * DAY }).store;
+  const restarted = fixture({
+    paths: ctx.paths,
+    profiles: ctx.profiles,
+    runs: ctx.runs,
+    now: 71 * DAY,
+  }).store;
   restarted.open();
   assert.equal(restarted.getBoard(board.id).id, board.id);
   assert.throws(
@@ -1034,7 +1266,9 @@ test("容量失败零部分写，schema 损坏与悬空引用在 open 时 fail-c
   danglingRaw.cards[cardId].boardId = "00000000-0000-4000-8000-000000000000";
   fs.writeFileSync(danglingPath, `${JSON.stringify(danglingRaw)}\n`, { mode: 0o600 });
   const dangling = fixture({
-    paths: danglingCtx.paths, profiles: danglingCtx.profiles, runs: danglingCtx.runs,
+    paths: danglingCtx.paths,
+    profiles: danglingCtx.profiles,
+    runs: danglingCtx.runs,
   }).store;
   assert.throws(
     () => dangling.open(),
@@ -1047,17 +1281,27 @@ test("敏感字段和登记敏感值均拒绝落盘，返回对象为 defensive 
   const ctx = fixture({ isSensitiveValue: (value) => value.includes(secret) });
   ctx.store.open();
   assert.throws(
-    () => ctx.store.createBoard({
-      operationId: "secret-field", profileId: "profile-a", slug: "secret",
-      name: "Secret", description: null, createdAt: 1_000, apiToken: "nope",
-    }),
+    () =>
+      ctx.store.createBoard({
+        operationId: "secret-field",
+        profileId: "profile-a",
+        slug: "secret",
+        name: "Secret",
+        description: null,
+        createdAt: 1_000,
+        apiToken: "nope",
+      }),
     (error) => error.code === "KANBAN_SENSITIVE_FIELD",
   );
   let sensitiveKeyError;
   try {
     ctx.store.createBoard({
-      operationId: "secret-key", profileId: "profile-a", slug: "secret-key",
-      name: "Secret", description: null, createdAt: 1_000,
+      operationId: "secret-key",
+      profileId: "profile-a",
+      slug: "secret-key",
+      name: "Secret",
+      description: null,
+      createdAt: 1_000,
       [`apiToken-${secret}`]: "nope",
     });
   } catch (error) {

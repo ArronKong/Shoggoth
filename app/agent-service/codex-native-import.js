@@ -9,12 +9,17 @@ module.exports = createNativeRuntimeImportAdapter({
   targetRoot: (paths, runtimeProfileId) => path.join(paths.stateDir, "codex", runtimeProfileId),
   active: ["AGENTS.md", "config.toml"],
   pending: [
-    "automations", "chrome-native-hosts.json", "chrome-native-hosts-v2.json",
-    "computer-use", "hooks.json", "plugins", "rules", "superpowers",
+    "automations",
+    "chrome-native-hosts.json",
+    "chrome-native-hosts-v2.json",
+    "computer-use",
+    "hooks.json",
+    "plugins",
+    "rules",
+    "superpowers",
   ],
   skills: ["skills"],
   additionalSkillSourceSegments: [[".agents", "skills"]],
-  mapActiveDestination: (relativePath) => (
-    relativePath === "config.toml" ? ".shoggoth-imported/config.toml" : relativePath
-  ),
+  mapActiveDestination: (relativePath) =>
+    relativePath === "config.toml" ? ".shoggoth-imported/config.toml" : relativePath,
 });

@@ -3,7 +3,8 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
   FLIGHTAWARE_PYTHON_REQUIRED: "FlightAware 需要本机 Python 3.9 或更新版本，请安装后重新检查连接",
   FLIGHTAWARE_RATE_LIMITED: "FlightAware 已达到请求频率限制，请等待后再试；不会自动重试",
   FLIGHTAWARE_PLAN_REQUIRED: "当前 AeroAPI 套餐未授权此操作，请在官网核对；不会自动升级套餐",
-  FLIGHTAWARE_METERED_DISABLED: "可能计费的 FlightAware 查询已关闭，请在连接器设置中明确允许后再调用",
+  FLIGHTAWARE_METERED_DISABLED:
+    "可能计费的 FlightAware 查询已关闭，请在连接器设置中明确允许后再调用",
   TICKETMASTER_PYTHON_REQUIRED: "Ticketmaster 需要本机 Python 3.9 或更新版本，请安装后重新检查连接",
   TICKETMASTER_RATE_LIMITED: "Ticketmaster 请求达到额度或频率限制，请等待额度重置后再试",
   ...require("./apple-device-contract").APPLE_DEVICE_PUBLIC_MESSAGES,
@@ -22,7 +23,8 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
 
   MCP_AUTH_REQUIRED: "此连接器需要登录或补填授权凭据",
   MCP_API_KEY_INVALID: "此 API Key 未被 MCP 服务识别，请从官方 MCP 页面获取密钥并在当前连接中更新",
-  MCP_GEMINI_NOTEBOOK_API_DISABLED: "请在 Google OAuth 客户端所属项目启用 Gemini Notebook API，再检查连接",
+  MCP_GEMINI_NOTEBOOK_API_DISABLED:
+    "请在 Google OAuth 客户端所属项目启用 Gemini Notebook API，再检查连接",
   MCP_SERVER_ACCESS_DENIED: "MCP 服务拒绝此连接（HTTP 403），请向服务方确认客户端准入或访问限制",
   MCP_SERVER_START_FAILED: "MCP 连接器未能启动",
   MCP_SERVER_EXITED: "MCP 连接器进程已退出",
@@ -45,7 +47,8 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
   MCP_OAUTH_SESSION_NOT_FOUND: "连接器登录操作不存在",
   MCP_OAUTH_EXPIRED: "连接器登录已过期，请重试",
   MCP_OAUTH_DENIED: "连接器授权被拒绝",
-  MCP_OAUTH_REGISTRATION_DENIED: "服务拒绝了 OAuth 客户端注册，请确认该服务允许当前客户端，或使用服务方批准的 OAuth 客户端",
+  MCP_OAUTH_REGISTRATION_DENIED:
+    "服务拒绝了 OAuth 客户端注册，请确认该服务允许当前客户端，或使用服务方批准的 OAuth 客户端",
   MCP_OAUTH_FAILED: "连接器授权未完成，请检查 OAuth 客户端与回调地址",
   MCP_COMPOSIO_AUTH_FAILED: "Composio 授权或事件通道确认未完成，请重试",
   MCP_COMPOSIO_PROJECT_IN_USE: "这条「帮你盯」提醒已绑定另一个 Composio 项目",
@@ -98,7 +101,8 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
 
   CONNECTOR_UNAVAILABLE: "连接器服务暂时不可用",
   CONNECTOR_RETIREMENT_INVALID: "旧插件保留凭证无法验证，原数据已保留",
-  CONNECTOR_UPGRADE_SNAPSHOT_FAILED: "升级前快照未完成或无法验证，原数据已保留；请检查可用空间及备份状态后重启",
+  CONNECTOR_UPGRADE_SNAPSHOT_FAILED:
+    "升级前快照未完成或无法验证，原数据已保留；请检查可用空间及备份状态后重启",
   CONNECTOR_RUNTIME_UNAVAILABLE: "连接器服务暂时不可用",
   CONNECTOR_RUNTIME_START_FAILED: "连接器服务启动失败",
   CONNECTOR_RUNTIME_START_TIMEOUT: "连接器服务启动超时",
@@ -155,7 +159,9 @@ const CONNECTOR_PUBLIC_MESSAGES = Object.freeze({
   CONNECTOR_EXTERNAL_SELECTION_STORE_INVALID: "连接器消息准入记录无法核验",
 });
 function connectorPublicError(error) {
-  const code = Object.hasOwn(CONNECTOR_PUBLIC_MESSAGES, error?.code) ? error.code : "CONNECTOR_UNAVAILABLE";
+  const code = Object.hasOwn(CONNECTOR_PUBLIC_MESSAGES, error?.code)
+    ? error.code
+    : "CONNECTOR_UNAVAILABLE";
   return { code, message: CONNECTOR_PUBLIC_MESSAGES[code] };
 }
 module.exports = { CONNECTOR_PUBLIC_MESSAGES, connectorPublicError };

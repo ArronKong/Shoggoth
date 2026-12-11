@@ -105,7 +105,9 @@ export function DayView({ start, end, events, mark }: DayViewProps): React.JSX.E
                   gap: 8,
                 }}
               >
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <span
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
                   {ev.title}
                 </span>
                 <span style={{ fontSize: 11, opacity: 0.78, flexShrink: 0 }}>
@@ -149,7 +151,14 @@ export function DayView({ start, end, events, mark }: DayViewProps): React.JSX.E
 
 const WEEKDAY_ZH = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
-export function WeekView({ week, start, end, events, today, now }: WeekViewProps): React.JSX.Element | null {
+export function WeekView({
+  week,
+  start,
+  end,
+  events,
+  today,
+  now,
+}: WeekViewProps): React.JSX.Element | null {
   const theme = useGrokTheme();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) return null;
   const s = Math.max(0, Math.min(24, start));
@@ -179,12 +188,22 @@ export function WeekView({ week, start, end, events, today, now }: WeekViewProps
     <ChartCard>
       <div style={{ overflowX: "auto" }}>
         <div style={{ minWidth: 520 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "46px repeat(7, minmax(0, 1fr))", gap: 4, marginBottom: 8 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "46px repeat(7, minmax(0, 1fr))",
+              gap: 4,
+              marginBottom: 8,
+            }}
+          >
             <div />
             {days.map((d) => {
               const isToday = d.iso === today;
               return (
-                <div key={d.iso} style={{ textAlign: "center", fontSize: 12, color: theme.text.secondary }}>
+                <div
+                  key={d.iso}
+                  style={{ textAlign: "center", fontSize: 12, color: theme.text.secondary }}
+                >
                   <div>{d.weekday}</div>
                   <span
                     style={{
@@ -207,7 +226,13 @@ export function WeekView({ week, start, end, events, today, now }: WeekViewProps
             })}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "46px repeat(7, minmax(0, 1fr))", gap: 4 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "46px repeat(7, minmax(0, 1fr))",
+              gap: 4,
+            }}
+          >
             <div style={{ position: "relative", height: totalH }}>
               {hours.map((h) => (
                 <span
@@ -329,16 +354,31 @@ export function MonthView({ month, events, today }: MonthViewProps): React.JSX.E
 
   return (
     <ChartCard>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", borderBottom: `1px solid ${theme.border.weak}`, paddingBottom: 6, marginBottom: 4 }}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+          borderBottom: `1px solid ${theme.border.weak}`,
+          paddingBottom: 6,
+          marginBottom: 4,
+        }}
+      >
         {WEEKDAY_ZH.map((w) => (
           <div key={w} style={{ textAlign: "center", fontSize: 12, color: theme.text.tertiary }}>
             {w}
           </div>
         ))}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 1, background: theme.border.subtle }}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+          gap: 1,
+          background: theme.border.subtle,
+        }}
+      >
         {cells.map((cell, idx) => {
-          const evs = cell.iso ? byDate.get(cell.iso) ?? [] : [];
+          const evs = cell.iso ? (byDate.get(cell.iso) ?? []) : [];
           const isToday = cell.iso && cell.iso === today;
           return (
             <div
@@ -390,7 +430,9 @@ export function MonthView({ month, events, today }: MonthViewProps): React.JSX.E
                     </div>
                   ))}
                   {evs.length > 2 ? (
-                    <span style={{ fontSize: 10.5, color: theme.text.tertiary }}>+{evs.length - 2} 项</span>
+                    <span style={{ fontSize: 10.5, color: theme.text.tertiary }}>
+                      +{evs.length - 2} 项
+                    </span>
                   ) : null}
                 </>
               ) : null}
@@ -434,9 +476,13 @@ export function Pow({ base, exp }: PowProps): React.JSX.Element {
 export function Paren({ open = "(", close = ")", children }: ParenProps): React.JSX.Element {
   return (
     <span className="spk-paren">
-      <span className="spk-paren-delim" aria-hidden="true">{open}</span>
+      <span className="spk-paren-delim" aria-hidden="true">
+        {open}
+      </span>
       <span>{children}</span>
-      <span className="spk-paren-delim" aria-hidden="true">{close}</span>
+      <span className="spk-paren-delim" aria-hidden="true">
+        {close}
+      </span>
     </span>
   );
 }
@@ -444,7 +490,9 @@ export function Paren({ open = "(", close = ")", children }: ParenProps): React.
 export function Sqrt({ children }: SqrtProps): React.JSX.Element {
   return (
     <span className="spk-sqrt">
-      <span style={{ fontSize: "1.15em", lineHeight: 1, marginRight: 1 }} aria-hidden="true">√</span>
+      <span style={{ fontSize: "1.15em", lineHeight: 1, marginRight: 1 }} aria-hidden="true">
+        √
+      </span>
       <span className="spk-sqrt-rad">{children}</span>
     </span>
   );

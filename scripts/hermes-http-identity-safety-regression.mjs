@@ -62,7 +62,9 @@ const server = http.createServer((req, res) => {
   }
   if (req.url?.startsWith("/api/analytics/usage")) {
     aggregateCalls.usage += 1;
-    res.end(JSON.stringify({ daily: [{ day: "2026-08-30", input_tokens: 1 }], by_model: [], tools: [] }));
+    res.end(
+      JSON.stringify({ daily: [{ day: "2026-08-30", input_tokens: 1 }], by_model: [], tools: [] }),
+    );
     return;
   }
   if (req.url?.startsWith("/api/analytics/models")) {
@@ -114,7 +116,10 @@ const server = http.createServer((req, res) => {
       res.setHeader("content-type", "text/plain");
       res.setHeader("content-disposition", 'attachment; filename="plain report.txt"');
     } else if (attachmentId === "bad") {
-      res.setHeader("content-disposition", "attachment; filename*=UTF-8''%E0%A4%A; filename=backup.txt");
+      res.setHeader(
+        "content-disposition",
+        "attachment; filename*=UTF-8''%E0%A4%A; filename=backup.txt",
+      );
     }
     res.end(Buffer.from("pdf"));
     return;
@@ -133,14 +138,18 @@ try {
 
   await be._refreshAgentsFor(dash);
   let createError = null;
-  await be.createAgent({ name: "foo_bar" }).catch((err) => { createError = err; });
+  await be.createAgent({ name: "foo_bar" }).catch((err) => {
+    createError = err;
+  });
   check(
     "create 在发请求前稳定拒绝归一化 ID 碰撞",
     createError?.code === "ERR_HERMES_PROFILE_ID_COLLISION" && writes === 0,
     `${createError?.code || createError?.message || "no error"}; writes=${writes}`,
   );
   let renameError = null;
-  await be.updateAgent("hermes-source", { name: "foo_bar" }).catch((err) => { renameError = err; });
+  await be.updateAgent("hermes-source", { name: "foo_bar" }).catch((err) => {
+    renameError = err;
+  });
   check(
     "rename 在发请求前稳定拒绝归一化 ID 碰撞",
     renameError?.code === "ERR_HERMES_PROFILE_ID_COLLISION" && writes === 0,
@@ -153,7 +162,8 @@ try {
   const status = await be.getStatus();
   check(
     "导入碰撞通过结构化状态可诊断",
-    Array.isArray(status.info.profileIdentityCollisions) && status.info.profileIdentityCollisions.length === 1,
+    Array.isArray(status.info.profileIdentityCollisions) &&
+      status.info.profileIdentityCollisions.length === 1,
   );
 
   be.dashboards = new Map([
@@ -161,24 +171,29 @@ try {
     ["foo-bar", { profile: "foo-bar", baseUrl, token: "t", proc: null, spawned: false }],
   ]);
   let collisionScopeError = null;
-  await be.setActiveModel("p/m", { scope: "hermes-foo-bar", provider: "p" })
-    .catch((err) => { collisionScopeError = err; });
+  await be.setActiveModel("p/m", { scope: "hermes-foo-bar", provider: "p" }).catch((err) => {
+    collisionScopeError = err;
+  });
   check(
     "碰撞 scope 的 setActiveModel fail-closed 且不误写 default",
     collisionScopeError?.code === "ERR_HERMES_UNKNOWN_AGENT_SCOPE" && modelSets.length === 0,
     `${collisionScopeError?.code || collisionScopeError?.message}; writes=${modelSets.length}`,
   );
   let unknownScopeError = null;
-  await be.setActiveModel("p/m", { scope: "hermes-missing", provider: "p" })
-    .catch((err) => { unknownScopeError = err; });
+  await be.setActiveModel("p/m", { scope: "hermes-missing", provider: "p" }).catch((err) => {
+    unknownScopeError = err;
+  });
   check(
     "未知 scope 的 setActiveModel fail-closed 且不误写 default",
     unknownScopeError?.code === "ERR_HERMES_UNKNOWN_AGENT_SCOPE" && modelSets.length === 0,
     `${unknownScopeError?.code || unknownScopeError?.message}; writes=${modelSets.length}`,
   );
   let unlockedScopeError = null;
-  await be._setActiveModelUnlocked("p/m", { scope: "hermes-missing", provider: "p" })
-    .catch((err) => { unlockedScopeError = err; });
+  await be
+    ._setActiveModelUnlocked("p/m", { scope: "hermes-missing", provider: "p" })
+    .catch((err) => {
+      unlockedScopeError = err;
+    });
   check(
     "unlocked 写路径同样拒绝未知 scope",
     unlockedScopeError?.code === "ERR_HERMES_UNKNOWN_AGENT_SCOPE" && modelSets.length === 0,
@@ -194,13 +209,13 @@ try {
   const extras = await be._fetchUsageExtras("7d");
   check(
     "碰撞 profile 不进入 usage 聚合且不发 HTTP",
-    usage.daily.size === 0
-      && usage.byModel.size === 0
-      && usage.bySource.size === 0
-      && extras.top.length === 0
-      && aggregateCalls.usage === 0
-      && aggregateCalls.models === 0
-      && aggregateCalls.sessions === 0,
+    usage.daily.size === 0 &&
+      usage.byModel.size === 0 &&
+      usage.bySource.size === 0 &&
+      extras.top.length === 0 &&
+      aggregateCalls.usage === 0 &&
+      aggregateCalls.models === 0 &&
+      aggregateCalls.sessions === 0,
     `usage=${aggregateCalls.usage}; models=${aggregateCalls.models}; sessions=${aggregateCalls.sessions}`,
   );
   const cron = await be.getCronJobs();
@@ -235,32 +250,48 @@ try {
   }
 
   be.dashboards = new Map([
-    ["default", { profile: "default", baseUrl, token: "default-model-token", proc: null, spawned: false }],
+    [
+      "default",
+      { profile: "default", baseUrl, token: "default-model-token", proc: null, spawned: false },
+    ],
   ]);
   const defaultWrite = await be.setActiveModel("p/m", { provider: "p" });
   check(
     "省略 scope 仍只写 default dashboard",
-    defaultWrite.scope === "default"
-      && modelSets.length === 1
-      && modelSets[0].authorization === "Bearer default-model-token"
-      && modelSets[0].body?.scope === "main"
-      && modelSets[0].body?.model === "p/m",
+    defaultWrite.scope === "default" &&
+      modelSets.length === 1 &&
+      modelSets[0].authorization === "Bearer default-model-token" &&
+      modelSets[0].body?.scope === "main" &&
+      modelSets[0].body?.model === "p/m",
     `writes=${modelSets.length}; auth=${modelSets[0]?.authorization || "none"}`,
   );
 
   check("测试 HTTP 边界 helper 可用", !!testHttp);
   if (testHttp) {
-    const exact = await testHttp.httpRaw("GET", `${baseUrl}/exact`, { timeoutMs: 200, maxResponseBytes: 16 });
+    const exact = await testHttp.httpRaw("GET", `${baseUrl}/exact`, {
+      timeoutMs: 200,
+      maxResponseBytes: 16,
+    });
     check("响应恰好等于 byte cap 时成功", exact.data.length === 16);
 
     let capError = null;
-    await testHttp.httpRaw("GET", `${baseUrl}/oversized`, { timeoutMs: 200, maxResponseBytes: 16 })
-      .catch((err) => { capError = err; });
-    check("chunked 响应超过 byte cap 时中止", capError?.code === "HERMES_RESPONSE_TOO_LARGE", capError?.message);
+    await testHttp
+      .httpRaw("GET", `${baseUrl}/oversized`, { timeoutMs: 200, maxResponseBytes: 16 })
+      .catch((err) => {
+        capError = err;
+      });
+    check(
+      "chunked 响应超过 byte cap 时中止",
+      capError?.code === "HERMES_RESPONSE_TOO_LARGE",
+      capError?.message,
+    );
 
     let declaredCapError = null;
-    await testHttp.httpGet(`${baseUrl}/declared-oversized`, { timeoutMs: 200, maxResponseBytes: 16 })
-      .catch((err) => { declaredCapError = err; });
+    await testHttp
+      .httpGet(`${baseUrl}/declared-oversized`, { timeoutMs: 200, maxResponseBytes: 16 })
+      .catch((err) => {
+        declaredCapError = err;
+      });
     check(
       "Content-Length 超 cap 时在读取正文前拒绝",
       declaredCapError?.code === "HERMES_RESPONSE_TOO_LARGE",
@@ -269,8 +300,11 @@ try {
 
     const started = Date.now();
     let deadlineError = null;
-    await testHttp.httpGet(`${baseUrl}/slow`, { timeoutMs: 45, maxResponseBytes: 1024 })
-      .catch((err) => { deadlineError = err; });
+    await testHttp
+      .httpGet(`${baseUrl}/slow`, { timeoutMs: 45, maxResponseBytes: 1024 })
+      .catch((err) => {
+        deadlineError = err;
+      });
     const elapsed = Date.now() - started;
     check(
       "持续滴流也受总 deadline 限制",
@@ -281,7 +315,11 @@ try {
 
   const attachment = await be.readTaskAttachment("a1");
   check("附件保留上游 MIME", attachment.contentType === "application/pdf", attachment.contentType);
-  check("附件解析 RFC 5987 UTF-8 filename", attachment.filename === "测试.pdf", attachment.filename);
+  check(
+    "附件解析 RFC 5987 UTF-8 filename",
+    attachment.filename === "测试.pdf",
+    attachment.filename,
+  );
   const plain = await be.readTaskAttachment("plain");
   check("附件解析普通 quoted filename", plain.filename === "plain report.txt", plain.filename);
   check("普通附件保留 MIME", plain.contentType === "text/plain", plain.contentType);
@@ -292,7 +330,11 @@ try {
     `${missing.filename}; ${missing.contentType}`,
   );
   const malformed = await be.readTaskAttachment("bad");
-  check("畸形 filename* 不抛并回退普通 filename", malformed.filename === "backup.txt", malformed.filename);
+  check(
+    "畸形 filename* 不抛并回退普通 filename",
+    malformed.filename === "backup.txt",
+    malformed.filename,
+  );
   await be.stop();
 } finally {
   await new Promise((resolve) => server.close(resolve));

@@ -3,8 +3,13 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { atomicWritePrivateFile, preparePrivateParent, readPrivateFile,
-  recoverInterruptedPrivateFile, statIfExists } = require("./private-file");
+const {
+  atomicWritePrivateFile,
+  preparePrivateParent,
+  readPrivateFile,
+  recoverInterruptedPrivateFile,
+  statIfExists,
+} = require("./private-file");
 const { serviceError } = require("./security");
 const { runtimeBinding } = require("./runtime-adapter");
 const { validateFrozenExecutionProviderRoute } = require("./execution-provider-route");
@@ -19,11 +24,16 @@ function identity(run) {
 function fingerprint(value) {
   return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
-function invalid() { return serviceError("EXECUTION_BINDING_INVALID", "Execution binding is invalid"); }
+function invalid() {
+  return serviceError("EXECUTION_BINDING_INVALID", "Execution binding is invalid");
+}
 function validPolicy(policy) {
-  return policy && Object.keys(policy).sort().join(",") === "approvalPolicy,sandbox"
-    && ["untrusted", "on-failure", "on-request", "never"].includes(policy.approvalPolicy)
-    && ["read-only", "workspace-write", "danger-full-access"].includes(policy.sandbox);
+  return (
+    policy &&
+    Object.keys(policy).sort().join(",") === "approvalPolicy,sandbox" &&
+    ["untrusted", "on-failure", "on-request", "never"].includes(policy.approvalPolicy) &&
+    ["read-only", "workspace-write", "danger-full-access"].includes(policy.sandbox)
+  );
 }
 
 // Private, encrypted recovery descriptors. Product WorkRun remains the authority
@@ -31,7 +41,12 @@ function validPolicy(policy) {
 // writer lease owns this store, just as it owns the Product/Transcript stores.
 class RunExecutionStore {
   constructor({ paths, cryptoBroker, fs: fileSystem = fs, atomicWrite = atomicWritePrivateFile }) {
-    if (!paths?.stateDir || !paths.trustedRoot || !cryptoBroker?.encrypt || !cryptoBroker?.decrypt) {
+    if (
+      !paths?.stateDir ||
+      !paths.trustedRoot ||
+      !cryptoBroker?.encrypt ||
+      !cryptoBroker?.decrypt
+    ) {
       throw invalid();
     }
     this.paths = paths;
@@ -48,39 +63,84 @@ class RunExecutionStore {
   }
 
   #validate(value, run) {
-    if (!value || ![1, 2].includes(value.version) || Object.keys(value).sort().join(",")
-      !== "command,contract,identity,version" || fingerprint(value.identity) !== fingerprint(identity(run))) {
+    if (
+      !value ||
+      ![1, 2].includes(value.version) ||
+      Object.keys(value).sort().join(",") !== "command,contract,identity,version" ||
+      fingerprint(value.identity) !== fingerprint(identity(run))
+    ) {
       throw invalid();
     }
     const c = value.contract;
     const command = value.command;
-    if (c?.contextRequest?.restorePolicy && (!require("./context-transfer").validRestorePolicy(c.contextRequest.restorePolicy)
-      || !Number.isSafeInteger(c.contextRequest.nativeSeed?.usedTokens) || c.contextRequest.nativeSeed.usedTokens < 0
-      || !Number.isSafeInteger(c.contextRequest.nativeSeed?.throughSeq) || c.contextRequest.nativeSeed.throughSeq < 0
-      || c.contextRequest.nativeSeed.operationId !== command?.operationId)) throw invalid();
-    if (!c || c.runId !== run.id || c.profileId !== run.profileId || c.source !== run.source
-      || c.sourceId !== run.sourceId || c.workspace !== run.workspace
-      || typeof c.runtime !== "string" || typeof c.runtimeProfileId !== "string"
-      || typeof c.runtimeAccountId !== "string" || !validPolicy(c.permissionPolicy)
-      || !validPolicy(c.runtimeHostPermissionPolicy) || typeof c.developerInstructions !== "string"
-      || (c.cronAuthorization != null && (run.source !== "cron"
-        || !require("./cron-authorization-store").validCronAuthorizationScope(c.cronAuthorization)
-        || c.cronAuthorization.jobId !== run.sourceId || c.cronAuthorization.profileId !== run.profileId))
-      || (c.workspaceExecutionVersion !== undefined && (c.workspaceExecutionVersion !== 1
-        || !require("./workspace-execution-tools").workspaceAutoExecution(c)))
-      || (c.turnDeveloperInstructions != null && (typeof c.turnDeveloperInstructions !== "string"
-        || !c.turnDeveloperInstructions.isWellFormed() || c.turnDeveloperInstructions.includes("\0")
-        || Buffer.byteLength(c.turnDeveloperInstructions) > 1024 * 1024))
-      || !command || command.runId !== run.id || typeof command.operationId !== "string"
-      || typeof command.prompt !== "string"
-      || (run.source === "chat" ? command.kind !== "chat" : command.kind !== "domain")) throw invalid();
+    if (
+      c?.contextRequest?.restorePolicy &&
+      (!require("./context-transfer").validRestorePolicy(c.contextRequest.restorePolicy) ||
+        !Number.isSafeInteger(c.contextRequest.nativeSeed?.usedTokens) ||
+        c.contextRequest.nativeSeed.usedTokens < 0 ||
+        !Number.isSafeInteger(c.contextRequest.nativeSeed?.throughSeq) ||
+        c.contextRequest.nativeSeed.throughSeq < 0 ||
+        c.contextRequest.nativeSeed.operationId !== command?.operationId)
+    )
+      throw invalid();
+    if (
+      !c ||
+      c.runId !== run.id ||
+      c.profileId !== run.profileId ||
+      c.source !== run.source ||
+      c.sourceId !== run.sourceId ||
+      c.workspace !== run.workspace ||
+      typeof c.runtime !== "string" ||
+      typeof c.runtimeProfileId !== "string" ||
+      typeof c.runtimeAccountId !== "string" ||
+      !validPolicy(c.permissionPolicy) ||
+      !validPolicy(c.runtimeHostPermissionPolicy) ||
+      typeof c.developerInstructions !== "string" ||
+      (c.cronAuthorization != null &&
+        (run.source !== "cron" ||
+          !require("./cron-authorization-store").validCronAuthorizationScope(c.cronAuthorization) ||
+          c.cronAuthorization.jobId !== run.sourceId ||
+          c.cronAuthorization.profileId !== run.profileId)) ||
+      (c.workspaceExecutionVersion !== undefined &&
+        (c.workspaceExecutionVersion !== 1 ||
+          !require("./workspace-execution-tools").workspaceAutoExecution(c))) ||
+      (c.turnDeveloperInstructions != null &&
+        (typeof c.turnDeveloperInstructions !== "string" ||
+          !c.turnDeveloperInstructions.isWellFormed() ||
+          c.turnDeveloperInstructions.includes("\0") ||
+          Buffer.byteLength(c.turnDeveloperInstructions) > 1024 * 1024)) ||
+      !command ||
+      command.runId !== run.id ||
+      typeof command.operationId !== "string" ||
+      typeof command.prompt !== "string" ||
+      (run.source === "chat" ? command.kind !== "chat" : command.kind !== "domain")
+    )
+      throw invalid();
     try {
-      runtimeBinding({ runtime: c.runtime, runtimeProfileId: c.runtimeProfileId, runtimeAccountId: c.runtimeAccountId });
-    } catch { throw invalid(); }
+      runtimeBinding({
+        runtime: c.runtime,
+        runtimeProfileId: c.runtimeProfileId,
+        runtimeAccountId: c.runtimeAccountId,
+      });
+    } catch {
+      throw invalid();
+    }
     if (value.version === 2) {
-      try { validateFrozenExecutionProviderRoute(c); } catch { throw invalid(); }
-      if (!(c.bindingId === null || (typeof c.bindingId === "string" && c.bindingId.length > 0
-        && c.bindingId.length <= 128 && !c.bindingId.includes("\0")))) throw invalid();
+      try {
+        validateFrozenExecutionProviderRoute(c);
+      } catch {
+        throw invalid();
+      }
+      if (
+        !(
+          c.bindingId === null ||
+          (typeof c.bindingId === "string" &&
+            c.bindingId.length > 0 &&
+            c.bindingId.length <= 128 &&
+            !c.bindingId.includes("\0"))
+        )
+      )
+        throw invalid();
     }
     return value;
   }
@@ -88,8 +148,15 @@ class RunExecutionStore {
   async put(run, contract, command, fence = () => {}, cryptoOptions = {}) {
     // Account generations belong to one Service lifetime and must be reacquired.
     const { runtimeAccountGeneration: ignored, ...frozenContract } = contract;
-    const record = this.#validate({ version: 2, identity: identity(run),
-      contract: frozenContract, command: structuredClone(command) }, run);
+    const record = this.#validate(
+      {
+        version: 2,
+        identity: identity(run),
+        contract: frozenContract,
+        command: structuredClone(command),
+      },
+      run,
+    );
     let plaintext = Buffer.from(JSON.stringify(record));
     let ciphertext;
     try {
@@ -99,7 +166,10 @@ class RunExecutionStore {
       fence();
       const serialized = JSON.stringify({ version: 1, ciphertext: ciphertext.toString("base64") });
       if (Buffer.byteLength(serialized) > MAX_BYTES) throw invalid();
-      this.atomicWrite(this.#path(run), serialized, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
+      this.atomicWrite(this.#path(run), serialized, {
+        fs: this.fs,
+        trustedRoot: this.paths.trustedRoot,
+      });
     } finally {
       plaintext.fill(0);
       ciphertext?.fill?.(0);
@@ -115,10 +185,16 @@ class RunExecutionStore {
     let ciphertext;
     try {
       const envelope = JSON.parse(readPrivateFile(target, { fs: this.fs, maxBytes: MAX_BYTES }));
-      if (!envelope || Object.keys(envelope).sort().join(",") !== "ciphertext,version"
-        || envelope.version !== 1 || typeof envelope.ciphertext !== "string") throw invalid();
+      if (
+        !envelope ||
+        Object.keys(envelope).sort().join(",") !== "ciphertext,version" ||
+        envelope.version !== 1 ||
+        typeof envelope.ciphertext !== "string"
+      )
+        throw invalid();
       ciphertext = Buffer.from(envelope.ciphertext, "base64");
-      if (!ciphertext.length || ciphertext.toString("base64") !== envelope.ciphertext) throw invalid();
+      if (!ciphertext.length || ciphertext.toString("base64") !== envelope.ciphertext)
+        throw invalid();
       plaintext = await this.cryptoBroker.decrypt(ciphertext);
       if (!Buffer.isBuffer(plaintext) || plaintext.length > MAX_BYTES / 2) throw invalid();
       return this.#validate(JSON.parse(plaintext.toString("utf8")), run);

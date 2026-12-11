@@ -63,11 +63,7 @@ const PRE_JOURNAL_CODES = new Set([
 ]);
 
 // 将服务端逐阶段结果限制为可展示字段，不把任意 raw details 注入 UI。
-function errorResult(
-  operationId: string,
-  stage: string,
-  message: string,
-): ModelChangeApplyResult {
+function errorResult(operationId: string, stage: string, message: string): ModelChangeApplyResult {
   return {
     operationId,
     status: "failed",
@@ -83,13 +79,17 @@ function requiresImpactConfirmation(
   targetModelId: string,
   preview: ModelChangePreview,
 ): boolean {
-  return (mode === "edit" && sourceModelId !== targetModelId)
-    || preview.references.length > 0
-    || String(preview.runtimeApply || "").includes("restart");
+  return (
+    (mode === "edit" && sourceModelId !== targetModelId) ||
+    preview.references.length > 0 ||
+    String(preview.runtimeApply || "").includes("restart")
+  );
 }
 
 // 按 store 聚合影响项，保持服务端枚举顺序，便于用户定位引用来源。
-function groupReferences(preview: ModelChangePreview): Array<[string, ModelChangePreview["references"]]> {
+function groupReferences(
+  preview: ModelChangePreview,
+): Array<[string, ModelChangePreview["references"]]> {
   const groups = new Map<string, ModelChangePreview["references"]>();
   for (const reference of preview.references) {
     const rows = groups.get(reference.store) || [];
@@ -117,14 +117,22 @@ export default function ModelEditorDrawer({
   const toast = useToast();
   // auth 型(凭证在 auth-profiles、模型条目=allowlist 键)也可挂新模型 ID
   const editableProviders = useMemo(
-    () => providers.filter((provider) => provider.source === "config" || provider.source === "auth"),
+    () =>
+      providers.filter((provider) => provider.source === "config" || provider.source === "auth"),
     [providers],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   const initial = useMemo(
-    () => createInitialModelEditorState(mode, { providers: editableProviders, model }, capabilities),
+    () =>
+      createInitialModelEditorState(mode, { providers: editableProviders, model }, capabilities),
     // 调用方可能每次 render 创建新对象；结构 key 防止用户输入被无关 render 重置。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, JSON.stringify(editableProviders.map((provider) => provider.key)), JSON.stringify(model), JSON.stringify(capabilities)],
+    [
+      mode,
+      JSON.stringify(editableProviders.map((provider) => provider.key)),
+      JSON.stringify(model),
+      JSON.stringify(capabilities),
+    ],
   );
   const [state, dispatch] = useReducer(modelEditorReducer, initial);
   const [requestError, setRequestError] = useState("");
@@ -132,13 +140,14 @@ export default function ModelEditorDrawer({
   const errors = validateModelEditor(state);
   const dirty = isModelEditorDirty(state);
   const busy = state.phase === "previewing" || state.phase === "applying";
-  const supported = capabilities.supported
-    && (mode === "create" ? capabilities.create : capabilities.update);
+  const supported =
+    capabilities.supported && (mode === "create" ? capabilities.create : capabilities.update);
   // 只有 ID 可写的目录模型表单:显式 catalogOnly(编辑),或新增时选中 auth 型 provider
-  const idOnly = catalogOnly === true
-    || (mode === "create"
-      && state.values.providerMode === "existing"
-      && editableProviders.find((p) => p.key === state.values.providerKey)?.source === "auth");
+  const idOnly =
+    catalogOnly === true ||
+    (mode === "create" &&
+      state.values.providerMode === "existing" &&
+      editableProviders.find((p) => p.key === state.values.providerKey)?.source === "auth");
   useNavigationGuard({ dirty: open && dirty, busy: open && busy, onDiscard: onRequestClose });
 
   // 每个打开 session 都从 props 建立全新不可变 baseline，关闭后 API Key 随状态销毁。
@@ -160,14 +169,22 @@ export default function ModelEditorDrawer({
   // reducer 只保存稳定错误码；这里集中翻译，确保切换语言后不会残留旧文案。
   function fieldError(field: ModelEditorField): string | undefined {
     switch (errors[field]) {
-      case "provider_required": return t("models.validationProviderRequired");
-      case "provider_invalid": return t("models.validationProviderInvalid");
-      case "model_id_required": return t("models.validationModelIdRequired");
-      case "base_url_invalid": return t("models.validationBaseUrlInvalid");
-      case "context_positive_integer": return t("models.validationContextPositive");
-      case "max_tokens_positive_integer": return t("models.validationMaxTokensPositive");
-      case "invalid_json": return t("models.validationAdvancedJson");
-      default: return undefined;
+      case "provider_required":
+        return t("models.validationProviderRequired");
+      case "provider_invalid":
+        return t("models.validationProviderInvalid");
+      case "model_id_required":
+        return t("models.validationModelIdRequired");
+      case "base_url_invalid":
+        return t("models.validationBaseUrlInvalid");
+      case "context_positive_integer":
+        return t("models.validationContextPositive");
+      case "max_tokens_positive_integer":
+        return t("models.validationMaxTokensPositive");
+      case "invalid_json":
+        return t("models.validationAdvancedJson");
+      default:
+        return undefined;
     }
   }
 
@@ -175,16 +192,35 @@ export default function ModelEditorDrawer({
   function changeError(code?: string, operationId?: string): string {
     let message: string;
     switch (code) {
-      case "preview_expired": message = t("models.errorPreviewExpired"); break;
-      case "preview_stale": message = t("models.errorSnapshotChanged"); break;
-      case "snapshot_changed": message = t("models.errorSnapshotChanged"); break;
-      case "target_conflict": message = t("models.errorTargetConflict"); break;
-      case "source_not_found": message = t("models.errorSourceMissing"); break;
-      case "provider_not_found": message = t("models.errorProviderMissing"); break;
-      case "topology_changed": message = t("models.errorTopologyChanged"); break;
-      case "model_change_recovering": message = t("models.errorRecovering"); break;
-      case "config_write_conflict": message = t("models.mutationWriteConflict"); break;
-      default: message = t("models.changeErrorGeneric");
+      case "preview_expired":
+        message = t("models.errorPreviewExpired");
+        break;
+      case "preview_stale":
+        message = t("models.errorSnapshotChanged");
+        break;
+      case "snapshot_changed":
+        message = t("models.errorSnapshotChanged");
+        break;
+      case "target_conflict":
+        message = t("models.errorTargetConflict");
+        break;
+      case "source_not_found":
+        message = t("models.errorSourceMissing");
+        break;
+      case "provider_not_found":
+        message = t("models.errorProviderMissing");
+        break;
+      case "topology_changed":
+        message = t("models.errorTopologyChanged");
+        break;
+      case "model_change_recovering":
+        message = t("models.errorRecovering");
+        break;
+      case "config_write_conflict":
+        message = t("models.mutationWriteConflict");
+        break;
+      default:
+        message = t("models.changeErrorGeneric");
     }
     return operationId ? `${message} ${t("models.operationReference", { operationId })}` : message;
   }
@@ -192,15 +228,18 @@ export default function ModelEditorDrawer({
   // capability blocker 同样只展示受控映射，避免把后端内部细节直接注入页面。
   function capabilityReason(code: string): string {
     switch (code) {
-      case "upgrade_required": return t("models.capabilityUpgradeRequired");
+      case "upgrade_required":
+        return t("models.capabilityUpgradeRequired");
       case "conditional_write_unsupported":
       case "hermes_conditional_write_unsupported":
         return t("models.capabilityConditionalWrite");
       case "supervisor_drain_unsupported":
       case "openclaw_supervisor_drain_unsupported":
         return t("models.capabilitySupervisorDrain");
-      case "loading": return t("models.capabilityLoading");
-      default: return t("models.capabilityUnsupported");
+      case "loading":
+        return t("models.capabilityLoading");
+      default:
+        return t("models.capabilityUnsupported");
     }
   }
 
@@ -215,13 +254,20 @@ export default function ModelEditorDrawer({
   // 结果行始终以图标和文字双重表达状态，不依赖颜色辨识。
   function resultStatus(status: string): { icon: string; label: string } {
     switch (status) {
-      case "applied": return { icon: "✓", label: t("models.statusApplied") };
-      case "partial": return { icon: "↻", label: t("models.statusPartial") };
-      case "cleanup_pending": return { icon: "↻", label: t("models.statusPartial") };
-      case "needs_secret": return { icon: "!", label: t("models.statusBlocked") };
-      case "pending": return { icon: "…", label: t("models.statusPending") };
-      case "blocked": return { icon: "!", label: t("models.statusBlocked") };
-      default: return { icon: "×", label: t("models.statusFailed") };
+      case "applied":
+        return { icon: "✓", label: t("models.statusApplied") };
+      case "partial":
+        return { icon: "↻", label: t("models.statusPartial") };
+      case "cleanup_pending":
+        return { icon: "↻", label: t("models.statusPartial") };
+      case "needs_secret":
+        return { icon: "!", label: t("models.statusBlocked") };
+      case "pending":
+        return { icon: "…", label: t("models.statusPending") };
+      case "blocked":
+        return { icon: "!", label: t("models.statusBlocked") };
+      default:
+        return { icon: "×", label: t("models.statusFailed") };
     }
   }
 
@@ -248,7 +294,14 @@ export default function ModelEditorDrawer({
           ...result,
           status: "partial",
           stage: "catalog-pending",
-          details: [{ stage: "catalog-pending", status: "pending", retryable: true, message: t("models.catalogPending") }],
+          details: [
+            {
+              stage: "catalog-pending",
+              status: "pending",
+              retryable: true,
+              message: t("models.catalogPending"),
+            },
+          ],
         },
       });
       return;
@@ -271,7 +324,14 @@ export default function ModelEditorDrawer({
         ...result,
         status: "partial",
         stage: "client-sync-pending",
-        details: [{ stage: "client-sync-pending", status: "pending", retryable: true, message: t("models.clientSyncPending") }],
+        details: [
+          {
+            stage: "client-sync-pending",
+            status: "pending",
+            retryable: true,
+            message: t("models.clientSyncPending"),
+          },
+        ],
       },
     });
   }
@@ -282,13 +342,18 @@ export default function ModelEditorDrawer({
     dispatch({ type: "apply-started", operationId });
     setRequestError("");
     try {
-      const result = await measureTelemetry("model_save", backend, () => applyModelChange(
+      const result = await measureTelemetry(
+        "model_save",
         backend,
-        toModelChangeSpec(state),
-        preview.previewToken,
-        operationId,
-      ), result => result.status === "applied" || result.configSaved === true ? "success"
-        : result.needsVerification ? null : "error");
+        () =>
+          applyModelChange(backend, toModelChangeSpec(state), preview.previewToken, operationId),
+        (result) =>
+          result.status === "applied" || result.configSaved === true
+            ? "success"
+            : result.needsVerification
+              ? null
+              : "error",
+      );
       if (result.status === "applied") await finishApplied(result);
       else dispatch({ type: "apply-result", result });
     } catch (error) {
@@ -323,9 +388,8 @@ export default function ModelEditorDrawer({
         ? [...(rawBypass["*"] || []), ...(rawBypass[drawerKind] || [])]
         : [],
   );
-  const blockingBlockers = (blockers: ModelChangePreview["blockers"]) => (
-    blockers.filter((blocker) => !bypassBlockerCodes.has(blocker.code))
-  );
+  const blockingBlockers = (blockers: ModelChangePreview["blockers"]) =>
+    blockers.filter((blocker) => !bypassBlockerCodes.has(blocker.code));
 
   // 首次提交只做 preview；无危险影响时同一用户动作继续 apply。
   async function submit(): Promise<void> {
@@ -354,7 +418,12 @@ export default function ModelEditorDrawer({
           ...(state.values.reasoning ? { reasoning: true } : {}),
         });
       } else {
-        onDraft({ kind: "rename", providerKey: state.values.providerKey, sourceModelId: state.sourceModelId!, modelId });
+        onDraft({
+          kind: "rename",
+          providerKey: state.values.providerKey,
+          sourceModelId: state.sourceModelId!,
+          modelId,
+        });
       }
       return;
     }
@@ -368,7 +437,9 @@ export default function ModelEditorDrawer({
       const preview = await previewModelChange(backend, toModelChangeSpec(state));
       const blocking = blockingBlockers(preview.blockers);
       if (blocking.length > 0) {
-        setRequestError([...new Set(blocking.map((blocker) => changeError(blocker.code)))].join(" "));
+        setRequestError(
+          [...new Set(blocking.map((blocker) => changeError(blocker.code)))].join(" "),
+        );
         dispatch({ type: "preview-ready", preview, confirmationRequired: false });
         dispatch({
           type: "apply-result",
@@ -422,19 +493,18 @@ export default function ModelEditorDrawer({
   const fieldSupported = (field: string) => capabilities.fields?.[field] !== false;
   const title = mode === "create" ? t("models.editorAddTitle") : t("models.editorEditTitle");
   const retryingSync = state.phase === "partial" && state.result?.stage === "client-sync-pending";
-  const canSubmit = supported
-    && dirty
-    && Object.keys(errors).length === 0
-    && !busy;
+  const canSubmit = supported && dirty && Object.keys(errors).length === 0 && !busy;
   // Adapter 允许只返回 status/code/stage；即使没有逐项 details，也必须显示阶段结果。
   const visibleResultDetails = state.result
-    ? (state.result.details?.length
-        ? state.result.details
-        : [{
+    ? state.result.details?.length
+      ? state.result.details
+      : [
+          {
             stage: state.result.stage || "apply",
             status: state.result.status,
             retryable: state.result.status !== "applied" && state.result.status !== "compensated",
-          }])
+          },
+        ]
     : [];
 
   return (
@@ -446,20 +516,34 @@ export default function ModelEditorDrawer({
       onOpenChangeComplete={onOpenChangeComplete}
       dismissible={!busy}
       width={600}
-      footer={(
+      footer={
         <>
-          <button type="button" className="btn-secondary" onClick={requestClose} disabled={busy}>{t("common.cancel")}</button>
+          <button type="button" className="btn-secondary" onClick={requestClose} disabled={busy}>
+            {t("common.cancel")}
+          </button>
           {retryingSync ? (
-            <button type="button" className="btn-primary" onClick={() => void retrySync()} disabled={busy}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void retrySync()}
+              disabled={busy}
+            >
               {t("models.retrySync")}
             </button>
           ) : state.phase === "confirming" ? null : (
-            <button type="button" className="btn-primary" onClick={() => void submit()} disabled={!canSubmit}>
-              {state.phase === "partial" || state.phase === "failed" ? t("models.retryApply") : t("models.saveApply")}
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void submit()}
+              disabled={!canSubmit}
+            >
+              {state.phase === "partial" || state.phase === "failed"
+                ? t("models.retryApply")
+                : t("models.saveApply")}
             </button>
           )}
         </>
-      )}
+      }
     >
       {!supported && (
         <div className={styles.capabilityNotice} role="status">
@@ -491,13 +575,19 @@ export default function ModelEditorDrawer({
               disabled={state.providerLocked || !supported}
             >
               {editableProviders.map((provider) => (
-                <Option key={provider.key} value={provider.key}>{provider.name || provider.key}</Option>
+                <Option key={provider.key} value={provider.key}>
+                  {provider.name || provider.key}
+                </Option>
               ))}
             </Select>
           </Field>
         ) : (
           <>
-            <Field label={t("models.providerKey")} error={fieldError("providerKey")} errorId={describedBy("providerKey")}>
+            <Field
+              label={t("models.providerKey")}
+              error={fieldError("providerKey")}
+              errorId={describedBy("providerKey")}
+            >
               <TextInput
                 value={state.values.providerKey}
                 onChange={(event) => setField("providerKey", event.target.value)}
@@ -507,7 +597,11 @@ export default function ModelEditorDrawer({
                 autoComplete="off"
               />
             </Field>
-            <Field label={t("models.baseUrl")} error={fieldError("baseUrl")} errorId={describedBy("baseUrl")}>
+            <Field
+              label={t("models.baseUrl")}
+              error={fieldError("baseUrl")}
+              errorId={describedBy("baseUrl")}
+            >
               <TextInput
                 value={state.values.baseUrl}
                 onChange={(event) => setField("baseUrl", event.target.value)}
@@ -544,7 +638,13 @@ export default function ModelEditorDrawer({
           errorId={describedBy("id")}
           // catalogOnly:目录模型编辑的唯一可写字段就是 id(rename=allowlist 搬键),
           // 不受 config 模型的 rename 能力锁(那是 runtime 迁移路径的限制)
-          hint={state.idLocked && !catalogOnly ? t("models.idLocked") : idOnly ? t("models.catalogIdOnlyHint") : undefined}
+          hint={
+            state.idLocked && !catalogOnly
+              ? t("models.idLocked")
+              : idOnly
+                ? t("models.catalogIdOnlyHint")
+                : undefined
+          }
         >
           <TextInput
             value={state.values.id}
@@ -567,7 +667,11 @@ export default function ModelEditorDrawer({
         {!idOnly && (fieldSupported("contextWindow") || fieldSupported("maxTokens")) && (
           <div className={styles.twoColumns}>
             {fieldSupported("contextWindow") && (
-              <Field label={t("models.contextWindow")} error={fieldError("contextWindow")} errorId={describedBy("contextWindow")}>
+              <Field
+                label={t("models.contextWindow")}
+                error={fieldError("contextWindow")}
+                errorId={describedBy("contextWindow")}
+              >
                 <TextInput
                   inputMode="numeric"
                   value={state.values.contextWindow}
@@ -579,7 +683,11 @@ export default function ModelEditorDrawer({
               </Field>
             )}
             {fieldSupported("maxTokens") && (
-              <Field label={t("models.maxTokensField")} error={fieldError("maxTokens")} errorId={describedBy("maxTokens")}>
+              <Field
+                label={t("models.maxTokensField")}
+                error={fieldError("maxTokens")}
+                errorId={describedBy("maxTokens")}
+              >
                 <TextInput
                   inputMode="numeric"
                   value={state.values.maxTokens}
@@ -602,12 +710,22 @@ export default function ModelEditorDrawer({
             />
           </Field>
         )}
-        {capabilities.configurationDraft && !idOnly && <Field label={t("models.advancedModelConfig")}
-          hint={t("models.advancedModelConfigHint")} error={fieldError("advanced")}>
-          <TextArea value={state.values.advanced} rows={7} disabled={!supported}
-            aria-label={t("models.advancedModelConfig")} onChange={event => setField("advanced", event.target.value)}
-            placeholder={'{"input":["text","image"],"contextTokens":64000}'} />
-        </Field>}
+        {capabilities.configurationDraft && !idOnly && (
+          <Field
+            label={t("models.advancedModelConfig")}
+            hint={t("models.advancedModelConfigHint")}
+            error={fieldError("advanced")}
+          >
+            <TextArea
+              value={state.values.advanced}
+              rows={7}
+              disabled={!supported}
+              aria-label={t("models.advancedModelConfig")}
+              onChange={(event) => setField("advanced", event.target.value)}
+              placeholder={'{"input":["text","image"],"contextTokens":64000}'}
+            />
+          </Field>
+        )}
       </ModalSection>
 
       {state.preview && (state.preview.references.length > 0 || state.preview.runtimeApply) && (
@@ -620,14 +738,36 @@ export default function ModelEditorDrawer({
           </div>
           {groupReferences(state.preview).map(([store, references]) => (
             <div key={store} className={styles.referenceGroup}>
-              <strong>{store} · {references.length}</strong>
-              <ul>{references.map((reference) => <li key={reference.referenceKey}>{reference.referenceKey}</li>)}</ul>
+              <strong>
+                {store} · {references.length}
+              </strong>
+              <ul>
+                {references.map((reference) => (
+                  <li key={reference.referenceKey}>{reference.referenceKey}</li>
+                ))}
+              </ul>
             </div>
           ))}
           {state.phase === "confirming" && (
-            <div className={styles.impactActions} role="alertdialog" aria-label={t("models.impactConfirmAria")}>
-              <button type="button" className="btn-secondary btn-md" autoFocus onClick={() => setField("name", state.values.name)}>{t("common.cancel")}</button>
-              <button type="button" className="btn-danger btn-md" onClick={() => state.preview && void runApply(state.preview)}>
+            <div
+              className={styles.impactActions}
+              role="alertdialog"
+              aria-label={t("models.impactConfirmAria")}
+            >
+              <button
+                type="button"
+                className="btn-secondary btn-md"
+                // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
+                autoFocus
+                onClick={() => setField("name", state.values.name)}
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                className="btn-danger btn-md"
+                onClick={() => state.preview && void runApply(state.preview)}
+              >
                 {t("models.confirmApply")}
               </button>
             </div>
@@ -640,7 +780,10 @@ export default function ModelEditorDrawer({
           <div className={styles.results} role="alert">
             {requestError && <p>{requestError}</p>}
             {visibleResultDetails.map((detail, index) => (
-              <div key={`${detail.stage}:${detail.reference || index}`} className={styles.resultRow}>
+              <div
+                key={`${detail.stage}:${detail.reference || index}`}
+                className={styles.resultRow}
+              >
                 <span>{t("models.stageLabel", { stage: detail.stage })}</span>
                 <strong className={styles.resultStatus}>
                   <span aria-hidden="true">{resultStatus(detail.status).icon}</span>
@@ -648,11 +791,15 @@ export default function ModelEditorDrawer({
                 </strong>
                 {detail.reference && <code>{detail.reference}</code>}
                 {detail.stage === "catalog-pending" && <span>{t("models.catalogPending")}</span>}
-                {detail.stage === "client-sync-pending" && <span>{t("models.clientSyncPending")}</span>}
+                {detail.stage === "client-sync-pending" && (
+                  <span>{t("models.clientSyncPending")}</span>
+                )}
               </div>
             ))}
             {state.result?.operationId && (
-              <p className={styles.operationId}>{t("models.operationReference", { operationId: state.result.operationId })}</p>
+              <p className={styles.operationId}>
+                {t("models.operationReference", { operationId: state.result.operationId })}
+              </p>
             )}
           </div>
         </ModalSection>

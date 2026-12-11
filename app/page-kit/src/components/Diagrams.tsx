@@ -42,8 +42,12 @@ export function computeDAGLayout(options: DAGLayoutOptions): DAGLayoutResult {
   const backEdges = new Set<string>();
   const validEdges = edges.filter((e) => idSet.has(e.from) && idSet.has(e.to));
   const rawAdj = new Map<string, string[]>();
-  ids.forEach((id) => rawAdj.set(id, []));
-  validEdges.forEach((e) => rawAdj.get(e.from)!.push(e.to));
+  ids.forEach((id) => {
+    rawAdj.set(id, []);
+  });
+  validEdges.forEach((e) => {
+    rawAdj.get(e.from)!.push(e.to);
+  });
 
   const dfs = (u: string) => {
     visiting.add(u);
@@ -69,7 +73,9 @@ export function computeDAGLayout(options: DAGLayoutOptions): DAGLayoutResult {
 
   // Topological longest-path rank assignment
   const rankMap = new Map<string, number>();
-  ids.forEach((id) => rankMap.set(id, 0));
+  ids.forEach((id) => {
+    rankMap.set(id, 0);
+  });
   const queue = ids.filter((id) => (indeg.get(id) ?? 0) === 0);
   const indegWork = new Map(indeg);
   while (queue.length > 0) {
@@ -85,7 +91,9 @@ export function computeDAGLayout(options: DAGLayoutOptions): DAGLayoutResult {
 
   const maxRank = Math.max(0, ...Array.from(rankMap.values()));
   const buckets: string[][] = Array.from({ length: maxRank + 1 }, () => []);
-  ids.forEach((id) => buckets[rankMap.get(id) ?? 0].push(id));
+  ids.forEach((id) => {
+    buckets[rankMap.get(id) ?? 0].push(id);
+  });
 
   const maxPerRank = Math.max(1, ...buckets.map((b) => b.length));
   const layoutNodes: DAGLayoutNode[] = [];
@@ -250,6 +258,7 @@ export function Diagram({
     <ChartCard>
       <div style={{ overflowX: "auto", display: "flex", justifyContent: "center" }}>
         <svg
+          aria-hidden="true"
           width={layout.width}
           height={layout.height}
           viewBox={`0 0 ${layout.width} ${layout.height}`}
@@ -321,7 +330,10 @@ export function Diagram({
             if (kind === "decision") {
               const cx = ln.x + nodeW / 2;
               const cy = ln.y + nodeH / 2;
-              const rx = Math.min(nodeW / 2 + 12, Math.max(nodeW / 2 - 4, spec.label.length * 9.5 + 18));
+              const rx = Math.min(
+                nodeW / 2 + 12,
+                Math.max(nodeW / 2 - 4, spec.label.length * 9.5 + 18),
+              );
               const ry = nodeH / 2 + 6;
               return (
                 <g key={ln.id}>
@@ -385,7 +397,12 @@ export function Diagram({
                     stroke={theme.border.default}
                     strokeWidth={1.25}
                   />
-                  <circle cx={ln.x + 24} cy={ln.y + nodeH / 2} r={14} fill={theme.dataviz.categorical[0]} />
+                  <circle
+                    cx={ln.x + 24}
+                    cy={ln.y + nodeH / 2}
+                    r={14}
+                    fill={theme.dataviz.categorical[0]}
+                  />
                   <text
                     x={ln.x + 24}
                     y={ln.y + nodeH / 2 + 4}
@@ -396,7 +413,13 @@ export function Diagram({
                   >
                     {spec.label.slice(-1)}
                   </text>
-                  <text x={ln.x + 46} y={ln.y + (spec.detail ? 23 : 31)} fill={theme.text.primary} fontSize={13} fontWeight={600}>
+                  <text
+                    x={ln.x + 46}
+                    y={ln.y + (spec.detail ? 23 : 31)}
+                    fill={theme.text.primary}
+                    fontSize={13}
+                    fontWeight={600}
+                  >
                     {spec.label}
                   </text>
                   {spec.detail ? (
@@ -409,7 +432,8 @@ export function Diagram({
             }
 
             const leftAligned = Boolean(spec.detail || spec.series !== undefined);
-            const stroke = spec.series === undefined ? theme.border.default : seriesColor(theme, spec.series);
+            const stroke =
+              spec.series === undefined ? theme.border.default : seriesColor(theme, spec.series);
             return (
               <g key={ln.id}>
                 <rect
@@ -446,7 +470,9 @@ export function Diagram({
   );
 }
 
-function isSequenceNote(row: SequenceProps["messages"][number]): row is { note: string; over?: string } {
+function isSequenceNote(
+  row: SequenceProps["messages"][number],
+): row is { note: string; over?: string } {
   return "note" in row;
 }
 
@@ -461,12 +487,19 @@ export function Sequence({ actors, messages }: SequenceProps): React.JSX.Element
   const totalW = padX * 2 + actors.length * colW;
   const totalH = headerH + 20 + messages.length * rowH + 24;
   const actorX = new Map<string, number>();
-  actors.forEach((a, i) => actorX.set(a.id, padX + i * colW + colW / 2));
+  actors.forEach((a, i) => {
+    actorX.set(a.id, padX + i * colW + colW / 2);
+  });
 
   return (
     <ChartCard>
       <div style={{ overflowX: "auto", display: "flex", justifyContent: "center" }}>
-        <svg width={totalW} height={totalH} style={{ display: "block", maxWidth: "100%", height: "auto" }}>
+        <svg
+          aria-hidden="true"
+          width={totalW}
+          height={totalH}
+          style={{ display: "block", maxWidth: "100%", height: "auto" }}
+        >
           {/* Lifelines */}
           {actors.map((a) => {
             const cx = actorX.get(a.id)!;
@@ -525,7 +558,13 @@ export function Sequence({ actors, messages }: SequenceProps): React.JSX.Element
                     rx={7}
                     fill={theme.fill.secondary}
                   />
-                  <text x={cx} y={y + 2} textAnchor="middle" fill={theme.text.secondary} fontSize={12}>
+                  <text
+                    x={cx}
+                    y={y + 2}
+                    textAnchor="middle"
+                    fill={theme.text.secondary}
+                    fontSize={12}
+                  >
                     {row.note}
                   </text>
                 </g>
@@ -622,7 +661,13 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
 
   return (
     <ChartCard>
-      <svg width="100%" viewBox={`0 0 ${w} ${h}`} fontSize={9} style={{ display: "block" }}>
+      <svg
+        aria-hidden="true"
+        width="100%"
+        viewBox={`0 0 ${w} ${h}`}
+        fontSize={9}
+        style={{ display: "block" }}
+      >
         <rect
           x={padL}
           y={padT}
@@ -651,10 +696,18 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
 
         {quadrants ? (
           <>
-            <text x={padL + 10} y={padT + 18} fill={theme.text.tertiary}>{quadrants[0]}</text>
-            <text x={padL + pw - 10} y={padT + 18} textAnchor="end" fill={theme.text.tertiary}>{quadrants[1]}</text>
-            <text x={padL + 10} y={padT + ph - 10} fill={theme.text.tertiary}>{quadrants[2]}</text>
-            <text x={padL + pw - 10} y={padT + ph - 10} textAnchor="end" fill={theme.text.tertiary}>{quadrants[3]}</text>
+            <text x={padL + 10} y={padT + 18} fill={theme.text.tertiary}>
+              {quadrants[0]}
+            </text>
+            <text x={padL + pw - 10} y={padT + 18} textAnchor="end" fill={theme.text.tertiary}>
+              {quadrants[1]}
+            </text>
+            <text x={padL + 10} y={padT + ph - 10} fill={theme.text.tertiary}>
+              {quadrants[2]}
+            </text>
+            <text x={padL + pw - 10} y={padT + ph - 10} textAnchor="end" fill={theme.text.tertiary}>
+              {quadrants[3]}
+            </text>
           </>
         ) : null}
 
@@ -687,8 +740,12 @@ export function Matrix2x2({ axes, quadrants, points }: Matrix2x2Props): React.JS
         })}
 
         {/* X Axis labels */}
-        <text x={padL} y={h - 8} fill={theme.text.tertiary}>{axes.x[0]}</text>
-        <text x={padL + pw} y={h - 8} textAnchor="end" fill={theme.text.tertiary}>{axes.x[1]} →</text>
+        <text x={padL} y={h - 8} fill={theme.text.tertiary}>
+          {axes.x[0]}
+        </text>
+        <text x={padL + pw} y={h - 8} textAnchor="end" fill={theme.text.tertiary}>
+          {axes.x[1]} →
+        </text>
 
         {/* Y Axis labels */}
         {axes.y ? (
@@ -728,8 +785,15 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
     visible.length === 1
       ? [[180, 125]]
       : visible.length === 2
-        ? [[138, 125], [222, 125]]
-        : [[142, 102], [218, 102], [180, 158]];
+        ? [
+            [138, 125],
+            [222, 125],
+          ]
+        : [
+            [142, 102],
+            [218, 102],
+            [180, 158],
+          ];
   const r = visible.length === 3 ? 68 : 74;
 
   const labelPos: Array<{ x: number; y: number; anchor: "start" | "middle" | "end" }> =
@@ -748,7 +812,13 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
 
   return (
     <ChartCard>
-      <svg width="100%" viewBox={`0 0 ${w} ${h}`} fontSize={9} style={{ display: "block" }}>
+      <svg
+        aria-hidden="true"
+        width="100%"
+        viewBox={`0 0 ${w} ${h}`}
+        fontSize={9}
+        style={{ display: "block" }}
+      >
         {visible.map((s, i) => {
           const [cx, cy] = centers[i];
           const color = seriesColor(theme, i);
@@ -781,12 +851,7 @@ export function Venn({ sets, overlap }: VennProps): React.JSX.Element | null {
                 {s.label}
               </text>
               {s.count !== undefined ? (
-                <text
-                  x={pos.x}
-                  y={pos.y + 15}
-                  textAnchor={pos.anchor}
-                  fill={theme.text.secondary}
-                >
+                <text x={pos.x} y={pos.y + 15} textAnchor={pos.anchor} fill={theme.text.secondary}>
                   {typeof s.count === "number" ? s.count.toLocaleString("en-US") : s.count}
                 </text>
               ) : null}

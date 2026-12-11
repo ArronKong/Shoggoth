@@ -8,26 +8,36 @@ const path = require("node:path");
 const { SystemHostController } = require("../app/agent-service/system-host-controller");
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function appBundle(root, directory, bundleId, name) {
   const target = path.join(root, directory);
   const contents = path.join(target, "Contents");
   fs.mkdirSync(contents, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(contents, "Info.plist"), JSON.stringify({
-    CFBundleIdentifier: bundleId,
-    CFBundleDisplayName: name,
-  }), { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(contents, "Info.plist"),
+    JSON.stringify({
+      CFBundleIdentifier: bundleId,
+      CFBundleDisplayName: name,
+    }),
+    { mode: 0o600 },
+  );
   return target;
 }
 
 function localizedAppName(applicationPath, locale, name) {
   const directory = path.join(applicationPath, "Contents", "Resources", `${locale}.lproj`);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(directory, "InfoPlist.strings"), JSON.stringify({
-    CFBundleDisplayName: name,
-    CFBundleName: name,
-  }), { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(directory, "InfoPlist.strings"),
+    JSON.stringify({
+      CFBundleDisplayName: name,
+      CFBundleName: name,
+    }),
+    { mode: 0o600 },
+  );
 }
 
 function fixture() {
@@ -40,9 +50,18 @@ function fixture() {
   fs.mkdirSync(systemApplications, { recursive: true, mode: 0o700 });
   const calls = [];
   const host = {
-    async openPath(target) { calls.push(["openPath", target]); return ""; },
-    async openExternal(target) { calls.push(["openExternal", target]); return true; },
-    async showItemInFolder(target) { calls.push(["showItemInFolder", target]); return true; },
+    async openPath(target) {
+      calls.push(["openPath", target]);
+      return "";
+    },
+    async openExternal(target) {
+      calls.push(["openExternal", target]);
+      return true;
+    },
+    async showItemInFolder(target) {
+      calls.push(["showItemInFolder", target]);
+      return true;
+    },
   };
   const controller = new SystemHostController({
     host,
@@ -53,8 +72,16 @@ function fixture() {
     readPlist: (target) => JSON.parse(fs.readFileSync(target, "utf8")),
   });
   return {
-    root, home, userApplications, systemApplications, calls, host, controller,
-    cleanup() { fs.rmSync(root, { recursive: true, force: true }); },
+    root,
+    home,
+    userApplications,
+    systemApplications,
+    calls,
+    host,
+    controller,
+    cleanup() {
+      fs.rmSync(root, { recursive: true, force: true });
+    },
   };
 }
 
@@ -62,11 +89,23 @@ test("应用搜索只返回受信任根中的规范 bundle，并稳定排序", (
   const value = fixture();
   try {
     appBundle(value.systemApplications, "Safari.app", "com.apple.Safari", "Safari");
-    appBundle(value.userApplications, "Safari Technology Preview.app", "com.apple.SafariTechnologyPreview", "Safari Technology Preview");
-    fs.symlinkSync(path.join(value.systemApplications, "Safari.app"), path.join(value.userApplications, "Linked.app"));
+    appBundle(
+      value.userApplications,
+      "Safari Technology Preview.app",
+      "com.apple.SafariTechnologyPreview",
+      "Safari Technology Preview",
+    );
+    fs.symlinkSync(
+      path.join(value.systemApplications, "Safari.app"),
+      path.join(value.userApplications, "Linked.app"),
+    );
     assert.deepEqual(value.controller.search({ query: "safari", limit: 10 }), {
       applications: [
-        { name: "Safari", bundleId: "com.apple.Safari", path: path.join(value.systemApplications, "Safari.app") },
+        {
+          name: "Safari",
+          bundleId: "com.apple.Safari",
+          path: path.join(value.systemApplications, "Safari.app"),
+        },
         {
           name: "Safari Technology Preview",
           bundleId: "com.apple.SafariTechnologyPreview",
@@ -74,7 +113,9 @@ test("应用搜索只返回受信任根中的规范 bundle，并稳定排序", (
         },
       ],
     });
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("应用搜索匹配安全读取的本地化名称但仍返回规范 bundle 身份", () => {
@@ -89,16 +130,20 @@ test("应用搜索匹配安全读取的本地化名称但仍返回规范 bundle 
       return originalReadPlist(target);
     };
     assert.deepEqual(value.controller.search({ query: "夸克", limit: 10 }), {
-      applications: [{
-        name: "Quark",
-        bundleId: "com.quark.desktop",
-        path: quark,
-      }],
+      applications: [
+        {
+          name: "Quark",
+          bundleId: "com.quark.desktop",
+          path: quark,
+        },
+      ],
     });
     const firstReadCount = readCount;
     assert.equal(value.controller.search({ query: "Quark", limit: 10 }).applications.length, 1);
     assert.equal(readCount, firstReadCount, "短 TTL 内搜索必须复用只读 catalog");
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("应用搜索不跟随本地化资源 symlink 或读取 hardlink", () => {
@@ -115,7 +160,9 @@ test("应用搜索不跟随本地化资源 symlink 或读取 hardlink", () => {
     fs.linkSync(outside, path.join(hardlinkedLocale, "InfoPlist.strings"));
     assert.deepEqual(value.controller.search({ query: "伪夸克", limit: 10 }), { applications: [] });
     assert.equal(value.controller.search({ query: "Quark", limit: 10 }).applications.length, 1);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("应用启动支持精确 bundle/path，同一 bundle 多副本固定拒绝猜测", async () => {
@@ -123,14 +170,22 @@ test("应用启动支持精确 bundle/path，同一 bundle 多副本固定拒绝
   try {
     const safari = appBundle(value.systemApplications, "Safari.app", "com.apple.Safari", "Safari");
     assert.equal((await value.controller.launch({ bundleId: "com.apple.Safari" })).launched, true);
-    assert.equal((await value.controller.launch({ applicationPath: safari })).application.path, safari);
-    assert.deepEqual(value.calls, [["openPath", safari], ["openPath", safari]]);
+    assert.equal(
+      (await value.controller.launch({ applicationPath: safari })).application.path,
+      safari,
+    );
+    assert.deepEqual(value.calls, [
+      ["openPath", safari],
+      ["openPath", safari],
+    ]);
     appBundle(value.userApplications, "Safari Copy.app", "com.apple.Safari", "Safari Copy");
     await assert.rejects(
       () => value.controller.launch({ bundleId: "com.apple.Safari" }),
       (error) => error.code === "SYSTEM_APPLICATION_AMBIGUOUS",
     );
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("URL 只允许无凭据 HTTP(S)，危险协议和宿主失败不伪报成功", async () => {
@@ -140,14 +195,24 @@ test("URL 只允许无凭据 HTTP(S)，危险协议和宿主失败不伪报成�
       url: "https://example.com/a?q=1",
       opened: true,
     });
-    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "https://user:pass@example.com/"]) {
-      await assert.rejects(() => value.controller.openUrl({ url }),
-        (error) => error.code === "SYSTEM_URL_FORBIDDEN");
+    for (const url of [
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "https://user:pass@example.com/",
+    ]) {
+      await assert.rejects(
+        () => value.controller.openUrl({ url }),
+        (error) => error.code === "SYSTEM_URL_FORBIDDEN",
+      );
     }
     value.host.openExternal = async () => "Launch Services rejected the URL";
-    await assert.rejects(() => value.controller.openUrl({ url: "https://example.com/" }),
-      (error) => error.code === "SYSTEM_HOST_FAILED");
-  } finally { value.cleanup(); }
+    await assert.rejects(
+      () => value.controller.openUrl({ url: "https://example.com/" }),
+      (error) => error.code === "SYSTEM_HOST_FAILED",
+    );
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("Finder 支持 ~/目录和直接子项选择，拒绝越界、symlink 与 hardlink", async () => {
@@ -157,23 +222,37 @@ test("Finder 支持 ~/目录和直接子项选择，拒绝越界、symlink 与 h
     fs.mkdirSync(downloads, { mode: 0o700 });
     const selected = path.join(downloads, "report.txt");
     fs.writeFileSync(selected, "report", { mode: 0o600 });
-    assert.deepEqual(await value.controller.openFolder({ path: "~/Downloads", select: "report.txt" }), {
-      path: downloads,
-      selected,
-      opened: true,
-    });
-    assert.deepEqual(value.calls, [["openPath", downloads], ["showItemInFolder", selected]]);
+    assert.deepEqual(
+      await value.controller.openFolder({ path: "~/Downloads", select: "report.txt" }),
+      {
+        path: downloads,
+        selected,
+        opened: true,
+      },
+    );
+    assert.deepEqual(value.calls, [
+      ["openPath", downloads],
+      ["showItemInFolder", selected],
+    ]);
     const outside = path.join(value.root, "outside");
     fs.mkdirSync(outside, { mode: 0o700 });
-    await assert.rejects(() => value.controller.openFolder({ path: outside, select: null }),
-      (error) => error.code === "SYSTEM_HOST_PATH_INVALID");
+    await assert.rejects(
+      () => value.controller.openFolder({ path: outside, select: null }),
+      (error) => error.code === "SYSTEM_HOST_PATH_INVALID",
+    );
     fs.symlinkSync(outside, path.join(value.home, "escape"));
-    await assert.rejects(() => value.controller.openFolder({ path: path.join(value.home, "escape"), select: null }),
-      (error) => error.code === "UNSAFE_SYMLINK");
+    await assert.rejects(
+      () => value.controller.openFolder({ path: path.join(value.home, "escape"), select: null }),
+      (error) => error.code === "UNSAFE_SYMLINK",
+    );
     fs.linkSync(selected, path.join(downloads, "linked.txt"));
-    await assert.rejects(() => value.controller.openFolder({ path: downloads, select: "linked.txt" }),
-      (error) => error.code === "UNSAFE_HARDLINK");
-  } finally { value.cleanup(); }
+    await assert.rejects(
+      () => value.controller.openFolder({ path: downloads, select: "linked.txt" }),
+      (error) => error.code === "UNSAFE_HARDLINK",
+    );
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("非 macOS 平台固定 unavailable，不触碰 Host Adapter", async () => {
@@ -187,22 +266,34 @@ test("非 macOS 平台固定 unavailable，不触碰 Host Adapter", async () => 
       folderRoots: [value.home],
       readPlist: () => ({}),
     });
-    assert.throws(() => controller.search({ query: "Safari", limit: 10 }),
-      (error) => error.code === "SYSTEM_HOST_UNSUPPORTED");
+    assert.throws(
+      () => controller.search({ query: "Safari", limit: 10 }),
+      (error) => error.code === "SYSTEM_HOST_UNSUPPORTED",
+    );
     assert.deepEqual(value.calls, []);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("真实 macOS Applications/Cryptex 根可只读发现 Safari", () => {
   if (process.platform !== "darwin") return;
   const controller = new SystemHostController({
     platform: "darwin",
-    host: { openPath: async () => "", openExternal: async () => true, showItemInFolder: async () => true },
+    host: {
+      openPath: async () => "",
+      openExternal: async () => true,
+      showItemInFolder: async () => true,
+    },
   });
   const result = controller.search({ query: "com.apple.Safari", limit: 5 });
-  assert.equal(result.applications.some((application) => (
-    application.bundleId === "com.apple.Safari" && path.isAbsolute(application.path)
-  )), true);
+  assert.equal(
+    result.applications.some(
+      (application) =>
+        application.bundleId === "com.apple.Safari" && path.isAbsolute(application.path),
+    ),
+    true,
+  );
 });
 
 (async () => {

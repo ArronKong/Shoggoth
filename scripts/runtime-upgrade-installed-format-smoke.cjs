@@ -10,7 +10,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { audit, compare } = require("./runtime-upgrade-audit.cjs");
 const { resolveServicePaths } = require("../app/agent-service/paths");
-const { JsonlProductStore, DEFAULT_AGENT_PROFILE_ID } = require("../app/agent-service/product-store");
+const {
+  JsonlProductStore,
+  DEFAULT_AGENT_PROFILE_ID,
+} = require("../app/agent-service/product-store");
 const { ChatSessionStore } = require("../app/agent-service/chat-session-store");
 const { PendingCommandInbox } = require("../app/agent-service/pending-command-inbox");
 const { TranscriptStore } = require("../app/agent-service/transcript-store");
@@ -29,16 +32,28 @@ const FORMAT_MODULES = Object.freeze({
   "run-execution-store.js": "54beffb8ee33091d7e0c0c9e8d63c25c2fd76de60934a5879726bf717c96eb79",
   "transcript-store.js": "8d9f53bce54447129e5d6c83cb101684db05d319562914d540d7ba4562013635",
 });
-const sha256 = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 
 function releasedWriters(source) {
-  assert.ok(path.isAbsolute(source) && fs.statSync(source).isDirectory(), "Pass an absolute released source directory");
+  assert.ok(
+    path.isAbsolute(source) && fs.statSync(source).isDirectory(),
+    "Pass an absolute released source directory",
+  );
   const releaseSource = fs.realpathSync(source);
-  const version = JSON.parse(fs.readFileSync(path.join(releaseSource, "package.json"), "utf8")).version;
-  assert.ok(["0.8.318", "0.8.319"].includes(version), "Expected a reviewed 0.8.318 or 0.8.319 source tree");
+  const version = JSON.parse(
+    fs.readFileSync(path.join(releaseSource, "package.json"), "utf8"),
+  ).version;
+  assert.ok(
+    ["0.8.318", "0.8.319"].includes(version),
+    "Expected a reviewed 0.8.318 or 0.8.319 source tree",
+  );
   const base = path.join(releaseSource, "app", "agent-service");
   for (const [name, digest] of Object.entries(FORMAT_MODULES)) {
-    assert.equal(sha256(fs.readFileSync(path.join(base, name))), digest, `Released module hash differs: ${name}`);
+    assert.equal(
+      sha256(fs.readFileSync(path.join(base, name))),
+      digest,
+      `Released module hash differs: ${name}`,
+    );
   }
   return {
     version,
@@ -53,12 +68,18 @@ function releasedWriters(source) {
 async function smoke(source) {
   const released = releasedWriters(source);
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sg-upgrade-format-")));
-  const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root, "state"),
-    userDataRoot: root, cacheRoot: path.join(root, "cache") });
-  const clock = Date.now(), key = crypto.randomBytes(32);
+  const paths = resolveServicePaths({
+    trustedRoot: root,
+    stateRoot: path.join(root, "state"),
+    userDataRoot: root,
+    cacheRoot: path.join(root, "cache"),
+  });
+  const clock = Date.now(),
+    key = crypto.randomBytes(32);
   const cryptoBroker = {
     async encrypt(plaintext) {
-      const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+      const iv = crypto.randomBytes(12),
+        cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
       return Buffer.concat([iv, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
     },
     async decrypt(envelope) {
@@ -72,51 +93,101 @@ async function smoke(source) {
   const inboxPath = path.join(paths.stateDir, "pending-commands.json");
   const oldProduct = new released.Product(options).open();
   let session, original, oldJob;
-  const cronInput = { operationId: "released-cron", name: "Synthetic Cron", enabled: false, profileId,
-    workspace: null, prompt: "Synthetic scheduled input",
-    schedule: { kind: "at", at: clock + 60_000 }, misfirePolicy: "skip", maxCatchUp: 1,
-    overlapPolicy: "skip", threadPolicy: "new", threadId: null, nextRunAt: null, createdAt: clock };
+  const cronInput = {
+    operationId: "released-cron",
+    name: "Synthetic Cron",
+    enabled: false,
+    profileId,
+    workspace: null,
+    prompt: "Synthetic scheduled input",
+    schedule: { kind: "at", at: clock + 60_000 },
+    misfirePolicy: "skip",
+    maxCatchUp: 1,
+    overlapPolicy: "skip",
+    threadPolicy: "new",
+    threadId: null,
+    nextRunAt: null,
+    createdAt: clock,
+  };
   try {
     const profile = oldProduct.getAgentProfile(profileId);
     assert.ok(profile?.defaultBindingId);
-    const sessions = new released.Sessions({ ...options,
-      getProfileBinding: (id, bindingId) => oldProduct.getAgentRuntimeBinding(id, bindingId) });
+    const sessions = new released.Sessions({
+      ...options,
+      getProfileBinding: (id, bindingId) => oldProduct.getAgentRuntimeBinding(id, bindingId),
+    });
     const transcript = new released.Transcript(options);
     const inbox = new released.Inbox(options);
-    const cron = new released.Cron({ ...options, profileExists: id => !!oldProduct.getAgentProfile(id) });
+    const cron = new released.Cron({
+      ...options,
+      profileExists: (id) => !!oldProduct.getAgentProfile(id),
+    });
     try {
       sessions.open();
       transcript.open();
       cron.open();
       await inbox.open();
-      session = sessions.createSession({ operationId: "released-chat", profileId, workspace: null,
-        defaultBindingId: profile.defaultBindingId, createdAt: clock });
-      original = { operationId: "released-input", runId: "released-run", sessionKey: session.sessionKey,
-        prompt: "Synthetic text only", createdAt: clock };
+      session = sessions.createSession({
+        operationId: "released-chat",
+        profileId,
+        workspace: null,
+        defaultBindingId: profile.defaultBindingId,
+        createdAt: clock,
+      });
+      original = {
+        operationId: "released-input",
+        runId: "released-run",
+        sessionKey: session.sessionKey,
+        prompt: "Synthetic text only",
+        createdAt: clock,
+      };
       await inbox.enqueue(original);
       oldJob = cron.createJob(cronInput);
-      transcript.appendEvent({ profileId, sessionId: session.id, id: "released-user-event",
-        runId: original.runId, kind: "user", content: { text: original.prompt, operationId: original.operationId } });
+      transcript.appendEvent({
+        profileId,
+        sessionId: session.id,
+        id: "released-user-event",
+        runId: original.runId,
+        kind: "user",
+        content: { text: original.prompt, operationId: original.operationId },
+      });
     } finally {
       await inbox.close();
       cron.close();
       transcript.close();
       sessions.close();
     }
-  } finally { oldProduct.close(); }
+  } finally {
+    oldProduct.close();
+  }
   const before = audit(paths);
   assert.equal(before.quiescent, true);
   assert.equal(before.product.schemaVersion, 17);
   assert.equal(before.pendingCommands.version, 1);
 
   const currentProduct = new JsonlProductStore(options).open();
-  const currentSessions = new ChatSessionStore({ ...options,
-    getProfileBinding: (id, bindingId) => currentProduct.getAgentRuntimeBinding(id, bindingId) });
+  const currentSessions = new ChatSessionStore({
+    ...options,
+    getProfileBinding: (id, bindingId) => currentProduct.getAgentRuntimeBinding(id, bindingId),
+  });
   const currentTranscript = new TranscriptStore(options);
-  const currentCron = new NativeCronStore({ ...options, profileExists: id => !!currentProduct.getAgentProfile(id) });
+  const currentCron = new NativeCronStore({
+    ...options,
+    profileExists: (id) => !!currentProduct.getAgentProfile(id),
+  });
   const currentInbox = new PendingCommandInbox({ ...options, workerWrites: true });
-  const accepted = { ...original, operationId: "candidate-input", runId: "candidate-run", prompt: "Another synthetic message",
-    acceptance: { profileId, sessionId: session.id, workspace: null, selectionFingerprint: sha256("fixture-selection") } };
+  const accepted = {
+    ...original,
+    operationId: "candidate-input",
+    runId: "candidate-run",
+    prompt: "Another synthetic message",
+    acceptance: {
+      profileId,
+      sessionId: session.id,
+      workspace: null,
+      selectionFingerprint: sha256("fixture-selection"),
+    },
+  };
   let watchedJob;
   try {
     currentSessions.open();
@@ -125,10 +196,17 @@ async function smoke(source) {
     await currentInbox.open();
     assert.deepEqual(currentSessions.getSession(session.sessionKey), session);
     assert.deepEqual(currentInbox.get(original.operationId), { ...original, state: "pending" });
-    assert.equal(currentTranscript.getEvent(profileId, session.id, "released-user-event").content.text, original.prompt);
+    assert.equal(
+      currentTranscript.getEvent(profileId, session.id, "released-user-event").content.text,
+      original.prompt,
+    );
     assert.deepEqual(currentCron.getJob(oldJob.id), oldJob);
     await currentInbox.enqueue(accepted, { groupCommit: true });
-    watchedJob = currentCron.createJob({ ...cronInput, operationId: "candidate-cron", watch: true });
+    watchedJob = currentCron.createJob({
+      ...cronInput,
+      operationId: "candidate-cron",
+      watch: true,
+    });
   } finally {
     await currentInbox.close();
     currentCron.close();
@@ -136,7 +214,8 @@ async function smoke(source) {
     currentSessions.close();
     currentProduct.close();
   }
-  const after = audit(paths, { baseline: before }), upgraded = compare(before, after);
+  const after = audit(paths, { baseline: before }),
+    upgraded = compare(before, after);
   assert.equal(after.pendingCommands.version, 2);
   assert.equal(upgraded.comparable, true);
   assert.equal(upgraded.originalRecordsPreserved, true);
@@ -151,36 +230,59 @@ async function smoke(source) {
     assert.equal(compatible.fileWriter, null);
     assert.deepEqual(compatible.get(original.operationId), { ...original, state: "pending" });
     assert.deepEqual(compatible.get(accepted.operationId), { ...accepted, state: "pending" });
-  } finally { await compatible.close(); }
+  } finally {
+    await compatible.close();
+  }
   const frozenHash = sha256(fs.readFileSync(inboxPath));
   const legacy = new released.Inbox(options);
   await assert.rejects(legacy.open(), { code: "PENDING_COMMAND_INBOX_CORRUPT" });
   assert.equal(sha256(fs.readFileSync(inboxPath)), frozenHash);
   const cronPath = path.join(paths.stateDir, "native-cron.json");
   const cronHash = sha256(fs.readFileSync(cronPath));
-  const legacyCron = new released.Cron({ ...options, profileExists: id => id === profileId });
+  const legacyCron = new released.Cron({ ...options, profileExists: (id) => id === profileId });
   assert.throws(() => legacyCron.open(), { code: "CRON_STORE_CORRUPT" });
   assert.equal(sha256(fs.readFileSync(cronPath)), cronHash);
-  const compatibleCron = new NativeCronStore({ ...options, profileExists: id => id === profileId });
+  const compatibleCron = new NativeCronStore({
+    ...options,
+    profileExists: (id) => id === profileId,
+  });
   try {
     compatibleCron.open();
     assert.deepEqual(compatibleCron.getJob(oldJob.id), oldJob);
     assert.deepEqual(compatibleCron.getJob(watchedJob.id), watchedJob);
-  } finally { compatibleCron.close(); }
+  } finally {
+    compatibleCron.close();
+  }
   assert.equal(compare(after, audit(paths)).matches, true);
   key.fill(0);
-  return { releasedVersion: released.version, releasedProtocol: 32, candidateProtocol: SERVICE_PROTOCOL_VERSION,
-    productSchema: before.product.schemaVersion, chatSchema: before.chat.version,
-    inboxVersionBefore: before.pendingCommands.version, inboxVersionAfter: after.pendingCommands.version,
-    originalRecordsPreserved: true, compatibleReaderPreservedBothOperations: true,
-    releasedReaderRefusedV2WithoutWriting: true, oldAndNewCronJobsPreserved: true,
-    releasedCronReaderRefusedWatchWithoutWriting: true, fixtureRoot: root };
+  return {
+    releasedVersion: released.version,
+    releasedProtocol: 32,
+    candidateProtocol: SERVICE_PROTOCOL_VERSION,
+    productSchema: before.product.schemaVersion,
+    chatSchema: before.chat.version,
+    inboxVersionBefore: before.pendingCommands.version,
+    inboxVersionAfter: after.pendingCommands.version,
+    originalRecordsPreserved: true,
+    compatibleReaderPreservedBothOperations: true,
+    releasedReaderRefusedV2WithoutWriting: true,
+    oldAndNewCronJobsPreserved: true,
+    releasedCronReaderRefusedWatchWithoutWriting: true,
+    fixtureRoot: root,
+  };
 }
 
-if (require.main === module) (async () => {
-  const sources = process.argv.slice(2);
-  assert.ok(sources.length, "Usage: runtime-upgrade-installed-format-smoke.cjs /absolute/released/source […]");
-  for (const source of sources) console.log(JSON.stringify(await smoke(source)));
-})().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module)
+  (async () => {
+    const sources = process.argv.slice(2);
+    assert.ok(
+      sources.length,
+      "Usage: runtime-upgrade-installed-format-smoke.cjs /absolute/released/source […]",
+    );
+    for (const source of sources) console.log(JSON.stringify(await smoke(source)));
+  })().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 
 module.exports = { smoke };

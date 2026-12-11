@@ -24,6 +24,7 @@ export function useScrollFade<T extends HTMLElement = HTMLDivElement>(
     if (active && element && direction === "vertical" && resetKey !== false) element.scrollTop = 0;
   }, [active, element, resetKey, direction]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     if (active) checkOverflow();
   }, [active, content, resetKey, checkOverflow]);
@@ -35,5 +36,10 @@ export function useScrollFade<T extends HTMLElement = HTMLDivElement>(
     return () => observer.disconnect();
   }, [active, element, checkOverflow]);
 
-  return { ref: setElement, onScroll: checkOverflow, "data-scrolled": earlier || undefined, "data-more": more || undefined };
+  return {
+    ref: setElement,
+    onScroll: checkOverflow,
+    "data-scrolled": earlier || undefined,
+    "data-more": more || undefined,
+  };
 }

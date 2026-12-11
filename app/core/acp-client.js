@@ -49,8 +49,8 @@ class AcpClient {
     this.onExit = onExit;
     this.proc = null;
     this.nextId = 1;
-    this.pending = new Map();           // id → { resolve, reject }
-    this.updateHandlers = new Map();    // acpSessionId → (update) => void
+    this.pending = new Map(); // id → { resolve, reject }
+    this.updateHandlers = new Map(); // acpSessionId → (update) => void
     this.buf = "";
     this.stdoutDecoder = new StringDecoder("utf8");
     this.stderrDecoder = new StringDecoder("utf8");
@@ -82,7 +82,9 @@ class AcpClient {
     this.proc = proc;
     // 按进程身份门控：被 kill 的 child 迟到的字节不得进入新 child 的行缓冲，
     // 否则会拼进它的首条消息导致 JSON 解析失败、initialize 响应被当噪声丢弃。
-    proc.stdout.on("data", (chunk) => { if (this.proc === proc) this._onStdout(chunk); });
+    proc.stdout.on("data", (chunk) => {
+      if (this.proc === proc) this._onStdout(chunk);
+    });
     proc.stderr.on("data", (chunk) => {
       if (this.proc !== proc) return;
       const text = this.stderrDecoder.write(chunk);
@@ -139,7 +141,11 @@ class AcpClient {
   /** Create an ACP session; returns its server-assigned id. */
   async newSession(cwd) {
     await this.start();
-    const result = await this._request("session/new", { cwd, mcpServers: [] }, SESSION_SETUP_TIMEOUT_MS);
+    const result = await this._request(
+      "session/new",
+      { cwd, mcpServers: [] },
+      SESSION_SETUP_TIMEOUT_MS,
+    );
     return result?.sessionId;
   }
 
@@ -151,18 +157,18 @@ class AcpClient {
    */
   async loadSession(sessionId, cwd) {
     await this.start();
-    await this._request("session/load", { sessionId, cwd, mcpServers: [] }, SESSION_SETUP_TIMEOUT_MS);
+    await this._request(
+      "session/load",
+      { sessionId, cwd, mcpServers: [] },
+      SESSION_SETUP_TIMEOUT_MS,
+    );
     return sessionId;
   }
 
   /** Switch one live ACP session without changing the profile default. */
   async setSessionModel(sessionId, modelId) {
     await this.start();
-    return this._request(
-      "session/set_model",
-      { sessionId, modelId },
-      SESSION_SETUP_TIMEOUT_MS,
-    );
+    return this._request("session/set_model", { sessionId, modelId }, SESSION_SETUP_TIMEOUT_MS);
   }
 
   /**
@@ -299,7 +305,11 @@ class AcpClient {
     this.updateHandlers.clear();
     this.agentCapabilities = null;
     this._resetFraming();
-    try { proc.kill?.(); } catch { /* the process may have exited already */ }
+    try {
+      proc.kill?.();
+    } catch {
+      /* the process may have exited already */
+    }
     try {
       this.onExit?.(code);
     } catch {
@@ -312,6 +322,7 @@ class AcpClient {
     const proc = this.proc;
     this.buf += this.stdoutDecoder.write(chunk);
     let index;
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     while ((index = this.buf.indexOf("\n")) >= 0) {
       const line = this.buf.slice(0, index).trim();
       this.buf = this.buf.slice(index + 1);
@@ -330,8 +341,11 @@ class AcpClient {
       try {
         msg = JSON.parse(line);
       } catch {
-        if (!this.seenProtocolFrame && !/^[\[{]/u.test(line)
-          && this.startupBannerLines < MAX_STARTUP_BANNER_LINES) {
+        if (
+          !this.seenProtocolFrame &&
+          !/^[\[{]/u.test(line) &&
+          this.startupBannerLines < MAX_STARTUP_BANNER_LINES
+        ) {
           this.startupBannerLines += 1;
           continue;
         }
@@ -342,13 +356,16 @@ class AcpClient {
       const hasMethod = Object.hasOwn(msg || {}, "method");
       const hasResult = Object.hasOwn(msg || {}, "result");
       const hasError = Object.hasOwn(msg || {}, "error");
-      if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0"
-        || (hasId && msg.id !== null && typeof msg.id !== "string"
-          && !Number.isSafeInteger(msg.id))
-        || (hasMethod && (typeof msg.method !== "string" || !msg.method
-          || hasResult || hasError))
-        || (hasError && (!msg.error || typeof msg.error !== "object" || Array.isArray(msg.error)))
-        || (!hasMethod && (!hasId || hasResult === hasError))) {
+      if (
+        !msg ||
+        typeof msg !== "object" ||
+        Array.isArray(msg) ||
+        msg.jsonrpc !== "2.0" ||
+        (hasId && msg.id !== null && typeof msg.id !== "string" && !Number.isSafeInteger(msg.id)) ||
+        (hasMethod && (typeof msg.method !== "string" || !msg.method || hasResult || hasError)) ||
+        (hasError && (!msg.error || typeof msg.error !== "object" || Array.isArray(msg.error))) ||
+        (!hasMethod && (!hasId || hasResult === hasError))
+      ) {
         this._terminateProcess(proc, protocolError("acp stdout contains invalid JSON-RPC"), null);
         return;
       }

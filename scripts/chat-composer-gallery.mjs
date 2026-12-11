@@ -26,14 +26,26 @@ const result = await build({
   target: "es2022",
   minify: true,
   define: { "process.env.NODE_ENV": '"production"' },
-  loader: { ".svg": "dataurl", ".png": "dataurl", ".jpg": "dataurl", ".webp": "dataurl", ".woff2": "dataurl", ".mp4": "dataurl" },
+  loader: {
+    ".svg": "dataurl",
+    ".png": "dataurl",
+    ".jpg": "dataurl",
+    ".webp": "dataurl",
+    ".woff2": "dataurl",
+    ".mp4": "dataurl",
+  },
   nodePaths: [path.join(ui, "node_modules")],
   plugins: [viteArtworkFixturePlugin(root)],
   outfile: "gallery.js",
 });
-const script = result.outputFiles.find(file => file.path.endsWith(".js")).text.replace(/<\/script/gi, "<\\/script");
-const css = result.outputFiles.find(file => file.path.endsWith(".css")).text.replace(/<\/style/gi, "<\\/style");
-const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
+const script = result.outputFiles
+  .find((file) => file.path.endsWith(".js"))
+  .text.replace(/<\/script/gi, "<\\/script");
+const css = result.outputFiles
+  .find((file) => file.path.endsWith(".css"))
+  .text.replace(/<\/style/gi, "<\\/style");
+const csp =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
 const html = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
 <head>
@@ -54,13 +66,19 @@ await rename(pendingFile, file);
 console.log(file);
 if (args.includes("--serve")) {
   const server = createServer(async (request, response) => {
-    if ((request.method !== "GET" && request.method !== "HEAD") || !["/", "/index.html"].includes(request.url)) {
+    if (
+      (request.method !== "GET" && request.method !== "HEAD") ||
+      !["/", "/index.html"].includes(request.url)
+    ) {
       response.writeHead(404).end();
       return;
     }
     try {
       const page = request.method === "HEAD" ? undefined : await readFile(file);
-      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
       response.end(page);
     } catch {
       response.writeHead(503).end();

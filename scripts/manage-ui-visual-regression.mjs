@@ -22,7 +22,9 @@ const TARGET_PAGES = [
   ["settings", "/settings"],
 ];
 const ALL_PAGES = [...TARGET_PAGES, ["chat", "/chat"], ["cli", "/cli"]];
-const MEDIUM_PAGES = TARGET_PAGES.filter(([name]) => ["tasks", "cron", "agents", "glass", "settings"].includes(name));
+const MEDIUM_PAGES = TARGET_PAGES.filter(([name]) =>
+  ["tasks", "cron", "agents", "glass", "settings"].includes(name),
+);
 
 const interactionRecords = [];
 const caseRecords = [];
@@ -45,7 +47,8 @@ function recordInteraction(name, before, changed, restored) {
   const changedJson = JSON.stringify(changed);
   const restoredJson = JSON.stringify(restored);
   if (beforeJson === changedJson) throw new Error(`[${name}] 交互未产生可观测状态变化`);
-  if (beforeJson !== restoredJson) throw new Error(`[${name}] 状态未恢复：${beforeJson} -> ${restoredJson}`);
+  if (beforeJson !== restoredJson)
+    throw new Error(`[${name}] 状态未恢复：${beforeJson} -> ${restoredJson}`);
   interactionRecords.push({ name, before, changed, restored });
 }
 
@@ -62,7 +65,12 @@ async function preparePage(page, path, theme) {
   await page.goto(`${BASE_URL}/#${path}`, { waitUntil: "domcontentloaded" });
   await page.locator(".app").waitFor({ state: "visible" });
   await page.waitForTimeout(450);
-  if (await page.locator("#setup-title").isVisible().catch(() => false)) {
+  if (
+    await page
+      .locator("#setup-title")
+      .isVisible()
+      .catch(() => false)
+  ) {
     throw new Error("首次设置浮层遮挡了视觉回归；拒绝通过持久化操作自动关闭");
   }
   await page.evaluate((nextTheme) => {
@@ -103,7 +111,9 @@ async function runCase(name, { path, width, theme = "light" }, action) {
     await action(page);
     await page.waitForTimeout(120);
     if (localConsoleErrors.length > 0) {
-      throw new Error(`[${name}] console error: ${localConsoleErrors.map((entry) => entry.text).join(" | ")}`);
+      throw new Error(
+        `[${name}] console error: ${localConsoleErrors.map((entry) => entry.text).join(" | ")}`,
+      );
     }
     if (localPageErrors.length > 0) {
       throw new Error(`[${name}] pageerror: ${localPageErrors.join(" | ")}`);
@@ -144,13 +154,24 @@ async function backendInteraction(page, pageSelector, name) {
   await target.click();
   await target.waitFor({ state: "visible" });
   await page.waitForFunction(
-    ({ selector, previous }) => [...document.querySelectorAll(selector)].some((tab) => tab.getAttribute("aria-selected") === "true" && tab.textContent?.trim() !== previous),
+    ({ selector, previous }) =>
+      [...document.querySelectorAll(selector)].some(
+        (tab) =>
+          tab.getAttribute("aria-selected") === "true" && tab.textContent?.trim() !== previous,
+      ),
     { selector: `${pageSelector} [role="tab"]`, previous: before },
   );
-  const changed = await normalizedText(page.locator(`${pageSelector} [role="tab"][aria-selected="true"]`));
+  const changed = await normalizedText(
+    page.locator(`${pageSelector} [role="tab"][aria-selected="true"]`),
+  );
   await tabs.filter({ hasText: before }).first().click();
-  await page.locator(`${pageSelector} [role="tab"][aria-selected="true"]`).filter({ hasText: before }).waitFor();
-  const restored = await normalizedText(page.locator(`${pageSelector} [role="tab"][aria-selected="true"]`));
+  await page
+    .locator(`${pageSelector} [role="tab"][aria-selected="true"]`)
+    .filter({ hasText: before })
+    .waitFor();
+  const restored = await normalizedText(
+    page.locator(`${pageSelector} [role="tab"][aria-selected="true"]`),
+  );
   recordInteraction(name, before, changed, restored);
 }
 
@@ -159,7 +180,7 @@ async function drawerInteraction(page, cardSelector, name, statePath) {
   const card = page.locator(cardSelector).first();
   await card.waitFor({ state: "visible" });
   const dialog = page.locator('[role="dialog"]:visible');
-  const before = await dialog.count() > 0;
+  const before = (await dialog.count()) > 0;
   await card.click();
   await dialog.waitFor({ state: "visible" });
   const changed = await dialog.isVisible();
@@ -181,7 +202,10 @@ async function segmentedInteraction(page, selector, name) {
   await target.click();
   await target.waitFor({ state: "visible" });
   await page.waitForFunction(
-    ({ query, previous }) => [...document.querySelectorAll(query)].some((button) => button.classList.contains("seg-on") && button.textContent?.trim() !== previous),
+    ({ query, previous }) =>
+      [...document.querySelectorAll(query)].some(
+        (button) => button.classList.contains("seg-on") && button.textContent?.trim() !== previous,
+      ),
     { query: selector, previous: before },
   );
   const changed = await normalizedText(page.locator(`${selector}.seg-on`));
@@ -195,7 +219,7 @@ async function segmentedInteraction(page, selector, name) {
 async function cronModalInteraction(page) {
   const row = page.locator(".cron-page tbody tr.clickable").first();
   const modal = page.locator('[role="dialog"]:visible');
-  const before = await modal.count() > 0;
+  const before = (await modal.count()) > 0;
   if (await row.isVisible().catch(() => false)) {
     await row.click();
   } else {
@@ -235,11 +259,18 @@ async function agentSelectionInteraction(page) {
   const target = items.filter({ hasNotText: before }).first();
   await target.click();
   await target.locator(".agent-item-label").waitFor();
-  await page.waitForFunction((selector) => document.querySelector(selector)?.classList.contains("agent-item-on"), ".agents-page .agent-item:nth-child(2)")
+  await page
+    .waitForFunction(
+      (selector) => document.querySelector(selector)?.classList.contains("agent-item-on"),
+      ".agents-page .agent-item:nth-child(2)",
+    )
     .catch(() => undefined);
   const changed = await normalizedText(page.locator(".agents-page .agent-item.agent-item-on"));
   await items.filter({ hasText: before }).first().click();
-  await page.locator(".agents-page .agent-item.agent-item-on").filter({ hasText: before }).waitFor();
+  await page
+    .locator(".agents-page .agent-item.agent-item-on")
+    .filter({ hasText: before })
+    .waitFor();
   const restored = await normalizedText(page.locator(".agents-page .agent-item.agent-item-on"));
   recordInteraction("agents-selection", before, changed, restored);
 }
@@ -298,7 +329,10 @@ async function glassSliderInteraction(page) {
 
 // Settings 的 Base UI Select 只展开/收起，不选择选项，因此不会写配置或改语言。
 async function settingsSelectInteraction(page, statePath, record = true) {
-  const trigger = page.locator('.settings-page .settings-prefs-row .settings-section').first().locator('[role="combobox"]');
+  const trigger = page
+    .locator(".settings-page .settings-prefs-row .settings-section")
+    .first()
+    .locator('[role="combobox"]');
   await trigger.waitFor({ state: "visible" });
   const before = await trigger.getAttribute("aria-expanded");
   await trigger.click();
@@ -328,20 +362,69 @@ async function captureMatrix() {
 
 // 13 个主交互逐个使用新 context；其中五个产出状态截图，第六张为 dark Select。
 async function runInteractions() {
-  await runCase("interaction/tasks-backend", { path: "/tasks", width: 1380 }, (page) => backendInteraction(page, ".tasks-page", "tasks-backend"));
-  await runCase("interaction/tasks-drawer", { path: "/tasks", width: 1380 }, (page) => drawerInteraction(page, ".tasks-page .kanban-card", "tasks-drawer", "states/tasks-drawer-light.png"));
-  await runCase("interaction/cron-view", { path: "/cron", width: 1380 }, (page) => segmentedInteraction(page, ".cron-page .toolbar .seg button", "cron-view"));
+  await runCase("interaction/tasks-backend", { path: "/tasks", width: 1380 }, (page) =>
+    backendInteraction(page, ".tasks-page", "tasks-backend"),
+  );
+  await runCase("interaction/tasks-drawer", { path: "/tasks", width: 1380 }, (page) =>
+    drawerInteraction(
+      page,
+      ".tasks-page .kanban-card",
+      "tasks-drawer",
+      "states/tasks-drawer-light.png",
+    ),
+  );
+  await runCase("interaction/cron-view", { path: "/cron", width: 1380 }, (page) =>
+    segmentedInteraction(page, ".cron-page .toolbar .seg button", "cron-view"),
+  );
   await runCase("interaction/cron-modal", { path: "/cron", width: 1380 }, cronModalInteraction);
-  await runCase("interaction/token-range", { path: "/token", width: 1380 }, (page) => segmentedInteraction(page, ".usage-page > .toolbar .seg button", "token-range"));
-  await runCase("interaction/models-backend", { path: "/models", width: 1380 }, (page) => backendInteraction(page, ".models-page", "models-backend"));
-  await runCase("interaction/models-drawer", { path: "/models", width: 1380, theme: "dark" }, (page) => drawerInteraction(page, ".models-page .model-card", "models-drawer", "states/models-drawer-dark.png"));
-  await runCase("interaction/skills-filter", { path: "/skills", width: 1380 }, skillsFilterInteraction);
-  await runCase("interaction/skills-drawer", { path: "/skills", width: 1380 }, (page) => drawerInteraction(page, ".skills-page .skill-row", "skills-drawer"));
-  await runCase("interaction/agents-selection", { path: "/agents", width: 1380 }, agentSelectionInteraction);
-  await runCase("interaction/agents-subtab", { path: "/agents", width: 1380 }, agentSubtabInteraction);
-  await runCase("interaction/glass-slider", { path: "/glass", width: 1380 }, glassSliderInteraction);
-  await runCase("interaction/settings-select", { path: "/settings", width: 1380 }, (page) => settingsSelectInteraction(page, "states/settings-select-light.png"));
-  await runCase("state/settings-select-dark", { path: "/settings", width: 1380, theme: "dark" }, (page) => settingsSelectInteraction(page, "states/settings-select-dark.png", false));
+  await runCase("interaction/token-range", { path: "/token", width: 1380 }, (page) =>
+    segmentedInteraction(page, ".usage-page > .toolbar .seg button", "token-range"),
+  );
+  await runCase("interaction/models-backend", { path: "/models", width: 1380 }, (page) =>
+    backendInteraction(page, ".models-page", "models-backend"),
+  );
+  await runCase(
+    "interaction/models-drawer",
+    { path: "/models", width: 1380, theme: "dark" },
+    (page) =>
+      drawerInteraction(
+        page,
+        ".models-page .model-card",
+        "models-drawer",
+        "states/models-drawer-dark.png",
+      ),
+  );
+  await runCase(
+    "interaction/skills-filter",
+    { path: "/skills", width: 1380 },
+    skillsFilterInteraction,
+  );
+  await runCase("interaction/skills-drawer", { path: "/skills", width: 1380 }, (page) =>
+    drawerInteraction(page, ".skills-page .skill-row", "skills-drawer"),
+  );
+  await runCase(
+    "interaction/agents-selection",
+    { path: "/agents", width: 1380 },
+    agentSelectionInteraction,
+  );
+  await runCase(
+    "interaction/agents-subtab",
+    { path: "/agents", width: 1380 },
+    agentSubtabInteraction,
+  );
+  await runCase(
+    "interaction/glass-slider",
+    { path: "/glass", width: 1380 },
+    glassSliderInteraction,
+  );
+  await runCase("interaction/settings-select", { path: "/settings", width: 1380 }, (page) =>
+    settingsSelectInteraction(page, "states/settings-select-light.png"),
+  );
+  await runCase(
+    "state/settings-select-dark",
+    { path: "/settings", width: 1380, theme: "dark" },
+    (page) => settingsSelectInteraction(page, "states/settings-select-dark.png", false),
+  );
 }
 
 // 递归统计 PNG，防止旧图或漏图让 39 张门禁失真。
@@ -366,7 +449,8 @@ try {
   await runInteractions();
   const pngCount = await countPng(OUTPUT_ROOT);
   if (pngCount !== 39) throw new Error(`截图数量错误：期望 39，实际 ${pngCount}`);
-  if (interactionRecords.length !== 13) throw new Error(`交互数量错误：期望 13，实际 ${interactionRecords.length}`);
+  if (interactionRecords.length !== 13)
+    throw new Error(`交互数量错误：期望 13，实际 ${interactionRecords.length}`);
 } catch (error) {
   failure = error;
 } finally {
@@ -383,11 +467,20 @@ try {
     interactions: interactionRecords,
     consoleErrors,
     pageErrors,
-    failure: failure instanceof Error ? failure.stack || failure.message : failure ? String(failure) : null,
+    failure:
+      failure instanceof Error
+        ? failure.stack || failure.message
+        : failure
+          ? String(failure)
+          : null,
   };
   // 其他并行验证可能会清理空目录；写报告前再次确保日志目录存在。
   await mkdir(resolve(OUTPUT_ROOT, "logs"), { recursive: true });
-  await writeFile(resolve(OUTPUT_ROOT, "logs/report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  await writeFile(
+    resolve(OUTPUT_ROOT, "logs/report.json"),
+    `${JSON.stringify(report, null, 2)}\n`,
+    "utf8",
+  );
 }
 
 if (failure) throw failure;

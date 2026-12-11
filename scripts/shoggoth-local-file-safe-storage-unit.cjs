@@ -8,14 +8,14 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const { resolveServicePaths } = require(path.join(ROOT, "app/agent-service/paths"));
-const {
-  LOCAL_CRYPTO_KEY_BYTES,
-  createLocalFileSafeStorage,
-  localCryptoKeyPath,
-} = require(path.join(ROOT, "app/agent-service/local-file-safe-storage"));
+const { LOCAL_CRYPTO_KEY_BYTES, createLocalFileSafeStorage, localCryptoKeyPath } = require(
+  path.join(ROOT, "app/agent-service/local-file-safe-storage"),
+);
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixturePaths(prefix = "shoggoth-local-crypto-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -60,7 +60,9 @@ test("同一明文每次使用新 nonce，重开 worker 后沿用同一主密钥
 
   const reopened = createLocalFileSafeStorage({
     paths,
-    randomBytes() { throw new Error("existing key decrypt must not request randomness"); },
+    randomBytes() {
+      throw new Error("existing key decrypt must not request randomness");
+    },
   });
   assert.equal(reopened.decryptString(ciphertextA), "same-plaintext");
   reopened.close();
@@ -93,10 +95,12 @@ test("密钥权限过宽、hardlink 与 symlink 均拒绝，且不会改写 syml
     randomBytes: deterministicRandom(0x51),
   }).close();
   fs.chmodSync(localCryptoKeyPath(permissionPaths), 0o644);
-  assert.throws(() => createLocalFileSafeStorage({
-    paths: permissionPaths,
-    randomBytes: deterministicRandom(0x52),
-  }));
+  assert.throws(() =>
+    createLocalFileSafeStorage({
+      paths: permissionPaths,
+      randomBytes: deterministicRandom(0x52),
+    }),
+  );
 
   const hardlinkPaths = fixturePaths();
   createLocalFileSafeStorage({
@@ -104,10 +108,12 @@ test("密钥权限过宽、hardlink 与 symlink 均拒绝，且不会改写 syml
     randomBytes: deterministicRandom(0x61),
   }).close();
   fs.linkSync(localCryptoKeyPath(hardlinkPaths), `${localCryptoKeyPath(hardlinkPaths)}.link`);
-  assert.throws(() => createLocalFileSafeStorage({
-    paths: hardlinkPaths,
-    randomBytes: deterministicRandom(0x62),
-  }));
+  assert.throws(() =>
+    createLocalFileSafeStorage({
+      paths: hardlinkPaths,
+      randomBytes: deterministicRandom(0x62),
+    }),
+  );
 
   const symlinkPaths = fixturePaths();
   const keyPath = localCryptoKeyPath(symlinkPaths);
@@ -120,10 +126,12 @@ test("密钥权限过宽、hardlink 与 symlink 均拒绝，且不会改写 syml
   fs.writeFileSync(victim, victimBytes, { mode: 0o600 });
   fs.unlinkSync(keyPath);
   fs.symlinkSync(victim, keyPath);
-  assert.throws(() => createLocalFileSafeStorage({
-    paths: symlinkPaths,
-    randomBytes: deterministicRandom(0x72),
-  }));
+  assert.throws(() =>
+    createLocalFileSafeStorage({
+      paths: symlinkPaths,
+      randomBytes: deterministicRandom(0x72),
+    }),
+  );
   assert.deepEqual(fs.readFileSync(victim), victimBytes);
 });
 

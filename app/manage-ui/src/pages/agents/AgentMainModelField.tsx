@@ -17,7 +17,13 @@ const SHOW_MODEL_OPTIONS = false;
  * 重设置（辅助模型 / MoA / 回退链）在 AgentModelCards 里，两者共用一份
  * useAgentModelSettings 状态（由 AgentsPage 持有），不各拉一次快照。
  */
-export default function AgentMainModelField({ state, labelId }: { state: AgentModelSettingsState; labelId: string }) {
+export default function AgentMainModelField({
+  state,
+  labelId,
+}: {
+  state: AgentModelSettingsState;
+  labelId: string;
+}) {
   const { t } = useTranslation();
   const {
     loading,
@@ -58,11 +64,15 @@ export default function AgentMainModelField({ state, labelId }: { state: AgentMo
   }
   if (!supported) return null;
 
-  const models = providers.flatMap((provider) => provider.models.map((id) => ({
-    id, name: id, provider: provider.slug,
-    disabled: provider.unavailableModels?.includes(id),
-    pricing: provider.pricing?.[id],
-  })));
+  const models = providers.flatMap((provider) =>
+    provider.models.map((id) => ({
+      id,
+      name: id,
+      provider: provider.slug,
+      disabled: provider.unavailableModels?.includes(id),
+      pricing: provider.pricing?.[id],
+    })),
+  );
   const mainProvider = providers.find((provider) => provider.slug === main.provider);
 
   return (
@@ -82,7 +92,9 @@ export default function AgentMainModelField({ state, labelId }: { state: AgentMo
               labelledBy={labelId}
               portalTo="[data-agent-overview-panel]"
               models={error ? [] : models}
-              providerNames={Object.fromEntries(providers.map((provider) => [provider.slug, provider.name]))}
+              providerNames={Object.fromEntries(
+                providers.map((provider) => [provider.slug, provider.name]),
+              )}
               activeModel={main.model}
               activeProvider={main.provider}
               triggerLabel={main.model ? undefined : t("agents.chooseDefaultModel")}
@@ -90,74 +102,92 @@ export default function AgentMainModelField({ state, labelId }: { state: AgentMo
               loadError={!!error}
               pending={applying || activating}
               onRefresh={reload}
-              onSelect={(model, provider) => { if (provider) void doApplyMain(provider, model); }}
+              onSelect={(model, provider) => {
+                if (provider) void doApplyMain(provider, model);
+              }}
             />
           </div>
-          {SHOW_MODEL_OPTIONS && <details className={styles.providerSetup}>
-            <summary>{t("models.settings.configureProviders")}</summary>
-            <div className={styles.providerSetupBody}>
-              <div className={styles.mainProvider}>
-                <Select hideIcon title={t("models.settings.provider")} value={selectedProvider} onChange={(v) => setSelectedProvider(v)}>
-                  {!selectedProvider && <Option value="">{t("models.settings.provider")}</Option>}
-                  {mainProviderOptions.map((p) => (
-                    <Option key={p.slug || "none"} value={p.slug}>
-                      {p.name || p.slug}
-                    </Option>
-                  ))}
-                </Select>
-              </div>
-              <div className={`${styles.mainSelection} ${needsSetup ? styles.mainSetup : ""}`}>
-                {needsSetup ? (
-                  setupIsApiKey ? (
-                    <>
-                      <TextInput
-                        type="password"
-                        value={apiKeyDraft}
-                        onChange={(e) => setApiKeyDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void doActivateApiKey();
-                        }}
-                        placeholder={t("models.settings.pasteKeyPlaceholder", {
-                          env: selectedProviderRow?.keyEnv || "API key",
-                        })}
-                        autoComplete="off"
-                        spellCheck={false}
-                        className={styles.keyInput}
-                      />
-                      <button
-                        className="ui-cbtn ui-cbtn--gold"
-                        onClick={() => void doActivateApiKey()}
-                        disabled={!apiKeyDraft.trim() || activating}
-                      >
-                        {activating ? t("models.settings.activating") : t("models.settings.activate")}
-                      </button>
-                    </>
-                  ) : (
-                    <button className="ui-cbtn" onClick={() => void startProviderSetup()}>
-                      {setupIsCustom
-                        ? t("models.settings.openEndpoints")
-                        : t("models.settings.setupProvider", {
-                            name: selectedProviderRow?.name || selectedProvider,
+          {SHOW_MODEL_OPTIONS && (
+            <details className={styles.providerSetup}>
+              <summary>{t("models.settings.configureProviders")}</summary>
+              <div className={styles.providerSetupBody}>
+                <div className={styles.mainProvider}>
+                  <Select
+                    hideIcon
+                    title={t("models.settings.provider")}
+                    value={selectedProvider}
+                    onChange={(v) => setSelectedProvider(v)}
+                  >
+                    {!selectedProvider && <Option value="">{t("models.settings.provider")}</Option>}
+                    {mainProviderOptions.map((p) => (
+                      <Option key={p.slug || "none"} value={p.slug}>
+                        {p.name || p.slug}
+                      </Option>
+                    ))}
+                  </Select>
+                </div>
+                <div className={`${styles.mainSelection} ${needsSetup ? styles.mainSetup : ""}`}>
+                  {needsSetup ? (
+                    setupIsApiKey ? (
+                      <>
+                        <TextInput
+                          type="password"
+                          value={apiKeyDraft}
+                          onChange={(e) => setApiKeyDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void doActivateApiKey();
+                          }}
+                          placeholder={t("models.settings.pasteKeyPlaceholder", {
+                            env: selectedProviderRow?.keyEnv || "API key",
                           })}
-                    </button>
-                  )
-                ) : <span className={ov.ovHint}>{t("models.settings.chooseFromMenu")}</span>}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className={styles.keyInput}
+                        />
+                        <button
+                          type="button"
+                          className="ui-cbtn ui-cbtn--gold"
+                          onClick={() => void doActivateApiKey()}
+                          disabled={!apiKeyDraft.trim() || activating}
+                        >
+                          {activating
+                            ? t("models.settings.activating")
+                            : t("models.settings.activate")}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ui-cbtn"
+                        onClick={() => void startProviderSetup()}
+                      >
+                        {setupIsCustom
+                          ? t("models.settings.openEndpoints")
+                          : t("models.settings.setupProvider", {
+                              name: selectedProviderRow?.name || selectedProvider,
+                            })}
+                      </button>
+                    )
+                  ) : (
+                    <span className={ov.ovHint}>{t("models.settings.chooseFromMenu")}</span>
+                  )}
+                </div>
+                {needsSetup && !setupIsApiKey && selectedProviderRow && (
+                  <span className={ov.ovHint}>
+                    {selectedProviderRow.authType === "api_key"
+                      ? t("models.settings.needsKeyHint", {
+                          name: selectedProviderRow.name,
+                          env: selectedProviderRow.keyEnv || "API key",
+                        })
+                      : t("models.settings.needsOauthHint", { name: selectedProviderRow.name })}
+                  </span>
+                )}
+                {selectedProviderRow?.warning && (
+                  <span className={ov.ovHint}>{selectedProviderRow.warning}</span>
+                )}
               </div>
-              {needsSetup && !setupIsApiKey && selectedProviderRow && (
-                <span className={ov.ovHint}>
-                  {selectedProviderRow.authType === "api_key"
-                    ? t("models.settings.needsKeyHint", {
-                        name: selectedProviderRow.name,
-                        env: selectedProviderRow.keyEnv || "API key",
-                      })
-                    : t("models.settings.needsOauthHint", { name: selectedProviderRow.name })}
-                </span>
-              )}
-              {selectedProviderRow?.warning && (
-                <span className={ov.ovHint}>{selectedProviderRow.warning}</span>
-              )}
-            </div>
-          </details>}
+            </details>
+          )}
         </div>
         {mainProvider?.warning && <span className={ov.ovHint}>{mainProvider.warning}</span>}
       </div>
@@ -168,7 +198,12 @@ export default function AgentMainModelField({ state, labelId }: { state: AgentMo
           {reasoningSupported && (
             <div className={`${ov.ovField} ${styles.reasoningField}`}>
               <span className={ov.ovLabel}>{t("models.settings.reasoning")}</span>
-              <Select hideIcon title={t("models.settings.reasoning")} value={effortValue} onChange={(v) => void writeDefault({ reasoningEffort: v })}>
+              <Select
+                hideIcon
+                title={t("models.settings.reasoning")}
+                value={effortValue}
+                onChange={(v) => void writeDefault({ reasoningEffort: v })}
+              >
                 {EFFORT_VALUES.map((v) => (
                   <Option key={v} value={v}>
                     {v === "none" ? t("models.settings.reasoningOff") : v}

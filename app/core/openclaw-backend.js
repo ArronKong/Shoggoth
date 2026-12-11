@@ -27,7 +27,12 @@ function supportsOpenClawSteering(version) {
 
 const fs = require("node:fs");
 const { providerPublicDigest } = require("./openclaw-model-change");
-const { renameProvider, renameDigest, configReferences: providerRenameReferences, profileRef: renameProfileRef } = require("./openclaw-provider-rename");
+const {
+  renameProvider,
+  renameDigest,
+  configReferences: providerRenameReferences,
+  profileRef: renameProfileRef,
+} = require("./openclaw-provider-rename");
 const { projectKeyDigests, readCanonicalKeyDigests } = require("./openclaw-key-digests");
 const os = require("node:os");
 const path = require("node:path");
@@ -51,8 +56,14 @@ const { OpenClawUpdateController } = require("./openclaw-self-updater");
 const { createOpenClawLocalRuntimeScope } = require("./openclaw-local-runtime-scope");
 const { resolveOpenclawBin } = require("../cli-runtime/openclaw");
 const { createEndpointGenerationGuard } = require("./upstream-endpoint-generation");
-const { historyError, historySource, historyPageOptions, encodeHistoryCursor,
-  decodeHistoryCursor, historyPage } = require("./chat-history-page");
+const {
+  historyError,
+  historySource,
+  historyPageOptions,
+  encodeHistoryCursor,
+  decodeHistoryCursor,
+  historyPage,
+} = require("./chat-history-page");
 const {
   normalizeExternalPluginQuery,
   supportedExternalPluginVersion,
@@ -64,10 +75,22 @@ const {
 const { compareVersions } = require("./version-checker");
 const { workboardCardToActivities } = require("./dashboard-activity");
 const { isOpenClawSystemCronJob, cronJobIdFromTask } = require("./openclaw-cron-visibility");
-const { normalizeArtifactRoots, walkArtifactRoots, resolveArtifactPreviewPath } = require("./artifact-scan");
-const { collectSessionOutputArtifacts, sessionArtifactHistory } = require("./session-output-artifacts");
+const {
+  normalizeArtifactRoots,
+  walkArtifactRoots,
+  resolveArtifactPreviewPath,
+} = require("./artifact-scan");
+const {
+  collectSessionOutputArtifacts,
+  sessionArtifactHistory,
+} = require("./session-output-artifacts");
 const { scanUsageCube, cubeToSeries, cubeToBreakdown } = require("./usage-file-scan");
-const { MAX_WINDOWS, quotaAccountName, quotaScopeDigest, quotaSnapshot } = require("./oauth-account-quota");
+const {
+  MAX_WINDOWS,
+  quotaAccountName,
+  quotaScopeDigest,
+  quotaSnapshot,
+} = require("./oauth-account-quota");
 const {
   buildConnectParams,
   classifyAuthError,
@@ -128,7 +151,11 @@ const OPENCLAW_MODEL_APIS = Object.freeze([
 
 // 官方 Control UI「模型 Provider」页的凭据通道（2026.9+ 网关）：列、存、删 API Key
 // 只走这三个 RPC。网关未声明时才回退到逐 Agent 的 `openclaw models auth` CLI。
-const GATEWAY_CREDENTIAL_RPC_METHODS = Object.freeze(["models.authStatus", "models.authSetApiKey", "models.authLogout"]);
+const GATEWAY_CREDENTIAL_RPC_METHODS = Object.freeze([
+  "models.authStatus",
+  "models.authSetApiKey",
+  "models.authLogout",
+]);
 const GATEWAY_CREDENTIAL_RPC_TIMEOUT_MS = 30000;
 // 凭据已落盘后官方 handler 还要重建全部运行时鉴权/模型目录才发回执。
 // 真机冷刷新可达 70s；写请求保持同一个 RPC 等待，不在 30s 后丢掉成功回执。
@@ -136,7 +163,8 @@ const GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS = 120000;
 // 本进程刚经官方 RPC 改过凭据时，网关已在进程内重建鉴权快照；窗口内的读回不再强刷用量。
 const CREDENTIAL_RPC_FRESH_WINDOW_MS = 60000;
 // 网关启动或配置/凭据刷新期间目录尚未发布：同一连接上短暂等待后重读。
-const CATALOG_NOT_READY_MESSAGE = "Model catalog is not ready. Retry after Gateway startup or refresh finishes.";
+const CATALOG_NOT_READY_MESSAGE =
+  "Model catalog is not ready. Retry after Gateway startup or refresh finishes.";
 const CATALOG_NOT_READY_RETRY_MS = Object.freeze([500, 1500]);
 
 /** models.authLogout 的 provider 必须是凭据存储名；按它分组，各组去重后一次删除。 */
@@ -252,6 +280,7 @@ function normalizeCanvasWidgetResourcePath(value) {
       segment.length > 255 ||
       segment === "." ||
       segment === ".." ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
       /[\\/:\0\x00-\x1f\x7f]/.test(segment)
     ) {
       return null;
@@ -268,8 +297,13 @@ function gatewayHttpResourceUrl(gatewayUrl, resourcePath) {
   if (!safePath) return null;
   try {
     const target = new URL(String(gatewayUrl || ""));
-    if ((target.protocol !== "ws:" && target.protocol !== "wss:")
-      || !target.hostname || target.username || target.password) return null;
+    if (
+      (target.protocol !== "ws:" && target.protocol !== "wss:") ||
+      !target.hostname ||
+      target.username ||
+      target.password
+    )
+      return null;
     target.protocol = target.protocol === "wss:" ? "https:" : "http:";
     target.pathname = safePath;
     target.search = "";
@@ -305,8 +339,9 @@ async function readWidgetResourceBody(response) {
 
 function isStrictUtf8(value) {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(value).length
-      <= SESSION_BOARD_HTML_MAX_BYTES;
+    return (
+      new TextDecoder("utf-8", { fatal: true }).decode(value).length <= SESSION_BOARD_HTML_MAX_BYTES
+    );
   } catch {
     return false;
   }
@@ -338,8 +373,13 @@ async function readSessionBoardHtmlBody(response) {
 function gatewayHttpOrigin(gatewayUrl) {
   try {
     const target = new URL(String(gatewayUrl || ""));
-    if ((target.protocol !== "ws:" && target.protocol !== "wss:")
-      || !target.hostname || target.username || target.password) return null;
+    if (
+      (target.protocol !== "ws:" && target.protocol !== "wss:") ||
+      !target.hostname ||
+      target.username ||
+      target.password
+    )
+      return null;
     target.protocol = target.protocol === "wss:" ? "https:" : "http:";
     return target.origin;
   } catch {
@@ -348,26 +388,42 @@ function gatewayHttpOrigin(gatewayUrl) {
 }
 
 function isBoardViewTicket(value) {
-  return typeof value === "string"
-    && value.length >= 6
-    && value.length <= BOARD_VIEW_TICKET_MAX_LENGTH
-    && /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+  return (
+    typeof value === "string" &&
+    value.length >= 6 &&
+    value.length <= BOARD_VIEW_TICKET_MAX_LENGTH &&
+    /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)
+  );
 }
 
 function sessionBoardHtmlRequestUrl(gatewayUrl, frameUrl, sessionKey, name, viewTicket) {
-  if (typeof frameUrl !== "string" || frameUrl.length === 0 || frameUrl.length > 8192
-    || frameUrl !== frameUrl.trim() || /[\0\r\n]/.test(frameUrl)
-    || !isBoardViewTicket(viewTicket)) return null;
+  if (
+    typeof frameUrl !== "string" ||
+    frameUrl.length === 0 ||
+    frameUrl.length > 8192 ||
+    frameUrl !== frameUrl.trim() ||
+    /[\0\r\n]/.test(frameUrl) ||
+    !isBoardViewTicket(viewTicket)
+  )
+    return null;
   const origin = gatewayHttpOrigin(gatewayUrl);
   if (!origin) return null;
   try {
     const target = new URL(frameUrl, `${origin}/`);
-    const expectedPath = `${BOARD_WIDGET_PATH_PREFIX}${encodeURIComponent(sessionKey)}`
-      + `/${encodeURIComponent(name)}/index.html`;
+    const expectedPath =
+      `${BOARD_WIDGET_PATH_PREFIX}${encodeURIComponent(sessionKey)}` +
+      `/${encodeURIComponent(name)}/index.html`;
     const query = [...target.searchParams.entries()];
-    if (target.origin !== origin || target.username || target.password
-      || target.pathname !== expectedPath || target.hash
-      || query.length !== 1 || query[0][0] !== "bt" || query[0][1] !== viewTicket) {
+    if (
+      target.origin !== origin ||
+      target.username ||
+      target.password ||
+      target.pathname !== expectedPath ||
+      target.hash ||
+      query.length !== 1 ||
+      query[0][0] !== "bt" ||
+      query[0][1] !== viewTicket
+    ) {
       return null;
     }
     return target;
@@ -403,9 +459,36 @@ function resolveOpenClawHome() {
 const OPENCLAW_AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const OPENCLAW_AGENT_ID_INVALID_RE = /[^a-z0-9_-]+/g;
 const OPENCLAW_CREATE_EMOJIS = Object.freeze([
-  "🦞", "🐙", "🦑", "🦀", "🦊", "🐺", "🐱", "🐶", "🐼", "🐨",
-  "🐯", "🐸", "🦉", "🐧", "🐢", "🦋", "🐝", "🦕", "🐲", "🦄",
-  "👻", "👽", "🌙", "⭐", "🔥", "❄️", "🍀", "🧿", "💎", "⚡",
+  "🦞",
+  "🐙",
+  "🦑",
+  "🦀",
+  "🦊",
+  "🐺",
+  "🐱",
+  "🐶",
+  "🐼",
+  "🐨",
+  "🐯",
+  "🐸",
+  "🦉",
+  "🐧",
+  "🐢",
+  "🦋",
+  "🐝",
+  "🦕",
+  "🐲",
+  "🦄",
+  "👻",
+  "👽",
+  "🌙",
+  "⭐",
+  "🔥",
+  "❄️",
+  "🍀",
+  "🧿",
+  "💎",
+  "⚡",
 ]);
 
 function normalizeOpenClawAgentId(name) {
@@ -424,7 +507,11 @@ function normalizeOpenClawAgentId(name) {
   const lower = latin.toLowerCase();
   return OPENCLAW_AGENT_ID_RE.test(latin)
     ? lower
-    : lower.replace(OPENCLAW_AGENT_ID_INVALID_RE, "-").replace(/^-+/, "").replace(/-+$/, "").slice(0, 64);
+    : lower
+        .replace(OPENCLAW_AGENT_ID_INVALID_RE, "-")
+        .replace(/^-+/, "")
+        .replace(/-+$/, "")
+        .slice(0, 64);
 }
 
 function defaultOpenClawAgentWorkspace(name, home = resolveOpenClawHome()) {
@@ -442,18 +529,19 @@ function randomOpenClawCreateEmoji() {
 // containment；这样即使调用层漏校验，也不能越出 <OPENCLAW_HOME>/agents。
 function resolveOpenClawSessionsDir(agentId, home = resolveOpenClawHome()) {
   const id = typeof agentId === "string" ? agentId : "";
-  if (
-    !id ||
-    id === "." ||
-    id === ".." ||
-    /[\\/\0\x00-\x1f\x7f]/.test(id)
-  ) {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+  if (!id || id === "." || id === ".." || /[\\/\0\x00-\x1f\x7f]/.test(id)) {
     throw new Error("openclaw: invalid agent id");
   }
   const agentsRoot = path.resolve(home, "agents");
   const agentRoot = path.resolve(agentsRoot, id);
   const relative = path.relative(agentsRoot, agentRoot);
-  if (!relative || relative.startsWith(`..${path.sep}`) || relative === ".." || path.isAbsolute(relative)) {
+  if (
+    !relative ||
+    relative.startsWith(`..${path.sep}`) ||
+    relative === ".." ||
+    path.isAbsolute(relative)
+  ) {
     throw new Error("openclaw: invalid agent id containment");
   }
   return path.join(agentRoot, "sessions");
@@ -474,7 +562,8 @@ function archiveTranscriptStemCandidates(entry, sessionId) {
   const id = String(sessionId || "").trim();
   if (!id) return [];
   const currentId = String(entry?.sessionId || "").trim();
-  const sessionFile = typeof entry?.sessionFile === "string" ? path.basename(entry.sessionFile) : "";
+  const sessionFile =
+    typeof entry?.sessionFile === "string" ? path.basename(entry.sessionFile) : "";
   const extension = ".jsonl";
   let suffix = "";
   if (currentId && sessionFile.startsWith(currentId) && sessionFile.endsWith(extension)) {
@@ -525,13 +614,32 @@ const ARTIFACT_EXCLUDE_DIRS = new Set(["sessions", "memory", "node_modules", "ag
 const ARTIFACT_EXCLUDE_EXTS = new Set([".jsonl", ".bak", ".lock", ".tmp", ".log"]);
 // Agent identity/state scaffolding living at workspace roots — config, not output.
 const ARTIFACT_IDENTITY_FILES = new Set([
-  "SOUL.md", "IDENTITY.md", "AGENTS.md", "TOOLS.md", "USER.md", "HEARTBEAT.md",
-  "MEMORY.md", "NOW.md", "DREAMS.md", "ONBOARDING.md", "BOOTSTRAP.md",
-  "sessions.json", "openclaw-workspace-state.json",
+  "SOUL.md",
+  "IDENTITY.md",
+  "AGENTS.md",
+  "TOOLS.md",
+  "USER.md",
+  "HEARTBEAT.md",
+  "MEMORY.md",
+  "NOW.md",
+  "DREAMS.md",
+  "ONBOARDING.md",
+  "BOOTSTRAP.md",
+  "sessions.json",
+  "openclaw-workspace-state.json",
 ]);
 const ARTIFACT_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".heic"]);
 const ARTIFACT_DOC_EXTS = new Set([".md", ".txt", ".pdf", ".html", ".docx", ".pptx"]);
-const ARTIFACT_DATA_EXTS = new Set([".json", ".csv", ".xlsx", ".yaml", ".yml", ".toml", ".sqlite", ".db"]);
+const ARTIFACT_DATA_EXTS = new Set([
+  ".json",
+  ".csv",
+  ".xlsx",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".sqlite",
+  ".db",
+]);
 
 function artifactKind(ext) {
   if (ARTIFACT_IMAGE_EXTS.has(ext)) return "image";
@@ -612,8 +720,13 @@ function normalizeOpenClawCronJob(job) {
     enabled: job?.enabled !== false,
     state: state.status || undefined,
     stateLabel,
-    actions: { edit: !systemManaged, toggle: !systemManaged, delete: !systemManaged, run: true,
-      ...(systemManaged ? { reason: "system-managed" } : {}) },
+    actions: {
+      edit: !systemManaged,
+      toggle: !systemManaged,
+      delete: !systemManaged,
+      run: true,
+      ...(systemManaged ? { reason: "system-managed" } : {}),
+    },
     createdAt: typeof job?.createdAtMs === "number" ? job.createdAtMs : null,
     lastRunAt: typeof state.lastRunAtMs === "number" ? state.lastRunAtMs : null,
     lastStatus: state.lastRunStatus || state.lastStatus || undefined,
@@ -656,8 +769,10 @@ function cronFailureAlertForGateway(value) {
 // Messages are chronological; prefer the longest delivery, otherwise the last
 // assistant text. A gateway display cap must never be presented as full text.
 function cronReportText(messages) {
-  let lastText = "", delivered = "";
-  let lastTruncated = false, deliveredTruncated = false;
+  let lastText = "",
+    delivered = "";
+  let lastTruncated = false,
+    deliveredTruncated = false;
   for (const row of messages) {
     const msg = row?.message || row;
     if ((msg?.role || row?.role) !== "assistant") continue;
@@ -681,7 +796,7 @@ function cronReportText(messages) {
       lastTruncated = truncated;
     }
   }
-  return delivered ? (deliveredTruncated ? "" : delivered) : (lastTruncated ? "" : lastText);
+  return delivered ? (deliveredTruncated ? "" : delivered) : lastTruncated ? "" : lastText;
 }
 
 class OpenClawBackend extends AgentBackend {
@@ -691,16 +806,28 @@ class OpenClawBackend extends AgentBackend {
    * @param {() => (string|undefined)} [opts.getOrigin] optional Origin header to present (mirrors the UI page origin)
    * @param {object} [opts.authResolver] device-auth createAuthResolver 实例(与 chat-broker 共享凭证)
    */
-  constructor({ getUpstreamUrl, getOrigin, authResolver, connectorService = null,
-    getManagedExecution = null, restartManagedHost = null } = {}) {
+  constructor({
+    getUpstreamUrl,
+    getOrigin,
+    authResolver,
+    connectorService = null,
+    getManagedExecution = null,
+    restartManagedHost = null,
+  } = {}) {
     super();
-    this._getUpstreamUrl = typeof getUpstreamUrl === "function" ? getUpstreamUrl : () => DEFAULT_GATEWAY_URL;
+    this._getUpstreamUrl =
+      typeof getUpstreamUrl === "function" ? getUpstreamUrl : () => DEFAULT_GATEWAY_URL;
     this._getOrigin = typeof getOrigin === "function" ? getOrigin : () => DEFAULT_ORIGIN;
-    this._localRuntimeScope = createOpenClawLocalRuntimeScope({ getManagedExecution, resolveLegacyBin: resolveOpenclawBin });
+    this._localRuntimeScope = createOpenClawLocalRuntimeScope({
+      getManagedExecution,
+      resolveLegacyBin: resolveOpenclawBin,
+    });
     this._localRuntimeIdentity = null;
-    if (restartManagedHost !== null && typeof restartManagedHost !== "function") throw new TypeError("Invalid managed Host restart");
+    if (restartManagedHost !== null && typeof restartManagedHost !== "function")
+      throw new TypeError("Invalid managed Host restart");
     this._restartManagedHost = restartManagedHost;
-    if (getManagedExecution !== null && !authResolver) throw new TypeError("Managed OpenClaw requires App-private authentication");
+    if (getManagedExecution !== null && !authResolver)
+      throw new TypeError("Managed OpenClaw requires App-private authentication");
     this._ws = null;
     this._wsGatewayUrl = null;
     this._stopGeneration = 0;
@@ -727,7 +854,8 @@ class OpenClawBackend extends AgentBackend {
         return this._localRuntimeScope.isManaged() ? url : url || DEFAULT_GATEWAY_URL;
       },
       ...(typeof this._authResolver.getGatewayGeneration === "function"
-        ? { getGeneration: () => this._authResolver.getGatewayGeneration() } : {}),
+        ? { getGeneration: () => this._authResolver.getGatewayGeneration() }
+        : {}),
     });
     this._breakdownCache = new Map(); // range -> { at, data }; smooths slow sessions.usage
     this._cliUsageCache = null; // { sig, at, data }; smooths the slow per-session CLI scan
@@ -753,15 +881,21 @@ class OpenClawBackend extends AgentBackend {
     // 8.1 updater owns the complete update -> loaded-version -> doctor state
     // machine. A zero exit code alone is not success, and plugin capability
     // widening is only retried after a separate explicit user action.
-    this._selfUpdater = this._localRuntimeScope.isManaged() ? null : new OpenClawUpdateController({
-      bin: resolveOpenclawBin(),
-      getGatewayUrl: () => (this._getUpstreamUrl() || DEFAULT_GATEWAY_URL).trim(),
-      statePath: path.join(os.homedir(), ".shoggoth", "self-update", "openclaw.json"),
-    });
+    this._selfUpdater = this._localRuntimeScope.isManaged()
+      ? null
+      : new OpenClawUpdateController({
+          bin: resolveOpenclawBin(),
+          getGatewayUrl: () => (this._getUpstreamUrl() || DEFAULT_GATEWAY_URL).trim(),
+          statePath: path.join(os.homedir(), ".shoggoth", "self-update", "openclaw.json"),
+        });
   }
 
-  get id() { return "openclaw"; }
-  get name() { return "OpenClaw"; }
+  get id() {
+    return "openclaw";
+  }
+  get name() {
+    return "OpenClaw";
+  }
 
   _invalidateLocalRuntimeCaches() {
     this._openClawCliVersion = undefined;
@@ -779,16 +913,28 @@ class OpenClawBackend extends AgentBackend {
 
   _resolveLocalRuntime() {
     let scope;
-    try { scope = this._localRuntimeScope.current(); }
-    catch (error) {
+    try {
+      scope = this._localRuntimeScope.current();
+    } catch (error) {
       this._localRuntimeIdentity = null;
       this._invalidateLocalRuntimeCaches();
       throw error;
     }
     const identity = scope
-      ? createHash("sha256").update(JSON.stringify([scope.runtimeRoot, scope.interpreterPath,
-        scope.entryPath, scope.home, scope.stateDir, scope.configPath, scope.workspace,
-        Object.entries(scope.env).sort(([a], [b]) => a.localeCompare(b))])).digest("hex")
+      ? createHash("sha256")
+          .update(
+            JSON.stringify([
+              scope.runtimeRoot,
+              scope.interpreterPath,
+              scope.entryPath,
+              scope.home,
+              scope.stateDir,
+              scope.configPath,
+              scope.workspace,
+              Object.entries(scope.env).sort(([a], [b]) => a.localeCompare(b)),
+            ]),
+          )
+          .digest("hex")
       : `legacy:${resolveOpenClawHome()}:${this._localRuntimeScope.configPath()}:${os.homedir()}`;
     if (this._localRuntimeIdentity !== identity) {
       this._invalidateLocalRuntimeCaches();
@@ -797,10 +943,15 @@ class OpenClawBackend extends AgentBackend {
     return scope;
   }
 
-  _localStateRoot() { return this._resolveLocalRuntime()?.stateDir || resolveOpenClawHome(); }
-  _localUserHome() { return this._resolveLocalRuntime()?.home || os.homedir(); }
-  _localConfigPath() { return this._resolveLocalRuntime()?.configPath || this._localRuntimeScope.configPath(); }
-
+  _localStateRoot() {
+    return this._resolveLocalRuntime()?.stateDir || resolveOpenClawHome();
+  }
+  _localUserHome() {
+    return this._resolveLocalRuntime()?.home || os.homedir();
+  }
+  _localConfigPath() {
+    return this._resolveLocalRuntime()?.configPath || this._localRuntimeScope.configPath();
+  }
 
   getBackendDescriptor() {
     return {
@@ -809,7 +960,12 @@ class OpenClawBackend extends AgentBackend {
       connectionMode: "gateway",
       disconnectable: true,
       agentLifecycle: {
-        create: true, update: true, remove: true, archive: false, restore: false, readStates: false,
+        create: true,
+        update: true,
+        remove: true,
+        archive: false,
+        restore: false,
+        readStates: false,
       },
       surfaces: {
         chat: true,
@@ -844,7 +1000,9 @@ class OpenClawBackend extends AgentBackend {
   getChatCapabilities(agentId) {
     const limits = this._gatewayHello?.policy?.attachments;
     const maxBytes = Number.isInteger(limits?.maxBytes) ? limits.maxBytes : 20 * 1024 * 1024;
-    const maxImageBytes = Number.isInteger(limits?.maxImageBytes) ? limits.maxImageBytes : 6 * 1024 * 1024;
+    const maxImageBytes = Number.isInteger(limits?.maxImageBytes)
+      ? limits.maxImageBytes
+      : 6 * 1024 * 1024;
     const maxPayloadBytes = Number.isInteger(this._gatewayHello?.policy?.maxPayload)
       ? this._gatewayHello.policy.maxPayload
       : undefined;
@@ -863,10 +1021,31 @@ class OpenClawBackend extends AgentBackend {
         apply: "next-turn",
         defaultMode: "workspace",
         options: [
-          { id: "read-only", label: "Read only", description: "Read files without changing the workspace.", risk: "safe" },
-          { id: "guarded", label: "Guarded", description: "Ask before sensitive commands or changes.", risk: "standard" },
-          { id: "workspace", label: "Workspace", description: "Automatically allow changes inside the workspace.", risk: "elevated" },
-          { id: "full", label: "Full access", description: "Run without approval or sandbox restrictions.", risk: "danger", requiresConfirmation: true },
+          {
+            id: "read-only",
+            label: "Read only",
+            description: "Read files without changing the workspace.",
+            risk: "safe",
+          },
+          {
+            id: "guarded",
+            label: "Guarded",
+            description: "Ask before sensitive commands or changes.",
+            risk: "standard",
+          },
+          {
+            id: "workspace",
+            label: "Workspace",
+            description: "Automatically allow changes inside the workspace.",
+            risk: "elevated",
+          },
+          {
+            id: "full",
+            label: "Full access",
+            description: "Run without approval or sandbox restrictions.",
+            risk: "danger",
+            requiresConfirmation: true,
+          },
         ],
       },
       ...(!this._gatewayHello ? { notReady: true } : {}),
@@ -888,7 +1067,9 @@ class OpenClawBackend extends AgentBackend {
     try {
       await this._connect();
     } catch (err) {
-      const reason = /timed?\s*out|timeout/i.test(String(err?.message || err)) ? "timeout" : "upstream-error";
+      const reason = /timed?\s*out|timeout/i.test(String(err?.message || err))
+        ? "timeout"
+        : "upstream-error";
       return { supported: true, ok: false, reason };
     }
 
@@ -901,21 +1082,23 @@ class OpenClawBackend extends AgentBackend {
     } catch {
       return { supported: true, ok: false, reason: "upstream-rejected" };
     }
-    if (!this._endpointGuard.isCurrent(endpointBinding) || generation !== this._connectionGeneration || socket !== this._ws
-      || gatewayUrl !== ((this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL)) {
+    if (
+      !this._endpointGuard.isCurrent(endpointBinding) ||
+      generation !== this._connectionGeneration ||
+      socket !== this._ws ||
+      gatewayUrl !== ((this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL)
+    ) {
       return { supported: true, ok: false, reason: "upstream-error" };
     }
-    const bearer = typeof (auth?.token ?? auth?.deviceToken) === "string"
-      ? (auth.token ?? auth.deviceToken)
-      : "";
+    const bearer =
+      typeof (auth?.token ?? auth?.deviceToken) === "string"
+        ? (auth.token ?? auth.deviceToken)
+        : "";
     if (!bearer || /[\0\r\n]/.test(bearer)) {
       return { supported: true, ok: false, reason: "upstream-rejected" };
     }
 
-    const target = gatewayHttpResourceUrl(
-      gatewayUrl,
-      safePath,
-    );
+    const target = gatewayHttpResourceUrl(gatewayUrl, safePath);
     if (!target) return { supported: true, ok: false, reason: "upstream-error" };
 
     const controller = new AbortController();
@@ -933,7 +1116,11 @@ class OpenClawBackend extends AgentBackend {
         },
       });
       const rejectResponse = async (reason) => {
-        try { await response.body?.cancel(); } catch { /* best-effort socket cleanup */ }
+        try {
+          await response.body?.cancel();
+        } catch {
+          /* best-effort socket cleanup */
+        }
         return { supported: true, ok: false, reason };
       };
       if (response.status === 404) {
@@ -950,8 +1137,10 @@ class OpenClawBackend extends AgentBackend {
       if (!contentType) return await rejectResponse("content-type");
       const rawLength = response.headers.get("content-length");
       const declaredLength = rawLength === null || rawLength === "" ? null : Number(rawLength);
-      if (declaredLength !== null
-        && (!Number.isSafeInteger(declaredLength) || declaredLength < 0)) {
+      if (
+        declaredLength !== null &&
+        (!Number.isSafeInteger(declaredLength) || declaredLength < 0)
+      ) {
         return await rejectResponse("upstream-error");
       }
       if (declaredLength !== null && declaredLength > WIDGET_RESOURCE_MAX_BYTES) {
@@ -976,9 +1165,8 @@ class OpenClawBackend extends AgentBackend {
         body,
       };
     } catch (err) {
-      const reason = controller.signal.aborted || err?.name === "AbortError"
-        ? "timeout"
-        : "upstream-error";
+      const reason =
+        controller.signal.aborted || err?.name === "AbortError" ? "timeout" : "upstream-error";
       return { supported: true, ok: false, reason };
     } finally {
       clearTimeout(timer);
@@ -995,20 +1183,21 @@ class OpenClawBackend extends AgentBackend {
 
   _hasGatewayScope(required) {
     if (hasGatewayScope(this._gatewayHello, "operator.admin")) return true;
-    if (required === "operator.read" && hasGatewayScope(this._gatewayHello, "operator.write")) return true;
+    if (required === "operator.read" && hasGatewayScope(this._gatewayHello, "operator.write"))
+      return true;
     return hasGatewayScope(this._gatewayHello, required);
   }
 
   _advancedSessionMethods() {
     return advancedSessionMethodMap({
-      "environments.list": this.hasGatewayMethod("environments.list")
-        && this._hasGatewayScope("operator.read"),
-      "sessions.describe": this.hasGatewayMethod("sessions.describe")
-        && this._hasGatewayScope("operator.read"),
-      "sessions.branches.list": this.hasGatewayMethod("sessions.branches.list")
-        && this._hasGatewayScope("operator.read"),
-      "sessions.fork": this.hasGatewayMethod("sessions.fork")
-        && this._hasGatewayScope("operator.write"),
+      "environments.list":
+        this.hasGatewayMethod("environments.list") && this._hasGatewayScope("operator.read"),
+      "sessions.describe":
+        this.hasGatewayMethod("sessions.describe") && this._hasGatewayScope("operator.read"),
+      "sessions.branches.list":
+        this.hasGatewayMethod("sessions.branches.list") && this._hasGatewayScope("operator.read"),
+      "sessions.fork":
+        this.hasGatewayMethod("sessions.fork") && this._hasGatewayScope("operator.write"),
     });
   }
 
@@ -1016,7 +1205,11 @@ class OpenClawBackend extends AgentBackend {
     await this._connect();
     const methods = this._advancedSessionMethods();
     if (!methods["environments.list"]) {
-      return { ...unsupportedAdvancedSessionResult("unsupported", methods), environments: [], profiles: [] };
+      return {
+        ...unsupportedAdvancedSessionResult("unsupported", methods),
+        environments: [],
+        profiles: [],
+      };
     }
     try {
       return projectEnvironmentInventory(
@@ -1024,7 +1217,11 @@ class OpenClawBackend extends AgentBackend {
         methods,
       );
     } catch {
-      return { ...unsupportedAdvancedSessionResult("error", methods), environments: [], profiles: [] };
+      return {
+        ...unsupportedAdvancedSessionResult("error", methods),
+        environments: [],
+        profiles: [],
+      };
     }
   }
 
@@ -1038,26 +1235,61 @@ class OpenClawBackend extends AgentBackend {
   }
 
   async _resolveProjectionOwner({ agentId, sessionId }, directOnly) {
-    if (typeof agentId !== "string" || !agentId || typeof sessionId !== "string" || !sessionId
-      || agentId.length > 128 || sessionId.length > 512 || /[\0\r\n]/u.test(sessionId)) return null;
+    if (
+      typeof agentId !== "string" ||
+      !agentId ||
+      typeof sessionId !== "string" ||
+      !sessionId ||
+      agentId.length > 128 ||
+      sessionId.length > 512 ||
+      /[\0\r\n]/u.test(sessionId)
+    )
+      return null;
     try {
       await this._connect();
-      const socket = this._ws, generation = this._stopGeneration;
+      const socket = this._ws,
+        generation = this._stopGeneration;
       const [directory, snapshot] = await Promise.all([
-        this.request("agents.list", {}, 15000), this.request("sessions.list", {}, 15000),
+        this.request("agents.list", {}, 15000),
+        this.request("sessions.list", {}, 15000),
       ]);
-      if (socket !== this._ws || generation !== this._stopGeneration || this._ready !== true
-        || !Array.isArray(directory?.agents) || directory.agents.filter(agent => agent.id === agentId && agent.enabled !== false).length !== 1
-        || !Array.isArray(snapshot?.sessions)) return null;
-      const matches = snapshot.sessions.filter(row => row && (row.key === sessionId || row.sessionId === sessionId || row.id === sessionId));
+      if (
+        socket !== this._ws ||
+        generation !== this._stopGeneration ||
+        this._ready !== true ||
+        !Array.isArray(directory?.agents) ||
+        directory.agents.filter((agent) => agent.id === agentId && agent.enabled !== false)
+          .length !== 1 ||
+        !Array.isArray(snapshot?.sessions)
+      )
+        return null;
+      const matches = snapshot.sessions.filter(
+        (row) =>
+          row && (row.key === sessionId || row.sessionId === sessionId || row.id === sessionId),
+      );
       if (matches.length !== 1) return null;
       const row = matches[0];
-      if (typeof row.key !== "string" || agentIdFromSessionKey(row.key) !== agentId
-        || (row.agentId !== undefined && row.agentId !== agentId) || row.archived === true
-        || directOnly && (row.kind !== "direct" || row.groupId || row.parentSessionKey || row.spawnedBy
-          || /:(?:cron|group|subagent)(?::|$)/u.test(row.key))) return null;
-      return { sessionKey: row.key, kind: "direct", idle: row.hasActiveRun === false && row.status !== "running" };
-    } catch { return null; }
+      if (
+        typeof row.key !== "string" ||
+        agentIdFromSessionKey(row.key) !== agentId ||
+        (row.agentId !== undefined && row.agentId !== agentId) ||
+        row.archived === true ||
+        (directOnly &&
+          (row.kind !== "direct" ||
+            row.groupId ||
+            row.parentSessionKey ||
+            row.spawnedBy ||
+            /:(?:cron|group|subagent)(?::|$)/u.test(row.key)))
+      )
+        return null;
+      return {
+        sessionKey: row.key,
+        kind: "direct",
+        idle: row.hasActiveRun === false && row.status !== "running",
+      };
+    } catch {
+      return null;
+    }
   }
 
   async describeSession(agentId, sessionKey) {
@@ -1071,11 +1303,15 @@ class OpenClawBackend extends AgentBackend {
     }
     try {
       return projectSessionDescribeResult(
-        await this.request("sessions.describe", {
-          key: sessionKey,
-          includeDerivedTitles: true,
-          includeLastMessage: true,
-        }, 15000),
+        await this.request(
+          "sessions.describe",
+          {
+            key: sessionKey,
+            includeDerivedTitles: true,
+            includeLastMessage: true,
+          },
+          15000,
+        ),
         methods,
       );
     } catch {
@@ -1094,10 +1330,14 @@ class OpenClawBackend extends AgentBackend {
     }
     try {
       return projectSessionBranchesResult(
-        await this.request("sessions.branches.list", {
-          sessionKey,
-          ...(agentId ? { agentId } : {}),
-        }, 15000),
+        await this.request(
+          "sessions.branches.list",
+          {
+            sessionKey,
+            ...(agentId ? { agentId } : {}),
+          },
+          15000,
+        ),
         methods,
       );
     } catch {
@@ -1116,11 +1356,15 @@ class OpenClawBackend extends AgentBackend {
     }
     try {
       return projectSessionForkResult(
-        await this.request("sessions.fork", {
-          sessionKey,
-          ...(agentId ? { agentId } : {}),
-          entryId,
-        }, 30000),
+        await this.request(
+          "sessions.fork",
+          {
+            sessionKey,
+            ...(agentId ? { agentId } : {}),
+            entryId,
+          },
+          30000,
+        ),
         methods,
       );
     } catch {
@@ -1130,21 +1374,21 @@ class OpenClawBackend extends AgentBackend {
 
   _sessionBoardMethods() {
     return sessionBoardMethodMap({
-      "board.get": this.hasGatewayMethod("board.get")
-        && this._hasGatewayScope("operator.read"),
-      "board.update": this.hasGatewayMethod("board.update")
-        && this._hasGatewayScope("operator.write"),
-      "board.widget.put": this.hasGatewayMethod("board.widget.put")
-        && this._hasGatewayScope("operator.write"),
-      "board.widget.grant": this.hasGatewayMethod("board.widget.grant")
-        && this._hasGatewayScope("operator.approvals"),
+      "board.get": this.hasGatewayMethod("board.get") && this._hasGatewayScope("operator.read"),
+      "board.update":
+        this.hasGatewayMethod("board.update") && this._hasGatewayScope("operator.write"),
+      "board.widget.put":
+        this.hasGatewayMethod("board.widget.put") && this._hasGatewayScope("operator.write"),
+      "board.widget.grant":
+        this.hasGatewayMethod("board.widget.grant") && this._hasGatewayScope("operator.approvals"),
     });
   }
 
   _sessionBoardCapabilities(methods) {
     return sessionBoardCapabilityMap({
-      [CANVAS_DOCUMENT_CAPABILITY]: methods["board.widget.put"] === true
-        && hasGatewayCapability(this._gatewayHello, CANVAS_DOCUMENT_CAPABILITY),
+      [CANVAS_DOCUMENT_CAPABILITY]:
+        methods["board.widget.put"] === true &&
+        hasGatewayCapability(this._gatewayHello, CANVAS_DOCUMENT_CAPABILITY),
     });
   }
 
@@ -1162,7 +1406,11 @@ class OpenClawBackend extends AgentBackend {
     }
     try {
       return projectSessionBoardResult(
-        await this.request("board.get", { sessionKey: safeSessionKey, agentId: safeAgentId }, 15000),
+        await this.request(
+          "board.get",
+          { sessionKey: safeSessionKey, agentId: safeAgentId },
+          15000,
+        ),
         methods,
         capabilities,
         safeSessionKey,
@@ -1176,8 +1424,13 @@ class OpenClawBackend extends AgentBackend {
     const safeAgentId = normalizeSessionBoardAgentId(agentId);
     const safeSessionKey = normalizeSessionBoardSessionKey(sessionKey);
     const safeSpec = normalizeSessionBoardHtmlWidgetSpec(spec);
-    if (!safeAgentId || !safeSessionKey || safeSessionKey.length > 512 || !safeSpec
-      || agentIdFromSessionKey(safeSessionKey) !== safeAgentId) {
+    if (
+      !safeAgentId ||
+      !safeSessionKey ||
+      safeSessionKey.length > 512 ||
+      !safeSpec ||
+      agentIdFromSessionKey(safeSessionKey) !== safeAgentId
+    ) {
       return { supported: false, reason: "invalid-request" };
     }
 
@@ -1215,10 +1468,15 @@ class OpenClawBackend extends AgentBackend {
       return { supported: true, ok: false, reason: "invalid-response" };
     }
 
-    const source = raw && typeof raw === "object" && !Array.isArray(raw)
-      && raw.snapshot && typeof raw.snapshot === "object" && !Array.isArray(raw.snapshot)
-      ? raw.snapshot
-      : raw;
+    const source =
+      raw &&
+      typeof raw === "object" &&
+      !Array.isArray(raw) &&
+      raw.snapshot &&
+      typeof raw.snapshot === "object" &&
+      !Array.isArray(raw.snapshot)
+        ? raw.snapshot
+        : raw;
     const rawWidgets = Array.isArray(source?.widgets)
       ? source.widgets.filter((widget) => widget?.name === safeSpec.name)
       : [];
@@ -1227,16 +1485,23 @@ class OpenClawBackend extends AgentBackend {
       return { supported: true, ok: false, reason: "widget-not-found" };
     }
     const widget = rawWidgets[0];
-    if (safeWidget.revision !== safeSpec.revision
-      || safeWidget.instanceId !== safeSpec.instanceId) {
+    if (
+      safeWidget.revision !== safeSpec.revision ||
+      safeWidget.instanceId !== safeSpec.instanceId
+    ) {
       return { supported: true, ok: false, reason: "widget-stale" };
     }
-    if (widget.contentKind !== "html"
-      || (widget.contentOwner !== undefined && widget.contentOwner !== "html")
-      || (widget.grantState !== "none" && widget.grantState !== "granted")) {
+    if (
+      widget.contentKind !== "html" ||
+      (widget.contentOwner !== undefined && widget.contentOwner !== "html") ||
+      (widget.grantState !== "none" && widget.grantState !== "granted")
+    ) {
       return { supported: true, ok: false, reason: "widget-not-renderable" };
     }
-    if (widget.viewGeneration !== safeSpec.instanceId || !/^[a-f0-9]{32}$/.test(widget.viewGeneration)) {
+    if (
+      widget.viewGeneration !== safeSpec.instanceId ||
+      !/^[a-f0-9]{32}$/.test(widget.viewGeneration)
+    ) {
       return { supported: true, ok: false, reason: "ticket-invalid" };
     }
 
@@ -1263,7 +1528,11 @@ class OpenClawBackend extends AgentBackend {
         headers: { Accept: "text/html" },
       });
       const rejectResponse = async (reason) => {
-        try { await response.body?.cancel(); } catch { /* best-effort socket cleanup */ }
+        try {
+          await response.body?.cancel();
+        } catch {
+          /* best-effort socket cleanup */
+        }
         return { supported: true, ok: false, reason };
       };
       if (response.status >= 300 && response.status < 400) {
@@ -1280,8 +1549,10 @@ class OpenClawBackend extends AgentBackend {
       }
       const rawLength = response.headers.get("content-length");
       const declaredLength = rawLength === null || rawLength === "" ? null : Number(rawLength);
-      if (declaredLength !== null
-        && (!Number.isSafeInteger(declaredLength) || declaredLength < 0)) {
+      if (
+        declaredLength !== null &&
+        (!Number.isSafeInteger(declaredLength) || declaredLength < 0)
+      ) {
         return await rejectResponse("upstream-error");
       }
       if (declaredLength !== null && declaredLength > SESSION_BOARD_HTML_MAX_BYTES) {
@@ -1300,9 +1571,8 @@ class OpenClawBackend extends AgentBackend {
         viewGeneration: widget.viewGeneration,
       };
     } catch (err) {
-      const reason = controller.signal.aborted || err?.name === "AbortError"
-        ? "timeout"
-        : "upstream-error";
+      const reason =
+        controller.signal.aborted || err?.name === "AbortError" ? "timeout" : "upstream-error";
       return { supported: true, ok: false, reason };
     } finally {
       clearTimeout(timer);
@@ -1319,17 +1589,25 @@ class OpenClawBackend extends AgentBackend {
     const normalized = normalizeSessionBoardOps(ops);
     const safeAgentId = normalizeSessionBoardAgentId(agentId);
     const safeSessionKey = normalizeSessionBoardSessionKey(sessionKey);
-    if (!safeAgentId || !safeSessionKey
-      || agentIdFromSessionKey(safeSessionKey) !== safeAgentId || !normalized) {
+    if (
+      !safeAgentId ||
+      !safeSessionKey ||
+      agentIdFromSessionKey(safeSessionKey) !== safeAgentId ||
+      !normalized
+    ) {
       return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
     }
     try {
       return projectSessionBoardResult(
-        await this.request("board.update", {
-          sessionKey: safeSessionKey,
-          agentId: safeAgentId,
-          ops: normalized,
-        }, 30000),
+        await this.request(
+          "board.update",
+          {
+            sessionKey: safeSessionKey,
+            agentId: safeAgentId,
+            ops: normalized,
+          },
+          30000,
+        ),
         methods,
         capabilities,
         safeSessionKey,
@@ -1349,20 +1627,28 @@ class OpenClawBackend extends AgentBackend {
     const normalized = normalizeSessionBoardCanvasSpec(spec);
     const safeAgentId = normalizeSessionBoardAgentId(agentId);
     const safeSessionKey = normalizeSessionBoardSessionKey(sessionKey);
-    if (!safeAgentId || !safeSessionKey
-      || agentIdFromSessionKey(safeSessionKey) !== safeAgentId || !normalized) {
+    if (
+      !safeAgentId ||
+      !safeSessionKey ||
+      agentIdFromSessionKey(safeSessionKey) !== safeAgentId ||
+      !normalized
+    ) {
       return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
     }
     try {
       return projectSessionBoardResult(
-        await this.request("board.widget.put", {
-          sessionKey: safeSessionKey,
-          agentId: safeAgentId,
-          name: normalized.name,
-          ...(normalized.title ? { title: normalized.title } : {}),
-          content: { kind: "canvas-doc", docId: normalized.docId },
-          ...(normalized.placement ? { placement: normalized.placement } : {}),
-        }, 30000),
+        await this.request(
+          "board.widget.put",
+          {
+            sessionKey: safeSessionKey,
+            agentId: safeAgentId,
+            name: normalized.name,
+            ...(normalized.title ? { title: normalized.title } : {}),
+            content: { kind: "canvas-doc", docId: normalized.docId },
+            ...(normalized.placement ? { placement: normalized.placement } : {}),
+          },
+          30000,
+        ),
         methods,
         capabilities,
         safeSessionKey,
@@ -1382,17 +1668,25 @@ class OpenClawBackend extends AgentBackend {
     const normalized = normalizeSessionBoardGrantSpec(spec);
     const safeAgentId = normalizeSessionBoardAgentId(agentId);
     const safeSessionKey = normalizeSessionBoardSessionKey(sessionKey);
-    if (!safeAgentId || !safeSessionKey
-      || agentIdFromSessionKey(safeSessionKey) !== safeAgentId || !normalized) {
+    if (
+      !safeAgentId ||
+      !safeSessionKey ||
+      agentIdFromSessionKey(safeSessionKey) !== safeAgentId ||
+      !normalized
+    ) {
       return unsupportedSessionBoardResult("invalid-request", methods, capabilities);
     }
     try {
       return projectSessionBoardResult(
-        await this.request("board.widget.grant", {
-          sessionKey: safeSessionKey,
-          agentId: safeAgentId,
-          ...normalized,
-        }, 30000),
+        await this.request(
+          "board.widget.grant",
+          {
+            sessionKey: safeSessionKey,
+            agentId: safeAgentId,
+            ...normalized,
+          },
+          30000,
+        ),
         methods,
         capabilities,
         safeSessionKey,
@@ -1407,13 +1701,16 @@ class OpenClawBackend extends AgentBackend {
     this._gatewayHello = sanitizeOpenClawHello(hello);
     this._gatewayVersion = hello.server.version.trim();
     // 记住该网关声明过官方凭据 RPC：断线期间调用凭据接口时先重连，不回退到逐 Agent CLI。
-    this._gatewayCredentialRpcSeen = GATEWAY_CREDENTIAL_RPC_METHODS
-      .every((method) => hasGatewayMethod(this._gatewayHello, method));
+    this._gatewayCredentialRpcSeen = GATEWAY_CREDENTIAL_RPC_METHODS.every((method) =>
+      hasGatewayMethod(this._gatewayHello, method),
+    );
     this._advanceModelRuntimeGeneration();
     return hello;
   }
 
-  async start() { return true; }
+  async start() {
+    return true;
+  }
 
   async stop() {
     this._stopGeneration += 1;
@@ -1430,7 +1727,11 @@ class OpenClawBackend extends AgentBackend {
     this._advanceModelRuntimeGeneration();
     this._flushPending(new Error("openclaw: backend stopped"));
     if (ws) {
-      try { ws.close(); } catch { /* already closing */ }
+      try {
+        ws.close();
+      } catch {
+        /* already closing */
+      }
     }
   }
 
@@ -1442,9 +1743,11 @@ class OpenClawBackend extends AgentBackend {
 
   /** 组合根注入单例 runtime apply，供 Task 10 model-change adapter 使用。 */
   attachModelRuntimeApply(runtimeApply) {
-    if (!runtimeApply
-      || typeof runtimeApply.inspect !== "function"
-      || typeof runtimeApply.acquireForApply !== "function") {
+    if (
+      !runtimeApply ||
+      typeof runtimeApply.inspect !== "function" ||
+      typeof runtimeApply.acquireForApply !== "function"
+    ) {
       throw new TypeError("runtimeApply 必须提供 inspect/acquireForApply");
     }
     this._modelRuntimeApply = runtimeApply;
@@ -1457,11 +1760,13 @@ class OpenClawBackend extends AgentBackend {
 
   /** 组合根注入唯一 model-change adapter，禁止 backend 内部创建旁路实例。 */
   attachModelChangeAdapter(adapter) {
-    if (!adapter
-      || typeof adapter.getCapabilities !== "function"
-      || typeof adapter.preview !== "function"
-      || typeof adapter.apply !== "function"
-      || typeof adapter.recover !== "function") {
+    if (
+      !adapter ||
+      typeof adapter.getCapabilities !== "function" ||
+      typeof adapter.preview !== "function" ||
+      typeof adapter.apply !== "function" ||
+      typeof adapter.recover !== "function"
+    ) {
       throw new TypeError("modelChangeAdapter 必须提供 getCapabilities/preview/apply/recover");
     }
     this._modelChangeAdapter = adapter;
@@ -1483,23 +1788,43 @@ class OpenClawBackend extends AgentBackend {
       读取失败不得翻转页面形态）。 */
   async getModelChangeCapabilities() {
     let caps;
-    try { caps = await this._requireModelChangeAdapter().getCapabilities(); }
-    catch { caps = { ...(await super.getModelChangeCapabilities()), blockers: ["capability_unavailable"] }; }
-    return { ...caps, providerDirectory: true,
-      manageAuthProfiles: !this._localRuntimeScope.isManaged() && this._isLocalGateway() };
+    try {
+      caps = await this._requireModelChangeAdapter().getCapabilities();
+    } catch {
+      caps = {
+        ...(await super.getModelChangeCapabilities()),
+        blockers: ["capability_unavailable"],
+      };
+    }
+    return {
+      ...caps,
+      providerDirectory: true,
+      manageAuthProfiles: !this._localRuntimeScope.isManaged() && this._isLocalGateway(),
+    };
   }
 
   async getNativeModelMethodSupport() {
-    try { await this._connect(); } catch { return { config: false, credentials: false }; }
-    return { config: ["config.get", "config.set"].every(method => this.hasGatewayMethod(method)),
-      credentials: ["models.authSetApiKey", "models.authLogout"].every(method => this.hasGatewayMethod(method)) };
+    try {
+      await this._connect();
+    } catch {
+      return { config: false, credentials: false };
+    }
+    return {
+      config: ["config.get", "config.set"].every((method) => this.hasGatewayMethod(method)),
+      credentials: ["models.authSetApiKey", "models.authLogout"].every((method) =>
+        this.hasGatewayMethod(method),
+      ),
+    };
   }
 
   /** 模型变更预览只委托注入 adapter。 */
   async previewModelChange(safeSpec) {
     const preview = await this._requireModelChangeAdapter().preview(safeSpec);
-    if (safeSpec.kind === "update-provider" && safeSpec.patch?.renameTo
-      && this._modelChangeAdapter.configurationSemantics !== "native-config") {
+    if (
+      safeSpec.kind === "update-provider" &&
+      safeSpec.patch?.renameTo &&
+      this._modelChangeAdapter.configurationSemantics !== "native-config"
+    ) {
       // Provider rename has its own staged credential/reference migration;
       // the generic runtime adapter only understands provider field edits.
       preview.blockers.push({ code: "provider_rename_config_write", store: "config" });
@@ -1532,29 +1857,60 @@ class OpenClawBackend extends AgentBackend {
   async getModelConfigWriteCapabilities({ legacy = false } = {}) {
     if (!legacy && this._modelChangeAdapter?.configurationSemantics === "native-config") {
       const caps = await this.getModelChangeCapabilities();
-      return { supported: caps.supported, create: caps.create, update: caps.update, delete: caps.delete,
-        updateProvider: caps.updateProvider, renameProvider: caps.renameProvider,
-        batch: caps.configurationDraft === true, configurationDraft: caps.configurationDraft === true,
-        mutationSemantics: "native-config", preservePrimaryRefs: true,
-        deleteCatalogModel: false, renameCatalogModel: false,
-        activation: null, bypassBlockerCodes: [], blockers: caps.blockers || [] };
+      return {
+        supported: caps.supported,
+        create: caps.create,
+        update: caps.update,
+        delete: caps.delete,
+        updateProvider: caps.updateProvider,
+        renameProvider: caps.renameProvider,
+        batch: caps.configurationDraft === true,
+        configurationDraft: caps.configurationDraft === true,
+        mutationSemantics: "native-config",
+        preservePrimaryRefs: true,
+        deleteCatalogModel: false,
+        renameCatalogModel: false,
+        activation: null,
+        bypassBlockerCodes: [],
+        blockers: caps.blockers || [],
+      };
     }
-    if (this._localRuntimeScope.isManaged()) return {
-      supported: false, create: false, update: false, delete: false, updateProvider: false,
-      renameProvider: false, deleteCatalogModel: false, renameCatalogModel: false,
-      batch: false, preservePrimaryRefs: false, activation: null, bypassBlockerCodes: [],
-      blockers: ["managed_model_transaction_required"],
-    };
+    if (this._localRuntimeScope.isManaged())
+      return {
+        supported: false,
+        create: false,
+        update: false,
+        delete: false,
+        updateProvider: false,
+        renameProvider: false,
+        deleteCatalogModel: false,
+        renameCatalogModel: false,
+        batch: false,
+        preservePrimaryRefs: false,
+        activation: null,
+        bypassBlockerCodes: [],
+        blockers: ["managed_model_transaction_required"],
+      };
     try {
       await this._configSnapshot();
     } catch {
       return {
-        supported: false, create: false, update: false, delete: false, updateProvider: false,
-        activation: null, bypassBlockerCodes: [], blockers: ["gateway_unreachable"],
+        supported: false,
+        create: false,
+        update: false,
+        delete: false,
+        updateProvider: false,
+        activation: null,
+        bypassBlockerCodes: [],
+        blockers: ["gateway_unreachable"],
       };
     }
     return {
-      supported: true, create: true, update: true, delete: true, updateProvider: true,
+      supported: true,
+      create: true,
+      update: true,
+      delete: true,
+      updateProvider: true,
       // provider 改名要同步 auth-profiles/注册表/agent sqlite 文件层——远程网关这些
       // 文件不在本机,改了 config 层文件层断链,因此仅本机开放。
       renameProvider: this._isLocalGateway(),
@@ -1572,15 +1928,42 @@ class OpenClawBackend extends AgentBackend {
       // 但用户在确认框知情后（force）允许绕过——删除语义是硬删，引用失效由用户承担。
       bypassBlockerCodes: {
         "*": ["runtime_apply_unsupported"],
-        create: ["session_enumeration_incomplete", "cron_enumeration_incomplete", "ambiguous_model_reference"],
-        update: ["session_enumeration_incomplete", "cron_enumeration_incomplete", "ambiguous_model_reference"],
+        create: [
+          "session_enumeration_incomplete",
+          "cron_enumeration_incomplete",
+          "ambiguous_model_reference",
+        ],
+        update: [
+          "session_enumeration_incomplete",
+          "cron_enumeration_incomplete",
+          "ambiguous_model_reference",
+        ],
         // 目录模型改 ID(allowlist 搬键):引用改写只动 config 内引用,枚举类
         // 不完整与 create/update 同级可绕(会话/cron 里残留旧 id 的影响在确认框
         // 的引用预览里可见)。R183 首发漏配了这行 → 真机 preflight 直接 blocked。
-        rename: ["session_enumeration_incomplete", "cron_enumeration_incomplete", "ambiguous_model_reference"],
-        "update-provider": ["session_enumeration_incomplete", "cron_enumeration_incomplete", "ambiguous_model_reference", "provider_rename_config_write"],
-        "delete-model:forced": ["session_enumeration_incomplete", "cron_enumeration_incomplete", "ambiguous_model_reference", "references_exist"],
-        "delete-provider:forced": ["session_enumeration_incomplete", "cron_enumeration_incomplete", "ambiguous_model_reference", "references_exist"],
+        rename: [
+          "session_enumeration_incomplete",
+          "cron_enumeration_incomplete",
+          "ambiguous_model_reference",
+        ],
+        "update-provider": [
+          "session_enumeration_incomplete",
+          "cron_enumeration_incomplete",
+          "ambiguous_model_reference",
+          "provider_rename_config_write",
+        ],
+        "delete-model:forced": [
+          "session_enumeration_incomplete",
+          "cron_enumeration_incomplete",
+          "ambiguous_model_reference",
+          "references_exist",
+        ],
+        "delete-provider:forced": [
+          "session_enumeration_incomplete",
+          "cron_enumeration_incomplete",
+          "ambiguous_model_reference",
+          "references_exist",
+        ],
       },
       blockers: [],
     };
@@ -1588,9 +1971,11 @@ class OpenClawBackend extends AgentBackend {
 
   /** 仅写配置的模型变更；同 spec 重放幂等（upsert/删除/字段合并均收敛到同一终态）。 */
   _assertLegacyConfigOnly() {
-    if (this._localRuntimeScope.isManaged()) throw Object.assign(new Error("App 管理的 OpenClaw 模型变更必须通过受管事务完成"), {
-      code: "managed_model_transaction_required", status: 409,
-    });
+    if (this._localRuntimeScope.isManaged())
+      throw Object.assign(new Error("App 管理的 OpenClaw 模型变更必须通过受管事务完成"), {
+        code: "managed_model_transaction_required",
+        status: 409,
+      });
   }
 
   async applyModelChangeConfigOnly(safeSpec, context, secretEnvelope) {
@@ -1619,9 +2004,13 @@ class OpenClawBackend extends AgentBackend {
       ...(secretEnvelope?.apiKey ? { secretStep: "applied" } : {}),
     });
     const restartRequired = patchInfo ? patchInfo.restart !== false : true;
-    if (restartRequired) await context?.recordStage?.("config-write", {
-      fingerprints: { ...(checkpoint?.fingerprints || context?.journalEntry?.fingerprints || {}), configOnlyRestartRequired: true },
-    });
+    if (restartRequired)
+      await context?.recordStage?.("config-write", {
+        fingerprints: {
+          ...(checkpoint?.fingerprints || context?.journalEntry?.fingerprints || {}),
+          configOnlyRestartRequired: true,
+        },
+      });
     return { status: "applied", stage: "config-write", restartRequired };
   }
 
@@ -1646,7 +2035,9 @@ class OpenClawBackend extends AgentBackend {
       // 工作副本:所有子操作按序作用于同一份状态,互相可见(如先删 A 再把 B 改名为 A)
       const work = {
         providers: JSON.parse(JSON.stringify(current)),
-        allow: Object.fromEntries((readDefaultModelPolicyAllow(parsed) || []).map((ref) => [ref, true])),
+        allow: Object.fromEntries(
+          (readDefaultModelPolicyAllow(parsed) || []).map((ref) => [ref, true]),
+        ),
         defaultsModel: JSON.parse(JSON.stringify(parsed?.agents?.defaults?.model || {})),
         defaultsModels: JSON.parse(JSON.stringify(parsed?.agents?.defaults?.models || {})),
         list: JSON.parse(JSON.stringify(readCanonicalAgentEntries(parsed))),
@@ -1672,8 +2063,10 @@ class OpenClawBackend extends AgentBackend {
       });
       const applyRefs = ({ patchModelRefs }) => {
         if (!patchModelRefs) return;
-        if (patchModelRefs.defaultsPrimary) work.defaultsModel.primary = patchModelRefs.defaultsPrimary;
-        if (patchModelRefs.defaultsFallbacks) work.defaultsModel.fallbacks = patchModelRefs.defaultsFallbacks;
+        if (patchModelRefs.defaultsPrimary)
+          work.defaultsModel.primary = patchModelRefs.defaultsPrimary;
+        if (patchModelRefs.defaultsFallbacks)
+          work.defaultsModel.fallbacks = patchModelRefs.defaultsFallbacks;
         if (patchModelRefs.entries) work.list = patchModelRefs.entries;
       };
       const applyMetadata = (options) => {
@@ -1687,11 +2080,18 @@ class OpenClawBackend extends AgentBackend {
             const key = spec.providerKey;
             const id = spec.sourceModelId;
             const allowKey = `${key}/${id}`;
-            const entry = work.providers[key] && typeof work.providers[key] === "object" ? work.providers[key] : null;
+            const entry =
+              work.providers[key] && typeof work.providers[key] === "object"
+                ? work.providers[key]
+                : null;
             const configModels = entry && Array.isArray(entry.models) ? entry.models : [];
             const inConfig = configModels.some((x) => x?.id === id);
             if (!inConfig && !(allowKey in work.allow)) return; // 已收敛(幂等重放)
-            applyRefs(this._ghostRefCleanup(workParsed(), (ref) => ref === allowKey, `模型 ${allowKey}`, { preservePrimaryRefs }));
+            applyRefs(
+              this._ghostRefCleanup(workParsed(), (ref) => ref === allowKey, `模型 ${allowKey}`, {
+                preservePrimaryRefs,
+              }),
+            );
             applyMetadata({
               policyMatch: (ref) => ref === allowKey,
               settingsMatch: (ref) => ref === allowKey,
@@ -1723,8 +2123,12 @@ class OpenClawBackend extends AgentBackend {
             const key = spec.providerKey;
             const oldId = spec.sourceModelId;
             const newId = spec.model?.id;
-            if (!oldId || !newId || oldId === newId) throw new Error("rename 需要不同的源/目标模型 id");
-            const entry = work.providers[key] && typeof work.providers[key] === "object" ? work.providers[key] : null;
+            if (!oldId || !newId || oldId === newId)
+              throw new Error("rename 需要不同的源/目标模型 id");
+            const entry =
+              work.providers[key] && typeof work.providers[key] === "object"
+                ? work.providers[key]
+                : null;
             const configModels = entry && Array.isArray(entry.models) ? entry.models : [];
             if (configModels.some((x) => x?.id === oldId)) {
               const error = new Error(`模型 ${key}/${oldId} 在 config 里有定义,不支持批量改名`);
@@ -1743,11 +2147,20 @@ class OpenClawBackend extends AgentBackend {
               error.status = 409;
               throw error;
             }
-            work.allow[newRef] = work.allow[oldRef] && typeof work.allow[oldRef] === "object" ? work.allow[oldRef] : {};
+            work.allow[newRef] =
+              work.allow[oldRef] && typeof work.allow[oldRef] === "object"
+                ? work.allow[oldRef]
+                : {};
             delete work.allow[oldRef];
             touchedAllow.add(oldRef);
             touchedAllow.add(newRef);
-            applyRefs(this._refRewrite(workParsed(), (ref) => ref === oldRef, () => newRef));
+            applyRefs(
+              this._refRewrite(
+                workParsed(),
+                (ref) => ref === oldRef,
+                () => newRef,
+              ),
+            );
             applyMetadata({
               policyMatch: (ref) => ref === oldRef,
               settingsMatch: (ref) => ref === oldRef,
@@ -1758,7 +2171,10 @@ class OpenClawBackend extends AgentBackend {
             const m = spec.model || {};
             const id = m.id;
             if (!id) throw new Error("缺少模型 id");
-            const entry = work.providers[key] && typeof work.providers[key] === "object" ? work.providers[key] : null;
+            const entry =
+              work.providers[key] && typeof work.providers[key] === "object"
+                ? work.providers[key]
+                : null;
             if (entry) {
               // config 型 provider:批量新增=config models 追加(条目形状与即时
               // 路径 _configOnlyUpsertModel 完全一致)+allowlist 登记
@@ -1783,8 +2199,9 @@ class OpenClawBackend extends AgentBackend {
               }
               return;
             }
-            const managed = this._localAuthKeyProviders().has(key)
-              || Object.keys(work.allow).some((ref) => ref.startsWith(`${key}/`));
+            const managed =
+              this._localAuthKeyProviders().has(key) ||
+              Object.keys(work.allow).some((ref) => ref.startsWith(`${key}/`));
             if (!managed) throw new Error(`provider ${key} 不存在，新建需提供 baseUrl`);
             const allowKey = `${key}/${id}`;
             if (allowKey in work.allow) return; // 已收敛
@@ -1821,7 +2238,8 @@ class OpenClawBackend extends AgentBackend {
         patchAgentModels[ref] = ref in work.allow ? work.allow[ref] : null;
       }
       const refs = {};
-      if (work.defaultsModel.primary !== orig.primary) refs.defaultsPrimary = work.defaultsModel.primary;
+      if (work.defaultsModel.primary !== orig.primary)
+        refs.defaultsPrimary = work.defaultsModel.primary;
       if (JSON.stringify(work.defaultsModel.fallbacks ?? null) !== orig.fallbacks) {
         refs.defaultsFallbacks = work.defaultsModel.fallbacks;
         replacePaths.add("agents.defaults.model.fallbacks");
@@ -1853,7 +2271,8 @@ class OpenClawBackend extends AgentBackend {
           const { data } = this._readRegistry();
           const prev = data.providers?.[key];
           const mirror = {
-            baseUrl: finalShape.baseUrl || (prev && typeof prev === "object" ? prev.baseUrl : "") || "",
+            baseUrl:
+              finalShape.baseUrl || (prev && typeof prev === "object" ? prev.baseUrl : "") || "",
             api: finalShape.api || (prev && typeof prev === "object" ? prev.api : undefined),
             models: finalShape.models,
           };
@@ -1864,7 +2283,11 @@ class OpenClawBackend extends AgentBackend {
         }
       }
     }
-    return { status: "applied", stage: "config-write", restartRequired: patchInfo ? patchInfo.restart !== false : true };
+    return {
+      status: "applied",
+      stage: "config-write",
+      restartRequired: patchInfo ? patchInfo.restart !== false : true,
+    };
   }
 
   /** 启动恢复只读回配置判定写入是否落盘；不重放（baseUrl/api 原文不入 journal）。 */
@@ -1874,43 +2297,74 @@ class OpenClawBackend extends AgentBackend {
     let parsed;
     try {
       ({ parsed } = await this._configSnapshot());
-      providers = parsed?.models?.providers && typeof parsed.models.providers === "object"
-        ? parsed.models.providers
-        : {};
+      providers =
+        parsed?.models?.providers && typeof parsed.models.providers === "object"
+          ? parsed.models.providers
+          : {};
     } catch {
-      return { status: "partial", code: "recovery_config_unreadable", stage: "recovery", retryable: true };
+      return {
+        status: "partial",
+        code: "recovery_config_unreadable",
+        stage: "recovery",
+        retryable: true,
+      };
     }
-    const provider = providers[entry.providerKey] && typeof providers[entry.providerKey] === "object"
-      ? providers[entry.providerKey]
-      : null;
+    const provider =
+      providers[entry.providerKey] && typeof providers[entry.providerKey] === "object"
+        ? providers[entry.providerKey]
+        : null;
     const models = Array.isArray(provider?.models) ? provider.models : [];
     const applied = { status: "applied", stage: "recovery" };
-    const notWritten = { status: "partial", code: "config_write_not_applied", stage: "recovery", retryable: true };
+    const notWritten = {
+      status: "partial",
+      code: "config_write_not_applied",
+      stage: "recovery",
+      retryable: true,
+    };
     switch (entry.kind) {
       case "update-provider":
         // config-write is recorded only after the whole provider/credential
         // mutation returns. Endpoint digests alone cannot prove a key write.
-        if (entry.stage !== "config-write" || entry.secretStep === "pending"
-          || !entry.providerDiff?.afterDigest) return notWritten;
+        if (
+          entry.stage !== "config-write" ||
+          entry.secretStep === "pending" ||
+          !entry.providerDiff?.afterDigest
+        )
+          return notWritten;
         if (entry.target?.provider && entry.target.provider !== entry.providerKey) {
-          return !provider && providerPublicDigest(providers[entry.target.provider]) === entry.providerDiff.afterDigest
-            ? applied : notWritten;
+          return !provider &&
+            providerPublicDigest(providers[entry.target.provider]) ===
+              entry.providerDiff.afterDigest
+            ? applied
+            : notWritten;
         }
-        return providerPublicDigest(provider) === entry.providerDiff.afterDigest ? applied : notWritten;
+        return providerPublicDigest(provider) === entry.providerDiff.afterDigest
+          ? applied
+          : notWritten;
       case "create":
       case "update": {
         const target = entry.fingerprints?.configOnlyTarget;
-        if (!target || !Array.isArray(target.modelFields) || !Array.isArray(target.providerFields)) return notWritten;
-        const visible = (readDefaultModelPolicyAllow(parsed) || []).includes(`${entry.providerKey}/${entry.target?.modelId}`);
+        if (!target || !Array.isArray(target.modelFields) || !Array.isArray(target.providerFields))
+          return notWritten;
+        const visible = (readDefaultModelPolicyAllow(parsed) || []).includes(
+          `${entry.providerKey}/${entry.target?.modelId}`,
+        );
         const digest = this._configOnlyModelTargetDigest(provider, entry.target?.modelId, target);
         if (!visible || digest !== target.digest) return notWritten;
         // A lost patch response can skip the local definition mirror. Rebuild it
         // from the verified config; it never carries the provider's credential.
-        if (provider) this._syncRegistryProvider(entry.providerKey, {
-          baseUrl: provider.baseUrl || "", api: provider.api || "openai-completions", models,
-        });
-        return { ...applied, restartRequired: entry.fingerprints?.configOnlyRestartRequired === true
-          || await this._pathsNeedRestart(["models.providers", "agents.defaults.modelPolicy"]) };
+        if (provider)
+          this._syncRegistryProvider(entry.providerKey, {
+            baseUrl: provider.baseUrl || "",
+            api: provider.api || "openai-completions",
+            models,
+          });
+        return {
+          ...applied,
+          restartRequired:
+            entry.fingerprints?.configOnlyRestartRequired === true ||
+            (await this._pathsNeedRestart(["models.providers", "agents.defaults.modelPolicy"])),
+        };
       }
       case "delete-model":
         if (!provider) return applied; // 删空连带删掉了 provider
@@ -1933,14 +2387,21 @@ class OpenClawBackend extends AgentBackend {
     }
     const bin = resolveOpenclawBin();
     await new Promise((resolve, reject) => {
-      execFile(bin, ["--no-color", "gateway", "restart"], { timeout: 90000 }, (err, stdout, stderr) => {
-        if (err) {
-          const error = new Error(`gateway restart 失败: ${String(stderr || err.message).slice(0, 200)}`);
-          error.code = "activation_restart_failed";
-          return reject(error);
-        }
-        resolve(stdout);
-      });
+      execFile(
+        bin,
+        ["--no-color", "gateway", "restart"],
+        { timeout: 90000 },
+        (err, stdout, stderr) => {
+          if (err) {
+            const error = new Error(
+              `gateway restart 失败: ${String(stderr || err.message).slice(0, 200)}`,
+            );
+            error.code = "activation_restart_failed";
+            return reject(error);
+          }
+          resolve(stdout);
+        },
+      );
     });
     // 重启断开的 WS 由懒重连自愈；显式推进代际，避免旧连接的 runtime 能力缓存残留。
     this._advanceModelRuntimeGeneration();
@@ -1957,7 +2418,8 @@ class OpenClawBackend extends AgentBackend {
     try {
       const cli = this._localRuntimeScope.cli(["--version"]);
       const result = spawnSync(cli.file, cli.args, {
-        env: cli.env, cwd: cli.cwd,
+        env: cli.env,
+        cwd: cli.cwd,
         encoding: "utf8",
         timeout: 10000,
       });
@@ -1985,11 +2447,16 @@ class OpenClawBackend extends AgentBackend {
   _runModelAuthCli(args, options = {}) {
     // Read-only inventory can use the private runtime. Credential writes require
     // the Service/Worker transaction and must never escape through this CLI.
-    if (this._localRuntimeScope.isManaged()
-      && !(Array.isArray(args) && args[0] === "models" && args[1] === "auth" && args[2] === "list")) {
-      return Promise.reject(Object.assign(new Error("App 管理的 OpenClaw 凭据必须通过受管模型事务修改"), {
-        code: "managed_model_transaction_required", status: 409,
-      }));
+    if (
+      this._localRuntimeScope.isManaged() &&
+      !(Array.isArray(args) && args[0] === "models" && args[1] === "auth" && args[2] === "list")
+    ) {
+      return Promise.reject(
+        Object.assign(new Error("App 管理的 OpenClaw 凭据必须通过受管模型事务修改"), {
+          code: "managed_model_transaction_required",
+          status: 409,
+        }),
+      );
     }
     const secret = typeof options.stdin === "string" ? options.stdin : "";
     const safeError = (message, code = "auth_cli_failed") => {
@@ -2002,61 +2469,84 @@ class OpenClawBackend extends AgentBackend {
       let child;
       try {
         const cli = this._localRuntimeScope.cli(["--no-color", ...args]);
-        child = execFile(cli.file, cli.args, {
-          env: cli.env, cwd: cli.cwd,
-          encoding: "utf8",
-          timeout: 90000,
-          maxBuffer: 1024 * 1024,
-        }, (error, stdout, stderr) => {
-          if (error) {
-            let detail = String(stderr || "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-            if (secret) detail = detail.split(secret).join("[redacted]");
-            const message = error.killed
-              ? "OpenClaw 授权命令超时"
-              : detail ? `OpenClaw 授权命令失败：${detail.slice(-400)}` : "OpenClaw 授权命令失败";
-            reject(safeError(message, error.killed ? "auth_cli_timeout" : "auth_cli_failed"));
-            return;
-          }
-          if (options.json === true) {
-            try {
-              resolve(JSON.parse(stdout));
-            } catch {
-              reject(safeError("OpenClaw 授权命令返回了无效 JSON"));
+        child = execFile(
+          cli.file,
+          cli.args,
+          {
+            env: cli.env,
+            cwd: cli.cwd,
+            encoding: "utf8",
+            timeout: 90000,
+            maxBuffer: 1024 * 1024,
+          },
+          (error, stdout, stderr) => {
+            if (error) {
+              let detail = String(stderr || "")
+                // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+                .replace(/[\u0000-\u001f\u007f]+/g, " ")
+                .trim();
+              if (secret) detail = detail.split(secret).join("[redacted]");
+              const message = error.killed
+                ? "OpenClaw 授权命令超时"
+                : detail
+                  ? `OpenClaw 授权命令失败：${detail.slice(-400)}`
+                  : "OpenClaw 授权命令失败";
+              reject(safeError(message, error.killed ? "auth_cli_timeout" : "auth_cli_failed"));
+              return;
             }
-            return;
-          }
-          resolve({});
-        });
+            if (options.json === true) {
+              try {
+                resolve(JSON.parse(stdout));
+              } catch {
+                reject(safeError("OpenClaw 授权命令返回了无效 JSON"));
+              }
+              return;
+            }
+            resolve({});
+          },
+        );
       } catch {
         reject(safeError("OpenClaw 授权命令无法启动"));
         return;
       }
-      child.stdin?.on("error", () => { /* callback owns the result */ });
+      child.stdin?.on("error", () => {
+        /* callback owns the result */
+      });
       child.stdin?.end(secret ? `${secret}\n` : "");
     });
   }
 
   _modelAuthAgentIds() {
-    if (Array.isArray(this._modelAuthAgentIdsOverride) && this._modelAuthAgentIdsOverride.length > 0) {
+    if (
+      Array.isArray(this._modelAuthAgentIdsOverride) &&
+      this._modelAuthAgentIdsOverride.length > 0
+    ) {
       return [...new Set(this._modelAuthAgentIdsOverride)];
     }
     const home = this._localStateRoot();
     const config = JSON.parse(fs.readFileSync(this._localConfigPath(), "utf8"));
     const ids = readCanonicalAgentEntries(config).map((agent) => agent.id);
-    return ids.includes("main") ? ["main", ...ids.filter((id) => id !== "main")] : ids.length ? ids : ["main"];
+    return ids.includes("main")
+      ? ["main", ...ids.filter((id) => id !== "main")]
+      : ids.length
+        ? ids
+        : ["main"];
   }
 
   _modelAuthAgentId() {
     try {
       return this._modelAuthAgentIds()[0];
-    } catch { /* CLI 的 main owner 作为兼容回退 */ }
+    } catch {
+      /* CLI 的 main owner 作为兼容回退 */
+    }
     return "main";
   }
 
   async _loadCanonicalAuthProfiles(agentId = this._modelAuthAgentId()) {
-    const result = await this._runModelAuthCli([
-      "models", "auth", "list", "--agent", agentId, "--json",
-    ], { json: true });
+    const result = await this._runModelAuthCli(
+      ["models", "auth", "list", "--agent", agentId, "--json"],
+      { json: true },
+    );
     if (!result || !Array.isArray(result.profiles)) {
       const error = new Error("OpenClaw 授权列表响应格式不兼容");
       error.code = "auth_cli_invalid_response";
@@ -2075,7 +2565,8 @@ class OpenClawBackend extends AgentBackend {
       };
       if (typeof profile.label === "string" && profile.label) row.label = profile.label;
       if (typeof profile.email === "string" && profile.email) row.email = profile.email;
-      if (typeof profile.displayName === "string" && profile.displayName) row.displayName = profile.displayName;
+      if (typeof profile.displayName === "string" && profile.displayName)
+        row.displayName = profile.displayName;
       const expires = typeof profile.expiresAt === "string" ? Date.parse(profile.expiresAt) : NaN;
       if (Number.isFinite(expires) && expires > 0) row.expires = expires;
       return [row];
@@ -2089,8 +2580,10 @@ class OpenClawBackend extends AgentBackend {
 
   _authProfilesPath() {
     const root = this._localStateRoot();
-    return (!this._localRuntimeScope.isManaged() && this._authProfilesPathOverride)
-      || path.join(root, "agents", "auth-profiles.json");
+    return (
+      (!this._localRuntimeScope.isManaged() && this._authProfilesPathOverride) ||
+      path.join(root, "agents", "auth-profiles.json")
+    );
   }
 
   _readAuthProfiles() {
@@ -2126,7 +2619,11 @@ class OpenClawBackend extends AgentBackend {
       const db = path.join(agentsDir, name, "agent", "openclaw-agent.sqlite");
       if (!fs.existsSync(db)) continue;
       try {
-        const read = spawnSync("sqlite3", [db, "SELECT store_json FROM auth_profile_store WHERE store_key='primary';"], { encoding: "utf8", timeout: 10000 });
+        const read = spawnSync(
+          "sqlite3",
+          [db, "SELECT store_json FROM auth_profile_store WHERE store_key='primary';"],
+          { encoding: "utf8", timeout: 10000 },
+        );
         if (read.status !== 0) continue;
         const raw = String(read.stdout || "").trim();
         if (!raw) continue;
@@ -2137,13 +2634,16 @@ class OpenClawBackend extends AgentBackend {
           entry.agents.push(name);
           byId.set(id, entry);
         }
-      } catch { /* 单库损坏跳过 */ }
+      } catch {
+        /* 单库损坏跳过 */
+      }
     }
     return byId;
   }
 
   async listModelAuthProfiles() {
-    if (this._localRuntimeScope.isManaged()) return { supported: false, reason: "managed-model-transaction", profiles: [] };
+    if (this._localRuntimeScope.isManaged())
+      return { supported: false, reason: "managed-model-transaction", profiles: [] };
     if (!this._isLocalGateway()) return { supported: false, reason: "remote", profiles: [] };
     if (await this._usesGatewayCredentialRpc()) {
       return { supported: true, profiles: await this._listAuthProfilesViaGateway() };
@@ -2172,7 +2672,11 @@ class OpenClawBackend extends AgentBackend {
     }));
     for (const [id, entry] of agentProfiles) {
       if (storeIds.has(id)) continue;
-      profiles.push({ ...toRow(id, entry.profile), source: "agents", agentCount: entry.agents.length });
+      profiles.push({
+        ...toRow(id, entry.profile),
+        source: "agents",
+        agentCount: entry.agents.length,
+      });
     }
     return { supported: true, profiles };
   }
@@ -2195,7 +2699,9 @@ class OpenClawBackend extends AgentBackend {
         if (agentId === agentIds[0]) profiles = rows;
         const existing = rows.find((profile) => profile.id === id);
         if (existing && existing.type !== "api_key") {
-          const error = new Error(`${agentId} 的 ${id} 是 ${existing.type} 类型授权,不能用 API Key 覆盖;请先删除后用 CLI 重新授权`);
+          const error = new Error(
+            `${agentId} 的 ${id} 是 ${existing.type} 类型授权,不能用 API Key 覆盖;请先删除后用 CLI 重新授权`,
+          );
           error.code = "auth_type_mismatch";
           error.status = 409;
           throw error;
@@ -2203,10 +2709,20 @@ class OpenClawBackend extends AgentBackend {
       }
       for (const agentId of agentIds) {
         try {
-          await this._runModelAuthCli([
-            "models", "auth", "paste-api-key", "--provider", provider, "--profile-id", id,
-            "--agent", agentId,
-          ], { stdin: key });
+          await this._runModelAuthCli(
+            [
+              "models",
+              "auth",
+              "paste-api-key",
+              "--provider",
+              provider,
+              "--profile-id",
+              id,
+              "--agent",
+              agentId,
+            ],
+            { stdin: key },
+          );
         } catch (error) {
           error.message = `OpenClaw 凭据尚未同步到 Agent ${agentId}：${error.message}`;
           throw error;
@@ -2222,7 +2738,9 @@ class OpenClawBackend extends AgentBackend {
     if (!data.profiles || typeof data.profiles !== "object") data.profiles = {};
     const existing = data.profiles[id];
     if (existing && existing.type && existing.type !== "api_key") {
-      const error = new Error(`${id} 是 ${existing.type} 类型授权,不能用 API Key 覆盖;请先删除后用 CLI 重新授权`);
+      const error = new Error(
+        `${id} 是 ${existing.type} 类型授权,不能用 API Key 覆盖;请先删除后用 CLI 重新授权`,
+      );
       error.code = "auth_type_mismatch";
       error.status = 409;
       throw error;
@@ -2236,7 +2754,10 @@ class OpenClawBackend extends AgentBackend {
 
   async setModelAuthProfileKey(providerKey, apiKey) {
     if (this._modelChangeAdapter?.configurationSemantics === "native-config") {
-      throw Object.assign(new Error("请通过模型协调器保存凭据"), { code: "model_change_required", status: 409 });
+      throw Object.assign(new Error("请通过模型协调器保存凭据"), {
+        code: "model_change_required",
+        status: 409,
+      });
     }
     this._assertLegacyConfigOnly();
     if (!this._isLocalGateway()) {
@@ -2246,8 +2767,15 @@ class OpenClawBackend extends AgentBackend {
       throw error;
     }
     if (await this._usesGatewayCredentialRpc()) {
-      const { profileId, restartRequired } = await this._saveProviderApiKeyViaGateway(providerKey, apiKey);
-      return { ok: true, id: profileId, activation: restartRequired ? { kind: "gateway_restart", available: true } : null };
+      const { profileId, restartRequired } = await this._saveProviderApiKeyViaGateway(
+        providerKey,
+        apiKey,
+      );
+      return {
+        ok: true,
+        id: profileId,
+        activation: restartRequired ? { kind: "gateway_restart", available: true } : null,
+      };
     }
     const id = await this._writeAuthProfileKey(providerKey, apiKey);
     return { ok: true, id, activation: { kind: "gateway_restart", available: true } };
@@ -2256,7 +2784,10 @@ class OpenClawBackend extends AgentBackend {
   /** 清除 provider 的全部 API Key（Provider 卡片「清除 Key」）；OAuth/Token 授权不动。 */
   async clearModelAuthProviderKeys(providerKey) {
     if (this._modelChangeAdapter?.configurationSemantics === "native-config") {
-      throw Object.assign(new Error("请通过模型协调器清除凭据"), { code: "model_change_required", status: 409 });
+      throw Object.assign(new Error("请通过模型协调器清除凭据"), {
+        code: "model_change_required",
+        status: 409,
+      });
     }
     this._assertLegacyConfigOnly();
     if (!this._isLocalGateway()) {
@@ -2269,7 +2800,12 @@ class OpenClawBackend extends AgentBackend {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(provider)) throw new Error("provider 非法");
     if (await this._usesGatewayCredentialRpc()) {
       const { removed, restartRequired } = await this._clearProviderApiKeysViaGateway(provider);
-      return { ok: true, provider, removed, activation: restartRequired ? { kind: "gateway_restart", available: true } : null };
+      return {
+        ok: true,
+        provider,
+        removed,
+        activation: restartRequired ? { kind: "gateway_restart", available: true } : null,
+      };
     }
     // 旧版网关没有官方凭据 RPC：沿用按 `<provider>:default` 删除的原语义。
     return { ...(await this.deleteModelAuthProfile(`${provider}:default`)), provider };
@@ -2284,11 +2820,16 @@ class OpenClawBackend extends AgentBackend {
 
   /** 本机非受管网关且 hello 声明了官方凭据 RPC 才走 RPC；远程、受管与旧网关路径不变。 */
   async _usesGatewayCredentialRpc() {
-    if (this._gatewayCredentialRpcOverride !== undefined) return this._gatewayCredentialRpcOverride === true;
+    if (this._gatewayCredentialRpcOverride !== undefined)
+      return this._gatewayCredentialRpcOverride === true;
     if (this._localRuntimeScope.isManaged() || !this._isLocalGateway()) return false;
     // 声明过这些方法的网关断线后先重连；从未握手（网关一直不可达）时不主动建连，沿用旧通道。
     if (!this._gatewayHello && this._gatewayCredentialRpcSeen) {
-      try { await this._connect(); } catch { return false; }
+      try {
+        await this._connect();
+      } catch {
+        return false;
+      }
     }
     return GATEWAY_CREDENTIAL_RPC_METHODS.every((method) => this.hasGatewayMethod(method));
   }
@@ -2296,7 +2837,11 @@ class OpenClawBackend extends AgentBackend {
   /** 某 Agent 在官方 models.authStatus 视角下的全部凭据行；鉴权快照未就绪时返回 null。 */
   async _gatewayAuthProfileRows(agentId) {
     await this._connect();
-    const status = await this.request("models.authStatus", { agentId }, GATEWAY_CREDENTIAL_RPC_TIMEOUT_MS);
+    const status = await this.request(
+      "models.authStatus",
+      { agentId },
+      GATEWAY_CREDENTIAL_RPC_TIMEOUT_MS,
+    );
     if (status?.unavailable || !Array.isArray(status?.providers)) return null;
     const rows = [];
     for (const provider of status.providers) {
@@ -2311,7 +2856,9 @@ class OpenClawBackend extends AgentBackend {
           source: typeof profile.source === "string" ? profile.source : null,
           logoutSupported: profile.logoutSupported === true,
           ...(typeof profile.email === "string" && profile.email ? { email: profile.email } : {}),
-          ...(typeof profile.displayName === "string" && profile.displayName ? { displayName: profile.displayName } : {}),
+          ...(typeof profile.displayName === "string" && profile.displayName
+            ? { displayName: profile.displayName }
+            : {}),
           ...(Number(profile.expiry?.at) > 0 ? { expires: Number(profile.expiry.at) } : {}),
         });
       }
@@ -2321,11 +2868,17 @@ class OpenClawBackend extends AgentBackend {
 
   /** Provider-wide public Key state, read only from this Gateway's roster. */
   async _nativeProviderApiKeys(config) {
-    const ids = readCanonicalAgentEntries(config).map(agent => agent.id);
-    const views = await Promise.all((ids.length ? ids : ["main"]).map(async agentId => {
-      try { return await this._gatewayAuthProfileRows(agentId); } catch { return null; }
-    }));
-    const rows = views.flatMap(view => view || []);
+    const ids = readCanonicalAgentEntries(config).map((agent) => agent.id);
+    const views = await Promise.all(
+      (ids.length ? ids : ["main"]).map(async (agentId) => {
+        try {
+          return await this._gatewayAuthProfileRows(agentId);
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const rows = views.flatMap((view) => view || []);
     const profiles = new Map();
     for (const row of rows) {
       if (row.type !== "api_key") continue;
@@ -2333,12 +2886,14 @@ class OpenClawBackend extends AgentBackend {
       if (!profiles.has(key)) profiles.set(key, new Set());
       profiles.get(key).add(row.profileId);
     }
-    return { rows, profiles, unavailable: views.some(view => view === null) };
+    return { rows, profiles, unavailable: views.some((view) => view === null) };
   }
 
   /** authStatus 按存储 provider 名分组，别名行用 `<provider>:` 前缀兜底归集。 */
   _gatewayRowsForProvider(rows, provider) {
-    return (rows || []).filter((row) => row.provider === provider || row.profileId.startsWith(`${provider}:`));
+    return (rows || []).filter(
+      (row) => row.provider === provider || row.profileId.startsWith(`${provider}:`),
+    );
   }
 
   /** 本进程刚经官方 RPC 改过凭据：失效本地缓存，并让随后的读回不再强刷。 */
@@ -2349,32 +2904,41 @@ class OpenClawBackend extends AgentBackend {
     this._canonicalKeyDigests = null;
   }
 
-  noteCredentialMutation() { this._noteGatewayCredentialMutation(); }
+  noteCredentialMutation() {
+    this._noteGatewayCredentialMutation();
+  }
 
   _gatewayCredentialRecentlyMutated() {
-    return Number.isFinite(this._credentialRpcMutatedAt)
-      && Date.now() - this._credentialRpcMutatedAt < CREDENTIAL_RPC_FRESH_WINDOW_MS;
+    return (
+      Number.isFinite(this._credentialRpcMutatedAt) &&
+      Date.now() - this._credentialRpcMutatedAt < CREDENTIAL_RPC_FRESH_WINDOW_MS
+    );
   }
 
   /** 与官方 listModelAuthProfiles 的 CLI 版同形：owner 视角的凭据摘要，绝不含密钥。 */
   async _listAuthProfilesViaGateway() {
     const rows = await this._gatewayAuthProfileRows(this._modelAuthAgentId());
     if (rows === null) {
-      throw Object.assign(new Error("OpenClaw 授权状态暂不可用，请稍后刷新"), { code: "auth_status_unavailable", status: 503 });
+      throw Object.assign(new Error("OpenClaw 授权状态暂不可用，请稍后刷新"), {
+        code: "auth_status_unavailable",
+        status: 503,
+      });
     }
     const seen = new Set();
     return rows.flatMap((row) => {
       if (seen.has(row.profileId)) return [];
       seen.add(row.profileId);
-      return [{
-        id: row.profileId,
-        provider: row.provider,
-        type: row.type,
-        source: "canonical",
-        ...(row.displayName ? { label: row.displayName, displayName: row.displayName } : {}),
-        ...(row.email ? { email: row.email } : {}),
-        ...(row.expires ? { expires: row.expires } : {}),
-      }];
+      return [
+        {
+          id: row.profileId,
+          provider: row.provider,
+          type: row.type,
+          source: "canonical",
+          ...(row.displayName ? { label: row.displayName, displayName: row.displayName } : {}),
+          ...(row.email ? { email: row.email } : {}),
+          ...(row.expires ? { expires: row.expires } : {}),
+        },
+      ];
     });
   }
 
@@ -2407,11 +2971,19 @@ class OpenClawBackend extends AgentBackend {
     };
     // 各 Agent 的凭据视图一次并行读完再写：写 owner 不改其它 Agent 的本地覆盖，
     // 逐个穿插读会给每次保存多加一轮网关往返（真机 10 个 Agent 各 0.05–18s）。
-    const views = await Promise.all(agentIds.map((agentId) => this._gatewayAuthProfileRows(agentId)));
+    const views = await Promise.all(
+      agentIds.map((agentId) => this._gatewayAuthProfileRows(agentId)),
+    );
     const saved = await mutate("models.authSetApiKey", { provider, apiKey: key, agentId: owner });
-    const profileId = typeof saved?.profileId === "string" && saved.profileId.trim() ? saved.profileId.trim() : null;
+    const profileId =
+      typeof saved?.profileId === "string" && saved.profileId.trim()
+        ? saved.profileId.trim()
+        : null;
     if (!profileId) {
-      throw Object.assign(new Error("OpenClaw 未返回已保存的凭据 profile"), { code: "auth_rpc_invalid_response", status: 502 });
+      throw Object.assign(new Error("OpenClaw 未返回已保存的凭据 profile"), {
+        code: "auth_rpc_invalid_response",
+        status: 502,
+      });
     }
     for (const [index, agentId] of agentIds.entries()) {
       const rows = views[index];
@@ -2422,10 +2994,16 @@ class OpenClawBackend extends AgentBackend {
         }
         continue;
       }
-      const apiKeys = this._gatewayRowsForProvider(rows, provider).filter((row) => row.type === "api_key");
+      const apiKeys = this._gatewayRowsForProvider(rows, provider).filter(
+        (row) => row.type === "api_key",
+      );
       if (connection) {
-        const stale = apiKeys.filter((row) => row.profileId !== profileId && row.logoutSupported
-          && (agentId === owner || row.source === "saved"));
+        const stale = apiKeys.filter(
+          (row) =>
+            row.profileId !== profileId &&
+            row.logoutSupported &&
+            (agentId === owner || row.source === "saved"),
+        );
         for (const [storedProvider, ids] of groupProfileIds(stale)) {
           await mutate("models.authLogout", { provider: storedProvider, agentId, profileIds: ids });
         }
@@ -2449,18 +3027,27 @@ class OpenClawBackend extends AgentBackend {
     let removed = 0;
     let restartRequired = false;
     const logout = async (params) => {
-      const result = await this.request("models.authLogout", params, GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS);
+      const result = await this.request(
+        "models.authLogout",
+        params,
+        GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS,
+      );
       this._noteGatewayCredentialMutation();
       restartRequired ||= typeof result?.warning === "string" && Boolean(result.warning.trim());
     };
     // 与保存同理：先并行读全部视图。非 owner 只删自己库里的 saved 行，owner 先删
     // 共享库，读取时刻不影响要删的集合。
-    const views = await Promise.all(agentIds.map((agentId) => this._gatewayAuthProfileRows(agentId)));
+    const views = await Promise.all(
+      agentIds.map((agentId) => this._gatewayAuthProfileRows(agentId)),
+    );
     for (const [index, agentId] of agentIds.entries()) {
       const rows = views[index];
       if (rows === null) {
         if (agentId === owner) {
-          throw Object.assign(new Error("OpenClaw 授权状态暂不可用，请稍后重试"), { code: "auth_status_unavailable", status: 503 });
+          throw Object.assign(new Error("OpenClaw 授权状态暂不可用，请稍后重试"), {
+            code: "auth_status_unavailable",
+            status: 503,
+          });
         }
         // 清单未知时不猜 profile：清掉该 Agent 能看到的全部 API Key（共享的已在 owner 一轮删除）。
         if (!wanted) {
@@ -2468,9 +3055,12 @@ class OpenClawBackend extends AgentBackend {
         }
         continue;
       }
-      const targets = this._gatewayRowsForProvider(rows, provider).filter((row) => row.logoutSupported
-        && (wanted ? wanted.has(row.profileId) : row.type === "api_key")
-        && (agentId === owner || row.source === "saved"));
+      const targets = this._gatewayRowsForProvider(rows, provider).filter(
+        (row) =>
+          row.logoutSupported &&
+          (wanted ? wanted.has(row.profileId) : row.type === "api_key") &&
+          (agentId === owner || row.source === "saved"),
+      );
       for (const [storedProvider, ids] of groupProfileIds(targets)) {
         await logout({ provider: storedProvider, agentId, profileIds: ids });
         removed += ids.length;
@@ -2486,8 +3076,10 @@ class OpenClawBackend extends AgentBackend {
 
   _registryPath() {
     const root = this._localStateRoot();
-    return (!this._localRuntimeScope.isManaged() && this._registryPathOverride)
-      || path.join(root, "agents", "models.json");
+    return (
+      (!this._localRuntimeScope.isManaged() && this._registryPathOverride) ||
+      path.join(root, "agents", "models.json")
+    );
   }
 
   _readRegistry() {
@@ -2499,7 +3091,8 @@ class OpenClawBackend extends AgentBackend {
         return { file, data: parsed };
       }
     } catch (err) {
-      if (err?.code !== "ENOENT") throw new Error(`agents/models.json 读取失败: ${err?.message || err}`);
+      if (err?.code !== "ENOENT")
+        throw new Error(`agents/models.json 读取失败: ${err?.message || err}`);
     }
     return { file, data: { providers: {} } };
   }
@@ -2547,7 +3140,8 @@ class OpenClawBackend extends AgentBackend {
         if (!fs.existsSync(file)) continue;
         try {
           const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-          const target = parsed?.providers && typeof parsed.providers === "object" ? parsed.providers : parsed;
+          const target =
+            parsed?.providers && typeof parsed.providers === "object" ? parsed.providers : parsed;
           if (target && typeof target === "object" && providerKey in target) {
             fs.copyFileSync(file, `${file}.bak`);
             delete target[providerKey];
@@ -2585,7 +3179,11 @@ class OpenClawBackend extends AgentBackend {
       const db = path.join(agentsDir, name, "agent", "openclaw-agent.sqlite");
       if (!fs.existsSync(db)) continue;
       try {
-        const read = spawnSync("sqlite3", [db, "SELECT store_json FROM auth_profile_store WHERE store_key='primary';"], { encoding: "utf8", timeout: 10000 });
+        const read = spawnSync(
+          "sqlite3",
+          [db, "SELECT store_json FROM auth_profile_store WHERE store_key='primary';"],
+          { encoding: "utf8", timeout: 10000 },
+        );
         if (read.status !== 0) throw new Error(read.stderr || `sqlite3 exit ${read.status}`);
         const raw = String(read.stdout || "").trim();
         const store = raw ? JSON.parse(raw) : { version: 1, profiles: {} };
@@ -2596,9 +3194,10 @@ class OpenClawBackend extends AgentBackend {
         } else {
           store.profiles[profileId] = cred;
         }
-        const sql = "INSERT INTO auth_profile_store(store_key, store_json, updated_at) VALUES('primary', '"
-          + JSON.stringify(store).replace(/'/g, "''")
-          + `', ${Date.now()}) ON CONFLICT(store_key) DO UPDATE SET store_json=excluded.store_json, updated_at=excluded.updated_at;`;
+        const sql =
+          "INSERT INTO auth_profile_store(store_key, store_json, updated_at) VALUES('primary', '" +
+          JSON.stringify(store).replace(/'/g, "''") +
+          `', ${Date.now()}) ON CONFLICT(store_key) DO UPDATE SET store_json=excluded.store_json, updated_at=excluded.updated_at;`;
         const write = spawnSync("sqlite3", [db, sql], { encoding: "utf8", timeout: 10000 });
         if (write.status !== 0) throw new Error(write.stderr || `sqlite3 exit ${write.status}`);
       } catch (err) {
@@ -2642,9 +3241,12 @@ class OpenClawBackend extends AgentBackend {
 
   async _loadLocalAuthKeyProfiles({ refresh = true } = {}) {
     if (!this._isLocalGateway()) return new Map();
-    if (this._usesCanonicalModelAuthCli() && (refresh
-      || !Array.isArray(this._canonicalAuthProfiles)
-      || this._canonicalAuthProfilesAgent !== this._modelAuthAgentId())) {
+    if (
+      this._usesCanonicalModelAuthCli() &&
+      (refresh ||
+        !Array.isArray(this._canonicalAuthProfiles) ||
+        this._canonicalAuthProfilesAgent !== this._modelAuthAgentId())
+    ) {
       await this._loadCanonicalAuthProfiles();
     }
     return this._localAuthKeyProfiles();
@@ -2668,13 +3270,21 @@ class OpenClawBackend extends AgentBackend {
       // the Gateway has already rebuilt its auth snapshot, so skip the forced
       // provider-usage refresh (it costs ~10s), like the official Control UI.
       const forceRefresh = !this._gatewayCredentialRecentlyMutated();
-      const status = await this.request("models.authStatus", { agentId, ...(forceRefresh ? { refresh: true } : {}) }, 20000);
+      const status = await this.request(
+        "models.authStatus",
+        { agentId, ...(forceRefresh ? { refresh: true } : {}) },
+        20000,
+      );
       if (status?.unavailable || !Array.isArray(status?.providers)) {
         throw new Error("OpenClaw auth status unavailable");
       }
       profiles = new Map();
       for (const provider of status.providers) {
-        if (typeof provider?.provider !== "string" || !provider.provider.trim() || !Array.isArray(provider.profiles)) {
+        if (
+          typeof provider?.provider !== "string" ||
+          !provider.provider.trim() ||
+          !Array.isArray(provider.profiles)
+        ) {
           throw new Error("OpenClaw auth status incompatible");
         }
         for (const profile of provider.profiles) {
@@ -2693,7 +3303,10 @@ class OpenClawBackend extends AgentBackend {
       // fallback strict: a failed read must not become an empty/stale key list.
       profiles = await this._loadLocalAuthKeyProfiles({ refresh: true });
     }
-    if (identity === JSON.stringify({ ...this.getModelRuntimeIdentity(), agentId: this._modelAuthAgentId() })) {
+    if (
+      identity ===
+      JSON.stringify({ ...this.getModelRuntimeIdentity(), agentId: this._modelAuthAgentId() })
+    ) {
       this._endpointAuthKeyProfiles = { identity, profiles };
     }
     return profiles;
@@ -2713,23 +3326,43 @@ class OpenClawBackend extends AgentBackend {
       if (this._modelChangeAdapter?.configurationSemantics === "native-config") {
         const agentId = this._modelAuthAgentId();
         const rows = await this._gatewayAuthProfileRows(agentId);
-        const owned = rows?.find(row => row.profileId === id);
-        if (!owned) throw Object.assign(new Error("授权 profile 不存在"), { code: "auth_profile_not_found", status: 404 });
-        const receipt = await this.request("models.authLogout", { provider: owned.provider, agentId, profileIds: [id] }, GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS);
+        const owned = rows?.find((row) => row.profileId === id);
+        if (!owned)
+          throw Object.assign(new Error("授权 profile 不存在"), {
+            code: "auth_profile_not_found",
+            status: 404,
+          });
+        const receipt = await this.request(
+          "models.authLogout",
+          { provider: owned.provider, agentId, profileIds: [id] },
+          GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS,
+        );
         this._noteGatewayCredentialMutation();
-        return { ok: true, id, activation: null, ...(receipt?.warning ? { warning: "凭据已移除，网关刷新尚未完成" } : {}) };
+        return {
+          ok: true,
+          id,
+          activation: null,
+          ...(receipt?.warning ? { warning: "凭据已移除，网关刷新尚未完成" } : {}),
+        };
       }
       // 官方 models.authLogout 需要凭据的存储 provider 名，从 owner 视角的清单里取。
-      const owned = (await this._gatewayAuthProfileRows(this._modelAuthAgentId()) || [])
-        .find((row) => row.profileId === id);
+      const owned = ((await this._gatewayAuthProfileRows(this._modelAuthAgentId())) || []).find(
+        (row) => row.profileId === id,
+      );
       if (!owned) {
         const error = new Error(`授权 profile ${id} 不存在`);
         error.code = "auth_profile_not_found";
         error.status = 404;
         throw error;
       }
-      const { restartRequired } = await this._clearProviderApiKeysViaGateway(owned.provider, { profileIds: [id] });
-      return { ok: true, id, activation: restartRequired ? { kind: "gateway_restart", available: true } : null };
+      const { restartRequired } = await this._clearProviderApiKeysViaGateway(owned.provider, {
+        profileIds: [id],
+      });
+      return {
+        ok: true,
+        id,
+        activation: restartRequired ? { kind: "gateway_restart", available: true } : null,
+      };
     }
     if (this._usesCanonicalModelAuthCli()) {
       const profiles = await this._loadCanonicalAuthProfiles();
@@ -2766,7 +3399,9 @@ class OpenClawBackend extends AgentBackend {
     const owner = this._modelAuthAgentId();
     await this._runModelAuthCli(["models", "auth", "logout", profileId, "--yes", "--agent", owner]);
     if (Array.isArray(this._canonicalAuthProfiles)) {
-      this._canonicalAuthProfiles = this._canonicalAuthProfiles.filter((profile) => profile.id !== profileId);
+      this._canonicalAuthProfiles = this._canonicalAuthProfiles.filter(
+        (profile) => profile.id !== profileId,
+      );
     }
   }
 
@@ -2776,7 +3411,9 @@ class OpenClawBackend extends AgentBackend {
     const read = (f) => {
       try {
         return JSON.parse(fs.readFileSync(path.join(__dirname, "data", f), "utf8"));
-      } catch { return null; }
+      } catch {
+        return null;
+      }
     };
     const gen = read("openclaw-provider-catalog.json");
     const manual = read("openclaw-provider-manual.json");
@@ -2789,7 +3426,10 @@ class OpenClawBackend extends AgentBackend {
     for (const [id, p] of Object.entries(gen?.providers || {})) {
       const m = manual?.providers?.[id] || {};
       providers[id] = {
-        ...p, builtin: true, label: m.label || p.label || id, getKeyUrl: m.getKeyUrl || null,
+        ...p,
+        builtin: true,
+        label: m.label || p.label || id,
+        getKeyUrl: m.getKeyUrl || null,
         // 端点：生成快照优先，manual 兜底（R371——openrouter/xai 这类端点写死在上游
         // 插件代码里、快照抽不到的家，manual 补官方文档明载的固定地址，给「检测」
         // 按钮当探测目标；同 Hermes 本地带 hermes-endpoints.ts 的先例）。
@@ -2797,8 +3437,10 @@ class OpenClawBackend extends AgentBackend {
         // 该家验 Key 的专用探针 path（如 openrouter 的 /key——它的 /models 公开，
         // 坏 key 也 200，拿去当检测会假阳性）。数据位，不是代码特判。
         keyProbePath: m.keyProbePath || null,
-        classified: Array.isArray(p.keyMethods), declared: p.declared === true,
-        aliasOf: p.aliasOf || null, scopes: Array.isArray(p.scopes) ? p.scopes : [],
+        classified: Array.isArray(p.keyMethods),
+        declared: p.declared === true,
+        aliasOf: p.aliasOf || null,
+        scopes: Array.isArray(p.scopes) ? p.scopes : [],
         keyMethods: Array.isArray(p.keyMethods) ? p.keyMethods : [],
       };
     }
@@ -2809,8 +3451,15 @@ class OpenClawBackend extends AgentBackend {
     for (const [id, m] of Object.entries(manual?.providers || {})) {
       if (id.startsWith("__") || providers[id]) continue;
       providers[id] = {
-        builtin: false, label: m.label || id, icon: null, baseUrl: null, api: null,
-        envKeys: [], defaultModels: [], oauth: [], getKeyUrl: m.getKeyUrl || null,
+        builtin: false,
+        label: m.label || id,
+        icon: null,
+        baseUrl: null,
+        api: null,
+        envKeys: [],
+        defaultModels: [],
+        oauth: [],
+        getKeyUrl: m.getKeyUrl || null,
       };
     }
     this._provCatalogCache = { providers };
@@ -2824,64 +3473,130 @@ class OpenClawBackend extends AgentBackend {
     const generation = this._connectionGeneration;
     const assertCurrent = () => {
       if (!this._endpointGuard.isCurrent(binding) || generation !== this._connectionGeneration) {
-        throw Object.assign(new Error("OpenClaw 连接已变化，请刷新登录状态后重试"), { code: "auth_scope_changed", status: 409 });
+        throw Object.assign(new Error("OpenClaw 连接已变化，请刷新登录状态后重试"), {
+          code: "auth_scope_changed",
+          status: 409,
+        });
       }
     };
-    const configured = readCanonicalAgentEntries(parsed).map(agent => agent.id);
+    const configured = readCanonicalAgentEntries(parsed).map((agent) => agent.id);
     const agentIds = configured.length ? configured : ["main"];
     // main 的 saved 行也可能来自共享库，先处理它，随后跳过其它 Agent 的 inherited 行。
-    agentIds.sort((a, b) => a === "main" ? -1 : b === "main" ? 1 : 0);
-    const views = await Promise.all(agentIds.map(async agentId => {
-      const params = { agentId, refresh: true };
-      let status = includeQuota
-        ? await this.request("models.authStatus", { ...params, refreshUsage: true }, 8_000).catch(() => null) : null;
-      if (!status || status.unavailable) {
-        assertCurrent();
-        status = await this.request("models.authStatus", params, GATEWAY_CREDENTIAL_RPC_TIMEOUT_MS);
-      }
-      if (status?.unavailable || !Array.isArray(status?.providers) || status.providers.some(provider =>
-        typeof provider?.provider !== "string" || !provider.provider.trim() || !Array.isArray(provider.profiles)
-        || provider.profiles.some(profile => typeof profile?.profileId !== "string" || !profile.profileId.trim()
-          || (profile.type === "oauth" && profile.logoutSupported === true
-            && !["saved", "inherited", "config", "external"].includes(profile.source))))) {
-        throw Object.assign(new Error("OpenClaw 授权状态暂不可用，请稍后刷新"), { code: "auth_status_unavailable", status: 503 });
-      }
-      const rows = status.providers.flatMap(provider => {
-        const scopeFor = profile => {
-          const email = profile.type === "oauth" ? quotaAccountName(profile.email) : null;
-          if (!email || !binding.url) return undefined;
-          return quotaScopeDigest("openclaw", binding.url, agentId, provider.provider, profile.profileId, email);
-        };
-        const usage = includeQuota ? provider.usage : null;
-        const owner = usage && provider.profiles.find(profile => profile.type === "oauth"
-          && profile.profileId === usage.authProfileId);
-        const balance = owner && !usage.error && Array.isArray(usage.billing) && usage.billing.find(entry =>
-          entry?.type === "balance" && Number.isFinite(entry.amount) && entry.amount > 0
-          && ["credits", "USD", "CNY"].includes(entry.unit));
-        const windows = owner && !usage.error && Array.isArray(usage.windows) ? usage.windows : [];
-        const quota = owner && (windows.length || balance || usage.error)
-          ? quotaSnapshot(windows.slice(0, MAX_WINDOWS).map(window => ({
-            label: [window?.groupLabel, window?.label].filter(part => typeof part === "string").join(" · "),
-            usedPercent: window?.usedPercent,
-            resetsAt: window?.resetAt,
-          })), { accountName: owner.email, quotaScope: scopeFor(owner),
-            credits: balance ? { kind: "balance", amount: balance.amount, unit: balance.unit } : undefined })
-          : undefined;
-        return provider.profiles.map(profile => ({
-          ...profile, provider: provider.provider, expiry: profile.expiry ?? provider.expiry,
-          quotaScope: scopeFor(profile),
-          quota: profile === owner ? quota : undefined,
-        }));
-      });
-      return { agentId, rows };
-    }));
+    agentIds.sort((a, b) => (a === "main" ? -1 : b === "main" ? 1 : 0));
+    const views = await Promise.all(
+      agentIds.map(async (agentId) => {
+        const params = { agentId, refresh: true };
+        let status = includeQuota
+          ? await this.request("models.authStatus", { ...params, refreshUsage: true }, 8_000).catch(
+              () => null,
+            )
+          : null;
+        if (!status || status.unavailable) {
+          assertCurrent();
+          status = await this.request(
+            "models.authStatus",
+            params,
+            GATEWAY_CREDENTIAL_RPC_TIMEOUT_MS,
+          );
+        }
+        if (
+          status?.unavailable ||
+          !Array.isArray(status?.providers) ||
+          status.providers.some(
+            (provider) =>
+              typeof provider?.provider !== "string" ||
+              !provider.provider.trim() ||
+              !Array.isArray(provider.profiles) ||
+              provider.profiles.some(
+                (profile) =>
+                  typeof profile?.profileId !== "string" ||
+                  !profile.profileId.trim() ||
+                  (profile.type === "oauth" &&
+                    profile.logoutSupported === true &&
+                    !["saved", "inherited", "config", "external"].includes(profile.source)),
+              ),
+          )
+        ) {
+          throw Object.assign(new Error("OpenClaw 授权状态暂不可用，请稍后刷新"), {
+            code: "auth_status_unavailable",
+            status: 503,
+          });
+        }
+        const rows = status.providers.flatMap((provider) => {
+          const scopeFor = (profile) => {
+            const email = profile.type === "oauth" ? quotaAccountName(profile.email) : null;
+            if (!email || !binding.url) return undefined;
+            return quotaScopeDigest(
+              "openclaw",
+              binding.url,
+              agentId,
+              provider.provider,
+              profile.profileId,
+              email,
+            );
+          };
+          const usage = includeQuota ? provider.usage : null;
+          const owner =
+            usage &&
+            provider.profiles.find(
+              (profile) => profile.type === "oauth" && profile.profileId === usage.authProfileId,
+            );
+          const balance =
+            owner &&
+            !usage.error &&
+            Array.isArray(usage.billing) &&
+            usage.billing.find(
+              (entry) =>
+                entry?.type === "balance" &&
+                Number.isFinite(entry.amount) &&
+                entry.amount > 0 &&
+                ["credits", "USD", "CNY"].includes(entry.unit),
+            );
+          const windows =
+            owner && !usage.error && Array.isArray(usage.windows) ? usage.windows : [];
+          const quota =
+            owner && (windows.length || balance || usage.error)
+              ? quotaSnapshot(
+                  windows.slice(0, MAX_WINDOWS).map((window) => ({
+                    label: [window?.groupLabel, window?.label]
+                      .filter((part) => typeof part === "string")
+                      .join(" · "),
+                    usedPercent: window?.usedPercent,
+                    resetsAt: window?.resetAt,
+                  })),
+                  {
+                    accountName: owner.email,
+                    quotaScope: scopeFor(owner),
+                    credits: balance
+                      ? { kind: "balance", amount: balance.amount, unit: balance.unit }
+                      : undefined,
+                  },
+                )
+              : undefined;
+          return provider.profiles.map((profile) => ({
+            ...profile,
+            provider: provider.provider,
+            expiry: profile.expiry ?? provider.expiry,
+            quotaScope: scopeFor(profile),
+            quota: profile === owner ? quota : undefined,
+          }));
+        });
+        return { agentId, rows };
+      }),
+    );
     assertCurrent();
     return { views, authProfiles: parsed.auth?.profiles || {}, assertCurrent };
   }
 
   _oauthProfileForProvider(rows, id) {
-    const profiles = this._gatewayRowsForProvider(rows, id).filter(profile => profile.type === "oauth");
-    return profiles.find(profile => profile.status === "ok" || profile.status === "expiring") || profiles[0] || null;
+    const profiles = this._gatewayRowsForProvider(rows, id).filter(
+      (profile) => profile.type === "oauth",
+    );
+    return (
+      profiles.find((profile) => profile.status === "ok" || profile.status === "expiring") ||
+      profiles[0] ||
+      null
+    );
   }
 
   /** OAuth 登录卡：目录 + 全部 Agent 的实时状态；不可用不能当作已登出。 */
@@ -2890,14 +3605,16 @@ class OpenClawBackend extends AgentBackend {
     const oauthIds = Object.keys(catalog).filter((id) => catalog[id].oauth.length > 0);
     if (!oauthIds.length) return { providers: [], profiles: [] };
     const { views, authProfiles } = await this._oauthAuthSnapshot();
-    const statusRows = views.flatMap(view => view.rows);
+    const statusRows = views.flatMap((view) => view.rows);
     const cliRunnable = this._isLocalGateway();
     const providers = oauthIds.sort().map((id) => {
       const cat = catalog[id];
       const best = this._oauthProfileForProvider(statusRows, id);
       // 摘要只取当前选中 profile 的身份，不借用同 provider 另一账号的 email。
-      const email = best?.email || authProfiles[best?.profileId]?.email
-        || (best?.profileId ? String(best.profileId).split(":").pop() : null);
+      const email =
+        best?.email ||
+        authProfiles[best?.profileId]?.email ||
+        (best?.profileId ? String(best.profileId).split(":").pop() : null);
       const loggedIn = !!best && (best.status === "ok" || best.status === "expiring");
       return {
         id,
@@ -2909,7 +3626,9 @@ class OpenClawBackend extends AgentBackend {
         disconnectHint: null,
         disconnectCommand: null,
         disconnectable: true,
-        ...(loggedIn ? { canReadQuota: true, ...(best.quotaScope ? { quotaScope: best.quotaScope } : {}) } : {}),
+        ...(loggedIn
+          ? { canReadQuota: true, ...(best.quotaScope ? { quotaScope: best.quotaScope } : {}) }
+          : {}),
         status: {
           loggedIn,
           source: best?.type || null,
@@ -2917,9 +3636,7 @@ class OpenClawBackend extends AgentBackend {
           // error 会盖过 UI 本地化的 oauthRowExpired 文案，过期态由 expiresAt 驱动。
           sourceLabel: null,
           tokenPreview: loggedIn ? email : null,
-          expiresAt: best?.expiry?.at
-            ? new Date(best.expiry.at).toISOString()
-            : null,
+          expiresAt: best?.expiry?.at ? new Date(best.expiry.at).toISOString() : null,
           hasRefreshToken: false,
           error: null,
         },
@@ -2931,9 +3648,13 @@ class OpenClawBackend extends AgentBackend {
 
   async getOAuthProviderQuota(providerId) {
     const catalog = this._providerCatalogSnapshot().providers;
-    if (!Object.hasOwn(catalog, providerId) || !catalog[providerId].oauth.length) return { status: "unsupported" };
+    if (!Object.hasOwn(catalog, providerId) || !catalog[providerId].oauth.length)
+      return { status: "unsupported" };
     const { views } = await this._oauthAuthSnapshot({ includeQuota: true });
-    const profile = this._oauthProfileForProvider(views.flatMap(view => view.rows), providerId);
+    const profile = this._oauthProfileForProvider(
+      views.flatMap((view) => view.rows),
+      providerId,
+    );
     if (!profile || !["ok", "expiring"].includes(profile.status)) return { status: "unsupported" };
     return profile.quota ?? { status: "unsupported" };
   }
@@ -2948,8 +3669,9 @@ class OpenClawBackend extends AgentBackend {
     const warnings = [];
     // 全部视图成功读完再写；共享行只删一次，同名的 Agent 本地覆盖仍逐个处理。
     for (const { agentId, rows } of views) {
-      const targets = this._gatewayRowsForProvider(rows, id).filter(row => {
-        if (row.type !== "oauth" || row.logoutSupported !== true || row.source === "external") return false;
+      const targets = this._gatewayRowsForProvider(rows, id).filter((row) => {
+        if (row.type !== "oauth" || row.logoutSupported !== true || row.source === "external")
+          return false;
         if (agentId !== "main" && row.source === "saved") return true;
         const key = JSON.stringify([row.provider, row.profileId]);
         if (shared.has(key)) return false;
@@ -2960,17 +3682,25 @@ class OpenClawBackend extends AgentBackend {
         assertCurrent();
         let result;
         try {
-          result = await this.request("models.authLogout", { provider, agentId, profileIds }, GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS);
+          result = await this.request(
+            "models.authLogout",
+            { provider, agentId, profileIds },
+            GATEWAY_CREDENTIAL_MUTATION_TIMEOUT_MS,
+          );
         } finally {
           // 结果未知也不复用旧凭据快照；绝不自动重放可能已成功的删除。
           this._noteGatewayCredentialMutation();
         }
         assertCurrent();
-        if (!Array.isArray(result?.removedProfiles) || profileIds.some(profile => !result.removedProfiles.includes(profile))) {
+        if (
+          !Array.isArray(result?.removedProfiles) ||
+          profileIds.some((profile) => !result.removedProfiles.includes(profile))
+        ) {
           throw new Error("OpenClaw 断开结果未确认，请刷新登录状态后再检查");
         }
         removedProfiles.push(...result.removedProfiles);
-        if (typeof result.warning === "string" && result.warning.trim()) warnings.push(`${agentId}: ${result.warning}`);
+        if (typeof result.warning === "string" && result.warning.trim())
+          warnings.push(`${agentId}: ${result.warning}`);
       }
     }
     if (removedProfiles.length) {
@@ -2978,14 +3708,25 @@ class OpenClawBackend extends AgentBackend {
       const after = await this._oauthAuthSnapshot();
       assertCurrent();
       for (const { agentId, rows } of after.views) {
-        const remaining = this._gatewayRowsForProvider(rows, id).filter(row => row.type === "oauth");
-        if (remaining.some(row => row.logoutSupported === true)) warnings.push(`${agentId}: 仍有已保存的 OAuth 登录，请刷新后检查`);
-        if (remaining.some(row => row.logoutSupported !== true && ["ok", "expiring"].includes(row.status))) {
+        const remaining = this._gatewayRowsForProvider(rows, id).filter(
+          (row) => row.type === "oauth",
+        );
+        if (remaining.some((row) => row.logoutSupported === true))
+          warnings.push(`${agentId}: 仍有已保存的 OAuth 登录，请刷新后检查`);
+        if (
+          remaining.some(
+            (row) => row.logoutSupported !== true && ["ok", "expiring"].includes(row.status),
+          )
+        ) {
           warnings.push(`${agentId}: 仍有外部管理的登录，请在对应 CLI 中退出`);
         }
       }
     }
-    return { ok: removedProfiles.length > 0, removedProfiles, ...(warnings.length ? { warnings } : {}) };
+    return {
+      ok: removedProfiles.length > 0,
+      removedProfiles,
+      ...(warnings.length ? { warnings } : {}),
+    };
   }
 
   /**
@@ -3018,7 +3759,9 @@ class OpenClawBackend extends AgentBackend {
         throw err;
       }
     }
-    const error = new Error("网关正在应用上一次配置变更(热重载/写入限流),本次写入未成功,请稍候重试");
+    const error = new Error(
+      "网关正在应用上一次配置变更(热重载/写入限流),本次写入未成功,请稍候重试",
+    );
     error.code = "config_write_conflict";
     if (lastErr) error.cause = lastErr;
     throw error;
@@ -3044,31 +3787,39 @@ class OpenClawBackend extends AgentBackend {
         const home = this._localStateRoot();
         const cfg = JSON.parse(fs.readFileSync(this._localConfigPath(), "utf8"));
         if (cfg?.env?.vars && typeof cfg.env.vars === "object") plainVars = cfg.env.vars;
-      } catch { /* 摘要缺席不影响列表 */ }
+      } catch {
+        /* 摘要缺席不影响列表 */
+      }
     }
-    return Object.keys(vars).sort().map((key) => {
-      const plain = typeof plainVars?.[key] === "string" ? plainVars[key] : null;
-      return {
-        key,
-        isSet: true,
-        redactedValue: plain ? mask(plain) : null,
-        description: "",
-        url: null,
-        category: "tool",
-        isPassword: true,
-        advanced: false,
-        custom: true,
-      };
-    });
+    return Object.keys(vars)
+      .sort()
+      .map((key) => {
+        const plain = typeof plainVars?.[key] === "string" ? plainVars[key] : null;
+        return {
+          key,
+          isSet: true,
+          redactedValue: plain ? mask(plain) : null,
+          description: "",
+          url: null,
+          category: "tool",
+          isPassword: true,
+          advanced: false,
+          custom: true,
+        };
+      });
   }
 
   /** 写 env.vars.<KEY>（env 段 reloadKind=restart → 返回 activation 提示重启生效）。 */
   async setEnvVar(key, value) {
     const k = String(key || "").trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(k)) throw new Error("变量名只能是字母/数字/下划线/连字符，且不能以数字开头");
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(k))
+      throw new Error("变量名只能是字母/数字/下划线/连字符，且不能以数字开头");
     if (typeof value !== "string" || !value.trim()) throw new Error("缺少变量值");
     const { restart } = await this._patchConfigRaw({ env: { vars: { [k]: value } } }, ["env"]);
-    return { ok: true, activation: restart ? { kind: "gateway_restart", available: this._isLocalGateway() } : null };
+    return {
+      ok: true,
+      activation: restart ? { kind: "gateway_restart", available: this._isLocalGateway() } : null,
+    };
   }
 
   /** 删 env.vars.<KEY>（RFC7386 null 删键）。 */
@@ -3076,7 +3827,10 @@ class OpenClawBackend extends AgentBackend {
     const k = String(key || "").trim();
     if (!k) throw new Error("缺少变量名");
     const { restart } = await this._patchConfigRaw({ env: { vars: { [k]: null } } }, ["env"]);
-    return { ok: true, activation: restart ? { kind: "gateway_restart", available: this._isLocalGateway() } : null };
+    return {
+      ok: true,
+      activation: restart ? { kind: "gateway_restart", available: this._isLocalGateway() } : null,
+    };
   }
 
   /** env.vars 明文（本机直读磁盘；config.get 只有脱敏哨兵）。 */
@@ -3102,29 +3856,45 @@ class OpenClawBackend extends AgentBackend {
     let cfg = {};
     try {
       cfg = JSON.parse(fs.readFileSync(this._localConfigPath(), "utf8"));
-    } catch { /* 读不到磁盘按无摘要处理（目录照常） */ }
+    } catch {
+      /* 读不到磁盘按无摘要处理（目录照常） */
+    }
     if (this._usesCanonicalModelAuthCli()) {
       const agentId = this._modelAuthAgentId();
       const identity = JSON.stringify({ ...this.getModelRuntimeIdentity(), agentId, home });
-      if (!refresh && this._canonicalKeyDigests?.identity === identity) return this._canonicalKeyDigests.digests;
-      if (this._canonicalKeyDigestsInFlight?.identity === identity) return this._canonicalKeyDigestsInFlight.promise;
+      if (!refresh && this._canonicalKeyDigests?.identity === identity)
+        return this._canonicalKeyDigests.digests;
+      if (this._canonicalKeyDigestsInFlight?.identity === identity)
+        return this._canonicalKeyDigestsInFlight.promise;
       const promise = (async () => {
         try {
           const sdk = this._localRuntimeScope.sdkPath();
-          const digests = await readCanonicalKeyDigests({ sdk, home, agentId,
-            configPath: this._localConfigPath(), execution: this._localRuntimeScope.node([]) });
+          const digests = await readCanonicalKeyDigests({
+            sdk,
+            home,
+            agentId,
+            configPath: this._localConfigPath(),
+            execution: this._localRuntimeScope.node([]),
+          });
           this._canonicalKeyDigests = { identity, digests };
           return digests;
-        } catch { return new Map(projectKeyDigests(cfg)); }
+        } catch {
+          return new Map(projectKeyDigests(cfg));
+        }
       })();
       this._canonicalKeyDigestsInFlight = { identity, promise };
-      try { return await promise; }
-      finally {
-        if (this._canonicalKeyDigestsInFlight?.promise === promise) this._canonicalKeyDigestsInFlight = null;
+      try {
+        return await promise;
+      } finally {
+        if (this._canonicalKeyDigestsInFlight?.promise === promise)
+          this._canonicalKeyDigestsInFlight = null;
       }
     }
-    try { return new Map(projectKeyDigests(cfg, this._readAuthProfiles().data)); }
-    catch { return new Map(projectKeyDigests(cfg)); }
+    try {
+      return new Map(projectKeyDigests(cfg, this._readAuthProfiles().data));
+    } catch {
+      return new Map(projectKeyDigests(cfg));
+    }
   }
 
   /**
@@ -3168,19 +3938,31 @@ class OpenClawBackend extends AgentBackend {
       e.status = 503;
       throw e;
     }
-    const cfgProviders = parsed?.models?.providers && typeof parsed.models.providers === "object"
-      ? parsed.models.providers : {};
-    const authProfiles = parsed?.auth?.profiles && typeof parsed.auth.profiles === "object"
-      ? parsed.auth.profiles : {};
+    const cfgProviders =
+      parsed?.models?.providers && typeof parsed.models.providers === "object"
+        ? parsed.models.providers
+        : {};
+    const authProfiles =
+      parsed?.auth?.profiles && typeof parsed.auth.profiles === "object"
+        ? parsed.auth.profiles
+        : {};
     const nativeConfig = this._modelChangeAdapter?.configurationSemantics === "native-config";
     let nativeAuth = null;
-    const authProviderSet = new Set(Object.values(authProfiles).map((v) => v?.provider).filter(Boolean));
+    const authProviderSet = new Set(
+      Object.values(authProfiles)
+        .map((v) => v?.provider)
+        .filter(Boolean),
+    );
     // 可清除 = 该 provider 有 API Key 型凭据：旧版固定 `<id>:default`，官方
     // models.authSetApiKey 新建的是 `<id>:manual`；OAuth/Token 登录不在此列。
-    const apiKeyAuthProviderSet = new Set(Object.entries(authProfiles).flatMap(([profileId, value]) => {
-      const provider = value?.provider;
-      return provider && (profileId === `${provider}:default` || value?.mode === "api_key") ? [provider] : [];
-    }));
+    const apiKeyAuthProviderSet = new Set(
+      Object.entries(authProfiles).flatMap(([profileId, value]) => {
+        const provider = value?.provider;
+        return provider && (profileId === `${provider}:default` || value?.mode === "api_key")
+          ? [provider]
+          : [];
+      }),
+    );
     // config 的 auth.profiles 只是可选元数据：凭据只在凭据库里（CLI 迁移、登出清掉
     // 元数据）时也照样生效。官方页面按 models.authStatus 判定，这里并入 owner 视图。
     if (nativeConfig) {
@@ -3188,11 +3970,13 @@ class OpenClawBackend extends AgentBackend {
       for (const row of nativeAuth.rows) authProviderSet.add(row.provider);
     } else if (await this._usesGatewayCredentialRpc()) {
       try {
-        for (const row of await this._gatewayAuthProfileRows(this._modelAuthAgentId()) || []) {
+        for (const row of (await this._gatewayAuthProfileRows(this._modelAuthAgentId())) || []) {
           authProviderSet.add(row.provider);
           if (row.type === "api_key") apiKeyAuthProviderSet.add(row.provider);
         }
-      } catch { /* 读不到凭据状态时保留 config 视图 */ }
+      } catch {
+        /* 读不到凭据状态时保留 config 视图 */
+      }
     }
     const keyDigests = nativeConfig ? new Map() : await this._localKeyDigests();
     const managed = this._localRuntimeScope.isManaged();
@@ -3204,90 +3988,169 @@ class OpenClawBackend extends AgentBackend {
       canCreate = capabilities?.supported === true && capabilities.create === true;
       canUpdateProvider = capabilities?.supported === true && capabilities.updateProvider === true;
       canManageCredentials = nativeConfig ? capabilities?.credentialManagement === true : true;
-    } catch { /* adapter 不可用时继续检查 config-only 能力 */ }
+    } catch {
+      /* adapter 不可用时继续检查 config-only 能力 */
+    }
     if (!canUpdateProvider) {
       try {
         const capabilities = await this.getModelConfigWriteCapabilities();
-        canCreate = canCreate || capabilities?.supported === true && capabilities.create === true;
-        canUpdateProvider = capabilities?.supported === true && capabilities.updateProvider === true;
-      } catch { /* 两条能力链都不可读时 fail-closed */ }
+        canCreate = canCreate || (capabilities?.supported === true && capabilities.create === true);
+        canUpdateProvider =
+          capabilities?.supported === true && capabilities.updateProvider === true;
+      } catch {
+        /* 两条能力链都不可读时 fail-closed */
+      }
     }
     // 三源并集：快照目录 ∪ config ∪ auth 存储（key 只进过 auth-profiles 的 provider
     // ——如 `openclaw models auth paste-api-key` 配的——也要在目录里可见可管）。
-    const ids = new Set([...Object.keys(catalog), ...Object.keys(cfgProviders), ...authProviderSet]);
+    const ids = new Set([
+      ...Object.keys(catalog),
+      ...Object.keys(cfgProviders),
+      ...authProviderSet,
+    ]);
     const providers = [...ids].sort().flatMap((id) => {
       const cat = catalog[id] || null;
       const cfg = cfgProviders[id] || null;
-      const emptyShell = cat && !cfg
-        && !cat.envKeys.length && !cat.oauth.length && !cat.baseUrl && !cat.defaultModels.length;
+      const emptyShell =
+        cat &&
+        !cfg &&
+        !cat.envKeys.length &&
+        !cat.oauth.length &&
+        !cat.baseUrl &&
+        !cat.defaultModels.length;
       if (emptyShell) return [];
       const keyInConfig = !!(cfg && cfg.apiKey); // 哨兵/SecretRef/字符串皆真值
       const keyInAuth = authProviderSet.has(id);
       const nativeApiKey = Boolean(nativeAuth?.profiles.get(id.toLowerCase())?.size);
       // 用户已在 config/auth 里配过的一律放行——分类再对也不能把用户配好的东西藏起来
       if (!cfg && !keyInAuth && this._outOfDirectoryScope(cat)) return [];
-      if (nativeConfig && !cfg && !keyInAuth && cat?.builtin && cat.classified && !cat.keyMethods.includes("api-key")) return [];
-      const nativeKeyEditable = canManageCredentials && (!cat?.builtin || !cat.classified || cat.keyMethods.includes("api-key"));
-      const defaultModelId = typeof cat?.defaultModels?.[0]?.id === "string"
-        && cat.defaultModels[0].id.trim() && cat.defaultModels[0].id.length <= 256
-        && !/[\u0000-\u001f\u007f]/u.test(cat.defaultModels[0].id)
-        ? cat.defaultModels[0].id.trim() : null;
+      if (
+        nativeConfig &&
+        !cfg &&
+        !keyInAuth &&
+        cat?.builtin &&
+        cat.classified &&
+        !cat.keyMethods.includes("api-key")
+      )
+        return [];
+      const nativeKeyEditable =
+        canManageCredentials &&
+        (!cat?.builtin || !cat.classified || cat.keyMethods.includes("api-key"));
+      const defaultModelId =
+        typeof cat?.defaultModels?.[0]?.id === "string" &&
+        cat.defaultModels[0].id.trim() &&
+        cat.defaultModels[0].id.length <= 256 &&
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+        !/[\u0000-\u001f\u007f]/u.test(cat.defaultModels[0].id)
+          ? cat.defaultModels[0].id.trim()
+          : null;
       // Existing providers may use OpenClaw's documented implicit API. A new
       // catalog entry needs an explicit protocol and a real catalog model ID.
-      const api = managed && cfg ? cfg.api || "openai-completions" : (cfg?.api || cat?.api) ?? null;
+      const api =
+        managed && cfg ? cfg.api || "openai-completions" : ((cfg?.api || cat?.api) ?? null);
       const hasCreateMetadata = defaultModelId !== null && OPENCLAW_MODEL_APIS.includes(api);
-      const endpoint = managed && cfg ? cfg.baseUrl : typeof cfg?.baseUrl === "string" ? cfg.baseUrl : cat?.baseUrl;
+      const endpoint =
+        managed && cfg
+          ? cfg.baseUrl
+          : typeof cfg?.baseUrl === "string"
+            ? cfg.baseUrl
+            : cat?.baseUrl;
       let hasEndpoint = false;
       try {
         const url = new URL(endpoint);
-        hasEndpoint = typeof endpoint === "string" && endpoint.length <= 4096
-          && endpoint === endpoint.trim() && ["http:", "https:"].includes(url.protocol)
-          && Boolean(url.hostname) && !url.username && !url.password && !url.search && !url.hash;
-      } catch { /* No arbitrary endpoint can be invented for a catalog entry. */ }
-      const editable = cfg ? canUpdateProvider && hasEndpoint && OPENCLAW_MODEL_APIS.includes(api)
+        hasEndpoint =
+          typeof endpoint === "string" &&
+          endpoint.length <= 4096 &&
+          endpoint === endpoint.trim() &&
+          ["http:", "https:"].includes(url.protocol) &&
+          Boolean(url.hostname) &&
+          !url.username &&
+          !url.password &&
+          !url.search &&
+          !url.hash;
+      } catch {
+        /* No arbitrary endpoint can be invented for a catalog entry. */
+      }
+      const editable = cfg
+        ? canUpdateProvider && hasEndpoint && OPENCLAW_MODEL_APIS.includes(api)
         : canCreate && hasCreateMetadata && hasEndpoint;
-      const editReason = !(cfg ? canUpdateProvider : canCreate) ? "transaction_unavailable"
-        : !OPENCLAW_MODEL_APIS.includes(api) || !cfg && !hasCreateMetadata ? "provider_metadata_required"
-          : !hasEndpoint ? "endpoint_required" : null;
-      return [{
-        id,
-        label: cat?.label || id,
-        logoKey: id,
-        getKeyUrl: cat?.getKeyUrl || null,
-        // Managed keys always use model-change; an absent provider is created
-        // only from exact catalog endpoint/protocol/model metadata.
-        inConfig: !!cfg,
-        api,
-        ...(nativeConfig ? { writeMode: "native-config",
-          configRevision,
-        } : managed ? { writeMode: "managed-model-change" } : {}),
-        baseUrl: {
-          value: typeof cfg?.baseUrl === "string" ? cfg.baseUrl : null,
-          defaultValue: cat?.baseUrl ?? null,
-          editable: nativeConfig ? canUpdateProvider && OPENCLAW_MODEL_APIS.includes(api) : managed ? (cfg ? canUpdateProvider && OPENCLAW_MODEL_APIS.includes(api) : canCreate && hasCreateMetadata) : true,
+      const editReason = !(cfg ? canUpdateProvider : canCreate)
+        ? "transaction_unavailable"
+        : !OPENCLAW_MODEL_APIS.includes(api) || (!cfg && !hasCreateMetadata)
+          ? "provider_metadata_required"
+          : !hasEndpoint
+            ? "endpoint_required"
+            : null;
+      return [
+        {
+          id,
+          label: cat?.label || id,
+          logoKey: id,
+          getKeyUrl: cat?.getKeyUrl || null,
+          // Managed keys always use model-change; an absent provider is created
+          // only from exact catalog endpoint/protocol/model metadata.
+          inConfig: !!cfg,
+          api,
+          ...(nativeConfig
+            ? { writeMode: "native-config", configRevision }
+            : managed
+              ? { writeMode: "managed-model-change" }
+              : {}),
+          baseUrl: {
+            value: typeof cfg?.baseUrl === "string" ? cfg.baseUrl : null,
+            defaultValue: cat?.baseUrl ?? null,
+            editable: nativeConfig
+              ? canUpdateProvider && OPENCLAW_MODEL_APIS.includes(api)
+              : managed
+                ? cfg
+                  ? canUpdateProvider && OPENCLAW_MODEL_APIS.includes(api)
+                  : canCreate && hasCreateMetadata
+                : true,
+          },
+          key: {
+            configured: keyInConfig || (nativeConfig ? nativeApiKey : keyInAuth),
+            ...(nativeConfig ? { statusUnknown: nativeAuth.unavailable } : {}),
+            clearable: nativeConfig
+              ? nativeKeyEditable && (keyInConfig || nativeApiKey || nativeAuth.unavailable)
+              : keyInConfig
+                ? managed
+                  ? editable
+                  : canUpdateProvider
+                : keyInAuth && !managed && this._isLocalGateway() && apiKeyAuthProviderSet.has(id),
+            source: keyInConfig
+              ? "config"
+              : (nativeConfig ? nativeApiKey : keyInAuth)
+                ? "auth-profile"
+                : null,
+            ...(nativeConfig
+              ? {
+                  editable: nativeKeyEditable,
+                  editReason: nativeKeyEditable ? null : "transaction_unavailable",
+                }
+              : managed
+                ? { editable, editReason }
+                : {}),
+            // 本机才有摘要；远程 null → UI 退化显示「已设置」
+            redacted: keyDigests.get(id) ?? null,
+          },
+          // 检测按钮的专用探针 path（见 manual 的 keyProbePath；null = 探 /models）
+          keyProbePath: cat?.keyProbePath ?? null,
+          configured: !!cfg || keyInAuth,
+          // 自定义 = 不在 OpenClaw 插件目录（生成快照）里的条目：用户 config 自建
+          // provider、paste-api-key 进 auth 的目录外家、manual 补元数据的常见家。
+          custom: cat?.builtin !== true,
+          modelsCount: Array.isArray(cfg?.models)
+            ? cfg.models.length
+            : cat?.defaultModels?.length || 0,
+          // Null is an actual metadata gap; managed creation never fabricates a model.
+          defaultModelId: managed ? defaultModelId : (cat?.defaultModels?.[0]?.id ?? null),
+          oauth: (cat?.oauth || []).map(({ choiceId, method, label }) => ({
+            choiceId,
+            method,
+            label,
+          })),
         },
-        key: {
-          configured: keyInConfig || (nativeConfig ? nativeApiKey : keyInAuth),
-          ...(nativeConfig ? { statusUnknown: nativeAuth.unavailable } : {}),
-          clearable: nativeConfig ? nativeKeyEditable && (keyInConfig || nativeApiKey || nativeAuth.unavailable) : keyInConfig
-            ? managed ? editable : canUpdateProvider
-            : keyInAuth && !managed && this._isLocalGateway() && apiKeyAuthProviderSet.has(id),
-          source: keyInConfig ? "config" : ((nativeConfig ? nativeApiKey : keyInAuth) ? "auth-profile" : null),
-          ...(nativeConfig ? { editable: nativeKeyEditable, editReason: nativeKeyEditable ? null : "transaction_unavailable" } : managed ? { editable, editReason } : {}),
-          // 本机才有摘要；远程 null → UI 退化显示「已设置」
-          redacted: keyDigests.get(id) ?? null,
-        },
-        // 检测按钮的专用探针 path（见 manual 的 keyProbePath；null = 探 /models）
-        keyProbePath: cat?.keyProbePath ?? null,
-        configured: !!cfg || keyInAuth,
-        // 自定义 = 不在 OpenClaw 插件目录（生成快照）里的条目：用户 config 自建
-        // provider、paste-api-key 进 auth 的目录外家、manual 补元数据的常见家。
-        custom: cat?.builtin !== true,
-        modelsCount: Array.isArray(cfg?.models) ? cfg.models.length : (cat?.defaultModels?.length || 0),
-        // Null is an actual metadata gap; managed creation never fabricates a model.
-        defaultModelId: managed ? defaultModelId : cat?.defaultModels?.[0]?.id ?? null,
-        oauth: (cat?.oauth || []).map(({ choiceId, method, label }) => ({ choiceId, method, label })),
-      }];
+      ];
     });
     return { supported: true, providers };
   }
@@ -3303,7 +4166,9 @@ class OpenClawBackend extends AgentBackend {
     // Normal loads and key edits query fresh Gateway metadata. Model-only save
     // readback can reuse it while still reading fresh endpoint configuration.
     const [authState, keyDigests] = await Promise.all([
-      nativeDraft ? this._nativeProviderApiKeys(parsed) : this._loadEndpointAuthKeyProfiles({ refresh: refreshAuth }),
+      nativeDraft
+        ? this._nativeProviderApiKeys(parsed)
+        : this._loadEndpointAuthKeyProfiles({ refresh: refreshAuth }),
       nativeDraft ? new Map() : this._localKeyDigests({ refresh: refreshAuth }),
     ]);
     const authKeyProfiles = nativeDraft ? authState.profiles : authState;
@@ -3317,21 +4182,31 @@ class OpenClawBackend extends AgentBackend {
       canRenameProvider = capabilities?.supported === true && capabilities.renameProvider === true;
       canUpdateProvider = capabilities?.supported === true && capabilities.updateProvider === true;
       canManageCredentials = nativeDraft ? capabilities?.credentialManagement === true : true;
-    } catch { /* 完整能力不可读时继续检查 config-only 能力 */ }
+    } catch {
+      /* 完整能力不可读时继续检查 config-only 能力 */
+    }
     if (!canUpdateProvider) {
       try {
         const capabilities = await this.getModelConfigWriteCapabilities();
-        canRenameProvider = capabilities?.supported === true && capabilities.renameProvider === true;
-        canUpdateProvider = capabilities?.supported === true && capabilities.updateProvider === true;
-      } catch { /* 两条能力链都不可读时 fail-closed，不影响只读列表 */ }
+        canRenameProvider =
+          capabilities?.supported === true && capabilities.renameProvider === true;
+        canUpdateProvider =
+          capabilities?.supported === true && capabilities.updateProvider === true;
+      } catch {
+        /* 两条能力链都不可读时 fail-closed，不影响只读列表 */
+      }
     }
 
-    const providers = parsed?.models?.providers && typeof parsed.models.providers === "object"
-      ? parsed.models.providers
-      : {};
+    const providers =
+      parsed?.models?.providers && typeof parsed.models.providers === "object"
+        ? parsed.models.providers
+        : {};
     const primaryHolders = [
       { ref: parsed?.agents?.defaults?.model?.primary, isDefault: true },
-      ...readCanonicalAgentEntries(parsed).map((agent) => ({ ref: agent.model?.primary, agentId: agent.id })),
+      ...readCanonicalAgentEntries(parsed).map((agent) => ({
+        ref: agent.model?.primary,
+        agentId: agent.id,
+      })),
     ];
     const modelOwners = new Map();
     for (const [providerId, value] of Object.entries(providers)) {
@@ -3347,13 +4222,19 @@ class OpenClawBackend extends AgentBackend {
       const baseUrl = typeof provider.baseUrl === "string" ? provider.baseUrl.trim() : "";
       try {
         const url = new URL(baseUrl);
-        if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password) {
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          !url.hostname ||
+          url.username ||
+          url.password
+        ) {
           return [];
         }
       } catch {
         return [];
       }
-      if (!Array.isArray(provider.models) || (!nativeDraft && provider.models.length === 0)) return [];
+      if (!Array.isArray(provider.models) || (!nativeDraft && provider.models.length === 0))
+        return [];
       if (catalog[id]?.builtin === true) return [];
 
       const models = provider.models
@@ -3366,44 +4247,69 @@ class OpenClawBackend extends AgentBackend {
       const defaultAuthKey = providerAuthProfiles?.has(`${id}:default`) === true;
       const hasApiKey = configKey || authKey;
       const managedKey = provider.apiKey && typeof provider.apiKey === "object";
-      const canRevealApiKey = hasApiKey
-        && !nativeDraft
-        && this._isLocalGateway()
-        && !managedKey
-        && (typeof provider.apiKey === "string" || defaultAuthKey);
-      const canClearConfiguredKey = configKey || (nativeDraft ? authKey || authStatusUnknown : defaultAuthKey);
+      const canRevealApiKey =
+        hasApiKey &&
+        !nativeDraft &&
+        this._isLocalGateway() &&
+        !managedKey &&
+        (typeof provider.apiKey === "string" || defaultAuthKey);
+      const canClearConfiguredKey =
+        configKey || (nativeDraft ? authKey || authStatusUnknown : defaultAuthKey);
       // Include retained bindings after a confirmed deselection. Reopening the
       // editor should show their usage without selecting the removed model again.
-      const usageModels = [...new Set([...models, ...primaryHolders.flatMap(({ ref }) =>
-        typeof ref === "string" && ref.startsWith(`${id}/`) ? [ref.slice(id.length + 1)] : [])])];
+      const usageModels = [
+        ...new Set([
+          ...models,
+          ...primaryHolders.flatMap(({ ref }) =>
+            typeof ref === "string" && ref.startsWith(`${id}/`) ? [ref.slice(id.length + 1)] : [],
+          ),
+        ]),
+      ];
       const primaryModelUsage = usageModels.flatMap((modelId) => {
-        const holders = primaryHolders.filter(({ ref }) => ref === `${id}/${modelId}`
-          || (ref === modelId && modelOwners.get(modelId)?.size === 1));
-        return holders.length ? [{ modelId,
-          isDefault: holders.some((holder) => holder.isDefault),
-          agentIds: [...new Set(holders.map((holder) => holder.agentId).filter(Boolean))],
-        }] : [];
+        const holders = primaryHolders.filter(
+          ({ ref }) =>
+            ref === `${id}/${modelId}` || (ref === modelId && modelOwners.get(modelId)?.size === 1),
+        );
+        return holders.length
+          ? [
+              {
+                modelId,
+                isDefault: holders.some((holder) => holder.isDefault),
+                agentIds: [...new Set(holders.map((holder) => holder.agentId).filter(Boolean))],
+              },
+            ]
+          : [];
       });
 
-      return [{
-        id,
-        name: id,
-        baseUrl,
-        model: models[0] || "",
-        models,
-        ...(primaryModelUsage.length ? { primaryModelUsage } : {}),
-        ...(typeof provider.api === "string" && provider.api.trim()
-          ? { api: provider.api.trim() }
-          : {}),
-        hasApiKey,
-        ...(nativeDraft ? { apiKeyStatusUnknown: authStatusUnknown } : {}),
-        apiKeyPreview: keyDigests.get(id) ?? null,
-        canRevealApiKey,
-        canClearApiKey: canClearConfiguredKey && (nativeDraft ? canManageCredentials : canUpdateProvider),
-        discoverModels: false,
-        ...(nativeDraft ? { advanced: require("./model-change-validation").normalizeModelAdvanced(provider, { projection: true, scope: "provider" }) } : {}),
-        source: "config",
-      }];
+      return [
+        {
+          id,
+          name: id,
+          baseUrl,
+          model: models[0] || "",
+          models,
+          ...(primaryModelUsage.length ? { primaryModelUsage } : {}),
+          ...(typeof provider.api === "string" && provider.api.trim()
+            ? { api: provider.api.trim() }
+            : {}),
+          hasApiKey,
+          ...(nativeDraft ? { apiKeyStatusUnknown: authStatusUnknown } : {}),
+          apiKeyPreview: keyDigests.get(id) ?? null,
+          canRevealApiKey,
+          canClearApiKey:
+            canClearConfiguredKey && (nativeDraft ? canManageCredentials : canUpdateProvider),
+          discoverModels: false,
+          ...(nativeDraft
+            ? {
+                advanced: require("./model-change-validation").normalizeModelAdvanced(provider, {
+                  projection: true,
+                  scope: "provider",
+                }),
+              }
+            : {}),
+          source: "config",
+        },
+      ];
     });
     return {
       supported: true,
@@ -3413,11 +4319,21 @@ class OpenClawBackend extends AgentBackend {
         defaultApi: "openai-completions",
         nameEditable: false,
         nameIsProviderId: true,
-        providerIdEditable: canUpdateProvider && (nativeDraft || this._isLocalGateway()) && (!managed || canRenameProvider),
+        providerIdEditable:
+          canUpdateProvider &&
+          (nativeDraft || this._isLocalGateway()) &&
+          (!managed || canRenameProvider),
         firstModelIsDefault: false,
         batchModelSelection: nativeDraft || !managed,
         ...(managed && !nativeDraft ? { singleModelMutations: true } : {}),
-        ...(nativeDraft ? { configurationDraft: true, configRevision: hash, allowEmptyModels: true, canEditApiKey: canManageCredentials } : {}),
+        ...(nativeDraft
+          ? {
+              configurationDraft: true,
+              configRevision: hash,
+              allowEmptyModels: true,
+              canEditApiKey: canManageCredentials,
+            }
+          : {}),
         allowPrimaryModelRemoval: true,
       },
     };
@@ -3442,8 +4358,10 @@ class OpenClawBackend extends AgentBackend {
     // probePath（R371）：验 Key 的专用探针 path，默认 /models。openrouter 这类
     // /models 公开（坏 key 也 200）的家用它自家的鉴权探针（/key，坏 key 401），
     // 检测按钮才不会假阳性。来源是 manual 快照的 keyProbePath 数据位。
-    const probePath = typeof endpoint.probePath === "string" && endpoint.probePath.startsWith("/")
-      ? endpoint.probePath : "/models";
+    const probePath =
+      typeof endpoint.probePath === "string" && endpoint.probePath.startsWith("/")
+        ? endpoint.probePath
+        : "/models";
     const url = `${raw.replace(/\/+$/, "")}${probePath}`;
     const key = String(endpoint.apiKey || "").trim();
     const headers = { accept: "application/json" };
@@ -3460,26 +4378,43 @@ class OpenClawBackend extends AgentBackend {
       status = res.status;
       text = await res.text();
     } catch (err) {
-      const msg = err?.name === "TimeoutError" ? "端点 12s 内没有响应" : (err?.message || String(err));
+      const msg =
+        err?.name === "TimeoutError" ? "端点 12s 内没有响应" : err?.message || String(err);
       return { ok: false, reachable: false, message: `连不上 ${url}：${msg}`, models: [] };
     }
     if (status >= 300) {
       return {
-        ok: false, reachable: true, models: [],
+        ok: false,
+        reachable: true,
+        models: [],
         message: `端点返回 ${status}${text ? `：${text.slice(0, 200)}` : ""}`,
       };
     }
     let body = null;
-    try { body = JSON.parse(text); } catch { /* 非 JSON → 下面按空目录处理 */ }
+    try {
+      body = JSON.parse(text);
+    } catch {
+      /* 非 JSON → 下面按空目录处理 */
+    }
     // 三种常见目录形状：OpenAI/Anthropic 的 {data:[…]}、{models:[…]}、裸数组
-    const rows = Array.isArray(body) ? body
-      : Array.isArray(body?.data) ? body.data
-        : Array.isArray(body?.models) ? body.models : [];
-    const models = [...new Set(rows
-      .map((m) => (typeof m === "string" ? m : String(m?.id || m?.name || "")).trim())
-      .filter(Boolean))].slice(0, 500);
+    const rows = Array.isArray(body)
+      ? body
+      : Array.isArray(body?.data)
+        ? body.data
+        : Array.isArray(body?.models)
+          ? body.models
+          : [];
+    const models = [
+      ...new Set(
+        rows
+          .map((m) => (typeof m === "string" ? m : String(m?.id || m?.name || "")).trim())
+          .filter(Boolean),
+      ),
+    ].slice(0, 500);
     return {
-      ok: true, reachable: true, models,
+      ok: true,
+      reachable: true,
+      models,
       // 走专用探针时响应本来就不是模型目录，别把「没目录」当异常提示
       message: models.length || probePath !== "/models" ? "" : "端点没有返回模型目录",
     };
@@ -3493,15 +4428,35 @@ class OpenClawBackend extends AgentBackend {
    * 远程网关授权文件不可达，降级为旧行为把 key 放进 config provider。
    */
   _configOnlyModelTargetDigest(provider, modelId, target) {
-    const pick = (value, fields) => Object.fromEntries(fields.map((field) => [field, value?.[field] ?? null]));
+    const pick = (value, fields) =>
+      Object.fromEntries(fields.map((field) => [field, value?.[field] ?? null]));
     const model = (provider?.models || []).find((item) => item.id === modelId);
-    const stable = (value) => Array.isArray(value) ? value.map(stable)
-      : value && typeof value === "object"
-        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])])) : value;
-    return createHash("sha256").update(JSON.stringify(stable({
-      model: pick(model ? { ...model, reasoning: model.reasoning === true } : null, target.modelFields),
-      provider: pick({ baseUrl: provider?.baseUrl || "", api: provider?.api || "openai-completions" }, target.providerFields),
-    }))).digest("hex");
+    const stable = (value) =>
+      Array.isArray(value)
+        ? value.map(stable)
+        : value && typeof value === "object"
+          ? Object.fromEntries(
+              Object.keys(value)
+                .sort()
+                .map((key) => [key, stable(value[key])]),
+            )
+          : value;
+    return createHash("sha256")
+      .update(
+        JSON.stringify(
+          stable({
+            model: pick(
+              model ? { ...model, reasoning: model.reasoning === true } : null,
+              target.modelFields,
+            ),
+            provider: pick(
+              { baseUrl: provider?.baseUrl || "", api: provider?.api || "openai-completions" },
+              target.providerFields,
+            ),
+          }),
+        ),
+      )
+      .digest("hex");
   }
 
   async _configOnlyUpsertModel(safeSpec, secretEnvelope, context) {
@@ -3514,14 +4469,20 @@ class OpenClawBackend extends AgentBackend {
     const initialProvider = beforeAuth?.models?.providers?.[key] || null;
     const witnessedTarget = context?.journalEntry?.fingerprints?.configOnlyTarget;
     const endpointFields = { modelFields: [], providerFields: ["baseUrl", "api"] };
-    const endpointDigest = (provider) => this._configOnlyModelTargetDigest(provider, m.id, endpointFields);
+    const endpointDigest = (provider) =>
+      this._configOnlyModelTargetDigest(provider, m.id, endpointFields);
     const assertProviderDestination = (provider) => {
-      const isVerifiedReplay = witnessedTarget
-        && this._configOnlyModelTargetDigest(provider, m.id, witnessedTarget) === witnessedTarget.digest;
-      if ((safeSpec.providerMode === "new" && provider && !isVerifiedReplay)
-        || (witnessedTarget?.providerDigest && (provider || safeSpec.providerMode !== "new")
-          && endpointDigest(provider) !== witnessedTarget.providerDigest)
-        || endpointDigest(provider) !== endpointDigest(initialProvider)) {
+      const isVerifiedReplay =
+        witnessedTarget &&
+        this._configOnlyModelTargetDigest(provider, m.id, witnessedTarget) ===
+          witnessedTarget.digest;
+      if (
+        (safeSpec.providerMode === "new" && provider && !isVerifiedReplay) ||
+        (witnessedTarget?.providerDigest &&
+          (provider || safeSpec.providerMode !== "new") &&
+          endpointDigest(provider) !== witnessedTarget.providerDigest) ||
+        endpointDigest(provider) !== endpointDigest(initialProvider)
+      ) {
         const error = new Error("Provider changed before the configuration write");
         error.code = "provider_conflict";
         error.stage = "config-write";
@@ -3533,7 +4494,7 @@ class OpenClawBackend extends AgentBackend {
     const keyToProfile = Boolean(apiKey) && this._isLocalGateway();
     // 官方通道先写 provider 定义，再由 models.authSetApiKey 存 Key 并绑定到该连接；
     // 旧 CLI 通道保持「先写凭据、失败即零 config 写」的原顺序。
-    const keyViaGateway = keyToProfile && await this._usesGatewayCredentialRpc();
+    const keyViaGateway = keyToProfile && (await this._usesGatewayCredentialRpc());
     if (keyToProfile && !keyViaGateway) {
       await this._writeAuthProfileKey(key, apiKey);
       await context?.recordStage?.("credential-write", { secretStep: "applied" });
@@ -3542,81 +4503,97 @@ class OpenClawBackend extends AgentBackend {
     // provider；自定义端点与已有 provider 加模型都不读凭据清单。本次带 Key 的一律视为已授权。
     let localAuthKeyProviders = new Set();
     if (!initialProvider && !requestedBaseUrl) {
-      localAuthKeyProviders = keyToProfile && !keyViaGateway
-        ? this._localAuthKeyProviders()
-        : new Set((await this._loadEndpointAuthKeyProfiles({ refresh: false })).keys());
+      localAuthKeyProviders =
+        keyToProfile && !keyViaGateway
+          ? this._localAuthKeyProviders()
+          : new Set((await this._loadEndpointAuthKeyProfiles({ refresh: false })).keys());
       if (keyViaGateway) localAuthKeyProviders.add(key);
     }
     let registryEntry = null;
     let configOnlyTarget = null;
-    let patchInfo = await this._patchModelProviders((current, parsed) => {
-      const existing = current[key] && typeof current[key] === "object" ? current[key] : null;
-      assertProviderDestination(existing);
-      if (!existing && !requestedBaseUrl) {
-        // auth 型 provider(config 不管定义,如 openrouter):模型条目就是 allowlist 键,
-        // 裸登记即生效(目录元数据由上游提供)——不建 config provider 条目。
-        const managed = localAuthKeyProviders.has(key)
-          || this._agentModelKeysOf(parsed, key).length > 0;
-        if (managed) {
-          configOnlyTarget = { modelFields: [], providerFields: ["baseUrl", "api"] };
-          configOnlyTarget.providerDigest = endpointDigest(null);
-          configOnlyTarget.digest = this._configOnlyModelTargetDigest(null, m.id, configOnlyTarget);
-          return {
-            patchProviders: {},
-            replacePaths: [],
-            patchAgentModels: { [`${key}/${m.id}`]: {} },
-          };
+    let patchInfo = await this._patchModelProviders(
+      (current, parsed) => {
+        const existing = current[key] && typeof current[key] === "object" ? current[key] : null;
+        assertProviderDestination(existing);
+        if (!existing && !requestedBaseUrl) {
+          // auth 型 provider(config 不管定义,如 openrouter):模型条目就是 allowlist 键,
+          // 裸登记即生效(目录元数据由上游提供)——不建 config provider 条目。
+          const managed =
+            localAuthKeyProviders.has(key) || this._agentModelKeysOf(parsed, key).length > 0;
+          if (managed) {
+            configOnlyTarget = { modelFields: [], providerFields: ["baseUrl", "api"] };
+            configOnlyTarget.providerDigest = endpointDigest(null);
+            configOnlyTarget.digest = this._configOnlyModelTargetDigest(
+              null,
+              m.id,
+              configOnlyTarget,
+            );
+            return {
+              patchProviders: {},
+              replacePaths: [],
+              patchAgentModels: { [`${key}/${m.id}`]: {} },
+            };
+          }
+          throw new Error(`provider ${key} 不存在，新建需提供 baseUrl`);
         }
-        throw new Error(`provider ${key} 不存在，新建需提供 baseUrl`);
-      }
-      const entry = {
-        id: m.id,
-        name: String(m.name || "").trim() || m.id,
-        ...(m.reasoning === true ? { reasoning: true } : {}),
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        ...(Number(m.contextWindow) > 0 ? { contextWindow: Number(m.contextWindow) } : {}),
-        ...(Number(m.maxTokens) > 0 ? { maxTokens: Number(m.maxTokens) } : {}),
-      };
-      const models = (Array.isArray(existing?.models) ? existing.models : []).filter(
-        (x) => x?.id !== m.id,
-      );
-      models.push(entry);
-      const patchProvider = existing
-        ? { models, ...(apiKey && !keyToProfile ? { apiKey } : {}) }
-        : {
-            baseUrl: requestedBaseUrl,
-            ...(apiKey && !keyToProfile ? { apiKey } : {}),
-            api: String(safeSpec.api || "").trim() || "openai-completions",
-            models,
-          };
-      // 注册表镜像 = 该 provider 的最终形态(端点+全部模型),永不带 key
-      registryEntry = {
-        baseUrl: existing ? String(existing.baseUrl || "") : requestedBaseUrl,
-        api: (existing ? existing.api : null) || String(safeSpec.api || "").trim() || "openai-completions",
-        models,
-      };
-      configOnlyTarget = {
-        // Whole-array replacement also clears omitted optional fields. Bind those
-        // absences and the endpoint so recovery cannot accept another edit or send
-        // a resupplied credential to a provider whose destination has changed.
-        modelFields: ["id", "name", "reasoning", "input", "cost", "contextWindow", "maxTokens"],
-        providerFields: ["baseUrl", "api"],
-        providerDigest: endpointDigest(registryEntry),
-      };
-      configOnlyTarget.digest = this._configOnlyModelTargetDigest(registryEntry, m.id, configOnlyTarget);
-      return {
-        patchProviders: { [key]: patchProvider },
-        // 同 id 覆盖会移除既有数组元素 → 属破坏性变更，显式整体替换
-        replacePaths: existing ? [`models.providers.${key}.models`] : [],
-        // 允许列表登记（{} 并入不覆盖既有自定义值），否则重启网关后模型不进目录。
-        patchAgentModels: { [`${key}/${m.id}`]: {} },
-      };
-    }, {
-      beforeWrite: async () => context?.recordStage?.("config-write-pending", {
-        fingerprints: { ...(context?.journalEntry?.fingerprints || {}), configOnlyTarget },
-      }),
-    });
+        const entry = {
+          id: m.id,
+          name: String(m.name || "").trim() || m.id,
+          ...(m.reasoning === true ? { reasoning: true } : {}),
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          ...(Number(m.contextWindow) > 0 ? { contextWindow: Number(m.contextWindow) } : {}),
+          ...(Number(m.maxTokens) > 0 ? { maxTokens: Number(m.maxTokens) } : {}),
+        };
+        const models = (Array.isArray(existing?.models) ? existing.models : []).filter(
+          (x) => x?.id !== m.id,
+        );
+        models.push(entry);
+        const patchProvider = existing
+          ? { models, ...(apiKey && !keyToProfile ? { apiKey } : {}) }
+          : {
+              baseUrl: requestedBaseUrl,
+              ...(apiKey && !keyToProfile ? { apiKey } : {}),
+              api: String(safeSpec.api || "").trim() || "openai-completions",
+              models,
+            };
+        // 注册表镜像 = 该 provider 的最终形态(端点+全部模型),永不带 key
+        registryEntry = {
+          baseUrl: existing ? String(existing.baseUrl || "") : requestedBaseUrl,
+          api:
+            (existing ? existing.api : null) ||
+            String(safeSpec.api || "").trim() ||
+            "openai-completions",
+          models,
+        };
+        configOnlyTarget = {
+          // Whole-array replacement also clears omitted optional fields. Bind those
+          // absences and the endpoint so recovery cannot accept another edit or send
+          // a resupplied credential to a provider whose destination has changed.
+          modelFields: ["id", "name", "reasoning", "input", "cost", "contextWindow", "maxTokens"],
+          providerFields: ["baseUrl", "api"],
+          providerDigest: endpointDigest(registryEntry),
+        };
+        configOnlyTarget.digest = this._configOnlyModelTargetDigest(
+          registryEntry,
+          m.id,
+          configOnlyTarget,
+        );
+        return {
+          patchProviders: { [key]: patchProvider },
+          // 同 id 覆盖会移除既有数组元素 → 属破坏性变更，显式整体替换
+          replacePaths: existing ? [`models.providers.${key}.models`] : [],
+          // 允许列表登记（{} 并入不覆盖既有自定义值），否则重启网关后模型不进目录。
+          patchAgentModels: { [`${key}/${m.id}`]: {} },
+        };
+      },
+      {
+        beforeWrite: async () =>
+          context?.recordStage?.("config-write-pending", {
+            fingerprints: { ...(context?.journalEntry?.fingerprints || {}), configOnlyTarget },
+          }),
+      },
+    );
     // agent 运行时读主注册表——config 写成功后必须镜像,否则 agent 侧 missing-provider-auth
     if (registryEntry) this._syncRegistryProvider(key, registryEntry);
     if (keyViaGateway) {
@@ -3634,7 +4611,10 @@ class OpenClawBackend extends AgentBackend {
    * models 只管 alias/settings。这里仅对精确 provider/model 键做搬移或删除；
    * bare alias、provider/* 等模式键不参与，目标已存在时以目标显式字段为准。
    */
-  _agentModelMetadataMutation(parsed, { policyMatch, settingsMatch = policyMatch, rewrite = null }) {
+  _agentModelMetadataMutation(
+    parsed,
+    { policyMatch, settingsMatch = policyMatch, rewrite = null },
+  ) {
     const isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
     const clone = (value) => JSON.parse(JSON.stringify(value));
     const mutateAllow = (allow) => {
@@ -3661,9 +4641,10 @@ class OpenClawBackend extends AgentBackend {
         }
         if (Object.hasOwn(next, newRef)) {
           const targetValue = next[newRef];
-          next[newRef] = isObject(oldValue) && isObject(targetValue)
-            ? { ...clone(oldValue), ...clone(targetValue) }
-            : clone(targetValue);
+          next[newRef] =
+            isObject(oldValue) && isObject(targetValue)
+              ? { ...clone(oldValue), ...clone(targetValue) }
+              : clone(targetValue);
         } else {
           next[newRef] = clone(oldValue);
         }
@@ -3684,7 +4665,10 @@ class OpenClawBackend extends AgentBackend {
     });
     const nextParsed = {
       agents: {
-        defaults: { ...defaults, ...(nextDefaultsModels === undefined ? {} : { models: nextDefaultsModels }) },
+        defaults: {
+          ...defaults,
+          ...(nextDefaultsModels === undefined ? {} : { models: nextDefaultsModels }),
+        },
         ...(nextEntries.length
           ? { entries: Object.fromEntries(nextEntries.map(({ id, ...entry }) => [id, entry])) }
           : {}),
@@ -3707,14 +4691,22 @@ class OpenClawBackend extends AgentBackend {
       const patch = {};
       for (const key of new Set([...Object.keys(beforeMap), ...Object.keys(afterMap)])) {
         if (!Object.hasOwn(afterMap, key)) patch[key] = null;
-        else if (!Object.hasOwn(beforeMap, key) || !same(beforeMap[key], afterMap[key])) patch[key] = afterMap[key];
+        else if (!Object.hasOwn(beforeMap, key) || !same(beforeMap[key], afterMap[key]))
+          patch[key] = afterMap[key];
       }
       return Object.keys(patch).length ? patch : null;
     };
 
-    const defaultsModels = mapPatch(before?.agents?.defaults?.models, after?.agents?.defaults?.models);
-    const beforeEntries = new Map(readCanonicalAgentEntries(before).map((entry) => [entry.id, entry]));
-    const afterEntries = new Map(readCanonicalAgentEntries(after).map((entry) => [entry.id, entry]));
+    const defaultsModels = mapPatch(
+      before?.agents?.defaults?.models,
+      after?.agents?.defaults?.models,
+    );
+    const beforeEntries = new Map(
+      readCanonicalAgentEntries(before).map((entry) => [entry.id, entry]),
+    );
+    const afterEntries = new Map(
+      readCanonicalAgentEntries(after).map((entry) => [entry.id, entry]),
+    );
     const entries = {};
     const replacePaths = [];
     for (const [id, next] of afterEntries) {
@@ -3745,8 +4737,9 @@ class OpenClawBackend extends AgentBackend {
 
   /** 枚举 agents.defaults.modelPolicy.allow 里属于某 provider 的引用。 */
   _agentModelKeysOf(parsed, providerKey) {
-    return (readDefaultModelPolicyAllow(parsed) || [])
-      .filter((item) => item.startsWith(`${providerKey}/`));
+    return (readDefaultModelPolicyAllow(parsed) || []).filter((item) =>
+      item.startsWith(`${providerKey}/`),
+    );
   }
 
   /**
@@ -3776,16 +4769,28 @@ class OpenClawBackend extends AgentBackend {
       refs.defaultsFallbacks = defaultsModel.fallbacks.filter((item) => !matches(item));
       extraPaths.push("agents.defaults.model.fallbacks");
     }
-    if (list.some((agent) => Array.isArray(agent?.model?.fallbacks) && agent.model.fallbacks.some(matches))) {
+    if (
+      list.some(
+        (agent) => Array.isArray(agent?.model?.fallbacks) && agent.model.fallbacks.some(matches),
+      )
+    ) {
       refs.entries = list.map((agent) => {
-        if (!Array.isArray(agent?.model?.fallbacks) || !agent.model.fallbacks.some(matches)) return agent;
+        if (!Array.isArray(agent?.model?.fallbacks) || !agent.model.fallbacks.some(matches))
+          return agent;
         return {
           ...agent,
-          model: { ...agent.model, fallbacks: agent.model.fallbacks.filter((item) => !matches(item)) },
+          model: {
+            ...agent.model,
+            fallbacks: agent.model.fallbacks.filter((item) => !matches(item)),
+          },
         };
       });
       for (const agent of list) {
-        if (agent?.id && Array.isArray(agent?.model?.fallbacks) && agent.model.fallbacks.some(matches)) {
+        if (
+          agent?.id &&
+          Array.isArray(agent?.model?.fallbacks) &&
+          agent.model.fallbacks.some(matches)
+        ) {
           extraPaths.push(`agents.entries.${agent.id}.model.fallbacks`);
         }
       }
@@ -3809,15 +4814,23 @@ class OpenClawBackend extends AgentBackend {
         // 目录模型(config 不管定义,如 openrouter 内置目录):删除=从允许列表移除
         // + 引用收口。allowlist 没键也没引用 → 确实无从删起,报不存在。
         const allowKey = `${key}/${id}`;
-        const allow = Object.fromEntries((readDefaultModelPolicyAllow(parsed) || []).map((ref) => [ref, true]));
+        const allow = Object.fromEntries(
+          (readDefaultModelPolicyAllow(parsed) || []).map((ref) => [ref, true]),
+        );
         const matches = (ref) => ref === allowKey;
-        const { patchModelRefs, extraPaths } = this._ghostRefCleanup(parsed, matches, `模型 ${allowKey}`);
+        const { patchModelRefs, extraPaths } = this._ghostRefCleanup(
+          parsed,
+          matches,
+          `模型 ${allowKey}`,
+        );
         const patchAgentMetadata = this._agentModelMetadataMutation(parsed, {
           policyMatch: matches,
           settingsMatch: matches,
         });
         if (!(allowKey in allow) && !patchModelRefs) {
-          throw new Error(existing ? `模型 ${id} 不在 ${key} 配置里` : `provider ${key} 不存在或不可编辑`);
+          throw new Error(
+            existing ? `模型 ${id} 不在 ${key} 配置里` : `provider ${key} 不存在或不可编辑`,
+          );
         }
         return {
           patchProviders: {},
@@ -3834,7 +4847,11 @@ class OpenClawBackend extends AgentBackend {
         // （gateway 的破坏性检查按 exact path 匹配，不认前缀）。
         providerRemoved = true;
         const matches = (ref) => typeof ref === "string" && ref.startsWith(`${key}/`);
-        const { patchModelRefs, extraPaths } = this._ghostRefCleanup(parsed, matches, `provider ${key}`);
+        const { patchModelRefs, extraPaths } = this._ghostRefCleanup(
+          parsed,
+          matches,
+          `provider ${key}`,
+        );
         const patchAgentMetadata = this._agentModelMetadataMutation(parsed, {
           policyMatch: matches,
           settingsMatch: (ref) => this._isExactProviderModelSettingsRef(ref, key),
@@ -3850,7 +4867,11 @@ class OpenClawBackend extends AgentBackend {
         };
       }
       const matches = (ref) => ref === `${key}/${id}`;
-      const { patchModelRefs, extraPaths } = this._ghostRefCleanup(parsed, matches, `模型 ${key}/${id}`);
+      const { patchModelRefs, extraPaths } = this._ghostRefCleanup(
+        parsed,
+        matches,
+        `模型 ${key}/${id}`,
+      );
       const patchAgentMetadata = this._agentModelMetadataMutation(parsed, {
         policyMatch: matches,
         settingsMatch: matches,
@@ -3881,14 +4902,20 @@ class OpenClawBackend extends AgentBackend {
 
   async _configOnlyDeleteProvider(safeSpec) {
     const key = safeSpec.providerKey;
-    const localAuthKeyProviders = new Set((await this._loadEndpointAuthKeyProfiles({ refresh: false })).keys());
+    const localAuthKeyProviders = new Set(
+      (await this._loadEndpointAuthKeyProfiles({ refresh: false })).keys(),
+    );
     let patchInfo = await this._patchModelProviders((current, parsed) => {
       const inConfig = current[key] && typeof current[key] === "object";
       if (!inConfig && !localAuthKeyProviders.has(key)) {
         throw new Error(`provider ${key} 不存在或不可编辑`);
       }
       const matches = (ref) => typeof ref === "string" && ref.startsWith(`${key}/`);
-      const { patchModelRefs, extraPaths } = this._ghostRefCleanup(parsed, matches, `provider ${key}`);
+      const { patchModelRefs, extraPaths } = this._ghostRefCleanup(
+        parsed,
+        matches,
+        `provider ${key}`,
+      );
       const patchAgentMetadata = this._agentModelMetadataMutation(parsed, {
         policyMatch: matches,
         settingsMatch: (ref) => this._isExactProviderModelSettingsRef(ref, key),
@@ -3900,8 +4927,15 @@ class OpenClawBackend extends AgentBackend {
       if (!inConfig) {
         // auth-only(内置 provider):config 无条目,删除=撤销授权;引用/允许列表
         // 照常收口,全空则零 config 写(文件层清理在 patch 后照跑)。
-        if (!Object.keys(patchAgentModels).length && !patchModelRefs && !extraPaths.length) return null;
-        return { patchProviders: {}, replacePaths: extraPaths, patchAgentModels, patchModelRefs, patchAgentMetadata };
+        if (!Object.keys(patchAgentModels).length && !patchModelRefs && !extraPaths.length)
+          return null;
+        return {
+          patchProviders: {},
+          replacePaths: extraPaths,
+          patchAgentModels,
+          patchModelRefs,
+          patchAgentMetadata,
+        };
       }
       return {
         patchProviders: { [key]: null },
@@ -3952,8 +4986,12 @@ class OpenClawBackend extends AgentBackend {
     if (typeof value === "string" && value.includes("REDACTED")) {
       const home = this._localStateRoot();
       const config = JSON.parse(fs.readFileSync(this._localConfigPath(), "utf8"));
-      const key = config.models?.providers?.[from]?.apiKey ?? config.models?.providers?.[to]?.apiKey;
-      if (key === undefined) throw Object.assign(new Error("无法读取原端点密钥，尚未改名"), { code: "auth_read_failed" });
+      const key =
+        config.models?.providers?.[from]?.apiKey ?? config.models?.providers?.[to]?.apiKey;
+      if (key === undefined)
+        throw Object.assign(new Error("无法读取原端点密钥，尚未改名"), {
+          code: "auth_read_failed",
+        });
       return key;
     }
     return value;
@@ -3988,36 +5026,80 @@ class OpenClawBackend extends AgentBackend {
       process.stdout.write(JSON.stringify(rows));
     `;
     return new Promise((resolve, reject) => {
-      const node = this._localRuntimeScope.node(["--input-type=module", "-e", script, sdk, home, from, to || "", JSON.stringify(agentIds)]);
-      execFile(node.file, node.args, {
-        env: node.env, cwd: node.cwd, encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024,
-      }, (error, stdout) => {
-        // Never put SDK stdout/stderr (which can contain credentials) in errors.
-        if (error) return reject(Object.assign(new Error("无法读取原端点授权，尚未改名"), { code: "auth_read_failed" }));
-        try { resolve(JSON.parse(stdout)); }
-        catch { reject(Object.assign(new Error("端点授权读取失败"), { code: "auth_read_failed" })); }
-      });
+      const node = this._localRuntimeScope.node([
+        "--input-type=module",
+        "-e",
+        script,
+        sdk,
+        home,
+        from,
+        to || "",
+        JSON.stringify(agentIds),
+      ]);
+      execFile(
+        node.file,
+        node.args,
+        {
+          env: node.env,
+          cwd: node.cwd,
+          encoding: "utf8",
+          timeout: 30000,
+          maxBuffer: 1024 * 1024,
+        },
+        (error, stdout) => {
+          // Never put SDK stdout/stderr (which can contain credentials) in errors.
+          if (error)
+            return reject(
+              Object.assign(new Error("无法读取原端点授权，尚未改名"), {
+                code: "auth_read_failed",
+              }),
+            );
+          try {
+            resolve(JSON.parse(stdout));
+          } catch {
+            reject(Object.assign(new Error("端点授权读取失败"), { code: "auth_read_failed" }));
+          }
+        },
+      );
     });
   }
 
   async _readProviderRenameAuth(from, to, suppliedKey, clearKey, resumed = false) {
     const all = await this._loadProviderRenameAuth(from, to);
-    const destination = all.filter(row => row.provider === to);
-    if (!resumed && destination.length) throw Object.assign(new Error("该 Provider ID 已有授权，请使用其他 ID"), { code: "provider_exists" });
-    const rows = all.filter(row => row.provider !== to);
+    const destination = all.filter((row) => row.provider === to);
+    if (!resumed && destination.length)
+      throw Object.assign(new Error("该 Provider ID 已有授权，请使用其他 ID"), {
+        code: "provider_exists",
+      });
+    const rows = all.filter((row) => row.provider !== to);
     for (const row of rows) {
-      if (row.type !== "api_key") throw Object.assign(new Error("该端点使用登录授权，不能迁移为自定义 Provider ID"), { code: "auth_profile_reauth_required" });
+      if (row.type !== "api_key")
+        throw Object.assign(new Error("该端点使用登录授权，不能迁移为自定义 Provider ID"), {
+          code: "auth_profile_reauth_required",
+        });
       if (!clearKey && !suppliedKey && (typeof row.key !== "string" || !row.key.trim())) {
-        throw Object.assign(new Error("原密钥由外部凭证管理；改名时请填写 API Key"), { code: "auth_profile_reauth_required" });
+        throw Object.assign(new Error("原密钥由外部凭证管理；改名时请填写 API Key"), {
+          code: "auth_profile_reauth_required",
+        });
       }
       if (suppliedKey) row.key = suppliedKey;
       row.clearKey = clearKey === true;
-      const copied = destination.find(item => item.agent === row.agent && item.id === renameProfileRef(row.id, from, to));
+      const copied = destination.find(
+        (item) => item.agent === row.agent && item.id === renameProfileRef(row.id, from, to),
+      );
       row.copied = Boolean(copied && copied.type === row.type && copied.key === row.key);
     }
-    if (!rows.length && suppliedKey) for (const agent of this._modelAuthAgentIds()) {
-      rows.push({ agent, id: `${from}:default`, type: "api_key", key: suppliedKey, order: [], created: true });
-    }
+    if (!rows.length && suppliedKey)
+      for (const agent of this._modelAuthAgentIds()) {
+        rows.push({
+          agent,
+          id: `${from}:default`,
+          type: "api_key",
+          key: suppliedKey,
+          order: [],
+          created: true,
+        });
+      }
     return rows;
   }
 
@@ -4025,14 +5107,36 @@ class OpenClawBackend extends AgentBackend {
     for (const row of rows) {
       if (row.clearKey || row.copied) continue;
       context.assertProviderLease?.();
-      await this._runModelAuthCli(["models", "auth", "paste-api-key", "--provider", to,
-        "--profile-id", renameProfileRef(row.id, from, to), "--agent", row.agent], { stdin: row.key });
+      await this._runModelAuthCli(
+        [
+          "models",
+          "auth",
+          "paste-api-key",
+          "--provider",
+          to,
+          "--profile-id",
+          renameProfileRef(row.id, from, to),
+          "--agent",
+          row.agent,
+        ],
+        { stdin: row.key },
+      );
     }
-    for (const agent of [...new Set(rows.map(row => row.agent))]) {
-      const row = rows.find(item => item.agent === agent && !item.clearKey && item.order?.length);
+    for (const agent of [...new Set(rows.map((row) => row.agent))]) {
+      const row = rows.find((item) => item.agent === agent && !item.clearKey && item.order?.length);
       context.assertProviderLease?.();
-      if (row) await this._runModelAuthCli(["models", "auth", "order", "set", "--provider", to,
-        "--agent", agent, ...row.order.map(id => renameProfileRef(id, from, to))]);
+      if (row)
+        await this._runModelAuthCli([
+          "models",
+          "auth",
+          "order",
+          "set",
+          "--provider",
+          to,
+          "--agent",
+          agent,
+          ...row.order.map((id) => renameProfileRef(id, from, to)),
+        ]);
     }
   }
 
@@ -4042,7 +5146,15 @@ class OpenClawBackend extends AgentBackend {
       // was updated in place; logging them out would remove the migrated key.
       if (!row.created && renameProfileRef(row.id, from, to) !== row.id) {
         context.assertProviderLease?.();
-        await this._runModelAuthCli(["models", "auth", "logout", row.id, "--yes", "--agent", row.agent]);
+        await this._runModelAuthCli([
+          "models",
+          "auth",
+          "logout",
+          row.id,
+          "--yes",
+          "--agent",
+          row.agent,
+        ]);
       }
     }
     this._canonicalAuthProfiles = null;
@@ -4052,9 +5164,10 @@ class OpenClawBackend extends AgentBackend {
   async _configOnlyUpdateProvider(safeSpec, secretEnvelope, context) {
     const key = safeSpec.providerKey;
     const patch = safeSpec.patch || {};
-    const renameTo = typeof patch.renameTo === "string" && patch.renameTo && patch.renameTo !== key
-      ? patch.renameTo
-      : null;
+    const renameTo =
+      typeof patch.renameTo === "string" && patch.renameTo && patch.renameTo !== key
+        ? patch.renameTo
+        : null;
     if (renameTo && !this._isLocalGateway()) {
       const error = new Error("远程网关不支持改名(授权/注册表文件不在本机,无法同步迁移)");
       error.code = "rename_remote_gateway";
@@ -4062,7 +5175,8 @@ class OpenClawBackend extends AgentBackend {
       throw error;
     }
     const fields = {};
-    if (patch.clearBaseUrl === true) fields.baseUrl = null; // null 删键，回退默认端点
+    if (patch.clearBaseUrl === true)
+      fields.baseUrl = null; // null 删键，回退默认端点
     else if (patch.baseUrl) fields.baseUrl = patch.baseUrl;
     if (patch.api) fields.api = patch.api;
     if (renameTo) {
@@ -4071,7 +5185,10 @@ class OpenClawBackend extends AgentBackend {
       try {
         return await renameProvider(this, safeSpec, fields, secretEnvelope, {
           ...context,
-          recordStage: async (...args) => { started = true; return context?.recordStage?.(...args); },
+          recordStage: async (...args) => {
+            started = true;
+            return context?.recordStage?.(...args);
+          },
         });
       } catch (error) {
         // Authentication/inventory failures before staging are proven zero-write.
@@ -4093,7 +5210,7 @@ class OpenClawBackend extends AgentBackend {
     // models.authSetApiKey 存 Key 并把连接绑定到该 profile（旧明文随绑定一并替换）；
     // 旧网关先写 auth-profile，再顺带清掉 config 里的旧明文。
     const keyToProfile = Boolean(apiKey) && this._isLocalGateway();
-    const keyViaGateway = keyToProfile && await this._usesGatewayCredentialRpc();
+    const keyViaGateway = keyToProfile && (await this._usesGatewayCredentialRpc());
     if (keyToProfile && !keyViaGateway) {
       await this._writeAuthProfileKey(key, apiKey);
       fields.apiKey = null;
@@ -4107,14 +5224,17 @@ class OpenClawBackend extends AgentBackend {
           // auth-only(内置 provider,凭证型):config 本无条目,key 在 auth-profiles 层
           // (换 key 已写 profile / clearApiKey 已 drop profile),fields 只剩 apiKey
           // 清除项 → 零写返回(幂等:config 没键=已清);有端点字段则明确报错。
-          const onlyKeyClear = Object.keys(fields).every((f) => f === "apiKey" && fields[f] === null);
+          const onlyKeyClear = Object.keys(fields).every(
+            (f) => f === "apiKey" && fields[f] === null,
+          );
           if (onlyKeyClear) return null;
           throw new Error(`provider ${key} 不存在或不可编辑`);
         }
         // 纯对象字段合并，不碰 models 数组 → 无需 replacePaths
         return { patchProviders: { [key]: fields }, replacePaths: [] };
       });
-      if (dropKeyAfterPatch && await this._deleteCanonicalAuthKeysForProvider(key)) patchInfo = { ...patchInfo, restart: true };
+      if (dropKeyAfterPatch && (await this._deleteCanonicalAuthKeysForProvider(key)))
+        patchInfo = { ...patchInfo, restart: true };
       // 端点字段变化镜像注册表(条目存在才;镜像不带 key,apiKey:null 清除项不进镜像)
       if ((fields.baseUrl !== undefined || fields.api !== undefined) && this._isLocalGateway()) {
         try {
@@ -4151,38 +5271,61 @@ class OpenClawBackend extends AgentBackend {
    * fields 为随改名一并提交的端点变更(null=删键)。
    * 重试时配置已经搬走则只补齐本地镜像，不重复写配置。
    */
-  async _configOnlyRenameProvider(oldKey, newKey, fields, {
-    staged = false, clearMirroredKey = false, sourceDigest, targetDigest, beforeWrite, renameAuthConfig = true,
-  } = {}) {
+  async _configOnlyRenameProvider(
+    oldKey,
+    newKey,
+    fields,
+    {
+      staged = false,
+      clearMirroredKey = false,
+      sourceDigest,
+      targetDigest,
+      beforeWrite,
+      renameAuthConfig = true,
+    } = {},
+  ) {
     let renamedEntry = null;
-    const patchInfo = await this._patchModelProviders((current, parsed) => {
-      const existing = current[oldKey];
-      if ((existing && sourceDigest && renameDigest(existing) !== sourceDigest)
-        || (targetDigest && renameDigest(current[newKey]) !== targetDigest)) {
-        throw Object.assign(new Error("端点在改名期间发生变化，请重新读取配置"), { code: "provider_changed", status: 409 });
-      }
-      if (!existing) {
-        if (!current[newKey]) throw new Error(`provider ${oldKey} 不存在或不可编辑`);
-        renamedEntry = current[newKey];
-        return null;
-      }
-      if (current[newKey] && !staged) {
-        throw Object.assign(new Error(`provider ${newKey} 已存在,不能重名`), { code: "provider_exists", status: 409 });
-      }
-      const entry = { ...(staged ? current[newKey] : existing) };
-      for (const [key, value] of Object.entries(fields)) {
-        if (value === null) delete entry[key];
-        else entry[key] = value;
-      }
-      if (entry.apiKey) entry.apiKey = renameProfileRef(entry.apiKey, oldKey, newKey);
-      renamedEntry = entry;
-      const references = providerRenameReferences(parsed, oldKey, newKey, { renameAuth: renameAuthConfig });
-      return {
-        patchProviders: { [oldKey]: null, [newKey]: entry },
-        replacePaths: [`models.providers.${oldKey}.models`, ...references.replacePaths],
-        patchExtra: references.patch,
-      };
-    }, { beforeWrite });
+    const patchInfo = await this._patchModelProviders(
+      (current, parsed) => {
+        const existing = current[oldKey];
+        if (
+          (existing && sourceDigest && renameDigest(existing) !== sourceDigest) ||
+          (targetDigest && renameDigest(current[newKey]) !== targetDigest)
+        ) {
+          throw Object.assign(new Error("端点在改名期间发生变化，请重新读取配置"), {
+            code: "provider_changed",
+            status: 409,
+          });
+        }
+        if (!existing) {
+          if (!current[newKey]) throw new Error(`provider ${oldKey} 不存在或不可编辑`);
+          renamedEntry = current[newKey];
+          return null;
+        }
+        if (current[newKey] && !staged) {
+          throw Object.assign(new Error(`provider ${newKey} 已存在,不能重名`), {
+            code: "provider_exists",
+            status: 409,
+          });
+        }
+        const entry = { ...(staged ? current[newKey] : existing) };
+        for (const [key, value] of Object.entries(fields)) {
+          if (value === null) delete entry[key];
+          else entry[key] = value;
+        }
+        if (entry.apiKey) entry.apiKey = renameProfileRef(entry.apiKey, oldKey, newKey);
+        renamedEntry = entry;
+        const references = providerRenameReferences(parsed, oldKey, newKey, {
+          renameAuth: renameAuthConfig,
+        });
+        return {
+          patchProviders: { [oldKey]: null, [newKey]: entry },
+          replacePaths: [`models.providers.${oldKey}.models`, ...references.replacePaths],
+          patchExtra: references.patch,
+        };
+      },
+      { beforeWrite },
+    );
     if (!this._usesCanonicalModelAuthCli()) this._renameAuthProfiles(oldKey, newKey);
     this._renameRegistryProvider(oldKey, newKey, renamedEntry, { clearMirroredKey });
     this._renameAgentShadowRegistries(oldKey, newKey, { clearMirroredKey });
@@ -4210,8 +5353,11 @@ class OpenClawBackend extends AgentBackend {
       extraPaths.push("agents.defaults.model.fallbacks");
     }
     const list = readCanonicalAgentEntries(parsed);
-    const touched = list.some((agent) => hit(agent?.model?.primary)
-      || (Array.isArray(agent?.model?.fallbacks) && agent.model.fallbacks.some(hit)));
+    const touched = list.some(
+      (agent) =>
+        hit(agent?.model?.primary) ||
+        (Array.isArray(agent?.model?.fallbacks) && agent.model.fallbacks.some(hit)),
+    );
     if (touched) {
       refs.entries = list.map((agent) => {
         const m = agent?.model;
@@ -4229,7 +5375,11 @@ class OpenClawBackend extends AgentBackend {
         };
       });
       for (const agent of list) {
-        if (agent?.id && Array.isArray(agent?.model?.fallbacks) && agent.model.fallbacks.some(hit)) {
+        if (
+          agent?.id &&
+          Array.isArray(agent?.model?.fallbacks) &&
+          agent.model.fallbacks.some(hit)
+        ) {
           extraPaths.push(`agents.entries.${agent.id}.model.fallbacks`);
         }
       }
@@ -4258,7 +5408,9 @@ class OpenClawBackend extends AgentBackend {
         error.code = "config_only_kind_unsupported";
         throw error;
       }
-      const allow = Object.fromEntries((readDefaultModelPolicyAllow(parsed) || []).map((ref) => [ref, true]));
+      const allow = Object.fromEntries(
+        (readDefaultModelPolicyAllow(parsed) || []).map((ref) => [ref, true]),
+      );
       if (!(oldRef in allow)) {
         if (newRef in allow) return null; // 重试:已搬走
         throw new Error(`模型 ${oldRef} 不在可用列表里`);
@@ -4324,12 +5476,21 @@ class OpenClawBackend extends AgentBackend {
       const { file, data } = this._readRegistry();
       const prev = data.providers[oldKey] || data.providers[newKey];
       const mirror = {
-        baseUrl: String(configEntry.baseUrl || (prev && typeof prev === "object" ? prev.baseUrl : "") || ""),
-        api: configEntry.api || (prev && typeof prev === "object" ? prev.api : "") || "openai-completions",
+        baseUrl: String(
+          configEntry.baseUrl || (prev && typeof prev === "object" ? prev.baseUrl : "") || "",
+        ),
+        api:
+          configEntry.api ||
+          (prev && typeof prev === "object" ? prev.api : "") ||
+          "openai-completions",
         models: Array.isArray(configEntry.models)
           ? configEntry.models
-          : (prev && Array.isArray(prev.models) ? prev.models : []),
-        ...(!clearMirroredKey && prev && typeof prev === "object" && prev.apiKey ? { apiKey: renameProfileRef(prev.apiKey, oldKey, newKey) } : {}),
+          : prev && Array.isArray(prev.models)
+            ? prev.models
+            : [],
+        ...(!clearMirroredKey && prev && typeof prev === "object" && prev.apiKey
+          ? { apiKey: renameProfileRef(prev.apiKey, oldKey, newKey) }
+          : {}),
       };
       delete data.providers[oldKey];
       data.providers[newKey] = mirror;
@@ -4351,20 +5512,21 @@ class OpenClawBackend extends AgentBackend {
         if (!fs.existsSync(file)) continue;
         try {
           const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-          const target = parsed?.providers && typeof parsed.providers === "object" ? parsed.providers : parsed;
+          const target =
+            parsed?.providers && typeof parsed.providers === "object" ? parsed.providers : parsed;
           if (!target || typeof target !== "object" || !(oldKey in target)) continue;
           fs.copyFileSync(file, `${file}.bak`);
           if (!(newKey in target)) target[newKey] = target[oldKey];
           if (clearMirroredKey) delete target[newKey].apiKey;
-          else if (target[newKey]?.apiKey) target[newKey].apiKey = renameProfileRef(target[newKey].apiKey, oldKey, newKey);
+          else if (target[newKey]?.apiKey)
+            target[newKey].apiKey = renameProfileRef(target[newKey].apiKey, oldKey, newKey);
           delete target[oldKey];
           const tmp = `${file}.tmp-${process.pid}`;
           fs.writeFileSync(tmp, JSON.stringify(parsed, null, 2), { mode: 0o600 });
           fs.renameSync(tmp, file);
         } catch (err) {
           console.error(`[openclaw] 分身注册表改名失败(${name}):`, err?.message || err);
-      throw err;
-      throw err;
+          throw err;
         }
       }
     } catch (err) {
@@ -4395,7 +5557,9 @@ class OpenClawBackend extends AgentBackend {
 
   // OpenClaw's agents/models/sessions arrive through the passthrough proxy
   // (the real gateway answers those directly), so this backend injects nothing.
-  ownsAgentId() { return false; }
+  ownsAgentId() {
+    return false;
+  }
   async ownsResourceId(kind, id) {
     const value = String(id || "");
     if (kind === "cron") return value.startsWith("openclaw:") && value.length > "openclaw:".length;
@@ -4409,9 +5573,15 @@ class OpenClawBackend extends AgentBackend {
       return false;
     }
   }
-  getAgents() { return []; }
-  getModelChoices() { return []; }
-  getSessionRows() { return []; }
+  getAgents() {
+    return [];
+  }
+  getModelChoices() {
+    return [];
+  }
+  getSessionRows() {
+    return [];
+  }
 
   // ---- device-auth ----
 
@@ -4438,16 +5608,27 @@ class OpenClawBackend extends AgentBackend {
   }
 
   _retireGatewaySocket(socket) {
-    const error = Object.assign(new Error("openclaw: connection superseded"), { code: "UPSTREAM_ENDPOINT_RETIRED", receiptUncertain: false });
+    const error = Object.assign(new Error("openclaw: connection superseded"), {
+      code: "UPSTREAM_ENDPOINT_RETIRED",
+      receiptUncertain: false,
+    });
     if (this._ws === socket) {
-      this._ready = false; this._ws = null; this._wsGatewayUrl = null; this._gatewayHello = null;
+      this._ready = false;
+      this._ws = null;
+      this._wsGatewayUrl = null;
+      this._gatewayHello = null;
       this._advanceModelRuntimeGeneration();
     }
     this._flushPending(error, socket);
     this._cancelConnecting?.(error);
-    try { socket.close(); } catch { /* the exact old socket is already retired */ }
+    try {
+      socket.close();
+    } catch {
+      /* the exact old socket is already retired */
+    }
     return Object.assign(new Error("openclaw: connection superseded before dispatch"), {
-      code: "UPSTREAM_ENDPOINT_RETIRED", receiptUncertain: false,
+      code: "UPSTREAM_ENDPOINT_RETIRED",
+      receiptUncertain: false,
     });
   }
 
@@ -4456,12 +5637,22 @@ class OpenClawBackend extends AgentBackend {
       // 旧 socket close 只终止它自己发出的 RPC，不能冲掉新连接的 pending。
       if (socket && entry.socket !== socket) continue;
       this._pending.delete(id);
-      const failure = err?.code === "UPSTREAM_ENDPOINT_RETIRED" && entry.dispatched && entry.method !== "connect"
-        ? Object.assign(new Error("openclaw: dispatched RPC needs verification after connection superseded"), {
-          code: "UPSTREAM_NEEDS_VERIFICATION", receiptUncertain: true,
-          ...(entry.operationId ? { operationId: entry.operationId } : {}),
-        }) : err;
-      try { entry.reject(failure); } catch { /* ignore */ }
+      const failure =
+        err?.code === "UPSTREAM_ENDPOINT_RETIRED" && entry.dispatched && entry.method !== "connect"
+          ? Object.assign(
+              new Error("openclaw: dispatched RPC needs verification after connection superseded"),
+              {
+                code: "UPSTREAM_NEEDS_VERIFICATION",
+                receiptUncertain: true,
+                ...(entry.operationId ? { operationId: entry.operationId } : {}),
+              },
+            )
+          : err;
+      try {
+        entry.reject(failure);
+      } catch {
+        /* ignore */
+      }
     }
     for (const [id, entry] of this._finalObservers) {
       if (!socket || entry.socket === socket) this._closeFinalObserver(id);
@@ -4474,7 +5665,12 @@ class OpenClawBackend extends AgentBackend {
     this._finalObservers.delete(id);
     clearTimeout(entry.timer);
     entry.signal?.removeEventListener("abort", entry.abort);
-    try { if (frame) entry.onFinal(frame); else entry.onClose?.(); } catch { /* observer is isolated from RPC */ }
+    try {
+      if (frame) entry.onFinal(frame);
+      else entry.onClose?.();
+    } catch {
+      /* observer is isolated from RPC */
+    }
   }
 
   _observeFinalResponse(frame, socket) {
@@ -4482,10 +5678,12 @@ class OpenClawBackend extends AgentBackend {
     if (!entry || entry.socket !== socket) return;
     const payload = frame.payload;
     if (["accepted", "in_flight"].includes(payload?.status)) return;
-    if (payload?.runId !== entry.runId
-      || (payload.sessionKey !== undefined && payload.sessionKey !== entry.sessionKey)
-      || (payload.agentId !== undefined && payload.agentId !== entry.agentId)
-      || !["ok", "error", "timeout"].includes(payload.status)) {
+    if (
+      payload?.runId !== entry.runId ||
+      (payload.sessionKey !== undefined && payload.sessionKey !== entry.sessionKey) ||
+      (payload.agentId !== undefined && payload.agentId !== entry.agentId) ||
+      !["ok", "error", "timeout"].includes(payload.status)
+    ) {
       this._closeFinalObserver(frame.id);
       return;
     }
@@ -4494,81 +5692,156 @@ class OpenClawBackend extends AgentBackend {
 
   // 群草稿只观察原 agent RPC 的 assistant 投影。其他运行、旧连接和 reasoning 不进入草稿。
   _observeAssistantEvent(frame, socket) {
-    if (frame.type !== "event" || frame.event !== "agent" || !["assistant", "tool"].includes(frame.payload?.stream)) return;
+    if (
+      frame.type !== "event" ||
+      frame.event !== "agent" ||
+      !["assistant", "tool"].includes(frame.payload?.stream)
+    )
+      return;
     const payload = frame.payload;
     const data = payload.data;
-    if (!data || typeof data !== "object" || data.isReasoning === true || data.phase === "analysis") return;
+    if (!data || typeof data !== "object" || data.isReasoning === true || data.phase === "analysis")
+      return;
     const seq = Number.isSafeInteger(payload.seq) ? payload.seq : frame.seq;
     for (const entry of this._finalObservers.values()) {
       const listener = payload.stream === "tool" ? entry.onTool : entry.onAssistant;
-      if (entry.socket !== socket || entry.runId !== payload.runId || typeof listener !== "function"
-        || (payload.sessionKey !== undefined && payload.sessionKey !== entry.sessionKey)
-        || (payload.agentId !== undefined && payload.agentId !== entry.agentId)) continue;
+      if (
+        entry.socket !== socket ||
+        entry.runId !== payload.runId ||
+        typeof listener !== "function" ||
+        (payload.sessionKey !== undefined && payload.sessionKey !== entry.sessionKey) ||
+        (payload.agentId !== undefined && payload.agentId !== entry.agentId)
+      )
+        continue;
       if (Number.isSafeInteger(seq)) {
         if (seq <= (entry.activitySeq ?? -1)) continue;
         entry.activitySeq = seq;
       } else if (payload.stream === "tool" || typeof data.text !== "string") continue;
-      try { listener(data); } catch { /* 活动旁路不能影响执行回执 */ }
+      try {
+        listener(data);
+      } catch {
+        /* 活动旁路不能影响执行回执 */
+      }
     }
   }
 
-  get groupActivityProtocolVersion() { return 2; }
+  get groupActivityProtocolVersion() {
+    return 2;
+  }
 
   /** Observe the final response of this exact agent RPC without delaying acceptance. */
   requestWithFinalObservation(method, params, observer, timeoutMs = REQUEST_TIMEOUT_MS) {
-    if (method !== "agent" || typeof params?.idempotencyKey !== "string"
-      || typeof params?.sessionKey !== "string" || typeof observer?.onFinal !== "function") {
+    if (
+      method !== "agent" ||
+      typeof params?.idempotencyKey !== "string" ||
+      typeof params?.sessionKey !== "string" ||
+      typeof observer?.onFinal !== "function"
+    ) {
       return Promise.reject(new TypeError("openclaw: invalid final observer"));
     }
     return this.request(method, params, timeoutMs, observer);
   }
 
   /** Send an RPC request on the live socket. */
-  prepareExternalChatSelection() { return Promise.reject(Object.assign(new Error("OpenConnector 已退役，请使用 MCP 连接器"), {code:"OPEN_CONNECTOR_RETIRED"})); }
-  cancelExternalChatSelections() { return Promise.reject(Object.assign(new Error("OpenConnector 已退役，旧操作状态保持待核对"), {code:"OPEN_CONNECTOR_RETIRED"})); }
-  getExternalChatSelectionOperation() { return Promise.reject(Object.assign(new Error("OpenConnector 已退役，旧操作不会重新执行"), {code:"OPEN_CONNECTOR_RETIRED"})); }
+  prepareExternalChatSelection() {
+    return Promise.reject(
+      Object.assign(new Error("OpenConnector 已退役，请使用 MCP 连接器"), {
+        code: "OPEN_CONNECTOR_RETIRED",
+      }),
+    );
+  }
+  cancelExternalChatSelections() {
+    return Promise.reject(
+      Object.assign(new Error("OpenConnector 已退役，旧操作状态保持待核对"), {
+        code: "OPEN_CONNECTOR_RETIRED",
+      }),
+    );
+  }
+  getExternalChatSelectionOperation() {
+    return Promise.reject(
+      Object.assign(new Error("OpenConnector 已退役，旧操作不会重新执行"), {
+        code: "OPEN_CONNECTOR_RETIRED",
+      }),
+    );
+  }
 
   request(method, params, timeoutMs = REQUEST_TIMEOUT_MS, observer = null) {
-    if (method === "chat.send" && params && Object.hasOwn(params, "pluginSelection")) return Promise.reject(
-      Object.assign(new Error("旧插件选择已停用，请重新选择连接器账号"), { code: "PLUGIN_PLATFORM_RETIRED" }));
-    if (method === "chat.send" && params && Object.hasOwn(params,"connectorSelection")) return Promise.reject(
-      Object.assign(new Error("OpenConnector 已退役，请使用 MCP 连接器"),{code:"OPEN_CONNECTOR_RETIRED"}));
+    if (method === "chat.send" && params && Object.hasOwn(params, "pluginSelection"))
+      return Promise.reject(
+        Object.assign(new Error("旧插件选择已停用，请重新选择连接器账号"), {
+          code: "PLUGIN_PLATFORM_RETIRED",
+        }),
+      );
+    if (method === "chat.send" && params && Object.hasOwn(params, "connectorSelection"))
+      return Promise.reject(
+        Object.assign(new Error("OpenConnector 已退役，请使用 MCP 连接器"), {
+          code: "OPEN_CONNECTOR_RETIRED",
+        }),
+      );
     const ws = this._ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      try { observer?.onClose?.(); } catch { /* observer is isolated from RPC */ }
+      try {
+        observer?.onClose?.();
+      } catch {
+        /* observer is isolated from RPC */
+      }
       return Promise.reject(new Error("openclaw: not connected"));
     }
     if (!this._isGatewaySocketCurrent(ws)) {
-      try { observer?.onClose?.(); } catch { /* observer is isolated from RPC */ }
+      try {
+        observer?.onClose?.();
+      } catch {
+        /* observer is isolated from RPC */
+      }
       return Promise.reject(this._retireGatewaySocket(ws));
     }
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      if (observer?.signal?.aborted) { reject(new Error("openclaw: observation canceled")); return; }
+      if (observer?.signal?.aborted) {
+        reject(new Error("openclaw: observation canceled"));
+        return;
+      }
       const timer = setTimeout(() => {
         if (this._pending.delete(id)) reject(new Error(`openclaw: ${method} timeout`));
       }, timeoutMs);
       this._pending.set(id, {
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
-        socket: ws, method, dispatched: false,
-        operationId: typeof params?.idempotencyKey === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(params.idempotencyKey)
-          ? params.idempotencyKey : null,
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+        socket: ws,
+        method,
+        dispatched: false,
+        operationId:
+          typeof params?.idempotencyKey === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(params.idempotencyKey)
+            ? params.idempotencyKey
+            : null,
       });
       if (observer) {
-        const entry = { ...observer, socket: ws, runId: params.idempotencyKey,
-          sessionKey: params.sessionKey, agentId: params.agentId,
-          abort: () => this._closeFinalObserver(id), timer: null };
+        const entry = {
+          ...observer,
+          socket: ws,
+          runId: params.idempotencyKey,
+          sessionKey: params.sessionKey,
+          agentId: params.agentId,
+          abort: () => this._closeFinalObserver(id),
+          timer: null,
+        };
         this._finalObservers.set(id, entry);
         observer.signal?.addEventListener("abort", entry.abort, { once: true });
       }
       try {
         const payload = JSON.stringify({ type: "req", id, method, params });
         if (!this._isGatewaySocketCurrent(ws)) throw this._retireGatewaySocket(ws);
-        const entry = this._pending.get(id); if (entry) entry.dispatched = true;
+        const entry = this._pending.get(id);
+        if (entry) entry.dispatched = true;
         ws.send(payload);
-      }
-      catch (error) {
+      } catch (error) {
         this._pending.delete(id);
         clearTimeout(timer);
         this._closeFinalObserver(id);
@@ -4579,15 +5852,33 @@ class OpenClawBackend extends AgentBackend {
 
   /** Ensure an authenticated connection; lazily (re)connects + handshakes. */
   _connect() {
-    try { this._resolveLocalRuntime(); } catch (error) { return Promise.reject(error); }
-    let binding = this._endpointGuard.capture();
-    if (!binding) return Promise.reject(Object.assign(new Error("openclaw: managed endpoint unavailable"), { code: "MANAGED_HOST_ENDPOINT_UNVERIFIED" }));
-    if ((this._ws && !this._isGatewaySocketCurrent(this._ws))
-      || (this._connectingEndpointBinding && !this._endpointGuard.isCurrent(this._connectingEndpointBinding))) {
-      if (this._ws) this._retireGatewaySocket(this._ws);
-      void this.stop(); binding = this._endpointGuard.capture();
+    try {
+      this._resolveLocalRuntime();
+    } catch (error) {
+      return Promise.reject(error);
     }
-    if (!binding) return Promise.reject(Object.assign(new Error("openclaw: endpoint unavailable"), { code: "MANAGED_HOST_ENDPOINT_UNVERIFIED" }));
+    let binding = this._endpointGuard.capture();
+    if (!binding)
+      return Promise.reject(
+        Object.assign(new Error("openclaw: managed endpoint unavailable"), {
+          code: "MANAGED_HOST_ENDPOINT_UNVERIFIED",
+        }),
+      );
+    if (
+      (this._ws && !this._isGatewaySocketCurrent(this._ws)) ||
+      (this._connectingEndpointBinding &&
+        !this._endpointGuard.isCurrent(this._connectingEndpointBinding))
+    ) {
+      if (this._ws) this._retireGatewaySocket(this._ws);
+      void this.stop();
+      binding = this._endpointGuard.capture();
+    }
+    if (!binding)
+      return Promise.reject(
+        Object.assign(new Error("openclaw: endpoint unavailable"), {
+          code: "MANAGED_HOST_ENDPOINT_UNVERIFIED",
+        }),
+      );
     const url = binding.url;
     if (this._ready && this._ws && this._ws.readyState === WebSocket.OPEN) {
       return Promise.resolve();
@@ -4622,14 +5913,21 @@ class OpenClawBackend extends AgentBackend {
       settled = true;
       if (timer) clearTimeout(timer);
       clearConnecting();
-      try { ws?.close(); } catch { /* ignore */ }
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
       rejectAttempt(err);
     };
     const succeed = () => {
       if (settled) return;
       // 握手完成前连接已被替换时，本次结果已过期，不能把 _ready 写回 true。
-      if (this._ws !== ws || this._connectingAttempt !== attempt
-        || !this._endpointGuard.isCurrent(binding)) {
+      if (
+        this._ws !== ws ||
+        this._connectingAttempt !== attempt ||
+        !this._endpointGuard.isCurrent(binding)
+      ) {
         fail(new Error("openclaw: connection superseded"));
         return;
       }
@@ -4644,8 +5942,7 @@ class OpenClawBackend extends AgentBackend {
     void (async () => {
       const auth = await this._loadAuth(url);
       if (settled) return;
-      if (this._connectingAttempt !== attempt
-        || !this._endpointGuard.isCurrent(binding)) {
+      if (this._connectingAttempt !== attempt || !this._endpointGuard.isCurrent(binding)) {
         fail(new Error("openclaw: connection superseded"));
         return;
       }
@@ -4654,64 +5951,82 @@ class OpenClawBackend extends AgentBackend {
       this._ws = ws;
       this._wsGatewayUrl = url;
       this._gatewaySocketBindings.set(ws, binding);
-    ws.on("message", (data) => {
-      if (this._ws !== ws) return;
-      if (!this._endpointGuard.isCurrent(binding)) { this._retireGatewaySocket(ws); return; }
-      const frame = safeParse(data.toString());
-      if (!frame) return;
-      if (frame.type === "res") this._observeFinalResponse(frame, ws);
-      else this._observeAssistantEvent(frame, ws);
-      // Resolve any pending RPC response (including the connect request).
-      if (frame.type === "res" && this._pending.has(frame.id)) {
-        const entry = this._pending.get(frame.id);
-        if (entry.socket !== ws) return;
-        this._pending.delete(frame.id);
-        if (frame.ok) entry.resolve(frame.payload);
-        else {
-          const error = new Error(frame.error?.message || "gateway error");
-          if (typeof frame.error?.code === "string") error.code = frame.error.code;
-          if (typeof frame.error?.retryable === "boolean") error.retryable = frame.error.retryable;
-          entry.reject(error);
+      ws.on("message", (data) => {
+        if (this._ws !== ws) return;
+        if (!this._endpointGuard.isCurrent(binding)) {
+          this._retireGatewaySocket(ws);
+          return;
         }
-        return;
-      }
-      if (this._ws !== ws) return; // 旧 socket 的迟到 challenge 不得驱动新连接握手
-      // Device-auth challenge → sign + send connect, then mark ready.
-      if (frame.type === "event" && frame.event === "connect.challenge") {
-        const nonce = frame.payload?.nonce;
-        this._sendConnect(auth, nonce, ws, url, attempt, binding).then(succeed).catch((err) => {
-          // 设备令牌陈旧(共享身份被别的客户端轮换)→ 清存储,下次连接自愈。
-          if (classifyAuthError(err) === "device_token_stale") {
-            try { this._authResolver.clearDeviceToken(url); } catch { /* 清不掉也不影响本次失败上抛 */ }
+        const frame = safeParse(data.toString());
+        if (!frame) return;
+        if (frame.type === "res") this._observeFinalResponse(frame, ws);
+        else this._observeAssistantEvent(frame, ws);
+        // Resolve any pending RPC response (including the connect request).
+        if (frame.type === "res" && this._pending.has(frame.id)) {
+          const entry = this._pending.get(frame.id);
+          if (entry.socket !== ws) return;
+          this._pending.delete(frame.id);
+          if (frame.ok) entry.resolve(frame.payload);
+          else {
+            const error = new Error(frame.error?.message || "gateway error");
+            if (typeof frame.error?.code === "string") error.code = frame.error.code;
+            if (typeof frame.error?.retryable === "boolean")
+              error.retryable = frame.error.retryable;
+            entry.reject(error);
           }
-          fail(err);
-        });
-        return;
-      }
-      // Other upstream events are irrelevant to the management RPC client.
-    });
-    ws.on("close", () => {
-      const isCurrent = this._ws === ws;
-      if (isCurrent) {
-        this._ready = false;
-        this._ws = null;
-        this._wsGatewayUrl = null;
-        this._gatewayHello = null;
-      }
-      this._flushPending(new Error("openclaw: connection closed"), ws);
-      fail(new Error("openclaw: closed before handshake"));
-    });
-    ws.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
+          return;
+        }
+        if (this._ws !== ws) return; // 旧 socket 的迟到 challenge 不得驱动新连接握手
+        // Device-auth challenge → sign + send connect, then mark ready.
+        if (frame.type === "event" && frame.event === "connect.challenge") {
+          const nonce = frame.payload?.nonce;
+          this._sendConnect(auth, nonce, ws, url, attempt, binding)
+            .then(succeed)
+            .catch((err) => {
+              // 设备令牌陈旧(共享身份被别的客户端轮换)→ 清存储,下次连接自愈。
+              if (classifyAuthError(err) === "device_token_stale") {
+                try {
+                  this._authResolver.clearDeviceToken(url);
+                } catch {
+                  /* 清不掉也不影响本次失败上抛 */
+                }
+              }
+              fail(err);
+            });
+          return;
+        }
+        // Other upstream events are irrelevant to the management RPC client.
+      });
+      ws.on("close", () => {
+        const isCurrent = this._ws === ws;
+        if (isCurrent) {
+          this._ready = false;
+          this._ws = null;
+          this._wsGatewayUrl = null;
+          this._gatewayHello = null;
+        }
+        this._flushPending(new Error("openclaw: connection closed"), ws);
+        fail(new Error("openclaw: closed before handshake"));
+      });
+      ws.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
     })().catch(fail);
     return connecting;
   }
 
-  async _sendConnect(auth, nonce, socket = this._ws,
-    gatewayUrl = (this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL, attempt = this._connectingAttempt, binding = this._gatewaySocketBindings.get(socket)) {
+  async _sendConnect(
+    auth,
+    nonce,
+    socket = this._ws,
+    gatewayUrl = (this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL,
+    attempt = this._connectingAttempt,
+    binding = this._gatewaySocketBindings.get(socket),
+  ) {
     if (!nonce) throw new Error("openclaw: connect challenge missing nonce");
-    const isCurrent = () => this._ws === socket && this._connectingAttempt === attempt
-      && (!binding ? !this._localRuntimeScope.isManaged() : this._endpointGuard.isCurrent(binding))
-      && gatewayUrl === ((this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL);
+    const isCurrent = () =>
+      this._ws === socket &&
+      this._connectingAttempt === attempt &&
+      (!binding ? !this._localRuntimeScope.isManaged() : this._endpointGuard.isCurrent(binding)) &&
+      gatewayUrl === ((this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL);
     if (!isCurrent()) throw new Error("openclaw: connection superseded");
     const params = buildConnectParams(auth, nonce);
     const hello = await this.request("connect", params, CONNECT_TIMEOUT_MS);
@@ -4722,7 +6037,9 @@ class OpenClawBackend extends AgentBackend {
     if (typeof issued === "string" && issued) {
       try {
         this._authResolver.storeDeviceToken(issued, hello?.auth?.issuedAtMs, gatewayUrl);
-      } catch { /* 存储失败不影响本次连接 */ }
+      } catch {
+        /* 存储失败不影响本次连接 */
+      }
     }
     return hello;
   }
@@ -4793,7 +6110,8 @@ class OpenClawBackend extends AgentBackend {
         page.limit > CRON_LIST_PAGE_SIZE ||
         page.jobs.length > page.limit ||
         typeof page.hasMore !== "boolean" ||
-        (page.nextOffset !== null && (!Number.isSafeInteger(page.nextOffset) || page.nextOffset < 0))
+        (page.nextOffset !== null &&
+          (!Number.isSafeInteger(page.nextOffset) || page.nextOffset < 0))
       ) {
         throw new Error("openclaw: cron.list returned an invalid inventory page");
       }
@@ -4823,7 +6141,11 @@ class OpenClawBackend extends AgentBackend {
         throw new Error("openclaw: cron.list returned an inconsistent inventory total");
       }
       if (!page.hasMore) {
-        if (page.nextOffset !== null || expectedNextOffset !== page.total || jobs.length !== page.total) {
+        if (
+          page.nextOffset !== null ||
+          expectedNextOffset !== page.total ||
+          jobs.length !== page.total
+        ) {
           throw new Error("openclaw: cron.list returned an inconsistent terminal inventory page");
         }
         return jobs;
@@ -4851,7 +6173,8 @@ class OpenClawBackend extends AgentBackend {
     if (typeof patch?.deleteAfterRun === "boolean") p.deleteAfterRun = patch.deleteAfterRun;
     if (typeof patch?.sessionTarget === "string") p.sessionTarget = patch.sessionTarget;
     if (typeof patch?.wakeMode === "string") p.wakeMode = patch.wakeMode;
-    if ("failureAlert" in (patch || {})) p.failureAlert = cronFailureAlertForGateway(patch.failureAlert);
+    if ("failureAlert" in (patch || {}))
+      p.failureAlert = cronFailureAlertForGateway(patch.failureAlert);
     if (patch?.payload && patch.payload.kind) {
       p.payload = patch.payload;
     } else {
@@ -4871,7 +6194,8 @@ class OpenClawBackend extends AgentBackend {
 
   async createCronJob(spec) {
     await this._connect();
-    if (!spec?.schedule || !spec.schedule.kind) throw new Error("openclaw: cron 需要一个计划 (schedule)");
+    if (!spec?.schedule || !spec.schedule.kind)
+      throw new Error("openclaw: cron 需要一个计划 (schedule)");
     const create = {
       name: spec.name || "",
       ...(spec.description ? { description: spec.description } : {}),
@@ -4888,11 +6212,11 @@ class OpenClawBackend extends AgentBackend {
     if (spec.sessionTarget) create.sessionTarget = spec.sessionTarget;
     if (spec.wakeMode) create.wakeMode = spec.wakeMode;
     if ("failureAlert" in spec) create.failureAlert = cronFailureAlertForGateway(spec.failureAlert);
-    create.delivery = spec.delivery || (
-      spec.deliver && spec.deliver !== "none"
+    create.delivery =
+      spec.delivery ||
+      (spec.deliver && spec.deliver !== "none"
         ? { mode: spec.deliver, ...(spec.deliverChannel ? { channel: spec.deliverChannel } : {}) }
-        : { mode: "none" }
-    );
+        : { mode: "none" });
     const job = await this.request("cron.add", create);
     return normalizeOpenClawCronJob(job);
   }
@@ -4900,7 +6224,10 @@ class OpenClawBackend extends AgentBackend {
   async updateCronJob(id, patch) {
     await this._connect();
     const jobId = this._localId(id);
-    const job = await this.request("cron.update", { id: jobId, patch: this._buildCronPatch(patch) });
+    const job = await this.request("cron.update", {
+      id: jobId,
+      patch: this._buildCronPatch(patch),
+    });
     return normalizeOpenClawCronJob(job);
   }
 
@@ -4936,7 +6263,8 @@ class OpenClawBackend extends AgentBackend {
       const entries = Array.isArray(page?.entries) ? page.entries : [];
       return {
         runs: entries.map((e) => ({
-          startedAt: typeof e.runAtMs === "number" ? e.runAtMs : typeof e.ts === "number" ? e.ts : null,
+          startedAt:
+            typeof e.runAtMs === "number" ? e.runAtMs : typeof e.ts === "number" ? e.ts : null,
           finishedAt: typeof e.ts === "number" ? e.ts : null,
           status: e.status || undefined,
           completionStatus: e.completionStatus || undefined,
@@ -4980,9 +6308,13 @@ class OpenClawBackend extends AgentBackend {
       // Run logs do not retain the job payload. Join by stable id before
       // pagination/counting, while leaving the scheduler inventory intact.
       const endpoint = this._endpointGuard.capture();
-      const systemJobIds = new Set((await this.getCronJobs({ strict: true }))
-        .filter(isOpenClawSystemCronJob).map(job => job.id));
-      if (!this._endpointGuard.isCurrent(endpoint)) throw new Error("openclaw: cron ownership read superseded");
+      const systemJobIds = new Set(
+        (await this.getCronJobs({ strict: true }))
+          .filter(isOpenClawSystemCronJob)
+          .map((job) => job.id),
+      );
+      if (!this._endpointGuard.isCurrent(endpoint))
+        throw new Error("openclaw: cron ownership read superseded");
       let offset = 0;
       pages: for (;;) {
         const page = await this.request(
@@ -4990,7 +6322,8 @@ class OpenClawBackend extends AgentBackend {
           { scope: "all", limit: 200, offset, sortDir: "desc" },
           12000,
         );
-        if (!this._endpointGuard.isCurrent(endpoint)) throw new Error("openclaw: cron ownership read superseded");
+        if (!this._endpointGuard.isCurrent(endpoint))
+          throw new Error("openclaw: cron ownership read superseded");
         const entries = Array.isArray(page?.entries) ? page.entries : [];
         for (const e of entries) {
           if (!e || !e.jobId) continue; // run-log entries always carry jobId; skip malformed rows
@@ -4998,9 +6331,13 @@ class OpenClawBackend extends AgentBackend {
           // 开始于昨天、结束于今天的运行仍属于今日完成数量。
           if (typeof e.ts === "number" && e.ts < sinceMs) break pages;
           if (systemJobIds.has(`openclaw:${e.jobId}`) || isOpenClawSystemCronJob(e)) continue;
-          const startedAt = typeof e.runAtMs === "number" ? e.runAtMs : typeof e.ts === "number" ? e.ts : null;
+          const startedAt =
+            typeof e.runAtMs === "number" ? e.runAtMs : typeof e.ts === "number" ? e.ts : null;
           if ((e.ts ?? startedAt ?? 0) < sinceMs) continue;
-          if (runs.length >= limit) { truncated = true; break pages; }
+          if (runs.length >= limit) {
+            truncated = true;
+            break pages;
+          }
           runs.push({
             backendId: "openclaw",
             jobId: `openclaw:${e.jobId}`,
@@ -5025,7 +6362,10 @@ class OpenClawBackend extends AgentBackend {
         }
         if (!page?.hasMore || entries.length === 0) break;
         offset = typeof page.nextOffset === "number" ? page.nextOffset : offset + entries.length;
-        if (offset >= 10000) { truncated = !!page?.hasMore; break; } // 疯跑保险（5000 条上限由调用方 limit 承担）
+        if (offset >= 10000) {
+          truncated = !!page?.hasMore;
+          break;
+        } // 疯跑保险（5000 条上限由调用方 limit 承担）
       }
       return truncated ? { runs, truncated: true } : { runs };
     } catch (err) {
@@ -5093,28 +6433,47 @@ class OpenClawBackend extends AgentBackend {
 
   async _readCronHistoryText(id, run) {
     const runId = typeof run.runId === "string" ? run.runId.trim() : "";
-    const selector = runId ? { runId }
-      : Number.isSafeInteger(run.startedAt) && run.startedAt >= 0 ? { runAtMs: run.startedAt } : null;
+    const selector = runId
+      ? { runId }
+      : Number.isSafeInteger(run.startedAt) && run.startedAt >= 0
+        ? { runAtMs: run.startedAt }
+        : null;
     if (!selector || (this._gatewayHello && !this.hasGatewayMethod("cron.history"))) return "";
     const binding = this._endpointGuard.capture();
-    const pages = [], cursors = new Set();
-    let cursor, bytes = 0;
+    const pages = [],
+      cursors = new Set();
+    let cursor,
+      bytes = 0;
     try {
       for (let pageNumber = 0; pageNumber < 10; pageNumber++) {
         if (!this._endpointGuard.isCurrent(binding)) return "";
-        const page = await this.request("cron.history", {
-          id: this._localId(id), ...selector, limit: 100, ...(cursor ? { cursor } : {}),
-        }, 15000);
+        const page = await this.request(
+          "cron.history",
+          {
+            id: this._localId(id),
+            ...selector,
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          },
+          15000,
+        );
         if (!this._endpointGuard.isCurrent(binding) || !Array.isArray(page?.messages)) return "";
         bytes += Buffer.byteLength(JSON.stringify(page));
         if (bytes > 8 * 1024 * 1024) return "";
         pages.unshift(page.messages); // The next cursor reads older messages.
         if (page.nextCursor == null || page.nextCursor === "") return cronReportText(pages.flat());
-        if (typeof page.nextCursor !== "string" || page.nextCursor.length > 8192 || cursors.has(page.nextCursor)) return "";
+        if (
+          typeof page.nextCursor !== "string" ||
+          page.nextCursor.length > 8192 ||
+          cursors.has(page.nextCursor)
+        )
+          return "";
         cursor = page.nextCursor;
         cursors.add(cursor);
       }
-    } catch { /* Unsupported/expired history falls back to a local transcript or summary. */ }
+    } catch {
+      /* Unsupported/expired history falls back to a local transcript or summary. */
+    }
     return ""; // Never label an incomplete scan as the full report.
   }
 
@@ -5142,9 +6501,16 @@ class OpenClawBackend extends AgentBackend {
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       let o;
-      try { o = JSON.parse(line); } catch { continue; }
+      try {
+        o = JSON.parse(line);
+      } catch {
+        continue;
+      }
       const msg = o.message || o;
-      const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.parse(o.timestamp || "") || undefined;
+      const ts =
+        typeof msg.timestamp === "number"
+          ? msg.timestamp
+          : Date.parse(o.timestamp || "") || undefined;
       const role = msg.role || o.role;
       if (role === "assistant" && Array.isArray(msg.content)) {
         for (const c of msg.content) {
@@ -5166,7 +6532,9 @@ class OpenClawBackend extends AgentBackend {
       } else if (role === "toolResult") {
         let text = "";
         if (Array.isArray(msg.content)) {
-          for (const c of msg.content) if (c?.type === "text" && typeof c.text === "string") text += (text ? "\n" : "") + c.text;
+          for (const c of msg.content)
+            if (c?.type === "text" && typeof c.text === "string")
+              text += (text ? "\n" : "") + c.text;
         } else if (typeof msg.content === "string") {
           text = msg.content;
         }
@@ -5198,7 +6566,11 @@ class OpenClawBackend extends AgentBackend {
     let best;
     let bestDelta = Infinity;
     for (let p = 0; p < MAX_PAGES; p += 1) {
-      const { runs } = await this.getCronRuns(id, { limit: PAGE, offset: p * PAGE, sortDir: "desc" });
+      const { runs } = await this.getCronRuns(id, {
+        limit: PAGE,
+        offset: p * PAGE,
+        sortDir: "desc",
+      });
       if (!runs.length) return best;
       for (const r of runs) {
         const t = r.startedAt;
@@ -5213,7 +6585,9 @@ class OpenClawBackend extends AgentBackend {
       if (runs.length < PAGE || (typeof oldest === "number" && oldest < dayStartMs)) return best;
     }
     if (!best) {
-      console.warn(`[openclaw] cron ${id}: no run within ${MAX_PAGES * PAGE} entries for occurrence ${new Date(atMs).toISOString()}`);
+      console.warn(
+        `[openclaw] cron ${id}: no run within ${MAX_PAGES * PAGE} entries for occurrence ${new Date(atMs).toISOString()}`,
+      );
     }
     return best;
   }
@@ -5231,6 +6605,7 @@ class OpenClawBackend extends AgentBackend {
     const m = /^agent:([^:]+):cron:([^:]+):run:([^:]+)$/.exec(String(sessionKey || ""));
     if (!m || m[2] !== this._localId(id)) return null;
     const safeSegment = (value) =>
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
       value !== "." && value !== ".." && !/[\\/\0\x00-\x1f\x7f]/.test(value);
     // job id 只参与与路由 id 的精确相等比较，不进入文件路径；它按既有契约可含
     // "/"。真正成为路径段的 run id 必须是单文件名，agent id 由 resolver 校验。
@@ -5243,7 +6618,12 @@ class OpenClawBackend extends AgentBackend {
     }
     const file = path.resolve(sessionsDir, `${m[3]}.jsonl`);
     const relative = path.relative(sessionsDir, file);
-    if (!relative || relative.startsWith(`..${path.sep}`) || relative === ".." || path.isAbsolute(relative)) {
+    if (
+      !relative ||
+      relative.startsWith(`..${path.sep}`) ||
+      relative === ".." ||
+      path.isAbsolute(relative)
+    ) {
       return null;
     }
     return file;
@@ -5258,7 +6638,11 @@ class OpenClawBackend extends AgentBackend {
       const messages = [];
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
-        try { messages.push(JSON.parse(line)); } catch { continue; }
+        try {
+          messages.push(JSON.parse(line));
+        } catch {
+          continue;
+        }
       }
       return cronReportText(messages);
     } catch {
@@ -5309,7 +6693,9 @@ class OpenClawBackend extends AgentBackend {
       try {
         const st = await fs.promises.stat(path.join(agentsDir, agentId, "sessions"));
         sigParts.push(`${agentId}:${Math.round(st.mtimeMs)}`);
-      } catch { /* no sessions dir for this agent */ }
+      } catch {
+        /* no sessions dir for this agent */
+      }
     }
     const sig = sigParts.join("|");
     const cached = this._cliUsageCache;
@@ -5322,7 +6708,9 @@ class OpenClawBackend extends AgentBackend {
         this._cliUsageScanInFlight = new Promise((resolve) => setImmediate(resolve))
           .then(() => this._scanCliUsage(agentsDir, entries, sig))
           .catch((err) => console.error("[openclaw] cli usage rescan failed:", err?.message || err))
-          .finally(() => { this._cliUsageScanInFlight = null; });
+          .finally(() => {
+            this._cliUsageScanInFlight = null;
+          });
       }
       return cached.data;
     }
@@ -5348,7 +6736,11 @@ class OpenClawBackend extends AgentBackend {
     for (const agentId of entries) {
       const sessDir = path.join(agentsDir, agentId, "sessions");
       let names;
-      try { names = await fs.promises.readdir(sessDir); } catch { continue; }
+      try {
+        names = await fs.promises.readdir(sessDir);
+      } catch {
+        continue;
+      }
       for (const name of names) {
         // 先按名字筛再 stat：目录里还堆着几千个 .trajectory-path.json / .bak
         const synthetic = name.endsWith(".jsonl") ? name : retiredSessionSyntheticName(name);
@@ -5358,22 +6750,32 @@ class OpenClawBackend extends AgentBackend {
           if (!st.isFile()) continue;
           rawFiles.push({ agentId, name: synthetic, mtime: st.mtimeMs });
           realNameBy.set(`${agentId}\0${synthetic}`, name);
-        } catch { /* skip unreadable */ }
+        } catch {
+          /* skip unreadable */
+        }
       }
     }
     const sessions = dedupeSessionFiles(rawFiles).sort((a, b) => b.mtime - a.mtime);
     const scanned = sessions.slice(0, MAX_FILES);
     const truncated = sessions.length - scanned.length;
     if (truncated > 0) {
-      console.log(`[openclaw] getCliUsage: scanning newest ${MAX_FILES} of ${sessions.length} sessions (${truncated} older skipped)`);
+      console.log(
+        `[openclaw] getCliUsage: scanning newest ${MAX_FILES} of ${sessions.length} sessions (${truncated} older skipped)`,
+      );
     }
     const commands = {}; // commandName -> { agentId -> count }
     for (const s of scanned) {
       // s.name 可能是退役转录的合成名，读盘要换回真实文件名
       const realName = realNameBy.get(`${s.agentId}\0${s.name}`) || s.name;
       let raw;
-      try { raw = await fs.promises.readFile(path.join(agentsDir, s.agentId, "sessions", realName), "utf8"); }
-      catch { continue; }
+      try {
+        raw = await fs.promises.readFile(
+          path.join(agentsDir, s.agentId, "sessions", realName),
+          "utf8",
+        );
+      } catch {
+        continue;
+      }
       // A trajectory replays the whole conversation in every snapshot, so the same
       // call appears on many lines — count each tool-call id once. The plain
       // transcript appends one entry per call, so re-running a command genuinely
@@ -5382,7 +6784,11 @@ class OpenClawBackend extends AgentBackend {
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
         let o;
-        try { o = JSON.parse(line); } catch { continue; }
+        try {
+          o = JSON.parse(line);
+        } catch {
+          continue;
+        }
         for (const call of extractCliCommandsFromLine(o)) {
           if (seen) {
             const key = call.id || `cmd:${call.command}`; // id-less lines: fall back to the text
@@ -5390,6 +6796,7 @@ class OpenClawBackend extends AgentBackend {
             seen.add(key);
           }
           for (const name of parseCliCommandNames(call.command)) {
+            // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
             const byAgent = commands[name] || (commands[name] = {});
             byAgent[s.agentId] = (byAgent[s.agentId] || 0) + 1;
           }
@@ -5434,7 +6841,9 @@ class OpenClawBackend extends AgentBackend {
       try {
         const st = await fs.promises.stat(path.join(agentsDir, agentId, "sessions"));
         sigParts.push(`${agentId}:${Math.round(st.mtimeMs)}`);
-      } catch { /* no sessions dir for this agent */ }
+      } catch {
+        /* no sessions dir for this agent */
+      }
     }
     const sig = sigParts.join("|");
     const cached = this._skillUsageCache;
@@ -5443,8 +6852,12 @@ class OpenClawBackend extends AgentBackend {
       if (!this._skillUsageScanInFlight) {
         this._skillUsageScanInFlight = new Promise((resolve) => setImmediate(resolve))
           .then(() => this._scanSkillUsage(agentsDir, entries, sig))
-          .catch((err) => console.error("[openclaw] skill usage rescan failed:", err?.message || err))
-          .finally(() => { this._skillUsageScanInFlight = null; });
+          .catch((err) =>
+            console.error("[openclaw] skill usage rescan failed:", err?.message || err),
+          )
+          .finally(() => {
+            this._skillUsageScanInFlight = null;
+          });
       }
       return cached.data;
     }
@@ -5460,7 +6873,11 @@ class OpenClawBackend extends AgentBackend {
     for (const agentId of entries) {
       const sessDir = path.join(agentsDir, agentId, "sessions");
       let names;
-      try { names = await fs.promises.readdir(sessDir); } catch { continue; }
+      try {
+        names = await fs.promises.readdir(sessDir);
+      } catch {
+        continue;
+      }
       for (const name of names) {
         // 先按名字筛再 stat：会话目录里还堆着几千个 .trajectory-path.json / .bak，
         // 对它们 stat 是纯浪费。
@@ -5471,29 +6888,43 @@ class OpenClawBackend extends AgentBackend {
           if (!st.isFile()) continue;
           rawFiles.push({ agentId, name: synthetic, mtime: st.mtimeMs });
           realNameBy.set(`${agentId}\0${synthetic}`, name);
-        } catch { /* skip unreadable */ }
+        } catch {
+          /* skip unreadable */
+        }
       }
     }
     const sessions = dedupeSessionFiles(rawFiles).sort((a, b) => b.mtime - a.mtime);
     const scanned = sessions.slice(0, MAX_FILES);
     const truncated = sessions.length - scanned.length;
     if (truncated > 0) {
-      console.log(`[openclaw] getSkillUsage: scanning newest ${MAX_FILES} of ${sessions.length} sessions (${truncated} older skipped)`);
+      console.log(
+        `[openclaw] getSkillUsage: scanning newest ${MAX_FILES} of ${sessions.length} sessions (${truncated} older skipped)`,
+      );
     }
     const hits = []; // { agentId, mdPath }; 名字解析推迟到扫完（去重后只读少量文件）
     for (const s of scanned) {
       // s.name 可能是退役转录的合成名，读盘要换回真实文件名
       const realName = realNameBy.get(`${s.agentId}\0${s.name}`) || s.name;
       let raw;
-      try { raw = await fs.promises.readFile(path.join(agentsDir, s.agentId, "sessions", realName), "utf8"); }
-      catch { continue; }
+      try {
+        raw = await fs.promises.readFile(
+          path.join(agentsDir, s.agentId, "sessions", realName),
+          "utf8",
+        );
+      } catch {
+        continue;
+      }
       // 只有含 "SKILL.md" 的行才值得 JSON.parse——技能加载是稀疏事件，这个前置
       // 字符串判定让本扫描比 _scanCliUsage（逐行解析）便宜一个量级。
       const seen = s.kind === "trajectory" ? new Set() : null; // trajectory 每快照重放全对话
       for (const line of raw.split("\n")) {
         if (!line.includes("SKILL.md")) continue;
         let o;
-        try { o = JSON.parse(line); } catch { continue; }
+        try {
+          o = JSON.parse(line);
+        } catch {
+          continue;
+        }
         for (const call of extractSkillLoadsFromLine(o)) {
           if (seen) {
             const key = call.id || `skill:${call.path}`;
@@ -5508,6 +6939,7 @@ class OpenClawBackend extends AgentBackend {
     for (const h of hits) {
       const name = await this._resolveSkillName(h.mdPath);
       if (!name) continue;
+      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
       const byAgent = skills[name] || (skills[name] = {});
       byAgent[h.agentId] = (byAgent[h.agentId] || 0) + 1;
     }
@@ -5524,13 +6956,17 @@ class OpenClawBackend extends AgentBackend {
   async _resolveSkillName(mdPath) {
     const memo = this._skillNameByPath;
     if (memo.has(mdPath)) return memo.get(mdPath);
-    const abs = mdPath.startsWith("~/") ? path.join(this._localUserHome(), mdPath.slice(2)) : mdPath;
+    const abs = mdPath.startsWith("~/")
+      ? path.join(this._localUserHome(), mdPath.slice(2))
+      : mdPath;
     let name = path.basename(path.dirname(abs)) || null; // 兜底：目录名
     try {
       const head = (await fs.promises.readFile(abs, "utf8")).slice(0, 4096);
       const m = /^name:[ \t]*["']?([^"'\n]+?)["']?[ \t]*$/m.exec(head);
       if (m && m[1].trim()) name = m[1].trim();
-    } catch { /* 技能已删/不可读 → 用目录名 */ }
+    } catch {
+      /* 技能已删/不可读 → 用目录名 */
+    }
     memo.set(mdPath, name);
     return name;
   }
@@ -5550,13 +6986,24 @@ class OpenClawBackend extends AgentBackend {
     try {
       const endpoint = this._endpointGuard.capture();
       const res = await this.request("tasks.list", { status: "running", limit: 50 }, 10000);
-      const rows = Array.isArray(res?.tasks) ? res.tasks : Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
+      const rows = Array.isArray(res?.tasks)
+        ? res.tasks
+        : Array.isArray(res?.items)
+          ? res.items
+          : Array.isArray(res)
+            ? res
+            : [];
       const systemJobIds = rows.some(cronJobIdFromTask)
-        ? new Set((await this.getCronJobs({ strict: true })).filter(isOpenClawSystemCronJob).map(job => job.id))
+        ? new Set(
+            (await this.getCronJobs({ strict: true }))
+              .filter(isOpenClawSystemCronJob)
+              .map((job) => job.id),
+          )
         : new Set();
-      if (!this._endpointGuard.isCurrent(endpoint)) throw new Error("openclaw: cron ownership read superseded");
+      if (!this._endpointGuard.isCurrent(endpoint))
+        throw new Error("openclaw: cron ownership read superseded");
       const items = rows
-        .filter(t => !isOpenClawSystemCronJob(t) && !systemJobIds.has(cronJobIdFromTask(t)))
+        .filter((t) => !isOpenClawSystemCronJob(t) && !systemJobIds.has(cronJobIdFromTask(t)))
         .map((t) => ({
           id: String(t?.id || t?.taskId || ""),
           title: t?.title || undefined,
@@ -5591,7 +7038,13 @@ class OpenClawBackend extends AgentBackend {
     }
     try {
       const res = await this.request("exec.approval.list", {}, 10000);
-      const rows = Array.isArray(res) ? res : Array.isArray(res?.approvals) ? res.approvals : Array.isArray(res?.items) ? res.items : [];
+      const rows = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.approvals)
+          ? res.approvals
+          : Array.isArray(res?.items)
+            ? res.items
+            : [];
       const items = [];
       for (const row of rows.slice(0, 20)) {
         const id = String((row && row.id) || (typeof row === "string" ? row : "") || "");
@@ -5649,7 +7102,9 @@ class OpenClawBackend extends AgentBackend {
       try {
         const st = await fs.promises.stat(root.path);
         sigParts.push(`${root.path}:${Math.round(st.mtimeMs)}`);
-      } catch { /* root vanished between listing and stat */ }
+      } catch {
+        /* root vanished between listing and stat */
+      }
     }
     const sig = sigParts.join("|");
     const cached = this._artifactsCache;
@@ -5659,7 +7114,9 @@ class OpenClawBackend extends AgentBackend {
         this._artifactsScanInFlight = new Promise((resolve) => setImmediate(resolve))
           .then(() => this._scanArtifacts(roots, sig))
           .catch((err) => console.error("[openclaw] artifacts rescan failed:", err?.message || err))
-          .finally(() => { this._artifactsScanInFlight = null; });
+          .finally(() => {
+            this._artifactsScanInFlight = null;
+          });
       }
       return clamp(cached.data);
     }
@@ -5685,10 +7142,16 @@ class OpenClawBackend extends AgentBackend {
         if (ws.startsWith("~/")) ws = path.join(this._localUserHome(), ws.slice(2));
         const id = typeof agent?.id === "string" ? agent.id : "";
         if (ws && path.isAbsolute(ws)) {
-          candidates.push({ path: ws, area: id ? `agents/${id}` : "agents", agentId: id || undefined });
+          candidates.push({
+            path: ws,
+            area: id ? `agents/${id}` : "agents",
+            agentId: id || undefined,
+          });
         }
       }
-    } catch { /* gateway/config unreachable → fixed roots only */ }
+    } catch {
+      /* gateway/config unreachable → fixed roots only */
+    }
     return normalizeArtifactRoots(candidates);
   }
 
@@ -5732,7 +7195,8 @@ class OpenClawBackend extends AgentBackend {
       backendId: "openclaw",
       contextWindow: typeof m?.contextWindow === "number" ? m.contextWindow : undefined,
       contextWindows: Array.isArray(m?.contextWindows) ? m.contextWindows : undefined,
-      contextWindowDefault: typeof m?.contextWindowDefault === "string" ? m.contextWindowDefault : undefined,
+      contextWindowDefault:
+        typeof m?.contextWindowDefault === "string" ? m.contextWindowDefault : undefined,
       reasoning: m?.reasoning === true,
       thinkingLevels: Array.isArray(m?.thinkingLevels) ? m.thinkingLevels : undefined,
       thinkingOptions: Array.isArray(m?.thinkingOptions) ? m.thinkingOptions : undefined,
@@ -5745,7 +7209,8 @@ class OpenClawBackend extends AgentBackend {
       unavailableUntil: typeof m?.unavailableUntil === "number" ? m.unavailableUntil : undefined,
       tags: Array.isArray(m?.tags) ? m.tags : undefined,
       alias: typeof m?.alias === "string" ? m.alias : undefined,
-      agentRuntime: m?.agentRuntime && typeof m.agentRuntime === "object" ? m.agentRuntime : undefined,
+      agentRuntime:
+        m?.agentRuntime && typeof m.agentRuntime === "object" ? m.agentRuntime : undefined,
       ...(typeof m?.maxTokens === "number" ? { maxTokens: m.maxTokens } : {}),
       ...(m?.pricing && typeof m.pricing === "object" ? { pricing: m.pricing } : {}),
       ...(typeof m?.acpProviderRef === "string" ? { acpProviderRef: m.acpProviderRef } : {}),
@@ -5765,10 +7230,12 @@ class OpenClawBackend extends AgentBackend {
       if (!rawProvider || typeof rawProvider !== "object") continue;
       // 端点/API mode 只进入不可逆 digest，不把 URL、userinfo 或凭证暴露给目录响应。
       const providerConfigDigest = createHash("sha256")
-        .update(JSON.stringify({
-          baseUrl: providerEndpointDigestInput(rawProvider.baseUrl || rawProvider.base_url),
-          api: String(rawProvider.api || rawProvider.api_mode || ""),
-        }))
+        .update(
+          JSON.stringify({
+            baseUrl: providerEndpointDigestInput(rawProvider.baseUrl || rawProvider.base_url),
+            api: String(rawProvider.api || rawProvider.api_mode || ""),
+          }),
+        )
         .digest("hex");
       for (const model of Array.isArray(rawProvider.models) ? rawProvider.models : []) {
         if (!model || !model.id) continue;
@@ -5777,15 +7244,19 @@ class OpenClawBackend extends AgentBackend {
           name: typeof model.name === "string" ? model.name : undefined,
           provider,
           backendId: "openclaw",
-          contextWindow:
-            typeof model.contextWindow === "number" ? model.contextWindow : undefined,
+          contextWindow: typeof model.contextWindow === "number" ? model.contextWindow : undefined,
           maxTokens: typeof model.maxTokens === "number" ? model.maxTokens : undefined,
           reasoning: model.reasoning === true,
           providerConfigDigest,
         });
       }
       if (!Array.isArray(rawProvider.models) || rawProvider.models.length === 0) {
-        rows.push({ id: "__provider_config__", provider, backendId: "openclaw", providerConfigDigest });
+        rows.push({
+          id: "__provider_config__",
+          provider,
+          backendId: "openclaw",
+          providerConfigDigest,
+        });
       }
     }
     return rows;
@@ -5811,19 +7282,25 @@ class OpenClawBackend extends AgentBackend {
           name: typeof model.name === "string" ? model.name : String(model.id),
           provider: key,
           backendId: "openclaw",
-          ...(typeof model.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}),
+          ...(typeof model.contextWindow === "number"
+            ? { contextWindow: model.contextWindow }
+            : {}),
           ...(typeof model.maxTokens === "number" ? { maxTokens: model.maxTokens } : {}),
           reasoning: model.reasoning === true,
         }));
       // 配置真值显式声明 Provider 即拥有该身份空间；空 models 也必须屏蔽运行时残影。
       configured.set(key, rows);
     }
-    const runtimeByIdentity = new Map(models.map((model) => [`${model.provider}\u0000${model.id}`, model]));
+    const runtimeByIdentity = new Map(
+      models.map((model) => [`${model.provider}\u0000${model.id}`, model]),
+    );
     const untouched = models.filter((model) => !configured.has(model.provider));
-    const truth = [...configured.values()].flatMap((rows) => rows.map((row) => ({
-      ...(runtimeByIdentity.get(`${row.provider}\u0000${row.id}`) || {}),
-      ...row,
-    })));
+    const truth = [...configured.values()].flatMap((rows) =>
+      rows.map((row) => ({
+        ...(runtimeByIdentity.get(`${row.provider}\u0000${row.id}`) || {}),
+        ...row,
+      })),
+    );
     return this._mergeAllowlistModels([...truth, ...untouched], parsed);
   }
 
@@ -5860,7 +7337,10 @@ class OpenClawBackend extends AgentBackend {
     const out = [];
     for (const m of models) {
       const ids = allowByProvider.get(m.provider);
-      if (!ids) { out.push(m); continue; }
+      if (!ids) {
+        out.push(m);
+        continue;
+      }
       if (ids.has(m.id)) {
         seen.add(`${m.provider}\u0000${m.id}`);
         out.push(m);
@@ -5887,7 +7367,9 @@ class OpenClawBackend extends AgentBackend {
     return out;
   }
 
-  getInspirationModels(agentId) { return this.getAgentModels(agentId); }
+  getInspirationModels(agentId) {
+    return this.getAgentModels(agentId);
+  }
   async getCronModels(agentId) {
     const catalog = await this.getAgentModels(agentId);
     let model = catalog.defaultModel;
@@ -5895,7 +7377,9 @@ class OpenClawBackend extends AgentBackend {
       const generation = this._connectionGeneration;
       const { parsed } = await this._configSnapshot().catch(() => ({}));
       if (generation !== this._connectionGeneration) {
-        throw Object.assign(new Error("Agent model catalog unavailable"), { code: "AGENT_MODEL_CATALOG_UNAVAILABLE" });
+        throw Object.assign(new Error("Agent model catalog unavailable"), {
+          code: "AGENT_MODEL_CATALOG_UNAVAILABLE",
+        });
       }
       const inherited = parsed?.agents?.defaults?.model;
       const reference = typeof inherited === "string" ? inherited : inherited?.primary;
@@ -5910,36 +7394,58 @@ class OpenClawBackend extends AgentBackend {
   async getAgentModels(agentId) {
     await this._connect();
     const generation = this._connectionGeneration;
-    const [result, agent] = await Promise.all([this.request("models.list", { agentId, view: "configured" }), this.getAgent(agentId)]);
+    const [result, agent] = await Promise.all([
+      this.request("models.list", { agentId, view: "configured" }),
+      this.getAgent(agentId),
+    ]);
     if (generation !== this._connectionGeneration || !Array.isArray(result?.models)) {
-      throw Object.assign(new Error("Agent model catalog unavailable"), { code: "AGENT_MODEL_CATALOG_UNAVAILABLE" });
+      throw Object.assign(new Error("Agent model catalog unavailable"), {
+        code: "AGENT_MODEL_CATALOG_UNAVAILABLE",
+      });
     }
-    return { models: this._mapRuntimeModels(result.models),
-      defaultModel: typeof agent.model === "string" && agent.model ? agent.model : null };
+    return {
+      models: this._mapRuntimeModels(result.models),
+      defaultModel: typeof agent.model === "string" && agent.model ? agent.model : null,
+    };
   }
 
   async getGroupMemberModels(agentId) {
     const { assertModelCatalog, modelError } = require("../group-member-model");
-    const catalog = await this.getAgentModels(agentId).catch(error => {
-      if (error?.code === "AGENT_MODEL_CATALOG_UNAVAILABLE") throw modelError("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
+    const catalog = await this.getAgentModels(agentId).catch((error) => {
+      if (error?.code === "AGENT_MODEL_CATALOG_UNAVAILABLE")
+        throw modelError("GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE");
       throw error;
     });
-    const models = catalog.models.filter(item => item.available !== false)
-      .map(item => ({ id: item.id, name: item.name, provider: item.provider || null }));
+    const models = catalog.models
+      .filter((item) => item.available !== false)
+      .map((item) => ({ id: item.id, name: item.name, provider: item.provider || null }));
     return assertModelCatalog({ models, defaultModel: catalog.defaultModel });
   }
 
   async applyGroupSessionModel(agentId, sessionKey, selection) {
-    const { assertModelSelection, validModelSelection, modelError } = require("../group-member-model");
-    if (agentIdFromSessionKey(sessionKey) !== agentId || !validModelSelection(selection)) throw modelError();
+    const {
+      assertModelSelection,
+      validModelSelection,
+      modelError,
+    } = require("../group-member-model");
+    if (agentIdFromSessionKey(sessionKey) !== agentId || !validModelSelection(selection))
+      throw modelError();
     await this._connect();
     const generation = this._connectionGeneration;
-    if (selection !== null) assertModelSelection(await this.getGroupMemberModels(agentId), selection);
+    if (selection !== null)
+      assertModelSelection(await this.getGroupMemberModels(agentId), selection);
     if (generation !== this._connectionGeneration) throw modelError();
     // Explicit null removes the session override; the Gateway resolves this
     // Agent's current primary model on every subsequent turn.
-    await this.request("sessions.patch", { key: sessionKey,
-      model: selection === null ? null : selection.provider ? `${selection.provider}/${selection.model}` : selection.model });
+    await this.request("sessions.patch", {
+      key: sessionKey,
+      model:
+        selection === null
+          ? null
+          : selection.provider
+            ? `${selection.provider}/${selection.model}`
+            : selection.model,
+    });
     if (generation !== this._connectionGeneration) throw modelError();
   }
 
@@ -5989,26 +7495,37 @@ class OpenClawBackend extends AgentBackend {
       const connectionGeneration = this._connectionGeneration;
       let response;
       try {
-        response = await this.request("models.list", {
-          view: "all",
-          includeProviderCapabilities: true,
-          // Read the current generation without forcing provider discovery.
-        }, MODEL_CATALOG_REFRESH_TIMEOUT_MS);
+        response = await this.request(
+          "models.list",
+          {
+            view: "all",
+            includeProviderCapabilities: true,
+            // Read the current generation without forcing provider discovery.
+          },
+          MODEL_CATALOG_REFRESH_TIMEOUT_MS,
+        );
         if (!Array.isArray(response?.models)) throw new Error("models.list omitted its catalog");
       } catch (cause) {
         // A prepared catalog can be retired during this read. The Gateway
         // explicitly marks this race retryable; re-read both sources at most
         // twice, on the same connection/endpoint. Never replay a config write.
-        const publicationChanged = cause?.code === "UNAVAILABLE" && cause?.retryable === true
-          && cause.message === "Model catalog changed while preparing this result. Retry the request.";
+        const publicationChanged =
+          cause?.code === "UNAVAILABLE" &&
+          cause?.retryable === true &&
+          cause.message === "Model catalog changed while preparing this result. Retry the request.";
         // During Gateway startup or a config/credential refresh the catalog owner
         // is briefly unpublished; that error carries no retry flag, only its text.
-        const notReady = cause?.code === "UNAVAILABLE"
-          && String(cause?.message || "").includes(CATALOG_NOT_READY_MESSAGE);
-        const current = () => connectionGeneration === this._connectionGeneration
-          && this._endpointGuard.isCurrent(endpointBinding);
+        const notReady =
+          cause?.code === "UNAVAILABLE" &&
+          String(cause?.message || "").includes(CATALOG_NOT_READY_MESSAGE);
+        const current = () =>
+          connectionGeneration === this._connectionGeneration &&
+          this._endpointGuard.isCurrent(endpointBinding);
         if ((publicationChanged || notReady) && attempt < 2 && current()) {
-          if (notReady) await new Promise((resolve) => setTimeout(resolve, CATALOG_NOT_READY_RETRY_MS[attempt]));
+          if (notReady)
+            await new Promise((resolve) =>
+              setTimeout(resolve, CATALOG_NOT_READY_RETRY_MS[attempt]),
+            );
           if (current()) continue;
         }
         const error = new Error("openclaw: fresh runtime model catalog unavailable", { cause });
@@ -6049,13 +7566,19 @@ class OpenClawBackend extends AgentBackend {
     const generation = this._connectionGeneration;
     let read = this._configSnapshotInFlight;
     if (!read || read.generation !== generation || !this._endpointGuard.isCurrent(read.binding)) {
-      read = { generation, binding: this._endpointGuard.capture(),
-        promise: this.request("config.get", {}, CONFIG_SNAPSHOT_TIMEOUT_MS) };
+      read = {
+        generation,
+        binding: this._endpointGuard.capture(),
+        promise: this.request("config.get", {}, CONFIG_SNAPSHOT_TIMEOUT_MS),
+      };
       this._configSnapshotInFlight = read;
     }
     try {
       const res = await read.promise;
-      if (generation !== this._connectionGeneration || !this._endpointGuard.isCurrent(read.binding)) {
+      if (
+        generation !== this._connectionGeneration ||
+        !this._endpointGuard.isCurrent(read.binding)
+      ) {
         throw new Error("openclaw: config.get connection changed");
       }
       const parsed = res && typeof res.parsed === "object" && res.parsed ? res.parsed : {};
@@ -6073,9 +7596,10 @@ class OpenClawBackend extends AgentBackend {
       this._resolveLocalRuntime();
       const { parsed } = await this._configSnapshot();
       const authKeyProviders = this._localAuthKeyProviders();
-      const providers = parsed?.models?.providers && typeof parsed.models.providers === "object"
-        ? parsed.models.providers
-        : {};
+      const providers =
+        parsed?.models?.providers && typeof parsed.models.providers === "object"
+          ? parsed.models.providers
+          : {};
       const rows = Object.entries(providers)
         .filter(([, p]) => p && typeof p === "object")
         .map(([key, p]) => ({
@@ -6096,7 +7620,12 @@ class OpenClawBackend extends AgentBackend {
               maxTokens: typeof m.maxTokens === "number" ? m.maxTokens : undefined,
               reasoning: m.reasoning === true,
               ...(this._modelChangeAdapter?.configurationSemantics === "native-config"
-                ? { advanced: require("./model-change-validation").normalizeModelAdvanced(m, { projection: true }) } : {}),
+                ? {
+                    advanced: require("./model-change-validation").normalizeModelAdvanced(m, {
+                      projection: true,
+                    }),
+                  }
+                : {}),
               // models.list 目录行的 id 就是条目裸 id（provider 是独立字段），
               // 页面用 `${provider}:${catalogId}` 复合键匹配卡片。
               catalogId: String(m.id),
@@ -6109,7 +7638,9 @@ class OpenClawBackend extends AgentBackend {
       let registryProviders = {};
       try {
         registryProviders = this._isLocalGateway() ? this._readRegistry().data.providers : {};
-      } catch { /* 注册表读不到只影响端点展示 */ }
+      } catch {
+        /* 注册表读不到只影响端点展示 */
+      }
       for (const provider of authKeyProviders) {
         if (configKeys.has(provider)) continue;
         const reg = registryProviders[provider];
@@ -6181,7 +7712,14 @@ class OpenClawBackend extends AgentBackend {
       const mutation = mutate(current, parsed);
       // 幂等零写（如改名重试时旧键已搬走）：无 patch 发生 ⇒ 必然免重启
       if (mutation === null) return { restart: false, noop: true };
-      const { patchProviders, replacePaths, patchAgentModels, patchModelRefs, patchAgentMetadata, patchExtra } = mutation;
+      const {
+        patchProviders,
+        replacePaths,
+        patchAgentModels,
+        patchModelRefs,
+        patchAgentMetadata,
+        patchExtra,
+      } = mutation;
       const effectiveReplacePaths = [...replacePaths, ...(patchAgentMetadata?.replacePaths || [])];
       const agentsPatch = {};
       if (patchAgentModels && Object.keys(patchAgentModels).length) {
@@ -6198,7 +7736,9 @@ class OpenClawBackend extends AgentBackend {
           ...(agentsPatch.defaults || {}),
           model: {
             ...(patchModelRefs.defaultsPrimary ? { primary: patchModelRefs.defaultsPrimary } : {}),
-            ...(patchModelRefs.defaultsFallbacks ? { fallbacks: patchModelRefs.defaultsFallbacks } : {}),
+            ...(patchModelRefs.defaultsFallbacks
+              ? { fallbacks: patchModelRefs.defaultsFallbacks }
+              : {}),
           },
         };
       }
@@ -6251,10 +7791,15 @@ class OpenClawBackend extends AgentBackend {
       } catch (err) {
         lastErr = err;
         const msg = String(err?.message || err);
-        if (msg === "config.patch persisted and updated the active Gateway, but a recovery restart is required; wait for the Gateway to restart, then run config.get to confirm the active revision") {
+        if (
+          msg ===
+          "config.patch persisted and updated the active Gateway, but a recovery restart is required; wait for the Gateway to restart, then run config.get to confirm the active revision"
+        ) {
           // This exact 9.1 receipt acknowledges the write, but not final readiness.
           // Expose fixed metadata only; the coordinator still requires exact readback.
-          const error = new Error("Gateway configuration requires recovery confirmation and restart");
+          const error = new Error(
+            "Gateway configuration requires recovery confirmation and restart",
+          );
           error.code = "config_restart_pending";
           error.stage = "config-write";
           error.configPersisted = true;
@@ -6276,7 +7821,9 @@ class OpenClawBackend extends AgentBackend {
       }
     }
     // 退避后仍冲突/限流:抛专属 code,UI 给「网关正忙,稍候重试」的可行动提示
-    const error = new Error("网关正在应用上一次配置变更(热重载/写入限流),本次写入未成功,请稍候重试");
+    const error = new Error(
+      "网关正在应用上一次配置变更(热重载/写入限流),本次写入未成功,请稍候重试",
+    );
     error.code = "config_write_conflict";
     throw error;
   }
@@ -6301,14 +7848,19 @@ class OpenClawBackend extends AgentBackend {
     for (let attempt = 0; attempt < 2; attempt++) {
       const { parsed, hash } = await this._configSnapshot();
       const allow = parsed?.plugins?.allow;
-      if (!Array.isArray(allow)) throw new Error("openclaw: 无 plugins.allow 白名单,bonjour 默认已启用");
+      if (!Array.isArray(allow))
+        throw new Error("openclaw: 无 plugins.allow 白名单,bonjour 默认已启用");
       const has = allow.includes("bonjour");
       if (has === !!enabled) return { enabled: has, requiresRestart: false };
       const next = enabled ? [...allow, "bonjour"] : allow.filter((p) => p !== "bonjour");
       try {
         await this.request(
           "config.patch",
-          { raw: JSON.stringify({ plugins: { allow: next } }), baseHash: hash, replacePaths: ["plugins.allow"] },
+          {
+            raw: JSON.stringify({ plugins: { allow: next } }),
+            baseHash: hash,
+            replacePaths: ["plugins.allow"],
+          },
           20000,
         );
         return { enabled: !!enabled, requiresRestart: true }; // 插件 onStartup 激活,重启生效
@@ -6374,12 +7926,16 @@ class OpenClawBackend extends AgentBackend {
       if (!raw || (typeof raw === "string" && raw.includes(":"))) {
         const rows = await this._loadProviderRenameAuth(key, undefined, [this._modelAuthAgentId()]);
         const id = raw ? String(raw).replace(/^profile:/, "") : `${key}:default`;
-        const profile = rows.find(row => row.id === id && row.agent === this._modelAuthAgentId())
-          || rows.find(row => row.id === id);
-        if (profile?.type === "api_key" && typeof profile.key === "string" && profile.key.trim()) return { apiKey: profile.key };
+        const profile =
+          rows.find((row) => row.id === id && row.agent === this._modelAuthAgentId()) ||
+          rows.find((row) => row.id === id);
+        if (profile?.type === "api_key" && typeof profile.key === "string" && profile.key.trim())
+          return { apiKey: profile.key };
         if (!raw) return { apiKey: null, reason: "none" };
       }
-      return typeof raw === "string" && raw.trim() ? { apiKey: raw } : { apiKey: null, reason: "none" };
+      return typeof raw === "string" && raw.trim()
+        ? { apiKey: raw }
+        : { apiKey: null, reason: "none" };
     }
     if (typeof raw === "string" && raw.trim()) return { apiKey: raw };
     // 密钥收敛(R178)后 key 在 auth-profiles 而非 config——config 查不到再查 profile
@@ -6389,7 +7945,9 @@ class OpenClawBackend extends AgentBackend {
       if (profile?.type === "api_key" && typeof profile.key === "string" && profile.key.trim()) {
         return { apiKey: profile.key };
       }
-    } catch { /* 授权文件读不到按未配置处理 */ }
+    } catch {
+      /* 授权文件读不到按未配置处理 */
+    }
     return { apiKey: null, reason: "none" };
   }
 
@@ -6450,7 +8008,10 @@ class OpenClawBackend extends AgentBackend {
         const cube = await this._getUsageCube();
         if (cube?.scannedFiles > 0) return cubeToSeries(cube, range, Date.now());
       } catch (err) {
-        console.error("[openclaw] usage file scan failed, falling back to RPC:", err?.message || err);
+        console.error(
+          "[openclaw] usage file scan failed, falling back to RPC:",
+          err?.message || err,
+        );
       }
     }
     return this._gatewayUsageSeries(range);
@@ -6472,7 +8033,9 @@ class OpenClawBackend extends AgentBackend {
       try {
         const st = await fs.promises.stat(path.join(agentsDir, agentId, "sessions"));
         sigParts.push(`${agentId}:${Math.round(st.mtimeMs)}`);
-      } catch { /* 该 agent 无 sessions 目录 */ }
+      } catch {
+        /* 该 agent 无 sessions 目录 */
+      }
     }
     const sig = sigParts.join("|");
     const cached = this._usageCubeCache;
@@ -6481,9 +8044,15 @@ class OpenClawBackend extends AgentBackend {
       if (!this._usageCubeScanInFlight) {
         this._usageCubeScanInFlight = new Promise((resolve) => setImmediate(resolve))
           .then(() => scanUsageCube({ agentsDir }))
-          .then((cube) => { this._usageCubeCache = { sig, at: Date.now(), cube }; })
-          .catch((err) => console.error("[openclaw] usage cube rescan failed:", err?.message || err))
-          .finally(() => { this._usageCubeScanInFlight = null; });
+          .then((cube) => {
+            this._usageCubeCache = { sig, at: Date.now(), cube };
+          })
+          .catch((err) =>
+            console.error("[openclaw] usage cube rescan failed:", err?.message || err),
+          )
+          .finally(() => {
+            this._usageCubeScanInFlight = null;
+          });
       }
       return cached.cube;
     }
@@ -6537,7 +8106,10 @@ class OpenClawBackend extends AgentBackend {
         const cube = await this._getUsageCube();
         if (cube?.scannedFiles > 0) return cubeToBreakdown(cube, range, Date.now());
       } catch (err) {
-        console.error("[openclaw] usage file scan failed, falling back to RPC:", err?.message || err);
+        console.error(
+          "[openclaw] usage file scan failed, falling back to RPC:",
+          err?.message || err,
+        );
       }
     }
     // sessions.usage cold-scans every session in range and is slow + variable
@@ -6554,7 +8126,9 @@ class OpenClawBackend extends AgentBackend {
           range,
           new Promise((resolve) => setImmediate(resolve))
             .then(() => this._fetchUsageBreakdown(range))
-            .catch((err) => console.error("[openclaw] breakdown rescan failed:", err?.message || err))
+            .catch((err) =>
+              console.error("[openclaw] breakdown rescan failed:", err?.message || err),
+            )
             .finally(() => this._breakdownInFlight.delete(range)),
         );
       }
@@ -6573,7 +8147,11 @@ class OpenClawBackend extends AgentBackend {
     try {
       // limit 100 ≈ 10s and still captures the dominant models (the UI shows the
       // top 12); higher limits balloon to 30-60s for marginal long-tail accuracy.
-      const sess = await this.request("sessions.usage", { ...this._usageRangeParams(range), limit: 100 }, 45000);
+      const sess = await this.request(
+        "sessions.usage",
+        { ...this._usageRangeParams(range), limit: 100 },
+        45000,
+      );
       const agg = sess?.aggregates || {};
       // 网关聚合按「成本降序」排（计费口径）；模型多未配价时全零成本会把少数
       // 有价模型顶到最前，token 排名看着是乱的。这里统一规整成 token 降序，
@@ -6724,22 +8302,38 @@ class OpenClawBackend extends AgentBackend {
       const generation = this._connectionGeneration;
       const scope = this._getUpstreamUrl();
       const payload = await this.request("plugins.list", {}, 8000);
-      if (generation !== this._connectionGeneration || hello !== this._gatewayHello
-        || scope !== this._getUpstreamUrl()) {
+      if (
+        generation !== this._connectionGeneration ||
+        hello !== this._gatewayHello ||
+        scope !== this._getUpstreamUrl()
+      ) {
         return unavailableExternalPluginCatalog(this.id, "PLUGIN_EXTERNAL_OBSERVATION_STALE");
       }
-      return projectOpenClawExternalPlugins(payload, { query, scope,
-        hostVersion: hello.server.version, connectionGeneration: generation });
+      return projectOpenClawExternalPlugins(payload, {
+        query,
+        scope,
+        hostVersion: hello.server.version,
+        connectionGeneration: generation,
+      });
     } catch (err) {
-      if (["PLUGIN_EXTERNAL_CATALOG_CHANGED", "PLUGIN_EXTERNAL_QUERY_INVALID"].includes(err?.code)) throw err;
-      return unavailableExternalPluginCatalog(this.id,
-        err?.code === "PLUGIN_EXTERNAL_RESPONSE_INVALID" ? err.code : "PLUGIN_EXTERNAL_UNAVAILABLE");
+      if (["PLUGIN_EXTERNAL_CATALOG_CHANGED", "PLUGIN_EXTERNAL_QUERY_INVALID"].includes(err?.code))
+        throw err;
+      return unavailableExternalPluginCatalog(
+        this.id,
+        err?.code === "PLUGIN_EXTERNAL_RESPONSE_INVALID" ? err.code : "PLUGIN_EXTERNAL_UNAVAILABLE",
+      );
     }
   }
 
-  async previewPluginInstall() { return externalPluginWriteUnsupported(); }
-  async installPlugin() { return externalPluginWriteUnsupported(); }
-  async setPluginInstallationState() { return externalPluginWriteUnsupported(); }
+  async previewPluginInstall() {
+    return externalPluginWriteUnsupported();
+  }
+  async installPlugin() {
+    return externalPluginWriteUnsupported();
+  }
+  async setPluginInstallationState() {
+    return externalPluginWriteUnsupported();
+  }
 
   // ---- skills (management UI, read-only) ----
 
@@ -6753,7 +8347,8 @@ class OpenClawBackend extends AgentBackend {
     }
     try {
       const res = await this.request("skills.status", {}, 15000);
-      if (strict && !Array.isArray(res?.skills)) throw new Error("openclaw: Skill inventory invalid");
+      if (strict && !Array.isArray(res?.skills))
+        throw new Error("openclaw: Skill inventory invalid");
       const skills = Array.isArray(res?.skills) ? res.skills : [];
       return skills.map((s) => ({
         name: s.name || s.skillKey || "",
@@ -6797,11 +8392,28 @@ class OpenClawBackend extends AgentBackend {
   static OC_WB_RUN_MODELS = { codex: "openai/gpt-5.5", claude: "anthropic/claude-sonnet-4-6" };
   // status id → zh fallback label (official workboard.status.* zh-CN); UI re-translates by id.
   static OC_WB_STATUS_NAMES = {
-    triage: "Triage", backlog: "待办池", todo: "待办", scheduled: "已计划", ready: "就绪",
-    running: "运行中", review: "查看", blocked: "已阻挡", done: "已完成",
+    triage: "Triage",
+    backlog: "待办池",
+    todo: "待办",
+    scheduled: "已计划",
+    ready: "就绪",
+    running: "运行中",
+    review: "查看",
+    blocked: "已阻挡",
+    done: "已完成",
   };
   // Official status enum (workboard runtime `_d`) — the gateway's list response wins.
-  static OC_WB_STATUSES = ["triage", "backlog", "todo", "scheduled", "ready", "running", "review", "blocked", "done"];
+  static OC_WB_STATUSES = [
+    "triage",
+    "backlog",
+    "todo",
+    "scheduled",
+    "ready",
+    "running",
+    "review",
+    "blocked",
+    "done",
+  ];
   static OC_WB_PRIORITIES = ["low", "normal", "high", "urgent"];
   static OC_WB_TEMPLATES = ["bugfix", "docs", "release", "pr_review", "plugin"];
   // Session with status "running" but hasActiveRun=false for 30min → stale (official Qd).
@@ -6812,8 +8424,14 @@ class OpenClawBackend extends AgentBackend {
 
   _ocCapabilities() {
     return {
-      kind: "workboard", drag: true, archive: true, hardDelete: true,
-      sessionHandoff: true, labels: true, comments: true, dispatch: true,
+      kind: "workboard",
+      drag: true,
+      archive: true,
+      hardDelete: true,
+      sessionHandoff: true,
+      labels: true,
+      comments: true,
+      dispatch: true,
       priorities: OpenClawBackend.OC_WB_PRIORITIES,
       templates: OpenClawBackend.OC_WB_TEMPLATES,
     };
@@ -6834,7 +8452,8 @@ class OpenClawBackend extends AgentBackend {
       stale: md.stale ? true : undefined,
       failures: md.failureCount || undefined,
     };
-    const lastEv = Array.isArray(c.events) && c.events.length ? c.events[c.events.length - 1] : null;
+    const lastEv =
+      Array.isArray(c.events) && c.events.length ? c.events[c.events.length - 1] : null;
     return {
       id: c.id,
       title: c.title || "",
@@ -6916,13 +8535,23 @@ class OpenClawBackend extends AgentBackend {
       proof: md.proof || [],
       artifacts: md.artifacts || [],
       links: md.links || [],
-      comments: (md.comments || []).map((cm) => ({ author: "operator", body: cm.body, createdAt: cm.createdAt })),
-      diagnostics: (md.diagnostics || []).map((d) => ({
-        severity: d.severity, kind: d.kind, title: d.title, detail: d.detail,
-        message: d.title, actions: Array.isArray(d.actions) ? d.actions : [],
+      comments: (md.comments || []).map((cm) => ({
+        author: "operator",
+        body: cm.body,
+        createdAt: cm.createdAt,
       })),
-      createdAt: c.createdAt, updatedAt: c.updatedAt,
-      startedAt: c.startedAt, completedAt: c.completedAt,
+      diagnostics: (md.diagnostics || []).map((d) => ({
+        severity: d.severity,
+        kind: d.kind,
+        title: d.title,
+        detail: d.detail,
+        message: d.title,
+        actions: Array.isArray(d.actions) ? d.actions : [],
+      })),
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      startedAt: c.startedAt,
+      completedAt: c.completedAt,
       raw: JSON.stringify(c, null, 2),
     };
   }
@@ -6933,7 +8562,10 @@ class OpenClawBackend extends AgentBackend {
     return {
       cards: Array.isArray(r?.cards) ? r.cards : [],
       // Order columns by the gateway-returned statuses (spec §5); fall back to our enum.
-      statuses: Array.isArray(r?.statuses) && r.statuses.length ? r.statuses : OpenClawBackend.OC_WB_STATUSES,
+      statuses:
+        Array.isArray(r?.statuses) && r.statuses.length
+          ? r.statuses
+          : OpenClawBackend.OC_WB_STATUSES,
     };
   }
 
@@ -6985,7 +8617,11 @@ class OpenClawBackend extends AgentBackend {
     const columns = [];
     for (const s of statuses) {
       const list = (buckets.get(s) || []).sort((a, b) => (a.position || 0) - (b.position || 0));
-      columns.push({ id: s, name: OpenClawBackend.OC_WB_STATUS_NAMES[s] || s, tasks: list.map((c) => this._ocMapCard(c, ctx)) });
+      columns.push({
+        id: s,
+        name: OpenClawBackend.OC_WB_STATUS_NAMES[s] || s,
+        tasks: list.map((c) => this._ocMapCard(c, ctx)),
+      });
     }
     return {
       columns,
@@ -7005,17 +8641,19 @@ class OpenClawBackend extends AgentBackend {
     await this._connect();
     const r = await this.request("sessions.list", {}, 15000);
     const rows = Array.isArray(r?.sessions) ? r.sessions : [];
-    return rows.map((s) => ({
-      key: String(s?.key || ""),
-      label: typeof s?.label === "string" ? s.label : undefined,
-      displayName: typeof s?.displayName === "string" ? s.displayName : undefined,
-      kind: typeof s?.kind === "string" ? s.kind : undefined,
-      archived: s?.archived === true ? true : undefined,
-      status: typeof s?.status === "string" ? s.status : undefined,
-      hasActiveRun: typeof s?.hasActiveRun === "boolean" ? s.hasActiveRun : undefined,
-      abortedLastRun: s?.abortedLastRun === true ? true : undefined,
-      updatedAt: typeof s?.updatedAt === "number" ? s.updatedAt : undefined,
-    })).filter((s) => s.key);
+    return rows
+      .map((s) => ({
+        key: String(s?.key || ""),
+        label: typeof s?.label === "string" ? s.label : undefined,
+        displayName: typeof s?.displayName === "string" ? s.displayName : undefined,
+        kind: typeof s?.kind === "string" ? s.kind : undefined,
+        archived: s?.archived === true ? true : undefined,
+        status: typeof s?.status === "string" ? s.status : undefined,
+        hasActiveRun: typeof s?.hasActiveRun === "boolean" ? s.hasActiveRun : undefined,
+        abortedLastRun: s?.abortedLastRun === true ? true : undefined,
+        updatedAt: typeof s?.updatedAt === "number" ? s.updatedAt : undefined,
+      }))
+      .filter((s) => s.key);
   }
 
   // agents.list incl. defaultId + per-agent ACP runtime id (official gates the
@@ -7023,19 +8661,27 @@ class OpenClawBackend extends AgentBackend {
   async _wbListAgents() {
     await this._connect();
     const r = await this.request("agents.list", {}, 15000);
-    const agents = (Array.isArray(r?.agents) ? r.agents : []).map((a) => ({
-      id: String(a?.id || ""),
-      name: a?.name || a?.identity?.name || a?.id || "",
-      runtimeId: typeof a?.agentRuntime?.id === "string" ? a.agentRuntime.id : undefined,
-    })).filter((a) => a.id);
+    const agents = (Array.isArray(r?.agents) ? r.agents : [])
+      .map((a) => ({
+        id: String(a?.id || ""),
+        name: a?.name || a?.identity?.name || a?.id || "",
+        runtimeId: typeof a?.agentRuntime?.id === "string" ? a.agentRuntime.id : undefined,
+      }))
+      .filter((a) => a.id);
     return { defaultId: typeof r?.defaultId === "string" ? r.defaultId : undefined, agents };
   }
 
   // ---- workboard ↔ gateway-run linkage (official task/session matchers) ----
 
-  _wbCardSession(c) { return c.sessionKey || c.execution?.sessionKey || undefined; }   // official Y
-  _wbCardRun(c) { return c.runId || c.execution?.runId || undefined; }                 // official Bp
-  _wbTrim(v) { return typeof v === "string" && v.trim() ? v.trim() : null; }           // official X
+  _wbCardSession(c) {
+    return c.sessionKey || c.execution?.sessionKey || undefined;
+  } // official Y
+  _wbCardRun(c) {
+    return c.runId || c.execution?.runId || undefined;
+  } // official Bp
+  _wbTrim(v) {
+    return typeof v === "string" && v.trim() ? v.trim() : null;
+  } // official X
 
   // official ap: a gateway task's session matches the card's when equal, or when the
   // card runs as a workboard subagent and the task key ends with ":<subagent key>".
@@ -7051,7 +8697,9 @@ class OpenClawBackend extends AgentBackend {
     if (tid && (task.taskId === tid || task.id === tid)) return true;
     const sess = this._wbCardSession(card);
     const bySession = sess
-      ? [task.sessionKey, task.childSessionKey, task.ownerKey].some((k) => this._wbSessionMatches(k, sess))
+      ? [task.sessionKey, task.childSessionKey, task.ownerKey].some((k) =>
+          this._wbSessionMatches(k, sess),
+        )
       : false;
     const run = this._wbCardRun(card);
     if (run && task.runId === run) return sess ? bySession : true;
@@ -7074,7 +8722,8 @@ class OpenClawBackend extends AgentBackend {
     return this._wbTaskMatchesStrict(task, card);
   }
 
-  _wbTaskUpdatedAt(task) {                                                             // official np
+  _wbTaskUpdatedAt(task) {
+    // official np
     if (typeof task.updatedAt === "number") return task.updatedAt;
     if (typeof task.updatedAt === "string") {
       const ms = Date.parse(task.updatedAt);
@@ -7088,10 +8737,16 @@ class OpenClawBackend extends AgentBackend {
     if (!t || typeof t !== "object") return null;
     const id = this._wbTrim(t.id);
     const taskId = this._wbTrim(t.taskId) || id;
-    const status = ["queued", "running", "completed", "failed", "cancelled", "timed_out"].includes(t.status) ? t.status : null;
+    const status = ["queued", "running", "completed", "failed", "cancelled", "timed_out"].includes(
+      t.status,
+    )
+      ? t.status
+      : null;
     if (!id || !taskId || !status) return null;
     return {
-      id, taskId, status,
+      id,
+      taskId,
+      status,
       runtime: typeof t.runtime === "string" ? t.runtime : undefined,
       title: typeof t.title === "string" ? t.title : undefined,
       sessionKey: typeof t.sessionKey === "string" ? t.sessionKey : undefined,
@@ -7103,9 +8758,10 @@ class OpenClawBackend extends AgentBackend {
       startedAt: t.startedAt,
       endedAt: t.endedAt,
       deliveryStatus: typeof t.deliveryStatus === "string" ? t.deliveryStatus : undefined,
-      terminalOutcome: t.terminalOutcome === "succeeded" || t.terminalOutcome === "blocked"
-        ? t.terminalOutcome
-        : undefined,
+      terminalOutcome:
+        t.terminalOutcome === "succeeded" || t.terminalOutcome === "blocked"
+          ? t.terminalOutcome
+          : undefined,
       progressSummary: typeof t.progressSummary === "string" ? t.progressSummary : undefined,
       terminalSummary: typeof t.terminalSummary === "string" ? t.terminalSummary : undefined,
       error: typeof t.error === "string" ? t.error : undefined,
@@ -7119,7 +8775,11 @@ class OpenClawBackend extends AgentBackend {
     const seen = new Set();
     let cursor = null;
     for (;;) {
-      const r = await this.request("tasks.list", { limit: OpenClawBackend.OC_WB_TASK_PAGE, ...(cursor ? { cursor } : {}) }, 15000);
+      const r = await this.request(
+        "tasks.list",
+        { limit: OpenClawBackend.OC_WB_TASK_PAGE, ...(cursor ? { cursor } : {}) },
+        15000,
+      );
       const rows = Array.isArray(r?.tasks) ? r.tasks : [];
       for (const t of rows) {
         const n = this._wbNormalizeTask(t);
@@ -7179,8 +8839,10 @@ class OpenClawBackend extends AgentBackend {
   // reported activity for 30min → stale marker.
   _wbSessionStale(s) {
     if (
-      s.status === "running" && s.hasActiveRun === false &&
-      typeof s.updatedAt === "number" && Date.now() - s.updatedAt >= OpenClawBackend.OC_WB_STALE_MS
+      s.status === "running" &&
+      s.hasActiveRun === false &&
+      typeof s.updatedAt === "number" &&
+      Date.now() - s.updatedAt >= OpenClawBackend.OC_WB_STALE_MS
     ) {
       return {
         detectedAt: Date.now(),
@@ -7191,44 +8853,75 @@ class OpenClawBackend extends AgentBackend {
     return undefined;
   }
 
-  _wbRunFailedStatus(status) { return status === "failed" || status === "killed" || status === "timeout"; } // official Rp
+  _wbRunFailedStatus(status) {
+    return status === "failed" || status === "killed" || status === "timeout";
+  } // official Rp
 
   // official Vp: lifecycle state for a card from its gateway task first, session second.
   //   → {state, session, targetStatus?, sourceUpdatedAt?}
   _wbLifecycle(card, sessByKey, task) {
     const key = this._wbCardSession(card);
     const session = key ? sessByKey.get(key) || null : null;
-    const taskUpdated = task ? (this._wbTaskUpdatedAt(task) || undefined) : undefined;
+    const taskUpdated = task ? this._wbTaskUpdatedAt(task) || undefined : undefined;
     if (task) {
       switch (task.status) {
         case "queued":
         case "running":
-          if (!(session && (session.abortedLastRun || session.status === "done" || this._wbRunFailedStatus(session.status)))) {
-            return { session, state: "running", targetStatus: "running", sourceUpdatedAt: taskUpdated };
+          if (
+            !(
+              session &&
+              (session.abortedLastRun ||
+                session.status === "done" ||
+                this._wbRunFailedStatus(session.status))
+            )
+          ) {
+            return {
+              session,
+              state: "running",
+              targetStatus: "running",
+              sourceUpdatedAt: taskUpdated,
+            };
           }
           break;
         case "completed":
           if (task.terminalOutcome === "blocked") {
-            return { session, state: "failed", targetStatus: "blocked", sourceUpdatedAt: taskUpdated };
+            return {
+              session,
+              state: "failed",
+              targetStatus: "blocked",
+              sourceUpdatedAt: taskUpdated,
+            };
           }
-          return { session, state: "succeeded", targetStatus: "review", sourceUpdatedAt: taskUpdated };
+          return {
+            session,
+            state: "succeeded",
+            targetStatus: "review",
+            sourceUpdatedAt: taskUpdated,
+          };
         case "failed":
         case "cancelled":
         case "timed_out":
-          return { session, state: "failed", targetStatus: "blocked", sourceUpdatedAt: taskUpdated };
+          return {
+            session,
+            state: "failed",
+            targetStatus: "blocked",
+            sourceUpdatedAt: taskUpdated,
+          };
       }
     }
     if (!key) return { session: null, state: "unlinked" };
     if (!session) return { session: null, state: "missing" };
     const sessUpdated = typeof session.updatedAt === "number" ? session.updatedAt : undefined;
-    if (this._wbSessionStale(session)) return { session, state: "stale", targetStatus: "running", sourceUpdatedAt: sessUpdated };
+    if (this._wbSessionStale(session))
+      return { session, state: "stale", targetStatus: "running", sourceUpdatedAt: sessUpdated };
     if (session.hasActiveRun === true || session.status === "running") {
       return { session, state: "running", targetStatus: "running", sourceUpdatedAt: sessUpdated };
     }
     if (session.abortedLastRun || this._wbRunFailedStatus(session.status)) {
       return { session, state: "failed", targetStatus: "blocked", sourceUpdatedAt: sessUpdated };
     }
-    if (session.status === "done") return { session, state: "succeeded", targetStatus: "review", sourceUpdatedAt: sessUpdated };
+    if (session.status === "done")
+      return { session, state: "succeeded", targetStatus: "review", sourceUpdatedAt: sessUpdated };
     return { session, state: "idle" };
   }
 
@@ -7244,7 +8937,7 @@ class OpenClawBackend extends AgentBackend {
     const params = {
       title: String(spec.title || "新卡片").trim(),
       notes: spec.body,
-      status: spec.status || spec.column,            // page sends `column`
+      status: spec.status || spec.column, // page sends `column`
       priority: spec.priorityLevel,
       labels: spec.labels,
       agentId: spec.agentId,
@@ -7341,17 +9034,25 @@ class OpenClawBackend extends AgentBackend {
         const tasks = await this._wbListGatewayTasks();
         for (const t of tasks) {
           if (!this._wbTaskMatches(t, card, this._wbMissingTaskIds)) continue;
-          if (!linkedTask || this._wbTaskUpdatedAt(t) > this._wbTaskUpdatedAt(linkedTask)) linkedTask = t;
+          if (!linkedTask || this._wbTaskUpdatedAt(t) > this._wbTaskUpdatedAt(linkedTask))
+            linkedTask = t;
         }
         if (linkedTask) taskId = linkedTask.taskId;
-      } catch { /* degrade to session-only stop */ }
+      } catch {
+        /* degrade to session-only stop */
+      }
     }
     if (!sessionKey && !taskId) return { ok: false, reason: "no-session" };
     let cancelled = false;
-    const taskActive = !linkedTask || linkedTask.status === "queued" || linkedTask.status === "running";
+    const taskActive =
+      !linkedTask || linkedTask.status === "queued" || linkedTask.status === "running";
     if (taskId && taskActive) {
       try {
-        const r = await this.request("tasks.cancel", { taskId, reason: "Stopped from Workboard." }, 12000);
+        const r = await this.request(
+          "tasks.cancel",
+          { taskId, reason: "Stopped from Workboard." },
+          12000,
+        );
         if (r && r.found === false) this._wbMissingTaskIds.add(taskId);
         cancelled = !!(r && r.cancelled === true);
       } catch (e) {
@@ -7367,22 +9068,27 @@ class OpenClawBackend extends AgentBackend {
       });
     }
     if (!cancelled && !aborted) return { ok: false, reason: "no-active-run" };
-    const r = await this.request("workboard.cards.update", {
-      id,
-      patch: {
-        status: "blocked",
-        ...(card.execution
-          ? { execution: { ...card.execution, status: "blocked", updatedAt: Date.now() } }
-          : {}),
+    const r = await this.request(
+      "workboard.cards.update",
+      {
+        id,
+        patch: {
+          status: "blocked",
+          ...(card.execution
+            ? { execution: { ...card.execution, status: "blocked", updatedAt: Date.now() } }
+            : {}),
+        },
       },
-    }, 12000);
+      12000,
+    );
     return { ok: true, card: r.card || r };
   }
 
   // official km: chat.abort with runId, retrying without it when nothing matched.
   async _wbAbortChat(sessionKey, runId) {
     let r = await this.request("chat.abort", { sessionKey, ...(runId ? { runId } : {}) }, 12000);
-    const hit = (x) => !!(x && (x.aborted === true || (Array.isArray(x.runIds) && x.runIds.length > 0)));
+    const hit = (x) =>
+      !!(x && (x.aborted === true || (Array.isArray(x.runIds) && x.runIds.length > 0)));
     if (!hit(r) && runId) {
       r = await this.request("chat.abort", { sessionKey }, 12000);
     }
@@ -7420,7 +9126,8 @@ class OpenClawBackend extends AgentBackend {
   _wbWorkerPrompt(card) {
     const lines = [`Work on this OpenClaw Workboard card: ${card.title || ""}`];
     if (card.notes && card.notes.trim()) lines.push("", card.notes.trim());
-    if (Array.isArray(card.labels) && card.labels.length) lines.push("", `Labels: ${card.labels.join(", ")}`);
+    if (Array.isArray(card.labels) && card.labels.length)
+      lines.push("", `Labels: ${card.labels.join(", ")}`);
     const parents = (card.metadata?.links || [])
       .filter((l) => l.type === "parent" && l.targetCardId)
       .map((l) => l.targetCardId);
@@ -7456,7 +9163,9 @@ class OpenClawBackend extends AgentBackend {
           if (!best || this._wbTaskUpdatedAt(t) > this._wbTaskUpdatedAt(best)) best = t;
         }
         if (best) return best;
-      } catch { /* retry */ }
+      } catch {
+        /* retry */
+      }
     }
     return null;
   }
@@ -7476,8 +9185,10 @@ class OpenClawBackend extends AgentBackend {
     if (mode === "autonomous" && this._wbIsScheduled(card)) {
       throw new Error("Scheduled cards cannot start before their scheduled time.");
     }
-    const clearScheduledAt = mode === "manual" && card.metadata?.automation?.scheduledAt !== undefined;
-    const targetStatus = mode === "autonomous" ? "running" : card.status === "scheduled" ? "todo" : card.status;
+    const clearScheduledAt =
+      mode === "manual" && card.metadata?.automation?.scheduledAt !== undefined;
+    const targetStatus =
+      mode === "autonomous" ? "running" : card.status === "scheduled" ? "todo" : card.status;
     const execStatus = mode === "autonomous" ? "running" : "idle";
     const label = this._wbRunLabel(card);
     let working = card;
@@ -7486,19 +9197,27 @@ class OpenClawBackend extends AgentBackend {
     let runId;
     try {
       if (mode === "autonomous") {
-        const r = await this.request("workboard.cards.update", { id, patch: { status: targetStatus } }, 12000);
+        const r = await this.request(
+          "workboard.cards.update",
+          { id, patch: { status: targetStatus } },
+          12000,
+        );
         working = r.card || r;
         prePatched = true;
-        const res = await this.request("agent", {
-          sessionKey: this._wbSessionKeyFor(working),
-          ...(working.agentId ? { agentId: working.agentId } : {}),
-          label,
-          ...(engine ? { model: OpenClawBackend.OC_WB_RUN_MODELS[engine] } : {}),
-          message: this._wbWorkerPrompt(working),
-          deliver: false,
-          bootstrapContextMode: "lightweight",
-          idempotencyKey: `workboard:${this._wbSlug(working.metadata?.automation?.boardId, "default")}:${this._wbSlug(working.id, "card")}:${working.updatedAt}`,
-        }, 60000);
+        const res = await this.request(
+          "agent",
+          {
+            sessionKey: this._wbSessionKeyFor(working),
+            ...(working.agentId ? { agentId: working.agentId } : {}),
+            label,
+            ...(engine ? { model: OpenClawBackend.OC_WB_RUN_MODELS[engine] } : {}),
+            message: this._wbWorkerPrompt(working),
+            deliver: false,
+            bootstrapContextMode: "lightweight",
+            idempotencyKey: `workboard:${this._wbSlug(working.metadata?.automation?.boardId, "default")}:${this._wbSlug(working.id, "card")}:${working.updatedAt}`,
+          },
+          60000,
+        );
         sessionKey =
           (typeof res?.sessionKey === "string" && res.sessionKey.trim() && res.sessionKey.trim()) ||
           (typeof res?.key === "string" && res.key.trim() && res.key.trim()) ||
@@ -7520,58 +9239,80 @@ class OpenClawBackend extends AgentBackend {
         } catch (err) {
           if (!/label already in use/i.test(String(err?.message || err))) throw err;
           const listed = await this.request("sessions.list", {}, 15000);
-          const hit = (Array.isArray(listed?.sessions) ? listed.sessions : []).find((s) => s?.label === label);
+          const hit = (Array.isArray(listed?.sessions) ? listed.sessions : []).find(
+            (s) => s?.label === label,
+          );
           if (!hit || typeof hit.key !== "string" || !hit.key.trim()) throw err;
           sessionKey = hit.key.trim();
         }
       }
-      const discovered = mode === "autonomous" && sessionKey
-        ? await this._wbDiscoverRunTask(working, sessionKey, runId)
-        : null;
+      const discovered =
+        mode === "autonomous" && sessionKey
+          ? await this._wbDiscoverRunTask(working, sessionKey, runId)
+          : null;
       const now = Date.now();
-      const r = await this.request("workboard.cards.update", {
-        id,
-        patch: {
-          status: targetStatus,
-          ...(clearScheduledAt ? { scheduledAt: null } : {}),
-          ...(sessionKey ? { sessionKey } : {}),
-          runId: runId ?? null,
-          taskId: discovered?.taskId ?? null,
-          execution: engine
-            ? {
-                id: working.execution?.id || `${working.id}:${engine}`,
-                kind: "agent-session",
-                engine,
-                mode,
-                status: execStatus,
-                model: OpenClawBackend.OC_WB_RUN_MODELS[engine],
-                startedAt: now,
-                updatedAt: now,
-                ...(sessionKey ? { sessionKey } : {}),
-                ...(runId ? { runId } : {}),
-              }
-            : null,
+      const r = await this.request(
+        "workboard.cards.update",
+        {
+          id,
+          patch: {
+            status: targetStatus,
+            ...(clearScheduledAt ? { scheduledAt: null } : {}),
+            ...(sessionKey ? { sessionKey } : {}),
+            runId: runId ?? null,
+            taskId: discovered?.taskId ?? null,
+            execution: engine
+              ? {
+                  id: working.execution?.id || `${working.id}:${engine}`,
+                  kind: "agent-session",
+                  engine,
+                  mode,
+                  status: execStatus,
+                  model: OpenClawBackend.OC_WB_RUN_MODELS[engine],
+                  startedAt: now,
+                  updatedAt: now,
+                  ...(sessionKey ? { sessionKey } : {}),
+                  ...(runId ? { runId } : {}),
+                }
+              : null,
+          },
         },
-      }, 12000);
+        12000,
+      );
       const finalCard = r.card || r;
-      return { sessionKey, runId, runStarted: mode === "autonomous" ? true : undefined, status: finalCard.status || targetStatus };
+      return {
+        sessionKey,
+        runId,
+        runStarted: mode === "autonomous" ? true : undefined,
+        status: finalCard.status || targetStatus,
+      };
     } catch (err) {
       // official Mm catch: kill the run we may have started, restore the card.
       if (mode === "autonomous" && sessionKey) {
-        try { await this._wbAbortChat(sessionKey, runId); } catch { /* best-effort */ }
+        try {
+          await this._wbAbortChat(sessionKey, runId);
+        } catch {
+          /* best-effort */
+        }
       }
       if (prePatched) {
         try {
-          await this.request("workboard.cards.update", {
-            id,
-            patch: {
-              status: card.status,
-              startedAt: card.startedAt ?? null,
-              completedAt: card.completedAt ?? null,
-              ...(card.execution === undefined ? {} : { execution: card.execution }),
+          await this.request(
+            "workboard.cards.update",
+            {
+              id,
+              patch: {
+                status: card.status,
+                startedAt: card.startedAt ?? null,
+                completedAt: card.completedAt ?? null,
+                ...(card.execution === undefined ? {} : { execution: card.execution }),
+              },
             },
-          }, 12000);
-        } catch { /* leave as-is */ }
+            12000,
+          );
+        } catch {
+          /* leave as-is */
+        }
       }
       throw err;
     }
@@ -7592,23 +9333,25 @@ class OpenClawBackend extends AgentBackend {
       const agents = Array.isArray(r?.agents) ? r.agents : [];
       const local = this._isLocalGateway();
       const home = local ? this._localStateRoot() : null;
-      return sortAgentsByCreatedAt(agents.map((a) => {
-        const id = String(a?.id || "");
-        const workspace = a?.workspace || undefined;
-        const createdAt = local
-          ? dirCreatedAtMs(path.join(home, "agents", id)) ?? dirCreatedAtMs(workspace)
-          : null;
-        return {
-          id,
-          name: a?.name || a?.id || "",
-          model: a?.model?.primary || undefined,
-          fallbacks: Array.isArray(a?.model?.fallbacks) ? a.model.fallbacks : undefined,
-          workspace,
-          isDefault: a?.id != null && a.id === defaultId,
-          createdAt,
-          backendId: "openclaw",
-        };
-      }));
+      return sortAgentsByCreatedAt(
+        agents.map((a) => {
+          const id = String(a?.id || "");
+          const workspace = a?.workspace || undefined;
+          const createdAt = local
+            ? (dirCreatedAtMs(path.join(home, "agents", id)) ?? dirCreatedAtMs(workspace))
+            : null;
+          return {
+            id,
+            name: a?.name || a?.id || "",
+            model: a?.model?.primary || undefined,
+            fallbacks: Array.isArray(a?.model?.fallbacks) ? a.model.fallbacks : undefined,
+            workspace,
+            isDefault: a?.id != null && a.id === defaultId,
+            createdAt,
+            backendId: "openclaw",
+          };
+        }),
+      );
     } catch (err) {
       console.error("[openclaw] agents.list failed:", err?.message || err);
       return [];
@@ -7622,7 +9365,8 @@ class OpenClawBackend extends AgentBackend {
     const defaultId = r?.defaultId;
     const a = r.agents.find((x) => String(x?.id) === String(id));
     if (!a) {
-      if (r.agents.some(agent => typeof agent?.id !== "string" || !agent.id)) throw new Error("openclaw: agent 列表不完整");
+      if (r.agents.some((agent) => typeof agent?.id !== "string" || !agent.id))
+        throw new Error("openclaw: agent 列表不完整");
       throw Object.assign(new Error(`openclaw: 未找到 agent ${id}`), { code: "AGENT_NOT_FOUND" });
     }
     let files = [];
@@ -7651,7 +9395,8 @@ class OpenClawBackend extends AgentBackend {
     if (typeof patch?.name === "string" && patch.name.trim()) p.name = patch.name.trim();
     if (typeof patch?.emoji === "string") p.emoji = patch.emoji;
     if (typeof patch?.avatar === "string") p.avatar = patch.avatar;
-    if (typeof patch?.workspace === "string" && patch.workspace.trim()) p.workspace = patch.workspace.trim();
+    if (typeof patch?.workspace === "string" && patch.workspace.trim())
+      p.workspace = patch.workspace.trim();
     // model / fallbacks 不走 agents.update:该 RPC 的 model 参数 schema 是纯字符串,
     // 网关 applyAgentConfig 用它**整体替换** agent 的 model 节点 → fallbacks 被清空
     // (真机验证:main 被这样清成 "xiaomi/mimo-v2.5-pro" 裸串,而裸串在
@@ -7684,11 +9429,15 @@ class OpenClawBackend extends AgentBackend {
       if (idx < 0) throw new Error(`openclaw: 配置里没有 agent ${agentId} 的条目`);
       // 既有形状有三种:{primary,fallbacks} / 裸串(= primary,空 fallback 链) / null(继承 defaults)。
       const raw = list[idx].model;
-      const cur = typeof raw === "string"
-        ? { primary: raw, fallbacks: [] }
-        : raw && typeof raw === "object"
-          ? { primary: raw.primary, fallbacks: Array.isArray(raw.fallbacks) ? raw.fallbacks : undefined }
-          : {};
+      const cur =
+        typeof raw === "string"
+          ? { primary: raw, fallbacks: [] }
+          : raw && typeof raw === "object"
+            ? {
+                primary: raw.primary,
+                fallbacks: Array.isArray(raw.fallbacks) ? raw.fallbacks : undefined,
+              }
+            : {};
       const merged = {
         primary: next.primary !== undefined ? next.primary : cur.primary,
         fallbacks: next.fallbacks !== undefined ? next.fallbacks : cur.fallbacks,
@@ -7699,7 +9448,8 @@ class OpenClawBackend extends AgentBackend {
       if (
         merged.primary === cur.primary &&
         JSON.stringify(merged.fallbacks ?? null) === JSON.stringify(cur.fallbacks ?? null)
-      ) return;
+      )
+        return;
       const nextList = list.map((e, i) => (i === idx ? { ...e, model: merged } : e));
       const nextEntryUnified = nextList[idx];
       const { id: canonicalId, ...entryPatch } = nextEntryUnified;
@@ -7734,15 +9484,17 @@ class OpenClawBackend extends AgentBackend {
     if (!name) throw new Error("openclaw: 创建 agent 需要 name");
     const agentId = normalizeOpenClawAgentId(name);
     if (!agentId || agentId === "main") throw new Error("openclaw: 创建 agent 需要有效名称");
-    const workspace = typeof spec?.workspace === "string" && spec.workspace.trim()
-      ? spec.workspace.trim()
-      : defaultOpenClawAgentWorkspace(name, this._localStateRoot());
+    const workspace =
+      typeof spec?.workspace === "string" && spec.workspace.trim()
+        ? spec.workspace.trim()
+        : defaultOpenClawAgentWorkspace(name, this._localStateRoot());
     if (!workspace) throw new Error("openclaw: 创建 agent 需要有效名称");
     // Gateway 用 name 生成 id；非规范名称先用稳定 ASCII id 创建，再写回展示名。
     const createName = OPENCLAW_AGENT_ID_RE.test(name) ? name : agentId;
-    const emoji = typeof spec?.emoji === "string" && spec.emoji.trim()
-      ? spec.emoji.trim()
-      : randomOpenClawCreateEmoji();
+    const emoji =
+      typeof spec?.emoji === "string" && spec.emoji.trim()
+        ? spec.emoji.trim()
+        : randomOpenClawCreateEmoji();
     const p = { name: createName, workspace, emoji };
     if (spec.model) p.model = spec.model;
     if (spec.avatar) p.avatar = spec.avatar;
@@ -7765,7 +9517,9 @@ class OpenClawBackend extends AgentBackend {
     if (!this._isLocalGateway()) return { supported: false, reason: "remote", items: [] };
     await this._connect();
     const r = await this.request("agents.list", {}, 12000);
-    const a = (Array.isArray(r?.agents) ? r.agents : []).find((x) => String(x?.id) === String(agentId));
+    const a = (Array.isArray(r?.agents) ? r.agents : []).find(
+      (x) => String(x?.id) === String(agentId),
+    );
     let ws = typeof a?.workspace === "string" ? a.workspace.trim() : "";
     if (ws.startsWith("~/")) ws = path.join(this._localUserHome(), ws.slice(2));
     if (!ws || !path.isAbsolute(ws)) return { supported: true, items: [] };
@@ -7792,16 +9546,23 @@ class OpenClawBackend extends AgentBackend {
     let sinceMs = 0;
     try {
       await this._connect();
-      const listed = await this.request("sessions.list", {
-        agentId: String(agentId),
-        configuredAgentsOnly: true,
-        limit: 500,
-      }, 15000);
-      const row = (Array.isArray(listed?.sessions) ? listed.sessions : [])
-        .find((candidate) => candidate?.key === sessionKey);
+      const listed = await this.request(
+        "sessions.list",
+        {
+          agentId: String(agentId),
+          configuredAgentsOnly: true,
+          limit: 500,
+        },
+        15000,
+      );
+      const row = (Array.isArray(listed?.sessions) ? listed.sessions : []).find(
+        (candidate) => candidate?.key === sessionKey,
+      );
       const startedAt = Number(row?.startedAt ?? row?.createdAt);
       if (Number.isFinite(startedAt) && startedAt > 0) sinceMs = startedAt;
-    } catch { /* handled below: unscoped agent artifacts must not impersonate session output */ }
+    } catch {
+      /* handled below: unscoped agent artifacts must not impersonate session output */
+    }
     if (!sinceMs) {
       return { supported: false, reason: "session-time-unavailable", items: [] };
     }
@@ -7809,13 +9570,17 @@ class OpenClawBackend extends AgentBackend {
     try {
       const agents = await this.request("agents.list", {}, 12000);
       let workspace = agents?.agents?.find((agent) => agent.id === agentId)?.workspace;
-      if (workspace?.startsWith("~/")) workspace = path.join(this._localUserHome(), workspace.slice(2));
+      if (workspace?.startsWith("~/"))
+        workspace = path.join(this._localUserHome(), workspace.slice(2));
       if (!workspace || !path.isAbsolute(workspace)) throw new Error("Workspace unavailable");
       const history = await this.request("chat.history", { sessionKey, limit: 1000 }, 15000);
       if (!Array.isArray(history?.messages)) throw new Error("History unavailable");
       matched = await collectSessionOutputArtifacts({
-        ...sessionArtifactHistory(history.messages, sinceMs), workspace, runtimeHome: this._localUserHome(),
-        sessionCreatedAt: sinceMs, agentId,
+        ...sessionArtifactHistory(history.messages, sinceMs),
+        workspace,
+        runtimeHome: this._localUserHome(),
+        sessionCreatedAt: sinceMs,
+        agentId,
       });
     } catch {
       return { supported: false, reason: "provenance-unavailable", items: [] };
@@ -7861,7 +9626,8 @@ class OpenClawBackend extends AgentBackend {
     try {
       const fr = await this.request("agents.files.list", { agentId: id }, 12000);
       const files = Array.isArray(fr?.files) ? fr.files : [];
-      if (!CORE_AGENT_FILE_NAMES.includes(name) && !files.some((f) => f?.name === name)) return null;
+      if (!CORE_AGENT_FILE_NAMES.includes(name) && !files.some((f) => f?.name === name))
+        return null;
       return this._linkedWorkspaceFilePath(fr?.workspace, name);
     } catch {
       return null;
@@ -7898,12 +9664,23 @@ class OpenClawBackend extends AgentBackend {
     const local = this._isLocalGateway();
     try {
       const r = await this.request("agents.files.get", { agentId: id, name: file }, 12000);
-      const localDirectory = local && this._isLocalGateway() ? existingLocalDirectory(r?.workspace) : undefined;
-      return { name: file, content: r?.file?.content ?? "", missing: r?.file?.missing === true, localDirectory };
+      const localDirectory =
+        local && this._isLocalGateway() ? existingLocalDirectory(r?.workspace) : undefined;
+      return {
+        name: file,
+        content: r?.file?.content ?? "",
+        missing: r?.file?.missing === true,
+        localDirectory,
+      };
     } catch (err) {
       const real = await this._resolveLinkedWorkspaceFile(id, file);
       if (!real) throw err;
-      return { name: file, content: await fs.promises.readFile(real, "utf8"), missing: false, localDirectory: path.dirname(real) };
+      return {
+        name: file,
+        content: await fs.promises.readFile(real, "utf8"),
+        missing: false,
+        localDirectory: path.dirname(real),
+      };
     }
   }
 
@@ -7943,32 +9720,54 @@ class OpenClawBackend extends AgentBackend {
     const scope = historySource(sessionKey, binding.digest);
     const position = decodeHistoryCursor(this, scope, cursor);
     const offset = position?.offset ?? 0;
-    const result = await this.request("chat.history", {
-      sessionKey, limit, ...(offset ? { offset } : {}),
-    }, 15000);
+    const result = await this.request(
+      "chat.history",
+      {
+        sessionKey,
+        limit,
+        ...(offset ? { offset } : {}),
+      },
+      15000,
+    );
     if (!this._endpointGuard.isCurrent(binding)) throw historyError();
     if (!Array.isArray(result?.messages)) throw historyError("CHAT_HISTORY_INVALID");
     let messages = result.messages.slice();
     if (position) {
-      if (position.sessionId !== result.sessionId
-        || position.total !== result.totalMessages) throw historyError();
+      if (position.sessionId !== result.sessionId || position.total !== result.totalMessages)
+        throw historyError();
       // nextOffset is a raw-record offset, not a displayed-message offset.
       // Gateways may deliberately replay a split display boundary. Remove only
       // exact repeated projections; siblings with the same source id survive.
       const seen = new Set(position.seen);
-      messages = messages.filter(message => !seen.has(historySource(message)));
+      messages = messages.filter((message) => !seen.has(historySource(message)));
     }
     // Older non-paginating gateways must not silently claim their tail is all
     // history. The normal reader can display a retry/unavailable state.
-    if (typeof result.hasMore !== "boolean" && messages.length && result.completeSnapshot !== true) throw historyError("CHAT_HISTORY_UNSUPPORTED");
+    if (typeof result.hasMore !== "boolean" && messages.length && result.completeSnapshot !== true)
+      throw historyError("CHAT_HISTORY_UNSUPPORTED");
     const hasMore = result.hasMore === true;
-    if (hasMore && (!Number.isSafeInteger(result.nextOffset) || result.nextOffset <= offset
-      || !Number.isSafeInteger(result.totalMessages) || typeof result.sessionId !== "string")) throw historyError("CHAT_HISTORY_INVALID");
-    const nextCursor = hasMore ? encodeHistoryCursor(this, scope, {
-      offset: result.nextOffset, sessionId: result.sessionId, total: result.totalMessages,
-      seen: result.messages.map(message => historySource(message)),
-    }) : null;
-    return historyPage(messages, hasMore, nextCursor, historySource(scope, result.sessionId ?? sessionKey));
+    if (
+      hasMore &&
+      (!Number.isSafeInteger(result.nextOffset) ||
+        result.nextOffset <= offset ||
+        !Number.isSafeInteger(result.totalMessages) ||
+        typeof result.sessionId !== "string")
+    )
+      throw historyError("CHAT_HISTORY_INVALID");
+    const nextCursor = hasMore
+      ? encodeHistoryCursor(this, scope, {
+          offset: result.nextOffset,
+          sessionId: result.sessionId,
+          total: result.totalMessages,
+          seen: result.messages.map((message) => historySource(message)),
+        })
+      : null;
+    return historyPage(
+      messages,
+      hasMore,
+      nextCursor,
+      historySource(scope, result.sessionId ?? sessionKey),
+    );
   }
 
   // ---- archived session history (local on-disk reset/rotation chain) ----
@@ -8000,7 +9799,11 @@ class OpenClawBackend extends AgentBackend {
     if (priorIds.length === 0) return { supported: true, segments: [] };
 
     let files;
-    try { files = fs.readdirSync(dir); } catch { return { supported: true, segments: [] }; }
+    try {
+      files = fs.readdirSync(dir);
+    } catch {
+      return { supported: true, segments: [] };
+    }
     const segments = [];
     for (const id of priorIds) {
       // Transcript 优先沿当前 sessionFile 的后缀查找，再兼容老的裸 UUID 文件名。
@@ -8011,28 +9814,43 @@ class OpenClawBackend extends AgentBackend {
       if (fromReset) {
         // suffix e.g. "2026-06-04T02-14-22.951Z" — un-mangle the time colons to parse
         const marker = ".jsonl.reset.";
-        const iso = file.slice(file.indexOf(marker) + marker.length).replace(/T(\d{2})-(\d{2})-(\d{2})/, "T$1:$2:$3");
+        const iso = file
+          .slice(file.indexOf(marker) + marker.length)
+          .replace(/T(\d{2})-(\d{2})-(\d{2})/, "T$1:$2:$3");
         const t = Date.parse(iso);
         sealedAt = Number.isFinite(t) ? t : null;
       }
       const full = path.join(dir, file);
       if (sealedAt == null) {
-        try { sealedAt = fs.statSync(full).mtimeMs; } catch { /* leave null */ }
+        try {
+          sealedAt = fs.statSync(full).mtimeMs;
+        } catch {
+          /* leave null */
+        }
       }
       let raw;
-      try { raw = fs.readFileSync(full, "utf8"); } catch { continue; }
+      try {
+        raw = fs.readFileSync(full, "utf8");
+      } catch {
+        continue;
+      }
       const msgs = [];
       for (const line of raw.split("\n")) {
         if (!line) continue;
         let rec;
-        try { rec = JSON.parse(line); } catch { continue; }
+        try {
+          rec = JSON.parse(line);
+        } catch {
+          continue;
+        }
         if (rec.type !== "message") continue;
         const m = rec.message && typeof rec.message === "object" ? rec.message : rec;
         const role = m.role;
         // Keep only roles the client's normalize() renders cleanly (a bare "tool"
         // role would fall through to a user bubble); tool activity lives inside
         // assistant content parts anyway.
-        if (role !== "user" && role !== "assistant" && role !== "system" && role !== "toolResult") continue;
+        if (role !== "user" && role !== "assistant" && role !== "system" && role !== "toolResult")
+          continue;
         // Mirror chat.history's per-message shape so the client's normalize() renders
         // these identically (thinking cards, footers, error bubbles).
         msgs.push({
@@ -8069,45 +9887,68 @@ class OpenClawBackend extends AgentBackend {
   // search at 200 session keys and 25 results, so larger rosters are split into
   // bounded requests and merged locally.
   async searchChat(agentId, query, opts = {}) {
-    const q = String(query || "").trim().slice(0, 4096);
+    const q = String(query || "")
+      .trim()
+      .slice(0, 4096);
     if (!agentId || !q) return { supported: true, results: [] };
     const limit = Number(opts.limit) > 0 ? Math.min(Math.floor(Number(opts.limit)), 25) : 25;
     const excluded = new Set(opts.excludeSessionKeys ?? []);
     await this._connect();
-    const listed = await this.request("sessions.list", {
-      agentId: String(agentId),
-      configuredAgentsOnly: true,
-      limit: 500,
-    }, 15000);
-    const sessionKeys = [...new Set((Array.isArray(listed?.sessions) ? listed.sessions : [])
-      .map((entry) => (typeof entry?.key === "string" ? entry.key.trim() : ""))
-      .filter((key) => key && !excluded.has(key)))];
+    const listed = await this.request(
+      "sessions.list",
+      {
+        agentId: String(agentId),
+        configuredAgentsOnly: true,
+        limit: 500,
+      },
+      15000,
+    );
+    const sessionKeys = [
+      ...new Set(
+        (Array.isArray(listed?.sessions) ? listed.sessions : [])
+          .map((entry) => (typeof entry?.key === "string" ? entry.key.trim() : ""))
+          .filter((key) => key && !excluded.has(key)),
+      ),
+    ];
     if (!sessionKeys.length) return { supported: true, results: [] };
     const chunks = [];
     for (let offset = 0; offset < sessionKeys.length; offset += 200) {
       chunks.push(sessionKeys.slice(offset, offset + 200));
     }
-    const responses = await Promise.all(chunks.map((keys) => this.request("sessions.search", {
-      agentId: String(agentId),
-      sessionKeys: keys,
-      query: q,
-      limit,
-    }, 20000)));
-    const rawResults = responses.flatMap((response) => Array.isArray(response?.results) ? response.results : [])
+    const responses = await Promise.all(
+      chunks.map((keys) =>
+        this.request(
+          "sessions.search",
+          {
+            agentId: String(agentId),
+            sessionKeys: keys,
+            query: q,
+            limit,
+          },
+          20000,
+        ),
+      ),
+    );
+    const rawResults = responses
+      .flatMap((response) => (Array.isArray(response?.results) ? response.results : []))
       .filter((hit) => !excluded.has(hit?.sessionKey));
-    const results = rawResults.map((hit) => ({
-      key: String(hit?.sessionKey || ""),
-      sessionId: typeof hit?.sessionId === "string" ? hit.sessionId : undefined,
-      messageId: typeof hit?.messageId === "string" ? hit.messageId : undefined,
-      role: hit?.role === "assistant" ? "assistant" : "user",
-      ts: Number.isFinite(hit?.timestamp) ? hit.timestamp : null,
-      snippet: String(hit?.snippet || ""),
-      score: Number.isFinite(hit?.score) ? hit.score : undefined,
-    })).sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || (b.ts ?? 0) - (a.ts ?? 0));
+    const results = rawResults
+      .map((hit) => ({
+        key: String(hit?.sessionKey || ""),
+        sessionId: typeof hit?.sessionId === "string" ? hit.sessionId : undefined,
+        messageId: typeof hit?.messageId === "string" ? hit.messageId : undefined,
+        role: hit?.role === "assistant" ? "assistant" : "user",
+        ts: Number.isFinite(hit?.timestamp) ? hit.timestamp : null,
+        snippet: String(hit?.snippet || ""),
+        score: Number.isFinite(hit?.score) ? hit.score : undefined,
+      }))
+      .sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || (b.ts ?? 0) - (a.ts ?? 0));
     return {
       supported: true,
       ...(responses.some((response) => response?.indexing === true) ? { indexing: true } : {}),
-      ...(responses.some((response) => response?.truncated === true) || results.length > limit ? { truncated: true } : {}),
+      ...(responses.some((response) => response?.truncated === true) || results.length > limit
+        ? { truncated: true }
+        : {}),
       results: results.slice(0, limit),
     };
   }
@@ -8121,24 +9962,46 @@ class OpenClawBackend extends AgentBackend {
     if (!agentId || !sessionKey) return { supported: false, reason: "error", messages: [] };
     const limit = Math.min(Math.max(Number(opts?.limit) || 100, 1), 200);
     await this._connect();
-    const response = await this.request("sessions.preview", {
-      keys: [String(sessionKey)],
-      limit,
-      maxChars: 2000,
-    }, 15000);
-    const preview = (Array.isArray(response?.previews) ? response.previews : [])
-      .find((entry) => String(entry?.key || "") === String(sessionKey));
+    const response = await this.request(
+      "sessions.preview",
+      {
+        keys: [String(sessionKey)],
+        limit,
+        maxChars: 2000,
+      },
+      15000,
+    );
+    const preview = (Array.isArray(response?.previews) ? response.previews : []).find(
+      (entry) => String(entry?.key || "") === String(sessionKey),
+    );
     if (!preview || preview.status === "missing") {
-      return { supported: true, reason: "not-found", messages: [], totalMessages: 0, offset: 0, truncated: false };
+      return {
+        supported: true,
+        reason: "not-found",
+        messages: [],
+        totalMessages: 0,
+        offset: 0,
+        truncated: false,
+      };
     }
     if (preview.status === "error") {
-      return { supported: true, reason: "error", messages: [], totalMessages: 0, offset: 0, truncated: false };
+      return {
+        supported: true,
+        reason: "error",
+        messages: [],
+        totalMessages: 0,
+        offset: 0,
+        truncated: false,
+      };
     }
     const messages = (Array.isArray(preview.items) ? preview.items : [])
       .filter((item) => item?.role === "user" || item?.role === "assistant")
       .map((item) => ({ role: item.role, text: String(item?.text || "") }))
       .filter((item) => item.text);
-    const title = messages.find((item) => item.role === "user")?.text.replace(/\s+/g, " ").slice(0, 140);
+    const title = messages
+      .find((item) => item.role === "user")
+      ?.text.replace(/\s+/g, " ")
+      .slice(0, 140);
     return {
       supported: true,
       ...(title ? { title } : {}),
@@ -8162,10 +10025,16 @@ class OpenClawBackend extends AgentBackend {
     try {
       this._resolveLocalRuntime();
       const endpointBinding = this._endpointGuard.capture();
-      if (!endpointBinding) throw Object.assign(new Error("Managed endpoint unavailable"), { code: "MANAGED_HOST_ENDPOINT_UNVERIFIED" });
+      if (!endpointBinding)
+        throw Object.assign(new Error("Managed endpoint unavailable"), {
+          code: "MANAGED_HOST_ENDPOINT_UNVERIFIED",
+        });
       info.hasIdentity = !!(await this._loadAuth(gatewayUrl)); // existence only — never expose key/token
-      if (!this._endpointGuard.isCurrent(endpointBinding) || generation !== this._stopGeneration
-        || gatewayUrl !== ((this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL)) {
+      if (
+        !this._endpointGuard.isCurrent(endpointBinding) ||
+        generation !== this._stopGeneration ||
+        gatewayUrl !== ((this._getUpstreamUrl() || "").trim() || DEFAULT_GATEWAY_URL)
+      ) {
         throw new Error("openclaw: connection superseded");
       }
       await this._connect();
@@ -8243,14 +10112,18 @@ class OpenClawBackend extends AgentBackend {
     };
   }
 
-  get supportsDisconnectedSelfUpdate() { return !this._selfUpdateGate(); }
+  get supportsDisconnectedSelfUpdate() {
+    return !this._selfUpdateGate();
+  }
 
   getSelfUpdateStatus() {
-    return this._selfUpdateGate() || {
-      supported: true,
-      actions: ["update", "repair"],
-      status: this._selfUpdater.status(),
-    };
+    return (
+      this._selfUpdateGate() || {
+        supported: true,
+        actions: ["update", "repair"],
+        status: this._selfUpdater.status(),
+      }
+    );
   }
 
   async listStandingGrants({ limit = 100 } = {}) {
@@ -8258,9 +10131,13 @@ class OpenClawBackend extends AgentBackend {
     if (!this.hasGatewayMethod("exec.approval.grants.list")) {
       return { supported: false, reason: "gateway-method-unavailable", grants: [] };
     }
-    const response = await this.request("exec.approval.grants.list", {
-      limit: Math.min(Math.max(Math.floor(Number(limit) || 100), 1), 500),
-    }, 12000);
+    const response = await this.request(
+      "exec.approval.grants.list",
+      {
+        limit: Math.min(Math.max(Math.floor(Number(limit) || 100), 1), 500),
+      },
+      12000,
+    );
     const grants = (Array.isArray(response?.grants) ? response.grants : [])
       .map((grant) => projectStandingGrantForBrowser(grant, this.id))
       .filter((grant) => grant.grantId);
@@ -8294,7 +10171,11 @@ class OpenClawBackend extends AgentBackend {
   async testConnection(spec = {}) {
     const url = (spec.gatewayUrl || this._getUpstreamUrl() || "").trim();
     if (!url) return { ok: false, error: "未配置网关 URL" };
-    const probe = new OpenClawBackend({ getUpstreamUrl: () => url, getOrigin: this._getOrigin, authResolver: this._authResolver });
+    const probe = new OpenClawBackend({
+      getUpstreamUrl: () => url,
+      getOrigin: this._getOrigin,
+      authResolver: this._authResolver,
+    });
     try {
       await probe._connect();
       const info = { gatewayUrl: url };
@@ -8319,7 +10200,18 @@ class OpenClawBackend extends AgentBackend {
 
 // Wrapper commands that merely prefix the real command — skip to find the tool.
 const CLI_COMMAND_WRAPPERS = new Set([
-  "sudo", "doas", "env", "time", "nice", "nohup", "xargs", "command", "builtin", "exec", "then", "do",
+  "sudo",
+  "doas",
+  "env",
+  "time",
+  "nice",
+  "nohup",
+  "xargs",
+  "command",
+  "builtin",
+  "exec",
+  "then",
+  "do",
 ]);
 
 // `/bin/zsh -lc '<inner>'`, `bash -c "<inner>"`, `sh -ic <inner>` → <inner>;
@@ -8348,13 +10240,25 @@ function parseCliCommandNames(commandStr) {
     let i = 0;
     while (i < tokens.length) {
       const tok = tokens[i];
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) { i++; continue; } // VAR=val
-      if (CLI_COMMAND_WRAPPERS.has(tok.replace(/^.*\//, ""))) { i++; continue; }
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+        i++;
+        continue;
+      } // VAR=val
+      if (CLI_COMMAND_WRAPPERS.has(tok.replace(/^.*\//, ""))) {
+        i++;
+        continue;
+      }
       break;
     }
     if (i >= tokens.length) continue;
     const first = tokens[i];
-    if (first.startsWith("(") || first.startsWith("$") || first.startsWith("{") || first.startsWith("-")) continue;
+    if (
+      first.startsWith("(") ||
+      first.startsWith("$") ||
+      first.startsWith("{") ||
+      first.startsWith("-")
+    )
+      continue;
     const name = first.replace(/^.*\//, ""); // /usr/bin/git -> git
     if (name) names.push(name);
   }

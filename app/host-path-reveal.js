@@ -6,7 +6,8 @@ const path = require("node:path");
 
 function revealHostPath(target, showItemInFolder) {
   if (typeof target !== "string" || !target || target.includes("\0")) return false;
-  const absolute = target === "~" || target.startsWith("~/") ? path.join(os.homedir(), target.slice(1)) : target;
+  const absolute =
+    target === "~" || target.startsWith("~/") ? path.join(os.homedir(), target.slice(1)) : target;
   if (!path.isAbsolute(absolute) || !fs.existsSync(absolute)) return false;
   try {
     showItemInFolder(absolute);

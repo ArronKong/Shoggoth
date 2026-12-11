@@ -26,15 +26,23 @@ function lockedError() {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function decodeCanonicalBase64(value) {
-  if (typeof value !== "string" || value.length === 0 || value.length % 4 !== 0
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value)) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length % 4 !== 0 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value)
+  ) {
     throw mcpAuthError("MCP_AUTH_STORE_CORRUPT", "mcp_auth_store_corrupt");
   }
   const bytes = Buffer.from(value, "base64");
@@ -51,8 +59,7 @@ function parseContainer(bytes) {
   } catch {
     throw mcpAuthError("MCP_AUTH_STORE_CORRUPT", "mcp_auth_store_corrupt");
   }
-  if (!exactObject(value, ["version", "ciphertext"])
-    || value.version !== MCP_AUTH_STORE_VERSION) {
+  if (!exactObject(value, ["version", "ciphertext"]) || value.version !== MCP_AUTH_STORE_VERSION) {
     throw mcpAuthError("MCP_AUTH_STORE_CORRUPT", "mcp_auth_store_corrupt");
   }
   decodeCanonicalBase64(value.ciphertext);
@@ -73,8 +80,12 @@ function assertReadOnlyDirectoryTree(paths, fileSystem) {
   const trustedRoot = path.resolve(paths.trustedRoot);
   const stateDir = path.resolve(paths.stateDir);
   const relative = path.relative(trustedRoot, stateDir);
-  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`)
-    || path.isAbsolute(relative)) {
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw mcpAuthError("UNSAFE_PATH", "mcp_auth_path_unsafe");
   }
   let cursor = trustedRoot;
@@ -95,9 +106,13 @@ function assertReadOnlyDirectoryTree(paths, fileSystem) {
 
 class McpAuthSecretStore {
   constructor(options = {}) {
-    if (!options.paths?.stateDir || !options.paths?.trustedRoot || !options.paths?.mcpAuthPath
-      || path.dirname(options.paths.mcpAuthPath) !== options.paths.stateDir
-      || path.basename(options.paths.mcpAuthPath) !== "mcp-auth.json") {
+    if (
+      !options.paths?.stateDir ||
+      !options.paths?.trustedRoot ||
+      !options.paths?.mcpAuthPath ||
+      path.dirname(options.paths.mcpAuthPath) !== options.paths.stateDir ||
+      path.basename(options.paths.mcpAuthPath) !== "mcp-auth.json"
+    ) {
       throw mcpAuthError("MCP_AUTH_PATHS_REQUIRED", "mcp_auth_paths_required");
     }
     this.paths = options.paths;
@@ -123,14 +138,17 @@ class McpAuthSecretStore {
     });
     const stat = statIfExists(this.fs, this.paths.mcpAuthPath);
     this.container = stat
-      ? parseContainer(readPrivateFile(this.paths.mcpAuthPath, {
-        fs: this.fs,
-        maxBytes: MAX_MCP_AUTH_FILE_BYTES,
-      }))
+      ? parseContainer(
+          readPrivateFile(this.paths.mcpAuthPath, {
+            fs: this.fs,
+            maxBytes: MAX_MCP_AUTH_FILE_BYTES,
+          }),
+        )
       : null;
     const backupPrefix = `${path.basename(this.paths.mcpAuthPath)}.backup-`;
-    this.commitUncertain = recovery === "uncertain" || this.fs.readdirSync(this.paths.stateDir)
-      .some((name) => name.startsWith(backupPrefix));
+    this.commitUncertain =
+      recovery === "uncertain" ||
+      this.fs.readdirSync(this.paths.stateDir).some((name) => name.startsWith(backupPrefix));
     this.opened = true;
     return this;
   }
@@ -235,7 +253,8 @@ class McpAuthSecretStore {
     assertReadOnlyDirectoryTree(this.paths, this.fs);
     const temp = statIfExists(this.fs, `${this.paths.mcpAuthPath}.tmp`);
     const backupPrefix = `${path.basename(this.paths.mcpAuthPath)}.backup-`;
-    const hasBackup = this.fs.readdirSync(this.paths.stateDir)
+    const hasBackup = this.fs
+      .readdirSync(this.paths.stateDir)
       .some((name) => name.startsWith(backupPrefix));
     this.commitUncertain = Boolean(temp) || hasBackup;
     if (this.commitUncertain) {
@@ -245,10 +264,12 @@ class McpAuthSecretStore {
     }
     const stat = statIfExists(this.fs, this.paths.mcpAuthPath);
     this.container = stat
-      ? parseContainer(readPrivateFile(this.paths.mcpAuthPath, {
-        fs: this.fs,
-        maxBytes: MAX_MCP_AUTH_FILE_BYTES,
-      }))
+      ? parseContainer(
+          readPrivateFile(this.paths.mcpAuthPath, {
+            fs: this.fs,
+            maxBytes: MAX_MCP_AUTH_FILE_BYTES,
+          }),
+        )
       : null;
     this.opened = true;
     return this;
@@ -268,10 +289,13 @@ class McpAuthSecretStore {
       if (error?.committedUncertain === true || error?.committed === true) {
         if (error.committed === true) this.container = candidate;
         this.commitUncertain = true;
-        const uncertain = new AggregateError([
-          mcpAuthError("MCP_AUTH_COMMIT_FAILED", "mcp_auth_commit_failed"),
-          mcpAuthError("MCP_AUTH_ROLLBACK_FAILED", "mcp_auth_rollback_failed"),
-        ], "mcp_auth_commit_uncertain");
+        const uncertain = new AggregateError(
+          [
+            mcpAuthError("MCP_AUTH_COMMIT_FAILED", "mcp_auth_commit_failed"),
+            mcpAuthError("MCP_AUTH_ROLLBACK_FAILED", "mcp_auth_rollback_failed"),
+          ],
+          "mcp_auth_commit_uncertain",
+        );
         uncertain.code = "MCP_AUTH_COMMIT_UNCERTAIN";
         uncertain.committedUncertain = true;
         throw uncertain;
@@ -286,10 +310,14 @@ class McpAuthSecretStore {
 
   #assertEncryptionAvailable() {
     try {
-      if (!this.safeStorage || typeof this.safeStorage.isEncryptionAvailable !== "function"
-        || typeof this.safeStorage.encryptString !== "function"
-        || typeof this.safeStorage.decryptString !== "function"
-        || this.safeStorage.isEncryptionAvailable() !== true) throw new Error("unavailable");
+      if (
+        !this.safeStorage ||
+        typeof this.safeStorage.isEncryptionAvailable !== "function" ||
+        typeof this.safeStorage.encryptString !== "function" ||
+        typeof this.safeStorage.decryptString !== "function" ||
+        this.safeStorage.isEncryptionAvailable() !== true
+      )
+        throw new Error("unavailable");
     } catch {
       throw lockedError();
     }

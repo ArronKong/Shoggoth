@@ -5,10 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { TextDecoder } = require("node:util");
 const { ShoggothPageStore, projectPageSummary } = require("./page-store");
-const {
-  PAGE_AUTHORING_DECISION_PROMPT,
-  PAGE_SDK_REFERENCE_MD,
-} = require("./page-sdk-types");
+const { PAGE_AUTHORING_DECISION_PROMPT, PAGE_SDK_REFERENCE_MD } = require("./page-sdk-types");
 const {
   ASSET_NAME_PATTERN,
   PAGE_PART_VERSION,
@@ -47,9 +44,14 @@ function sanitizeAssetName(filePath) {
  * or escaping the workspace root. Mirrors ChatUiController._sourceFile safety checks.
  */
 function readWorkspaceRegularFile(workspace, relativePath, { maxBytes, errorCode }) {
-  if (typeof workspace !== "string" || !path.isAbsolute(workspace)
-    || typeof relativePath !== "string" || !relativePath.trim()
-    || relativePath.includes("\\") || relativePath.includes("\0")) {
+  if (
+    typeof workspace !== "string" ||
+    !path.isAbsolute(workspace) ||
+    typeof relativePath !== "string" ||
+    !relativePath.trim() ||
+    relativePath.includes("\\") ||
+    relativePath.includes("\0")
+  ) {
     throw pageError(errorCode);
   }
   const segments = relativePath.split("/");
@@ -99,7 +101,9 @@ function readWorkspaceRegularFile(workspace, relativePath, { maxBytes, errorCode
     throw pageError(errorCode);
   } finally {
     if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch {}
+      try {
+        fs.closeSync(fd);
+      } catch {}
     }
   }
 }
@@ -141,7 +145,7 @@ function filterSdkMarkdownByTopic(topic) {
       PAGE_AUTHORING_DECISION_PROMPT,
       "",
       "## Hard Security & Compilation Rules",
-      "- Import everything (components, React hooks, usePageTheme / useGrokTheme) from \"shoggoth/page\" (or \"grok/canvas\") only.",
+      '- Import everything (components, React hooks, usePageTheme / useGrokTheme) from "shoggoth/page" (or "grok/canvas") only.',
       "- Export one default React component returning a single <Page title=... width='column'|'wide'|'full' lang=...>.",
       "- The compiler rejects native HTML substitutes for SDK components and custom chart styles. Use JSX and the matching SDK components. Basic flex grouping and inline text semantics are supported. Use Image for registered illustrations and SvgArrow to compose custom diagrams.",
       "- No <form>, no onSubmit, no fetch/XMLHttpRequest/WebSocket, no eval/Function, no window.top/document.cookie.",
@@ -190,7 +194,8 @@ class PageController {
     this.now = now;
     this.randomUUID = randomUUID;
     this.storageError = null;
-    this.sourceProvider = sourceProvider ?? require("./page-source-reader").createPageSourceProvider();
+    this.sourceProvider =
+      sourceProvider ?? require("./page-source-reader").createPageSourceProvider();
     this.sourceReads = new Map();
     this.sourceLifetime = new AbortController();
     this.sourceUploads = new Map();
@@ -262,15 +267,18 @@ class PageController {
     if (run && run.profileId !== authority.profileId) {
       throw pageError("PAGE_SCOPE_MISMATCH");
     }
-    const sessionKey = run && this.coordinator?.getRunSessionKey
-      ? this.coordinator.getRunSessionKey(run)
-      : null;
-    const session = sessionKey && this.chatSessionStore
-      ? this.chatSessionStore.getSession(sessionKey)
-      : null;
-    const owner = session && session.profileId === authority.profileId
-      ? { profileId: authority.profileId, sessionKey: session.sessionKey, transcriptSessionId: session.id }
-      : null;
+    const sessionKey =
+      run && this.coordinator?.getRunSessionKey ? this.coordinator.getRunSessionKey(run) : null;
+    const session =
+      sessionKey && this.chatSessionStore ? this.chatSessionStore.getSession(sessionKey) : null;
+    const owner =
+      session && session.profileId === authority.profileId
+        ? {
+            profileId: authority.profileId,
+            sessionKey: session.sessionKey,
+            transcriptSessionId: session.id,
+          }
+        : null;
     return { run, session, owner };
   }
 
@@ -285,11 +293,24 @@ class PageController {
       scope?.assertCurrent?.();
       if (args.uri) {
         const binding = { kind: "mcp-resource", serverId: args.serverId, uri: args.uri };
-        const value = await this.sourceProvider.read(binding, authority.profileId, this.sourceLifetime.signal);
+        const value = await this.sourceProvider.read(
+          binding,
+          authority.profileId,
+          this.sourceLifetime.signal,
+        );
         const json = JSON.stringify(value);
-        available = { serverId: args.serverId, uri: args.uri, sampleJson: json.slice(0, 2048), truncated: json.length > 2048 };
+        available = {
+          serverId: args.serverId,
+          uri: args.uri,
+          sampleJson: json.slice(0, 2048),
+          truncated: json.length > 2048,
+        };
       } else {
-        available = await this.sourceProvider.discover(authority.profileId, args.serverId, this.sourceLifetime.signal);
+        available = await this.sourceProvider.discover(
+          authority.profileId,
+          args.serverId,
+          this.sourceLifetime.signal,
+        );
       }
       scope?.assertCurrent?.();
     }
@@ -308,7 +329,10 @@ class PageController {
     this.#assertReady();
     const { run, owner } = this.#resolveRunContext(authority, scope);
     if (!run || !run.workspace) throw pageError("PAGE_SCOPE_MISMATCH");
-    const { mimeType, sizeBytes, dataUri } = readWorkspaceMediaAsDataUri(run.workspace, args.relativePath);
+    const { mimeType, sizeBytes, dataUri } = readWorkspaceMediaAsDataUri(
+      run.workspace,
+      args.relativePath,
+    );
     const assetName = args.assetName || sanitizeAssetName(args.relativePath);
     if (!ASSET_NAME_PATTERN.test(assetName)) throw pageError("PAGE_ASSET_INVALID");
     let assetRef;
@@ -409,7 +433,12 @@ class PageController {
     // Check existing page ownership before overwriting an existing non-builtin page.
     if (args.pageId) {
       const existing = await this.store.getPage(args.pageId);
-      if (existing && !existing.builtin && existing.profileId && existing.profileId !== authority.profileId) {
+      if (
+        existing &&
+        !existing.builtin &&
+        existing.profileId &&
+        existing.profileId !== authority.profileId
+      ) {
         throw pageError("PAGE_SCOPE_MISMATCH");
       }
     }
@@ -426,12 +455,14 @@ class PageController {
       }
     }
 
-    const sourceEventId = owner && run
-      ? `page-${crypto.createHash("sha256")
-        .update(`${authority.profileId}\0${run.id}\0${authority.callId}`)
-        .digest("hex")
-        .slice(0, 32)}`
-      : null;
+    const sourceEventId =
+      owner && run
+        ? `page-${crypto
+            .createHash("sha256")
+            .update(`${authority.profileId}\0${run.id}\0${authority.callId}`)
+            .digest("hex")
+            .slice(0, 32)}`
+        : null;
 
     const saved = await this.store.savePage({
       id: args.pageId || undefined,
@@ -485,22 +516,28 @@ class PageController {
         }
       }
 
-      const existingEvent = this.transcriptStore.getEvent(owner.profileId, owner.transcriptSessionId, sourceEventId);
-      const event = existingEvent || this.transcriptStore.appendEvent({
-        profileId: owner.profileId,
-        sessionId: owner.transcriptSessionId,
-        id: sourceEventId,
-        runId: run.id,
-        kind: "artifact",
-        content: {
-          text: pageSummaryFallbackText(part),
-          pageArtifact: part,
-          origin: "assistant_generated_page",
-        },
-        runtimeRef: null,
-        contextExcluded: false,
-        occurredAt: this.now(),
-      });
+      const existingEvent = this.transcriptStore.getEvent(
+        owner.profileId,
+        owner.transcriptSessionId,
+        sourceEventId,
+      );
+      const event =
+        existingEvent ||
+        this.transcriptStore.appendEvent({
+          profileId: owner.profileId,
+          sessionId: owner.transcriptSessionId,
+          id: sourceEventId,
+          runId: run.id,
+          kind: "artifact",
+          content: {
+            text: pageSummaryFallbackText(part),
+            pageArtifact: part,
+            origin: "assistant_generated_page",
+          },
+          runtimeRef: null,
+          contextExcluded: false,
+          occurredAt: this.now(),
+        });
 
       if (typeof this.coordinator?.publishNativePageArtifact === "function") {
         this.coordinator.publishNativePageArtifact(owner, run.id, part, event);
@@ -509,7 +546,9 @@ class PageController {
     }
 
     const registeredAssetSet = new Set(Object.keys(page.assets || {}));
-    const missingAssets = (page.referencedAssets || []).filter((ref) => !registeredAssetSet.has(ref));
+    const missingAssets = (page.referencedAssets || []).filter(
+      (ref) => !registeredAssetSet.has(ref),
+    );
 
     return {
       ok: true,
@@ -554,11 +593,21 @@ class PageController {
 
     if (method === "page.get") {
       const page = await this.store.getPage(params.id, params.revision);
-      if (!page) throw pageError(params.revision === undefined ? "PAGE_NOT_FOUND" : "PAGE_REVISION_UNAVAILABLE");
-      const { chunk, nextOffset, hasMore } = this.#sliceUtf8Chars(page.source || "", params.offset, params.maxBytes);
+      if (!page)
+        throw pageError(
+          params.revision === undefined ? "PAGE_NOT_FOUND" : "PAGE_REVISION_UNAVAILABLE",
+        );
+      const { chunk, nextOffset, hasMore } = this.#sliceUtf8Chars(
+        page.source || "",
+        params.offset,
+        params.maxBytes,
+      );
       return {
         ok: true,
-        page: params.offset === 0 ? { ...projectPageSummary(page), revisions: (page.revisions || []).slice(-12) } : { id: page.id, revision: page.revision },
+        page:
+          params.offset === 0
+            ? { ...projectPageSummary(page), revisions: (page.revisions || []).slice(-12) }
+            : { id: page.id, revision: page.revision },
         sourceChunk: chunk,
         offset: params.offset,
         nextOffset,
@@ -576,7 +625,8 @@ class PageController {
         entry = { chunks: [], totalBytes: 0, done: false, updatedAt: this.now() };
         this.sourceUploads.set(params.uploadId, entry);
       }
-      if (entry.done || params.index !== entry.chunks.length) throw pageError("PAGE_REQUEST_INVALID");
+      if (entry.done || params.index !== entry.chunks.length)
+        throw pageError("PAGE_REQUEST_INVALID");
       const chunkBytes = Buffer.byteLength(params.chunk, "utf8");
       if (entry.totalBytes + chunkBytes > 512 * 1024) {
         this.sourceUploads.delete(params.uploadId);
@@ -586,7 +636,12 @@ class PageController {
       entry.totalBytes += chunkBytes;
       entry.done = params.done;
       entry.updatedAt = this.now();
-      return { ok: true, uploadId: params.uploadId, receivedBytes: entry.totalBytes, done: entry.done };
+      return {
+        ok: true,
+        uploadId: params.uploadId,
+        receivedBytes: entry.totalBytes,
+        done: entry.done,
+      };
     }
 
     if (method === "page.sdk") {
@@ -611,8 +666,9 @@ class PageController {
 
     if (method === "page.source.read") {
       const page = await this.store.getPage(params.id);
-      if (page?.revision !== params.revision) return { ok: false, clear: true, error: "Page revision changed" };
-      const binding = page.dataSources?.find(source => source.id === params.sourceId);
+      if (page?.revision !== params.revision)
+        return { ok: false, clear: true, error: "Page revision changed" };
+      const binding = page.dataSources?.find((source) => source.id === params.sourceId);
       if (!binding) throw pageError("PAGE_REQUEST_INVALID");
       const key = JSON.stringify([page.id, page.revision, binding.id]);
       if (this.sourceReads.has(key)) return this.sourceReads.get(key);
@@ -622,11 +678,14 @@ class PageController {
           const { signal } = this.sourceLifetime;
           const value = await this.sourceProvider.read(binding, page.profileId, signal);
           signal.throwIfAborted();
-          if ((await this.store.getPage(page.id)) !== page) return { ok: false, clear: true, error: "Page revision changed" };
-          if (Buffer.byteLength(JSON.stringify(value)) > 40 * 1024) return { ok: false, error: "Source data exceeds 40 KiB" };
+          if ((await this.store.getPage(page.id)) !== page)
+            return { ok: false, clear: true, error: "Page revision changed" };
+          if (Buffer.byteLength(JSON.stringify(value)) > 40 * 1024)
+            return { ok: false, error: "Source data exceeds 40 KiB" };
           return { ok: true, value, asOf: new Date(this.now()).toISOString() };
         } catch (error) {
-          if (error?.code === "PAGE_SOURCE_ACCESS_DENIED") return { ok: false, clear: true, error: "Data source access revoked" };
+          if (error?.code === "PAGE_SOURCE_ACCESS_DENIED")
+            return { ok: false, clear: true, error: "Data source access revoked" };
           return { ok: false, error: "Data source unavailable" };
         }
       };
@@ -637,7 +696,12 @@ class PageController {
 
     if (method === "page.save") {
       const source = params.uploadId ? this.#consumeUploadedSource(params.uploadId) : params.source;
-      const saved = await this.store.savePage({ id: params.id, source, note: params.note, dataSources: params.dataSources });
+      const saved = await this.store.savePage({
+        id: params.id,
+        source,
+        note: params.note,
+        dataSources: params.dataSources,
+      });
       if (!saved.ok) {
         return {
           ok: false,
@@ -648,7 +712,10 @@ class PageController {
       return {
         ok: true,
         durationMs: saved.durationMs || 0,
-        page: { ...projectPageSummary(saved.page), revisions: (saved.page.revisions || []).slice(-12) },
+        page: {
+          ...projectPageSummary(saved.page),
+          revisions: (saved.page.revisions || []).slice(-12),
+        },
       };
     }
 

@@ -5,7 +5,8 @@ const { OPENAI_API_KEY_ENV } = require("./codex-runtime-config");
 const { assertRuntimeProfileId, runtimeError } = require("./codex-runtime-paths");
 const { validRuntimeAccountId } = require("./runtime-adapter");
 const {
-  captureExecutionProviderRoute, assertExecutionProviderRouteCurrent,
+  captureExecutionProviderRoute,
+  assertExecutionProviderRouteCurrent,
   validateFrozenExecutionProviderRoute,
 } = require("./execution-provider-route");
 const { sourceProviders, supportsSessionProviders } = require("./codex-session-provider");
@@ -47,7 +48,8 @@ function providerCredentialEnvName(provider) {
     throw runtimeError("MODEL_PROVIDER_INVALID", "ModelProvider identity is invalid");
   }
   if (provider.kind === "openai-api-key") return OPENAI_API_KEY_ENV;
-  const digest = crypto.createHash("sha256")
+  const digest = crypto
+    .createHash("sha256")
     .update(provider.kind)
     .update("\0")
     .update(provider.id)
@@ -67,9 +69,15 @@ function bedrockSpawnEnvironment(parentEnv, provider) {
   for (const key of AWS_CREDENTIAL_CHAIN_ENV_KEYS) {
     const value = parentEnv?.[key];
     if (value === undefined || value === "") continue;
-    if (typeof value !== "string" || value.includes("\0")
-      || Buffer.byteLength(value, "utf8") > MAX_AWS_ENV_VALUE_BYTES) {
-      throw bridgeError("AWS_CREDENTIAL_ENV_INVALID", "AWS credential chain environment is invalid");
+    if (
+      typeof value !== "string" ||
+      value.includes("\0") ||
+      Buffer.byteLength(value, "utf8") > MAX_AWS_ENV_VALUE_BYTES
+    ) {
+      throw bridgeError(
+        "AWS_CREDENTIAL_ENV_INVALID",
+        "AWS credential chain environment is invalid",
+      );
     }
     spawnEnv[key] = value;
   }
@@ -81,7 +89,10 @@ function bedrockSpawnEnvironment(parentEnv, provider) {
     const value = spawnEnv[key];
     if (value === undefined) continue;
     if (Buffer.byteLength(value, "utf8") < 4) {
-      throw bridgeError("AWS_CREDENTIAL_ENV_INVALID", "AWS credential chain environment is invalid");
+      throw bridgeError(
+        "AWS_CREDENTIAL_ENV_INVALID",
+        "AWS credential chain environment is invalid",
+      );
     }
     if (!registeredSecrets.includes(value)) registeredSecrets.push(value);
   }
@@ -90,9 +101,15 @@ function bedrockSpawnEnvironment(parentEnv, provider) {
 
 class ProviderRuntimeBridge {
   constructor(options = {}) {
-    if (!options.productStore || !options.secretStore
-      || typeof options.configWriter?.overlay !== "function") {
-      throw bridgeError("PROVIDER_RUNTIME_DEPENDENCY_REQUIRED", "Provider runtime dependencies are required");
+    if (
+      !options.productStore ||
+      !options.secretStore ||
+      typeof options.configWriter?.overlay !== "function"
+    ) {
+      throw bridgeError(
+        "PROVIDER_RUNTIME_DEPENDENCY_REQUIRED",
+        "Provider runtime dependencies are required",
+      );
     }
     this.productStore = options.productStore;
     this.secretStore = options.secretStore;
@@ -100,7 +117,9 @@ class ProviderRuntimeBridge {
     this.parentEnv = options.parentEnv || process.env;
   }
 
-  open() { return this; }
+  open() {
+    return this;
+  }
   async close() {}
 
   async prepareRuntime({
@@ -115,21 +134,33 @@ class ProviderRuntimeBridge {
       throw bridgeError("RUNTIME_ACCOUNT_INVALID", "Runtime account is invalid");
     }
     if (configurationMode !== "overlay") {
-      throw bridgeError("CODEX_RUNTIME_CONFIG_INVALID", "Codex runtime configuration mode is invalid");
+      throw bridgeError(
+        "CODEX_RUNTIME_CONFIG_INVALID",
+        "Codex runtime configuration mode is invalid",
+      );
     }
     let executionProviderRoute;
     if (executionContract !== null) {
       executionProviderRoute = validateFrozenExecutionProviderRoute(executionContract);
-      if (executionContract.runtimeProfileId !== runtimeProfileId
-        || executionContract.runtimeAccountId !== runtimeAccountId) {
-        throw bridgeError("EXECUTION_CONTRACT_STALE", "Runtime binding no longer matches the execution contract");
+      if (
+        executionContract.runtimeProfileId !== runtimeProfileId ||
+        executionContract.runtimeAccountId !== runtimeAccountId
+      ) {
+        throw bridgeError(
+          "EXECUTION_CONTRACT_STALE",
+          "Runtime binding no longer matches the execution contract",
+        );
       }
     } else {
       // Management/model-discovery callers have no WorkRun contract. Freeze
       // once at entry; all later work uses the same route and revision fence.
-      const profiles = require("./agent-runtime-profile-views").agentRuntimeProfileViews(this.productStore)
-        .filter((profile) => profile.runtimeProfileId === runtimeProfileId
-          && profile.runtimeAccountId === runtimeAccountId);
+      const profiles = require("./agent-runtime-profile-views")
+        .agentRuntimeProfileViews(this.productStore)
+        .filter(
+          (profile) =>
+            profile.runtimeProfileId === runtimeProfileId &&
+            profile.runtimeAccountId === runtimeAccountId,
+        );
       if (profiles.length === 0) {
         throw bridgeError("RUNTIME_PROFILE_NOT_FOUND", "Runtime profile was not found");
       }
@@ -137,33 +168,59 @@ class ProviderRuntimeBridge {
         throw bridgeError("RUNTIME_PROFILE_AMBIGUOUS", "Runtime profile identity is ambiguous");
       }
       const profile = profiles[0];
-      if (!profile.enabled) throw bridgeError("RUNTIME_PROFILE_DISABLED", "Runtime profile is disabled");
-      const provider = profile.providerRef === null ? null : this.productStore.getModelProvider(profile.providerRef);
-      if (profile.providerRef !== null && !provider) throw bridgeError("MODEL_PROVIDER_NOT_FOUND", "ModelProvider was not found");
-      if (provider?.credentialRef !== null && provider?.credentialRef !== undefined
-        && !this.secretStore.listMetadata().some((entry) => entry.credentialRef === provider.credentialRef)) {
+      if (!profile.enabled)
+        throw bridgeError("RUNTIME_PROFILE_DISABLED", "Runtime profile is disabled");
+      const provider =
+        profile.providerRef === null
+          ? null
+          : this.productStore.getModelProvider(profile.providerRef);
+      if (profile.providerRef !== null && !provider)
+        throw bridgeError("MODEL_PROVIDER_NOT_FOUND", "ModelProvider was not found");
+      if (
+        provider?.credentialRef !== null &&
+        provider?.credentialRef !== undefined &&
+        !this.secretStore
+          .listMetadata()
+          .some((entry) => entry.credentialRef === provider.credentialRef)
+      ) {
         throw bridgeError("credentials_missing", "credentials_missing");
       }
       executionProviderRoute = captureExecutionProviderRoute({
-        productStore: this.productStore, secretStore: this.secretStore, profile,
+        productStore: this.productStore,
+        secretStore: this.secretStore,
+        profile,
       });
     }
-    const assertRouteCurrent = () => assertExecutionProviderRouteCurrent(executionProviderRoute, {
-      productStore: this.productStore, secretStore: this.secretStore,
-    });
+    const assertRouteCurrent = () =>
+      assertExecutionProviderRouteCurrent(executionProviderRoute, {
+        productStore: this.productStore,
+        secretStore: this.secretStore,
+      });
     assertRouteCurrent();
     // Management keeps a ChatGPT app-server. An execution app-server starts
     // on its frozen source so Codex can admit both new and saved threads.
     const harness = supportsSessionProviders({ runtime: "codex", runtimeAccountId });
-    if (executionContract === null && harness
-      && typeof this.productStore.listModelProviders === "function") {
-      return this.#prepareSessionProviderRuntime({ runtimeProfileId, runtimeAccountId,
-        profileId: executionProviderRoute.providerFence.profileId, executionProviderRoute, assertRouteCurrent });
+    if (
+      executionContract === null &&
+      harness &&
+      typeof this.productStore.listModelProviders === "function"
+    ) {
+      return this.#prepareSessionProviderRuntime({
+        runtimeProfileId,
+        runtimeAccountId,
+        profileId: executionProviderRoute.providerFence.profileId,
+        executionProviderRoute,
+        assertRouteCurrent,
+      });
     }
     const assertCurrent = assertRouteCurrent;
     const route = executionProviderRoute.provider;
     if (route.providerRef === null) {
-      const configured = this.configWriter.overlay({ runtimeProfileId, runtimeAccountId, runtimeConfig: null });
+      const configured = this.configWriter.overlay({
+        runtimeProfileId,
+        runtimeAccountId,
+        runtimeConfig: null,
+      });
       assertCurrent();
       return Object.freeze({
         spawnEnv: Object.freeze({}),
@@ -184,10 +241,12 @@ class ProviderRuntimeBridge {
     let credentialEnv = null;
     try {
       if (route.credentialRef !== null) {
-        const metadata = this.secretStore.listMetadata()
+        const metadata = this.secretStore
+          .listMetadata()
           .find((entry) => entry.credentialRef === route.credentialRef);
         if (!metadata) throw bridgeError("credentials_missing", "credentials_missing");
-        if (metadata.kind !== provider.kind) throw bridgeError("credentials_mismatch", "credentials_mismatch");
+        if (metadata.kind !== provider.kind)
+          throw bridgeError("credentials_mismatch", "credentials_mismatch");
         assertCurrent();
         plaintext = await this.secretStore.get(route.credentialRef);
         assertCurrent();
@@ -209,7 +268,12 @@ class ProviderRuntimeBridge {
           credentialEnv,
         },
       };
-      const configured = this.configWriter.overlay({ runtimeProfileId, runtimeAccountId, runtimeConfig, runtimeVersion });
+      const configured = this.configWriter.overlay({
+        runtimeProfileId,
+        runtimeAccountId,
+        runtimeConfig,
+        runtimeVersion,
+      });
       let spawnEnv = plaintext === null ? {} : { [credentialEnv]: plaintext };
       let registeredSecrets = plaintext === null ? [] : [plaintext];
       if (provider.kind === "amazon-bedrock") {
@@ -221,7 +285,9 @@ class ProviderRuntimeBridge {
         registeredSecrets: Object.freeze(registeredSecrets),
         runtimeConfig,
         configArgs: configured.args || Object.freeze([]),
-        ...(configured.providerCapabilities ? { providerCapabilities: configured.providerCapabilities } : {}),
+        ...(configured.providerCapabilities
+          ? { providerCapabilities: configured.providerCapabilities }
+          : {}),
         ...(configured.modelCatalog ? { modelCatalog: configured.modelCatalog } : {}),
         mcpBootstrap: configured.mcpBootstrap ?? null,
         assertCurrent,
@@ -238,17 +304,28 @@ class ProviderRuntimeBridge {
     const profile = this.productStore.getAgentProfile(profileId);
     if (!profile?.enabled) throw bridgeError("EXECUTION_CONTRACT_STALE", "Runtime profile changed");
     const sources = sourceProviders(this.productStore, profile);
-    const identity = (provider) => [provider.id, this.productStore.getModelProviderRevision?.(provider.id) ?? null,
-      provider.credentialRef, provider.credentialRef === null ? null
-        : this.secretStore.getCredentialRevision?.(provider.credentialRef) ?? null];
-    const fingerprint = crypto.createHash("sha256").update(JSON.stringify(sources.map(identity))).digest("hex");
+    const identity = (provider) => [
+      provider.id,
+      this.productStore.getModelProviderRevision?.(provider.id) ?? null,
+      provider.credentialRef,
+      provider.credentialRef === null
+        ? null
+        : (this.secretStore.getCredentialRevision?.(provider.credentialRef) ?? null),
+    ];
+    const fingerprint = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(sources.map(identity)))
+      .digest("hex");
     return { sources, fingerprint };
   }
 
   async #providerSecret(provider, assertCurrent) {
-    const metadata = this.secretStore.listMetadata().find((entry) => entry.credentialRef === provider.credentialRef);
+    const metadata = this.secretStore
+      .listMetadata()
+      .find((entry) => entry.credentialRef === provider.credentialRef);
     if (!metadata) throw bridgeError("credentials_missing", "credentials_missing");
-    if (metadata.kind !== provider.kind) throw bridgeError("credentials_mismatch", "credentials_mismatch");
+    if (metadata.kind !== provider.kind)
+      throw bridgeError("credentials_mismatch", "credentials_mismatch");
     assertCurrent();
     const plaintext = await this.secretStore.get(provider.credentialRef);
     assertCurrent();
@@ -258,8 +335,13 @@ class ProviderRuntimeBridge {
     return plaintext;
   }
 
-  async #prepareSessionProviderRuntime({ runtimeProfileId, runtimeAccountId, profileId, executionProviderRoute,
-    assertRouteCurrent }) {
+  async #prepareSessionProviderRuntime({
+    runtimeProfileId,
+    runtimeAccountId,
+    profileId,
+    executionProviderRoute,
+    assertRouteCurrent,
+  }) {
     const initial = this.#sessionProviderSet(profileId);
     const assertCurrent = () => {
       assertRouteCurrent();
@@ -268,8 +350,15 @@ class ProviderRuntimeBridge {
       }
     };
     const runtimeEntry = (provider, credentialEnv) => ({
-      id: provider.id, kind: provider.kind, name: provider.name, baseUrl: provider.baseUrl, model: provider.model ?? null,
-      headers: provider.headers, awsRegion: provider.awsRegion, awsProfile: provider.awsProfile, credentialEnv,
+      id: provider.id,
+      kind: provider.kind,
+      name: provider.name,
+      baseUrl: provider.baseUrl,
+      model: provider.model ?? null,
+      headers: provider.headers,
+      awsRegion: provider.awsRegion,
+      awsProfile: provider.awsProfile,
+      credentialEnv,
     });
     const routeRef = executionProviderRoute.provider.providerRef;
     const spawnEnv = {};
@@ -298,11 +387,16 @@ class ProviderRuntimeBridge {
       }
     }
     for (const [key, value] of Object.entries(spawnEnv)) {
-      if (/_API_KEY$/u.test(key) && !registeredSecrets.includes(value)) registeredSecrets.push(value);
+      if (/_API_KEY$/u.test(key) && !registeredSecrets.includes(value))
+        registeredSecrets.push(value);
     }
     // ChatGPT alone needs no overlay beyond the managed defaults.
     const runtimeConfig = extraProviders.length > 0 ? { provider: null, extraProviders } : null;
-    const configured = this.configWriter.overlay({ runtimeProfileId, runtimeAccountId, runtimeConfig });
+    const configured = this.configWriter.overlay({
+      runtimeProfileId,
+      runtimeAccountId,
+      runtimeConfig,
+    });
     assertCurrent();
     return Object.freeze({
       spawnEnv: Object.freeze(spawnEnv),

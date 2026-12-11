@@ -30,9 +30,15 @@ function makePlainBroker() {
   return {
     open() {},
     close() {},
-    loadOrCreateForService() { return Promise.reject(new Error("unused")); },
-    async encrypt(buf) { return Buffer.from(buf); },
-    async decrypt(buf) { return Buffer.from(buf); },
+    loadOrCreateForService() {
+      return Promise.reject(new Error("unused"));
+    },
+    async encrypt(buf) {
+      return Buffer.from(buf);
+    },
+    async decrypt(buf) {
+      return Buffer.from(buf);
+    },
   };
 }
 
@@ -44,7 +50,9 @@ function snapshotTree(dir) {
       const full = path.join(current, name);
       const stat = fs.lstatSync(full);
       const rel = path.relative(dir, full);
-      entries.push(`${rel}:${stat.isDirectory() ? "d" : "f"}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+      entries.push(
+        `${rel}:${stat.isDirectory() ? "d" : "f"}:${stat.size}:${Math.trunc(stat.mtimeMs)}`,
+      );
       if (stat.isDirectory()) walk(full);
     }
   };
@@ -59,7 +67,9 @@ async function seedAuthoritativeState(paths) {
   try {
     const profile = service.productStore.listAgentProfilesReadOnly().find((item) => item.enabled);
     assert.ok(profile, "default enabled profile should exist");
-    const session = service.chatSessionStore.listSessions().find((item) => item.profileId === profile.id && item.status !== "archived");
+    const session = service.chatSessionStore
+      .listSessions()
+      .find((item) => item.profileId === profile.id && item.status !== "archived");
     assert.ok(session, "default session should exist");
 
     const baseTs = Date.now() - 100_000;
@@ -112,10 +122,14 @@ async function seedAuthoritativeState(paths) {
     });
     const bgDir = path.join(paths.stateDir, "background-tasks");
     fs.mkdirSync(bgDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(bgDir, "index-v1.json"), JSON.stringify({
-      version: 1,
-      tasks: [{ id: "bgt-" + "a".repeat(48), childSessionKey: childSession.sessionKey }],
-    }), { mode: 0o600 });
+    fs.writeFileSync(
+      path.join(bgDir, "index-v1.json"),
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "bgt-" + "a".repeat(48), childSessionKey: childSession.sessionKey }],
+      }),
+      { mode: 0o600 },
+    );
 
     return {
       profile,
@@ -149,7 +163,9 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
 
     let readyNotified = 0;
     const startPromise = backend.start({
-      onPartialReady: () => { readyNotified += 1; },
+      onPartialReady: () => {
+        readyNotified += 1;
+      },
     });
 
     // Immediately while Service has NOT started yet:
@@ -158,17 +174,34 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
     assert.equal(statusBefore.info.state, "starting");
     assert.equal(statusBefore.info.starting, true);
     assert.deepEqual(statusBefore.info.readyAgentIds, []);
-    assert.equal(backend.ownsAgentId(seeded.profile.agentId), false, "must not own agent for writes during cold preview");
-    assert.equal(backend.getChatCacheScope(seeded.gatewayKey), null, "native history must never persist to browser cache");
+    assert.equal(
+      backend.ownsAgentId(seeded.profile.agentId),
+      false,
+      "must not own agent for writes during cold preview",
+    );
+    assert.equal(
+      backend.getChatCacheScope(seeded.gatewayKey),
+      null,
+      "native history must never persist to browser cache",
+    );
 
     const agentSnap = registry.aggregateAgentSnapshot();
-    assert.equal(agentSnap.agents.some((a) => a.id === seeded.profile.agentId), true);
+    assert.equal(
+      agentSnap.agents.some((a) => a.id === seeded.profile.agentId),
+      true,
+    );
     assert.deepEqual(agentSnap.incompleteBackends, ["shoggoth"]);
 
     const sessionSnap = registry.aggregateSessionSnapshot();
-    assert.equal(sessionSnap.rows.some((r) => r.key === seeded.gatewayKey), true);
-    assert.equal(sessionSnap.rows.some((r) => r.key === seeded.bgChildGatewayKey), false,
-      "background-task child sessions must stay hidden during cold preview");
+    assert.equal(
+      sessionSnap.rows.some((r) => r.key === seeded.gatewayKey),
+      true,
+    );
+    assert.equal(
+      sessionSnap.rows.some((r) => r.key === seeded.bgChildGatewayKey),
+      false,
+      "background-task child sessions must stay hidden during cold preview",
+    );
     assert.deepEqual(sessionSnap.incompleteBackends, ["shoggoth"]);
 
     // Paged direct chat history returns immediately with provisional: true
@@ -191,15 +224,25 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
 
     // Group chat list / detail / messages work strictly read-only during cold preview
     const groups = await registry.listGroupChats({ includeArchived: false });
-    assert.equal(groups.groups.some((entry) => entry.group.id === seeded.groupId), true);
+    assert.equal(
+      groups.groups.some((entry) => entry.group.id === seeded.groupId),
+      true,
+    );
     const groupDetail = await registry.getGroupChat(seeded.groupId);
     assert.equal(groupDetail.group.name, "Cold Preview Group");
     const groupHistory = await registry.listGroupChatMessages(seeded.groupId, { limit: 20 });
-    assert.equal(groupHistory.messages.some((msg) => msg.body === "hello group cold preview"), true);
+    assert.equal(
+      groupHistory.messages.some((msg) => msg.body === "hello group cold preview"),
+      true,
+    );
 
     // Zero disk writes occurred during the entire cold preview window
     const afterColdPreviewFiles = snapshotTree(root);
-    assert.deepEqual(afterColdPreviewFiles, beforeFiles, "cold preview must perform zero disk writes");
+    assert.deepEqual(
+      afterColdPreviewFiles,
+      beforeFiles,
+      "cold preview must perform zero disk writes",
+    );
 
     // Now boot the real Agent Service in the background
     liveService = createAgentService({
@@ -212,7 +255,11 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
     const started = await startPromise;
     assert.equal(started, true, "backend.start() must succeed once live Service boots");
     assert.equal(readyNotified, 1);
-    assert.equal(backend._coldPreview, null, "cold preview must be closed and discarded on started");
+    assert.equal(
+      backend._coldPreview,
+      null,
+      "cold preview must be closed and discarded on started",
+    );
     assert.equal(backend.ownsAgentId(seeded.profile.agentId), true);
     assert.equal(backend.getChatCacheScope(seeded.gatewayKey)?.memoryOnly, true);
 
@@ -224,7 +271,11 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
 
     // Stale cold-preview cursor is cleanly rejected as CHAT_HISTORY_CURSOR_INVALID by live Service
     await assert.rejects(
-      () => registry.getChatHistoryPage(seeded.gatewayKey, { limit: 25, cursor: first.payload.nextCursor }),
+      () =>
+        registry.getChatHistoryPage(seeded.gatewayKey, {
+          limit: 25,
+          cursor: first.payload.nextCursor,
+        }),
       { code: "CHAT_HISTORY_CURSOR_INVALID" },
     );
   } finally {
@@ -256,26 +307,30 @@ test("coldPreview fail-closed boundaries: opt-in default off, existing service.s
     // 2. GroupChatStore({ readOnly: true }) reads cleanly and rejects all writes
     const roGroups = new GroupChatStore({ paths, readOnly: true }).openReadOnly();
     assert.equal(roGroups.listGroups({ includeArchived: false }).length, 1);
-    assert.throws(() => roGroups.createGroup({
-      operationId: "op-deny",
-      name: "Must Fail",
-      purpose: "",
-      members: [
-        {
-          backendId: "shoggoth",
-          agentId: seeded.profile.agentId,
-          profileId: seeded.profile.id,
-          displayName: seeded.profile.name,
-          internalSessionKey: "int-deny-1",
-        },
-        {
-          backendId: "openclaw",
-          agentId: "peer-deny-2",
-          displayName: "Peer Deny",
-          internalSessionKey: "int-deny-2",
-        },
-      ],
-    }), { code: "GROUP_CHAT_UNAVAILABLE" });
+    assert.throws(
+      () =>
+        roGroups.createGroup({
+          operationId: "op-deny",
+          name: "Must Fail",
+          purpose: "",
+          members: [
+            {
+              backendId: "shoggoth",
+              agentId: seeded.profile.agentId,
+              profileId: seeded.profile.id,
+              displayName: seeded.profile.name,
+              internalSessionKey: "int-deny-1",
+            },
+            {
+              backendId: "openclaw",
+              agentId: "peer-deny-2",
+              displayName: "Peer Deny",
+              internalSessionKey: "int-deny-2",
+            },
+          ],
+        }),
+      { code: "GROUP_CHAT_UNAVAILABLE" },
+    );
     roGroups.close();
 
     // 3. Existing service.sock (warm launch or crash leftover) skips cold preview
@@ -288,22 +343,34 @@ test("coldPreview fail-closed boundaries: opt-in default off, existing service.s
       readinessTimeoutMs: 2_000,
     });
     void backendWarm.start();
-    assert.deepEqual(backendWarm.getAgents(), [], "must skip cold preview when service.sock exists");
+    assert.deepEqual(
+      backendWarm.getAgents(),
+      [],
+      "must skip cold preview when service.sock exists",
+    );
     await backendWarm.stop();
     fs.unlinkSync(paths.socketPath);
 
     // 4. Unsettled partial crash tail fails closed (returns null)
-    const transcriptDir = path.join(paths.agentsDir, seeded.profile.id, "transcripts", seeded.session.id);
+    const transcriptDir = path.join(
+      paths.agentsDir,
+      seeded.profile.id,
+      "transcripts",
+      seeded.session.id,
+    );
     const eventsPath = path.join(transcriptDir, "events.jsonl");
     const originalEvents = fs.readFileSync(eventsPath);
-    fs.appendFileSync(eventsPath, "{\"partial\":true", "utf8");
+    fs.appendFileSync(eventsPath, '{"partial":true', "utf8");
     const previewPartial = createShoggothColdPreview({
       paths,
       compareProfiles: (a, b) => a.createdAt - b.createdAt,
       runtimeAccountReferenceCounts: () => new Map(),
       profileToAgent: (p) => ({ id: p.agentId, name: p.name }),
       profileAtRuntimeBinding: (p) => p,
-      sessionToRow: (p, s) => ({ key: `agent:${p.agentId}:${s.sessionKey}`, updatedAt: s.updatedAt }),
+      sessionToRow: (p, s) => ({
+        key: `agent:${p.agentId}:${s.sessionKey}`,
+        updatedAt: s.updatedAt,
+      }),
       parseGatewaySessionKey: (k) => {
         const [, agentId, ...rest] = String(k).split(":");
         return { agentId, sessionKey: rest.join(":") };
@@ -312,8 +379,11 @@ test("coldPreview fail-closed boundaries: opt-in default off, existing service.s
       projectNativeHistory: (items) => items,
     });
     assert.ok(previewPartial, "preview itself still opens for other settled sessions");
-    assert.equal(previewPartial.getHistoryPage(seeded.gatewayKey, { limit: 25 }, {}), null,
-      "partial crash tail must fail closed to null");
+    assert.equal(
+      previewPartial.getHistoryPage(seeded.gatewayKey, { limit: 25 }, {}),
+      null,
+      "partial crash tail must fail closed to null",
+    );
     previewPartial.close();
     fs.writeFileSync(eventsPath, originalEvents);
 
@@ -330,8 +400,11 @@ test("coldPreview fail-closed boundaries: opt-in default off, existing service.s
     void backendCorrupt.start();
     const preview = backendCorrupt._ensureColdPreview();
     assert.ok(preview);
-    assert.equal(preview.getHistoryPage(seeded.gatewayKey, { limit: 25 }, backendCorrupt), null,
-      "missing manifest must fail closed to null");
+    assert.equal(
+      preview.getHistoryPage(seeded.gatewayKey, { limit: 25 }, backendCorrupt),
+      null,
+      "missing manifest must fail closed to null",
+    );
     await backendCorrupt.stop();
     fs.writeFileSync(manifestPath, originalManifest);
   } finally {
@@ -368,19 +441,27 @@ test("chatHistoryPager + chatHistoryRuntime revalidate provisional cold-preview 
     let putCachedCalls = 0;
     const commits = [];
     let onCommit = null;
-    const waitNextCommit = () => new Promise((resolve) => { onCommit = resolve; });
+    const waitNextCommit = () =>
+      new Promise((resolve) => {
+        onCommit = resolve;
+      });
 
-    const makeRows = (count, prefix) => Array.from({ length: count }, (_, i) => ({
-      id: `${prefix}-${i}`,
-      role: i % 2 === 0 ? "user" : "assistant",
-      content: [{ type: "text", text: `${prefix}-msg-${i}` }],
-    }));
+    const makeRows = (count, prefix) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `${prefix}-${i}`,
+        role: i % 2 === 0 ? "user" : "assistant",
+        content: [{ type: "text", text: `${prefix}-msg-${i}` }],
+      }));
     const coldLatest = makeRows(50, "cold-latest");
     const liveLatest = makeRows(50, "live-latest");
 
     const pager = createChatHistoryPager({
       id: (row) => row.id,
-      window: (messages, count) => ({ start: Math.max(0, messages.length - count), count: messages.length, needsEarlier: false }),
+      window: (messages, count) => ({
+        start: Math.max(0, messages.length - count),
+        count: messages.length,
+        needsEarlier: false,
+      }),
       request: async (_key, cursor) => {
         if (mode === "cold-preview") {
           return {
@@ -406,9 +487,12 @@ test("chatHistoryPager + chatHistoryRuntime revalidate provisional cold-preview 
     const controller = createChatHistoryController({
       backendOfSession: () => "shoggoth",
       agentOfSession: () => "native-alpha",
-      getCacheScope: async () => (mode === "cold-preview" ? null : { scope: "a".repeat(64), memoryOnly: true }),
+      getCacheScope: async () =>
+        mode === "cold-preview" ? null : { scope: "a".repeat(64), memoryOnly: true },
       getCached: async () => null,
-      putCached: async () => { putCachedCalls += 1; },
+      putCached: async () => {
+        putCachedCalls += 1;
+      },
       deleteCached: async () => {},
       clearCachedExcept: async () => {},
       prepare: async (_key, raw) => raw,
@@ -427,7 +511,9 @@ test("chatHistoryPager + chatHistoryRuntime revalidate provisional cold-preview 
         onCommit = null;
         notify?.(entry);
       },
-      commitFailure: (_key, error) => { throw error; },
+      commitFailure: (_key, error) => {
+        throw error;
+      },
     });
 
     // 1. Open during cold-preview -> commits provisional history immediately, never writes cache

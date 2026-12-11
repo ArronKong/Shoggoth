@@ -1,23 +1,45 @@
 "use strict";
 
-const effortId = value => typeof value === "string" && /^[a-z][a-z0-9_-]{0,31}$/u.test(value);
+const effortId = (value) => typeof value === "string" && /^[a-z][a-z0-9_-]{0,31}$/u.test(value);
 
 // An explicit empty list and an explicit negative both override local compatibility data.
 function declaredReasoningOptions(model) {
   const capability = model?.capabilities;
   const reasoning = capability?.reasoning ?? model?.reasoning;
-  if (model?.reasoning === false || capability?.reasoning === false || reasoning?.supported === false
-    || model?.supports_reasoning === false || capability?.supports_reasoning === false) return [];
-  const efforts = capability?.supported_efforts ?? model?.supported_efforts ?? model?.supported_reasoning_efforts
-    ?? reasoning?.supported_efforts ?? model?.supportedReasoningEfforts;
+  if (
+    model?.reasoning === false ||
+    capability?.reasoning === false ||
+    reasoning?.supported === false ||
+    model?.supports_reasoning === false ||
+    capability?.supports_reasoning === false
+  )
+    return [];
+  const efforts =
+    capability?.supported_efforts ??
+    model?.supported_efforts ??
+    model?.supported_reasoning_efforts ??
+    reasoning?.supported_efforts ??
+    model?.supportedReasoningEfforts;
   if (!Array.isArray(efforts)) return null;
-  const canDisable = capability?.can_disable_reasoning ?? model?.can_disable_reasoning ?? reasoning?.can_disable_reasoning;
-  const required = canDisable === false || reasoning?.mandatory === true || model?.mandatory === true;
-  const options = [...new Set(efforts.map(effort => effort?.reasoningEffort ?? effort).filter(effortId))];
-  return (required ? options.filter(effort => effort !== "none" && effort !== "off") : options).slice(0, 16);
+  const canDisable =
+    capability?.can_disable_reasoning ??
+    model?.can_disable_reasoning ??
+    reasoning?.can_disable_reasoning;
+  const required =
+    canDisable === false || reasoning?.mandatory === true || model?.mandatory === true;
+  const options = [
+    ...new Set(efforts.map((effort) => effort?.reasoningEffort ?? effort).filter(effortId)),
+  ];
+  return (
+    required ? options.filter((effort) => effort !== "none" && effort !== "off") : options
+  ).slice(0, 16);
 }
 
-const MIMO_TOGGLE_MODELS = new Set(["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"]);
+const MIMO_TOGGLE_MODELS = new Set([
+  "mimo-v2.6-pro",
+  "mimo-v2.6-flash",
+  "mimo-v2.6-pro-ultraspeed",
+]);
 const RADEON_DEEPSEEK = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 // https://amd-aim.github.io/radeon-cloud-docs/models/overview/#supported-reasoning_effort-values
 const RADEON_EFFORTS = new Map([
@@ -45,30 +67,57 @@ const ARK_EFFORTS = new Map([
 
 function knownEndpointReasoningOptions(baseUrl, model, transport = "responses") {
   let url;
-  try { url = new URL(baseUrl); } catch { return null; }
-  if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash) return null;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.port ||
+    url.search ||
+    url.hash
+  )
+    return null;
   const { hostname } = url;
   const root = url.pathname.replace(/\/+$/u, "");
-  if (transport === "responses" && ["", "/v1"].includes(root)
-    && (hostname === "xiaomimimo.com" || hostname.endsWith(".xiaomimimo.com"))
-    && MIMO_TOGGLE_MODELS.has(model)) {
+  if (
+    transport === "responses" &&
+    ["", "/v1"].includes(root) &&
+    (hostname === "xiaomimimo.com" || hostname.endsWith(".xiaomimimo.com")) &&
+    MIMO_TOGGLE_MODELS.has(model)
+  ) {
     // https://mimo.mi.com/docs/en-US/api/chat/responses-post
     // All enabled effort values have the same effect. Use one representative.
     return ["none", "high"];
   }
   // Radeon publishes these values for Chat Completions. The Responses catalog
   // must supply its own metadata for that transport.
-  if (transport === "chat-completions" && hostname === "developer.amd.com.cn" && root === "/radeon/api/v1") {
+  if (
+    transport === "chat-completions" &&
+    hostname === "developer.amd.com.cn" &&
+    root === "/radeon/api/v1"
+  ) {
     const options = RADEON_EFFORTS.get(model);
     return options ? [...options] : null;
   }
-  if (transport === "responses" && hostname === "ark.cn-beijing.volces.com" && ["/api/v3", "/api/plan/v3"].includes(root)) {
+  if (
+    transport === "responses" &&
+    hostname === "ark.cn-beijing.volces.com" &&
+    ["/api/v3", "/api/plan/v3"].includes(root)
+  ) {
     const options = ARK_EFFORTS.get(model);
     return options ? [...options] : null;
   }
-  if (hostname === "api.deepseek.com" && ["", "/v1"].includes(root)
-    && (["deepseek-flash", "deepseek-v4-pro"].includes(model)
-      || transport === "chat-completions" && ["deepseek-v4-flash", "deepseek-v4.1-flash"].includes(model))) {
+  if (
+    hostname === "api.deepseek.com" &&
+    ["", "/v1"].includes(root) &&
+    (["deepseek-flash", "deepseek-v4-pro"].includes(model) ||
+      (transport === "chat-completions" &&
+        ["deepseek-v4-flash", "deepseek-v4.1-flash"].includes(model)))
+  ) {
     // https://api-docs.deepseek.com/guides/thinking_mode/
     return ["none", "low", "high", "max"];
   }

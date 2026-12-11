@@ -10,7 +10,12 @@ const {
   validateResolvedEnvironment,
 } = require("./runtime-account-resolver");
 const { runtimeStageError, runtimeStageFromError } = require("./runtime-stage-error");
-const { preparePoolHostIdentity, reusePoolHost, poolRuntimeIdentityKey, cleanupFailedPoolHost } = require("./runtime-pool-upgrade");
+const {
+  preparePoolHostIdentity,
+  reusePoolHost,
+  poolRuntimeIdentityKey,
+  cleanupFailedPoolHost,
+} = require("./runtime-pool-upgrade");
 
 function containsErrorCode(error, code, seen = new Set()) {
   if (!error || typeof error !== "object" || seen.has(error)) return false;
@@ -22,16 +27,22 @@ function containsErrorCode(error, code, seen = new Set()) {
 
 function permissionFingerprint(policy) {
   if (policy === undefined) return null;
-  if (!policy || Object.keys(policy).sort().join(",") !== "approvalPolicy,sandbox"
-    || !["untrusted", "on-failure", "on-request", "never"].includes(policy.approvalPolicy)
-    || !["read-only", "workspace-write", "danger-full-access"].includes(policy.sandbox)) {
+  if (
+    !policy ||
+    Object.keys(policy).sort().join(",") !== "approvalPolicy,sandbox" ||
+    !["untrusted", "on-failure", "on-request", "never"].includes(policy.approvalPolicy) ||
+    !["read-only", "workspace-write", "danger-full-access"].includes(policy.sandbox)
+  ) {
     throw runtimeError("RUNTIME_PERMISSION_POLICY_INVALID", "Runtime permission policy is invalid");
   }
   return JSON.stringify([policy.approvalPolicy, policy.sandbox]);
 }
 
 function cleanupIncompleteError() {
-  return runtimeError("CODEX_RUNTIME_CLEANUP_INCOMPLETE", "Previous Codex process cleanup is unconfirmed");
+  return runtimeError(
+    "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+    "Previous Codex process cleanup is unconfirmed",
+  );
 }
 
 class CodexRuntimePool {
@@ -39,16 +50,18 @@ class CodexRuntimePool {
     this.options = { ...options };
     this.paths = options.paths;
     this.runtimeAccountLookup = options.runtimeAccountLookup || defaultRuntimeAccountLookup;
-    this.runtimeAccountResolver = options.runtimeAccountResolver || new RuntimeAccountResolver({
-      ...options.hostOptions,
-      paths: options.paths,
-      fs: options.fs ?? options.hostOptions?.fs,
-      parentEnv: options.parentEnv ?? options.hostOptions?.parentEnv,
-      homedir: options.homedir ?? options.hostOptions?.homedir,
-      repoRoot: options.repoRoot ?? options.hostOptions?.repoRoot,
-      packaged: options.packaged ?? options.hostOptions?.packaged,
-      resourcesPath: options.resourcesPath ?? options.hostOptions?.resourcesPath,
-    });
+    this.runtimeAccountResolver =
+      options.runtimeAccountResolver ||
+      new RuntimeAccountResolver({
+        ...options.hostOptions,
+        paths: options.paths,
+        fs: options.fs ?? options.hostOptions?.fs,
+        parentEnv: options.parentEnv ?? options.hostOptions?.parentEnv,
+        homedir: options.homedir ?? options.hostOptions?.homedir,
+        repoRoot: options.repoRoot ?? options.hostOptions?.repoRoot,
+        packaged: options.packaged ?? options.hostOptions?.packaged,
+        resourcesPath: options.resourcesPath ?? options.hostOptions?.resourcesPath,
+      });
     this.hostFactory = options.hostFactory || ((hostOptions) => new CodexRuntimeHost(hostOptions));
     this.now = options.now || Date.now;
     this.failureThreshold = options.failureThreshold ?? 3;
@@ -64,7 +77,9 @@ class CodexRuntimePool {
     this.stopAllPromise = null;
   }
 
-  runtimeIdentityKey(binding) { return poolRuntimeIdentityKey(this, binding); }
+  runtimeIdentityKey(binding) {
+    return poolRuntimeIdentityKey(this, binding);
+  }
 
   recordIncompleteCleanup(entry) {
     let pending = this.blockedProfiles.get(entry.runtimeProfileId);
@@ -83,7 +98,9 @@ class CodexRuntimePool {
     for (const entry of pending) {
       try {
         if (entry.host.checkStoppedCleanup?.() !== true) continue;
-      } catch { continue; }
+      } catch {
+        continue;
+      }
       pending.delete(entry);
       if (this.entries.get(entry.key) === entry) this.entries.delete(entry.key);
     }
@@ -93,72 +110,103 @@ class CodexRuntimePool {
   }
 
   get(value, options = {}) {
-    const binding = typeof value === "string"
-      ? runtimeBinding({
-        runtime: "codex",
-        runtimeProfileId: value,
-        runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-      })
-      : runtimeBinding(value);
+    const binding =
+      typeof value === "string"
+        ? runtimeBinding({
+            runtime: "codex",
+            runtimeProfileId: value,
+            runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+          })
+        : runtimeBinding(value);
     if (binding.runtime !== "codex") {
-      return Promise.reject(runtimeError("RUNTIME_UNSUPPORTED", `Codex pool cannot run ${binding.runtime}`));
+      return Promise.reject(
+        runtimeError("RUNTIME_UNSUPPORTED", `Codex pool cannot run ${binding.runtime}`),
+      );
     }
     const { runtimeProfileId, runtimeAccountId } = binding;
     assertRuntimeProfileId(runtimeProfileId);
     if (this.closing || this.stoppingProfiles.has(runtimeProfileId)) {
       return Promise.reject(runtimeError("CODEX_POOL_STOPPING", "Codex runtime pool is stopping"));
     }
-    if (!this._confirmProfileCleanup(runtimeProfileId)) return Promise.reject(cleanupIncompleteError());
+    if (!this._confirmProfileCleanup(runtimeProfileId))
+      return Promise.reject(cleanupIncompleteError());
     const bundled = runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID;
-    const providerRef = bundled ? options.executionContract?.provider?.providerRef ?? null : null;
-    const modelSecretProviderKind = bundled ? options.modelSecretProviderKind ?? null : null;
-    const key = JSON.stringify([runtimeProfileId, runtimeAccountId, providerRef, modelSecretProviderKind]);
-    const siblings = [...this.entries.values()].filter((entry) => entry.runtimeProfileId === runtimeProfileId);
+    const providerRef = bundled ? (options.executionContract?.provider?.providerRef ?? null) : null;
+    const modelSecretProviderKind = bundled ? (options.modelSecretProviderKind ?? null) : null;
+    const key = JSON.stringify([
+      runtimeProfileId,
+      runtimeAccountId,
+      providerRef,
+      modelSecretProviderKind,
+    ]);
+    const siblings = [...this.entries.values()].filter(
+      (entry) => entry.runtimeProfileId === runtimeProfileId,
+    );
     const conflicting = siblings.some((entry) => entry.runtimeAccountId !== runtimeAccountId);
     if (conflicting) {
-      return Promise.reject(runtimeError(
-        "RUNTIME_ACCOUNT_BINDING_CONFLICT",
-        "Stop the existing Codex runtime before changing its RuntimeAccount",
-      ));
+      return Promise.reject(
+        runtimeError(
+          "RUNTIME_ACCOUNT_BINDING_CONFLICT",
+          "Stop the existing Codex runtime before changing its RuntimeAccount",
+        ),
+      );
     }
     const existing = this.entries.get(key);
     const permissionKey = permissionFingerprint(options.permissionPolicy);
-    if (permissionKey !== null && siblings.some((entry) => entry.permissionKey !== null && entry.permissionKey !== permissionKey)) {
-      return Promise.reject(runtimeError("RUNTIME_PERMISSION_POLICY_CONFLICT", "Stop the existing Runtime before changing permissions"));
+    if (
+      permissionKey !== null &&
+      siblings.some(
+        (entry) => entry.permissionKey !== null && entry.permissionKey !== permissionKey,
+      )
+    ) {
+      return Promise.reject(
+        runtimeError(
+          "RUNTIME_PERMISSION_POLICY_CONFLICT",
+          "Stop the existing Runtime before changing permissions",
+        ),
+      );
     }
     if (existing) {
       if (permissionKey !== null) existing.permissionKey = permissionKey;
-      return reusePoolHost(this, existing, options, () => this.get(value, options)).then(async (host) => {
-        try { host.assertExecutionProviderCurrent?.(); }
-        catch (error) {
-          if (error?.code !== "EXECUTION_CONTRACT_STALE"
-            || this.options.canRetireStaleHost?.(binding, host, options.executionContract?.runId) !== true) throw error;
-          existing.retiring ??= cleanupFailedPoolHost(this, existing, runtimeProfileId);
-          await existing.retiring;
-          return this.get(value, options);
-        }
-        return host;
-      });
+      return reusePoolHost(this, existing, options, () => this.get(value, options)).then(
+        async (host) => {
+          try {
+            host.assertExecutionProviderCurrent?.();
+          } catch (error) {
+            if (
+              error?.code !== "EXECUTION_CONTRACT_STALE" ||
+              this.options.canRetireStaleHost?.(binding, host, options.executionContract?.runId) !==
+                true
+            )
+              throw error;
+            existing.retiring ??= cleanupFailedPoolHost(this, existing, runtimeProfileId);
+            await existing.retiring;
+            return this.get(value, options);
+          }
+          return host;
+        },
+      );
     }
     const now = this.now();
     const circuit = this.circuits.get(runtimeProfileId);
     if (circuit?.openUntil > now) {
-      return Promise.reject(runtimeError("CODEX_CIRCUIT_OPEN", "Codex runtime circuit breaker is open"));
+      return Promise.reject(
+        runtimeError("CODEX_CIRCUIT_OPEN", "Codex runtime circuit breaker is open"),
+      );
     }
     let account;
     let runtimeEnvironment;
     try {
       account = this.runtimeAccountLookup(runtimeAccountId);
-      runtimeEnvironment = validateResolvedEnvironment(this.runtimeAccountResolver.resolve(
-        binding,
-        account,
-        {
+      runtimeEnvironment = validateResolvedEnvironment(
+        this.runtimeAccountResolver.resolve(binding, account, {
           binaryPath: options.binaryPath ?? this.options.binaryPath,
           repoRoot: this.options.repoRoot ?? this.options.hostOptions?.repoRoot,
           packaged: this.options.packaged ?? this.options.hostOptions?.packaged,
           resourcesPath: this.options.resourcesPath ?? this.options.hostOptions?.resourcesPath,
-        },
-      ), binding);
+        }),
+        binding,
+      );
     } catch (error) {
       return Promise.reject(error);
     }
@@ -177,55 +225,79 @@ class CodexRuntimePool {
       modelSecretProviderKind,
     });
     this.options.nativeAuth?.open();
-    const entry = { host, key, runtimeEnvironment, runtimeProfileId, runtimeAccountId, permissionKey, promise: null };
+    const entry = {
+      host,
+      key,
+      runtimeEnvironment,
+      runtimeProfileId,
+      runtimeAccountId,
+      permissionKey,
+      promise: null,
+    };
     // Several provider hosts can share one Home. Serialize their startup so
     // Codex's SQLite initialization completes before the next process opens it.
     const home = bundled ? runtimeEnvironment.home : null;
     const previousStartup = home === null ? null : this.startingHomes.get(home);
-    entry.promise = Promise.resolve(previousStartup).catch(() => {}).then(async () => {
-      await preparePoolHostIdentity(this, entry, binding, options);
-      // A sibling using this Home may have failed while this startup was queued.
-      if (!this._confirmProfileCleanup(runtimeProfileId)) throw cleanupIncompleteError();
-      await host.initialize();
-      host.assertRuntimeIdentityCurrent?.();
-    }).then(() => {
-      this.circuits.delete(runtimeProfileId);
-      if (host.terminated && typeof host.terminated.then === "function") {
-        host.terminated.then(
-          () => {
-            if (this.entries.get(key) === entry && !entry.retiring) this.entries.delete(key);
-          },
-          (error) => {
-            if (this.entries.get(key) !== entry || entry.retiring) return;
-            if (error?.cleanupIncomplete || host.cleanupIncomplete) this.recordIncompleteCleanup(entry);
-            this.entries.delete(key);
-            this._recordFailure(runtimeProfileId);
-          },
+    entry.promise = Promise.resolve(previousStartup)
+      .catch(() => {})
+      .then(async () => {
+        await preparePoolHostIdentity(this, entry, binding, options);
+        // A sibling using this Home may have failed while this startup was queued.
+        if (!this._confirmProfileCleanup(runtimeProfileId)) throw cleanupIncompleteError();
+        await host.initialize();
+        host.assertRuntimeIdentityCurrent?.();
+      })
+      .then(() => {
+        this.circuits.delete(runtimeProfileId);
+        if (host.terminated && typeof host.terminated.then === "function") {
+          host.terminated.then(
+            () => {
+              if (this.entries.get(key) === entry && !entry.retiring) this.entries.delete(key);
+            },
+            (error) => {
+              if (this.entries.get(key) !== entry || entry.retiring) return;
+              if (error?.cleanupIncomplete || host.cleanupIncomplete)
+                this.recordIncompleteCleanup(entry);
+              this.entries.delete(key);
+              this._recordFailure(runtimeProfileId);
+            },
+          );
+        }
+        return host;
+      })
+      .catch(async (error) => {
+        // Keep the exact entry until cleanup settles, including identity changes
+        // detected after initialization. A new writer must not overtake stop().
+        await cleanupFailedPoolHost(this, entry, runtimeProfileId);
+        const credentialsLocked = error?.code === "credentials_locked";
+        if (
+          !credentialsLocked &&
+          error?.code !== "CODEX_RUNTIME_CLEANUP_INCOMPLETE" &&
+          !this.closing &&
+          !this.stoppingProfiles.has(runtimeProfileId)
+        ) {
+          this._recordFailure(runtimeProfileId);
+        }
+        if (this.blockedProfiles.has(runtimeProfileId)) throw cleanupIncompleteError();
+        if (
+          credentialsLocked ||
+          error?.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE" ||
+          runtimeStageFromError(error)
+        )
+          throw error;
+        throw runtimeStageError(
+          host.startupStage === "rpc_initialize" ? "rpc_initialize" : "process_spawn",
+          error,
         );
-      }
-      return host;
-    }).catch(async (error) => {
-      // Keep the exact entry until cleanup settles, including identity changes
-      // detected after initialization. A new writer must not overtake stop().
-      await cleanupFailedPoolHost(this, entry, runtimeProfileId);
-      const credentialsLocked = error?.code === "credentials_locked";
-      if (!credentialsLocked && error?.code !== "CODEX_RUNTIME_CLEANUP_INCOMPLETE"
-        && !this.closing && !this.stoppingProfiles.has(runtimeProfileId)) {
-        this._recordFailure(runtimeProfileId);
-      }
-      if (this.blockedProfiles.has(runtimeProfileId)) throw cleanupIncompleteError();
-      if (credentialsLocked || error?.code === "CODEX_RUNTIME_CLEANUP_INCOMPLETE" || runtimeStageFromError(error)) throw error;
-      throw runtimeStageError(
-        host.startupStage === "rpc_initialize" ? "rpc_initialize" : "process_spawn",
-        error,
-      );
-    });
+      });
     this.entries.set(key, entry);
     if (home !== null) {
       this.startingHomes.set(home, entry.promise);
-      entry.promise.finally(() => {
-        if (this.startingHomes.get(home) === entry.promise) this.startingHomes.delete(home);
-      }).catch(() => {});
+      entry.promise
+        .finally(() => {
+          if (this.startingHomes.get(home) === entry.promise) this.startingHomes.delete(home);
+        })
+        .catch(() => {});
     }
     return entry.promise;
   }
@@ -233,7 +305,9 @@ class CodexRuntimePool {
   _recordFailure(runtimeProfileId) {
     const now = this.now();
     const previous = this.circuits.get(runtimeProfileId);
-    const failures = (previous?.failures || []).filter((timestamp) => now - timestamp <= this.failureWindowMs);
+    const failures = (previous?.failures || []).filter(
+      (timestamp) => now - timestamp <= this.failureWindowMs,
+    );
     failures.push(now);
     const openUntil = failures.length >= this.failureThreshold ? now + this.cooldownMs : 0;
     this.circuits.set(runtimeProfileId, { failures, openUntil });
@@ -242,7 +316,10 @@ class CodexRuntimePool {
   async _stopEntry(entry) {
     const hostStop = Promise.resolve().then(() => entry.host.stop());
     const [result] = await Promise.allSettled([hostStop, entry.promise]);
-    if (entry.host.cleanupIncomplete || containsErrorCode(result.reason, "CODEX_PROCESS_CLOSE_TIMEOUT")) {
+    if (
+      entry.host.cleanupIncomplete ||
+      containsErrorCode(result.reason, "CODEX_PROCESS_CLOSE_TIMEOUT")
+    ) {
       this.recordIncompleteCleanup(entry);
     }
     return result;
@@ -252,18 +329,20 @@ class CodexRuntimePool {
     assertRuntimeProfileId(runtimeProfileId);
     const existingStop = this.stopPromises.get(runtimeProfileId);
     if (existingStop) return existingStop;
-    const entries = [...this.entries.entries()].filter(([, entry]) => (
-      entry.runtimeProfileId === runtimeProfileId
-    ));
+    const entries = [...this.entries.entries()].filter(
+      ([, entry]) => entry.runtimeProfileId === runtimeProfileId,
+    );
     if (entries.length === 0) return;
     this.stoppingProfiles.add(runtimeProfileId);
     for (const [key] of entries) this.entries.delete(key);
     const stopping = (async () => {
       const failures = [];
-      await Promise.all(entries.map(async ([, entry]) => {
-        const result = await this._stopEntry(entry);
-        if (result.status === "rejected") failures.push(result.reason);
-      }));
+      await Promise.all(
+        entries.map(async ([, entry]) => {
+          const result = await this._stopEntry(entry);
+          if (result.status === "rejected") failures.push(result.reason);
+        }),
+      );
       if (failures.length > 0) {
         const aggregate = new AggregateError(failures, "Codex runtime profile stop failed");
         aggregate.code = "CODEX_RUNTIME_STOP_FAILED";
@@ -284,15 +363,22 @@ class CodexRuntimePool {
     this.entries.clear();
     this.stopAllPromise = (async () => {
       const errors = [];
-      await Promise.all(entries.map(async ([, entry]) => {
-        this.stoppingProfiles.add(entry.runtimeProfileId);
-        const result = await this._stopEntry(entry);
-        if (result.status === "rejected") errors.push(result.reason);
-        this.stoppingProfiles.delete(entry.runtimeProfileId);
-      }));
+      await Promise.all(
+        entries.map(async ([, entry]) => {
+          this.stoppingProfiles.add(entry.runtimeProfileId);
+          const result = await this._stopEntry(entry);
+          if (result.status === "rejected") errors.push(result.reason);
+          this.stoppingProfiles.delete(entry.runtimeProfileId);
+        }),
+      );
       const inFlightStops = await Promise.allSettled([...this.stopPromises.values()]);
-      for (const result of inFlightStops) if (result.status === "rejected") errors.push(result.reason);
-      try { await this.options.nativeAuth?.close(); } catch (error) { errors.push(error); }
+      for (const result of inFlightStops)
+        if (result.status === "rejected") errors.push(result.reason);
+      try {
+        await this.options.nativeAuth?.close();
+      } catch (error) {
+        errors.push(error);
+      }
       if (errors.length > 0) {
         const aggregate = new AggregateError(errors, "Codex runtime pool stop failed");
         aggregate.code = "CODEX_RUNTIME_POOL_STOP_FAILED";

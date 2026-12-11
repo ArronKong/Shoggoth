@@ -1,10 +1,4 @@
-"use strict";
-
-const {
-  assertRuntimeAdapter,
-  runtimeBinding,
-  runtimeCapabilities,
-} = require("./runtime-adapter");
+const { assertRuntimeAdapter, runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
 const { ANTIGRAVITY_RUNTIME } = require("./antigravity-runtime-paths");
 const { serviceError } = require("./security");
 
@@ -44,44 +38,88 @@ class AntigravityRuntimeHandle {
     this.runtime = ANTIGRAVITY_RUNTIME;
     this.runtimeProfileId = binding.runtimeProfileId;
     this.runtimeAccountId = binding.runtimeAccountId;
-    this.capabilities = runtimeCapabilities({ ...ANTIGRAVITY_CAPABILITIES, serverRequests: host.nativeApprovalsAvailable === true,
-      "model.generate.toolFree": host.modelOnlyInstance === true });
+    this.capabilities = runtimeCapabilities({
+      ...ANTIGRAVITY_CAPABILITIES,
+      serverRequests: host.nativeApprovalsAvailable === true,
+      "model.generate.toolFree": host.modelOnlyInstance === true,
+    });
     this.host = host;
     this.modelOnlyStopsHost = host.modelOnlyInstance === true;
     this.workspace = host.workspace;
     this.controlInstance = host.controlInstance === true;
   }
 
-  get terminated() { return this.host.terminated; }
-  get registeredSecrets() { return []; }
+  get terminated() {
+    return this.host.terminated;
+  }
+  get registeredSecrets() {
+    return [];
+  }
 
-  authenticationState(options) { return this.host.authenticationState(options); }
-  generateModelOnly(input) { return require("./acp-model-only").generateAcpModelOnly(this.host, input); }
-  subscribe(listener) { return this.host.subscribe(listener); }
+  authenticationState(options) {
+    return this.host.authenticationState(options);
+  }
+  generateModelOnly(input) {
+    return require("./acp-model-only").generateAcpModelOnly(this.host, input);
+  }
+  subscribe(listener) {
+    return this.host.subscribe(listener);
+  }
   registerServerRequestHandler(method, handler) {
     return this.host.registerServerRequestHandler(method, handler);
   }
-  sessionStart(input) { return this.host.sessionStart(input); }
-  sessionResume(input) { return this.host.sessionResume(input); }
-  sessionRead(input) { return this.host.sessionRead(input); }
-  sessionList(input) { return this.host.sessionList(input); }
-  sessionRename(input) { return this.host.sessionRename(input); }
-  sessionArchive(input) { return this.host.sessionArchive(input); }
-  sessionUnarchive(input) { return this.host.sessionUnarchive(input); }
-  sessionDelete(input) { return this.host.sessionDelete(input); }
-  turnStart(input) { return this.host.turnStart(input); }
-  turnSteer(input) { return this.host.turnSteer(input); }
-  turnInterrupt(input) { return this.host.turnInterrupt(input); }
-  modelsList(input) { return this.host.modelsList(input); }
-  commandsList(input) { return this.host.commandsList(input); }
-  commandExecute(input) { return this.host.commandExecute(input); }
+  sessionStart(input) {
+    return this.host.sessionStart(input);
+  }
+  sessionResume(input) {
+    return this.host.sessionResume(input);
+  }
+  sessionRead(input) {
+    return this.host.sessionRead(input);
+  }
+  sessionList(input) {
+    return this.host.sessionList(input);
+  }
+  sessionRename(input) {
+    return this.host.sessionRename(input);
+  }
+  sessionArchive(input) {
+    return this.host.sessionArchive(input);
+  }
+  sessionUnarchive(input) {
+    return this.host.sessionUnarchive(input);
+  }
+  sessionDelete(input) {
+    return this.host.sessionDelete(input);
+  }
+  turnStart(input) {
+    return this.host.turnStart(input);
+  }
+  turnSteer(input) {
+    return this.host.turnSteer(input);
+  }
+  turnInterrupt(input) {
+    return this.host.turnInterrupt(input);
+  }
+  modelsList(input) {
+    return this.host.modelsList(input);
+  }
+  commandsList(input) {
+    return this.host.commandsList(input);
+  }
+  commandExecute(input) {
+    return this.host.commandExecute(input);
+  }
 }
 
 class AntigravityRuntimeAdapter {
   constructor(options = {}) {
-    if (!options.runtimePool || typeof options.runtimePool.get !== "function"
-      || typeof options.runtimePool.stop !== "function"
-      || typeof options.runtimePool.stopAll !== "function") {
+    if (
+      !options.runtimePool ||
+      typeof options.runtimePool.get !== "function" ||
+      typeof options.runtimePool.stop !== "function" ||
+      typeof options.runtimePool.stopAll !== "function"
+    ) {
       throw adapterError(
         "RUNTIME_ADAPTER_INVALID",
         "Antigravity adapter requires an AntigravityRuntimePool",
@@ -89,7 +127,11 @@ class AntigravityRuntimeAdapter {
     }
     this.runtimePool = options.runtimePool;
     this.modelOnly = true;
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review", "conversation_compaction"]);
+    this.modelOnlyPurposes = Object.freeze([
+      "memory_review",
+      "condition_watch_review",
+      "conversation_compaction",
+    ]);
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }
@@ -98,7 +140,9 @@ class AntigravityRuntimeAdapter {
     return typeof sessionId === "string" && sessionId.startsWith(RETIRED_SESSION_PREFIX);
   }
 
-  runtimeIdentityKey(value) { return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null; }
+  runtimeIdentityKey(value) {
+    return this.runtimePool.runtimeIdentityKey?.(runtimeBinding(value)) ?? null;
+  }
 
   hasFailedContextCheckpoint(binding, sessionId) {
     return this.runtimePool.hasFailedContextCheckpoint?.(binding, sessionId) === true;
@@ -107,7 +151,10 @@ class AntigravityRuntimeAdapter {
   async acquire(value, options = {}) {
     const binding = runtimeBinding(value);
     if (binding.runtime !== ANTIGRAVITY_RUNTIME) {
-      throw adapterError("RUNTIME_UNSUPPORTED", `Antigravity adapter cannot run ${binding.runtime}`);
+      throw adapterError(
+        "RUNTIME_UNSUPPORTED",
+        `Antigravity adapter cannot run ${binding.runtime}`,
+      );
     }
     const host = await this.runtimePool.get(binding, options);
     const existing = this.handles.get(host);
@@ -117,8 +164,12 @@ class AntigravityRuntimeAdapter {
     this.handles.set(host, entry);
     if (host.terminated && typeof host.terminated.then === "function") {
       Promise.resolve(host.terminated).then(
-        () => { if (this.handles.get(host) === entry) this.handles.delete(host); },
-        () => { if (this.handles.get(host) === entry) this.handles.delete(host); },
+        () => {
+          if (this.handles.get(host) === entry) this.handles.delete(host);
+        },
+        () => {
+          if (this.handles.get(host) === entry) this.handles.delete(host);
+        },
       );
     }
     return handle;
@@ -130,7 +181,10 @@ class AntigravityRuntimeAdapter {
     else {
       const binding = runtimeBinding(value);
       if (binding.runtime !== ANTIGRAVITY_RUNTIME) {
-        throw adapterError("RUNTIME_UNSUPPORTED", `Antigravity adapter cannot stop ${binding.runtime}`);
+        throw adapterError(
+          "RUNTIME_UNSUPPORTED",
+          `Antigravity adapter cannot stop ${binding.runtime}`,
+        );
       }
       id = binding.runtimeProfileId;
     }

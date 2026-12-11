@@ -11,7 +11,7 @@ const AVATAR_LIBRARY_URL = "/avatar/library/";
 export async function listAvatarPresets(signal: AbortSignal): Promise<string[]> {
   const res = await fetch(AVATAR_LIBRARY_URL, { signal });
   if (!res.ok) throw new Error(String(res.status));
-  const { presets } = await res.json() as { presets: string[] };
+  const { presets } = (await res.json()) as { presets: string[] };
   return presets;
 }
 

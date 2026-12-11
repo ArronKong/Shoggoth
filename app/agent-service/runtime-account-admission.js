@@ -13,8 +13,13 @@ function admissionError(code, message) {
 }
 
 function validOpaqueId(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 512
-    && value.isWellFormed() && !value.includes("\0");
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 512 &&
+    value.isWellFormed() &&
+    !value.includes("\0")
+  );
 }
 
 class RuntimeAccountAdmission {
@@ -25,8 +30,7 @@ class RuntimeAccountAdmission {
         "Runtime account admission requires an account lookup",
       );
     }
-    if (options.resolveMaxActive !== undefined
-      && typeof options.resolveMaxActive !== "function") {
+    if (options.resolveMaxActive !== undefined && typeof options.resolveMaxActive !== "function") {
       throw admissionError(
         "RUNTIME_ACCOUNT_ADMISSION_DEPENDENCY_REQUIRED",
         "Runtime account admission limit resolver is invalid",
@@ -41,7 +45,10 @@ class RuntimeAccountAdmission {
   admit(input) {
     const account = this.#account(input?.runtimeAccountId);
     if (!validOpaqueId(input?.runId)) {
-      throw admissionError("RUNTIME_ACCOUNT_ADMISSION_INVALID", "Runtime account run id is invalid");
+      throw admissionError(
+        "RUNTIME_ACCOUNT_ADMISSION_INVALID",
+        "Runtime account run id is invalid",
+      );
     }
     const state = this.#state(account.id);
     if (state.active.has(input.runId)) {
@@ -61,8 +68,10 @@ class RuntimeAccountAdmission {
         retryAt: null,
       });
     }
-    if (state.rateLimitErrorCode !== null
-      && (state.rateLimitBackoffUntil === null || state.rateLimitBackoffUntil > current)) {
+    if (
+      state.rateLimitErrorCode !== null &&
+      (state.rateLimitBackoffUntil === null || state.rateLimitBackoffUntil > current)
+    ) {
       return Object.freeze({
         disposition: "rejected",
         reason: state.rateLimitErrorCode,
@@ -100,7 +109,10 @@ class RuntimeAccountAdmission {
   release(input) {
     const account = this.#account(input?.runtimeAccountId);
     if (!validOpaqueId(input?.runId)) {
-      throw admissionError("RUNTIME_ACCOUNT_ADMISSION_INVALID", "Runtime account run id is invalid");
+      throw admissionError(
+        "RUNTIME_ACCOUNT_ADMISSION_INVALID",
+        "Runtime account run id is invalid",
+      );
     }
     return this.#state(account.id).active.delete(input.runId);
   }
@@ -179,13 +191,19 @@ class RuntimeAccountAdmission {
     this.assertGeneration(input);
     const errorCode = input?.errorCode ?? null;
     if (errorCode !== null && !QUOTA_ERROR_CODES.has(errorCode)) {
-      throw admissionError("RUNTIME_ACCOUNT_ADMISSION_INVALID", "Runtime account quota error is invalid");
+      throw admissionError(
+        "RUNTIME_ACCOUNT_ADMISSION_INVALID",
+        "Runtime account quota error is invalid",
+      );
     }
-    const retryAt = input?.retryAt === null && errorCode !== null
-      ? null : this.#timestamp(input?.retryAt);
+    const retryAt =
+      input?.retryAt === null && errorCode !== null ? null : this.#timestamp(input?.retryAt);
     const state = this.#state(input.runtimeAccountId);
-    if (state.rateLimitErrorCode !== null && state.rateLimitBackoffUntil !== null
-      && state.rateLimitBackoffUntil <= this.#timestamp(this.now())) {
+    if (
+      state.rateLimitErrorCode !== null &&
+      state.rateLimitBackoffUntil !== null &&
+      state.rateLimitBackoffUntil <= this.#timestamp(this.now())
+    ) {
       state.rateLimitErrorCode = null;
       state.rateLimitBackoffUntil = 0;
     }
@@ -204,8 +222,11 @@ class RuntimeAccountAdmission {
 
   assertGeneration(input) {
     const account = this.#account(input?.runtimeAccountId);
-    if (!Number.isSafeInteger(input?.generation) || input.generation < 1
-      || this.#state(account.id).generation !== input.generation) {
+    if (
+      !Number.isSafeInteger(input?.generation) ||
+      input.generation < 1 ||
+      this.#state(account.id).generation !== input.generation
+    ) {
       throw admissionError(
         "RUNTIME_ACCOUNT_GENERATION_STALE",
         "Runtime account generation is stale",
@@ -219,11 +240,17 @@ class RuntimeAccountAdmission {
   assertRunAdmitted(input) {
     this.assertGeneration(input);
     if (!validOpaqueId(input?.runId)) {
-      throw admissionError("RUNTIME_ACCOUNT_ADMISSION_INVALID", "Runtime account run id is invalid");
+      throw admissionError(
+        "RUNTIME_ACCOUNT_ADMISSION_INVALID",
+        "Runtime account run id is invalid",
+      );
     }
     const state = this.#state(input.runtimeAccountId);
     if (state.mutation !== null || !state.active.has(input.runId)) {
-      throw admissionError("RUNTIME_ACCOUNT_RUN_NOT_ADMITTED", "Runtime account Run is no longer admitted");
+      throw admissionError(
+        "RUNTIME_ACCOUNT_RUN_NOT_ADMITTED",
+        "Runtime account Run is no longer admitted",
+      );
     }
     return true;
   }
@@ -231,8 +258,10 @@ class RuntimeAccountAdmission {
   quotaRejection(runtimeAccountId) {
     const account = this.#account(runtimeAccountId);
     const state = this.#state(account.id);
-    return state.rateLimitBackoffUntil === null || state.rateLimitBackoffUntil > this.#timestamp(this.now())
-      ? state.rateLimitErrorCode : null;
+    return state.rateLimitBackoffUntil === null ||
+      state.rateLimitBackoffUntil > this.#timestamp(this.now())
+      ? state.rateLimitErrorCode
+      : null;
   }
 
   read(runtimeAccountId) {
@@ -252,17 +281,19 @@ class RuntimeAccountAdmission {
 
   #account(runtimeAccountId) {
     if (!validRuntimeAccountId(runtimeAccountId)) {
-      throw admissionError(
-        "RUNTIME_ACCOUNT_ADMISSION_INVALID",
-        "Runtime account id is invalid",
-      );
+      throw admissionError("RUNTIME_ACCOUNT_ADMISSION_INVALID", "Runtime account id is invalid");
     }
     let account;
-    try { account = this.runtimeAccountLookup(runtimeAccountId); } catch {
+    try {
+      account = this.runtimeAccountLookup(runtimeAccountId);
+    } catch {
       throw admissionError("RUNTIME_ACCOUNT_NOT_FOUND", "Runtime account does not exist");
     }
-    if (!account) throw admissionError("RUNTIME_ACCOUNT_NOT_FOUND", "Runtime account does not exist");
-    try { return validateRuntimeAccount(account); } catch {
+    if (!account)
+      throw admissionError("RUNTIME_ACCOUNT_NOT_FOUND", "Runtime account does not exist");
+    try {
+      return validateRuntimeAccount(account);
+    } catch {
       throw admissionError("RUNTIME_ACCOUNT_NOT_FOUND", "Runtime account does not exist");
     }
   }
@@ -270,8 +301,14 @@ class RuntimeAccountAdmission {
   #state(runtimeAccountId) {
     let state = this.accounts.get(runtimeAccountId);
     if (!state) {
-      state = { generation: 1, active: new Set(), mutation: null, backoffUntil: 0,
-        rateLimitBackoffUntil: 0, rateLimitErrorCode: null };
+      state = {
+        generation: 1,
+        active: new Set(),
+        mutation: null,
+        backoffUntil: 0,
+        rateLimitBackoffUntil: 0,
+        rateLimitErrorCode: null,
+      };
       this.accounts.set(runtimeAccountId, state);
     }
     return state;

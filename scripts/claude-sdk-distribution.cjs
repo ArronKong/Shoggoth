@@ -35,8 +35,12 @@ function dependencyClosure(packages, omitSdkExtras) {
     for (const kind of ["dependencies", "optionalDependencies", "peerDependencies"]) {
       const from = kind === "peerDependencies" ? parentPackage(key) : key;
       for (const dependency of Object.keys(entry[kind] ?? {})) {
-        if (reviewedSdk && ((kind === "optionalDependencies" && isClaudeSdkCliPackage(dependency))
-          || (kind === "peerDependencies" && INLINED_PEERS.has(dependency)))) continue;
+        if (
+          reviewedSdk &&
+          ((kind === "optionalDependencies" && isClaudeSdkCliPackage(dependency)) ||
+            (kind === "peerDependencies" && INLINED_PEERS.has(dependency)))
+        )
+          continue;
         const resolved = resolveDependency(packages, from, dependency);
         if (resolved) pending.push(resolved);
       }
@@ -51,7 +55,7 @@ function dependencyClosure(packages, omitSdkExtras) {
 function excludedClaudeSdkPaths(packages) {
   const installed = dependencyClosure(packages, false);
   const shipped = dependencyClosure(packages, true);
-  return new Set([...installed].filter(key => !shipped.has(key)));
+  return new Set([...installed].filter((key) => !shipped.has(key)));
 }
 
 module.exports = { excludedClaudeSdkPaths, isClaudeSdkCliPackage };

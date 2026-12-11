@@ -87,7 +87,9 @@ await test("#7 旧 OpenClaw socket close 不冲掉新连接及其 pending RPC", 
         socket.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: {} }));
       }
     });
-    socket.send(JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "test" } }));
+    socket.send(
+      JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "test" } }),
+    );
   });
 
   const port = wss.address().port;
@@ -110,11 +112,12 @@ await test("#7 旧 OpenClaw socket close 不冲掉新连接及其 pending RPC", 
     const newSocket = backend._ws;
     assert.notEqual(newSocket, oldSocket);
 
-    const newConnectCount = () => requests.filter(
-      (row) => row.socket === sockets[1] && row.frame.method === "connect",
-    ).length;
+    const newConnectCount = () =>
+      requests.filter((row) => row.socket === sockets[1] && row.frame.method === "connect").length;
     assert.equal(newConnectCount(), 1);
-    sockets[0].send(JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "stale" } }));
+    sockets[0].send(
+      JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "stale" } }),
+    );
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(newConnectCount(), 1);
 
@@ -133,7 +136,9 @@ await test("#7 旧 OpenClaw socket close 不冲掉新连接及其 pending RPC", 
     assert.equal(backend._ready, true);
     assert.equal(backend._ws, newSocket);
     assert.equal(backend._pending.has(probe.frame.id), true);
-    sockets[1].send(JSON.stringify({ type: "res", id: probe.frame.id, ok: true, payload: { live: true } }));
+    sockets[1].send(
+      JSON.stringify({ type: "res", id: probe.frame.id, ok: true, payload: { live: true } }),
+    );
     assert.deepEqual(await pendingOutcome, { status: "fulfilled", value: { live: true } });
   } finally {
     await backend.stop().catch(() => {});
@@ -184,7 +189,10 @@ await test("#8 getCliUsage 首扫失败后清单飞锁并允许重试", async ()
   };
   try {
     const firstWave = await Promise.allSettled([backend.getCliUsage(), backend.getCliUsage()]);
-    assert.equal(firstWave.every((row) => row.status === "rejected"), true);
+    assert.equal(
+      firstWave.every((row) => row.status === "rejected"),
+      true,
+    );
     assert.equal(scans, 1);
     assert.deepEqual(await backend.getCliUsage(), { supported: true, commands: {} });
     assert.equal(scans, 2);
@@ -331,7 +339,8 @@ await test("#19 getHistory 不缓存 HTTP 瞬时失败，真实空历史可缓�
     socket.once("data", () => {
       hits += 1;
       const ok = hits > 1;
-      const body = hits === 1 ? "temporary" : hits === 3 ? "not-json" : JSON.stringify({ messages: [] });
+      const body =
+        hits === 1 ? "temporary" : hits === 3 ? "not-json" : JSON.stringify({ messages: [] });
       socket.end(
         `HTTP/1.1 ${ok ? "200 OK" : "503 Service Unavailable"}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
       );
@@ -343,7 +352,10 @@ await test("#19 getHistory 不缓存 HTTP 瞬时失败，真实空历史可缓�
   });
   const backend = new HermesBackend();
   backend.profileById.set("hermes-default", "default");
-  backend.dashboards.set("default", { baseUrl: `http://127.0.0.1:${server.address().port}`, token: null });
+  backend.dashboards.set("default", {
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+    token: null,
+  });
   const key = "agent:hermes-default:history-1";
   try {
     await assert.rejects(() => backend.getHistory(key), /503|history/i);
@@ -370,7 +382,10 @@ await test("#30 Agent 卡片编号按创建时间排序", () => {
     { id: "unknown" },
     { id: "tie-b", createdAt: 100 },
   ]);
-  assert.deepEqual(sorted.map((agent) => agent.id), ["old", "tie-b", "mid", "new", "unknown"]);
+  assert.deepEqual(
+    sorted.map((agent) => agent.id),
+    ["old", "tie-b", "mid", "new", "unknown"],
+  );
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-agent-created-"));
   try {
     const createdAt = dirCreatedAtMs(tmp);
@@ -421,7 +436,12 @@ await test("#31 OpenClaw createAgent 只传名称时补全 workspace 与 emoji",
     assert.equal(calls[1]?.params.emoji, calls[0]?.params.emoji);
 
     calls.length = 0;
-    await backend.createAgent({ name: "Ada", workspace: "/custom/ada", emoji: "🧪", model: "xai/grok-4.3" });
+    await backend.createAgent({
+      name: "Ada",
+      workspace: "/custom/ada",
+      emoji: "🧪",
+      model: "xai/grok-4.3",
+    });
     assert.equal(calls[0]?.params.workspace, "/custom/ada");
     assert.equal(calls[0]?.params.emoji, "🧪");
     assert.equal(calls[0]?.params.model, "xai/grok-4.3");
@@ -466,12 +486,18 @@ await test("#27 degraded 重连握手超时后释放旧 socket 并再次重试",
   });
   try {
     await waitFor(
-      () => clientFrames.find((frame) => frame.type === "event" && frame.event === "connect.challenge"),
+      () =>
+        clientFrames.find((frame) => frame.type === "event" && frame.event === "connect.challenge"),
       "降级 challenge",
     );
-    client.send(JSON.stringify({ type: "req", id: "broker-connect", method: "connect", params: {} }));
+    client.send(
+      JSON.stringify({ type: "req", id: "broker-connect", method: "connect", params: {} }),
+    );
     await waitFor(
-      () => clientFrames.find((frame) => frame.type === "res" && frame.id === "broker-connect" && frame.ok),
+      () =>
+        clientFrames.find(
+          (frame) => frame.type === "res" && frame.id === "broker-connect" && frame.ok,
+        ),
       "降级 connect",
     );
 

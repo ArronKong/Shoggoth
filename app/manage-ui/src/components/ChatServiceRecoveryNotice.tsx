@@ -5,7 +5,13 @@ import ChatStatusNotice from "./ChatStatusNotice";
 export default function ChatServiceRecoveryNotice({ action }: { action?: ReactNode }) {
   const { t } = useTranslation();
   return (
-    <ChatStatusNotice title={t("settings.serviceRecoveryRequired")} tone="warning" role="alert" action={action} testId="chat-service-recovery">
+    <ChatStatusNotice
+      title={t("settings.serviceRecoveryRequired")}
+      tone="warning"
+      role="alert"
+      action={action}
+      testId="chat-service-recovery"
+    >
       {t("settings.serviceRecoveryHint")}
     </ChatStatusNotice>
   );

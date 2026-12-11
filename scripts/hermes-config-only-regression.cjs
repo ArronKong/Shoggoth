@@ -39,8 +39,12 @@ function fakeDashboardState(initialProviders = {}, { pool = {}, env = {} } = {})
     const out = { ...base };
     for (const [k, v] of Object.entries(override)) {
       out[k] =
-        out[k] && typeof out[k] === "object" && !Array.isArray(out[k]) &&
-        v && typeof v === "object" && !Array.isArray(v)
+        out[k] &&
+        typeof out[k] === "object" &&
+        !Array.isArray(out[k]) &&
+        v &&
+        typeof v === "object" &&
+        !Array.isArray(v)
           ? deepMerge(out[k], v)
           : v;
     }
@@ -48,7 +52,9 @@ function fakeDashboardState(initialProviders = {}, { pool = {}, env = {} } = {})
   };
   const handler = (req, res) => {
     let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
     req.on("end", () => {
       if (req.method === "GET" && req.url.startsWith("/api/config")) {
         res.setHeader("content-type", "application/json");
@@ -58,9 +64,14 @@ function fakeDashboardState(initialProviders = {}, { pool = {}, env = {} } = {})
       if (req.method === "GET" && req.url.startsWith("/api/credentials/pool")) {
         // 真机 dashboard 恒有凭证池端点；删除 provider 的清池步骤要求它可读。
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({
-          providers: Object.entries(state.pool).map(([provider, entries]) => ({ provider, entries })),
-        }));
+        res.end(
+          JSON.stringify({
+            providers: Object.entries(state.pool).map(([provider, entries]) => ({
+              provider,
+              entries,
+            })),
+          }),
+        );
         return;
       }
       if (req.method === "DELETE" && req.url.startsWith("/api/credentials/pool/")) {
@@ -74,7 +85,9 @@ function fakeDashboardState(initialProviders = {}, { pool = {}, env = {} } = {})
           return;
         }
         entries.splice(index - 1, 1);
-        entries.forEach((e, i) => { e.index = i + 1; });
+        entries.forEach((e, i) => {
+          e.index = i + 1;
+        });
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ ok: true }));
         return;
@@ -125,24 +138,38 @@ test("unconditional put writes without If-Match against legacy dashboard", async
     const backend = backendFor(new Map([["default", dash]]));
     await backend._readProvidersByProfile({ fresh: true, requireComplete: true });
     const target = backend.dashboards.get("default");
-    await backend._putProviderEntry(target, "alpha", { base_url: "http://127.0.0.1:9/v1", models: [{ id: "m0" }, { id: "m1" }] }, { conditional: false });
+    await backend._putProviderEntry(
+      target,
+      "alpha",
+      { base_url: "http://127.0.0.1:9/v1", models: [{ id: "m0" }, { id: "m1" }] },
+      { conditional: false },
+    );
     assert.equal(state.puts.length, 1);
     assert.equal(state.puts[0].headers["if-match"], undefined);
-    assert.deepEqual(state.puts[0].body.config.providers.alpha.models.map((m) => m.id), ["m0", "m1"]);
+    assert.deepEqual(
+      state.puts[0].body.config.providers.alpha.models.map((m) => m.id),
+      ["m0", "m1"],
+    );
   } finally {
     await dash.close();
   }
 });
 
 test("conditional put still fails closed against legacy dashboard", async () => {
-  const { handler } = fakeDashboardState({ alpha: { base_url: "http://127.0.0.1:9/v1", models: [] } });
+  const { handler } = fakeDashboardState({
+    alpha: { base_url: "http://127.0.0.1:9/v1", models: [] },
+  });
   const dash = await startFakeDashboard(handler);
   try {
     const backend = backendFor(new Map([["default", dash]]));
     await backend._readProvidersByProfile({ fresh: true, requireComplete: true });
     const target = backend.dashboards.get("default");
     await assert.rejects(
-      () => backend._putProviderEntry(target, "alpha", { base_url: "http://127.0.0.1:9/v1", models: [] }),
+      () =>
+        backend._putProviderEntry(target, "alpha", {
+          base_url: "http://127.0.0.1:9/v1",
+          models: [],
+        }),
       (err) => err?.code === "hermes_conditional_write_unsupported",
     );
   } finally {
@@ -215,7 +242,10 @@ test("config-only delete-model rewrites full models array; replay idempotent", a
     const spec = { kind: "delete-model", providerKey: "alpha", sourceModelId: "m0" };
     const result = await backend.applyModelChangeConfigOnly(spec, opContext("op-del-1"), null);
     assert.equal(result.status, "applied");
-    assert.deepEqual(state.puts[0].body.config.providers.alpha.models.map((m) => m.id), ["m1"]);
+    assert.deepEqual(
+      state.puts[0].body.config.providers.alpha.models.map((m) => m.id),
+      ["m1"],
+    );
     // 重放（如 partial 后续提）：目标已不在任何 profile → 幂等 applied，不报"不存在"。
     const replay = await backend.applyModelChangeConfigOnly(spec, opContext("op-del-1"), null);
     assert.equal(replay.status, "applied");
@@ -250,7 +280,11 @@ test("config-only update-provider merges endpoint fields + secret; renameTo reje
   try {
     const backend = backendFor(new Map([["default", dash]]));
     const result = await backend.applyModelChangeConfigOnly(
-      { kind: "update-provider", providerKey: "alpha", patch: { baseUrl: "http://127.0.0.1:9/v2" } },
+      {
+        kind: "update-provider",
+        providerKey: "alpha",
+        patch: { baseUrl: "http://127.0.0.1:9/v2" },
+      },
       opContext("op-up-1"),
       { apiKey: "sk-fake-123" },
     );
@@ -258,11 +292,12 @@ test("config-only update-provider merges endpoint fields + secret; renameTo reje
     assert.equal(state.puts[0].body.config.providers.alpha.base_url, "http://127.0.0.1:9/v2");
     assert.equal(state.puts[0].body.config.providers.alpha.api_key, "sk-fake-123");
     await assert.rejects(
-      () => backend.applyModelChangeConfigOnly(
-        { kind: "update-provider", providerKey: "alpha", patch: { renameTo: "beta" } },
-        opContext("op-up-2"),
-        null,
-      ),
+      () =>
+        backend.applyModelChangeConfigOnly(
+          { kind: "update-provider", providerKey: "alpha", patch: { renameTo: "beta" } },
+          opContext("op-up-2"),
+          null,
+        ),
       (err) => err?.code === "config_only_kind_unsupported",
     );
   } finally {
@@ -271,9 +306,13 @@ test("config-only update-provider merges endpoint fields + secret; renameTo reje
 });
 
 test("config-only partial: one profile fails -> partial retryable, replay converges", async () => {
-  const good = fakeDashboardState({ alpha: { base_url: "http://127.0.0.1:9/v1", models: [{ id: "m0" }] } });
+  const good = fakeDashboardState({
+    alpha: { base_url: "http://127.0.0.1:9/v1", models: [{ id: "m0" }] },
+  });
   let failNext = true;
-  const bad = fakeDashboardState({ alpha: { base_url: "http://127.0.0.1:9/v1", models: [{ id: "m0" }] } });
+  const bad = fakeDashboardState({
+    alpha: { base_url: "http://127.0.0.1:9/v1", models: [{ id: "m0" }] },
+  });
   const badHandler = (req, res) => {
     if (req.method === "PUT" && failNext) {
       failNext = false;
@@ -286,7 +325,12 @@ test("config-only partial: one profile fails -> partial retryable, replay conver
   const dashGood = await startFakeDashboard(good.handler);
   const dashBad = await startFakeDashboard(badHandler);
   try {
-    const backend = backendFor(new Map([["p1", dashGood], ["p2", dashBad]]));
+    const backend = backendFor(
+      new Map([
+        ["p1", dashGood],
+        ["p2", dashBad],
+      ]),
+    );
     const spec = { kind: "create", providerKey: "alpha", model: { id: "m1" } };
     const first = await backend.applyModelChangeConfigOnly(spec, opContext("op-partial-1"), null);
     assert.equal(first.status, "partial");
@@ -305,10 +349,17 @@ test("config-only partial: one profile fails -> partial retryable, replay conver
 test("config-only delete-provider on pool-only provider clears pool AND env var from entry source", async () => {
   // xiaomi 型：config 无该 provider；池条目 source=env:XIAOMI_API_KEY；
   // /api/env 里该变量无 provider 归属（真实 drift）→ 变量名只能从池 source 提取。
-  const { state, handler } = fakeDashboardState({}, {
-    pool: { xiaomi: [{ index: 1, label: "XIAOMI_API_KEY", source: "env:XIAOMI_API_KEY", auth_type: "api_key" }] },
-    env: { XIAOMI_API_KEY: { is_set: true, category: "provider", is_password: true } },
-  });
+  const { state, handler } = fakeDashboardState(
+    {},
+    {
+      pool: {
+        xiaomi: [
+          { index: 1, label: "XIAOMI_API_KEY", source: "env:XIAOMI_API_KEY", auth_type: "api_key" },
+        ],
+      },
+      env: { XIAOMI_API_KEY: { is_set: true, category: "provider", is_password: true } },
+    },
+  );
   const dash = await startFakeDashboard(handler);
   try {
     const backend = backendFor(new Map([["default", dash]]));
@@ -334,10 +385,17 @@ test("config-only delete-provider on pool-only provider clears pool AND env var 
 });
 
 test("removeProviderCredential cascades env var delete for env-sourced entries", async () => {
-  const { state, handler } = fakeDashboardState({}, {
-    pool: { xiaomi: [{ index: 1, label: "XIAOMI_API_KEY", source: "env:XIAOMI_API_KEY", auth_type: "api_key" }] },
-    env: { XIAOMI_API_KEY: { is_set: true, category: "provider", is_password: true } },
-  });
+  const { state, handler } = fakeDashboardState(
+    {},
+    {
+      pool: {
+        xiaomi: [
+          { index: 1, label: "XIAOMI_API_KEY", source: "env:XIAOMI_API_KEY", auth_type: "api_key" },
+        ],
+      },
+      env: { XIAOMI_API_KEY: { is_set: true, category: "provider", is_password: true } },
+    },
+  );
   const dash = await startFakeDashboard(handler);
   try {
     const backend = backendFor(new Map([["default", dash]]));
@@ -359,25 +417,34 @@ test("config-only recover: written -> applied; missing -> failed retryable; ghos
   try {
     const backend = backendFor(new Map([["default", dash]]));
     const written = await backend.recoverModelChangeConfigOnly({
-      kind: "create", providerKey: "alpha", target: { provider: "alpha", modelId: "m1" },
+      kind: "create",
+      providerKey: "alpha",
+      target: { provider: "alpha", modelId: "m1" },
     });
     assert.deepEqual(written, { status: "applied", stage: "recovery" });
     const missing = await backend.recoverModelChangeConfigOnly({
-      kind: "create", providerKey: "alpha", target: { provider: "alpha", modelId: "m9" },
+      kind: "create",
+      providerKey: "alpha",
+      target: { provider: "alpha", modelId: "m9" },
     });
     assert.equal(missing.status, "failed");
     assert.equal(missing.code, "config_write_not_applied");
     assert.equal(missing.retryable, true);
     const deleted = await backend.recoverModelChangeConfigOnly({
-      kind: "delete-provider", providerKey: "ghost",
+      kind: "delete-provider",
+      providerKey: "ghost",
     });
     assert.deepEqual(deleted, { status: "applied", stage: "recovery" });
     const pendingDelete = await backend.recoverModelChangeConfigOnly({
-      kind: "delete-model", providerKey: "alpha", source: { provider: "alpha", modelId: "m1" },
+      kind: "delete-model",
+      providerKey: "alpha",
+      source: { provider: "alpha", modelId: "m1" },
     });
     assert.equal(pendingDelete.status, "failed");
     const updateProvider = await backend.recoverModelChangeConfigOnly({
-      kind: "update-provider", providerKey: "alpha", target: { provider: "alpha" },
+      kind: "update-provider",
+      providerKey: "alpha",
+      target: { provider: "alpha" },
     });
     assert.equal(updateProvider.status, "failed");
     assert.equal(updateProvider.retryable, true);
@@ -390,7 +457,9 @@ test("config-only recover: unreadable config -> partial retryable", async () => 
   const backend = new HermesBackend();
   backend.dashboards.set("default", { baseUrl: "http://127.0.0.1:9", token: "fake" });
   const result = await backend.recoverModelChangeConfigOnly({
-    kind: "create", providerKey: "alpha", target: { provider: "alpha", modelId: "m1" },
+    kind: "create",
+    providerKey: "alpha",
+    target: { provider: "alpha", modelId: "m1" },
   });
   assert.equal(result.status, "partial");
   assert.equal(result.code, "recovery_config_unreadable");
@@ -409,7 +478,11 @@ async function main() {
       console.error(err);
     }
   }
-  console.log(failed === 0 ? "hermes-config-only-regression: ALL PASS" : `hermes-config-only-regression: ${failed} FAILED`);
+  console.log(
+    failed === 0
+      ? "hermes-config-only-regression: ALL PASS"
+      : `hermes-config-only-regression: ${failed} FAILED`,
+  );
   process.exitCode = failed === 0 ? 0 : 1;
 }
 

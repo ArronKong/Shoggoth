@@ -78,7 +78,9 @@ function eventsPage(runId, events, overrides = {}) {
 
 function backendWith(handler, now = () => 500) {
   const backend = new ShoggothBackend({
-    requestService: async () => { throw new Error("transport must be stubbed"); },
+    requestService: async () => {
+      throw new Error("transport must be stubbed");
+    },
     readToken: () => "token",
     randomUUID: () => "33333333-3333-4333-8333-333333333333",
     now,
@@ -101,15 +103,25 @@ async function testRunningWorkUsesAuthoritativeRunsAndProfileBinding() {
       run("run-waiting", "waiting_input"),
     ]);
   });
-  const [result, snapshot] = await Promise.all([backend.getRunningWork(), backend._dashboardRuns()]);
+  const [result, snapshot] = await Promise.all([
+    backend.getRunningWork(),
+    backend._dashboardRuns(),
+  ]);
   assert.equal(result.supported, true);
-  assert.deepEqual(result.items.map((item) => item.runId), ["run-running"]);
+  assert.deepEqual(
+    result.items.map((item) => item.runId),
+    ["run-running"],
+  );
   assert.ok(result.items.every((item) => item.backendId === "shoggoth"));
   assert.ok(result.items.every((item) => item.agentId === AGENT_ID));
   assert.equal(calls.length, 1);
   assert.equal(snapshot.length, 2);
   assert.deepEqual(calls[0].params, {
-    profileId: null, sessionKey: null, status: null, cursor: null, limit: 100,
+    profileId: null,
+    sessionKey: null,
+    status: null,
+    cursor: null,
+    limit: 100,
     scope: { backendId: "shoggoth", activeOnly: true },
   });
 
@@ -121,9 +133,16 @@ async function testRunningWorkUsesAuthoritativeRunsAndProfileBinding() {
     assert.equal(method, "run.list");
     if (params.scope) throw Object.assign(Error("Legacy Service"), { code: "INVALID_PARAMS" });
     states.push(params.status);
-    return page(["running", "waiting_input"].includes(params.status) ? [
-      run("transition", params.status, { source: "kanban", eventSeq: params.status === "waiting_input" ? 2 : 1 }),
-    ] : []);
+    return page(
+      ["running", "waiting_input"].includes(params.status)
+        ? [
+            run("transition", params.status, {
+              source: "kanban",
+              eventSeq: params.status === "waiting_input" ? 2 : 1,
+            }),
+          ]
+        : [],
+    );
   };
   const fallback = await backend.getRunningWork();
   assert.deepEqual(states, ["starting", "running", "waiting_approval", "waiting_input"]);
@@ -137,27 +156,31 @@ async function testPendingPromptProjectionIsSafeAndPersistent() {
   const backend = backendWith(async (method, params) => {
     if (method === "run.list") return page([approval, input]);
     if (method === "run.subscribe" && params.runId === approval.id) {
-      return eventsPage(approval.id, [event(approval.id, 1, "approval", {
-        requestId: approval.waitingRequestId,
-        kind: "command",
-        command: "npm test",
-        reason: "Run tests",
-        sessionApprovalAvailable: true,
-        accessToken: "must-never-leak",
-      })]);
+      return eventsPage(approval.id, [
+        event(approval.id, 1, "approval", {
+          requestId: approval.waitingRequestId,
+          kind: "command",
+          command: "npm test",
+          reason: "Run tests",
+          sessionApprovalAvailable: true,
+          accessToken: "must-never-leak",
+        }),
+      ]);
     }
     if (method === "run.subscribe" && params.runId === input.id) {
-      return eventsPage(input.id, [event(input.id, 1, "prompt", {
-        requestId: input.waitingRequestId,
-        kind: "mcp_elicitation",
-        message: "Choose target",
-        requestedSchema: {
-          type: "object",
-          required: ["target"],
-          properties: { target: { type: "string", title: "Target" } },
-        },
-        secret: "must-never-leak",
-      })]);
+      return eventsPage(input.id, [
+        event(input.id, 1, "prompt", {
+          requestId: input.waitingRequestId,
+          kind: "mcp_elicitation",
+          message: "Choose target",
+          requestedSchema: {
+            type: "object",
+            required: ["target"],
+            properties: { target: { type: "string", title: "Target" } },
+          },
+          secret: "must-never-leak",
+        }),
+      ]);
     }
     throw new Error(`unexpected ${method}`);
   });
@@ -171,15 +194,17 @@ async function testPendingPromptProjectionIsSafeAndPersistent() {
   assert.equal(projectedApproval.message, "Run tests");
   assert.deepEqual(projectedApproval.allowedDecisions, ["once", "session", "deny", "cancel"]);
   assert.equal(projectedInput.message, "Choose target");
-  assert.deepEqual(projectedInput.questions, [{
-    id: "target",
-    label: "Target",
-    description: "",
-    type: "text",
-    required: true,
-    secret: false,
-    options: [],
-  }]);
+  assert.deepEqual(projectedInput.questions, [
+    {
+      id: "target",
+      label: "Target",
+      description: "",
+      type: "text",
+      required: true,
+      secret: false,
+      options: [],
+    },
+  ]);
   assert.deepEqual(projectedInput.allowedDecisions, ["submit", "cancel"]);
   assert.ok(!JSON.stringify(result).includes("must-never-leak"));
 }
@@ -210,27 +235,36 @@ async function testPendingPromptGapFallsBackWithoutInventingDetails() {
 
 async function testRespondPendingPromptBindsRequestAndSamplesNowOnce() {
   const waiting = run("run-response", "waiting_approval");
-  const approvalEvents = () => eventsPage(waiting.id, [event(waiting.id, 1, "approval", {
-    requestId: waiting.waitingRequestId, kind: "command", command: "npm test", reason: "Run tests",
-  })]);
+  const approvalEvents = () =>
+    eventsPage(waiting.id, [
+      event(waiting.id, 1, "approval", {
+        requestId: waiting.waitingRequestId,
+        kind: "command",
+        command: "npm test",
+        reason: "Run tests",
+      }),
+    ]);
   let nowCalls = 0;
   const calls = [];
-  const backend = backendWith(async (method, params) => {
-    calls.push({ method, params });
-    if (method === "run.get") return { run: waiting };
-    if (method === "run.subscribe") return approvalEvents();
-    if (method === "run.approval.respond") {
-      return {
-        requestId: params.requestId,
-        state: "responded",
-        run: { ...waiting, status: "running", waitingRequestId: null },
-      };
-    }
-    throw new Error(`unexpected ${method}`);
-  }, () => {
-    nowCalls += 1;
-    return 500;
-  });
+  const backend = backendWith(
+    async (method, params) => {
+      calls.push({ method, params });
+      if (method === "run.get") return { run: waiting };
+      if (method === "run.subscribe") return approvalEvents();
+      if (method === "run.approval.respond") {
+        return {
+          requestId: params.requestId,
+          state: "responded",
+          run: { ...waiting, status: "running", waitingRequestId: null },
+        };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+    () => {
+      nowCalls += 1;
+      return 500;
+    },
+  );
   const result = await backend.respondDashboardPrompt({
     runId: waiting.id,
     requestId: waiting.waitingRequestId,
@@ -240,35 +274,55 @@ async function testRespondPendingPromptBindsRequestAndSamplesNowOnce() {
   assert.equal(result.run.id, waiting.id);
   assert.equal(result.run.status, "running");
   assert.equal(nowCalls, 1);
-  assert.deepEqual(calls.map(call => call.method), ["run.get", "run.subscribe", "run.approval.respond"]);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["run.get", "run.subscribe", "run.approval.respond"],
+  );
   assert.equal(calls[2].params.createdAt, 500);
 
-  backend._call = async (method) => method === "run.get" ? { run: waiting }
-    : method === "run.subscribe" ? approvalEvents() : ({
-    requestId: "wrong-request",
-    state: "responded",
-    run: { ...waiting, status: "running", waitingRequestId: null },
-  });
+  backend._call = async (method) =>
+    method === "run.get"
+      ? { run: waiting }
+      : method === "run.subscribe"
+        ? approvalEvents()
+        : {
+            requestId: "wrong-request",
+            state: "responded",
+            run: { ...waiting, status: "running", waitingRequestId: null },
+          };
   await assert.rejects(
-    () => backend.respondDashboardPrompt({
-      runId: waiting.id,
-      requestId: waiting.waitingRequestId,
-      kind: "approval",
-      choice: "once",
-    }),
+    () =>
+      backend.respondDashboardPrompt({
+        runId: waiting.id,
+        requestId: waiting.waitingRequestId,
+        kind: "approval",
+        choice: "once",
+      }),
     (error) => error.code === "WORK_RUN_CONTROL_MISMATCH",
   );
 }
 
 async function testMalformedApprovalDetailsStayDenyOnly() {
   const waiting = run("run-invalid-command", "waiting_approval");
-  const backend = backendWith(async (method) => method === "run.list" ? page([waiting])
-    : eventsPage(waiting.id, [event(waiting.id, 1, "approval", {
-      requestId: waiting.waitingRequestId, kind: "command", command: ["npm", "test"],
-      reason: "Legacy command detail", sessionApprovalAvailable: true,
-    })]));
+  const backend = backendWith(async (method) =>
+    method === "run.list"
+      ? page([waiting])
+      : eventsPage(waiting.id, [
+          event(waiting.id, 1, "approval", {
+            requestId: waiting.waitingRequestId,
+            kind: "command",
+            command: ["npm", "test"],
+            reason: "Legacy command detail",
+            sessionApprovalAvailable: true,
+          }),
+        ]),
+  );
   const { items } = await backend.getPendingApprovals();
-  assert.deepEqual(items[0].allowedDecisions, ["deny", "cancel"], "Incomplete canonical details must never expose an allow action");
+  assert.deepEqual(
+    items[0].allowedDecisions,
+    ["deny", "cancel"],
+    "Incomplete canonical details must never expose an allow action",
+  );
   assert.match(items[0].message, /只能拒绝或取消/);
 }
 
@@ -286,7 +340,9 @@ async function testRunDetailProjectsOnlySafeEventFields() {
           hidden: "hidden",
         }),
         event(completed.id, 4, "terminal", {
-          status: "completed", resultSummary: "safe summary", internal: "hidden",
+          status: "completed",
+          resultSummary: "safe summary",
+          internal: "hidden",
         }),
       ]);
     }
@@ -330,16 +386,46 @@ async function testDashboardPublicActivityAndTaskTitle() {
   let jobProfile = PROFILE_ID;
   const backend = backendWith(async (method) => {
     if (method === "run.get") return { run: active };
-    if (method === "cron.job.get") return { job: { id: "job-1", profileId: jobProfile, name: "Daily report" } };
+    if (method === "cron.job.get")
+      return { job: { id: "job-1", profileId: jobProfile, name: "Daily report" } };
     return eventsPage(active.id, [
-      event(active.id, 1, "text.delta", { delta: "Checking sources", itemId: "comment-1", private: "hidden-secret" }),
-      event(active.id, 2, "text", { text: "Checking sources", phase: "commentary", itemId: "comment-1" }),
-      event(active.id, 3, "tool.start", { toolCallId: "call-1", tool: { name: "web_search",
-        displayArgs: { activityTitle: "Find primary sources", query: "example" }, arguments: { token: "hidden-secret" } } }),
-      event(active.id, 4, "tool.update", { toolCallId: "call-1", delta: "2 sources found", tool: { name: "web_search" } }),
-      event(active.id, 5, "tool.result", { toolCallId: "call-1", tool: { name: "web_search", status: "failed", exitCode: 1,
-        resultSummary: "No network", durationMs: 25, rawOutput: "hidden-secret" } }),
-      event(active.id, 6, "plan", { plan: [{ step: "Write report", status: "inProgress", secret: "hidden-secret" }] }),
+      event(active.id, 1, "text.delta", {
+        delta: "Checking sources",
+        itemId: "comment-1",
+        private: "hidden-secret",
+      }),
+      event(active.id, 2, "text", {
+        text: "Checking sources",
+        phase: "commentary",
+        itemId: "comment-1",
+      }),
+      event(active.id, 3, "tool.start", {
+        toolCallId: "call-1",
+        tool: {
+          name: "web_search",
+          displayArgs: { activityTitle: "Find primary sources", query: "example" },
+          arguments: { token: "hidden-secret" },
+        },
+      }),
+      event(active.id, 4, "tool.update", {
+        toolCallId: "call-1",
+        delta: "2 sources found",
+        tool: { name: "web_search" },
+      }),
+      event(active.id, 5, "tool.result", {
+        toolCallId: "call-1",
+        tool: {
+          name: "web_search",
+          status: "failed",
+          exitCode: 1,
+          resultSummary: "No network",
+          durationMs: 25,
+          rawOutput: "hidden-secret",
+        },
+      }),
+      event(active.id, 6, "plan", {
+        plan: [{ step: "Write report", status: "inProgress", secret: "hidden-secret" }],
+      }),
     ]);
   });
   const detail = await backend.getDashboardRunDetail(active.id);

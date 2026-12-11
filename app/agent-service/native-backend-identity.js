@@ -4,7 +4,7 @@ const { id: NATIVE_BACKEND_ID, agentPrefixes } = require("../native-backend-cata
 const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
 
 function claimsNativeAgentId(agentId) {
-  return typeof agentId === "string" && agentPrefixes.some(prefix => agentId.startsWith(prefix));
+  return typeof agentId === "string" && agentPrefixes.some((prefix) => agentId.startsWith(prefix));
 }
 
 function isNativeBindingDisabled(_agentId, runtime, disabledIds, runtimeAccountId) {

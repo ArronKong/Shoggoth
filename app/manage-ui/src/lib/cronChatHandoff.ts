@@ -40,9 +40,7 @@ export interface CronChatHandoff {
   report: string;
 }
 
-export function firstNonBlankText(
-  ...values: Array<string | null | undefined>
-): string | null {
+export function firstNonBlankText(...values: Array<string | null | undefined>): string | null {
   for (const value of values) {
     if (typeof value === "string" && value.trim()) return value;
   }
@@ -102,11 +100,18 @@ export function writeCronChatHandoff(
     );
     suppressedHandoffKey = null;
   } catch {
-    try { sessionStorage.removeItem(CRON_CHAT_HANDOFF_KEY); } catch { /* ignore */ }
+    try {
+      sessionStorage.removeItem(CRON_CHAT_HANDOFF_KEY);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
-export function consumeCronChatHandoff(backendId: string, expectedSessionKey: string): CronChatHandoff | null;
+export function consumeCronChatHandoff(
+  backendId: string,
+  expectedSessionKey: string,
+): CronChatHandoff | null;
 /** @deprecated Pass backendId as the first argument. */
 export function consumeCronChatHandoff(expectedSessionKey: string): CronChatHandoff | null;
 export function consumeCronChatHandoff(
@@ -114,7 +119,8 @@ export function consumeCronChatHandoff(
   maybeSessionKey?: string,
 ): CronChatHandoff | null {
   const backendId = maybeSessionKey === undefined ? "" : backendIdOrSessionKey;
-  const expectedSessionKey = maybeSessionKey === undefined ? backendIdOrSessionKey : maybeSessionKey;
+  const expectedSessionKey =
+    maybeSessionKey === undefined ? backendIdOrSessionKey : maybeSessionKey;
   if (suppressedHandoffKey === handoffKey(backendId, expectedSessionKey)) {
     try {
       sessionStorage.removeItem(CRON_CHAT_HANDOFF_KEY);
@@ -154,7 +160,11 @@ export function consumeCronChatHandoff(
   const payloadBackendId = typeof payload.backendId === "string" ? payload.backendId : "";
   if (payloadBackendId !== backendId) return null;
   if (payload.sessionKey !== expectedSessionKey) return null;
-  return { ...(payloadBackendId ? { backendId: payloadBackendId } : {}), sessionKey: payload.sessionKey, report: payload.report };
+  return {
+    ...(payloadBackendId ? { backendId: payloadBackendId } : {}),
+    sessionKey: payload.sessionKey,
+    report: payload.report,
+  };
 }
 
 export function selectCronRunHandoffSource(
@@ -162,22 +172,25 @@ export function selectCronRunHandoffSource(
   delivery: CronDeliveryHandoffInput | null,
 ): CronRunHandoffSource {
   if (!openRun) return { sessionKey: null, report: null };
-  const matches = openRun.backendId === "shoggoth" && openRun.runId
-    ? delivery?.runId === openRun.runId
-    : typeof openRun.startedAt === "number" && openRun.startedAt === delivery?.startedAt;
+  const matches =
+    openRun.backendId === "shoggoth" && openRun.runId
+      ? delivery?.runId === openRun.runId
+      : typeof openRun.startedAt === "number" && openRun.startedAt === delivery?.startedAt;
   const exactDelivery = matches ? delivery : null;
-  const groupBound = openRun.deliveryTarget === "group" || exactDelivery?.deliveryTarget === "group";
+  const groupBound =
+    openRun.deliveryTarget === "group" || exactDelivery?.deliveryTarget === "group";
   const groupChat = exactDelivery ? exactDelivery.groupChat : openRun.groupChat;
   return {
-    sessionKey: groupBound ? null : canonicalCronSessionKey(
-      openRun.agentId,
-      exactDelivery?.sessionKey || openRun.sessionKey,
-    ),
-    report: groupBound ? firstNonBlankText(
-      exactDelivery?.fullText,
-      exactDelivery?.groupChat ? exactDelivery.summary : undefined,
-      !exactDelivery && openRun.groupChat ? openRun.summary : undefined,
-    ) : firstNonBlankText(exactDelivery?.fullText, exactDelivery?.summary, openRun.summary),
+    sessionKey: groupBound
+      ? null
+      : canonicalCronSessionKey(openRun.agentId, exactDelivery?.sessionKey || openRun.sessionKey),
+    report: groupBound
+      ? firstNonBlankText(
+          exactDelivery?.fullText,
+          exactDelivery?.groupChat ? exactDelivery.summary : undefined,
+          !exactDelivery && openRun.groupChat ? openRun.summary : undefined,
+        )
+      : firstNonBlankText(exactDelivery?.fullText, exactDelivery?.summary, openRun.summary),
     ...(groupBound && groupChat ? { groupChat } : {}),
   };
 }

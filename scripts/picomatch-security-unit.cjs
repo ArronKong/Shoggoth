@@ -7,14 +7,22 @@ const path = require("node:path");
 const Module = require("node:module");
 const test = require("node:test");
 const { createHash } = require("node:crypto");
-const { advisory, pico, playwright, secureInstall, verifyPackagedMatcher } = require("./picomatch-security.cjs");
+const {
+  advisory,
+  pico,
+  playwright,
+  secureInstall,
+  verifyPackagedMatcher,
+} = require("./picomatch-security.cjs");
 const { evaluateAudit, PICOMATCH_REVIEW_EXPIRES } = require("./dependency-audit-policy.cjs");
 const repo = path.resolve(__dirname, "..");
 const ui = path.join(repo, "app/manage-ui");
 
 // Use only the locked upstream bytes, regardless of whether npm ran postinstall.
 function original(target, bytes) {
-  const text = bytes.toString("utf8").replace(/^ *\/\/ Shoggoth security backport[^\n]*\n[\s\S]*?^ *\}\n/mu, "");
+  const text = bytes
+    .toString("utf8")
+    .replace(/^ *\/\/ Shoggoth security backport[^\n]*\n[\s\S]*?^ *\}\n/mu, "");
   assert.equal(createHash("sha256").update(text).digest("hex"), target.original);
   return text;
 }
@@ -50,7 +58,7 @@ function checkMatcher(match) {
   }
 }
 
-test("locked installs repair both package entry points and the embedded Playwright parser", t => {
+test("locked installs repair both package entry points and the embedded Playwright parser", (t) => {
   for (const scope of [repo, ui]) {
     const dir = fixture(t, scope);
     assert.throws(() => secureInstall(dir), /Missing reviewed patch/u);
@@ -66,8 +74,11 @@ test("locked installs repair both package entry points and the embedded Playwrig
       const compiled = new Module(filename, module);
       compiled.filename = filename;
       compiled.paths = Module._nodeModulePaths(path.dirname(filename));
-      compiled._compile(fs.readFileSync(path.join(dir, "node_modules/playwright", playwright.file), "utf8")
-        + "\nmodule.exports = require_picomatch2();\n", filename);
+      compiled._compile(
+        fs.readFileSync(path.join(dir, "node_modules/playwright", playwright.file), "utf8") +
+          "\nmodule.exports = require_picomatch2();\n",
+        filename,
+      );
       checkMatcher(compiled.exports);
     }
   }
@@ -77,14 +88,28 @@ function uiReport() {
   const reported = (name, via) => ({ severity: "high", nodes: ["node_modules/" + name], via });
   const vulnerabilities = {};
   for (const [name, causes] of Object.entries({
-    picomatch: [{ name: "picomatch", dependency: "picomatch", url: advisory, source: 1247710, range: "<=4.0.7", severity: "high" }],
-    fdir: ["picomatch"], tinyglobby: ["fdir", "picomatch"], vite: ["picomatch", "tinyglobby"], "@vitejs/plugin-react": ["vite"],
-  })) vulnerabilities[name] = reported(name, causes);
+    picomatch: [
+      {
+        name: "picomatch",
+        dependency: "picomatch",
+        url: advisory,
+        source: 1247710,
+        range: "<=4.0.7",
+        severity: "high",
+      },
+    ],
+    fdir: ["picomatch"],
+    tinyglobby: ["fdir", "picomatch"],
+    vite: ["picomatch", "tinyglobby"],
+    "@vitejs/plugin-react": ["vite"],
+  }))
+    vulnerabilities[name] = reported(name, causes);
   return { auditReportVersion: 2, vulnerabilities };
 }
 
-test("the raw finding requires read-only proof for the entire pinned graph", t => {
-  const root = fixture(t, ui), options = { root, now: PICOMATCH_REVIEW_EXPIRES - 1 };
+test("the raw finding requires read-only proof for the entire pinned graph", (t) => {
+  const root = fixture(t, ui),
+    options = { root, now: PICOMATCH_REVIEW_EXPIRES - 1 };
   const decision = (report = uiReport(), context = options) => evaluateAudit(report, context);
   assert.equal(decision().passed, false);
   secureInstall(root, { apply: true });
@@ -92,14 +117,21 @@ test("the raw finding requires read-only proof for the entire pinned graph", t =
   assert.equal(decision().patchedBuildRecords.length, 5);
   assert.equal(decision(uiReport(), { ...options, now: PICOMATCH_REVIEW_EXPIRES }).passed, false);
   for (const mutate of [
-    r => r.picomatch.via.push({ url: advisory + "-other" }),
-    r => { r.picomatch.via[0].range = "*"; },
-    r => { r.vite.severity = "critical"; },
-    r => r.vite.via.push("unknown"),
-    r => r.fdir.nodes.push("node_modules/x/node_modules/fdir"),
-    r => { r.newConsumer = { severity: "moderate", via: ["picomatch"] }; },
+    (r) => r.picomatch.via.push({ url: advisory + "-other" }),
+    (r) => {
+      r.picomatch.via[0].range = "*";
+    },
+    (r) => {
+      r.vite.severity = "critical";
+    },
+    (r) => r.vite.via.push("unknown"),
+    (r) => r.fdir.nodes.push("node_modules/x/node_modules/fdir"),
+    (r) => {
+      r.newConsumer = { severity: "moderate", via: ["picomatch"] };
+    },
   ]) {
-    const report = uiReport(); mutate(report.vulnerabilities);
+    const report = uiReport();
+    mutate(report.vulnerabilities);
     assert.equal(decision(report).passed, false);
   }
   const lockfile = path.join(root, "package-lock.json");
@@ -108,12 +140,13 @@ test("the raw finding requires read-only proof for the entire pinned graph", t =
   fs.writeFileSync(lockfile, JSON.stringify(lock));
   assert.equal(decision().passed, false);
   lock.packages["node_modules/picomatch"].dev = true;
-  lock.packages["node_modules/another/node_modules/picomatch"] = lock.packages["node_modules/picomatch"];
+  lock.packages["node_modules/another/node_modules/picomatch"] =
+    lock.packages["node_modules/picomatch"];
   fs.writeFileSync(lockfile, JSON.stringify(lock));
   assert.equal(decision().passed, false);
 });
 
-test("unknown or substituted sources fail closed and a signed candidate must contain the patched bytes", async t => {
+test("unknown or substituted sources fail closed and a signed candidate must contain the patched bytes", async (t) => {
   const dir = fixture(t, repo);
   const file = path.join(dir, "node_modules/playwright", playwright.file);
   const bytes = fs.readFileSync(file);

@@ -3,7 +3,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -16,7 +25,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const { downloadBuilderToolset } = require("app-builder-lib/out/util/electronGet");
 const { macSigningPolicy, verifyMacAppSigning } = require("./macos-release-signing.cjs");
-const usage = "Usage: node scripts/create-macos-dmg.mjs --arch arm64|x64 --distribution internal|official [--dist path]";
+const usage =
+  "Usage: node scripts/create-macos-dmg.mjs --arch arm64|x64 --distribution internal|official [--dist path]";
 
 function option(name) {
   const index = process.argv.indexOf(name);
@@ -31,9 +41,12 @@ if (process.argv.includes("--help")) {
 const arch = option("--arch");
 const distribution = option("--distribution");
 const distOption = option("--dist");
-if (process.platform !== "darwin" || !["arm64", "x64"].includes(arch)
-  || !["internal", "official"].includes(distribution)
-  || process.argv.length !== (distOption ? 8 : 6)) {
+if (
+  process.platform !== "darwin" ||
+  !["arm64", "x64"].includes(arch) ||
+  !["internal", "official"].includes(distribution) ||
+  process.argv.length !== (distOption ? 8 : 6)
+) {
   throw new Error(usage);
 }
 
@@ -43,9 +56,11 @@ assertDmgBackgrounds(path.join(root, "build", "dmg"));
 const dist = distOption ? path.resolve(distOption) : path.join(root, "dist");
 const app = path.join(dist, arch === "arm64" ? "mac-arm64" : "mac", "Shoggoth.app");
 const executable = path.join(app, "Contents", "MacOS", "Shoggoth");
-const version = execFileSync("/usr/libexec/PlistBuddy", [
-  "-c", "Print :CFBundleShortVersionString", path.join(app, "Contents", "Info.plist"),
-], { encoding: "utf8" }).trim();
+const version = execFileSync(
+  "/usr/libexec/PlistBuddy",
+  ["-c", "Print :CFBundleShortVersionString", path.join(app, "Contents", "Info.plist")],
+  { encoding: "utf8" },
+).trim();
 assert.equal(version, packageJson.version, "App version differs from package.json");
 
 const { mode } = macSigningPolicy();
@@ -53,7 +68,9 @@ const marker = verifyMacAppSigning(app, { mode, distribution });
 assert.equal(marker.version, version, "release marker version differs from App");
 
 const expectedArch = arch === "x64" ? "x86_64" : "arm64";
-const actualArchs = execFileSync("/usr/bin/lipo", ["-archs", executable], { encoding: "utf8" }).trim().split(/\s+/u);
+const actualArchs = execFileSync("/usr/bin/lipo", ["-archs", executable], { encoding: "utf8" })
+  .trim()
+  .split(/\s+/u);
 assert.deepEqual(actualArchs, [expectedArch], "App executable has an unexpected architecture");
 
 mkdirSync(dist, { recursive: true });
@@ -69,8 +86,10 @@ const toolDirectory = await downloadBuilderToolset({
   releaseName: "dmg-builder@1.2.5",
   filenameWithExt: `dmgbuild-bundle-${toolArch}-75c8a6c.tar.gz`,
   checksums: {
-    "dmgbuild-bundle-arm64-75c8a6c.tar.gz": "793404d0c96687e27d5ee40a668d498c92e36a64d6c2906df511031adb33cbeb",
-    "dmgbuild-bundle-x86_64-75c8a6c.tar.gz": "1664972f9cc2d6e8fce3b63e42cd30078aff602669c5856939c4519921200433",
+    "dmgbuild-bundle-arm64-75c8a6c.tar.gz":
+      "793404d0c96687e27d5ee40a668d498c92e36a64d6c2906df511031adb33cbeb",
+    "dmgbuild-bundle-x86_64-75c8a6c.tar.gz":
+      "1664972f9cc2d6e8fce3b63e42cd30078aff602669c5856939c4519921200433",
   },
 });
 
@@ -83,10 +102,12 @@ try {
   // Preserve permissions, symlinks and extended attributes, then verify the
   // copied signature and ticket before using it as the DMG input.
   execFileSync("/bin/cp", ["-cRp", app, payloadApp], {
-    stdio: "inherit", timeout: 15 * 60_000,
+    stdio: "inherit",
+    timeout: 15 * 60_000,
   });
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", payloadApp], {
-    stdio: "inherit", timeout: 180_000,
+    stdio: "inherit",
+    timeout: 180_000,
   });
   if (distribution === "official") {
     runStapler("validate", payloadApp);
@@ -98,14 +119,23 @@ try {
   // The locked headless dmgbuild tool writes Finder layout metadata without
   // controlling Finder. Keep architecture-specific volume names and serialize
   // each image; ZIP/update metadata and official notarization stay upstream.
-  execFileSync(path.join(toolDirectory, "dmgbuild"), [
-    "-s", configFile, settings.title, temporaryDmg,
-  ], { cwd: root, stdio: "inherit", timeout: 20 * 60_000, env: { ...process.env, PYTHONIOENCODING: "utf8" } });
+  execFileSync(
+    path.join(toolDirectory, "dmgbuild"),
+    ["-s", configFile, settings.title, temporaryDmg],
+    {
+      cwd: root,
+      stdio: "inherit",
+      timeout: 20 * 60_000,
+      env: { ...process.env, PYTHONIOENCODING: "utf8" },
+    },
+  );
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", payloadApp], {
-    stdio: "inherit", timeout: 180_000,
+    stdio: "inherit",
+    timeout: 180_000,
   });
   execFileSync("/usr/bin/hdiutil", ["verify", temporaryDmg], {
-    stdio: "inherit", timeout: 10 * 60_000,
+    stdio: "inherit",
+    timeout: 10 * 60_000,
   });
   assert.ok(lstatSync(temporaryDmg).size > 1_000_000, "DMG is unexpectedly small");
   renameSync(temporaryDmg, destination);
@@ -115,4 +145,12 @@ try {
 
 const hash = createHash("sha256");
 for await (const chunk of createReadStream(destination)) hash.update(chunk);
-console.log(JSON.stringify({ artifact: destination, arch, distribution, version, sha256: hash.digest("hex") }));
+console.log(
+  JSON.stringify({
+    artifact: destination,
+    arch,
+    distribution,
+    version,
+    sha256: hash.digest("hex"),
+  }),
+);

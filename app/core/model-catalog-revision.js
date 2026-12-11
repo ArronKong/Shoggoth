@@ -22,7 +22,8 @@ const CATALOG_FIELDS = [
   "defaultModelScopes",
   "providerConfigDigest",
 ];
-const FORBIDDEN_KEY = /(?:secret|api[_-]?key|token|authorization|base[_-]?url|endpoint|credential|password|url)/i;
+const FORBIDDEN_KEY =
+  /(?:secret|api[_-]?key|token|authorization|base[_-]?url|endpoint|credential|password|url)/i;
 const URL_VALUE = /[a-z][a-z\d+.-]*:\/\//i;
 
 /**
@@ -37,9 +38,7 @@ function normalizePublicValue(value) {
   if (typeof value === "string") return URL_VALUE.test(value.trim()) ? undefined : value;
   if (value === null || typeof value === "number" || typeof value === "boolean") return value;
   if (Array.isArray(value)) {
-    return value
-      .map((item) => normalizePublicValue(item))
-      .filter((item) => item !== undefined);
+    return value.map((item) => normalizePublicValue(item)).filter((item) => item !== undefined);
   }
   if (typeof value !== "object") return undefined;
 

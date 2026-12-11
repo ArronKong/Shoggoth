@@ -12,9 +12,7 @@ const {
   openRuntimeMcpBridge,
   startRuntimeMcpRelay,
 } = require("../app/runtime-mcp-relay");
-const {
-  SERVICE_PROTOCOL_VERSION,
-} = require("../app/agent-service/service-protocol-version");
+const { SERVICE_PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-runtime-mcp-relay-"));
 let fixtureIndex = 0;
@@ -70,11 +68,16 @@ async function createBridgeFixture(ackFrame, ackDelayMs = 0) {
       if (newline < 0) return;
       socket.off("data", onData);
       try {
-        assert.equal(buffered.subarray(0, newline + 1).toString("utf8"), expectedOpenFrame(context));
+        assert.equal(
+          buffered.subarray(0, newline + 1).toString("utf8"),
+          expectedOpenFrame(context),
+        );
         assert.equal(buffered.length, newline + 1, "relay data must wait for the ACK");
         if (ackFrame !== null) {
           if (ackDelayMs > 0) {
-            setTimeout(() => { if (!socket.destroyed) socket.write(ackFrame); }, ackDelayMs);
+            setTimeout(() => {
+              if (!socket.destroyed) socket.write(ackFrame);
+            }, ackDelayMs);
           } else {
             socket.write(ackFrame);
           }
@@ -127,26 +130,27 @@ class SlowCollector extends Writable {
       assert.equal(bridge.runtimeProfileId, success.context.runtimeProfileId);
       assert.equal(bridge.runtimeAccountId, success.context.runtimeAccountId);
       const peer = await success.handshake;
-      const clientFrame = Buffer.from(`${JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-        params: { padding: "x".repeat(128 * 1024) },
-      })}\n`);
-      const serverFrame = Buffer.from(`${JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        result: { padding: "y".repeat(128 * 1024) },
-      })}\n`);
+      const clientFrame = Buffer.from(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: { padding: "x".repeat(128 * 1024) },
+        })}\n`,
+      );
+      const serverFrame = Buffer.from(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { padding: "y".repeat(128 * 1024) },
+        })}\n`,
+      );
       let fromRelay = Buffer.alloc(0);
       peer.on("data", (chunk) => {
         fromRelay = Buffer.concat([fromRelay, chunk]);
         if (fromRelay.length === clientFrame.length) peer.end(serverFrame);
       });
-      const input = Readable.from([
-        clientFrame.subarray(0, 17),
-        clientFrame.subarray(17),
-      ]);
+      const input = Readable.from([clientFrame.subarray(0, 17), clientFrame.subarray(17)]);
       const output = new SlowCollector();
       await startRuntimeMcpRelay({ socket: bridge.socket, input, output });
       assert.deepEqual(fromRelay, clientFrame);
@@ -155,13 +159,12 @@ class SlowCollector extends Writable {
       await success.close();
     }
 
-    const deferredAck = await createBridgeFixture(
-      '{"ok":true,"result":{"bridged":true}}\n',
-      50,
-    );
+    const deferredAck = await createBridgeFixture('{"ok":true,"result":{"bridged":true}}\n', 50);
     try {
       let settled = false;
-      const opening = openRuntimeMcpBridge(deferredAck.context).finally(() => { settled = true; });
+      const opening = openRuntimeMcpBridge(deferredAck.context).finally(() => {
+        settled = true;
+      });
       await deferredAck.handshake;
       await new Promise((resolve) => setTimeout(resolve, 10));
       assert.equal(settled, false, "bridge must remain pending until the complete ACK arrives");
@@ -175,10 +178,9 @@ class SlowCollector extends Writable {
       '{"id":null,"ok":false,"error":{"code":"RUNTIME_MCP_GATE_INVALID","message":"invalid"}}\n',
     );
     try {
-      await assert.rejects(
-        openRuntimeMcpBridge(failedAck.context, { timeoutMs: 500 }),
-        { code: "MCP_RELAY_ACK_INVALID" },
-      );
+      await assert.rejects(openRuntimeMcpBridge(failedAck.context, { timeoutMs: 500 }), {
+        code: "MCP_RELAY_ACK_INVALID",
+      });
       await failedAck.handshake;
     } finally {
       await failedAck.close();
@@ -188,16 +190,16 @@ class SlowCollector extends Writable {
       '{"id":null,"ok":false,"error":{"code":"MCP_HELPER_STORAGE_FULL","message":"PRIVATE_STORAGE_PATH"}}\n',
     );
     try {
-      await assert.rejects(openRuntimeMcpBridge(storageAck.context, { timeoutMs: 500 }),
-        { code: "MCP_HELPER_STORAGE_FULL", message: "MCP_HELPER_STORAGE_FULL" });
+      await assert.rejects(openRuntimeMcpBridge(storageAck.context, { timeoutMs: 500 }), {
+        code: "MCP_HELPER_STORAGE_FULL",
+        message: "MCP_HELPER_STORAGE_FULL",
+      });
       await storageAck.handshake;
     } finally {
       await storageAck.close();
     }
 
-    const reorderedAck = await createBridgeFixture(
-      '{"result":{"bridged":true},"ok":true}\n',
-    );
+    const reorderedAck = await createBridgeFixture('{"result":{"bridged":true},"ok":true}\n');
     try {
       await assert.rejects(
         openRuntimeMcpBridge(reorderedAck.context, { timeoutMs: 500 }),
@@ -211,10 +213,9 @@ class SlowCollector extends Writable {
 
     const timeout = await createBridgeFixture(null);
     try {
-      await assert.rejects(
-        openRuntimeMcpBridge(timeout.context, { timeoutMs: 25 }),
-        { code: "MCP_RELAY_BRIDGE_TIMEOUT" },
-      );
+      await assert.rejects(openRuntimeMcpBridge(timeout.context, { timeoutMs: 25 }), {
+        code: "MCP_RELAY_BRIDGE_TIMEOUT",
+      });
       await timeout.handshake;
     } finally {
       await timeout.close();
@@ -228,10 +229,9 @@ class SlowCollector extends Writable {
       { code: "MCP_RELAY_CONTEXT_INVALID" },
       "legacy profile-only relay contexts must fail closed",
     );
-    await assert.rejects(
-      startRuntimeMcpRelay({ socket: { destroyed: true }, input, output }),
-      { code: "MCP_RELAY_OPTIONS_INVALID" },
-    );
+    await assert.rejects(startRuntimeMcpRelay({ socket: { destroyed: true }, input, output }), {
+      code: "MCP_RELAY_OPTIONS_INVALID",
+    });
     console.log("PASS runtime MCP bridge relay");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

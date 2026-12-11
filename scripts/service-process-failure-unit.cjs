@@ -6,7 +6,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { spawnSync } = require("node:child_process");
-const { installServiceProcessFailureHandler } = require("../app/agent-service/process-failure-handler");
+const {
+  installServiceProcessFailureHandler,
+} = require("../app/agent-service/process-failure-handler");
 const { recordServiceProcessFailure } = require("../app/bootstrap-diagnostics");
 
 const probeIndex = process.argv.indexOf("--service-fatal-probe");
@@ -18,14 +20,17 @@ if (probeIndex >= 0) {
     fs.writeFileSync(path.join(root, "modal-opened"), "true");
     app.exit(72);
   };
-  if (mode !== "baseline") installServiceProcessFailureHandler({
-    paths: { runtimeDir: path.join(root, "run"), trustedRoot: root },
-  });
-  app.whenReady().then(() => setImmediate(() => {
-    const error = Object.assign(new Error("PRIVATE_PROMPT PRIVATE_TOKEN"), { code: "EPIPE" });
-    if (mode === "rejection") void Promise.reject(error);
-    else throw error;
-  }));
+  if (mode !== "baseline")
+    installServiceProcessFailureHandler({
+      paths: { runtimeDir: path.join(root, "run"), trustedRoot: root },
+    });
+  app.whenReady().then(() =>
+    setImmediate(() => {
+      const error = Object.assign(new Error("PRIVATE_PROMPT PRIVATE_TOKEN"), { code: "EPIPE" });
+      if (mode === "rejection") void Promise.reject(error);
+      else throw error;
+    }),
+  );
 } else {
   const { test } = require("node:test");
   const fixture = (t) => {
@@ -39,8 +44,14 @@ if (probeIndex >= 0) {
     const emitter = new EventEmitter();
     const exits = [];
     let writes = 0;
-    const detach = installServiceProcessFailureHandler({ emitter, exit: (code) => exits.push(code),
-      record: () => { writes++; throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); } });
+    const detach = installServiceProcessFailureHandler({
+      emitter,
+      exit: (code) => exits.push(code),
+      record: () => {
+        writes++;
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    });
     emitter.emit("uncaughtException", new Error("failure"));
     emitter.emit("unhandledRejection", new Error("duplicate"));
     assert.equal(writes, 1);
@@ -54,18 +65,25 @@ if (probeIndex >= 0) {
     const f = fixture(t);
     const emitter = new EventEmitter();
     const paths = require("../app/agent-service/paths").resolveServicePaths({
-      stateRoot: path.join(f.root, "state"), cacheRoot: path.join(f.root, "cache"),
+      stateRoot: path.join(f.root, "state"),
+      cacheRoot: path.join(f.root, "cache"),
     });
-    await assert.rejects(require("../app/agent-service").startAgentServiceProcess({
-      paths, signalEmitter: emitter, electronApp: {
-        setPath() {}, setActivationPolicy() {},
-        async whenReady() {
-          assert.equal(emitter.listenerCount("uncaughtException"), 1);
-          assert.equal(emitter.listenerCount("unhandledRejection"), 1);
-          throw new Error("fixture startup failure");
+    await assert.rejects(
+      require("../app/agent-service").startAgentServiceProcess({
+        paths,
+        signalEmitter: emitter,
+        electronApp: {
+          setPath() {},
+          setActivationPolicy() {},
+          async whenReady() {
+            assert.equal(emitter.listenerCount("uncaughtException"), 1);
+            assert.equal(emitter.listenerCount("unhandledRejection"), 1);
+            throw new Error("fixture startup failure");
+          },
         },
-      },
-    }), /fixture startup failure/u);
+      }),
+      /fixture startup failure/u,
+    );
     assert.equal(emitter.listenerCount("uncaughtException"), 0);
     assert.equal(emitter.listenerCount("unhandledRejection"), 0);
   });
@@ -74,10 +92,14 @@ if (probeIndex >= 0) {
     const f = fixture(t);
     const emitter = new EventEmitter();
     const paths = require("../app/agent-service/paths").resolveServicePaths({
-      stateRoot: path.join(f.root, "state"), cacheRoot: path.join(f.root, "cache"),
+      stateRoot: path.join(f.root, "state"),
+      cacheRoot: path.join(f.root, "cache"),
     });
     const service = await require("../app/agent-service").startAgentServiceProcess({
-      paths, signalEmitter: emitter, builtinCliProfiles: false, version: "failure-handler-fixture",
+      paths,
+      signalEmitter: emitter,
+      builtinCliProfiles: false,
+      version: "failure-handler-fixture",
     });
     try {
       assert.equal(emitter.listenerCount("uncaughtException"), 1);
@@ -93,22 +115,38 @@ if (probeIndex >= 0) {
     const f = fixture(t);
     const error = Object.assign(new Error("PRIVATE_PROMPT PRIVATE_TOKEN"), { code: "EPIPE" });
     error.stack = `Error: PRIVATE_PROMPT\n    at fn (${path.resolve(__dirname, "../app/agent-service.js")}:72:7)`;
-    for (let i = 0; i < 20; i++) assert.equal(recordServiceProcessFailure(error, {
-      paths: f.paths, origin: "uncaughtException",
-    }), true);
+    for (let i = 0; i < 20; i++)
+      assert.equal(
+        recordServiceProcessFailure(error, {
+          paths: f.paths,
+          origin: "uncaughtException",
+        }),
+        true,
+      );
     const target = path.join(f.paths.runtimeDir, "service-process-failures.json");
     const body = fs.readFileSync(target, "utf8");
     const records = JSON.parse(body).records;
     assert.equal(records.length, 8);
     assert.equal(records[0].errors[0].code, "EPIPE");
-    assert.deepEqual(records[0].errors[0].locations, [{ file: "agent-service.js", line: 72, column: 7 }]);
+    assert.deepEqual(records[0].errors[0].locations, [
+      { file: "agent-service.js", line: 72, column: 7 },
+    ]);
     assert.doesNotMatch(body, /PRIVATE_|\/Users\//u);
     assert.ok(Buffer.byteLength(body) < 16 * 1024);
     assert.equal(fs.statSync(target).mode & 0o777, 0o600);
-    assert.equal(recordServiceProcessFailure("private rejection", { paths: f.paths, origin: "unhandledRejection" }), true);
+    assert.equal(
+      recordServiceProcessFailure("private rejection", {
+        paths: f.paths,
+        origin: "unhandledRejection",
+      }),
+      true,
+    );
     const last = JSON.parse(fs.readFileSync(target, "utf8")).records.at(-1);
     assert.equal(last.errors[0].code, "UNKNOWN_RUNTIME_ERROR");
-    assert.equal(recordServiceProcessFailure(error, { paths: f.paths, origin: "PRIVATE_TOKEN" }), false);
+    assert.equal(
+      recordServiceProcessFailure(error, { paths: f.paths, origin: "PRIVATE_TOKEN" }),
+      false,
+    );
   });
 
   test("runtime failure journal refuses a symlink target", (t) => {
@@ -117,9 +155,13 @@ if (probeIndex >= 0) {
     const retained = path.join(f.root, "retained");
     fs.writeFileSync(retained, "retained");
     fs.symlinkSync(retained, path.join(f.paths.runtimeDir, "service-process-failures.json"));
-    assert.equal(recordServiceProcessFailure(new Error("private"), {
-      paths: f.paths, origin: "uncaughtException",
-    }), false);
+    assert.equal(
+      recordServiceProcessFailure(new Error("private"), {
+        paths: f.paths,
+        origin: "uncaughtException",
+      }),
+      false,
+    );
     assert.equal(fs.readFileSync(retained, "utf8"), "retained");
   });
 
@@ -128,17 +170,29 @@ if (probeIndex >= 0) {
     delete env.ELECTRON_RUN_AS_NODE;
     for (const mode of ["baseline", "exception", "rejection"]) {
       const f = fixture(t);
-      const child = spawnSync(require("electron"), [__filename, "--service-fatal-probe", f.root, mode], {
-        env, timeout: 15_000, encoding: "utf8",
-      });
+      const child = spawnSync(
+        require("electron"),
+        [__filename, "--service-fatal-probe", f.root, mode],
+        {
+          env,
+          timeout: 15_000,
+          encoding: "utf8",
+        },
+      );
       assert.equal(child.error, undefined, child.error?.message);
       assert.equal(child.signal, null, child.stderr);
       assert.equal(child.status, mode === "baseline" ? 72 : 1, child.stderr);
       assert.equal(fs.existsSync(path.join(f.root, "modal-opened")), mode === "baseline");
       if (mode !== "baseline") {
-        const body = fs.readFileSync(path.join(f.paths.runtimeDir, "service-process-failures.json"), "utf8");
+        const body = fs.readFileSync(
+          path.join(f.paths.runtimeDir, "service-process-failures.json"),
+          "utf8",
+        );
         const record = JSON.parse(body).records[0];
-        assert.equal(record.origin, mode === "rejection" ? "unhandledRejection" : "uncaughtException");
+        assert.equal(
+          record.origin,
+          mode === "rejection" ? "unhandledRejection" : "uncaughtException",
+        );
         assert.equal(record.errors[0].code, "EPIPE");
         assert.doesNotMatch(body, /PRIVATE_/u);
       }

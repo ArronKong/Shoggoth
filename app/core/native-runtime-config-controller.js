@@ -1,8 +1,11 @@
 "use strict";
 
 const { projectNativeRuntimeConfig } = require("./config-store");
-const { validateNativeRuntimeConfigProjection, validateNativeCapacitySnapshot,
-  NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES } = require("../agent-service/native-runtime-config-protocol");
+const {
+  validateNativeRuntimeConfigProjection,
+  validateNativeCapacitySnapshot,
+  NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES,
+} = require("../agent-service/native-runtime-config-protocol");
 
 function configError(code) {
   return Object.assign(new Error(NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES[code]), { code });
@@ -16,14 +19,20 @@ function createNativeRuntimeConfigController({ configStore, registry }) {
     return result;
   };
   const apply = async (projection) => {
-    const applied = validateNativeRuntimeConfigProjection(await registry.applyNativeRuntimeConfig(projection));
-    if (JSON.stringify(applied) !== JSON.stringify(projection)) throw configError("NATIVE_RUNTIME_CONFIG_CONFLICT");
+    const applied = validateNativeRuntimeConfigProjection(
+      await registry.applyNativeRuntimeConfig(projection),
+    );
+    if (JSON.stringify(applied) !== JSON.stringify(projection))
+      throw configError("NATIVE_RUNTIME_CONFIG_CONFLICT");
   };
   const capacityFor = async (projection) => {
     const capacity = validateNativeCapacitySnapshot(await registry.getNativeCapacity());
-    if (capacity.revision !== projection.revision || capacity.maxActive !== projection.maxActive
-      || capacity.startupConcurrency !== projection.startupConcurrency
-      || capacity.enabled !== projection.flags.runtimeAdmissionV1) {
+    if (
+      capacity.revision !== projection.revision ||
+      capacity.maxActive !== projection.maxActive ||
+      capacity.startupConcurrency !== projection.startupConcurrency ||
+      capacity.enabled !== projection.flags.runtimeAdmissionV1
+    ) {
       throw configError("NATIVE_RUNTIME_CONFIG_CONFLICT");
     }
     return capacity;
@@ -38,12 +47,18 @@ function createNativeRuntimeConfigController({ configStore, registry }) {
     },
     update(input) {
       return enqueue(async () => {
-        if (!input || Object.getPrototypeOf(input) !== Object.prototype
-          || Object.keys(input).sort().join(",") !== "enabled,expectedRevision,maxActive,startupConcurrency"
-          || typeof input.enabled !== "boolean") throw configError("NATIVE_RUNTIME_CONFIG_INVALID");
+        if (
+          !input ||
+          Object.getPrototypeOf(input) !== Object.prototype ||
+          Object.keys(input).sort().join(",") !==
+            "enabled,expectedRevision,maxActive,startupConcurrency" ||
+          typeof input.enabled !== "boolean"
+        )
+          throw configError("NATIVE_RUNTIME_CONFIG_INVALID");
         const previous = projectNativeRuntimeConfig(configStore.read());
         const saved = configStore.writeNativeRuntimeConfig({
-          expectedRevision: input.expectedRevision, maxActive: input.maxActive,
+          expectedRevision: input.expectedRevision,
+          maxActive: input.maxActive,
           startupConcurrency: input.startupConcurrency,
           flags: { ...previous.flags, runtimeAdmissionV1: input.enabled },
         });
@@ -57,11 +72,15 @@ function createNativeRuntimeConfigController({ configStore, registry }) {
           // writer's newer core configuration. Core remains the sole authority.
           try {
             const restored = configStore.writeNativeRuntimeConfig({
-              expectedRevision: projection.revision, maxActive: previous.maxActive,
-              startupConcurrency: previous.startupConcurrency, flags: previous.flags,
+              expectedRevision: projection.revision,
+              maxActive: previous.maxActive,
+              startupConcurrency: previous.startupConcurrency,
+              flags: previous.flags,
             });
             await apply(projectNativeRuntimeConfig(restored));
-          } catch { throw configError("NATIVE_RUNTIME_CONFIG_ROLLBACK_PENDING"); }
+          } catch {
+            throw configError("NATIVE_RUNTIME_CONFIG_ROLLBACK_PENDING");
+          }
           throw configError("NATIVE_RUNTIME_CONFIG_APPLY_FAILED");
         }
       });

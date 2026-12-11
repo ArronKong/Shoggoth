@@ -47,6 +47,7 @@ export function extractAgentMedia(text: string, context?: AgentMediaContext): Ag
 
 export function mediaRefToSrc(ref: string, context?: AgentMediaContext): string | null {
   const r = ref.trim();
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
   if (!r || /[\u0000-\u001f\u007f]/.test(r)) return null;
   if (/^https?:\/\//i.test(r)) return r;
   if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(r)) return r;
@@ -68,6 +69,7 @@ export function mediaRefToSrc(ref: string, context?: AgentMediaContext): string 
 // real containment + type guard; this is just a cheap client-side filter so non-image
 // MEDIA lines stay as text.
 function localPathSrc(absPath: string, context?: AgentMediaContext): string | null {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
   if (!IMAGE_EXT_RE.test(absPath) || /[\u0000-\u001f\u007f]/.test(absPath)) return null;
   if (context) {
     return `/__api/sessions/image?${new URLSearchParams({ backend: context.backendId, key: context.sessionKey, ref: absPath })}`;

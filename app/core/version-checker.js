@@ -22,7 +22,8 @@ let latestCache = null;
 // 从任意版本字符串中提取数字段；无法识别时返回 null，避免误报更新。
 function versionParts(input) {
   const text = String(input || "").trim();
-  const match = text.match(/(?:^|[^0-9])v?(\d+(?:[.-]\d+)*)/i) || text.match(/^v?(\d+(?:[.-]\d+)*)/i);
+  const match =
+    text.match(/(?:^|[^0-9])v?(\d+(?:[.-]\d+)*)/i) || text.match(/^v?(\d+(?:[.-]\d+)*)/i);
   if (!match) return null;
   const parts = match[1].split(/[.-]/).map((part) => Number(part));
   return parts.every((part) => Number.isFinite(part)) ? parts : null;
@@ -44,7 +45,14 @@ function compareVersions(current, latest) {
 }
 
 // 构造前端可直接渲染的版本摘要；比较失败时只展示版本，不给更新判断。
-function buildVersionSummary({ current, latest, currentSource, latestSource, releaseNotesUrl, error } = {}) {
+function buildVersionSummary({
+  current,
+  latest,
+  currentSource,
+  latestSource,
+  releaseNotesUrl,
+  error,
+} = {}) {
   const summary = {};
   if (current) summary.current = String(current).trim();
   if (latest) summary.latest = String(latest).trim();
@@ -52,7 +60,8 @@ function buildVersionSummary({ current, latest, currentSource, latestSource, rel
   if (latestSource) summary.latestSource = latestSource;
   if (releaseNotesUrl) summary.releaseNotesUrl = String(releaseNotesUrl);
   if (error) summary.error = String(error);
-  const cmp = summary.current && summary.latest ? compareVersions(summary.current, summary.latest) : null;
+  const cmp =
+    summary.current && summary.latest ? compareVersions(summary.current, summary.latest) : null;
   if (cmp != null) summary.updateAvailable = cmp < 0;
   return summary;
 }
@@ -84,9 +93,17 @@ async function fetchPackageLatest(id, sourceSpec, opts) {
     const json = await fetchJsonWithTimeout(opts.fetchImpl, sourceSpec.url, opts.timeoutMs);
     const latest = id === "hermes" ? hermesReleaseVersion(json) : json?.version;
     if (!latest) throw new Error("missing version");
-    return { latest: String(latest), source: sourceSpec.source, releaseNotesUrl: sourceSpec.releaseNotesUrl };
+    return {
+      latest: String(latest),
+      source: sourceSpec.source,
+      releaseNotesUrl: sourceSpec.releaseNotesUrl,
+    };
   } catch (err) {
-    return { source: sourceSpec.source, releaseNotesUrl: sourceSpec.releaseNotesUrl, error: err?.message || String(err) };
+    return {
+      source: sourceSpec.source,
+      releaseNotesUrl: sourceSpec.releaseNotesUrl,
+      error: err?.message || String(err),
+    };
   }
 }
 

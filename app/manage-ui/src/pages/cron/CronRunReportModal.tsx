@@ -19,7 +19,12 @@ import ManagedRunFiles from "../agents/ManagedRunFiles";
 import styles from "./CronRunReportModal.module.css";
 
 // 图标与导航图标同一语言：1.2 描边、圆头圆角，32 盒子里约 14px 的字形。
-const ICON_STROKE = { stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+const ICON_STROKE = {
+  stroke: "currentColor",
+  strokeWidth: 1.2,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+};
 
 function ChatGlyph() {
   return (
@@ -66,13 +71,20 @@ function RerunButton({ jobId, backendId, onTriggered }: CronRerun & { backendId:
         toast.info(t("notif.cronUnavailable"));
         return;
       }
-      if (cronForceRunResumesPaused(backends.find((backend) => backend.id === backendId), job)) {
+      if (
+        cronForceRunResumesPaused(
+          backends.find((backend) => backend.id === backendId),
+          job,
+        )
+      ) {
         toast.info(t("cron.rerunPaused"));
         return;
       }
       await measureTelemetry("cron_run", backendId, () => runCronJob(jobId, "force"));
       toast.success(t("cron.rerunRequested"));
-      await onTriggered().catch(() => { /* The page handles its refresh errors. */ });
+      await onTriggered().catch(() => {
+        /* The page handles its refresh errors. */
+      });
     } catch (error) {
       toast.error(translateGatewayError(error instanceof Error ? error.message : String(error), t));
     } finally {
@@ -82,9 +94,18 @@ function RerunButton({ jobId, backendId, onTriggered }: CronRerun & { backendId:
   };
 
   return (
-    <button type="button" className={`${styles.iconBtn} ${styles.rerunBtn}`} onClick={() => void rerun()}
-      disabled={submitting} aria-busy={submitting || undefined} aria-label={label} title={label}>
-      {submitting ? <span className="ui-activity-indicator" aria-hidden="true" /> : (
+    <button
+      type="button"
+      className={`${styles.iconBtn} ${styles.rerunBtn}`}
+      onClick={() => void rerun()}
+      disabled={submitting}
+      aria-busy={submitting || undefined}
+      aria-label={label}
+      title={label}
+    >
+      {submitting ? (
+        <span className="ui-activity-indicator" aria-hidden="true" />
+      ) : (
         <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
           <path
             d="M10.5 11.4C10.5 9.6 11.8 8.9 13.4 9.8L21.8 14.55C23.3 15.4 23.3 16.6 21.8 17.45L13.4 22.2C11.8 23.1 10.5 22.4 10.5 20.6Z"
@@ -124,7 +145,10 @@ export default function CronRunReportModal({
   backendId?: string;
   runId?: string;
   agentName?: string;
-  run?: Pick<CronRun, "status" | "summary" | "startedAt" | "finishedAt" | "durationMs" | "scheduleRecovery"> | null;
+  run?: Pick<
+    CronRun,
+    "status" | "summary" | "startedAt" | "finishedAt" | "durationMs" | "scheduleRecovery"
+  > | null;
   // 这次运行用的模型；页面负责回退（任务配置 / 默认模型文案），缺省显示「—」。
   model?: string;
   children: ReactNode;
@@ -140,14 +164,23 @@ export default function CronRunReportModal({
   const recovery = run?.scheduleRecovery;
   const expired = recovery?.reason === "expired";
   const catchUp = recovery?.reason === "catch-up" ? recovery : undefined;
-  const missedSchedule = expired || recovery?.reason === "missed" || isCronMisfireSkipped(backendId, run);
-  const time = formatCronTime(missedSchedule ? recovery?.scheduledAt ?? run?.startedAt
-    : catchUp ? catchUp.startedAt : run?.startedAt, locale);
+  const missedSchedule =
+    expired || recovery?.reason === "missed" || isCronMisfireSkipped(backendId, run);
+  const time = formatCronTime(
+    missedSchedule
+      ? (recovery?.scheduledAt ?? run?.startedAt)
+      : catchUp
+        ? catchUp.startedAt
+        : run?.startedAt,
+    locale,
+  );
   const skippedAt = missedSchedule ? formatCronTime(run?.finishedAt, locale) : undefined;
   const earlierMisses = recovery?.countCapped
     ? t("cron.runEarlierMissesCapped")
     : recovery?.coalescedCount
-      ? t(catchUp ? "cron.runEarlierCoalesced" : "cron.runEarlierMisses", { count: recovery.coalescedCount })
+      ? t(catchUp ? "cron.runEarlierCoalesced" : "cron.runEarlierMisses", {
+          count: recovery.coalescedCount,
+        })
       : "";
   const displayModel = missedSchedule ? undefined : model;
   const timeClass = missedSchedule ? styles.missedRunTime : undefined;
@@ -157,16 +190,27 @@ export default function CronRunReportModal({
   const actions = (
     <>
       {!missedSchedule && chatAction && (
-        <button type="button" className={styles.iconBtn} onClick={chatAction}
-          aria-label={chatLabel} title={chatLabel}>
+        <button
+          type="button"
+          className={styles.iconBtn}
+          onClick={chatAction}
+          aria-label={chatLabel}
+          title={chatLabel}
+        >
           <ChatGlyph />
         </button>
       )}
       {failed && !missedSchedule && backendId && rerun?.jobId && (
         <RerunButton key={rerun.jobId} {...rerun} backendId={backendId} />
       )}
-      <button type="button" className={styles.iconBtn} onClick={onEdit} disabled={editDisabled}
-        aria-label={t("common.edit")} title={t("common.edit")}>
+      <button
+        type="button"
+        className={styles.iconBtn}
+        onClick={onEdit}
+        disabled={editDisabled}
+        aria-label={t("common.edit")}
+        title={t("common.edit")}
+      >
         <EditGlyph />
       </button>
     </>
@@ -190,10 +234,22 @@ export default function CronRunReportModal({
               <AgentAvatar agentId={agentId} className={styles.avatar} />
               <span className={styles.ellipsis}>{agentName || agentId}</span>
             </span>
-          ) : "—"}
+          ) : (
+            "—"
+          )}
         </dd>
-        <dt>{t(missedSchedule ? "cron.runScheduledAt" : catchUp ? "cron.runStartedAt" : "dashboard.timeLabel")}</dt>
-        <dd className={timeClass} title={missedSchedule ? time : undefined}>{time}</dd>
+        <dt>
+          {t(
+            missedSchedule
+              ? "cron.runScheduledAt"
+              : catchUp
+                ? "cron.runStartedAt"
+                : "dashboard.timeLabel",
+          )}
+        </dt>
+        <dd className={timeClass} title={missedSchedule ? time : undefined}>
+          {time}
+        </dd>
         <dt>{t("dashboard.modelLabel")}</dt>
         <dd title={displayModel}>{displayModel || "—"}</dd>
         <dt>{t(missedSchedule ? "cron.runSkippedAt" : "dashboard.durationLabel")}</dt>
@@ -204,7 +260,9 @@ export default function CronRunReportModal({
       <section className={styles.card}>
         {missedSchedule ? (
           <>
-            <h4 className={styles.cardLabel}>{t(expired ? "cron.resultExpired" : "cron.resultSkipped")}</h4>
+            <h4 className={styles.cardLabel}>
+              {t(expired ? "cron.resultExpired" : "cron.resultSkipped")}
+            </h4>
             <p data-selectable-text>
               {time !== "—" && `${t("cron.misfireScheduledFor", { time })} `}
               {t(expired ? "cron.misfireExpiredMessage" : "cron.misfireSkippedMessage")}
@@ -213,12 +271,16 @@ export default function CronRunReportModal({
           </>
         ) : (
           <>
-            {catchUp && <ReportNote>
-              {t("cron.runCatchUp", { time: formatCronTime(catchUp.scheduledAt, locale) })}
-              {earlierMisses && ` · ${earlierMisses}`}
-            </ReportNote>}
+            {catchUp && (
+              <ReportNote>
+                {t("cron.runCatchUp", { time: formatCronTime(catchUp.scheduledAt, locale) })}
+                {earlierMisses && ` · ${earlierMisses}`}
+              </ReportNote>
+            )}
             {children}
-            {open && backendId && agentId && runId && <ManagedRunFiles backend={backendId} agentId={agentId} runId={runId} />}
+            {open && backendId && agentId && runId && (
+              <ManagedRunFiles backend={backendId} agentId={agentId} runId={runId} />
+            )}
           </>
         )}
       </section>
@@ -228,13 +290,20 @@ export default function CronRunReportModal({
 
 // 正文卡里的提示行：默认灰色说明；error 为红色错误原因。
 export function ReportNote({ children, error }: { children: ReactNode; error?: boolean }) {
-  return <p className={error ? styles.error : styles.note} data-selectable-text={error || undefined}>{children}</p>;
+  return (
+    <p className={error ? styles.error : styles.note} data-selectable-text={error || undefined}>
+      {children}
+    </p>
+  );
 }
 
 // 红色背景只看这次执行本身是否失败。OpenClaw 在「必需投递」失败时也会把
 // completionStatus 记成 failed，但正文已经产出，不能整窗标红；投递失败由正文卡
 // 顶部的提示行说明。没有执行状态时才退回 completionStatus。
-export function runExecutionFailed(status?: string | null, completionStatus?: string | null): boolean {
+export function runExecutionFailed(
+  status?: string | null,
+  completionStatus?: string | null,
+): boolean {
   const value = status || completionStatus;
   return value === "error" || value === "failed";
 }

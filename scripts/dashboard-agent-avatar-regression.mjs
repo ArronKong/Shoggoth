@@ -20,16 +20,31 @@ const ts = uiRequire("typescript");
 const React = uiRequire("react");
 const { create, act } = uiRequire("react-test-renderer");
 const source = ts.createSourceFile(feedPath, feed, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const component = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "ActivityAgentAvatar");
+const component = source.statements.find(
+  (node) => ts.isFunctionDeclaration(node) && node.name?.text === "ActivityAgentAvatar",
+);
 assert.ok(component, "ActivityFeed must define its agent avatar");
-const compiled = ts.transpileModule(`import React from "react";\nexport ${component.getText(source)}`, {
-  compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-}).outputText;
+const compiled = ts.transpileModule(
+  `import React from "react";\nexport ${component.getText(source)}`,
+  {
+    compilerOptions: {
+      jsx: ts.JsxEmit.React,
+      module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
+    },
+  },
+).outputText;
 const module = { exports: {} };
-vm.runInNewContext(compiled, {
-  module, exports: module.exports, require: uiRequire,
-  AgentAvatarView: avatarModule.default,
-}, { filename: feedPath });
+vm.runInNewContext(
+  compiled,
+  {
+    module,
+    exports: module.exports,
+    require: uiRequire,
+    AgentAvatarView: avatarModule.default,
+  },
+  { filename: feedPath },
+);
 for (const props of [
   { agentId: "stable/id", displayName: "Alice" },
   { agentId: "stable/id", displayName: "中文助理" },
@@ -52,10 +67,15 @@ for (const props of [
     }
     assert.equal(rendered.root.findAllByType("img").length, 0);
     assert.equal(avatar.props["data-initial"], undefined, "failed images contain no letters");
-  } finally { rendered.unmount(); }
+  } finally {
+    rendered.unmount();
+  }
 }
 
 // 头像尺寸应在活动行中稳定占位，并裁切成圆形，避免长列表出现布局跳动。
-assert.match(css, /\.dash-run-agent-avatar\s*\{[\s\S]*?width:\s*20px;[\s\S]*?height:\s*20px;[\s\S]*?border-radius:\s*50%;/);
+assert.match(
+  css,
+  /\.dash-run-agent-avatar\s*\{[\s\S]*?width:\s*20px;[\s\S]*?height:\s*20px;[\s\S]*?border-radius:\s*50%;/,
+);
 
 console.log("dashboard agent avatar regression: PASS");

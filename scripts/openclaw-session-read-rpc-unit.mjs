@@ -18,32 +18,34 @@ function createBackend(respond) {
   const { backend, calls } = createBackend((method) => {
     if (method === "sessions.list") {
       return {
-        sessions: [
-          { key: "agent:main:one" },
-          { key: "agent:main:two" },
-        ],
+        sessions: [{ key: "agent:main:one" }, { key: "agent:main:two" }],
       };
     }
     if (method === "sessions.search") {
       return {
         indexing: true,
         truncated: true,
-        results: [{
-          sessionKey: "agent:main:two",
-          sessionId: "session-2",
-          messageId: "message-9",
-          role: "assistant",
-          timestamp: 1234,
-          snippet: "needle in a reply",
-          score: 0.91,
-        }],
+        results: [
+          {
+            sessionKey: "agent:main:two",
+            sessionId: "session-2",
+            messageId: "message-9",
+            role: "assistant",
+            timestamp: 1234,
+            snippet: "needle in a reply",
+            score: 0.91,
+          },
+        ],
       };
     }
     throw new Error(`unexpected method ${method}`);
   });
 
   const result = await backend.searchChat("main", " needle ", { limit: 25 });
-  assert.deepEqual(calls.map((call) => call.method), ["sessions.list", "sessions.search"]);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["sessions.list", "sessions.search"],
+  );
   assert.deepEqual(calls[0].params, {
     agentId: "main",
     configuredAgentsOnly: true,
@@ -59,33 +61,48 @@ function createBackend(respond) {
     supported: true,
     indexing: true,
     truncated: true,
-    results: [{
-      key: "agent:main:two",
-      sessionId: "session-2",
-      messageId: "message-9",
-      role: "assistant",
-      ts: 1234,
-      snippet: "needle in a reply",
-      score: 0.91,
-    }],
+    results: [
+      {
+        key: "agent:main:two",
+        sessionId: "session-2",
+        messageId: "message-9",
+        role: "assistant",
+        ts: 1234,
+        snippet: "needle in a reply",
+        score: 0.91,
+      },
+    ],
   });
 }
 
 {
   const hidden = ["agent:main:group-current", "agent:main:group-retired"];
   const { backend, calls } = createBackend((method, params) => {
-    if (method === "sessions.list") return { sessions: [...hidden, "agent:main:direct"].map((key) => ({ key })) };
+    if (method === "sessions.list")
+      return { sessions: [...hidden, "agent:main:direct"].map((key) => ({ key })) };
     if (method === "sessions.search") {
-      assert.deepEqual(params.sessionKeys, ["agent:main:direct"], "exclude before the Gateway's 25-hit cap");
-      return { results: [
-        { sessionKey: hidden[0], snippet: "must stay hidden", score: 1 },
-        { sessionKey: "agent:main:direct", snippet: "visible", score: 0.5 },
-      ] };
+      assert.deepEqual(
+        params.sessionKeys,
+        ["agent:main:direct"],
+        "exclude before the Gateway's 25-hit cap",
+      );
+      return {
+        results: [
+          { sessionKey: hidden[0], snippet: "must stay hidden", score: 1 },
+          { sessionKey: "agent:main:direct", snippet: "visible", score: 0.5 },
+        ],
+      };
     }
     throw new Error(`unexpected method ${method}`);
   });
-  const result = await backend.searchChat("main", "needle", { limit: 1, excludeSessionKeys: hidden });
-  assert.deepEqual(result.results.map((hit) => hit.key), ["agent:main:direct"]);
+  const result = await backend.searchChat("main", "needle", {
+    limit: 1,
+    excludeSessionKeys: hidden,
+  });
+  assert.deepEqual(
+    result.results.map((hit) => hit.key),
+    ["agent:main:direct"],
+  );
   assert.equal(calls.length, 2);
 }
 
@@ -95,7 +112,10 @@ function createBackend(respond) {
     throw new Error(`unexpected method ${method}`);
   });
   const result = await backend.searchChat("main", "nothing");
-  assert.deepEqual(calls.map((call) => call.method), ["sessions.list"]);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["sessions.list"],
+  );
   assert.deepEqual(result, { supported: true, results: [] });
 }
 
@@ -106,13 +126,15 @@ function createBackend(respond) {
     if (method === "sessions.search") {
       const index = Number(String(params.sessionKeys[0]).split(":").pop());
       return {
-        results: [{
-          sessionKey: params.sessionKeys[0],
-          role: "user",
-          timestamp: index,
-          snippet: `hit ${index}`,
-          score: index === 200 ? 1 : 0.5,
-        }],
+        results: [
+          {
+            sessionKey: params.sessionKeys[0],
+            role: "user",
+            timestamp: index,
+            snippet: `hit ${index}`,
+            score: index === 200 ? 1 : 0.5,
+          },
+        ],
       };
     }
     throw new Error(`unexpected method ${method}`);
@@ -120,7 +142,10 @@ function createBackend(respond) {
   const result = await backend.searchChat("main", ` ${"x".repeat(5000)} `, { limit: 999 });
   const searches = calls.filter((call) => call.method === "sessions.search");
   assert.equal(searches.length, 2);
-  assert.deepEqual(searches.map((call) => call.params.sessionKeys.length), [200, 1]);
+  assert.deepEqual(
+    searches.map((call) => call.params.sessionKeys.length),
+    [200, 1],
+  );
   assert.ok(searches.every((call) => call.params.limit === 25));
   assert.ok(searches.every((call) => call.params.query.length === 4096));
   assert.equal(result.results[0].key, "agent:main:200");
@@ -131,14 +156,16 @@ function createBackend(respond) {
     assert.equal(method, "sessions.preview");
     return {
       ts: 999,
-      previews: [{
-        key: "agent:main:one",
-        status: "ok",
-        items: [
-          { role: "user", text: "first question" },
-          { role: "assistant", text: "short answer" },
-        ],
-      }],
+      previews: [
+        {
+          key: "agent:main:one",
+          status: "ok",
+          items: [
+            { role: "user", text: "first question" },
+            { role: "assistant", text: "short answer" },
+          ],
+        },
+      ],
     };
   });
   const result = await backend.getSessionPreview("main", "agent:main:one", { limit: 30 });

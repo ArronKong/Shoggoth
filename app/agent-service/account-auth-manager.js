@@ -7,7 +7,12 @@ const { serviceError } = require("./security");
 
 const ACTIVE_STATUSES = new Set(["starting", "waiting", "canceling"]);
 const TERMINAL_STATUSES = new Set([
-  "succeeded", "failed", "canceled", "timed_out", "interrupted", "unknown",
+  "succeeded",
+  "failed",
+  "canceled",
+  "timed_out",
+  "interrupted",
+  "unknown",
 ]);
 const MODES = new Set(["browser", "deviceCode"]);
 const DEFAULT_LOGIN_TIMEOUT_MS = 60 * 60 * 1000;
@@ -20,28 +25,37 @@ function authError(code, message) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function assertProfile(runtimeProfileId) {
-  try { assertRuntimeProfileId(runtimeProfileId); } catch {
+  try {
+    assertRuntimeProfileId(runtimeProfileId);
+  } catch {
     throw authError("AUTH_PARAMS_INVALID", "Account auth parameters are invalid");
   }
 }
 
 function assertAccount(runtimeAccountId) {
-  if (typeof runtimeAccountId !== "string"
-    || !RUNTIME_ACCOUNT_ID_PATTERN.test(runtimeAccountId)) {
+  if (typeof runtimeAccountId !== "string" || !RUNTIME_ACCOUNT_ID_PATTERN.test(runtimeAccountId)) {
     throw authError("AUTH_PARAMS_INVALID", "Account auth parameters are invalid");
   }
 }
 
 function stableAccountRead(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || typeof value.requiresOpenaiAuth !== "boolean") {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    typeof value.requiresOpenaiAuth !== "boolean"
+  ) {
     throw authError("AUTH_ACCOUNT_RESPONSE_INVALID", "Codex account response is invalid");
   }
   const raw = value.account;
@@ -51,9 +65,11 @@ function stableAccountRead(value) {
   }
   if (raw.type === "chatgpt") {
     const result = { type: "chatgpt" };
-    if (typeof raw.planType === "string" && raw.planType.length <= 64) result.planType = raw.planType;
+    if (typeof raw.planType === "string" && raw.planType.length <= 64)
+      result.planType = raw.planType;
     return {
-      account: result, requiresOpenaiAuth: value.requiresOpenaiAuth,
+      account: result,
+      requiresOpenaiAuth: value.requiresOpenaiAuth,
       ...(value.authSource === "native-codex" ? { authSource: "native-codex" } : {}),
     };
   }
@@ -88,52 +104,69 @@ function loginSummary(session) {
 
 class AccountAuthManager {
   constructor(options = {}) {
-    const runtimeManager = options.runtimeManager || (options.runtimePool && {
-      acquire: ({ runtimeProfileId }) => options.runtimePool.get(runtimeProfileId),
-      stop: ({ runtimeProfileId }) => options.runtimePool.stop(runtimeProfileId),
-    });
-    if (!options.stateStore || !runtimeManager
-      || typeof runtimeManager.acquire !== "function" || typeof runtimeManager.stop !== "function") {
+    const runtimeManager =
+      options.runtimeManager ||
+      (options.runtimePool && {
+        acquire: ({ runtimeProfileId }) => options.runtimePool.get(runtimeProfileId),
+        stop: ({ runtimeProfileId }) => options.runtimePool.stop(runtimeProfileId),
+      });
+    if (
+      !options.stateStore ||
+      !runtimeManager ||
+      typeof runtimeManager.acquire !== "function" ||
+      typeof runtimeManager.stop !== "function"
+    ) {
       throw authError("AUTH_MANAGER_OPTIONS_INVALID", "Account auth manager options are invalid");
     }
     const loginTimeoutMs = options.loginTimeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
-    if (!Number.isSafeInteger(loginTimeoutMs)
-      || loginTimeoutMs < MIN_LOGIN_TIMEOUT_MS || loginTimeoutMs > MAX_LOGIN_TIMEOUT_MS) {
+    if (
+      !Number.isSafeInteger(loginTimeoutMs) ||
+      loginTimeoutMs < MIN_LOGIN_TIMEOUT_MS ||
+      loginTimeoutMs > MAX_LOGIN_TIMEOUT_MS
+    ) {
       throw authError("AUTH_MANAGER_OPTIONS_INVALID", "Account auth manager options are invalid");
     }
     this.stateStore = options.stateStore;
     this.runtimeManager = runtimeManager;
-    this.resolveRuntimeAccountBinding = options.resolveRuntimeAccountBinding
-      || ((runtimeAccountId) => ({
+    this.resolveRuntimeAccountBinding =
+      options.resolveRuntimeAccountBinding ||
+      ((runtimeAccountId) => ({
         runtime: "codex",
         runtimeProfileId: runtimeAccountId,
         runtimeAccountId,
       }));
-    this.resolveProfileAuthBinding = options.resolveProfileAuthBinding
-      || options.resolveRuntimeBinding
-      || ((runtimeProfileId) => ({
+    this.resolveProfileAuthBinding =
+      options.resolveProfileAuthBinding ||
+      options.resolveRuntimeBinding ||
+      ((runtimeProfileId) => ({
         runtime: "codex",
         runtimeProfileId,
         runtimeAccountId: runtimeProfileId,
       }));
-    if (typeof this.resolveRuntimeAccountBinding !== "function"
-      || typeof this.resolveProfileAuthBinding !== "function") {
+    if (
+      typeof this.resolveRuntimeAccountBinding !== "function" ||
+      typeof this.resolveProfileAuthBinding !== "function"
+    ) {
       throw authError("AUTH_MANAGER_OPTIONS_INVALID", "Account auth manager options are invalid");
     }
-    if (options.runtimeAccountAdmission !== undefined
-      && (!options.runtimeAccountAdmission
-        || ["beginMutation", "finishMutation", "cancelMutation"].some(
+    if (
+      options.runtimeAccountAdmission !== undefined &&
+      (!options.runtimeAccountAdmission ||
+        ["beginMutation", "finishMutation", "cancelMutation"].some(
           (method) => typeof options.runtimeAccountAdmission[method] !== "function",
-        ))) {
+        ))
+    ) {
       throw authError("AUTH_MANAGER_OPTIONS_INVALID", "Account auth manager options are invalid");
     }
-    if (options.invalidateRuntimeAccount !== undefined
-      && typeof options.invalidateRuntimeAccount !== "function") {
+    if (
+      options.invalidateRuntimeAccount !== undefined &&
+      typeof options.invalidateRuntimeAccount !== "function"
+    ) {
       throw authError("AUTH_MANAGER_OPTIONS_INVALID", "Account auth manager options are invalid");
     }
     this.runtimeAccountAdmission = options.runtimeAccountAdmission || null;
-    this.invalidateRuntimeAccount = options.invalidateRuntimeAccount
-      || (({ binding }) => this.runtimeManager.stop(binding));
+    this.invalidateRuntimeAccount =
+      options.invalidateRuntimeAccount || (({ binding }) => this.runtimeManager.stop(binding));
     this.now = options.now || Date.now;
     this.randomUUID = options.randomUUID || crypto.randomUUID;
     this.loginTimeoutMs = loginTimeoutMs;
@@ -174,8 +207,10 @@ class AccountAuthManager {
 
   async readQuota(input) {
     const scoped = input?.includeQuotaScope === true;
-    const { binding, runtimeAccountId } = this.#accountContext(input,
-      ["runtimeAccountId", ...(scoped ? ["includeQuotaScope"] : [])]);
+    const { binding, runtimeAccountId } = this.#accountContext(input, [
+      "runtimeAccountId",
+      ...(scoped ? ["includeQuotaScope"] : []),
+    ]);
     const generation = this.generation;
     const admission = () => this.runtimeAccountAdmission?.read?.(runtimeAccountId);
     const before = admission();
@@ -184,8 +219,12 @@ class AccountAuthManager {
     this.#assertGeneration(generation);
     const isCurrent = () => {
       const current = admission();
-      return !current?.mutationActive && before?.generation === current?.generation
-        && this.#resolvedAccountContext(runtimeAccountId).binding.runtimeProfileId === binding.runtimeProfileId;
+      return (
+        !current?.mutationActive &&
+        before?.generation === current?.generation &&
+        this.#resolvedAccountContext(runtimeAccountId).binding.runtimeProfileId ===
+          binding.runtimeProfileId
+      );
     };
     if (!isCurrent()) return { status: "unavailable" };
     if (typeof host.accountQuotaRead !== "function") return { status: "unsupported" };
@@ -300,8 +339,10 @@ class AccountAuthManager {
       if (this.stateStore.get(context.runtimeAccountId)?.status === "timed_out") {
         throw authError("AUTH_LOGIN_TIMEOUT", "Account login timed out");
       }
-      if (error?.code === "AUTH_LOGIN_CANCELED"
-        || this.stateStore.get(context.runtimeAccountId)?.status === "canceled") {
+      if (
+        error?.code === "AUTH_LOGIN_CANCELED" ||
+        this.stateStore.get(context.runtimeAccountId)?.status === "canceled"
+      ) {
         throw authError("AUTH_LOGIN_CANCELED", "Account login was canceled");
       }
       this.#finish(context.runtimeAccountId, "failed", "LOGIN_START_FAILED");
@@ -335,7 +376,11 @@ class AccountAuthManager {
       return { requestId: saved.requestId, status: saved.status };
     }
     const entry = this.active.get(context.runtimeAccountId);
-    if (!entry || entry.session.requestId !== requestId || !ACTIVE_STATUSES.has(entry.session.status)) {
+    if (
+      !entry ||
+      entry.session.requestId !== requestId ||
+      !ACTIVE_STATUSES.has(entry.session.status)
+    ) {
       throw authError("AUTH_LOGIN_NOT_ACTIVE", "Account login request is not active");
     }
     const terminal = await this.#convergeCancellation(
@@ -399,16 +444,23 @@ class AccountAuthManager {
       const errors = this.poisonError ? [this.poisonError] : [];
       try {
         for (const runtimeAccountId of [...this.active.keys()]) {
-          try { this.#finish(runtimeAccountId, "interrupted", "SERVICE_STOPPED", false); } catch (error) {
+          try {
+            this.#finish(runtimeAccountId, "interrupted", "SERVICE_STOPPED", false);
+          } catch (error) {
             errors.push(error);
           }
         }
       } finally {
         for (const [runtimeAccountId, entry] of [...this.active.entries()]) {
-          try { this.#cleanup(entry); } catch (error) { errors.push(error); }
+          try {
+            this.#cleanup(entry);
+          } catch (error) {
+            errors.push(error);
+          }
           this.active.delete(runtimeAccountId);
         }
-        for (const runtimeAccountId of [...this.bindings.keys()]) this.#unbindHost(runtimeAccountId);
+        for (const runtimeAccountId of [...this.bindings.keys()])
+          this.#unbindHost(runtimeAccountId);
       }
       const pending = await Promise.allSettled([...this.pendingInvalidations]);
       for (const result of pending) {
@@ -428,7 +480,8 @@ class AccountAuthManager {
 
   #accountContext(value, fields) {
     this.#assertOpen();
-    if (!exactObject(value, fields)) throw authError("AUTH_PARAMS_INVALID", "Account auth parameters are invalid");
+    if (!exactObject(value, fields))
+      throw authError("AUTH_PARAMS_INVALID", "Account auth parameters are invalid");
     assertAccount(value.runtimeAccountId);
     return this.#resolvedAccountContext(value.runtimeAccountId);
   }
@@ -438,17 +491,24 @@ class AccountAuthManager {
     try {
       binding = runtimeBinding(this.resolveRuntimeAccountBinding(runtimeAccountId));
     } catch {
-      throw authError("AUTH_ACCOUNT_BINDING_INVALID", "Account auth RuntimeAccount binding is invalid");
+      throw authError(
+        "AUTH_ACCOUNT_BINDING_INVALID",
+        "Account auth RuntimeAccount binding is invalid",
+      );
     }
     if (binding.runtimeAccountId !== runtimeAccountId) {
-      throw authError("AUTH_ACCOUNT_BINDING_INVALID", "Account auth RuntimeAccount binding is invalid");
+      throw authError(
+        "AUTH_ACCOUNT_BINDING_INVALID",
+        "Account auth RuntimeAccount binding is invalid",
+      );
     }
     return { runtimeAccountId, binding };
   }
 
   #profileContext(value, fields) {
     this.#assertOpen();
-    if (!exactObject(value, fields)) throw authError("AUTH_PARAMS_INVALID", "Account auth parameters are invalid");
+    if (!exactObject(value, fields))
+      throw authError("AUTH_PARAMS_INVALID", "Account auth parameters are invalid");
     assertProfile(value.runtimeProfileId);
     let profileBinding;
     try {
@@ -509,7 +569,9 @@ class AccountAuthManager {
       this.#cleanup(entry);
       if (this.active.get(runtimeAccountId) === entry) this.active.delete(runtimeAccountId);
       if (persistenceSucceeded || !poisonOnFailure) {
-        try { this.runtimeAccountAdmission?.finishMutation(entry.mutation); } catch (error) {
+        try {
+          this.runtimeAccountAdmission?.finishMutation(entry.mutation);
+        } catch (error) {
           failure ||= poisonOnFailure ? this.#poison(error) : error;
         }
       }
@@ -528,10 +590,14 @@ class AccountAuthManager {
 
   #onAccountAuthEvent(runtimeAccountId, event) {
     const entry = this.active.get(runtimeAccountId);
-    if (!entry || event?.type !== "account_login"
-      || event.method !== "account/login/completed"
-      || typeof event.loginId !== "string"
-      || (event.status !== "succeeded" && event.status !== "failed")) return;
+    if (
+      !entry ||
+      event?.type !== "account_login" ||
+      event.method !== "account/login/completed" ||
+      typeof event.loginId !== "string" ||
+      (event.status !== "succeeded" && event.status !== "failed")
+    )
+      return;
     const completion = {
       loginId: event.loginId,
       status: event.status,
@@ -545,7 +611,9 @@ class AccountAuthManager {
       entry.earlyCompletions.set(event.loginId, completion);
       return;
     }
-    try { this.#applyCompletion(runtimeAccountId, completion); } catch {}
+    try {
+      this.#applyCompletion(runtimeAccountId, completion);
+    } catch {}
   }
 
   #refreshAccount(runtimeAccountId) {
@@ -556,17 +624,26 @@ class AccountAuthManager {
       .then(() => binding.host.accountRead({ refreshToken: false }))
       .then(stableAccountRead)
       .then((summary) => {
-        if (!this.opened || this.generation !== generation
-          || this.bindings.get(runtimeAccountId) !== binding) return;
-        try { this.onEvent({ type: "auth.updated", runtimeAccountId, ...summary }); } catch {}
+        if (
+          !this.opened ||
+          this.generation !== generation ||
+          this.bindings.get(runtimeAccountId) !== binding
+        )
+          return;
+        try {
+          this.onEvent({ type: "auth.updated", runtimeAccountId, ...summary });
+        } catch {}
       })
       .catch(() => {})
-      .finally(() => { binding.refreshPromise = null; });
+      .finally(() => {
+        binding.refreshPromise = null;
+      });
   }
 
   #applyCompletion(runtimeAccountId, completion) {
     const entry = this.active.get(runtimeAccountId);
-    if (!entry || entry.loginId !== completion.loginId || entry.session.status !== "waiting") return;
+    if (!entry || entry.loginId !== completion.loginId || entry.session.status !== "waiting")
+      return;
     if (completion.status === "failed") {
       this.#finish(runtimeAccountId, completion.status, completion.errorCode);
       return;
@@ -594,18 +671,22 @@ class AccountAuthManager {
   #invalidateCommittedAccount(input) {
     const invalidation = (async () => {
       try {
-        await this.invalidateRuntimeAccount(Object.freeze({
-          runtimeAccountId: input.runtimeAccountId,
-          binding: input.binding,
-          reason: input.reason,
-        }));
+        await this.invalidateRuntimeAccount(
+          Object.freeze({
+            runtimeAccountId: input.runtimeAccountId,
+            binding: input.binding,
+            reason: input.reason,
+          }),
+        );
         this.runtimeAccountAdmission?.finishMutation(input.mutation);
       } catch (error) {
         throw this.#poison(error);
       }
     })();
     this.pendingInvalidations.add(invalidation);
-    const forget = () => { this.pendingInvalidations.delete(invalidation); };
+    const forget = () => {
+      this.pendingInvalidations.delete(invalidation);
+    };
     invalidation.then(forget, forget);
     return invalidation;
   }
@@ -630,16 +711,18 @@ class AccountAuthManager {
       unsubscribeAccountAuth: null,
     };
     binding.unsubscribe = host.subscribe((event) => this.#onHostEvent(runtimeAccountId, event));
-    binding.unsubscribeAccountAuth = host.subscribeAccountAuth(
-      (event) => this.#onAccountAuthEvent(runtimeAccountId, event),
+    binding.unsubscribeAccountAuth = host.subscribeAccountAuth((event) =>
+      this.#onAccountAuthEvent(runtimeAccountId, event),
     );
     this.bindings.set(runtimeAccountId, binding);
     const termination = host.terminated.then(
       () => {
-        if (this.bindings.get(runtimeAccountId) === binding) this.#onHostTerminated(runtimeAccountId);
+        if (this.bindings.get(runtimeAccountId) === binding)
+          this.#onHostTerminated(runtimeAccountId);
       },
       () => {
-        if (this.bindings.get(runtimeAccountId) === binding) this.#onHostTerminated(runtimeAccountId);
+        if (this.bindings.get(runtimeAccountId) === binding)
+          this.#onHostTerminated(runtimeAccountId);
       },
     );
     termination.catch(() => {});
@@ -650,8 +733,12 @@ class AccountAuthManager {
     const binding = this.bindings.get(runtimeAccountId);
     if (!binding) return;
     this.bindings.delete(runtimeAccountId);
-    try { binding.unsubscribe?.(); } catch {}
-    try { binding.unsubscribeAccountAuth?.(); } catch {}
+    try {
+      binding.unsubscribe?.();
+    } catch {}
+    try {
+      binding.unsubscribeAccountAuth?.();
+    } catch {}
     binding.unsubscribe = null;
     binding.unsubscribeAccountAuth = null;
     binding.refreshPromise = null;
@@ -661,12 +748,7 @@ class AccountAuthManager {
     const entry = this.active.get(runtimeAccountId);
     if (!entry) return;
     if (entry.session.status === "starting") {
-      await this.#convergeCancellation(
-        runtimeAccountId,
-        "timed_out",
-        "LOGIN_START_TIMEOUT",
-        false,
-      );
+      await this.#convergeCancellation(runtimeAccountId, "timed_out", "LOGIN_START_TIMEOUT", false);
       return;
     }
     if (entry.session.status !== "waiting" && entry.session.status !== "canceling") return;
@@ -686,17 +768,23 @@ class AccountAuthManager {
       let cleanupError = null;
       try {
         if (hadLoginId) {
-          try { await entry.host.accountLoginCancel({ loginId: entry.loginId }); } catch { cancelFailed = true; }
+          try {
+            await entry.host.accountLoginCancel({ loginId: entry.loginId });
+          } catch {
+            cancelFailed = true;
+          }
         }
         if (cancelFailed && failOnCancelError) {
-          terminal = this.#finish(runtimeAccountId, "unknown", "CANCEL_STATUS_UNKNOWN")
-            || this.stateStore.get(runtimeAccountId);
+          terminal =
+            this.#finish(runtimeAccountId, "unknown", "CANCEL_STATUS_UNKNOWN") ||
+            this.stateStore.get(runtimeAccountId);
           if (terminal?.status !== "interrupted") {
             primaryError = authError("AUTH_CANCEL_FAILED", "Account login cancellation failed");
           }
         } else {
-          terminal = this.#finish(runtimeAccountId, targetStatus, errorCode)
-            || this.stateStore.get(runtimeAccountId);
+          terminal =
+            this.#finish(runtimeAccountId, targetStatus, errorCode) ||
+            this.stateStore.get(runtimeAccountId);
         }
       } catch (error) {
         primaryError = error;
@@ -710,10 +798,7 @@ class AccountAuthManager {
       }
 
       if (primaryError && cleanupError) {
-        const aggregate = new AggregateError(
-          [primaryError, cleanupError],
-          primaryError.message,
-        );
+        const aggregate = new AggregateError([primaryError, cleanupError], primaryError.message);
         aggregate.code = primaryError.code || "AUTH_CANCEL_FAILED";
         throw aggregate;
       }

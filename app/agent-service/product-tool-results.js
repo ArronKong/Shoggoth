@@ -23,27 +23,45 @@ function keepsWholeResult(toolName) {
   // Device reads are bounded by their contract and must not create a helper
   // cache that remains readable after the device policy is revoked.
   if (/^apple_(?:calendar|reminders)_/u.test(toolName)) return true;
-  return toolName === "browser_tool_call" || toolName === "request_user_input" || toolName === "workspace_execute"
-    || toolName.startsWith("computer_") || toolName.startsWith("group_");
+  return (
+    toolName === "browser_tool_call" ||
+    toolName === "request_user_input" ||
+    toolName === "workspace_execute" ||
+    toolName.startsWith("computer_") ||
+    toolName.startsWith("group_")
+  );
 }
 
 const PRODUCT_RESULT_READ_DEFINITION = Object.freeze({
   name: PRODUCT_RESULT_READ,
-  description: "Read more of a large Shoggoth tool result using its resultRef and nextOffset. Each page returns up to 16000 characters and the next offset, or null at the end. If the reference expires, narrow a read-only lookup or inspect the original source or action receipt.",
-  inputSchema: Object.freeze({ type: "object", additionalProperties: false, required: ["resultRef", "offset"], properties: Object.freeze({
-    resultRef: Object.freeze({ type: "string", pattern: "^res-[0-9a-f]{24}$" }),
-    offset: Object.freeze({ type: "integer", minimum: 0 }),
-    length: Object.freeze({ type: "integer", minimum: 1, maximum: MAX_READ_CHARACTERS }),
-  }) }),
-  annotations: Object.freeze({ title: "Shoggoth tool result read", readOnlyHint: true, destructiveHint: false,
-    idempotentHint: true, openWorldHint: false }),
+  description:
+    "Read more of a large Shoggoth tool result using its resultRef and nextOffset. Each page returns up to 16000 characters and the next offset, or null at the end. If the reference expires, narrow a read-only lookup or inspect the original source or action receipt.",
+  inputSchema: Object.freeze({
+    type: "object",
+    additionalProperties: false,
+    required: ["resultRef", "offset"],
+    properties: Object.freeze({
+      resultRef: Object.freeze({ type: "string", pattern: "^res-[0-9a-f]{24}$" }),
+      offset: Object.freeze({ type: "integer", minimum: 0 }),
+      length: Object.freeze({ type: "integer", minimum: 1, maximum: MAX_READ_CHARACTERS }),
+    }),
+  }),
+  annotations: Object.freeze({
+    title: "Shoggoth tool result read",
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  }),
 });
 
 class ProductResultCache {
   #entries = new Map();
   #characters = 0;
 
-  constructor({ randomBytes = crypto.randomBytes } = {}) { this.randomBytes = randomBytes; }
+  constructor({ randomBytes = crypto.randomBytes } = {}) {
+    this.randomBytes = randomBytes;
+  }
 
   put(text) {
     if (text.length > MAX_CACHED_CHARACTERS) return null;
@@ -63,19 +81,30 @@ class ProductResultCache {
     if (text === undefined) return null;
     const start = Math.min(offset, text.length);
     const end = Math.min(text.length, start + length);
-    return { resultRef: ref, offset: start, text: text.slice(start, end), totalCharacters: text.length,
-      nextOffset: end < text.length ? end : null };
+    return {
+      resultRef: ref,
+      offset: start,
+      text: text.slice(start, end),
+      totalCharacters: text.length,
+      nextOffset: end < text.length ? end : null,
+    };
   }
 }
 
 function validReadArguments(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const keys = Object.keys(value);
-  return keys.every(key => ["resultRef", "offset", "length"].includes(key))
-    && typeof value.resultRef === "string" && REF_PATTERN.test(value.resultRef)
-    && Number.isSafeInteger(value.offset) && value.offset >= 0
-    && (value.length === undefined || (Number.isSafeInteger(value.length) && value.length >= 1
-      && value.length <= MAX_READ_CHARACTERS));
+  return (
+    keys.every((key) => ["resultRef", "offset", "length"].includes(key)) &&
+    typeof value.resultRef === "string" &&
+    REF_PATTERN.test(value.resultRef) &&
+    Number.isSafeInteger(value.offset) &&
+    value.offset >= 0 &&
+    (value.length === undefined ||
+      (Number.isSafeInteger(value.length) &&
+        value.length >= 1 &&
+        value.length <= MAX_READ_CHARACTERS))
+  );
 }
 
 // Returns a preview object for a large result, or null to keep it whole.
@@ -85,12 +114,34 @@ function pagedResult(cache, toolName, result) {
   if (text === undefined || Buffer.byteLength(text, "utf8") <= LARGE_RESULT_BYTES) return null;
   const resultRef = cache.put(text);
   const preview = text.slice(0, PREVIEW_CHARACTERS).replace(/[\uD800-\uDBFF]$/u, "");
-  if (!resultRef) return { truncated: true, tool: toolName, totalCharacters: text.length, preview, nextOffset: null,
-    note: "Output exceeded the page cache. Narrow the read-only search or read the original source or action receipt by range." };
-  return { truncated: true, tool: toolName, resultRef, totalCharacters: text.length,
-    preview, nextOffset: preview.length,
-    note: "Large result: this is the first part of its JSON text. Read the rest with product_result_read." };
+  if (!resultRef)
+    return {
+      truncated: true,
+      tool: toolName,
+      totalCharacters: text.length,
+      preview,
+      nextOffset: null,
+      note: "Output exceeded the page cache. Narrow the read-only search or read the original source or action receipt by range.",
+    };
+  return {
+    truncated: true,
+    tool: toolName,
+    resultRef,
+    totalCharacters: text.length,
+    preview,
+    nextOffset: preview.length,
+    note: "Large result: this is the first part of its JSON text. Read the rest with product_result_read.",
+  };
 }
 
-module.exports = { LARGE_RESULT_BYTES, PREVIEW_CHARACTERS, MAX_READ_CHARACTERS, PRODUCT_RESULT_READ,
-  PRODUCT_RESULT_READ_DEFINITION, ProductResultCache, keepsWholeResult, validReadArguments, pagedResult };
+module.exports = {
+  LARGE_RESULT_BYTES,
+  PREVIEW_CHARACTERS,
+  MAX_READ_CHARACTERS,
+  PRODUCT_RESULT_READ,
+  PRODUCT_RESULT_READ_DEFINITION,
+  ProductResultCache,
+  keepsWholeResult,
+  validReadArguments,
+  pagedResult,
+};

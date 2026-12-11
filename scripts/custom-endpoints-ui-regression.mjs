@@ -12,18 +12,9 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const uiRoot = path.join(root, "app/manage-ui");
 const viteBin = path.join(uiRoot, "node_modules/vite/bin/vite.js");
-const controllerPath = path.join(
-  uiRoot,
-  "src/pages/models/endpoint-controller.ts",
-);
-const panelPath = path.join(
-  uiRoot,
-  "src/pages/models/CustomEndpointsPanel.tsx",
-);
-const modalPath = path.join(
-  uiRoot,
-  "src/pages/models/EndpointModal.tsx",
-);
+const controllerPath = path.join(uiRoot, "src/pages/models/endpoint-controller.ts");
+const panelPath = path.join(uiRoot, "src/pages/models/CustomEndpointsPanel.tsx");
+const modalPath = path.join(uiRoot, "src/pages/models/EndpointModal.tsx");
 const requested = new Set(process.argv.slice(2));
 const knownFlags = new Set(["--controller", "--ui"]);
 const unknownFlags = [...requested].filter((flag) => !knownFlags.has(flag));
@@ -71,19 +62,10 @@ function assertControllerSource(controller) {
     /createEndpointMutationSession/,
     "缺少稳定 root operation/session helper",
   );
-  assert.match(
-    controller,
-    /isEndpointMutationComplete/,
-    "缺少纯 outcome 完成门",
-  );
-  assert.match(
-    controller,
-    /createHermesEndpointController/,
-    "缺少 Hermes REST controller 适配器",
-  );
-  const safeReference = controller.match(
-    /export (?:type|interface) EndpointSafeReference\b[\s\S]*?\n\}/,
-  )?.[0] ?? "";
+  assert.match(controller, /isEndpointMutationComplete/, "缺少纯 outcome 完成门");
+  assert.match(controller, /createHermesEndpointController/, "缺少 Hermes REST controller 适配器");
+  const safeReference =
+    controller.match(/export (?:type|interface) EndpointSafeReference\b[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(safeReference, /\bstore\s*:/, "安全引用缺少 store");
   for (const key of ["referenceKey", "scope", "agent", "profile"]) {
     assert.match(safeReference, new RegExp(`\\b${key}\\?\\s*:`), `安全引用缺少 ${key}`);
@@ -106,11 +88,7 @@ function assertUiSource(panel, modal) {
     /import\s*\{[^}]*\b(?:listCustomEndpoints|deleteCustomEndpoint)\b[^}]*\}\s*from\s*["'][^"']*api\/client["']/s,
     "Panel 不得直接调用 endpoint list/delete API",
   );
-  assert.match(
-    modal,
-    /controller:\s*EndpointController/,
-    "EndpointModal 尚未接收 controller",
-  );
+  assert.match(modal, /controller:\s*EndpointController/, "EndpointModal 尚未接收 controller");
   assert.doesNotMatch(
     modal,
     /import\s*\{[^}]*\b(?:saveCustomEndpoint|validateCustomEndpoint)\b[^}]*\}\s*from\s*["'][^"']*api\/client["']/s,
@@ -129,7 +107,11 @@ function assertUiSource(panel, modal) {
   assert.match(panel, /mutationEpoch/, "Panel 删除必须忽略 controller 切换后的迟到响应");
   assert.match(panel, /deleteRecovery/, "整端点删除恢复必须保留原 session/operation id");
   assert.match(panel, /controller\.retry\(session\)/, "整端点删除必须复用原 session 重试");
-  assert.match(panel, /disabled=\{Boolean\(deleteRecovery\)(?:\s*\|\||\})/, "删除恢复期间必须禁用端点编辑");
+  assert.match(
+    panel,
+    /disabled=\{Boolean\(deleteRecovery\)(?:\s*\|\||\})/,
+    "删除恢复期间必须禁用端点编辑",
+  );
   assert.match(modal, /controller\.release/, "关闭或完成后必须释放冻结计划和密钥");
 }
 
@@ -495,13 +477,17 @@ async function runUiRuntime() {
       const createRoot = ReactDomModule.createRoot ?? ReactDomModule.default?.createRoot;
       const ReactDomCore = await import("/node_modules/.vite/deps/react-dom.js");
       const flushSync = ReactDomCore.flushSync ?? ReactDomCore.default?.flushSync;
-      const [{ default: CustomEndpointsPanel }, { default: EndpointModal }, { UiProvider }, i18nModule] =
-        await Promise.all([
-          import("/src/pages/models/CustomEndpointsPanel.tsx"),
-          import("/src/pages/models/EndpointModal.tsx"),
-          import("/src/components/ui.tsx"),
-          import("/src/i18n/index.ts"),
-        ]);
+      const [
+        { default: CustomEndpointsPanel },
+        { default: EndpointModal },
+        { UiProvider },
+        i18nModule,
+      ] = await Promise.all([
+        import("/src/pages/models/CustomEndpointsPanel.tsx"),
+        import("/src/pages/models/EndpointModal.tsx"),
+        import("/src/components/ui.tsx"),
+        import("/src/i18n/index.ts"),
+      ]);
       await i18nModule.default.changeLanguage("en");
 
       const waitFor = async (predicate, message, timeout = 2_500) => {
@@ -559,15 +545,17 @@ async function runUiRuntime() {
       };
       const clickButton = (label) => {
         const button = [...document.querySelectorAll("button")].find(
-          (item) => (item.getAttribute("aria-label") || item.textContent?.trim()) === label || item.title === label,
+          (item) =>
+            (item.getAttribute("aria-label") || item.textContent?.trim()) === label ||
+            item.title === label,
         );
         if (!button) throw new Error(`missing button: ${label}`);
         button.click();
         return button;
       };
       const clickButtonContaining = (label) => {
-        const button = [...document.querySelectorAll("button")].find(
-          (item) => item.textContent?.includes(label),
+        const button = [...document.querySelectorAll("button")].find((item) =>
+          item.textContent?.includes(label),
         );
         if (!button) throw new Error(`missing button containing: ${label}`);
         button.click();
@@ -580,17 +568,18 @@ async function runUiRuntime() {
           () => document.querySelector('[role="alertdialog"]:not([inert])'),
           "confirmation dialog did not open",
         );
-        const button = [...dialog.querySelectorAll("button")].find(
-          (item) => item.classList.contains("btn-danger"),
+        const button = [...dialog.querySelectorAll("button")].find((item) =>
+          item.classList.contains("btn-danger"),
         );
         if (!button) throw new Error("danger confirmation button missing");
         button.click();
       };
       const clickSave = async () => {
         const button = await waitFor(
-          () => [...document.querySelectorAll("button")].find(
-            (item) => item.textContent?.trim() === "Save" && !item.disabled,
-          ),
+          () =>
+            [...document.querySelectorAll("button")].find(
+              (item) => item.textContent?.trim() === "Save" && !item.disabled,
+            ),
           "enabled Save button missing",
         );
         button.click();
@@ -629,7 +618,10 @@ async function runUiRuntime() {
           onChanged() {},
         });
       render(root, panelProps(controllerA));
-      await waitFor(() => document.body.textContent.includes("Old endpoint"), "controller list was not rendered");
+      await waitFor(
+        () => document.body.textContent.includes("Old endpoint"),
+        "controller list was not rendered",
+      );
       render(root, panelProps(controllerA, false));
       await new Promise((resolve) => setTimeout(resolve, 30));
       render(root, panelProps(controllerA, true, 1));
@@ -646,10 +638,9 @@ async function runUiRuntime() {
       await waitFor(() => listCalls === 3, "late list request was not started");
       render(root, panelProps(controllerB));
       await waitFor(
-        () => (
-          !document.body.textContent.includes("Edit custom model")
-          && !document.body.textContent.includes("Old endpoint")
-        ),
+        () =>
+          !document.body.textContent.includes("Edit custom model") &&
+          !document.body.textContent.includes("Old endpoint"),
         `controller identity switch retained old backend UI: ${document.body.textContent}`,
       );
       lateA.resolve(snapshot([endpoint("old")]));
@@ -658,7 +649,10 @@ async function runUiRuntime() {
         throw new Error("late old-controller list response leaked into the new backend");
       }
       pendingB.resolve(snapshot([endpoint("new")]));
-      await waitFor(() => document.body.textContent.includes("New endpoint"), "new controller snapshot missing");
+      await waitFor(
+        () => document.body.textContent.includes("New endpoint"),
+        "new controller snapshot missing",
+      );
       root.unmount();
 
       // 同一端点在上一轮退场未完成前快速重开，也必须获得全新的表单与 mutation session。
@@ -680,15 +674,23 @@ async function runUiRuntime() {
           onChanged() {},
         }),
       );
-      await waitFor(() => document.body.textContent.includes("Reopen endpoint"), "reopen fixture did not list");
+      await waitFor(
+        () => document.body.textContent.includes("Reopen endpoint"),
+        "reopen fixture did not list",
+      );
       clickButtonContaining("Reopen endpoint");
       let reopenDialog = await waitFor(
-        () => [...document.querySelectorAll('[role="dialog"]')].find((dialog) =>
-          [...dialog.querySelectorAll("input")].some((input) => input.value === "Reopen endpoint")),
+        () =>
+          [...document.querySelectorAll('[role="dialog"]')].find((dialog) =>
+            [...dialog.querySelectorAll("input")].some(
+              (input) => input.value === "Reopen endpoint",
+            ),
+          ),
         "reopen modal did not open",
       );
       const reopenName = [...reopenDialog.querySelectorAll("label")]
-        .find((field) => field.textContent.includes("Name"))?.querySelector("input");
+        .find((field) => field.textContent.includes("Name"))
+        ?.querySelector("input");
       if (!reopenName) throw new Error("reopen modal name field missing");
       const setNativeInputValue = Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
@@ -697,24 +699,30 @@ async function runUiRuntime() {
       if (!setNativeInputValue) throw new Error("native input value setter missing");
       setNativeInputValue.call(reopenName, "Stale form value");
       reopenName.dispatchEvent(new Event("input", { bubbles: true }));
-      await waitFor(() => reopenName.value === "Stale form value", "reopen fixture input did not update");
+      await waitFor(
+        () => reopenName.value === "Stale form value",
+        "reopen fixture input did not update",
+      );
       reopenDialog.querySelector('button[aria-label="Close"]')?.click();
       // 不等 160ms ending 完成，直接触发被遮罩挡住的同一行，覆盖生命周期反转路径。
-      document.querySelectorAll("[inert]").forEach((node) => node.removeAttribute("inert"));
+      document.querySelectorAll("[inert]").forEach((node) => {
+        node.removeAttribute("inert");
+      });
       const reopenRow = document.querySelector('button[class*="endpointMain"]');
       if (!reopenRow) throw new Error("reopen endpoint row missing");
       reopenRow.click();
-      reopenDialog = await waitFor(
-        () => {
-          const dialog = document.querySelector('[role="dialog"]');
-          const input = dialog && [...dialog.querySelectorAll("label")]
-            .find((field) => field.textContent.includes("Name"))?.querySelector("input");
-          return input && input !== reopenName ? dialog : null;
-        },
-        "rapidly reopened modal did not remount its form",
-      );
+      reopenDialog = await waitFor(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const input =
+          dialog &&
+          [...dialog.querySelectorAll("label")]
+            .find((field) => field.textContent.includes("Name"))
+            ?.querySelector("input");
+        return input && input !== reopenName ? dialog : null;
+      }, "rapidly reopened modal did not remount its form");
       const reopenedName = [...reopenDialog.querySelectorAll("label")]
-        .find((field) => field.textContent.includes("Name"))?.querySelector("input");
+        .find((field) => field.textContent.includes("Name"))
+        ?.querySelector("input");
       if (reopenedName?.value !== "Reopen endpoint") {
         throw new Error(`rapid reopen reused stale endpoint form: ${reopenedName?.value}`);
       }
@@ -723,12 +731,18 @@ async function runUiRuntime() {
       // OpenClaw 没有独立端点名称：直接输入 ID 后仍能新增，编辑保留身份和协议。
       for (const editing of [false, true]) {
         const directEndpoint = endpoint("direct-provider", {
-          name: "direct-provider", model: "direct-model", models: ["direct-model"],
+          name: "direct-provider",
+          model: "direct-model",
+          models: ["direct-model"],
           api: "openai-responses",
         });
         const directSnapshot = snapshot(editing ? [directEndpoint] : [], {
-          nameIsProviderId: true, nameEditable: false, providerIdEditable: true, firstModelIsDefault: false,
-          apiOptions: ["openai-completions", "openai-responses"], defaultApi: "openai-completions",
+          nameIsProviderId: true,
+          nameEditable: false,
+          providerIdEditable: true,
+          firstModelIsDefault: false,
+          apiOptions: ["openai-completions", "openai-responses"],
+          defaultApi: "openai-completions",
         });
         const directCalls = [];
         const directController = {
@@ -737,19 +751,33 @@ async function runUiRuntime() {
           save: async (input, session, source) => {
             directCalls.push({ input, session, source });
             return outcome(session.rootOperationId, {
-              status: "applied", sync: "synced", snapshot: directSnapshot,
+              status: "applied",
+              sync: "synced",
+              snapshot: directSnapshot,
             });
           },
         };
         root = mount();
-        render(root, React.createElement(EndpointModal, {
-          open: true, controller: directController, snapshot: directSnapshot,
-          endpoint: editing ? directEndpoint : null,
-          onClose() {}, onOpenChangeComplete() {}, onSaved() {},
-        }));
-        const directDialog = await waitFor(() => document.querySelector('[role="dialog"]'), "ID-only modal missing");
+        render(
+          root,
+          React.createElement(EndpointModal, {
+            open: true,
+            controller: directController,
+            snapshot: directSnapshot,
+            endpoint: editing ? directEndpoint : null,
+            onClose() {},
+            onOpenChangeComplete() {},
+            onSaved() {},
+          }),
+        );
+        const directDialog = await waitFor(
+          () => document.querySelector('[role="dialog"]'),
+          "ID-only modal missing",
+        );
         const directFields = [...directDialog.querySelectorAll("label.field")];
-        const labels = directFields.map((field) => field.querySelector(".field-label")?.textContent);
+        const labels = directFields.map(
+          (field) => field.querySelector(".field-label")?.textContent,
+        );
         if (labels.join("|") !== "Provider ID|API protocol|Endpoint URL|API Key") {
           throw new Error(`unexpected ID-only field order: ${labels.join("|")}`);
         }
@@ -760,17 +788,30 @@ async function runUiRuntime() {
           throw new Error("ID must remain editable on creation and edit");
         }
         const expectedProtocol = editing ? "openai-responses" : "openai-completions";
-        if (!protocol.textContent.includes(editing ? "OpenAI Responses API" : "OpenAI Chat Completions")) throw new Error("ID-only protocol value lost");
+        if (
+          !protocol.textContent.includes(
+            editing ? "OpenAI Responses API" : "OpenAI Chat Completions",
+          )
+        )
+          throw new Error("ID-only protocol value lost");
         setNativeInputValue.call(directUrl, "https://direct-provider.test/v2");
         directUrl.dispatchEvent(new Event("input", { bubbles: true }));
         if (!editing) {
           const modelChip = await waitFor(
-            () => [...directDialog.querySelectorAll("button")].find((button) => button.textContent === "direct-model"),
+            () =>
+              [...directDialog.querySelectorAll("button")].find(
+                (button) => button.textContent === "direct-model",
+              ),
             "ID-only creation did not discover models",
           );
           modelChip.click();
-          await waitFor(() => modelChip.getAttribute("aria-pressed") === "true", "discovered model not selected");
-          const save = [...directDialog.querySelectorAll("button")].find((button) => button.textContent === "Save");
+          await waitFor(
+            () => modelChip.getAttribute("aria-pressed") === "true",
+            "discovered model not selected",
+          );
+          const save = [...directDialog.querySelectorAll("button")].find(
+            (button) => button.textContent === "Save",
+          );
           if (!save?.disabled) throw new Error("empty provider ID must block creation");
           setNativeInputValue.call(directId, "direct-provider");
           directId.dispatchEvent(new Event("input", { bubbles: true }));
@@ -782,15 +823,21 @@ async function runUiRuntime() {
         await clickSave();
         await waitFor(() => directCalls.length === 1, "ID-only save blocked by hidden name");
         const { input, session, source } = directCalls[0];
-        if (editing && source?.id !== "direct-provider") throw new Error("rename lost source identity");
-        if (input.id !== (editing ? "renamed.Provider-1" : "direct-provider") || input.name !== input.id
-          || input.baseUrl !== "https://direct-provider.test/v2"
-          || input.models.join("|") !== "direct-model"
-          || session.kind !== (editing ? "edit" : "create")
+        if (editing && source?.id !== "direct-provider")
+          throw new Error("rename lost source identity");
+        if (
+          input.id !== (editing ? "renamed.Provider-1" : "direct-provider") ||
+          input.name !== input.id ||
+          input.baseUrl !== "https://direct-provider.test/v2" ||
+          input.models.join("|") !== "direct-model" ||
+          session.kind !== (editing ? "edit" : "create") ||
           // Creation always states its protocol; an edit keeps it unless changed.
-          || (editing ? Object.hasOwn(input, "api") : input.api !== expectedProtocol)
-          || Object.hasOwn(input, "apiKey")) {
-          throw new Error(`ID-only ${editing ? "edit" : "create"} changed the save payload: ${JSON.stringify({ input, kind: session.kind })}`);
+          (editing ? Object.hasOwn(input, "api") : input.api !== expectedProtocol) ||
+          Object.hasOwn(input, "apiKey")
+        ) {
+          throw new Error(
+            `ID-only ${editing ? "edit" : "create"} changed the save payload: ${JSON.stringify({ input, kind: session.kind })}`,
+          );
         }
         root.unmount();
       }
@@ -799,46 +846,98 @@ async function runUiRuntime() {
       const hermesEndpoint = endpoint("hermes-protocol", { api: "codex_responses" });
       const hermesProtocolCalls = [];
       const hermesProtocolSnapshot = snapshot([hermesEndpoint], {
-        apiOptions: ["", "chat_completions", "codex_responses", "anthropic_messages"], defaultApi: "",
+        apiOptions: ["", "chat_completions", "codex_responses", "anthropic_messages"],
+        defaultApi: "",
       });
       root = mount();
-      render(root, React.createElement(EndpointModal, {
-        open: true, endpoint: hermesEndpoint, snapshot: hermesProtocolSnapshot,
-        controller: { backend: "hermes-protocol-ui", validate: async () => ({ ok: true, models: ["hermes-protocol-model"] }),
-          save: async (input, session) => {
-            hermesProtocolCalls.push(input);
-            return outcome(session.rootOperationId, { status: "applied", sync: "synced", snapshot: hermesProtocolSnapshot });
-          } }, onClose() {}, onOpenChangeComplete() {}, onSaved() {},
-      }));
+      render(
+        root,
+        React.createElement(EndpointModal, {
+          open: true,
+          endpoint: hermesEndpoint,
+          snapshot: hermesProtocolSnapshot,
+          controller: {
+            backend: "hermes-protocol-ui",
+            validate: async () => ({ ok: true, models: ["hermes-protocol-model"] }),
+            save: async (input, session) => {
+              hermesProtocolCalls.push(input);
+              return outcome(session.rootOperationId, {
+                status: "applied",
+                sync: "synced",
+                snapshot: hermesProtocolSnapshot,
+              });
+            },
+          },
+          onClose() {},
+          onOpenChangeComplete() {},
+          onSaved() {},
+        }),
+      );
       const hermesProtocol = document.querySelector('[role="dialog"] [role="combobox"]');
-      if (!hermesProtocol?.textContent.includes("OpenAI Responses API")) throw new Error("saved Hermes protocol was not selected");
+      if (!hermesProtocol?.textContent.includes("OpenAI Responses API"))
+        throw new Error("saved Hermes protocol was not selected");
       hermesProtocol.click();
-      const automaticOption = await waitFor(() => [...document.querySelectorAll('[role="option"]')]
-        .find(option => option.textContent.trim() === "Auto-detect"), "automatic protocol option missing");
+      const automaticOption = await waitFor(
+        () =>
+          [...document.querySelectorAll('[role="option"]')].find(
+            (option) => option.textContent.trim() === "Auto-detect",
+          ),
+        "automatic protocol option missing",
+      );
       automaticOption.click();
-      await waitFor(() => hermesProtocol.textContent.includes("Auto-detect"), "automatic protocol selection not applied");
+      await waitFor(
+        () => hermesProtocol.textContent.includes("Auto-detect"),
+        "automatic protocol selection not applied",
+      );
       await clickSave();
-      await waitFor(() => hermesProtocolCalls.length === 1, "Hermes automatic protocol save missing");
+      await waitFor(
+        () => hermesProtocolCalls.length === 1,
+        "Hermes automatic protocol save missing",
+      );
       if (!Object.hasOwn(hermesProtocolCalls[0], "api") || hermesProtocolCalls[0].api !== "") {
         throw new Error("Hermes auto-detect edit must explicitly clear its saved mode");
       }
       root.unmount();
 
       // Native config edits expose ordinary fields only; hidden provider metadata is never resubmitted.
-      const draftEndpoint = endpoint("draft", { advanced: { headers: { "x-fixture": "keep" }, params: { region: "keep" } } });
+      const draftEndpoint = endpoint("draft", {
+        advanced: { headers: { "x-fixture": "keep" }, params: { region: "keep" } },
+      });
       const draftCalls = [];
       root = mount();
-      render(root, React.createElement(EndpointModal, {
-        open: true, endpoint: draftEndpoint,
-        snapshot: snapshot([draftEndpoint], { configurationDraft: true, configRevision: "fixture-r1" }),
-        controller: { backend: "draft-ui", save: async (input, session) => {
-          draftCalls.push(input);
-          return outcome(session.rootOperationId, { status: "applied", configSaved: true, sync: "synced", snapshot: snapshot([draftEndpoint]) });
-        } }, onClose() {}, onOpenChangeComplete() {}, onSaved() {},
-      }));
-      if (document.querySelector("[role='dialog'] textarea")) throw new Error("native connection JSON editor is still visible");
+      render(
+        root,
+        React.createElement(EndpointModal, {
+          open: true,
+          endpoint: draftEndpoint,
+          snapshot: snapshot([draftEndpoint], {
+            configurationDraft: true,
+            configRevision: "fixture-r1",
+          }),
+          controller: {
+            backend: "draft-ui",
+            save: async (input, session) => {
+              draftCalls.push(input);
+              return outcome(session.rootOperationId, {
+                status: "applied",
+                configSaved: true,
+                sync: "synced",
+                snapshot: snapshot([draftEndpoint]),
+              });
+            },
+          },
+          onClose() {},
+          onOpenChangeComplete() {},
+          onSaved() {},
+        }),
+      );
+      if (document.querySelector("[role='dialog'] textarea"))
+        throw new Error("native connection JSON editor is still visible");
       await clickSave();
-      await waitFor(() => draftCalls.length === 1, "ordinary native config save blocked without advanced JSON");
+      await waitFor(
+        () => draftCalls.length === 1,
+        "ordinary native config save blocked without advanced JSON",
+      );
       if (Object.hasOwn(draftCalls[0], "advanced") || draftCalls[0].baseHash !== "fixture-r1") {
         throw new Error("hidden provider metadata was resubmitted or config revision was lost");
       }
@@ -920,41 +1019,65 @@ async function runUiRuntime() {
       );
       await waitFor(() => document.querySelector('[role="dialog"]'), "capability modal missing");
       const fields = [...document.querySelectorAll("label.field")];
-      const nameInput = fields.find((field) => field.textContent.includes("Name"))?.querySelector("input");
-      const idInput = fields.find((field) => field.textContent.includes("Provider ID"))?.querySelector("input");
+      const nameInput = fields
+        .find((field) => field.textContent.includes("Name"))
+        ?.querySelector("input");
+      const idInput = fields
+        .find((field) => field.textContent.includes("Provider ID"))
+        ?.querySelector("input");
       if (!nameInput?.disabled || !idInput?.disabled) {
         throw new Error("nameEditable:false edit fields are not read-only");
       }
-      if (document.body.textContent.includes("default") || document.querySelector("[class*='chipDefault']")) {
+      if (
+        document.body.textContent.includes("default") ||
+        document.querySelector("[class*='chipDefault']")
+      ) {
         throw new Error("firstModelIsDefault:false still claims a default model");
       }
-      await waitFor(() => document.body.textContent.includes("API protocol"), "API protocol field is not directly visible");
+      await waitFor(
+        () => document.body.textContent.includes("API protocol"),
+        "API protocol field is not directly visible",
+      );
       const keySlot = document.querySelector("[data-provider-secret]");
       if (!keySlot?.textContent.includes("sk-f...1234") || keySlot.querySelector("input")) {
         throw new Error("configured key must initially show its abbreviated preview in the field");
       }
       clickButton("Reveal");
-      await waitFor(() => keySlot.textContent.includes("sk-visible-fixture"), "revealed key must stay inside the same field");
+      await waitFor(
+        () => keySlot.textContent.includes("sk-visible-fixture"),
+        "revealed key must stay inside the same field",
+      );
       clickButton("Hide");
       await waitFor(
         () => !document.body.textContent.includes("sk-visible-fixture"),
         "hidden key remains visible",
       );
       clickButton("API Key — Replace");
-      const keyInput = await waitFor(() => keySlot.querySelector("input"), "key edit input missing");
-      if (keyInput.value !== "") throw new Error("abbreviated or revealed key must never initialize the replacement draft");
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(keyInput, "cancelled-fixture-key");
+      const keyInput = await waitFor(
+        () => keySlot.querySelector("input"),
+        "key edit input missing",
+      );
+      if (keyInput.value !== "")
+        throw new Error("abbreviated or revealed key must never initialize the replacement draft");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+        keyInput,
+        "cancelled-fixture-key",
+      );
       keyInput.dispatchEvent(new Event("input", { bubbles: true }));
       await waitFor(() => keyInput.value === "cancelled-fixture-key", "replacement draft missing");
       keyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await waitFor(() => !keySlot.querySelector("input"), "Escape did not cancel the inline edit");
-      if (!document.querySelector('[role="dialog"]') || !keySlot.textContent.includes("sk-f...1234")) {
+      if (
+        !document.querySelector('[role="dialog"]') ||
+        !keySlot.textContent.includes("sk-f...1234")
+      ) {
         throw new Error("cancel must retain the endpoint dialog and original abbreviated key");
       }
       clickButton("Clear key");
       await confirmDanger();
       await waitFor(() => clearCalls.length === 1, "clear-key controller was not called");
-      if (!document.querySelector('[role="dialog"]')) throw new Error("noncomplete clear closed the modal");
+      if (!document.querySelector('[role="dialog"]'))
+        throw new Error("noncomplete clear closed the modal");
       clickButton("Clear key");
       await confirmDanger();
       await waitFor(() => clearCalls.length === 2, "clear-key retry was not called");
@@ -962,9 +1085,10 @@ async function runUiRuntime() {
         throw new Error("clear-key retries did not reuse the mutation session");
       }
       await waitFor(
-        () => [...document.querySelectorAll("button")].some(
-          (button) => button.textContent?.trim() === "Save" && !button.disabled,
-        ),
+        () =>
+          [...document.querySelectorAll("button")].some(
+            (button) => button.textContent?.trim() === "Save" && !button.disabled,
+          ),
         "save did not recover after clear-key retry",
       );
       await clickSave();
@@ -988,13 +1112,17 @@ async function runUiRuntime() {
       if (saveCalls.some((call) => Object.hasOwn(call.input, "apiKey"))) {
         throw new Error("key preview, reveal or cancelled edit must not replace the persisted key");
       }
-      if (activations.length !== 1) throw new Error("partial outcome activation was not surfaced immediately");
+      if (activations.length !== 1)
+        throw new Error("partial outcome activation was not surfaced immediately");
       root.unmount();
 
       // 已确认的子步骤之后遇到主模型阻塞：回到编辑并提交新意图，不能重用 journal ID。
       const intentCalls = [];
       const intentEndpoint = endpoint("intent", { models: ["used", "optional"], model: "used" });
-      const intentBaseline = { ...intentEndpoint, primaryModelUsage: [{ modelId: "used", isDefault: false, agentIds: ["main", "sara"] }] };
+      const intentBaseline = {
+        ...intentEndpoint,
+        primaryModelUsage: [{ modelId: "used", isDefault: false, agentIds: ["main", "sara"] }],
+      };
       const intentSnapshot = snapshot([intentBaseline], { firstModelIsDefault: false });
       const intentController = {
         backend: "openclaw-intent",
@@ -1002,25 +1130,53 @@ async function runUiRuntime() {
         release() {},
         save: async (input, session) => {
           intentCalls.push({ input, id: session.rootOperationId });
-          if (intentCalls.length === 1) return outcome(session.rootOperationId, {
-            status: "blocked", code: "primary_model_in_use", stage: "preflight", sync: "pending", snapshot: intentSnapshot,
-            steps: [{ operationId: `${session.rootOperationId}:delete:0`, status: "applied" },
-              { operationId: `${session.rootOperationId}:delete:1`, status: "blocked", stage: "preflight" }],
-            recovery: { code: "primary_model_in_use", locked: false, baseline: intentBaseline },
+          if (intentCalls.length === 1)
+            return outcome(session.rootOperationId, {
+              status: "blocked",
+              code: "primary_model_in_use",
+              stage: "preflight",
+              sync: "pending",
+              snapshot: intentSnapshot,
+              steps: [
+                { operationId: `${session.rootOperationId}:delete:0`, status: "applied" },
+                {
+                  operationId: `${session.rootOperationId}:delete:1`,
+                  status: "blocked",
+                  stage: "preflight",
+                },
+              ],
+              recovery: { code: "primary_model_in_use", locked: false, baseline: intentBaseline },
+            });
+          return outcome(session.rootOperationId, {
+            status: "applied",
+            sync: "synced",
+            snapshot: intentSnapshot,
           });
-          return outcome(session.rootOperationId, { status: "applied", sync: "synced", snapshot: intentSnapshot });
         },
       };
       root = mount();
-      render(root, React.createElement(EndpointModal, {
-        open: true, controller: intentController, snapshot: snapshot([intentEndpoint], { firstModelIsDefault: false }),
-        endpoint: intentEndpoint, onClose() {}, onOpenChangeComplete() {}, onSaved() {},
-      }));
+      render(
+        root,
+        React.createElement(EndpointModal, {
+          open: true,
+          controller: intentController,
+          snapshot: snapshot([intentEndpoint], { firstModelIsDefault: false }),
+          endpoint: intentEndpoint,
+          onClose() {},
+          onOpenChangeComplete() {},
+          onSaved() {},
+        }),
+      );
       await waitFor(() => document.querySelector('[role="dialog"]'), "intent modal missing");
       clickButton("used");
       await clickSave();
-      await waitFor(() => document.body.textContent.includes("primary_model_in_use"), "primary block missing");
-      const protectedChip = [...document.querySelectorAll("button")].find(button => button.textContent === "usedPrimary");
+      await waitFor(
+        () => document.body.textContent.includes("primary_model_in_use"),
+        "primary block missing",
+      );
+      const protectedChip = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === "usedPrimary",
+      );
       if (!protectedChip?.disabled || protectedChip.getAttribute("aria-pressed") !== "true") {
         throw new Error("fresh primary usage was not reselected and protected");
       }
@@ -1030,8 +1186,10 @@ async function runUiRuntime() {
       clickButton("optional");
       await clickSave();
       await waitFor(() => intentCalls.length === 2, "edited intent not submitted");
-      if (intentCalls[0].id === intentCalls[1].id) throw new Error("edited save reused a partially committed operation ID");
-      if (JSON.stringify(intentCalls[1].input.models) !== JSON.stringify(["used"])) throw new Error("primary retention did not reach save input");
+      if (intentCalls[0].id === intentCalls[1].id)
+        throw new Error("edited save reused a partially committed operation ID");
+      if (JSON.stringify(intentCalls[1].input.models) !== JSON.stringify(["used"]))
+        throw new Error("primary retention did not reach save input");
       root.unmount();
 
       // The current endpoint API permits deselection without rewriting Agent bindings.
@@ -1039,9 +1197,15 @@ async function runUiRuntime() {
       let confirmedPrimary = false;
       let primarySaved = false;
       const editablePrimarySnapshot = snapshot([intentBaseline], {
-        firstModelIsDefault: false, batchModelSelection: true, allowPrimaryModelRemoval: true,
+        firstModelIsDefault: false,
+        batchModelSelection: true,
+        allowPrimaryModelRemoval: true,
       });
-      const primaryReference = { store: "config", referenceKey: "agents.entries.main.model.primary", agent: "main" };
+      const primaryReference = {
+        store: "config",
+        referenceKey: "agents.entries.main.model.primary",
+        agent: "main",
+      };
       const editablePrimaryController = {
         backend: "openclaw-primary",
         validate: intentController.validate,
@@ -1049,32 +1213,74 @@ async function runUiRuntime() {
         save: async (input, session) => {
           editablePrimaryCalls.push(input);
           return outcome(session.rootOperationId, {
-            status: "blocked", code: "primary_model_in_use", stage: "preflight", sync: "pending", canForce: true,
-            steps: [], recovery: { code: "primary_model_in_use", locked: false, references: [primaryReference],
-              blockedRemoval: { operationId: `${session.rootOperationId}:selection`, modelId: "used" } },
+            status: "blocked",
+            code: "primary_model_in_use",
+            stage: "preflight",
+            sync: "pending",
+            canForce: true,
+            steps: [],
+            recovery: {
+              code: "primary_model_in_use",
+              locked: false,
+              references: [primaryReference],
+              blockedRemoval: {
+                operationId: `${session.rootOperationId}:selection`,
+                modelId: "used",
+              },
+            },
           });
         },
         confirmBlockedRemoval: async (session) => {
           confirmedPrimary = true;
-          return outcome(session.rootOperationId, { status: "applied", sync: "synced", snapshot: editablePrimarySnapshot });
+          return outcome(session.rootOperationId, {
+            status: "applied",
+            sync: "synced",
+            snapshot: editablePrimarySnapshot,
+          });
         },
       };
       root = mount();
-      render(root, React.createElement(EndpointModal, {
-        open: true, controller: editablePrimaryController, snapshot: editablePrimarySnapshot,
-        endpoint: intentBaseline, onClose() {}, onOpenChangeComplete() {}, onSaved() { primarySaved = true; },
-      }));
-      await waitFor(() => document.querySelector('[role="dialog"]'), "editable primary modal missing");
-      const editablePrimaryChip = [...document.querySelectorAll("button")].find(button => button.textContent === "usedPrimary");
+      render(
+        root,
+        React.createElement(EndpointModal, {
+          open: true,
+          controller: editablePrimaryController,
+          snapshot: editablePrimarySnapshot,
+          endpoint: intentBaseline,
+          onClose() {},
+          onOpenChangeComplete() {},
+          onSaved() {
+            primarySaved = true;
+          },
+        }),
+      );
+      await waitFor(
+        () => document.querySelector('[role="dialog"]'),
+        "editable primary modal missing",
+      );
+      const editablePrimaryChip = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === "usedPrimary",
+      );
       if (editablePrimaryChip?.disabled) throw new Error("primary model chip is still locked");
       clickButton("usedPrimary");
-      await waitFor(() => editablePrimaryChip.getAttribute("aria-pressed") === "false", "primary could not be deselected");
+      await waitFor(
+        () => editablePrimaryChip.getAttribute("aria-pressed") === "false",
+        "primary could not be deselected",
+      );
       await clickSave();
-      await waitFor(() => document.body.textContent.includes("Saving keeps those bindings"), "primary consequence confirmation missing");
-      if (confirmedPrimary || primarySaved) throw new Error("primary was removed without confirmation");
-      if (JSON.stringify(editablePrimaryCalls[0].models) !== JSON.stringify(["optional"])) throw new Error("primary was silently selected again");
+      await waitFor(
+        () => document.body.textContent.includes("Saving keeps those bindings"),
+        "primary consequence confirmation missing",
+      );
+      if (confirmedPrimary || primarySaved)
+        throw new Error("primary was removed without confirmation");
+      if (JSON.stringify(editablePrimaryCalls[0].models) !== JSON.stringify(["optional"]))
+        throw new Error("primary was silently selected again");
       await confirmDanger();
-      await waitFor(() => primarySaved && confirmedPrimary, "confirmed primary save did not complete");
+      await waitFor(
+        () => primarySaved && confirmedPrimary,
+        "confirmed primary save did not complete",
+      );
       root.unmount();
 
       // 删除：仅 references_exist 可二次 force，安全引用可见，且两次调用复用 session。
@@ -1093,27 +1299,33 @@ async function runUiRuntime() {
               code: "references_exist",
               recovery: {
                 code: "references_exist",
-                references: [{
-                  store: "agents.json",
-                  referenceKey: "model.primary",
-                  scope: "agent",
-                  agent: "agent-safe",
-                  profile: "default",
-                }],
+                references: [
+                  {
+                    store: "agents.json",
+                    referenceKey: "model.primary",
+                    scope: "agent",
+                    agent: "agent-safe",
+                    profile: "default",
+                  },
+                ],
               },
-              steps: [{
-                operationId: `${session.rootOperationId}:preview`,
-                status: "blocked",
-                code: "references_exist",
-                blockers: [{ code: "references_exist" }],
-                references: [{
-                  store: "agents.json",
-                  referenceKey: "model.primary",
-                  scope: "agent",
-                  agent: "agent-safe",
-                  profile: "default",
-                }],
-              }],
+              steps: [
+                {
+                  operationId: `${session.rootOperationId}:preview`,
+                  status: "blocked",
+                  code: "references_exist",
+                  blockers: [{ code: "references_exist" }],
+                  references: [
+                    {
+                      store: "agents.json",
+                      referenceKey: "model.primary",
+                      scope: "agent",
+                      agent: "agent-safe",
+                      profile: "default",
+                    },
+                  ],
+                },
+              ],
               activation: { kind: "gateway_restart", available: true },
             });
           }
@@ -1140,22 +1352,27 @@ async function runUiRuntime() {
           },
         }),
       );
-      await waitFor(() => document.body.textContent.includes("Endpoint delete"), "delete fixture did not list");
+      await waitFor(
+        () => document.body.textContent.includes("Endpoint delete"),
+        "delete fixture did not list",
+      );
       clickButton("Delete");
       await confirmDanger();
       await waitFor(() => deleteCalls.length === 1, "initial safe delete was not called");
       await waitFor(
-        () => ["agents.json", "model.primary", "agent-safe", "default"].every(
-          (value) => document.body.textContent.includes(value),
-        ),
+        () =>
+          ["agents.json", "model.primary", "agent-safe", "default"].every((value) =>
+            document.body.textContent.includes(value),
+          ),
         "force confirmation omitted safe reference identifiers",
       );
       await confirmDanger();
       await waitFor(() => deleteCalls.length === 2, "force delete was not called");
       await waitFor(
-        () => ![...document.querySelectorAll("button")].some(
-          (button) => button.textContent?.includes("Endpoint delete"),
-        ),
+        () =>
+          ![...document.querySelectorAll("button")].some((button) =>
+            button.textContent?.includes("Endpoint delete"),
+          ),
         "completed delete kept row",
       );
       if (deleteCalls[0].force !== false || deleteCalls[1].force !== true) {
@@ -1180,11 +1397,13 @@ async function runUiRuntime() {
           return outcome(session.rootOperationId, {
             status: "blocked",
             code: "primary_model_in_use",
-            steps: [{
-              operationId: `${session.rootOperationId}:preview`,
-              status: "blocked",
-              blockers: [{ code: "primary_model_in_use" }],
-            }],
+            steps: [
+              {
+                operationId: `${session.rootOperationId}:preview`,
+                status: "blocked",
+                blockers: [{ code: "primary_model_in_use" }],
+              },
+            ],
           });
         },
       };
@@ -1197,13 +1416,18 @@ async function runUiRuntime() {
           onChanged() {},
         }),
       );
-      await waitFor(() => document.body.textContent.includes("Endpoint hard"), "hard blocker fixture did not list");
+      await waitFor(
+        () => document.body.textContent.includes("Endpoint hard"),
+        "hard blocker fixture did not list",
+      );
       clickButton("Delete");
       await confirmDanger();
       await waitFor(() => hardCalls.length === 1, "hard-blocked delete was not called");
       await new Promise((resolve) => setTimeout(resolve, 50));
-      if (hardCalls.some((call) => call.force)
-        || document.querySelector('[role="alertdialog"]:not([inert])')) {
+      if (
+        hardCalls.some((call) => call.force) ||
+        document.querySelector('[role="alertdialog"]:not([inert])')
+      ) {
         throw new Error("hard blocker incorrectly offered force delete");
       }
       if (!document.body.textContent.includes("Endpoint hard")) {

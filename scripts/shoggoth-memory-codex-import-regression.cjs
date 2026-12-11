@@ -10,8 +10,12 @@ const value = memoryFixture();
 try {
   const root = path.join(value.paths.stateDir, "codex", "runtime-1", "memories");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(root, "preference.md"), "User prefers deterministic tests.", { mode: 0o600 });
-  fs.writeFileSync(path.join(root, "secret.md"), "api_key=abcdefghijklmnopqrstuvwxyz", { mode: 0o600 });
+  fs.writeFileSync(path.join(root, "preference.md"), "User prefers deterministic tests.", {
+    mode: 0o600,
+  });
+  fs.writeFileSync(path.join(root, "secret.md"), "api_key=abcdefghijklmnopqrstuvwxyz", {
+    mode: 0o600,
+  });
   const first = value.engine.importCodexNative({ profileId: "profile-1", root });
   const second = value.engine.importCodexNative({ profileId: "profile-1", root });
   assert.equal(first.imported, 1);
@@ -25,4 +29,6 @@ try {
   assert.match(config, /^use_memories = false$/mu);
   console.log("ok - Codex native memory 只读导入 active、secret 跳过、原生生成/注入关闭");
   console.log("1 codex memory import regression passed");
-} finally { value.cleanup(); }
+} finally {
+  value.cleanup();
+}

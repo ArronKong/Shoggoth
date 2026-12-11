@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OAuthProvider } from "../../types";
-import { disconnectOAuthProvider, getConfig, listOAuthProviders, runProviderCommandInTerminal, updateConfig } from "../../api/client";
+import {
+  disconnectOAuthProvider,
+  getConfig,
+  listOAuthProviders,
+  runProviderCommandInTerminal,
+  updateConfig,
+} from "../../api/client";
 import { useConfirm, useToast } from "../../components/ui";
 import BackendTabIcon from "../../components/BackendTabIcon";
 import { applyDisabledBackends } from "../../lib/backends";
-import { canShowOAuthAccountQuota, forgetOAuthQuota, prefetchMissingOAuthQuotas } from "../../lib/oauthAccountQuota";
+import {
+  canShowOAuthAccountQuota,
+  forgetOAuthQuota,
+  prefetchMissingOAuthQuotas,
+} from "../../lib/oauthAccountQuota";
 import { usePageCache } from "../../lib/usePageCache";
 import { SkeletonShape, SkeletonStatus } from "../../components/Skeleton";
 import { OAuthRowsSkeleton } from "./ProviderSkeleton";
@@ -56,21 +66,41 @@ const providerTitle = (p: OAuthProvider, backend: string) =>
 const orderOf = (p: OAuthProvider, backend: string) =>
   backend === "hermes" ? (PROVIDER_DISPLAY[p.id]?.order ?? 99) : 50;
 const sortProviders = (providers: OAuthProvider[], backend: string) =>
-  [...providers].sort((a, b) => orderOf(a, backend) - orderOf(b, backend) || a.name.localeCompare(b.name));
+  [...providers].sort(
+    (a, b) => orderOf(a, backend) - orderOf(b, backend) || a.name.localeCompare(b.name),
+  );
 
 // 图标：项目内联 SVG 的通用形制（16px、currentColor 描边），同 SearchCapsule。
 function IconChevron() {
   return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M6 3.5 10.5 8 6 12.5" />
     </svg>
   );
 }
 function IconTerminal() {
   return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <rect x={1.6} y={2.6} width={12.8} height={10.8} rx={2.4} />
       <path d="M4.6 6.4 6.8 8.4l-2.2 2" />
       <path d="M8.6 11h2.8" />
@@ -79,8 +109,17 @@ function IconTerminal() {
 }
 function IconRefresh() {
   return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M13 4v3h-3M12.7 7A5 5 0 1 0 13 10" />
     </svg>
   );
@@ -88,8 +127,17 @@ function IconRefresh() {
 // 断链（lucide unlink-2 的形制）：两段链环、中间断开 = 解除授权。
 function IconUnlink() {
   return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M10 4.7h1.3a3.3 3.3 0 0 1 0 6.6H10" />
       <path d="M6 11.3H4.7a3.3 3.3 0 0 1 0-6.6H6" />
     </svg>
@@ -124,7 +172,8 @@ function OAuthRow({
   const expired = exp === "expired";
   const isExternal = p.flow === "external";
   const title = providerTitle(p, backend);
-  const runtimeIcon = p.connection?.id ?? (p.id === INTERNAL_CODEX_ACCOUNT_ID ? "openai-api" : undefined);
+  const runtimeIcon =
+    p.connection?.id ?? (p.id === INTERNAL_CODEX_ACCOUNT_ID ? "openai-api" : undefined);
   // A disconnected native CLI keeps its login; the row only offers to reconnect.
   const off = p.connection?.enabled === false;
   const incompatible = p.status.verification === "incompatible";
@@ -135,18 +184,20 @@ function OAuthRow({
   const sub = off
     ? t("keys.oauthConnectionOff")
     : expired
-    ? t("keys.oauthRowExpired")
-    : p.status.loggedIn
-      ? [
-          p.status.tokenPreview ? `token ${p.status.tokenPreview}` : t("keys.oauthConnectedBadge"),
-          p.status.sourceLabel,
-          exp,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : p.status.verification === "unverified"
-        ? t("keys.oauthCredentialUnverified")
-      : t(`keys.oauthFlowSub.${p.flow}`);
+      ? t("keys.oauthRowExpired")
+      : p.status.loggedIn
+        ? [
+            p.status.tokenPreview
+              ? `token ${p.status.tokenPreview}`
+              : t("keys.oauthConnectedBadge"),
+            p.status.sourceLabel,
+            exp,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : p.status.verification === "unverified"
+          ? t("keys.oauthCredentialUnverified")
+          : t(`keys.oauthFlowSub.${p.flow}`);
 
   // 行内被压缩掉的细节进 tooltip。不再列 connectedProfiles——授权是全局的，那串
   // 恒等于「全部 Profile」，写出来只会让人以为它们各自授权过。
@@ -160,30 +211,48 @@ function OAuthRow({
   // 断开：能走 API 就走 API；Hermes 清不掉但给了命令的（claude-code 这类）也照样
   // 给按钮，点下去是「在终端执行这条命令」的确认框。两条路都没有才不显示。
   // A native CLI's 断开 is the app switch, never a sign-out.
-  const canDisconnect = p.connection ? !off
+  const canDisconnect = p.connection
+    ? !off
     : p.status.loggedIn && (p.disconnectable || Boolean(p.disconnectCommand));
-  const disconnectLabel = p.connection ? t(incompatible ? "agents.disable" : "settings.disconnect") : t("keys.oauthDisconnect");
+  const disconnectLabel = p.connection
+    ? t(incompatible ? "agents.disable" : "settings.disconnect")
+    : t("keys.oauthDisconnect");
   const mainLabel = off
     ? t("settings.reconnect")
-    : incompatible ? t("settings.retry")
-    : p.status.loggedIn
-    ? t("keys.oauthRelogin")
-    : isExternal
-      ? t("keys.oauthLoginExternal")
-      : t("keys.oauthLogin");
+    : incompatible
+      ? t("settings.retry")
+      : p.status.loggedIn
+        ? t("keys.oauthRelogin")
+        : isExternal
+          ? t("keys.oauthLoginExternal")
+          : t("keys.oauthLogin");
 
   const showQuotaPopover = showQuota && !busy && canShowOAuthAccountQuota(p);
   const mainButton = (
-    <button className={styles.oauthMain} title={showQuotaPopover ? undefined : tip} disabled={busy} onClick={main}>
-      {runtimeIcon && ["antigravity", "codex", "pi"].includes(runtimeIcon)
-        ? <span className={styles.logo}><BackendTabIcon backend={runtimeIcon} label={title} /></span>
-        : <ProviderLogo name={runtimeIcon ?? (backend === "shoggoth" ? p.name : p.id)} />}
+    <button
+      type="button"
+      className={styles.oauthMain}
+      title={showQuotaPopover ? undefined : tip}
+      disabled={busy}
+      onClick={main}
+    >
+      {runtimeIcon && ["antigravity", "codex", "pi"].includes(runtimeIcon) ? (
+        <span className={styles.logo}>
+          <BackendTabIcon backend={runtimeIcon} label={title} />
+        </span>
+      ) : (
+        <ProviderLogo name={runtimeIcon ?? (backend === "shoggoth" ? p.name : p.id)} />
+      )}
       <span className={styles.oauthText}>
         <span className={styles.oauthName}>
           {title}
-          {p.status.loggedIn && !expired && !off && !incompatible && <span className={styles.oauthDot} aria-hidden="true" />}
+          {p.status.loggedIn && !expired && !off && !incompatible && (
+            <span className={styles.oauthDot} aria-hidden="true" />
+          )}
         </span>
-        <span className={`${styles.oauthSub} ${!off && (expired || p.status.error) ? styles.oauthSubErr : ""}`}>
+        <span
+          className={`${styles.oauthSub} ${!off && (expired || p.status.error) ? styles.oauthSubErr : ""}`}
+        >
           {off ? sub : incompatible ? t("settings.runtimeIncompatible") : p.status.error || sub}
         </span>
       </span>
@@ -192,22 +261,50 @@ function OAuthRow({
 
   return (
     <div className={`${styles.oauthRow} ${p.status.error && !off ? styles.oauthRowErr : ""}`}>
-      {showQuotaPopover ? <OAuthAccountQuota trigger={mainButton} account={p} backend={backend} title={title}
-        onAccountChanged={onRecheck} /> : mainButton}
+      {showQuotaPopover ? (
+        <OAuthAccountQuota
+          trigger={mainButton}
+          account={p}
+          backend={backend}
+          title={title}
+          onAccountChanged={onRecheck}
+        />
+      ) : (
+        mainButton
+      )}
 
       <div className={showActionLabels ? styles.oauthActions : styles.oauthIcons}>
         {!off && p.status.verification === "unverified" && (
-          <button type="button" className={styles.iconBtn} disabled={busy}
-            title={t("settings.retry")} aria-label={`${title} — ${t("settings.retry")}`} onClick={onRecheck}>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            disabled={busy}
+            title={t("settings.retry")}
+            aria-label={`${title} — ${t("settings.retry")}`}
+            onClick={onRecheck}
+          >
             <IconRefresh />
           </button>
         )}
-        <button className={showActionLabels ? "ui-cbtn ui-cbtn--sm" : styles.iconBtn} title={mainLabel} aria-label={`${title} — ${mainLabel}`}
-          disabled={busy} onClick={main}>
-          {showActionLabels ? mainLabel : !off && isExternal && p.cliCommand ? <IconTerminal /> : <IconChevron />}
+        <button
+          type="button"
+          className={showActionLabels ? "ui-cbtn ui-cbtn--sm" : styles.iconBtn}
+          title={mainLabel}
+          aria-label={`${title} — ${mainLabel}`}
+          disabled={busy}
+          onClick={main}
+        >
+          {showActionLabels ? (
+            mainLabel
+          ) : !off && isExternal && p.cliCommand ? (
+            <IconTerminal />
+          ) : (
+            <IconChevron />
+          )}
         </button>
         {canDisconnect && (
           <button
+            type="button"
             className={p.connection ? styles.iconBtn : `${styles.iconBtn} ${styles.iconDanger}`}
             disabled={busy}
             title={disconnectLabel}
@@ -234,7 +331,15 @@ function expiresLabel(expiresAt: string | null, fmt: (time: string) => string): 
   return fmt(`${Math.floor(hours / 24)}d`);
 }
 
-export default function OAuthProvidersCard({ id, backend = "hermes", title, showActionLabels = false, showQuota = false, refreshKey = 0, onChanged }: {
+export default function OAuthProvidersCard({
+  id,
+  backend = "hermes",
+  title,
+  showActionLabels = false,
+  showQuota = false,
+  refreshKey = 0,
+  onChanged,
+}: {
   id?: string;
   backend?: string;
   title?: string;
@@ -246,16 +351,20 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
   const { t } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
-  const { data, loading, error, refresh } = usePageCache(`models:oauth:${backend}`,
+  const { data, loading, error, refresh } = usePageCache(
+    `models:oauth:${backend}`,
     () => listOAuthProviders(backend),
-    { staleTime: backend === "shoggoth" ? 0 : 30_000, loadingOnEmptyRefresh: true });
+    { staleTime: backend === "shoggoth" ? 0 : 30_000, loadingOnEmptyRefresh: true },
+  );
   const providers = data?.providers ?? null;
   useEffect(() => {
     if (showQuota && providers && !error) void prefetchMissingOAuthQuotas(backend, providers);
   }, [backend, error, providers, showQuota]);
   const providersLoading = loading && providers === null;
   const [busyId, setBusyId] = useState<string | null>(null);
-  const slowDisconnect = useSlowPending(Boolean(busyId && providers?.some(p => p.id === busyId && p.disconnectable && !p.connection)));
+  const slowDisconnect = useSlowPending(
+    Boolean(busyId && providers?.some((p) => p.id === busyId && p.disconnectable && !p.connection)),
+  );
   const [loginFor, setLoginFor] = useState<OAuthProvider | null>(null);
 
   const previousRefreshKey = useRef(refreshKey);
@@ -275,7 +384,11 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
     const recheck = async () => {
       if (!active || pending || document.visibilityState === "hidden") return;
       pending = true;
-      try { await refresh(); } finally { pending = false; }
+      try {
+        await refresh();
+      } finally {
+        pending = false;
+      }
     };
     window.addEventListener("focus", recheck);
     document.addEventListener("visibilitychange", recheck);
@@ -310,19 +423,28 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
   const toggleConnection = async (p: OAuthProvider) => {
     const connection = p.connection;
     if (!connection) return;
-    if (connection.enabled && !await confirm({
-      title: t("settings.disconnectConfirmTitle", { name: p.name }),
-      message: t("settings.disconnectNativeConfirmMessage", { name: p.name }),
-      confirmLabel: t("settings.disconnect"),
-    })) return;
+    if (
+      connection.enabled &&
+      !(await confirm({
+        title: t("settings.disconnectConfirmTitle", { name: p.name }),
+        message: t("settings.disconnectNativeConfirmMessage", { name: p.name }),
+        confirmLabel: t("settings.disconnect"),
+      }))
+    )
+      return;
     setBusyId(p.id);
     try {
       const current = (await getConfig()).disabledBackends || [];
-      const next = connection.enabled ? [...new Set([...current, connection.id])]
+      const next = connection.enabled
+        ? [...new Set([...current, connection.id])]
         : current.filter((value) => value !== connection.id);
       const saved = await updateConfig({ disabledBackends: next });
       applyDisabledBackends(saved.disabledBackends);
-      toast.success(t(connection.enabled ? "settings.disconnectedToast" : "keys.oauthReconnected", { name: p.name }));
+      toast.success(
+        t(connection.enabled ? "settings.disconnectedToast" : "keys.oauthReconnected", {
+          name: p.name,
+        }),
+      );
       await refresh();
       onChanged?.();
     } catch (e) {
@@ -352,7 +474,8 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
       // 不传 profile = 广播全部（只清 default 会让别的 profile 仍然连着）
       const r = await disconnectOAuthProvider(backend, p.id);
       // 部分 profile 没清干净要说清楚是「哪些没清」，别把原始 401 串丢给用户
-      if (r.warnings?.length) toast.info(t("keys.oauthDisconnectPartial", { detail: r.warnings.join("; ") }));
+      if (r.warnings?.length)
+        toast.info(t("keys.oauthDisconnectPartial", { detail: r.warnings.join("; ") }));
       // 每个 profile 都答「没连这个 provider」→ 什么都没清掉，别报成功
       else if (!r.ok) toast.info(t("keys.oauthNothingToDisconnect", { name: p.name }));
       else toast.success(t("keys.oauthDisconnected", { name: p.name }));
@@ -380,8 +503,7 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
       <div className={styles.cardHead}>
         <div className={styles.cardHeadRow}>
           <h4 className={styles.cardTitle}>{title || t("keys.oauthTitle")}</h4>
-          <div className={styles.oauthActions}>
-          </div>
+          <div className={styles.oauthActions}></div>
         </div>
         <p className={styles.cardDesc}>
           {providersLoading && <SkeletonShape style={{ width: "9em" }} />}
@@ -390,10 +512,32 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
       </div>
 
       <div className={styles.cardBody}>
-        {slowDisconnect && <p className="muted" role="status">{t("keys.oauthDisconnectSlow")}</p>}
-        {providersLoading && <SkeletonStatus><OAuthRowsSkeleton singleColumn={showActionLabels} /></SkeletonStatus>}
-        {error && <div className="settings-actions" role="alert"><span>{t("settings.runtimeAuthUnavailable")}</span><button className="ui-cbtn ui-cbtn--sm" disabled={loading} onClick={() => void refresh()}>{t("settings.retry")}</button></div>}
-        {!error && providers !== null && providers.length === 0 && <p className="muted">{t("keys.oauthNone")}</p>}
+        {slowDisconnect && (
+          <p className="muted" role="status">
+            {t("keys.oauthDisconnectSlow")}
+          </p>
+        )}
+        {providersLoading && (
+          <SkeletonStatus>
+            <OAuthRowsSkeleton singleColumn={showActionLabels} />
+          </SkeletonStatus>
+        )}
+        {error && (
+          <div className="settings-actions" role="alert">
+            <span>{t("settings.runtimeAuthUnavailable")}</span>
+            <button
+              type="button"
+              className="ui-cbtn ui-cbtn--sm"
+              disabled={loading}
+              onClick={() => void refresh()}
+            >
+              {t("settings.retry")}
+            </button>
+          </div>
+        )}
+        {!error && providers !== null && providers.length === 0 && (
+          <p className="muted">{t("keys.oauthNone")}</p>
+        )}
         {ordered.length > 0 && (
           <div className={showActionLabels ? styles.oauthList : styles.oauthGrid}>
             {ordered.map((p) => (
@@ -407,7 +551,10 @@ export default function OAuthProvidersCard({ id, backend = "hermes", title, show
                 onDisconnect={disconnect}
                 onLogin={setLoginFor}
                 onToggleConnection={toggleConnection}
-                onRecheck={() => { void refresh(); onChanged?.(); }}
+                onRecheck={() => {
+                  void refresh();
+                  onChanged?.();
+                }}
               />
             ))}
           </div>

@@ -14,7 +14,13 @@ const AGENT_LIFECYCLE_METHODS = Object.freeze([
 const MAX_BUILTIN_ENSURE_IDS = 64;
 const AGENT_LIFECYCLE_METHOD_SET = new Set(AGENT_LIFECYCLE_METHODS);
 const LIFECYCLE_STATES = Object.freeze([
-  "active", "updating", "provisioning", "archiving", "archive-repair", "archived", "restoring",
+  "active",
+  "updating",
+  "provisioning",
+  "archiving",
+  "archive-repair",
+  "archived",
+  "restoring",
 ]);
 const LIFECYCLE_STATE_SET = new Set(LIFECYCLE_STATES);
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
@@ -53,24 +59,36 @@ function protocolError(code) {
 }
 
 function ownDataObject(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Reflect.ownKeys(value).every((key) => {
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Reflect.ownKeys(value).every((key) => {
       if (typeof key !== "string") return false;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
-    });
+    })
+  );
 }
 
 function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field))
+  );
 }
 
 function validString(value, maxBytes, nullable = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validOpaqueId(value, nullable = false) {
@@ -78,43 +96,69 @@ function validOpaqueId(value, nullable = false) {
 }
 
 function cloneParams(value) {
-  return Object.fromEntries(Object.keys(value).map((key) => [
-    key, Object.getOwnPropertyDescriptor(value, key).value,
-  ]));
+  return Object.fromEntries(
+    Object.keys(value).map((key) => [key, Object.getOwnPropertyDescriptor(value, key).value]),
+  );
 }
 
 function validMutationEnvelope(params) {
-  return validOpaqueId(params.operationId)
-    && Number.isSafeInteger(params.createdAt) && params.createdAt >= 0;
+  return (
+    validOpaqueId(params.operationId) &&
+    Number.isSafeInteger(params.createdAt) &&
+    params.createdAt >= 0
+  );
 }
 
 function validInitialModel(value) {
   if (!ownDataObject(value)) return false;
   const withSource = Object.hasOwn(value, "modelProviderRef");
-  return exactObject(value, ["runtimeAccountId", "model", ...(withSource ? ["modelProviderRef"] : [])])
-    && validOpaqueId(value.runtimeAccountId) && require("./agent-runtime-binding").validBindingModel(value.model)
-    && (!withSource || require("./codex-session-provider").validProviderSelection(value.modelProviderRef));
+  return (
+    exactObject(value, [
+      "runtimeAccountId",
+      "model",
+      ...(withSource ? ["modelProviderRef"] : []),
+    ]) &&
+    validOpaqueId(value.runtimeAccountId) &&
+    require("./agent-runtime-binding").validBindingModel(value.model) &&
+    (!withSource ||
+      require("./codex-session-provider").validProviderSelection(value.modelProviderRef))
+  );
 }
 
 function validIdList(value) {
-  return Array.isArray(value) && value.length <= MAX_BUILTIN_ENSURE_IDS
-    && value.every((id) => validOpaqueId(id)) && new Set(value).size === value.length;
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_BUILTIN_ENSURE_IDS &&
+    value.every((id) => validOpaqueId(id)) &&
+    new Set(value).size === value.length
+  );
 }
 
 function initialDefinitionPayload(params) {
-  return JSON.stringify({ initialIdentity: params.initialIdentity, initialSoul: params.initialSoul });
+  return JSON.stringify({
+    initialIdentity: params.initialIdentity,
+    initialSoul: params.initialSoul,
+  });
 }
 
 function validateAgentLifecycleParams(method, params) {
   if (!AGENT_LIFECYCLE_METHOD_SET.has(method)) throw protocolError("INVALID_PARAMS");
   if (method === "agent.builtin.ensure") {
-    if (!exactObject(params, ["runtimeAccountIds", "locale"]) || !validIdList(params.runtimeAccountIds)
-      || !GREETING_LOCALES.includes(params.locale)) throw protocolError("INVALID_PARAMS");
+    if (
+      !exactObject(params, ["runtimeAccountIds", "locale"]) ||
+      !validIdList(params.runtimeAccountIds) ||
+      !GREETING_LOCALES.includes(params.locale)
+    )
+      throw protocolError("INVALID_PARAMS");
     return { runtimeAccountIds: [...params.runtimeAccountIds], locale: params.locale };
   }
   if (method === "agent.lifecycle.list") {
-    if (!exactObject(params, ["backendId"]) || typeof params.backendId !== "string"
-      || !BACKEND_ID_PATTERN.test(params.backendId)) throw protocolError("INVALID_PARAMS");
+    if (
+      !exactObject(params, ["backendId"]) ||
+      typeof params.backendId !== "string" ||
+      !BACKEND_ID_PATTERN.test(params.backendId)
+    )
+      throw protocolError("INVALID_PARAMS");
     return cloneParams(params);
   }
   if (method === "agent.create") {
@@ -124,27 +168,40 @@ function validateAgentLifecycleParams(method, params) {
       if (Object.hasOwn(params, "initialSoul")) fields.push("initialSoul");
       if (Object.hasOwn(params, "initialModel")) fields.push("initialModel");
     }
-    if (!exactObject(params, fields)
-      || !validMutationEnvelope(params) || !BACKEND_ID_PATTERN.test(params.backendId)
-      || !validString(params.name, 128) || !validString(params.defaultCwd, 4096, true)
-      || (Object.hasOwn(params, "initialModel") && !validInitialModel(params.initialModel))
-      || (Object.hasOwn(params, "initialIdentity")
-        && (!validString(params.initialIdentity, 8192) || !params.initialIdentity.trim()))
-      || (Object.hasOwn(params, "initialSoul")
-        && (!validString(params.initialSoul, MAX_INITIAL_SOUL_BYTES) || !params.initialSoul.trim()
-          || Buffer.byteLength(initialDefinitionPayload(params), "utf8") > MAX_FRAME_BYTES))) {
+    if (
+      !exactObject(params, fields) ||
+      !validMutationEnvelope(params) ||
+      !BACKEND_ID_PATTERN.test(params.backendId) ||
+      !validString(params.name, 128) ||
+      !validString(params.defaultCwd, 4096, true) ||
+      (Object.hasOwn(params, "initialModel") && !validInitialModel(params.initialModel)) ||
+      (Object.hasOwn(params, "initialIdentity") &&
+        (!validString(params.initialIdentity, 8192) || !params.initialIdentity.trim())) ||
+      (Object.hasOwn(params, "initialSoul") &&
+        (!validString(params.initialSoul, MAX_INITIAL_SOUL_BYTES) ||
+          !params.initialSoul.trim() ||
+          Buffer.byteLength(initialDefinitionPayload(params), "utf8") > MAX_FRAME_BYTES))
+    ) {
       throw protocolError("INVALID_PARAMS");
     }
-    return { ...cloneParams(params), ...(params.initialModel ? { initialModel: { ...params.initialModel } } : {}) };
+    return {
+      ...cloneParams(params),
+      ...(params.initialModel ? { initialModel: { ...params.initialModel } } : {}),
+    };
   }
-  const fields = method === "agent.update"
-    ? ["operationId", "profileId", "name", "defaultCwd", "expectedUpdatedAt", "createdAt"]
-    : ["operationId", "profileId", "expectedUpdatedAt", "createdAt"];
-  if (!exactObject(params, fields) || !validMutationEnvelope(params)
-    || !validOpaqueId(params.profileId)
-    || !Number.isSafeInteger(params.expectedUpdatedAt) || params.expectedUpdatedAt < 0
-    || (method === "agent.update"
-      && (!validString(params.name, 128) || !validString(params.defaultCwd, 4096, true)))) {
+  const fields =
+    method === "agent.update"
+      ? ["operationId", "profileId", "name", "defaultCwd", "expectedUpdatedAt", "createdAt"]
+      : ["operationId", "profileId", "expectedUpdatedAt", "createdAt"];
+  if (
+    !exactObject(params, fields) ||
+    !validMutationEnvelope(params) ||
+    !validOpaqueId(params.profileId) ||
+    !Number.isSafeInteger(params.expectedUpdatedAt) ||
+    params.expectedUpdatedAt < 0 ||
+    (method === "agent.update" &&
+      (!validString(params.name, 128) || !validString(params.defaultCwd, 4096, true)))
+  ) {
     throw protocolError("INVALID_PARAMS");
   }
   return cloneParams(params);
@@ -153,7 +210,9 @@ function validateAgentLifecycleParams(method, params) {
 function validateProfile(value) {
   try {
     return validateChatServiceResult("profile.list", {
-      profiles: [value], nextCursor: null, hasMore: false,
+      profiles: [value],
+      nextCursor: null,
+      hasMore: false,
     }).profiles[0];
   } catch {
     throw protocolError("AGENT_RESPONSE_INVALID");
@@ -163,23 +222,35 @@ function validateProfile(value) {
 function validateAgentLifecycleResult(method, result) {
   if (!AGENT_LIFECYCLE_METHOD_SET.has(method)) throw protocolError("AGENT_RESPONSE_INVALID");
   if (method === "agent.builtin.ensure") {
-    if (!exactObject(result, ["createdProfileIds", "greetedProfileIds"])
-      || !validIdList(result.createdProfileIds) || !validIdList(result.greetedProfileIds)) {
+    if (
+      !exactObject(result, ["createdProfileIds", "greetedProfileIds"]) ||
+      !validIdList(result.createdProfileIds) ||
+      !validIdList(result.greetedProfileIds)
+    ) {
       throw protocolError("AGENT_RESPONSE_INVALID");
     }
-    return { createdProfileIds: [...result.createdProfileIds], greetedProfileIds: [...result.greetedProfileIds] };
+    return {
+      createdProfileIds: [...result.createdProfileIds],
+      greetedProfileIds: [...result.greetedProfileIds],
+    };
   }
   if (method !== "agent.lifecycle.list") {
     if (!exactObject(result, ["profile"])) throw protocolError("AGENT_RESPONSE_INVALID");
     return { profile: validateProfile(result.profile) };
   }
-  if (!exactObject(result, ["agents"]) || !Array.isArray(result.agents)
-    || result.agents.length > 8192) throw protocolError("AGENT_RESPONSE_INVALID");
+  if (
+    !exactObject(result, ["agents"]) ||
+    !Array.isArray(result.agents) ||
+    result.agents.length > 8192
+  )
+    throw protocolError("AGENT_RESPONSE_INVALID");
   const seen = new Set();
   const agents = result.agents.map((entry) => {
-    if (!exactObject(entry, ["profile", "state", "pendingOperationId"])
-      || !LIFECYCLE_STATE_SET.has(entry.state)
-      || !validOpaqueId(entry.pendingOperationId, true)) {
+    if (
+      !exactObject(entry, ["profile", "state", "pendingOperationId"]) ||
+      !LIFECYCLE_STATE_SET.has(entry.state) ||
+      !validOpaqueId(entry.pendingOperationId, true)
+    ) {
       throw protocolError("AGENT_RESPONSE_INVALID");
     }
     const profile = validateProfile(entry.profile);
@@ -193,10 +264,12 @@ function validateAgentLifecycleResult(method, result) {
 function mapAgentLifecycleError(error) {
   let code = null;
   try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.hasOwn(descriptor, "value")
-      && typeof descriptor.value === "string") code = descriptor.value;
+    const descriptor =
+      error && (typeof error === "object" || typeof error === "function")
+        ? Object.getOwnPropertyDescriptor(error, "code")
+        : null;
+    if (descriptor && Object.hasOwn(descriptor, "value") && typeof descriptor.value === "string")
+      code = descriptor.value;
   } catch {}
   if (!Object.hasOwn(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
   return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });

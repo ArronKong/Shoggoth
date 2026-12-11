@@ -15,7 +15,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-if (process.platform !== "darwin") throw new Error("Rendering App icons requires macOS with Xcode 26+");
+if (process.platform !== "darwin")
+  throw new Error("Rendering App icons requires macOS with Xcode 26+");
 const root = path.resolve(__dirname, "..");
 const ICONS = [
   { id: "shoggoth-ip", source: "build/shoggoth-ip.icon" },
@@ -57,21 +58,60 @@ try {
     fs.mkdirSync(compiled, { recursive: true });
     fs.cpSync(path.join(root, icon.source), path.join(dir, "Icon.icon"), { recursive: true });
     // Same actool arguments as electron-builder's Icon Composer path.
-    execFileSync("/usr/bin/xcrun", ["actool", path.join(dir, "Icon.icon"), "--compile", compiled,
-      "--output-format", "human-readable-text", "--notices", "--warnings",
-      "--output-partial-info-plist", path.join(compiled, "partial.plist"), "--app-icon", "Icon",
-      "--include-all-app-icons", "--enable-on-demand-resources", "NO", "--development-region", "en",
-      "--target-device", "mac", "--minimum-deployment-target", "26.0", "--platform", "macosx"], { stdio: "ignore" });
+    execFileSync(
+      "/usr/bin/xcrun",
+      [
+        "actool",
+        path.join(dir, "Icon.icon"),
+        "--compile",
+        compiled,
+        "--output-format",
+        "human-readable-text",
+        "--notices",
+        "--warnings",
+        "--output-partial-info-plist",
+        path.join(compiled, "partial.plist"),
+        "--app-icon",
+        "Icon",
+        "--include-all-app-icons",
+        "--enable-on-demand-resources",
+        "NO",
+        "--development-region",
+        "en",
+        "--target-device",
+        "mac",
+        "--minimum-deployment-target",
+        "26.0",
+        "--platform",
+        "macosx",
+      ],
+      { stdio: "ignore" },
+    );
     const bundle = path.join(dir, "Render.app");
     fs.mkdirSync(path.join(bundle, "Contents/Resources"), { recursive: true });
-    fs.copyFileSync(path.join(compiled, "Assets.car"), path.join(bundle, "Contents/Resources/Assets.car"));
+    fs.copyFileSync(
+      path.join(compiled, "Assets.car"),
+      path.join(bundle, "Contents/Resources/Assets.car"),
+    );
     // NSBundle only reads the asset catalog of a bundle that has an Info.plist.
-    fs.writeFileSync(path.join(bundle, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+    fs.writeFileSync(
+      path.join(bundle, "Contents/Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>ai.shoggoth.icon-render.${icon.id}</string>
 <key>CFBundleIconName</key><string>Icon</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>
-`);
-    execFileSync("/usr/bin/swift", [swiftFile, bundle,
-      ...OUTPUTS.map(output => `${output.size}:${path.join(root, output.dir, `${icon.id}.png`)}`)], { stdio: "inherit" });
+`,
+    );
+    execFileSync(
+      "/usr/bin/swift",
+      [
+        swiftFile,
+        bundle,
+        ...OUTPUTS.map(
+          (output) => `${output.size}:${path.join(root, output.dir, `${icon.id}.png`)}`,
+        ),
+      ],
+      { stdio: "inherit" },
+    );
     console.log(`rendered ${icon.id}`);
   }
 } finally {

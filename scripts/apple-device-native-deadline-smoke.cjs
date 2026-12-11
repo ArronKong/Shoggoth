@@ -25,6 +25,13 @@ try {
       process.stdout.write(JSON.stringify({code:response.error.code,elapsedMs:Math.round(performance.now()-started)})+'\\n');
     }).catch(error => { process.stderr.write(String(error)); process.exitCode=1; });
   `;
-  const output = execFileSync(process.execPath, ["-e", source], { env: { ...process.env, UV_THREADPOOL_SIZE: "1" }, encoding: "utf8", timeout: 35000, maxBuffer: 16384 });
+  const output = execFileSync(process.execPath, ["-e", source], {
+    env: { ...process.env, UV_THREADPOOL_SIZE: "1" },
+    encoding: "utf8",
+    timeout: 35000,
+    maxBuffer: 16384,
+  });
   console.log(output.trim());
-} finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(scratch, { recursive: true, force: true });
+}

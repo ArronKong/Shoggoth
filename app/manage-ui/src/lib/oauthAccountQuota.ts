@@ -20,18 +20,28 @@ const accountScope = ({ status, quotaScope }: OAuthProvider) =>
 
 export function canShowOAuthAccountQuota(provider: OAuthProvider): boolean {
   const { status } = provider;
-  return provider.connection?.enabled !== false
-    && status.loggedIn && !status.error && !status.verification
-    && (!status.expiresAt || Date.parse(status.expiresAt) > Date.now());
+  return (
+    provider.connection?.enabled !== false &&
+    status.loggedIn &&
+    !status.error &&
+    !status.verification &&
+    (!status.expiresAt || Date.parse(status.expiresAt) > Date.now())
+  );
 }
 
 export function canReadOAuthAccountQuota(provider: OAuthProvider): boolean {
-  return provider.canReadQuota === true && provider.quotaScope !== null && canShowOAuthAccountQuota(provider);
+  return (
+    provider.canReadQuota === true &&
+    provider.quotaScope !== null &&
+    canShowOAuthAccountQuota(provider)
+  );
 }
 
 export function subscribeOAuthQuota(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 function publish() {
@@ -56,7 +66,10 @@ export function forgetOAuthQuota(backend: string, id: string): void {
   publish();
 }
 
-export function readCachedOAuthQuota(backend: string, provider: OAuthProvider): OAuthAccountQuota | undefined {
+export function readCachedOAuthQuota(
+  backend: string,
+  provider: OAuthProvider,
+): OAuthAccountQuota | undefined {
   const entry = entries.get(accountKey(backend, provider.id));
   return entry?.scope === accountScope(provider) ? entry.quota : undefined;
 }
@@ -77,32 +90,48 @@ export function refreshOAuthQuota(backend: string, provider: OAuthProvider): Pro
 
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
-  const promise = getOAuthProviderQuota(backend, id, signal).catch(() => ({ status: "unavailable" } as const)).then(result => {
-    if (entries.get(key) !== entry) return false;
-    if (result.status !== "available" && entry.quota?.status === "available") return result.status === "unsupported";
-    if (result.status === "available" && provider.quotaScope && result.quotaScope !== provider.quotaScope) {
-      delete entry.quota;
+  const promise = getOAuthProviderQuota(backend, id, signal)
+    .catch(() => ({ status: "unavailable" }) as const)
+    .then((result) => {
+      if (entries.get(key) !== entry) return false;
+      if (result.status !== "available" && entry.quota?.status === "available")
+        return result.status === "unsupported";
+      if (
+        result.status === "available" &&
+        provider.quotaScope &&
+        result.quotaScope !== provider.quotaScope
+      ) {
+        delete entry.quota;
+        publish();
+        return true;
+      }
+      entry.quota = result;
       publish();
-      return true;
-    }
-    entry.quota = result;
-    publish();
-    return false;
-  }).finally(() => { delete entry.request; });
+      return false;
+    })
+    .finally(() => {
+      delete entry.request;
+    });
   entry.request = { controller, promise };
   return promise;
 }
 
-export async function prefetchMissingOAuthQuotas(backend: string, providers: OAuthProvider[]): Promise<void> {
-  const eligible = new Map(providers.filter(canReadOAuthAccountQuota).map(provider => [provider.id, provider]));
+export async function prefetchMissingOAuthQuotas(
+  backend: string,
+  providers: OAuthProvider[],
+): Promise<void> {
+  const eligible = new Map(
+    providers.filter(canReadOAuthAccountQuota).map((provider) => [provider.id, provider]),
+  );
   let changed = false;
   for (const [key, entry] of entries) {
     if (entry.backend !== backend) continue;
     const provider = eligible.get(entry.id);
     if (provider && entry.scope === accountScope(provider)) continue;
     // Native auth probes can briefly lose verification while warming a runtime.
-    const current = providers.find(item => item.id === entry.id);
-    if (current?.status.verification === "unverified" && current.connection?.enabled !== false) continue;
+    const current = providers.find((item) => item.id === entry.id);
+    if (current?.status.verification === "unverified" && current.connection?.enabled !== false)
+      continue;
     removeEntry(key, entry);
     changed = true;
   }
@@ -122,22 +151,28 @@ export async function prefetchMissingOAuthQuotas(backend: string, providers: OAu
   if (changed) publish();
 
   const revision = readPageCacheRevision();
-  const accounts = [...eligible.values()]
-    .sort((a, b) => Number(!!a.connection) - Number(!!b.connection));
+  const accounts = [...eligible.values()].sort(
+    (a, b) => Number(!!a.connection) - Number(!!b.connection),
+  );
   // Wait for existing reads too, so a second scan does not skip ahead of the first.
   for (let i = 0; i < accounts.length && revision === readPageCacheRevision(); i += 2) {
-    await Promise.all(accounts.slice(i, i + 2).map(provider => {
-      const entry = entries.get(accountKey(backend, provider.id));
-      return entry?.requested ? entry.request?.promise : refreshOAuthQuota(backend, provider);
-    }));
+    await Promise.all(
+      accounts.slice(i, i + 2).map((provider) => {
+        const entry = entries.get(accountKey(backend, provider.id));
+        return entry?.requested ? entry.request?.promise : refreshOAuthQuota(backend, provider);
+      }),
+    );
   }
 }
 
 export async function warmOAuthAccountQuotas(): Promise<void> {
   const backends = await readEnabledOAuthQuotaBackends();
   const revision = readPageCacheRevision();
-  await Promise.allSettled(backends.map(async backend => {
-    const { providers } = await listOAuthProviders(backend, { quotaOnly: true });
-    if (revision === readPageCacheRevision()) await prefetchMissingOAuthQuotas(backend, providers);
-  }));
+  await Promise.allSettled(
+    backends.map(async (backend) => {
+      const { providers } = await listOAuthProviders(backend, { quotaOnly: true });
+      if (revision === readPageCacheRevision())
+        await prefetchMissingOAuthQuotas(backend, providers);
+    }),
+  );
 }

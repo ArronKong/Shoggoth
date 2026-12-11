@@ -19,8 +19,13 @@ function resolveRuntimeFrameworkFlags(overrides = {}) {
     const flags = { ...DEFAULT_RUNTIME_FRAMEWORK_FLAGS };
     for (const key of Reflect.ownKeys(overrides)) {
       const field = Object.getOwnPropertyDescriptor(overrides, key);
-      if (!RUNTIME_FRAMEWORK_FLAG_NAMES.includes(key) || !field?.enumerable
-        || !Object.hasOwn(field, "value") || typeof field.value !== "boolean") throw new Error();
+      if (
+        !RUNTIME_FRAMEWORK_FLAG_NAMES.includes(key) ||
+        !field?.enumerable ||
+        !Object.hasOwn(field, "value") ||
+        typeof field.value !== "boolean"
+      )
+        throw new Error();
       flags[key] = field.value;
     }
     return Object.freeze(flags);

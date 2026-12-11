@@ -30,7 +30,9 @@ export function SelectMenu<T extends string>({
     <BaseSelect.Root<T>
       items={options}
       value={value}
-      onValueChange={(next) => { if (next !== null) onChange(next); }}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
       modal={false}
       disabled={disabled || options.length === 0}
     >
@@ -41,7 +43,15 @@ export function SelectMenu<T extends string>({
       >
         <BaseSelect.Value className="spk-select-value" placeholder={placeholder} />
         <BaseSelect.Icon className="spk-select-icon" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
             <path d="m4.5 6 3.5 3.5L11.5 6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </BaseSelect.Icon>
@@ -53,14 +63,28 @@ export function SelectMenu<T extends string>({
           sideOffset={6}
           alignItemWithTrigger={false}
         >
-          <BaseSelect.Popup className={`spk-select-popup${compact ? " spk-select-popup--compact" : ""}`}>
+          <BaseSelect.Popup
+            className={`spk-select-popup${compact ? " spk-select-popup--compact" : ""}`}
+          >
             {compact ? <div className="spk-select-heading">{label}</div> : null}
             <BaseSelect.List className="spk-select-list">
               {options.map((option) => (
-                <BaseSelect.Item key={option.value} value={option.value} className="spk-select-item">
+                <BaseSelect.Item
+                  key={option.value}
+                  value={option.value}
+                  className="spk-select-item"
+                >
                   <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
                   <BaseSelect.ItemIndicator className="spk-select-check" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                    <svg
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    >
                       <path d="m3.5 8 3 3 6-6" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   </BaseSelect.ItemIndicator>

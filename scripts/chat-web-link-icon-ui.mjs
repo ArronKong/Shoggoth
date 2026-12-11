@@ -13,25 +13,55 @@ const { build } = createRequire(path.join(root, "app/manage-ui/package.json"))("
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-web-link-icons-"));
 let serving = false;
 try {
-  await build({ plugins: [viteArtworkFixturePlugin(root)], entryPoints: [path.join(root, "scripts/fixtures/chat-web-link-icons.tsx")], bundle: true, format: "esm",
-    define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
-    external: ["/fonts/*"], outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><title>聊天网页链接图标</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
+  await build({
+    plugins: [viteArtworkFixturePlugin(root)],
+    entryPoints: [path.join(root, "scripts/fixtures/chat-web-link-icons.tsx")],
+    bundle: true,
+    format: "esm",
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
+    external: ["/fonts/*"],
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><title>聊天网页链接图标</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   if (process.argv.includes("--serve")) {
     const server = http.createServer((req, res) => {
-      const file = ({ "/": "index.html", "/fixture.js": "fixture.js", "/fixture.css": "fixture.css" })[req.url];
-      if (!file) { res.writeHead(404); res.end(); return; }
-      res.setHeader("Content-Type", file.endsWith("js") ? "text/javascript" : file.endsWith("css") ? "text/css" : "text/html");
+      const file = {
+        "/": "index.html",
+        "/fixture.js": "fixture.js",
+        "/fixture.css": "fixture.css",
+      }[req.url];
+      if (!file) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.setHeader(
+        "Content-Type",
+        file.endsWith("js") ? "text/javascript" : file.endsWith("css") ? "text/css" : "text/html",
+      );
       res.end(fs.readFileSync(path.join(temp, file)));
     });
-    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     serving = true;
     console.log(`PREVIEW http://127.0.0.1:${server.address().port}`);
-    const close = () => { server.close(); fs.rmSync(temp, { recursive: true, force: true }); process.exit(); };
-    process.on("SIGTERM", close); process.on("SIGINT", close);
+    const close = () => {
+      server.close();
+      fs.rmSync(temp, { recursive: true, force: true });
+      process.exit();
+    };
+    process.on("SIGTERM", close);
+    process.on("SIGINT", close);
   } else {
     const main = path.join(temp, "main.cjs");
-    fs.writeFileSync(main, `const {app,BrowserWindow,protocol}=require("electron");
+    fs.writeFileSync(
+      main,
+      `const {app,BrowserWindow,protocol}=require("electron");
 app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{
 const requests=[];
@@ -48,9 +78,12 @@ console.log(JSON.stringify(await w.webContents.executeJavaScript('window.runFixt
 if(requests.some(r=>(new URL(r.url).pathname!=="/favicon.ico" && !(new URL(r.url).hostname==="qr.fixture" && ["/transfer/qrcode","/no-image"].includes(new URL(r.url).pathname)))||r.referrer))throw Error("image request leaked a path or referrer");
 console.log(JSON.stringify({requests,externalRequests:0}));
 if(${JSON.stringify(process.env.CHAT_WEB_LINK_SCREENSHOT || "")})require('node:fs').writeFileSync(${JSON.stringify(process.env.CHAT_WEB_LINK_SCREENSHOT || "")},(await w.webContents.capturePage()).toPNG());
-passed=true;}catch(e){console.error(e);}finally{w.destroy();app.exit(passed?0:1);}});`);
+passed=true;}catch(e){console.error(e);}finally{w.destroy();app.exit(passed?0:1);}});`,
+    );
     const result = spawnSync(path.join(root, "node_modules/.bin/electron"), [main], {
-      encoding: "utf8", timeout: 60_000, env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
     });
     process.stdout.write(result.stdout || "");
     if (result.status !== 0) process.stderr.write(result.stderr || String(result.error));

@@ -25,7 +25,10 @@ function parseSizes() {
   const raw = process.argv.find((arg) => arg.startsWith("--sizes="));
   if (!raw) return [1_000, 10_000, 100_000];
   const sizes = raw.slice("--sizes=".length).split(",").map(Number);
-  assert.ok(sizes.length > 0 && sizes.every((size) => Number.isSafeInteger(size) && size > 0 && size <= 100_000));
+  assert.ok(
+    sizes.length > 0 &&
+      sizes.every((size) => Number.isSafeInteger(size) && size > 0 && size <= 100_000),
+  );
   return sizes;
 }
 
@@ -34,14 +37,22 @@ function makeItems(count) {
     const scope = index % 4 === 0 ? "user" : index % 4 === 1 ? "agent" : "project";
     return {
       id: `synthetic-${String(index).padStart(6, "0")}`,
-      profileId: "profile-1", scope, type: "semantic",
-      content: scope === "user"
-        ? `用户偏好编号 ${index}，摘要使用中文，标签 QK-${index}.`
-        : `项目记录编号 ${index}，运行 Node.js，标签 QK-${index}.`,
+      profileId: "profile-1",
+      scope,
+      type: "semantic",
+      content:
+        scope === "user"
+          ? `用户偏好编号 ${index}，摘要使用中文，标签 QK-${index}.`
+          : `项目记录编号 ${index}，运行 Node.js，标签 QK-${index}.`,
       sourceRefs: scope === "project" ? [WORKSPACE_REF] : [`event-${index}`],
-      confidence: 1, sensitivity: "normal", status: "active",
-      validFrom: 0, validUntil: null, supersedes: null,
-      createdAt: NOW - index, updatedAt: NOW - index,
+      confidence: 1,
+      sensitivity: "normal",
+      status: "active",
+      validFrom: 0,
+      validUntil: null,
+      supersedes: null,
+      createdAt: NOW - index,
+      updatedAt: NOW - index,
     };
   });
 }
@@ -68,27 +79,51 @@ function percentile(values, ratio) {
 
 function runSearchPair(engine) {
   const user = engine.search({
-    profileId: "profile-1", query: "", scopes: ["user"],
-    maxSensitivity: "private", limit: 24, maxBytes: 8 * 1024, now: NOW,
+    profileId: "profile-1",
+    query: "",
+    scopes: ["user"],
+    maxSensitivity: "private",
+    limit: 24,
+    maxBytes: 8 * 1024,
+    now: NOW,
   });
   const memory = engine.search({
-    profileId: "profile-1", query: "项目 QK-4827", scopes: ["agent", "project", "workspace"],
-    workspace: WORKSPACE, maxSensitivity: "private", limit: 24, maxBytes: 12 * 1024, now: NOW,
+    profileId: "profile-1",
+    query: "项目 QK-4827",
+    scopes: ["agent", "project", "workspace"],
+    workspace: WORKSPACE,
+    maxSensitivity: "private",
+    limit: 24,
+    maxBytes: 12 * 1024,
+    now: NOW,
   });
   assert.ok(user.items.length > 0 && memory.items.length > 0);
   return { userCount: user.items.length, memoryCount: memory.items.length };
 }
 
 function runHotSearchPair(engine) {
-  const common = { profileId: "profile-1", scopes: ["user", "agent", "project", "workspace"],
-    workspace: WORKSPACE, maxSensitivity: "private", limit: 100,
-    maxBytes: 128 * 1024, now: NOW };
+  const common = {
+    profileId: "profile-1",
+    scopes: ["user", "agent", "project", "workspace"],
+    workspace: WORKSPACE,
+    maxSensitivity: "private",
+    limit: 100,
+    maxBytes: 128 * 1024,
+    now: NOW,
+  };
   // Match ContextCompiler's production empty-query hot selection. Ordinary
   // memory_search remains recency ranked; only the hot candidate pass opts in.
-  const stable = engine.search({ ...common, query: "", hotPriority: true, scopeLimits: {
-    user: { count: 40, bytes: 40 * 1024 }, agent: { count: 20, bytes: 20 * 1024 },
-    project: { count: 20, bytes: 32 * 1024 }, workspace: { count: 20, bytes: 32 * 1024 },
-  } });
+  const stable = engine.search({
+    ...common,
+    query: "",
+    hotPriority: true,
+    scopeLimits: {
+      user: { count: 40, bytes: 40 * 1024 },
+      agent: { count: 20, bytes: 20 * 1024 },
+      project: { count: 20, bytes: 32 * 1024 },
+      workspace: { count: 20, bytes: 32 * 1024 },
+    },
+  });
   const related = engine.search({ ...common, query: "项目 QK-4827" });
   assert.ok(stable.items.some((item) => item.scope === "user") && related.items.length > 0);
   return { stableCount: stable.items.length, relatedCount: related.items.length };
@@ -106,7 +141,9 @@ function main() {
     // path is measured separately by product-level tests, and this fixture has
     // no persisted Profile to reconcile.
     const recallPolicy = {
-      open() {}, close() {}, assertReady() {},
+      open() {},
+      close() {},
+      assertReady() {},
       snapshot: () => ({ isMemoryVisible: () => true }),
     };
     const engine = new MemoryEngine({ store: makeStore(items), recallPolicy, now: () => NOW });
@@ -133,14 +170,22 @@ function main() {
     });
     engine.close();
   }
-  process.stdout.write(`${JSON.stringify({
-    kind: hot ? "isolated-memory-hot-search-pair" : "isolated-memory-search-pair",
-    node: process.version, platform: process.platform, arch: process.arch,
-    cpu: os.cpus()[0]?.model || "unknown",
-    generatedAt: new Date().toISOString(),
-    note: "Synthetic items; initial active-view build mirrors MemoryStore.list clone/sort, measured searches reuse the view. Excludes other ContextCompiler work, disk I/O and packaged runtime.",
-    rows,
-  }, null, 2)}\n`);
+  process.stdout.write(
+    `${JSON.stringify(
+      {
+        kind: hot ? "isolated-memory-hot-search-pair" : "isolated-memory-search-pair",
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        cpu: os.cpus()[0]?.model || "unknown",
+        generatedAt: new Date().toISOString(),
+        note: "Synthetic items; initial active-view build mirrors MemoryStore.list clone/sort, measured searches reuse the view. Excludes other ContextCompiler work, disk I/O and packaged runtime.",
+        rows,
+      },
+      null,
+      2,
+    )}\n`,
+  );
 }
 
 main();

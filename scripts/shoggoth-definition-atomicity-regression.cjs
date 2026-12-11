@@ -36,12 +36,16 @@ for (const checkpoint of ["revision-ready", "revision-installed", "manifest-comm
       if (name === checkpoint) throw new Error(`crash:${checkpoint}`);
     });
     crashing.open();
-    assert.throws(() => crashing.update({
-      profileId: "profile-1",
-      expectedRevision: 1,
-      actor: "user",
-      documents: { SOUL: `# ${checkpoint}\n` },
-    }), new RegExp(`crash:${checkpoint}`));
+    assert.throws(
+      () =>
+        crashing.update({
+          profileId: "profile-1",
+          expectedRevision: 1,
+          actor: "user",
+          documents: { SOUL: `# ${checkpoint}\n` },
+        }),
+      new RegExp(`crash:${checkpoint}`),
+    );
     crashing.close();
 
     const recovered = makeStore(root);

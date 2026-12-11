@@ -47,7 +47,11 @@ function readClientToken(paths) {
       tokenCache.delete(paths.tokenPath);
       throw serviceError("UNSAFE_TOKEN_CHANGED", "token 路径在读取期间被替换");
     }
-    tokenCache.set(paths.tokenPath, { dirId: statIdentity(dirStat), fileId: statIdentity(current), token });
+    tokenCache.set(paths.tokenPath, {
+      dirId: statIdentity(dirStat),
+      fileId: statIdentity(current),
+      token,
+    });
     if (tokenCache.size > 16) tokenCache.delete(tokenCache.keys().next().value);
     return token;
   } catch (error) {
@@ -64,7 +68,8 @@ function validateSocketStat(stat, target) {
   if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
     throw serviceError("UNSAFE_OWNER", `socket 不属于当前用户: ${target}`);
   }
-  if ((stat.mode & 0o077) !== 0) throw serviceError("UNSAFE_PERMISSIONS", "Service socket 权限过宽");
+  if ((stat.mode & 0o077) !== 0)
+    throw serviceError("UNSAFE_PERMISSIONS", "Service socket 权限过宽");
   return stat;
 }
 
@@ -85,7 +90,9 @@ function requestService(paths, request, options = {}) {
   }
   // Auth reads may start the bundled CLI and let Codex refresh native tokens.
   // Keep ordinary control requests fast while allowing this bounded cold path.
-  const authRead = ["auth.read", "runtime.account.auth.read", "profile.models.list"].includes(request.method);
+  const authRead = ["auth.read", "runtime.account.auth.read", "profile.models.list"].includes(
+    request.method,
+  );
   const pageCompile = typeof request.method === "string" && request.method.startsWith("page.");
   // Explicit legacy migration may wait for one macOS Keychain authorization.
   const migration = request.method === "service.mcpAuth.migrateKeychain";
@@ -93,11 +100,26 @@ function requestService(paths, request, options = {}) {
   // metadata endpoints before replying; it does not submit a model turn.
   const runtimeVerification = request.method === "proactive.runtime.verify";
   const permissionRequest = request.method === "computer.permissions.request";
-  const timeoutMs = executionTimeoutMs(options.timeoutMs, migration ? 65_000 : runtimeVerification ? PROACTIVE_VERIFY_TIMEOUT_MS
-    : permissionRequest ? 30_000 : authRead ? 20_000 : pageCompile ? 15_000 : DEFAULT_TIMEOUT_MS);
-  if (!isExecutionTimeoutMs(timeoutMs)) return Promise.reject(serviceError("REQUEST_TIMEOUT_INVALID", "Invalid request timeout"));
-  const maxResponseBytes = request.method === "inspiration.executions"
-    ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES : CLIENT_MAX_RESPONSE_BYTES;
+  const timeoutMs = executionTimeoutMs(
+    options.timeoutMs,
+    migration
+      ? 65_000
+      : runtimeVerification
+        ? PROACTIVE_VERIFY_TIMEOUT_MS
+        : permissionRequest
+          ? 30_000
+          : authRead
+            ? 20_000
+            : pageCompile
+              ? 15_000
+              : DEFAULT_TIMEOUT_MS,
+  );
+  if (!isExecutionTimeoutMs(timeoutMs))
+    return Promise.reject(serviceError("REQUEST_TIMEOUT_INVALID", "Invalid request timeout"));
+  const maxResponseBytes =
+    request.method === "inspiration.executions"
+      ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES
+      : CLIENT_MAX_RESPONSE_BYTES;
   const payload = {
     ...request,
     id: request.id || randomUUID(),
@@ -120,14 +142,24 @@ function requestService(paths, request, options = {}) {
       else resolve(value);
     };
     const onAbort = () => finish(serviceError("REQUEST_ABORTED", "Service 请求已取消"));
-    const timer = setTimeout(() => {
-      const error = serviceError("REQUEST_TIMEOUT", `Service 请求在 ${timeoutMs}ms 内未响应`);
-      error.serviceRequestDiagnostic = Object.freeze({ phase, timeoutMs,
-        elapsedMs: Math.max(0, Math.round(performance.now() - started)), responseBytes: bufferedBytes });
-      finish(error);
-    }, timeoutMs === null ? 30_000 : timeoutMs);
+    const timer = setTimeout(
+      () => {
+        const error = serviceError("REQUEST_TIMEOUT", `Service 请求在 ${timeoutMs}ms 内未响应`);
+        error.serviceRequestDiagnostic = Object.freeze({
+          phase,
+          timeoutMs,
+          elapsedMs: Math.max(0, Math.round(performance.now() - started)),
+          responseBytes: bufferedBytes,
+        });
+        finish(error);
+      },
+      timeoutMs === null ? 30_000 : timeoutMs,
+    );
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    if (options.signal?.aborted) { onAbort(); return; }
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
 
     socket.on("connect", () => {
       const current = lstatIfExists(paths.socketPath);
@@ -182,13 +214,26 @@ function requestService(paths, request, options = {}) {
           MALFORMED_JSON: "Service 未能解析请求帧",
           MULTIPLE_REQUESTS: "Service 拒绝单连接中的多个请求帧",
         };
-        const code = response?.id === null && response?.ok === false
-          && typeof response.error?.code === "string" && Object.hasOwn(frameErrors, response.error.code) ? response.error.code : null;
-        finish(serviceError(code || "RESPONSE_ID_MISMATCH", code ? frameErrors[code] : "Service 响应 id 不匹配"));
+        const code =
+          response?.id === null &&
+          response?.ok === false &&
+          typeof response.error?.code === "string" &&
+          Object.hasOwn(frameErrors, response.error.code)
+            ? response.error.code
+            : null;
+        finish(
+          serviceError(
+            code || "RESPONSE_ID_MISMATCH",
+            code ? frameErrors[code] : "Service 响应 id 不匹配",
+          ),
+        );
         return;
       }
       if (!response.ok) {
-        const error = serviceError(response.error?.code || "SERVICE_ERROR", response.error?.message || "Service 请求失败");
+        const error = serviceError(
+          response.error?.code || "SERVICE_ERROR",
+          response.error?.message || "Service 请求失败",
+        );
         if (response.error?.systemIssue === "STORAGE_FULL") error.systemIssue = "STORAGE_FULL";
         if (["chat.send", "chat.send.accept"].includes(payload.method)) {
           if (response.error?.admissionAccepted === false) error.admissionAccepted = false;
@@ -208,4 +253,9 @@ function requestService(paths, request, options = {}) {
   });
 }
 
-module.exports = { DEFAULT_TIMEOUT_MS, PROACTIVE_VERIFY_TIMEOUT_MS, readClientToken, requestService };
+module.exports = {
+  DEFAULT_TIMEOUT_MS,
+  PROACTIVE_VERIFY_TIMEOUT_MS,
+  readClientToken,
+  requestService,
+};

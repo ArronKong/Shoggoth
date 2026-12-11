@@ -69,22 +69,27 @@ function request(target, options = {}) {
     if (value === null) delete headers[name];
   }
   return new Promise((resolve, reject) => {
-    const req = http.request({
-      hostname: "127.0.0.1",
-      port: url.port,
-      path: options.path || `${url.pathname}${url.search}`,
-      method: options.method || "GET",
-      headers,
-      agent: false,
-    }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({
-        status: res.statusCode,
-        headers: res.headers,
-        body: Buffer.concat(chunks).toString("utf8"),
-      }));
-    });
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: url.port,
+        path: options.path || `${url.pathname}${url.search}`,
+        method: options.method || "GET",
+        headers,
+        agent: false,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
     req.on("error", reject);
     req.end();
   });
@@ -165,7 +170,13 @@ test("HEAD probes, request guards, one-shot GET, shell, and ready lease are clos
     assert.equal(Object.isFrozen(minted), true);
     assert.equal(Object.isFrozen(minted.identity), true);
     assert.deepEqual(minted.identity, identity());
-    assert.deepEqual(host.stats(), { tickets: 1, bytes: Buffer.byteLength(source), issued: 1, claimed: 0, active: 0 });
+    assert.deepEqual(host.stats(), {
+      tickets: 1,
+      bytes: Buffer.byteLength(source),
+      issued: 1,
+      claimed: 0,
+      active: 0,
+    });
 
     const probe = await request(minted.url, { method: "HEAD", headers: headHeaders() });
     assert.equal(probe.status, 200);
@@ -176,8 +187,14 @@ test("HEAD probes, request guards, one-shot GET, shell, and ready lease are clos
     const invalidRequests = [
       { path: `${new URL(minted.url).pathname}?x=1`, headers: getHeaders() },
       { path: `${new URL(minted.url).pathname}#fragment`, headers: getHeaders() },
-      { path: new URL(minted.url).pathname.replace("board-widget", "board%2Dwidget"), headers: getHeaders() },
-      { path: `http://127.0.0.1:${started.port}${new URL(minted.url).pathname}`, headers: getHeaders() },
+      {
+        path: new URL(minted.url).pathname.replace("board-widget", "board%2Dwidget"),
+        headers: getHeaders(),
+      },
+      {
+        path: `http://127.0.0.1:${started.port}${new URL(minted.url).pathname}`,
+        headers: getHeaders(),
+      },
       { headers: getHeaders({ Host: "localhost" }) },
       { headers: getHeaders({ Cookie: "secret=1" }) },
       { headers: getHeaders({ Authorization: "Bearer secret" }) },
@@ -203,21 +220,30 @@ test("HEAD probes, request guards, one-shot GET, shell, and ready lease are clos
     assert.equal(wrongMethod.status, 405);
     assert.equal(wrongMethod.headers.allow, "GET, HEAD");
     assert.equal(host.stats().issued, 1, "wrong methods must not consume a ticket");
-    assert.equal((await request(minted.url, { method: "HEAD", headers: headHeaders() })).status, 200);
+    assert.equal(
+      (await request(minted.url, { method: "HEAD", headers: headHeaders() })).status,
+      200,
+    );
 
     const loaded = await request(minted.url, { headers: getHeaders() });
     assert.equal(loaded.status, 200);
     assert.equal(loaded.headers["access-control-allow-origin"], undefined);
     assert.match(loaded.headers["content-security-policy"], /sandbox allow-scripts/u);
     assert.match(loaded.headers["content-security-policy"], /connect-src 'none'/u);
-    assert.match(loaded.headers["content-security-policy"], /frame-ancestors http:\/\/127\.0\.0\.1:18799/u);
+    assert.match(
+      loaded.headers["content-security-policy"],
+      /frame-ancestors http:\/\/127\.0\.0\.1:18799/u,
+    );
     assert.match(loaded.headers["permissions-policy"], /camera=\(\)/u);
     assert.equal(loaded.headers["cross-origin-resource-policy"], "same-site");
     assert.equal(loaded.body.includes(source), false);
     assert.equal(loaded.body.includes(Buffer.from(source).toString("base64")), true);
     assert.match(loaded.body, /new TextDecoder\("utf-8",\{fatal:true\}\)/u);
     assert.match(loaded.body, /frame\.srcdoc=/u);
-    assert.equal((loaded.body.match(/const bytes=new Uint8Array\(binary\.length\)/gu) || []).length, 1);
+    assert.equal(
+      (loaded.body.match(/const bytes=new Uint8Array\(binary\.length\)/gu) || []).length,
+      1,
+    );
     const script = /<script>([\s\S]*)<\/script>/u.exec(loaded.body)?.[1];
     assert.equal(typeof script, "string");
     assert.doesNotThrow(() => new vm.Script(script));
@@ -227,33 +253,76 @@ test("HEAD probes, request guards, one-shot GET, shell, and ready lease are clos
     assert.match(loaded.body, /script-src 'none'/u);
     assert.equal(loaded.body.includes("allow-same-origin"), false);
     assert.equal(loaded.body.includes("innerHTML"), false);
-    assert.doesNotMatch(loaded.body, /types\.(?:prompt|action|cron)|["'](?:prompt|action|cron)["']\s*:/u);
+    assert.doesNotMatch(
+      loaded.body,
+      /types\.(?:prompt|action|cron)|["'](?:prompt|action|cron)["']\s*:/u,
+    );
     assert.equal(loaded.body.includes(BOARD_WIDGET_BRIDGE_TYPES.bootstrap), true);
     assert.equal(loaded.body.includes(BOARD_WIDGET_BRIDGE_TYPES.connect), true);
-    assert.match(loaded.body, /window\.parent\.postMessage\(\{type:types\.bootstrap,nonce\},uiOrigin\)/u);
-    assert.match(loaded.body, /event\.source===window\.parent&&event\.origin===uiOrigin&&event\.ports\.length===1/u);
+    assert.match(
+      loaded.body,
+      /window\.parent\.postMessage\(\{type:types\.bootstrap,nonce\},uiOrigin\)/u,
+    );
+    assert.match(
+      loaded.body,
+      /event\.source===window\.parent&&event\.origin===uiOrigin&&event\.ports\.length===1/u,
+    );
     assert.match(loaded.body, /closePorts\(event\)/u);
-    assert.deepEqual(host.stats(), { tickets: 1, bytes: Buffer.byteLength(source), issued: 0, claimed: 1, active: 0 });
+    assert.deepEqual(host.stats(), {
+      tickets: 1,
+      bytes: Buffer.byteLength(source),
+      issued: 0,
+      claimed: 1,
+      active: 0,
+    });
 
     assert.equal((await request(minted.url, { headers: getHeaders() })).status, 404);
-    assert.equal((await request(minted.url, { method: "HEAD", headers: headHeaders() })).status, 404);
-    assert.equal(host.markReady({ ticket: minted.ticket, nonce: "A".repeat(32), owner: 41, scope: "openclaw\0main\0agent:main:main" }), false);
-    assert.equal(host.markReady({ ticket: minted.ticket, nonce: minted.nonce, owner: 42, scope: "openclaw\0main\0agent:main:main" }), false);
-    assert.equal(host.markReady({ ticket: minted.ticket, nonce: minted.nonce, owner: 41, scope: "wrong" }), false);
+    assert.equal(
+      (await request(minted.url, { method: "HEAD", headers: headHeaders() })).status,
+      404,
+    );
+    assert.equal(
+      host.markReady({
+        ticket: minted.ticket,
+        nonce: "A".repeat(32),
+        owner: 41,
+        scope: "openclaw\0main\0agent:main:main",
+      }),
+      false,
+    );
+    assert.equal(
+      host.markReady({
+        ticket: minted.ticket,
+        nonce: minted.nonce,
+        owner: 42,
+        scope: "openclaw\0main\0agent:main:main",
+      }),
+      false,
+    );
+    assert.equal(
+      host.markReady({ ticket: minted.ticket, nonce: minted.nonce, owner: 41, scope: "wrong" }),
+      false,
+    );
     assert.equal(host.stats().bytes, Buffer.byteLength(source));
-    assert.equal(host.markReady({
-      ticket: minted.ticket,
-      nonce: minted.nonce,
-      owner: 41,
-      scope: "openclaw\0main\0agent:main:main",
-    }), true);
+    assert.equal(
+      host.markReady({
+        ticket: minted.ticket,
+        nonce: minted.nonce,
+        owner: 41,
+        scope: "openclaw\0main\0agent:main:main",
+      }),
+      true,
+    );
     assert.deepEqual(host.stats(), { tickets: 1, bytes: 0, issued: 0, claimed: 0, active: 1 });
-    assert.equal(host.markReady({
-      ticket: minted.ticket,
-      nonce: minted.nonce,
-      owner: 41,
-      scope: "openclaw\0main\0agent:main:main",
-    }), false);
+    assert.equal(
+      host.markReady({
+        ticket: minted.ticket,
+        nonce: minted.nonce,
+        owner: 41,
+        scope: "openclaw\0main\0agent:main:main",
+      }),
+      false,
+    );
     assert.equal(host.revokeTicket(minted.ticket), 1);
     assert.equal(host.revokeTicket(minted.ticket), 0);
     assert.deepEqual(host.stats(), { tickets: 0, bytes: 0, issued: 0, claimed: 0, active: 0 });
@@ -291,18 +360,24 @@ test("issued and claimed deadlines fail closed and release payloads", async () =
     const issued = issue(host);
     assert.equal(issued.expiresAt, 10_000 + BOARD_WIDGET_TICKET_TTL_MS);
     clock.jump(BOARD_WIDGET_TICKET_TTL_MS);
-    assert.equal((await request(issued.url, { method: "HEAD", headers: headHeaders() })).status, 404);
+    assert.equal(
+      (await request(issued.url, { method: "HEAD", headers: headHeaders() })).status,
+      404,
+    );
     assert.deepEqual(host.stats(), { tickets: 0, bytes: 0, issued: 0, claimed: 0, active: 0 });
 
     const claimed = issue(host);
     assert.equal((await request(claimed.url, { headers: getHeaders() })).status, 200);
     clock.jump(BOARD_WIDGET_READY_TTL_MS);
-    assert.equal(host.markReady({
-      ticket: claimed.ticket,
-      nonce: claimed.nonce,
-      owner: 41,
-      scope: "openclaw\0main\0agent:main:main",
-    }), false);
+    assert.equal(
+      host.markReady({
+        ticket: claimed.ticket,
+        nonce: claimed.nonce,
+        owner: 41,
+        scope: "openclaw\0main\0agent:main:main",
+      }),
+      false,
+    );
     assert.deepEqual(host.stats(), { tickets: 0, bytes: 0, issued: 0, claimed: 0, active: 0 });
 
     const timerRevoked = issue(host);
@@ -315,7 +390,10 @@ test("issued and claimed deadlines fail closed and release payloads", async () =
 });
 
 test("capacity never evicts live tickets and malformed HTML is rejected", async () => {
-  assert.equal(BOARD_WIDGET_MAX_TICKETS * BOARD_WIDGET_MAX_HTML_BYTES, BOARD_WIDGET_MAX_TOTAL_BYTES);
+  assert.equal(
+    BOARD_WIDGET_MAX_TICKETS * BOARD_WIDGET_MAX_HTML_BYTES,
+    BOARD_WIDGET_MAX_TOTAL_BYTES,
+  );
   const host = createBoardWidgetHost({ uiOrigin: UI_ORIGIN });
   try {
     await host.start();
@@ -328,22 +406,31 @@ test("capacity never evicts live tickets and malformed HTML is rejected", async 
       (error) => error?.code === "BOARD_WIDGET_HOST_INPUT_INVALID",
     );
     const empty = issue(host, { html: Buffer.alloc(0) });
-    assert.equal(host.revokeTicket(empty.ticket), 1, "an upstream-valid empty HTML document remains renderable");
+    assert.equal(
+      host.revokeTicket(empty.ticket),
+      1,
+      "an upstream-valid empty HTML document remains renderable",
+    );
     const tickets = [];
     for (let index = 0; index < BOARD_WIDGET_MAX_TICKETS; index += 1) {
-      tickets.push(issue(host, {
-        identity: identity({
-          name: `widget-${index}`,
-          viewGeneration: index.toString(16).padStart(32, "0"),
+      tickets.push(
+        issue(host, {
+          identity: identity({
+            name: `widget-${index}`,
+            viewGeneration: index.toString(16).padStart(32, "0"),
+          }),
         }),
-      }));
+      );
     }
     assert.equal(host.stats().tickets, BOARD_WIDGET_MAX_TICKETS);
     assert.throws(
       () => issue(host, { identity: identity({ name: "overflow" }) }),
       (error) => error?.code === "BOARD_WIDGET_HOST_CAPACITY",
     );
-    assert.equal((await request(tickets[0].url, { method: "HEAD", headers: headHeaders() })).status, 200);
+    assert.equal(
+      (await request(tickets[0].url, { method: "HEAD", headers: headHeaders() })).status,
+      200,
+    );
     assert.equal(host.revokeAll(), BOARD_WIDGET_MAX_TICKETS);
     assert.equal(host.revokeAll(), 0);
     assert.equal(host.stats().bytes, 0);

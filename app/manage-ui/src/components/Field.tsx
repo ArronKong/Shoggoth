@@ -24,11 +24,16 @@ export function Field({
   children: ReactNode;
 }) {
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: preserve baseline label markup
     <label className="field">
       <span className="field-label">{label}</span>
       {children}
       {hint && <span className="field-hint">{hint}</span>}
-      {error && <span className="field-error" id={errorId} role="alert">{error}</span>}
+      {error && (
+        <span className="field-error" id={errorId} role="alert">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
@@ -38,11 +43,12 @@ export function TextInput({ className, ...props }: InputHTMLAttributes<HTMLInput
 }
 
 // forwardRef：调用方要能拿到真实 <textarea>（看板诊断的「去评论」动作要滚动+聚焦它）。
-export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
-  function TextArea(props, ref) {
-    return <textarea ref={ref} className="field-textarea" {...props} />;
-  },
-);
+export const TextArea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function TextArea(props, ref) {
+  return <textarea ref={ref} className="field-textarea" {...props} />;
+});
 
 export function Select({
   value,
@@ -90,9 +96,7 @@ export function Select({
         title={title}
       >
         <BaseSelect.Value className={styles.value}>
-          {(val) =>
-            typeof val === "string" && labels[val] !== undefined ? labels[val] : val
-          }
+          {(val) => (typeof val === "string" && labels[val] !== undefined ? labels[val] : val)}
         </BaseSelect.Value>
         {!hideIcon && <BaseSelect.Icon className={styles.icon}>▾</BaseSelect.Icon>}
       </BaseSelect.Trigger>
@@ -112,7 +116,15 @@ export function Select({
   );
 }
 
-export function Option({ value, children, disabled }: { value: string; children: ReactNode; disabled?: boolean }) {
+export function Option({
+  value,
+  children,
+  disabled,
+}: {
+  value: string;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
   return (
     <BaseSelect.Item value={value} className={styles.item} disabled={disabled}>
       <BaseSelect.ItemText>{children}</BaseSelect.ItemText>
@@ -137,6 +149,7 @@ export function Switch({
   ariaLabelledBy?: string;
 }) {
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: preserve baseline label markup
     <label className={disabled ? `${styles.switch} ${styles.switchDisabled}` : styles.switch}>
       <BaseSwitch.Root
         checked={checked}

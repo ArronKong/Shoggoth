@@ -17,23 +17,48 @@ const BRANCH_PREFIX = "shoggoth-group/";
 
 function gitEnvironment() {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
-  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY"]) delete env[name];
+  for (const name of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+    "GIT_OBJECT_DIRECTORY",
+  ])
+    delete env[name];
   return env;
 }
 
 function runGit(cwd, args, { binary = false } = {}) {
   return new Promise((resolve, reject) => {
-    execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", ...args],
-      { cwd, env: gitEnvironment(), timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BLOB_BYTES, encoding: binary ? "buffer" : "utf8" },
+    execFile(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", ...args],
+      {
+        cwd,
+        env: gitEnvironment(),
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: MAX_BLOB_BYTES,
+        encoding: binary ? "buffer" : "utf8",
+      },
       (error, stdout, stderr) => {
-        if (error) { error.stderr = String(stderr || ""); reject(error); return; }
+        if (error) {
+          error.stderr = String(stderr || "");
+          reject(error);
+          return;
+        }
         resolve(stdout);
-      });
+      },
+    );
   });
 }
 
-const safeRelative = (value) => typeof value === "string" && value.length > 0 && !path.isAbsolute(value)
-  && !value.split(/[\\/]/u).includes("..") && !value.includes("\0");
+const safeRelative = (value) =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  !path.isAbsolute(value) &&
+  !value.split(/[\\/]/u).includes("..") &&
+  !value.includes("\0");
 
 class GroupTaskWorkspaces {
   /** @param {{ root: string, git?: typeof runGit }} options root：工作副本目录（在 Service 状态目录里，不在用户项目里） */
@@ -49,7 +74,11 @@ class GroupTaskWorkspaces {
     const prior = this.queues.get(repoRoot) ?? Promise.resolve();
     const next = prior.catch(() => {}).then(work);
     this.queues.set(repoRoot, next);
-    void next.finally(() => { if (this.queues.get(repoRoot) === next) this.queues.delete(repoRoot); }).catch(() => {});
+    void next
+      .finally(() => {
+        if (this.queues.get(repoRoot) === next) this.queues.delete(repoRoot);
+      })
+      .catch(() => {});
     return next;
   }
 
@@ -69,13 +98,16 @@ class GroupTaskWorkspaces {
       const top = fs.realpathSync((await this.git(real, ["rev-parse", "--show-toplevel"])).trim());
       await this.git(real, ["rev-parse", "--verify", "--quiet", "HEAD"]);
       return top;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
 
   /** 从当前 HEAD 开一个新分支和工作目录。 */
   async create({ repoRoot, taskId, workspace = repoRoot }) {
     const relativeDir = path.relative(repoRoot, fs.realpathSync(workspace));
-    if (relativeDir && !safeRelative(relativeDir)) throw new Error("workspace is outside the repository");
+    if (relativeDir && !safeRelative(relativeDir))
+      throw new Error("workspace is outside the repository");
     const id = crypto.randomUUID();
     const branch = `${BRANCH_PREFIX}${String(taskId).slice(0, 8)}-${id.slice(0, 4)}`;
     const dir = path.join(this.root, id);
@@ -86,11 +118,21 @@ class GroupTaskWorkspaces {
       try {
         const effectiveWorkspace = path.join(dir, relativeDir);
         // 默认工作区继续指向同一个子项目；不能回退到仓库根目录或跟随副本里逃逸的链接。
-        if (fs.realpathSync(effectiveWorkspace) !== path.join(fs.realpathSync(dir), relativeDir)
-          || !fs.statSync(effectiveWorkspace).isDirectory()) {
+        if (
+          fs.realpathSync(effectiveWorkspace) !== path.join(fs.realpathSync(dir), relativeDir) ||
+          !fs.statSync(effectiveWorkspace).isDirectory()
+        ) {
           throw new Error("workspace is not present in the isolated checkout");
         }
-        return { repoRoot, dir, workspace: effectiveWorkspace, relativeDir, branch, base, sealed: false };
+        return {
+          repoRoot,
+          dir,
+          workspace: effectiveWorkspace,
+          relativeDir,
+          branch,
+          base,
+          sealed: false,
+        };
       } catch (error) {
         await this.git(repoRoot, ["worktree", "remove", "--force", dir]).catch(() => {});
         await this.git(repoRoot, ["branch", "-D", branch]).catch(() => {});
@@ -116,31 +158,65 @@ class GroupTaskWorkspaces {
           const status = (await this.git(dir, ["status", "--porcelain"])).trim();
           if (status) {
             changedFiles = status.split("\n").length;
-            await this.git(dir, ["-c", `user.name=${memberName}`, "-c", `user.email=${handle}@shoggoth.group`,
-              "commit", "--quiet", "--no-verify", "-m", `${objective}\n\nShoggoth 群任务（执行：${memberName}）`]);
+            await this.git(dir, [
+              "-c",
+              `user.name=${memberName}`,
+              "-c",
+              `user.email=${handle}@shoggoth.group`,
+              "commit",
+              "--quiet",
+              "--no-verify",
+              "-m",
+              `${objective}\n\nShoggoth 群任务（执行：${memberName}）`,
+            ]);
           }
         }
         // 工作目录已经不在（异常退出后被清掉）时，分支上已有的提交也算结果。
-        try { commit = (await this.git(repoRoot, ["rev-parse", "--verify", "--quiet", branch])).trim(); } catch { commit = null; }
+        try {
+          commit = (await this.git(repoRoot, ["rev-parse", "--verify", "--quiet", branch])).trim();
+        } catch {
+          commit = null;
+        }
         committed = Boolean(commit) && commit !== base;
         if (committed && changedFiles === 0) {
-          changedFiles = (await this.git(repoRoot, ["diff", "--name-only", `${base}..${branch}`])).trim().split("\n").filter(Boolean).length;
+          changedFiles = (await this.git(repoRoot, ["diff", "--name-only", `${base}..${branch}`]))
+            .trim()
+            .split("\n")
+            .filter(Boolean).length;
         }
       } catch (error) {
-        return { committed: false, commit: null, changedFiles, branch, failed: true, error: String(error?.code || error?.message || "GIT_FAILED").slice(0, 80) };
+        return {
+          committed: false,
+          commit: null,
+          changedFiles,
+          branch,
+          failed: true,
+          error: String(error?.code || error?.message || "GIT_FAILED").slice(0, 80),
+        };
       }
-      await this.git(repoRoot, ["worktree", "remove", "--force", dir]).catch(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+      await this.git(repoRoot, ["worktree", "remove", "--force", dir]).catch(() => {
+        fs.rmSync(dir, { recursive: true, force: true });
+      });
       await this.git(repoRoot, ["worktree", "prune"]).catch(() => {});
       if (!committed) await this.git(repoRoot, ["branch", "-D", branch]).catch(() => {});
-      return { committed, commit: committed ? commit : null, changedFiles, branch: committed ? branch : null, failed: false };
+      return {
+        committed,
+        commit: committed ? commit : null,
+        changedFiles,
+        branch: committed ? branch : null,
+        failed: false,
+      };
     });
   }
 
   /** 创建了工作副本却没能用上（认领失败等）时撤掉它。 */
   async discard(isolation) {
     return this.#serial(isolation.repoRoot, async () => {
-      await this.git(isolation.repoRoot, ["worktree", "remove", "--force", isolation.dir])
-        .catch(() => { fs.rmSync(isolation.dir, { recursive: true, force: true }); });
+      await this.git(isolation.repoRoot, ["worktree", "remove", "--force", isolation.dir]).catch(
+        () => {
+          fs.rmSync(isolation.dir, { recursive: true, force: true });
+        },
+      );
       await this.git(isolation.repoRoot, ["worktree", "prune"]).catch(() => {});
       await this.git(isolation.repoRoot, ["branch", "-D", isolation.branch]).catch(() => {});
     });
@@ -148,13 +224,23 @@ class GroupTaskWorkspaces {
 
   /** 从保存的提交读文件（旧记录退回分支，无改动读基线）；目录撤掉后也能预览。读不到返回 null。 */
   async readFile(isolation, relativePath) {
-    const ref = isolation?.commit || isolation?.branch || (isolation?.sealed && !isolation.failed ? isolation.base : null);
+    const ref =
+      isolation?.commit ||
+      isolation?.branch ||
+      (isolation?.sealed && !isolation.failed ? isolation.base : null);
     if (!ref || !isolation.repoRoot || !safeRelative(relativePath)) return null;
     try {
       if (isolation.relativeDir && !safeRelative(isolation.relativeDir)) return null;
-      const posix = path.join(isolation.relativeDir || "", relativePath).split(path.sep).join("/");
-      return await this.git(isolation.repoRoot, ["cat-file", "blob", `${ref}:${posix}`], { binary: true });
-    } catch { return null; }
+      const posix = path
+        .join(isolation.relativeDir || "", relativePath)
+        .split(path.sep)
+        .join("/");
+      return await this.git(isolation.repoRoot, ["cat-file", "blob", `${ref}:${posix}`], {
+        binary: true,
+      });
+    } catch {
+      return null;
+    }
   }
 }
 

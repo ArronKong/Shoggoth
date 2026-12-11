@@ -14,7 +14,7 @@ const { resolveOpenclawBin } = require("./cli-runtime/openclaw");
 const { readLocalGatewayTokenAsync } = require("./core/device-auth");
 const { DEFAULT_GATEWAY_URL } = require("./core/config-store");
 
-const DETECT_CACHE_MS = 3000;   // SetupOverlay ~1.5s 轮询;探测别放大成风暴
+const DETECT_CACHE_MS = 3000; // SetupOverlay ~1.5s 轮询;探测别放大成风暴
 const VERSION_CACHE_MS = 60000; // 版本几乎不变
 const TCP_PROBE_TIMEOUT_MS = 800;
 const START_TIMEOUT_MS = 30000;
@@ -25,13 +25,22 @@ let versionCache = null; // { bin, at, value }
 let statusCache = null; // { key, at, value: url|null }
 
 function fileExists(p) {
-  try { return fs.statSync(p).isFile(); } catch { return false; }
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
 }
 
 // openclaw bin 是 `#!/usr/bin/env node` 脚本:GUI/精简环境的 PATH 可能没有 node,
 // 子进程 PATH 补上 bin 同目录与常见 node 安装位(R125 兜底)。
 function childEnv(bin, overrides = {}) {
-  const extra = [path.dirname(bin), "/opt/homebrew/bin", "/opt/homebrew/opt/node@22/bin", "/usr/local/bin"];
+  const extra = [
+    path.dirname(bin),
+    "/opt/homebrew/bin",
+    "/opt/homebrew/opt/node@22/bin",
+    "/usr/local/bin",
+  ];
   return { ...process.env, PATH: [...extra, process.env.PATH || ""].join(":"), ...overrides };
 }
 
@@ -39,6 +48,7 @@ function childEnv(bin, overrides = {}) {
 // 颜色码夹在 "Probe target:" 与 URL 之间,正则静默匹配失败)。
 function stripAnsi(text) {
   // eslint-disable-next-line no-control-regex
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
   return String(text).replace(/\x1b\[[0-9;]*m/g, "");
 }
 
@@ -47,7 +57,9 @@ function runOpenclawCommand(bin, args, { timeout = START_TIMEOUT_MS, envOverride
     execFile(bin, args, { timeout, env: childEnv(bin, envOverrides) }, (error, stdout, stderr) => {
       resolve({
         error,
-        output: stripAnsi(`${stdout || ""}\n${stderr || ""}`).trim().slice(-OUTPUT_TAIL),
+        output: stripAnsi(`${stdout || ""}\n${stderr || ""}`)
+          .trim()
+          .slice(-OUTPUT_TAIL),
       });
     });
   });
@@ -58,9 +70,11 @@ function localGatewayNeedsTokenRepair(configPath) {
     const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
     const auth = config?.gateway?.auth;
     if (config?.gateway?.mode === "remote" || (auth?.mode && auth.mode !== "token")) return false;
-    return auth?.token === undefined
-      || auth.token === null
-      || (typeof auth.token === "string" && !auth.token.trim());
+    return (
+      auth?.token === undefined ||
+      auth.token === null ||
+      (typeof auth.token === "string" && !auth.token.trim())
+    );
   } catch {
     return false;
   }
@@ -76,7 +90,10 @@ function resolveExistingBin(injected) {
   if (injected !== undefined) return fileExists(injected) ? injected : null;
   const bin = resolveOpenclawBin();
   if (path.isAbsolute(bin)) return fileExists(bin) ? bin : null;
-  const found = (process.env.PATH || "").split(":").map((d) => path.join(d, bin)).find(fileExists);
+  const found = (process.env.PATH || "")
+    .split(":")
+    .map((d) => path.join(d, bin))
+    .find(fileExists);
   return found || null;
 }
 
@@ -88,9 +105,18 @@ function probeTcp(url) {
       if (!["ws:", "wss:"].includes(u.protocol)) return resolve(false);
       host = u.hostname.replace(/^\[|\]$/g, "");
       port = Number(u.port) || (u.protocol === "wss:" ? 443 : 80);
-    } catch { return resolve(false); }
+    } catch {
+      return resolve(false);
+    }
     const sock = net.connect({ host, port });
-    const done = (up) => { try { sock.destroy(); } catch { /* ignore */ } resolve(up); };
+    const done = (up) => {
+      try {
+        sock.destroy();
+      } catch {
+        /* ignore */
+      }
+      resolve(up);
+    };
     sock.once("connect", () => done(true));
     sock.once("error", () => done(false));
     sock.setTimeout(TCP_PROBE_TIMEOUT_MS, () => done(false));
@@ -116,25 +142,45 @@ function readVersion(bin) {
 function localGatewayUrl(raw) {
   try {
     const url = new URL(raw);
-    if (!["ws:", "wss:"].includes(url.protocol)
-      || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
-      || url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
+    if (
+      !["ws:", "wss:"].includes(url.protocol) ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== "/"
+    )
+      return null;
     return url.origin;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function configuredLocalGatewayUrl(configPath) {
   try {
     const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-    if (!config || typeof config !== "object" || Array.isArray(config) || config.gateway?.mode === "remote") return null;
+    if (
+      !config ||
+      typeof config !== "object" ||
+      Array.isArray(config) ||
+      config.gateway?.mode === "remote"
+    )
+      return null;
     const port = config.gateway?.port ?? Number(new URL(DEFAULT_GATEWAY_URL).port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
     if (["tailnet", "custom"].includes(config.gateway?.bind)) {
       return config.gateway.bind === "custom"
-        ? localGatewayUrl(`${config.gateway?.tls?.enabled ? "wss" : "ws"}://${config.gateway.customBindHost}:${port}`) : null;
+        ? localGatewayUrl(
+            `${config.gateway?.tls?.enabled ? "wss" : "ws"}://${config.gateway.customBindHost}:${port}`,
+          )
+        : null;
     }
     return `${config.gateway?.tls?.enabled ? "wss" : "ws"}://127.0.0.1:${port}`;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function statusGatewayUrl(stdout) {
@@ -161,13 +207,19 @@ function readLocalGatewayStatus(bin, configPath) {
     // --no-probe:免 RPC 连接(Probe target/Runtime 行来自服务配置与 launchd,照常输出)。
     // 带探测的 status 会以只读 scope 连网关触发令牌轮换,把 CLI 的 operator token
     // 收窄成 read-only(R125 实测把本机写权限打没了)——检测绝不能有副作用。
-    execFile(bin, ["--no-color", "gateway", "status", "--no-probe", "--json"], {
-      timeout: 8000, env: childEnv(bin, configPath ? { OPENCLAW_CONFIG_PATH: configPath } : {}),
-    }, (err, stdout) => {
-      const value = !err?.killed ? statusGatewayUrl(stdout || "") : null;
-      statusCache = { key, at: Date.now(), value };
-      resolve(value);
-    });
+    execFile(
+      bin,
+      ["--no-color", "gateway", "status", "--no-probe", "--json"],
+      {
+        timeout: 8000,
+        env: childEnv(bin, configPath ? { OPENCLAW_CONFIG_PATH: configPath } : {}),
+      },
+      (err, stdout) => {
+        const value = !err?.killed ? statusGatewayUrl(stdout || "") : null;
+        statusCache = { key, at: Date.now(), value };
+        resolve(value);
+      },
+    );
   });
 }
 
@@ -182,14 +234,17 @@ async function detectOpenclawHost({ gatewayUrl, paths } = {}) {
     return detectCache.value;
   }
   const configPath = paths?.configPath ?? path.join(os.homedir(), ".openclaw", "openclaw.json");
-  const identityPath = paths?.identityPath ?? path.join(os.homedir(), ".openclaw", "identity", "device.json");
+  const identityPath =
+    paths?.identityPath ?? path.join(os.homedir(), ".openclaw", "identity", "device.json");
   const binPath = resolveExistingBin(paths?.binPath);
   const [version, gatewayRunning, localStatus] = await Promise.all([
     binPath ? readVersion(binPath) : Promise.resolve(null),
     probeTcp(gatewayUrl),
     binPath ? readLocalGatewayStatus(binPath, paths?.configPath) : Promise.resolve(null),
   ]);
-  const candidates = [...new Set([localStatus, configuredLocalGatewayUrl(configPath)].filter(Boolean))];
+  const candidates = [
+    ...new Set([localStatus, configuredLocalGatewayUrl(configPath)].filter(Boolean)),
+  ];
   const reachable = await Promise.all(candidates.map(probeTcp));
   const reachableIndex = reachable.findIndex(Boolean);
   const value = {
@@ -241,11 +296,9 @@ async function startOpenclawGateway({ mode, paths } = {}) {
     if ((await readLocalGatewayTokenAsync(configPath)) === undefined) {
       return { ok: false, code: null, output: "openclaw doctor 未生成可读取的 gateway token" };
     }
-    const restarted = await runOpenclawCommand(
-      bin,
-      ["--no-color", "daemon", "restart"],
-      { envOverrides },
-    );
+    const restarted = await runOpenclawCommand(bin, ["--no-color", "daemon", "restart"], {
+      envOverrides,
+    });
     clearDetectionCaches();
     if (restarted.error) {
       const code = typeof restarted.error.code === "number" ? restarted.error.code : null;
@@ -254,11 +307,7 @@ async function startOpenclawGateway({ mode, paths } = {}) {
     return { ok: true, code: 0, output: "OpenClaw gateway token 已配置并重启" };
   }
 
-  const result = await runOpenclawCommand(
-    bin,
-    ["--no-color", "daemon", sub],
-    { envOverrides },
-  );
+  const result = await runOpenclawCommand(bin, ["--no-color", "daemon", sub], { envOverrides });
   clearDetectionCaches(); // 启动改变了世界;下次检测走新鲜数据
   const code = typeof result.error?.code === "number" ? result.error.code : result.error ? null : 0;
   return { ok: !result.error, code, output: result.output };
@@ -281,12 +330,13 @@ function hostControllerError(code, message) {
 function createOpenclawHostController({ remoteController } = {}) {
   if (remoteController) {
     const capabilities = remoteController.capabilities || {};
-    const complete = capabilities.drain === true
-      && capabilities.restartPaused === true
-      && capabilities.waitHealthy === true
-      && typeof remoteController.acquireDrain === "function"
-      && typeof remoteController.restartPaused === "function"
-      && typeof remoteController.waitHealthy === "function";
+    const complete =
+      capabilities.drain === true &&
+      capabilities.restartPaused === true &&
+      capabilities.waitHealthy === true &&
+      typeof remoteController.acquireDrain === "function" &&
+      typeof remoteController.restartPaused === "function" &&
+      typeof remoteController.waitHealthy === "function";
     if (!complete) {
       throw hostControllerError(
         "runtime_restart_unavailable",
@@ -297,7 +347,8 @@ function createOpenclawHostController({ remoteController } = {}) {
       topology: "remote",
       capabilities: Object.freeze({
         drain: true,
-        recoverDrain: capabilities.recoverDrain === true && typeof remoteController.recoverDrain === "function",
+        recoverDrain:
+          capabilities.recoverDrain === true && typeof remoteController.recoverDrain === "function",
         restartPaused: true,
         waitHealthy: true,
       }),

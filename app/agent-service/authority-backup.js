@@ -16,9 +16,7 @@ const BACKUP_SCHEMA_VERSION = 1;
 const MAX_BACKUP_MANIFEST_BYTES = 16 * 1024 * 1024;
 const BACKUP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
-const AUTHORITY_BACKUP_RUNTIME_HOME_MODES = Object.freeze([
-  "minimal",
-]);
+const AUTHORITY_BACKUP_RUNTIME_HOME_MODES = Object.freeze(["minimal"]);
 const RETIRED_RUNTIME_HOME_ROOTS = new Set([
   "codex",
   "grok-build",
@@ -28,7 +26,11 @@ const RETIRED_RUNTIME_HOME_ROOTS = new Set([
   "opencode",
   "deepseek-harness",
 ]);
-const MANAGED_CODEX_BACKUP_FILES = new Set(["auth.json", "config.toml", ".shoggoth-native-auth.json"]);
+const MANAGED_CODEX_BACKUP_FILES = new Set([
+  "auth.json",
+  "config.toml",
+  ".shoggoth-native-auth.json",
+]);
 const OPAQUE_PATH_SEGMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const RECALL_PROFILE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 
@@ -38,17 +40,27 @@ function backupError(code, message) {
 
 function assertContained(root, target, code = "BACKUP_UNSAFE_PATH") {
   const relative = path.relative(path.resolve(root), path.resolve(target));
-  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`)
-    || path.isAbsolute(relative)) {
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw backupError(code, "备份路径不在受信任目录内");
   }
   return path.resolve(target);
 }
 
 function assertBackupPaths(paths) {
-  if (!paths?.trustedRoot || !paths.stateDir || !paths.backupsDir
-    || !paths.runtimeDir || !paths.lockPath || !paths.socketPath
-    || path.dirname(paths.backupsDir) !== paths.stateDir) {
+  if (
+    !paths?.trustedRoot ||
+    !paths.stateDir ||
+    !paths.backupsDir ||
+    !paths.runtimeDir ||
+    !paths.lockPath ||
+    !paths.socketPath ||
+    path.dirname(paths.backupsDir) !== paths.stateDir
+  ) {
     throw backupError("BACKUP_PATHS_REQUIRED", "备份需要完整 Service paths");
   }
   assertContained(paths.trustedRoot, paths.stateDir);
@@ -80,12 +92,20 @@ function assertSafeSourceStat(stat, target) {
 
 function fsyncDirectory(target) {
   const fd = fs.openSync(target, fs.constants.O_RDONLY);
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function fsyncFile(target) {
   const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function fsyncDirectoryTree(target) {
@@ -119,23 +139,50 @@ function minimalAuthorityPathDisposition(relativePath) {
   const parts = relativePath.split(path.sep);
   const [root] = parts;
   if (root === "temporary-secrets") return "exclude";
-  if (root === "agents" && parts.length === 3
-    && /^native-memory-semantic\.sqlite(?:-(?:wal|shm|journal))?$/u.test(parts[2])) return "exclude";
-  if (root === "agents" && parts[2] === "files"
-    && (parts[3]?.startsWith(".stage-") || parts[4] === ".shoggoth-file.json.tmp")) return "exclude";
+  if (
+    root === "agents" &&
+    parts.length === 3 &&
+    /^native-memory-semantic\.sqlite(?:-(?:wal|shm|journal))?$/u.test(parts[2])
+  )
+    return "exclude";
+  if (
+    root === "agents" &&
+    parts[2] === "files" &&
+    (parts[3]?.startsWith(".stage-") || parts[4] === ".shoggoth-file.json.tmp")
+  )
+    return "exclude";
   if (root === "chat-ui.writer.lock" || root === "self-improvement.writer.lock") return "exclude";
   // App acknowledgement ownership is live process authority, never backup data.
-  if (root.startsWith("mcp-connection-acks.writer.lock") || root.startsWith(".quarantine-") && root.includes("mcp-connection-acks.writer.lock")) return "exclude";
-  if (root === "agents" && parts[2] === "chat-ui" && ["previews", "leases", "ports"].some(part => parts.includes(part))) return "exclude";
+  if (
+    root.startsWith("mcp-connection-acks.writer.lock") ||
+    (root.startsWith(".quarantine-") && root.includes("mcp-connection-acks.writer.lock"))
+  )
+    return "exclude";
+  if (
+    root === "agents" &&
+    parts[2] === "chat-ui" &&
+    ["previews", "leases", "ports"].some((part) => parts.includes(part))
+  )
+    return "exclude";
   if (root === "hooks" && parts[1]?.startsWith("writer.lock")) return "exclude";
   if (root === "condition-watches.writer.lock") return "exclude";
   if ((root === "plugins" || root === "skills") && parts[1] === "staging") return "exclude";
-  if (root === "connectors" && ![undefined, "legacy-platform-retired-v1.json", "open-connector-retired-v1.json"].includes(parts[1])) return "exclude";
+  if (
+    root === "connectors" &&
+    ![undefined, "legacy-platform-retired-v1.json", "open-connector-retired-v1.json"].includes(
+      parts[1],
+    )
+  )
+    return "exclude";
   // Integration Homes and verified binaries are derived. Browser profiles contain
   // machine-local login state, caches and Chromium process locks, not product authority.
-  if (root === "runtime-integration" || root === "runtime-bin" || root === "browser-use") return "exclude";
-  if (["legacy-runtime-homes", "native-runtime-imports"].includes(root)
-    || RETIRED_RUNTIME_HOME_ROOTS.has(root)) return "exclude";
+  if (root === "runtime-integration" || root === "runtime-bin" || root === "browser-use")
+    return "exclude";
+  if (
+    ["legacy-runtime-homes", "native-runtime-imports"].includes(root) ||
+    RETIRED_RUNTIME_HOME_ROOTS.has(root)
+  )
+    return "exclude";
   if (root === "runtime-accounts") {
     if (parts.length === 1) return "traverse";
     if (parts[1] !== "codex") return "exclude";
@@ -144,8 +191,7 @@ function minimalAuthorityPathDisposition(relativePath) {
     if (parts.length === 3) return "traverse";
     if (parts[3] !== "home") return "exclude";
     if (parts.length === 4) return "traverse";
-    return parts.length === 5 && MANAGED_CODEX_BACKUP_FILES.has(parts[4])
-      ? "file" : "exclude";
+    return parts.length === 5 && MANAGED_CODEX_BACKUP_FILES.has(parts[4]) ? "file" : "exclude";
   }
   return "include";
 }
@@ -161,8 +207,13 @@ function copyAuthorityFile(source, destination, relative, before) {
   const sourceDigest = sha256File(source);
   const copiedDigest = sha256File(destination);
   const after = fs.lstatSync(source);
-  if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino
-    || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+  if (
+    !after.isFile() ||
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.size !== after.size ||
+    before.mtimeMs !== after.mtimeMs
+  ) {
     throw backupError("BACKUP_SOURCE_CHANGED", `备份期间源文件发生变化: ${source}`);
   }
   if (sourceDigest !== copiedDigest) {
@@ -178,9 +229,16 @@ function copyAuthorityFile(source, destination, relative, before) {
 }
 
 function sameFileVersion(left, right) {
-  return left.dev === right.dev && left.ino === right.ino && left.uid === right.uid
-    && left.nlink === right.nlink && left.mode === right.mode && left.size === right.size
-    && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.uid === right.uid &&
+    left.nlink === right.nlink &&
+    left.mode === right.mode &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ctimeMs === right.ctimeMs
+  );
 }
 
 function withPinnedRegularFile(target, options, action) {
@@ -217,9 +275,15 @@ function withPinnedRegularFile(target, options, action) {
     } catch {
       throw backupError(code, message);
     }
-    if (!after.isFile() || !pathAfter.isFile() || pathAfter.isSymbolicLink()
-      || after.nlink !== 1 || pathAfter.nlink !== 1
-      || !sameFileVersion(before, after) || !sameFileVersion(before, pathAfter)) {
+    if (
+      !after.isFile() ||
+      !pathAfter.isFile() ||
+      pathAfter.isSymbolicLink() ||
+      after.nlink !== 1 ||
+      pathAfter.nlink !== 1 ||
+      !sameFileVersion(before, after) ||
+      !sameFileVersion(before, pathAfter)
+    ) {
       throw backupError(code, message);
     }
     assertOwned(after, target);
@@ -313,8 +377,12 @@ function copyPinnedAuthorityFile(source, destination, relative, before) {
     assertSafeSourceStat(after, source);
     assertSafeSourceStat(pathAfter, source);
     assertSafeSourceStat(destinationStat, destination);
-    if (!sameFileVersion(before, after) || !sameFileVersion(before, pathAfter)
-      || copiedBytes !== before.size || destinationStat.size !== before.size) {
+    if (
+      !sameFileVersion(before, after) ||
+      !sameFileVersion(before, pathAfter) ||
+      copiedBytes !== before.size ||
+      destinationStat.size !== before.size
+    ) {
       throw backupError("BACKUP_SOURCE_CHANGED", `备份期间源文件发生变化: ${source}`);
     }
     if (sourceDigest !== copiedDigest) {
@@ -351,7 +419,11 @@ function copyAuthorityTree(sourceRoot, payloadRoot, runtimeHomeMode) {
         if (disposition === "file") {
           throw backupError("BACKUP_UNSAFE_SOURCE", `备份白名单文件不是普通文件: ${source}`);
         }
-        entries.push({ path: portablePath(relative), type: "directory", mode: before.mode & 0o777 });
+        entries.push({
+          path: portablePath(relative),
+          type: "directory",
+          mode: before.mode & 0o777,
+        });
         fs.mkdirSync(destination, { mode: 0o700 });
         fs.chmodSync(destination, 0o700);
         visit(source, relative);
@@ -377,7 +449,11 @@ function writeManifest(target, manifest) {
   if (Buffer.byteLength(serialized, "utf8") > MAX_BACKUP_MANIFEST_BYTES) {
     throw backupError("BACKUP_MANIFEST_TOO_LARGE", "备份清单超过上限");
   }
-  const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+  const fd = fs.openSync(
+    target,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+    0o600,
+  );
   try {
     fs.writeFileSync(fd, serialized, "utf8");
     fs.fsyncSync(fd);
@@ -390,11 +466,16 @@ function assertServiceStopped(paths, activeServiceLock = null, ownedAckLease = n
   ownedAckLease?.verify();
   require("./open-connector-retirement").assertRetiredOpenConnectorStopped(paths);
   const lock = lstatIfExists(paths.lockPath);
-  const allowedOwnedLock = lock && activeServiceLock
-    && Number.isSafeInteger(activeServiceLock.dev)
-    && Number.isSafeInteger(activeServiceLock.ino)
-    && lock.isFile() && !lock.isSymbolicLink() && lock.nlink === 1
-    && lock.dev === activeServiceLock.dev && lock.ino === activeServiceLock.ino;
+  const allowedOwnedLock =
+    lock &&
+    activeServiceLock &&
+    Number.isSafeInteger(activeServiceLock.dev) &&
+    Number.isSafeInteger(activeServiceLock.ino) &&
+    lock.isFile() &&
+    !lock.isSymbolicLink() &&
+    lock.nlink === 1 &&
+    lock.dev === activeServiceLock.dev &&
+    lock.ino === activeServiceLock.ino;
   if (activeServiceLock !== null && !allowedOwnedLock) {
     throw backupError("BACKUP_SERVICE_ACTIVE", "备份需要当前 Service lock 的精确所有权");
   }
@@ -402,26 +483,29 @@ function assertServiceStopped(paths, activeServiceLock = null, ownedAckLease = n
   if ((activeServiceLock === null && lock) || lstatIfExists(paths.socketPath)) {
     throw backupError("BACKUP_SERVICE_ACTIVE", "Agent Service 运行时不能建立一致备份");
   }
-  if (lstatIfExists(path.join(paths.stateDir, "hooks", "writer.lock"))
-    || fs.readdirSync(paths.stateDir).some(name => name.endsWith(".writer.lock")
-      && !(ownedAckLease && name === require("../mcp-connection-host").ACK_WRITER_LOCK))) {
+  if (
+    lstatIfExists(path.join(paths.stateDir, "hooks", "writer.lock")) ||
+    fs
+      .readdirSync(paths.stateDir)
+      .some(
+        (name) =>
+          name.endsWith(".writer.lock") &&
+          !(ownedAckLease && name === require("../mcp-connection-host").ACK_WRITER_LOCK),
+      )
+  ) {
     throw backupError("BACKUP_SERVICE_ACTIVE", "持久化 writer 未关闭，不能建立一致备份");
   }
 }
 
 function cleanupStaging(target) {
-  try { fs.rmSync(target, { recursive: true, force: true }); } catch { /* 保留主错误 */ }
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch {
+    /* 保留主错误 */
+  }
 }
 
-function createBackup(
-  {
-    paths,
-    backupId,
-    now = Date.now,
-    activeServiceLock = null,
-  },
-  copyPayload,
-) {
+function createBackup({ paths, backupId, now = Date.now, activeServiceLock = null }, copyPayload) {
   assertBackupPaths(paths);
   assertPrivateDirectory(paths.stateDir);
   assertServiceStopped(paths, activeServiceLock);
@@ -436,15 +520,21 @@ function createBackup(
     paths.backupsDir,
     path.join(paths.backupsDir, `.staging-${backupId}-${crypto.randomUUID()}`),
   );
-  const ackLease = require("../mcp-connection-host").acquireMcpConnectionAckLease({paths});
+  const ackLease = require("../mcp-connection-host").acquireMcpConnectionAckLease({ paths });
   try {
     ensurePrivateDirectoryTree(stagingPath, paths.trustedRoot);
     const payloadPath = path.join(stagingPath, "payload");
     ensurePrivateDirectoryTree(payloadPath, paths.trustedRoot);
     const entries = copyPayload(paths.stateDir, payloadPath);
     assertServiceStopped(paths, activeServiceLock, ackLease);
-    const manifest = { schemaVersion: BACKUP_SCHEMA_VERSION, backupId, createdAt,
-      sourceRoot: "stateDir", entries, rootDigest: rootDigest(entries) };
+    const manifest = {
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      backupId,
+      createdAt,
+      sourceRoot: "stateDir",
+      entries,
+      rootDigest: rootDigest(entries),
+    };
     writeManifest(path.join(stagingPath, "manifest.json"), manifest);
     fsyncDirectoryTree(payloadPath);
     fsyncDirectory(stagingPath);
@@ -455,7 +545,9 @@ function createBackup(
   } catch (error) {
     cleanupStaging(stagingPath);
     throw error;
-  } finally { ackLease.release(); }
+  } finally {
+    ackLease.release();
+  }
 }
 
 function createAuthorityBackup(options) {
@@ -463,16 +555,20 @@ function createAuthorityBackup(options) {
   if (!AUTHORITY_BACKUP_RUNTIME_HOME_MODES.includes(runtimeHomeMode)) {
     throw backupError("BACKUP_OPTIONS_INVALID", "Runtime Home 备份模式无效");
   }
-  return createBackup(
-    options,
-    (sourceRoot, payloadRoot) => copyAuthorityTree(sourceRoot, payloadRoot, runtimeHomeMode),
+  return createBackup(options, (sourceRoot, payloadRoot) =>
+    copyAuthorityTree(sourceRoot, payloadRoot, runtimeHomeMode),
   );
 }
 
 function safeRelativePath(value) {
-  if (typeof value !== "string" || value.length === 0 || value.includes("\\")
-    || value.includes("\0") || path.posix.isAbsolute(value)
-    || value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\\") ||
+    value.includes("\0") ||
+    path.posix.isAbsolute(value) ||
+    value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+  ) {
     throw backupError("BACKUP_CORRUPT", "备份清单含不安全路径");
   }
   return value;
@@ -485,8 +581,7 @@ function assertUnchangedBackupDirectory(target, expected, label) {
   } catch {
     throw backupError("BACKUP_CORRUPT", `${label} 发生变化`);
   }
-  if (!current.isDirectory() || current.isSymbolicLink()
-    || !sameFileVersion(expected, current)) {
+  if (!current.isDirectory() || current.isSymbolicLink() || !sameFileVersion(expected, current)) {
     throw backupError("BACKUP_CORRUPT", `${label} 发生变化`);
   }
   assertOwned(current, target);
@@ -498,20 +593,26 @@ function readManifest(backupPath, backupId, backupDirectoryStat = null) {
   }
   const target = path.join(backupPath, "manifest.json");
   const stat = fs.lstatSync(target);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1
-    || stat.size > MAX_BACKUP_MANIFEST_BYTES) {
+  if (
+    !stat.isFile() ||
+    stat.isSymbolicLink() ||
+    stat.nlink !== 1 ||
+    stat.size > MAX_BACKUP_MANIFEST_BYTES
+  ) {
     throw backupError("BACKUP_CORRUPT", "备份清单类型或大小无效");
   }
   assertOwned(stat, target);
   let manifest;
   try {
-    manifest = JSON.parse(readPinnedFileBytes(
-      target,
-      stat,
-      MAX_BACKUP_MANIFEST_BYTES,
-      "BACKUP_CORRUPT",
-      "备份清单读取期间发生变化",
-    ).toString("utf8"));
+    manifest = JSON.parse(
+      readPinnedFileBytes(
+        target,
+        stat,
+        MAX_BACKUP_MANIFEST_BYTES,
+        "BACKUP_CORRUPT",
+        "备份清单读取期间发生变化",
+      ).toString("utf8"),
+    );
   } catch (error) {
     if (error?.code === "BACKUP_CORRUPT" || error?.code === "BACKUP_UNSAFE_SOURCE") throw error;
     throw backupError("BACKUP_CORRUPT", "备份清单无法解析");
@@ -521,11 +622,17 @@ function readManifest(backupPath, backupId, backupDirectoryStat = null) {
   }
   const expectedKeys = "schemaVersion,backupId,createdAt,sourceRoot,entries,rootDigest";
   const expectedVersion = BACKUP_SCHEMA_VERSION;
-  if (!manifest || Object.keys(manifest).join(",") !== expectedKeys
-    || manifest.schemaVersion !== expectedVersion || manifest.backupId !== backupId
-    || !Number.isSafeInteger(manifest.createdAt) || manifest.createdAt < 0
-    || manifest.sourceRoot !== "stateDir" || !Array.isArray(manifest.entries)
-    || !SHA256_PATTERN.test(manifest.rootDigest)) {
+  if (
+    !manifest ||
+    Object.keys(manifest).join(",") !== expectedKeys ||
+    manifest.schemaVersion !== expectedVersion ||
+    manifest.backupId !== backupId ||
+    !Number.isSafeInteger(manifest.createdAt) ||
+    manifest.createdAt < 0 ||
+    manifest.sourceRoot !== "stateDir" ||
+    !Array.isArray(manifest.entries) ||
+    !SHA256_PATTERN.test(manifest.rootDigest)
+  ) {
     throw backupError("BACKUP_CORRUPT", "备份清单结构无效");
   }
   const seen = new Set();
@@ -533,11 +640,16 @@ function readManifest(backupPath, backupId, backupDirectoryStat = null) {
     const keys = Object.keys(entry).join(",");
     const expectedKeys = entry?.type === "file" ? "path,type,mode,size,sha256" : "path,type,mode";
     safeRelativePath(entry?.path);
-    if (keys !== expectedKeys || seen.has(entry.path)
-      || !["file", "directory"].includes(entry.type)
-      || !Number.isInteger(entry.mode) || entry.mode < 0 || entry.mode > 0o777
-      || (entry.type === "file" && (!Number.isSafeInteger(entry.size) || entry.size < 0
-        || !SHA256_PATTERN.test(entry.sha256)))) {
+    if (
+      keys !== expectedKeys ||
+      seen.has(entry.path) ||
+      !["file", "directory"].includes(entry.type) ||
+      !Number.isInteger(entry.mode) ||
+      entry.mode < 0 ||
+      entry.mode > 0o777 ||
+      (entry.type === "file" &&
+        (!Number.isSafeInteger(entry.size) || entry.size < 0 || !SHA256_PATTERN.test(entry.sha256)))
+    ) {
       throw backupError("BACKUP_CORRUPT", "备份清单 entry 无效");
     }
     seen.add(entry.path);
@@ -555,8 +667,11 @@ function scanPayload(payloadPath) {
       const relative = relativeDirectory ? `${relativeDirectory}/${name}` : name;
       const target = path.join(directory, name);
       const stat = fs.lstatSync(target);
-      if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())
-        || (stat.isFile() && stat.nlink !== 1)) {
+      if (
+        stat.isSymbolicLink() ||
+        (!stat.isDirectory() && !stat.isFile()) ||
+        (stat.isFile() && stat.nlink !== 1)
+      ) {
         throw backupError("BACKUP_CORRUPT", "备份 payload 含不安全对象");
       }
       assertOwned(stat, target);
@@ -601,8 +716,11 @@ function verifyBackup({ paths, backupId }) {
       if ((actual.stat.mode & 0o077) !== 0) {
         throw backupError("BACKUP_CORRUPT", "备份目录权限过宽");
       }
-    } else if ((actual.stat.mode & 0o077) !== 0 || actual.stat.size !== expected.size
-      || sha256File(path.join(payloadPath, expected.path)) !== expected.sha256) {
+    } else if (
+      (actual.stat.mode & 0o077) !== 0 ||
+      actual.stat.size !== expected.size ||
+      sha256File(path.join(payloadPath, expected.path)) !== expected.sha256
+    ) {
       throw backupError("BACKUP_CORRUPT", "备份文件摘要、大小或权限无效");
     }
   }
@@ -637,27 +755,44 @@ function recallPolicyProfileIds(stateRoot, trustedRoot) {
       throw backupError("BACKUP_RECALL_POLICY_UNSAFE", "撤回账本 Profile 目录不安全");
     }
     const memoryDir = path.join(profileDir, "memory");
-    if (lstatIfExists(path.join(profileDir, "recall-policy-installed.json"))
-      || lstatIfExists(path.join(memoryDir, "recall-policy.jsonl"))
-      || lstatIfExists(path.join(memoryDir, "recall-policy.seal.json"))) ids.add(entry.name);
+    if (
+      lstatIfExists(path.join(profileDir, "recall-policy-installed.json")) ||
+      lstatIfExists(path.join(memoryDir, "recall-policy.jsonl")) ||
+      lstatIfExists(path.join(memoryDir, "recall-policy.seal.json"))
+    )
+      ids.add(entry.name);
   }
   return ids;
 }
 
 function readRecallPolicyForRestore(stateRoot, trustedRoot, profileId) {
   const { RecallPolicyStore } = require("./recall-policy-store");
-  const store = new RecallPolicyStore({ paths: { agentsDir: path.join(stateRoot, "agents"), trustedRoot },
-    memoryStore: null });
+  const store = new RecallPolicyStore({
+    paths: { agentsDir: path.join(stateRoot, "agents"), trustedRoot },
+    memoryStore: null,
+  });
   const targets = store._paths(profileId);
   const state = store._read(profileId, targets);
-  return { targets, state, checksums: state.records.map((record) => record.checksum),
-    identities: [state.identity, state.sealIdentity, state.markerIdentity, state.installationIdentity] };
+  return {
+    targets,
+    state,
+    checksums: state.records.map((record) => record.checksum),
+    identities: [
+      state.identity,
+      state.sealIdentity,
+      state.markerIdentity,
+      state.installationIdentity,
+    ],
+  };
 }
 
 function stableMemoryJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableMemoryJson).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableMemoryJson(value[key])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableMemoryJson(value[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -677,20 +812,32 @@ function readMemoryJournalForRestore(stateRoot, profileId) {
   const lines = bytes.length ? bytes.toString("utf8").slice(0, -1).split("\n") : [];
   for (let index = 0; index < lines.length; index += 1) {
     let record;
-    try { record = JSON.parse(lines[index]); }
-    catch { throw backupError("BACKUP_MEMORY_UNSAFE", "主记忆 journal 无效"); }
+    try {
+      record = JSON.parse(lines[index]);
+    } catch {
+      throw backupError("BACKUP_MEMORY_UNSAFE", "主记忆 journal 无效");
+    }
     const { checksum, ...body } = record || {};
-    if (record?.schemaVersion !== 1 || record.seq !== index + 1 || record.type !== "memory.batch"
-      || Object.keys(record).length !== 5 || !Array.isArray(record.items)
-      || record.items.length < 1 || record.items.length > 128
-      || !SHA256_PATTERN.test(checksum)
-      || crypto.createHash("sha256").update(stableMemoryJson(body)).digest("hex") !== checksum) {
+    if (
+      record?.schemaVersion !== 1 ||
+      record.seq !== index + 1 ||
+      record.type !== "memory.batch" ||
+      Object.keys(record).length !== 5 ||
+      !Array.isArray(record.items) ||
+      record.items.length < 1 ||
+      record.items.length > 128 ||
+      !SHA256_PATTERN.test(checksum) ||
+      crypto.createHash("sha256").update(stableMemoryJson(body)).digest("hex") !== checksum
+    ) {
       throw backupError("BACKUP_MEMORY_UNSAFE", "主记忆 journal 校验失败");
     }
     for (const raw of record.items) {
       let item;
-      try { item = validateMemoryItem(raw, profileId); }
-      catch { throw backupError("BACKUP_MEMORY_UNSAFE", "主记忆 journal item 无效"); }
+      try {
+        item = validateMemoryItem(raw, profileId);
+      } catch {
+        throw backupError("BACKUP_MEMORY_UNSAFE", "主记忆 journal item 无效");
+      }
       items.set(item.id, item);
       proofs.set(item.id, { seq: record.seq, checksum });
     }
@@ -706,17 +853,26 @@ function assertRestoredActiveMemoryDoesNotWiden(sourceItem, backupItem) {
   const sensitivityRank = { normal: 0, private: 1, restricted: 2 };
   const sourceRefs = [...sourceItem.sourceRefs].sort();
   const backupRefs = [...backupItem.sourceRefs].sort();
-  if (sourceItem.content !== backupItem.content || sourceItem.scope !== backupItem.scope
-    || sourceItem.type !== backupItem.type || JSON.stringify(sourceRefs) !== JSON.stringify(backupRefs)
-    || backupItem.validFrom < sourceItem.validFrom
-    || (sourceItem.validUntil !== null
-      && (backupItem.validUntil === null || backupItem.validUntil > sourceItem.validUntil))
-    || sensitivityRank[backupItem.sensitivity] < sensitivityRank[sourceItem.sensitivity]) {
+  if (
+    sourceItem.content !== backupItem.content ||
+    sourceItem.scope !== backupItem.scope ||
+    sourceItem.type !== backupItem.type ||
+    JSON.stringify(sourceRefs) !== JSON.stringify(backupRefs) ||
+    backupItem.validFrom < sourceItem.validFrom ||
+    (sourceItem.validUntil !== null &&
+      (backupItem.validUntil === null || backupItem.validUntil > sourceItem.validUntil)) ||
+    sensitivityRank[backupItem.sensitivity] < sensitivityRank[sourceItem.sensitivity]
+  ) {
     throw backupError("BACKUP_MEMORY_DIVERGED", "备份将放宽当前记忆的来源、有效期或敏感度");
   }
 }
 
-function assertRestoredMemoryDoesNotReviveSource(stateRoot, stagingRoot, sourcePolicies, trustedRoot) {
+function assertRestoredMemoryDoesNotReviveSource(
+  stateRoot,
+  stagingRoot,
+  sourcePolicies,
+  trustedRoot,
+) {
   const agentsDir = path.join(stateRoot, "agents");
   if (!lstatIfExists(agentsDir)) return [];
   validateCanonicalOwnedDirectory(agentsDir, { trustedRoot });
@@ -753,28 +909,47 @@ function assertRestoredMemoryDoesNotReviveSource(stateRoot, stagingRoot, sourceP
       if (sourceItem.status !== "deleted") continue;
       const sourceProof = source.proofs.get(id);
       const backupProof = backup.proofs.get(id);
-      if (backupItem.status === "deleted"
-        && sourceProof.seq === backupProof.seq && sourceProof.checksum === backupProof.checksum) continue;
+      if (
+        backupItem.status === "deleted" &&
+        sourceProof.seq === backupProof.seq &&
+        sourceProof.checksum === backupProof.checksum
+      )
+        continue;
       const sourceHash = hashContent(sourceItem.content);
-      const matching = (policy?.byMemory.get(id) || []).filter((record) => (
-        record.memoryId === id && record.contentHash === sourceHash
-        || record.related?.some((related) => related.memoryId === id && related.contentHash === sourceHash)));
-      const suppressed = matching.some((record) => ["forgotten", "memory_removed", "user_deleted", "legacy_unknown"].includes(record.reason));
-      if (suppressed && originalSourceRefs(backupItem).some((ref) => !policy.suppressedRefs.has(ref))) {
-        throw backupError("BACKUP_RECALL_POLICY_UNCOVERED_SOURCE",
-          "备份含当前撤回账本未覆盖的原话来源，不能恢复旧快照");
+      const matching = (policy?.byMemory.get(id) || []).filter(
+        (record) =>
+          (record.memoryId === id && record.contentHash === sourceHash) ||
+          record.related?.some(
+            (related) => related.memoryId === id && related.contentHash === sourceHash,
+          ),
+      );
+      const suppressed = matching.some((record) =>
+        ["forgotten", "memory_removed", "user_deleted", "legacy_unknown"].includes(record.reason),
+      );
+      if (
+        suppressed &&
+        originalSourceRefs(backupItem).some((ref) => !policy.suppressedRefs.has(ref))
+      ) {
+        throw backupError(
+          "BACKUP_RECALL_POLICY_UNCOVERED_SOURCE",
+          "备份含当前撤回账本未覆盖的原话来源，不能恢复旧快照",
+        );
       }
       const expired = matching.some((record) => {
         if (record.reason !== "expired") return false;
         const proof = policy.expiryCommits.get(record.operationId);
-        return proof?.primarySeq === sourceProof.seq && proof.primaryChecksum === sourceProof.checksum;
+        return (
+          proof?.primarySeq === sourceProof.seq && proof.primaryChecksum === sourceProof.checksum
+        );
       });
       if (!suppressed && expired && backupItem.status === "active") {
         assertRestoredActiveMemoryDoesNotWiden(sourceItem, backupItem);
       }
       if (!suppressed && !expired) {
-        throw backupError("BACKUP_RECALL_POLICY_UNCOVERED_DELETION",
-          "当前源存在未纳入撤回账本的删除，不能恢复旧快照");
+        throw backupError(
+          "BACKUP_RECALL_POLICY_UNCOVERED_DELETION",
+          "当前源存在未纳入撤回账本的删除，不能恢复旧快照",
+        );
       }
     }
   }
@@ -795,8 +970,10 @@ function reconcileRestoredMemory(stagingRoot, trustedRoot) {
   const agentsDir = path.join(canonicalStaging, "agents");
   if (lstatIfExists(agentsDir)) {
     for (const entry of fs.readdirSync(agentsDir, { withFileTypes: true })) {
-      if (RECALL_PROFILE_ID_PATTERN.test(entry.name)
-        && lstatIfExists(path.join(agentsDir, entry.name, "memory", "events.jsonl"))) {
+      if (
+        RECALL_PROFILE_ID_PATTERN.test(entry.name) &&
+        lstatIfExists(path.join(agentsDir, entry.name, "memory", "events.jsonl"))
+      ) {
         profileIds.add(entry.name);
       }
     }
@@ -817,11 +994,17 @@ function reconcileRestoredMemory(stagingRoot, trustedRoot) {
         if (visible && state.contentCutoffs.has(normalizeContent(item.content))) {
           // The staging reconciliation has no verified live user source with
           // which to prove an apparent reauthorization. Refuse the restore.
-          throw backupError("BACKUP_RECALL_POLICY_UNVERIFIED_SOURCE",
-            "恢复副本的同内容新来源不可验证");
+          throw backupError(
+            "BACKUP_RECALL_POLICY_UNVERIFIED_SOURCE",
+            "恢复副本的同内容新来源不可验证",
+          );
         }
-        if (!visible) hidden.push({ ...item, status: "deleted",
-          updatedAt: Math.max(item.updatedAt, Date.now()) });
+        if (!visible)
+          hidden.push({
+            ...item,
+            status: "deleted",
+            updatedAt: Math.max(item.updatedAt, Date.now()),
+          });
       }
       for (let offset = 0; offset < hidden.length; offset += 128) {
         memoryStore.upsertMany(hidden.slice(offset, offset + 128));
@@ -837,10 +1020,14 @@ function reconcileRestoredMemory(stagingRoot, trustedRoot) {
       for (const profileId of orderedProfiles) {
         const state = policyStore.assertReady(profileId);
         for (const item of memoryStore.list(profileId, { status: "active" })) {
-          if (!policyStore.isMemoryVisible(profileId, item)
-            || state.contentCutoffs.has(normalizeContent(item.content))) {
-            throw backupError("BACKUP_RECALL_POLICY_RECONCILE_UNSAFE",
-              "恢复副本仍含撤回策略隐藏的 active 记忆");
+          if (
+            !policyStore.isMemoryVisible(profileId, item) ||
+            state.contentCutoffs.has(normalizeContent(item.content))
+          ) {
+            throw backupError(
+              "BACKUP_RECALL_POLICY_RECONCILE_UNSAFE",
+              "恢复副本仍含撤回策略隐藏的 active 记忆",
+            );
           }
         }
       }
@@ -852,8 +1039,10 @@ function reconcileRestoredMemory(stagingRoot, trustedRoot) {
 }
 
 function sameRecallPolicy(left, right) {
-  return JSON.stringify(left.checksums) === JSON.stringify(right.checksums)
-    && JSON.stringify(left.identities) === JSON.stringify(right.identities);
+  return (
+    JSON.stringify(left.checksums) === JSON.stringify(right.checksums) &&
+    JSON.stringify(left.identities) === JSON.stringify(right.identities)
+  );
 }
 
 function restoreRecallPolicyHighWater(paths, staging) {
@@ -865,18 +1054,19 @@ function restoreRecallPolicyHighWater(paths, staging) {
   const stagingRoot = path.join(trustedRoot, path.relative(paths.trustedRoot, staging));
   const sourceIds = recallPolicyProfileIds(sourceRoot, trustedRoot);
   const backupIds = recallPolicyProfileIds(stagingRoot, trustedRoot);
-  const sourceInstallationDirectory = lstatIfExists(path.join(sourceRoot, "agents",
-    ".recall-policy-installations"));
+  const sourceInstallationDirectory = lstatIfExists(
+    path.join(sourceRoot, "agents", ".recall-policy-installations"),
+  );
   const sourceBefore = new Map();
   const restored = [];
   for (const profileId of [...new Set([...sourceIds, ...backupIds])].sort()) {
     let source = null;
     let backup = null;
     try {
-      if (sourceIds.has(profileId)) source = readRecallPolicyForRestore(sourceRoot,
-        trustedRoot, profileId);
-      if (backupIds.has(profileId)) backup = readRecallPolicyForRestore(stagingRoot,
-        trustedRoot, profileId);
+      if (sourceIds.has(profileId))
+        source = readRecallPolicyForRestore(sourceRoot, trustedRoot, profileId);
+      if (backupIds.has(profileId))
+        backup = readRecallPolicyForRestore(stagingRoot, trustedRoot, profileId);
     } catch (cause) {
       const error = backupError("BACKUP_RECALL_POLICY_UNSAFE", "源或备份的撤回账本不可验证");
       error.cause = cause;
@@ -891,7 +1081,9 @@ function restoreRecallPolicyHighWater(paths, staging) {
     if (source) sourceBefore.set(profileId, source);
     if (source && backup) {
       const common = Math.min(source.checksums.length, backup.checksums.length);
-      if (source.checksums.slice(0, common).some((hash, index) => hash !== backup.checksums[index])) {
+      if (
+        source.checksums.slice(0, common).some((hash, index) => hash !== backup.checksums[index])
+      ) {
         throw backupError("BACKUP_RECALL_POLICY_DIVERGED", "源与备份的撤回账本已分叉");
       }
     }
@@ -902,18 +1094,28 @@ function restoreRecallPolicyHighWater(paths, staging) {
       log: path.join(stagingRoot, "agents", profileId, "memory", "recall-policy.jsonl"),
       seal: path.join(stagingRoot, "agents", profileId, "memory", "recall-policy.seal.json"),
       marker: path.join(stagingRoot, "agents", profileId, "recall-policy-installed.json"),
-      installation: path.join(stagingRoot, "agents", ".recall-policy-installations", `${profileId}.json`),
+      installation: path.join(
+        stagingRoot,
+        "agents",
+        ".recall-policy-installations",
+        `${profileId}.json`,
+      ),
     };
     ensurePrivateDirectoryTree(targets.dir, trustedRoot);
     ensurePrivateDirectoryTree(targets.installationDir, trustedRoot);
     for (const key of ["log", "seal", "marker", "installation"]) {
       if (lstatIfExists(targets[key])) fs.unlinkSync(targets[key]);
-      copyAuthorityFile(source.targets[key], targets[key], path.relative(sourceRoot, source.targets[key]),
-        fs.lstatSync(source.targets[key]));
+      copyAuthorityFile(
+        source.targets[key],
+        targets[key],
+        path.relative(sourceRoot, source.targets[key]),
+        fs.lstatSync(source.targets[key]),
+      );
     }
     let copied;
-    try { copied = readRecallPolicyForRestore(stagingRoot, trustedRoot, profileId); }
-    catch (cause) {
+    try {
+      copied = readRecallPolicyForRestore(stagingRoot, trustedRoot, profileId);
+    } catch (cause) {
       const error = backupError("BACKUP_RECALL_POLICY_UNSAFE", "恢复后的撤回账本不可验证");
       error.cause = cause;
       throw error;
@@ -921,16 +1123,26 @@ function restoreRecallPolicyHighWater(paths, staging) {
     if (JSON.stringify(copied.checksums) !== JSON.stringify(source.checksums)) {
       throw backupError("BACKUP_RECALL_POLICY_UNSAFE", "恢复后的撤回账本与当前源不一致");
     }
-    restored.push({ profileId, headSeq: source.checksums.length,
-      headChecksum: source.checksums.at(-1) });
+    restored.push({
+      profileId,
+      headSeq: source.checksums.length,
+      headChecksum: source.checksums.at(-1),
+    });
   }
-  const sourceMemoryBefore = assertRestoredMemoryDoesNotReviveSource(sourceRoot, stagingRoot,
-    sourceBefore, trustedRoot);
+  const sourceMemoryBefore = assertRestoredMemoryDoesNotReviveSource(
+    sourceRoot,
+    stagingRoot,
+    sourceBefore,
+    trustedRoot,
+  );
   const verifySourceUnchanged = () => {
     for (const [profileId, before] of sourceBefore) {
       let after;
-      try { after = readRecallPolicyForRestore(sourceRoot, trustedRoot, profileId); }
-      catch { throw backupError("BACKUP_SOURCE_CHANGED", "恢复期间当前撤回账本不可读取"); }
+      try {
+        after = readRecallPolicyForRestore(sourceRoot, trustedRoot, profileId);
+      } catch {
+        throw backupError("BACKUP_SOURCE_CHANGED", "恢复期间当前撤回账本不可读取");
+      }
       if (!sameRecallPolicy(before, after)) {
         throw backupError("BACKUP_SOURCE_CHANGED", "恢复期间当前撤回账本发生变化");
       }
@@ -978,8 +1190,11 @@ function invalidateRestoredChatUiAuthority(staging, trustedRoot) {
   try {
     const owners = new Map();
     for (const publication of store.publicationsForRecovery()) {
-      const owner = { profileId: publication.profileId, transcriptSessionId: publication.transcriptSessionId,
-        sessionKey: publication.sessionKey };
+      const owner = {
+        profileId: publication.profileId,
+        transcriptSessionId: publication.transcriptSessionId,
+        sessionKey: publication.sessionKey,
+      };
       owners.set(JSON.stringify(owner), owner);
     }
     const operations = store.operationsForRecovery();
@@ -989,14 +1204,17 @@ function invalidateRestoredChatUiAuthority(staging, trustedRoot) {
     // conversation's execution epoch before Coordinator/Inbox recovery can run.
     for (const owner of owners.values()) store.invalidate(owner, "UI_SOURCE_EXPIRED");
     return { invalidatedSessions: owners.size, preservedOperations: operations.length };
-  } finally { store.close(); }
+  } finally {
+    store.close();
+  }
 }
 
 function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
   const verified = verifyAuthorityBackup({ paths, backupId });
   assertServiceStopped(paths);
-  const hasPluginCatalog = verified.manifest.entries.some(entry => entry.type === "file"
-    && entry.path === "plugins/catalog.sqlite");
+  const hasPluginCatalog = verified.manifest.entries.some(
+    (entry) => entry.type === "file" && entry.path === "plugins/catalog.sqlite",
+  );
   const hookPath = paths.hookDatabasePath || path.join(paths.stateDir, "hooks", "hooks.sqlite");
   const hookBarrier = require("./hook-store").readHookReplayBarrier(paths);
   const hookSource = lstatIfExists(hookPath);
@@ -1005,12 +1223,18 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
   const learningBarrier = require("./self-improvement/restore").readLearningRestoreBarrier(paths);
   const assertLearningSourceUnchanged = () => {
     const current = lstatIfExists(learningPath);
-    if ((learningSource === null) !== (current === null) || learningSource && !sameFileVersion(learningSource, current))
+    if (
+      (learningSource === null) !== (current === null) ||
+      (learningSource && !sameFileVersion(learningSource, current))
+    )
       throw backupError("BACKUP_SOURCE_CHANGED", "自动学习恢复期间源账本发生变化");
   };
   const assertHookSourceUnchanged = () => {
     const current = lstatIfExists(hookPath);
-    if ((hookSource === null) !== (current === null) || hookSource && !sameFileVersion(hookSource, current)) {
+    if (
+      (hookSource === null) !== (current === null) ||
+      (hookSource && !sameFileVersion(hookSource, current))
+    ) {
       throw backupError("BACKUP_SOURCE_CHANGED", "Hooks 恢复期间源执行账本发生变化");
     }
   };
@@ -1025,14 +1249,22 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
     if (!hasPluginCatalog) return;
     assertServiceStopped(paths, null, mcpConnectionAckRestore || null);
     const current = lstatIfExists(paths.pluginCatalogPath);
-    if ((sourceCatalogStat === null) !== (current === null)
-      || (sourceCatalogStat && !sameFileVersion(sourceCatalogStat, current))) {
+    if (
+      (sourceCatalogStat === null) !== (current === null) ||
+      (sourceCatalogStat && !sameFileVersion(sourceCatalogStat, current))
+    ) {
       throw backupError("BACKUP_SOURCE_CHANGED", "插件恢复期间源调用账本发生变化");
     }
   };
-  const destination = assertContained(paths.trustedRoot, destinationStateDir, "BACKUP_RESTORE_PATH_INVALID");
-  if (destination === path.resolve(paths.stateDir)
-    || destination.startsWith(`${path.resolve(paths.backupsDir)}${path.sep}`)) {
+  const destination = assertContained(
+    paths.trustedRoot,
+    destinationStateDir,
+    "BACKUP_RESTORE_PATH_INVALID",
+  );
+  if (
+    destination === path.resolve(paths.stateDir) ||
+    destination.startsWith(`${path.resolve(paths.backupsDir)}${path.sep}`)
+  ) {
     throw backupError("BACKUP_RESTORE_PATH_INVALID", "恢复目标不能覆盖当前 state 或备份目录");
   }
   if (lstatIfExists(destination)) {
@@ -1067,14 +1299,19 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
         }
       }
     }
-    mcpConnectionAckRestore = require("../mcp-connection-host").prepareMcpConnectionAckRestore({paths,stagedStateDir:staging});
+    mcpConnectionAckRestore = require("../mcp-connection-host").prepareMcpConnectionAckRestore({
+      paths,
+      stagedStateDir: staging,
+    });
     const recallRestore = restoreRecallPolicyHighWater(paths, staging);
     reconcileRestoredMemory(staging, paths.trustedRoot);
     // Runtime Home is not rolled back with authority snapshots. An old anchor
     // can match old MemoryStore/Policy bytes while its native session has since
     // seen newer content. Missing anchors force a fresh native session.
-    const nativeMemoryAnchorsInvalidated = invalidateRestoredNativeMemoryAnchors(staging,
-      paths.trustedRoot);
+    const nativeMemoryAnchorsInvalidated = invalidateRestoredNativeMemoryAnchors(
+      staging,
+      paths.trustedRoot,
+    );
     let hookRestore = null;
     let pluginRestore = null;
     let nativeMcpRestore = null;
@@ -1082,62 +1319,132 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
     let learningRestore = null;
     let connectorRestore = null;
     const removedLearningDirectories = new Set();
-    if (learningBarrier || verified.manifest.entries.some(entry => entry.type === "file" && entry.path === "self-improvement.sqlite")) {
+    if (
+      learningBarrier ||
+      verified.manifest.entries.some(
+        (entry) => entry.type === "file" && entry.path === "self-improvement.sqlite",
+      )
+    ) {
       assertLearningSourceUnchanged();
-      const restoredPaths = require("./paths").resolveServicePaths({ stateRoot: staging, trustedRoot: paths.trustedRoot });
-      const store = new (require("./self-improvement/store").LearningStore)({ paths: restoredPaths }).open();
-      try { learningRestore = store.restoreBarrier(learningBarrier); } finally { store.close(); }
+      const restoredPaths = require("./paths").resolveServicePaths({
+        stateRoot: staging,
+        trustedRoot: paths.trustedRoot,
+      });
+      const store = new (require("./self-improvement/store").LearningStore)({
+        paths: restoredPaths,
+      }).open();
+      try {
+        learningRestore = store.restoreBarrier(learningBarrier);
+      } finally {
+        store.close();
+      }
       for (const [target] of directoryModes) {
         const relative = path.relative(staging, target).split(path.sep).join("/");
-        if (/^agents\/[^/]+\/learned-skills\/skill-[a-f0-9]{40}\/versions\/[a-f0-9]{64}(?:\/references)?$/u.test(relative)
-          && !lstatIfExists(target)) removedLearningDirectories.add(target);
+        if (
+          /^agents\/[^/]+\/learned-skills\/skill-[a-f0-9]{40}\/versions\/[a-f0-9]{64}(?:\/references)?$/u.test(
+            relative,
+          ) &&
+          !lstatIfExists(target)
+        )
+          removedLearningDirectories.add(target);
       }
       fsyncFile(path.join(staging, "self-improvement.sqlite"));
     }
-    if (verified.manifest.entries.some(entry => entry.type === "file"
-      && /^agents\/[^/]+\/chat-ui\/[^/]+\/journal\.jsonl$/u.test(entry.path))) {
+    if (
+      verified.manifest.entries.some(
+        (entry) =>
+          entry.type === "file" &&
+          /^agents\/[^/]+\/chat-ui\/[^/]+\/journal\.jsonl$/u.test(entry.path),
+      )
+    ) {
       chatUiRestore = invalidateRestoredChatUiAuthority(staging, paths.trustedRoot);
     }
-    if (hookBarrier.length || verified.manifest.entries.some(entry => entry.type === "file" && entry.path === "hooks/hooks.sqlite")) {
+    if (
+      hookBarrier.length ||
+      verified.manifest.entries.some(
+        (entry) => entry.type === "file" && entry.path === "hooks/hooks.sqlite",
+      )
+    ) {
       assertHookSourceUnchanged();
-      const restoredPaths = require("./paths").resolveServicePaths({ stateRoot: staging, trustedRoot: paths.trustedRoot });
+      const restoredPaths = require("./paths").resolveServicePaths({
+        stateRoot: staging,
+        trustedRoot: paths.trustedRoot,
+      });
       const store = new (require("./hook-store").HookStore)({ paths: restoredPaths }).open();
       try {
-        store.restoreReplayBarrier(hookBarrier); store.rotateAuthority();
-        hookRestore = { definitionsDisabled: true, grantsRevoked: true, noReplayReceipts: hookBarrier.length };
-      } finally { store.close(); }
+        store.restoreReplayBarrier(hookBarrier);
+        store.rotateAuthority();
+        hookRestore = {
+          definitionsDisabled: true,
+          grantsRevoked: true,
+          noReplayReceipts: hookBarrier.length,
+        };
+      } finally {
+        store.close();
+      }
       fsyncFile(restoredPaths.hookDatabasePath);
     }
-    if (verified.manifest.entries.some(entry => entry.type === "file" && entry.path.startsWith("connectors/"))) {
-      connectorRestore = { platformRetired: true, legacyDataPreserved: true, effectiveGrantsRestored: false };
+    if (
+      verified.manifest.entries.some(
+        (entry) => entry.type === "file" && entry.path.startsWith("connectors/"),
+      )
+    ) {
+      connectorRestore = {
+        platformRetired: true,
+        legacyDataPreserved: true,
+        effectiveGrantsRestored: false,
+      };
     }
     if (hasPluginCatalog) {
       assertPluginSourceUnchanged();
       const restoredCatalogPath = path.join(staging, "plugins", "catalog.sqlite");
-      pluginRestore = { platformRetired: true, legacyDataPreserved: true,
-        effectiveGrantsRestored: false, catalogDigest: sha256File(restoredCatalogPath) };
+      pluginRestore = {
+        platformRetired: true,
+        legacyDataPreserved: true,
+        effectiveGrantsRestored: false,
+        catalogDigest: sha256File(restoredCatalogPath),
+      };
     }
-    if (verified.manifest.entries.some(entry => entry.type === "file"
-      && entry.path === "mcp-servers/registry.json")) {
+    if (
+      verified.manifest.entries.some(
+        (entry) => entry.type === "file" && entry.path === "mcp-servers/registry.json",
+      )
+    ) {
       const { resolveServicePaths } = require("./paths");
       const { quarantineNativeMcpRegistryForRestore } = require("./native-mcp-store");
-      const restoredPaths = resolveServicePaths({ stateRoot: staging, trustedRoot: paths.trustedRoot });
+      const restoredPaths = resolveServicePaths({
+        stateRoot: staging,
+        trustedRoot: paths.trustedRoot,
+      });
       nativeMcpRestore = quarantineNativeMcpRegistryForRestore({ paths: restoredPaths });
       fsyncFile(restoredPaths.nativeMcpRegistryPath);
     }
-    if (verified.manifest.entries.some(entry => entry.type === "file" && entry.path === "apple-device-policy.json")) {
+    if (
+      verified.manifest.entries.some(
+        (entry) => entry.type === "file" && entry.path === "apple-device-policy.json",
+      )
+    ) {
       const restoredPaths = { ...paths, stateDir: staging };
-      require("./apple-device-restore").quarantineAppleDevicePolicyForRestore({ paths: restoredPaths });
+      require("./apple-device-restore").quarantineAppleDevicePolicyForRestore({
+        paths: restoredPaths,
+      });
       fsyncFile(path.join(staging, "apple-device-policy.json"));
     }
     const { ConditionWatchStore, WATCH_DB } = require("./condition-watch-store");
-    if (verified.manifest.entries.some(entry => entry.type === "file" && entry.path === WATCH_DB)) {
+    if (
+      verified.manifest.entries.some((entry) => entry.type === "file" && entry.path === WATCH_DB)
+    ) {
       const watches = new ConditionWatchStore({ paths: { ...paths, stateDir: staging } }).open();
-      try { watches.recover({ restore: true }); } finally { watches.close(); }
+      try {
+        watches.recover({ restore: true });
+      } finally {
+        watches.close();
+      }
       fsyncFile(path.join(staging, WATCH_DB));
     }
     fsyncDirectoryTree(staging);
-    for (const [target, mode] of directoryModes.reverse()) if (!removedLearningDirectories.has(target)) fs.chmodSync(target, mode);
+    for (const [target, mode] of directoryModes.reverse())
+      if (!removedLearningDirectories.has(target)) fs.chmodSync(target, mode);
     fsyncDirectory(staging);
     assertPluginSourceUnchanged();
     assertHookSourceUnchanged();
@@ -1151,10 +1458,17 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
       destinationStateDir: destination,
       backupId,
       rootDigest: verified.manifest.rootDigest,
-      recallRestore: Object.freeze({ overlaidProfiles: recallRestore.restored,
-        digest: crypto.createHash("sha256").update(JSON.stringify(recallRestore.restored)).digest("hex") }),
+      recallRestore: Object.freeze({
+        overlaidProfiles: recallRestore.restored,
+        digest: crypto
+          .createHash("sha256")
+          .update(JSON.stringify(recallRestore.restored))
+          .digest("hex"),
+      }),
       nativeMemoryAnchorsInvalidated,
-      mcpConnectionAckRestore: Object.freeze({restoredCount:mcpConnectionAckRestore.restoredCount}),
+      mcpConnectionAckRestore: Object.freeze({
+        restoredCount: mcpConnectionAckRestore.restoredCount,
+      }),
       ...(hookRestore ? { hookRestore } : {}),
       ...(learningRestore ? { learningRestore } : {}),
       ...(connectorRestore ? { connectorRestore } : {}),
@@ -1165,7 +1479,9 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
   } catch (error) {
     cleanupStaging(staging);
     throw error;
-  } finally { mcpConnectionAckRestore?.release(); }
+  } finally {
+    mcpConnectionAckRestore?.release();
+  }
 }
 
 module.exports = {

@@ -33,12 +33,24 @@ function themeTokens(): Record<string, string> {
   const computed = getComputedStyle(root);
   const read = (name: string) => computed.getPropertyValue(name).trim();
   const pairs: Array<[string, string]> = [
-    ["surface", "--skin-bg-assistant"], ["card", "--card"], ["elevated", "--bg-elevated"],
-    ["text", "--muted-strong"], ["text-strong", "--chat-text"], ["muted", "--muted"],
-    ["border", "--border"], ["border-strong", "--border-strong"], ["accent", "--accent"],
-    ["accent-fill", "--accent"], ["accent-fg", "--accent-fg"], ["ok", "--ui-success"],
-    ["warn", "--ui-warning"], ["danger", "--ui-error"], ["info", "--ui-info"],
-    ["radius", "--radius-sm"], ["font-body", "--font-body"], ["font-mono", "--mono"],
+    ["surface", "--skin-bg-assistant"],
+    ["card", "--card"],
+    ["elevated", "--bg-elevated"],
+    ["text", "--muted-strong"],
+    ["text-strong", "--chat-text"],
+    ["muted", "--muted"],
+    ["border", "--border"],
+    ["border-strong", "--border-strong"],
+    ["accent", "--accent"],
+    ["accent-fill", "--accent"],
+    ["accent-fg", "--accent-fg"],
+    ["ok", "--ui-success"],
+    ["warn", "--ui-warning"],
+    ["danger", "--ui-error"],
+    ["info", "--ui-info"],
+    ["radius", "--radius-sm"],
+    ["font-body", "--font-body"],
+    ["font-mono", "--mono"],
   ];
   const tokens: Record<string, string> = { "radius-full": "9999px" };
   for (const [token, cssName] of pairs) {
@@ -65,15 +77,18 @@ export default function ChatWidget({
   const [attempt, setAttempt] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [height, setHeight] = useState(() => clampChatWidgetHeight(part?.preview.preferredHeight));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   const widgetUrl = useMemo(
-    () => part ? buildChatWidgetUrl(backendId, part.preview.url) : null,
+    () => (part ? buildChatWidgetUrl(backendId, part.preview.url) : null),
     [backendId, part?.preview.url],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     setHeight(clampChatWidgetHeight(part?.preview.preferredHeight));
   }, [part?.preview.preferredHeight, part?.preview.url]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     promptPortRef.current?.close();
     promptPortRef.current = null;
@@ -90,25 +105,35 @@ export default function ChatWidget({
       credentials: "omit",
       referrerPolicy: "no-referrer",
       signal: controller.signal,
-    }).then((response) => {
-      if (!response.ok) throw new Error(`widget document unavailable (${response.status})`);
-      setLoadState("approved");
-    }).catch(() => {
-      if (!controller.signal.aborted) setLoadState("failed");
-    });
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`widget document unavailable (${response.status})`);
+        setLoadState("approved");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoadState("failed");
+      });
     return () => controller.abort();
   }, [attempt, sessionKey, widgetUrl]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const postTheme = () => {
       const target = frameRef.current?.contentWindow;
       if (!target) return;
-      target.postMessage({ type: "openclaw:widget-theme", mode: currentTheme(), tokens: themeTokens() }, "*");
+      target.postMessage(
+        { type: "openclaw:widget-theme", mode: currentTheme(), tokens: themeTokens() },
+        "*",
+      );
       target.postMessage({ type: "openclaw:widget-chat-host" }, "*");
     };
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
-      if (!frame || !isOwnedChatWidgetWindowMessage(event.source, event.origin, frame.contentWindow)) return;
+      if (
+        !frame ||
+        !isOwnedChatWidgetWindowMessage(event.source, event.origin, frame.contentWindow)
+      )
+        return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || typeof data !== "object") return;
       if (data.type === "openclaw:widget-size") {
@@ -119,7 +144,9 @@ export default function ChatWidget({
       }
       if (data.type !== "openclaw:widget-prompt-offer") return;
       if (event.ports.length !== 1) {
-        event.ports.forEach((port) => port.close());
+        event.ports.forEach((port) => {
+          port.close();
+        });
         return;
       }
       const offeredPort = event.ports[0];
@@ -150,7 +177,10 @@ export default function ChatWidget({
     };
     window.addEventListener("message", onMessage);
     const observer = new MutationObserver(postTheme);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
     return () => {
       observer.disconnect();
       window.removeEventListener("message", onMessage);
@@ -161,7 +191,10 @@ export default function ChatWidget({
 
   useEffect(() => {
     if (loadState !== "approved") return;
-    const timer = window.setTimeout(() => setLoadState((state) => state === "approved" ? "failed" : state), 10_000);
+    const timer = window.setTimeout(
+      () => setLoadState((state) => (state === "approved" ? "failed" : state)),
+      10_000,
+    );
     return () => window.clearTimeout(timer);
   }, [loadState]);
 
@@ -177,7 +210,11 @@ export default function ChatWidget({
           disabled={pinned || pinning}
           onClick={() => onPinCanvas(pinSpec)}
         >
-          {pinned ? t("chat.widgetPinned") : pinning ? t("chat.widgetPinning") : t("chat.widgetPin")}
+          {pinned
+            ? t("chat.widgetPinned")
+            : pinning
+              ? t("chat.widgetPinning")
+              : t("chat.widgetPin")}
         </button>
       ) : null}
     </div>
@@ -186,7 +223,9 @@ export default function ChatWidget({
     return (
       <div className={styles.widget}>
         {header}
-        <div className={styles.status} role="status">{t("chat.widgetInvalid")}</div>
+        <div className={styles.status} role="status">
+          {t("chat.widgetInvalid")}
+        </div>
       </div>
     );
   }
@@ -196,7 +235,11 @@ export default function ChatWidget({
         {header}
         <div className={styles.status} role="status">
           <span>{t("chat.widgetLoadFailed")}</span>
-          <button type="button" className={styles.retry} onClick={() => setAttempt((value) => value + 1)}>
+          <button
+            type="button"
+            className={styles.retry}
+            onClick={() => setAttempt((value) => value + 1)}
+          >
             {t("chat.widgetRetry")}
           </button>
         </div>
@@ -206,7 +249,9 @@ export default function ChatWidget({
   return (
     <div className={styles.widget} aria-busy={loadState !== "ready"}>
       {header}
-      {loadState === "loading" ? <div className={styles.status}>{t("chat.widgetLoading")}</div> : null}
+      {loadState === "loading" ? (
+        <div className={styles.status}>{t("chat.widgetLoading")}</div>
+      ) : null}
       {loadState === "approved" || loadState === "ready" ? (
         <iframe
           key={`${sessionKey}:${widgetUrl}:${attempt}`}
@@ -219,7 +264,10 @@ export default function ChatWidget({
           style={{ height }}
           onLoad={() => {
             const target = frameRef.current?.contentWindow;
-            target?.postMessage({ type: "openclaw:widget-theme", mode: currentTheme(), tokens: themeTokens() }, "*");
+            target?.postMessage(
+              { type: "openclaw:widget-theme", mode: currentTheme(), tokens: themeTokens() },
+              "*",
+            );
             target?.postMessage({ type: "openclaw:widget-chat-host" }, "*");
           }}
           onError={() => setLoadState("failed")}

@@ -20,11 +20,20 @@ function assertStableAppPaths(config, options = {}) {
   const resolvedBootstrap = path.resolve(bootstrapPath || "");
   const resolvedResources = path.resolve(resourcesPath || "");
   const applicationsRoot = path.resolve(options.applicationsRoot || "/Applications");
-  if (path.dirname(resolvedApp) !== applicationsRoot || !/^[^/]+\.app$/.test(path.basename(resolvedApp))) {
-    throw serviceError("UNSTABLE_INSTALL_LOCATION", "LaunchAgent 仅支持 /Applications 下的稳定 App 安装");
+  if (
+    path.dirname(resolvedApp) !== applicationsRoot ||
+    !/^[^/]+\.app$/.test(path.basename(resolvedApp))
+  ) {
+    throw serviceError(
+      "UNSTABLE_INSTALL_LOCATION",
+      "LaunchAgent 仅支持 /Applications 下的稳定 App 安装",
+    );
   }
   const contentsPrefix = `${resolvedApp}${path.sep}Contents${path.sep}`;
-  if (!resolvedExecutable.startsWith(contentsPrefix) || !resolvedBootstrap.startsWith(contentsPrefix)) {
+  if (
+    !resolvedExecutable.startsWith(contentsPrefix) ||
+    !resolvedBootstrap.startsWith(contentsPrefix)
+  ) {
     throw serviceError("UNSAFE_APP_PATH", "可执行文件与 bootstrap 必须位于当前 App bundle 内");
   }
   const expectedResources = path.join(resolvedApp, "Contents", "Resources");
@@ -50,7 +59,10 @@ function assertStableAppPaths(config, options = {}) {
     }
     const realRoot = physicalFs.realpathSync(applicationsRoot);
     const realApp = physicalFs.realpathSync(resolvedApp);
-    if (path.dirname(realApp) !== realRoot || realApp !== path.join(realRoot, path.basename(resolvedApp))) {
+    if (
+      path.dirname(realApp) !== realRoot ||
+      realApp !== path.join(realRoot, path.basename(resolvedApp))
+    ) {
       throw serviceError("UNSAFE_APP_PATH", "App bundle realpath 逃逸稳定安装目录");
     }
     // electron-builder 的 app.asar 是普通文件；宿主文件系统只能验证 archive 本身。
@@ -71,9 +83,11 @@ function assertStableAppPaths(config, options = {}) {
     }
     // Electron 会把合法的 app.asar 通过 fs.stat 映射成虚拟目录；这里校验的
     // 是 App bundle 的物理目录项，必须使用 lstat，不能采用 ASAR 虚拟视图。
-    if (!physicalFs.lstatSync(resolvedExecutable).isFile()
-      || !physicalFs.lstatSync(resolvedResources).isDirectory()
-      || !physicalFs.lstatSync(archivePath).isFile()) {
+    if (
+      !physicalFs.lstatSync(resolvedExecutable).isFile() ||
+      !physicalFs.lstatSync(resolvedResources).isDirectory() ||
+      !physicalFs.lstatSync(archivePath).isFile()
+    ) {
       throw serviceError("UNSAFE_APP_PATH", "App executable/resources/app.asar 类型无效");
     }
   } catch (error) {

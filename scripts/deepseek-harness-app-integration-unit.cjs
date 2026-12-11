@@ -10,20 +10,20 @@ const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 const { createAgentService } = require(path.join(ROOT, "app", "agent-service", "server.js"));
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const { BUILTIN_CLI_AGENT_PROFILES } = require(path.join(
-  ROOT, "app", "agent-service", "builtin-cli-profiles.js",
-));
-const { NATIVE_DEEPSEEK_HARNESS_RUNTIME_ACCOUNT_ID } = require(path.join(
-  ROOT, "app", "agent-service", "runtime-account.js",
-));
+const { BUILTIN_CLI_AGENT_PROFILES } = require(
+  path.join(ROOT, "app", "agent-service", "builtin-cli-profiles.js"),
+);
+const { NATIVE_DEEPSEEK_HARNESS_RUNTIME_ACCOUNT_ID } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
 const { requestService } = require(path.join(ROOT, "app", "agent-service", "client.js"));
-const { SERVICE_PROTOCOL_VERSION } = require(path.join(
-  ROOT, "app", "agent-service", "service-protocol-version.js",
-));
+const { SERVICE_PROTOCOL_VERSION } = require(
+  path.join(ROOT, "app", "agent-service", "service-protocol-version.js"),
+);
 const { ShoggothBackend } = require(path.join(ROOT, "app", "core", "shoggoth-backend.js"));
-const {
-  DEFAULT_DEEPSEEK_HARNESS_PERMISSION_POLICY,
-} = require(path.join(ROOT, "app", "agent-service", "deepseek-harness-runtime-paths.js"));
+const { DEFAULT_DEEPSEEK_HARNESS_PERMISSION_POLICY } = require(
+  path.join(ROOT, "app", "agent-service", "deepseek-harness-runtime-paths.js"),
+);
 
 const DSH_MODEL = "deepseek-official/deepseek-v4-flash";
 const DSH_PERMISSION = DEFAULT_DEEPSEEK_HARNESS_PERMISSION_POLICY;
@@ -65,26 +65,34 @@ function fakeDeepSeekHarnessPool() {
       terminated: new Promise(() => {}),
       registeredSecrets: [],
       calls,
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-      registerServerRequestHandler() { return () => {}; },
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      registerServerRequestHandler() {
+        return () => {};
+      },
       authenticationState() {
         return Promise.resolve({ authenticated: true, credentialPresent: true });
       },
       modelsList() {
         return Promise.resolve({
-          data: [{
-            model: DSH_MODEL,
-            displayName: "GPT DeepSeek Test",
-            description: "DeepSeek multi-provider fixture",
-            isDefault: true,
-            hidden: false,
-          }],
+          data: [
+            {
+              model: DSH_MODEL,
+              displayName: "GPT DeepSeek Test",
+              description: "DeepSeek multi-provider fixture",
+              isDefault: true,
+              hidden: false,
+            },
+          ],
           nextCursor: null,
         });
       },
       sessionList(input = {}) {
         return Promise.resolve({
-          data: sessions.filter((session) => session.archived === (input.archived === true))
+          data: sessions
+            .filter((session) => session.archived === (input.archived === true))
             .map((session) => projectSession(session)),
           nextCursor: null,
         });
@@ -142,9 +150,11 @@ function fakeDeepSeekHarnessPool() {
         calls.turnStart.push(structuredClone(input));
         const session = sessions.find((candidate) => candidate.id === input.sessionId);
         assert.ok(session, "DeepSeek fixture session must exist before turn");
-        const existing = session.turns.find((turn) => (
-          turn.items.some((item) => item.type === "userMessage" && item.clientId === input.operationId)
-        ));
+        const existing = session.turns.find((turn) =>
+          turn.items.some(
+            (item) => item.type === "userMessage" && item.clientId === input.operationId,
+          ),
+        );
         if (existing) return Promise.resolve({ turn: structuredClone(existing) });
         const sequence = ++turnSequence;
         const turn = {
@@ -161,8 +171,13 @@ function fakeDeepSeekHarnessPool() {
             turn.status = "failed";
             turn.errorCode = errorCode;
             publish({
-              known: true, method: "deepseek-harness/turn_end", type: "complete",
-              sessionId: session.id, turnId: turn.id, status: "failed", errorCode,
+              known: true,
+              method: "deepseek-harness/turn_end",
+              type: "complete",
+              sessionId: session.id,
+              turnId: turn.id,
+              status: "failed",
+              errorCode,
             });
             return;
           }
@@ -208,7 +223,9 @@ function fakeDeepSeekHarnessPool() {
           turn: { id: turn.id, status: "inProgress", itemsView: "full", items: [] },
         });
       },
-      turnSteer(input) { return Promise.resolve({ turnId: input.turnId }); },
+      turnSteer(input) {
+        return Promise.resolve({ turnId: input.turnId });
+      },
       turnInterrupt(input) {
         const session = sessions.find((candidate) => candidate.id === input.sessionId);
         const turn = session?.turns.find((candidate) => candidate.id === input.turnId);
@@ -221,7 +238,9 @@ function fakeDeepSeekHarnessPool() {
   return {
     acquisitions,
     hosts,
-    failNextTurn(errorCode) { nextTurnErrorCode = errorCode; },
+    failNextTurn(errorCode) {
+      nextTurnErrorCode = errorCode;
+    },
     get(runtimeProfileId, options = {}) {
       const controlInstance = !Object.prototype.hasOwnProperty.call(options, "workspace");
       const workspace = controlInstance ? null : options.workspace;
@@ -236,15 +255,24 @@ function fakeDeepSeekHarnessPool() {
       }
       return Promise.resolve();
     },
-    stopAll() { hosts.clear(); return Promise.resolve(); },
+    stopAll() {
+      hosts.clear();
+      return Promise.resolve();
+    },
   };
 }
 
 function lazyPool(label) {
   return {
-    get() { throw new Error(`${label} runtime must remain lazy in DeepSeek integration`); },
-    stop() { return Promise.resolve(); },
-    stopAll() { return Promise.resolve(); },
+    get() {
+      throw new Error(`${label} runtime must remain lazy in DeepSeek integration`);
+    },
+    stop() {
+      return Promise.resolve();
+    },
+    stopAll() {
+      return Promise.resolve();
+    },
   };
 }
 
@@ -255,16 +283,30 @@ function catalogOnlyPool() {
   return {
     get() {
       return {
-        terminated: new Promise(() => {}), registeredSecrets: [],
-        subscribe() { return () => {}; }, subscribeAccountAuth() { return () => {}; },
-        registerServerRequestHandler() { return () => {}; },
+        terminated: new Promise(() => {}),
+        registeredSecrets: [],
+        subscribe() {
+          return () => {};
+        },
+        subscribeAccountAuth() {
+          return () => {};
+        },
+        registerServerRequestHandler() {
+          return () => {};
+        },
         authenticationState: () => ({ authenticated: true, credentialPresent: true }),
         accountRead: async () => ({ account: { type: "chatgpt" }, requiresOpenaiAuth: false }),
-        async modelList() { return { data: [], nextCursor: null }; },
+        async modelList() {
+          return { data: [], nextCursor: null };
+        },
       };
     },
-    stop() { return Promise.resolve(); },
-    stopAll() { return Promise.resolve(); },
+    stop() {
+      return Promise.resolve();
+    },
+    stopAll() {
+      return Promise.resolve();
+    },
   };
 }
 
@@ -281,12 +323,11 @@ async function main() {
     profileRoot: path.join(root, "profile"),
     cacheRoot: path.join(root, "cache"),
   });
-  const deepSeekHarnessSpec = BUILTIN_CLI_AGENT_PROFILES.find((profile) => profile.runtime === "deepseek-harness");
-  assert.ok(deepSeekHarnessSpec);
-  const deepSeekHarnessHome = path.join(
-    root,
-    "native-dsh-home",
+  const deepSeekHarnessSpec = BUILTIN_CLI_AGENT_PROFILES.find(
+    (profile) => profile.runtime === "deepseek-harness",
   );
+  assert.ok(deepSeekHarnessSpec);
+  const deepSeekHarnessHome = path.join(root, "native-dsh-home");
   fs.mkdirSync(deepSeekHarnessHome, { recursive: true, mode: 0o700 });
   const runtimePool = fakeDeepSeekHarnessPool();
   const binaryDir = path.join(root, "bin");
@@ -314,33 +355,38 @@ async function main() {
     id: "shoggoth",
     name: "DeepSeek",
     connectionMode: "native-runtime",
-    claimsAgentId: (agentId) => agentId === "shoggoth-deepseek-harness"
-      || (typeof agentId === "string" && agentId.startsWith("deepseek-harness-")),
+    claimsAgentId: (agentId) =>
+      agentId === "shoggoth-deepseek-harness" ||
+      (typeof agentId === "string" && agentId.startsWith("deepseek-harness-")),
     readinessTimeoutMs: 5_000,
     readinessIntervalMs: 1,
     readinessMaxAttempts: 50,
     pollIntervalMs: 1,
-    runtimeCliAuth: [{
-      runtime: "deepseek-harness",
-      runtimeAccountId: NATIVE_DEEPSEEK_HARNESS_RUNTIME_ACCOUNT_ID,
-      name: "DeepSeek",
-      binaryPath,
-      accountHome: deepSeekHarnessHome,
-      processHome: root,
-      homeEnv: "DSH_HOME",
-      accountKind: "native-user",
-      credentialFile: null,
-      credentialProbe: "runtime",
-      loginArgs: ["web", "--no-open", "--port", "0"],
-      logoutArgs: [],
-      docsUrl: "https://github.com/deepseek-ai/deepseek-harness",
-    }],
+    runtimeCliAuth: [
+      {
+        runtime: "deepseek-harness",
+        runtimeAccountId: NATIVE_DEEPSEEK_HARNESS_RUNTIME_ACCOUNT_ID,
+        name: "DeepSeek",
+        binaryPath,
+        accountHome: deepSeekHarnessHome,
+        processHome: root,
+        homeEnv: "DSH_HOME",
+        accountKind: "native-user",
+        credentialFile: null,
+        credentialProbe: "runtime",
+        loginArgs: ["web", "--no-open", "--port", "0"],
+        logoutArgs: [],
+        docsUrl: "https://github.com/deepseek-ai/deepseek-harness",
+      },
+    ],
   });
-  const workspaces = Object.fromEntries(["kanban", "cron"].map((kind) => {
-    const target = path.join(root, `${kind}-workspace`);
-    fs.mkdirSync(target, { mode: 0o700 });
-    return [kind, fs.realpathSync(target)];
-  }));
+  const workspaces = Object.fromEntries(
+    ["kanban", "cron"].map((kind) => {
+      const target = path.join(root, `${kind}-workspace`);
+      fs.mkdirSync(target, { mode: 0o700 });
+      return [kind, fs.realpathSync(target)];
+    }),
+  );
 
   try {
     await service.start();
@@ -377,39 +423,54 @@ async function main() {
       kanban: { kind: "native" },
     });
     // One Shoggoth backend lists every native agent; the default one runs on Codex.
-    assert.deepEqual(backend.getAgents().map((agent) => agent.runtime === "deepseek-harness" ? agent.id : agent.runtime).sort(),
-      [deepSeekHarnessSpec.agentId, "codex"].sort());
+    assert.deepEqual(
+      backend
+        .getAgents()
+        .map((agent) => (agent.runtime === "deepseek-harness" ? agent.id : agent.runtime))
+        .sort(),
+      [deepSeekHarnessSpec.agentId, "codex"].sort(),
+    );
     const chatCapabilities = backend.getChatCapabilities(deepSeekHarnessSpec.agentId);
-    assert.deepEqual({ ...chatCapabilities, permissions: undefined }, {
-      attachments: {
-        image: { maxBytes: 25 * 1024 * 1024 },
-        file: { maxBytes: 50 * 1024 * 1024, maxAudioBytes: 25 * 1024 * 1024 },
-        pdf: { maxBytes: 50 * 1024 * 1024 },
+    assert.deepEqual(
+      { ...chatCapabilities, permissions: undefined },
+      {
+        attachments: {
+          image: { maxBytes: 25 * 1024 * 1024 },
+          file: { maxBytes: 50 * 1024 * 1024, maxAudioBytes: 25 * 1024 * 1024 },
+          pdf: { maxBytes: 50 * 1024 * 1024 },
+        },
+        backgroundTasks: true,
+        prewarm: true,
+        maxAttachmentBytes: 50 * 1024 * 1024,
+        maxAttachments: 8,
+        maxPromptBytes: 60 * 1024,
+        slash: true,
+        steer: true,
+        modelProvider: "deepseek-harness",
+        modelScope: deepSeekHarnessSpec.id,
+        permissions: undefined,
       },
-      backgroundTasks: true,
-      prewarm: true,
-      maxAttachmentBytes: 50 * 1024 * 1024,
-      maxAttachments: 8,
-      maxPromptBytes: 60 * 1024,
-      slash: true,
-      steer: true,
-      modelProvider: "deepseek-harness",
-      modelScope: deepSeekHarnessSpec.id,
-      permissions: undefined,
-    });
-    assert.deepEqual(chatCapabilities.permissions.options.map((option) => option.id), [
-      "workspace-write", "danger-full-access",
-    ]);
+    );
+    assert.deepEqual(
+      chatCapabilities.permissions.options.map((option) => option.id),
+      ["workspace-write", "danger-full-access"],
+    );
 
-    fs.writeFileSync(path.join(deepSeekHarnessHome, ".credentials.yaml"),
-      "version: 1\nrefs:\n  DEEPSEEK_API_KEY: test-only\n", { mode: 0o600 });
+    fs.writeFileSync(
+      path.join(deepSeekHarnessHome, ".credentials.yaml"),
+      "version: 1\nrefs:\n  DEEPSEEK_API_KEY: test-only\n",
+      { mode: 0o600 },
+    );
     const oauth = await backend.listOAuthProviders();
     assert.equal(oauth.providers.length, 1);
     assert.equal(oauth.providers[0].status.loggedIn, true, JSON.stringify(oauth.providers[0]));
     assert.match(oauth.providers[0].cliCommand, /DSH_HOME=/u);
-    assert.deepEqual(await service.profileServiceController.handle("profile.auth.read", {
-      profileId: deepSeekHarnessSpec.id,
-    }), { status: "authenticated" });
+    assert.deepEqual(
+      await service.profileServiceController.handle("profile.auth.read", {
+        profileId: deepSeekHarnessSpec.id,
+      }),
+      { status: "authenticated" },
+    );
 
     const models = await backend.getModels();
     assert.equal(models.length, 1);
@@ -418,10 +479,13 @@ async function main() {
     assert.deepEqual(models[0].modelScopes, [deepSeekHarnessSpec.id]);
 
     const sessionKey = await backend.createSession(deepSeekHarnessSpec.agentId);
-    assert.deepEqual(await backend.setSessionModel(sessionKey, {
-      model: DSH_MODEL,
-      provider: "deepseek-harness",
-    }), { model: DSH_MODEL, scope: "session" });
+    assert.deepEqual(
+      await backend.setSessionModel(sessionKey, {
+        model: DSH_MODEL,
+        provider: "deepseek-harness",
+      }),
+      { model: DSH_MODEL, scope: "session" },
+    );
     const chat = { final: [], error: [] };
     await backend.sendMessage(sessionKey, "DeepSeek App chat", "deepseek-harness-app-chat", {
       final: (...args) => chat.final.push(args),
@@ -469,18 +533,25 @@ async function main() {
     assert.equal(dashboard.backendId, "shoggoth");
     assert.equal(dashboard.agentId, deepSeekHarnessSpec.agentId);
     assert.equal(dashboard.status, "completed");
-    assert.equal(dashboard.events.some((event) => (
-      event.type === "terminal" && event.status === "completed"
-    )), true);
+    assert.equal(
+      dashboard.events.some((event) => event.type === "terminal" && event.status === "completed"),
+      true,
+    );
     assert.deepEqual(await backend.getRunningWork(), { supported: true, items: [] });
     assert.deepEqual(await backend.getPendingApprovals(), { supported: true, items: [] });
 
     const records = service.tokenUsageStore.list({ profileId: deepSeekHarnessSpec.id });
     assert.equal(records.length, 3);
-    assert.deepEqual(new Set(records.map((record) => record.source)), new Set(["chat", "kanban", "cron"]));
-    assert.equal(records.every((record) => (
-      record.provider === "deepseek-official" && record.model === "deepseek-v4-flash"
-    )), true);
+    assert.deepEqual(
+      new Set(records.map((record) => record.source)),
+      new Set(["chat", "kanban", "cron"]),
+    );
+    assert.equal(
+      records.every(
+        (record) => record.provider === "deepseek-official" && record.model === "deepseek-v4-flash",
+      ),
+      true,
+    );
     const usageSeries = await backend.getUsageSeries("today");
     const usageBreakdown = await backend.getUsageBreakdown("today");
     assert.equal(usageSeries.totals.totalTokens, 90);
@@ -491,50 +562,80 @@ async function main() {
     const skills = await backend.getSkills({ agentId: deepSeekHarnessSpec.agentId });
     const authoring = skills.find((skill) => skill.name === "shoggoth-skill-authoring");
     assert.ok(authoring);
-    const enabledSkill = await backend.updateSkill(authoring.name, { enabled: true }, {
-      agentId: deepSeekHarnessSpec.agentId,
-    });
+    const enabledSkill = await backend.updateSkill(
+      authoring.name,
+      { enabled: true },
+      {
+        agentId: deepSeekHarnessSpec.agentId,
+      },
+    );
     assert.equal(enabledSkill.enabled, true);
     const catalog = await service.mcpProductToolController.handle(
-      "skill_catalog", { cursor: 0, limit: 10 }, authority(deepSeekHarnessSpec.id),
+      "skill_catalog",
+      { cursor: 0, limit: 10 },
+      authority(deepSeekHarnessSpec.id),
     );
-    assert.equal(catalog.items.some((skill) => skill.name === authoring.name), true);
+    assert.equal(
+      catalog.items.some((skill) => skill.name === authoring.name),
+      true,
+    );
     const runtimeSkill = catalog.items.find((skill) => skill.name === authoring.name);
-    const read = await service.mcpProductToolController.handle("skill_read", {
-      name: runtimeSkill.name,
-      contentHash: runtimeSkill.contentHash,
-      cursor: 0,
-      maxBytes: 32 * 1024,
-    }, authority(deepSeekHarnessSpec.id));
+    const read = await service.mcpProductToolController.handle(
+      "skill_read",
+      {
+        name: runtimeSkill.name,
+        contentHash: runtimeSkill.contentHash,
+        cursor: 0,
+        maxBytes: 32 * 1024,
+      },
+      authority(deepSeekHarnessSpec.id),
+    );
     assert.match(read.content, /Shoggoth Skill Authoring/u);
 
     // A new Agent starts on the default Codex runtime; other runtimes are bound to it afterwards.
     const createdAgent = await backend.createAgent({ name: "DeepSeek Reviewer" });
     assert.match(createdAgent.id, /^shoggoth-agent-/u);
     assert.equal((await backend.getAgent(createdAgent.id)).provider, "codex");
-    const createdProfile = service.productStore.listAgentProfiles()
+    const createdProfile = service.productStore
+      .listAgentProfiles()
       .find((profile) => profile.agentId === createdAgent.id);
     assert.ok(createdProfile);
     assert.ok(service.agentDefinitionStore.get(createdProfile.id));
     assert.equal(Number.isSafeInteger(service.memoryStore.getRevision(createdProfile.id)), true);
     assert.ok(service.nativeSkillStore.ensureProfile(createdProfile.id));
-    assert.equal(service.nativeKanbanStore.listBoards()
-      .some((candidate) => candidate.profileId === createdProfile.id), true);
+    assert.equal(
+      service.nativeKanbanStore
+        .listBoards()
+        .some((candidate) => candidate.profileId === createdProfile.id),
+      true,
+    );
 
     const executionHosts = [...runtimePool.hosts.values()].filter((host) => !host.controlInstance);
     const starts = executionHosts.flatMap((host) => host.calls.sessionStart);
     const turns = executionHosts.flatMap((host) => host.calls.turnStart);
     assert.equal(starts.length, 3);
     assert.equal(turns.length, 3);
-    assert.equal(starts.every((input) => (
-      JSON.stringify(input.permissionPolicy) === JSON.stringify(DSH_PERMISSION)
-    )), true);
-    assert.equal(turns.every((input) => (
-      JSON.stringify(input.permissionPolicy) === JSON.stringify(DSH_PERMISSION)
-    )), true);
+    assert.equal(
+      starts.every(
+        (input) => JSON.stringify(input.permissionPolicy) === JSON.stringify(DSH_PERMISSION),
+      ),
+      true,
+    );
+    assert.equal(
+      turns.every(
+        (input) => JSON.stringify(input.permissionPolicy) === JSON.stringify(DSH_PERMISSION),
+      ),
+      true,
+    );
     assert.equal(starts.filter((input) => input.model === DSH_MODEL).length, 1);
-    assert.equal(starts.some((input) => input.cwd === workspaces.kanban), true);
-    assert.equal(starts.some((input) => input.cwd === workspaces.cron), true);
+    assert.equal(
+      starts.some((input) => input.cwd === workspaces.kanban),
+      true,
+    );
+    assert.equal(
+      starts.some((input) => input.cwd === workspaces.cron),
+      true,
+    );
 
     const previousRuns = new Set(service.workDispatcher.listRuns().map((run) => run.id));
     runtimePool.failNextTurn("RUNTIME_AUTH_REQUIRED");
@@ -544,7 +645,9 @@ async function main() {
       error: (message) => authErrors.push(message),
       final: () => assert.fail("authentication failure cannot produce a final answer"),
     });
-    assert.deepEqual(authErrors, ["当前 Agent 登录验证失败，请前往「模型」检查账号状态或重新登录后重试"]);
+    assert.deepEqual(authErrors, [
+      "当前 Agent 登录验证失败，请前往「模型」检查账号状态或重新登录后重试",
+    ]);
     const newRuns = service.workDispatcher.listRuns().filter((run) => !previousRuns.has(run.id));
     assert.equal(newRuns.length, 1);
     const failedRun = newRuns[0];
@@ -555,7 +658,9 @@ async function main() {
     await service.stop({ notify: false }).catch(() => {});
     fs.rmSync(root, { recursive: true, force: true });
   }
-  console.log("PASS DeepSeek App integration: dashboard/chat/cron/kanban/agent/token/models/skills/auth");
+  console.log(
+    "PASS DeepSeek App integration: dashboard/chat/cron/kanban/agent/token/models/skills/auth",
+  );
 }
 
 main().catch((error) => {

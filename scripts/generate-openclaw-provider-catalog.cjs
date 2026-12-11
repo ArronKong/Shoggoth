@@ -15,33 +15,63 @@ if (!fs.existsSync(extDir)) {
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 
 // OAuth/设备码/CLI 类 method 才进登录入口目录；纯 key/本地类不进。
-const OAUTH_METHODS = new Set(["oauth", "oauth-cn", "device", "device-code", "cli", "setup-token", "entra-id"]);
+const OAUTH_METHODS = new Set([
+  "oauth",
+  "oauth-cn",
+  "device",
+  "device-code",
+  "cli",
+  "setup-token",
+  "entra-id",
+]);
 // 「填 Key / 配端点」类 method：api-global/api-cn 是 MiniMax 的双区密钥，
 // local/custom 是 Ollama/LM Studio/vLLM 这类只配端点、不需要 Key 的家。
-const KEY_METHODS = new Set(["api-key", "api-global", "api-cn", "cloud-api-key", "local", "custom"]);
+const KEY_METHODS = new Set([
+  "api-key",
+  "api-global",
+  "api-cn",
+  "cloud-api-key",
+  "local",
+  "custom",
+]);
 
 const providers = {};
 // declared = 被 manifest 的 providers[]/modelCatalog 认作 provider（只出现在 setup.envVars
 // 里的 deepgram/voyage 这类是「工具密钥」不是模型家）；aliasOf = providerAuthAliases 声明的
 // 凭证归一父家（byteplus-plan→byteplus，网关查凭证时会归一，别名不该单独占一行）；
 // scopes = onboardingScopes 用途（图像/音乐家不进模型 provider 列表，与上游 onboarding 同口径）。
-const ensure = (id) => (providers[id] ||= {
-  label: null, icon: null, baseUrl: null, api: null, envKeys: [], defaultModels: [],
-  declared: false, aliasOf: null, scopes: [], keyMethods: [], oauth: [],
-});
+const ensure = (id) =>
+  (providers[id] ||= {
+    label: null,
+    icon: null,
+    baseUrl: null,
+    api: null,
+    envKeys: [],
+    defaultModels: [],
+    declared: false,
+    aliasOf: null,
+    scopes: [],
+    keyMethods: [],
+    oauth: [],
+  });
 
 for (const name of fs.readdirSync(extDir).sort()) {
   const manifestPath = path.join(extDir, name, "openclaw.plugin.json");
   if (!fs.existsSync(manifestPath)) continue;
   let m;
-  try { m = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch { continue; }
+  try {
+    m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch {
+    continue;
+  }
 
   for (const id of Array.isArray(m.providers) ? m.providers : []) {
     const p = ensure(id);
     p.declared = true;
     if (!p.icon && typeof m.icon === "string") p.icon = m.icon;
   }
-  const aliasMap = m.providerAuthAliases && typeof m.providerAuthAliases === "object" ? m.providerAuthAliases : {};
+  const aliasMap =
+    m.providerAuthAliases && typeof m.providerAuthAliases === "object" ? m.providerAuthAliases : {};
   for (const [id, canonical] of Object.entries(aliasMap)) {
     if (typeof canonical !== "string" || !canonical || canonical === id) continue;
     // 只给目录里真有的 id 打别名标记；minimax-cn 这类光在别名表里出现的影子 id 不建条目

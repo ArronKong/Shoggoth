@@ -27,37 +27,68 @@ for (const [runtime, [prefix, accountKey]] of Object.entries(specs)) {
   const workspace = path.join(trustedRoot, "workspace");
   fs.mkdirSync(workspace, { mode: 0o700 });
   const Pool = require(`../app/agent-service/${runtime}-runtime-pool.js`)[`${prefix}RuntimePool`];
-  const Adapter = require(`../app/agent-service/${runtime}-runtime-adapter.js`)[`${prefix}RuntimeAdapter`];
+  const Adapter = require(`../app/agent-service/${runtime}-runtime-adapter.js`)[
+    `${prefix}RuntimeAdapter`
+  ];
   const pool = new Pool({
     paths: { trustedRoot, stateDir: path.join(trustedRoot, "state") },
     extensionPath: path.join(root, "resources", "pi", "shoggoth-pi-extension.mjs"),
     requestTimeoutMs: 20_000,
     mcpGateIssuer: {
-      reserveMcpServer() { throw new Error("metadata smoke must not dispatch a turn"); },
-      bindMcpServer() { throw new Error("metadata smoke must not dispatch a turn"); },
+      reserveMcpServer() {
+        throw new Error("metadata smoke must not dispatch a turn");
+      },
+      bindMcpServer() {
+        throw new Error("metadata smoke must not dispatch a turn");
+      },
       revokeMcpServer() {},
     },
   });
   const adapter = new Adapter({ runtimePool: pool });
   try {
-    const handle = await adapter.acquire({
-      runtime, runtimeProfileId: `slash-smoke-${runtime}`, runtimeAccountId: accounts[accountKey],
-    }, { workspace });
+    const handle = await adapter.acquire(
+      {
+        runtime,
+        runtimeProfileId: `slash-smoke-${runtime}`,
+        runtimeAccountId: accounts[accountKey],
+      },
+      { workspace },
+    );
     const catalog = await handle.commandsList({ sessionId: null, cwd: workspace });
-    const byExecution = Object.fromEntries(["runtime", "client", "cli"].map((kind) => [
-      kind, catalog.commands.filter((entry) => entry.execution === kind).length,
-    ]));
-    console.log(JSON.stringify({ runtime, count: catalog.commands.length, byExecution,
-      bytes: Buffer.byteLength(JSON.stringify(catalog)), reason: catalog.reason,
-      executable: catalog.commands.filter((entry) => entry.execution === "runtime").map((entry) => entry.name) }));
+    const byExecution = Object.fromEntries(
+      ["runtime", "client", "cli"].map((kind) => [
+        kind,
+        catalog.commands.filter((entry) => entry.execution === kind).length,
+      ]),
+    );
+    console.log(
+      JSON.stringify({
+        runtime,
+        count: catalog.commands.length,
+        byExecution,
+        bytes: Buffer.byteLength(JSON.stringify(catalog)),
+        reason: catalog.reason,
+        executable: catalog.commands
+          .filter((entry) => entry.execution === "runtime")
+          .map((entry) => entry.name),
+      }),
+    );
     if (process.argv.includes("--descriptions")) {
-      console.log(JSON.stringify({ runtime, commands: catalog.commands.filter((entry) => entry.execution === "runtime") }));
+      console.log(
+        JSON.stringify({
+          runtime,
+          commands: catalog.commands.filter((entry) => entry.execution === "runtime"),
+        }),
+      );
     }
     assert.equal(catalog.supported, true);
     assert.equal(catalog.reason, null, `${runtime} must return live metadata`);
     assert.ok(byExecution.runtime > 0);
-    assert.equal((await handle.sessionList({ archived: false })).data.length, 0,
-      "opening a command menu cannot create a conversation");
+    assert.equal(
+      (await handle.sessionList({ archived: false })).data.length,
+      0,
+      "opening a command menu cannot create a conversation",
+    );
   } finally {
     await adapter.stopAll();
     fs.rmSync(trustedRoot, { recursive: true, force: true });

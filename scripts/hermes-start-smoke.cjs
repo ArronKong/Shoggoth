@@ -51,15 +51,24 @@ function makeBackend() {
     calls.push(call);
     await sleep(SLOW_MS);
     call.finishedAt = Date.now() - t0;
-    return { profile, port, baseUrl: `http://127.0.0.1:${port}`, token: "t", proc: null, spawned: false };
+    return {
+      profile,
+      port,
+      baseUrl: `http://127.0.0.1:${port}`,
+      token: "t",
+      proc: null,
+      spawned: false,
+    };
   };
   // 权威列表：带 model/provider，且顺序与 /api/profiles 一致（default 在前）。
   be._refreshAgentsFor = async () => {
-    be._installProfileRows(["default", "bull", "coder", "horse", "owl"].map((p) => ({
-      name: p,
-      model: `model-${p}`,
-      provider: "xm",
-    })));
+    be._installProfileRows(
+      ["default", "bull", "coder", "horse", "owl"].map((p) => ({
+        name: p,
+        model: `model-${p}`,
+        provider: "xm",
+      })),
+    );
   };
   be.refreshSessions = async () => [];
   be.refreshModelChoices = async () => [];
@@ -80,7 +89,9 @@ function fakeProc() {
     p.exitCode = 0;
     queueMicrotask(() => p.emit("exit"));
   };
-  p.unref = () => { p.unrefed = true; };
+  p.unref = () => {
+    p.unrefed = true;
+  };
   return p;
 }
 
@@ -96,10 +107,7 @@ function fakeProc() {
       const { be, calls, start, elapsed } = makeBackend();
       const publishes = [];
       const publishCompleteness = [];
-      ok(
-        "启动前会话快照非权威",
-        be.getSessionRowsSnapshot?.().complete === false,
-      );
+      ok("启动前会话快照非权威", be.getSessionRowsSnapshot?.().complete === false);
       const okStart = await start({
         onPartialReady: () => {
           publishes.push(elapsed());
@@ -113,19 +121,28 @@ function fakeProc() {
       ok("5 个 profile 全部拉起", calls.length === 5, `${calls.map((c) => c.profile).join(",")}`);
       ok(
         "Agent 展示名只保留 profile 名",
-        JSON.stringify(be.agents.map((agent) => agent.name)) === JSON.stringify(["default", "bull", "coder", "horse", "owl"]),
+        JSON.stringify(be.agents.map((agent) => agent.name)) ===
+          JSON.stringify(["default", "bull", "coder", "horse", "owl"]),
         JSON.stringify(be.agents.map((agent) => agent.name)),
       );
       // 核心断言：全部在第一波并行开始，没有谁在等 default 就绪。
       const maxStart = Math.max(...calls.map((c) => c.startedAt));
-      ok("所有 spawn 都在第一波并行开始（不等 default）", maxStart < SLOW_MS, `最晚起步 ${maxStart}ms`);
+      ok(
+        "所有 spawn 都在第一波并行开始（不等 default）",
+        maxStart < SLOW_MS,
+        `最晚起步 ${maxStart}ms`,
+      );
       ok("总时长 ≈ 单波而非两波", total < SLOW_MS * 2, `${total}ms < ${SLOW_MS * 2}ms`);
       // 端口映射：default=startPort，其余按名单序递增。跨启动稳定才复用得上，
       // 错位会让复用全线落空、进程翻倍。
       const ports = Object.fromEntries(calls.map((c) => [c.profile, c.port]));
       ok(
         "端口映射按名单序稳定分配",
-        ports.default === 9119 && ports.bull === 9120 && ports.coder === 9121 && ports.horse === 9122 && ports.owl === 9123,
+        ports.default === 9119 &&
+          ports.bull === 9120 &&
+          ports.coder === 9121 &&
+          ports.horse === 9122 &&
+          ports.owl === 9123,
         JSON.stringify(ports),
       );
       ok("点开头目录不算 profile", !calls.some((c) => c.profile.startsWith(".")));
@@ -133,11 +150,16 @@ function fakeProc() {
       ok("分批广播 ≥2 次", publishes.length >= 2, `${publishes.length} 次`);
       ok(
         "分批 ready 期间会话快照仍非权威",
-        publishCompleteness.length > 0 && publishCompleteness.every((complete) => complete === false),
+        publishCompleteness.length > 0 &&
+          publishCompleteness.every((complete) => complete === false),
         JSON.stringify(publishCompleteness),
       );
       ok("start 完成后会话快照转为权威", be.getSessionRowsSnapshot?.().complete === true);
-      ok("权威校正后 agent 带上 model", be.agents.every((a) => a.model), be.agents.map((a) => a.model).join(","));
+      ok(
+        "权威校正后 agent 带上 model",
+        be.agents.every((a) => a.model),
+        be.agents.map((a) => a.model).join(","),
+      );
     }
 
     // --- 2. 最终权威快照必须晚于全部 partial refresh -----------------------
@@ -150,7 +172,14 @@ function fakeProc() {
       const delays = { default: 10, bull: 35, coder: 45, horse: 55, owl: 65 };
       be._spawnOrReuseDashboard = async (profile, port) => {
         await sleep(delays[profile]);
-        return { profile, port, baseUrl: `http://127.0.0.1:${port}`, token: "t", proc: null, spawned: false };
+        return {
+          profile,
+          port,
+          baseUrl: `http://127.0.0.1:${port}`,
+          token: "t",
+          proc: null,
+          spawned: false,
+        };
       };
       be.refreshSessions = async () => {
         const profiles = [...be.dashboards.keys()];
@@ -171,7 +200,10 @@ function fakeProc() {
         published.every((snapshot) => snapshot?.complete === false || snapshot?.rows?.length === 5),
         published.map((snapshot) => `${snapshot?.rows?.length}:${snapshot?.complete}`).join(","),
       );
-      ok("最终权威快照包含全部 profile", be.getSessionRowsSnapshot?.().complete === true && be.sessionRows.length === 5);
+      ok(
+        "最终权威快照包含全部 profile",
+        be.getSessionRowsSnapshot?.().complete === true && be.sessionRows.length === 5,
+      );
     }
 
     // --- 3. 串行 fallback --------------------------------------------------
@@ -190,8 +222,9 @@ function fakeProc() {
       ok("default 最先起", def && def.startedAt < SLOW_MS);
       ok(
         "其余 profile 等 default 就绪后才起",
-        Boolean(def) && Number.isFinite(def.finishedAt)
-          && others.every((call) => call.startedAt >= def.finishedAt),
+        Boolean(def) &&
+          Number.isFinite(def.finishedAt) &&
+          others.every((call) => call.startedAt >= def.finishedAt),
         `${others.length} 个，default=${def?.finishedAt}ms，first=${Math.min(...others.map((call) => call.startedAt))}ms`,
       );
       ok("串行路径仍拉齐 5 个", calls.length === 5);
@@ -230,7 +263,10 @@ function fakeProc() {
       await be.stop({ keepProcesses: true });
       ok("keepProcesses 时不杀 spawn 的进程", !spawnedA.killed && !spawnedB.killed);
       ok("keepProcesses 时 unref（否则主进程不退）", spawnedA.unrefed && spawnedB.unrefed);
-      ok("keepProcesses 时连接状态照旧清空", be.dashboards.size === 0 && be.sessionRows.length === 0);
+      ok(
+        "keepProcesses 时连接状态照旧清空",
+        be.dashboards.size === 0 && be.sessionRows.length === 0,
+      );
       ok("stop 后会话快照恢复非权威", be.getSessionRowsSnapshot?.().complete === false);
 
       const { be: be2 } = makeBackend();
@@ -254,15 +290,17 @@ function fakeProc() {
       const profiles = ["default", "bull", "coder", "horse", "owl"];
       be.profileById = new Map(profiles.map((profile) => [`hermes-${profile}`, profile]));
       be.agents = profiles.map((profile) => ({ id: `hermes-${profile}`, name: profile }));
-      be.dashboards = new Map(profiles.map((profile, index) => [
-        profile,
-        {
+      be.dashboards = new Map(
+        profiles.map((profile, index) => [
           profile,
-          port: 9119 + index,
-          baseUrl: `http://127.0.0.1:${9119 + index}`,
-          token: `must-not-leak-${profile}`,
-        },
-      ]));
+          {
+            profile,
+            port: 9119 + index,
+            baseUrl: `http://127.0.0.1:${9119 + index}`,
+            token: `must-not-leak-${profile}`,
+          },
+        ]),
+      );
       let readyProfiles = new Set();
       be._getDashboardStatusSnapshot = async () => ({
         stale: false,
@@ -277,20 +315,29 @@ function fakeProc() {
 
       be._startingAt = Date.now();
       const none = await be.getStatus();
-      ok("无 profile ready 时保留 starting 语义", none.connected === false && none.info.starting === true);
-      ok("无 profile ready 时 readiness 明确为空", Array.isArray(none.info.readyAgentIds) && none.info.readyAgentIds.length === 0);
+      ok(
+        "无 profile ready 时保留 starting 语义",
+        none.connected === false && none.info.starting === true,
+      );
+      ok(
+        "无 profile ready 时 readiness 明确为空",
+        Array.isArray(none.info.readyAgentIds) && none.info.readyAgentIds.length === 0,
+      );
 
       readyProfiles = new Set(["default", "owl"]);
       const partial = await be.getStatus();
       ok("任一 profile ready 时后端 connected 语义不变", partial.connected === true);
       ok(
         "partial status 只放行已可达 profile",
-        JSON.stringify(partial.info.readyAgentIds) === JSON.stringify(["hermes-default", "hermes-owl"]),
+        JSON.stringify(partial.info.readyAgentIds) ===
+          JSON.stringify(["hermes-default", "hermes-owl"]),
         JSON.stringify(partial.info.readyAgentIds),
       );
       ok(
         "status 保留 dashboards[].baseUrl",
-        partial.info.dashboards.every((row) => typeof row.baseUrl === "string" && row.baseUrl.startsWith("http://")),
+        partial.info.dashboards.every(
+          (row) => typeof row.baseUrl === "string" && row.baseUrl.startsWith("http://"),
+        ),
       );
       ok("status 不泄漏 dashboard token", !JSON.stringify(partial).includes("must-not-leak"));
 
@@ -298,13 +345,16 @@ function fakeProc() {
       const final = await be.getStatus();
       ok(
         "最终 status readiness 包含全部五个 agent",
-        JSON.stringify(final.info.readyAgentIds) === JSON.stringify(profiles.map((profile) => `hermes-${profile}`)),
+        JSON.stringify(final.info.readyAgentIds) ===
+          JSON.stringify(profiles.map((profile) => `hermes-${profile}`)),
         JSON.stringify(final.info.readyAgentIds),
       );
       ok(
         "readyAgentIds 只包含 agent id 字符串",
-        Array.isArray(final.info.readyAgentIds)
-          && final.info.readyAgentIds.every((id) => typeof id === "string" && /^hermes-[a-z0-9-]+$/.test(id)),
+        Array.isArray(final.info.readyAgentIds) &&
+          final.info.readyAgentIds.every(
+            (id) => typeof id === "string" && /^hermes-[a-z0-9-]+$/.test(id),
+          ),
       );
     }
 
@@ -314,14 +364,14 @@ function fakeProc() {
       process.env.HERMES_HOME = homes[0];
       const { be: stopped } = makeBackend();
       let resolveStoppedProbe;
-      stopped._computeDashboardStatusRows = () => new Promise((resolve) => {
-        resolveStoppedProbe = resolve;
-      });
+      stopped._computeDashboardStatusRows = () =>
+        new Promise((resolve) => {
+          resolveStoppedProbe = resolve;
+        });
       stopped.profileById = new Map([["hermes-default", "default"]]);
-      stopped.dashboards = new Map([[
-        "default",
-        { profile: "default", baseUrl: "http://stopped", token: "stopped" },
-      ]]);
+      stopped.dashboards = new Map([
+        ["default", { profile: "default", baseUrl: "http://stopped", token: "stopped" }],
+      ]);
       let restartCalls = 0;
       stopped.start = async () => {
         restartCalls += 1;
@@ -330,19 +380,21 @@ function fakeProc() {
       const stoppedStatusPromise = stopped.getStatus();
       await Promise.resolve();
       await stopped.stop();
-      resolveStoppedProbe([{
-        profile: "default",
-        baseUrl: "http://stopped",
-        port: 9119,
-        connected: true,
-      }]);
+      resolveStoppedProbe([
+        {
+          profile: "default",
+          baseUrl: "http://stopped",
+          port: 9119,
+          connected: true,
+        },
+      ]);
       const stoppedStatus = await stoppedStatusPromise;
       await Promise.resolve();
       ok(
         "local stop 后迟到 status fail closed 且不触发自愈重启",
-        stoppedStatus.connected === false
-          && stoppedStatus.info.readyAgentIds?.length === 0
-          && restartCalls === 0,
+        stoppedStatus.connected === false &&
+          stoppedStatus.info.readyAgentIds?.length === 0 &&
+          restartCalls === 0,
         `restart=${restartCalls}`,
       );
 
@@ -352,9 +404,10 @@ function fakeProc() {
         hermesRemotes: [{ profile: "default", baseUrl: "http://new", token: "new" }],
       });
       const deferred = [];
-      be._computeDashboardStatusRows = (entries) => new Promise((resolve) => {
-        deferred.push({ resolve, entries });
-      });
+      be._computeDashboardStatusRows = (entries) =>
+        new Promise((resolve) => {
+          deferred.push({ resolve, entries });
+        });
       const oldDash = { profile: "default", baseUrl: "http://old", token: "old" };
       be.profileById = new Map([["hermes-default", "default"]]);
       be.dashboards = new Map([["default", oldDash]]);
@@ -371,12 +424,14 @@ function fakeProc() {
       await Promise.resolve();
       ok("新 lifecycle 不复用旧 status 单飞", deferred.length === 2, `${deferred.length} 次探测`);
 
-      deferred[0].resolve([{
-        profile: "default",
-        baseUrl: "http://old",
-        port: 9119,
-        connected: true,
-      }]);
+      deferred[0].resolve([
+        {
+          profile: "default",
+          baseUrl: "http://old",
+          port: 9119,
+          connected: true,
+        },
+      ]);
       const staleStatus = await staleStatusPromise;
       ok(
         "旧 lifecycle connected 结果迟到后 fail closed",
@@ -390,12 +445,14 @@ function fakeProc() {
       await Promise.resolve();
       ok("旧 promise finally 不清当前单飞", deferred.length === 2, `${deferred.length} 次探测`);
       for (let index = 1; index < deferred.length; index += 1) {
-        deferred[index].resolve([{
-          profile: "default",
-          baseUrl: "http://new",
-          port: 9120,
-          connected: false,
-        }]);
+        deferred[index].resolve([
+          {
+            profile: "default",
+            baseUrl: "http://new",
+            port: 9120,
+            connected: false,
+          },
+        ]);
       }
       const [currentStatus, coalescedStatus] = await Promise.all([
         currentStatusPromise,
@@ -403,19 +460,27 @@ function fakeProc() {
       ]);
       ok(
         "新 lifecycle disconnected 结果不被旧同名 profile 放行",
-        currentStatus.connected === false
-          && currentStatus.info.readyAgentIds?.length === 0
-          && coalescedStatus.info.readyAgentIds?.length === 0,
+        currentStatus.connected === false &&
+          currentStatus.info.readyAgentIds?.length === 0 &&
+          coalescedStatus.info.readyAgentIds?.length === 0,
       );
 
       // 同一 lifecycle 内替换同名 dashboard 对象也必须换身份并开新探测；旧对象
       // 的 200 不能映射到新对象的同名 agent。
       const identityStart = deferred.length;
-      const firstIdentityDash = { profile: "default", baseUrl: "http://identity-old", token: "old" };
+      const firstIdentityDash = {
+        profile: "default",
+        baseUrl: "http://identity-old",
+        token: "old",
+      };
       be.dashboards = new Map([["default", firstIdentityDash]]);
       const staleIdentityPromise = be.getStatus();
       await Promise.resolve();
-      const secondIdentityDash = { profile: "default", baseUrl: "http://identity-new", token: "new" };
+      const secondIdentityDash = {
+        profile: "default",
+        baseUrl: "http://identity-new",
+        token: "new",
+      };
       be.dashboards = new Map([["default", secondIdentityDash]]);
       const currentIdentityPromise = be.getStatus();
       await Promise.resolve();
@@ -424,19 +489,23 @@ function fakeProc() {
         deferred.length === identityStart + 2,
         `${deferred.length - identityStart} 次探测`,
       );
-      deferred[identityStart].resolve([{
-        profile: "default",
-        baseUrl: firstIdentityDash.baseUrl,
-        port: 9121,
-        connected: true,
-      }]);
-      for (let index = identityStart + 1; index < deferred.length; index += 1) {
-        deferred[index].resolve([{
+      deferred[identityStart].resolve([
+        {
           profile: "default",
-          baseUrl: secondIdentityDash.baseUrl,
-          port: 9122,
-          connected: false,
-        }]);
+          baseUrl: firstIdentityDash.baseUrl,
+          port: 9121,
+          connected: true,
+        },
+      ]);
+      for (let index = identityStart + 1; index < deferred.length; index += 1) {
+        deferred[index].resolve([
+          {
+            profile: "default",
+            baseUrl: secondIdentityDash.baseUrl,
+            port: 9122,
+            connected: false,
+          },
+        ]);
       }
       const [staleIdentity, currentIdentity] = await Promise.all([
         staleIdentityPromise,
@@ -444,9 +513,9 @@ function fakeProc() {
       ]);
       ok(
         "旧 dashboard 身份的 200 迟到后 fail closed",
-        staleIdentity.connected === false
-          && staleIdentity.info.readyAgentIds?.length === 0
-          && currentIdentity.info.readyAgentIds?.length === 0,
+        staleIdentity.connected === false &&
+          staleIdentity.info.readyAgentIds?.length === 0 &&
+          currentIdentity.info.readyAgentIds?.length === 0,
       );
 
       // token 续期/baseUrl 修正会原地修改 dashboard；仅比较对象引用仍会误用旧探测。
@@ -464,19 +533,23 @@ function fakeProc() {
         deferred.length === fieldStart + 2,
         `${deferred.length - fieldStart} 次探测`,
       );
-      deferred[fieldStart].resolve([{
-        profile: "default",
-        baseUrl: "http://field-old",
-        port: 9123,
-        connected: true,
-      }]);
-      for (let index = fieldStart + 1; index < deferred.length; index += 1) {
-        deferred[index].resolve([{
+      deferred[fieldStart].resolve([
+        {
           profile: "default",
-          baseUrl: "http://field-new",
-          port: 9124,
-          connected: false,
-        }]);
+          baseUrl: "http://field-old",
+          port: 9123,
+          connected: true,
+        },
+      ]);
+      for (let index = fieldStart + 1; index < deferred.length; index += 1) {
+        deferred[index].resolve([
+          {
+            profile: "default",
+            baseUrl: "http://field-new",
+            port: 9124,
+            connected: false,
+          },
+        ]);
       }
       const [staleField, currentField] = await Promise.all([
         staleFieldPromise,
@@ -484,9 +557,9 @@ function fakeProc() {
       ]);
       ok(
         "旧连接字段的 200 迟到后 fail closed",
-        staleField.connected === false
-          && staleField.info.readyAgentIds?.length === 0
-          && currentField.info.readyAgentIds?.length === 0,
+        staleField.connected === false &&
+          staleField.info.readyAgentIds?.length === 0 &&
+          currentField.info.readyAgentIds?.length === 0,
       );
     }
 
@@ -525,7 +598,14 @@ function fakeProc() {
       const GET = { timeoutMs: 5000 };
       try {
         const { be } = makeBackend();
-        const dash = { profile: "default", port, baseUrl, token: "token-v1", proc: null, spawned: false };
+        const dash = {
+          profile: "default",
+          port,
+          baseUrl,
+          token: "token-v1",
+          proc: null,
+          spawned: false,
+        };
         be.dashboards.set("default", dash);
 
         const res = await be._dashGet(dash, "/api/config", GET);
@@ -558,8 +638,15 @@ function fakeProc() {
           be._dashGet(dash, "/api/model/options", GET),
           be._dashGet(dash, "/api/env", GET),
         ]);
-        ok("三路并发 401 只探一次首页（单飞）", state.indexHits - before === 1, `探了 ${state.indexHits - before} 次`);
-        ok("并发续期后三路全部 200", all.every((r) => r.status === 200));
+        ok(
+          "三路并发 401 只探一次首页（单飞）",
+          state.indexHits - before === 1,
+          `探了 ${state.indexHits - before} 次`,
+        );
+        ok(
+          "并发续期后三路全部 200",
+          all.every((r) => r.status === 200),
+        );
 
         // 续期后单飞表要清空，否则下一次失效就再也续不上了。
         ok("单飞表已释放", be._tokenRenewals.size === 0);
@@ -578,10 +665,15 @@ function fakeProc() {
         const { be, start } = ctx;
         const roster = ["default", "bull", "coder", "horse", "owl"];
         be._refreshAgentsFor = async () => {
-          be._installProfileRows(roster.map((p) => ({ name: p, model: `model-${p}`, provider: "xm" })));
+          be._installProfileRows(
+            roster.map((p) => ({ name: p, model: `model-${p}`, provider: "xm" })),
+          );
         };
         be.refreshSessions = async () => {
-          be.sessionRows = [...be.dashboards.keys()].map((p) => ({ key: `agent:hermes-${p}:main`, agentId: `hermes-${p}` }));
+          be.sessionRows = [...be.dashboards.keys()].map((p) => ({
+            key: `agent:hermes-${p}:main`,
+            agentId: `hermes-${p}`,
+          }));
           return be.sessionRows;
         };
         const posts = [];
@@ -589,7 +681,7 @@ function fakeProc() {
           posts.push({ method, url, body: opts?.body });
           // Hermes 把输入转小写建目录；权威名单随之多出小写名。
           roster.push(String(opts?.body?.name).toLowerCase());
-          return { status: 200, body: "{\"ok\":true}" };
+          return { status: 200, body: '{"ok":true}' };
         };
         const publishes = [];
         await start({ onPartialReady: () => publishes.push([...be.dashboards.keys()]) });
@@ -602,19 +694,37 @@ function fakeProc() {
         const spawns = [];
         be._spawnOrReuseDashboard = async (profile, port, claimed) => {
           spawns.push({ profile, port, claimed: [...claimed].sort() });
-          return { profile, port, baseUrl: `http://127.0.0.1:${port}`, token: "t", proc: null, spawned: true };
+          return {
+            profile,
+            port,
+            baseUrl: `http://127.0.0.1:${port}`,
+            token: "t",
+            proc: null,
+            spawned: true,
+          };
         };
         const publishedBefore = publishes.length;
         const result = await be.createAgent({ name: "Vincent" });
-        ok("新建请求已发到 /api/profiles", posts.length === 1 && posts[0].url.endsWith("/api/profiles"));
-        ok("按 Hermes 实际（小写）profile 名补拉 dashboard", spawns.length === 1 && spawns[0].profile === "vincent", JSON.stringify(spawns));
+        ok(
+          "新建请求已发到 /api/profiles",
+          posts.length === 1 && posts[0].url.endsWith("/api/profiles"),
+        );
+        ok(
+          "按 Hermes 实际（小写）profile 名补拉 dashboard",
+          spawns.length === 1 && spawns[0].profile === "vincent",
+          JSON.stringify(spawns),
+        );
         ok(
           "补拉避开已有 dashboard 的端口",
-          spawns[0]?.port === 9124 && JSON.stringify(spawns[0]?.claimed) === JSON.stringify([9119, 9120, 9121, 9122, 9123]),
+          spawns[0]?.port === 9124 &&
+            JSON.stringify(spawns[0]?.claimed) === JSON.stringify([9119, 9120, 9121, 9122, 9123]),
           JSON.stringify(spawns[0]),
         );
         ok("新 dashboard 已登记", be.dashboards.get("vincent")?.port === 9124);
-        ok("新 agent 已有会话行（聊天名单可见）", be.sessionRows.some((row) => row.agentId === "hermes-vincent"));
+        ok(
+          "新 agent 已有会话行（聊天名单可见）",
+          be.sessionRows.some((row) => row.agentId === "hermes-vincent"),
+        );
         ok(
           "创建后广播 backend.ready 且带上新 dashboard",
           publishes.length === publishedBefore + 1 && publishes.at(-1).includes("vincent"),
@@ -642,8 +752,10 @@ function fakeProc() {
         }
         ok(
           "dashboard 起不来 → profile 已保存并提示重启重试",
-          be.profileById.get("hermes-cssssss") === "cssssss"
-            && /profile「cssssss」已保存.*dashboard 启动失败（hermes dashboard 进程退出（exit 1））.*重启 App 会重试/.test(error?.message || ""),
+          be.profileById.get("hermes-cssssss") === "cssssss" &&
+            /profile「cssssss」已保存.*dashboard 启动失败（hermes dashboard 进程退出（exit 1））.*重启 App 会重试/.test(
+              error?.message || "",
+            ),
           error?.message,
         );
         ok("单个 profile 失败不把整个后端标成故障", be.lastError === null, String(be.lastError));

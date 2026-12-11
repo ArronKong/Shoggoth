@@ -49,39 +49,84 @@ export interface ChatMediaFact {
 /** Durable native attachment references use the app's authenticated media route. */
 export function nativeChatMedia(raw: unknown): {
   images: string[];
-  files: Array<ChatMediaFact & { src: string; nativeRef: NonNullable<ChatAttachment["nativeRef"]> }>;
+  files: Array<
+    ChatMediaFact & { src: string; nativeRef: NonNullable<ChatAttachment["nativeRef"]> }
+  >;
   attachments: ChatAttachment[];
 } {
   const images: string[] = [];
   const files: ReturnType<typeof nativeChatMedia>["files"] = [];
   const attachments: ChatAttachment[] = [];
   for (const item of Array.isArray(raw) ? raw : []) {
-    if (!item || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(item.id)
-      || typeof item.name !== "string" || typeof item.mimeType !== "string"
-      || !Number.isSafeInteger(item.size) || item.size <= 0) continue;
+    if (
+      !item ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(item.id) ||
+      typeof item.name !== "string" ||
+      typeof item.mimeType !== "string" ||
+      !Number.isSafeInteger(item.size) ||
+      item.size <= 0
+    )
+      continue;
     const src = `/__api/inspirations/media?id=${encodeURIComponent(item.id)}${item.local === true ? "&local=1" : ""}`;
-    const kind = item.mimeType.startsWith("image/") ? "image" : item.mimeType.startsWith("video/") ? "video"
-      : item.mimeType.startsWith("audio/") ? "audio" : item.mimeType === "application/pdf" ? "pdf" : "file";
-    const nativeRef = { id: item.id, name: item.name, mimeType: item.mimeType, size: item.size,
-      ...(item.local === true ? { local: true as const } : {}) };
-    const preview = kind === "image" && (nativeRef.local || /^image\/hei[cf]$/.test(item.mimeType)) ? `${src}&preview=1` : src;
-    attachments.push({ id: item.id, name: item.name, mimeType: item.mimeType, sizeBytes: item.size, kind,
-      dataUrl: src, nativeRef });
+    const kind = item.mimeType.startsWith("image/")
+      ? "image"
+      : item.mimeType.startsWith("video/")
+        ? "video"
+        : item.mimeType.startsWith("audio/")
+          ? "audio"
+          : item.mimeType === "application/pdf"
+            ? "pdf"
+            : "file";
+    const nativeRef = {
+      id: item.id,
+      name: item.name,
+      mimeType: item.mimeType,
+      size: item.size,
+      ...(item.local === true ? { local: true as const } : {}),
+    };
+    const preview =
+      kind === "image" && (nativeRef.local || /^image\/hei[cf]$/.test(item.mimeType))
+        ? `${src}&preview=1`
+        : src;
+    attachments.push({
+      id: item.id,
+      name: item.name,
+      mimeType: item.mimeType,
+      sizeBytes: item.size,
+      kind,
+      dataUrl: src,
+      nativeRef,
+    });
     if (item.mimeType === PAGE_QUOTE_MIME_TYPE) continue;
     if (item.mimeType.startsWith("image/")) images.push(preview);
-    else files.push({ name: item.name, mimeType: item.mimeType, sizeBytes: item.size, src, nativeRef,
-      kind: item.mimeType.startsWith("video/") ? "video" : item.mimeType.startsWith("audio/") ? "audio" : "file" });
+    else
+      files.push({
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.size,
+        src,
+        nativeRef,
+        kind: item.mimeType.startsWith("video/")
+          ? "video"
+          : item.mimeType.startsWith("audio/")
+            ? "audio"
+            : "file",
+      });
   }
   return { images, files, attachments };
 }
 
 export function uploadedAttachmentBytes(attachments: readonly ChatAttachment[], total = 0): number {
-  return attachments.reduce((sum, attachment) => sum + (attachment.nativeRef?.local ? 0 : attachment.sizeBytes || 0), total);
+  return attachments.reduce(
+    (sum, attachment) => sum + (attachment.nativeRef?.local ? 0 : attachment.sizeBytes || 0),
+    total,
+  );
 }
 
 /** Build the 2026.8.1 chat.send attachment item; never re-wrap the base64 in legacy source. */
 export function buildOpenClawAttachment(attachment: ChatAttachment): Record<string, unknown> {
-  if (attachment.pageQuote) return { pageQuote: attachment.pageQuote, pageRevision: attachment.pageRevision };
+  if (attachment.pageQuote)
+    return { pageQuote: attachment.pageQuote, pageRevision: attachment.pageRevision };
   if (attachment.nativeRef) return { nativeRef: attachment.nativeRef };
   const content = attachment.dataUrl.replace(/^data:[^,]*;base64,/i, "");
   const kind = attachment.kind || "image";
@@ -96,23 +141,42 @@ export function buildOpenClawAttachment(attachment: ChatAttachment): Record<stri
     ...(Number.isFinite(attachment.durationMs) && (attachment.durationMs as number) >= 0
       ? { durationMs: attachment.durationMs }
       : {}),
-    ...(Number.isFinite(attachment.width) && (attachment.width as number) > 0 ? { width: attachment.width } : {}),
-    ...(Number.isFinite(attachment.height) && (attachment.height as number) > 0 ? { height: attachment.height } : {}),
+    ...(Number.isFinite(attachment.width) && (attachment.width as number) > 0
+      ? { width: attachment.width }
+      : {}),
+    ...(Number.isFinite(attachment.height) && (attachment.height as number) > 0
+      ? { height: attachment.height }
+      : {}),
   };
 }
 
-export interface ComposerModelSelection { bindingId: string; model: string; modelProviderRef?: string }
+export interface ComposerModelSelection {
+  bindingId: string;
+  model: string;
+  modelProviderRef?: string;
+}
 
 /** The pill and the outgoing operation must use the same catalog row, including an inherited default. */
-export function runtimeComposerChoice(data?: import("../types").SessionRuntimeModels, pending?: import("../types").SessionRuntimeModel) {
+export function runtimeComposerChoice(
+  data?: import("../types").SessionRuntimeModels,
+  pending?: import("../types").SessionRuntimeModel,
+) {
   const selection = data?.selection;
-  const row = pending ?? data?.models.find(model => model.bindingId === selection?.bindingId
-    && model.modelProviderRef === selection.modelProviderRef && (selection.model ? model.id === selection.model : model.isDefault));
+  const row =
+    pending ??
+    data?.models.find(
+      (model) =>
+        model.bindingId === selection?.bindingId &&
+        model.modelProviderRef === selection.modelProviderRef &&
+        (selection.model ? model.id === selection.model : model.isDefault),
+    );
   const model = row?.id ?? selection?.model ?? "";
   const bindingId = row?.bindingId ?? selection?.bindingId;
   const modelProviderRef = row ? row.modelProviderRef : selection?.modelProviderRef;
-  const expectedModel = model && bindingId
-    ? { bindingId, model, ...(modelProviderRef ? { modelProviderRef } : {}) } : undefined;
+  const expectedModel =
+    model && bindingId
+      ? { bindingId, model, ...(modelProviderRef ? { modelProviderRef } : {}) }
+      : undefined;
   return { row, model, bindingId, modelProviderRef, expectedModel };
 }
 
@@ -182,26 +246,35 @@ function finiteMediaNumber(value: unknown, positive = false): number | undefined
 // ignore uri/path/content: a browser has no authority to dereference gateway media
 // handles, and projecting a local path could disclose private host state.
 export function normalizeOpenClawMediaFacts(raw: unknown): ChatMediaFact[] {
-  const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-  const items = Array.isArray(raw) ? raw : Array.isArray(record?.items) ? record.items : record ? [record] : [];
+  const record =
+    raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+  const items = Array.isArray(raw)
+    ? raw
+    : Array.isArray(record?.items)
+      ? record.items
+      : record
+        ? [record]
+        : [];
   const facts: ChatMediaFact[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const value = item as Record<string, unknown>;
-    const mimeType = typeof value.mimeType === "string"
-      ? value.mimeType
-      : typeof value.mime_type === "string"
-        ? value.mime_type
-        : typeof value.contentType === "string"
-          ? value.contentType
-          : undefined;
-    const rawName = typeof value.fileName === "string"
-      ? value.fileName
-      : typeof value.filename === "string"
-        ? value.filename
-        : typeof value.name === "string"
-          ? value.name
-          : "";
+    const mimeType =
+      typeof value.mimeType === "string"
+        ? value.mimeType
+        : typeof value.mime_type === "string"
+          ? value.mime_type
+          : typeof value.contentType === "string"
+            ? value.contentType
+            : undefined;
+    const rawName =
+      typeof value.fileName === "string"
+        ? value.fileName
+        : typeof value.filename === "string"
+          ? value.filename
+          : typeof value.name === "string"
+            ? value.name
+            : "";
     // A malformed gateway must not turn an accidental path into renderer text.
     const name = rawName.split(/[\\/]/).filter(Boolean).pop()?.slice(0, 240) || "attachment";
     facts.push({
@@ -214,8 +287,12 @@ export function normalizeOpenClawMediaFacts(raw: unknown): ChatMediaFact[] {
       ...(finiteMediaNumber(value.durationMs ?? value.duration_ms ?? value.duration) !== undefined
         ? { durationMs: finiteMediaNumber(value.durationMs ?? value.duration_ms ?? value.duration) }
         : {}),
-      ...(finiteMediaNumber(value.width, true) !== undefined ? { width: finiteMediaNumber(value.width, true) } : {}),
-      ...(finiteMediaNumber(value.height, true) !== undefined ? { height: finiteMediaNumber(value.height, true) } : {}),
+      ...(finiteMediaNumber(value.width, true) !== undefined
+        ? { width: finiteMediaNumber(value.width, true) }
+        : {}),
+      ...(finiteMediaNumber(value.height, true) !== undefined
+        ? { height: finiteMediaNumber(value.height, true) }
+        : {}),
     });
   }
   return facts;
@@ -313,7 +390,10 @@ export function rejectPendingRpcForSocket<TSocket>(
 }
 
 // /compact 的可选说明只透传 trim 后的非空文本；空参数保持原有 `{ key }` 协议。
-export function buildCompactParams(key: string, rawInstructions: string): { key: string; instructions?: string } {
+export function buildCompactParams(
+  key: string,
+  rawInstructions: string,
+): { key: string; instructions?: string } {
   const instructions = rawInstructions.trim();
   return instructions ? { key, instructions } : { key };
 }
@@ -361,13 +441,18 @@ function sampleString(value: string): string {
 // 生成与对象字段顺序无关的稳定内容串；循环引用只保留标记，不能阻断消息渲染。
 function stableSerialize(value: unknown, seen = new WeakSet<object>()): string {
   if (typeof value === "string") return JSON.stringify(sampleString(value));
-  if (value == null || typeof value === "number" || typeof value === "boolean") return JSON.stringify(value);
+  if (value == null || typeof value === "number" || typeof value === "boolean")
+    return JSON.stringify(value);
   if (typeof value !== "object") return JSON.stringify(String(value));
   if (seen.has(value)) return '"[circular]"';
   seen.add(value);
-  if (Array.isArray(value)) return `[${value.map((item) => stableSerialize(item, seen)).join(",")}]`;
+  if (Array.isArray(value))
+    return `[${value.map((item) => stableSerialize(item, seen)).join(",")}]`;
   const record = value as Record<string, unknown>;
-  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key], seen)}`).join(",")}}`;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key], seen)}`)
+    .join(",")}}`;
 }
 
 // FNV-1a 内容摘要让 React key 保持短小，同时对克隆后的同一消息保持确定性。
@@ -396,7 +481,9 @@ function chatMessageBaseKey(message: RenderMessage): string {
   if (message.pending) return `message:pending:${message.role ?? "assistant"}`;
   const cached = settledMessageBaseKeyCache.get(message);
   if (cached !== undefined) return cached;
-  const imageIdentity = (message.images ?? []).map((src) => `${src.length}:${stableHash(sampleString(src))}`);
+  const imageIdentity = (message.images ?? []).map(
+    (src) => `${src.length}:${stableHash(sampleString(src))}`,
+  );
   const computed = `message:${message.role ?? "unknown"}:${message.ts ?? "no-ts"}:${stableHash({
     model: message.model,
     provider: message.provider,
@@ -409,13 +496,13 @@ function chatMessageBaseKey(message: RenderMessage): string {
 
 // 视觉组基础身份锚定首个带 id 的消息；全组无 id 时锚定首条稳定消息身份。
 function chatGroupBaseKey(messages: readonly RenderMessage[]): string {
-  const native = messages.find(message => message.nativeDisplayId);
+  const native = messages.find((message) => message.nativeDisplayId);
   if (native?.nativeDisplayId) return `group:${native.nativeDisplayId}`;
-  const preamble = messages.find(message => message.openclawPreambleKey);
+  const preamble = messages.find((message) => message.openclawPreambleKey);
   if (preamble) return `group:preamble:${preamble.openclawPreambleKey}`;
   const identified = messages.find((message) => message.id);
   if (identified?.id) return `group:${identified.id}`;
-  const slash = messages.find(message => message.localSlashId);
+  const slash = messages.find((message) => message.localSlashId);
   if (slash) return `group:slash:${slash.localSlashId}:${slash.role}`;
   const first = messages[0];
   // Live interim messages have receipt timestamps before history supplies ids.
@@ -446,7 +533,9 @@ function keyedByOccurrence<T>(
 }
 
 // 消息从尾部计算同身份 ordinal：归档向头部插入相同匿名消息时，已有消息 key 不变。
-export function keyedChatMessages<T extends RenderMessage>(messages: readonly T[]): KeyedChatValue<T>[] {
+export function keyedChatMessages<T extends RenderMessage>(
+  messages: readonly T[],
+): KeyedChatValue<T>[] {
   return keyedByOccurrence(messages, chatMessageBaseKey, "end");
 }
 
@@ -456,7 +545,11 @@ export function keyedChatGroups<T extends RenderGroup>(groups: readonly T[]): Ke
 }
 
 function normalizedSearchText(value: string): string {
-  return value.replace(/>>>|<<</g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  return value
+    .replace(/>>>|<<</g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 }
 
 function searchSnippetProbe(value: string): string {
@@ -479,10 +572,12 @@ export function findChatSearchMessage<T extends RenderMessage>(
     const match = messages.find(({ item: message }) => {
       if (id) return message.id === id || !!message.sourceEventIds?.includes(id);
       if (anchor.role && message.role !== anchor.role) return false;
-      const text = normalizedSearchText((message.parts ?? [])
-        .filter((part) => part.type === "text" && typeof part.text === "string")
-        .map((part) => part.text || "")
-        .join("\n"));
+      const text = normalizedSearchText(
+        (message.parts ?? [])
+          .filter((part) => part.type === "text" && typeof part.text === "string")
+          .map((part) => part.text || "")
+          .join("\n"),
+      );
       return (snippet.length >= 4 && text.includes(snippet)) || (!!query && text.includes(query));
     });
     if (match) return { groupKey, messageKey: match.key, message: match.item };
@@ -505,10 +600,11 @@ export function keyedChatChildren<T>(
     const type = isObj ? (child as RenderPart).type : undefined;
     if (kind === "part" && isObj) {
       const part = child as RenderPart;
-      if (part.segmentId) return `${parentKey}:${kind}:${part.sourceEventId || ""}:${part.segmentId}`;
+      if (part.segmentId)
+        return `${parentKey}:${kind}:${part.sourceEventId || ""}:${part.segmentId}`;
     }
-    const liveSlot = !settled && kind === "part"
-      && (type === "text" || type === "thinking" || type === "plan");
+    const liveSlot =
+      !settled && kind === "part" && (type === "text" || type === "thinking" || type === "plan");
     if (liveSlot) return `${parentKey}:${kind}:live:${type}`;
     if (settled && isObj) {
       let hash = settledChildHashCache.get(child as object);
@@ -543,7 +639,11 @@ const isQuoteLine = (line: string) => line === ">" || line.startsWith("> ");
 const stripQuoteMark = (line: string) => (line.startsWith("> ") ? line.slice(2) : line.slice(1));
 
 export function prependChatQuote(text: string, quote: string): string {
-  const prefix = quote.split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
+  const prefix =
+    quote
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n") + "\n\n";
   return text.startsWith(prefix) ? text : prefix + text;
 }
 

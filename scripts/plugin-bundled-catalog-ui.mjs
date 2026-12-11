@@ -12,39 +12,72 @@ const require = createRequire(path.join(root, "package.json"));
 const { BundledPluginCatalog, bundledRoot } = require("./app/core/bundled-plugin-catalog");
 const { build } = createRequire(path.join(uiRoot, "package.json"))("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "sg-bundled-catalog-ui-"));
-const output = path.resolve(process.argv.find(value => value.startsWith("--output-dir="))?.slice(13)
-  || path.join(root, ".artifacts/plugin-bundled-catalog-ui"));
+const output = path.resolve(
+  process.argv.find((value) => value.startsWith("--output-dir="))?.slice(13) ||
+    path.join(root, ".artifacts/plugin-bundled-catalog-ui"),
+);
 fs.mkdirSync(output, { recursive: true });
 try {
   const catalogPath = path.join(temp, "catalog.json");
-  const proof = spawnSync(process.execPath, [path.join(root, "scripts/plugin-bundled-catalog-regression.cjs")], {
-    env: { ...process.env, SHOGGOTH_TEST_BUNDLED_CATALOG: catalogPath }, encoding: "utf8", timeout: 30_000,
-  });
+  const proof = spawnSync(
+    process.execPath,
+    [path.join(root, "scripts/plugin-bundled-catalog-regression.cjs")],
+    {
+      env: { ...process.env, SHOGGOTH_TEST_BUNDLED_CATALOG: catalogPath },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
   assert.equal(proof.status, 0, proof.stdout + proof.stderr);
   const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
-  const scope = JSON.parse(fs.readFileSync(path.join(root,
-    "docs/architecture/bundled-plugin-scope-2026-10-02.json"), "utf8"));
-  assert.deepEqual(catalog.items.map(item => item.id).sort(), [...scope.activePackageIds].sort(),
-    "App library must show only the nine scoped bundled packages");
+  const scope = JSON.parse(
+    fs.readFileSync(
+      path.join(root, "docs/architecture/bundled-plugin-scope-2026-10-02.json"),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(
+    catalog.items.map((item) => item.id).sort(),
+    [...scope.activePackageIds].sort(),
+    "App library must show only the nine scoped bundled packages",
+  );
   const source = new BundledPluginCatalog(bundledRoot());
   const icons = {};
-  const details = Object.fromEntries(catalog.items.map(item => [item.id, source.detail(item.id)]));
+  const details = Object.fromEntries(
+    catalog.items.map((item) => [item.id, source.detail(item.id)]),
+  );
   fs.mkdirSync(path.join(temp, "icons"));
   for (const item of catalog.items) {
     const icon = source.readIcon(item.id);
     if (!icon) continue;
-    const file = path.join(temp, "icons", `${item.id}.${icon.mimeType.split("/")[1].replace("svg+xml", "svg")}`);
+    const file = path.join(
+      temp,
+      "icons",
+      `${item.id}.${icon.mimeType.split("/")[1].replace("svg+xml", "svg")}`,
+    );
     fs.writeFileSync(file, icon.bytes);
     icons[item.id] = file;
   }
-  await build({ entryPoints: [path.join(root, "scripts/fixtures/plugins-page.tsx")], bundle: true,
-    format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+  await build({
+    entryPoints: [path.join(root, "scripts/fixtures/plugins-page.tsx")],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
-    outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent" });
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+  });
   const page = path.join(temp, "index.html");
-  fs.writeFileSync(page, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>');
+  fs.writeFileSync(
+    page,
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const {app,BrowserWindow,session}=require("electron");
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow,session}=require("electron");
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict"),{pathToFileURL}=require("node:url");
 app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{
@@ -73,7 +106,7 @@ app.whenReady().then(async()=>{
       await wait(()=>host().getAttribute("aria-selected")==="true");
       if(document.querySelector('[role="dialog"]'))throw Error("catalog is hidden in a dialog");
       const names=cards().map(card=>card.getAttribute("aria-label"));
-      const expected=${JSON.stringify(catalog.items.map(item => `查看 ${item.displayName} 详情`))};
+      const expected=${JSON.stringify(catalog.items.map((item) => `查看 ${item.displayName} 详情`))};
       if(expected.some(name=>!names.includes(name)))throw Error("missing bundled plugin cards");
       const groupCount=[...document.querySelectorAll('[data-plugin-group] h2 + span')].reduce((count,span)=>count+Number(span.textContent),0);
       if(groupCount!==${catalog.items.length})throw Error("incorrect grouped library count");
@@ -84,7 +117,7 @@ app.whenReady().then(async()=>{
       if(window.fixtureErrors.length)throw Error(window.fixtureErrors.join("\\n"));
       if(document.documentElement.scrollWidth>innerWidth)throw Error("horizontal overflow");
       return {verified:true,packages:names.length};
-    })()` )},true);
+    })()`)},true);
     await w.webContents.executeJavaScript("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",true);
     const screenshot=path.join(${JSON.stringify(output)},"bundled-plugins.png");
     fs.writeFileSync(screenshot,(await w.webContents.capturePage()).toPNG());
@@ -102,7 +135,7 @@ app.whenReady().then(async()=>{
         if(rect.left<0||rect.right>innerWidth||rect.top<0||rect.bottom>innerHeight)throw Error("detail exceeds viewport");
         if(button.top<rect.top||button.bottom>rect.bottom)throw Error("top install action not visible");
         if(window.fixtureErrors.length)throw Error(window.fixtureErrors.join("\\n"));
-      })()` )},true);
+      })()`)},true);
       const detailScreenshot=path.join(${JSON.stringify(output)},'gmail-detail-'+width+'.png');
       fs.writeFileSync(detailScreenshot,(await w.webContents.capturePage()).toPNG());
       detailScreenshots.push(detailScreenshot);
@@ -112,11 +145,16 @@ app.whenReady().then(async()=>{
     passed=true;
   }catch(error){console.error(error);console.error(await w.webContents.executeJavaScript("JSON.stringify({errors:window.fixtureErrors,text:document.body.innerText.slice(0,2000)})"));}
   finally{w.destroy();app.exit(passed?0:1);}
-}).catch(error=>{console.error(error);app.exit(1)});`);
+}).catch(error=>{console.error(error);app.exit(1)});`,
+  );
   const result = spawnSync(require("electron"), [main], {
-    encoding: "utf8", timeout: 30_000, env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    encoding: "utf8",
+    timeout: 30_000,
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /"verified":true/u);
   process.stdout.write(result.stdout);
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

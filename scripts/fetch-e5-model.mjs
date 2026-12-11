@@ -15,15 +15,24 @@ const transientStatuses = new Set([502, 503, 504]);
 function verified(file, entry) {
   try {
     const stat = fs.lstatSync(file);
-    return stat.isFile() && !stat.isSymbolicLink() && stat.size === entry.bytes
-      && crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") === entry.sha256;
-  } catch (error) { if (error.code === "ENOENT") return false; throw error; }
+    return (
+      stat.isFile() &&
+      !stat.isSymbolicLink() &&
+      stat.size === entry.bytes &&
+      crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") === entry.sha256
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 async function writeDownload(response, temporary, entry) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw Object.assign(new Error(`E5_ASSET_DOWNLOAD_FAILED:${response.status}:${entry.name}`), { status: response.status });
+    throw Object.assign(new Error(`E5_ASSET_DOWNLOAD_FAILED:${response.status}:${entry.name}`), {
+      status: response.status,
+    });
   }
   const fd = fs.openSync(temporary, "wx", 0o644);
   let bytes = 0;
@@ -32,10 +41,13 @@ async function writeDownload(response, temporary, entry) {
       bytes += chunk.length;
       if (bytes > entry.bytes) throw new Error(`E5_ASSET_SIZE_INVALID:${entry.name}`);
       let offset = 0;
-      while (offset < chunk.length) offset += fs.writeSync(fd, chunk, offset, chunk.length - offset);
+      while (offset < chunk.length)
+        offset += fs.writeSync(fd, chunk, offset, chunk.length - offset);
     }
     fs.fsyncSync(fd);
-  } finally { fs.closeSync(fd); }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 async function downloadAsset(model, entry, temporary, { fetcher, pause, warn }) {
@@ -50,17 +62,23 @@ async function downloadAsset(model, entry, temporary, { fetcher, pause, warn }) 
       fs.rmSync(temporary, { force: true });
       if (!(transientStatuses.has(error.status) || isTransientReadError(error))) throw error;
       const delay = retryDelays[attempt];
-      if (delay === undefined) throw new Error(`E5_ASSET_DOWNLOAD_RETRIES_EXHAUSTED:${entry.name}`, { cause: error });
+      if (delay === undefined)
+        throw new Error(`E5_ASSET_DOWNLOAD_RETRIES_EXHAUSTED:${entry.name}`, { cause: error });
       warn(`E5 download interrupted for ${entry.name}. Retrying this file in ${delay / 1000}s.`);
       await pause(delay);
     }
   }
 }
 
-export async function prepareE5Model({
-  model = E5_MODEL, destination = path.join(root, ".vendor/embedding/model"),
-  cache = path.join(root, ".artifacts/memory-p4-model-comparison-20260928/models/e5-small"), checkOnly = false,
-} = {}, { fetcher = fetch, pause = sleep, warn = console.warn } = {}) {
+export async function prepareE5Model(
+  {
+    model = E5_MODEL,
+    destination = path.join(root, ".vendor/embedding/model"),
+    cache = path.join(root, ".artifacts/memory-p4-model-comparison-20260928/models/e5-small"),
+    checkOnly = false,
+  } = {},
+  { fetcher = fetch, pause = sleep, warn = console.warn } = {},
+) {
   let scratch;
   if (!checkOnly) {
     fs.mkdirSync(destination, { recursive: true });
@@ -82,7 +100,10 @@ export async function prepareE5Model({
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.renameSync(temporary, target);
     }
-    const manifest = { ...model, totalBytes: model.files.reduce((sum, entry) => sum + entry.bytes, 0) };
+    const manifest = {
+      ...model,
+      totalBytes: model.files.reduce((sum, entry) => sum + entry.bytes, 0),
+    };
     const manifestPath = path.join(destination, "manifest.json");
     if (checkOnly) {
       if (JSON.stringify(JSON.parse(fs.readFileSync(manifestPath))) !== JSON.stringify(manifest)) {
@@ -102,9 +123,11 @@ export async function prepareE5Model({
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    if (args.some(value => value !== "--check")) throw new Error("E5_PREPARE_ARGUMENTS_INVALID");
+    if (args.some((value) => value !== "--check")) throw new Error("E5_PREPARE_ARGUMENTS_INVALID");
     const manifest = await prepareE5Model({ checkOnly: args.includes("--check") });
-    console.log(`E5 ${manifest.revision}: ${manifest.files.length} offline assets verified (${manifest.totalBytes} bytes).`);
+    console.log(
+      `E5 ${manifest.revision}: ${manifest.files.length} offline assets verified (${manifest.totalBytes} bytes).`,
+    );
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

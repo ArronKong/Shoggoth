@@ -8,29 +8,47 @@ const { sqliteNativeBinding } = require("./sqlite-native-binding");
 // to the pinned better-sqlite3 Node-API addon supplied for each architecture.
 function openDatabase(filePath, { readOnly = false, immutable = false } = {}) {
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-    try { validatePrivateFileStat(fs.lstatSync(filePath + suffix), filePath + suffix); }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
+    try {
+      validatePrivateFileStat(fs.lstatSync(filePath + suffix), filePath + suffix);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
   }
   if (!fs.existsSync(filePath) && !readOnly) {
-    const fd = fs.openSync(filePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
+    const fd = fs.openSync(
+      filePath,
+      fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+      0o600,
+    );
     fs.closeSync(fd);
   }
   let Database;
   let builtin = true;
-  try { Database = require("node:sqlite").DatabaseSync; }
-  catch (error) {
+  try {
+    Database = require("node:sqlite").DatabaseSync;
+  } catch (error) {
     if (error.code !== "ERR_UNKNOWN_BUILTIN_MODULE") throw error;
-    Database = require("better-sqlite3"); builtin = false;
+    Database = require("better-sqlite3");
+    builtin = false;
   }
   const nativeBinding = !builtin ? sqliteNativeBinding() : null;
-  const target = builtin && readOnly && immutable
-    ? `file:${encodeURI(filePath).replace(/\?/g, "%3F").replace(/#/g, "%23")}?mode=ro&immutable=1`
-    : filePath;
-  const db = new Database(target, { ...(process.versions.electron && nativeBinding && !builtin ? { nativeBinding } : {}),
-    ...(readOnly ? { [builtin ? "readOnly" : "readonly"]: true } : {}) });
+  const target =
+    builtin && readOnly && immutable
+      ? `file:${encodeURI(filePath).replace(/\?/g, "%3F").replace(/#/g, "%23")}?mode=ro&immutable=1`
+      : filePath;
+  const db = new Database(target, {
+    ...(process.versions.electron && nativeBinding && !builtin ? { nativeBinding } : {}),
+    ...(readOnly ? { [builtin ? "readOnly" : "readonly"]: true } : {}),
+  });
   if (readOnly) return db;
-  try { db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL;"); }
-  catch (error) { db.close(); throw error; }
+  try {
+    db.exec(
+      "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL;",
+    );
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return db;
 }
 
@@ -76,9 +94,16 @@ END;
 
 function transaction(db, action) {
   db.exec("BEGIN IMMEDIATE");
-  try { const result = action(); db.exec("COMMIT"); return result; }
-  catch (error) {
-    try { db.exec("ROLLBACK"); } catch { /* SQLite may already have rolled back a full disk error. */ }
+  try {
+    const result = action();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      /* SQLite may already have rolled back a full disk error. */
+    }
     throw error;
   }
 }

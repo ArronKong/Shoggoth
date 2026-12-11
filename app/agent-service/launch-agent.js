@@ -8,11 +8,19 @@ const { randomBytes } = require("node:crypto");
 const { assertStableAppPaths, inferAppPath } = require("./bundle-paths");
 const { readClientToken, requestService } = require("./client");
 const { resolveServicePaths, resolveCanonicalServicePaths, systemHome } = require("./paths");
-const { MAX_SCUTIL_PROXY_BYTES, normalizeProxyEnvironment,
-  parseMacSystemProxyOutput: parseSystemProxyOutput } = require("./proxy-environment");
+const {
+  MAX_SCUTIL_PROXY_BYTES,
+  normalizeProxyEnvironment,
+  parseMacSystemProxyOutput: parseSystemProxyOutput,
+} = require("./proxy-environment");
 const { claudeLaunchAgentEnvironment } = require("./claude-code-privacy");
 const { SERVICE_PROTOCOL_VERSION: PROTOCOL_VERSION } = require("./service-protocol-version");
-const { ensurePrivateDirectory, lstatIfExists, rejectSymlink, serviceError } = require("./security");
+const {
+  ensurePrivateDirectory,
+  lstatIfExists,
+  rejectSymlink,
+  serviceError,
+} = require("./security");
 
 const LAUNCH_AGENT_LABEL = "com.shoggoth.agent-service";
 const ROLE_ARGUMENT = "--shoggoth-internal-role=agent-service";
@@ -56,8 +64,14 @@ function normalizeLaunchAgentProxyEnvironment(value = {}) {
 
 function normalizeLaunchAgentRuntimePath(value) {
   if (typeof value !== "string" || !value.isWellFormed()) return null;
-  const entries = [...new Set(value.split(path.delimiter).filter((entry) =>
-    path.isAbsolute(entry) && !/[\x00-\x1f\x7f]/u.test(entry)))];
+  const entries = [
+    ...new Set(
+      value
+        .split(path.delimiter)
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+        .filter((entry) => path.isAbsolute(entry) && !/[\x00-\x1f\x7f]/u.test(entry)),
+    ),
+  ];
   const normalized = entries.join(path.delimiter);
   return normalized && Buffer.byteLength(normalized, "utf8") <= 32 * 1024 ? normalized : null;
 }
@@ -73,7 +87,11 @@ const MAC_SYSTEM_PROXY_CACHE_TTL_MS = 2_000;
 function readMacSystemProxyEnvironment(options = {}) {
   if ((options.platform || process.platform) !== "darwin") return {};
   const useDefaultRunner = !options.execFileSync && !options.platform;
-  if (useDefaultRunner && cachedMacSystemProxy && (Date.now() - cachedMacSystemProxyAt) < MAC_SYSTEM_PROXY_CACHE_TTL_MS) {
+  if (
+    useDefaultRunner &&
+    cachedMacSystemProxy &&
+    Date.now() - cachedMacSystemProxyAt < MAC_SYSTEM_PROXY_CACHE_TTL_MS
+  ) {
     return { ...cachedMacSystemProxy };
   }
   const run = options.execFileSync || execFileSync;
@@ -143,7 +161,10 @@ ${environmentStrings ? `${environmentStrings}\n` : ""}  </dict>
 
 function writePrivateFile(target, contents) {
   rejectSymlink(target);
-  const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`);
+  const temp = path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`,
+  );
   let fd;
   try {
     fd = fs.openSync(temp, "wx", 0o600);
@@ -156,21 +177,31 @@ function writePrivateFile(target, contents) {
     fs.chmodSync(target, 0o600);
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
-    try { fs.unlinkSync(temp); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    try {
+      fs.unlinkSync(temp);
+    } catch (error) {
+      // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
+      if (error.code !== "ENOENT") throw error;
+    }
   }
 }
 
 function defaultRunner(command, args, options = {}) {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { encoding: "utf8", signal: options.signal }, (error, stdout, stderr) => {
-      if (error) {
-        error.stdout = stdout;
-        error.stderr = stderr;
-        reject(error);
-        return;
-      }
-      resolve({ code: 0, stdout, stderr });
-    });
+    execFile(
+      command,
+      args,
+      { encoding: "utf8", signal: options.signal },
+      (error, stdout, stderr) => {
+        if (error) {
+          error.stdout = stdout;
+          error.stderr = stderr;
+          reject(error);
+          return;
+        }
+        resolve({ code: 0, stdout, stderr });
+      },
+    );
   });
 }
 
@@ -194,26 +225,40 @@ function createLaunchAgentController(options = {}) {
   const homeDir = path.resolve(options.homeDir || systemHome());
   const uid = options.uid ?? os.userInfo().uid;
   const runner = options.runner || defaultRunner;
-  const clearExtendedAttributes = options.clearExtendedAttributes || ((target) => {
-    // macOS 可能给由下载 App 创建的 plist 继承 com.apple.provenance；launchd
-    // 会对该 plist 直接返回 EIO。plist 是本应用刚生成的固定配置，加载前清除
-    // 它自身的扩展属性，不触碰 App 或用户数据。
-    execFileSync("/usr/bin/xattr", ["-c", target], { stdio: "ignore" });
-  });
-  const resolveProxyEnvironment = options.resolveProxyEnvironment
-    || (() => readMacSystemProxyEnvironment({ platform }));
+  const clearExtendedAttributes =
+    options.clearExtendedAttributes ||
+    ((target) => {
+      // macOS 可能给由下载 App 创建的 plist 继承 com.apple.provenance；launchd
+      // 会对该 plist 直接返回 EIO。plist 是本应用刚生成的固定配置，加载前清除
+      // 它自身的扩展属性，不触碰 App 或用户数据。
+      execFileSync("/usr/bin/xattr", ["-c", target], { stdio: "ignore" });
+    });
+  const resolveProxyEnvironment =
+    options.resolveProxyEnvironment || (() => readMacSystemProxyEnvironment({ platform }));
   if (typeof resolveProxyEnvironment !== "function") {
     throw new TypeError("resolveProxyEnvironment must be a function");
   }
   const serviceVersion = String(options.serviceVersion || require("../../package.json").version);
-  const servicePaths = options.servicePaths || (platform !== "darwin" ? resolveServicePaths({ homeDir }) : options.homeDir
-    ? resolveCanonicalServicePaths({ userInfo: () => ({ homedir: homeDir }) })
-    : resolveCanonicalServicePaths());
+  const servicePaths =
+    options.servicePaths ||
+    (platform !== "darwin"
+      ? resolveServicePaths({ homeDir })
+      : options.homeDir
+        ? resolveCanonicalServicePaths({ userInfo: () => ({ homedir: homeDir }) })
+        : resolveCanonicalServicePaths());
   const healthTimeoutMs = boundedHealthOption(
-    options.healthTimeoutMs, DEFAULT_HEALTH_TIMEOUT_MS, 1, 45_000, "healthTimeoutMs",
+    options.healthTimeoutMs,
+    DEFAULT_HEALTH_TIMEOUT_MS,
+    1,
+    45_000,
+    "healthTimeoutMs",
   );
   const healthIntervalMs = boundedHealthOption(
-    options.healthIntervalMs, 100, 1, 1_000, "healthIntervalMs",
+    options.healthIntervalMs,
+    100,
+    1,
+    1_000,
+    "healthIntervalMs",
   );
   const healthNow = healthClockOption(options.healthNow, Date.now, "healthNow");
   const healthDelay = healthClockOption(
@@ -224,23 +269,36 @@ function createLaunchAgentController(options = {}) {
   const launchctlTimeoutMs = options.launchctlTimeoutMs ?? DEFAULT_LAUNCHCTL_TIMEOUT_MS;
   const stopConfirmTimeoutMs = options.stopConfirmTimeoutMs ?? DEFAULT_STOP_CONFIRM_TIMEOUT_MS;
   const stopConfirmIntervalMs = options.stopConfirmIntervalMs ?? DEFAULT_STOP_CONFIRM_INTERVAL_MS;
-  const healthProbe = options.healthProbe || (async ({ timeoutMs }) => {
-    const token = readClientToken(servicePaths);
-    return requestService(servicePaths, {
-      method: "service.status",
-      token,
-      version: PROTOCOL_VERSION,
-    }, { timeoutMs });
-  });
+  const healthProbe =
+    options.healthProbe ||
+    (async ({ timeoutMs }) => {
+      const token = readClientToken(servicePaths);
+      return requestService(
+        servicePaths,
+        {
+          method: "service.status",
+          token,
+          version: PROTOCOL_VERSION,
+        },
+        { timeoutMs },
+      );
+    });
   const processExecutablePath = options.processExecutablePath || process.execPath;
   const resourcesPath = options.resourcesPath || process.resourcesPath || "";
   const appConfig = {
     appPath: options.appPath || inferAppPath(processExecutablePath, options.applicationsRoot),
     executablePath: options.executablePath || processExecutablePath,
     resourcesPath,
-    bootstrapPath: options.bootstrapPath || path.join(resourcesPath, "app.asar", "app", "bootstrap.js"),
+    bootstrapPath:
+      options.bootstrapPath || path.join(resourcesPath, "app.asar", "app", "bootstrap.js"),
   };
-  const stateDir = path.join(homeDir, "Library", "Application Support", "Shoggoth Agent Service", "launch-agent");
+  const stateDir = path.join(
+    homeDir,
+    "Library",
+    "Application Support",
+    "Shoggoth Agent Service",
+    "launch-agent",
+  );
   const launchAgentsDir = path.join(homeDir, "Library", "LaunchAgents");
   const paths = Object.freeze({
     stateDir,
@@ -258,7 +316,8 @@ function createLaunchAgentController(options = {}) {
     });
     return {
       ...stablePaths,
-      runtimePath: typeof options.runtimePath === "function" ? options.runtimePath() : options.runtimePath,
+      runtimePath:
+        typeof options.runtimePath === "function" ? options.runtimePath() : options.runtimePath,
       proxyEnvironment: normalizeLaunchAgentProxyEnvironment(resolveProxyEnvironment()),
     };
   }
@@ -269,14 +328,21 @@ function createLaunchAgentController(options = {}) {
 
   function writeStatus(enabled) {
     const current = config();
-    writePrivateFile(paths.statusPath, `${JSON.stringify({
-      label: LAUNCH_AGENT_LABEL,
-      appPath: current.appPath,
-      executablePath: current.executablePath,
-      bootstrapPath: current.bootstrapPath,
-      enabled,
-      updatedAt: Date.now(),
-    }, null, 2)}\n`);
+    writePrivateFile(
+      paths.statusPath,
+      `${JSON.stringify(
+        {
+          label: LAUNCH_AGENT_LABEL,
+          appPath: current.appPath,
+          executablePath: current.executablePath,
+          bootstrapPath: current.bootstrapPath,
+          enabled,
+          updatedAt: Date.now(),
+        },
+        null,
+        2,
+      )}\n`,
+    );
   }
 
   async function runLaunchctl(args, ignoreFailure = false) {
@@ -284,9 +350,11 @@ function createLaunchAgentController(options = {}) {
     let timer;
     try {
       return await Promise.race([
-        Promise.resolve().then(() => runner("/bin/launchctl", args, {
-          signal: abortController.signal,
-        })),
+        Promise.resolve().then(() =>
+          runner("/bin/launchctl", args, {
+            signal: abortController.signal,
+          }),
+        ),
         new Promise((_, reject) => {
           timer = setTimeout(() => {
             abortController.abort();
@@ -351,11 +419,10 @@ function createLaunchAgentController(options = {}) {
     const deadline = startedAt + healthTimeoutMs;
     // 默认 45 秒预算给已 loaded job 完整 40 秒自行恢复，并保留至多 5 秒
     // 给安全 stop/bootstrap；小预算按 20% 缩放，避免恢复预算吃光总 deadline。
-    const recoveryReserveMs = healthTimeoutMs <= 1 ? 0 : Math.min(
-      5_000,
-      healthTimeoutMs - 1,
-      Math.max(1, Math.floor(healthTimeoutMs / 5)),
-    );
+    const recoveryReserveMs =
+      healthTimeoutMs <= 1
+        ? 0
+        : Math.min(5_000, healthTimeoutMs - 1, Math.max(1, Math.floor(healthTimeoutMs / 5)));
     const loadedGraceMs = healthTimeoutMs - recoveryReserveMs;
     return {
       deadline,
@@ -377,18 +444,26 @@ function createLaunchAgentController(options = {}) {
       let timer;
       try {
         const status = await Promise.race([
-          Promise.resolve(healthProbe({
-            paths: servicePaths,
-            protocolVersion: PROTOCOL_VERSION,
-            serviceVersion,
-            timeoutMs: attemptTimeoutMs,
-          })),
+          Promise.resolve(
+            healthProbe({
+              paths: servicePaths,
+              protocolVersion: PROTOCOL_VERSION,
+              serviceVersion,
+              timeoutMs: attemptTimeoutMs,
+            }),
+          ),
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(serviceError("HEALTH_PROBE_TIMEOUT", "probe timeout")), attemptTimeoutMs);
+            timer = setTimeout(
+              () => reject(serviceError("HEALTH_PROBE_TIMEOUT", "probe timeout")),
+              attemptTimeoutMs,
+            );
           }),
         ]);
         if (status?.healthy === true) {
-          if (status.protocolVersion !== PROTOCOL_VERSION || status.serviceVersion !== serviceVersion) {
+          if (
+            status.protocolVersion !== PROTOCOL_VERSION ||
+            status.serviceVersion !== serviceVersion
+          ) {
             throw healthNotConfirmed();
           }
           return status;
@@ -397,9 +472,14 @@ function createLaunchAgentController(options = {}) {
         let restartRequired = false;
         try {
           const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
-          restartRequired = ["SERVICE_RECOVERY_REQUIRED", "SERVICE_HEALTH_NOT_CONFIRMED",
-            "PROTOCOL_VERSION_MISMATCH"].includes(code);
-        } catch { /* Do not read accessors on an untrusted probe error. */ }
+          restartRequired = [
+            "SERVICE_RECOVERY_REQUIRED",
+            "SERVICE_HEALTH_NOT_CONFIRMED",
+            "PROTOCOL_VERSION_MISMATCH",
+          ].includes(code);
+        } catch {
+          /* Do not read accessors on an untrusted probe error. */
+        }
         // Poisoned storage and an old App/protocol cannot recover in this process.
         // Preserve the shared deadline for the one stop/bootstrap and cold startup;
         // spending the loaded grace here would leave only five seconds to start.
@@ -412,7 +492,8 @@ function createLaunchAgentController(options = {}) {
       // 接近 deadline 时会少做本应落在预算内的最后一次健康确认。
       nextAttemptAt += healthIntervalMs;
       if (nextAttemptAt > deadline || healthNow() > deadline) break;
-      if (!allowFinalImmediateProbe && (nextAttemptAt === deadline || healthNow() === deadline)) break;
+      if (!allowFinalImmediateProbe && (nextAttemptAt === deadline || healthNow() === deadline))
+        break;
       const delayMs = Math.min(
         Math.max(0, nextAttemptAt - healthNow()),
         Math.max(0, deadline - healthNow()),
@@ -467,11 +548,15 @@ function createLaunchAgentController(options = {}) {
       try {
         current = config();
       } catch (error) {
-        const codeDescriptor = error && typeof error === "object"
-          ? Object.getOwnPropertyDescriptor(error, "code")
-          : null;
-        if (codeDescriptor && Object.prototype.hasOwnProperty.call(codeDescriptor, "value")
-          && codeDescriptor.value === "UNSTABLE_INSTALL_LOCATION") {
+        const codeDescriptor =
+          error && typeof error === "object"
+            ? Object.getOwnPropertyDescriptor(error, "code")
+            : null;
+        if (
+          codeDescriptor &&
+          Object.prototype.hasOwnProperty.call(codeDescriptor, "value") &&
+          codeDescriptor.value === "UNSTABLE_INSTALL_LOCATION"
+        ) {
           return { supported: false, reason: "unstable-install-location" };
         }
         throw error;
@@ -490,8 +575,8 @@ function createLaunchAgentController(options = {}) {
         };
       }
       const installed = plistStat?.isFile() === true;
-      const configMatches = installed
-        && fs.readFileSync(paths.plistPath, "utf8") === desiredPlist(current);
+      const configMatches =
+        installed && fs.readFileSync(paths.plistPath, "utf8") === desiredPlist(current);
       const state = await queryLaunchState();
       const executableMatches = !state.loaded || state.loadedExecutable === current.executablePath;
       return {
@@ -500,8 +585,9 @@ function createLaunchAgentController(options = {}) {
         enabled: state.disabled === false,
         loaded: state.loaded,
         needsRepair: Boolean(
-          (plistStat && !installed) || (installed && !configMatches)
-          || (state.loaded && (!installed || !executableMatches)),
+          (plistStat && !installed) ||
+            (installed && !configMatches) ||
+            (state.loaded && (!installed || !executableMatches)),
         ),
       };
     },
@@ -511,12 +597,17 @@ function createLaunchAgentController(options = {}) {
       config();
       ensurePrivateDirectory(paths.stateDir);
       const launchDirStat = lstatIfExists(launchAgentsDir);
-      if (launchDirStat?.isSymbolicLink()) throw serviceError("UNSAFE_SYMLINK", "LaunchAgents 目录不能是符号链接");
-      if (launchDirStat && !launchDirStat.isDirectory()) throw serviceError("UNSAFE_PATH", "LaunchAgents 路径不是目录");
+      if (launchDirStat?.isSymbolicLink())
+        throw serviceError("UNSAFE_SYMLINK", "LaunchAgents 目录不能是符号链接");
+      if (launchDirStat && !launchDirStat.isDirectory())
+        throw serviceError("UNSAFE_PATH", "LaunchAgents 路径不是目录");
       fs.mkdirSync(launchAgentsDir, { recursive: true, mode: 0o700 });
       rejectSymlink(paths.plistPath);
       rejectSymlink(paths.statusPath);
-      writePrivateFile(paths.plistPath, typeof preparedDesired === "string" ? preparedDesired : desiredPlist());
+      writePrivateFile(
+        paths.plistPath,
+        typeof preparedDesired === "string" ? preparedDesired : desiredPlist(),
+      );
       clearExtendedAttributes(paths.plistPath);
       if (!lstatIfExists(paths.statusPath)) writeStatus(false);
       return { supported: true, label: LAUNCH_AGENT_LABEL, ...paths };
@@ -530,8 +621,8 @@ function createLaunchAgentController(options = {}) {
       if (previousStat && !previousStat.isFile()) {
         throw serviceError("UNSAFE_PATH", "plist 路径不是普通文件");
       }
-      const configUnchanged = previousStat?.isFile()
-        && fs.readFileSync(paths.plistPath, "utf8") === desired;
+      const configUnchanged =
+        previousStat?.isFile() && fs.readFileSync(paths.plistPath, "utf8") === desired;
       const domain = `gui/${uid}`;
       // 先查询 launchd 的实际 job，再写 plist。否则查询失败会抹掉仍在运行的旧配置证据。
       let state = await queryLaunchState();
@@ -540,7 +631,11 @@ function createLaunchAgentController(options = {}) {
         if (state.disabled) {
           await runLaunchctl(["enable", `${domain}/${LAUNCH_AGENT_LABEL}`]);
           state = await queryLaunchState();
-          if (state.disabled || !state.loaded || state.loadedExecutable !== current.executablePath) {
+          if (
+            state.disabled ||
+            !state.loaded ||
+            state.loadedExecutable !== current.executablePath
+          ) {
             throw serviceError("START_NOT_CONFIRMED", "LaunchAgent 未确认 enabled+loaded");
           }
         }
@@ -643,7 +738,10 @@ function createLaunchAgentController(options = {}) {
     const segment = { kind, promise };
     lastQueuedMutation = segment;
     // 前一项失败不能毒化队列；原始 promise 仍按原错误拒绝给所有同种调用者。
-    mutationTail = promise.then(() => undefined, () => undefined);
+    mutationTail = promise.then(
+      () => undefined,
+      () => undefined,
+    );
     const clear = () => {
       if (lastQueuedMutation === segment) lastQueuedMutation = null;
     };

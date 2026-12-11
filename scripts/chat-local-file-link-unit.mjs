@@ -19,35 +19,81 @@ const markdownOutfile = path.join(outDir, "markdown.cjs");
 let server = null;
 
 try {
-  execFileSync(esbuild, [helperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`], {
-    stdio: "pipe",
-  });
-  execFileSync(esbuild, [appLinksHelperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${appLinksOutfile}`], {
-    stdio: "pipe",
-  });
-  execFileSync(esbuild, [path.join(uiRoot, "src/lib/markdown.ts"), "--bundle", "--platform=node", "--format=cjs", "--loader:.css=empty", "--loader:.png=dataurl", `--outfile=${markdownOutfile}`], {
-    stdio: "pipe",
-  });
-  const { localFilePathFromHref, relativeSessionFilePathFromHref, findLocalFileLinks } = createRequire(import.meta.url)(outfile);
+  execFileSync(
+    esbuild,
+    [helperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`],
+    {
+      stdio: "pipe",
+    },
+  );
+  execFileSync(
+    esbuild,
+    [
+      appLinksHelperPath,
+      "--bundle",
+      "--platform=node",
+      "--format=cjs",
+      `--outfile=${appLinksOutfile}`,
+    ],
+    {
+      stdio: "pipe",
+    },
+  );
+  execFileSync(
+    esbuild,
+    [
+      path.join(uiRoot, "src/lib/markdown.ts"),
+      "--bundle",
+      "--platform=node",
+      "--format=cjs",
+      "--loader:.css=empty",
+      "--loader:.png=dataurl",
+      `--outfile=${markdownOutfile}`,
+    ],
+    {
+      stdio: "pipe",
+    },
+  );
+  const { localFilePathFromHref, relativeSessionFilePathFromHref, findLocalFileLinks } =
+    createRequire(import.meta.url)(outfile);
   const { md, sessionImageLinksInMarkdown } = createRequire(import.meta.url)(markdownOutfile);
-  const { internalAppHashFromHref, isRetiredPageStudioHref } = createRequire(import.meta.url)(appLinksOutfile);
+  const { internalAppHashFromHref, isRetiredPageStudioHref } = createRequire(import.meta.url)(
+    appLinksOutfile,
+  );
 
-  const productImage = md.render(String.raw`![Canvas \[blue\] & "large"](<https://catalog.example.test/photo/blue(bag)?size=640&variant=blue>)`);
-  assert.ok(productImage.includes('alt="Canvas [blue] &amp; &quot;large&quot;"'),
-    "product image labels decode Markdown escapes while keeping HTML attributes escaped");
-  assert.ok(productImage.includes('src="https://catalog.example.test/photo/blue(bag)?size=640&amp;variant=blue"'),
-    "product image URLs preserve their exact path and query");
+  const productImage = md.render(
+    String.raw`![Canvas \[blue\] & "large"](<https://catalog.example.test/photo/blue(bag)?size=640&variant=blue>)`,
+  );
+  assert.ok(
+    productImage.includes('alt="Canvas [blue] &amp; &quot;large&quot;"'),
+    "product image labels decode Markdown escapes while keeping HTML attributes escaped",
+  );
+  assert.ok(
+    productImage.includes(
+      'src="https://catalog.example.test/photo/blue(bag)?size=640&amp;variant=blue"',
+    ),
+    "product image URLs preserve their exact path and query",
+  );
 
   const expected = "/Users/example/Library/Application Support/Shoggoth/workspaces/abc/index.html";
-  assert.equal(localFilePathFromHref(
-    "/Users/example/Library/Application%20Support/Shoggoth/workspaces/abc/index.html",
-  ), expected);
-  assert.equal(localFilePathFromHref(
-    "file:///Users/example/Library/Application%20Support/Shoggoth/workspaces/abc/index.html",
-  ), expected);
-  assert.equal(localFilePathFromHref(
-    "http://127.0.0.1:18799/Users/example/Library/Application%20Support/Shoggoth/workspaces/abc/index.html",
-  ), expected);
+  assert.equal(
+    localFilePathFromHref(
+      "/Users/example/Library/Application%20Support/Shoggoth/workspaces/abc/index.html",
+    ),
+    expected,
+  );
+  assert.equal(
+    localFilePathFromHref(
+      "file:///Users/example/Library/Application%20Support/Shoggoth/workspaces/abc/index.html",
+    ),
+    expected,
+  );
+  assert.equal(
+    localFilePathFromHref(
+      "http://127.0.0.1:18799/Users/example/Library/Application%20Support/Shoggoth/workspaces/abc/index.html",
+    ),
+    expected,
+  );
   assert.equal(localFilePathFromHref("http://localhost:3000/dashboard"), null);
   assert.equal(localFilePathFromHref("https://example.com/index.html"), null);
   assert.equal(localFilePathFromHref("/settings"), null);
@@ -55,7 +101,10 @@ try {
   assert.equal(localFilePathFromHref("/Users/example/a%00b.txt"), null);
   assert.equal(localFilePathFromHref("/Applications/Shoggoth.app"), "/Applications/Shoggoth.app");
   assert.equal(localFilePathFromHref("~/Desktop/report.md:12:3"), "~/Desktop/report.md");
-  assert.equal(localFilePathFromHref("/Users/example/report.md#L12-L20"), "/Users/example/report.md");
+  assert.equal(
+    localFilePathFromHref("/Users/example/report.md#L12-L20"),
+    "/Users/example/report.md",
+  );
   assert.equal(localFilePathFromHref("/Library/Logs/report.log"), "/Library/Logs/report.log");
   assert.equal(localFilePathFromHref("file://other-host/Users/example/report.md"), null);
   assert.equal(localFilePathFromHref("//other-host/Users/example/report.md"), null);
@@ -63,15 +112,33 @@ try {
   assert.equal(relativeSessionFilePathFromHref("images/1.jpg"), "images/1.jpg");
   assert.equal(relativeSessionFilePathFromHref("./images/1.jpg"), "images/1.jpg");
   assert.equal(relativeSessionFilePathFromHref("1.jpg"), "1.jpg");
-  assert.equal(relativeSessionFilePathFromHref("images/my%20photo%20(1).png"), "images/my photo (1).png");
+  assert.equal(
+    relativeSessionFilePathFromHref("images/my%20photo%20(1).png"),
+    "images/my photo (1).png",
+  );
   assert.equal(relativeSessionFilePathFromHref("src/app.ts:12:3"), "src/app.ts");
   assert.equal(relativeSessionFilePathFromHref("docs/guide.md#L10-L20"), "docs/guide.md");
   for (const rejected of [
-    "../secret.jpg", "a/../b.jpg", "/settings", "/__api/status", "~/Desktop/a.jpg",
-    "#/tasks", "?tab=1", "https://example.com/images/1.jpg", "mailto:a@b.test",
-    "javascript:alert(1)", "example.com", "next", "images/1.jpg?foo=1", "images\\1.jpg",
+    "../secret.jpg",
+    "a/../b.jpg",
+    "/settings",
+    "/__api/status",
+    "~/Desktop/a.jpg",
+    "#/tasks",
+    "?tab=1",
+    "https://example.com/images/1.jpg",
+    "mailto:a@b.test",
+    "javascript:alert(1)",
+    "example.com",
+    "next",
+    "images/1.jpg?foo=1",
+    "images\\1.jpg",
   ]) {
-    assert.equal(relativeSessionFilePathFromHref(rejected), null, `must reject relative href ${rejected}`);
+    assert.equal(
+      relativeSessionFilePathFromHref(rejected),
+      null,
+      `must reject relative href ${rejected}`,
+    );
   }
 
   const sessionContext = { backendId: "shoggoth", sessionKey: "agent:shoggoth-grok:session-1" };
@@ -84,28 +151,44 @@ try {
   assert.match(relativeRendered, /title="images\/1\.jpg"/);
   assert.match(relativeRendered, />1\.jpg<\/a>/);
   assert.doesNotMatch(relativeRendered, /markdown-link-icon/);
-  assert.doesNotMatch(md.render("[images/1.jpg](images/1.jpg)", { localFiles: true }), /data-session-file/);
+  assert.doesNotMatch(
+    md.render("[images/1.jpg](images/1.jpg)", { localFiles: true }),
+    /data-session-file/,
+  );
 
-  const sessionImages = sessionImageLinksInMarkdown([
-    "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)\n\n[重复](./images/1.jpg)\n\n[PDF](docs/report.pdf)\n\n[外链](https://example.com/a.jpg)\n\n`[代码](images/code.jpg)`\n\n/Users/example/plain.png",
-  ], sessionContext);
+  const sessionImages = sessionImageLinksInMarkdown(
+    [
+      "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)\n\n[重复](./images/1.jpg)\n\n[PDF](docs/report.pdf)\n\n[外链](https://example.com/a.jpg)\n\n`[代码](images/code.jpg)`\n\n/Users/example/plain.png",
+    ],
+    sessionContext,
+  );
   assert.equal(sessionImages.length, 1);
   assert.equal(sessionImages[0].label, "1.jpg");
   assert.equal(sessionImages[0].ref, "images/1.jpg");
   assert.ok(sessionImages[0].src.startsWith("/__api/sessions/image?"));
 
-  const dedupedImages = sessionImageLinksInMarkdown([
-    "![已内联](./images/1.jpg)\n\n[images/1.jpg](images/1.jpg)\n\nMEDIA:/Users/example/out.png\n\n[out.png](/Users/example/out.png)",
-  ], sessionContext);
-  assert.deepEqual(dedupedImages, [], "image links already shown inline or via MEDIA are deduplicated");
+  const dedupedImages = sessionImageLinksInMarkdown(
+    [
+      "![已内联](./images/1.jpg)\n\n[images/1.jpg](images/1.jpg)\n\nMEDIA:/Users/example/out.png\n\n[out.png](/Users/example/out.png)",
+    ],
+    sessionContext,
+  );
+  assert.deepEqual(
+    dedupedImages,
+    [],
+    "image links already shown inline or via MEDIA are deduplicated",
+  );
 
-  const localPaths = (text, wholePath = false) => findLocalFileLinks(text, wholePath).map((link) => link.path);
-  assert.deepEqual(localPaths("打开/Users/example/Desktop/报告.pdf，然后查看 ~/Downloads/report.csv。"), [
-    "/Users/example/Desktop/报告.pdf", "~/Downloads/report.csv",
-  ]);
+  const localPaths = (text, wholePath = false) =>
+    findLocalFileLinks(text, wholePath).map((link) => link.path);
+  assert.deepEqual(
+    localPaths("打开/Users/example/Desktop/报告.pdf，然后查看 ~/Downloads/report.csv。"),
+    ["/Users/example/Desktop/报告.pdf", "~/Downloads/report.csv"],
+  );
   assert.deepEqual(localPaths('文件 "' + expected + '" 已生成'), [expected]);
   assert.deepEqual(localPaths(expected, true), [expected]);
-  const reminderPath = "/Users/example/Library/Application Support/Shoggoth/shoggoth-core/workspaces/abc/sessions/def/.artifacts/group-acceptance-0.8.211-20261016-L06-recheck/reminder-plan.md";
+  const reminderPath =
+    "/Users/example/Library/Application Support/Shoggoth/shoggoth-core/workspaces/abc/sessions/def/.artifacts/group-acceptance-0.8.211-20261016-L06-recheck/reminder-plan.md";
   assert.deepEqual(localPaths("文件：" + reminderPath), [reminderPath]);
   assert.deepEqual(localPaths("文件：" + reminderPath + " 已生成，请复核。"), [reminderPath]);
   const spacedPath = "/Users/example/My Project Files/Quarterly Reports/最终 报告.md";
@@ -116,78 +199,180 @@ try {
   assert.deepEqual(localPaths("/tmp/output\nnext/report.md"), ["/tmp/output"]);
   assert.deepEqual(localPaths("/tmp/output\tnext/report.md"), ["/tmp/output"]);
   assert.deepEqual(localPaths("/tmp/one\u00a0two/report.md"), ["/tmp/one\u00a0two/report.md"]);
-  assert.deepEqual(localPaths("/tmp/output /Users/example/next.md"), ["/tmp/output", "/Users/example/next.md"]);
+  assert.deepEqual(localPaths("/tmp/output /Users/example/next.md"), [
+    "/tmp/output",
+    "/Users/example/next.md",
+  ]);
   assert.deepEqual(localPaths("文件（/Users/example/report(1).pdf），以及 (/tmp/output.txt)."), [
-    "/Users/example/report(1).pdf", "/tmp/output.txt",
+    "/Users/example/report(1).pdf",
+    "/tmp/output.txt",
   ]);
-  assert.deepEqual(localPaths("/Users/example/a.ts:12:3 ~/Desktop/a.ts#L8-L10"), ["/Users/example/a.ts", "~/Desktop/a.ts"]);
+  assert.deepEqual(localPaths("/Users/example/a.ts:12:3 ~/Desktop/a.ts#L8-L10"), [
+    "/Users/example/a.ts",
+    "~/Desktop/a.ts",
+  ]);
   assert.deepEqual(localPaths("/Users/example/100%ready.txt /Users/example/literal%20space.txt"), [
-    "/Users/example/100%ready.txt", "/Users/example/literal%20space.txt",
+    "/Users/example/100%ready.txt",
+    "/Users/example/literal%20space.txt",
   ]);
-  assert.deepEqual(localPaths("file:///Users/example/my%20report.pdf"), ["/Users/example/my report.pdf"]);
-  for (const text of ["/new /settings /__api/status", "https://example.com/Users/example/a.txt", "file://other-host/Users/example/a.txt", "//other-host/Users/example/a.txt", "/Users/example/a\0b.txt"]) {
-    assert.deepEqual(localPaths(text), [], `must not treat ${JSON.stringify(text)} as a local file`);
+  assert.deepEqual(localPaths("file:///Users/example/my%20report.pdf"), [
+    "/Users/example/my report.pdf",
+  ]);
+  for (const text of [
+    "/new /settings /__api/status",
+    "https://example.com/Users/example/a.txt",
+    "file://other-host/Users/example/a.txt",
+    "//other-host/Users/example/a.txt",
+    "/Users/example/a\0b.txt",
+  ]) {
+    assert.deepEqual(
+      localPaths(text),
+      [],
+      `must not treat ${JSON.stringify(text)} as a local file`,
+    );
   }
 
-  const renderedPaths = (text) => Array.from(md.render(text, { localFiles: true }).matchAll(/data-local-path="([^"]*)"/g), (match) => decodeURIComponent(match[1]));
-  const renderedLabels = (text) => Array.from(md.render(text, { localFiles: true }).matchAll(/<a\b[^>]*data-local-path="[^"]*"[^>]*>([\s\S]*?)<\/a>/g), (match) => match[1].replace(/<[^>]*>/g, ""));
-  assert.deepEqual(renderedLabels(`文件：${reminderPath}；\`${reminderPath}\`；[reminder-plan.md](<${reminderPath}>)`), [
-    "reminder-plan.md", "reminder-plan.md", "reminder-plan.md",
+  const renderedPaths = (text) =>
+    Array.from(
+      md.render(text, { localFiles: true }).matchAll(/data-local-path="([^"]*)"/g),
+      (match) => decodeURIComponent(match[1]),
+    );
+  const renderedLabels = (text) =>
+    Array.from(
+      md
+        .render(text, { localFiles: true })
+        .matchAll(/<a\b[^>]*data-local-path="[^"]*"[^>]*>([\s\S]*?)<\/a>/g),
+      (match) => match[1].replace(/<[^>]*>/g, ""),
+    );
+  assert.deepEqual(
+    renderedLabels(
+      `文件：${reminderPath}；\`${reminderPath}\`；[reminder-plan.md](<${reminderPath}>)`,
+    ),
+    ["reminder-plan.md", "reminder-plan.md", "reminder-plan.md"],
+  );
+  assert.deepEqual(renderedLabels(`[查看文件](<${expected}>) [**结果**](<${expected}>)`), [
+    "index.html",
+    "index.html",
   ]);
-  assert.deepEqual(renderedLabels(`[查看文件](<${expected}>) [**结果**](<${expected}>)`), ["index.html", "index.html"]);
-  assert.deepEqual(renderedLabels(`${spacedPath}；\`/Users/example/report.ts:12:3\`；file:///Users/example/My%20Report.pdf`), [
-    "最终 报告.md", "report.ts", "My Report.pdf",
-  ]);
-  assert.deepEqual(renderedLabels("/Users/example/100%ready.txt /Users/example/literal%20space.txt"), ["100%ready.txt", "literal%20space.txt"]);
+  assert.deepEqual(
+    renderedLabels(
+      `${spacedPath}；\`/Users/example/report.ts:12:3\`；file:///Users/example/My%20Report.pdf`,
+    ),
+    ["最终 报告.md", "report.ts", "My Report.pdf"],
+  );
+  assert.deepEqual(
+    renderedLabels("/Users/example/100%ready.txt /Users/example/literal%20space.txt"),
+    ["100%ready.txt", "literal%20space.txt"],
+  );
   assert.deepEqual(renderedLabels("~/Documents/Project/"), ["Project"]);
-  assert.deepEqual(renderedPaths("/tmp/one/report.md /tmp/two/report.md"), ["/tmp/one/report.md", "/tmp/two/report.md"]);
-  assert.deepEqual(renderedLabels("/tmp/one/report.md /tmp/two/report.md"), ["report.md", "report.md"]);
-  assert.deepEqual(renderedPaths("打开 /Users/example/report.pdf，然后查看 `~/Desktop/报告.csv`。"), [
-    "/Users/example/report.pdf", "~/Desktop/报告.csv",
+  assert.deepEqual(renderedPaths("/tmp/one/report.md /tmp/two/report.md"), [
+    "/tmp/one/report.md",
+    "/tmp/two/report.md",
   ]);
+  assert.deepEqual(renderedLabels("/tmp/one/report.md /tmp/two/report.md"), [
+    "report.md",
+    "report.md",
+  ]);
+  assert.deepEqual(
+    renderedPaths("打开 /Users/example/report.pdf，然后查看 `~/Desktop/报告.csv`。"),
+    ["/Users/example/report.pdf", "~/Desktop/报告.csv"],
+  );
   assert.deepEqual(renderedPaths("`" + expected + "`"), [expected]);
   assert.deepEqual(renderedPaths("文件：" + reminderPath + "\nSHA-256：637b3167"), [reminderPath]);
   assert.deepEqual(renderedPaths("文件：" + spacedPath + " 已保存。"), [spacedPath]);
-  assert.deepEqual(renderedPaths("文件：" + reminderPath + "；[reminder-plan.md](<" + reminderPath + ">)"), [reminderPath, reminderPath]);
-  assert.deepEqual(renderedPaths("[文件](</Users/example/My Report.pdf:12>)"), ["/Users/example/My Report.pdf"]);
-  assert.deepEqual(renderedPaths("[文件](file:///Users/example/My%20Report.pdf#L12)"), ["/Users/example/My Report.pdf"]);
+  assert.deepEqual(
+    renderedPaths("文件：" + reminderPath + "；[reminder-plan.md](<" + reminderPath + ">)"),
+    [reminderPath, reminderPath],
+  );
+  assert.deepEqual(renderedPaths("[文件](</Users/example/My Report.pdf:12>)"), [
+    "/Users/example/My Report.pdf",
+  ]);
+  assert.deepEqual(renderedPaths("[文件](file:///Users/example/My%20Report.pdf#L12)"), [
+    "/Users/example/My Report.pdf",
+  ]);
   assert.deepEqual(renderedPaths("[文件](~/Desktop/report.md)"), ["~/Desktop/report.md"]);
-  assert.deepEqual(renderedPaths("file:///Users/example/My%20Report.pdf"), ["/Users/example/My Report.pdf"]);
-  assert.deepEqual(renderedPaths("[/Users/example/a.txt](https://example.com) [`/Users/example/b.txt`](https://example.com)"), []);
-  assert.deepEqual(renderedPaths("https://example.com/Users/example/a.txt ![/Users/example/a.txt](https://example.com/image.png)"), []);
+  assert.deepEqual(renderedPaths("file:///Users/example/My%20Report.pdf"), [
+    "/Users/example/My Report.pdf",
+  ]);
+  assert.deepEqual(
+    renderedPaths(
+      "[/Users/example/a.txt](https://example.com) [`/Users/example/b.txt`](https://example.com)",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    renderedPaths(
+      "https://example.com/Users/example/a.txt ![/Users/example/a.txt](https://example.com/image.png)",
+    ),
+    [],
+  );
   assert.deepEqual(renderedPaths("```sh\ncat /Users/example/a.txt\n```"), []);
-  assert.deepEqual(renderedPaths('<a data-local-path="%2FUsers%2Fexample%2Fa.txt">injected</a>'), []);
-  assert.match(md.render("`/Users/example/a.txt`", { localFiles: true }), /<a [^>]*><code>a.txt<\/code><\/a>/);
+  assert.deepEqual(
+    renderedPaths('<a data-local-path="%2FUsers%2Fexample%2Fa.txt">injected</a>'),
+    [],
+  );
+  assert.match(
+    md.render("`/Users/example/a.txt`", { localFiles: true }),
+    /<a [^>]*><code>a.txt<\/code><\/a>/,
+  );
   assert.match(md.render("/Users/example/A&B.md", { localFiles: true }), />A&amp;B\.md<\/a>/);
-  assert.match(md.render("```text\n" + reminderPath + "\n```", { localFiles: true }), /\/Users\/example\/Library\/Application Support/);
+  assert.match(
+    md.render("```text\n" + reminderPath + "\n```", { localFiles: true }),
+    /\/Users\/example\/Library\/Application Support/,
+  );
   assert.match(md.render("[查看文件](<" + expected + ">)"), />查看文件<\/a>/);
   assert.doesNotMatch(md.render("/Users/example/a.txt `~/Desktop/b.txt`"), /data-local-path/);
 
   const currentHref = "http://127.0.0.1:18799/#/chat";
-  for (const oldPageHref of ["#/pages?id=report", "/pages?id=report", "http://127.0.0.1:18800/#/pages?id=report"]) {
+  for (const oldPageHref of [
+    "#/pages?id=report",
+    "/pages?id=report",
+    "http://127.0.0.1:18800/#/pages?id=report",
+  ]) {
     assert.equal(isRetiredPageStudioHref(oldPageHref, currentHref), true);
-    assert.match(md.render("[**打开完整报告**](" + oldPageHref + ")"), /<span><strong>打开完整报告<\/strong><\/span>/);
+    assert.match(
+      md.render("[**打开完整报告**](" + oldPageHref + ")"),
+      /<span><strong>打开完整报告<\/strong><\/span>/,
+    );
     assert.doesNotMatch(md.render("[打开完整报告](" + oldPageHref + ")"), /<a\b/);
   }
-  assert.equal(isRetiredPageStudioHref("https://example.com/#/pages?id=report", currentHref), false);
-  assert.equal(isRetiredPageStudioHref("http://127.0.0.1:18800/pages?id=report", currentHref), false);
+  assert.equal(
+    isRetiredPageStudioHref("https://example.com/#/pages?id=report", currentHref),
+    false,
+  );
+  assert.equal(
+    isRetiredPageStudioHref("http://127.0.0.1:18800/pages?id=report", currentHref),
+    false,
+  );
   assert.equal(isRetiredPageStudioHref("#/pages-archive", currentHref), false);
   const taskRoute = "#/tasks?backend=pi&board=board-1&task=task-1";
   assert.equal(internalAppHashFromHref(taskRoute, currentHref), taskRoute);
-  assert.equal(internalAppHashFromHref(`http://127.0.0.1:18799/${taskRoute}`, currentHref), taskRoute);
+  assert.equal(
+    internalAppHashFromHref(`http://127.0.0.1:18799/${taskRoute}`, currentHref),
+    taskRoute,
+  );
   assert.equal(internalAppHashFromHref(`http://127.0.0.1:18800/${taskRoute}`, currentHref), null);
   assert.equal(internalAppHashFromHref("https://example.com/#/tasks", currentHref), null);
   assert.equal(internalAppHashFromHref("#message-1", currentHref), null);
   assert.equal(internalAppHashFromHref("javascript:#/tasks", currentHref), null);
   const resultPath = "/inspirations?id=note%2Fone&filter=result";
   const resultRoute = `#${resultPath}`;
-  assert.equal(internalAppHashFromHref(`http://127.0.0.1:18799${resultPath}`, currentHref), resultRoute);
+  assert.equal(
+    internalAppHashFromHref(`http://127.0.0.1:18799${resultPath}`, currentHref),
+    resultRoute,
+  );
   assert.equal(internalAppHashFromHref(resultPath, currentHref), resultRoute);
-  assert.equal(internalAppHashFromHref(`http://127.0.0.1:18799/${resultRoute}`, currentHref), resultRoute);
+  assert.equal(
+    internalAppHashFromHref(`http://127.0.0.1:18799/${resultRoute}`, currentHref),
+    resultRoute,
+  );
   assert.equal(internalAppHashFromHref(`http://127.0.0.1:18800${resultPath}`, currentHref), null);
   assert.equal(internalAppHashFromHref(`https://example.com${resultPath}`, currentHref), null);
   assert.equal(internalAppHashFromHref("/inspirations/guide", currentHref), null);
-  assert.equal(internalAppHashFromHref("/__api/inspirations/detail?id=note%2Fone", currentHref), null);
+  assert.equal(
+    internalAppHashFromHref("/__api/inspirations/detail?id=note%2Fone", currentHref),
+    null,
+  );
   assert.equal(internalAppHashFromHref(`file://${resultPath}`, "file:///index.html#/chat"), null);
 
   const markdownSource = fs.readFileSync(path.join(uiRoot, "src/lib/markdown.ts"), "utf8");
@@ -197,25 +382,48 @@ try {
   assert.match(markdownSource, /data-session-file/);
   assert.match(markdownSource, /internalAppHashFromHref/);
   assert.match(markdownSource, /appRoute[\s\S]{0,240}removeAttribute\("target"\)/);
-  const linkHandlerSource = fs.readFileSync(path.join(uiRoot, "src/components/LocalFileLinks.tsx"), "utf8");
+  const linkHandlerSource = fs.readFileSync(
+    path.join(uiRoot, "src/components/LocalFileLinks.tsx"),
+    "utf8",
+  );
   assert.match(linkHandlerSource, /a\[data-local-path\]/);
   assert.match(linkHandlerSource, /a\[data-session-file\]/);
   assert.match(chatSource, /chat-artifacts-panel/);
-  assert.match(chatSource, /onClick=\{event => toggleAgentHeaderPanel\("artifacts", event.currentTarget, event.detail === 0\)\}/);
-  assert.match(chatSource, /const agentArtifactItems = activeAgentArtifactResult\?\.items \?\? \[\]/);
+  assert.match(
+    chatSource,
+    /onClick=\{event => toggleAgentHeaderPanel\("artifacts", event.currentTarget, event.detail === 0\)\}/,
+  );
+  assert.match(
+    chatSource,
+    /const agentArtifactItems = activeAgentArtifactResult\?\.items \?\? \[\]/,
+  );
   assert.doesNotMatch(chatSource, /extractLocalFilePaths|mergeSessionArtifacts|messageReferenced/);
-  assert.match(chatSource, /<ChatFileCard[\s\S]*?revealLocalFile\(artifact\.path, artifact\.fileId\)/);
+  assert.match(
+    chatSource,
+    /<ChatFileCard[\s\S]*?revealLocalFile\(artifact\.path, artifact\.fileId\)/,
+  );
   assert.match(clientSource, /export async function revealPath[\s\S]*\/__api\/host\/reveal-path/);
-  assert.match(clientSource, /export function locateSessionFile[\s\S]*\/__api\/sessions\/locate-file/);
+  assert.match(
+    clientSource,
+    /export function locateSessionFile[\s\S]*\/__api\/sessions\/locate-file/,
+  );
 
   const revealCalls = [];
   const openCalls = [];
-  const { startStaticServer } = createRequire(import.meta.url)(path.join(root, "app/static-server.js"));
+  const { startStaticServer } = createRequire(import.meta.url)(
+    path.join(root, "app/static-server.js"),
+  );
   server = await startStaticServer(0, {
     registry: {},
     hostOps: {
-      reveal: (target) => { revealCalls.push(target); return true; },
-      openPath: async (target) => { openCalls.push(target); return target === "/tmp/missing.txt" ? "File not found" : ""; },
+      reveal: (target) => {
+        revealCalls.push(target);
+        return true;
+      },
+      openPath: async (target) => {
+        openCalls.push(target);
+        return target === "/tmp/missing.txt" ? "File not found" : "";
+      },
     },
   });
   const missing = await fetch(`${server.url}/__api/host/reveal-path`, {

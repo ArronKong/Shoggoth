@@ -123,7 +123,8 @@ declare module "grok/canvas" {
 `;
 }
 
-const PAGE_COMPONENT_AUTHORING_RULE = "Use the Page SDK component whenever it covers the intended content or interaction. Use Section/Text for headings and prose, Segmented or Select for view switching, and the SDK charts, tables, lists, links, and media for their corresponding content. Keep native JSX to inline text semantics and simple flex layout. Use SDK themes and props for appearance. The compiler checks component usage before saving or publishing.";
+const PAGE_COMPONENT_AUTHORING_RULE =
+  "Use the Page SDK component whenever it covers the intended content or interaction. Use Section/Text for headings and prose, Segmented or Select for view switching, and the SDK charts, tables, lists, links, and media for their corresponding content. Keep native JSX to inline text semantics and simple flex layout. Use SDK themes and props for appearance. The compiler checks component usage before saving or publishing.";
 
 /** Built-in English decision instruction following CLAUDE.md prompt language policy. */
 const PAGE_AUTHORING_DECISION_PROMPT = [

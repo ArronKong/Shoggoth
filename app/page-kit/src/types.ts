@@ -186,7 +186,7 @@ export interface TableOfContentsProps {
   title?: string;
 }
 
-export interface DividerProps {}
+export type DividerProps = Record<string, never>;
 
 export interface ChecklistItem {
   text: string;

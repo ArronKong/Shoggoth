@@ -46,9 +46,10 @@ function lexicalTerms(text) {
     else {
       const characters = [...segment];
       if (characters.length === 1) terms.push(segment);
-      else for (let i = 0; i < characters.length - 1; i += 1) {
-        terms.push(characters[i] + characters[i + 1]);
-      }
+      else
+        for (let i = 0; i < characters.length - 1; i += 1) {
+          terms.push(characters[i] + characters[i + 1]);
+        }
     }
   }
   return [...new Set(terms)];
@@ -68,7 +69,8 @@ function validId(value) {
 // loading the current event from TranscriptStore and rechecking visibility.
 class ConversationRecallIndex {
   constructor({ paths }) {
-    if (!paths?.agentsDir || !paths?.trustedRoot) throw new TypeError("ConversationRecallIndex paths 无效");
+    if (!paths?.agentsDir || !paths?.trustedRoot)
+      throw new TypeError("ConversationRecallIndex paths 无效");
     this.paths = paths;
     this.connections = new Map();
     this.dataVersions = new Map();
@@ -83,7 +85,11 @@ class ConversationRecallIndex {
     this.builds.clear();
     let closeError = null;
     for (const db of this.connections.values()) {
-      try { db.close(); } catch (error) { closeError ||= error; }
+      try {
+        db.close();
+      } catch (error) {
+        closeError ||= error;
+      }
     }
     this.connections.clear();
     this.dataVersions.clear();
@@ -122,7 +128,11 @@ class ConversationRecallIndex {
       }
     }
     const dirFd = fs.openSync(path.dirname(file), fs.constants.O_RDONLY);
-    try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+    try {
+      fs.fsyncSync(dirFd);
+    } finally {
+      fs.closeSync(dirFd);
+    }
   }
 
   _file(profileId) {
@@ -135,7 +145,8 @@ class ConversationRecallIndex {
   _clearOrphanBuilds(profileId, ownCancelledTemp = null) {
     const file = this._file(profileId);
     const dir = path.dirname(file);
-    const buildName = /^conversation-recall\.sqlite\.building-([1-9]\d*)-[a-f0-9]{16}(?:-wal|-shm|-journal)?$/u;
+    const buildName =
+      /^conversation-recall\.sqlite\.building-([1-9]\d*)-[a-f0-9]{16}(?:-wal|-shm|-journal)?$/u;
     const ownName = ownCancelledTemp ? path.basename(ownCancelledTemp) : null;
     const deadProcesses = new Map();
     for (const entry of fs.readdirSync(dir)) {
@@ -147,13 +158,22 @@ class ConversationRecallIndex {
         // Revocation cancels this instance's build and erases its plaintext
         // temp immediately. A different index instance in this process may
         // still be building, so do not sweep all files with our PID.
-        if (!ownName || !(entry === ownName || ["-wal", "-shm", "-journal"]
-          .some((suffix) => entry === ownName + suffix))) continue;
+        if (
+          !ownName ||
+          !(
+            entry === ownName ||
+            ["-wal", "-shm", "-journal"].some((suffix) => entry === ownName + suffix)
+          )
+        )
+          continue;
       } else {
         if (!deadProcesses.has(pid)) {
           let dead = false;
-          try { process.kill(pid, 0); }
-          catch (error) { dead = error.code === "ESRCH"; }
+          try {
+            process.kill(pid, 0);
+          } catch (error) {
+            dead = error.code === "ESRCH";
+          }
           // EPERM and failed identity probes are ambiguous: preserve a possibly
           // active builder's private SQLite files rather than disrupting it.
           deadProcesses.set(pid, dead);
@@ -164,7 +184,9 @@ class ConversationRecallIndex {
       try {
         validatePrivateFileStat(fs.lstatSync(target), target);
         fs.unlinkSync(target);
-      } catch (error) { if (error.code !== "ENOENT") throw indexError(error); }
+      } catch (error) {
+        if (error.code !== "ENOENT") throw indexError(error);
+      }
     }
     this.cleanedProfiles.add(profileId);
   }
@@ -174,8 +196,9 @@ class ConversationRecallIndex {
   }
 
   _putMeta(db, key, value) {
-    db.prepare("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .run(key, String(value));
+    db.prepare(
+      "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    ).run(key, String(value));
   }
 
   _dataVersion(db) {
@@ -189,8 +212,11 @@ class ConversationRecallIndex {
     const main = validatePrivateFileStat(fs.lstatSync(file), file);
     for (const suffix of ["-wal", "-shm", "-journal"]) {
       const target = file + suffix;
-      try { validatePrivateFileStat(fs.lstatSync(target), target); }
-      catch (error) { if (error.code !== "ENOENT") throw error; }
+      try {
+        validatePrivateFileStat(fs.lstatSync(target), target);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
     }
     // Size and timestamps change after our own small append transactions.
     // dev+ino detects an external atomic replacement of the open DB file.
@@ -202,8 +228,10 @@ class ConversationRecallIndex {
     if (!fs.existsSync(file)) return null;
     const db = openDatabase(file);
     try {
-      if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok"
-        || this._meta(db, "schema_version") !== String(SCHEMA_VERSION)) {
+      if (
+        db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
+        this._meta(db, "schema_version") !== String(SCHEMA_VERSION)
+      ) {
         throw new Error("conversation index integrity/schema mismatch");
       }
       // PRAGMA integrity_check does not compare an external-content FTS5
@@ -213,13 +241,24 @@ class ConversationRecallIndex {
       this.dataVersions.set(profileId, this._dataVersion(db));
       this.fileIdentities.set(profileId, this._privateFileIdentity(profileId));
       return db;
-    } catch (error) { db.close(); throw error; }
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
 
   _insertSession(db, session) {
-    db.prepare("INSERT INTO sessions(session_id,session_key,revision,last_seq,source_identity,workspace,status) VALUES(?,?,?,?,?,?,?)")
-      .run(session.id, session.sessionKey, session.revision, session.lastSeq,
-        session.sourceIdentity ?? null, session.workspace, session.status);
+    db.prepare(
+      "INSERT INTO sessions(session_id,session_key,revision,last_seq,source_identity,workspace,status) VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      session.id,
+      session.sessionKey,
+      session.revision,
+      session.lastSeq,
+      session.sourceIdentity ?? null,
+      session.workspace,
+      session.status,
+    );
   }
 
   _insertRows(db, sessionId, rows) {
@@ -227,8 +266,17 @@ class ConversationRecallIndex {
       (session_id,event_id,seq,run_id,kind,occurred_at,content_hash,search_text,search_terms)
       VALUES(?,?,?,?,?,?,?,?,?)`);
     for (const row of rows) {
-      insert.run(sessionId, row.eventId, row.seq, row.runId, row.kind,
-        row.occurredAt, row.contentHash, row.text, lexicalTerms(row.text).join(" "));
+      insert.run(
+        sessionId,
+        row.eventId,
+        row.seq,
+        row.runId,
+        row.kind,
+        row.occurredAt,
+        row.contentHash,
+        row.text,
+        lexicalTerms(row.text).join(" "),
+      );
     }
   }
 
@@ -236,7 +284,14 @@ class ConversationRecallIndex {
     return this.builds.get(profileId)?.promise || Promise.resolve();
   }
 
-  _startBuild(profileId, sessions, policyRevision, loadPage, validateBuild, readBuild = read => read()) {
+  _startBuild(
+    profileId,
+    sessions,
+    policyRevision,
+    loadPage,
+    validateBuild,
+    readBuild = (read) => read(),
+  ) {
     if (this.builds.has(profileId)) return "rebuilding";
     const file = this._file(profileId);
     const temp = `${file}.building-${process.pid}-${crypto.randomBytes(8).toString("hex")}`;
@@ -260,15 +315,19 @@ class ConversationRecallIndex {
           let afterSeq = 0;
           while (afterSeq < session.lastSeq) {
             if (job.cancelled) return;
-            const page = await readBuild(view => {
+            const page = await readBuild((view) => {
               if (job.cancelled) return null;
               const result = loadPage(session, afterSeq, 256);
               view?.assertFilesCurrent();
               return result;
             });
             if (job.cancelled) return;
-            if (!Number.isSafeInteger(page.throughSeq) || page.throughSeq <= afterSeq
-              || page.throughSeq > session.lastSeq || !Array.isArray(page.rows)) {
+            if (
+              !Number.isSafeInteger(page.throughSeq) ||
+              page.throughSeq <= afterSeq ||
+              page.throughSeq > session.lastSeq ||
+              !Array.isArray(page.rows)
+            ) {
               throw new Error("conversation index page cursor invalid");
             }
             transaction(db, () => this._insertRows(db, session.id, page.rows));
@@ -277,7 +336,7 @@ class ConversationRecallIndex {
           }
         }
         if (job.cancelled) return;
-        const valid = await readBuild(view => {
+        const valid = await readBuild((view) => {
           if (job.cancelled || !validateBuild()) return false;
           view?.assertFilesCurrent();
           return true;
@@ -288,21 +347,31 @@ class ConversationRecallIndex {
         }
         db.prepare("INSERT INTO events_fts(events_fts,rank) VALUES('integrity-check',1)").run();
         db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-        db.close(); db = null;
-        await readBuild(view => {
+        db.close();
+        db = null;
+        await readBuild((view) => {
           if (job.cancelled || !validateBuild()) return;
           view?.assertFilesCurrent();
           const previous = this.connections.get(profileId);
-          if (previous) { previous.close(); this.connections.delete(profileId); }
+          if (previous) {
+            previous.close();
+            this.connections.delete(profileId);
+          }
           for (const suffix of ["-wal", "-shm", "-journal"]) {
             try {
               validatePrivateFileStat(fs.lstatSync(file + suffix), file + suffix);
               fs.unlinkSync(file + suffix);
-            } catch (error) { if (error.code !== "ENOENT") throw error; }
+            } catch (error) {
+              if (error.code !== "ENOENT") throw error;
+            }
           }
           fs.renameSync(temp, file);
           const dirFd = fs.openSync(path.dirname(file), fs.constants.O_RDONLY);
-          try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+          try {
+            fs.fsyncSync(dirFd);
+          } finally {
+            fs.closeSync(dirFd);
+          }
           this.connections.set(profileId, this._openExisting(profileId));
         });
       } catch (error) {
@@ -312,11 +381,20 @@ class ConversationRecallIndex {
           this.failures.set(profileId, { error: unavailable, retryAfter: Date.now() + 5_000 });
         }
         throw unavailable;
-      }
-      finally {
-        if (db) { try { db.close(); } catch { /* first failure is authoritative */ } }
+      } finally {
+        if (db) {
+          try {
+            db.close();
+          } catch {
+            /* first failure is authoritative */
+          }
+        }
         for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-          try { fs.unlinkSync(temp + suffix); } catch (error) { if (error.code !== "ENOENT") break; }
+          try {
+            fs.unlinkSync(temp + suffix);
+          } catch (error) {
+            if (error.code !== "ENOENT") break;
+          }
         }
         if (this.builds.get(profileId) === job) this.builds.delete(profileId);
       }
@@ -325,19 +403,37 @@ class ConversationRecallIndex {
     return "rebuilding";
   }
 
-  ensure(profileId, sessions, policyRevision, loadPage, validateBuild, prefixDigest = null, readBuild = undefined) {
-    const validRevision = (Number.isSafeInteger(policyRevision) && policyRevision >= 0)
-      || (typeof policyRevision === "string" && /^\d+:[a-f0-9]{64}$/u.test(policyRevision));
-    if (!validRevision || !Array.isArray(sessions)
-      || sessions.some((session) => session.sourceIdentity != null
-        && (typeof session.sourceIdentity !== "string"
-          || !/^[a-f0-9]{64}$/u.test(session.sourceIdentity)))) {
+  ensure(
+    profileId,
+    sessions,
+    policyRevision,
+    loadPage,
+    validateBuild,
+    prefixDigest = null,
+    readBuild = undefined,
+  ) {
+    const validRevision =
+      (Number.isSafeInteger(policyRevision) && policyRevision >= 0) ||
+      (typeof policyRevision === "string" && /^\d+:[a-f0-9]{64}$/u.test(policyRevision));
+    if (
+      !validRevision ||
+      !Array.isArray(sessions) ||
+      sessions.some(
+        (session) =>
+          session.sourceIdentity != null &&
+          (typeof session.sourceIdentity !== "string" ||
+            !/^[a-f0-9]{64}$/u.test(session.sourceIdentity)),
+      )
+    ) {
       throw serviceError("CONVERSATION_INDEX_INVALID", "会话索引输入无效");
     }
     const building = this.builds.get(profileId);
     if (building) {
-      if (building.policyRevision === policyRevision
-        && JSON.stringify(building.sessions) === JSON.stringify(sessions)) return "rebuilding";
+      if (
+        building.policyRevision === policyRevision &&
+        JSON.stringify(building.sessions) === JSON.stringify(sessions)
+      )
+        return "rebuilding";
       // A worker-backed build can still be reading a previous transcript.
       // Give the newer source snapshot its own build and publication fence.
       building.cancelled = true;
@@ -350,16 +446,23 @@ class ConversationRecallIndex {
       if (Date.now() < failure.retryAfter) throw failure.error;
       this.failures.delete(profileId);
     }
-    const rebuild = () => this._startBuild(profileId, sessions, policyRevision, loadPage, validateBuild, readBuild);
+    const rebuild = () =>
+      this._startBuild(profileId, sessions, policyRevision, loadPage, validateBuild, readBuild);
     try {
       let db = this.connections.get(profileId);
       if (!db) {
-        try { db = this._openExisting(profileId); }
-        catch { db = null; }
+        try {
+          db = this._openExisting(profileId);
+        } catch {
+          db = null;
+        }
         if (db) this.connections.set(profileId, db);
       }
-      if (db && (this.fileIdentities.get(profileId) !== this._privateFileIdentity(profileId)
-        || this.dataVersions.get(profileId) !== this._dataVersion(db))) {
+      if (
+        db &&
+        (this.fileIdentities.get(profileId) !== this._privateFileIdentity(profileId) ||
+          this.dataVersions.get(profileId) !== this._dataVersion(db))
+      ) {
         // A second SQLite connection changed the derived index, or an atomic
         // replacement moved the path away from this open handle. Rebuild.
         this.forgetProfile(profileId);
@@ -368,38 +471,62 @@ class ConversationRecallIndex {
       if (!db || this._meta(db, "policy_revision") !== String(policyRevision)) {
         return rebuild();
       }
-      const known = new Map(db.prepare("SELECT session_id,session_key,revision,last_seq,source_identity,workspace,status FROM sessions")
-        .all().map((row) => [row.session_id, row]));
+      const known = new Map(
+        db
+          .prepare(
+            "SELECT session_id,session_key,revision,last_seq,source_identity,workspace,status FROM sessions",
+          )
+          .all()
+          .map((row) => [row.session_id, row]),
+      );
       const current = new Set(sessions.map((session) => session.id));
       const removed = [...known.keys()].filter((id) => !current.has(id));
       const changed = sessions.filter((session) => {
         const row = known.get(session.id);
-        return !row || row.session_key !== session.sessionKey || row.workspace !== session.workspace
-          || row.status !== session.status || row.revision !== session.revision
-          || row.last_seq !== session.lastSeq
-          || row.source_identity !== (session.sourceIdentity ?? null);
+        return (
+          !row ||
+          row.session_key !== session.sessionKey ||
+          row.workspace !== session.workspace ||
+          row.status !== session.status ||
+          row.revision !== session.revision ||
+          row.last_seq !== session.lastSeq ||
+          row.source_identity !== (session.sourceIdentity ?? null)
+        );
       });
       if (!removed.length && !changed.length) return "ready";
-      const totalNewEvents = changed.reduce((sum, session) => (
-        sum + session.lastSeq - (known.get(session.id)?.last_seq || 0)
-      ), 0);
-      const smallAppend = totalNewEvents <= 64 && changed.every((session) => {
-        const old = known.get(session.id);
-        if (!old) return session.lastSeq <= 64;
-        const delta = session.lastSeq - old.last_seq;
-        return Number.isSafeInteger(old.revision) && old.revision >= 0
-          && Number.isSafeInteger(old.last_seq) && old.last_seq >= 0
-          && old.session_key === session.sessionKey && old.workspace === session.workspace
-          && old.status === session.status && delta > 0 && delta <= 64
-          && session.revision - old.revision === delta
-          && (old.source_identity === null && session.sourceIdentity == null
-            || (old.source_identity !== null && typeof prefixDigest === "function"
-              && prefixDigest(session, old.revision) === old.source_identity));
-      });
+      const totalNewEvents = changed.reduce(
+        (sum, session) => sum + session.lastSeq - (known.get(session.id)?.last_seq || 0),
+        0,
+      );
+      const smallAppend =
+        totalNewEvents <= 64 &&
+        changed.every((session) => {
+          const old = known.get(session.id);
+          if (!old) return session.lastSeq <= 64;
+          const delta = session.lastSeq - old.last_seq;
+          return (
+            Number.isSafeInteger(old.revision) &&
+            old.revision >= 0 &&
+            Number.isSafeInteger(old.last_seq) &&
+            old.last_seq >= 0 &&
+            old.session_key === session.sessionKey &&
+            old.workspace === session.workspace &&
+            old.status === session.status &&
+            delta > 0 &&
+            delta <= 64 &&
+            session.revision - old.revision === delta &&
+            ((old.source_identity === null && session.sourceIdentity == null) ||
+              (old.source_identity !== null &&
+                typeof prefixDigest === "function" &&
+                prefixDigest(session, old.revision) === old.source_identity))
+          );
+        });
       if (!removed.length && smallAppend) {
-        const pages = changed.map((session) => ({ session,
-          previous: known.get(session.id), page: loadPage(session,
-            known.get(session.id)?.last_seq || 0, 64) }));
+        const pages = changed.map((session) => ({
+          session,
+          previous: known.get(session.id),
+          page: loadPage(session, known.get(session.id)?.last_seq || 0, 64),
+        }));
         if (pages.some(({ session, page }) => page.throughSeq !== session.lastSeq)) {
           return rebuild();
         }
@@ -408,8 +535,10 @@ class ConversationRecallIndex {
             const entry = pages.find((page) => page.session.id === session.id);
             if (!entry.previous) this._insertSession(db, session);
             this._insertRows(db, session.id, entry.page.rows);
-            if (entry.previous) db.prepare("UPDATE sessions SET revision=?,last_seq=?,source_identity=? WHERE session_id=?")
-              .run(session.revision, session.lastSeq, session.sourceIdentity ?? null, session.id);
+            if (entry.previous)
+              db.prepare(
+                "UPDATE sessions SET revision=?,last_seq=?,source_identity=? WHERE session_id=?",
+              ).run(session.revision, session.lastSeq, session.sourceIdentity ?? null, session.id);
           }
         });
         return "ready";
@@ -428,23 +557,31 @@ class ConversationRecallIndex {
     try {
       const terms = lexicalTerms(query);
       if (terms.length === 0 || ([...query].length === 1 && /\p{Script=Han}/u.test(query))) {
-        return db.prepare(`SELECT e.session_id,e.event_id,e.seq,e.run_id,e.kind,e.occurred_at,e.content_hash,
+        return db
+          .prepare(`SELECT e.session_id,e.event_id,e.seq,e.run_id,e.kind,e.occurred_at,e.content_hash,
           0 AS rank FROM events e JOIN sessions s ON s.session_id=e.session_id
           WHERE s.workspace IS ? AND (? IS NULL OR e.session_id=?)
             AND instr(lower(e.search_text), lower(?)) > 0
-          ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?`).all(workspace, sessionId, sessionId, query, limit);
+          ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?`)
+          .all(workspace, sessionId, sessionId, query, limit);
       }
       const match = terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND ");
-      return db.prepare(`SELECT e.session_id,e.event_id,e.seq,e.run_id,e.kind,e.occurred_at,
+      return db
+        .prepare(`SELECT e.session_id,e.event_id,e.seq,e.run_id,e.kind,e.occurred_at,
         e.content_hash,bm25(events_fts) AS rank FROM events_fts
         JOIN events e ON e.id=events_fts.rowid
         JOIN sessions s ON s.session_id=e.session_id
         WHERE events_fts MATCH ? AND s.workspace IS ? AND (? IS NULL OR e.session_id=?)
-        ORDER BY rank, e.occurred_at DESC LIMIT ?`).all(match, workspace, sessionId, sessionId, limit);
+        ORDER BY rank, e.occurred_at DESC LIMIT ?`)
+        .all(match, workspace, sessionId, sessionId, limit);
     } catch (error) {
       // A failed MATCH can be a damaged virtual table. Close this handle so
       // the next ensure validates the persisted file and rebuilds it if needed.
-      try { this.forgetProfile(profileId); } catch { /* report the first failure */ }
+      try {
+        this.forgetProfile(profileId);
+      } catch {
+        /* report the first failure */
+      }
       throw indexError(error);
     }
   }

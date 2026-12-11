@@ -43,9 +43,13 @@ function compileHelper() {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "r116-low-chat-"));
   const outfile = path.join(outDir, "chat-runtime.cjs");
   try {
-    execFileSync(esbuild, [helperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`], {
-      stdio: "pipe",
-    });
+    execFileSync(
+      esbuild,
+      [helperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`],
+      {
+        stdio: "pipe",
+      },
+    );
     return {
       mod: createRequire(import.meta.url)(outfile),
       cleanup: () => fs.rmSync(outDir, { recursive: true, force: true }),
@@ -65,7 +69,10 @@ try {
     const guard = runtime.createLatestRequestGuard();
     const older = guard.begin();
     const newer = guard.begin();
-    check("BUG-019 latest request guard 拒绝旧刷新", !guard.isCurrent(older) && guard.isCurrent(newer));
+    check(
+      "BUG-019 latest request guard 拒绝旧刷新",
+      !guard.isCurrent(older) && guard.isCurrent(newer),
+    );
     guard.invalidate();
     check("BUG-019 latest request guard 可在上下文切换时整体作废", !guard.isCurrent(newer));
   } else {
@@ -79,7 +86,10 @@ try {
     const thinking = new Map([["agent:a:main", "old thinking"]]);
     const plans = new Map([["agent:a:main", [{ content: "old plan", status: "pending" }]]]);
     runtime.clearLiveTurnState(tools, thinking, plans);
-    check("#12 真实实时轮次状态转换会清空 tools/thinking/plan", tools.size === 0 && thinking.size === 0 && plans.size === 0);
+    check(
+      "#12 真实实时轮次状态转换会清空 tools/thinking/plan",
+      tools.size === 0 && thinking.size === 0 && plans.size === 0,
+    );
   } else {
     check("#12 真实实时轮次状态转换会清空 tools/thinking/plan", false);
   }
@@ -91,17 +101,58 @@ try {
     const rejected = [];
     const cleared = [];
     const previousClearTimeout = globalThis.clearTimeout;
-    globalThis.clearTimeout = (timer) => { cleared.push(timer); };
+    globalThis.clearTimeout = (timer) => {
+      cleared.push(timer);
+    };
     try {
       const pending = new Map([
-        ["old-1", { socket: oldSocket, timer: "timer-old-1", resolve() {}, reject(error) { rejected.push(error.message); } }],
-        ["old-2", { socket: oldSocket, timer: "timer-old-2", resolve() {}, reject(error) { rejected.push(error.message); } }],
-        ["new-1", { socket: newSocket, timer: "timer-new-1", resolve() {}, reject(error) { rejected.push(error.message); } }],
+        [
+          "old-1",
+          {
+            socket: oldSocket,
+            timer: "timer-old-1",
+            resolve() {},
+            reject(error) {
+              rejected.push(error.message);
+            },
+          },
+        ],
+        [
+          "old-2",
+          {
+            socket: oldSocket,
+            timer: "timer-old-2",
+            resolve() {},
+            reject(error) {
+              rejected.push(error.message);
+            },
+          },
+        ],
+        [
+          "new-1",
+          {
+            socket: newSocket,
+            timer: "timer-new-1",
+            resolve() {},
+            reject(error) {
+              rejected.push(error.message);
+            },
+          },
+        ],
       ]);
-      const count = runtime.rejectPendingRpcForSocket(pending, oldSocket, new Error("socket closed"));
+      const count = runtime.rejectPendingRpcForSocket(
+        pending,
+        oldSocket,
+        new Error("socket closed"),
+      );
       check(
         "#13 旧 socket close 立即 reject/clear 自身全部 RPC 与 timeout",
-        count === 2 && rejected.length === 2 && cleared.includes("timer-old-1") && cleared.includes("timer-old-2") && !pending.has("old-1") && !pending.has("old-2"),
+        count === 2 &&
+          rejected.length === 2 &&
+          cleared.includes("timer-old-1") &&
+          cleared.includes("timer-old-2") &&
+          !pending.has("old-1") &&
+          !pending.has("old-2"),
       );
       check(
         "#13 旧 socket close 不伤新 socket pending",
@@ -143,14 +194,21 @@ try {
   if (runtime?.retryChatAttachments) {
     let id = 0;
     const attachments = runtime.retryChatAttachments(
-      ["data:image/png;base64,QUJD", "data:image/jpeg;base64,REVG", "https://example.com/not-embedded.png"],
+      [
+        "data:image/png;base64,QUJD",
+        "data:image/jpeg;base64,REVG",
+        "https://example.com/not-embedded.png",
+      ],
       () => `retry-id-${++id}`,
     );
     check(
       "#15 重试图片转换为 ChatAttachment 且保留 MIME/dataUrl",
       attachments.length === 2 &&
-        attachments[0].id === "retry-id-1" && attachments[0].mimeType === "image/png" && attachments[0].dataUrl === "data:image/png;base64,QUJD" &&
-        attachments[1].name.endsWith(".jpg") && attachments[1].mimeType === "image/jpeg",
+        attachments[0].id === "retry-id-1" &&
+        attachments[0].mimeType === "image/png" &&
+        attachments[0].dataUrl === "data:image/png;base64,QUJD" &&
+        attachments[1].name.endsWith(".jpg") &&
+        attachments[1].mimeType === "image/jpeg",
     );
   } else {
     check("#15 重试图片转换为 ChatAttachment 且保留 MIME/dataUrl", false);
@@ -158,35 +216,67 @@ try {
 
   // #16：稳定基础身份还必须在同级列表内消歧；局部 occurrence 不能受其它身份的 prepend 影响。
   if (runtime?.keyedChatMessages && runtime?.keyedChatGroups && runtime?.keyedChatChildren) {
-    const identified = { id: "message-42", role: "user", ts: 100, parts: [{ type: "text", text: "hello" }] };
-    const anonymous = { role: "assistant", ts: 200, model: "m", parts: [{ type: "text", text: "answer" }] };
+    const identified = {
+      id: "message-42",
+      role: "user",
+      ts: 100,
+      parts: [{ type: "text", text: "hello" }],
+    };
+    const anonymous = {
+      role: "assistant",
+      ts: 200,
+      model: "m",
+      parts: [{ type: "text", text: "answer" }],
+    };
     const anonymousClone = { ...anonymous, parts: anonymous.parts.map((part) => ({ ...part })) };
     const divider = { role: "system", parts: [], divider: { sealedAt: 50, fromReset: true } };
     const pendingA = { role: "assistant", pending: true, parts: [{ type: "text", text: "" }] };
     const pendingB = { role: "assistant", pending: true, parts: [{ type: "text", text: "" }] };
     const pendingKeys = runtime.keyedChatMessages([pendingA, pendingB]).map((entry) => entry.key);
     check("#16 两个 distinct pending message 同级 key 唯一", new Set(pendingKeys).size === 2);
-    const liveBefore = runtime.keyedChatChildren(pendingA, "part", [{ type: "text", text: "first" }]);
+    const liveBefore = runtime.keyedChatChildren(pendingA, "part", [
+      { type: "text", text: "first" },
+    ]);
     const liveAfter = runtime.keyedChatChildren(pendingA, "part", [
       { type: "plan", planEntries: [{ content: "work", status: "pending" }] },
       { type: "thinking", text: "reasoning" },
       { type: "toolCall", toolName: "read" },
       { type: "text", text: "first, then more text" },
     ]);
-    check("流式文字增长、前插计划/思考/工具都不改文字节点 identity", liveBefore[0].key === liveAfter[3].key);
+    check(
+      "流式文字增长、前插计划/思考/工具都不改文字节点 identity",
+      liveBefore[0].key === liveAfter[3].key,
+    );
     const liveChanged = runtime.keyedChatChildren(pendingA, "part", [
       { type: "plan", planEntries: [{ content: "work", status: "completed" }] },
       { type: "thinking", text: "reasoning continues" },
       { type: "toolResult", toolName: "read", text: "done" },
       { type: "text", text: "first, then more text" },
     ]);
-    check("流式计划/思考更新保留各自 identity", liveAfter[0].key === liveChanged[0].key && liveAfter[1].key === liveChanged[1].key);
-    const repeatedLive = runtime.keyedChatChildren(pendingA, "part", [{ type: "text", text: "a" }, { type: "text", text: "b" }]);
-    check("同类型流式 part 仍按 occurrence 消歧", new Set(repeatedLive.map((entry) => entry.key)).size === 2);
+    check(
+      "流式计划/思考更新保留各自 identity",
+      liveAfter[0].key === liveChanged[0].key && liveAfter[1].key === liveChanged[1].key,
+    );
+    const repeatedLive = runtime.keyedChatChildren(pendingA, "part", [
+      { type: "text", text: "a" },
+      { type: "text", text: "b" },
+    ]);
+    check(
+      "同类型流式 part 仍按 occurrence 消歧",
+      new Set(repeatedLive.map((entry) => entry.key)).size === 2,
+    );
 
-    const anonymousBefore = runtime.keyedChatMessages([anonymous, anonymousClone]).map((entry) => entry.key);
-    const prependedAnonymous = { ...anonymous, parts: anonymous.parts.map((part) => ({ ...part })) };
-    const anonymousAfter = runtime.keyedChatMessages([prependedAnonymous, anonymous, anonymousClone]).slice(1).map((entry) => entry.key);
+    const anonymousBefore = runtime
+      .keyedChatMessages([anonymous, anonymousClone])
+      .map((entry) => entry.key);
+    const prependedAnonymous = {
+      ...anonymous,
+      parts: anonymous.parts.map((part) => ({ ...part })),
+    };
+    const anonymousAfter = runtime
+      .keyedChatMessages([prependedAnonymous, anonymous, anonymousClone])
+      .slice(1)
+      .map((entry) => entry.key);
     check(
       "#16 同内容同时间匿名 message 同级唯一且 prepend 后 identity 不变",
       new Set(anonymousBefore).size === 2 && isDeepEqual(anonymousAfter, anonymousBefore),
@@ -197,7 +287,10 @@ try {
     const archiveGroup = { role: "system", msgs: [divider] };
     const prependedSameGroup = { role: "assistant", msgs: [prependedAnonymous] };
     const groupKeysBefore = runtime.keyedChatGroups([groupA, groupB]).map((entry) => entry.key);
-    const groupKeysAfter = runtime.keyedChatGroups([archiveGroup, prependedSameGroup, groupA, groupB]).slice(2).map((entry) => entry.key);
+    const groupKeysAfter = runtime
+      .keyedChatGroups([archiveGroup, prependedSameGroup, groupA, groupB])
+      .slice(2)
+      .map((entry) => entry.key);
     check(
       "#16 相同匿名 group 同级唯一且归档 prepend 不改旧 key",
       new Set(groupKeysBefore).size === 2 && isDeepEqual(groupKeysAfter, groupKeysBefore),
@@ -207,7 +300,10 @@ try {
     const duplicatePlan = { content: "same plan", status: "pending" };
     const childCases = [
       runtime.keyedChatChildren(anonymous, "part", [duplicatePart, { ...duplicatePart }]),
-      runtime.keyedChatChildren(anonymous, "image", ["data:image/png;base64,QUJD", "data:image/png;base64,QUJD"]),
+      runtime.keyedChatChildren(anonymous, "image", [
+        "data:image/png;base64,QUJD",
+        "data:image/png;base64,QUJD",
+      ]),
       runtime.keyedChatChildren(anonymous, "plan-entry", [duplicatePlan, { ...duplicatePlan }]),
       runtime.keyedChatChildren(anonymous, "quote", ["same quote", "same quote"]),
       runtime.keyedChatChildren(anonymous, "media", ["/__media/same.png", "/__media/same.png"]),
@@ -216,7 +312,10 @@ try {
       "#16 重复 part/image/plan-entry/quote/media 的同级 key 均唯一",
       childCases.every((entries) => entries.length === 2 && entries[0].key !== entries[1].key),
     );
-    check("#16 message id 仍优先成为渲染身份", runtime.keyedChatMessages([identified])[0]?.key.includes("message-42"));
+    check(
+      "#16 message id 仍优先成为渲染身份",
+      runtime.keyedChatMessages([identified])[0]?.key.includes("message-42"),
+    );
   } else {
     check("#16 两个 distinct pending message 同级 key 唯一", false);
     check("#16 同内容同时间匿名 message 同级唯一且 prepend 后 identity 不变", false);
@@ -230,55 +329,83 @@ try {
 
 const fetchSessionsStart = chatSource.indexOf("const fetchAllSessions =");
 const fetchSessionsEnd = chatSource.indexOf("const refreshSessions =", fetchSessionsStart);
-const fetchSessionsSource = fetchSessionsStart >= 0 && fetchSessionsEnd > fetchSessionsStart
-  ? chatSource.slice(fetchSessionsStart, fetchSessionsEnd)
-  : "";
+const fetchSessionsSource =
+  fetchSessionsStart >= 0 && fetchSessionsEnd > fetchSessionsStart
+    ? chatSource.slice(fetchSessionsStart, fetchSessionsEnd)
+    : "";
 check(
   "BUG-019 sessions fetch 返回无副作用 snapshot",
   /Promise<SessionListSnapshot>/.test(fetchSessionsSource) &&
-    !/setDefaultCtxTokens\(|degradedBackendsRef\.current\s*=|commitSessions\(/.test(fetchSessionsSource),
+    !/setDefaultCtxTokens\(|degradedBackendsRef\.current\s*=|commitSessions\(/.test(
+      fetchSessionsSource,
+    ),
 );
-check("BUG-019 所有 session 列表提交收口到 refreshSessions", !/fetchAllSessions\(\)\s*\.then\(\(all\)\s*=>\s*commitSessions/.test(chatSource) && /const refreshSessions = useCallback/.test(chatSource));
+check(
+  "BUG-019 所有 session 列表提交收口到 refreshSessions",
+  !/fetchAllSessions\(\)\s*\.then\(\(all\)\s*=>\s*commitSessions/.test(chatSource) &&
+    /const refreshSessions = useCallback/.test(chatSource),
+);
 
 // 组件闭包接线：helper 必须接到真实 socket/send/compact/retry/render 路径。
 check(
   "#12 ChatPage 建立新 WebSocket 时清实时轮次残留",
-  /clearLiveTurnState\(liveToolsRef\.current,\s*pendingThinkingRef\.current,\s*pendingPlanRef\.current\);[\s\S]{0,220}new WebSocket/.test(chatSource),
+  /clearLiveTurnState\(liveToolsRef\.current,\s*pendingThinkingRef\.current,\s*pendingPlanRef\.current\);[\s\S]{0,220}new WebSocket/.test(
+    chatSource,
+  ),
 );
 check(
   "#12 主动发送前仍保留按 session 清理",
-  /liveToolsRef\.current\.delete\(key\)[\s\S]{0,140}pendingThinkingRef\.current\.delete\(key\)[\s\S]{0,140}pendingPlanRef\.current\.delete\(key\)/.test(chatSource),
+  /liveToolsRef\.current\.delete\(key\)[\s\S]{0,140}pendingThinkingRef\.current\.delete\(key\)[\s\S]{0,140}pendingPlanRef\.current\.delete\(key\)/.test(
+    chatSource,
+  ),
 );
 const closeStart = chatSource.indexOf("ws.onclose =");
 const closeEnd = chatSource.indexOf("ws.onerror =", closeStart);
-const closeSource = closeStart >= 0 && closeEnd > closeStart ? chatSource.slice(closeStart, closeEnd) : "";
+const closeSource =
+  closeStart >= 0 && closeEnd > closeStart ? chatSource.slice(closeStart, closeEnd) : "";
 check(
   "#13 onclose 结算所属 socket RPC 且 stale close 有身份守卫",
   closeSource.includes("rejectPendingRpcForSocket(pending.current, ws") &&
     closeSource.includes("if (wsRef.current !== ws) return") &&
-    closeSource.indexOf("if (wsRef.current !== ws) return") < closeSource.indexOf("setConnected(false)"),
+    closeSource.indexOf("if (wsRef.current !== ws) return") <
+      closeSource.indexOf("setConnected(false)"),
 );
-check("#13 RPC response 使用 takePendingRpc 清 timeout", /takePendingRpc\(pending\.current,\s*String\(f\.id\),\s*ws\)/.test(chatSource));
-check("#14 dispatchSlash 使用 args 构造 compact 参数", /send\("sessions\.compact",\s*buildCompactParams\(key,\s*args\)\)/.test(chatSource));
+check(
+  "#13 RPC response 使用 takePendingRpc 清 timeout",
+  /takePendingRpc\(pending\.current,\s*String\(f\.id\),\s*ws\)/.test(chatSource),
+);
+check(
+  "#14 dispatchSlash 使用 args 构造 compact 参数",
+  /send\("sessions\.compact",\s*buildCompactParams\(key,\s*args\)\)/.test(chatSource),
+);
 check(
   "#15 retryErrorGroup 同时重发原文本与转换后附件",
-  /const atts\s*=\s*retryChatAttachments\(m\.images\s*\?\?\s*\[\]\)[\s\S]{0,180}sendChatMessage\(txt,\s*atts\)/.test(chatSource),
+  /const atts\s*=\s*retryChatAttachments\(m\.images\s*\?\?\s*\[\]\)[\s\S]{0,180}sendChatMessage\(txt,\s*atts\)/.test(
+    chatSource,
+  ),
 );
 const threadStart = chatSource.indexOf("function ChatThreadView(");
 const threadEnd = chatSource.indexOf("\n}\n", threadStart);
-const threadSource = threadStart >= 0 && threadEnd > threadStart ? chatSource.slice(threadStart, threadEnd) : "";
+const threadSource =
+  threadStart >= 0 && threadEnd > threadStart ? chatSource.slice(threadStart, threadEnd) : "";
 check(
   "#16 普通线程 group/reset/message/part/image 不再使用裸数组下标 key",
   /messages:\s*keyedChatMessages\(group\.item\.msgs\)/.test(chatSource) &&
     /parts:\s*keyedChatChildren\(message\.item, "part", message\.item\.parts\)/.test(chatSource) &&
-    threadSource.includes("keyedMessages.map") && threadSource.includes("keyedParts.map") &&
-    threadSource.includes("keyedImages.map") && threadSource.includes("keyedFiles.map") &&
-    !/key=\{(?:gi|mi|pi|ii|ei|qi)\}/.test(threadSource) && !/`\$\{mi\}-\$\{pi\}`/.test(threadSource),
+    threadSource.includes("keyedMessages.map") &&
+    threadSource.includes("keyedParts.map") &&
+    threadSource.includes("keyedImages.map") &&
+    threadSource.includes("keyedFiles.map") &&
+    !/key=\{(?:gi|mi|pi|ii|ei|qi)\}/.test(threadSource) &&
+    !/`\$\{mi\}-\$\{pi\}`/.test(threadSource),
 );
 check(
   "#16 普通与沉浸 shownGroups 共用同一组同级唯一身份",
-  /const keyedShownGroups\s*=\s*useMemo\(\(\)\s*=>\s*keyedChatGroups\(shownGroups\)/.test(chatSource) &&
-    /id:\s*groupRenderKey/.test(chatSource) && !/last\?\.id\s*\|\|\s*`g\$\{i\}`/.test(chatSource),
+  /const keyedShownGroups\s*=\s*useMemo\(\(\)\s*=>\s*keyedChatGroups\(shownGroups\)/.test(
+    chatSource,
+  ) &&
+    /id:\s*groupRenderKey/.test(chatSource) &&
+    !/last\?\.id\s*\|\|\s*`g\$\{i\}`/.test(chatSource),
 );
 
 const failed = results.filter((result) => !result.ok);

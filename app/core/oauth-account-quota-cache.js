@@ -1,7 +1,11 @@
 "use strict";
 
 const path = require("node:path");
-const { atomicWritePrivateFile, readPrivateFile, recoverInterruptedPrivateFile } = require("../agent-service/private-file");
+const {
+  atomicWritePrivateFile,
+  readPrivateFile,
+  recoverInterruptedPrivateFile,
+} = require("../agent-service/private-file");
 const { validQuotaScope, validQuotaSnapshot } = require("./oauth-account-quota");
 
 const MAX_ENTRIES = 64;
@@ -15,17 +19,30 @@ function createOAuthAccountQuotaCache({ trustedRoot, directory = "ui-state" }) {
   try {
     recoverInterruptedPrivateFile(file, { trustedRoot });
     const saved = JSON.parse(readPrivateFile(file, { maxBytes: MAX_BYTES }).toString("utf8"));
-    if (saved?.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= MAX_ENTRIES) {
+    if (
+      saved?.version === 1 &&
+      Array.isArray(saved.entries) &&
+      saved.entries.length <= MAX_ENTRIES
+    ) {
       for (const entry of saved.entries) {
         if (!Array.isArray(entry) || entry.length !== 3) continue;
         const [backend, provider, quota] = entry;
-        if (typeof backend === "string" && SLOT_ID.test(backend) && typeof provider === "string" && SLOT_ID.test(provider)
-          && validQuotaSnapshot(quota) && quota.status === "available" && validQuotaScope(quota.quotaScope)) {
+        if (
+          typeof backend === "string" &&
+          SLOT_ID.test(backend) &&
+          typeof provider === "string" &&
+          SLOT_ID.test(provider) &&
+          validQuotaSnapshot(quota) &&
+          quota.status === "available" &&
+          validQuotaScope(quota.quotaScope)
+        ) {
           snapshots.set(slotKey(backend, provider), quota);
         }
       }
     }
-  } catch { /* This cache can be rebuilt from successful reads. */ }
+  } catch {
+    /* This cache can be rebuilt from successful reads. */
+  }
 
   const accounts = new Map();
   let sequence = 0;
@@ -37,7 +54,9 @@ function createOAuthAccountQuotaCache({ trustedRoot, directory = "ui-state" }) {
       const entries = [...snapshots].map(([key, quota]) => [...JSON.parse(key), quota]);
       atomicWritePrivateFile(file, JSON.stringify({ version: 1, entries }), { trustedRoot });
       dirty = false;
-    } catch { /* Keep serving live quotas if local storage is unavailable. */ }
+    } catch {
+      /* Keep serving live quotas if local storage is unavailable. */
+    }
   }
 
   // Order identity observations by request start. A late reply must not restore
@@ -49,29 +68,43 @@ function createOAuthAccountQuotaCache({ trustedRoot, directory = "ui-state" }) {
     }
     const saved = snapshots.get(key);
     const changed = (before && before.scope !== scope) || (saved && saved.quotaScope !== scope);
-    const state = { scope, observedAt: order, changedAt: changed ? order : before?.changedAt ?? 0,
-      savedAt: changed ? 0 : before?.savedAt ?? 0 };
+    const state = {
+      scope,
+      observedAt: order,
+      changedAt: changed ? order : (before?.changedAt ?? 0),
+      savedAt: changed ? 0 : (before?.savedAt ?? 0),
+    };
     accounts.set(key, state);
     if (saved && saved.quotaScope !== scope) dirty = snapshots.delete(key);
     return state;
   }
 
   return {
-    begin() { return ++sequence; },
+    begin() {
+      return ++sequence;
+    },
     attach(backend, inventory, order) {
       if (!Array.isArray(inventory?.providers)) return inventory;
-      const providers = inventory.providers.map(provider => {
+      const providers = inventory.providers.map((provider) => {
         const status = provider?.status;
         if (!provider?.id || !status || status.error || status.verification) return provider;
         const key = slotKey(backend, provider.id);
         if (provider.connection?.enabled === false) return provider;
-        if ((status.loggedIn === false || provider.quotaScope === null)
-          && (provider.canReadQuota || accounts.has(key) || snapshots.has(key))) {
+        if (
+          (status.loggedIn === false || provider.quotaScope === null) &&
+          (provider.canReadQuota || accounts.has(key) || snapshots.has(key))
+        ) {
           observe(key, null, order);
           return provider;
         }
-        if (!provider.canReadQuota || !status.loggedIn || !validQuotaScope(provider.quotaScope) || !observe(key, provider.quotaScope, order)
-          || (status.expiresAt && !(Date.parse(status.expiresAt) > Date.now()))) return provider;
+        if (
+          !provider.canReadQuota ||
+          !status.loggedIn ||
+          !validQuotaScope(provider.quotaScope) ||
+          !observe(key, provider.quotaScope, order) ||
+          (status.expiresAt && !(Date.parse(status.expiresAt) > Date.now()))
+        )
+          return provider;
         const cachedQuota = snapshots.get(key);
         return cachedQuota ? { ...provider, cachedQuota } : provider;
       });

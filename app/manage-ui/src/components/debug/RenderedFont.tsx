@@ -38,7 +38,9 @@ function detect(stack: string[], sample: string): string {
   const baselines = ["monospace", "serif"];
   for (const fam of stack) {
     if (GENERIC.test(fam)) return fam;
-    const present = baselines.some((b) => measure(`32px "${fam}", ${b}`, sample) !== measure(`32px ${b}`, sample));
+    const present = baselines.some(
+      (b) => measure(`32px "${fam}", ${b}`, sample) !== measure(`32px ${b}`, sample),
+    );
     if (present) return fam;
   }
   return stack[0] || "";
@@ -63,7 +65,11 @@ export function RenderedFont({ el, t }: { el: HTMLElement; t: TFunction }) {
   return (
     <div className={styles.row} title={t("debug.renderedFontHint")}>
       <span className={styles.rowLabel}>{t("debug.renderedFont")}</span>
-      <code className={fellThrough ? `${styles.renderedFont} ${styles.renderedFontWarn}` : styles.renderedFont}>
+      <code
+        className={
+          fellThrough ? `${styles.renderedFont} ${styles.renderedFontWarn}` : styles.renderedFont
+        }
+      >
         {rendered}
         {fellThrough ? ` ${t("debug.fontFellThrough")}` : ""}
       </code>

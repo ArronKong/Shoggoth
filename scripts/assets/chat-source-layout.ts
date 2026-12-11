@@ -377,7 +377,10 @@ function saveSessionPreview(
     return;
   }
   cache[key] = { text: preview, ts: timestamp || Date.now(), lastMsgAt: nextLastMsgAt };
-  writeJsonStorage(SESSION_PREVIEW_STORAGE_KEY, prunePreviewCache(cache, PREVIEW_CACHE_MAX_ENTRIES));
+  writeJsonStorage(
+    SESSION_PREVIEW_STORAGE_KEY,
+    prunePreviewCache(cache, PREVIEW_CACHE_MAX_ENTRIES),
+  );
 }
 
 function cachedLastMsgAt(sessionKey: string): number {
@@ -438,7 +441,9 @@ function mergeFullHistoryIntoSessionsResult(state: AppViewState): void {
   if (!state.sessionsResult || !allSessionsCache?.length) {
     return;
   }
-  const existing = Array.isArray(state.sessionsResult.sessions) ? state.sessionsResult.sessions : [];
+  const existing = Array.isArray(state.sessionsResult.sessions)
+    ? state.sessionsResult.sessions
+    : [];
   const existingKeys = new Set(existing.map((session) => session.key));
   const agentIds = new Set<string>();
   const activeAgentId = resolveActiveAgentId(state);
@@ -531,7 +536,11 @@ function findLatestSessionForAgent(state: AppViewState, agentId: string): Gatewa
   if (!sessions.length) {
     return null;
   }
-  return sessions.toSorted((left, right) => effectiveSessionTime(right) - effectiveSessionTime(left))[0] ?? null;
+  return (
+    sessions.toSorted(
+      (left, right) => effectiveSessionTime(right) - effectiveSessionTime(left),
+    )[0] ?? null
+  );
 }
 
 function isValidSessionForAgent(state: AppViewState, sessionKey: string, agentId: string): boolean {
@@ -565,7 +574,11 @@ function trackSourceSession(state: AppViewState): void {
   }
 }
 
-function ensureSessionMessagePreview(state: AppViewState, sessionKey: string, updatedAt: number): void {
+function ensureSessionMessagePreview(
+  state: AppViewState,
+  sessionKey: string,
+  updatedAt: number,
+): void {
   const key = String(sessionKey || "").trim();
   if (!key || historyPreviewPending.has(key)) {
     return;
@@ -625,7 +638,9 @@ function getAgentActivity(
     const remembered = resolveSessionForAgent(state, agentId);
     chosen =
       sessions.find((session) => session.key === remembered) ??
-      sessions.toSorted((left, right) => effectiveSessionTime(right) - effectiveSessionTime(left))[0];
+      sessions.toSorted(
+        (left, right) => effectiveSessionTime(right) - effectiveSessionTime(left),
+      )[0];
   }
   const key = chosen?.key ?? defaultSessionKeyForAgent(agentId);
   return {
@@ -750,7 +765,9 @@ function handleAgentListKeydown(event: KeyboardEvent): void {
     return;
   }
   const host = event.currentTarget as HTMLElement | null;
-  const buttons = Array.from(host?.querySelectorAll<HTMLButtonElement>(".chat-agent-list__item") ?? []);
+  const buttons = Array.from(
+    host?.querySelectorAll<HTMLButtonElement>(".chat-agent-list__item") ?? [],
+  );
   const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
   if (event.key === "Enter" || event.key === " ") {
     if (document.activeElement && buttons.includes(document.activeElement as HTMLButtonElement)) {
@@ -879,7 +896,9 @@ function onAvatarFileInputChange(event: Event): void {
     })
     .catch((error: unknown) => {
       console.warn("[chat-source-layout] avatar upload failed", error);
-      window.alert(`Avatar upload failed: ${error instanceof Error ? error.message : String(error)}`);
+      window.alert(
+        `Avatar upload failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
 }
 
@@ -948,7 +967,9 @@ function formatMessageTime(timestamp: number): string {
 }
 
 function truncatePreview(text: string, maxLength = 72): string {
-  const normalized = String(text || "").replace(/\s+/g, " ").trim();
+  const normalized = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!normalized) {
     return "";
   }
@@ -1009,7 +1030,9 @@ function pickLastMessage(messages: unknown[]): { text: string; at: number } {
       continue;
     }
     const record = message as Record<string, unknown>;
-    const role = String(record.role || "").trim().toLowerCase();
+    const role = String(record.role || "")
+      .trim()
+      .toLowerCase();
     if (role !== "user" && role !== "assistant") {
       continue;
     }

@@ -11,9 +11,9 @@ let mapper;
 let moduleLoadError = null;
 try {
   history = require(path.join(ROOT, "app", "agent-service", "codex-chat-history.js"));
-  const { CodexSchemaContract } = require(path.join(
-    ROOT, "app", "agent-service", "codex-schema-contract.js",
-  ));
+  const { CodexSchemaContract } = require(
+    path.join(ROOT, "app", "agent-service", "codex-schema-contract.js"),
+  );
   schemaContract = new CodexSchemaContract({ repoRoot: ROOT });
   mapper = history.createCodexChatHistoryMapper({
     schemaContract,
@@ -24,7 +24,9 @@ try {
 }
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fullThread(turns) {
   return {
@@ -63,30 +65,59 @@ function validated(response) {
 }
 
 test("Codex Desktop 结构化提问回答显示问题和回答，不显示传输 JSON", () => {
-  const replies = [{ questionItemId: '["request_user_input_async","call-fixture",0]',
-    question: "这份页面希望聚焦哪个范围？", answer: "Shoggoth 记忆系统（沿用九章目录）" },
-  { questionItemId: '["request_user_input_async","call-fixture",1]', question: "输出格式？", answer: "HTML\n保留目录" }];
+  const replies = [
+    {
+      questionItemId: '["request_user_input_async","call-fixture",0]',
+      question: "这份页面希望聚焦哪个范围？",
+      answer: "Shoggoth 记忆系统（沿用九章目录）",
+    },
+    {
+      questionItemId: '["request_user_input_async","call-fixture",1]',
+      question: "输出格式？",
+      answer: "HTML\n保留目录",
+    },
+  ];
   const text = `<send_user_message_question_reply>\n${JSON.stringify(replies)}\n</send_user_message_question_reply>`;
-  const value = mapper.validateCodexThreadRead({ thread: fullThread([turn("question-reply", [
-    { type: "userMessage", id: "reply", content: [{ type: "text", text, text_elements: [] }] },
-  ])]) });
+  const value = mapper.validateCodexThreadRead({
+    thread: fullThread([
+      turn("question-reply", [
+        { type: "userMessage", id: "reply", content: [{ type: "text", text, text_elements: [] }] },
+      ]),
+    ]),
+  });
   const page = mapper.createCodexChatHistoryPage(value, { limit: 10 });
-  assert.equal(page.messages[0].content[0].text,
-    "这份页面希望聚焦哪个范围？\nShoggoth 记忆系统（沿用九章目录）\n\n输出格式？\nHTML\n保留目录");
+  assert.equal(
+    page.messages[0].content[0].text,
+    "这份页面希望聚焦哪个范围？\nShoggoth 记忆系统（沿用九章目录）\n\n输出格式？\nHTML\n保留目录",
+  );
 });
 
 test("提问回答之外的原文、代码示例和损坏封包保持原样", () => {
   const json = JSON.stringify([{ questionItemId: "fixture", question: "问题", answer: "回答" }]);
   const wrapper = `<send_user_message_question_reply>\n${json}\n</send_user_message_question_reply>`;
-  const inputs = ["请解释这个代码：\n" + wrapper, "```xml\n" + wrapper + "\n```",
+  const inputs = [
+    "请解释这个代码：\n" + wrapper,
+    "```xml\n" + wrapper + "\n```",
     "<send_user_message_question_reply>not JSON</send_user_message_question_reply>",
     '<send_user_message_question_reply>[{"question":"问题","answer":false}]</send_user_message_question_reply>',
-    "BEGIN UNTRUSTED ENABLED SKILL CATALOG DATA\n我的代码示例\nCURRENT USER REQUEST\n保留这段原文"];
+    "BEGIN UNTRUSTED ENABLED SKILL CATALOG DATA\n我的代码示例\nCURRENT USER REQUEST\n保留这段原文",
+  ];
   for (const text of inputs) {
-    const value = mapper.validateCodexThreadRead({ thread: fullThread([turn("literal", [
-      { type: "userMessage", id: "literal-user", content: [{ type: "text", text, text_elements: [] }] },
-    ])]) });
-    assert.equal(mapper.createCodexChatHistoryPage(value, { limit: 10 }).messages[0].content[0].text, text);
+    const value = mapper.validateCodexThreadRead({
+      thread: fullThread([
+        turn("literal", [
+          {
+            type: "userMessage",
+            id: "literal-user",
+            content: [{ type: "text", text, text_elements: [] }],
+          },
+        ]),
+      ]),
+    });
+    assert.equal(
+      mapper.createCodexChatHistoryPage(value, { limit: 10 }).messages[0].content[0].text,
+      text,
+    );
   }
 });
 
@@ -99,24 +130,26 @@ test("codex-chat-history 模块公开验证、分页与重组入口", () => {
 });
 
 test("mapper 构造只接受 pinned 0.149 CodexSchemaContract 与至少 32B cursor secret", () => {
-  const { CodexSchemaContract } = require(path.join(
-    ROOT, "app", "agent-service", "codex-schema-contract.js",
-  ));
+  const { CodexSchemaContract } = require(
+    path.join(ROOT, "app", "agent-service", "codex-schema-contract.js"),
+  );
   const contract = new CodexSchemaContract({ repoRoot: ROOT });
   assert.equal(typeof history.createCodexChatHistoryMapper, "function");
   assert.throws(
-    () => history.createCodexChatHistoryMapper({
-      schemaContract: { version: "0.170.0", validateResponse() {} },
-      cursorSecret: Buffer.alloc(32, 1),
-    }),
+    () =>
+      history.createCodexChatHistoryMapper({
+        schemaContract: { version: "0.170.0", validateResponse() {} },
+        cursorSecret: Buffer.alloc(32, 1),
+      }),
     (error) => error.code === "CODEX_HISTORY_VALIDATOR_REQUIRED",
   );
   const forgedContract = Object.assign(Object.create(CodexSchemaContract.prototype), contract);
   assert.throws(
-    () => history.createCodexChatHistoryMapper({
-      schemaContract: forgedContract,
-      cursorSecret: Buffer.alloc(32, 1),
-    }),
+    () =>
+      history.createCodexChatHistoryMapper({
+        schemaContract: forgedContract,
+        cursorSecret: Buffer.alloc(32, 1),
+      }),
     (error) => error.code === "CODEX_HISTORY_VALIDATOR_REQUIRED",
   );
   const patchedContract = new CodexSchemaContract({ repoRoot: ROOT });
@@ -127,16 +160,23 @@ test("mapper 构造只接受 pinned 0.149 CodexSchemaContract 与至少 32B curs
     writable: true,
   });
   assert.throws(
-    () => history.createCodexChatHistoryMapper({
-      schemaContract: patchedContract,
-      cursorSecret: Buffer.alloc(32, 1),
-    }),
+    () =>
+      history.createCodexChatHistoryMapper({
+        schemaContract: patchedContract,
+        cursorSecret: Buffer.alloc(32, 1),
+      }),
     (error) => error.code === "CODEX_HISTORY_VALIDATOR_REQUIRED",
   );
   for (const mutate of [
-    (value) => { value.operations = {}; },
-    (value) => { value.serverRequests = {}; },
-    (value) => { value.v2Schema.definitions.ThreadReadResponse = true; },
+    (value) => {
+      value.operations = {};
+    },
+    (value) => {
+      value.serverRequests = {};
+    },
+    (value) => {
+      value.v2Schema.definitions.ThreadReadResponse = true;
+    },
     (value) => {
       value.operations = Object.freeze({
         ...value.operations,
@@ -160,18 +200,20 @@ test("mapper 构造只接受 pinned 0.149 CodexSchemaContract 与至少 32B curs
     const tamperedContract = new CodexSchemaContract({ repoRoot: ROOT });
     mutate(tamperedContract);
     assert.throws(
-      () => history.createCodexChatHistoryMapper({
-        schemaContract: tamperedContract,
-        cursorSecret: Buffer.alloc(32, 1),
-      }),
+      () =>
+        history.createCodexChatHistoryMapper({
+          schemaContract: tamperedContract,
+          cursorSecret: Buffer.alloc(32, 1),
+        }),
       (error) => error.code === "CODEX_HISTORY_VALIDATOR_REQUIRED",
     );
   }
   assert.throws(
-    () => history.createCodexChatHistoryMapper({
-      schemaContract: contract,
-      cursorSecret: Buffer.alloc(31, 1),
-    }),
+    () =>
+      history.createCodexChatHistoryMapper({
+        schemaContract: contract,
+        cursorSecret: Buffer.alloc(31, 1),
+      }),
     (error) => error.code === "CODEX_HISTORY_CURSOR_SECRET_INVALID",
   );
   const mapper = history.createCodexChatHistoryMapper({
@@ -191,9 +233,10 @@ test("mapper 构造只接受 pinned 0.149 CodexSchemaContract 与至少 32B curs
   const capturedMapper = history.createCodexChatHistoryMapper(mutableOptions);
   mutableOptions.schemaContract = { version: "0.170.0", validateResponse() {} };
   assert.throws(
-    () => capturedMapper.validateCodexThreadRead({
-      thread: { id: "invalid", modelProvider: "openai", turns: [] },
-    }),
+    () =>
+      capturedMapper.validateCodexThreadRead({
+        thread: { id: "invalid", modelProvider: "openai", turns: [] },
+      }),
     (error) => error.code === "CODEX_SCHEMA_ERROR",
   );
 
@@ -204,20 +247,24 @@ test("mapper 构造只接受 pinned 0.149 CodexSchemaContract 与至少 32B curs
   });
   assert.equal(Object.isFrozen(postMutatedContract), true);
   assert.equal(Object.isFrozen(postMutatedContract.v2Schema), true);
-  assert.equal(Reflect.set(postMutatedContract, "validateResponse", () => {}), false);
+  assert.equal(
+    Reflect.set(postMutatedContract, "validateResponse", () => {}),
+    false,
+  );
   assert.equal(Reflect.set(postMutatedContract, "operations", {}), false);
   assert.throws(
-    () => postMutationMapper.validateCodexThreadRead({
-      thread: { id: "invalid", modelProvider: "openai", turns: [] },
-    }),
+    () =>
+      postMutationMapper.validateCodexThreadRead({
+        thread: { id: "invalid", modelProvider: "openai", turns: [] },
+      }),
     (error) => error.code === "CODEX_SCHEMA_ERROR",
   );
 });
 
 test("schema validator 原型在 factory 前与 mapper 创建后都不能被替换绕过", () => {
-  const { CodexSchemaContract } = require(path.join(
-    ROOT, "app", "agent-service", "codex-schema-contract.js",
-  ));
+  const { CodexSchemaContract } = require(
+    path.join(ROOT, "app", "agent-service", "codex-schema-contract.js"),
+  );
   const invalidResponse = {
     thread: { id: "invalid", modelProvider: "openai", turns: [] },
   };
@@ -269,22 +316,24 @@ test("schema validator 原型在 factory 前与 mapper 创建后都不能被替�
 
 test("仅映射经过 ThreadRead schema contract 验证且 itemsView=full 的不可变快照", () => {
   const response = {
-    thread: fullThread([turn("turn-1", [
-      {
-        type: "userMessage",
-        id: "user-1",
-        clientId: "client-1",
-        content: [{ type: "text", text: "hello", text_elements: [] }],
-      },
-      {
-        type: "agentMessage",
-        id: "agent-1",
-        text: "world",
-        phase: "final_answer",
-        memoryCitation: null,
-        delivery: null,
-      },
-    ])]),
+    thread: fullThread([
+      turn("turn-1", [
+        {
+          type: "userMessage",
+          id: "user-1",
+          clientId: "client-1",
+          content: [{ type: "text", text: "hello", text_elements: [] }],
+        },
+        {
+          type: "agentMessage",
+          id: "agent-1",
+          text: "world",
+          phase: "final_answer",
+          memoryCitation: null,
+          delivery: null,
+        },
+      ]),
+    ]),
   };
   assert.throws(
     () => mapper.createCodexChatHistoryPage(response, { cursor: null, limit: 10 }),
@@ -298,7 +347,10 @@ test("仅映射经过 ThreadRead schema contract 验证且 itemsView=full 的不
     model: "openai/gpt-5",
   });
   assert.equal(page.messages.length, 2);
-  assert.deepEqual(page.messages.map((message) => message.role), ["user", "assistant"]);
+  assert.deepEqual(
+    page.messages.map((message) => message.role),
+    ["user", "assistant"],
+  );
   assert.equal(page.messages[0].content[0].text, "hello");
   assert.equal(page.messages[1].content[0].text, "world");
   assert.equal(page.messages[1].timestamp, 101000);
@@ -319,11 +371,13 @@ test("仅映射经过 ThreadRead schema contract 验证且 itemsView=full 的不
 });
 
 test("0.149 schema 默认 itemsView 缺省时按 full 接受", () => {
-  const defaultedTurn = turn("turn-default-view", [{
-    type: "agentMessage",
-    id: "agent-default-view",
-    text: "schema default",
-  }]);
+  const defaultedTurn = turn("turn-default-view", [
+    {
+      type: "agentMessage",
+      id: "agent-default-view",
+      text: "schema default",
+    },
+  ]);
   delete defaultedTurn.itemsView;
   const handle = validated({ thread: fullThread([defaultedTurn]) }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 1 });
@@ -331,20 +385,26 @@ test("0.149 schema 默认 itemsView 缺省时按 full 接受", () => {
 });
 
 test("仅 federation operationId 映射为 inter-session provenance", () => {
-  const handle = validated({ thread: fullThread([
-    turn("turn-direct", [{
-      type: "userMessage",
-      id: "user-direct",
-      clientId: "direct-send-1",
-      content: [{ type: "text", text: "human input", text_elements: [] }],
-    }]),
-    turn("turn-federated", [{
-      type: "userMessage",
-      id: "user-federated",
-      clientId: "federation-send-tool-call-1",
-      content: [{ type: "text", text: "agent input", text_elements: [] }],
-    }]),
-  ]) }).value;
+  const handle = validated({
+    thread: fullThread([
+      turn("turn-direct", [
+        {
+          type: "userMessage",
+          id: "user-direct",
+          clientId: "direct-send-1",
+          content: [{ type: "text", text: "human input", text_elements: [] }],
+        },
+      ]),
+      turn("turn-federated", [
+        {
+          type: "userMessage",
+          id: "user-federated",
+          clientId: "federation-send-tool-call-1",
+          content: [{ type: "text", text: "agent input", text_elements: [] }],
+        },
+      ]),
+    ]),
+  }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 });
   assert.equal(Object.hasOwn(page.messages[0], "provenance"), false);
   assert.deepEqual(page.messages[1].provenance, {
@@ -354,10 +414,16 @@ test("仅 federation operationId 映射为 inter-session provenance", () => {
 });
 
 test("0.149 reasoning 缺省 summary/content 时归一为空数组", () => {
-  const handle = validated({ thread: fullThread([turn("turn-reasoning-defaults", [{
-    type: "reasoning",
-    id: "reasoning-defaults",
-  }])]) }).value;
+  const handle = validated({
+    thread: fullThread([
+      turn("turn-reasoning-defaults", [
+        {
+          type: "reasoning",
+          id: "reasoning-defaults",
+        },
+      ]),
+    ]),
+  }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 1 });
   assert.deepEqual(page.messages[0].content, []);
 });
@@ -389,46 +455,81 @@ test("0.149 tool 可选结果与 failure 缺省时使用稳定空值且不误报
   ];
   const handle = validated({ thread: fullThread([turn("turn-tool-defaults", items)]) }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 });
-  assert.deepEqual(page.messages.slice(0, 3).map((message) => ({
-    content: message.content[1].content,
-    isError: message.content[1].is_error,
-  })), [
-    { content: "", isError: false },
-    { content: "", isError: false },
-    { content: "", isError: false },
-  ]);
+  assert.deepEqual(
+    page.messages.slice(0, 3).map((message) => ({
+      content: message.content[1].content,
+      isError: message.content[1].is_error,
+    })),
+    [
+      { content: "", isError: false },
+      { content: "", isError: false },
+      { content: "", isError: false },
+    ],
+  );
   assert.equal(page.messages[3].content[1].content, "image-result");
   assert.equal(page.messages[3].content[1].is_error, false);
 });
 
 test("标准 MCP 错误在 completed 导入历史、持久化与实时 normalizer 中保持一致", () => {
-  const result = { content: [{ type: "text", text: "### Error\nTimeoutError: browserBackend.callTool: Timeout 5000ms exceeded." }],
-    structuredContent: { toolName: "browser_click", isError: true }, isError: true };
-  const item = { type: "mcpToolCall", id: "mcp-browser-error", server: "shoggoth", tool: "browser_tool_call",
-    status: "completed", arguments: {}, result, error: null };
+  const result = {
+    content: [
+      {
+        type: "text",
+        text: "### Error\nTimeoutError: browserBackend.callTool: Timeout 5000ms exceeded.",
+      },
+    ],
+    structuredContent: { toolName: "browser_click", isError: true },
+    isError: true,
+  };
+  const item = {
+    type: "mcpToolCall",
+    id: "mcp-browser-error",
+    server: "shoggoth",
+    tool: "browser_tool_call",
+    status: "completed",
+    arguments: {},
+    result,
+    error: null,
+  };
   const handle = validated({ thread: fullThread([turn("mcp-error-turn", [item])]) }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 });
-  const adapted = require("../app/agent-service/chat-history-adapter").adaptCodexChatHistoryPage(page, { runs: [] });
-  const fs = require("node:fs"), os = require("node:os");
+  const adapted = require("../app/agent-service/chat-history-adapter").adaptCodexChatHistoryPage(
+    page,
+    { runs: [] },
+  );
+  const fs = require("node:fs"),
+    os = require("node:os");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-mcp-history-import-")));
   const paths = require("../app/agent-service/paths").resolveServicePaths({
-    stateRoot: path.join(root, "state"), profileRoot: path.join(root, "profile"),
-    cacheRoot: path.join(root, "cache"), trustedRoot: root,
+    stateRoot: path.join(root, "state"),
+    profileRoot: path.join(root, "profile"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
   });
   const { TranscriptStore } = require("../app/agent-service/transcript-store");
   const store = new TranscriptStore({ paths });
   try {
     store.open();
-    store.importHistoryItems({ profileId: "profile-fixture", sessionId: "session-fixture", items: adapted.messages });
-    store.close(); store.open();
-    const imported = store.listEvents("profile-fixture", "session-fixture")[0].content.historyItem.payload.message;
+    store.importHistoryItems({
+      profileId: "profile-fixture",
+      sessionId: "session-fixture",
+      items: adapted.messages,
+    });
+    store.close();
+    store.open();
+    const imported = store.listEvents("profile-fixture", "session-fixture")[0].content.historyItem
+      .payload.message;
     assert.equal(imported.content[1].is_error, true);
     assert.deepEqual(JSON.parse(imported.content[1].content), result);
     const normalized = require("../app/agent-service/codex-event-normalizer").normalizeCodexEvent({
-      method: "item/completed", params: { threadId: "thread-1", turnId: "mcp-error-turn", item },
+      method: "item/completed",
+      params: { threadId: "thread-1", turnId: "mcp-error-turn", item },
     });
     assert.equal(normalized.tool.success, false);
-  } finally { store.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("MCP 导入历史只采用 envelope 顶层严格 true，不推断文本或业务字段", () => {
@@ -438,20 +539,35 @@ test("MCP 导入历史只采用 envelope 顶层严格 true，不推断文本或�
     { content: [], isError: "true" },
     { content: [], isError: 1 },
     { content: [], isError: null },
-    { content: [{ type: "text", text: '{"isError":true,"status":"failed"}' }], structuredContent: { isError: true } },
+    {
+      content: [{ type: "text", text: '{"isError":true,"status":"failed"}' }],
+      structuredContent: { isError: true },
+    },
     { content: [], isError: false, structuredContent: { isError: true, failedJobs: 1 } },
   ];
   for (const [index, result] of results.entries()) {
-    const item = { type: "mcpToolCall", id: `mcp-envelope-${index}`, server: "fixture", tool: "business_result",
-      status: "completed", arguments: {}, result, error: null };
+    const item = {
+      type: "mcpToolCall",
+      id: `mcp-envelope-${index}`,
+      server: "fixture",
+      tool: "business_result",
+      status: "completed",
+      arguments: {},
+      result,
+      error: null,
+    };
     const handle = validated({ thread: fullThread([turn("mcp-success-turn", [item])]) }).value;
     const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 });
-    const adapted = require("../app/agent-service/chat-history-adapter").adaptCodexChatHistoryPage(page, { runs: [] });
+    const adapted = require("../app/agent-service/chat-history-adapter").adaptCodexChatHistoryPage(
+      page,
+      { runs: [] },
+    );
     const imported = adapted.messages[0].payload.message.content[1];
     assert.equal(imported.is_error, false, `envelope variant ${index}`);
     assert.deepEqual(JSON.parse(imported.content), result);
     const normalized = require("../app/agent-service/codex-event-normalizer").normalizeCodexEvent({
-      method: "item/completed", params: { threadId: "thread-1", turnId: "mcp-success-turn", item },
+      method: "item/completed",
+      params: { threadId: "thread-1", turnId: "mcp-success-turn", item },
     });
     assert.notEqual(normalized.tool.success, false, `live envelope variant ${index}`);
   }
@@ -459,8 +575,17 @@ test("MCP 导入历史只采用 envelope 顶层严格 true，不推断文本或�
 
 test("MCP 明确的 native error 或 failed 状态不被 envelope false 覆盖", () => {
   for (const overrides of [{ status: "failed" }, { error: { message: "MCP connection failed" } }]) {
-    const item = { type: "mcpToolCall", id: "mcp-native-error", server: "fixture", tool: "read",
-      status: "completed", arguments: {}, result: { content: [], isError: false }, error: null, ...overrides };
+    const item = {
+      type: "mcpToolCall",
+      id: "mcp-native-error",
+      server: "fixture",
+      tool: "read",
+      status: "completed",
+      arguments: {},
+      result: { content: [], isError: false },
+      error: null,
+      ...overrides,
+    };
     const handle = validated({ thread: fullThread([turn("mcp-native-error-turn", [item])]) }).value;
     const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 });
     assert.equal(page.messages[0].content[1].is_error, true);
@@ -469,12 +594,20 @@ test("MCP 明确的 native error 或 failed 状态不被 envelope false 覆盖",
 
 test("成功生成的 Codex 图片以保存路径显示；失败和未完成的图片保持工具记录", () => {
   const items = ["completed", "failed", "inProgress"].map((status, index) => ({
-    type: "imageGeneration", id: `image-saved-${index}`, status, revisedPrompt: null,
-    result: "image-result", failure: null, savedPath: "/tmp/中文 图片(1).png",
+    type: "imageGeneration",
+    id: `image-saved-${index}`,
+    status,
+    revisedPrompt: null,
+    result: "image-result",
+    failure: null,
+    savedPath: "/tmp/中文 图片(1).png",
   }));
   const handle = validated({ thread: fullThread([turn("saved-images", items)]) }).value;
   const messages = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 }).messages;
-  assert.deepEqual(messages[0].content[2], { type: "text", text: "![Generated image](file:///tmp/%E4%B8%AD%E6%96%87%20%E5%9B%BE%E7%89%87(1).png)" });
+  assert.deepEqual(messages[0].content[2], {
+    type: "text",
+    text: "![Generated image](file:///tmp/%E4%B8%AD%E6%96%87%20%E5%9B%BE%E7%89%87(1).png)",
+  });
   assert.equal(messages[0].content[1].content, "image-result", "native tool data stays intact");
   assert.equal(messages[1].content.length, 2);
   assert.equal(messages[2].content.length, 2);
@@ -549,10 +682,10 @@ test("seek cursor 从最新页向旧页稳定分页并绑定 thread 与 content 
   const firstHandle = validated({ thread: fullThread([turn("turn-page", items)]) }).value;
   const latest = mapper.createCodexChatHistoryPage(firstHandle, { cursor: null, limit: 2 });
   const latestWithOmittedCursor = mapper.createCodexChatHistoryPage(firstHandle, { limit: 2 });
-  const latestWithUndefinedCursor = mapper.createCodexChatHistoryPage(
-    firstHandle,
-    { cursor: undefined, limit: 2 },
-  );
+  const latestWithUndefinedCursor = mapper.createCodexChatHistoryPage(firstHandle, {
+    cursor: undefined,
+    limit: 2,
+  });
   assert.deepEqual(latestWithOmittedCursor, latest);
   assert.deepEqual(latestWithUndefinedCursor, latest);
   assert.deepEqual(
@@ -574,7 +707,10 @@ test("seek cursor 从最新页向旧页稳定分页并绑定 thread 与 content 
     cursor: middle.nextCursor,
     limit: 2,
   });
-  assert.deepEqual(oldest.messages.map((message) => message.content[0].text), ["message-1"]);
+  assert.deepEqual(
+    oldest.messages.map((message) => message.content[0].text),
+    ["message-1"],
+  );
   assert.equal(oldest.hasMore, false);
   assert.equal(oldest.nextCursor, null);
 
@@ -629,21 +765,26 @@ test("cursor 使用 HMAC 绑定 thread、revision、position 与 mapper secret",
   );
   const otherHandle = otherMapper.validateCodexThreadRead(response);
   assert.throws(
-    () => otherMapper.createCodexChatHistoryPage(otherHandle, {
-      cursor: latest.nextCursor,
-      limit: 2,
-    }),
+    () =>
+      otherMapper.createCodexChatHistoryPage(otherHandle, {
+        cursor: latest.nextCursor,
+        limit: 2,
+      }),
     (error) => error.code === "CODEX_HISTORY_CURSOR_INVALID",
   );
 });
 
 test("revision 只取决于最终脱敏 DTO，不暴露 registered secret 候选值 oracle", () => {
   const candidateSecret = "HISTORY-ORACLE-CANDIDATE-12345";
-  const thread = fullThread([turn("turn-revision-oracle", [{
-    type: "agentMessage",
-    id: "agent-revision-oracle",
-    text: "public answer",
-  }])]);
+  const thread = fullThread([
+    turn("turn-revision-oracle", [
+      {
+        type: "agentMessage",
+        id: "agent-revision-oracle",
+        text: "public answer",
+      },
+    ]),
+  ]);
   // preview 不在 Gateway canonical DTO 中；注册正确或错误候选值不应改变 revision。
   thread.preview = candidateSecret;
   const handle = validated({ thread }).value;
@@ -678,16 +819,22 @@ test("所有 history page 分支都对完整 JSONL envelope 执行严格 64KiB �
 test("循环或超深 schema-valid opaque 输入在 clone/freeze 前受控拒绝", () => {
   const cyclicArguments = {};
   cyclicArguments.self = cyclicArguments;
-  const cyclic = { thread: fullThread([turn("turn-cycle", [{
-    type: "mcpToolCall",
-    id: "mcp-cycle",
-    server: "server",
-    tool: "tool",
-    status: "completed",
-    arguments: cyclicArguments,
-    result: null,
-    error: null,
-  }])]) };
+  const cyclic = {
+    thread: fullThread([
+      turn("turn-cycle", [
+        {
+          type: "mcpToolCall",
+          id: "mcp-cycle",
+          server: "server",
+          tool: "tool",
+          status: "completed",
+          arguments: cyclicArguments,
+          result: null,
+          error: null,
+        },
+      ]),
+    ]),
+  };
   assert.doesNotThrow(() => schemaContract.validateResponse("threadRead", cyclic));
   assert.throws(
     () => mapper.validateCodexThreadRead(cyclic),
@@ -696,16 +843,22 @@ test("循环或超深 schema-valid opaque 输入在 clone/freeze 前受控拒绝
 
   let deepArguments = "leaf";
   for (let depth = 0; depth < 80; depth += 1) deepArguments = { child: deepArguments };
-  const tooDeep = { thread: fullThread([turn("turn-deep", [{
-    type: "mcpToolCall",
-    id: "mcp-deep",
-    server: "server",
-    tool: "tool",
-    status: "completed",
-    arguments: deepArguments,
-    result: null,
-    error: null,
-  }])]) };
+  const tooDeep = {
+    thread: fullThread([
+      turn("turn-deep", [
+        {
+          type: "mcpToolCall",
+          id: "mcp-deep",
+          server: "server",
+          tool: "tool",
+          status: "completed",
+          arguments: deepArguments,
+          result: null,
+          error: null,
+        },
+      ]),
+    ]),
+  };
   assert.doesNotThrow(() => schemaContract.validateResponse("threadRead", tooDeep));
   assert.throws(
     () => mapper.validateCodexThreadRead(tooDeep),
@@ -714,19 +867,23 @@ test("循环或超深 schema-valid opaque 输入在 clone/freeze 前受控拒绝
 });
 
 test("schema-valid MCP arguments 的 __proto__ 保留为冻结 own data property", () => {
-  const argumentsWithProto = JSON.parse(
-    '{"__proto__":{"polluted":"owned-value"},"safe":"value"}',
-  );
-  const handle = validated({ thread: fullThread([turn("turn-proto-key", [{
-    type: "mcpToolCall",
-    id: "mcp-proto-key",
-    server: "server",
-    tool: "tool",
-    status: "completed",
-    arguments: argumentsWithProto,
-    result: null,
-    error: null,
-  }])]) }).value;
+  const argumentsWithProto = JSON.parse('{"__proto__":{"polluted":"owned-value"},"safe":"value"}');
+  const handle = validated({
+    thread: fullThread([
+      turn("turn-proto-key", [
+        {
+          type: "mcpToolCall",
+          id: "mcp-proto-key",
+          server: "server",
+          tool: "tool",
+          status: "completed",
+          arguments: argumentsWithProto,
+          result: null,
+          error: null,
+        },
+      ]),
+    ]),
+  }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 10 });
   const outputArguments = page.messages[0].content[0].arguments;
   const descriptor = Object.getOwnPropertyDescriptor(outputArguments, "__proto__");
@@ -740,33 +897,45 @@ test("schema-valid MCP arguments 的 __proto__ 保留为冻结 own data property
 
 test("history 图预算允许共享 DAG 且对指数展开字节稳定 fail closed", () => {
   const sharedLeaf = { value: "ok" };
-  assert.doesNotThrow(() => mapper.validateCodexThreadRead({
-    thread: fullThread([turn("turn-small-dag", [{
-      type: "mcpToolCall",
-      id: "mcp-small-dag",
-      server: "server",
-      tool: "tool",
-      status: "completed",
-      arguments: { left: sharedLeaf, right: sharedLeaf },
-      result: null,
-      error: null,
-    }])]),
-  }));
+  assert.doesNotThrow(() =>
+    mapper.validateCodexThreadRead({
+      thread: fullThread([
+        turn("turn-small-dag", [
+          {
+            type: "mcpToolCall",
+            id: "mcp-small-dag",
+            server: "server",
+            tool: "tool",
+            status: "completed",
+            arguments: { left: sharedLeaf, right: sharedLeaf },
+            result: null,
+            error: null,
+          },
+        ]),
+      ]),
+    }),
+  );
 
   let expandingDag = { value: "12345678" };
   for (let depth = 0; depth < 18; depth += 1) {
     expandingDag = { left: expandingDag, right: expandingDag };
   }
-  const oversized = { thread: fullThread([turn("turn-expanding-dag", [{
-    type: "mcpToolCall",
-    id: "mcp-expanding-dag",
-    server: "server",
-    tool: "tool",
-    status: "completed",
-    arguments: expandingDag,
-    result: null,
-    error: null,
-  }])]) };
+  const oversized = {
+    thread: fullThread([
+      turn("turn-expanding-dag", [
+        {
+          type: "mcpToolCall",
+          id: "mcp-expanding-dag",
+          server: "server",
+          tool: "tool",
+          status: "completed",
+          arguments: expandingDag,
+          result: null,
+          error: null,
+        },
+      ]),
+    ]),
+  };
   assert.doesNotThrow(() => schemaContract.validateResponse("threadRead", oversized));
   for (let attempt = 0; attempt < 2; attempt += 1) {
     assert.throws(
@@ -780,16 +949,22 @@ test("history 图预算对单容器过宽稳定 fail closed", () => {
   const tooWide = Object.fromEntries(
     Array.from({ length: 5_000 }, (_, index) => [`key-${index}`, index]),
   );
-  const response = { thread: fullThread([turn("turn-wide", [{
-    type: "mcpToolCall",
-    id: "mcp-wide",
-    server: "server",
-    tool: "tool",
-    status: "completed",
-    arguments: tooWide,
-    result: null,
-    error: null,
-  }])]) };
+  const response = {
+    thread: fullThread([
+      turn("turn-wide", [
+        {
+          type: "mcpToolCall",
+          id: "mcp-wide",
+          server: "server",
+          tool: "tool",
+          status: "completed",
+          arguments: tooWide,
+          result: null,
+          error: null,
+        },
+      ]),
+    ]),
+  };
   assert.doesNotThrow(() => schemaContract.validateResponse("threadRead", response));
   assert.throws(
     () => mapper.validateCodexThreadRead(response),
@@ -798,19 +973,27 @@ test("history 图预算对单容器过宽稳定 fail closed", () => {
 });
 
 test("history 图预算对全局节点过多稳定 fail closed", () => {
-  const tooManyNodes = Array.from({ length: 2_000 }, (_, row) => Object.fromEntries(
-    Array.from({ length: 30 }, (_, column) => [`key-${column}`, row * 30 + column]),
-  ));
-  const response = { thread: fullThread([turn("turn-many-nodes", [{
-    type: "mcpToolCall",
-    id: "mcp-many-nodes",
-    server: "server",
-    tool: "tool",
-    status: "completed",
-    arguments: tooManyNodes,
-    result: null,
-    error: null,
-  }])]) };
+  const tooManyNodes = Array.from({ length: 2_000 }, (_, row) =>
+    Object.fromEntries(
+      Array.from({ length: 30 }, (_, column) => [`key-${column}`, row * 30 + column]),
+    ),
+  );
+  const response = {
+    thread: fullThread([
+      turn("turn-many-nodes", [
+        {
+          type: "mcpToolCall",
+          id: "mcp-many-nodes",
+          server: "server",
+          tool: "tool",
+          status: "completed",
+          arguments: tooManyNodes,
+          result: null,
+          error: null,
+        },
+      ]),
+    ]),
+  };
   assert.doesNotThrow(() => schemaContract.validateResponse("threadRead", response));
   assert.throws(
     () => mapper.validateCodexThreadRead(response),
@@ -829,11 +1012,14 @@ test("fragment reassemble 公开入口同样拒绝循环与超过 64 层输入",
   let deepPayload = "leaf";
   for (let depth = 0; depth < 80; depth += 1) deepPayload = { child: deepPayload };
   assert.throws(
-    () => history.reassembleCodexHistoryFragments([{
-      id: "deep-message",
-      role: "assistant",
-      payload: deepPayload,
-    }]),
+    () =>
+      history.reassembleCodexHistoryFragments([
+        {
+          id: "deep-message",
+          role: "assistant",
+          payload: deepPayload,
+        },
+      ]),
     (error) => error.code === "CODEX_HISTORY_INPUT_INVALID",
   );
 });
@@ -858,14 +1044,24 @@ test("page options 与 usageByTurn 必须是有界 stable JSON", () => {
 });
 
 test("秒级时间乘为毫秒后非 safe integer 时按相邻 nullable 语义返回 null", () => {
-  const handle = validated({ thread: fullThread([turn("turn-time-overflow", [{
-    type: "agentMessage",
-    id: "agent-time-overflow",
-    text: "time",
-  }], {
-    startedAt: Number.MAX_SAFE_INTEGER,
-    completedAt: Number.MAX_SAFE_INTEGER,
-  })]) }).value;
+  const handle = validated({
+    thread: fullThread([
+      turn(
+        "turn-time-overflow",
+        [
+          {
+            type: "agentMessage",
+            id: "agent-time-overflow",
+            text: "time",
+          },
+        ],
+        {
+          startedAt: Number.MAX_SAFE_INTEGER,
+          completedAt: Number.MAX_SAFE_INTEGER,
+        },
+      ),
+    ]),
+  }).value;
   const page = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 1 });
   assert.equal(page.messages[0].timestamp, null);
   assert.equal(page.messages[0].codex.startedAt, null);
@@ -898,7 +1094,11 @@ test("按 turn/item 顺序映射 reasoning、plan、tool、status、error、usag
       tool: "read",
       status: "completed",
       arguments: { path: "a.txt" },
-      result: { content: [{ type: "text", text: "file body" }], structuredContent: null, _meta: null },
+      result: {
+        content: [{ type: "text", text: "file body" }],
+        structuredContent: null,
+        _meta: null,
+      },
       error: null,
       durationMs: 5,
     },
@@ -941,10 +1141,18 @@ test("按 turn/item 顺序映射 reasoning、plan、tool、status、error、usag
       },
     },
   });
-  assert.deepEqual(page.messages.map((message) => message.codex.itemType), [
-    "reasoning", "plan", "commandExecution", "mcpToolCall",
-    "dynamicToolCall", "fileChange", "contextCompaction",
-  ]);
+  assert.deepEqual(
+    page.messages.map((message) => message.codex.itemType),
+    [
+      "reasoning",
+      "plan",
+      "commandExecution",
+      "mcpToolCall",
+      "dynamicToolCall",
+      "fileChange",
+      "contextCompaction",
+    ],
+  );
   assert.deepEqual(page.messages[0].content, [
     { type: "thinking", thinking: "summary", reasoningKind: "summary" },
     { type: "thinking", thinking: "detail", reasoningKind: "content" },
@@ -974,12 +1182,14 @@ test("按 turn/item 顺序映射 reasoning、plan、tool、status、error、usag
     assert.deepEqual(message.usage, { input: 11, output: 7, totalTokens: 18 });
   }
 
-  const emptyFailure = validated({ thread: fullThread([
-    turn("turn-empty-failure", [], {
-      status: "failed",
-      error: { message: "empty failure", codexErrorInfo: "other", additionalDetails: null },
-    }),
-  ]) }).value;
+  const emptyFailure = validated({
+    thread: fullThread([
+      turn("turn-empty-failure", [], {
+        status: "failed",
+        error: { message: "empty failure", codexErrorInfo: "other", additionalDetails: null },
+      }),
+    ]),
+  }).value;
   const synthetic = mapper.createCodexChatHistoryPage(emptyFailure, { cursor: null, limit: 2 });
   assert.equal(synthetic.messages.length, 1);
   assert.equal(synthetic.messages[0].codex.itemType, "turnStatus");
@@ -989,34 +1199,38 @@ test("按 turn/item 顺序映射 reasoning、plan、tool、status、error、usag
 test("registered secret 与原始错误在所有 history DTO 字段中统一脱敏", () => {
   const secret = "SECRET-CANARY-12345"; // gitleaks:allow -- synthetic test fixture; not a usable credential
   const secretThread = fullThread([
-    turn(`turn-${secret}`, [
+    turn(
+      `turn-${secret}`,
+      [
+        {
+          type: "userMessage",
+          id: `user-${secret}`,
+          clientId: null,
+          content: [{ type: "text", text: `ask ${secret}`, text_elements: [] }],
+        },
+        {
+          type: "commandExecution",
+          id: "command-secret",
+          command: `print ${secret}`,
+          cwd: "/workspace",
+          status: "failed",
+          aggregatedOutput: `output ${secret} sk-proj-abcdefghijklmnop`,
+          exitCode: 1,
+          durationMs: 2,
+          source: "agent",
+          commandActions: [],
+        },
+        { type: "contextCompaction", id: `compact-${secret}`, raw: secret },
+      ],
       {
-        type: "userMessage",
-        id: `user-${secret}`,
-        clientId: null,
-        content: [{ type: "text", text: `ask ${secret}`, text_elements: [] }],
-      },
-      {
-        type: "commandExecution",
-        id: "command-secret",
-        command: `print ${secret}`,
-        cwd: "/workspace",
         status: "failed",
-        aggregatedOutput: `output ${secret} sk-proj-abcdefghijklmnop`,
-        exitCode: 1,
-        durationMs: 2,
-        source: "agent",
-        commandActions: [],
+        error: {
+          message: `failure ${secret}`,
+          codexErrorInfo: "other",
+          additionalDetails: "authorization: abcdefghijklmnop",
+        },
       },
-      { type: "contextCompaction", id: `compact-${secret}`, raw: secret },
-    ], {
-      status: "failed",
-      error: {
-        message: `failure ${secret}`,
-        codexErrorInfo: "other",
-        additionalDetails: "authorization: abcdefghijklmnop",
-      },
-    }),
+    ),
   ]);
   secretThread.id = `thread-${secret}`;
   secretThread.modelProvider = `provider-${secret}`;
@@ -1042,27 +1256,31 @@ test("registered secret 与原始错误在所有 history DTO 字段中统一脱�
 
 test("超长 text/tool output 稳定分片、跨 seek 页无损重组且严格满足响应预算", () => {
   const longText = `开头🙂${"文".repeat(90_000)}结尾`;
-  const longOutput = `stdout\n${"x\\\"\n".repeat(60_000)}done`;
-  const response = { thread: fullThread([turn("turn-fragments", [
-    {
-      type: "userMessage",
-      id: "user-long",
-      clientId: null,
-      content: [{ type: "text", text: longText, text_elements: [] }],
-    },
-    {
-      type: "commandExecution",
-      id: "command-long",
-      command: "produce-output",
-      cwd: "/workspace",
-      status: "completed",
-      aggregatedOutput: longOutput,
-      exitCode: 0,
-      durationMs: 99,
-      source: "agent",
-      commandActions: [],
-    },
-  ])]) };
+  const longOutput = `stdout\n${'x\\"\n'.repeat(60_000)}done`;
+  const response = {
+    thread: fullThread([
+      turn("turn-fragments", [
+        {
+          type: "userMessage",
+          id: "user-long",
+          clientId: null,
+          content: [{ type: "text", text: longText, text_elements: [] }],
+        },
+        {
+          type: "commandExecution",
+          id: "command-long",
+          command: "produce-output",
+          cwd: "/workspace",
+          status: "completed",
+          aggregatedOutput: longOutput,
+          exitCode: 0,
+          durationMs: 99,
+          source: "agent",
+          commandActions: [],
+        },
+      ]),
+    ]),
+  };
   const handle = validated(response).value;
   const collected = [];
   const pages = [];
@@ -1078,7 +1296,10 @@ test("超长 text/tool output 稳定分片、跨 seek 页无损重组且严格�
         assert.match(entry.fragment.messageId, /^codex-[a-f0-9]{32}$/);
         assert.match(entry.fragment.sha256, /^[a-f0-9]{64}$/);
         assert.equal(entry.fragment.encoding, "gateway-message-json-utf8");
-        assert.equal(entry.fragment.index >= 0 && entry.fragment.index < entry.fragment.count, true);
+        assert.equal(
+          entry.fragment.index >= 0 && entry.fragment.index < entry.fragment.count,
+          true,
+        );
       }
     }
     collected.unshift(...page.messages);
@@ -1093,9 +1314,9 @@ test("超长 text/tool output 稳定分片、跨 seek 页无损重组且严格�
 
   const latestAgain = mapper.createCodexChatHistoryPage(handle, { cursor: null, limit: 100 });
   assert.deepEqual(latestAgain, pages[0]);
-  const incomplete = collected.filter((entry) => (
-    entry.kind !== "fragment" || entry.fragment.index !== 0
-  ));
+  const incomplete = collected.filter(
+    (entry) => entry.kind !== "fragment" || entry.fragment.index !== 0,
+  );
   assert.throws(
     () => history.reassembleCodexHistoryFragments(incomplete),
     (error) => error.code === "CODEX_HISTORY_FRAGMENT_INCOMPLETE",
@@ -1165,9 +1386,10 @@ test("其余 0.149 ThreadItem 以 Gateway 可消费的文本或 tool lifecycle �
   assert.equal(page.messages[1].content[0].toolName, "collab/spawnAgent");
   assert.equal(page.messages[3].content[0].toolName, "webSearch");
   assert.match(page.messages[5].content[1].content, /image-result/);
-  assert.deepEqual(page.messages.slice(7).map((message) => message.content[0].semanticType), [
-    "reviewMode", "reviewMode", "contextCompaction",
-  ]);
+  assert.deepEqual(
+    page.messages.slice(7).map((message) => message.content[0].semanticType),
+    ["reviewMode", "reviewMode", "contextCompaction"],
+  );
 });
 
 async function main() {

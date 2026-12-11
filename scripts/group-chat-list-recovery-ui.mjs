@@ -12,7 +12,9 @@ const root = path.resolve(import.meta.dirname, "..");
 const require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const { build } = require("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-group-list-ui-"));
-const output = process.env.GROUP_LIST_UI_OUTPUT ? path.resolve(process.env.GROUP_LIST_UI_OUTPUT) : null;
+const output = process.env.GROUP_LIST_UI_OUTPUT
+  ? path.resolve(process.env.GROUP_LIST_UI_OUTPUT)
+  : null;
 const fixture = String.raw`
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -140,14 +142,27 @@ state.runGroupListFixture = async () => {
 };
 `;
 try {
-  await build({ stdin: { contents: fixture, loader: "tsx", resolveDir: root }, bundle: true, format: "esm", jsx: "automatic",
-    nodePaths: [path.join(root, "app/manage-ui/node_modules")], define: { "process.env.NODE_ENV": '"production"' },
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
-    plugins: [viteArtworkFixturePlugin(root)], outfile: path.join(temp, "fixture.js"), logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
+    plugins: [viteArtworkFixturePlugin(root)],
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   if (output) fs.mkdirSync(output, { recursive: true });
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const {app,BrowserWindow}=require("electron"),fs=require("node:fs");
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow}=require("electron"),fs=require("node:fs");
 app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1200,height:850,webPreferences:{backgroundThrottling:false}});let passed=false;
 w.webContents.on("console-message",event=>{if(event.level==="error")console.error(event.message);});
@@ -157,12 +172,25 @@ const result=await w.webContents.executeJavaScript("window.runGroupListFixture()
 if(result.failure)throw Error(result.failure);results.push(result);console.log(JSON.stringify(result));
 if(${Boolean(output)}&&scenario==="retry")fs.writeFileSync(${JSON.stringify(output)}+"/recovered-"+language+".png",(await w.webContents.capturePage()).toPNG());
 }}if(${Boolean(output)})fs.writeFileSync(${JSON.stringify(output)}+"/results.json",JSON.stringify(results,null,2));passed=true;
-}catch(error){console.error(error.stack||error);console.error(await w.webContents.executeJavaScript("document.body.innerText.slice(0,1500)"));}finally{w.destroy();app.exit(passed?0:1);}});`);
-  const child = spawn(require("electron"), [main], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.on("data", chunk => process.stdout.write(chunk)); child.stderr.on("data", chunk => process.stderr.write(chunk));
+}catch(error){console.error(error.stack||error);console.error(await w.webContents.executeJavaScript("document.body.innerText.slice(0,1500)"));}finally{w.destroy();app.exit(passed?0:1);}});`,
+  );
+  const child = spawn(require("electron"), [main], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
   const timeout = setTimeout(() => child.kill("SIGTERM"), 120000);
   let status;
-  try { status = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); }); }
-  finally { clearTimeout(timeout); }
+  try {
+    status = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
   assert.equal(status, 0, "group list recovery UI regression failed");
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

@@ -583,6 +583,314 @@
     },
     {
       "type": "library",
+      "name": "@biomejs/biome",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/biome@2.6.10",
+      "purl": "pkg:npm/%40biomejs/biome@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "7297641265629982943aef46b5a0d0b3b1c43cb927ab27c1ce504e35f908d3954647b5a42f4913750f45cbf765ed2ec3a3c2831377713bb049c78b5e590470a1"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-android-arm64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-android-arm64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-android-arm64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "55278e89623a9c829fa949f04c4f4f200e69cf356dfc719e611f9747fb0a652d882ba3b0f17ac79d8af6d7f1bc82fe3da8ac89308546060ecb490fa16984cb11"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-android-x64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-android-x64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-android-x64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "d9f0f3482917903dd074b3f729756b65df5963309fdd11787357c9f1e9d3741aa8f28b1de29c4480139575e99ae3939752a77611323dc4c0808f8fe376fd393f"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-darwin-arm64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-darwin-arm64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-darwin-arm64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "047433d838973ccf15e41f8c8f6729f7e26f6b588c5c045fde7a30ede0b2efc82d2b078a59386fa01c46c169d145a1ad0a155ab1988a6cec0a29fb227bcb6504"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-darwin-x64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-darwin-x64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-darwin-x64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "09b4efb16835bcee1dd4aaad8a4d7b46e45d90e92072a7cabcf7dd7d96b42f34a37b134daf827196abb44fcda1b45856c1f02934a0a6337073849053858fa3e5"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-linux-arm64-musl",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-linux-arm64-musl@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-linux-arm64-musl@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "ec54188b3473b7047710a1c1e4abd3e44b056aa9774118de6cecc8ef233cf7a2ade5d55af9b60da8af30117583fec49a42bd29f40723eb4c35d03c38ece49bfe"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-linux-arm64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-linux-arm64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-linux-arm64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "9a074339b53d7ac9c1e0b1c34de1d6e6b358f7b2f4727481860cf76959f7c4de39da439427c6837c40d5758c73ac42f8de27e43c51bc2185efac94bddf3f5595"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-linux-x64-musl",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-linux-x64-musl@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-linux-x64-musl@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "b2dc3479a98e904d8325cdd6c2e0b5284068f4f18f984e9325fff56473577d1ec959882ca5f440f568a69851b536e6b641640ff7eb76ce79097d114a6a60cb1b"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-linux-x64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-linux-x64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-linux-x64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "19c549f52263581310520c27f954301333799a52a4fd741194af81ba7bb6e45a2164eb6bf70b72808290492fbd0a15a86ae51b37fe18fe715396d9e0e5782144"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-win32-arm64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-win32-arm64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-win32-arm64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "166bf627141b4119b1eea48c159b25cf371055b42ae30a3ac1f5e6aa5d30f003faa1ae4414f0c3ba1d77d64886323766797cb1a5ce65d491a1593fad10eaa0b1"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@biomejs/cli-win32-x64",
+      "version": "2.6.10",
+      "bom-ref": "pkg:npm/%40biomejs/cli-win32-x64@2.6.10",
+      "purl": "pkg:npm/%40biomejs/cli-win32-x64@2.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "271981ef159b309c5886e121ff71371ae572a74694d58cf0d9164317a22cb686ca025a57be1dc58c1c7517a83aeac113bea3ee07313a97608d196769b4820b3c"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "shoggoth:dependency-scopes",
+          "value": "desktop"
+        },
+        {
+          "name": "shoggoth:distribution",
+          "value": "development-or-other-platform"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@electron-internal/extract-zip",
       "version": "1.0.5",
       "bom-ref": "pkg:npm/%40electron-internal/extract-zip@1.0.5",
@@ -15823,6 +16131,17 @@
         "pkg:npm/%40babel/runtime@7.29.7",
         "pkg:npm/%40base-ui/react@1.5.0",
         "pkg:npm/%40base-ui/utils@0.2.9",
+        "pkg:npm/%40biomejs/biome@2.6.10",
+        "pkg:npm/%40biomejs/cli-android-arm64@2.6.10",
+        "pkg:npm/%40biomejs/cli-android-x64@2.6.10",
+        "pkg:npm/%40biomejs/cli-darwin-arm64@2.6.10",
+        "pkg:npm/%40biomejs/cli-darwin-x64@2.6.10",
+        "pkg:npm/%40biomejs/cli-linux-arm64-musl@2.6.10",
+        "pkg:npm/%40biomejs/cli-linux-arm64@2.6.10",
+        "pkg:npm/%40biomejs/cli-linux-x64-musl@2.6.10",
+        "pkg:npm/%40biomejs/cli-linux-x64@2.6.10",
+        "pkg:npm/%40biomejs/cli-win32-arm64@2.6.10",
+        "pkg:npm/%40biomejs/cli-win32-x64@2.6.10",
         "pkg:npm/%40electron-internal/extract-zip@1.0.5",
         "pkg:npm/%40electron/asar@3.4.1",
         "pkg:npm/%40electron/asar@4.3.0",

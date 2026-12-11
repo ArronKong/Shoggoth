@@ -39,8 +39,16 @@ const initialLng = resolveInitialLng();
 
 void i18next.use(initReactI18next).init({
   resources: {
-    "zh-CN": { translation: { ...zhCN, mcpConnectors: mcpConnectorResources["zh-CN"], larkCli: larkCliResources["zh-CN"] } },
-    en: { translation: { ...en, mcpConnectors: mcpConnectorResources.en, larkCli: larkCliResources.en } },
+    "zh-CN": {
+      translation: {
+        ...zhCN,
+        mcpConnectors: mcpConnectorResources["zh-CN"],
+        larkCli: larkCliResources["zh-CN"],
+      },
+    },
+    en: {
+      translation: { ...en, mcpConnectors: mcpConnectorResources.en, larkCli: larkCliResources.en },
+    },
   },
   lng: initialLng,
   fallbackLng: "zh-CN",

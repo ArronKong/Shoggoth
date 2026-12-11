@@ -34,10 +34,7 @@ try {
     "matching job/run should resolve inside the agent sessions directory",
   );
   assert.equal(
-    local._cronRunTranscriptPath(
-      "openclaw:group/job-a",
-      "agent:worker:cron:group/job-a:run:run-a",
-    ),
+    local._cronRunTranscriptPath("openclaw:group/job-a", "agent:worker:cron:group/job-a:run:run-a"),
     path.join(sessionsDir, "run-a.jsonl"),
     "cron job ids may contain '/' and remain safe because they never become a path segment",
   );

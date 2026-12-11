@@ -9,8 +9,18 @@ const { serviceError } = require("./security");
 const unsafe = () => serviceError("UNSAFE_PATH", "Agent 附件接收路径无效");
 
 function inboundTarget(root, id, name) {
-  if (![id, name].every(part => typeof part === "string" && part.length && path.basename(part) === part
-    && part !== "." && part !== ".." && !part.includes("\0"))) throw unsafe();
+  if (
+    ![id, name].every(
+      (part) =>
+        typeof part === "string" &&
+        part.length &&
+        path.basename(part) === part &&
+        part !== "." &&
+        part !== ".." &&
+        !part.includes("\0"),
+    )
+  )
+    throw unsafe();
   return path.join(root, "inbound", id, name);
 }
 
@@ -26,8 +36,11 @@ function existingCopy(target) {
 function publish(root, id, name, original) {
   const target = inboundTarget(root, id, name);
   const enter = (component, expected) => {
-    try { fs.mkdirSync(component, { mode: 0o700 }); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
+    try {
+      fs.mkdirSync(component, { mode: 0o700 });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
     if (!fs.lstatSync(component).isDirectory()) throw unsafe();
     process.chdir(component);
     if (fs.realpathSync(".") !== expected) throw unsafe();
@@ -42,8 +55,11 @@ function publish(root, id, name, original) {
   const temp = path.join(stage, "file");
   try {
     fs.copyFileSync(original, temp, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
-    try { fs.linkSync(temp, name); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
+    try {
+      fs.linkSync(temp, name);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
@@ -56,11 +72,18 @@ function deliverToWorkspace(root, attachment, original) {
   if (!existingCopy(target)) {
     try {
       execFileSync(process.execPath, [__filename, root, attachment.id, name, original], {
-        cwd: root, env: { ELECTRON_RUN_AS_NODE: "1" }, stdio: "pipe", timeout: 30_000,
+        cwd: root,
+        env: { ELECTRON_RUN_AS_NODE: "1" },
+        stdio: "pipe",
+        timeout: 30_000,
       });
     } catch (error) {
       if (error.stderr?.toString().trim() === "UNSAFE_PATH") throw unsafe();
-      throw serviceError("CHAT_ATTACHMENT_DELIVERY_FAILED", "附件未能写入 Agent 的 inbound 目录", error);
+      throw serviceError(
+        "CHAT_ATTACHMENT_DELIVERY_FAILED",
+        "附件未能写入 Agent 的 inbound 目录",
+        error,
+      );
     }
   }
   return target;
@@ -79,8 +102,12 @@ function deliverInboundFile(workspaceOrPaths, ...args) {
 }
 
 if (require.main === module) {
-  try { publish(...process.argv.slice(2)); }
-  catch (error) { process.stderr.write(error.code || "CHAT_ATTACHMENT_DELIVERY_FAILED"); process.exitCode = 1; }
+  try {
+    publish(...process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write(error.code || "CHAT_ATTACHMENT_DELIVERY_FAILED");
+    process.exitCode = 1;
+  }
 }
 
 module.exports = { deliverInboundFile };

@@ -8,15 +8,17 @@ function resolveCuaSdkSpecifier(options = {}) {
   if (typeof options.resourcesPath !== "string" || !path.isAbsolute(options.resourcesPath)) {
     throw new TypeError("packaged Cua SDK requires an absolute resourcesPath");
   }
-  return pathToFileURL(path.join(
-    options.resourcesPath,
-    "app.asar.unpacked",
-    "node_modules",
-    "@trycua",
-    "cua-driver",
-    "dist",
-    "index.js",
-  )).href;
+  return pathToFileURL(
+    path.join(
+      options.resourcesPath,
+      "app.asar.unpacked",
+      "node_modules",
+      "@trycua",
+      "cua-driver",
+      "dist",
+      "index.js",
+    ),
+  ).href;
 }
 
 function createCuaSdkLoader(options = {}) {

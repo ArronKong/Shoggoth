@@ -45,13 +45,19 @@ function pageError(code, detail) {
 }
 
 function isPlainObject(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function cleanText(value, maxLen, { allowEmpty = false } = {}) {
   if (typeof value !== "string") return null;
-  if (!value.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) return null;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+  if (!value.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value))
+    return null;
   const trimmed = value.trim();
   if (!allowEmpty && !trimmed) return null;
   if (value.length > maxLen) return null;
@@ -61,8 +67,16 @@ function cleanText(value, maxLen, { allowEmpty = false } = {}) {
 function normalizePagePart(raw) {
   if (!isPlainObject(raw)) throw pageError("PAGE_REQUEST_INVALID");
   const required = [
-    "type", "schemaVersion", "pageId", "revision",
-    "sourceEventId", "segmentId", "title", "summary", "width", "lang",
+    "type",
+    "schemaVersion",
+    "pageId",
+    "revision",
+    "sourceEventId",
+    "segmentId",
+    "title",
+    "summary",
+    "width",
+    "lang",
   ];
   const keys = Object.keys(raw);
   if (keys.length !== required.length || required.some((key) => !Object.hasOwn(raw, key))) {
@@ -118,14 +132,17 @@ function validatePageRpcParams(method, raw) {
 
   if (method === "page.list") {
     const allowed = new Set(["profileId", "sessionKey"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
     const out = {};
     if (params.profileId !== undefined) {
-      if (typeof params.profileId !== "string" || params.profileId.length > 128) throw pageError("PAGE_REQUEST_INVALID");
+      if (typeof params.profileId !== "string" || params.profileId.length > 128)
+        throw pageError("PAGE_REQUEST_INVALID");
       out.profileId = params.profileId;
     }
     if (params.sessionKey !== undefined) {
-      if (typeof params.sessionKey !== "string" || params.sessionKey.length > 512) throw pageError("PAGE_REQUEST_INVALID");
+      if (typeof params.sessionKey !== "string" || params.sessionKey.length > 512)
+        throw pageError("PAGE_REQUEST_INVALID");
       out.sessionKey = params.sessionKey;
     }
     return out;
@@ -133,15 +150,23 @@ function validatePageRpcParams(method, raw) {
 
   if (method === "page.sdk") {
     const allowed = new Set(["topic"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
-    if (params.topic !== undefined && (typeof params.topic !== "string" || params.topic.length > 32)) {
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
+    if (
+      params.topic !== undefined &&
+      (typeof params.topic !== "string" || params.topic.length > 32)
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     return { topic: params.topic || "all" };
   }
 
   if (method === "page.delete") {
-    if (Object.keys(params).length !== 1 || typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id)) {
+    if (
+      Object.keys(params).length !== 1 ||
+      typeof params.id !== "string" ||
+      !PAGE_ID_PATTERN.test(params.id)
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     return { id: params.id };
@@ -149,25 +174,48 @@ function validatePageRpcParams(method, raw) {
 
   if (method === "page.get") {
     const allowed = new Set(["id", "revision", "offset", "maxBytes"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
-    if (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id)) throw pageError("PAGE_REQUEST_INVALID");
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
+    if (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id))
+      throw pageError("PAGE_REQUEST_INVALID");
     const offset = params.offset === undefined ? 0 : params.offset;
     const maxBytes = params.maxBytes === undefined ? 24 * 1024 : params.maxBytes;
-    if (!Number.isSafeInteger(offset) || offset < 0
-      || !Number.isSafeInteger(maxBytes) || maxBytes < 256 || maxBytes > 32 * 1024) {
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes < 256 ||
+      maxBytes > 32 * 1024
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
-    if (params.revision !== undefined && (!Number.isSafeInteger(params.revision) || params.revision < 1)) throw pageError("PAGE_REQUEST_INVALID");
-    return { id: params.id, ...(params.revision !== undefined && { revision: params.revision }), offset, maxBytes };
+    if (
+      params.revision !== undefined &&
+      (!Number.isSafeInteger(params.revision) || params.revision < 1)
+    )
+      throw pageError("PAGE_REQUEST_INVALID");
+    return {
+      id: params.id,
+      ...(params.revision !== undefined && { revision: params.revision }),
+      offset,
+      maxBytes,
+    };
   }
 
   if (method === "page.upload.chunk") {
     const allowed = new Set(["uploadId", "index", "chunk", "done"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
-    if (typeof params.uploadId !== "string" || !TRANSFER_ID_PATTERN.test(params.uploadId)
-      || !Number.isSafeInteger(params.index) || params.index < 0 || params.index > 32
-      || typeof params.chunk !== "string" || Buffer.byteLength(params.chunk, "utf8") > 36 * 1024
-      || typeof params.done !== "boolean") {
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
+    if (
+      typeof params.uploadId !== "string" ||
+      !TRANSFER_ID_PATTERN.test(params.uploadId) ||
+      !Number.isSafeInteger(params.index) ||
+      params.index < 0 ||
+      params.index > 32 ||
+      typeof params.chunk !== "string" ||
+      Buffer.byteLength(params.chunk, "utf8") > 36 * 1024 ||
+      typeof params.done !== "boolean"
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     return {
@@ -180,33 +228,54 @@ function validatePageRpcParams(method, raw) {
 
   if (method === "page.compile") {
     const allowed = new Set(["source", "uploadId"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
     const hasSource = typeof params.source === "string";
-    const hasUpload = typeof params.uploadId === "string" && TRANSFER_ID_PATTERN.test(params.uploadId);
+    const hasUpload =
+      typeof params.uploadId === "string" && TRANSFER_ID_PATTERN.test(params.uploadId);
     if (Number(hasSource) + Number(hasUpload) !== 1) throw pageError("PAGE_REQUEST_INVALID");
-    if (hasSource && Buffer.byteLength(params.source, "utf8") > 48 * 1024) throw pageError("PAGE_REQUEST_INVALID");
+    if (hasSource && Buffer.byteLength(params.source, "utf8") > 48 * 1024)
+      throw pageError("PAGE_REQUEST_INVALID");
     return hasSource ? { source: params.source } : { uploadId: params.uploadId };
   }
 
   if (method === "page.source.read") {
-    if (Object.keys(params).length !== 3 || typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id)
-      || typeof params.sourceId !== "string" || !PAGE_ID_PATTERN.test(params.sourceId)
-      || !Number.isSafeInteger(params.revision) || params.revision < 1) throw pageError("PAGE_REQUEST_INVALID");
+    if (
+      Object.keys(params).length !== 3 ||
+      typeof params.id !== "string" ||
+      !PAGE_ID_PATTERN.test(params.id) ||
+      typeof params.sourceId !== "string" ||
+      !PAGE_ID_PATTERN.test(params.sourceId) ||
+      !Number.isSafeInteger(params.revision) ||
+      params.revision < 1
+    )
+      throw pageError("PAGE_REQUEST_INVALID");
     return { id: params.id, revision: params.revision, sourceId: params.sourceId };
   }
 
   if (method === "page.save") {
-    if (params.dataSources !== undefined && !validDataSources(params.dataSources)) throw pageError("PAGE_REQUEST_INVALID");
+    if (params.dataSources !== undefined && !validDataSources(params.dataSources))
+      throw pageError("PAGE_REQUEST_INVALID");
     const allowed = new Set(["id", "source", "uploadId", "note", "dataSources"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
     const hasSource = typeof params.source === "string" && Boolean(params.source.trim());
-    const hasUpload = typeof params.uploadId === "string" && TRANSFER_ID_PATTERN.test(params.uploadId);
+    const hasUpload =
+      typeof params.uploadId === "string" && TRANSFER_ID_PATTERN.test(params.uploadId);
     if (Number(hasSource) + Number(hasUpload) !== 1) throw pageError("PAGE_REQUEST_INVALID");
-    if (hasSource && Buffer.byteLength(params.source, "utf8") > 48 * 1024) throw pageError("PAGE_REQUEST_INVALID");
-    if (params.id !== undefined && params.id !== null && (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id))) {
+    if (hasSource && Buffer.byteLength(params.source, "utf8") > 48 * 1024)
+      throw pageError("PAGE_REQUEST_INVALID");
+    if (
+      params.id !== undefined &&
+      params.id !== null &&
+      (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id))
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
-    if (params.note !== undefined && (typeof params.note !== "string" || params.note.length > 300)) {
+    if (
+      params.note !== undefined &&
+      (typeof params.note !== "string" || params.note.length > 300)
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     return {
@@ -218,20 +287,46 @@ function validatePageRpcParams(method, raw) {
   }
 
   if (method === "page.render.open") {
-    const allowed = new Set(["id", "revision", "source", "uploadId", "theme", "widthOverride", "standalone"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
-    if (params.id !== undefined && params.id !== null && (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id))) {
+    const allowed = new Set([
+      "id",
+      "revision",
+      "source",
+      "uploadId",
+      "theme",
+      "widthOverride",
+      "standalone",
+    ]);
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
+    if (
+      params.id !== undefined &&
+      params.id !== null &&
+      (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id))
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
-    if (params.source !== undefined && (typeof params.source !== "string" || Buffer.byteLength(params.source, "utf8") > 48 * 1024)) {
+    if (
+      params.source !== undefined &&
+      (typeof params.source !== "string" || Buffer.byteLength(params.source, "utf8") > 48 * 1024)
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
-    if (params.uploadId !== undefined && (typeof params.uploadId !== "string" || !TRANSFER_ID_PATTERN.test(params.uploadId))) {
+    if (
+      params.uploadId !== undefined &&
+      (typeof params.uploadId !== "string" || !TRANSFER_ID_PATTERN.test(params.uploadId))
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     if (!params.id && !params.source && !params.uploadId) throw pageError("PAGE_REQUEST_INVALID");
-    if (params.revision !== undefined && (!Number.isSafeInteger(params.revision) || params.revision < 1
-      || !params.id || params.source !== undefined || params.uploadId !== undefined)) throw pageError("PAGE_REQUEST_INVALID");
+    if (
+      params.revision !== undefined &&
+      (!Number.isSafeInteger(params.revision) ||
+        params.revision < 1 ||
+        !params.id ||
+        params.source !== undefined ||
+        params.uploadId !== undefined)
+    )
+      throw pageError("PAGE_REQUEST_INVALID");
     const theme = params.theme === "dark" ? "dark" : "light";
     const widthOverride = PAGE_WIDTHS.includes(params.widthOverride) ? params.widthOverride : null;
     return {
@@ -247,14 +342,20 @@ function validatePageRpcParams(method, raw) {
 
   if (method === "page.render.read") {
     const allowed = new Set(["renderId", "offset", "maxBytes"]);
-    if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
+    if (Object.keys(params).some((key) => !allowed.has(key)))
+      throw pageError("PAGE_REQUEST_INVALID");
     if (typeof params.renderId !== "string" || !TRANSFER_ID_PATTERN.test(params.renderId)) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     const offset = params.offset === undefined ? 0 : params.offset;
     const maxBytes = params.maxBytes === undefined ? 28 * 1024 : params.maxBytes;
-    if (!Number.isSafeInteger(offset) || offset < 0
-      || !Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024) {
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes < 1024 ||
+      maxBytes > 32 * 1024
+    ) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     return { renderId: params.renderId, offset, maxBytes };
@@ -264,7 +365,11 @@ function validatePageRpcParams(method, raw) {
 }
 
 function validatePageRpcResult(method, value) {
-  if (!PAGE_RPC_METHODS.includes(method) || !isPlainObject(value) || typeof value.ok !== "boolean") {
+  if (
+    !PAGE_RPC_METHODS.includes(method) ||
+    !isPlainObject(value) ||
+    typeof value.ok !== "boolean"
+  ) {
     throw pageError("PAGE_REQUEST_INVALID");
   }
   return structuredClone(value);

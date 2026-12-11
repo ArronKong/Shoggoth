@@ -11,7 +11,11 @@ const {
   validateFederationParams,
   validateFederationResult,
 } = require("./federation-host-protocol");
-const { EXTERNAL_INSPIRATION_METHODS, GROUP_EXTERNAL_METHODS, EXTERNAL_EXECUTION_METHODS } = require("./external-inspiration-protocol");
+const {
+  EXTERNAL_INSPIRATION_METHODS,
+  GROUP_EXTERNAL_METHODS,
+  EXTERNAL_EXECUTION_METHODS,
+} = require("./external-inspiration-protocol");
 const { atomicWritePrivateFile } = require("./agent-service/private-file");
 const {
   ensurePrivateDirectoryTree,
@@ -26,19 +30,40 @@ const MAX_OPERATIONS = 1024;
 const PUBLIC_ERROR_CODES = new Set([
   ...Object.keys(require("./core/apple-device-contract").APPLE_DEVICE_PUBLIC_MESSAGES),
   ...FEDERATION_RUN_ERROR_CODES,
-  "APP_HOST_INVALID_REQUEST", "APP_HOST_UNAVAILABLE", "BACKEND_UNAVAILABLE",
-  "AGENT_NOT_FOUND", "AGENT_CONFIRMED_MISSING", "AGENT_OPERATION_FAILED", "AGENT_RUN_TIMEOUT",
-  "MCP_CONNECTION_HOST_UNAVAILABLE", "MCP_CONNECTION_OWNER_UNCONFIRMED", "MCP_CONNECTION_ACK_UNKNOWN", "MCP_CONNECTION_ACK_CAPACITY",
-  "FEDERATION_OPERATION_CONFLICT", "FEDERATION_RESPONSE_INVALID",
-  "FEDERATION_TASK_NOT_FOUND", "FEDERATION_TASK_STATE_CONFLICT",
-  "FEDERATION_COMMIT_UNCERTAIN", "APP_MANAGE_RESOURCE_CHANGED", "APP_MANAGE_OUTCOME_UNKNOWN", "APP_MANAGE_CAPACITY", "APP_MANAGE_OPERATION_UNSUPPORTED", "APP_STATE_CURSOR_INVALID", "APP_STATE_CURSOR_EXPIRED", "APP_STATE_RESPONSE_TOO_LARGE",
+  "APP_HOST_INVALID_REQUEST",
+  "APP_HOST_UNAVAILABLE",
+  "BACKEND_UNAVAILABLE",
+  "AGENT_NOT_FOUND",
+  "AGENT_CONFIRMED_MISSING",
+  "AGENT_OPERATION_FAILED",
+  "AGENT_RUN_TIMEOUT",
+  "MCP_CONNECTION_HOST_UNAVAILABLE",
+  "MCP_CONNECTION_OWNER_UNCONFIRMED",
+  "MCP_CONNECTION_ACK_UNKNOWN",
+  "MCP_CONNECTION_ACK_CAPACITY",
+  "FEDERATION_OPERATION_CONFLICT",
+  "FEDERATION_RESPONSE_INVALID",
+  "FEDERATION_TASK_NOT_FOUND",
+  "FEDERATION_TASK_STATE_CONFLICT",
+  "FEDERATION_COMMIT_UNCERTAIN",
+  "APP_MANAGE_RESOURCE_CHANGED",
+  "APP_MANAGE_OUTCOME_UNKNOWN",
+  "APP_MANAGE_CAPACITY",
+  "APP_MANAGE_OPERATION_UNSUPPORTED",
+  "APP_STATE_CURSOR_INVALID",
+  "APP_STATE_CURSOR_EXPIRED",
+  "APP_STATE_RESPONSE_TOO_LARGE",
 ]);
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function hostError(code) {
@@ -49,8 +74,11 @@ function sameToken(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false;
   const a = Buffer.from(left, "utf8");
   const b = Buffer.from(right, "utf8");
-  try { return a.length === b.length && crypto.timingSafeEqual(a, b); } finally {
-    a.fill(0); b.fill(0);
+  try {
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } finally {
+    a.fill(0);
+    b.fill(0);
   }
 }
 
@@ -60,7 +88,9 @@ function text(value, maxBytes = 512, nullable = false) {
   const bytes = Buffer.from(value, "utf8");
   if (bytes.length <= maxBytes) return value;
   for (let end = maxBytes; end >= Math.max(0, maxBytes - 3); end -= 1) {
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end)); } catch {}
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
+    } catch {}
   }
   return "";
 }
@@ -85,7 +115,8 @@ function publicStatus(value) {
     disabled,
     health: disabled ? "disabled" : connected ? "connected" : "disconnected",
     version: text(info.version ?? value.version, 128, true),
-    agentCount: Number.isSafeInteger(info.agentCount) && info.agentCount >= 0 ? info.agentCount : null,
+    agentCount:
+      Number.isSafeInteger(info.agentCount) && info.agentCount >= 0 ? info.agentCount : null,
     profiles: profileRows.slice(0, 64).map((row) => ({
       id: text(row?.id ?? row?.profile ?? row?.name, 128) || "unknown",
       connected: row?.connected === true || row?.healthy === true,
@@ -101,8 +132,8 @@ function publicFile(value) {
   return {
     name,
     size: Number.isSafeInteger(value?.size) && value.size >= 0 ? value.size : null,
-    modifiedAt: Number.isSafeInteger(value?.modifiedAt) && value.modifiedAt >= 0
-      ? value.modifiedAt : null,
+    modifiedAt:
+      Number.isSafeInteger(value?.modifiedAt) && value.modifiedAt >= 0 ? value.modifiedAt : null,
   };
 }
 
@@ -122,7 +153,10 @@ function publicAgent(value, backendId, detail = false) {
     out.profile = text(value?.profile, 128, true);
     out.emoji = text(value?.emoji, 32, true);
     out.fallbacks = Array.isArray(value?.fallbacks)
-      ? value.fallbacks.slice(0, 16).map((item) => text(item, 512)).filter(Boolean)
+      ? value.fallbacks
+          .slice(0, 16)
+          .map((item) => text(item, 512))
+          .filter(Boolean)
       : [];
     out.files = Array.isArray(value?.files) ? value.files.slice(0, 128).map(publicFile) : [];
   }
@@ -155,8 +189,8 @@ function cronScheduleDisplay(value) {
   if (explicit !== null) return explicit;
   const schedule = value?.schedule && typeof value.schedule === "object" ? value.schedule : null;
   if (schedule?.kind === "cron") return text(schedule.expr, 512, true);
-  if (schedule?.kind === "every" && Number.isSafeInteger(schedule.everyMs)
-    && schedule.everyMs > 0) return `every ${schedule.everyMs}ms`;
+  if (schedule?.kind === "every" && Number.isSafeInteger(schedule.everyMs) && schedule.everyMs > 0)
+    return `every ${schedule.everyMs}ms`;
   if (schedule?.kind === "at") {
     const at = typeof schedule.at === "number" ? String(schedule.at) : schedule.at;
     const safeAt = text(at, 256, true);
@@ -169,8 +203,9 @@ function publicCronJob(value, backendId) {
   const id = text(value?.id, 256);
   if (!id) throw hostError("FEDERATION_RESPONSE_INVALID");
   const lastStatus = text(value?.lastStatus, 128, true);
-  const errorStatus = typeof lastStatus === "string"
-    && /^(?:error|failed|failure|exhausted)$/iu.test(lastStatus.trim());
+  const errorStatus =
+    typeof lastStatus === "string" &&
+    /^(?:error|failed|failure|exhausted)$/iu.test(lastStatus.trim());
   return {
     id,
     backendId,
@@ -181,10 +216,13 @@ function publicCronJob(value, backendId) {
     enabled: value?.enabled !== false,
     state: text(value?.state, 128, true),
     stateLabel: text(value?.stateLabel, 256, true),
-    createdAt: Number.isSafeInteger(value?.createdAt) && value.createdAt >= 0 ? value.createdAt : null,
-    lastRunAt: Number.isSafeInteger(value?.lastRunAt) && value.lastRunAt >= 0 ? value.lastRunAt : null,
+    createdAt:
+      Number.isSafeInteger(value?.createdAt) && value.createdAt >= 0 ? value.createdAt : null,
+    lastRunAt:
+      Number.isSafeInteger(value?.lastRunAt) && value.lastRunAt >= 0 ? value.lastRunAt : null,
     lastStatus,
-    nextRunAt: Number.isSafeInteger(value?.nextRunAt) && value.nextRunAt >= 0 ? value.nextRunAt : null,
+    nextRunAt:
+      Number.isSafeInteger(value?.nextRunAt) && value.nextRunAt >= 0 ? value.nextRunAt : null,
     model: text(value?.model, 512, true),
     provider: text(value?.provider, 256, true),
     hasError: errorStatus || (typeof value?.lastError === "string" && value.lastError.length > 0),
@@ -192,7 +230,10 @@ function publicCronJob(value, backendId) {
 }
 
 function operationFingerprint(method, params) {
-  return crypto.createHash("sha256").update(JSON.stringify([method, params])).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify([method, params]))
+    .digest("hex");
 }
 
 async function terminalRun(backend, agentId, prompt, timeoutMs, signal) {
@@ -206,42 +247,66 @@ async function terminalRun(backend, agentId, prompt, timeoutMs, signal) {
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      if (error) reject(error); else resolve({ sessionKey, text: text(output ?? "", 32 * 1024, true) || "" });
+      if (error) reject(error);
+      else resolve({ sessionKey, text: text(output ?? "", 32 * 1024, true) || "" });
     };
     const onAbort = () => {
-      void Promise.resolve().then(() => backend.abortChat(sessionKey)).catch(() => {});
+      void Promise.resolve()
+        .then(() => backend.abortChat(sessionKey))
+        .catch(() => {});
       finish(hostError("AGENT_OPERATION_FAILED"));
     };
-    const timer = timeoutMs > 0 ? setTimeout(() => {
-      void Promise.resolve().then(() => backend.abortChat(sessionKey)).catch(() => {});
-      finish(hostError("AGENT_RUN_TIMEOUT"));
-    }, timeoutMs) : null;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            void Promise.resolve()
+              .then(() => backend.abortChat(sessionKey))
+              .catch(() => {});
+            finish(hostError("AGENT_RUN_TIMEOUT"));
+          }, timeoutMs)
+        : null;
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (signal?.aborted) { onAbort(); return; }
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
     const hooks = {
-      final: (output, errored) => finish(errored ? hostError(federationRunErrorCode(output)) : null, output),
+      final: (output, errored) =>
+        finish(errored ? hostError(federationRunErrorCode(output)) : null, output),
       error: (error) => finish(hostError(federationRunErrorCode(error))),
     };
-    Promise.resolve(backend.sendMessage(sessionKey, prompt, undefined, hooks, {}))
-      .catch((error) => finish(hostError(federationRunErrorCode(error))));
+    Promise.resolve(backend.sendMessage(sessionKey, prompt, undefined, hooks, {})).catch((error) =>
+      finish(hostError(federationRunErrorCode(error))),
+    );
   });
 }
 
 function createFederationHostServer(options = {}) {
-  if (!options.paths?.runtimeDir || !options.paths?.trustedRoot
-    || !options.paths?.federationSocketPath || !options.paths?.federationTokenPath
-    || !options.registry || typeof options.registry.getStatus !== "function"
-    || typeof options.registry.getBackend !== "function"
-    || (options.delegateRun !== undefined && typeof options.delegateRun !== "function")
-    || (options.groupToolCapability !== undefined && typeof options.groupToolCapability !== "function")
-    || (options.taskRunner !== undefined && (!options.taskRunner
-      || ["run", "message", "get", "cancel"].some(
-        (method) => typeof options.taskRunner[method] !== "function",
-      )))
-    || ["inspirationRunner", "groupRunner"].some((name) => options[name] !== undefined && (!options[name]
-      || ["prepare", "start", "get", "respond", "cancel", "reset"].some(
-        (method) => typeof options[name][method] !== "function",
-      )))) {
+  if (
+    !options.paths?.runtimeDir ||
+    !options.paths?.trustedRoot ||
+    !options.paths?.federationSocketPath ||
+    !options.paths?.federationTokenPath ||
+    !options.registry ||
+    typeof options.registry.getStatus !== "function" ||
+    typeof options.registry.getBackend !== "function" ||
+    (options.delegateRun !== undefined && typeof options.delegateRun !== "function") ||
+    (options.groupToolCapability !== undefined &&
+      typeof options.groupToolCapability !== "function") ||
+    (options.taskRunner !== undefined &&
+      (!options.taskRunner ||
+        ["run", "message", "get", "cancel"].some(
+          (method) => typeof options.taskRunner[method] !== "function",
+        ))) ||
+    ["inspirationRunner", "groupRunner"].some(
+      (name) =>
+        options[name] !== undefined &&
+        (!options[name] ||
+          ["prepare", "start", "get", "respond", "cancel", "reset"].some(
+            (method) => typeof options[name][method] !== "function",
+          )),
+    )
+  ) {
     throw new TypeError("Federation Host 配置无效");
   }
   const paths = options.paths;
@@ -262,12 +327,14 @@ function createFederationHostServer(options = {}) {
   const statuses = async () => {
     const rows = await registry.getStatus();
     const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [row?.id, row]));
-    const ids = new Set(["openclaw", "hermes", ...byId.keys()].filter((id) => (
-      typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(id)
-    )));
-    return [...ids].map((id) => publicStatus(
-      byId.get(id) || { id, name: id, connected: false, info: {} },
-    ));
+    const ids = new Set(
+      ["openclaw", "hermes", ...byId.keys()].filter(
+        (id) => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(id),
+      ),
+    );
+    return [...ids].map((id) =>
+      publicStatus(byId.get(id) || { id, name: id, connected: false, info: {} }),
+    );
   };
 
   const requireBackend = async (backendId) => {
@@ -279,8 +346,13 @@ function createFederationHostServer(options = {}) {
 
   const getAgent = async (backend, backendId, agentId) => {
     let value;
-    try { value = await backend.getAgent(agentId); }
-    catch (error) { throw hostError(error?.code === "AGENT_NOT_FOUND" ? "AGENT_CONFIRMED_MISSING" : "AGENT_NOT_FOUND"); }
+    try {
+      value = await backend.getAgent(agentId);
+    } catch (error) {
+      throw hostError(
+        error?.code === "AGENT_NOT_FOUND" ? "AGENT_CONFIRMED_MISSING" : "AGENT_NOT_FOUND",
+      );
+    }
     const agent = publicAgent(value, backendId, true);
     if (agent.id !== agentId) throw hostError("FEDERATION_RESPONSE_INVALID");
     return agent;
@@ -303,22 +375,33 @@ function createFederationHostServer(options = {}) {
     if (!mcpConnectionHost) {
       if (!paths.stateDir) throw hostError("MCP_CONNECTION_HOST_UNAVAILABLE");
       const { McpConnectionHost } = require("./mcp-connection-host");
-      mcpConnectionHost = new McpConnectionHost({ paths, origin: options.mcpConnectionOrigin, now: options.now,
-        resolveSession: async params => {
+      mcpConnectionHost = new McpConnectionHost({
+        paths,
+        origin: options.mcpConnectionOrigin,
+        now: options.now,
+        resolveSession: async (params) => {
           const { backend } = await requireBackend(params.backendId);
           await getAgent(backend, params.backendId, params.agentId);
           if (typeof backend.resolveMcpConnectionSession !== "function") return null;
-          return backend.resolveMcpConnectionSession({ agentId: params.agentId, sessionId: params.sessionId });
+          return backend.resolveMcpConnectionSession({
+            agentId: params.agentId,
+            sessionId: params.sessionId,
+          });
         },
       });
     }
     return mcpConnectionHost;
   };
   const appManagement = new AppManagementHost({ paths, now: options.now });
-  const appStateReader = new AppStateHostReader({ registry, getStatuses: statuses, now: options.now });
+  const appStateReader = new AppStateHostReader({
+    registry,
+    getStatuses: statuses,
+    now: options.now,
+  });
   const perform = async (method, params, context = {}) => {
     if (method === "apple.device.invoke") {
-      if (typeof options.appleDeviceHost?.invoke !== "function") throw hostError("APPLE_DEVICE_UNAVAILABLE");
+      if (typeof options.appleDeviceHost?.invoke !== "function")
+        throw hostError("APPLE_DEVICE_UNAVAILABLE");
       return options.appleDeviceHost.invoke(params, context);
     }
     if (method === "mcp.connection.owner") return mcpConnections().owner(params);
@@ -329,19 +412,44 @@ function createFederationHostServer(options = {}) {
       // getBackend also enforces the user's current disabled-backend policy.
       const backend = registry.getBackend(params.backendId);
       if (!backend) throw hostError("BACKEND_UNAVAILABLE");
-      if (typeof backend.resolveModelProjectionSession !== "function") throw hostError("MODEL_PROJECTION_OWNER_UNCONFIRMED");
-      const session = await backend.resolveModelProjectionSession({ agentId: params.agentId, sessionId: params.sessionId });
+      if (typeof backend.resolveModelProjectionSession !== "function")
+        throw hostError("MODEL_PROJECTION_OWNER_UNCONFIRMED");
+      const session = await backend.resolveModelProjectionSession({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+      });
       if (registry.getBackend(params.backendId) !== backend) throw hostError("BACKEND_UNAVAILABLE");
-      if (!session || typeof session.sessionKey !== "string" || !session.sessionKey.startsWith(`agent:${params.agentId}:`)
-        || session.sessionKey.length > 512 || /[\u0000-\u001f\u007f]/u.test(session.sessionKey)) throw hostError("MODEL_PROJECTION_OWNER_UNCONFIRMED");
-      return { owner: { backendId: params.backendId, agentId: params.agentId, sessionKey: session.sessionKey,
-        profileId: require("./core/mcp-connector-identity").mcpConnectorSubjectId(params.backendId, params.agentId),
-        transcriptSessionId: `mcp-external-${crypto.createHash("sha256").update(JSON.stringify([params.backendId, params.agentId, session.sessionKey])).digest("hex").slice(0, 48)}` } };
+      if (
+        !session ||
+        typeof session.sessionKey !== "string" ||
+        !session.sessionKey.startsWith(`agent:${params.agentId}:`) ||
+        session.sessionKey.length > 512 ||
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+        /[\u0000-\u001f\u007f]/u.test(session.sessionKey)
+      )
+        throw hostError("MODEL_PROJECTION_OWNER_UNCONFIRMED");
+      return {
+        owner: {
+          backendId: params.backendId,
+          agentId: params.agentId,
+          sessionKey: session.sessionKey,
+          profileId: require("./core/mcp-connector-identity").mcpConnectorSubjectId(
+            params.backendId,
+            params.agentId,
+          ),
+          transcriptSessionId: `mcp-external-${crypto
+            .createHash("sha256")
+            .update(JSON.stringify([params.backendId, params.agentId, session.sessionKey]))
+            .digest("hex")
+            .slice(0, 48)}`,
+        },
+      };
     }
     if (method === "mcp.connection.status") return mcpConnections().status(params);
     if (method === "mcp.connection.ack") return mcpConnections().ack(params);
     if (method === "app.state.read") return appStateReader.read(params);
-    if (method === "notification.context") return { focused: options.getNotificationContext?.().focused === true };
+    if (method === "notification.context")
+      return { focused: options.getNotificationContext?.().focused === true };
     if (method === "inspiration.executor.ready") {
       return registry.getInspirationExecutorReadiness(params);
     }
@@ -349,24 +457,51 @@ function createFederationHostServer(options = {}) {
       if (!inspirationRunner) throw hostError("APP_HOST_UNAVAILABLE");
       return inspirationRunner[method.split(".").at(-1)](params);
     }
-    if (method === "group.hosts.list") return groupRunner?.members ? groupRunner.members() : { members: [] };
-    if (method === "group.host.test") { if (!groupRunner?.testPeer) throw hostError("APP_HOST_UNAVAILABLE"); return groupRunner.testPeer(params.peer); }
-    if (method === "group.external.member" || method === "group.external.role" || method === "group.external.models") {
-      if (!groupRunner) throw hostError("APP_HOST_UNAVAILABLE"); return groupRunner[method.split(".").at(-1)](params);
+    if (method === "group.hosts.list")
+      return groupRunner?.members ? groupRunner.members() : { members: [] };
+    if (method === "group.host.test") {
+      if (!groupRunner?.testPeer) throw hostError("APP_HOST_UNAVAILABLE");
+      return groupRunner.testPeer(params.peer);
+    }
+    if (
+      method === "group.external.member" ||
+      method === "group.external.role" ||
+      method === "group.external.models"
+    ) {
+      if (!groupRunner) throw hostError("APP_HOST_UNAVAILABLE");
+      return groupRunner[method.split(".").at(-1)](params);
     }
     if (method === "group.external.capabilities") {
       const { groupCapabilities } = require("./agent-service/group-capabilities");
       let value = groupCapabilities();
-      try { value = await groupRunner?.capabilities?.(params) ?? value; } catch {}
+      try {
+        value = (await groupRunner?.capabilities?.(params)) ?? value;
+      } catch {}
       let proof = null;
-      try { if (!params.peerId) proof = await groupToolCapability(params); } catch {}
+      try {
+        if (!params.peerId) proof = await groupToolCapability(params);
+      } catch {}
       const tools = proof === true || proof?.groupTools === true || value.groupTools === true;
       if (params.protocolVersion !== 2) return { groupTools: tools };
-      const actions = value.collaborationActions === true || proof?.protocolVersion === 2 && proof?.collaborationActions === true;
-      return groupCapabilities({ ...value, groupTools: tools, collaborationActions: tools && actions,
-        formalTasks: value.formalTasks && tools, protocolVersion: actions ? 2 : value.protocolVersion });
+      const actions =
+        value.collaborationActions === true ||
+        (proof?.protocolVersion === 2 && proof?.collaborationActions === true);
+      return groupCapabilities({
+        ...value,
+        groupTools: tools,
+        collaborationActions: tools && actions,
+        formalTasks: value.formalTasks && tools,
+        protocolVersion: actions ? 2 : value.protocolVersion,
+      });
     }
-    if (GROUP_EXTERNAL_METHODS.includes(method) || method === "group.external.draft" || method === "group.external.activity" || method === "group.external.result" || method === "group.external.artifact" || method === "group.external.metadata") {
+    if (
+      GROUP_EXTERNAL_METHODS.includes(method) ||
+      method === "group.external.draft" ||
+      method === "group.external.activity" ||
+      method === "group.external.result" ||
+      method === "group.external.artifact" ||
+      method === "group.external.metadata"
+    ) {
       if (!groupRunner) throw hostError("APP_HOST_UNAVAILABLE");
       return groupRunner[method.split(".").at(-1)](params);
     }
@@ -377,25 +512,30 @@ function createFederationHostServer(options = {}) {
     }
     if (method === "federation.task.get" || method === "federation.task.cancel") {
       if (!taskRunner) throw hostError("APP_HOST_UNAVAILABLE");
-      const task = method === "federation.task.get"
-        ? taskRunner.get(params) : await taskRunner.cancel(params);
+      const task =
+        method === "federation.task.get" ? taskRunner.get(params) : await taskRunner.cancel(params);
       return { task };
     }
     const { backend } = await requireBackend(params.backendId);
     if (method === "app.manage") return appManagement.run(params, backend);
     if (method === "federation.run" || method === "federation.message") {
       if (!taskRunner) throw hostError("APP_HOST_UNAVAILABLE");
-      const task = method === "federation.run"
-        ? await taskRunner.run(params) : await taskRunner.message(params);
+      const task =
+        method === "federation.run"
+          ? await taskRunner.run(params)
+          : await taskRunner.message(params);
       return { task };
     }
     if (method === "cron.list") {
       if (typeof backend.getCronJobs !== "function") throw hostError("BACKEND_UNAVAILABLE");
       const rows = await backend.getCronJobs();
       if (!Array.isArray(rows)) throw hostError("FEDERATION_RESPONSE_INVALID");
-      const jobs = rows.map((row) => publicCronJob(row, params.backendId))
+      const jobs = rows
+        .map((row) => publicCronJob(row, params.backendId))
         .filter((job) => params.enabled === null || job.enabled === params.enabled)
-        .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+        .sort(
+          (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
+        );
       return {
         backendId: params.backendId,
         total: jobs.length,
@@ -406,7 +546,8 @@ function createFederationHostServer(options = {}) {
       const rows = await backend.listAgents();
       return {
         backendId: params.backendId,
-        agents: (Array.isArray(rows) ? rows : []).slice(0, 128)
+        agents: (Array.isArray(rows) ? rows : [])
+          .slice(0, 128)
           .map((row) => publicAgent(row, params.backendId, false)),
       };
     }
@@ -419,11 +560,13 @@ function createFederationHostServer(options = {}) {
     }
     if (method === "agent.file.read") {
       const value = await backend.getAgentFile(params.agentId, params.file);
-      return { file: {
-        name: text(value?.name, 256) || params.file,
-        content: text(value?.content, 32 * 1024, true) || "",
-        missing: value?.missing === true,
-      } };
+      return {
+        file: {
+          name: text(value?.name, 256) || params.file,
+          content: text(value?.content, 32 * 1024, true) || "",
+          missing: value?.missing === true,
+        },
+      };
     }
     if (method === "agent.channels") {
       const rows = await backend.getAgentChannels(params.agentId);
@@ -431,12 +574,16 @@ function createFederationHostServer(options = {}) {
     }
     if (method === "agent.artifacts") {
       const value = await backend.listAgentArtifacts(params.agentId, { limit: params.limit });
-      return { artifacts: {
-        supported: value?.supported === true,
-        reason: text(value?.reason, 128, true),
-        total: Number.isSafeInteger(value?.total) && value.total >= 0 ? value.total : null,
-        items: (Array.isArray(value?.items) ? value.items : []).slice(0, params.limit).map(publicArtifact),
-      } };
+      return {
+        artifacts: {
+          supported: value?.supported === true,
+          reason: text(value?.reason, 128, true),
+          total: Number.isSafeInteger(value?.total) && value.total >= 0 ? value.total : null,
+          items: (Array.isArray(value?.items) ? value.items : [])
+            .slice(0, params.limit)
+            .map(publicArtifact),
+        },
+      };
     }
     if (method === "agent.create") {
       const raw = await backend.createAgent(params.spec);
@@ -454,17 +601,32 @@ function createFederationHostServer(options = {}) {
     if (method === "agent.file.write") {
       await backend.setAgentFile(params.agentId, params.file, params.content);
       const value = await backend.getAgentFile(params.agentId, params.file);
-      return { file: {
-        name: text(value?.name, 256) || params.file,
-        content: text(value?.content, 32 * 1024, true) || "",
-        missing: value?.missing === true,
-      } };
+      return {
+        file: {
+          name: text(value?.name, 256) || params.file,
+          content: text(value?.content, 32 * 1024, true) || "",
+          missing: value?.missing === true,
+        },
+      };
     }
     if (method === "agent.run") {
       const terminal = delegateRun
-        ? await delegateRun({ backend, backendId: params.backendId, agentId: params.agentId,
-          prompt: params.prompt, timeoutMs: params.timeoutMs, operationId: params.operationId, signal: context.signal })
-        : await terminalRun(backend, params.agentId, params.prompt, params.timeoutMs, context.signal);
+        ? await delegateRun({
+            backend,
+            backendId: params.backendId,
+            agentId: params.agentId,
+            prompt: params.prompt,
+            timeoutMs: params.timeoutMs,
+            operationId: params.operationId,
+            signal: context.signal,
+          })
+        : await terminalRun(
+            backend,
+            params.agentId,
+            params.prompt,
+            params.timeoutMs,
+            context.signal,
+          );
       return {
         backendId: params.backendId,
         agentId: params.agentId,
@@ -480,19 +642,26 @@ function createFederationHostServer(options = {}) {
     // their own no-eviction cache; reads and management carry operationId=null.
     if (method === "apple.device.invoke") {
       if (params.operationId === null) return perform(method, params, context);
-      const key = params.operationId, fingerprint = operationFingerprint(method, params);
+      const key = params.operationId,
+        fingerprint = operationFingerprint(method, params);
       const old = appleDeviceOperations.get(key);
       if (old) {
         if (old.fingerprint !== fingerprint) throw hostError("APPLE_DEVICE_CONFLICT");
         return old.promise;
       }
       if (appleDeviceOperations.size >= 4096) throw hostError("APPLE_DEVICE_UNAVAILABLE");
-      const record = { fingerprint, promise: Promise.resolve().then(() => perform(method, params, context)) };
+      const record = {
+        fingerprint,
+        promise: Promise.resolve().then(() => perform(method, params, context)),
+      };
       appleDeviceOperations.set(key, record);
       return record.promise;
     }
-    if (!Object.prototype.hasOwnProperty.call(params, "operationId")) return perform(method, params);
-    const key = EXTERNAL_EXECUTION_METHODS.includes(method) ? `${method}:${params.operationId}` : params.operationId;
+    if (!Object.prototype.hasOwnProperty.call(params, "operationId"))
+      return perform(method, params);
+    const key = EXTERNAL_EXECUTION_METHODS.includes(method)
+      ? `${method}:${params.operationId}`
+      : params.operationId;
     const fingerprint = operationFingerprint(method, params);
     const groupStop = method === "group.external.cancel" && params.stopGroup === true;
     const existing = operations.get(key);
@@ -509,13 +678,18 @@ function createFederationHostServer(options = {}) {
       operations.delete(settled[0]);
     }
     const record = { fingerprint, settled: false, stopConfirmed: false, promise: null };
-    record.promise = Promise.resolve().then(() => perform(method, params, method === "agent.run" ? context : {}))
-      .then(result => {
-        record.stopConfirmed = groupStop && result?.groupStopped === true
-          && validateFederationResult(method, result, params);
+    record.promise = Promise.resolve()
+      .then(() => perform(method, params, method === "agent.run" ? context : {}))
+      .then((result) => {
+        record.stopConfirmed =
+          groupStop &&
+          result?.groupStopped === true &&
+          validateFederationResult(method, result, params);
         return result;
       })
-      .finally(() => { record.settled = true; });
+      .finally(() => {
+        record.settled = true;
+      });
     operations.set(key, record);
     return record.promise;
   };
@@ -523,7 +697,9 @@ function createFederationHostServer(options = {}) {
   const write = (socket, payload) => {
     const frame = `${JSON.stringify(payload)}\n`;
     if (Buffer.byteLength(frame, "utf8") > FEDERATION_MAX_FRAME_BYTES) {
-      socket.end(`${JSON.stringify({ id: payload.id, ok: false, error: { code: "FEDERATION_RESPONSE_INVALID" } })}\n`);
+      socket.end(
+        `${JSON.stringify({ id: payload.id, ok: false, error: { code: "FEDERATION_RESPONSE_INVALID" } })}\n`,
+      );
       return;
     }
     socket.end(frame);
@@ -536,34 +712,57 @@ function createFederationHostServer(options = {}) {
     let buffered = Buffer.alloc(0);
     let handled = false;
     socket.on("data", (chunk) => {
-      if (handled) { socket.destroy(); return; }
+      if (handled) {
+        socket.destroy();
+        return;
+      }
       buffered = Buffer.concat([buffered, chunk]);
-      if (buffered.length > FEDERATION_MAX_FRAME_BYTES) { handled = true; socket.destroy(); return; }
+      if (buffered.length > FEDERATION_MAX_FRAME_BYTES) {
+        handled = true;
+        socket.destroy();
+        return;
+      }
       const newline = buffered.indexOf(0x0a);
       if (newline < 0) return;
       handled = true;
-      if (newline !== buffered.length - 1) { socket.destroy(); return; }
+      if (newline !== buffered.length - 1) {
+        socket.destroy();
+        return;
+      }
       let request;
-      try { request = JSON.parse(buffered.subarray(0, newline).toString("utf8")); } catch {
+      try {
+        request = JSON.parse(buffered.subarray(0, newline).toString("utf8"));
+      } catch {
         write(socket, { id: null, ok: false, error: { code: "APP_HOST_INVALID_REQUEST" } });
         return;
       }
       const id = request?.id;
-      if (!exactObject(request, ["id", "token", "version", "method", "params"])
-        || (typeof id !== "string" && !Number.isSafeInteger(id))
-        || request.version !== FEDERATION_PROTOCOL_VERSION || !sameToken(request.token, token)
-        || !validateFederationParams(request.method, request.params)) {
+      if (
+        !exactObject(request, ["id", "token", "version", "method", "params"]) ||
+        (typeof id !== "string" && !Number.isSafeInteger(id)) ||
+        request.version !== FEDERATION_PROTOCOL_VERSION ||
+        !sameToken(request.token, token) ||
+        !validateFederationParams(request.method, request.params)
+      ) {
         write(socket, { id, ok: false, error: { code: "APP_HOST_INVALID_REQUEST" } });
         return;
       }
-      Promise.resolve(route(request.method, request.params, { signal: invocation.signal })).then((result) => {
-        if (!validateFederationResult(request.method, result, request.params)) throw hostError("FEDERATION_RESPONSE_INVALID");
-        write(socket, { id, ok: true, result });
-      }).catch((error) => {
-        const code = PUBLIC_ERROR_CODES.has(error?.code) || (request.method.startsWith("group.") || EXTERNAL_EXECUTION_METHODS.includes(request.method))
-          && isPublicExternalInspirationError(error?.code) ? error.code : "AGENT_OPERATION_FAILED";
-        write(socket, { id, ok: false, error: { code } });
-      });
+      Promise.resolve(route(request.method, request.params, { signal: invocation.signal }))
+        .then((result) => {
+          if (!validateFederationResult(request.method, result, request.params))
+            throw hostError("FEDERATION_RESPONSE_INVALID");
+          write(socket, { id, ok: true, result });
+        })
+        .catch((error) => {
+          const code =
+            PUBLIC_ERROR_CODES.has(error?.code) ||
+            ((request.method.startsWith("group.") ||
+              EXTERNAL_EXECUTION_METHODS.includes(request.method)) &&
+              isPublicExternalInspirationError(error?.code))
+              ? error.code
+              : "AGENT_OPERATION_FAILED";
+          write(socket, { id, ok: false, error: { code } });
+        });
     });
     socket.on("error", () => {});
     socket.on("close", () => sockets.delete(socket));
@@ -576,8 +775,12 @@ function createFederationHostServer(options = {}) {
         ensurePrivateDirectoryTree(paths.runtimeDir, paths.trustedRoot);
         const stale = rejectSymlink(paths.federationSocketPath);
         if (stale) {
-          if (!stale.isSocket() || (typeof process.getuid === "function" && stale.uid !== process.getuid())
-            || (stale.mode & 0o077) !== 0) throw hostError("APP_HOST_UNAVAILABLE");
+          if (
+            !stale.isSocket() ||
+            (typeof process.getuid === "function" && stale.uid !== process.getuid()) ||
+            (stale.mode & 0o077) !== 0
+          )
+            throw hostError("APP_HOST_UNAVAILABLE");
           fs.unlinkSync(paths.federationSocketPath);
         }
         token = crypto.randomBytes(32).toString("base64url");
@@ -587,8 +790,14 @@ function createFederationHostServer(options = {}) {
         tokenIdentity = fs.lstatSync(paths.federationTokenPath);
         server = net.createServer(onConnection);
         await new Promise((resolve, reject) => {
-          const failed = (error) => { server?.off("listening", ready); reject(error); };
-          const ready = () => { server?.off("error", failed); resolve(); };
+          const failed = (error) => {
+            server?.off("listening", ready);
+            reject(error);
+          };
+          const ready = () => {
+            server?.off("error", failed);
+            resolve();
+          };
           server.once("error", failed);
           server.once("listening", ready);
           server.listen(paths.federationSocketPath);
@@ -602,7 +811,9 @@ function createFederationHostServer(options = {}) {
       } catch {
         // 监听后校验失败也必须收回 socket/token；否则下次启动会把半初始化
         // Host 当成可信端点，或让旧 socket 长时间占用路径。
-        try { await this.stop(); } catch {}
+        try {
+          await this.stop();
+        } catch {}
         throw hostError("APP_HOST_UNAVAILABLE");
       }
     },
@@ -612,19 +823,33 @@ function createFederationHostServer(options = {}) {
       const active = server;
       server = null;
       if (active) await new Promise((resolve) => active.close(() => resolve()));
-      await mcpConnectionHost?.close(); mcpConnectionHost = null;
+      await mcpConnectionHost?.close();
+      mcpConnectionHost = null;
       for (const [target, identity] of [
-        [paths.federationSocketPath, socketIdentity], [paths.federationTokenPath, tokenIdentity],
+        [paths.federationSocketPath, socketIdentity],
+        [paths.federationTokenPath, tokenIdentity],
       ]) {
         try {
           const current = fs.lstatSync(target);
-          if (identity && current.dev === identity.dev && current.ino === identity.ino) fs.unlinkSync(target);
-        } catch (error) { if (error?.code !== "ENOENT") throw error; }
+          if (identity && current.dev === identity.dev && current.ino === identity.ino)
+            fs.unlinkSync(target);
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error;
+        }
       }
-      socketIdentity = null; tokenIdentity = null; token = null; operations.clear();
-      try { taskRunner?.reset?.(); } catch {}
-      try { await inspirationRunner?.reset(); } catch {}
-      try { await groupRunner?.reset(); } catch {}
+      socketIdentity = null;
+      tokenIdentity = null;
+      token = null;
+      operations.clear();
+      try {
+        taskRunner?.reset?.();
+      } catch {}
+      try {
+        await inspirationRunner?.reset();
+      } catch {}
+      try {
+        await groupRunner?.reset();
+      } catch {}
     },
   };
 }

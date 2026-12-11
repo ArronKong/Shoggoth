@@ -9,11 +9,15 @@ const { create, act } = require("react-test-renderer");
 const AgentAvatar = avatarModule.default;
 let renderer;
 let cachedImage = null;
-const show = props => act(() => {
-  const element = React.createElement(AgentAvatar, props);
-  if (renderer) renderer.update(element);
-  else renderer = create(element, { createNodeMock: node => node.type === "img" ? cachedImage : null });
-});
+const show = (props) =>
+  act(() => {
+    const element = React.createElement(AgentAvatar, props);
+    if (renderer) renderer.update(element);
+    else
+      renderer = create(element, {
+        createNodeMock: (node) => (node.type === "img" ? cachedImage : null),
+      });
+  });
 const avatar = () => renderer.root.findByType("span");
 const image = () => renderer.root.findByType("img");
 const state = () => avatar().props["data-avatar-state"];
@@ -27,7 +31,11 @@ assert.equal(state(), "loading");
 assert.equal(avatar().props["data-initial"], undefined, "loading placeholders contain no text");
 succeed();
 assert.equal(state(), "loaded");
-assert.equal(avatar().props.style.background, "transparent", "loaded images cannot reveal the fallback background at edges or through alpha");
+assert.equal(
+  avatar().props.style.background,
+  "transparent",
+  "loaded images cannot reveal the fallback background at edges or through alpha",
+);
 assert.equal(avatar().props["data-initial"], undefined);
 assert.match(avatar().props.className, /page-avatar/);
 show({ agentId: "stable/id", name: "Renamed" });
@@ -51,7 +59,11 @@ succeed(); // Cached image load events take the same path.
 show({ agentId: "" });
 assert.equal(state(), "fallback");
 assert.equal(avatar().props["data-initial"], undefined);
-assert.equal(renderer.root.findAllByType("img").length, 0, "an unassigned avatar does not request /avatar/");
+assert.equal(
+  renderer.root.findAllByType("img").length,
+  0,
+  "an unassigned avatar does not request /avatar/",
+);
 show({ fallback: "🦉" });
 assert.equal(avatar().props["data-initial"], undefined);
 show({ name: "𠮷野" });
@@ -60,7 +72,13 @@ act(() => renderer.unmount());
 renderer = undefined;
 cachedImage = { complete: true, naturalWidth: 768 };
 show({ agentId: "cached" });
-assert.equal(state(), "loaded", "a cached image removes its fallback before paint without waiting for a load event");
+assert.equal(
+  state(),
+  "loaded",
+  "a cached image removes its fallback before paint without waiting for a load event",
+);
 assert.equal(avatar().props.style.background, "transparent");
 act(() => renderer.unmount());
-console.log("PASS shared avatars: transparent image layer, blank loading/failure placeholder, cached image mount, identity/version retry");
+console.log(
+  "PASS shared avatars: transparent image layer, blank loading/failure placeholder, cached image mount, identity/version retry",
+);

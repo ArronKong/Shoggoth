@@ -22,9 +22,11 @@ export function resolveKanbanDeepLinkSource(
   target: KanbanDeepLink,
 ): ResolvedKanbanDeepLinkSource | null {
   if (!target.board) return null;
-  const candidates = projects.flatMap((project) => project.sources
-    .filter((source) => sourceMatchesBoard(source, target.board))
-    .map((source) => ({ projectKey: project.key, backendId: source.backendId })));
+  const candidates = projects.flatMap((project) =>
+    project.sources
+      .filter((source) => sourceMatchesBoard(source, target.board))
+      .map((source) => ({ projectKey: project.key, backendId: source.backendId })),
+  );
   const exact = target.backend
     ? candidates.filter((candidate) => candidate.backendId === target.backend)
     : [];

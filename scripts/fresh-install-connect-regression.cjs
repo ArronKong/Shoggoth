@@ -36,9 +36,15 @@ function closeWebSocketServer(wss, server) {
 }
 
 class NativeBackend extends AgentBackend {
-  get id() { return "native-test"; }
-  ownsAgentId(agentId) { return agentId === "native-default"; }
-  getAgents() { return [{ id: "native-default", name: "Native" }]; }
+  get id() {
+    return "native-test";
+  }
+  ownsAgentId(agentId) {
+    return agentId === "native-default";
+  }
+  getAgents() {
+    return [{ id: "native-default", name: "Native" }];
+  }
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-fresh-connect-"));
@@ -46,12 +52,18 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-fresh-connect-"));
 (async () => {
   await check("OpenClaw SecretRef 通过官方本机 CLI 解析，短缓存避免重复取密钥", () => {
     const configPath = path.join(tmp, "secret-ref.json");
-    fs.writeFileSync(configPath, JSON.stringify({
-      gateway: {
-        mode: "local",
-        auth: { mode: "token", token: { source: "store", provider: "default", id: "GATEWAY_AUTH_TOKEN" } },
-      },
-    }));
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        gateway: {
+          mode: "local",
+          auth: {
+            mode: "token",
+            token: { source: "store", provider: "default", id: "GATEWAY_AUTH_TOKEN" },
+          },
+        },
+      }),
+    );
     const fakeToken = "0123456789abcdef0123456789abcdef0123456789abcdef"; // gitleaks:allow -- synthetic test fixture; not a usable credential
     const calls = [];
     const spawnSyncImpl = (command, args, options) => {
@@ -67,7 +79,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-fresh-connect-"));
     const second = readLocalGatewayToken(configPath, {
       platform: "darwin",
       openclawBin: "/fake/openclaw",
-      spawnSyncImpl: () => { throw new Error("cache miss"); },
+      spawnSyncImpl: () => {
+        throw new Error("cache miss");
+      },
       now: 1100,
     });
     assert.strictEqual(first, fakeToken);
@@ -82,9 +96,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-fresh-connect-"));
 
   await check("密钥解析子进程输出含多个候选值时 fail-closed", () => {
     const configPath = path.join(tmp, "ambiguous-secret-ref.json");
-    fs.writeFileSync(configPath, JSON.stringify({
-      gateway: { auth: { mode: "token", token: { source: "store", id: "TOKEN" } } },
-    }));
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        gateway: { auth: { mode: "token", token: { source: "store", id: "TOKEN" } } },
+      }),
+    );
     const value = readLocalGatewayToken(configPath, {
       platform: "darwin",
       openclawBin: "/fake/openclaw",
@@ -100,19 +117,25 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-fresh-connect-"));
 
   const fakeBin = path.join(tmp, "openclaw");
   const commandLog = path.join(tmp, "commands.log");
-  fs.writeFileSync(fakeBin, `#!/bin/sh
+  fs.writeFileSync(
+    fakeBin,
+    `#!/bin/sh
 printf '%s\\n' "$*" >> '${commandLog}'
 if [ "$2" = "doctor" ]; then
   node -e 'const fs=require("node:fs");const p=process.env.OPENCLAW_CONFIG_PATH;const c=JSON.parse(fs.readFileSync(p,"utf8"));c.gateway.auth.token="sentinel-secret-must-not-leak";fs.writeFileSync(p,JSON.stringify(c));'
   printf '%s\\n' 'generated gateway token: sentinel-secret-must-not-leak'
 fi
 exit 0
-`);
+`,
+  );
   fs.chmodSync(fakeBin, 0o755);
 
   await check("token 模式字段缺失时生成持久 token 后重启，输出不泄漏 token", async () => {
     const configPath = path.join(tmp, "missing-token.json");
-    fs.writeFileSync(configPath, JSON.stringify({ gateway: { mode: "local", auth: { mode: "token" } } }));
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ gateway: { mode: "local", auth: { mode: "token" } } }),
+    );
     fs.writeFileSync(commandLog, "");
     const result = await startOpenclawGateway({
       mode: "start",
@@ -128,12 +151,18 @@ exit 0
 
   await check("已有 SecretRef 时绝不轮换 token", async () => {
     const configPath = path.join(tmp, "existing-secret-ref.json");
-    fs.writeFileSync(configPath, JSON.stringify({
-      gateway: {
-        mode: "local",
-        auth: { mode: "token", token: { source: "store", provider: "default", id: "GATEWAY_AUTH_TOKEN" } },
-      },
-    }));
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        gateway: {
+          mode: "local",
+          auth: {
+            mode: "token",
+            token: { source: "store", provider: "default", id: "GATEWAY_AUTH_TOKEN" },
+          },
+        },
+      }),
+    );
     fs.writeFileSync(commandLog, "");
     const result = await startOpenclawGateway({
       mode: "start",
@@ -159,20 +188,24 @@ exit 0
     const upstreamHttp = createServer();
     const upstreamWss = new WebSocketServer({ server: upstreamHttp });
     upstreamWss.on("connection", (socket) => {
-      socket.send(JSON.stringify({
-        type: "event",
-        event: "connect.challenge",
-        payload: { nonce: "reject-initial" },
-      }));
+      socket.send(
+        JSON.stringify({
+          type: "event",
+          event: "connect.challenge",
+          payload: { nonce: "reject-initial" },
+        }),
+      );
       socket.on("message", (data) => {
         const frame = JSON.parse(data.toString());
         if (frame.type === "req" && frame.method === "connect") {
-          socket.send(JSON.stringify({
-            type: "res",
-            id: frame.id,
-            ok: false,
-            error: { code: "UNAUTHORIZED", message: "gateway token missing" },
-          }));
+          socket.send(
+            JSON.stringify({
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: { code: "UNAUTHORIZED", message: "gateway token missing" },
+            }),
+          );
         }
       });
     });
@@ -200,8 +233,17 @@ exit 0
       const existing = frames.find(match);
       if (existing) return Promise.resolve(existing);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`timeout waiting for ${label}`)), timeoutMs);
-        waiters.push({ match, resolve: (frame) => { clearTimeout(timer); resolve(frame); } });
+        const timer = setTimeout(
+          () => reject(new Error(`timeout waiting for ${label}`)),
+          timeoutMs,
+        );
+        waiters.push({
+          match,
+          resolve: (frame) => {
+            clearTimeout(timer);
+            resolve(frame);
+          },
+        });
       });
     };
     await new Promise((resolve) => client.once("open", resolve));
@@ -212,10 +254,14 @@ exit 0
       );
       client.send(JSON.stringify({ type: "req", id: "connect-1", method: "connect", params: {} }));
       await waitFor(
-        (frame) => frame !== firstChallenge && frame.type === "event" && frame.event === "connect.challenge",
+        (frame) =>
+          frame !== firstChallenge && frame.type === "event" && frame.event === "connect.challenge",
         "degraded challenge",
       );
-      assert.strictEqual(frames.some((frame) => frame.type === "res" && frame.id === "connect-1"), false);
+      assert.strictEqual(
+        frames.some((frame) => frame.type === "res" && frame.id === "connect-1"),
+        false,
+      );
       client.send(JSON.stringify({ type: "req", id: "connect-2", method: "connect", params: {} }));
       const connected = await waitFor(
         (frame) => frame.type === "res" && frame.id === "connect-2",
@@ -228,7 +274,10 @@ exit 0
         (frame) => frame.type === "res" && frame.id === "agents",
         "native agents",
       );
-      assert.deepStrictEqual(agents.payload?.agents?.map((agent) => agent.id), ["native-default"]);
+      assert.deepStrictEqual(
+        agents.payload?.agents?.map((agent) => agent.id),
+        ["native-default"],
+      );
     } finally {
       client.terminate();
       await proxy.close();

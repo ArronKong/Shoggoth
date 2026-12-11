@@ -6,8 +6,10 @@ const { rpcError } = require("./codex-rpc-safety");
 // A public code/property must never turn a transport failure into an unsent call.
 const rejectedBeforeSend = new WeakSet();
 function sendRejection(error) {
-  const code = typeof error?.code === "string" && /^[A-Z][A-Z_0-9]{0,79}$/.test(error.code)
-    ? error.code : "RPC_REQUEST_SEND_REJECTED";
+  const code =
+    typeof error?.code === "string" && /^[A-Z][A-Z_0-9]{0,79}$/.test(error.code)
+      ? error.code
+      : "RPC_REQUEST_SEND_REJECTED";
   const rejection = rpcError(code, "Codex RPC request was rejected before sending");
   rejectedBeforeSend.add(rejection);
   return rejection;
@@ -21,7 +23,7 @@ class CodexRpcWriteQueue {
     this.stream = stream;
     this.writeTimeoutMs = options.writeTimeoutMs ?? 5_000;
     this.maxQueuedWrites = options.maxQueuedWrites ?? 256;
-    this.maxQueuedWriteBytes = options.maxQueuedWriteBytes ?? (16 * 1024 * 1024);
+    this.maxQueuedWriteBytes = options.maxQueuedWriteBytes ?? 16 * 1024 * 1024;
     this.onFatal = options.onFatal;
     this.entries = [];
     this.queuedBytes = 0;
@@ -31,19 +33,39 @@ class CodexRpcWriteQueue {
 
   enqueue(frame, { beforeSend, withSendGuard } = {}) {
     if (this.closedError) return Promise.reject(this.closedError);
-    if ((beforeSend !== undefined && typeof beforeSend !== "function")
-      || (withSendGuard !== undefined && typeof withSendGuard !== "function")) {
-      return Promise.reject(sendRejection(rpcError("RPC_INVALID_SEND_GUARD", "Invalid final send guard")));
+    if (
+      (beforeSend !== undefined && typeof beforeSend !== "function") ||
+      (withSendGuard !== undefined && typeof withSendGuard !== "function")
+    ) {
+      return Promise.reject(
+        sendRejection(rpcError("RPC_INVALID_SEND_GUARD", "Invalid final send guard")),
+      );
     }
     const bytes = Buffer.byteLength(frame);
-    if (this.entries.length >= this.maxQueuedWrites || this.queuedBytes + bytes > this.maxQueuedWriteBytes) {
-      const error = rpcError("RPC_WRITE_QUEUE_OVERFLOW", "Codex stdin write queue exceeded its limit");
+    if (
+      this.entries.length >= this.maxQueuedWrites ||
+      this.queuedBytes + bytes > this.maxQueuedWriteBytes
+    ) {
+      const error = rpcError(
+        "RPC_WRITE_QUEUE_OVERFLOW",
+        "Codex stdin write queue exceeded its limit",
+      );
       this.fail(error);
       this.onFatal?.(error);
       return Promise.reject(error);
     }
     const result = new Promise((resolve, reject) => {
-      this.entries.push({ frame, bytes, beforeSend, withSendGuard, resolve, reject, timer: null, onDrain: null, settled: false });
+      this.entries.push({
+        frame,
+        bytes,
+        beforeSend,
+        withSendGuard,
+        resolve,
+        reject,
+        timer: null,
+        onDrain: null,
+        settled: false,
+      });
     });
     this.queuedBytes += bytes;
     this._pump();
@@ -116,7 +138,10 @@ class CodexRpcWriteQueue {
       if (entry.settled || this.closedError) return;
       clearTimeout(entry.timer);
       submitted = true;
-      entry.timer = setTimeout(() => fatal(rpcError("RPC_WRITE_TIMEOUT", "Codex stdin write timed out")), this.writeTimeoutMs);
+      entry.timer = setTimeout(
+        () => fatal(rpcError("RPC_WRITE_TIMEOUT", "Codex stdin write timed out")),
+        this.writeTimeoutMs,
+      );
       try {
         const accepted = this.stream.write(entry.frame, "utf8", (error) => {
           if (error) {
@@ -146,15 +171,23 @@ class CodexRpcWriteQueue {
       return;
     }
     entry.guardController = new AbortController();
-    entry.timer = setTimeout(() => rejectUnsent(rpcError("RPC_SEND_GUARD_TIMEOUT", "Codex send guard timed out")),
-      this.writeTimeoutMs);
-    Promise.resolve().then(() => {
-      if (!entry.settled) return entry.withSendGuard(submit, entry.guardController.signal);
-    }).then(() => {
-      if (!submitted) rejectUnsent(rpcError("RPC_INVALID_SEND_GUARD", "Codex send guard did not submit"));
-    }, error => {
-      if (!submitted) rejectUnsent(error);
-    });
+    entry.timer = setTimeout(
+      () => rejectUnsent(rpcError("RPC_SEND_GUARD_TIMEOUT", "Codex send guard timed out")),
+      this.writeTimeoutMs,
+    );
+    Promise.resolve()
+      .then(() => {
+        if (!entry.settled) return entry.withSendGuard(submit, entry.guardController.signal);
+      })
+      .then(
+        () => {
+          if (!submitted)
+            rejectUnsent(rpcError("RPC_INVALID_SEND_GUARD", "Codex send guard did not submit"));
+        },
+        (error) => {
+          if (!submitted) rejectUnsent(error);
+        },
+      );
   }
 }
 

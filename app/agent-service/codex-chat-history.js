@@ -2,9 +2,7 @@
 
 const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
-const {
-  federationInputProvenanceForOperationId,
-} = require("../federation-chat-provenance");
+const { federationInputProvenanceForOperationId } = require("../federation-chat-provenance");
 const { serviceError } = require("./security");
 const {
   CODEX_VERSION,
@@ -47,7 +45,9 @@ function historyError(code, message) {
 function normalizeCursorSecret(value) {
   const secret = Buffer.isBuffer(value)
     ? Buffer.from(value)
-    : typeof value === "string" ? Buffer.from(value, "utf8") : null;
+    : typeof value === "string"
+      ? Buffer.from(value, "utf8")
+      : null;
   if (!secret || secret.length < 32 || secret.length > 1024) {
     throw historyError(
       "CODEX_HISTORY_CURSOR_SECRET_INVALID",
@@ -59,23 +59,32 @@ function normalizeCursorSecret(value) {
 
 function contractEntriesFingerprint(entries, kind) {
   if (!entries || typeof entries !== "object") return null;
-  return Object.fromEntries(Object.keys(entries).sort().map((name) => {
-    const entry = entries[name];
-    if (!entry || typeof entry !== "object") return [name, null];
-    return [name, kind === "operation" ? {
-      method: entry.method,
-      paramsDefinition: entry.paramsDefinition,
-      responseDefinition: entry.responseDefinition,
-      responseRootTitle: entry.responseRoot?.title,
-      responseRootDigest: digest(JSON.stringify(entry.responseRoot)),
-    } : {
-      paramsDefinition: entry.paramsDefinition,
-      responseDefinition: entry.responseDefinition,
-      rootTitle: entry.root?.title,
-      rootDigest: digest(JSON.stringify(entry.root)),
-      schemaDigest: digest(entry.schema),
-    }];
-  }));
+  return Object.fromEntries(
+    Object.keys(entries)
+      .sort()
+      .map((name) => {
+        const entry = entries[name];
+        if (!entry || typeof entry !== "object") return [name, null];
+        return [
+          name,
+          kind === "operation"
+            ? {
+                method: entry.method,
+                paramsDefinition: entry.paramsDefinition,
+                responseDefinition: entry.responseDefinition,
+                responseRootTitle: entry.responseRoot?.title,
+                responseRootDigest: digest(JSON.stringify(entry.responseRoot)),
+              }
+            : {
+                paramsDefinition: entry.paramsDefinition,
+                responseDefinition: entry.responseDefinition,
+                rootTitle: entry.root?.title,
+                rootDigest: digest(JSON.stringify(entry.root)),
+                schemaDigest: digest(entry.schema),
+              },
+        ];
+      }),
+  );
 }
 
 function contractFingerprint(contract) {
@@ -107,11 +116,13 @@ function validatorRequired() {
 
 function createCodexChatHistoryMapper(options = {}) {
   const schemaContract = options.schemaContract;
-  if (!isCodexSchemaContract(schemaContract)
-    || !(schemaContract instanceof CodexSchemaContract)
-    || Object.getPrototypeOf(schemaContract) !== CodexSchemaContract.prototype
-    || schemaContract.validateResponse !== CodexSchemaContract.prototype.validateResponse
-    || schemaContract.version !== CODEX_VERSION) {
+  if (
+    !isCodexSchemaContract(schemaContract) ||
+    !(schemaContract instanceof CodexSchemaContract) ||
+    Object.getPrototypeOf(schemaContract) !== CodexSchemaContract.prototype ||
+    schemaContract.validateResponse !== CodexSchemaContract.prototype.validateResponse ||
+    schemaContract.version !== CODEX_VERSION
+  ) {
     validatorRequired();
   }
   const cursorSecret = normalizeCursorSecret(options.cursorSecret);
@@ -173,7 +184,7 @@ function assertBoundedJsonGraph(value, budget = HISTORY_GRAPH_BUDGET) {
       graphLimitExceeded("Codex history 输入层级超过协议限制");
     }
     if (current === null || typeof current === "boolean") {
-      return { bytes: current === null ? 4 : (current ? 4 : 5), height: 0, nodes: 1 };
+      return { bytes: current === null ? 4 : current ? 4 : 5, height: 0, nodes: 1 };
     }
     if (typeof current === "string") {
       return { bytes: jsonStringBytes(current, budget.maxBytes), height: 0, nodes: 1 };
@@ -216,14 +227,19 @@ function assertBoundedJsonGraph(value, budget = HISTORY_GRAPH_BUDGET) {
           graphLimitExceeded("Codex history 输入容器宽度超过协议限制");
         }
         keys = Object.keys(current);
-        if (Reflect.ownKeys(current).length !== current.length + 1
-          || keys.length !== current.length) {
+        if (
+          Reflect.ownKeys(current).length !== current.length + 1 ||
+          keys.length !== current.length
+        ) {
           graphLimitExceeded("Codex history 输入数组不连续");
         }
-        if (keys.length > 1) bytes = addWithinGraphLimit(
-          bytes, keys.length - 1, budget.maxBytes,
-          "Codex history 输入字节超过协议限制",
-        );
+        if (keys.length > 1)
+          bytes = addWithinGraphLimit(
+            bytes,
+            keys.length - 1,
+            budget.maxBytes,
+            "Codex history 输入字节超过协议限制",
+          );
         for (let index = 0; index < keys.length; index += 1) {
           if (keys[index] !== String(index)) {
             graphLimitExceeded("Codex history 输入数组不连续");
@@ -234,11 +250,15 @@ function assertBoundedJsonGraph(value, budget = HISTORY_GRAPH_BUDGET) {
           }
           const child = visit(descriptor.value, depth + 1);
           bytes = addWithinGraphLimit(
-            bytes, child.bytes, budget.maxBytes,
+            bytes,
+            child.bytes,
+            budget.maxBytes,
             "Codex history 输入字节超过协议限制",
           );
           nodes = addWithinGraphLimit(
-            nodes, child.nodes, budget.maxNodes,
+            nodes,
+            child.nodes,
+            budget.maxNodes,
             "Codex history 输入节点超过协议限制",
           );
           height = Math.max(height, child.height + 1);
@@ -255,26 +275,35 @@ function assertBoundedJsonGraph(value, budget = HISTORY_GRAPH_BUDGET) {
         if (keys.some((key) => typeof key !== "string")) {
           graphLimitExceeded("Codex history 输入字段无效");
         }
-        if (keys.length > 1) bytes = addWithinGraphLimit(
-          bytes, keys.length - 1, budget.maxBytes,
-          "Codex history 输入字节超过协议限制",
-        );
+        if (keys.length > 1)
+          bytes = addWithinGraphLimit(
+            bytes,
+            keys.length - 1,
+            budget.maxBytes,
+            "Codex history 输入字节超过协议限制",
+          );
         for (const key of keys) {
           const descriptor = Object.getOwnPropertyDescriptor(current, key);
           if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) {
             graphLimitExceeded("Codex history 输入包含访问器");
           }
           bytes = addWithinGraphLimit(
-            bytes, jsonStringBytes(key, budget.maxBytes) + 1, budget.maxBytes,
+            bytes,
+            jsonStringBytes(key, budget.maxBytes) + 1,
+            budget.maxBytes,
             "Codex history 输入字节超过协议限制",
           );
           const child = visit(descriptor.value, depth + 1);
           bytes = addWithinGraphLimit(
-            bytes, child.bytes, budget.maxBytes,
+            bytes,
+            child.bytes,
+            budget.maxBytes,
             "Codex history 输入字节超过协议限制",
           );
           nodes = addWithinGraphLimit(
-            nodes, child.nodes, budget.maxNodes,
+            nodes,
+            child.nodes,
+            budget.maxNodes,
             "Codex history 输入节点超过协议限制",
           );
           height = Math.max(height, child.height + 1);
@@ -298,9 +327,11 @@ function clonePageOptions(value) {
   let normalized = value;
   try {
     const cursorDescriptor = Object.getOwnPropertyDescriptor(value, "cursor");
-    if (cursorDescriptor?.enumerable
-      && "value" in cursorDescriptor
-      && cursorDescriptor.value === undefined) {
+    if (
+      cursorDescriptor?.enumerable &&
+      "value" in cursorDescriptor &&
+      cursorDescriptor.value === undefined
+    ) {
       const descriptors = Object.getOwnPropertyDescriptors(value);
       descriptors.cursor = { ...cursorDescriptor, value: null };
       normalized = Object.create(Object.getPrototypeOf(value), descriptors);
@@ -364,15 +395,17 @@ function stableJson(value) {
 function serializeStableJson(value) {
   if (Array.isArray(value)) return `[${value.map(serializeStableJson).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => (
-      `${JSON.stringify(key)}:${serializeStableJson(value[key])}`
-    )).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${serializeStableJson(value[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
 
 function digest(value) {
-  return crypto.createHash("sha256")
+  return crypto
+    .createHash("sha256")
     .update(typeof value === "string" ? value : stableJson(value))
     .digest("hex");
 }
@@ -400,8 +433,9 @@ function redactJson(value, registeredSecrets) {
         for (const entry of current) output.push(redact(entry) ?? null);
         return output;
       }
-      const output = Object.create(Object.getPrototypeOf(current) === null
-        ? null : Object.prototype);
+      const output = Object.create(
+        Object.getPrototypeOf(current) === null ? null : Object.prototype,
+      );
       memo.set(current, output);
       for (const [rawKey, rawValue] of Object.entries(current)) {
         const child = redact(rawValue);
@@ -504,18 +538,27 @@ function decodeCursor(value, cursorSecret) {
     }
     const payload = Buffer.from(parts[0], "base64url");
     const signature = Buffer.from(parts[1], "base64url");
-    if (payload.toString("base64url") !== parts[0]
-      || signature.toString("base64url") !== parts[1]
-      || signature.length !== 32
-      || !crypto.timingSafeEqual(signature, signCursor(cursorSecret, payload))) {
+    if (
+      payload.toString("base64url") !== parts[0] ||
+      signature.toString("base64url") !== parts[1] ||
+      signature.length !== 32 ||
+      !crypto.timingSafeEqual(signature, signCursor(cursorSecret, payload))
+    ) {
       throw new Error("invalid cursor signature");
     }
     const cursor = JSON.parse(payload.toString("utf8"));
-    if (!cursor || Object.getPrototypeOf(cursor) !== Object.prototype
-      || Object.keys(cursor).sort().join(",") !== "b,r,t,v"
-      || cursor.v !== 1 || typeof cursor.t !== "string" || !/^[a-f0-9]{64}$/u.test(cursor.t)
-      || typeof cursor.r !== "string" || !/^[a-f0-9]{64}$/u.test(cursor.r)
-      || !Number.isSafeInteger(cursor.b) || cursor.b <= 0) {
+    if (
+      !cursor ||
+      Object.getPrototypeOf(cursor) !== Object.prototype ||
+      Object.keys(cursor).sort().join(",") !== "b,r,t,v" ||
+      cursor.v !== 1 ||
+      typeof cursor.t !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(cursor.t) ||
+      typeof cursor.r !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(cursor.r) ||
+      !Number.isSafeInteger(cursor.b) ||
+      cursor.b <= 0
+    ) {
       throw new Error("invalid cursor");
     }
     return cursor;
@@ -539,8 +582,11 @@ function validateCodexThreadRead(response, validateResponse, validatedHandles) {
     throw historyError("CODEX_HISTORY_SCHEMA_ERROR", "Codex ThreadRead schema 验证失败");
   }
   assertBoundedJsonGraph(snapshot);
-  if (!snapshot?.thread || !Array.isArray(snapshot.thread.turns)
-    || snapshot.thread.turns.some((turn) => (turn?.itemsView ?? "full") !== "full")) {
+  if (
+    !snapshot?.thread ||
+    !Array.isArray(snapshot.thread.turns) ||
+    snapshot.thread.turns.some((turn) => (turn?.itemsView ?? "full") !== "full")
+  ) {
     throw historyError("CODEX_HISTORY_INCOMPLETE", "Codex thread/read 未返回完整 turns");
   }
   normalizeThreadDefaults(snapshot.thread);
@@ -562,9 +608,11 @@ function errorCodeOf(error) {
 
 function errorTextOf(error) {
   if (!error) return null;
-  return [error.message, error.additionalDetails]
-    .filter((value) => typeof value === "string" && value.length > 0)
-    .join("\n") || null;
+  return (
+    [error.message, error.additionalDetails]
+      .filter((value) => typeof value === "string" && value.length > 0)
+      .join("\n") || null
+  );
 }
 
 function turnMetadata(thread, turn, item, itemIndex, options) {
@@ -575,8 +623,8 @@ function turnMetadata(thread, turn, item, itemIndex, options) {
   };
   const supplied = options.usageByTurn?.[turn.id];
   const model = typeof supplied?.model === "string" ? supplied.model : options.model;
-  const usage = supplied?.usage && typeof supplied.usage === "object"
-    ? structuredClone(supplied.usage) : null;
+  const usage =
+    supplied?.usage && typeof supplied.usage === "object" ? structuredClone(supplied.usage) : null;
   const errorMessage = errorTextOf(turn.error);
   return {
     id: messageId(thread.id, turn.id, item.id, itemIndex),
@@ -605,17 +653,33 @@ function userDisplayText(text) {
   // Codex Desktop stores question-card answers as a user transport envelope.
   // Decode only a complete, well-formed envelope; quoted/code/malformed input
   // remains user text. This projection does not change model/native history.
-  const match = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/u.exec(text.trim());
+  const match =
+    /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/u.exec(
+      text.trim(),
+    );
   if (!match) return text;
   try {
     const replies = JSON.parse(match[1]);
-    if (!Array.isArray(replies) || replies.length === 0 || !replies.every(reply =>
-      reply && typeof reply === "object" && !Array.isArray(reply)
-      && Object.keys(reply).length === 3
-      && typeof reply.questionItemId === "string" && reply.questionItemId.length > 0
-      && typeof reply.question === "string" && typeof reply.answer === "string")) return text;
-    return replies.map(reply => `${reply.question}\n${reply.answer}`).join("\n\n");
-  } catch { return text; }
+    if (
+      !Array.isArray(replies) ||
+      replies.length === 0 ||
+      !replies.every(
+        (reply) =>
+          reply &&
+          typeof reply === "object" &&
+          !Array.isArray(reply) &&
+          Object.keys(reply).length === 3 &&
+          typeof reply.questionItemId === "string" &&
+          reply.questionItemId.length > 0 &&
+          typeof reply.question === "string" &&
+          typeof reply.answer === "string",
+      )
+    )
+      return text;
+    return replies.map((reply) => `${reply.question}\n${reply.answer}`).join("\n\n");
+  } catch {
+    return text;
+  }
 }
 
 function mapItem(thread, turn, item, itemIndex, options) {
@@ -626,24 +690,28 @@ function mapItem(thread, turn, item, itemIndex, options) {
       ...base,
       role: "user",
       ...(provenance ? { provenance } : {}),
-      content: item.content.map((entry) => entry.type === "text"
-        ? { type: "text", text: userDisplayText(entry.text) }
-        : {
-          type: "text",
-          text: `[${entry.type}] ${entry.url ?? entry.path ?? entry.name ?? ""}`.trim(),
-          semanticType: "userInput",
-        }),
+      content: item.content.map((entry) =>
+        entry.type === "text"
+          ? { type: "text", text: userDisplayText(entry.text) }
+          : {
+              type: "text",
+              text: `[${entry.type}] ${entry.url ?? entry.path ?? entry.name ?? ""}`.trim(),
+              semanticType: "userInput",
+            },
+      ),
     };
   }
   if (item.type === "hookPrompt") {
     return {
       ...base,
       role: "system",
-      content: [{
-        type: "text",
-        text: item.fragments.map((fragment) => fragment.text).join("\n"),
-        semanticType: "hookPrompt",
-      }],
+      content: [
+        {
+          type: "text",
+          text: item.fragments.map((fragment) => fragment.text).join("\n"),
+          semanticType: "hookPrompt",
+        },
+      ],
     };
   }
   if (item.type === "agentMessage") {
@@ -659,10 +727,14 @@ function mapItem(thread, turn, item, itemIndex, options) {
       role: "assistant",
       content: [
         ...(item.summary ?? []).map((thinking) => ({
-          type: "thinking", thinking, reasoningKind: "summary",
+          type: "thinking",
+          thinking,
+          reasoningKind: "summary",
         })),
         ...(item.content ?? []).map((thinking) => ({
-          type: "thinking", thinking, reasoningKind: "content",
+          type: "thinking",
+          thinking,
+          reasoningKind: "content",
         })),
       ],
     };
@@ -814,7 +886,11 @@ function mapItem(thread, turn, item, itemIndex, options) {
       ...base,
       role: "assistant",
       content: [
-        { type: "toolCall", toolName: "webSearch", arguments: { query: item.query, action: item.action } },
+        {
+          type: "toolCall",
+          toolName: "webSearch",
+          arguments: { query: item.query, action: item.action },
+        },
         {
           type: "tool_result",
           name: "webSearch",
@@ -853,7 +929,8 @@ function mapItem(thread, turn, item, itemIndex, options) {
           status: item.status,
         },
         ...(failure === null && item.status === "completed" && typeof item.savedPath === "string"
-          ? [{ type: "text", text: `![Generated image](${pathToFileURL(item.savedPath).href})` }] : []),
+          ? [{ type: "text", text: `![Generated image](${pathToFileURL(item.savedPath).href})` }]
+          : []),
       ],
     };
   }
@@ -883,11 +960,13 @@ function mapItem(thread, turn, item, itemIndex, options) {
     return {
       ...base,
       role: "assistant",
-      content: [{
-        type: "text",
-        text: "Context compacted",
-        semanticType: "contextCompaction",
-      }],
+      content: [
+        {
+          type: "text",
+          text: "Context compacted",
+          semanticType: "contextCompaction",
+        },
+      ],
     };
   }
   return {
@@ -931,7 +1010,8 @@ function createCodexChatHistoryPage(handle, options = {}, cursorSecret, validate
   const canonicalMessages = redactJson(mappedMessages, registeredSecrets);
   // revision 只绑定实际输出的脱敏 DTO，不嵌入原始 secret 或其无键 digest。
   const revision = digest(canonicalMessages);
-  const threadBinding = crypto.createHmac("sha256", cursorSecret)
+  const threadBinding = crypto
+    .createHmac("sha256", cursorSecret)
     .update(String(thread.id), "utf8")
     .digest("hex");
   const messages = canonicalMessages.flatMap(fragmentMessage);
@@ -939,7 +1019,10 @@ function createCodexChatHistoryPage(handle, options = {}, cursorSecret, validate
   if (options.cursor != null) {
     const cursor = decodeCursor(options.cursor, cursorSecret);
     if (cursor.t !== threadBinding) {
-      throw historyError("CODEX_HISTORY_CURSOR_THREAD_MISMATCH", "Codex history cursor 属于其他 thread");
+      throw historyError(
+        "CODEX_HISTORY_CURSOR_THREAD_MISMATCH",
+        "Codex history cursor 属于其他 thread",
+      );
     }
     if (cursor.r !== revision) {
       throw historyError("CODEX_HISTORY_CURSOR_STALE", "Codex history 内容已变化");
@@ -959,7 +1042,8 @@ function createCodexChatHistoryPage(handle, options = {}, cursorSecret, validate
       revision,
       messages: messages.slice(candidateStart, end),
       nextCursor: candidateHasMore
-        ? encodeCursor(cursorSecret, threadBinding, revision, candidateStart) : null,
+        ? encodeCursor(cursorSecret, threadBinding, revision, candidateStart)
+        : null,
       hasMore: candidateHasMore,
     };
     if (jsonlBytes(candidate) >= MAX_HISTORY_PAGE_BYTES) break;
@@ -994,7 +1078,7 @@ function reassembleCodexHistoryFragments(messages) {
   }
   assertBoundedJsonGraph(messages);
   const output = [];
-  for (let index = 0; index < messages.length;) {
+  for (let index = 0; index < messages.length; ) {
     const entry = messages[index];
     if (entry?.kind !== "fragment") {
       output.push(structuredClone(entry));
@@ -1002,22 +1086,32 @@ function reassembleCodexHistoryFragments(messages) {
       continue;
     }
     const identity = entry.fragment;
-    if (!identity || identity.index !== 0 || !Number.isSafeInteger(identity.count)
-      || identity.count <= 0 || typeof identity.messageId !== "string"
-      || identity.encoding !== "gateway-message-json-utf8"
-      || typeof identity.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(identity.sha256)) {
+    if (
+      !identity ||
+      identity.index !== 0 ||
+      !Number.isSafeInteger(identity.count) ||
+      identity.count <= 0 ||
+      typeof identity.messageId !== "string" ||
+      identity.encoding !== "gateway-message-json-utf8" ||
+      typeof identity.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(identity.sha256)
+    ) {
       throw historyError("CODEX_HISTORY_FRAGMENT_INCOMPLETE", "Codex history fragment 不完整");
     }
     const group = messages.slice(index, index + identity.count);
-    if (group.length !== identity.count || group.some((fragment, fragmentIndex) => (
-      fragment?.kind !== "fragment"
-      || fragment.fragment?.messageId !== identity.messageId
-      || fragment.fragment?.index !== fragmentIndex
-      || fragment.fragment?.count !== identity.count
-      || fragment.fragment?.encoding !== identity.encoding
-      || fragment.fragment?.sha256 !== identity.sha256
-      || typeof fragment.data !== "string"
-    ))) {
+    if (
+      group.length !== identity.count ||
+      group.some(
+        (fragment, fragmentIndex) =>
+          fragment?.kind !== "fragment" ||
+          fragment.fragment?.messageId !== identity.messageId ||
+          fragment.fragment?.index !== fragmentIndex ||
+          fragment.fragment?.count !== identity.count ||
+          fragment.fragment?.encoding !== identity.encoding ||
+          fragment.fragment?.sha256 !== identity.sha256 ||
+          typeof fragment.data !== "string",
+      )
+    ) {
       throw historyError("CODEX_HISTORY_FRAGMENT_INCOMPLETE", "Codex history fragment 不完整");
     }
     const serialized = group.map((fragment) => fragment.data).join("");
@@ -1025,11 +1119,16 @@ function reassembleCodexHistoryFragments(messages) {
       throw historyError("CODEX_HISTORY_FRAGMENT_CORRUPT", "Codex history fragment 校验失败");
     }
     let message;
-    try { message = JSON.parse(serialized); } catch {
+    try {
+      message = JSON.parse(serialized);
+    } catch {
       throw historyError("CODEX_HISTORY_FRAGMENT_CORRUPT", "Codex history fragment 无法重组");
     }
     if (message?.id !== identity.messageId) {
-      throw historyError("CODEX_HISTORY_FRAGMENT_CORRUPT", "Codex history fragment identity 不匹配");
+      throw historyError(
+        "CODEX_HISTORY_FRAGMENT_CORRUPT",
+        "Codex history fragment identity 不匹配",
+      );
     }
     assertBoundedJsonGraph(message);
     output.push(message);

@@ -19,10 +19,11 @@ function tmpFile(name = "journal.json") {
   return path.join(dir, name);
 }
 
-const TGT = (state, over = {}) => Object.assign(
-  { targetType: "gateway", targetId: "openclaw", backendId: "openclaw", state },
-  over,
-);
+const TGT = (state, over = {}) =>
+  Object.assign(
+    { targetType: "gateway", targetId: "openclaw", backendId: "openclaw", state },
+    over,
+  );
 
 function testFirstHealthySilent() {
   const j = createDashboardJournal(tmpFile());
@@ -36,7 +37,9 @@ function testFirstFailureRecordedAfterTwoSamples() {
   const j = createDashboardJournal(tmpFile());
   const e1 = j.recordHealthSample([TGT("disconnected", { reason: "exit 1" })], { atMs: T0 });
   assert.deepEqual(e1, [], "抗抖动：单次采样不落事件");
-  const e2 = j.recordHealthSample([TGT("disconnected", { reason: "exit 1" })], { atMs: T0 + 45000 });
+  const e2 = j.recordHealthSample([TGT("disconnected", { reason: "exit 1" })], {
+    atMs: T0 + 45000,
+  });
   assert.equal(e2.length, 1, "连续 2 次一致才确认");
   assert.equal(e2[0].state, "disconnected");
   assert.equal(e2[0].at, T0 + 45000);
@@ -121,7 +124,10 @@ function testPruneCountAndAge() {
   }
   const events = j.getHealthEvents();
   assert.ok(events.length <= 1000, `上限 1000，实际 ${events.length}`);
-  assert.ok(events.every((e) => e.at >= T0 + 24 * 3600 * 1000 - 7 * 24 * 3600 * 1000 + 1), "7 天外裁剪");
+  assert.ok(
+    events.every((e) => e.at >= T0 + 24 * 3600 * 1000 - 7 * 24 * 3600 * 1000 + 1),
+    "7 天外裁剪",
+  );
   const j2 = createDashboardJournal(file, { now: () => T0 + 8 * 24 * 3600 * 1000 });
   assert.ok(j2.getHealthEvents().length <= 1000);
 }
@@ -164,7 +170,8 @@ function testWriteFailureDegradesToMemory() {
 
 function testReasonSanitized() {
   const j = createDashboardJournal(tmpFile());
-  const dirty = "✗ no web dist found at https://internal.example.com/secret?token=abc\nBearer sk-XYZ\n第三行";
+  const dirty =
+    "✗ no web dist found at https://internal.example.com/secret?token=abc\nBearer sk-XYZ\n第三行";
   j.recordHealthSample([TGT("disconnected", { reason: dirty })], { atMs: T0 });
   const ev = j.recordHealthSample([TGT("disconnected", { reason: dirty })], { atMs: T0 + 1 });
   const reason = ev[0].reason;
@@ -176,8 +183,16 @@ function testReasonSanitized() {
 
 function testMultiTargetIndependent() {
   const j = createDashboardJournal(tmpFile());
-  const bull = TGT("disconnected", { targetType: "profile-dashboard", targetId: "hermes:bull", backendId: "hermes" });
-  const horse = TGT("connected", { targetType: "profile-dashboard", targetId: "hermes:horse", backendId: "hermes" });
+  const bull = TGT("disconnected", {
+    targetType: "profile-dashboard",
+    targetId: "hermes:bull",
+    backendId: "hermes",
+  });
+  const horse = TGT("connected", {
+    targetType: "profile-dashboard",
+    targetId: "hermes:horse",
+    backendId: "hermes",
+  });
   j.recordHealthSample([bull, horse], { atMs: T0 });
   const ev = j.recordHealthSample([bull, horse], { atMs: T0 + 1 });
   assert.equal(ev.length, 1, "bull 断连记录、horse 首次正常静默");
@@ -186,12 +201,20 @@ function testMultiTargetIndependent() {
 
 // ---- kanban 事件留存（cursor 前进后当天事件不丢：重启后动态仍完整） ----
 
-const ROW = (id, created_at, kind = "created") => ({ id, task_id: `t${id}`, run_id: null, kind, created_at });
+const ROW = (id, created_at, kind = "created") => ({
+  id,
+  task_id: `t${id}`,
+  run_id: null,
+  kind,
+  created_at,
+});
 
 function testKanbanEventsAppendAndReload() {
   const file = tmpFile();
   const j1 = createDashboardJournal(file);
-  j1.appendKanbanEvents("hermes:default", [ROW(1, 1783900801), ROW(2, 1783900802)], { dayStartMs: T0 });
+  j1.appendKanbanEvents("hermes:default", [ROW(1, 1783900801), ROW(2, 1783900802)], {
+    dayStartMs: T0,
+  });
   j1.setKanbanCursor("hermes:default", 2);
   const j2 = createDashboardJournal(file);
   assert.equal(j2.getKanbanEvents("hermes:default").length, 2, "重启后当天事件留存");
@@ -202,9 +225,17 @@ function testKanbanEventsAppendAndReload() {
 function testKanbanEventsPrunedToDayAndDeduped() {
   const j = createDashboardJournal(tmpFile());
   j.appendKanbanEvents("hermes:default", [ROW(1, 1783900800 - 3600)], { dayStartMs: T0 }); // 昨天
-  j.appendKanbanEvents("hermes:default", [ROW(2, 1783900802), ROW(2, 1783900802), ROW(3, 1783900803)], { dayStartMs: T0 });
+  j.appendKanbanEvents(
+    "hermes:default",
+    [ROW(2, 1783900802), ROW(2, 1783900802), ROW(3, 1783900803)],
+    { dayStartMs: T0 },
+  );
   const rows = j.getKanbanEvents("hermes:default");
-  assert.deepEqual(rows.map((r) => r.id), [2, 3], "跨天裁剪 + 按事件 id 去重");
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    [2, 3],
+    "跨天裁剪 + 按事件 id 去重",
+  );
 }
 
 function testKanbanEventsCapped() {
@@ -217,12 +248,23 @@ function testKanbanEventsCapped() {
 }
 
 const tests = [
-  testFirstHealthySilent, testFirstFailureRecordedAfterTwoSamples, testDisconnectThenRecover,
-  testFlapDoesNotRecord, testRepeatedFailureRecordedOnce, testUnknownStateIgnored,
-  testRestartDetection, testPersistenceRoundtrip, testPruneCountAndAge,
-  testCorruptFileRecovers, testAtomicWriteAndMode, testWriteFailureDegradesToMemory,
-  testReasonSanitized, testMultiTargetIndependent,
-  testKanbanEventsAppendAndReload, testKanbanEventsPrunedToDayAndDeduped, testKanbanEventsCapped,
+  testFirstHealthySilent,
+  testFirstFailureRecordedAfterTwoSamples,
+  testDisconnectThenRecover,
+  testFlapDoesNotRecord,
+  testRepeatedFailureRecordedOnce,
+  testUnknownStateIgnored,
+  testRestartDetection,
+  testPersistenceRoundtrip,
+  testPruneCountAndAge,
+  testCorruptFileRecovers,
+  testAtomicWriteAndMode,
+  testWriteFailureDegradesToMemory,
+  testReasonSanitized,
+  testMultiTargetIndependent,
+  testKanbanEventsAppendAndReload,
+  testKanbanEventsPrunedToDayAndDeduped,
+  testKanbanEventsCapped,
 ];
 
 let failed = 0;

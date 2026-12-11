@@ -11,8 +11,12 @@ import { SettingsIcon } from "./SettingsIcons";
 // re-enable, but do not expose theme switching in Settings for now.
 const SHOW_THEME_PICKER = false;
 
-
-export default function SettingsPreferences({ cfg, onChange, disabled, themeLoaded }: {
+export default function SettingsPreferences({
+  cfg,
+  onChange,
+  disabled,
+  themeLoaded,
+}: {
   cfg: AppConfig;
   onChange: (patch: Partial<AppConfig>) => void;
   disabled: boolean;
@@ -21,9 +25,15 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
   const { t } = useTranslation();
   return (
     <div className="settings-preferences">
-      <section className="settings-section settings-preferences-main" id="settings-general" aria-labelledby="settings-general-title">
+      <section
+        className="settings-section settings-preferences-main"
+        id="settings-general"
+        aria-labelledby="settings-general-title"
+      >
         <header className="settings-section-head">
-          <h3 className="settings-h" id="settings-general-title">{t("settings.category.general")}</h3>
+          <h3 className="settings-h" id="settings-general-title">
+            {t("settings.category.general")}
+          </h3>
           <p className="settings-sech">{t("settings.generalDesc")}</p>
         </header>
         <div className="settings-card settings-list-card">
@@ -38,7 +48,11 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
                 />
               )}
               <Field label={t("settings.langLabel")} hint={t("settings.langHint")}>
-                <Select disabled={disabled} value={cfg.locale} onChange={(v) => onChange({ locale: v })}>
+                <Select
+                  disabled={disabled}
+                  value={cfg.locale}
+                  onChange={(v) => onChange({ locale: v })}
+                >
                   <Option value="">{t("settings.langAuto")}</Option>
                   <Option value="zh-CN">简体中文</Option>
                   <Option value="en">{t("settings.copy.languageEnglish")}</Option>
@@ -46,7 +60,11 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
               </Field>
             </div>
           </div>
-          <AppIconPicker value={cfg.appIcon} disabled={disabled} onChange={(appIcon) => onChange({ appIcon })} />
+          <AppIconPicker
+            value={cfg.appIcon}
+            disabled={disabled}
+            onChange={(appIcon) => onChange({ appIcon })}
+          />
           <SettingsDesktopPrinter disabled={disabled} />
           <SettingsAppUpdate />
         </div>
@@ -65,21 +83,33 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
                 disabled={disabled}
                 checked={cfg.notifications.chat}
                 onChange={(v) => onChange({ notifications: { ...cfg.notifications, chat: v } })}
-                label={<span className="settings-switch-label">
-                  <SettingsIcon name="chat" />
-                  <span className="settings-switch-copy"><span>{t("settings.notifChat")}</span><small>{t("settings.notifChatDesc")}</small></span>
-                </span>}
+                label={
+                  <span className="settings-switch-label">
+                    <SettingsIcon name="chat" />
+                    <span className="settings-switch-copy">
+                      <span>{t("settings.notifChat")}</span>
+                      <small>{t("settings.notifChatDesc")}</small>
+                    </span>
+                  </span>
+                }
               />
             </div>
             <div className="settings-switch-row">
               <Switch
                 disabled={disabled}
                 checked={cfg.notifications.cron && cfg.notifications.task}
-                onChange={(v) => onChange({ notifications: { ...cfg.notifications, cron: v, task: v } })}
-                label={<span className="settings-switch-label">
-                  <SettingsIcon name="task" />
-                  <span className="settings-switch-copy"><span>{t("settings.notifTask")}</span><small>{t("settings.notifTaskDesc")}</small></span>
-                </span>}
+                onChange={(v) =>
+                  onChange({ notifications: { ...cfg.notifications, cron: v, task: v } })
+                }
+                label={
+                  <span className="settings-switch-label">
+                    <SettingsIcon name="task" />
+                    <span className="settings-switch-copy">
+                      <span>{t("settings.notifTask")}</span>
+                      <small>{t("settings.notifTaskDesc")}</small>
+                    </span>
+                  </span>
+                }
               />
             </div>
           </div>

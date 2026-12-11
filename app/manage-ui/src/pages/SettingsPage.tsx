@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useTranslation } from "react-i18next";
-import { filterLegacyHostSettings, type ManagedPluginHostModes } from "../lib/managedPluginHostSettings";
+import {
+  filterLegacyHostSettings,
+  type ManagedPluginHostModes,
+} from "../lib/managedPluginHostSettings";
 import type {
   AppConfig,
   BackendStatus,
@@ -45,7 +48,10 @@ import SettingsProject from "./settings/SettingsProject";
 import SettingsComputerUse from "./settings/SettingsComputerUse";
 import SettingsBrowserUse from "./settings/SettingsBrowserUse";
 import SettingsWeb from "./settings/SettingsWeb";
-import BackendOverview, { BackendMark, type ConnectionStatusState } from "./settings/BackendOverview";
+import BackendOverview, {
+  BackendMark,
+  type ConnectionStatusState,
+} from "./settings/BackendOverview";
 import { useBackendUpdates } from "./settings/useBackendUpdates";
 import ServiceSettings from "./settings/ServiceSettings";
 import RuntimeStatusList from "./settings/RuntimeStatusList";
@@ -85,7 +91,14 @@ function cloneConfig(c: AppConfig): AppConfig {
     hermesRemotes: (c.hermesRemotes || []).map((remote) => ({ ...remote })),
     disabledBackends: [...(c.disabledBackends || [])],
     notifications: { ...c.notifications },
-    notificationPolicy: c.notificationPolicy ? { ...c.notificationPolicy, quietHours: c.notificationPolicy.quietHours ? { ...c.notificationPolicy.quietHours } : null } : undefined,
+    notificationPolicy: c.notificationPolicy
+      ? {
+          ...c.notificationPolicy,
+          quietHours: c.notificationPolicy.quietHours
+            ? { ...c.notificationPolicy.quietHours }
+            : null,
+        }
+      : undefined,
   };
 }
 
@@ -146,8 +159,10 @@ export default function SettingsPage() {
     openclaw: cfg.openclawPluginHostMode === "managed",
     hermes: cfg.hermesPluginHostMode === "managed",
   };
-  const managedModesRef = useRef(managedModes); managedModesRef.current = managedModes;
-  const isManagedPluginHost = (backendId: string) => (backendId === "openclaw" || backendId === "hermes") && managedModesRef.current[backendId];
+  const managedModesRef = useRef(managedModes);
+  managedModesRef.current = managedModes;
+  const isManagedPluginHost = (backendId: string) =>
+    (backendId === "openclaw" || backendId === "hermes") && managedModesRef.current[backendId];
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
   const backendUpdates = useBackendUpdates();
@@ -160,7 +175,9 @@ export default function SettingsPage() {
   const shoggothStatusRef = useRef(shoggothStatus);
   shoggothStatusRef.current = shoggothStatus;
   const [shoggothError, setShoggothError] = useState(false);
-  const [shoggothBusy, setShoggothBusy] = useState<"install" | "start" | "stop" | "repair" | null>(null);
+  const [shoggothBusy, setShoggothBusy] = useState<"install" | "start" | "stop" | "repair" | null>(
+    null,
+  );
   const serviceRetrySequence = useRef(0);
   const [loading, setLoading] = useState(true);
   const [themeLoaded, setThemeLoaded] = useState(false);
@@ -183,6 +200,7 @@ export default function SettingsPage() {
   // shift when a row above is removed (a bare array index would). Not persisted.
   const [remoteUids, setRemoteUids] = useState<string[]>([]);
   const uidSeq = useRef(0);
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
   const nextUid = () => String((uidSeq.current += 1));
   const lifecycleGuardRef = useRef<ReturnType<typeof createSettingsLifecycleGuard> | null>(null);
   if (!lifecycleGuardRef.current) lifecycleGuardRef.current = createSettingsLifecycleGuard();
@@ -195,68 +213,92 @@ export default function SettingsPage() {
   const confirm = useConfirm();
   const debugOn = useDebugEnabled();
   const versionsById = useMemo(() => new Map(versions.map((v) => [v.id, v])), [versions]);
-  useEffect(() => { lastBackends = backends; }, [backends]);
+  useEffect(() => {
+    lastBackends = backends;
+  }, [backends]);
 
   // Only write edited fields, in order. A slow response must not replace a newer
   // choice or another control's independently persisted configuration.
-  const persistSettings = useCallback((incoming: Partial<AppConfig>) => {
-    const patch = filterLegacyHostSettings(incoming, managedModesRef.current);
-    const keys = Object.keys(patch) as Array<keyof AppConfig>;
-    if (keys.length === 0) return settingsSaveQueue;
-    const versions = { ...editVersionsRef.current };
-    pendingSavesRef.current += 1;
-    if (lifecycleGuard.isMounted()) setSaving(true);
-    const reconcile = (values: AppConfig) => {
-      const current = { ...cfgRef.current };
-      for (const key of keys) {
-        if (editVersionsRef.current[key] === versions[key]) {
-          Object.assign(current, { [key]: values[key] });
+  const persistSettings = useCallback(
+    (incoming: Partial<AppConfig>) => {
+      const patch = filterLegacyHostSettings(incoming, managedModesRef.current);
+      const keys = Object.keys(patch) as Array<keyof AppConfig>;
+      if (keys.length === 0) return settingsSaveQueue;
+      const versions = { ...editVersionsRef.current };
+      pendingSavesRef.current += 1;
+      if (lifecycleGuard.isMounted()) setSaving(true);
+      const reconcile = (values: AppConfig) => {
+        const current = { ...cfgRef.current };
+        for (const key of keys) {
+          if (editVersionsRef.current[key] === versions[key]) {
+            Object.assign(current, { [key]: values[key] });
+          }
         }
-      }
-      cfgRef.current = current;
-      if (lifecycleGuard.isMounted()) setCfg(current);
-    };
-    settingsSaveQueue = settingsSaveQueue.then(async () => {
-      try {
-        const currentPatch = filterLegacyHostSettings(patch, managedModesRef.current);
-        if (Object.keys(currentPatch).length === 0) return;
-        const saved = await updateConfig({
-          ...currentPatch, setupCompletedAt: savedConfigRef.current?.setupCompletedAt || Date.now(),
-        });
-        const confirmed = { ...savedConfigRef.current!, setupCompletedAt: saved.setupCompletedAt };
-        for (const key of keys) Object.assign(confirmed, { [key]: saved[key] });
-        savedConfigRef.current = cloneConfig(confirmed);
-        reconcile(saved);
-        if ("theme" in patch) setTheme(saved.theme);
-        if ("locale" in patch) await applyConfiguredLocale(saved.locale);
-        window.dispatchEvent(new CustomEvent("openclaw:config-changed"));
-        if (lifecycleGuard.isMounted() && ("gatewayUrl" in patch || "hermesMode" in patch || "hermesRemotes" in patch)) {
-          const ids = ["gatewayUrl" in patch ? "openclaw" : "hermes"];
-          if ("hermesMode" in patch || "hermesRemotes" in patch) ids.push("hermes");
-          setReconnectingBackends((current) => [...new Set([...current, ...ids])]);
+        cfgRef.current = current;
+        if (lifecycleGuard.isMounted()) setCfg(current);
+      };
+      settingsSaveQueue = settingsSaveQueue.then(async () => {
+        try {
+          const currentPatch = filterLegacyHostSettings(patch, managedModesRef.current);
+          if (Object.keys(currentPatch).length === 0) return;
+          const saved = await updateConfig({
+            ...currentPatch,
+            setupCompletedAt: savedConfigRef.current?.setupCompletedAt || Date.now(),
+          });
+          const confirmed = {
+            ...savedConfigRef.current!,
+            setupCompletedAt: saved.setupCompletedAt,
+          };
+          for (const key of keys) Object.assign(confirmed, { [key]: saved[key] });
+          savedConfigRef.current = cloneConfig(confirmed);
+          reconcile(saved);
+          if ("theme" in patch) setTheme(saved.theme);
+          if ("locale" in patch) await applyConfiguredLocale(saved.locale);
+          window.dispatchEvent(new CustomEvent("openclaw:config-changed"));
+          if (
+            lifecycleGuard.isMounted() &&
+            ("gatewayUrl" in patch || "hermesMode" in patch || "hermesRemotes" in patch)
+          ) {
+            const ids = ["gatewayUrl" in patch ? "openclaw" : "hermes"];
+            if ("hermesMode" in patch || "hermesRemotes" in patch) ids.push("hermes");
+            setReconnectingBackends((current) => [...new Set([...current, ...ids])]);
+          }
+        } catch (e) {
+          if (savedConfigRef.current) {
+            reconcile(savedConfigRef.current);
+            if ("theme" in patch) setTheme(savedConfigRef.current.theme);
+          }
+          toastRef.current.error(
+            i18n.t("settings.autoSaveFailed", { msg: e instanceof Error ? e.message : String(e) }),
+          );
+        } finally {
+          pendingSavesRef.current -= 1;
+          if (lifecycleGuard.isMounted()) setSaving(pendingSavesRef.current > 0);
         }
-      } catch (e) {
-        if (savedConfigRef.current) {
-          reconcile(savedConfigRef.current);
-          if ("theme" in patch) setTheme(savedConfigRef.current.theme);
-        }
-        toastRef.current.error(i18n.t("settings.autoSaveFailed", { msg: e instanceof Error ? e.message : String(e) }));
-      } finally {
-        pendingSavesRef.current -= 1;
-        if (lifecycleGuard.isMounted()) setSaving(pendingSavesRef.current > 0);
-      }
-    });
-    return settingsSaveQueue;
-  }, [i18n, lifecycleGuard]);
+      });
+      return settingsSaveQueue;
+    },
+    [i18n, lifecycleGuard],
+  );
 
   const flushConnectionChanges = useCallback(() => {
     if (connectionSaveTimerRef.current !== null) clearTimeout(connectionSaveTimerRef.current);
     connectionSaveTimerRef.current = null;
     const patch = filterLegacyHostSettings(pendingConnectionRef.current, managedModesRef.current);
     // Incomplete text stays in the editor, while unrelated preferences can save.
-    if (patch.gatewayUrl !== undefined && !REMOTE_CONNECTIONS_ENABLED && !isLocalGatewayUrl(patch.gatewayUrl)) return;
-    if (REMOTE_CONNECTIONS_ENABLED && !managedModesRef.current.hermes && cfgRef.current.hermesMode === "remote"
-      && validateRemoteProfilesForSave(cfgRef.current.hermesRemotes)) return;
+    if (
+      patch.gatewayUrl !== undefined &&
+      !REMOTE_CONNECTIONS_ENABLED &&
+      !isLocalGatewayUrl(patch.gatewayUrl)
+    )
+      return;
+    if (
+      REMOTE_CONNECTIONS_ENABLED &&
+      !managedModesRef.current.hermes &&
+      cfgRef.current.hermesMode === "remote" &&
+      validateRemoteProfilesForSave(cfgRef.current.hermesRemotes)
+    )
+      return;
     pendingConnectionRef.current = {};
     void persistSettings(patch);
   }, [persistSettings]);
@@ -264,8 +306,12 @@ export default function SettingsPage() {
   const changeSettings = (incoming: Partial<AppConfig>, textInput = false) => {
     if (loading || configFailed) return;
     const patch = filterLegacyHostSettings(incoming, managedModesRef.current);
-    const changed = Object.fromEntries(Object.entries(patch)
-      .filter(([key, value]) => JSON.stringify(cfgRef.current[key as keyof AppConfig]) !== JSON.stringify(value))) as Partial<AppConfig>;
+    const changed = Object.fromEntries(
+      Object.entries(patch).filter(
+        ([key, value]) =>
+          JSON.stringify(cfgRef.current[key as keyof AppConfig]) !== JSON.stringify(value),
+      ),
+    ) as Partial<AppConfig>;
     if (Object.keys(changed).length === 0) return;
     for (const key of Object.keys(changed) as Array<keyof AppConfig>) {
       editVersionsRef.current[key] = (editVersionsRef.current[key] || 0) + 1;
@@ -282,20 +328,27 @@ export default function SettingsPage() {
   };
 
   const changeStopBackendOnQuit = async (enabled: boolean) => {
-    if (enabled && !await confirm({
-      title: t("settings.stopBackendOnQuitConfirmTitle"),
-      message: <AlertDialog.Description render={<ul className="settings-quit-impact" />}>
-        <li>{t("settings.stopBackendOnQuitInterrupt")}</li>
-        <li>{t("settings.stopBackendOnQuitPause")}</li>
-        <li>{t("settings.stopBackendOnQuitRetain")}</li>
-      </AlertDialog.Description>,
-      confirmLabel: t("settings.stopBackendOnQuitConfirm"),
-      confirmVariant: "dark",
-      focusCancel: true,
-    })) return;
+    if (
+      enabled &&
+      !(await confirm({
+        title: t("settings.stopBackendOnQuitConfirmTitle"),
+        message: (
+          <AlertDialog.Description render={<ul className="settings-quit-impact" />}>
+            <li>{t("settings.stopBackendOnQuitInterrupt")}</li>
+            <li>{t("settings.stopBackendOnQuitPause")}</li>
+            <li>{t("settings.stopBackendOnQuitRetain")}</li>
+          </AlertDialog.Description>
+        ),
+        confirmLabel: t("settings.stopBackendOnQuitConfirm"),
+        confirmVariant: "dark",
+        focusCancel: true,
+      }))
+    )
+      return;
     if (lifecycleGuard.isMounted()) await persistSettings({ stopBackendOnQuit: enabled });
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   const refresh = useCallback(async () => {
     if (!lifecycleGuard.isMounted()) return;
     const refreshTicket = lifecycleGuard.beginRefresh();
@@ -322,7 +375,10 @@ export default function SettingsPage() {
       const c = await getConfig(reads.signal);
       if (!isCurrentRefresh()) return;
       const nextConfig = { ...EMPTY, ...c };
-      lastConnectionModes = { hermesPluginHostMode: c.hermesPluginHostMode, openclawPluginHostMode: c.openclawPluginHostMode };
+      lastConnectionModes = {
+        hermesPluginHostMode: c.hermesPluginHostMode,
+        openclawPluginHostMode: c.openclawPluginHostMode,
+      };
       savedConfigRef.current = cloneConfig(nextConfig);
       setThemeLoaded(true);
       setTheme(nextConfig.theme);
@@ -341,32 +397,58 @@ export default function SettingsPage() {
     // Status + versions fill in asynchronously; neither blocks editing/saving.
     setRuntimesLoading(true);
     setRuntimesError(false);
-    getRuntimeStatuses({ signal: reads.signal }).then((items) => {
-      if (!isCurrentRefresh()) return;
-      setRuntimes(items);
-    })
-      .catch(() => { if (isCurrentRefresh()) setRuntimesError(true); })
-      .finally(() => { if (isCurrentRefresh()) setRuntimesLoading(false); });
+    getRuntimeStatuses({ signal: reads.signal })
+      .then((items) => {
+        if (!isCurrentRefresh()) return;
+        setRuntimes(items);
+      })
+      .catch(() => {
+        if (isCurrentRefresh()) setRuntimesError(true);
+      })
+      .finally(() => {
+        if (isCurrentRefresh()) setRuntimesLoading(false);
+      });
     getStatus(reads.signal)
       .then((next) => {
         if (!isCurrentRefresh()) return;
-        setBackends(next.map((backend) => ({ ...backend,
-          disabled: backendDescriptors.get(backend.id)?.disconnectable !== false && cfgRef.current.disabledBackends.includes(backend.id),
-          connected: (backendDescriptors.get(backend.id)?.disconnectable === false || !cfgRef.current.disabledBackends.includes(backend.id)) && backend.connected,
-        })));
+        setBackends(
+          next.map((backend) => ({
+            ...backend,
+            disabled:
+              backendDescriptors.get(backend.id)?.disconnectable !== false &&
+              cfgRef.current.disabledBackends.includes(backend.id),
+            connected:
+              (backendDescriptors.get(backend.id)?.disconnectable === false ||
+                !cfgRef.current.disabledBackends.includes(backend.id)) &&
+              backend.connected,
+          })),
+        );
         setConnectionStatus("ready");
-        void Promise.all(next.filter((backend) => !backend.disabled).map(async (backend) => {
-          try {
-            return [backend.id, await listStandingGrants(backend.id, undefined, reads.signal)] as const;
-          } catch {
-            return null;
-          }
-        })).then((items) => {
+        void Promise.all(
+          next
+            .filter((backend) => !backend.disabled)
+            .map(async (backend) => {
+              try {
+                return [
+                  backend.id,
+                  await listStandingGrants(backend.id, undefined, reads.signal),
+                ] as const;
+              } catch {
+                return null;
+              }
+            }),
+        ).then((items) => {
           if (!isCurrentRefresh()) return;
-          setStandingGrants(Object.fromEntries(items.filter((item): item is readonly [string, StandingGrantList] => !!item)));
+          setStandingGrants(
+            Object.fromEntries(
+              items.filter((item): item is readonly [string, StandingGrantList] => !!item),
+            ),
+          );
         });
       })
-      .catch(() => { if (isCurrentRefresh()) setConnectionStatus("failed"); });
+      .catch(() => {
+        if (isCurrentRefresh()) setConnectionStatus("failed");
+      });
     getShoggothProductStatus(reads.signal)
       .then((nextStatus) => {
         if (!isCurrentRefresh()) return;
@@ -383,18 +465,25 @@ export default function SettingsPage() {
     // Retry service diagnostics without replacing the user's connection draft.
     const sequence = ++serviceRetrySequence.current;
     const isCurrent = () => lifecycleGuard.isMounted() && serviceRetrySequence.current === sequence;
-    setShoggothStatus(current => current?.service.recoveryCode === "SERVICE_RECOVERY_REQUIRED" ? current : null);
+    setShoggothStatus((current) =>
+      current?.service.recoveryCode === "SERVICE_RECOVERY_REQUIRED" ? current : null,
+    );
     setShoggothError(false);
-    void getShoggothProductStatus().then((next) => {
-      if (!isCurrent()) return;
-      setShoggothStatus(next);
-    }).catch(() => {
-      if (isCurrent()) setShoggothError(true);
-    });
+    void getShoggothProductStatus()
+      .then((next) => {
+        if (!isCurrent()) return;
+        setShoggothStatus(next);
+      })
+      .catch(() => {
+        if (isCurrent()) setShoggothError(true);
+      });
   }, [lifecycleGuard]);
 
   const runShoggothAction = async (action: "install" | "start" | "stop" | "repair") => {
-    if (action === "stop") { setStopDialogOpen(true); return; }
+    if (action === "stop") {
+      setStopDialogOpen(true);
+      return;
+    }
     serviceRetrySequence.current += 1;
     setShoggothBusy(action);
     try {
@@ -450,8 +539,8 @@ export default function SettingsPage() {
       flushConnectionChanges();
     };
   }, [flushConnectionChanges, lifecycleGuard, refresh]);
-  const shoggothStartupRecoveryNeeded = shoggothBusy === null
-    && shouldRecoverShoggothStartup(shoggothStatus);
+  const shoggothStartupRecoveryNeeded =
+    shoggothBusy === null && shouldRecoverShoggothStartup(shoggothStatus);
   useEffect(() => {
     const initialStatus = shoggothStatusRef.current;
     if (!shoggothStartupRecoveryNeeded || !initialStatus) return;
@@ -465,7 +554,9 @@ export default function SettingsPage() {
         setShoggothError(false);
       },
     }).catch(() => {});
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [lifecycleGuard, shoggothStartupRecoveryNeeded]);
   useRegisterPageRefresh("/settings", refresh);
   useRegisterPageLoading("/settings", loading);
@@ -520,7 +611,10 @@ export default function SettingsPage() {
     changeSettings({ hermesRemotes: next }, true);
   };
   const addRemote = () => {
-    changeSettings({ hermesRemotes: [...cfg.hermesRemotes, { profile: "default", baseUrl: "", token: "" }] }, true);
+    changeSettings(
+      { hermesRemotes: [...cfg.hermesRemotes, { profile: "default", baseUrl: "", token: "" }] },
+      true,
+    );
     setRemoteUids((u) => [...u, nextUid()]);
   };
   const removeRemote = (i: number) => {
@@ -562,21 +656,40 @@ export default function SettingsPage() {
   // The host applies connection changes after responding to the config write.
   // Reconcile reconnecting rows without refreshing the form or its UI state.
   useEffect(() => {
-    if (!cfg.gatewayAutoDiscover || managedModes.openclaw || cfg.disabledBackends.includes("openclaw")) return;
-    const backend = backends.find(row => row.id === "openclaw");
+    if (
+      !cfg.gatewayAutoDiscover ||
+      managedModes.openclaw ||
+      cfg.disabledBackends.includes("openclaw")
+    )
+      return;
+    const backend = backends.find((row) => row.id === "openclaw");
     if (!backend || backend.disabled) return;
-    if (!backend.connected) setReconnectingBackends(ids => ids.includes(backend.id) ? ids : [...ids, backend.id]);
+    if (!backend.connected)
+      setReconnectingBackends((ids) => (ids.includes(backend.id) ? ids : [...ids, backend.id]));
     const gatewayUrl = backend.info.gatewayUrl;
     // Background discovery may finish after the form loaded. Mirror its saved
     // endpoint only while this field has never been edited in this page.
-    if (backend.connected && gatewayUrl && gatewayUrl !== cfg.gatewayUrl && !editVersionsRef.current.gatewayUrl) {
+    if (
+      backend.connected &&
+      gatewayUrl &&
+      gatewayUrl !== cfg.gatewayUrl &&
+      !editVersionsRef.current.gatewayUrl
+    ) {
       const next = { ...cfgRef.current, gatewayUrl };
       cfgRef.current = next;
       setCfg(next);
-      if (savedConfigRef.current) savedConfigRef.current = { ...savedConfigRef.current, gatewayUrl };
+      if (savedConfigRef.current)
+        savedConfigRef.current = { ...savedConfigRef.current, gatewayUrl };
     }
-  }, [backends, cfg.gatewayAutoDiscover, cfg.gatewayUrl, cfg.disabledBackends, managedModes.openclaw]);
+  }, [
+    backends,
+    cfg.gatewayAutoDiscover,
+    cfg.gatewayUrl,
+    cfg.disabledBackends,
+    managedModes.openclaw,
+  ]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (reconnectingBackends.length === 0) return;
     let active = true;
@@ -586,44 +699,75 @@ export default function SettingsPage() {
       try {
         const statuses = await getStatus();
         if (!active) return;
-        setBackends((items) => items.map((backend) => {
-          if (!reconnectingBackends.includes(backend.id)) return backend;
-          const status = statuses.find((item) => item.id === backend.id);
-          if (!status) return backend;
-          const disabled = backendDescriptors.get(backend.id)?.disconnectable !== false && cfgRef.current.disabledBackends.includes(backend.id);
-          return { ...status, disabled, connected: !disabled && status.connected };
-        }));
-        const completed = reconnectingBackends.filter((id) =>
-          cfgRef.current.disabledBackends.includes(id) || statuses.some((status) => status.id === id && status.connected));
+        setBackends((items) =>
+          items.map((backend) => {
+            if (!reconnectingBackends.includes(backend.id)) return backend;
+            const status = statuses.find((item) => item.id === backend.id);
+            if (!status) return backend;
+            const disabled =
+              backendDescriptors.get(backend.id)?.disconnectable !== false &&
+              cfgRef.current.disabledBackends.includes(backend.id);
+            return { ...status, disabled, connected: !disabled && status.connected };
+          }),
+        );
+        const completed = reconnectingBackends.filter(
+          (id) =>
+            cfgRef.current.disabledBackends.includes(id) ||
+            statuses.some((status) => status.id === id && status.connected),
+        );
         if (completed.length > 0) {
           setReconnectingBackends((ids) => ids.filter((id) => !completed.includes(id)));
         }
-      } catch { /* Keep the saved connection intent; a later sample may recover. */ }
+      } catch {
+        /* Keep the saved connection intent; a later sample may recover. */
+      }
       if (!active) return;
       if (Date.now() < deadline) timer = setTimeout(() => void poll(), 1_000);
       else setReconnectingBackends((ids) => ids.filter((id) => !reconnectingBackends.includes(id)));
     };
     timer = setTimeout(() => void poll(), 250);
-    return () => { active = false; clearTimeout(timer); };
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [reconnectingBackends]);
 
   // Only persist disabledBackends. Draft fields, tabs and expanded rows stay in place.
-  const isDisconnectable = useCallback((b: BackendStatus) => {
-    const descriptor = backendDescriptors.get(b.id);
-    if (descriptor) return descriptor.disconnectable;
-    return ["gateway", "managed-service", "native-runtime", "builtin-service"].includes(b.info.connectionMode || "");
-  }, [backendDescriptors]);
+  const isDisconnectable = useCallback(
+    (b: BackendStatus) => {
+      const descriptor = backendDescriptors.get(b.id);
+      if (descriptor) return descriptor.disconnectable;
+      return ["gateway", "managed-service", "native-runtime", "builtin-service"].includes(
+        b.info.connectionMode || "",
+      );
+    },
+    [backendDescriptors],
+  );
   const enabledCount = backends.filter((b) => !b.disabled).length;
   const toggleBackendConnection = async (b: BackendStatus) => {
-    if (!isDisconnectable(b) || connectionStatus !== "ready" || loading || configFailed || saving || backendConnectionBusy.current) return;
+    if (
+      !isDisconnectable(b) ||
+      connectionStatus !== "ready" ||
+      loading ||
+      configFailed ||
+      saving ||
+      backendConnectionBusy.current
+    )
+      return;
     const disconnect = !b.disabled;
     if (disconnect && enabledCount <= 1) return;
     if (disconnect) {
       const mode = backendDescriptors.get(b.id)?.connectionMode || b.info.connectionMode;
       const ok = await confirm({
         title: t("settings.disconnectConfirmTitle", { name: b.name }),
-        message: t(mode === "builtin-service" ? "settings.disconnectBuiltinConfirmMessage"
-          : mode === "native-runtime" ? "settings.copy.disconnectNativeConfirmMessage" : "settings.disconnectConfirmMessage", { name: b.name }),
+        message: t(
+          mode === "builtin-service"
+            ? "settings.disconnectBuiltinConfirmMessage"
+            : mode === "native-runtime"
+              ? "settings.copy.disconnectNativeConfirmMessage"
+              : "settings.disconnectConfirmMessage",
+          { name: b.name },
+        ),
         confirmLabel: t("settings.disconnect"),
         confirmVariant: "dark",
       });
@@ -633,22 +777,42 @@ export default function SettingsPage() {
   };
 
   const toggleRuntimeConnection = async (runtime: RuntimeStatus) => {
-    if (loading || configFailed || saving || backendConnectionBusy.current
-      || !runtime.releaseEnabled || runtime.installation !== "available") return;
-    if (runtime.enabled && !await confirm({
-      title: t("settings.disconnectConfirmTitle", { name: runtime.name }),
-      message: t("settings.copy.disconnectNativeConfirmMessage", { name: runtime.name }),
-      confirmLabel: t("settings.disconnect"),
-      confirmVariant: "dark",
-    })) return;
+    if (
+      loading ||
+      configFailed ||
+      saving ||
+      backendConnectionBusy.current ||
+      !runtime.releaseEnabled ||
+      runtime.installation !== "available"
+    )
+      return;
+    if (
+      runtime.enabled &&
+      !(await confirm({
+        title: t("settings.disconnectConfirmTitle", { name: runtime.name }),
+        message: t("settings.copy.disconnectNativeConfirmMessage", { name: runtime.name }),
+        confirmLabel: t("settings.disconnect"),
+        confirmVariant: "dark",
+      }))
+    )
+      return;
     await applyBackendConnection({ id: runtime.runtime, name: runtime.name }, runtime.enabled);
   };
 
-  const applyBackendConnection = async (b: Pick<BackendStatus, "id" | "name">, disconnect: boolean) => {
+  const applyBackendConnection = async (
+    b: Pick<BackendStatus, "id" | "name">,
+    disconnect: boolean,
+  ) => {
     if (saving || backendConnectionBusy.current) return;
     const current = cfgRef.current.disabledBackends || [];
-    const next = disconnect ? [...new Set([...current, b.id])] : current.filter((id) => id !== b.id);
-    if (disconnect && (connectionStatus !== "ready" || !backends.some((backend) => !next.includes(backend.id)))) return;
+    const next = disconnect
+      ? [...new Set([...current, b.id])]
+      : current.filter((id) => id !== b.id);
+    if (
+      disconnect &&
+      (connectionStatus !== "ready" || !backends.some((backend) => !next.includes(backend.id)))
+    )
+      return;
     backendConnectionBusy.current = true;
     setTogglingBackend(true);
     try {
@@ -657,12 +821,24 @@ export default function SettingsPage() {
       if (!lifecycleGuard.isMounted()) return;
       cfgRef.current = { ...cfgRef.current, disabledBackends: saved.disabledBackends };
       setCfg(cfgRef.current);
-      if (savedConfigRef.current) savedConfigRef.current.disabledBackends = [...saved.disabledBackends];
-      setBackends((items) => items.map((backend) => ({ ...backend,
-        disabled: backendDescriptors.get(backend.id)?.disconnectable !== false && saved.disabledBackends.includes(backend.id),
-        connected: (backendDescriptors.get(backend.id)?.disconnectable === false || !saved.disabledBackends.includes(backend.id)) && backend.connected,
-      })));
-      if (backendDescriptors.has(b.id)) setReconnectingBackends((ids) => disconnect ? ids.filter((id) => id !== b.id) : [...new Set([...ids, b.id])]);
+      if (savedConfigRef.current)
+        savedConfigRef.current.disabledBackends = [...saved.disabledBackends];
+      setBackends((items) =>
+        items.map((backend) => ({
+          ...backend,
+          disabled:
+            backendDescriptors.get(backend.id)?.disconnectable !== false &&
+            saved.disabledBackends.includes(backend.id),
+          connected:
+            (backendDescriptors.get(backend.id)?.disconnectable === false ||
+              !saved.disabledBackends.includes(backend.id)) &&
+            backend.connected,
+        })),
+      );
+      if (backendDescriptors.has(b.id))
+        setReconnectingBackends((ids) =>
+          disconnect ? ids.filter((id) => id !== b.id) : [...new Set([...ids, b.id])],
+        );
       toast.success(
         disconnect
           ? t("settings.disconnectedToast", { name: b.name })
@@ -688,7 +864,10 @@ export default function SettingsPage() {
       setTests((t) => ({ ...t, [key]: r }));
     } catch (e) {
       if (!isCurrentTest()) return;
-      setTests((t) => ({ ...t, [key]: { ok: false, error: e instanceof Error ? e.message : String(e) } }));
+      setTests((t) => ({
+        ...t,
+        [key]: { ok: false, error: e instanceof Error ? e.message : String(e) },
+      }));
     }
   };
 
@@ -724,15 +903,21 @@ export default function SettingsPage() {
                 <div className="standing-grant" key={grant.grantId}>
                   <div className="standing-grant__body">
                     <strong>{view.title}</strong>
-                    <span className="muted">{t("settings.grantAgent", { agent: view.agentId })}</span>
+                    <span className="muted">
+                      {t("settings.grantAgent", { agent: view.agentId })}
+                    </span>
                     <span className="muted">
                       {view.expiresAtMs
-                        ? t("settings.grantExpires", { at: new Date(view.expiresAtMs).toLocaleString() })
+                        ? t("settings.grantExpires", {
+                            at: new Date(view.expiresAtMs).toLocaleString(),
+                          })
                         : t("settings.grantNoExpiry")}
-                      {" · "}{t("settings.grantUseCount", { count: view.useCount })}
+                      {" · "}
+                      {t("settings.grantUseCount", { count: view.useCount })}
                     </span>
                   </div>
                   <button
+                    type="button"
                     className="btn-secondary btn-sm"
                     disabled={revokingGrant === busyKey}
                     onClick={() => void revokeGrant(backend, grant)}
@@ -748,11 +933,17 @@ export default function SettingsPage() {
     );
   };
 
-  const gatewayUrlError = !REMOTE_CONNECTIONS_ENABLED && !loading && !configFailed && !isLocalGatewayUrl(cfg.gatewayUrl)
-    ? t("settings.localGatewayUrlRequired") : null;
+  const gatewayUrlError =
+    !REMOTE_CONNECTIONS_ENABLED && !loading && !configFailed && !isLocalGatewayUrl(cfg.gatewayUrl)
+      ? t("settings.localGatewayUrlRequired")
+      : null;
   const openclawBackend = backends.find((b) => b.id === "openclaw");
-  const openclawNeedsAttention = !!gatewayUrlError
-    || (!!openclawBackend && !openclawBackend.disabled && !openclawBackend.connected && !openclawBackend.info.starting);
+  const openclawNeedsAttention =
+    !!gatewayUrlError ||
+    (!!openclawBackend &&
+      !openclawBackend.disabled &&
+      !openclawBackend.connected &&
+      !openclawBackend.info.starting);
   const isBuiltinBackend = (b: Pick<BackendStatus, "id" | "info">) =>
     (backendDescriptors.get(b.id)?.connectionMode || b.info.connectionMode) === "builtin-service";
   const hasOpenclawCard = !!openclawBackend;
@@ -762,8 +953,12 @@ export default function SettingsPage() {
   // OpenClaw gateway address and authentication, edited in the OpenClaw dialog.
   const renderOpenclawGateway = () => (
     <div className="settings-manage-form" id="settings-openclaw">
-      <Field label={t("settings.gatewayUrl")} hint={t("settings.gatewayUrlHint")}
-        error={gatewayUrlError} errorId="settings-gateway-url-error">
+      <Field
+        label={t("settings.gatewayUrl")}
+        hint={t("settings.gatewayUrlHint")}
+        error={gatewayUrlError}
+        errorId="settings-gateway-url-error"
+      >
         <TextInput
           id="settings-gateway-url"
           className="field-mono"
@@ -795,6 +990,7 @@ export default function SettingsPage() {
       </Field>
       <div className="settings-actions">
         <button
+          type="button"
           className="btn-secondary btn-sm"
           disabled={loading || configFailed || !!gatewayUrlError}
           onClick={() => runTest("openclaw", { backend: "openclaw", gatewayUrl: cfg.gatewayUrl })}
@@ -804,7 +1000,8 @@ export default function SettingsPage() {
         {renderTest("openclaw")}
       </div>
       {/* LAN 发现开关(S3):managed=false=无白名单默认已开(只读);写后重启网关生效 */}
-      {REMOTE_CONNECTIONS_ENABLED && lan?.supported &&
+      {REMOTE_CONNECTIONS_ENABLED &&
+        lan?.supported &&
         (lan.managed ? (
           <div className="settings-actions">
             <Switch
@@ -819,13 +1016,21 @@ export default function SettingsPage() {
         ) : (
           <p className="ui-hint">{t("settings.lanDefaultOn")}</p>
         ))}
-      {REMOTE_CONNECTIONS_ENABLED && <p className="ui-hint">
-        {t("settings.tunnelNote1")}
-        <span className="mono" data-selectable-text> ssh -L 18789:127.0.0.1:18789 user@host</span>
-        {t("settings.tunnelNote2")}
-        <span className="mono" data-selectable-text> ws://127.0.0.1:18789</span>
-        {t("settings.tunnelNote3")}
-      </p>}
+      {REMOTE_CONNECTIONS_ENABLED && (
+        <p className="ui-hint">
+          {t("settings.tunnelNote1")}
+          <span className="mono" data-selectable-text>
+            {" "}
+            ssh -L 18789:127.0.0.1:18789 user@host
+          </span>
+          {t("settings.tunnelNote2")}
+          <span className="mono" data-selectable-text>
+            {" "}
+            ws://127.0.0.1:18789
+          </span>
+          {t("settings.tunnelNote3")}
+        </p>
+      )}
     </div>
   );
 
@@ -833,13 +1038,19 @@ export default function SettingsPage() {
   const renderHermesRemotes = () => (
     <div className="settings-manage-form" id="settings-hermes">
       {validateRemotes() && (
-        <div className="error" role="alert">{validateRemotes()}</div>
+        <div className="error" role="alert">
+          {validateRemotes()}
+        </div>
       )}
       <Switch
         checked={cfg.hermesMode === "remote"}
         disabled={loading || configFailed}
         onChange={(v) => changeSettings({ hermesMode: v ? "remote" : "local" }, true)}
-        label={cfg.hermesMode === "remote" ? t("settings.hermesRemoteMode") : t("settings.hermesLocalMode")}
+        label={
+          cfg.hermesMode === "remote"
+            ? t("settings.hermesRemoteMode")
+            : t("settings.hermesLocalMode")
+        }
       />
       {cfg.hermesMode === "remote" && (
         <div className="remotes">
@@ -877,6 +1088,7 @@ export default function SettingsPage() {
                 </Field>
                 <div className="settings-actions">
                   <button
+                    type="button"
                     className="btn-secondary btn-sm"
                     onClick={() => {
                       // Empty URL → the backend would silently probe the LOCAL
@@ -884,7 +1096,10 @@ export default function SettingsPage() {
                       if (!r.baseUrl.trim()) {
                         setTests((prev) => ({
                           ...prev,
-                          [testKey]: { ok: false, error: t("settings.remoteUrlRequired", { n: i + 1 }) },
+                          [testKey]: {
+                            ok: false,
+                            error: t("settings.remoteUrlRequired", { n: i + 1 }),
+                          },
                         }));
                         return;
                       }
@@ -894,70 +1109,141 @@ export default function SettingsPage() {
                     {t("common.test")}
                   </button>
                   {renderTest(testKey)}
-                  <button className="btn-secondary btn-sm" onClick={() => removeRemote(i)}>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => removeRemote(i)}
+                  >
                     {t("common.remove")}
                   </button>
                 </div>
               </div>
             );
           })}
-          <button className="btn-dark btn-sm" onClick={addRemote}>{t("settings.addRemote")}</button>
+          <button type="button" className="btn-dark btn-sm" onClick={addRemote}>
+            {t("settings.addRemote")}
+          </button>
         </div>
       )}
     </div>
   );
 
   // Local CLIs run through the built-in Shoggoth backend, so they live in its card.
-  const showRuntimeStatus = backendCatalog.some((descriptor) => descriptor.surfaces.runtimeStatus === true);
-  const renderShoggothBody = () => showRuntimeStatus ? <RuntimeStatusList
-    runtimes={runtimes.map((runtime) => ({ ...runtime,
-      enabled: loading || configFailed ? runtime.enabled : !cfg.disabledBackends.includes(runtime.runtime) }))}
-    loading={runtimesLoading} error={runtimesError} busy={loading || saving || togglingBackend || configFailed}
-    onUpdated={(runtime) => {
-      const matches = (row: RuntimeStatus) => row.backendId === runtime.backendId && row.runtimeAccountId === runtime.runtimeAccountId;
-      if (!lifecycleGuard.isMounted()) return;
-      setRuntimes(items => items.map(item => matches(item) ? { ...item, readiness: "unverified", features: null } : item));
-      void getRuntimeStatuses().then(rows => {
-        const changed = rows.find(matches);
-        if (changed && lifecycleGuard.isMounted()) setRuntimes(items => items.map(item => matches(item) ? changed : item));
-      }).catch(() => {});
-    }}
-    onToggle={(runtime) => void toggleRuntimeConnection(runtime)} /> : null;
+  const showRuntimeStatus = backendCatalog.some(
+    (descriptor) => descriptor.surfaces.runtimeStatus === true,
+  );
+  const renderShoggothBody = () =>
+    showRuntimeStatus ? (
+      <RuntimeStatusList
+        runtimes={runtimes.map((runtime) => ({
+          ...runtime,
+          enabled:
+            loading || configFailed
+              ? runtime.enabled
+              : !cfg.disabledBackends.includes(runtime.runtime),
+        }))}
+        loading={runtimesLoading}
+        error={runtimesError}
+        busy={loading || saving || togglingBackend || configFailed}
+        onUpdated={(runtime) => {
+          const matches = (row: RuntimeStatus) =>
+            row.backendId === runtime.backendId &&
+            row.runtimeAccountId === runtime.runtimeAccountId;
+          if (!lifecycleGuard.isMounted()) return;
+          setRuntimes((items) =>
+            items.map((item) =>
+              matches(item) ? { ...item, readiness: "unverified", features: null } : item,
+            ),
+          );
+          void getRuntimeStatuses()
+            .then((rows) => {
+              const changed = rows.find(matches);
+              if (changed && lifecycleGuard.isMounted())
+                setRuntimes((items) => items.map((item) => (matches(item) ? changed : item)));
+            })
+            .catch(() => {});
+        }}
+        onToggle={(runtime) => void toggleRuntimeConnection(runtime)}
+      />
+    ) : null;
 
   // Every connection relies on the background service; show which ones do.
-  const serviceDependents = backends.filter((b) => !b.disabled
-    && (backendDescriptors.get(b.id)?.connectionMode || b.info.connectionMode) !== "native-runtime");
-  const dependentChips = serviceDependents.length > 0 ? <ul className="settings-service-dependent-list">
-    {serviceDependents.map((b) => <li key={b.id} className={b.connected ? "is-connected" : ""}>
-      <BackendMark id={b.id} name={b.name} />{b.name}
-    </li>)}
-  </ul> : undefined;
+  const serviceDependents = backends.filter(
+    (b) =>
+      !b.disabled &&
+      (backendDescriptors.get(b.id)?.connectionMode || b.info.connectionMode) !== "native-runtime",
+  );
+  const dependentChips =
+    serviceDependents.length > 0 ? (
+      <ul className="settings-service-dependent-list">
+        {serviceDependents.map((b) => (
+          <li key={b.id} className={b.connected ? "is-connected" : ""}>
+            <BackendMark id={b.id} name={b.name} />
+            {b.name}
+          </li>
+        ))}
+      </ul>
+    ) : undefined;
 
   // Backend-owned settings open in a dialog so every connection card stays compact.
-  const manageEntry = (id: string): { title: string; body: ReactNode; label: string; attention?: boolean } | null => {
+  const manageEntry = (
+    id: string,
+  ): { title: string; body: ReactNode; label: string; attention?: boolean } | null => {
     if (isManagedPluginHost(id)) return null;
-    if (id === "openclaw") return { title: openclawBackend?.name || "OpenClaw", label: t("common.edit"),
-      attention: openclawNeedsAttention,
-      body: <>{renderOpenclawGateway()}{renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}</> };
-    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return { title: "Hermes", label: t("common.edit"), body: renderHermesRemotes() };
+    if (id === "openclaw")
+      return {
+        title: openclawBackend?.name || "OpenClaw",
+        label: t("common.edit"),
+        attention: openclawNeedsAttention,
+        body: (
+          <>
+            {renderOpenclawGateway()}
+            {renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}
+          </>
+        ),
+      };
+    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes")
+      return { title: "Hermes", label: t("common.edit"), body: renderHermesRemotes() };
     // Local CLIs run inside the built-in backend; nothing to switch while it is disconnected.
     const builtin = backends.find((b) => b.id === id && isBuiltinBackend(b));
-    if ((builtin ? !builtin.disabled : id === "shoggoth" && !hasShoggothCard) && showRuntimeStatus) {
-      return { title: builtin?.name || "Shoggoth", label: t("settings.localRuntimes"), body: renderShoggothBody() };
+    if (
+      (builtin ? !builtin.disabled : id === "shoggoth" && !hasShoggothCard) &&
+      showRuntimeStatus
+    ) {
+      return {
+        title: builtin?.name || "Shoggoth",
+        label: t("settings.localRuntimes"),
+        body: renderShoggothBody(),
+      };
     }
     return null;
   };
   const renderManage = (id: string) => {
     const entry = manageEntry(id);
-    return entry && <button type="button" className={`btn-secondary btn-sm${entry.attention ? " settings-manage-attention" : ""}`}
-      data-manage={id} onClick={() => setManageId(id)}>{entry.label}</button>;
+    return (
+      entry && (
+        <button
+          type="button"
+          className={`btn-secondary btn-sm${entry.attention ? " settings-manage-attention" : ""}`}
+          data-manage={id}
+          onClick={() => setManageId(id)}
+        >
+          {entry.label}
+        </button>
+      )
+    );
   };
   const openManage = manageId ? manageEntry(manageId) : null;
-  const closeManage = () => { flushConnectionChanges(); setManageId(null); };
+  const closeManage = () => {
+    flushConnectionChanges();
+    setManageId(null);
+  };
 
   // Keep the editors available when their backends do not report status.
   const fallbackBackends = [
-    ...(REMOTE_CONNECTIONS_ENABLED && !managedModes.hermes && !hasHermesCard ? [{ id: "hermes", name: "Hermes" }] : []),
+    ...(REMOTE_CONNECTIONS_ENABLED && !managedModes.hermes && !hasHermesCard
+      ? [{ id: "hermes", name: "Hermes" }]
+      : []),
     ...(!managedModes.openclaw && !hasOpenclawCard ? [{ id: "openclaw", name: "OpenClaw" }] : []),
     ...(!hasShoggothCard && showRuntimeStatus ? [{ id: "shoggoth", name: "Shoggoth" }] : []),
   ];
@@ -983,23 +1269,45 @@ export default function SettingsPage() {
         <div className="settings-stack management-page__scroll-card">
           <div className="settings-group" id="settings-connections">
             <BackendOverview
-              backends={backends} descriptors={backendDescriptors} fallbackBackends={fallbackBackends} statusState={connectionStatus}
-              versions={new Map([...versionsById].filter(([id]) => !isManagedPluginHost(id)))} loading={loading || saving || togglingBackend}
-              updates={backendUpdates.updates.filter(row => !isManagedPluginHost(row.id))}
-              updatePending={backendUpdates.pending} updateFailed={backendUpdates.failed} onUpdate={backendUpdates.start}
+              backends={backends}
+              descriptors={backendDescriptors}
+              fallbackBackends={fallbackBackends}
+              statusState={connectionStatus}
+              versions={new Map([...versionsById].filter(([id]) => !isManagedPluginHost(id)))}
+              loading={loading || saving || togglingBackend}
+              updates={backendUpdates.updates.filter((row) => !isManagedPluginHost(row.id))}
+              updatePending={backendUpdates.pending}
+              updateFailed={backendUpdates.failed}
+              onUpdate={backendUpdates.start}
               renderManage={renderManage}
-              isDisconnectable={isDisconnectable} enabledCount={enabledCount} configFailed={configFailed}
+              isDisconnectable={isDisconnectable}
+              enabledCount={enabledCount}
+              configFailed={configFailed}
               onToggle={(b) => void toggleBackendConnection(b)}
             />
 
-            {backendCatalog.filter((descriptor) => descriptor.aliases?.length).flatMap((descriptor) =>
-              [descriptor.id, ...(descriptor.surfaces.runtimeStatus ? [] : descriptor.aliases!)].filter((id) => cfg.disabledBackends.includes(id)).map((id) => (
-                <div className="settings-inline-state" key={`legacy-disabled:${id}`}>
-                  <div><strong>{t("settings.legacyRuntimeDisabled", { name: id })}</strong><p>{t("settings.legacyRuntimeDisabledHint")}</p></div>
-                  <button className="btn-secondary btn-sm" disabled={loading || saving || togglingBackend || configFailed}
-                    onClick={() => void applyBackendConnection({ id, name: id }, false)}>{t("settings.reconnect")}</button>
-                </div>
-              ))) }
+            {backendCatalog
+              .filter((descriptor) => descriptor.aliases?.length)
+              .flatMap((descriptor) =>
+                [descriptor.id, ...(descriptor.surfaces.runtimeStatus ? [] : descriptor.aliases!)]
+                  .filter((id) => cfg.disabledBackends.includes(id))
+                  .map((id) => (
+                    <div className="settings-inline-state" key={`legacy-disabled:${id}`}>
+                      <div>
+                        <strong>{t("settings.legacyRuntimeDisabled", { name: id })}</strong>
+                        <p>{t("settings.legacyRuntimeDisabledHint")}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={loading || saving || togglingBackend || configFailed}
+                        onClick={() => void applyBackendConnection({ id, name: id }, false)}
+                      >
+                        {t("settings.reconnect")}
+                      </button>
+                    </div>
+                  )),
+              )}
 
             <section className="settings-section" id="settings-service">
               <header className="settings-section-head">
@@ -1007,65 +1315,125 @@ export default function SettingsPage() {
                 <p className="settings-sech">{t("settings.serviceSharedDesc")}</p>
               </header>
               <ServiceSettings
-                status={shoggothStatus} error={shoggothError} busy={shoggothBusy}
-                onRetry={shoggothRetry} onAction={(action) => void runShoggothAction(action)}
+                status={shoggothStatus}
+                error={shoggothError}
+                busy={shoggothBusy}
+                onRetry={shoggothRetry}
+                onAction={(action) => void runShoggothAction(action)}
                 dependents={dependentChips}
-                quitSetting={(shoggothStatus?.background.supported || cfg.stopBackendOnQuit) && <div className="settings-service-quit">
-                  <Switch checked={cfg.stopBackendOnQuit === true} disabled={loading || configFailed || saving}
-                    onChange={(enabled) => void changeStopBackendOnQuit(enabled)} ariaLabel={t("settings.stopBackendOnQuit")}
-                    label={<span className="settings-switch-copy"><span>{t("settings.stopBackendOnQuit")}</span>
-                      <small>{t("settings.stopBackendOnQuitHint")}</small></span>} />
-                </div>}
+                quitSetting={
+                  (shoggothStatus?.background.supported || cfg.stopBackendOnQuit) && (
+                    <div className="settings-service-quit">
+                      <Switch
+                        checked={cfg.stopBackendOnQuit === true}
+                        disabled={loading || configFailed || saving}
+                        onChange={(enabled) => void changeStopBackendOnQuit(enabled)}
+                        ariaLabel={t("settings.stopBackendOnQuit")}
+                        label={
+                          <span className="settings-switch-copy">
+                            <span>{t("settings.stopBackendOnQuit")}</span>
+                            <small>{t("settings.stopBackendOnQuitHint")}</small>
+                          </span>
+                        }
+                      />
+                    </div>
+                  )
+                }
               />
             </section>
           </div>
 
-          <SettingsPreferences cfg={cfg} onChange={changeSettings} disabled={loading || configFailed} themeLoaded={themeLoaded} />
+          <SettingsPreferences
+            cfg={cfg}
+            onChange={changeSettings}
+            disabled={loading || configFailed}
+            themeLoaded={themeLoaded}
+          />
           <SettingsTelemetry />
 
           <div className="settings-tools-grid" id="settings-tools">
             <SettingsComputerUse onServiceRestarted={shoggothRetry} />
-            <SettingsBrowserUse cfg={cfg} onChange={changeSettings} disabled={loading || configFailed} />
+            <SettingsBrowserUse
+              cfg={cfg}
+              onChange={changeSettings}
+              disabled={loading || configFailed}
+            />
           </div>
           {SHOW_WEB_SETTINGS && <SettingsWeb />}
           <SettingsProject />
-          {SHOW_UI_TOOLS && <div className="settings-advanced-group">
-            <details className="settings-advanced" id="settings-debug">
-              <summary className="settings-advanced-summary">
-                <div><h3 className="settings-h">{t("settings.copy.debug.section")}</h3><p className="settings-sech">{t("settings.debugSectionDesc")}</p></div>
-                <span className="settings-count">{t("settings.immediateEffect")}</span>
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m5 6 3 3 3-3" /></svg>
-              </summary>
-              <div className="settings-card settings-debug-card">
-                <div className="settings-heading-row">
-                  <div><h4 id="settings-debug-label">{t("settings.copy.debug.toggleLabel")}</h4><p>{t("settings.debugPurpose")}</p></div>
-                  <Switch checked={debugOn} onChange={setDebugEnabled} ariaLabelledBy="settings-debug-label" />
+          {SHOW_UI_TOOLS && (
+            <div className="settings-advanced-group">
+              <details className="settings-advanced" id="settings-debug">
+                <summary className="settings-advanced-summary">
+                  <div>
+                    <h3 className="settings-h">{t("settings.copy.debug.section")}</h3>
+                    <p className="settings-sech">{t("settings.debugSectionDesc")}</p>
+                  </div>
+                  <span className="settings-count">{t("settings.immediateEffect")}</span>
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    aria-hidden="true"
+                  >
+                    <path d="m5 6 3 3 3-3" />
+                  </svg>
+                </summary>
+                <div className="settings-card settings-debug-card">
+                  <div className="settings-heading-row">
+                    <div>
+                      <h4 id="settings-debug-label">{t("settings.copy.debug.toggleLabel")}</h4>
+                      <p>{t("settings.debugPurpose")}</p>
+                    </div>
+                    <Switch
+                      checked={debugOn}
+                      onChange={setDebugEnabled}
+                      ariaLabelledBy="settings-debug-label"
+                    />
+                  </div>
+                  <div className="settings-debug-guide">
+                    <p>
+                      {t("settings.debugInstructions")} <kbd>Shift</kbd> +{" "}
+                      {t("settings.debugClick")}
+                    </p>
+                  </div>
+                  {debugOn && (
+                    <p className="ui-hint" role="status">
+                      {t("settings.copy.debug.toggleHint")}
+                    </p>
+                  )}
                 </div>
-                <div className="settings-debug-guide">
-                  <p>{t("settings.debugInstructions")} <kbd>Shift</kbd> + {t("settings.debugClick")}</p>
-                </div>
-                {debugOn && <p className="ui-hint" role="status">{t("settings.copy.debug.toggleHint")}</p>}
-              </div>
-            </details>
-          </div>}
+              </details>
+            </div>
+          )}
         </div>
       </div>
 
-      <Modal open={!!openManage} title={openManage?.title} onClose={closeManage} width={640} className="settings-manage-modal">
+      <Modal
+        open={!!openManage}
+        title={openManage?.title}
+        onClose={closeManage}
+        width={640}
+        className="settings-manage-modal"
+      >
         {openManage?.body}
       </Modal>
 
-      {stopDialogOpen && <BackgroundStopDialog
-        onCancel={() => setStopDialogOpen(false)}
-        onStopped={(status) => {
-          serviceRetrySequence.current += 1;
-          setShoggothStatus(status);
-          setShoggothError(false);
-          setStopDialogOpen(false);
-          toast.success(t("settings.shoggothActionDone"));
-        }}
-      />}
-
+      {stopDialogOpen && (
+        <BackgroundStopDialog
+          onCancel={() => setStopDialogOpen(false)}
+          onStopped={(status) => {
+            serviceRetrySequence.current += 1;
+            setShoggothStatus(status);
+            setShoggothError(false);
+            setStopDialogOpen(false);
+            toast.success(t("settings.shoggothActionDone"));
+          }}
+        />
+      )}
     </div>
   );
 }

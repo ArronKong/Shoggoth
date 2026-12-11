@@ -11,10 +11,7 @@ const {
   SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
   NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
 } = require("./runtime-account");
-const {
-  readRuntimeAuthenticationState,
-  runtimeBinding,
-} = require("./runtime-adapter");
+const { readRuntimeAuthenticationState, runtimeBinding } = require("./runtime-adapter");
 const { serviceError } = require("./security");
 const codexSessionProvider = require("./codex-session-provider");
 const {
@@ -36,33 +33,52 @@ function profileError(code, message) {
 }
 
 function runtimeReadError(error, fallback, message) {
-  if (isRuntimeIncompatible(error)) return profileError("RUNTIME_INCOMPATIBLE", PUBLIC_MESSAGES.RUNTIME_INCOMPATIBLE);
-  const codes = new Set(["CODEX_NATIVE_AUTH_READ_FAILED", "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
-    "RUNTIME_EXECUTABLE_CHANGED", "RUNTIME_IDENTITY_UNAVAILABLE", "RUNTIME_CAPABILITY_UNSUPPORTED"]);
+  if (isRuntimeIncompatible(error))
+    return profileError("RUNTIME_INCOMPATIBLE", PUBLIC_MESSAGES.RUNTIME_INCOMPATIBLE);
+  const codes = new Set([
+    "CODEX_NATIVE_AUTH_READ_FAILED",
+    "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+    "RUNTIME_EXECUTABLE_CHANGED",
+    "RUNTIME_IDENTITY_UNAVAILABLE",
+    "RUNTIME_CAPABILITY_UNSUPPORTED",
+  ]);
   for (let current = error, depth = 0; current && depth < 4; depth += 1) {
     const code = dataErrorCode(current);
     if (codes.has(code)) return profileError(code, PUBLIC_MESSAGES[code]);
-    try { current = Object.getOwnPropertyDescriptor(current, "cause")?.value; } catch { break; }
+    try {
+      current = Object.getOwnPropertyDescriptor(current, "cause")?.value;
+    } catch {
+      break;
+    }
   }
   return profileError(fallback, message);
 }
 
 function operationIdentity(method, params) {
-  const secretDigest = method === "profile.configure"
-    ? crypto.createHash("sha256").update(params.secret, "utf8").digest("hex") : null;
-  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({
-    method,
-    operationId: params.operationId,
-    profileId: params.profileId,
-    providerRef: params.providerRef,
-    defaultModel: params.defaultModel,
-    createdAt: params.createdAt,
-    secretDigest,
-  })).digest("hex");
-  const bytes = crypto.createHash("sha256")
+  const secretDigest =
+    method === "profile.configure"
+      ? crypto.createHash("sha256").update(params.secret, "utf8").digest("hex")
+      : null;
+  const fingerprint = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        method,
+        operationId: params.operationId,
+        profileId: params.profileId,
+        providerRef: params.providerRef,
+        defaultModel: params.defaultModel,
+        createdAt: params.createdAt,
+        secretDigest,
+      }),
+    )
+    .digest("hex");
+  const bytes = crypto
+    .createHash("sha256")
     .update("shoggoth-profile-service-v1\0", "utf8")
     .update(params.operationId, "utf8")
-    .digest().subarray(0, 16);
+    .digest()
+    .subarray(0, 16);
   // Version 8 is reserved for this deterministic namespace; external MCP calls use random UUIDs.
   bytes[6] = (bytes[6] & 0x0f) | 0x80;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -77,11 +93,16 @@ function sameSnapshot(left, right) {
 
 function dataErrorCode(error) {
   try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && typeof descriptor.value === "string" && descriptor.value.length <= 128
-      ? descriptor.value : null;
+    const descriptor =
+      error && (typeof error === "object" || typeof error === "function")
+        ? Object.getOwnPropertyDescriptor(error, "code")
+        : null;
+    return descriptor &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      typeof descriptor.value === "string" &&
+      descriptor.value.length <= 128
+      ? descriptor.value
+      : null;
   } catch {
     return null;
   }
@@ -97,16 +118,23 @@ function createProfileServiceController(options = {}) {
   requireMethods(
     options.productStore,
     [
-      "getAgentProfile", "getModelProvider", "putAgentProfile", "getRuntimeAccount",
-      "listAgentProfiles", "lookupMcpToolCall", "beginMcpToolCall",
+      "getAgentProfile",
+      "getModelProvider",
+      "putAgentProfile",
+      "getRuntimeAccount",
+      "listAgentProfiles",
+      "lookupMcpToolCall",
+      "beginMcpToolCall",
       "completeMcpToolCall",
     ],
     "ProductStore",
   );
-  const runtimeManager = options.runtimeManager || (options.runtimePool && {
-    acquire: ({ runtimeProfileId }) => options.runtimePool.get(runtimeProfileId),
-    stop: ({ runtimeProfileId }) => options.runtimePool.stop(runtimeProfileId),
-  });
+  const runtimeManager =
+    options.runtimeManager ||
+    (options.runtimePool && {
+      acquire: ({ runtimeProfileId }) => options.runtimePool.get(runtimeProfileId),
+      stop: ({ runtimeProfileId }) => options.runtimePool.stop(runtimeProfileId),
+    });
   requireMethods(runtimeManager, ["acquire", "stop"], "RuntimeManager");
   requireMethods(options.accountAuthManager, ["read"], "AccountAuthManager");
   requireMethods(
@@ -140,9 +168,10 @@ function createProfileServiceController(options = {}) {
 
   function poison(primaryError, errors = []) {
     if (!poisonError) {
-      const error = errors.length > 0
-        ? new AggregateError([primaryError, ...errors], "Profile mutation commit is uncertain")
-        : profileError("PROFILE_COMMIT_UNCERTAIN", "Profile mutation commit is uncertain");
+      const error =
+        errors.length > 0
+          ? new AggregateError([primaryError, ...errors], "Profile mutation commit is uncertain")
+          : profileError("PROFILE_COMMIT_UNCERTAIN", "Profile mutation commit is uncertain");
       error.code = "PROFILE_COMMIT_UNCERTAIN";
       poisonError = error;
     }
@@ -150,8 +179,14 @@ function createProfileServiceController(options = {}) {
   }
 
   function assertTimestamp(createdAt, timestamp) {
-    if (createdAt < timestamp - MAX_OPERATION_AGE_MS || createdAt > timestamp + MAX_FUTURE_SKEW_MS) {
-      throw profileError("PROFILE_OPERATION_EXPIRED", "Profile operation timestamp is outside the replay window");
+    if (
+      createdAt < timestamp - MAX_OPERATION_AGE_MS ||
+      createdAt > timestamp + MAX_FUTURE_SKEW_MS
+    ) {
+      throw profileError(
+        "PROFILE_OPERATION_EXPIRED",
+        "Profile operation timestamp is outside the replay window",
+      );
     }
   }
 
@@ -175,9 +210,12 @@ function createProfileServiceController(options = {}) {
 
   function loadConfigurableProfile(profileId) {
     const profile = loadEnabledProfile(profileId);
-    if (profile.backendId !== "shoggoth" || profile.runtime !== "codex"
-      || profile.runtimeAccountId !== SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID
-      || profile.enabled !== true) {
+    if (
+      profile.backendId !== "shoggoth" ||
+      profile.runtime !== "codex" ||
+      profile.runtimeAccountId !== SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID ||
+      profile.enabled !== true
+    ) {
       throw profileError("PROFILE_TARGET_FORBIDDEN", "Shoggoth Codex profile identity is invalid");
     }
     return profile;
@@ -187,17 +225,27 @@ function createProfileServiceController(options = {}) {
     const provider = productStore.getModelProvider(providerRef);
     if (!provider) throw profileError("PROFILE_PROVIDER_NOT_FOUND", "Provider was not found");
     if (!READY_PROVIDER_STATUSES.has(provider.validationStatus)) {
-      throw profileError("PROFILE_PROVIDER_NOT_READY", "Provider has not passed protocol validation");
+      throw profileError(
+        "PROFILE_PROVIDER_NOT_READY",
+        "Provider has not passed protocol validation",
+      );
     }
-    if (provider.model !== defaultModel && !(provider.kind === "custom-responses" && provider.models?.includes(defaultModel))) {
-      throw profileError("PROFILE_MODEL_MISMATCH", "Default model does not match provider configuration");
+    if (
+      provider.model !== defaultModel &&
+      !(provider.kind === "custom-responses" && provider.models?.includes(defaultModel))
+    ) {
+      throw profileError(
+        "PROFILE_MODEL_MISMATCH",
+        "Default model does not match provider configuration",
+      );
     }
     return provider;
   }
 
   function assertOpenAiProviderIsExclusive(profileId, provider) {
     if (provider?.kind !== "openai-api-key") return;
-    const foreignOwner = productStore.listAgentProfiles()
+    const foreignOwner = productStore
+      .listAgentProfiles()
       .find((candidate) => candidate.id !== profileId && candidate.providerRef === provider.id);
     if (foreignOwner) {
       throw profileError(
@@ -220,32 +268,46 @@ function createProfileServiceController(options = {}) {
 
   async function stopRuntimeProfile(profile) {
     try {
-      await runtimeManager.stop(runtimeBinding({
-        runtime: profile.runtime,
-        runtimeProfileId: profile.runtimeProfileId,
-        runtimeAccountId: profile.runtimeAccountId,
-      }));
+      await runtimeManager.stop(
+        runtimeBinding({
+          runtime: profile.runtime,
+          runtimeProfileId: profile.runtimeProfileId,
+          runtimeAccountId: profile.runtimeAccountId,
+        }),
+      );
     } catch (error) {
       throw poison(error);
     }
   }
 
   function ownDataValue(value, key) {
-    if (!value || typeof value !== "object" || Array.isArray(value)
-      || Object.getPrototypeOf(value) !== Object.prototype) return undefined;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype
+    )
+      return undefined;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      ? descriptor.value : undefined;
+      ? descriptor.value
+      : undefined;
   }
 
   function normalizeModelPage(raw, runtime) {
     const data = ownDataValue(raw, "data");
     const rawCursor = ownDataValue(raw, "nextCursor");
     const nextCursor = rawCursor === undefined ? null : rawCursor;
-    if (!Array.isArray(data) || data.length > 100
-      || (nextCursor !== null && (typeof nextCursor !== "string"
-        || Buffer.byteLength(nextCursor, "utf8") > 1024))) {
-      throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Codex model catalog response is invalid");
+    if (
+      !Array.isArray(data) ||
+      data.length > 100 ||
+      (nextCursor !== null &&
+        (typeof nextCursor !== "string" || Buffer.byteLength(nextCursor, "utf8") > 1024))
+    ) {
+      throw profileError(
+        "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+        "Codex model catalog response is invalid",
+      );
     }
     const models = data.flatMap((model) => {
       const id = ownDataValue(model, "model");
@@ -253,25 +315,59 @@ function createProfileServiceController(options = {}) {
       const description = ownDataValue(model, "description");
       const isDefault = ownDataValue(model, "isDefault");
       const hidden = ownDataValue(model, "hidden");
-      if (typeof id !== "string" || id.length === 0 || !id.isWellFormed() || id.includes("\0")
-        || Buffer.byteLength(id, "utf8") > 512
-        || typeof displayName !== "string" || displayName.length === 0
-        || !displayName.isWellFormed() || displayName.includes("\0")
-        || Buffer.byteLength(displayName, "utf8") > 512
-        || typeof description !== "string" || !description.isWellFormed() || description.includes("\0")
-        || Buffer.byteLength(description, "utf8") > 4096
-        || typeof isDefault !== "boolean" || typeof hidden !== "boolean") {
-        throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Codex model catalog item is invalid");
+      if (
+        typeof id !== "string" ||
+        id.length === 0 ||
+        !id.isWellFormed() ||
+        id.includes("\0") ||
+        Buffer.byteLength(id, "utf8") > 512 ||
+        typeof displayName !== "string" ||
+        displayName.length === 0 ||
+        !displayName.isWellFormed() ||
+        displayName.includes("\0") ||
+        Buffer.byteLength(displayName, "utf8") > 512 ||
+        typeof description !== "string" ||
+        !description.isWellFormed() ||
+        description.includes("\0") ||
+        Buffer.byteLength(description, "utf8") > 4096 ||
+        typeof isDefault !== "boolean" ||
+        typeof hidden !== "boolean"
+      ) {
+        throw profileError(
+          "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+          "Codex model catalog item is invalid",
+        );
       }
       const capabilities = modelCapabilities(model);
       const contextWindow = ownDataValue(model, "contextWindow");
-      const limits = catalogModelTokenLimits({ contextWindowKind: ownDataValue(model, "contextWindowKind"),
-        inputTokenLimit: ownDataValue(model, "inputTokenLimit"), configuredOutputTokens: ownDataValue(model, "configuredOutputTokens") }, runtime);
-      const modelInputTokenLimit = Number.isSafeInteger(contextWindow) && contextWindow > 0
-        ? inputTokenLimit({ tokens: contextWindow, triggerTokens: contextWindow }, limits) : limits.inputTokens;
-      return hidden ? [] : [{ id, displayName, description, isDefault,
-        ...(Number.isSafeInteger(modelInputTokenLimit) && modelInputTokenLimit > 0 ? { inputTokenLimit: modelInputTokenLimit } : {}),
-        ...(capabilities.thinkingOptions.length || capabilities.fastTier ? { capabilities } : {}) }];
+      const limits = catalogModelTokenLimits(
+        {
+          contextWindowKind: ownDataValue(model, "contextWindowKind"),
+          inputTokenLimit: ownDataValue(model, "inputTokenLimit"),
+          configuredOutputTokens: ownDataValue(model, "configuredOutputTokens"),
+        },
+        runtime,
+      );
+      const modelInputTokenLimit =
+        Number.isSafeInteger(contextWindow) && contextWindow > 0
+          ? inputTokenLimit({ tokens: contextWindow, triggerTokens: contextWindow }, limits)
+          : limits.inputTokens;
+      return hidden
+        ? []
+        : [
+            {
+              id,
+              displayName,
+              description,
+              isDefault,
+              ...(Number.isSafeInteger(modelInputTokenLimit) && modelInputTokenLimit > 0
+                ? { inputTokenLimit: modelInputTokenLimit }
+                : {}),
+              ...(capabilities.thinkingOptions.length || capabilities.fastTier
+                ? { capabilities }
+                : {}),
+            },
+          ];
     });
     return validateProfileServiceResult("profile.models.list", {
       models,
@@ -286,7 +382,11 @@ function createProfileServiceController(options = {}) {
     try {
       auth = await accountAuthManager.read({ runtimeProfileId: profile.runtimeProfileId });
     } catch (error) {
-      throw runtimeReadError(error, "PROFILE_MODEL_CATALOG_UNAVAILABLE", "ChatGPT authority could not be read");
+      throw runtimeReadError(
+        error,
+        "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+        "ChatGPT authority could not be read",
+      );
     }
     assertProfileStillCurrent(profile, generation);
     if (auth?.account?.type !== "chatgpt") {
@@ -294,13 +394,20 @@ function createProfileServiceController(options = {}) {
     }
     let host;
     try {
-      host = await runtimeManager.acquire(runtimeBinding({
-        runtime: profile.runtime,
-        runtimeProfileId: profile.runtimeProfileId,
-        runtimeAccountId: profile.runtimeAccountId,
-      }), { permissionPolicy: profile.permissionPolicy });
+      host = await runtimeManager.acquire(
+        runtimeBinding({
+          runtime: profile.runtime,
+          runtimeProfileId: profile.runtimeProfileId,
+          runtimeAccountId: profile.runtimeAccountId,
+        }),
+        { permissionPolicy: profile.permissionPolicy },
+      );
     } catch (error) {
-      throw runtimeReadError(error, "PROFILE_MODEL_CATALOG_UNAVAILABLE", "Codex model catalog is unavailable");
+      throw runtimeReadError(
+        error,
+        "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+        "Codex model catalog is unavailable",
+      );
     }
     const assertCurrent = () => {
       assertProfileStillCurrent(profile, generation);
@@ -309,12 +416,22 @@ function createProfileServiceController(options = {}) {
     async function readPage({ cursor, limit }) {
       let raw;
       try {
-        const listModels = typeof host.modelsList === "function"
-          ? host.modelsList.bind(host) : host.modelList?.bind(host);
-        if (!listModels) throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog is unavailable");
+        const listModels =
+          typeof host.modelsList === "function"
+            ? host.modelsList.bind(host)
+            : host.modelList?.bind(host);
+        if (!listModels)
+          throw profileError(
+            "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+            "Runtime model catalog is unavailable",
+          );
         raw = await listModels({ cursor, limit, includeHidden: false });
       } catch (error) {
-        throw runtimeReadError(error, "PROFILE_MODEL_CATALOG_UNAVAILABLE", "Codex model catalog is unavailable");
+        throw runtimeReadError(
+          error,
+          "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+          "Codex model catalog is unavailable",
+        );
       }
       assertCurrent();
       return normalizeModelPage(raw, profile.runtime);
@@ -330,30 +447,45 @@ function createProfileServiceController(options = {}) {
   // Ready non-ChatGPT sources of a built-in Codex Profile (presets that
   // passed validation and custom endpoints), in menu order.
   function readySourceProviders(profile) {
-    return codexSessionProvider.sourceProviders(productStore, profile)
+    return codexSessionProvider
+      .sourceProviders(productStore, profile)
       .filter((provider) => READY_PROVIDER_STATUSES.has(provider.validationStatus));
   }
 
   function providerModelRow(provider, id, isDefault, catalog) {
     const thinkingOptions = catalog?.get(id) ?? knownEndpointReasoningOptions(provider.baseUrl, id);
-    return { id, displayName: id, description: "", isDefault,
-      ...(thinkingOptions?.length ? { capabilities: { thinkingOptions, thinkingDefault: null, fastTier: null } } : {}) };
+    return {
+      id,
+      displayName: id,
+      description: "",
+      isDefault,
+      ...(thinkingOptions?.length
+        ? { capabilities: { thinkingOptions, thinkingDefault: null, fastTier: null } }
+        : {}),
+    };
   }
 
   function readConfiguredModel(profile, providerRef, model) {
     const generation = lifecycleGeneration;
     assertProfileStillCurrent(profile, generation);
-    const provider = readySourceProviders(profile).find(entry => entry.id === providerRef);
+    const provider = readySourceProviders(profile).find((entry) => entry.id === providerRef);
     if (!provider || !(provider.models ?? [provider.model]).includes(model)) {
       throw profileError("MODEL_ROUTE_UNSUPPORTED", "模型不在所选来源的目录中");
     }
-    return Promise.resolve(options.readProviderReasoning?.(provider)).then(catalog => {
+    return Promise.resolve(options.readProviderReasoning?.(provider)).then((catalog) => {
       assertProfileStillCurrent(profile, generation);
-      if (!sameSnapshot(provider, productStore.getModelProvider(providerRef))
-        || !codexSessionProvider.isSourceProvider(productStore, profile, providerRef)) {
+      if (
+        !sameSnapshot(provider, productStore.getModelProvider(providerRef)) ||
+        !codexSessionProvider.isSourceProvider(productStore, profile, providerRef)
+      ) {
         throw profileError("SESSION_MODEL_PROVIDER_UNAVAILABLE", "此会话选择的模型来源已不可用");
       }
-      return providerModelRow(provider, model, providerRef === profile.providerRef && model === profile.defaultModel, catalog);
+      return providerModelRow(
+        provider,
+        model,
+        providerRef === profile.providerRef && model === profile.defaultModel,
+        catalog,
+      );
     });
   }
 
@@ -361,12 +493,17 @@ function createProfileServiceController(options = {}) {
   // followed by every ready preset's and endpoint's models. Each row names its
   // source; rows without one belong to the Profile default source.
   async function readSessionProviderModelPage(profile, pageParams, generation) {
-    const sourceRef = (providerRef) => codexSessionProvider.selectionForProviderRef(productStore, profile, providerRef);
+    const sourceRef = (providerRef) =>
+      codexSessionProvider.selectionForProviderRef(productStore, profile, providerRef);
     const rows = [];
     const row = (model, providerRef, sourceName) => {
       const modelProviderRef = sourceRef(providerRef);
-      rows.push({ ...model, ...(modelProviderRef ? { modelProviderRef } : {}), sourceName,
-        sourceProviderRef: codexSessionProvider.sourceToken(providerRef) });
+      rows.push({
+        ...model,
+        ...(modelProviderRef ? { modelProviderRef } : {}),
+        sourceName,
+        sourceProviderRef: codexSessionProvider.sourceToken(providerRef),
+      });
     };
     let baseError = null;
     try {
@@ -375,13 +512,21 @@ function createProfileServiceController(options = {}) {
       for (let index = 0; index < MAX_MODEL_PAGES; index++) {
         const page = await readAuthorityModelPage(profile, { cursor, limit: 100 }, generation);
         for (const model of page.models) {
-          row({ ...model, isDefault: profile.providerRef === null && model.isDefault }, null, "ChatGPT");
+          row(
+            { ...model, isDefault: profile.providerRef === null && model.isDefault },
+            null,
+            "ChatGPT",
+          );
         }
         if (page.nextCursor === null) break;
         if (seen.has(page.nextCursor) || index + 1 === MAX_MODEL_PAGES) {
-          throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "ChatGPT model catalog pagination did not finish");
+          throw profileError(
+            "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+            "ChatGPT model catalog pagination did not finish",
+          );
         }
-        seen.add(page.nextCursor); cursor = page.nextCursor;
+        seen.add(page.nextCursor);
+        cursor = page.nextCursor;
       }
     } catch (error) {
       // A signed-out ChatGPT never hides the other sources, which carry their
@@ -391,49 +536,88 @@ function createProfileServiceController(options = {}) {
     }
     assertProfileStillCurrent(profile, generation);
     const providers = readySourceProviders(profile);
-    const catalogs = await Promise.all(providers.map(provider => options.readProviderReasoning?.(provider)));
+    const catalogs = await Promise.all(
+      providers.map((provider) => options.readProviderReasoning?.(provider)),
+    );
     assertProfileStillCurrent(profile, generation);
     if (!sameSnapshot(providers, readySourceProviders(profile))) {
       throw profileError("PROFILE_OPERATION_CONFLICT", "Model sources changed during catalog read");
     }
     for (const [index, provider] of providers.entries()) {
       for (const id of provider.models ?? [provider.model]) {
-        row(providerModelRow(provider, id, provider.id === profile.providerRef && id === profile.defaultModel,
-          catalogs[index]), provider.id, provider.name);
+        row(
+          providerModelRow(
+            provider,
+            id,
+            provider.id === profile.providerRef && id === profile.defaultModel,
+            catalogs[index],
+          ),
+          provider.id,
+          provider.name,
+        );
       }
     }
     // Signed out is a known source state. A failed read leaves the other rows usable
     // but cannot establish the complete catalog or its default.
-    const partial = pageParams.includeSourceStatus && baseError && baseError.code !== "PROFILE_AUTH_REQUIRED";
+    const partial =
+      pageParams.includeSourceStatus && baseError && baseError.code !== "PROFILE_AUTH_REQUIRED";
     if (rows.length === 0 && baseError && !partial) throw baseError;
-    const fingerprint = crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 16);
+    const fingerprint = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(rows))
+      .digest("hex")
+      .slice(0, 16);
     const prefix = `sources-${fingerprint}-`;
     const cursor = pageParams.cursor;
     const offset = cursor === null ? 0 : Number(cursor.slice(prefix.length));
-    if (cursor !== null && (!cursor.startsWith(prefix) || !Number.isSafeInteger(offset)
-      || offset < 0 || offset >= rows.length || cursor !== `${prefix}${offset}`)) {
+    if (
+      cursor !== null &&
+      (!cursor.startsWith(prefix) ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        offset >= rows.length ||
+        cursor !== `${prefix}${offset}`)
+    ) {
       throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Model catalog cursor is invalid");
     }
     const page = rows.slice(offset, offset + pageParams.limit);
-    const nextCursor = offset + page.length < rows.length ? `${prefix}${offset + page.length}` : null;
-    return { models: page, nextCursor, hasMore: nextCursor !== null, ...(partial ? { unavailableSource: "ChatGPT" } : {}) };
+    const nextCursor =
+      offset + page.length < rows.length ? `${prefix}${offset + page.length}` : null;
+    return {
+      models: page,
+      nextCursor,
+      hasMore: nextCursor !== null,
+      ...(partial ? { unavailableSource: "ChatGPT" } : {}),
+    };
   }
 
   async function readRuntimeModelPage(profile, pageParams, generation) {
-    const nativeCodex = profile.runtime === "codex" && profile.runtimeAccountId === NATIVE_CODEX_RUNTIME_ACCOUNT_ID;
+    const nativeCodex =
+      profile.runtime === "codex" && profile.runtimeAccountId === NATIVE_CODEX_RUNTIME_ACCOUNT_ID;
     const extension = profile.runtime.startsWith("ext-");
-    const extensionBinding = extension ? runtimeBinding({ runtime: profile.runtime,
-      runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId }) : null;
+    const extensionBinding = extension
+      ? runtimeBinding({
+          runtime: profile.runtime,
+          runtimeProfileId: profile.runtimeProfileId,
+          runtimeAccountId: profile.runtimeAccountId,
+        })
+      : null;
     const cachedExtension = extension
-      ? runtimeManager.peek?.(extensionBinding, { permissionPolicy: profile.permissionPolicy }) : null;
+      ? runtimeManager.peek?.(extensionBinding, { permissionPolicy: profile.permissionPolicy })
+      : null;
     if (extension && typeof cachedExtension?.modelsList !== "function") {
       // Only a held, valid Handle may expose its implemented model catalog.
       // No extension model read may launch a CLI to discover one.
-      throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog is unavailable");
+      throw profileError(
+        "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+        "Runtime model catalog is unavailable",
+      );
     }
     if (codexSessionProvider.supportsSessionProviders(profile)) {
-      if (pageParams.source === "chatgpt") return readAuthorityModelPage(profile, pageParams, generation);
-      if (readySourceProviders(profile).length > 0) return readSessionProviderModelPage(profile, pageParams, generation);
+      if (pageParams.source === "chatgpt")
+        return readAuthorityModelPage(profile, pageParams, generation);
+      if (readySourceProviders(profile).length > 0)
+        return readSessionProviderModelPage(profile, pageParams, generation);
     }
     if (profile.runtime === "codex" && !nativeCodex && profile.providerRef !== null) {
       const provider = productStore.getModelProvider(profile.providerRef);
@@ -442,19 +626,38 @@ function createProfileServiceController(options = {}) {
         const catalog = await options.readProviderReasoning?.(provider);
         assertProfileStillCurrent(profile, generation);
         if (!sameSnapshot(provider, productStore.getModelProvider(provider.id))) {
-          throw profileError("PROFILE_OPERATION_CONFLICT", "Model source changed during catalog read");
+          throw profileError(
+            "PROFILE_OPERATION_CONFLICT",
+            "Model source changed during catalog read",
+          );
         }
-        const models = (provider.models ?? [provider.model]).map(id => providerModelRow(provider, id, id === profile.defaultModel, catalog));
-        const fingerprint = crypto.createHash("sha256").update(JSON.stringify(models)).digest("hex").slice(0, 16);
+        const models = (provider.models ?? [provider.model]).map((id) =>
+          providerModelRow(provider, id, id === profile.defaultModel, catalog),
+        );
+        const fingerprint = crypto
+          .createHash("sha256")
+          .update(JSON.stringify(models))
+          .digest("hex")
+          .slice(0, 16);
         const prefix = `custom-${fingerprint}-`;
         const cursor = pageParams.cursor;
         const offset = cursor === null ? 0 : Number(cursor.slice(prefix.length));
-        if (cursor !== null && (!cursor.startsWith(prefix) || !Number.isSafeInteger(offset)
-          || offset < 0 || offset >= models.length || cursor !== `${prefix}${offset}`)) {
-          throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Custom model catalog cursor is invalid");
+        if (
+          cursor !== null &&
+          (!cursor.startsWith(prefix) ||
+            !Number.isSafeInteger(offset) ||
+            offset < 0 ||
+            offset >= models.length ||
+            cursor !== `${prefix}${offset}`)
+        ) {
+          throw profileError(
+            "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+            "Custom model catalog cursor is invalid",
+          );
         }
         const page = models.slice(offset, offset + pageParams.limit);
-        const nextCursor = offset + page.length < models.length ? `${prefix}${offset + page.length}` : null;
+        const nextCursor =
+          offset + page.length < models.length ? `${prefix}${offset + page.length}` : null;
         return { models: page, nextCursor, hasMore: nextCursor !== null };
       }
     }
@@ -464,15 +667,25 @@ function createProfileServiceController(options = {}) {
     let host;
     let raw;
     try {
-      host = cachedExtension || await runtimeManager.acquire(runtimeBinding({
-        runtime: profile.runtime,
-        runtimeProfileId: profile.runtimeProfileId,
-        runtimeAccountId: profile.runtimeAccountId,
-      }), { permissionPolicy: profile.permissionPolicy });
-      const listModels = typeof host.modelsList === "function"
-        ? host.modelsList.bind(host) : host.modelList?.bind(host);
+      host =
+        cachedExtension ||
+        (await runtimeManager.acquire(
+          runtimeBinding({
+            runtime: profile.runtime,
+            runtimeProfileId: profile.runtimeProfileId,
+            runtimeAccountId: profile.runtimeAccountId,
+          }),
+          { permissionPolicy: profile.permissionPolicy },
+        ));
+      const listModels =
+        typeof host.modelsList === "function"
+          ? host.modelsList.bind(host)
+          : host.modelList?.bind(host);
       if (!listModels) {
-        throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog is unavailable");
+        throw profileError(
+          "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+          "Runtime model catalog is unavailable",
+        );
       }
       raw = await listModels({
         cursor: pageParams.cursor,
@@ -480,19 +693,33 @@ function createProfileServiceController(options = {}) {
         includeHidden: false,
       });
     } catch (error) {
-      throw runtimeReadError(error, "PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog is unavailable");
+      throw runtimeReadError(
+        error,
+        "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+        "Runtime model catalog is unavailable",
+      );
     }
     assertProfileStillCurrent(profile, generation);
-    if (extension && runtimeManager.peek?.(extensionBinding, { permissionPolicy: profile.permissionPolicy }) !== host) {
-      throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog is unavailable");
+    if (
+      extension &&
+      runtimeManager.peek?.(extensionBinding, { permissionPolicy: profile.permissionPolicy }) !==
+        host
+    ) {
+      throw profileError(
+        "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+        "Runtime model catalog is unavailable",
+      );
     }
     return normalizeModelPage(raw, profile.runtime);
   }
 
   async function readRuntimeCapabilities(profile, generation) {
     try {
-      const binding = runtimeBinding({ runtime: profile.runtime,
-        runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId });
+      const binding = runtimeBinding({
+        runtime: profile.runtime,
+        runtimeProfileId: profile.runtimeProfileId,
+        runtimeAccountId: profile.runtimeAccountId,
+      });
       const handle = profile.runtime.startsWith("ext-")
         ? runtimeManager.peek?.(binding, { permissionPolicy: profile.permissionPolicy })
         : await runtimeManager.acquire(binding, { permissionPolicy: profile.permissionPolicy });
@@ -502,9 +729,15 @@ function createProfileServiceController(options = {}) {
       }
       handle.host?.assertRuntimeIdentityCurrent?.();
       assertProfileStillCurrent(profile, generation);
-      return require("./runtime-capability-evidence").runtimeFeatureSupport(handle.capabilityEvidence);
+      return require("./runtime-capability-evidence").runtimeFeatureSupport(
+        handle.capabilityEvidence,
+      );
     } catch (error) {
-      throw runtimeReadError(error, "PROFILE_AUTH_STATUS_UNAVAILABLE", "Runtime capabilities are unavailable");
+      throw runtimeReadError(
+        error,
+        "PROFILE_AUTH_STATUS_UNAVAILABLE",
+        "Runtime capabilities are unavailable",
+      );
     }
   }
 
@@ -512,25 +745,41 @@ function createProfileServiceController(options = {}) {
     let host;
     let auth;
     try {
-      const binding = runtimeBinding({ runtime: profile.runtime,
-        runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId });
+      const binding = runtimeBinding({
+        runtime: profile.runtime,
+        runtimeProfileId: profile.runtimeProfileId,
+        runtimeAccountId: profile.runtimeAccountId,
+      });
       if (profile.runtime.startsWith("ext-")) {
         host = runtimeManager.peek?.(binding, { permissionPolicy: profile.permissionPolicy });
-        auth = host?.host?.transport === "acp" && typeof host.host.getCachedAuthenticationState === "function"
-          ? await readRuntimeAuthenticationState({ authenticationState: () => host.host.getCachedAuthenticationState() })
-          : { status: "unverified" };
-        if (host && runtimeManager.peek?.(binding, { permissionPolicy: profile.permissionPolicy }) !== host) {
+        auth =
+          host?.host?.transport === "acp" &&
+          typeof host.host.getCachedAuthenticationState === "function"
+            ? await readRuntimeAuthenticationState({
+                authenticationState: () => host.host.getCachedAuthenticationState(),
+              })
+            : { status: "unverified" };
+        if (
+          host &&
+          runtimeManager.peek?.(binding, { permissionPolicy: profile.permissionPolicy }) !== host
+        ) {
           auth = { status: "unverified" };
         }
       } else {
-        host = await runtimeManager.acquire(binding, { permissionPolicy: profile.permissionPolicy });
+        host = await runtimeManager.acquire(binding, {
+          permissionPolicy: profile.permissionPolicy,
+        });
         auth = await readRuntimeAuthenticationState(host, { includeQuotaScope });
       }
       if (auth.status === "unsupported") {
         throw profileError("PROFILE_AUTH_STATUS_UNAVAILABLE", "Runtime auth status is unavailable");
       }
     } catch (error) {
-      throw runtimeReadError(error, "PROFILE_AUTH_STATUS_UNAVAILABLE", "Runtime auth status is unavailable");
+      throw runtimeReadError(
+        error,
+        "PROFILE_AUTH_STATUS_UNAVAILABLE",
+        "Runtime auth status is unavailable",
+      );
     }
     assertProfileStillCurrent(profile, generation);
     return validateProfileServiceResult("profile.auth.read", auth);
@@ -547,18 +796,28 @@ function createProfileServiceController(options = {}) {
         items += 1;
         bytes += Buffer.byteLength(JSON.stringify(model), "utf8");
         if (items > MAX_MODEL_ITEMS || bytes > MAX_MODEL_BYTES) {
-          throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog exceeds safety limits");
+          throw profileError(
+            "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+            "Runtime model catalog exceeds safety limits",
+          );
         }
-        if (modelId === null ? model.isDefault : matchesRuntimeModel(runtime, modelId, model)) return model;
+        if (modelId === null ? model.isDefault : matchesRuntimeModel(runtime, modelId, model))
+          return model;
       }
       if (!page.hasMore) break;
       if (page.nextCursor === null || page.nextCursor === cursor || cursors.has(page.nextCursor)) {
-        throw profileError("PROFILE_MODEL_CATALOG_UNAVAILABLE", "Runtime model catalog cursor is invalid");
+        throw profileError(
+          "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+          "Runtime model catalog cursor is invalid",
+        );
       }
       cursors.add(page.nextCursor);
       cursor = page.nextCursor;
     }
-    throw profileError("PROFILE_MODEL_NOT_AVAILABLE", "Selected model is not in the Runtime catalog");
+    throw profileError(
+      "PROFILE_MODEL_NOT_AVAILABLE",
+      "Selected model is not in the Runtime catalog",
+    );
   }
 
   async function readChatGptModel(profile, modelId, generation = lifecycleGeneration) {
@@ -577,24 +836,40 @@ function createProfileServiceController(options = {}) {
           ? (await readChatGptModel(profile, modelId, generation)).model
           : await readConfiguredModel(profile, source, modelId);
       } else {
-        model = await requireCatalogModel(modelId, page => readRuntimeModelPage(profile, page, generation), profile.runtime);
+        model = await requireCatalogModel(
+          modelId,
+          (page) => readRuntimeModelPage(profile, page, generation),
+          profile.runtime,
+        );
       }
       const level = conversationThinkingDefault(model.capabilities);
       return level === null ? null : { model: model.id, level };
     } catch (error) {
-      if (["PROFILE_MODEL_CATALOG_UNAVAILABLE", "PROFILE_MODEL_NOT_AVAILABLE", "PROFILE_AUTH_REQUIRED",
-        "RUNTIME_CAPABILITY_UNSUPPORTED"].includes(dataErrorCode(error))) return null;
+      if (
+        [
+          "PROFILE_MODEL_CATALOG_UNAVAILABLE",
+          "PROFILE_MODEL_NOT_AVAILABLE",
+          "PROFILE_AUTH_REQUIRED",
+          "RUNTIME_CAPABILITY_UNSUPPORTED",
+        ].includes(dataErrorCode(error))
+      )
+        return null;
       throw error;
     }
   }
 
   async function validateDefaultModel(target, model, modelProviderRef, generation) {
     if (!codexSessionProvider.supportsSessionProviders(target)) {
-      if (modelProviderRef !== undefined) throw profileError("AGENT_BINDING_INVALID", "Unexpected model source");
-      await requireCatalogModel(model, page => readRuntimeModelPage(target, page, generation));
+      if (modelProviderRef !== undefined)
+        throw profileError("AGENT_BINDING_INVALID", "Unexpected model source");
+      await requireCatalogModel(model, (page) => readRuntimeModelPage(target, page, generation));
       return null;
     }
-    const providerRef = codexSessionProvider.resolveProviderSelection(productStore, target, modelProviderRef);
+    const providerRef = codexSessionProvider.resolveProviderSelection(
+      productStore,
+      target,
+      modelProviderRef,
+    );
     if (providerRef === null) await readChatGptModel(target, model, generation);
     else assertOpenAiProviderIsExclusive(target.id, loadReadyProvider(providerRef, model));
     return providerRef;
@@ -607,18 +882,32 @@ function createProfileServiceController(options = {}) {
     assertAccepting(generation);
     const catalogId = require("./product-store").DEFAULT_AGENT_PROFILE_ID;
     const state = productStore.getAgentRuntimeBindings(catalogId);
-    const binding = state.bindings.find(entry => entry.enabled && entry.runtimeAccountId === runtimeAccountId);
-    const unavailable = () => profileError("AGENT_CREATE_MODEL_UNAVAILABLE", "Selected default model is unavailable");
+    const binding = state.bindings.find(
+      (entry) => entry.enabled && entry.runtimeAccountId === runtimeAccountId,
+    );
+    const unavailable = () =>
+      profileError("AGENT_CREATE_MODEL_UNAVAILABLE", "Selected default model is unavailable");
     if (!binding) throw unavailable();
     const target = productStore.resolveAgentRuntimeProfile(catalogId, binding.id);
     const harness = codexSessionProvider.supportsSessionProviders(target);
     const admission = options.readAccountAdmission?.(runtimeAccountId);
     const assertAvailable = () => {
       const current = options.readAccountAdmission?.(runtimeAccountId);
-      if (!require("../runtime-availability").isRuntimeAvailable(target.runtime) || current?.mutationActive
-        || current?.generation !== admission?.generation || (!harness && !options.canChooseCreationRuntime?.())) throw unavailable();
-      if (harness && modelProviderRef !== codexSessionProvider.CHATGPT_SELECTION
-        && !codexSessionProvider.shoggothEndpoints(productStore).some(provider => provider.id === modelProviderRef)) throw unavailable();
+      if (
+        !require("../runtime-availability").isRuntimeAvailable(target.runtime) ||
+        current?.mutationActive ||
+        current?.generation !== admission?.generation ||
+        (!harness && !options.canChooseCreationRuntime?.())
+      )
+        throw unavailable();
+      if (
+        harness &&
+        modelProviderRef !== codexSessionProvider.CHATGPT_SELECTION &&
+        !codexSessionProvider
+          .shoggothEndpoints(productStore)
+          .some((provider) => provider.id === modelProviderRef)
+      )
+        throw unavailable();
     };
     try {
       assertAvailable();
@@ -632,12 +921,17 @@ function createProfileServiceController(options = {}) {
     }
   }
 
-  async function selectAgentDefaultModel({ profileId, bindingId, revision, model, modelProviderRef }, assertAvailable) {
+  async function selectAgentDefaultModel(
+    { profileId, bindingId, revision, model, modelProviderRef },
+    assertAvailable,
+  ) {
     const generation = lifecycleGeneration;
     assertAccepting(generation);
     const profile = loadEnabledProfile(profileId);
-    if (profile.backendId !== "shoggoth") throw profileError("AGENT_BINDING_NOT_FOUND", "Agent is not owned by this Service");
-    if (profile.bindingsRevision !== revision) throw profileError("AGENT_BINDING_REVISION_CONFLICT", "Binding changed");
+    if (profile.backendId !== "shoggoth")
+      throw profileError("AGENT_BINDING_NOT_FOUND", "Agent is not owned by this Service");
+    if (profile.bindingsRevision !== revision)
+      throw profileError("AGENT_BINDING_REVISION_CONFLICT", "Binding changed");
     const target = productStore.resolveAgentRuntimeProfile(profileId, bindingId);
     assertAvailable();
     let providerRef = null;
@@ -653,12 +947,20 @@ function createProfileServiceController(options = {}) {
     assertAvailable();
     // The Harness already declares all of the Profile's sources. A default
     // change affects the next admission and does not need to stop a live host.
-    return productStore.setAgentDefaultModel(profileId, bindingId, { revision, model, providerRef });
+    return productStore.setAgentDefaultModel(profileId, bindingId, {
+      revision,
+      model,
+      providerRef,
+    });
   }
 
   function putBinding(profile, providerRef, defaultModel) {
     const account = productStore.getRuntimeAccount(profile.runtimeAccountId);
-    if (!account || account.runtime !== profile.runtime || account.id !== profile.runtimeAccountId) {
+    if (
+      !account ||
+      account.runtime !== profile.runtime ||
+      account.id !== profile.runtimeAccountId
+    ) {
       throw profileError("PROFILE_TARGET_FORBIDDEN", "RuntimeAccount binding is invalid");
     }
     let saved;
@@ -672,16 +974,24 @@ function createProfileServiceController(options = {}) {
       if (dataErrorCode(error) === "STORE_COMMIT_UNCERTAIN") throw poison(error);
       throw error;
     }
-    if (!saved || saved.id !== profile.id || saved.backendId !== profile.backendId
-      || saved.agentId !== profile.agentId || saved.runtime !== profile.runtime
-      || saved.runtimeProfileId !== profile.runtimeProfileId
-      || saved.runtimeAccountId !== profile.runtimeAccountId || saved.name !== profile.name
-      || saved.providerRef !== providerRef || saved.defaultModel !== defaultModel
-      || saved.defaultCwd !== profile.defaultCwd
-      || !sameSnapshot(saved.permissionPolicy, profile.permissionPolicy)
-      || !sameSnapshot(saved.concurrency, profile.concurrency)
-      || saved.isDefault !== profile.isDefault || saved.enabled !== profile.enabled
-      || saved.createdAt !== profile.createdAt) {
+    if (
+      !saved ||
+      saved.id !== profile.id ||
+      saved.backendId !== profile.backendId ||
+      saved.agentId !== profile.agentId ||
+      saved.runtime !== profile.runtime ||
+      saved.runtimeProfileId !== profile.runtimeProfileId ||
+      saved.runtimeAccountId !== profile.runtimeAccountId ||
+      saved.name !== profile.name ||
+      saved.providerRef !== providerRef ||
+      saved.defaultModel !== defaultModel ||
+      saved.defaultCwd !== profile.defaultCwd ||
+      !sameSnapshot(saved.permissionPolicy, profile.permissionPolicy) ||
+      !sameSnapshot(saved.concurrency, profile.concurrency) ||
+      saved.isDefault !== profile.isDefault ||
+      saved.enabled !== profile.enabled ||
+      saved.createdAt !== profile.createdAt
+    ) {
       throw poison(profileError("PROFILE_RESPONSE_INVALID", "Stored Profile response is rebound"));
     }
     return saved;
@@ -689,8 +999,11 @@ function createProfileServiceController(options = {}) {
 
   async function bind(params, generation, recovering = false) {
     const profile = loadConfigurableProfile(params.profileId);
-    if (recovering && profile.providerRef === params.providerRef
-      && profile.defaultModel === params.defaultModel) {
+    if (
+      recovering &&
+      profile.providerRef === params.providerRef &&
+      profile.defaultModel === params.defaultModel
+    ) {
       if (params.providerRef !== null) {
         assertOpenAiProviderIsExclusive(
           profile.id,
@@ -745,15 +1058,26 @@ function createProfileServiceController(options = {}) {
     }
     try {
       assertProfileStillCurrent(profile, generation);
-      if (!prepared || typeof prepared.commit !== "function" || typeof prepared.compensate !== "function"
-        || prepared.provider?.id !== provider.id || prepared.provider.kind !== "openai-api-key"
-        || prepared.provider.model !== params.defaultModel
-        || !READY_PROVIDER_STATUSES.has(prepared.provider.validationStatus)) {
-        throw profileError("PROFILE_PROVIDER_NOT_READY", "OpenAI bootstrap did not validate provider");
+      if (
+        !prepared ||
+        typeof prepared.commit !== "function" ||
+        typeof prepared.compensate !== "function" ||
+        prepared.provider?.id !== provider.id ||
+        prepared.provider.kind !== "openai-api-key" ||
+        prepared.provider.model !== params.defaultModel ||
+        !READY_PROVIDER_STATUSES.has(prepared.provider.validationStatus)
+      ) {
+        throw profileError(
+          "PROFILE_PROVIDER_NOT_READY",
+          "OpenAI bootstrap did not validate provider",
+        );
       }
       const currentProvider = loadReadyProvider(params.providerRef, params.defaultModel);
       if (!sameSnapshot(currentProvider, prepared.provider)) {
-        throw profileError("PROFILE_OPERATION_CONFLICT", "OpenAI provider changed during bootstrap");
+        throw profileError(
+          "PROFILE_OPERATION_CONFLICT",
+          "OpenAI provider changed during bootstrap",
+        );
       }
       const saved = putBinding(profile, params.providerRef, params.defaultModel);
       bindingCommitted = true;
@@ -770,15 +1094,25 @@ function createProfileServiceController(options = {}) {
   async function clear(params, generation, recovering = false) {
     const profile = loadConfigurableProfile(params.profileId);
     if (!recovering) {
-      if (profile.providerRef !== params.providerRef || profile.defaultModel !== params.defaultModel) {
+      if (
+        profile.providerRef !== params.providerRef ||
+        profile.defaultModel !== params.defaultModel
+      ) {
         throw profileError("PROFILE_OPERATION_CONFLICT", "Profile provider changed before clear");
       }
-    } else if ((profile.providerRef !== null || profile.defaultModel !== null)
-      && (profile.providerRef !== params.providerRef || profile.defaultModel !== params.defaultModel)) {
-      throw profileError("PROFILE_OPERATION_CONFLICT", "Profile provider changed during clear recovery");
+    } else if (
+      (profile.providerRef !== null || profile.defaultModel !== null) &&
+      (profile.providerRef !== params.providerRef || profile.defaultModel !== params.defaultModel)
+    ) {
+      throw profileError(
+        "PROFILE_OPERATION_CONFLICT",
+        "Profile provider changed during clear recovery",
+      );
     }
-    const saved = profile.providerRef === null && profile.defaultModel === null
-      ? profile : putBinding(profile, null, null);
+    const saved =
+      profile.providerRef === null && profile.defaultModel === null
+        ? profile
+        : putBinding(profile, null, null);
     await stopRuntimeProfile(saved);
     if (params.providerRef !== null) {
       try {
@@ -795,15 +1129,23 @@ function createProfileServiceController(options = {}) {
   }
 
   function replayOutcome(method, outcome) {
-    if (outcome && Object.getPrototypeOf(outcome) === Object.prototype
-      && Object.keys(outcome).length === 2 && outcome.ok === true
-      && Object.prototype.hasOwnProperty.call(outcome, "result")) {
+    if (
+      outcome &&
+      Object.getPrototypeOf(outcome) === Object.prototype &&
+      Object.keys(outcome).length === 2 &&
+      outcome.ok === true &&
+      Object.prototype.hasOwnProperty.call(outcome, "result")
+    ) {
       return validateProfileServiceResult(method, outcome.result);
     }
-    if (outcome && Object.getPrototypeOf(outcome) === Object.prototype
-      && Object.keys(outcome).length === 2 && outcome.ok === false
-      && typeof outcome.publicCode === "string"
-      && Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, outcome.publicCode)) {
+    if (
+      outcome &&
+      Object.getPrototypeOf(outcome) === Object.prototype &&
+      Object.keys(outcome).length === 2 &&
+      outcome.ok === false &&
+      typeof outcome.publicCode === "string" &&
+      Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, outcome.publicCode)
+    ) {
       throw profileError(outcome.publicCode, PUBLIC_MESSAGES[outcome.publicCode]);
     }
     throw poison(profileError("PROFILE_RESPONSE_INVALID", "Durable Profile outcome is invalid"));
@@ -812,7 +1154,10 @@ function createProfileServiceController(options = {}) {
   function mapLedgerError(error) {
     const code = dataErrorCode(error);
     if (code === "MCP_TOOL_CALL_CONFLICT") {
-      return profileError("PROFILE_OPERATION_CONFLICT", "operationId was used for a different Profile configuration");
+      return profileError(
+        "PROFILE_OPERATION_CONFLICT",
+        "operationId was used for a different Profile configuration",
+      );
     }
     if (code === "STORE_COMMIT_UNCERTAIN" || code?.endsWith("COMMIT_UNCERTAIN")) {
       return poison(error);
@@ -835,12 +1180,21 @@ function createProfileServiceController(options = {}) {
 
   function paramsFromBinding(method, binding, secret) {
     const fields = [
-      "method", "operationId", "profileId", "providerRef", "defaultModel", "createdAt", "secretDigest",
+      "method",
+      "operationId",
+      "profileId",
+      "providerRef",
+      "defaultModel",
+      "createdAt",
+      "secretDigest",
     ];
-    if (!binding || Object.getPrototypeOf(binding) !== Object.prototype
-      || Object.keys(binding).length !== fields.length
-      || fields.some((field) => !Object.prototype.hasOwnProperty.call(binding, field))
-      || binding.method !== method) {
+    if (
+      !binding ||
+      Object.getPrototypeOf(binding) !== Object.prototype ||
+      Object.keys(binding).length !== fields.length ||
+      fields.some((field) => !Object.prototype.hasOwnProperty.call(binding, field)) ||
+      binding.method !== method
+    ) {
       throw poison(profileError("PROFILE_RESPONSE_INVALID", "Durable Profile binding is invalid"));
     }
     return {
@@ -882,9 +1236,16 @@ function createProfileServiceController(options = {}) {
       } catch (error) {
         return Promise.reject(error);
       }
-      if (["profile.models.list", "profile.binding.models.list", "profile.auth.read", "profile.binding.auth.read",
-        "profile.capabilities.read", "profile.binding.capabilities.read"]
-        .includes(method)) {
+      if (
+        [
+          "profile.models.list",
+          "profile.binding.models.list",
+          "profile.auth.read",
+          "profile.binding.auth.read",
+          "profile.capabilities.read",
+          "profile.binding.capabilities.read",
+        ].includes(method)
+      ) {
         let generation;
         let profile;
         try {
@@ -899,10 +1260,10 @@ function createProfileServiceController(options = {}) {
         }
         const read = method.endsWith(".models.list")
           ? readRuntimeModelPage(profile, params, generation)
-          : method.endsWith(".capabilities.read") ? readRuntimeCapabilities(profile, generation)
+          : method.endsWith(".capabilities.read")
+            ? readRuntimeCapabilities(profile, generation)
             : readRuntimeAuth(profile, generation, params.includeQuotaScope);
-        return read
-          .then((result) => validateProfileServiceResult(method, result));
+        return read.then((result) => validateProfileServiceResult(method, result));
       }
       const identity = operationIdentity(method, params);
       const lookup = {
@@ -920,8 +1281,11 @@ function createProfileServiceController(options = {}) {
       }
       if (durable?.status === "completed") {
         if (method === "profile.configure") params.secret = null;
-        try { return Promise.resolve(structuredClone(replayOutcome(method, durable.result))); }
-        catch (error) { return Promise.reject(error); }
+        try {
+          return Promise.resolve(structuredClone(replayOutcome(method, durable.result)));
+        } catch (error) {
+          return Promise.reject(error);
+        }
       }
       const active = inFlight.get(identity.callId);
       if (active) {
@@ -939,7 +1303,9 @@ function createProfileServiceController(options = {}) {
         if (method === "profile.configure") params.secret = null;
         return Promise.reject(error);
       }
-      try { assertTimestamp(params.createdAt, timestamp); } catch (error) {
+      try {
+        assertTimestamp(params.createdAt, timestamp);
+      } catch (error) {
         if (method === "profile.configure") params.secret = null;
         return Promise.reject(error);
       }
@@ -957,60 +1323,79 @@ function createProfileServiceController(options = {}) {
         }
         if (durable.status === "completed") {
           if (method === "profile.configure") params.secret = null;
-          try { return Promise.resolve(structuredClone(replayOutcome(method, durable.result))); }
-          catch (error) { return Promise.reject(error); }
+          try {
+            return Promise.resolve(structuredClone(replayOutcome(method, durable.result)));
+          } catch (error) {
+            return Promise.reject(error);
+          }
         }
       }
       const generation = lifecycleGeneration;
       const expectedBinding = durableBinding(method, params, identity.secretDigest);
       if (!sameSnapshot(durable.binding, expectedBinding)) {
         if (method === "profile.configure") params.secret = null;
-        return Promise.reject(poison(profileError(
-          "PROFILE_RESPONSE_INVALID", "Durable Profile binding does not match the request",
-        )));
+        return Promise.reject(
+          poison(
+            profileError(
+              "PROFILE_RESPONSE_INVALID",
+              "Durable Profile binding does not match the request",
+            ),
+          ),
+        );
       }
       const recovering = resumedPending;
-      const routeParams = paramsFromBinding(method, durable.binding, method === "profile.configure" ? params.secret : null);
-      const operation = tail.then(async () => {
-        assertAccepting(generation);
-        try {
-          const result = method === "profile.configure"
-            ? await configure(routeParams, generation, recovering)
-            : method === "profile.clear"
-              ? await clear(routeParams, generation, recovering)
-              : await bind(routeParams, generation, recovering);
-          let completed;
+      const routeParams = paramsFromBinding(
+        method,
+        durable.binding,
+        method === "profile.configure" ? params.secret : null,
+      );
+      const operation = tail
+        .then(async () => {
+          assertAccepting(generation);
           try {
-            completed = productStore.completeMcpToolCall({
-              id: durable.id,
-              outcome: { ok: true, result },
-            });
+            const result =
+              method === "profile.configure"
+                ? await configure(routeParams, generation, recovering)
+                : method === "profile.clear"
+                  ? await clear(routeParams, generation, recovering)
+                  : await bind(routeParams, generation, recovering);
+            let completed;
+            try {
+              completed = productStore.completeMcpToolCall({
+                id: durable.id,
+                outcome: { ok: true, result },
+              });
+            } catch (error) {
+              throw poison(error);
+            }
+            return replayOutcome(method, completed.result);
           } catch (error) {
-            throw poison(error);
+            if (
+              poisonError ||
+              dataErrorCode(error) === "PROFILE_COMMIT_UNCERTAIN" ||
+              dataErrorCode(error) === "STORE_COMMIT_UNCERTAIN"
+            )
+              throw poisonError || poison(error);
+            const publicCode = mapProfileServiceError(error).code;
+            let completed;
+            try {
+              completed = productStore.completeMcpToolCall({
+                id: durable.id,
+                outcome: { ok: false, publicCode },
+              });
+            } catch (completionError) {
+              throw poison(completionError);
+            }
+            return replayOutcome(method, completed.result);
           }
-          return replayOutcome(method, completed.result);
-        } catch (error) {
-          if (poisonError || dataErrorCode(error) === "PROFILE_COMMIT_UNCERTAIN"
-            || dataErrorCode(error) === "STORE_COMMIT_UNCERTAIN") throw poisonError || poison(error);
-          const publicCode = mapProfileServiceError(error).code;
-          let completed;
-          try {
-            completed = productStore.completeMcpToolCall({
-              id: durable.id,
-              outcome: { ok: false, publicCode },
-            });
-          } catch (completionError) {
-            throw poison(completionError);
+        })
+        .finally(() => {
+          if (method === "profile.configure") {
+            params.secret = null;
+            routeParams.secret = null;
           }
-          return replayOutcome(method, completed.result);
-        }
-      }).finally(() => {
-        if (method === "profile.configure") {
-          params.secret = null;
-          routeParams.secret = null;
-        }
-        inFlight.delete(identity.callId);
-      });
+          inFlight.delete(identity.callId);
+        });
       inFlight.set(identity.callId, operation);
       tail = operation.catch(() => {});
       return operation.then(structuredClone);

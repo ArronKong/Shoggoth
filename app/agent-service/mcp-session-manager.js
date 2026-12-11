@@ -28,10 +28,14 @@ function authBusy() {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function decodeCanonicalBase64Url(value, byteLength) {
@@ -84,14 +88,20 @@ function challengePayload(challenge) {
 }
 
 function validateChallengeForProof(challenge) {
-  return challenge && typeof challenge === "object" && !Array.isArray(challenge)
-    && Number.isSafeInteger(challenge.protocolVersion) && challenge.protocolVersion > 0
-    && validRuntimeProfileId(challenge.runtimeProfileId)
-    && validRuntimeAccountId(challenge.runtimeAccountId)
-    && isCanonicalBase64Url(challenge.challengeId, 16)
-    && isCanonicalBase64Url(challenge.clientNonce, 32)
-    && isCanonicalBase64Url(challenge.serverNonce, 32)
-    && Number.isSafeInteger(challenge.expiresAt) && challenge.expiresAt >= 0;
+  return (
+    challenge &&
+    typeof challenge === "object" &&
+    !Array.isArray(challenge) &&
+    Number.isSafeInteger(challenge.protocolVersion) &&
+    challenge.protocolVersion > 0 &&
+    validRuntimeProfileId(challenge.runtimeProfileId) &&
+    validRuntimeAccountId(challenge.runtimeAccountId) &&
+    isCanonicalBase64Url(challenge.challengeId, 16) &&
+    isCanonicalBase64Url(challenge.clientNonce, 32) &&
+    isCanonicalBase64Url(challenge.serverNonce, 32) &&
+    Number.isSafeInteger(challenge.expiresAt) &&
+    challenge.expiresAt >= 0
+  );
 }
 
 function normalizeHandshakeSecret(value) {
@@ -107,7 +117,10 @@ function createMcpChallengeProof(handshakeSecret, challenge) {
     if (!validateChallengeForProof(challenge)) {
       throw fixedError("MCP_AUTH_REQUEST_INVALID", "mcp_auth_request_invalid");
     }
-    return crypto.createHmac("sha256", secret).update(challengePayload(challenge)).digest("base64url");
+    return crypto
+      .createHmac("sha256", secret)
+      .update(challengePayload(challenge))
+      .digest("base64url");
   } finally {
     secret.fill(0);
   }
@@ -152,16 +165,25 @@ class McpSessionManager {
       this.#now = options.now || Date.now;
       this.#randomBytes = options.randomBytes || crypto.randomBytes;
       this.#challengeTtlMs = positiveBoundedInteger(
-        options.challengeTtlMs, DEFAULT_CHALLENGE_TTL_MS, 10 * 60_000,
+        options.challengeTtlMs,
+        DEFAULT_CHALLENGE_TTL_MS,
+        10 * 60_000,
       );
       this.#sessionTtlMs = positiveBoundedInteger(
-        options.sessionTtlMs, DEFAULT_SESSION_TTL_MS, 60 * 60_000,
+        options.sessionTtlMs,
+        DEFAULT_SESSION_TTL_MS,
+        60 * 60_000,
       );
       this.#maxChallenges = positiveBoundedInteger(
-        options.maxChallenges, DEFAULT_MAX_CHALLENGES, 4096,
+        options.maxChallenges,
+        DEFAULT_MAX_CHALLENGES,
+        4096,
       );
       this.#maxSessions = positiveBoundedInteger(options.maxSessions, DEFAULT_MAX_SESSIONS, 4096);
-      if (options.concurrentHelperSessions !== undefined && typeof options.concurrentHelperSessions !== "boolean") {
+      if (
+        options.concurrentHelperSessions !== undefined &&
+        typeof options.concurrentHelperSessions !== "boolean"
+      ) {
         throw fixedError("MCP_AUTH_REQUEST_INVALID", "mcp_auth_request_invalid");
       }
       this.#concurrentHelperSessions = options.concurrentHelperSessions === true;
@@ -173,13 +195,18 @@ class McpSessionManager {
 
   issueChallenge(request) {
     if (this.#closed) throw authFailed();
-    if (!exactObject(request, [
-      "protocolVersion", "runtimeProfileId", "runtimeAccountId", "clientNonce",
-    ])
-      || request.protocolVersion !== this.#protocolVersion
-      || !validRuntimeProfileId(request.runtimeProfileId)
-      || !validRuntimeAccountId(request.runtimeAccountId)
-      || !isCanonicalBase64Url(request.clientNonce, 32)) {
+    if (
+      !exactObject(request, [
+        "protocolVersion",
+        "runtimeProfileId",
+        "runtimeAccountId",
+        "clientNonce",
+      ]) ||
+      request.protocolVersion !== this.#protocolVersion ||
+      !validRuntimeProfileId(request.runtimeProfileId) ||
+      !validRuntimeAccountId(request.runtimeAccountId) ||
+      !isCanonicalBase64Url(request.clientNonce, 32)
+    ) {
       throw fixedError("MCP_AUTH_REQUEST_INVALID", "mcp_auth_request_invalid");
     }
     const now = this.#safeNow();
@@ -205,22 +232,32 @@ class McpSessionManager {
     if (this.#closed) throw authFailed();
     const now = this.#safeNow();
     this.#purgeExpired(now);
-    const candidateChallengeId = typeof request?.challengeId === "string"
-      && isCanonicalBase64Url(request.challengeId, 16)
-      ? request.challengeId
-      : null;
+    const candidateChallengeId =
+      typeof request?.challengeId === "string" && isCanonicalBase64Url(request.challengeId, 16)
+        ? request.challengeId
+        : null;
     const challenge = candidateChallengeId ? this.#challenges.get(candidateChallengeId) : null;
     if (candidateChallengeId) this.#challenges.delete(candidateChallengeId);
-    if (!challenge || !exactObject(request, [
-      "challengeId", "protocolVersion", "runtimeProfileId", "runtimeAccountId",
-      "clientNonce", "serverNonce", "proof",
-    ]) || request.protocolVersion !== challenge.protocolVersion
-      || request.protocolVersion !== this.#protocolVersion
-      || request.runtimeProfileId !== challenge.runtimeProfileId
-      || request.runtimeAccountId !== challenge.runtimeAccountId
-      || request.clientNonce !== challenge.clientNonce
-      || request.serverNonce !== challenge.serverNonce
-      || challenge.expiresAt <= now) throw authFailed();
+    if (
+      !challenge ||
+      !exactObject(request, [
+        "challengeId",
+        "protocolVersion",
+        "runtimeProfileId",
+        "runtimeAccountId",
+        "clientNonce",
+        "serverNonce",
+        "proof",
+      ]) ||
+      request.protocolVersion !== challenge.protocolVersion ||
+      request.protocolVersion !== this.#protocolVersion ||
+      request.runtimeProfileId !== challenge.runtimeProfileId ||
+      request.runtimeAccountId !== challenge.runtimeAccountId ||
+      request.clientNonce !== challenge.clientNonce ||
+      request.serverNonce !== challenge.serverNonce ||
+      challenge.expiresAt <= now
+    )
+      throw authFailed();
 
     const suppliedProof = decodeCanonicalBase64Url(request.proof, 32);
     let expectedProof;
@@ -231,39 +268,57 @@ class McpSessionManager {
     }
     let proofMatches = false;
     try {
-      proofMatches = Boolean(suppliedProof)
-        && suppliedProof.length === expectedProof.length
-        && crypto.timingSafeEqual(suppliedProof, expectedProof);
+      proofMatches =
+        Boolean(suppliedProof) &&
+        suppliedProof.length === expectedProof.length &&
+        crypto.timingSafeEqual(suppliedProof, expectedProof);
     } finally {
       if (suppliedProof) suppliedProof.fill(0);
       expectedProof.fill(0);
     }
     if (!proofMatches) throw authFailed();
 
-    return this.#issueSession({
-      runtimeProfileId: challenge.runtimeProfileId,
-      runtimeAccountId: challenge.runtimeAccountId,
-    }, now, authFailed, !this.#concurrentHelperSessions);
+    return this.#issueSession(
+      {
+        runtimeProfileId: challenge.runtimeProfileId,
+        runtimeAccountId: challenge.runtimeAccountId,
+      },
+      now,
+      authFailed,
+      !this.#concurrentHelperSessions,
+    );
   }
 
   issueBridgeSession(binding) {
-    if (this.#closed || !exactObject(binding, ["runtimeProfileId", "runtimeAccountId"])
-      || !validRuntimeProfileId(binding.runtimeProfileId)
-      || !validRuntimeAccountId(binding.runtimeAccountId)) throw authFailed();
+    if (
+      this.#closed ||
+      !exactObject(binding, ["runtimeProfileId", "runtimeAccountId"]) ||
+      !validRuntimeProfileId(binding.runtimeProfileId) ||
+      !validRuntimeAccountId(binding.runtimeAccountId)
+    )
+      throw authFailed();
     const now = this.#safeNow();
     this.#purgeExpired(now);
     return this.#issueSession(binding, now, authFailed, false);
   }
 
   revokeSession(request) {
-    if (this.#closed || !exactObject(request, ["token", "runtimeProfileId", "runtimeAccountId"])
-      || !validRuntimeProfileId(request.runtimeProfileId)
-      || !validRuntimeAccountId(request.runtimeAccountId)
-      || !isCanonicalBase64Url(request.token, 32)) return false;
+    if (
+      this.#closed ||
+      !exactObject(request, ["token", "runtimeProfileId", "runtimeAccountId"]) ||
+      !validRuntimeProfileId(request.runtimeProfileId) ||
+      !validRuntimeAccountId(request.runtimeAccountId) ||
+      !isCanonicalBase64Url(request.token, 32)
+    )
+      return false;
     const digest = digestToken(request.token);
     const session = this.#sessions.get(digest);
-    if (!session || session.runtimeProfileId !== request.runtimeProfileId
-      || session.runtimeAccountId !== request.runtimeAccountId) return false;
+    if (
+      !session ||
+      session.runtimeProfileId !== request.runtimeProfileId ||
+      session.runtimeAccountId !== request.runtimeAccountId
+    )
+      return false;
     this.#removeSessionDigest(digest, session);
     return true;
   }
@@ -272,8 +327,10 @@ class McpSessionManager {
     const { runtimeProfileId, runtimeAccountId } = binding;
     const profile = this.#resolveUniqueEnabledProfile(binding, errorFactory);
     const previousDigest = exclusiveProfileSession
-      ? this.#profileSessionDigests.get(runtimeProfileId) || null : null;
-    const retainedCount = this.#sessions.size - (previousDigest && this.#sessions.has(previousDigest) ? 1 : 0);
+      ? this.#profileSessionDigests.get(runtimeProfileId) || null
+      : null;
+    const retainedCount =
+      this.#sessions.size - (previousDigest && this.#sessions.has(previousDigest) ? 1 : 0);
     if (retainedCount >= this.#maxSessions) throw authBusy();
 
     const token = this.#randomBase64Url(32);
@@ -293,17 +350,25 @@ class McpSessionManager {
   }
 
   authorizeSession(request) {
-    if (this.#closed || !exactObject(request, ["token", "runtimeProfileId", "runtimeAccountId"])
-      || !validRuntimeProfileId(request.runtimeProfileId)
-      || !validRuntimeAccountId(request.runtimeAccountId)
-      || !isCanonicalBase64Url(request.token, 32)) throw sessionInvalid();
+    if (
+      this.#closed ||
+      !exactObject(request, ["token", "runtimeProfileId", "runtimeAccountId"]) ||
+      !validRuntimeProfileId(request.runtimeProfileId) ||
+      !validRuntimeAccountId(request.runtimeAccountId) ||
+      !isCanonicalBase64Url(request.token, 32)
+    )
+      throw sessionInvalid();
     const now = this.#safeNow();
     this.#purgeExpired(now);
     const digest = digestToken(request.token);
     const session = this.#sessions.get(digest);
-    if (!session || session.runtimeProfileId !== request.runtimeProfileId
-      || session.runtimeAccountId !== request.runtimeAccountId
-      || session.expiresAt <= now) throw sessionInvalid();
+    if (
+      !session ||
+      session.runtimeProfileId !== request.runtimeProfileId ||
+      session.runtimeAccountId !== request.runtimeAccountId ||
+      session.expiresAt <= now
+    )
+      throw sessionInvalid();
     let profile;
     try {
       profile = this.#resolveUniqueEnabledProfile(request, sessionInvalid);
@@ -329,12 +394,19 @@ class McpSessionManager {
 
   #resolveUniqueEnabledProfile(binding, errorFactory) {
     try {
-      const profiles = require("./agent-runtime-profile-views").agentRuntimeProfileViews(this.#profileStore);
+      const profiles = require("./agent-runtime-profile-views").agentRuntimeProfileViews(
+        this.#profileStore,
+      );
       if (!Array.isArray(profiles)) throw new Error("invalid profiles");
-      const matches = profiles.filter((candidate) => candidate && candidate.enabled === true
-        && candidate.runtimeProfileId === binding.runtimeProfileId
-        && candidate.runtimeAccountId === binding.runtimeAccountId
-        && typeof candidate.id === "string" && candidate.id.length > 0);
+      const matches = profiles.filter(
+        (candidate) =>
+          candidate &&
+          candidate.enabled === true &&
+          candidate.runtimeProfileId === binding.runtimeProfileId &&
+          candidate.runtimeAccountId === binding.runtimeAccountId &&
+          typeof candidate.id === "string" &&
+          candidate.id.length > 0,
+      );
       if (matches.length !== 1) throw new Error("ambiguous profile");
       return { id: matches[0].id, runtimeAccountId: matches[0].runtimeAccountId };
     } catch {
@@ -349,8 +421,11 @@ class McpSessionManager {
     } catch {
       throw fixedError("MCP_AUTH_CLOCK_INVALID", "mcp_auth_clock_invalid");
     }
-    if (!Number.isSafeInteger(value) || value < 0
-      || value > Number.MAX_SAFE_INTEGER - Math.max(this.#challengeTtlMs, this.#sessionTtlMs)) {
+    if (
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > Number.MAX_SAFE_INTEGER - Math.max(this.#challengeTtlMs, this.#sessionTtlMs)
+    ) {
       throw fixedError("MCP_AUTH_CLOCK_INVALID", "mcp_auth_clock_invalid");
     }
     return value;

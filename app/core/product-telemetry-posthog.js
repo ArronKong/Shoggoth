@@ -1,7 +1,17 @@
 "use strict";
 
-const { CONNECTOR_USAGE_EVENT, LIMITS, isProjectToken, validateTelemetryEvent, telemetryTier, boundedList } = require("./product-telemetry-schema");
-const ENDPOINTS = Object.freeze({ us: "https://us.i.posthog.com/batch/", eu: "https://eu.i.posthog.com/batch/" });
+const {
+  CONNECTOR_USAGE_EVENT,
+  LIMITS,
+  isProjectToken,
+  validateTelemetryEvent,
+  telemetryTier,
+  boundedList,
+} = require("./product-telemetry-schema");
+const ENDPOINTS = Object.freeze({
+  us: "https://us.i.posthog.com/batch/",
+  eu: "https://eu.i.posthog.com/batch/",
+});
 const MAX_RESPONSE_BYTES = 2048;
 
 function retryAfterMs(raw, nowMs) {
@@ -25,20 +35,41 @@ async function readAck(response) {
     }
     // Interrupted body reads propagate to the network retry path. Only a fully
     // received but malformed ACK is a protocol failure that pauses this sender.
-    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
-    catch { return false; }
-  } finally { try { await reader.cancel(); } catch { /* never log the response */ } }
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      return false;
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* never log the response */
+    }
+  }
 }
 
-function createPostHogTransport({ projectToken, region, fetchImpl = globalThis.fetch, clock = globalThis } = {}) {
-  if (!isProjectToken(projectToken) || !Object.hasOwn(ENDPOINTS, region) || typeof fetchImpl !== "function") {
+function createPostHogTransport({
+  projectToken,
+  region,
+  fetchImpl = globalThis.fetch,
+  clock = globalThis,
+} = {}) {
+  if (
+    !isProjectToken(projectToken) ||
+    !Object.hasOwn(ENDPOINTS, region) ||
+    typeof fetchImpl !== "function"
+  ) {
     throw new Error("TELEMETRY_TRANSPORT_UNCONFIGURED");
   }
 
   async function sendBatch(events, { signal } = {}) {
-    if (!boundedList(events, LIMITS.batch, validateTelemetryEvent) || !events.length
-      || (events[0].event === CONNECTOR_USAGE_EVENT && events.length !== 1)
-      || events.some(event => telemetryTier(event.event) !== telemetryTier(events[0].event))) {
+    if (
+      !boundedList(events, LIMITS.batch, validateTelemetryEvent) ||
+      !events.length ||
+      (events[0].event === CONNECTOR_USAGE_EVENT && events.length !== 1) ||
+      events.some((event) => telemetryTier(event.event) !== telemetryTier(events[0].event))
+    ) {
       return { kind: "pause", code: "protocol_error" };
     }
     if (signal?.aborted) return { kind: "canceled" };
@@ -47,8 +78,13 @@ function createPostHogTransport({ projectToken, region, fetchImpl = globalThis.f
     const body = JSON.stringify({ api_key: projectToken, batch: events });
     const controller = new AbortController();
     let settleStop;
-    const stopped = new Promise((resolve) => { settleStop = resolve; });
-    const onAbort = () => { controller.abort(); settleStop({ kind: "canceled" }); };
+    const stopped = new Promise((resolve) => {
+      settleStop = resolve;
+    });
+    const onAbort = () => {
+      controller.abort();
+      settleStop({ kind: "canceled" });
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
     const timer = clock.setTimeout(() => {
       controller.abort();
@@ -59,24 +95,46 @@ function createPostHogTransport({ projectToken, region, fetchImpl = globalThis.f
       const request = async () => {
         try {
           const response = await fetchImpl(ENDPOINTS[region], {
-            method: "POST", headers: { "Content-Type": "application/json" }, body,
-            redirect: "manual", credentials: "omit", cache: "no-store", signal: controller.signal,
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            redirect: "manual",
+            credentials: "omit",
+            cache: "no-store",
+            signal: controller.signal,
           });
           if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
             void response.body?.cancel().catch(() => {});
-            return { kind: "retry", code: "http_retry", retryAfterMs: retryAfterMs(response.headers.get("retry-after"), clock.now?.() ?? Date.now()) };
+            return {
+              kind: "retry",
+              code: "http_retry",
+              retryAfterMs: retryAfterMs(
+                response.headers.get("retry-after"),
+                clock.now?.() ?? Date.now(),
+              ),
+            };
           }
           if (response.status !== 200 || response.redirected) {
             void response.body?.cancel().catch(() => {});
-            return { kind: "pause", code: response.status >= 400 && response.status < 500 ? "http_rejected" : "protocol_error" };
+            return {
+              kind: "pause",
+              code:
+                response.status >= 400 && response.status < 500
+                  ? "http_rejected"
+                  : "protocol_error",
+            };
           }
           const ack = await readAck(response);
-          if (Array.isArray(ack?.quota_limited) && ack.quota_limited.length > 0) return { kind: "pause", code: "quota_limited" };
+          if (Array.isArray(ack?.quota_limited) && ack.quota_limited.length > 0)
+            return { kind: "pause", code: "quota_limited" };
           // Current Rust CaptureResponse serializes the enum as "Ok". Accept
           // legacy numeric status=1 too; arbitrary 200/HTML is not an ACK.
           return ack && (ack.status === "Ok" || ack.status === 1)
-            ? { kind: "ok" } : { kind: "pause", code: "protocol_error" };
-        } catch { return { kind: "retry", code: "network", retryAfterMs: 0 }; }
+            ? { kind: "ok" }
+            : { kind: "pause", code: "protocol_error" };
+        } catch {
+          return { kind: "retry", code: "network", retryAfterMs: 0 };
+        }
       };
       return await Promise.race([request(), stopped]);
     } finally {

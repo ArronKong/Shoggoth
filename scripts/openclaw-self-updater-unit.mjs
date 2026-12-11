@@ -45,7 +45,9 @@ function createFakeSpawn(responders, options = {}) {
 
 function closeWithJson(child, value, options = {}) {
   const json = `${JSON.stringify(value)}\n`;
-  const splitAt = options.exitBeforeStdoutClose ? Math.max(1, Math.floor(json.length / 2)) : json.length;
+  const splitAt = options.exitBeforeStdoutClose
+    ? Math.max(1, Math.floor(json.length / 2))
+    : json.length;
   child.stdout.emit("data", json.slice(0, splitAt));
   if (options.stderr) child.stderr.emit("data", options.stderr);
   child.emit("exit", options.exitCode ?? 0, options.signal ?? null);
@@ -91,12 +93,14 @@ const GATEWAY_PLUGIN_DRIFT = {
   ...GATEWAY_OK,
   pluginVersionDrift: {
     detected: true,
-    drifts: [{
-      pluginId: "brave",
-      installedVersion: "2026.7.1",
-      gatewayVersion: "2026.8.1",
-      installPath: "/private/plugin/path-must-not-persist",
-    }],
+    drifts: [
+      {
+        pluginId: "brave",
+        installedVersion: "2026.7.1",
+        gatewayVersion: "2026.8.1",
+        installPath: "/private/plugin/path-must-not-persist",
+      },
+    ],
   },
 };
 const GATEWAY_DOWN = {
@@ -157,15 +161,23 @@ const UPDATE_STATUS_AVAILABLE = {
     cmd: "openclaw",
     args: ["gateway", "status", "--json", "--require-rpc"],
   });
-  assert.deepEqual(buildOpenClawUpdaterCommand("gateway_status", { gatewayUrl: "ws://127.0.0.1:18792" }), {
-    cmd: "openclaw",
-    args: ["gateway", "status", "--json", "--require-rpc", "--url", "ws://127.0.0.1:18792"],
-  });
+  assert.deepEqual(
+    buildOpenClawUpdaterCommand("gateway_status", { gatewayUrl: "ws://127.0.0.1:18792" }),
+    {
+      cmd: "openclaw",
+      args: ["gateway", "status", "--json", "--require-rpc", "--url", "ws://127.0.0.1:18792"],
+    },
+  );
   for (const operation of ["update", "repair", "update_status", "doctor", "gateway_status"]) {
-    assert.equal(buildOpenClawUpdaterCommand(operation).args.includes("--accept-capabilities"), false);
+    assert.equal(
+      buildOpenClawUpdaterCommand(operation).args.includes("--accept-capabilities"),
+      false,
+    );
   }
   assert.equal(
-    buildOpenClawUpdaterCommand("repair", { acceptCapabilities: true }).args.includes("--accept-capabilities"),
+    buildOpenClawUpdaterCommand("repair", { acceptCapabilities: true }).args.includes(
+      "--accept-capabilities",
+    ),
     true,
   );
 }
@@ -177,27 +189,35 @@ const UPDATE_STATUS_AVAILABLE = {
   assert.equal(current.status, "current");
   assert.equal(current.expectedVersion, undefined);
 
-  const available = classifyOpenClawUpdateStatus({ exitCode: 0, ...output(UPDATE_STATUS_AVAILABLE) });
+  const available = classifyOpenClawUpdateStatus({
+    exitCode: 0,
+    ...output(UPDATE_STATUS_AVAILABLE),
+  });
   assert.equal(available.status, "available");
   assert.equal(available.expectedVersion, "2026.8.2");
 
-  const inconclusive = classifyOpenClawUpdateStatus({ exitCode: 0, ...output({ availability: {} }) });
+  const inconclusive = classifyOpenClawUpdateStatus({
+    exitCode: 0,
+    ...output({ availability: {} }),
+  });
   assert.equal(inconclusive.status, "unavailable");
   assert.equal(inconclusive.reason, "invalid_update_status");
 }
 
 // Every approved phase has an explicit event mapping.
 {
-  assert.deepEqual(new Set(Object.values(OPENCLAW_UPDATE_STATE_BY_EVENT)), new Set(OPENCLAW_UPDATE_PHASES));
+  assert.deepEqual(
+    new Set(Object.values(OPENCLAW_UPDATE_STATE_BY_EVENT)),
+    new Set(OPENCLAW_UPDATE_PHASES),
+  );
 }
 
 // JSON comes only from stdout. Stderr remains a separate progress tail even if
 // it happens to contain JSON-looking text.
 {
-  const parsed = parseOpenClawCommandOutput(output(
-    { status: "ok" },
-    "installing...\n{\"status\":\"error\"}\n",
-  ));
+  const parsed = parseOpenClawCommandOutput(
+    output({ status: "ok" }, 'installing...\n{"status":"error"}\n'),
+  );
   assert.equal(parsed.ok, true);
   assert.equal(parsed.result.status, "ok");
   assert.match(parsed.progressTail, /installing/);
@@ -263,22 +283,26 @@ const UPDATE_STATUS_AVAILABLE = {
           status: "error",
           warnings: [],
           npm: {
-            outcomes: [{
-              pluginId: "calendar",
-              status: "error",
-              code: "PLUGIN_CAPABILITY_CONSENT_REQUIRED",
-              message: "Plugin requires capability consent",
-            }],
+            outcomes: [
+              {
+                pluginId: "calendar",
+                status: "error",
+                code: "PLUGIN_CAPABILITY_CONSENT_REQUIRED",
+                message: "Plugin requires capability consent",
+              },
+            ],
           },
         },
       },
     }),
   });
   assert.equal(state.phase, "capability_review_required");
-  assert.deepEqual(state.capabilityReviews, [{
-    pluginId: "calendar",
-    message: "Plugin requires capability consent",
-  }]);
+  assert.deepEqual(state.capabilityReviews, [
+    {
+      pluginId: "calendar",
+      message: "Plugin requires capability consent",
+    },
+  ]);
 }
 
 // A repair command that itself fails is terminal for that attempt.
@@ -363,11 +387,13 @@ const UPDATE_STATUS_AVAILABLE = {
   });
   assert.equal(pluginDrift.phase, "finalizing");
   assert.equal(pluginDrift.reason, "plugin_version_drift");
-  assert.deepEqual(pluginDrift.pluginVersionDrift, [{
-    pluginId: "brave",
-    installedVersion: "2026.7.1",
-    gatewayVersion: "2026.8.1",
-  }]);
+  assert.deepEqual(pluginDrift.pluginVersionDrift, [
+    {
+      pluginId: "brave",
+      installedVersion: "2026.7.1",
+      gatewayVersion: "2026.8.1",
+    },
+  ]);
 }
 
 // Post-upgrade doctor findings require repair; malformed stdout fails closed.
@@ -375,7 +401,10 @@ const UPDATE_STATUS_AVAILABLE = {
   const doctor = classifyOpenClawCommandResult({
     operation: "doctor",
     exitCode: 0,
-    ...output({ probesRun: ["plugin.manifest_drift"], findings: [{ code: "plugin.manifest_drift" }] }),
+    ...output({
+      probesRun: ["plugin.manifest_drift"],
+      findings: [{ code: "plugin.manifest_drift" }],
+    }),
   });
   assert.equal(doctor.phase, "repair_required");
   assert.equal(doctor.reason, "doctor_findings");
@@ -394,10 +423,10 @@ const UPDATE_STATUS_AVAILABLE = {
 // verifies the CLI on disk without restarting or contacting its Gateway.
 {
   const fake = createFakeSpawn([
-    child => closeWithText(child, "OpenClaw 2026.7.1 (abc123)\n"),
-    child => closeWithJson(child, UPDATE_STATUS_AVAILABLE, { stderr: "channel status" }),
-    child => closeWithJson(child, UPDATE_OK),
-    child => closeWithText(child, "OpenClaw 2026.8.1 (abc456)\n"),
+    (child) => closeWithText(child, "OpenClaw 2026.7.1 (abc123)\n"),
+    (child) => closeWithJson(child, UPDATE_STATUS_AVAILABLE, { stderr: "channel status" }),
+    (child) => closeWithJson(child, UPDATE_OK),
+    (child) => closeWithText(child, "OpenClaw 2026.8.1 (abc456)\n"),
   ]);
   const controller = new OpenClawUpdateController({ spawnImpl: fake.spawnImpl });
   const report = await controller.inspectInstallation();
@@ -409,12 +438,21 @@ const UPDATE_STATUS_AVAILABLE = {
   const result = await waitForController(controller);
   assert.equal(result.ok, true);
   assert.equal(result.installedVersion, "2026.8.1");
-  assert.deepEqual(fake.calls.map(call => call.args), [
-    ["--version"], ["update", "status", "--json", "--timeout", "8"], ["update", "--yes", "--json", "--no-restart"], ["--version"],
-  ]);
+  assert.deepEqual(
+    fake.calls.map((call) => call.args),
+    [
+      ["--version"],
+      ["update", "status", "--json", "--timeout", "8"],
+      ["update", "--yes", "--json", "--no-restart"],
+      ["--version"],
+    ],
+  );
 }
 {
-  const fake = createFakeSpawn([child => closeWithJson(child, UPDATE_OK), child => closeWithText(child, "2026.7.1")]);
+  const fake = createFakeSpawn([
+    (child) => closeWithJson(child, UPDATE_OK),
+    (child) => closeWithText(child, "2026.7.1"),
+  ]);
   const controller = new OpenClawUpdateController({ spawnImpl: fake.spawnImpl });
   controller.run({ noRestart: true });
   assert.equal((await waitForController(controller)).reason, "installed_version_unverified");
@@ -427,10 +465,15 @@ const UPDATE_STATUS_AVAILABLE = {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-updater-success-"));
   const statePath = path.join(tmpDir, "state.json");
   const fake = createFakeSpawn([
-    (child) => closeWithJson(child, { ...UPDATE_OK, privateProbe: "must-not-persist" }, {
-      stderr: "update progress\n",
-      exitBeforeStdoutClose: true,
-    }),
+    (child) =>
+      closeWithJson(
+        child,
+        { ...UPDATE_OK, privateProbe: "must-not-persist" },
+        {
+          stderr: "update progress\n",
+          exitBeforeStdoutClose: true,
+        },
+      ),
     (child) => closeWithJson(child, GATEWAY_OK),
     (child) => closeWithJson(child, DOCTOR_OK, { stderr: "doctor progress\n" }),
   ]);
@@ -466,7 +509,7 @@ const UPDATE_STATUS_AVAILABLE = {
 // the original malformed-output failure.
 {
   const recoveredFake = createFakeSpawn([
-    (child) => closeWithText(child, "Updating OpenClaw...\n{\"status\":\"ok\"}\n"),
+    (child) => closeWithText(child, 'Updating OpenClaw...\n{"status":"ok"}\n'),
     (child) => closeWithJson(child, UPDATE_STATUS_CURRENT),
     (child) => closeWithJson(child, GATEWAY_OK),
     (child) => closeWithJson(child, DOCTOR_OK),
@@ -520,14 +563,17 @@ const UPDATE_STATUS_AVAILABLE = {
 {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-updater-malformed-recovery-"));
   const statePath = path.join(tmpDir, "state.json");
-  fs.writeFileSync(statePath, JSON.stringify({
-    running: false,
-    phase: "failed",
-    operation: "update",
-    reason: "invalid_json_stdout",
-    ok: false,
-    finishedAt: 1,
-  }));
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      running: false,
+      phase: "failed",
+      operation: "update",
+      reason: "invalid_json_stdout",
+      ok: false,
+      finishedAt: 1,
+    }),
+  );
   const fake = createFakeSpawn([
     (child) => closeWithJson(child, UPDATE_STATUS_CURRENT),
     (child) => closeWithJson(child, GATEWAY_OK),
@@ -558,7 +604,9 @@ const UPDATE_STATUS_AVAILABLE = {
   ]);
   const controller = new OpenClawUpdateController({
     spawnImpl: fake.spawnImpl,
-    sleep: async () => { sleeps += 1; },
+    sleep: async () => {
+      sleeps += 1;
+    },
     verifyTimeoutMs: 1000,
     verifyPollMs: 1,
   });
@@ -575,13 +623,14 @@ const UPDATE_STATUS_AVAILABLE = {
 {
   let sleeps = 0;
   const fake = createFakeSpawn([
-    (child) => closeWithJson(child, {
-      status: "skipped",
-      mode: "npm",
-      reason: "managed-service-handoff-started",
-      steps: [],
-      durationMs: 10,
-    }),
+    (child) =>
+      closeWithJson(child, {
+        status: "skipped",
+        mode: "npm",
+        reason: "managed-service-handoff-started",
+        steps: [],
+        durationMs: 10,
+      }),
     (child) => closeWithJson(child, UPDATE_STATUS_AVAILABLE),
     (child) => closeWithJson(child, UPDATE_STATUS_CURRENT),
     (child) => closeWithJson(child, GATEWAY_PLUGIN_DRIFT),
@@ -590,7 +639,9 @@ const UPDATE_STATUS_AVAILABLE = {
   ]);
   const controller = new OpenClawUpdateController({
     spawnImpl: fake.spawnImpl,
-    sleep: async () => { sleeps += 1; },
+    sleep: async () => {
+      sleeps += 1;
+    },
     recoveryPollMs: 1,
     verifyPollMs: 1,
   });
@@ -600,7 +651,10 @@ const UPDATE_STATUS_AVAILABLE = {
   assert.equal(state.phase, "completed");
   assert.equal(state.ok, true);
   assert.equal(state.pluginVersionDrift, undefined);
-  assert.equal(fake.calls.filter((call) => call.args[0] === "update" && call.args[1] === "status").length, 2);
+  assert.equal(
+    fake.calls.filter((call) => call.args[0] === "update" && call.args[1] === "status").length,
+    2,
+  );
   assert.equal(fake.calls.filter((call) => call.args[0] === "gateway").length, 2);
   assert.equal(fake.calls.filter((call) => call.args[0] === "doctor").length, 1);
   assert.ok(sleeps >= 2);
@@ -619,7 +673,9 @@ const UPDATE_STATUS_AVAILABLE = {
   const controller = new OpenClawUpdateController({
     spawnImpl: fake.spawnImpl,
     now: () => now,
-    sleep: async (ms) => { now += ms; },
+    sleep: async (ms) => {
+      now += ms;
+    },
     verifyTimeoutMs: 2,
     verifyPollMs: 1,
   });
@@ -683,10 +739,11 @@ const UPDATE_STATUS_AVAILABLE = {
   const doctorFake = createFakeSpawn([
     (child) => closeWithJson(child, UPDATE_OK),
     (child) => closeWithJson(child, GATEWAY_OK),
-    (child) => closeWithJson(child, {
-      probesRun: ["plugin.manifest_drift"],
-      findings: [{ code: "plugin.manifest_drift" }],
-    }),
+    (child) =>
+      closeWithJson(child, {
+        probesRun: ["plugin.manifest_drift"],
+        findings: [{ code: "plugin.manifest_drift" }],
+      }),
   ]);
   const doctorController = new OpenClawUpdateController({ spawnImpl: doctorFake.spawnImpl });
   doctorController.run();
@@ -719,27 +776,31 @@ const UPDATE_STATUS_AVAILABLE = {
 {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-updater-recovery-"));
   const statePath = path.join(tmpDir, "state.json");
-  fs.writeFileSync(statePath, JSON.stringify({
-    running: true,
-    phase: "updating",
-    pid: 41_001,
-    operation: "update",
-    result: { secret: "legacy-private-result" },
-    stdout: "legacy stdout",
-    stderr: "legacy stderr",
-  }));
-  const completedFake = createFakeSpawn([
-    (child) => closeWithJson(child, {
-      ...UPDATE_STATUS_AVAILABLE,
-      update: {
-        ...UPDATE_STATUS_AVAILABLE.update,
-        registry: { latestVersion: "2026.8.1", tag: "latest" },
-      },
-      availability: {
-        ...UPDATE_STATUS_AVAILABLE.availability,
-        latestVersion: "2026.8.1",
-      },
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      running: true,
+      phase: "updating",
+      pid: 41_001,
+      operation: "update",
+      result: { secret: "legacy-private-result" },
+      stdout: "legacy stdout",
+      stderr: "legacy stderr",
     }),
+  );
+  const completedFake = createFakeSpawn([
+    (child) =>
+      closeWithJson(child, {
+        ...UPDATE_STATUS_AVAILABLE,
+        update: {
+          ...UPDATE_STATUS_AVAILABLE.update,
+          registry: { latestVersion: "2026.8.1", tag: "latest" },
+        },
+        availability: {
+          ...UPDATE_STATUS_AVAILABLE.availability,
+          latestVersion: "2026.8.1",
+        },
+      }),
     (child) => closeWithJson(child, UPDATE_STATUS_CURRENT, { stderr: "proxy progress\n" }),
     (child) => closeWithJson(child, GATEWAY_OK),
     (child) => closeWithJson(child, DOCTOR_OK),
@@ -768,12 +829,15 @@ const UPDATE_STATUS_AVAILABLE = {
 
   // If official status still advertises the target after the owner exited, the
   // attempt is genuinely interrupted rather than silently treated as current.
-  fs.writeFileSync(statePath, JSON.stringify({
-    running: true,
-    phase: "updating",
-    pid: 41_002,
-    operation: "update",
-  }));
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      running: true,
+      phase: "updating",
+      pid: 41_002,
+      operation: "update",
+    }),
+  );
   let interruptedNow = 0;
   const interruptedFake = createFakeSpawn([
     (child) => closeWithJson(child, UPDATE_STATUS_AVAILABLE),
@@ -785,7 +849,9 @@ const UPDATE_STATUS_AVAILABLE = {
     spawnImpl: interruptedFake.spawnImpl,
     processAliveImpl: () => false,
     now: () => interruptedNow,
-    sleep: async (ms) => { interruptedNow += ms; },
+    sleep: async (ms) => {
+      interruptedNow += ms;
+    },
     recoveryTimeoutMs: 2,
     recoveryPollMs: 1,
   });
@@ -799,13 +865,16 @@ const UPDATE_STATUS_AVAILABLE = {
 
   // A live (or PID-reused) process cannot pin the app in running forever. The
   // persisted recovery deadline survives subsequent status() polling.
-  fs.writeFileSync(statePath, JSON.stringify({
-    running: true,
-    phase: "updating",
-    pid: 41_003,
-    operation: "update",
-    startedAt: 0,
-  }));
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({
+      running: true,
+      phase: "updating",
+      pid: 41_003,
+      operation: "update",
+      startedAt: 0,
+    }),
+  );
   let now = 0;
   const liveFake = createFakeSpawn([
     (child) => closeWithJson(child, UPDATE_STATUS_CURRENT),
@@ -817,7 +886,9 @@ const UPDATE_STATUS_AVAILABLE = {
     spawnImpl: liveFake.spawnImpl,
     processAliveImpl: () => true,
     now: () => now,
-    sleep: async (ms) => { now += ms; },
+    sleep: async (ms) => {
+      now += ms;
+    },
     recoveryTimeoutMs: 2,
     recoveryPollMs: 1,
   });

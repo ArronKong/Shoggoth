@@ -23,10 +23,20 @@ function has(needle, message) {
 }
 
 // 1) 回合终结（markInFlight off）必须丢掉该会话的去重记录 —— 修复的本体。
-const sourceFile = ts.createSourceFile("ChatPage.tsx", chatPage, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const sourceFile = ts.createSourceFile(
+  "ChatPage.tsx",
+  chatPage,
+  ts.ScriptTarget.Latest,
+  true,
+  ts.ScriptKind.TSX,
+);
 let markInFlightNode = null;
 const visit = (node) => {
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "markInFlight") {
+  if (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    node.name.text === "markInFlight"
+  ) {
     markInFlightNode = node;
     return;
   }
@@ -36,14 +46,20 @@ visit(sourceFile);
 assert.ok(markInFlightNode?.initializer, "必须能从 TypeScript AST 找到 markInFlight initializer");
 const markInFlight = markInFlightNode.initializer.getText(sourceFile);
 const clearsTerminalDedup = (source) =>
-  /else\s*\{[\s\S]*inFlightRef\.current\.delete\(key\)[\s\S]*recentSendRef\.current\.delete\(key\)[\s\S]*\}/.test(source);
+  /else\s*\{[\s\S]*inFlightRef\.current\.delete\(key\)[\s\S]*recentSendRef\.current\.delete\(key\)[\s\S]*\}/.test(
+    source,
+  );
 assert.ok(
   clearsTerminalDedup(markInFlight),
   "markInFlight 的 off 分支必须同时清掉 recentSendRef（否则失败后重试复用旧 key，网关回放缓存的失败）",
 );
 const withoutDedupClear = markInFlight.replace("recentSendRef.current.delete(key);", "");
 assert.notEqual(withoutDedupClear, markInFlight, "mutation 自检必须实际删除 recentSendRef 清理行");
-assert.equal(clearsTerminalDedup(withoutDedupClear), false, "回归必须能捕获 recentSendRef 清理行被删除");
+assert.equal(
+  clearsTerminalDedup(withoutDedupClear),
+  false,
+  "回归必须能捕获 recentSendRef 清理行被删除",
+);
 
 // recentSendRef 必须声明在 markInFlight 之前（同一个组件体里的引用顺序）。
 assert.ok(
@@ -52,14 +68,21 @@ assert.ok(
 );
 
 // 2) 去重本体还在：双触发（一次 Enter 两条 submit / 重连后重发）仍要复用同一个 key。
-has("if (recent && recent.text === text && recent.selectionKey === selectionKey && nowTs - recent.at < DUP_SEND_WINDOW_MS)",
-  "双发去重分支仍按文本与插件选择折叠");
-has("buildChatSendParams(key, text, recent.idem, atts, pluginSelection)",
-  "双触发仍需复用原 idempotencyKey 让网关折叠");
+has(
+  "if (recent && recent.text === text && recent.selectionKey === selectionKey && nowTs - recent.at < DUP_SEND_WINDOW_MS)",
+  "双发去重分支仍按文本与插件选择折叠",
+);
+has(
+  "buildChatSendParams(key, text, recent.idem, atts, pluginSelection)",
+  "双触发仍需复用原 idempotencyKey 让网关折叠",
+);
 
 // 3) 重连清 in-flight 必须继续绕开 markInFlight（直接清 inFlightRef），
 //    否则第 1 条会把重连后的折叠保护一起清掉 —— 那正是去重存在的理由。
-const onReconnect = chatPage.slice(chatPage.indexOf("if (isReconnect) {"), chatPage.indexOf("if (isReconnect) {") + 700);
+const onReconnect = chatPage.slice(
+  chatPage.indexOf("if (isReconnect) {"),
+  chatPage.indexOf("if (isReconnect) {") + 700,
+);
 has("inFlightRef.current.clear()", "重连仍需直接清 inFlightRef");
 assert.equal(
   onReconnect.includes("markInFlight("),

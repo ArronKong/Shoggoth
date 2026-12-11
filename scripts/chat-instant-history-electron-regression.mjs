@@ -10,14 +10,25 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const chatPage = path.join(root, "app/manage-ui/src/pages/ChatPage.tsx");
 const chatText = fs.readFileSync(chatPage, "utf8");
 for (const name of ["createChatHistoryController", "createChatPageTestFixture"])
-  if (!new RegExp(`export\\s+(?:const|function)\\s+${name}\\b`).test(chatText)) { console.error(`FAIL missing ChatPage ${name} integration seam`); process.exit(1); }
-if (!/chatHistoryController\.bootstrap\s*\(/.test(chatText)) { console.error("FAIL ChatPage does not call chatHistoryController.bootstrap(...)"); process.exit(1); }
-if (!/chatHistoryController\.revalidateConnected\s*\(\s*connectedBackends\s*\)/.test(chatText)) { console.error("FAIL ChatPage does not retry failed Shoggoth history when its backend reconnects"); process.exit(1); }
+  if (!new RegExp(`export\\s+(?:const|function)\\s+${name}\\b`).test(chatText)) {
+    console.error(`FAIL missing ChatPage ${name} integration seam`);
+    process.exit(1);
+  }
+if (!/chatHistoryController\.bootstrap\s*\(/.test(chatText)) {
+  console.error("FAIL ChatPage does not call chatHistoryController.bootstrap(...)");
+  process.exit(1);
+}
+if (!/chatHistoryController\.revalidateConnected\s*\(\s*connectedBackends\s*\)/.test(chatText)) {
+  console.error("FAIL ChatPage does not retry failed Shoggoth history when its backend reconnects");
+  process.exit(1);
+}
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "chat-page-history-"));
 try {
   const harness = path.join(temp, "harness.tsx");
-  fs.writeFileSync(harness, `import React from "react";
+  fs.writeFileSync(
+    harness,
+    `import React from "react";
 import { createRoot } from "react-dom/client";
 import ChatPage, { createChatHistoryController, createChatPageTestFixture } from ${JSON.stringify(chatPage)};
 const fail=(m:string)=>{throw Error(m)}, equal=(a:any,b:any,m:string)=>a===b||fail(m), deep=(a:any,b:any,m:string)=>JSON.stringify(a)===JSON.stringify(b)||fail(m);
@@ -95,13 +106,42 @@ const live=makeController();const liveA=gate<any>();live.setHistoryGate(liveA);a
 const recovered=makeController();const recoveredHistory=gate<any>();recovered.setHistoryGate(recoveredHistory);recovered.setInflight(true);await recovered.controller.open("agent:grok-recovered:main");recoveredHistory.resolve([{id:"persisted-user",text:"persisted-user"}]);await nextFrame();equal(recovered.canonicals.at(-1)?.m[0]?.id,"persisted-user","reopened running session commits persisted user history without a local optimistic snapshot");
 const localLive=makeController();const localLiveHistory=gate<any>();localLive.setHistoryGate(localLiveHistory);localLive.setInflight(true);localLive.controller.markSend("agent:grok-local:main",[{id:"local-optimistic",text:"local-optimistic"}]);await localLive.controller.open("agent:grok-local:main");localLiveHistory.resolve([{id:"stale-canonical",text:"stale-canonical"}]);await nextFrame();deep(localLive.opens.at(-1)?.m,[{id:"local-optimistic",text:"local-optimistic"}],"local optimistic snapshot renders during generation");equal(localLive.canonicals.length,0,"canonical history cannot replace a local optimistic snapshot during generation");
 const shoggothReconnect=makeController({backendOfSession:()=>"shoggoth",agentOfSession:()=>"shoggoth-default"});const shoggothFirst=gate<any>();shoggothReconnect.setHistoryGate(shoggothFirst);await shoggothReconnect.controller.open("agent:shoggoth-default:main");shoggothFirst.resolve(Promise.reject(Error("service starting")));await nextFrame();equal(shoggothReconnect.requests.length,1,"Shoggoth initial history failed once");await shoggothReconnect.controller.revalidateReady([]);equal(shoggothReconnect.requests.length,1,"not-ready Shoggoth does not spin history retries");const shoggothRetry=gate<any>();shoggothReconnect.setHistoryGate(shoggothRetry);const retryingShoggoth=shoggothReconnect.controller.revalidateReady(["shoggoth-default"]);for(let i=0;i<20&&shoggothReconnect.requests.length<2;i+=1)await new Promise(r=>setTimeout(r,0));equal(shoggothReconnect.requests.length,2,"ready Shoggoth retries marked history exactly once");shoggothRetry.resolve([{id:"shoggoth-recovered",text:"history-recovered"}]);await retryingShoggoth;equal(shoggothReconnect.canonicals.at(-1)?.m[0]?.id,"shoggoth-recovered","Shoggoth readiness recovery commits recovered history");
-window.__fixtureDone=true;`);
+window.__fixtureDone=true;`,
+  );
   const bundle = path.join(temp, "harness.mjs");
-  execFileSync(path.join(root, "app/manage-ui/node_modules/.bin/esbuild"), [harness, "--bundle", "--platform=browser", "--format=esm", "--loader:.css=text", "--loader:.svg=dataurl", "--loader:.png=dataurl", `--outfile=${bundle}`], {
-    stdio: "pipe",
-    env: { ...process.env, NODE_PATH: path.join(root, "app/manage-ui/node_modules") },
+  execFileSync(
+    path.join(root, "app/manage-ui/node_modules/.bin/esbuild"),
+    [
+      harness,
+      "--bundle",
+      "--platform=browser",
+      "--format=esm",
+      "--loader:.css=text",
+      "--loader:.svg=dataurl",
+      "--loader:.png=dataurl",
+      `--outfile=${bundle}`,
+    ],
+    {
+      stdio: "pipe",
+      env: { ...process.env, NODE_PATH: path.join(root, "app/manage-ui/node_modules") },
+    },
+  );
+  const page = path.join(temp, "index.html");
+  fs.writeFileSync(
+    page,
+    `<div id="root"></div><script type="module" src="${pathToFileURL(bundle).href}"></script>`,
+  );
+  const fixture = path.join(temp, "fixture.mjs");
+  fs.writeFileSync(
+    fixture,
+    `import{app,BrowserWindow}from"electron";app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false});try{await w.loadFile(${JSON.stringify(page)});await w.webContents.executeJavaScript("new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const poll=()=>{if(window.__fixtureError)return reject(Error(window.__fixtureError));if(window.__fixtureDone)return resolve();if(Date.now()>deadline)return reject(Error('ChatPage fixture timeout'));setTimeout(poll,10)};poll()})");console.log("chat instant history ChatPage regression: PASS");}finally{w.destroy();app.quit();}}).catch(error=>{console.error(error);app.exit(1);});`,
+  );
+  const result = spawnSync(path.join(root, "node_modules/.bin/electron"), [fixture], {
+    encoding: "utf8",
   });
-  const page = path.join(temp, "index.html"); fs.writeFileSync(page, `<div id="root"></div><script type="module" src="${pathToFileURL(bundle).href}"></script>`);
-  const fixture = path.join(temp, "fixture.mjs"); fs.writeFileSync(fixture, `import{app,BrowserWindow}from"electron";app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false});try{await w.loadFile(${JSON.stringify(page)});await w.webContents.executeJavaScript("new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const poll=()=>{if(window.__fixtureError)return reject(Error(window.__fixtureError));if(window.__fixtureDone)return resolve();if(Date.now()>deadline)return reject(Error('ChatPage fixture timeout'));setTimeout(poll,10)};poll()})");console.log("chat instant history ChatPage regression: PASS");}finally{w.destroy();app.quit();}}).catch(error=>{console.error(error);app.exit(1);});`);
-  const result=spawnSync(path.join(root,"node_modules/.bin/electron"),[fixture],{encoding:"utf8"});process.stdout.write(result.stdout);process.stderr.write(result.stderr);assert.equal(result.status,0,"ChatPage Electron fixture failed");
-} finally { fs.rmSync(temp,{recursive:true,force:true}); }
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  assert.equal(result.status, 0, "ChatPage Electron fixture failed");
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

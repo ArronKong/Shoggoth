@@ -40,7 +40,9 @@ async function main() {
     acc[j.backendId] = (acc[j.backendId] || 0) + 1;
     return acc;
   }, {});
-  console.log(`[smoke] aggregateCronJobs -> ${jobs.length} job(s) by backend=${JSON.stringify(byBackend)}`);
+  console.log(
+    `[smoke] aggregateCronJobs -> ${jobs.length} job(s) by backend=${JSON.stringify(byBackend)}`,
+  );
   for (const j of jobs) {
     console.log(
       `  - ${j.id} | ${j.backendId} | "${j.name}" | sched=${JSON.stringify(j.schedule)}` +

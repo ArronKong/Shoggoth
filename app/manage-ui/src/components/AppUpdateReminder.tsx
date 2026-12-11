@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Toast } from "@base-ui/react/toast";
 import { useTranslation } from "react-i18next";
-import { appUpdateBridge, getAppUpdateInstallPhase, observeAppUpdateState, type AppUpdateState } from "../lib/appUpdate";
+import {
+  appUpdateBridge,
+  getAppUpdateInstallPhase,
+  observeAppUpdateState,
+  type AppUpdateState,
+} from "../lib/appUpdate";
 import { useNavigationRequest } from "../lib/navigation-guard";
 import styles from "./AppUpdateReminder.module.css";
 
@@ -36,11 +41,17 @@ export default function AppUpdateReminder() {
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const downloadFailed = t("nav.appUpdateFailed");
-  const reportInstallFailure = useCallback((reason: string) => {
-    add({ type: "error", title: t(`settings.appUpdate.installBlocked.${reason}`, {
-      defaultValue: t("settings.appUpdate.installBlocked.unknown"),
-    }) });
-  }, [add, t]);
+  const reportInstallFailure = useCallback(
+    (reason: string) => {
+      add({
+        type: "error",
+        title: t(`settings.appUpdate.installBlocked.${reason}`, {
+          defaultValue: t("settings.appUpdate.installBlocked.unknown"),
+        }),
+      });
+    },
+    [add, t],
+  );
 
   useEffect(() => {
     const bridge = appUpdateBridge();
@@ -49,60 +60,83 @@ export default function AppUpdateReminder() {
       const previous = latestState.current;
       latestState.current = next;
       setState(next);
-      if (next?.status === "error" && previous?.status !== "error"
-        && (actionInFlight.current === "download" || isDownloading(previous))) {
+      if (
+        next?.status === "error" &&
+        previous?.status !== "error" &&
+        (actionInFlight.current === "download" || isDownloading(previous))
+      ) {
         add({ type: "error", title: downloadFailed });
       }
-      if (next?.installBlockReason && previous && next.installBlockReason !== previous.installBlockReason) {
+      if (
+        next?.installBlockReason &&
+        previous &&
+        next.installBlockReason !== previous.installBlockReason
+      ) {
         reportInstallFailure(next.installBlockReason);
       }
     });
   }, [add, downloadFailed, reportInstallFailure]);
 
-  const runAction = useCallback(async (action: UpdateAction, version: string) => {
-    const bridge = appUpdateBridge();
-    const current = latestState.current;
-    if (!bridge || !current?.supported || current.availableVersion !== version || actionInFlight.current) return;
-    if (action === "download" ? !current.canCheck : !current.canInstall) return;
+  const runAction = useCallback(
+    async (action: UpdateAction, version: string) => {
+      const bridge = appUpdateBridge();
+      const current = latestState.current;
+      if (
+        !bridge ||
+        !current?.supported ||
+        current.availableVersion !== version ||
+        actionInFlight.current
+      )
+        return;
+      if (action === "download" ? !current.canCheck : !current.canInstall) return;
 
-    actionInFlight.current = action;
-    if (action === "restart") installRequestedHere.current = true;
-    setPending(action);
-    try {
-      if (action === "download") {
-        // The stream drives progress, including events that arrive before this reply.
-        if (!await bridge.check()) add({ type: "error", title: downloadFailed });
-      } else {
-        if (!await bridge.install()) {
-          const next = await bridge.getState();
-          if (!next || (next.canInstall && !next.installBlockReason)) reportInstallFailure("unknown");
+      actionInFlight.current = action;
+      if (action === "restart") installRequestedHere.current = true;
+      setPending(action);
+      try {
+        if (action === "download") {
+          // The stream drives progress, including events that arrive before this reply.
+          if (!(await bridge.check())) add({ type: "error", title: downloadFailed });
+        } else {
+          if (!(await bridge.install())) {
+            const next = await bridge.getState();
+            if (!next || (next.canInstall && !next.installBlockReason))
+              reportInstallFailure("unknown");
+          }
         }
+      } catch {
+        if (action === "download") add({ type: "error", title: downloadFailed });
+        else reportInstallFailure("unknown");
+      } finally {
+        actionInFlight.current = null;
+        setPending(null);
       }
-    } catch {
-      if (action === "download") add({ type: "error", title: downloadFailed });
-      else reportInstallFailure("unknown");
-    } finally {
-      actionInFlight.current = null;
-      setPending(null);
-    }
-  }, [add, downloadFailed, reportInstallFailure]);
+    },
+    [add, downloadFailed, reportInstallFailure],
+  );
 
-  const showRestartPrompt = useCallback((version: string) => {
-    const anchor = buttonRef.current;
-    if (!anchor) return;
-    add({
-      id: UPDATE_TOAST_ID,
-      type: "info",
-      title: t("settings.appUpdate.downloaded", { version }),
-      description: undefined,
-      timeout: 12_000,
-      positionerProps: updateToastPosition(anchor),
-      actionProps: {
-        children: t("settings.appUpdate.restart"),
-        onClick: () => requestNavigation(() => { void runAction("restart", version); }),
-      },
-    });
-  }, [add, requestNavigation, runAction, t]);
+  const showRestartPrompt = useCallback(
+    (version: string) => {
+      const anchor = buttonRef.current;
+      if (!anchor) return;
+      add({
+        id: UPDATE_TOAST_ID,
+        type: "info",
+        title: t("settings.appUpdate.downloaded", { version }),
+        description: undefined,
+        timeout: 12_000,
+        positionerProps: updateToastPosition(anchor),
+        actionProps: {
+          children: t("settings.appUpdate.restart"),
+          onClick: () =>
+            requestNavigation(() => {
+              void runAction("restart", version);
+            }),
+        },
+      });
+    },
+    [add, requestNavigation, runAction, t],
+  );
 
   const installPhase = getAppUpdateInstallPhase(state, pending === "restart");
   const readyVersion = state?.canInstall ? state.availableVersion : null;
@@ -125,7 +159,10 @@ export default function AppUpdateReminder() {
       close(UPDATE_TOAST_ID);
       return;
     }
-    if (!readyVersion) { close(UPDATE_TOAST_ID); return; }
+    if (!readyVersion) {
+      close(UPDATE_TOAST_ID);
+      return;
+    }
     if (promptedVersion.current === readyVersion) return;
     promptedVersion.current = readyVersion;
     showRestartPrompt(readyVersion);
@@ -149,7 +186,15 @@ export default function AppUpdateReminder() {
       ref={buttonRef}
       type="button"
       className={styles.button}
-      data-phase={installPhase ? "installing" : downloading ? "downloading" : state.canInstall ? "ready" : undefined}
+      data-phase={
+        installPhase
+          ? "installing"
+          : downloading
+            ? "downloading"
+            : state.canInstall
+              ? "ready"
+              : undefined
+      }
       title={label}
       aria-label={label}
       aria-disabled={disabled}
@@ -163,14 +208,30 @@ export default function AppUpdateReminder() {
       {installPhase ? (
         <span className="ui-activity-indicator" aria-hidden="true" />
       ) : downloading ? (
-        <span className={styles.progressRing} aria-hidden="true"
-          style={{ "--app-update-progress": `${progress}%` } as CSSProperties} />
+        <span
+          className={styles.progressRing}
+          aria-hidden="true"
+          style={{ "--app-update-progress": `${progress}%` } as CSSProperties}
+        />
       ) : (
-        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d={state.canInstall
-            ? "M20 4v5h-5m4.6-.4A8 8 0 1 0 20 15"
-            : "M12 3v11m-4-4 4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"} />
+        <svg
+          width={iconSize}
+          height={iconSize}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            d={
+              state.canInstall
+                ? "M20 4v5h-5m4.6-.4A8 8 0 1 0 20 15"
+                : "M12 3v11m-4-4 4 4 4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+            }
+          />
         </svg>
       )}
     </button>
