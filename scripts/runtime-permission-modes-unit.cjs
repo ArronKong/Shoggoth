@@ -17,11 +17,20 @@ for (const runtime of runtimes) {
   assert.deepEqual(ids(runtime), Object.values(CHAT_PERMISSION_MODES));
   assert.deepEqual(runtimePermissionModeOptions(runtime).map(option => option.label),
     ["Request approval", "Approve for me", "Full access"]);
-  const description = runtimePermissionModeOptions(runtime).find(option => option.id === CHAT_PERMISSION_MODES.auto).description;
-  assert.equal(description, ["antigravity", "pi", "opencode", "deepseek-harness"].includes(runtime)
-    ? "Automatically run workspace files and commands in a sandbox; ask before wider access."
-    : "Review actions automatically and ask you when needed.",
-  `${runtime} describes the approval reviewer it actually provides`);
+  const options = runtimePermissionModeOptions(runtime);
+  const description = options.find(option => option.id === CHAT_PERMISSION_MODES.auto).description;
+  if (runtime === "opencode") {
+    assert.match(description, /workspace_execute/u);
+    assert.match(description, /application permission prompts without OS sandboxing/u);
+    for (const option of options) {
+      assert.match(option.description, /without OS sandboxing/u, `opencode ${option.id} never claims OS sandboxing for native tools`);
+    }
+  } else {
+    assert.equal(description, ["antigravity", "pi", "deepseek-harness"].includes(runtime)
+      ? "Automatically run workspace files and commands in a sandbox; ask before wider access."
+      : "Review actions automatically and ask you when needed.",
+    `${runtime} describes the approval reviewer it actually provides`);
+  }
   for (const mode of Object.values(CHAT_PERMISSION_MODES)) {
     const resolved = resolveRuntimePermissionMode(runtime, mode, {});
     assert.equal(resolved.mode, mode, "Switching Runtime preserves the selected product mode");
@@ -36,7 +45,17 @@ for (const runtime of runtimes) {
 assert.equal(adapterPermissionMode("claude-code", CHAT_PERMISSION_MODES.ask), "default");
 assert.equal(adapterPermissionMode("grok-build", CHAT_PERMISSION_MODES.full), "always-approve");
 assert.equal(adapterPermissionMode("antigravity", CHAT_PERMISSION_MODES.auto), "auto-review");
-assert.equal(adapterPermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.auto), "workspace-write");
+assert.equal(adapterPermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.ask), "workspace-write");
+assert.equal(adapterPermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.auto), "auto-review");
+assert.equal(adapterPermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.full), "danger-full-access");
+assert.equal(resolveRuntimePermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.ask, {}).nativeMode, "workspace-write");
+assert.equal(resolveRuntimePermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.auto, {}).nativeMode, "auto-review");
+assert.equal(resolveRuntimePermissionMode("deepseek-harness", CHAT_PERMISSION_MODES.full, {}).nativeMode, "danger-full-access");
+assert.equal(resolveRuntimePermissionMode("opencode", CHAT_PERMISSION_MODES.ask, {}).nativeMode, "ask");
+assert.equal(resolveRuntimePermissionMode("opencode", CHAT_PERMISSION_MODES.auto, {}).nativeMode, "auto-review");
+assert.equal(resolveRuntimePermissionMode("opencode", CHAT_PERMISSION_MODES.full, {}).nativeMode, "full");
+assert.deepEqual(resolveRuntimePermissionMode("opencode", CHAT_PERMISSION_MODES.full, {}).permissionPolicy,
+  { approvalPolicy: "on-request", sandbox: "danger-full-access" });
 assert.equal(resolveRuntimePermissionMode("codex", CHAT_PERMISSION_MODES.auto, {}).nativeMode, "auto_review");
 for (const runtime of ["codex", "pi", "antigravity", "claude-code"]) {
   const mode = ["codex", "pi"].includes(runtime) ? "read-only" : "plan";

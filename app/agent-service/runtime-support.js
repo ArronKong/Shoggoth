@@ -59,8 +59,8 @@ function runtimeSupportFactsForHandle(binding, host) {
   return { installed: true, releaseEnabled: isRuntimeAvailable(binding.runtime),
     ...(evidence ? { capabilityEvidence: evidence } : {}),
     attachmentKinds: evidence ? ["image", "pdf", "file"].filter(kind =>
-      evidence.observations[`attachment.${kind}`]?.state === "supported") : binding.runtime.startsWith("ext-") ? []
-      : binding.runtime === "opencode" ? ["image", "file"] : ["image", "pdf", "file"],
+      evidence.observations[`attachment.${kind}`]?.state === "supported")
+      : binding.runtime.startsWith("ext-") ? [] : ["image", "pdf", "file"],
     permissionEnforcementProven: evidence
       ? evidence.observations["permission.enforcement"]?.state === "supported"
       : !binding.runtime.startsWith("ext-") };

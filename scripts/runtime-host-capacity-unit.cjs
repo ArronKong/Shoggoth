@@ -203,3 +203,14 @@ test("capacity ownership recognizes an acquired V1 handle before native I/O star
   coordinator.runExecutionContracts.set("starting", { runtime: "pi" });
   assert.equal(coordinator.isRuntimeHostIdle(binding, sibling), false);
 });
+
+test("OpenCodeRuntimePool defaults maxHosts to DEFAULT_MAX_HOSTS and honors resolveMaxHosts", async () => {
+  const defaultPool = new OpenCodeRuntimePool();
+  assert.equal(defaultPool.maxHosts, DEFAULT_MAX_HOSTS);
+  let dynamicLimit = 24;
+  const dynamicPool = new OpenCodeRuntimePool({ resolveMaxHosts: () => dynamicLimit });
+  assert.equal(dynamicPool.maxHosts, DEFAULT_MAX_HOSTS);
+  assert.equal(require("../app/agent-service/runtime-pool-capacity").poolHostLimit(dynamicPool), 24);
+  dynamicLimit = 12;
+  assert.equal(require("../app/agent-service/runtime-pool-capacity").poolHostLimit(dynamicPool), 12);
+});

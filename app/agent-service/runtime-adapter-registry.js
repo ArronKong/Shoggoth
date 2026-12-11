@@ -9,6 +9,8 @@ const {
 const { serviceError } = require("./security");
 const { isRuntimeAvailable } = require("../runtime-availability");
 
+const WARM_RUNTIMES = new Set(["codex", "opencode", "deepseek-harness"]);
+
 function registryError(code, message) {
   return serviceError(code, message);
 }
@@ -33,15 +35,22 @@ class RuntimeAdapterRegistry {
     this.isInstallationChanging = options.isInstallationChanging;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 0;
     this.now = options.now || Date.now;
-    // Recent Codex Bindings stay warm long enough that a reply after a short
-    // break skips process start, login read and native thread resume.
+    // Recent Codex, OpenCode, and DeepSeek Bindings stay warm long enough that
+    // a reply after a short break skips process start, auth read, and catalog warmup.
     this.warmTimeoutMs = options.warmTimeoutMs ?? 60 * 60_000;
+    this.maxWarmBindings = options.maxWarmBindings ?? 4;
+    this.maxWarmPerRuntime = options.maxWarmPerRuntime ?? Math.min(2, this.maxWarmBindings);
     this.setTimer = options.setTimer || setTimeout;
     this.clearTimer = options.clearTimer || clearTimeout;
     this.onIdleError = options.onIdleError || (() => {});
     if (this.isIdle !== undefined && (typeof this.isIdle !== "function"
       || !Number.isSafeInteger(this.idleTimeoutMs) || this.idleTimeoutMs < 0)) {
       throw registryError("RUNTIME_IDLE_POLICY_INVALID", "Runtime idle policy is invalid");
+    }
+    if (!Number.isSafeInteger(this.maxWarmBindings) || this.maxWarmBindings < 1
+      || !Number.isSafeInteger(this.maxWarmPerRuntime) || this.maxWarmPerRuntime < 1
+      || this.maxWarmPerRuntime > this.maxWarmBindings) {
+      throw registryError("RUNTIME_IDLE_POLICY_INVALID", "Runtime warm pool policy is invalid");
     }
     assertRuntimeAdapter(this);
   }
@@ -109,13 +118,46 @@ class RuntimeAdapterRegistry {
 
   keepWarm(value) {
     const binding = runtimeBinding(value);
-    if (binding.runtime !== "codex" || this.#closing || this.idleTimeoutMs === 0) return;
+    if (!WARM_RUNTIMES.has(binding.runtime) || this.#closing || this.idleTimeoutMs === 0) return;
+    const now = this.now();
+    for (const [warmKey, warmEntry] of [...this.#warm]) {
+      if (warmEntry.expiresAt <= now) {
+        this.#warm.delete(warmKey);
+        const idleEntry = this.#idle.get(warmKey); if (idleEntry) this.#schedule(warmKey, idleEntry);
+      }
+    }
     const key = this.#key(binding);
-    this.#warm.delete(key); this.#warm.set(key, this.now() + this.warmTimeoutMs);
-    while (this.#warm.size > 2) {
-      const evicted = this.#warm.keys().next().value;
+    this.#warm.delete(key);
+    this.#warm.set(key, { runtime: binding.runtime, expiresAt: now + this.warmTimeoutMs });
+    const evictKey = evicted => {
       this.#warm.delete(evicted);
       const entry = this.#idle.get(evicted); if (entry) this.#schedule(evicted, entry);
+    };
+    let runtimeCount = 0;
+    for (const warmEntry of this.#warm.values()) if (warmEntry.runtime === binding.runtime) runtimeCount++;
+    while (runtimeCount > this.maxWarmPerRuntime) {
+      let oldestForRuntime = null;
+      for (const [warmKey, warmEntry] of this.#warm) {
+        if (warmEntry.runtime === binding.runtime) { oldestForRuntime = warmKey; break; }
+      }
+      if (!oldestForRuntime) break;
+      evictKey(oldestForRuntime);
+      runtimeCount--;
+    }
+    while (this.#warm.size > this.maxWarmBindings) {
+      const counts = new Map();
+      let maxCount = 0;
+      for (const warmEntry of this.#warm.values()) {
+        const count = (counts.get(warmEntry.runtime) || 0) + 1;
+        counts.set(warmEntry.runtime, count);
+        if (count > maxCount) maxCount = count;
+      }
+      let evicted = null;
+      for (const [warmKey, warmEntry] of this.#warm) {
+        if (counts.get(warmEntry.runtime) === maxCount) { evicted = warmKey; break; }
+      }
+      if (!evicted) break;
+      evictKey(evicted);
     }
     const entry = this.#idle.get(key); if (entry) this.#schedule(key, entry);
   }
@@ -261,7 +303,7 @@ class RuntimeAdapterRegistry {
       try { idle = entry.pending === 0 && entry.requests.size === 0 && this.isIdle(entry.binding) === true; } catch {}
       if (!idle) { this.#schedule(key, entry); return; }
       void this.stop(entry.binding).catch((error) => this.onIdleError(error));
-    }, Math.max(this.idleTimeoutMs, (this.#warm.get(key) || 0) - this.now()));
+    }, Math.max(this.idleTimeoutMs, (this.#warm.get(key)?.expiresAt || 0) - this.now()));
     entry.timer?.unref?.();
   }
 

@@ -23,7 +23,7 @@ class OpenCodeRuntimePool {
       parentEnv: options.parentEnv ?? this.hostOptions.parentEnv,
       homedir: options.homedir ?? this.hostOptions.homedir,
     });
-    configurePoolCapacity(this, { ...options, maxHosts: options.maxHosts ?? 8 }, "OPENCODE_POOL_OPTIONS_INVALID");
+    configurePoolCapacity(this, options, "OPENCODE_POOL_OPTIONS_INVALID");
     this.entries = new Map();
     this.stoppingProfiles = new Set();
     this.blockedProfiles = new Set();
