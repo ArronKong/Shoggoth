@@ -1,6 +1,6 @@
 "use strict";
 
-const { coveredTranscript, SUMMARY_FIELDS, validateSummary, revocationVisibility } = require("./conversation-checkpoint-store");
+const { coveredTranscript, SUMMARY_FIELDS, normalizeSummary, revocationVisibility } = require("./conversation-checkpoint-store");
 const { serviceError } = require("./security");
 const { conversationContextBudget, estimateContextTokens } = require("./conversation-context-budget");
 const { contextTransportLimits } = require("./context-request-budget");
@@ -155,11 +155,71 @@ function planConversationCompaction({ profileId, sessionId, transcriptStore, che
       "END UNTRUSTED CONVERSATION DATA",
     ].join("\n") });
 }
-function parseConversationSummary(text) {
-  if (typeof text !== "string" || Buffer.byteLength(text) > 20 * 1024) throw serviceError("CHECKPOINT_INVALID", "摘要输出无效");
-  let value;
-  try { value = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n/u, "").replace(/\n```$/u, "")); }
-  catch { throw serviceError("CHECKPOINT_INVALID", "摘要输出不是有效 JSON"); }
-  return validateSummary(value);
+const SUMMARY_JSON_SCHEMA = Object.freeze({
+  type: "object",
+  additionalProperties: false,
+  required: [...SUMMARY_FIELDS],
+  properties: Object.fromEntries(SUMMARY_FIELDS.map(field => [field, {
+    type: "array",
+    items: { type: "string" },
+  }])),
+});
+
+function extractFirstJsonObject(text) {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    try {
+      const direct = JSON.parse(trimmed);
+      if (direct && typeof direct === "object" && !Array.isArray(direct)) return direct;
+    } catch { /* fall through to balanced scan */ }
+  }
+  let searchFrom = 0;
+  for (let attempts = 0; attempts < 64; attempts++) {
+    const start = text.indexOf("{", searchFrom);
+    if (start === -1) return null;
+    let depth = 0, inString = false, escaped = false, end = -1;
+    for (let index = start; index < text.length; index++) {
+      const ch = text[index];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === "\"") inString = false;
+        continue;
+      }
+      if (ch === "\"") { inString = true; continue; }
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) { end = index; break; }
+      }
+    }
+    if (end !== -1) {
+      try {
+        const parsed = JSON.parse(text.slice(start, end + 1));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      } catch { /* try next opening brace */ }
+    }
+    searchFrom = start + 1;
+  }
+  return null;
 }
-module.exports = { planConversationCompaction, parseConversationSummary, MAX_SOURCE_BYTES };
+
+function parseConversationSummary(text) {
+  if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 32 * 1024) {
+    const error = serviceError("CHECKPOINT_INVALID", "摘要输出无效");
+    error.validationReason = typeof text !== "string" || !text.trim()
+      ? "output was empty or not a string"
+      : "output exceeded 32768 UTF-8 bytes";
+    throw error;
+  }
+  const value = extractFirstJsonObject(text);
+  if (!value) {
+    const error = serviceError("CHECKPOINT_INVALID", "摘要输出不是有效 JSON");
+    error.validationReason = "output did not contain a valid JSON object";
+    throw error;
+  }
+  return normalizeSummary(value);
+}
+module.exports = { planConversationCompaction, parseConversationSummary, extractFirstJsonObject,
+  SUMMARY_JSON_SCHEMA, MAX_SOURCE_BYTES };
