@@ -14,6 +14,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-runtime-entry-ui-")
 try {
   const buildOptions = { entryPoints: [path.join(root, "scripts/fixtures/runtime-entry-pages.tsx")],
     bundle: true, format: "esm", jsx: "automatic",
+    alias: { react: path.join(uiRoot, "node_modules/react"), "react-dom": path.join(uiRoot, "node_modules/react-dom") },
     define: { "process.env.NODE_ENV": '"production"', "import.meta.glob": "fixtureAssetGlob" },
     banner: { js: "const fixtureAssetGlob=()=>({});" },
     plugins: [{ name: "public-fonts", setup(builder) {
@@ -62,6 +63,9 @@ app.whenReady().then(async()=>{
   const w=new BrowserWindow({show:false,width:1100,height:950,webPreferences:{backgroundThrottling:false}});
   let passed=false;
   try {
+    await w.loadFile(${JSON.stringify(page)}, {query:{pausedDefault:"1"}});
+    await w.webContents.executeJavaScript("window.checkPausedRuntime()",true);
+    ${screenshot ? `await new Promise(resolve=>setTimeout(resolve,250)); require("node:fs").writeFileSync(${JSON.stringify(path.resolve(screenshot).replace(/\.png$/u, "-resumed-chat.png"))},(await w.webContents.capturePage()).toPNG());` : ""}
     await w.loadFile(${JSON.stringify(page)});
     let deadline;
     const result=await Promise.race([
