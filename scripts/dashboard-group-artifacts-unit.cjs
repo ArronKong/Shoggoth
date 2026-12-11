@@ -20,7 +20,8 @@ function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dga-")));
   fs.chmodSync(root, 0o700);
   let time = 1000, counter = 0;
-  const store = new GroupChatStore({ paths: { stateDir: path.join(root, "state"), trustedRoot: root }, now: () => time }).open();
+  const paths = { stateDir: path.join(root, "state"), trustedRoot: root };
+  const store = new GroupChatStore({ paths, now: () => time }).open();
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const makeGroup = () => store.createGroup({ operationId: `create-${++counter}`, name: `成果群 ${counter}`, purpose: "",
     members: ["shoggoth", "hermes"].map(backendId => ({ backendId, agentId: `${backendId}-writer`,
@@ -40,7 +41,7 @@ function fixture(t) {
     if (late) store.releaseTurn({ opportunityId: claim.opportunity.id, reason: "working", fence });
     return store.completeTurn({ opportunityId: claim.opportunity.id, fence, status: "completed", text: "文件已完成", attachments: files });
   };
-  return { store, groupId, makeGroup, send, publish, setTime: value => { time = value; } };
+  return { store, paths, groupId, makeGroup, send, publish, setTime: value => { time = value; } };
 }
 
 test("public member attachments include native/external/late replies and exclude user uploads", t => {
@@ -119,4 +120,53 @@ test("Dashboard reads the shared group owner once with the active scope; owner f
   assert.equal(failed.groupArtifacts.reason, "unavailable");
   assert.equal(failed.artifacts[0].items[0].path, "/tmp/hermes.txt");
   assert.equal(failed.usage[0].today.totalTokens, 1);
+});
+
+test("listRecentArtifacts uses the messages_member_artifacts partial expression index", t => {
+  const f = fixture(t);
+  f.publish([attachment("indexed.txt")]);
+  let capturedSql = null;
+  const originalPrepare = f.store.db.prepare.bind(f.store.db);
+  f.store.db.prepare = (sql) => {
+    capturedSql = sql;
+    return originalPrepare(sql);
+  };
+  try {
+    f.store.listRecentArtifacts(params);
+  } finally {
+    f.store.db.prepare = originalPrepare;
+  }
+  assert.ok(capturedSql, "expected listRecentArtifacts to prepare a SQL statement");
+  const details = f.store.db.prepare(`EXPLAIN QUERY PLAN ${capturedSql}`)
+    .all(params.sinceMs, ...params.backendIds, params.limit + 1)
+    .map(row => row.detail);
+  assert.ok(
+    details.some(detail => detail.includes("SEARCH msg USING INDEX messages_member_artifacts (group_id=? AND <expr>>?)")),
+    `expected query plan to use messages_member_artifacts, got:\n${details.join("\n")}`
+  );
+  assert.ok(
+    !details.some(detail => detail.includes("messages_revision")),
+    `expected query plan not to scan messages_revision, got:\n${details.join("\n")}`
+  );
+});
+
+test("openReadOnly lists recent artifacts on closed v10 databases with or without the partial index", t => {
+  const f = fixture(t), saved = attachment("readonly.txt");
+  f.publish([saved]);
+  assert.equal(f.store.db.prepare("PRAGMA user_version").get().user_version, 10);
+  f.store.close();
+
+  const reader = new GroupChatStore({ paths: f.paths, readOnly: true }).openReadOnly();
+  t.after(() => reader.close());
+  assert.deepEqual(reader.listRecentArtifacts(params).items.map(item => item.attachment.id), [saved.id]);
+  reader.close();
+
+  // Simulate an existing v10 database opened read-only before a read-write open creates the partial index.
+  const writer = new GroupChatStore({ paths: f.paths }).open();
+  writer.db.exec("DROP INDEX messages_member_artifacts");
+  writer.close();
+
+  const fallbackReader = new GroupChatStore({ paths: f.paths, readOnly: true }).openReadOnly();
+  t.after(() => fallbackReader.close());
+  assert.deepEqual(fallbackReader.listRecentArtifacts(params).items.map(item => item.attachment.id), [saved.id]);
 });
